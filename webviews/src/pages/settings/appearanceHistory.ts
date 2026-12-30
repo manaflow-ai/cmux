@@ -64,7 +64,8 @@ export function diff(before: readonly TargetState[], after: readonly TargetState
     next.set(targetId(state), state);
   }
   const changes: Change[] = [];
-  for (const state of before) {
+  for (let i = 0; i < before.length; i += 1) {
+    const state = before[i]!;
     const other = next.get(targetId(state));
     if (other && !sameState(state, other)) changes.push({ before: state, after: other });
   }
@@ -75,24 +76,48 @@ export function diff(before: readonly TargetState[], after: readonly TargetState
 export const HISTORY_LIMIT = 100;
 
 export class AppearanceHistory {
-  private undoStack: HistoryEntry[] = [];
+  private undoStack: (HistoryEntry | undefined)[] = [];
+  private undoHead = 0;
   private redoStack: HistoryEntry[] = [];
   private listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   /** Bumped on every change, for useSyncExternalStore. */
   version = 0;
+
+  private pushUndo(entry: HistoryEntry, enforceLimit: boolean): void {
+    this.undoStack.push(entry);
+    if (enforceLimit && this.undoStack.length - this.undoHead > HISTORY_LIMIT) {
+      this.undoStack[this.undoHead] = undefined;
+      this.undoHead += 1;
+      if (this.undoHead >= HISTORY_LIMIT && this.undoHead * 2 >= this.undoStack.length) {
+        this.undoStack.copyWithin(0, this.undoHead);
+        this.undoStack.length -= this.undoHead;
+        this.undoHead = 0;
+      }
+    }
+  }
+
+  private popUndo(): HistoryEntry | undefined {
+    if (this.undoHead >= this.undoStack.length) return undefined;
+    const entry = this.undoStack.pop();
+    if (this.undoHead === this.undoStack.length) {
+      this.undoStack.length = 0;
+      this.undoHead = 0;
+    }
+    return entry;
+  }
 
   /** Records a step; a step with no change is dropped. A new step clears Redo. */
   record(entry: HistoryEntry): boolean {
     if (entry.changes.length === 0) return false;
-    this.undoStack.push(entry);
-    if (this.undoStack.length > HISTORY_LIMIT) this.undoStack.shift();
-    this.redoStack = [];
+    this.pushUndo(entry, true);
+    this.redoStack.length = 0;
     this.emit();
     return true;
   }
 
   get canUndo(): boolean {
-    return this.undoStack.length > 0;
+    return this.undoHead < this.undoStack.length;
   }
 
   get canRedo(): boolean {
@@ -101,7 +126,7 @@ export class AppearanceHistory {
 
   /** The step Undo would take back. */
   get nextUndo(): HistoryEntry | null {
-    return this.undoStack[this.undoStack.length - 1] ?? null;
+    return this.undoHead < this.undoStack.length ? (this.undoStack[this.undoStack.length - 1] ?? null) : null;
   }
 
   /** The step Redo would put back. */
@@ -111,28 +136,45 @@ export class AppearanceHistory {
 
   /** Takes the last step for undoing: the states to apply are its changes' `before`, last first. */
   takeUndo(): { entry: HistoryEntry; apply: TargetState[] } | null {
-    const entry = this.undoStack.pop();
+    const entry = this.popUndo();
     if (!entry) return null;
     this.redoStack.push(entry);
     this.emit();
-    return { entry, apply: [...entry.changes].reverse().map((change) => change.before) };
+    const apply: TargetState[] = [];
+    for (let i = entry.changes.length - 1; i >= 0; i -= 1) apply.push(entry.changes[i]!.before);
+    return { entry, apply };
   }
 
   /** Takes the last undone step for redoing: the states to apply are its changes' `after`. */
   takeRedo(): { entry: HistoryEntry; apply: TargetState[] } | null {
     const entry = this.redoStack.pop();
     if (!entry) return null;
-    this.undoStack.push(entry);
+    this.pushUndo(entry, false);
     this.emit();
-    return { entry, apply: entry.changes.map((change) => change.after) };
+    const apply: TargetState[] = [];
+    for (let i = 0; i < entry.changes.length; i += 1) apply.push(entry.changes[i]!.after);
+    return { entry, apply };
   }
 
   /** Puts a step back where it was when applying it failed (nothing changed). */
   restore(direction: "undo" | "redo", entry: HistoryEntry): void {
-    const [from, to] = direction === "undo" ? [this.redoStack, this.undoStack] : [this.undoStack, this.redoStack];
-    const index = from.lastIndexOf(entry);
-    if (index >= 0) from.splice(index, 1);
-    to.push(entry);
+    if (direction === "undo") {
+      const index = this.redoStack.lastIndexOf(entry);
+      if (index >= 0) this.redoStack.splice(index, 1);
+      this.pushUndo(entry, false);
+    } else {
+      for (let i = this.undoStack.length - 1; i >= this.undoHead; i -= 1) {
+        if (this.undoStack[i] === entry) {
+          this.undoStack.splice(i, 1);
+          if (this.undoHead === this.undoStack.length) {
+            this.undoStack.length = 0;
+            this.undoHead = 0;
+          }
+          break;
+        }
+      }
+      this.redoStack.push(entry);
+    }
     this.emit();
   }
 
@@ -146,7 +188,7 @@ export class AppearanceHistory {
   /** Drops every Redo step (a change came after the undo). */
   clearRedo(): void {
     if (this.redoStack.length === 0) return;
-    this.redoStack = [];
+    this.redoStack.length = 0;
     this.emit();
   }
 
@@ -157,11 +199,21 @@ export class AppearanceHistory {
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   }
 
   private emit(): void {
     this.version += 1;
-    for (const listener of this.listeners) listener();
+    if (this.listeners.size === 0) return;
+    if (this.listeners.size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    if (this.listenersSnapshot === null) this.listenersSnapshot = Array.from(this.listeners);
+    const snapshot = this.listenersSnapshot;
+    for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
   }
 }

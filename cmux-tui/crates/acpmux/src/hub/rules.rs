@@ -40,43 +40,65 @@ pub fn validate(rules: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// The tokens a request can be matched on.
-pub fn tokens(request: &Value) -> Vec<String> {
-    let tc = request.get("toolCall").cloned().unwrap_or(Value::Null);
-    let mut out = Vec::new();
+/// Borrowed raw tokens from `request.toolCall` without cloning the toolCall JSON object.
+fn raw_tokens(request: &Value) -> Vec<&str> {
+    let Some(tc) = request.get("toolCall") else { return Vec::new() };
+    let mut out = Vec::with_capacity(6);
     if let Some(k) = tc.get("kind").and_then(Value::as_str) {
-        out.push(k.to_lowercase());
+        out.push(k);
     }
     if let Some(t) = tc.get("title").and_then(Value::as_str) {
         // A subagent's command is matched as it was written, not on the hook's mark line.
         let t = crate::bg_hook::without_subagent_mark(t);
-        out.push(t.to_lowercase());
+        out.push(t);
         let head = t.split(|c: char| c == ':' || c.is_whitespace()).next().unwrap_or("").trim();
         if !head.is_empty() {
-            out.push(head.to_lowercase());
+            out.push(head);
         }
     }
-    for key in ["name", "tool", "toolName"] {
-        if let Some(n) = tc.get("rawInput").and_then(|r| r.get(key)).and_then(Value::as_str) {
-            out.push(n.to_lowercase());
+    if let Some(raw) = tc.get("rawInput") {
+        for key in ["name", "tool", "toolName"] {
+            if let Some(n) = raw.get(key).and_then(Value::as_str) {
+                out.push(n);
+            }
         }
     }
     out
 }
 
-fn matches(list: Option<&Value>, toks: &[String]) -> bool {
+/// The tokens a request can be matched on.
+pub fn tokens(request: &Value) -> Vec<String> {
+    raw_tokens(request).into_iter().map(str::to_lowercase).collect()
+}
+
+fn token_matches(tok: &str, pat: &str) -> bool {
+    if tok.is_ascii() && pat.is_ascii() {
+        if tok.eq_ignore_ascii_case(pat) {
+            return true;
+        }
+        return pat.contains(' ')
+            && tok
+                .as_bytes()
+                .get(..pat.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(pat.as_bytes()));
+    }
+    let t = tok.to_lowercase();
+    let p = pat.to_lowercase();
+    t == p || (p.contains(' ') && t.starts_with(&p))
+}
+
+fn matches(list: Option<&Value>, toks: &[&str]) -> bool {
     let Some(arr) = list.and_then(Value::as_array) else { return false };
     arr.iter().filter_map(Value::as_str).any(|p| {
-        let p = p.to_lowercase();
         // A multi-word pattern also matches a title that starts with it,
         // so "rm -rf" catches "rm -rf /tmp/x".
-        p == "*" || toks.iter().any(|t| t == &p || (p.contains(' ') && t.starts_with(&p)))
+        p == "*" || toks.iter().any(|t| token_matches(t, p))
     })
 }
 
 /// Decide for one request, or None when no rule applies.
 pub fn decide(rules: &Value, request: &Value) -> Option<RuleDecision> {
-    let toks = tokens(request);
+    let toks = raw_tokens(request);
     if matches(rules.get("autoDeny"), &toks) {
         return Some(RuleDecision::Deny);
     }

@@ -8,7 +8,9 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Axis, EPSILON, Leaf, PaneKind, PaneNode, Rect, RowHeight, Split, TabSlot};
+use crate::model::{
+    Axis, EPSILON, Leaf, MAX_DEPTH, PaneKind, PaneNode, Rect, RowHeight, Split, TabSlot,
+};
 
 /// The split structure the daemon says exists. Leaves carry the kind, for panes the cache lacks.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -75,39 +77,134 @@ pub struct Applied {
     pub moved: Vec<Moved>,
 }
 
+/// Root-to-leaf child index path in a cached split tree (depth <= `MAX_DEPTH`).
+#[derive(Clone, Copy)]
+struct LeafPath {
+    steps: [usize; MAX_DEPTH],
+    len: usize,
+}
+
+impl LeafPath {
+    fn common_prefix_len(&self, other: &Self) -> usize {
+        let max = self.len.min(other.len);
+        let mut i = 0;
+        while i < max {
+            if self.steps.get(i) != other.steps.get(i) {
+                break;
+            }
+            i += 1;
+        }
+        i
+    }
+}
+
+struct CachedIndex<'a> {
+    list: Vec<&'a Leaf>,
+    leaves: HashMap<&'a str, &'a Leaf>,
+    paths: Option<HashMap<&'a str, LeafPath>>,
+}
+
+fn index_cached_tree(cached: &PaneNode) -> CachedIndex<'_> {
+    let mut list = Vec::new();
+    let mut leaves = HashMap::new();
+    let mut paths = HashMap::new();
+    let mut cur = [0usize; MAX_DEPTH];
+    let mut can_use_paths = true;
+
+    #[allow(clippy::too_many_arguments)]
+    fn walk<'a>(
+        node: &'a PaneNode,
+        depth: usize,
+        cur: &mut [usize; MAX_DEPTH],
+        list: &mut Vec<&'a Leaf>,
+        leaves: &mut HashMap<&'a str, &'a Leaf>,
+        paths: &mut HashMap<&'a str, LeafPath>,
+        can_use_paths: &mut bool,
+    ) {
+        match node {
+            PaneNode::Leaf(l) => {
+                list.push(l);
+                if leaves.insert(l.pane_id.as_str(), l).is_some() {
+                    *can_use_paths = false;
+                }
+                if *can_use_paths {
+                    if depth <= MAX_DEPTH {
+                        paths.insert(l.pane_id.as_str(), LeafPath { steps: *cur, len: depth });
+                    } else {
+                        *can_use_paths = false;
+                    }
+                }
+            }
+            PaneNode::Split(s) => {
+                for (idx, child) in s.children.iter().enumerate() {
+                    if let Some(slot) = cur.get_mut(depth) {
+                        *slot = idx;
+                    } else {
+                        *can_use_paths = false;
+                    }
+                    walk(child, depth + 1, cur, list, leaves, paths, can_use_paths);
+                }
+            }
+        }
+    }
+
+    walk(cached, 0, &mut cur, &mut list, &mut leaves, &mut paths, &mut can_use_paths);
+    CachedIndex { list, leaves, paths: can_use_paths.then_some(paths) }
+}
+
+fn visit_live_leaves<'a>(n: &'a LiveNode, f: &mut impl FnMut(&'a str)) {
+    match n {
+        LiveNode::Leaf { pane_id, .. } => f(pane_id.as_str()),
+        LiveNode::Split { children, .. } => {
+            for c in children {
+                visit_live_leaves(c, f);
+            }
+        }
+    }
+}
+
 /// Fits `cached` to `live`; see the module comment for the rule.
 pub fn reconcile(cached: &PaneNode, live: &LiveTree) -> Applied {
-    let cached_leaves: HashMap<&str, &Leaf> =
-        cached.leaves().into_iter().map(|l| (l.pane_id.as_str(), l)).collect();
-    let root = live.root.clone().unwrap_or_else(|| derived_live(cached, &live.panes));
+    let CachedIndex { list: cached_list, leaves: cached_leaves, paths } = index_cached_tree(cached);
+    let derived;
+    let root = match &live.root {
+        Some(r) => r,
+        None => {
+            derived = derived_live(cached, &live.panes);
+            &derived
+        }
+    };
     let slot = live.bounds.or_else(|| cached.bounds()).unwrap_or_default();
-    let mut ctx =
-        Ctx { cached, leaves: &cached_leaves, divider: live.divider, restructured: Vec::new() };
-    let node = ctx.build(&root, slot);
+    let mut ctx = Ctx {
+        cached,
+        leaves: &cached_leaves,
+        paths: paths.as_ref(),
+        divider: live.divider,
+        restructured: Vec::new(),
+    };
+    let node = ctx.build(root, slot);
 
-    let live_ids: HashSet<String> = live_leaf_ids(&root).into_iter().collect();
-    let removed: Vec<String> = cached
-        .leaves()
+    let mut live_ids: HashSet<&str> = HashSet::with_capacity(cached_list.len());
+    let mut added: Vec<String> = Vec::new();
+    visit_live_leaves(root, &mut |id| {
+        live_ids.insert(id);
+        if !cached_leaves.contains_key(id) {
+            added.push(id.to_owned());
+        }
+    });
+    let removed: Vec<String> = cached_list
         .iter()
+        .filter(|l| !live_ids.contains(l.pane_id.as_str()))
         .map(|l| l.pane_id.clone())
-        .filter(|id| !live_ids.contains(id))
         .collect();
-    let added: Vec<String> = live_leaf_ids(&root)
-        .into_iter()
-        .filter(|id| !cached_leaves.contains_key(id.as_str()))
-        .collect();
-    let moved: Vec<Moved> = node
-        .leaves()
-        .iter()
-        .filter_map(|l| {
-            let c = cached_leaves.get(l.pane_id.as_str())?;
-            (c.frame != l.frame).then(|| Moved {
-                pane_id: l.pane_id.clone(),
-                from: c.frame,
-                to: l.frame,
-            })
-        })
-        .collect();
+    let mut moved: Vec<Moved> = Vec::new();
+    node.visit_leaves(&mut |l| {
+        if let Some(c) = cached_leaves.get(l.pane_id.as_str())
+            && c.frame != l.frame
+        {
+            moved.push(Moved { pane_id: l.pane_id.clone(), from: c.frame, to: l.frame });
+        }
+    });
     let mut transitions = Vec::new();
     for (kind, panes) in [
         (TransitionKind::Removed, removed),
@@ -119,13 +216,6 @@ pub fn reconcile(cached: &PaneNode, live: &LiveTree) -> Applied {
         }
     }
     Applied { node, transitions, moved }
-}
-
-fn live_leaf_ids(n: &LiveNode) -> Vec<String> {
-    match n {
-        LiveNode::Leaf { pane_id, .. } => vec![pane_id.clone()],
-        LiveNode::Split { children, .. } => children.iter().flat_map(live_leaf_ids).collect(),
-    }
 }
 
 /// The cached structure pruned to `panes` (a split left with one child becomes that child), with
@@ -148,7 +238,10 @@ pub fn derived_live(cached: &PaneNode, panes: &[String]) -> LiveNode {
             }
         }
     }
-    let cached_ids: HashSet<&str> = cached.leaves().iter().map(|l| l.pane_id.as_str()).collect();
+    let mut cached_ids: HashSet<&str> = HashSet::new();
+    cached.visit_leaves(&mut |l| {
+        cached_ids.insert(l.pane_id.as_str());
+    });
     let new: Vec<LiveNode> = panes
         .iter()
         .filter(|id| !cached_ids.contains(id.as_str()))
@@ -166,24 +259,23 @@ pub fn derived_live(cached: &PaneNode, panes: &[String]) -> LiveNode {
             .unwrap_or(LiveNode::Split { axis: Axis::Horizontal, children: Vec::new() }),
         None => LiveNode::Split { axis: Axis::Horizontal, children: new },
         Some(mut r) => {
-            fn last_leaf(n: &mut LiveNode) -> &mut LiveNode {
-                let has_children =
-                    matches!(n, LiveNode::Split { children, .. } if !children.is_empty());
-                if !has_children {
-                    return n;
+            fn split_last_leaf(n: &mut LiveNode, new: Vec<LiveNode>) {
+                if let LiveNode::Split { children, .. } = n
+                    && let Some(tail) = children.last_mut()
+                {
+                    split_last_leaf(tail, new);
+                    return;
                 }
-                let LiveNode::Split { children, .. } = n else { return n };
-                let last = children.len() - 1;
-                last_leaf(&mut children[last])
+                let old = std::mem::replace(
+                    n,
+                    LiveNode::Split { axis: Axis::Horizontal, children: Vec::new() },
+                );
+                let mut children = Vec::with_capacity(1 + new.len());
+                children.push(old);
+                children.extend(new);
+                *n = LiveNode::Split { axis: Axis::Horizontal, children };
             }
-            let target = last_leaf(&mut r);
-            let old = std::mem::replace(
-                target,
-                LiveNode::Split { axis: Axis::Horizontal, children: Vec::new() },
-            );
-            let mut children = vec![old];
-            children.extend(new);
-            *target = LiveNode::Split { axis: Axis::Horizontal, children };
+            split_last_leaf(&mut r, new);
             r
         }
     }
@@ -192,6 +284,7 @@ pub fn derived_live(cached: &PaneNode, panes: &[String]) -> LiveNode {
 struct Ctx<'a> {
     cached: &'a PaneNode,
     leaves: &'a HashMap<&'a str, &'a Leaf>,
+    paths: Option<&'a HashMap<&'a str, LeafPath>>,
     divider: f64,
     restructured: Vec<String>,
 }
@@ -243,11 +336,14 @@ impl Ctx<'_> {
                 let (spans, fractions) = match self.matched_spans(*axis, children, slot) {
                     Some(r) => r,
                     None => {
-                        let survivors: Vec<String> = children
-                            .iter()
-                            .flat_map(live_leaf_ids)
-                            .filter(|id| self.leaves.contains_key(id.as_str()))
-                            .collect();
+                        let mut survivors = Vec::new();
+                        for child in children {
+                            visit_live_leaves(child, &mut |id| {
+                                if self.leaves.contains_key(id) {
+                                    survivors.push(id.to_owned());
+                                }
+                            });
+                        }
                         if survivors.len() > 1 {
                             self.restructured.extend(survivors);
                         }
@@ -266,6 +362,80 @@ impl Ctx<'_> {
         }
     }
 
+    /// Resolves the deepest cached split holding all `survivors` and maps each live child with
+    /// survivors to a strictly increasing cached child index. Uses precomputed root-to-leaf LCP
+    /// paths in O(total_survivors) for well-formed trees.
+    fn resolve_split_mapping<'b>(
+        &'b self,
+        axis: Axis,
+        survivors: &[Vec<&str>],
+    ) -> Option<(&'b Split, Vec<(usize, usize)>)> {
+        if let Some(paths) = self.paths {
+            let mut lcp: Option<LeafPath> = None;
+            for group in survivors {
+                for &id in group {
+                    let p = paths.get(id)?;
+                    lcp = Some(match lcp {
+                        None => *p,
+                        Some(mut cur) => {
+                            cur.len = cur.common_prefix_len(p);
+                            cur
+                        }
+                    });
+                }
+            }
+            let lcp = lcp?;
+            let mut node = self.cached;
+            for &step in lcp.steps.get(..lcp.len)? {
+                let PaneNode::Split(s) = node else { return None };
+                node = s.children.get(step)?;
+            }
+            let PaneNode::Split(split) = node else { return None };
+            if split.axis != axis {
+                return None;
+            }
+            let depth = lcp.len;
+            let mut anchors = Vec::with_capacity(survivors.len());
+            let mut last: Option<usize> = None;
+            for (i, group) in survivors.iter().enumerate() {
+                let Some(&first) = group.first() else { continue };
+                let j = *paths.get(first)?.steps.get(depth)?;
+                if last.is_some_and(|p| j <= p) {
+                    return None;
+                }
+                for &id in group.get(1..).unwrap_or_default() {
+                    if paths.get(id)?.steps.get(depth).copied() != Some(j) {
+                        return None;
+                    }
+                }
+                last = Some(j);
+                anchors.push((i, j));
+            }
+            return Some((split, anchors));
+        }
+        // Fallback when `cached` has duplicate pane ids or exceeds `MAX_DEPTH`.
+        let all: HashSet<&str> = survivors.iter().flatten().copied().collect();
+        let PaneNode::Split(split) = lowest_holding(self.cached, &all)? else { return None };
+        if split.axis != axis {
+            return None;
+        }
+        let mut anchors = Vec::with_capacity(survivors.len());
+        let mut last: Option<usize> = None;
+        for (i, group) in survivors.iter().enumerate() {
+            let Some(&first) = group.first() else { continue };
+            let j = split.children.iter().position(|c| c.any_leaf(&mut |l| l.pane_id == first))?;
+            let inside = split.children.get(j)?;
+            if !group.iter().all(|&id| inside.any_leaf(&mut |l| l.pane_id == id))
+                || last.is_some_and(|p| j <= p)
+            {
+                return None;
+            }
+            last = Some(j);
+            anchors.push((i, j));
+        }
+        Some((split, anchors))
+    }
+
     /// The live children's spans from the cached split they came from, or None when there is
     /// none to follow (no survivors, a different axis, a reordering).
     fn matched_spans(
@@ -274,71 +444,55 @@ impl Ctx<'_> {
         children: &[LiveNode],
         slot: Rect,
     ) -> Option<(Vec<Span>, Vec<f64>)> {
-        let survivors: Vec<Vec<String>> = children
-            .iter()
-            .map(|c| {
-                live_leaf_ids(c)
-                    .into_iter()
-                    .filter(|id| self.leaves.contains_key(id.as_str()))
-                    .collect()
-            })
-            .collect();
-        let all: HashSet<&str> = survivors.iter().flatten().map(String::as_str).collect();
-        if survivors.iter().filter(|s| !s.is_empty()).count() < 2 {
+        let mut survivors: Vec<Vec<&str>> = Vec::with_capacity(children.len());
+        let mut non_empty = 0usize;
+        for c in children {
+            let mut group = Vec::new();
+            visit_live_leaves(c, &mut |id| {
+                if self.leaves.contains_key(id) {
+                    group.push(id);
+                }
+            });
+            if !group.is_empty() {
+                non_empty += 1;
+            }
+            survivors.push(group);
+        }
+        if non_empty < 2 {
             return None;
         }
-        let PaneNode::Split(split) = lowest_holding(self.cached, &all)? else { return None };
-        if split.axis != axis {
-            return None;
-        }
-        // Each live child with survivors maps into one cached child; increasing, distinct.
-        let mut mapped: Vec<Option<usize>> = Vec::with_capacity(children.len());
-        let mut last: Option<usize> = None;
-        for s in &survivors {
-            if s.is_empty() {
-                mapped.push(None);
-                continue;
-            }
-            let j =
-                split.children.iter().position(|c| c.leaves().iter().any(|l| l.pane_id == s[0]))?;
-            let inside = &split.children[j];
-            if !s.iter().all(|id| inside.leaves().iter().any(|l| &l.pane_id == id))
-                || last.is_some_and(|p| j <= p)
-            {
-                return None;
-            }
-            last = Some(j);
-            mapped.push(Some(j));
-        }
+        let (split, anchors) = self.resolve_split_mapping(axis, &survivors)?;
         let slots: Vec<Span> =
             split.children.iter().map(|c| span(&c.bounds().unwrap_or_default(), axis)).collect();
-        let gap =
-            if slots.len() >= 2 { (slots[1].lo - slots[0].hi).max(0.0) } else { self.divider };
+        let gap = match slots.as_slice() {
+            [first, second, ..] => (second.lo - first.hi).max(0.0),
+            _ => self.divider,
+        };
         let whole = span(&slot, axis);
-        let anchors: Vec<(usize, usize)> =
-            mapped.iter().enumerate().filter_map(|(i, j)| j.map(|j| (i, j))).collect();
         // Each surviving child's span: from its cached start (the first: the slot's start) to just
         // before the next survivor's cached start (the last: the slot's end). Vanished cached
         // children between them are absorbed by the survivor before them.
         let mut spans = vec![Span { lo: 0.0, hi: 0.0 }; children.len()];
         for (k, &(i, j)) in anchors.iter().enumerate() {
-            let lo = if k == 0 { whole.lo } else { slots[j].lo };
+            let lo = if k == 0 { whole.lo } else { slots.get(j)?.lo };
             let hi = match anchors.get(k + 1) {
-                Some(&(_, next)) => slots[next - 1].hi,
+                Some(&(_, next)) => slots.get(next.checked_sub(1)?)?.hi,
                 None => whole.hi,
             };
             // New children before the next survivor (or before the first) share this span.
             let group_start = if k == 0 { 0 } else { i };
             let group_end = anchors.get(k + 1).map_or(children.len(), |&(ni, _)| ni);
-            let parts = even(Span { lo, hi }, group_end - group_start, gap);
+            let parts = even(Span { lo, hi }, group_end.saturating_sub(group_start), gap);
             for (offset, s) in parts.into_iter().enumerate() {
-                spans[group_start + offset] = s;
+                if let Some(dst) = spans.get_mut(group_start.saturating_add(offset)) {
+                    *dst = s;
+                }
             }
         }
         let unchanged = children.len() == split.children.len()
             && anchors.iter().all(|&(i, j)| i == j)
-            && span(&split.children[0].bounds().unwrap_or_default(), axis).lo == whole.lo
-            && (slots[slots.len() - 1].hi - whole.hi).abs() < EPSILON;
+            && slots.first().is_some_and(|first| first.lo == whole.lo)
+            && slots.last().is_some_and(|last| (last.hi - whole.hi).abs() < EPSILON);
         let fractions = if unchanged {
             split.fractions.clone()
         } else {
@@ -374,10 +528,13 @@ fn even(s: Span, n: usize, gap: f64) -> Vec<Span> {
         .collect()
 }
 
-/// The deepest cached node whose leaves include every id in `ids`.
+/// The deepest cached node whose leaves include every id in `ids` (fallback for malformed trees).
 fn lowest_holding<'a>(n: &'a PaneNode, ids: &HashSet<&str>) -> Option<&'a PaneNode> {
     let holds = |n: &PaneNode| {
-        let have: HashSet<&str> = n.leaves().iter().map(|l| l.pane_id.as_str()).collect();
+        let mut have = HashSet::new();
+        n.visit_leaves(&mut |l| {
+            have.insert(l.pane_id.as_str());
+        });
         ids.iter().all(|id| have.contains(id))
     };
     if !holds(n) {
@@ -425,8 +582,14 @@ pub struct StripApplied {
 /// while nothing before them changed; a gap a closed tab left closes and a new tab takes
 /// `default_width` at its place.
 pub fn reconcile_strip(cached: &[TabSlot], live: &[String], default_width: f64) -> StripApplied {
-    let by_id: HashMap<&str, &TabSlot> = cached.iter().map(|t| (t.id.as_str(), t)).collect();
-    let gap = cached.windows(2).next().map_or(0.0, |w| (w[1].x - w[0].x - w[0].width).max(0.0));
+    let mut by_id: HashMap<&str, &TabSlot> = HashMap::with_capacity(cached.len());
+    for t in cached {
+        by_id.insert(t.id.as_str(), t);
+    }
+    let gap = match cached {
+        [first, second, ..] => (second.x - first.x - first.width).max(0.0),
+        _ => 0.0,
+    };
     let mut x = cached.first().map_or(0.0, |t| t.x);
     let mut tabs = Vec::with_capacity(live.len());
     let mut changes = Vec::new();
@@ -459,15 +622,20 @@ pub fn reconcile_strip(cached: &[TabSlot], live: &[String], default_width: f64) 
         x = slot.x + slot.width + gap;
         tabs.push(slot);
     }
-    let live_set: HashSet<&str> = live.iter().map(String::as_str).collect();
-    for c in cached.iter().filter(|c| !live_set.contains(c.id.as_str())) {
-        changes.push(StripChange {
-            id: c.id.clone(),
-            kind: ChangeKind::Removed,
-            from_x: Some(c.x),
-            to_x: None,
-            width: c.width,
-        });
+    if !cached.is_empty() {
+        let mut live_set: HashSet<&str> = HashSet::with_capacity(live.len());
+        for id in live {
+            live_set.insert(id.as_str());
+        }
+        for c in cached.iter().filter(|c| !live_set.contains(c.id.as_str())) {
+            changes.push(StripChange {
+                id: c.id.clone(),
+                kind: ChangeKind::Removed,
+                from_x: Some(c.x),
+                to_x: None,
+                width: c.width,
+            });
+        }
     }
     StripApplied { tabs, changes }
 }
@@ -482,23 +650,33 @@ pub struct RowsApplied {
 /// Sidebar rows for `live` ids in order: surviving rows keep their measured height, new rows
 /// take `default_height` until measured.
 pub fn reconcile_rows(cached: &[RowHeight], live: &[String], default_height: f64) -> RowsApplied {
-    let by_id: HashMap<&str, f64> = cached.iter().map(|r| (r.id.as_str(), r.height)).collect();
-    let live_set: HashSet<&str> = live.iter().map(String::as_str).collect();
-    RowsApplied {
-        rows: live
-            .iter()
-            .map(|id| RowHeight {
-                id: id.clone(),
-                height: by_id.get(id.as_str()).copied().unwrap_or(default_height),
-            })
-            .collect(),
-        added: live.iter().filter(|id| !by_id.contains_key(id.as_str())).cloned().collect(),
-        removed: cached
-            .iter()
-            .filter(|r| !live_set.contains(r.id.as_str()))
-            .map(|r| r.id.clone())
-            .collect(),
+    let mut by_id: HashMap<&str, f64> = HashMap::with_capacity(cached.len());
+    for r in cached {
+        by_id.insert(r.id.as_str(), r.height);
     }
+    let mut rows = Vec::with_capacity(live.len());
+    let mut added = Vec::new();
+    let mut live_set: HashSet<&str> =
+        if cached.is_empty() { HashSet::new() } else { HashSet::with_capacity(live.len()) };
+    for id in live {
+        if !cached.is_empty() {
+            live_set.insert(id.as_str());
+        }
+        let height = match by_id.get(id.as_str()).copied() {
+            Some(h) => h,
+            None => {
+                added.push(id.clone());
+                default_height
+            }
+        };
+        rows.push(RowHeight { id: id.clone(), height });
+    }
+    let removed = if cached.is_empty() {
+        Vec::new()
+    } else {
+        cached.iter().filter(|r| !live_set.contains(r.id.as_str())).map(|r| r.id.clone()).collect()
+    };
+    RowsApplied { rows, added, removed }
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -527,24 +705,34 @@ pub fn shift_score(before: &[IdRect], after: &[IdRect], viewport: &Rect) -> f64 
     if diagonal <= 0.0 || area <= 0.0 {
         return 0.0;
     }
-    let after: HashMap<&str, Rect> = after.iter().map(|r| (r.id.as_str(), r.rect())).collect();
-    before
-        .iter()
-        .filter_map(|b| Some((b.rect(), *after.get(b.id.as_str())?)))
-        .map(|(a, b)| {
-            let corner =
-                |x0: f64, y0: f64, x1: f64, y1: f64| ((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt();
-            let moved =
-                corner(a.x, a.y, b.x, b.y).max(corner(a.max_x(), a.max_y(), b.max_x(), b.max_y()));
-            if moved == 0.0 {
-                return 0.0;
-            }
-            let union = (a.intersection_area(viewport) + b.intersection_area(viewport)
-                - clip_overlap(&a, &b, viewport))
-            .max(0.0);
-            (moved / diagonal) * (union / area)
-        })
-        .sum()
+    let mut after_map: HashMap<&str, Rect> = HashMap::with_capacity(after.len());
+    for r in after {
+        after_map.insert(r.id.as_str(), r.rect());
+    }
+    let mut total = 0.0;
+    for b in before {
+        let Some(&after_rect) = after_map.get(b.id.as_str()) else { continue };
+        let a = b.rect();
+        if a == after_rect {
+            continue;
+        }
+        let corner =
+            |x0: f64, y0: f64, x1: f64, y1: f64| ((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt();
+        let moved = corner(a.x, a.y, after_rect.x, after_rect.y).max(corner(
+            a.max_x(),
+            a.max_y(),
+            after_rect.max_x(),
+            after_rect.max_y(),
+        ));
+        if moved == 0.0 {
+            continue;
+        }
+        let union = (a.intersection_area(viewport) + after_rect.intersection_area(viewport)
+            - clip_overlap(&a, &after_rect, viewport))
+        .max(0.0);
+        total += (moved / diagonal) * (union / area);
+    }
+    total
 }
 
 fn clip_overlap(a: &Rect, b: &Rect, viewport: &Rect) -> f64 {

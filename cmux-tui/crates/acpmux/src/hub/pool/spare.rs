@@ -118,10 +118,36 @@ pub(super) fn home_shapes(
     }
 }
 
-/// The remembered shapes still recent at `now_ms`.
+/// Whether `cwd` lives inside an ephemeral system temp folder (`/tmp`, `/private/tmp`,
+/// `/var/tmp`, macOS `/var/folders/.../T`, or `std::env::temp_dir()`). Remembering ephemeral
+/// test/scratch directories in `pool-spares.json` spawns spares for one-off test harnesses and
+/// drives pool RSS-cap evictions of the person's real harnesses.
+pub(super) fn is_ephemeral_cwd(cwd: &Path) -> bool {
+    let temp = std::env::temp_dir();
+    if cwd == temp || cwd.starts_with(&temp) {
+        return true;
+    }
+    let s = cwd.to_string_lossy();
+    let matches_prefix = |p: &str| s == p || s.strip_prefix(p).is_some_and(|r| r.starts_with('/'));
+    if matches_prefix("/tmp")
+        || matches_prefix("/private/tmp")
+        || matches_prefix("/var/tmp")
+        || matches_prefix("/private/var/tmp")
+    {
+        return true;
+    }
+    let var_folders =
+        s.strip_prefix("/private/var/folders/").or_else(|| s.strip_prefix("/var/folders/"));
+    var_folders.is_some_and(|rest| rest.contains("/T/") || rest.ends_with("/T"))
+}
+
+/// The remembered shapes still recent at `now_ms` and not pointing at ephemeral temp directories.
 pub(super) fn recent(list: &[Remembered], now_ms: u64) -> Vec<Remembered> {
     let window = u64::try_from(RECENT.as_millis()).unwrap_or(u64::MAX);
-    list.iter().filter(|r| now_ms.saturating_sub(r.used_at_ms) <= window).cloned().collect()
+    list.iter()
+        .filter(|r| now_ms.saturating_sub(r.used_at_ms) <= window && !is_ephemeral_cwd(&r.cwd))
+        .cloned()
+        .collect()
 }
 
 /// The recent remembered shapes at `now_ms` whose harness has no spare (`has_spare`): warming
@@ -181,6 +207,7 @@ impl Hub {
             let list = g.get_or_insert_with(|| read_file(&file_path()));
             let before = list.clone();
             change(list);
+            list.retain(|r| !is_ephemeral_cwd(&r.cwd));
             (list.clone(), *list != before)
         };
         if changed && let Err(e) = write_file(&file_path(), list.clone()) {
@@ -199,6 +226,11 @@ impl Hub {
         cwd: PathBuf,
         model: Option<String>,
     ) {
+        // Never pooled (`pool_want_checked`), so never remembered: a remembered harness with no
+        // spare is asked for again and again.
+        if harness == crate::ollama::PROFILE || is_ephemeral_cwd(&cwd) {
+            return;
+        }
         let hub = self.clone();
         let entry =
             Remembered { harness: harness.to_owned(), preset, cwd, model, used_at_ms: now_ms() };
@@ -326,7 +358,7 @@ impl Hub {
             // A harness whose model probe failed here (not signed in on this machine) would
             // only start, take a core and fail "Authentication required". One being retried
             // (checking) is skipped too, as the base skipped it on its first failure.
-            if self.probe_bars_a_spare(&harness) {
+            if harness == crate::ollama::PROFILE || self.probe_bars_a_spare(&harness) {
                 tracing::debug!(%harness, "no personal spare: its model probe failed here");
                 continue;
             }

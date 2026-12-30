@@ -77,3 +77,26 @@ fn a_bigger_state_replacement_still_goes_in() {
     // A new stream is still held to the bound.
     assert_eq!(s.offer(Class::State, 3, 1, "c v1"), Offer::Refused("c v1"));
 }
+
+#[test]
+fn latest_wins_spills_past_inline_limit_and_keeps_fifo_order() {
+    let mut s = Scheduler::new([1024, 10_000, 1024, 1024]);
+    for stream in 0..24_u64 {
+        assert_eq!(s.offer(Class::State, stream, 10, stream), Offer::Queued);
+    }
+    assert_eq!(s.queued_bytes(Class::State), 240);
+    for stream in [0_u64, 7, 8, 15, 23] {
+        assert_eq!(s.offer(Class::State, stream, 25, stream + 100), Offer::Replaced(stream));
+    }
+    assert_eq!(s.queued_bytes(Class::State), 240 + 5 * 15);
+    let mut out = Vec::new();
+    while let Some((class, val)) = s.pop() {
+        assert_eq!(class, Class::State);
+        out.push(val);
+    }
+    assert!(s.is_empty());
+    assert_eq!(s.queued_bytes(Class::State), 0);
+    let expected: Vec<u64> =
+        (0..24_u64).map(|i| if matches!(i, 0 | 7 | 8 | 15 | 23) { i + 100 } else { i }).collect();
+    assert_eq!(out, expected);
+}

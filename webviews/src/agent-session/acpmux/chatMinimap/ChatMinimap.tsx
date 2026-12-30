@@ -6,6 +6,7 @@
 // it do anything when a reply is streaming"): the rows above the reply draw once, the reply's place is
 // a placeholder with a shimmer (chatMinimap.css), and it draws once when the reply ends. The box then
 // moves only for the person's own scrolling, never for the transcript following the reply. Every listener, observer and timer goes on unmount.
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import React, { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { layoutGeometry, transcriptColumn, type AcpmuxRow, type TranscriptLayout } from "../model";
@@ -81,21 +82,58 @@ function ChatMinimapOn(props: Props) {
 }
 
 /// Only the visible map owns the row projection and its retained history.
+type HoldBox = { top: number; height: number };
+
+class StreamingRowTracker {
+  private last: { rows: readonly AcpmuxRow[]; index: number } | undefined;
+  private held: { streaming: number; track: number; box: HoldBox } | undefined;
+
+  read(rows: readonly AcpmuxRow[], change: Props["change"]): number {
+    const index = streamingRow(rows, this.last, change);
+    this.last = { rows, index };
+    return index;
+  }
+
+  /// Computes the streaming placeholder's box once from the current commit's layout when a reply
+  /// starts streaming (or track height changes), returning a stable object reference on subsequent
+  /// streaming tokens so memoized `Minimap` does not re-render per token.
+  holdFor(streaming: number, track: number, layout: Props["layout"]): HoldBox | undefined {
+    if (streaming < 0) {
+      this.held = undefined;
+      return undefined;
+    }
+    if (this.held && this.held.streaming === streaming && this.held.track === track) {
+      return this.held.box;
+    }
+    const scale = minimapScale(layout.totalHeight, track);
+    const geometry = layoutGeometry(layout);
+    const from = streaming < geometry.count ? geometry.topAt(streaming) : layout.totalHeight;
+    const top = Math.min(track - MIN_PLACEHOLDER, (from + THREAD_PADDING_TOP) * scale);
+    const height = Math.min(track - top, Math.max(MIN_PLACEHOLDER, geometry.heightAt(streaming) * scale));
+    const box = { top, height };
+    this.held = { streaming, track, box };
+    return box;
+  }
+}
+
 function VisibleChatMinimap({ props, track, width }: { props: Props; track: number; width: number }) {
   // The rows reach the map through a ref: a token renders nothing in it.
-  const source = useRef<Source>({ rows: props.rows, layout: props.layout });
-  source.current = { rows: props.rows, layout: props.layout };
-  const changed = useRef<(() => void) | undefined>(undefined);
   const { rows, layout } = props;
+  const source = useRef<Source>({ rows, layout });
+  const changed = useRef<(() => void) | undefined>(undefined);
+  useLayoutEffect(() => {
+    source.current = { rows, layout };
+  }, [rows, layout]);
   useEffect(() => changed.current?.(), [rows, layout]);
-  const found = useRef<{ rows: readonly AcpmuxRow[]; index: number } | undefined>(undefined);
-  const streaming = streamingRow(rows, found.current, props.change);
-  found.current = { rows, index: streaming };
+  const [streamingTracker] = useState(() => new StreamingRowTracker());
+  const streaming = streamingTracker.read(rows, props.change);
+  const hold = streamingTracker.holdFor(streaming, track, layout);
   return (
     <Minimap
       source={source}
       changed={changed}
       streaming={streaming}
+      hold={hold}
       scroller={props.scroller}
       viewportHeight={props.viewportHeight}
       track={track}
@@ -114,6 +152,7 @@ const Minimap = memo(function Minimap({
   source,
   changed,
   streaming,
+  hold,
   scroller,
   viewportHeight,
   track,
@@ -122,6 +161,7 @@ const Minimap = memo(function Minimap({
   source: React.RefObject<Source>;
   changed: React.RefObject<(() => void) | undefined>;
   streaming: number;
+  hold: HoldBox | undefined;
   scroller: React.RefObject<HTMLElement | null>;
   viewportHeight: number;
   track: number;
@@ -140,19 +180,17 @@ const Minimap = memo(function Minimap({
   useEffect(() => {
     const node = scroller.current;
     if (!node) return;
-    const given = !node.id;
-    if (given) node.id = ownId;
-    setControls(node.id);
-    return () => {
-      if (given && node.id === ownId) node.removeAttribute("id");
-    };
+    const { id, cleanup } = ensureScrollerId(node, ownId);
+    setControls(id);
+    return cleanup;
   }, [scroller, ownId]);
   const [dragging, setDragging] = useState(false);
   /// The placeholder over the streaming reply: its place on the map, set once per stream.
   const [look] = useState(placeholderLook);
-  const [hold, setHold] = useState<{ top: number; height: number } | undefined>(undefined);
   const live = useRef({ viewportHeight, track, streaming, width });
-  live.current = { viewportHeight, track, streaming, width };
+  useLayoutEffect(() => {
+    live.current = { viewportHeight, track, streaming, width };
+  }, [viewportHeight, track, streaming, width]);
   // What is drawn; `atLatest`: while a reply streams, whether the view box was last put at the end.
   // prettier-ignore
   const drawn = useRef({
@@ -160,9 +198,22 @@ const Minimap = memo(function Minimap({
     painted: undefined as Source | undefined, boxHeight: "", transform: "", ariaValueNow: "0", scrolledAt: -Infinity, atLatest: false, box: { top: 0, height: 0 }, boxScrolled: false,
   });
   type Timer = ReturnType<typeof setTimeout> | 0;
-  const pending = useRef({ frame: 0, timer: 0 as Timer, post: 0 as Timer, sized: false });
+  const pending = useRef({ frame: 0, timer: 0 as Timer, post: 0 as Timer, sized: false, deferred: false });
 
   // The view box follows the scroll by transform alone, written only when its rounded value changes.
+  /// The control's value: the share of the scroller's own range scrolled, written when it changes.
+  const [placeValue] = useState(() => (scrollTop?: number) => {
+    const node = scroller.current;
+    const owner = control.current;
+    if (!node || !owner) return;
+    const range = node.scrollHeight - node.clientHeight;
+    const top = scrollTop ?? layoutScrollTop(node);
+    const now = String(range > 0 ? Math.round((100 * Math.min(range, Math.max(0, top))) / range) : 0);
+    if (drawn.current.ariaValueNow !== now) {
+      drawn.current.ariaValueNow = now;
+      owner.setAttribute("aria-valuenow", now);
+    }
+  });
   const [placeView] = useState(() => () => {
     const node = scroller.current;
     const box = view.current;
@@ -178,115 +229,117 @@ const Minimap = memo(function Minimap({
     if (drawn.current.boxHeight !== boxHeight) box.style.height = drawn.current.boxHeight = boxHeight;
     placeValue(top);
   });
-  /// The control's value: the share of the scroller's own range scrolled, written when it changes.
-  const [placeValue] = useState(() => (scrollTop?: number) => {
-    const node = scroller.current;
-    const owner = control.current;
-    if (!node || !owner) return;
-    const range = node.scrollHeight - node.clientHeight;
-    const top = scrollTop ?? layoutScrollTop(node);
-    const now = String(range > 0 ? Math.round((100 * Math.min(range, Math.max(0, top))) / range) : 0);
-    if (drawn.current.ariaValueNow !== now) {
-      drawn.current.ariaValueNow = now;
-      owner.setAttribute("aria-valuenow", now);
-    }
-  });
   /// While a reply streams, the rows' changes move nothing on the map, but the range grows under the
   /// reader: the value follows in the box's own frame (set by the scroll effect below).
   const valueFrame = useRef<() => void>(() => {});
 
-  const [draw] = useState(() => () => {
-    const state = pending.current;
-    state.post = 0;
-    const node = canvas.current;
-    if (!node) return;
-    const record = drawn.current;
-    const now = performance.now();
-    const resting = now - record.scrolledAt;
-    if (!state.sized && resting < SCROLL_REST_MS && now - record.at < SCROLL_MAX_WAIT_MS) {
-      state.timer ||= setTimeout(() => {
-        state.timer = 0;
-        frameThenDraw();
-      }, SCROLL_REST_MS - resting);
-      return;
-    }
-    let whole = state.sized || !record.colors || !record.painted;
-    state.sized = false;
-    const { track: height, width } = live.current;
-    const dpr = window.devicePixelRatio || 1;
-    const pixelWidth = Math.round(width * dpr);
-    const pixelHeight = Math.round(height * dpr);
-    // Resizing the backing store clears it: only when the size or the screen's scale changed.
-    if (node.width !== pixelWidth || node.height !== pixelHeight) {
-      node.width = pixelWidth;
-      node.height = pixelHeight;
-      whole = true;
-    }
-    // While a reply streams, the picture stops above it: the rows before it (one draw when it starts,
-    // or a resize or new theme), never the reply as it grows.
-    const frozen = live.current.streaming;
-    const all = frozen >= 0 ? source.current.rows.slice(0, frozen) : source.current.rows;
-    const placed = source.current.layout;
-    const scale = minimapScale(placed.totalHeight, height);
-    const before = record.painted;
-    // Nothing changed: no paint.
-    const same = !whole && before && scale === record.scale && all.length === before.rows.length;
-    if (same && firstChangedRow(all, placed, before) >= all.length) return;
-    record.colors ??= readColors(node);
-    record.at = performance.now();
-    record.draws += 1;
-    const ctx = node.getContext("2d");
-    if (ctx)
-      paintMinimap(ctx, all, placed, {
-        width,
-        height,
-        dpr,
-        scale,
-        colors: record.colors,
+  const [schedule] = useState(() => {
+    const draw = () => {
+      const state = pending.current;
+      state.post = 0;
+      const node = canvas.current;
+      if (!node) return;
+      if (isPageHidden(node.ownerDocument)) {
+        state.deferred = true;
+        return;
+      }
+      const record = drawn.current;
+      const now = performance.now();
+      const resting = now - record.scrolledAt;
+      if (!state.sized && resting < SCROLL_REST_MS && now - record.at < SCROLL_MAX_WAIT_MS) {
+        if (!state.timer) {
+          state.timer = setTimeout(() => {
+            state.timer = 0;
+            frameThenDraw();
+          }, SCROLL_REST_MS - resting);
+        }
+        return;
+      }
+      let whole = state.sized || !record.colors || !record.painted;
+      state.sized = false;
+      const { track: height, width } = live.current;
+      const dpr = window.devicePixelRatio || 1;
+      const pixelWidth = Math.round(width * dpr);
+      const pixelHeight = Math.round(height * dpr);
+      // Resizing the backing store clears it: only when the size or the screen's scale changed.
+      if (node.width !== pixelWidth || node.height !== pixelHeight) {
+        node.width = pixelWidth;
+        node.height = pixelHeight;
+        whole = true;
+      }
+      // While a reply streams, the picture stops above it: the rows before it (one draw when it starts,
+      // or a resize or new theme), never the reply as it grows.
+      const frozen = live.current.streaming;
+      const all = frozen >= 0 ? source.current.rows.slice(0, frozen) : source.current.rows;
+      const placed = source.current.layout;
+      const scale = minimapScale(placed.totalHeight, height);
+      const before = record.painted;
+      // Nothing changed: no paint.
+      const same = !whole && before && scale === record.scale && all.length === before.rows.length;
+      if (same && firstChangedRow(all, placed, before) >= all.length) return;
+      if (!record.colors) record.colors = readColors(node);
+      record.at = performance.now();
+      record.draws += 1;
+      const ctx = node.getContext("2d");
+      if (ctx)
+        paintMinimap(ctx, all, placed, {
+          width,
+          height,
+          dpr,
+          scale,
+          colors: record.colors,
+        });
+      record.scale = scale;
+      record.painted = { rows: all, layout: placed };
+      // The draws so far (tests, bench/thread-minimap-frame-cost.bench.ts).
+      node.dataset.draws = String(record.draws);
+      placeView();
+    };
+    /// The draw, after the next frame's rendering: a task posted from its requestAnimationFrame.
+    const frameThenDraw = () => {
+      const state = pending.current;
+      if (state.frame || state.post) return;
+      state.frame = requestAnimationFrame(() => {
+        state.frame = 0;
+        state.post = setTimeout(draw, 0);
       });
-    record.scale = scale;
-    record.painted = { rows: all, layout: placed };
-    // The draws so far (tests, bench/thread-minimap-frame-cost.bench.ts).
-    node.dataset.draws = String(record.draws);
-    placeView();
-  });
-  /// The draw, after the next frame's rendering: a task posted from its requestAnimationFrame.
-  const [frameThenDraw] = useState(() => () => {
-    const state = pending.current;
-    if (state.frame || state.post) return;
-    state.frame = requestAnimationFrame(() => {
-      state.frame = 0;
-      state.post = setTimeout(draw, 0);
-    });
-  });
-  /// Draws after the next frame; `soon` (rows or colors changed) waits until REDRAW_MS after the last draw.
-  const [schedule] = useState(() => (soon: boolean) => {
-    const state = pending.current;
-    if (!soon) state.sized = true;
-    if (state.frame || state.post) return;
-    const wait = soon ? drawn.current.at + REDRAW_MS - performance.now() : 0;
-    if (wait > 0) {
-      state.timer ||= setTimeout(() => {
-        state.timer = 0;
-        frameThenDraw();
-      }, wait);
-      return;
-    }
-    if (state.timer) clearTimeout(state.timer);
-    state.timer = 0;
-    frameThenDraw();
+    };
+    /// Draws after the next frame; `soon` (rows or colors changed) waits until REDRAW_MS after the last draw.
+    return (soon: boolean) => {
+      const state = pending.current;
+      if (!soon) state.sized = true;
+      const doc = canvas.current?.ownerDocument ?? scroller.current?.ownerDocument;
+      if (isPageHidden(doc)) {
+        state.deferred = true;
+        return;
+      }
+      state.deferred = false;
+      if (state.frame || state.post) return;
+      const wait = soon ? drawn.current.at + REDRAW_MS - performance.now() : 0;
+      if (wait > 0) {
+        if (!state.timer) {
+          state.timer = setTimeout(() => {
+            state.timer = 0;
+            frameThenDraw();
+          }, wait);
+        }
+        return;
+      }
+      if (state.timer) clearTimeout(state.timer);
+      state.timer = 0;
+      frameThenDraw();
+    };
   });
 
   // The rows changed (ChatMinimap's effect): a coalesced draw, unless a reply streams.
-  useEffect(() => {
-    changed.current = () => {
-      if (live.current.streaming < 0) schedule(true);
-      else valueFrame.current();
-    };
-    return () => {
-      changed.current = undefined;
-    };
-  }, [changed, schedule]);
+  useEffect(
+    () =>
+      bindChangedCallback(changed, () => {
+        if (live.current.streaming < 0) schedule(true);
+        else valueFrame.current();
+      }),
+    [changed, schedule],
+  );
   // A new size: the next frame. The view box's height follows at once.
   useLayoutEffect(() => {
     placeView();
@@ -295,25 +348,40 @@ const Minimap = memo(function Minimap({
   // A reply starts streaming: everything above it (the prompt that started it too) draws once as it
   // stands, and the reply's place on the map is the placeholder, sized now. It ends: one draw.
   useLayoutEffect(() => {
-    if (streaming >= 0) {
-      const { layout } = source.current;
-      const scale = minimapScale(layout.totalHeight, track);
-      const geometry = layoutGeometry(layout);
-      const from = streaming < geometry.count ? geometry.topAt(streaming) : layout.totalHeight;
-      const top = Math.min(track - MIN_PLACEHOLDER, (from + THREAD_PADDING_TOP) * scale);
-      const height = Math.min(track - top, Math.max(MIN_PLACEHOLDER, geometry.heightAt(streaming) * scale));
-      setHold({ top, height });
-    } else setHold(undefined);
     schedule(false);
-  }, [streaming, track, schedule, source]);
+  }, [streaming, track, schedule]);
 
   // A reply starts streaming: the box freezes where the view is now, after the transcript has placed
   // itself (a passive effect runs after its layout effects), so its own follow never moves the box.
   useEffect(() => {
     const node = scroller.current;
     if (streaming < 0 || !node) return;
-    drawn.current.atLatest = node.scrollHeight - node.clientHeight - node.scrollTop <= LATEST_PX;
-    placeView();
+    const doc = node.ownerDocument;
+    const sync = () => {
+      if (isPageHidden(doc) || !node.isConnected) return;
+      drawn.current.atLatest = node.scrollHeight - node.clientHeight - node.scrollTop <= LATEST_PX;
+      placeView();
+    };
+    if (!isPageHidden(doc)) {
+      sync();
+      return;
+    }
+    let done = false;
+    let stop = () => {};
+    const replay = () => {
+      if (done || isPageHidden(doc)) return;
+      done = true;
+      stop();
+      sync();
+    };
+    stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) replay();
+    }, doc);
+    if (!isPageHidden(doc)) replay();
+    return () => {
+      done = true;
+      stop();
+    };
   }, [streaming, scroller, placeView]);
 
   useEffect(() => {
@@ -343,17 +411,60 @@ const Minimap = memo(function Minimap({
       } else record.atLatest = false;
       placeView();
     };
+    const doc = node?.ownerDocument ?? canvas.current?.ownerDocument ?? document;
     let boxFrame = 0;
+    let pendingFollow = false;
+    const queueFollow = () => {
+      if (isPageHidden(doc)) {
+        pendingFollow = true;
+        return;
+      }
+      if (!boxFrame) boxFrame = requestAnimationFrame(follow);
+    };
     const scrolled = () => {
       drawn.current.scrolledAt = performance.now();
       drawn.current.boxScrolled = true;
-      boxFrame ||= requestAnimationFrame(follow);
+      queueFollow();
     };
-    valueFrame.current = () => void (boxFrame ||= requestAnimationFrame(follow));
-    const stopTheme = observeRootAttributes(document, ["class", "style", "data-theme"], recolor);
-    window.addEventListener("resize", resize);
+    valueFrame.current = queueFollow;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (state.frame) {
+          cancelAnimationFrame(state.frame);
+          state.frame = 0;
+          state.deferred = true;
+        }
+        if (state.post) {
+          clearTimeout(state.post);
+          state.post = 0;
+          state.deferred = true;
+        }
+        if (state.timer) {
+          clearTimeout(state.timer);
+          state.timer = 0;
+          state.deferred = true;
+        }
+        if (boxFrame) {
+          cancelAnimationFrame(boxFrame);
+          boxFrame = 0;
+          pendingFollow = true;
+        }
+        return;
+      }
+      if (state.deferred) {
+        state.deferred = false;
+        schedule(!state.sized);
+      }
+      if (pendingFollow) {
+        pendingFollow = false;
+        queueFollow();
+      }
+    }, doc);
+    const stopTheme = observeRootAttributes(doc, ["class", "style", "data-theme"], recolor);
+    window.addEventListener("resize", resize, { passive: true });
     node?.addEventListener("scroll", scrolled, { passive: true });
     return () => {
+      stopVisibility();
       stopTheme();
       window.removeEventListener("resize", resize);
       node?.removeEventListener("scroll", scrolled);
@@ -365,16 +476,18 @@ const Minimap = memo(function Minimap({
       state.frame = 0;
       state.timer = 0;
       state.post = 0;
+      state.deferred = false;
     };
   }, [scroller, placeView, placeValue, schedule]);
 
   /// Scrolls so map point `y` is at the view's middle, at once (VS Code's minimap jumps, then drags).
-  const seek = (y: number, grab = live.current.viewportHeight / 2) => {
+  const seek = (y: number, grab?: number) => {
     const node = scroller.current;
     const scale = drawn.current.scale;
     if (!node || scale <= 0) return;
+    const offset = grab ?? live.current.viewportHeight / 2;
     stopScroll(node);
-    writeScrollTop(node, physicalScrollTop(node, Math.max(0, y / scale - grab)), "minimap");
+    writeScrollTop(node, physicalScrollTop(node, Math.max(0, y / scale - offset)), "minimap");
   };
   const press = useRef<{ pointer: number; grab: number; trackTop: number } | undefined>(undefined);
   const pendingSeek = useRef({ frame: 0, y: 0, grab: 0, dirty: false });
@@ -459,9 +572,7 @@ const Minimap = memo(function Minimap({
             pointerId: event.pointerId,
             end: release,
           });
-          try {
-            event.currentTarget.setPointerCapture?.(event.pointerId);
-          } catch {}
+          capturePointer(event.currentTarget, event.pointerId);
           event.preventDefault();
         }}
         onPointerMove={(event) => {
@@ -478,6 +589,16 @@ const Minimap = memo(function Minimap({
           if (!seekState.frame) seekState.frame = requestAnimationFrame(flushSeek);
         }}
         onKeyDown={(event) => {
+          if (
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey ||
+            event.shiftKey
+          )
+            return;
           const node = scroller.current;
           if (!node) return;
           const page = Math.max(KEY_STEP, live.current.viewportHeight - PAGE_OVERLAP);
@@ -511,3 +632,27 @@ const Minimap = memo(function Minimap({
     </div>
   );
 });
+
+function ensureScrollerId(node: HTMLElement, ownId: string): { id: string; cleanup: () => void } {
+  const given = !node.id;
+  if (given) node.id = ownId;
+  return {
+    id: node.id,
+    cleanup: () => {
+      if (given && node.id === ownId) node.removeAttribute("id");
+    },
+  };
+}
+
+function bindChangedCallback(slot: React.RefObject<(() => void) | undefined>, cb: () => void): () => void {
+  slot.current = cb;
+  return () => {
+    slot.current = undefined;
+  };
+}
+
+function capturePointer(node: Element, pointerId: number): void {
+  try {
+    node.setPointerCapture?.(pointerId);
+  } catch {}
+}

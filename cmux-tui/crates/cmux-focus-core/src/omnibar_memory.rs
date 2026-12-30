@@ -49,7 +49,7 @@ pub fn is_return(event: &FocusEvent) -> bool {
 pub struct OmnibarFocusMemory {
     /// Tabs whose address bar had the keyboard when the user left them,
     /// oldest first.
-    tabs: Vec<String>,
+    tabs: std::collections::VecDeque<String>,
     /// [`return_event`] is queued and not yet reduced.
     return_queued: bool,
 }
@@ -74,7 +74,7 @@ impl OmnibarFocusMemory {
     }
 
     /// The remembered tabs, oldest first.
-    pub fn tabs(&self) -> &[String] {
+    pub fn tabs(&self) -> &std::collections::VecDeque<String> {
         &self.tabs
     }
 
@@ -97,9 +97,9 @@ impl OmnibarFocusMemory {
             // never comes back, so past the bound the oldest entry goes.
             if !self.tabs.contains(left) {
                 if self.tabs.len() >= LIMIT {
-                    self.tabs.remove(0);
+                    self.tabs.pop_front();
                 }
-                self.tabs.push(left.clone());
+                self.tabs.push_back(left.clone());
             }
         }
         let Some(tab) = after_tab else { return false };

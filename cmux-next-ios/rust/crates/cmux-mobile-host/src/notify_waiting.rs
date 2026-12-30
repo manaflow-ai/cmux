@@ -25,6 +25,94 @@ const LOOKUP_TRIES: u32 = 4;
 const PAGE_TIMEOUT: Duration = Duration::from_secs(60);
 const SESSION_LIMIT: usize = 4096;
 
+/// Sessions per `_acpmux/watch` / `_acpmux/sessions` page.
+pub(crate) const WATCH_PAGE_ROWS: u64 = 200;
+/// `initialize` capability of an acpmux that stamps list changes (`listSeq`/`listEpoch`)
+/// and answers `_acpmux/watch {afterSeq, listEpoch}` with only the rows changed since.
+pub(crate) const ACPMUX_LIST_FOLLOW: &str = "session-list-follow-v1";
+/// `initialize` capability of an acpmux that supports server-side `_acpmux/sessions`
+/// filters (`excludeStatus`) and field projection (`fields`).
+pub(crate) const ACPMUX_LIST_FILTERS: &str = "session-list-filters-v1";
+
+/// Every top-level session summary field read by `Classifier::load` (`session_label`),
+/// `Waiting::observe`, and `acpmux_policy::filter_response` during list walks.
+/// Passing `fields` drops multi-kilobyte unused blobs (`lastPrompt`, `lastMessage`,
+/// `preview`, `coldArchive`, `sessionReceipt`, `enforcement`, `mcpServers`, `tools`,
+/// `models`, `modes`, `configOptions`, `usageStats`, `lastTurn`, `approvedPlan`, etc.)
+/// while live `_acpmux/session_changed` pushes still carry full rows for banners.
+pub(crate) const PUSH_WATCH_FIELDS: [&str; 14] = [
+    "sessionId",
+    "status",
+    "harness",
+    "cwd",
+    "name",
+    "tags",
+    "startedBy",
+    "spawnedBy",
+    "depth",
+    "indicator",
+    "pendingPermissions",
+    "inputSince",
+    "lane",
+    "waitingOn",
+];
+
+/// Highest list position applied on the push watch, kept across reconnects so a
+/// reconnect asks only for rows changed since (`session-list-follow-v1`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ListCursor {
+    pub(crate) epoch: String,
+    pub(crate) seq: u64,
+}
+
+fn cursor_of(result: &Value) -> Option<ListCursor> {
+    let seq = result.get("listSeq").and_then(Value::as_u64)?;
+    let epoch = result.get("listEpoch").and_then(Value::as_str)?.to_owned();
+    (!epoch.is_empty()).then_some(ListCursor { epoch, seq })
+}
+
+/// The `_acpmux/watch` request with `id`: first page projected to [`PUSH_WATCH_FIELDS`],
+/// or an incremental follow from `cursor` (still passing `limit` and `fields` so a reset
+/// after a daemon restart returns a slimmed first page instead of an unprojected whole read).
+pub(crate) fn watch_request(id: u64, cursor: Option<&ListCursor>) -> Value {
+    let params = match cursor {
+        Some(cursor) => json!({
+            "enabled": true,
+            "limit": WATCH_PAGE_ROWS,
+            "fields": PUSH_WATCH_FIELDS,
+            "afterSeq": cursor.seq,
+            "listEpoch": cursor.epoch,
+        }),
+        None => json!({
+            "enabled": true,
+            "limit": WATCH_PAGE_ROWS,
+            "fields": PUSH_WATCH_FIELDS,
+        }),
+    };
+    json!({"jsonrpc": "2.0", "id": id, "method": "_acpmux/watch", "params": params})
+}
+
+/// Parameters for a follow-up `_acpmux/sessions` page: always paged by `WATCH_PAGE_ROWS`
+/// and projected to [`PUSH_WATCH_FIELDS`], plus `excludeStatus: ["closed"]` when the daemon
+/// advertises [`ACPMUX_LIST_FILTERS`] (closed sessions cannot wait on input or emit turns,
+/// and any later reopen arrives as a full `_acpmux/session_changed`).
+pub(crate) fn sessions_page_params(cursor: &str, can_filter: bool) -> Value {
+    if can_filter {
+        json!({
+            "limit": WATCH_PAGE_ROWS,
+            "cursor": cursor,
+            "excludeStatus": ["closed"],
+            "fields": PUSH_WATCH_FIELDS,
+        })
+    } else {
+        json!({
+            "limit": WATCH_PAGE_ROWS,
+            "cursor": cursor,
+            "fields": PUSH_WATCH_FIELDS,
+        })
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Waiting {
     next_id: u64,
@@ -34,12 +122,22 @@ pub(crate) struct Waiting {
     /// Failed lookups asked again at their `retry_at`: queued once it comes.
     delayed: Vec<u64>,
     active: Option<u64>,
-    /// The `_acpmux/sessions` reading the watch list's next page, and when it is due; none
-    /// once the list is whole.
+    /// The `_acpmux/sessions` (or follow continuation `_acpmux/watch`) reading the list's
+    /// next page, and when it is due; none once the list is whole.
     page: Option<u64>,
     page_deadline: Option<Instant>,
     /// The page cursors this watch list gave: one given twice would page it forever.
     cursors: HashSet<String>,
+    can_follow: bool,
+    can_filter: bool,
+    /// Highest list position fully applied, kept across reconnects while exposure matches.
+    list_cursor: Option<ListCursor>,
+    /// First-page list position while a multi-page initial/reset walk is still in progress.
+    pending_cursor: Option<ListCursor>,
+    /// Highest `listSeq` observed in pushes on this connection.
+    max_push_seq: u64,
+    /// Cursor position sent on the in-flight follow request (guards against stalled `more`).
+    follow_asked: Option<u64>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -66,6 +164,59 @@ impl Pending {
 }
 
 impl Waiting {
+    /// Resets connection-scoped state before opening a new watch socket. When `keep_cursor`
+    /// is true and a cursor was established, returns it for incremental `_acpmux/watch`
+    /// follow and re-queues any pending lookups interrupted by the drop.
+    pub(crate) fn prepare_reconnect(&mut self, keep_cursor: bool) -> Option<ListCursor> {
+        self.page = None;
+        self.page_deadline = None;
+        self.cursors.clear();
+        self.can_follow = false;
+        self.can_filter = false;
+        self.pending_cursor = None;
+        self.max_push_seq = 0;
+        self.follow_asked = None;
+        let prev_active = self.active.take();
+        if !keep_cursor || self.list_cursor.is_none() {
+            self.list_cursor = None;
+            self.sessions.clear();
+            self.requests.clear();
+            self.queued.clear();
+            self.delayed.clear();
+            return None;
+        }
+        // Re-queue any in-flight or delayed lookup so a dropped connection never loses a wait.
+        for request in self.requests.values_mut() {
+            request.deadline = None;
+            request.retry_at = None;
+        }
+        if let Some(id) = prev_active
+            && self.requests.contains_key(&id)
+            && !self.queued.contains(&id)
+        {
+            self.queued.push_front(id);
+        }
+        let delayed = std::mem::take(&mut self.delayed);
+        for id in delayed {
+            if self.requests.contains_key(&id) && !self.queued.contains(&id) {
+                self.queued.push_back(id);
+            }
+        }
+        let cursor = self.list_cursor.clone();
+        self.follow_asked = cursor.as_ref().map(|c| c.seq);
+        cursor
+    }
+
+    pub(crate) fn has_cursor(&self) -> bool {
+        self.list_cursor.is_some()
+    }
+
+    pub(crate) fn clear_cursor(&mut self) {
+        self.list_cursor = None;
+        self.pending_cursor = None;
+        self.follow_asked = None;
+    }
+
     pub(crate) fn next_deadline(&self) -> Option<Instant> {
         let lookup = self.active.and_then(|id| self.requests.get(&id)?.deadline);
         // A retry can start only with no lookup out: while one is, its own deadline wakes us.
@@ -130,22 +281,83 @@ impl Waiting {
         classifier: &mut Classifier,
     ) -> Result<(Vec<Value>, Vec<NotifyEvent>), String> {
         let id = message.get("id").and_then(Value::as_u64);
+        if id == Some(1) {
+            if let Some(caps) = message.pointer("/result/_meta/acpmux/capabilities").and_then(Value::as_array)
+            {
+                self.can_follow = caps.iter().any(|c| c.as_str() == Some(ACPMUX_LIST_FOLLOW));
+                self.can_filter = caps.iter().any(|c| c.as_str() == Some(ACPMUX_LIST_FILTERS));
+            }
+            return Ok((vec![], vec![]));
+        }
         if id == Some(2) || (id.is_some() && id == self.page) {
             let mut queries = Vec::new();
             if let Some(result) = message.get("result") {
-                if id == Some(2) {
-                    self.cursors.clear();
-                } else if !result.get("sessions").is_some_and(Value::is_array) {
-                    // A page that lists nothing would pass the rest of the list for read.
-                    return Err("acpmux session page lists no sessions".into());
+                if result.get("follow").and_then(Value::as_bool) == Some(true) {
+                    self.page = None;
+                    self.page_deadline = None;
+                    classifier.load(result);
+                    for session in result.get("sessions").and_then(Value::as_array).into_iter().flatten() {
+                        self.observe(session)?;
+                    }
+                    for row in result.get("gone").and_then(Value::as_array).into_iter().flatten() {
+                        if row.get("peer").is_none()
+                            && let Some(sid) = row.get("sessionId").and_then(Value::as_str)
+                        {
+                            self.forget(sid);
+                        }
+                    }
+                    let prev_asked = self.follow_asked.take().unwrap_or(0);
+                    if let Some(at) = cursor_of(result) {
+                        let merged_seq = at.seq.max(self.max_push_seq);
+                        let seq = match &self.list_cursor {
+                            Some(prev) if prev.epoch == at.epoch => merged_seq.max(prev.seq),
+                            _ => merged_seq,
+                        };
+                        self.list_cursor = Some(ListCursor { epoch: at.epoch.clone(), seq });
+                        if result.get("more").and_then(Value::as_bool) == Some(true) && at.seq > prev_asked {
+                            self.next_id = self
+                                .next_id
+                                .checked_add(1)
+                                .ok_or("pending-input request IDs exhausted")?
+                                .max(10);
+                            self.page = Some(self.next_id);
+                            self.page_deadline = Some(Instant::now() + PAGE_TIMEOUT);
+                            self.follow_asked = Some(at.seq);
+                            queries.push(watch_request(self.next_id, Some(&at)));
+                        }
+                    }
+                } else {
+                    if id == Some(2) {
+                        self.cursors.clear();
+                        self.follow_asked = None;
+                        self.list_cursor = None;
+                        self.max_push_seq = 0;
+                        self.sessions.clear();
+                        self.requests.clear();
+                        self.queued.clear();
+                        self.delayed.clear();
+                        self.active = None;
+                        self.pending_cursor = if self.can_follow { cursor_of(result) } else { None };
+                    } else if !result.get("sessions").is_some_and(Value::is_array) {
+                        // A page that lists nothing would pass the rest of the list for read.
+                        return Err("acpmux session page lists no sessions".into());
+                    }
+                    classifier.load(result);
+                    for session in result.get("sessions").and_then(Value::as_array).into_iter().flatten() {
+                        self.observe(session)?;
+                    }
+                    let next = self.next_page(result)?;
+                    if next.is_none()
+                        && let Some(mut cursor) = self.pending_cursor.take()
+                    {
+                        cursor.seq = cursor.seq.max(self.max_push_seq);
+                        self.list_cursor = Some(cursor);
+                    }
+                    queries.extend(next);
                 }
-                classifier.load(result);
-                for session in result.get("sessions").and_then(Value::as_array).into_iter().flatten() {
-                    self.observe(session)?;
-                }
-                queries.extend(self.next_page(result)?);
             } else if id != Some(2) {
                 // The next watch reads the list again from its start.
+                self.clear_cursor();
                 return Err("acpmux session page failed".into());
             }
             queries.extend(self.start_next(Instant::now()));
@@ -178,10 +390,21 @@ impl Waiting {
             }
             return Ok((self.start_next(Instant::now()), pushes));
         }
-        if message.get("method").and_then(Value::as_str) == Some("_acpmux/session_changed")
-            && let Some(session) = message.pointer("/params/session")
-        {
-            self.observe(session)?;
+        if message.get("method").and_then(Value::as_str) == Some("_acpmux/session_changed") {
+            if let Some(seq) = message.pointer("/params/listSeq").and_then(Value::as_u64) {
+                self.max_push_seq = self.max_push_seq.max(seq);
+                if let Some(cursor) = self.list_cursor.as_mut() {
+                    cursor.seq = cursor.seq.max(seq);
+                }
+            }
+            if message.pointer("/params/kind").and_then(Value::as_str) == Some("purged")
+                && message.pointer("/params/peer").is_none()
+                && let Some(sid) = message.pointer("/params/sessionId").and_then(Value::as_str)
+            {
+                self.forget(sid);
+            } else if let Some(session) = message.pointer("/params/session") {
+                self.observe(session)?;
+            }
         }
         Ok((self.start_next(Instant::now()), classifier.handle(message).into_iter().collect()))
     }
@@ -243,8 +466,12 @@ impl Waiting {
         self.next_id = self.next_id.checked_add(1).ok_or("pending-input request IDs exhausted")?.max(10);
         self.page = Some(self.next_id);
         self.page_deadline = Some(Instant::now() + PAGE_TIMEOUT);
-        Ok(Some(json!({"jsonrpc":"2.0","id":self.next_id,"method":"_acpmux/sessions",
-            "params":{"cursor":cursor}})))
+        Ok(Some(json!({
+            "jsonrpc": "2.0",
+            "id": self.next_id,
+            "method": "_acpmux/sessions",
+            "params": sessions_page_params(cursor, self.can_filter),
+        })))
     }
 
     /// This dedicated connection has only auth/watch (and its list's next page) plus one
@@ -361,7 +588,7 @@ mod tests {
         let (queries, _) = receive(&mut waiting, &first, &mut classifier);
         assert_eq!(queries.len(), 1);
         assert_eq!(queries[0]["method"], "_acpmux/sessions");
-        assert_eq!(queries[0]["params"], json!({"cursor":"c1"}));
+        assert_eq!(queries[0]["params"], sessions_page_params("c1", false));
         let rest = json!({"id":queries[0]["id"],"result":{"sessions":[session("waiting", 10)]}});
         let (queries, _) = receive(&mut waiting, &rest, &mut classifier);
         assert_eq!(queries.len(), 1);
@@ -389,7 +616,11 @@ mod tests {
         assert!(nothing.is_err_and(|why| why.contains("lists no sessions")));
         let mut waiting = Waiting::default();
         let empty = page(&mut waiting, &mut classifier, json!({"sessions":[],"nextCursor":"c2"})).unwrap();
-        assert_eq!(empty[0]["params"], json!({"cursor":"c2"}), "an empty page's cursor is followed");
+        assert_eq!(
+            empty[0]["params"],
+            sessions_page_params("c2", false),
+            "an empty page's cursor is followed"
+        );
         // The page asked for has a deadline (the watch reconnects past it); the whole list none.
         let due = waiting.next_deadline().expect("a page asked for is due");
         assert!(due > Instant::now() + PAGE_TIMEOUT - Duration::from_secs(5));
@@ -397,7 +628,10 @@ mod tests {
         receive(&mut waiting, &last, &mut classifier);
         assert_eq!(waiting.next_deadline(), None);
         // A new watch reads the list again from its start, and may give the same cursors.
-        assert_eq!(receive(&mut waiting, &first, &mut classifier).0[0]["params"], json!({"cursor":"c1"}));
+        assert_eq!(
+            receive(&mut waiting, &first, &mut classifier).0[0]["params"],
+            sessions_page_params("c1", false)
+        );
     }
 
     #[test]
@@ -659,5 +893,168 @@ mod tests {
             receive(&mut reconnected, &reply(&next[0], pending("p2")), &mut classifier);
         assert_eq!(recovered_second.len(), 1);
         assert_eq!(recovered_second[0].permission_id.as_deref(), Some("p2"));
+    }
+
+    #[test]
+    fn follow_up_pages_exclude_closed_and_project_fields_when_filters_supported() {
+        let mut waiting = Waiting::default();
+        let mut classifier = Classifier::default();
+        let init = json!({
+            "id": 1,
+            "result": {"_meta": {"acpmux": {"capabilities": [ACPMUX_LIST_FOLLOW, ACPMUX_LIST_FILTERS]}}}
+        });
+        assert!(receive(&mut waiting, &init, &mut classifier).0.is_empty());
+
+        let first = json!({
+            "id": 2,
+            "result": {"sessions": [], "nextCursor": "c1", "listSeq": 40, "listEpoch": "run-1"}
+        });
+        let (queries, _) = receive(&mut waiting, &first, &mut classifier);
+        assert_eq!(queries.len(), 1);
+        assert_eq!(queries[0]["method"], "_acpmux/sessions");
+        assert_eq!(queries[0]["params"]["limit"], WATCH_PAGE_ROWS);
+        assert_eq!(queries[0]["params"]["cursor"], "c1");
+        assert_eq!(queries[0]["params"]["excludeStatus"], json!(["closed"]));
+        assert_eq!(queries[0]["params"]["fields"], json!(PUSH_WATCH_FIELDS));
+        assert!(!waiting.has_cursor(), "cursor must not be promoted until paging finishes");
+
+        let last = json!({"id": queries[0]["id"], "result": {"sessions": []}});
+        let (queries, _) = receive(&mut waiting, &last, &mut classifier);
+        assert!(queries.is_empty());
+        assert!(waiting.has_cursor(), "cursor promoted once final page arrives");
+    }
+
+    #[test]
+    fn reconnect_follows_from_list_cursor_and_applies_follow_deltas_and_gone() {
+        let mut waiting = Waiting::default();
+        let mut classifier = Classifier::default();
+        let init = json!({
+            "id": 1,
+            "result": {"_meta": {"acpmux": {"capabilities": [ACPMUX_LIST_FOLLOW, ACPMUX_LIST_FILTERS]}}}
+        });
+        receive(&mut waiting, &init, &mut classifier);
+        let initial = json!({
+            "id": 2,
+            "result": {"sessions": [session("running", 1)], "listSeq": 10, "listEpoch": "ep-1"}
+        });
+        receive(&mut waiting, &initial, &mut classifier);
+
+        // A live push advances the cursor to 14.
+        let push = json!({
+            "method": "_acpmux/session_changed",
+            "params": {"listSeq": 14, "session": session("running", 2)}
+        });
+        receive(&mut waiting, &push, &mut classifier);
+
+        // Reconnect keeping cursor: watch_request carries afterSeq/listEpoch plus limit & fields.
+        let cursor = waiting.prepare_reconnect(true).expect("cursor kept across reconnect");
+        assert_eq!(cursor, ListCursor { epoch: "ep-1".into(), seq: 14 });
+        let req = watch_request(2, Some(&cursor));
+        assert_eq!(req["params"]["afterSeq"], 14);
+        assert_eq!(req["params"]["listEpoch"], "ep-1");
+        assert_eq!(req["params"]["limit"], WATCH_PAGE_ROWS);
+        assert_eq!(req["params"]["fields"], json!(PUSH_WATCH_FIELDS));
+
+        // Follow reply with more=true triggers a follow continuation watch.
+        let mut s2 = session("waiting", 20);
+        s2["sessionId"] = json!("s2");
+        let follow1 = json!({
+            "id": 2,
+            "result": {
+                "follow": true,
+                "listSeq": 18,
+                "listEpoch": "ep-1",
+                "more": true,
+                "sessions": [s2],
+                "gone": [{"sessionId": "s1"}]
+            }
+        });
+        let (queries, _) = receive(&mut waiting, &follow1, &mut classifier);
+        assert_eq!(queries.len(), 2, "follow continuation + recovery lookup for s2");
+        assert_eq!(queries[0]["method"], "_acpmux/watch");
+        assert_eq!(queries[0]["params"]["afterSeq"], 18);
+        assert_eq!(queries[0]["params"]["listEpoch"], "ep-1");
+        assert_eq!(queries[1]["method"], "_acpmux/info");
+        assert_eq!(queries[1]["params"]["sessionId"], "s2");
+
+        let follow2 = json!({
+            "id": queries[0]["id"],
+            "result": {
+                "follow": true,
+                "listSeq": 20,
+                "listEpoch": "ep-1",
+                "more": false,
+                "sessions": [],
+                "gone": []
+            }
+        });
+        receive(&mut waiting, &follow2, &mut classifier);
+        let next_cursor = waiting.prepare_reconnect(true).expect("cursor advanced to 20");
+        assert_eq!(next_cursor, ListCursor { epoch: "ep-1".into(), seq: 20 });
+
+        // Exposure change drops cursor cleanly.
+        assert_eq!(waiting.prepare_reconnect(false), None);
+    }
+
+    #[test]
+    fn projected_push_watch_payload_shrinks_realistic_session_summary() {
+        let full = json!({
+            "sessionId": "019c1234-5678-7000-8000-000000000001",
+            "qualifiedSessionId": "local/019c1234-5678-7000-8000-000000000001",
+            "name": "claude-sr2-14",
+            "harness": "claude-code",
+            "family": "claude",
+            "cwd": "/Users/cmux/worktrees/cmux",
+            "status": "waiting",
+            "indicator": "input",
+            "waitingOn": "permission",
+            "inputSince": 1_760_000_000_000u64,
+            "pendingPermissions": 1,
+            "updatedAt": 1_760_000_001_000u64,
+            "lastSeq": 420,
+            "depth": 0,
+            "tags": {"cmux.chief": "home-1"},
+            "lane": {"state": "input", "since": 1_760_000_000_000u64, "title": "Fix push scan"},
+            // Heavy fields unused by cmux-mobile-host-push list walks:
+            "lastPrompt": "Please inspect the whole repository and summarize every file. ".repeat(40),
+            "preview": "Here is the detailed markdown summary of the investigation. ".repeat(40),
+            "lastMessage": {"role": "assistant", "text": "Detailed reply body. ".repeat(40)},
+            "coldArchive": {"archivedAt": 1_760_000_000_000u64, "messages": 42, "last": ["line ".repeat(60)]},
+            "sessionReceipt": {"hostId": "local", "muxSessionId": "019c1234", "generation": 1, "agentSessionId": "a1"},
+            "enforcement": {"mode": "strict", "rules": ["allow:read", "ask:write"], "detail": "x".repeat(400)},
+            "mcpServers": [{"name": "cmux", "status": "connected", "tools": ["a", "b", "c", "d", "e"]}],
+            "approvedPlan": {"title": "Plan", "markdown": "# Plan
+        ".repeat(120)},
+            "usageStats": {"contextTokens": 120_000, "contextWindow": 200_000, "costUsd24h": 4.25, "updatedAt": 1_760_000_000_000u64},
+            "usageLimits": {"windows": [{"id": "5h", "usedPercent": 42, "resetsAt": 1_760_010_000_000u64}]},
+            "lastTurn": {"status": "completed", "errorText": null, "durationMs": 12345}
+        });
+        let kept: HashSet<&str> = PUSH_WATCH_FIELDS
+            .iter()
+            .copied()
+            .chain(["qualifiedSessionId", "peer", "updatedAt", "lastSeq"])
+            .collect();
+        let mut projected = full.clone();
+        projected.as_object_mut().unwrap().retain(|k, _| kept.contains(k.as_str()));
+
+        let full_bytes = full.to_string().len();
+        let projected_bytes = projected.to_string().len();
+        assert!(
+            projected_bytes * 10 < full_bytes,
+            "expected >10x reduction: full={full_bytes}B projected={projected_bytes}B"
+        );
+
+        // Behavior parity: Waiting + Classifier produce identical lookup & label from projected row.
+        let mut w_full = Waiting::default();
+        let mut c_full = Classifier::default();
+        let (q_full, _) =
+            receive(&mut w_full, &json!({"id": 2, "result": {"sessions": [full]}}), &mut c_full);
+
+        let mut w_proj = Waiting::default();
+        let mut c_proj = Classifier::default();
+        let (q_proj, _) =
+            receive(&mut w_proj, &json!({"id": 2, "result": {"sessions": [projected]}}), &mut c_proj);
+
+        assert_eq!(q_full, q_proj);
     }
 }

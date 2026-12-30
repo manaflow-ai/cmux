@@ -322,22 +322,22 @@ impl Endpoint {
         });
     }
 
-    /// The routes a link packet goes out on now: the current path, or every
-    /// path while none answers (or the current one is suspect). Each send is
-    /// counted against its route's silence.
-    fn routes(&mut self) -> Vec<Route> {
-        let ids: Vec<PathId> = match self.selector.current() {
-            Some(id) if self.paths.contains_key(&id) => vec![id],
-            _ => self.paths.keys().copied().collect(),
-        };
-        let mut routes = Vec::with_capacity(ids.len());
-        for id in ids {
-            if let Some(path) = self.paths.get_mut(&id) {
-                path.unanswered_sends = path.unanswered_sends.saturating_add(1);
-                routes.push(path.route);
-            }
+    /// Fills `out` with the routes a link packet goes out on now (the current path,
+    /// or every path while none answers / the current one is suspect) and counts each
+    /// send against its route's silence. Zero allocations when `out` has capacity.
+    fn fill_routes(&mut self, out: &mut Vec<Route>) {
+        out.clear();
+        if let Some(id) = self.selector.current()
+            && let Some(path) = self.paths.get_mut(&id)
+        {
+            path.unanswered_sends = path.unanswered_sends.saturating_add(1);
+            out.push(path.route);
+            return;
         }
-        routes
+        for path in self.paths.values_mut() {
+            path.unanswered_sends = path.unanswered_sends.saturating_add(1);
+            out.push(path.route);
+        }
     }
 
     /// Feeds a packet that arrived on `route`. Returns the endpoint's events.
@@ -347,16 +347,34 @@ impl Endpoint {
         packet: &[u8],
         now_us: u64,
     ) -> Result<Vec<EndpointEvent>, LinkError> {
+        let mut link_events = Vec::new();
+        let mut out = Vec::new();
+        self.on_packet_into(route, packet, now_us, &mut link_events, &mut out)?;
+        Ok(out)
+    }
+
+    /// Feeds one packet that arrived on `route`, appending endpoint events into `out`
+    /// while reusing `link_events` across calls (zero `Vec` allocations per packet).
+    pub(crate) fn on_packet_into(
+        &mut self,
+        route: Route,
+        packet: &[u8],
+        now_us: u64,
+        link_events: &mut Vec<Event>,
+        out: &mut Vec<EndpointEvent>,
+    ) -> Result<(), LinkError> {
         self.clock_us = self.clock_us.max(now_us);
         self.route_arrived(now_us);
         let was_established = self.link.is_established();
-        let events = self.link.on_packet(packet, now_us)?;
-        if events.iter().any(|e| matches!(e, Event::Datagram(_) | Event::Control(_))) {
+        link_events.clear();
+        self.link.on_packet_into(packet, now_us, link_events)?;
+        if link_events.iter().any(|e| matches!(e, Event::Datagram(_) | Event::Control(_))) {
             self.traffic_us = now_us;
         }
         // Learn the route once the packet authenticated: a sealed packet that
         // opened (any event), or the handshake moving on.
-        let authenticated = !events.is_empty() || (!was_established && self.link.is_established());
+        let authenticated =
+            !link_events.is_empty() || (!was_established && self.link.is_established());
         if authenticated
             && let Some(path) = self.by_route.get(&route).and_then(|id| self.paths.get_mut(id))
         {
@@ -381,7 +399,7 @@ impl Endpoint {
         {
             self.add_path(route, learned_kind(route), now_us);
         }
-        for event in events {
+        for event in link_events.drain(..) {
             if let Event::ProbeReply(id) = event {
                 self.on_probe_reply(id, now_us);
             } else {
@@ -401,7 +419,8 @@ impl Endpoint {
         {
             self.report_switch(switch.to);
         }
-        Ok(std::mem::take(&mut self.events))
+        out.append(&mut self.events);
+        Ok(())
     }
 
     fn on_probe_reply(&mut self, id: u64, now_us: u64) {
@@ -429,19 +448,50 @@ impl Endpoint {
         }
     }
 
+    /// Seals one rd datagram directly into `packet_buf` and fills `routes_out`
+    /// with the destination route(s). Zero heap allocations once caller buffers are warm.
+    #[cfg(feature = "net")]
+    pub(crate) fn send_datagram_into(
+        &mut self,
+        datagram: &[u8],
+        packet_buf: &mut Vec<u8>,
+        routes_out: &mut Vec<Route>,
+    ) -> Result<(), LinkError> {
+        self.link.seal_datagram_into(datagram, packet_buf)?;
+        self.traffic_us = self.clock_us;
+        self.sent_us = self.clock_us;
+        routes_out.clear();
+        if let Some(id) = self.selector.current()
+            && let Some(path) = self.paths.get_mut(&id)
+        {
+            path.unanswered_datagrams = path.unanswered_datagrams.saturating_add(1);
+            path.unanswered_sends = path.unanswered_sends.saturating_add(1);
+            routes_out.push(path.route);
+            return Ok(());
+        }
+        for path in self.paths.values_mut() {
+            path.unanswered_sends = path.unanswered_sends.saturating_add(1);
+            routes_out.push(path.route);
+        }
+        Ok(())
+    }
+
     /// Seals one rd datagram for the current path (every path while none answers).
     pub fn send_datagram(&mut self, datagram: &[u8]) -> Result<Vec<Transmit>, LinkError> {
         let packet = self.link.seal_datagram(datagram)?;
         self.traffic_us = self.clock_us;
         self.sent_us = self.clock_us;
-        if let Some(path) = self.selector.current().and_then(|id| self.paths.get_mut(&id)) {
+        // Fast path: single active route moves `packet` with zero extra clone or Vec.
+        if let Some(id) = self.selector.current()
+            && let Some(path) = self.paths.get_mut(&id)
+        {
             path.unanswered_datagrams = path.unanswered_datagrams.saturating_add(1);
+            path.unanswered_sends = path.unanswered_sends.saturating_add(1);
+            return Ok(vec![Transmit { route: path.route, packet }]);
         }
-        Ok(self
-            .routes()
-            .into_iter()
-            .map(|route| Transmit { route, packet: packet.clone() })
-            .collect())
+        let mut routes = Vec::with_capacity(self.paths.len());
+        self.fill_routes(&mut routes);
+        Ok(fan_out(routes, packet))
     }
 
     /// Queues one control record (ordered, reliable).
@@ -478,17 +528,19 @@ impl Endpoint {
             return Ok(Vec::new());
         }
         // Probes that timed out are lost.
-        let lost: Vec<(u64, PathId)> = self
-            .probes
-            .iter()
-            .filter(|(_, (_, sent))| now_us.saturating_sub(*sent) > PROBE_TIMEOUT_US)
-            .map(|(id, (path, _))| (*id, *path))
-            .collect();
-        for (id, path) in lost {
-            self.probes.remove(&id);
-            self.flagged.remove(&id);
-            if let Ok(Some(switch)) = self.selector.on_probe(path, ProbeOutcome::Lost) {
-                self.report_switch(switch.to);
+        if self.probes.values().any(|(_, sent)| now_us.saturating_sub(*sent) > PROBE_TIMEOUT_US) {
+            let lost: Vec<(u64, PathId)> = self
+                .probes
+                .iter()
+                .filter(|(_, (_, sent))| now_us.saturating_sub(*sent) > PROBE_TIMEOUT_US)
+                .map(|(id, (path, _))| (*id, *path))
+                .collect();
+            for (id, path) in lost {
+                self.probes.remove(&id);
+                self.flagged.remove(&id);
+                if let Ok(Some(switch)) = self.selector.on_probe(path, ProbeOutcome::Lost) {
+                    self.report_switch(switch.to);
+                }
             }
         }
         self.watch_silence(now_us);
@@ -497,30 +549,44 @@ impl Endpoint {
         // own address-dependent NAT or a stateful firewall: punch every path,
         // as an ICE agent sends its own checks, until the handshake finishes.
         if self.punching() && self.next_punch_us <= now_us {
-            self.next_punch_us = now_us + crate::HANDSHAKE_RETRY_US;
+            self.next_punch_us = now_us.saturating_add(crate::HANDSHAKE_RETRY_US);
             for path in self.paths.values() {
                 out.push(Transmit { route: path.route, packet: vec![crate::TAG_PUNCH] });
             }
         }
         let packets = self.link.poll_transmit(now_us)?;
         // Packets going out now reach every route anyway (no path answers yet).
-        let late = std::mem::take(&mut self.late_routes);
-        if packets.is_empty()
-            && let Some(handshake) = self.link.handshake_in_flight()
-        {
-            out.extend(
-                late.into_iter().map(|route| Transmit { route, packet: handshake.to_vec() }),
-            );
+        if !self.late_routes.is_empty() {
+            let late = std::mem::take(&mut self.late_routes);
+            if packets.is_empty()
+                && let Some(handshake) = self.link.handshake_in_flight()
+            {
+                out.extend(
+                    late.into_iter().map(|route| Transmit { route, packet: handshake.to_vec() }),
+                );
+            }
         }
         // Only a poll that sends counts against silence: an idle link
         // waiting for nothing is not a quiet path.
-        let routes = if packets.is_empty() { Vec::new() } else { self.routes() };
-        for packet in packets {
-            for route in &routes {
-                out.push(Transmit { route: *route, packet: packet.clone() });
+        if !packets.is_empty() {
+            let mut routes = Vec::with_capacity(self.paths.len());
+            self.fill_routes(&mut routes);
+            if let [only] = routes.as_slice() {
+                let route = *only;
+                out.reserve(packets.len());
+                for packet in packets {
+                    out.push(Transmit { route, packet });
+                }
+            } else if let Some((&last, rest)) = routes.split_last() {
+                for packet in packets {
+                    for &route in rest {
+                        out.push(Transmit { route, packet: packet.clone() });
+                    }
+                    out.push(Transmit { route: last, packet });
+                }
             }
         }
-        if self.link.is_established() {
+        if self.link.is_established() && self.paths.values().any(|p| p.next_probe_us <= now_us) {
             let due: Vec<PathId> = self
                 .paths
                 .iter()
@@ -657,11 +723,9 @@ impl Endpoint {
     /// Tells the peer the session ends, on the current routes.
     pub fn close(&mut self) -> Result<Vec<Transmit>, LinkError> {
         let packet = self.link.close()?;
-        Ok(self
-            .routes()
-            .into_iter()
-            .map(|route| Transmit { route, packet: packet.clone() })
-            .collect())
+        let mut routes = Vec::with_capacity(self.paths.len());
+        self.fill_routes(&mut routes);
+        Ok(fan_out(routes, packet))
     }
 }
 
@@ -690,4 +754,17 @@ pub(crate) fn is_local(ip: std::net::IpAddr) -> bool {
                 || (v6.segments()[0] & 0xffc0) == 0xfe80
         }
     }
+}
+
+/// Moves `packet` into the last route instead of cloning for every route.
+fn fan_out(routes: Vec<Route>, packet: Vec<u8>) -> Vec<Transmit> {
+    let Some((&last, rest)) = routes.split_last() else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(routes.len());
+    for &route in rest {
+        out.push(Transmit { route, packet: packet.clone() });
+    }
+    out.push(Transmit { route: last, packet });
+    out
 }

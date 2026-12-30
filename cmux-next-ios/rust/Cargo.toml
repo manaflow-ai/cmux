@@ -24,7 +24,7 @@ cmux-terminal-sizing = { path = "../../cmux-tui/crates/cmux-terminal-sizing" }
 cmux-build-space = { path = "../../cmux-tui/crates/cmux-build-space" }
 cmux-wg = { path = "../../cmux-tui/crates/cmux-wg" }
 cmux-vnc = { path = "../../cmux-tui/crates/cmux-vnc", default-features = false }
-cmux-transport = { path = "../../cmux-tui/crates/cmux-transport" }
+cmux-transport = { path = "../../cmux-tui/crates/cmux-transport", default-features = false, features = ["local-networks"] }
 # cmux.rd/1 + cmux.rb/1 (streamed browser tabs, verify/browser-stream.md).
 cmux-rd-proto = { path = "../../cmux-tui/crates/cmux-rd-proto", features = ["serde"] }
 cmux-rd-core = { path = "../../cmux-tui/crates/cmux-rd-core" }

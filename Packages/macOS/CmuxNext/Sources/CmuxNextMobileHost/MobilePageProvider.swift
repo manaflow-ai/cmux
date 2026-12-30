@@ -1,5 +1,4 @@
-public import CmuxNextPages
-public import CmuxNextSettings
+public import CmuxNextPageContract
 
 /// The Settings page's `cmux.settings.mobile.*` ops (Settings > Mobile), routed here by
 /// prefix so the settings provider stays as it is. Only the person's own gesture on
@@ -19,7 +18,7 @@ public final class MobilePageProvider: PageProvider {
     public func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
         guard Self.ops.contains(op) else { throw PageError.unknownOp(op) }
         // Each changes which devices may reach this Mac: the person's own gesture only.
-        guard context.page == PageDescriptor.settings.id, context.userGesture else {
+        guard context.page == "cmux.settings", context.userGesture else {
             throw PageError(code: "cmux.settings.user_only", message: "only you can change which iPhones reach this Mac")
         }
         if op == "cmux.settings.mobile.allow_again" {

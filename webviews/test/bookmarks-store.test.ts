@@ -430,3 +430,78 @@ test("a relay resync re-lists (events may have been lost)", async () => {
   await tick();
   expect(lists).toBe(2);
 });
+
+test("clearing or refining search prunes hidden selection, focus, and anchor so Delete cannot remove a bookmark in another folder", async () => {
+  const { store, provider } = await started();
+  // Viewing Bookmarks Bar; search matches "Rust docs" which lives in a subfolder ("Work / Docs").
+  const rust = byTitle(store, "Rust docs");
+  const github = byTitle(store, "GitHub");
+  expect(rust.parent).not.toBe("bar");
+  expect(github.parent).toBe("bar");
+
+  store.setText("rust");
+  await tick();
+  store.select(rust.id);
+  expect(store.getSnapshot().selection).toEqual([rust.id]);
+  expect(store.getSnapshot().focus).toBe(rust.id);
+  expect(store.getSnapshot().anchor).toBe(rust.id);
+
+  // Clearing search returns to "bar": Rust docs is no longer visible, so selection/focus/anchor must clear.
+  store.setText("");
+  expect(store.getSnapshot().selection).toEqual([]);
+  expect(store.getSnapshot().focus).toBeUndefined();
+  expect(store.getSnapshot().anchor).toBeUndefined();
+  await store.deleteSelection();
+  expect(applies(provider)).toHaveLength(0);
+
+  // Clearing search keeps selection when the selected bookmark IS in the shown folder.
+  store.setText("git");
+  await tick();
+  store.select(github.id);
+  store.setText("");
+  expect(store.getSnapshot().selection).toEqual([github.id]);
+  expect(store.getSnapshot().focus).toBe(github.id);
+  expect(store.getSnapshot().anchor).toBe(github.id);
+
+  // Refining a search so the focused/anchored row drops out clears focus and anchor too,
+  // allowing Shift-click range selection on the remaining rows to anchor cleanly.
+  store.setText("docs");
+  await tick();
+  expect(store.getSnapshot().selection).toEqual([]);
+  expect(store.getSnapshot().focus).toBeUndefined();
+  expect(store.getSnapshot().anchor).toBeUndefined();
+  const visible = store.getSnapshot().rows;
+  expect(visible.length).toBeGreaterThan(0);
+  store.select(visible[0]!.id, "range");
+  expect(store.getSnapshot().selection).toEqual([visible[0]!.id]);
+  expect(store.getSnapshot().anchor).toBe(visible[0]!.id);
+
+  // resetQuery also prunes hidden cross-folder selections.
+  store.setText("rust");
+  await tick();
+  store.select(rust.id);
+  store.resetQuery();
+  expect(store.getSnapshot().selection).toEqual([]);
+  expect(store.getSnapshot().focus).toBeUndefined();
+  expect(store.getSnapshot().anchor).toBeUndefined();
+});
+
+test("a tree update that moves a selected bookmark out of the shown folder prunes selection, focus, and anchor", async () => {
+  const { store, provider } = await started();
+  const github = byTitle(store, "GitHub");
+  const work = byTitle(store, "Work");
+  store.select(github.id);
+  expect(store.getSnapshot().selection).toEqual([github.id]);
+
+  // Simulate another window moving GitHub from "bar" into "Work".
+  await provider.call(BookmarkOps.apply, {
+    ops: [{ op: "move", bookmark: github.id, parent: work.id, index: 0 }],
+    idempotency_key: "external-move-1",
+  });
+  await store.relist();
+
+  expect(store.getSnapshot().folder).toBe("bar");
+  expect(store.getSnapshot().selection).toEqual([]);
+  expect(store.getSnapshot().focus).toBeUndefined();
+  expect(store.getSnapshot().anchor).toBeUndefined();
+});

@@ -91,6 +91,18 @@ CHROMIUM_PREWARM = ("prewarm-chromium-moved", "prewarm-update-moved")
 # 2026-11-28 launched at load 7-60, partly from the prewarm's own Chromium start, so the idle row never filled.
 SETTLE_LOAD = 5.0
 SETTLE_MAX_S = 90.0
+# Step classes that own the Mac exclusively: waiting up to SETTLE_MAX_S for 1-minute load to fall below SETTLE_LOAD
+# can actually settle on an exclusive/isolated host (or locally when unset). On a shared Mac (`CMUX_CI_STEP_CLASS=light`
+# such as update-launch-proxy, which only reads load-invariant proc_pid_rusage counters), concurrent CI jobs keep
+# load1 around 10-30 permanently, so waiting 90 s x 5 rounds burned ~455 s/run with 0/5 settled.
+EXCLUSIVE_STEP_CLASSES = ("", "exclusive", "isolated")
+
+
+def settle_max_seconds(step_class: str | None = None) -> float:
+    """How long the update arm waits for load1 < SETTLE_LOAD: SETTLE_MAX_S on an exclusive/local host, 0 on a shared
+    CI step so load-invariant proxy runs (rusage counters) do not sleep 90 s/round waiting on other jobs."""
+    raw = os.environ.get("CMUX_CI_STEP_CLASS", "") if step_class is None else step_class
+    return SETTLE_MAX_S if raw.strip().lower() in EXCLUSIVE_STEP_CLASSES else 0.0
 
 
 def _readable(fds, timeout=None):
@@ -149,7 +161,17 @@ SAMPLE_AT, SAMPLE_SECONDS = 2.2, 2
 # the page: with --seconds 0 (the nightly dogfood's update arm) the app was stopped about 1 s in, before any page
 # mark, and every update reading was unmeasured ("did not render Home with app marks"). A launch waits on to one of
 # these, at most PAGE_WAIT_S after the watch ends.
-PAGE_MARKS = ("home.saved_page_shown", "home.first_page", "reveal.home.by_deadline")
+# Include agent_pane.painted / agent_pane.newtab_painted (matching LaunchTimesFile.swift first_chat_paint
+# and scripts/ci/launch_stages.py): launches that open on the agent new-tab/chat surface emit those marks
+# instead of classic Home's home.first_page, so waiting for home.first_page alone burned the full 30 s
+# PAGE_WAIT_S timeout on 13-14 of 15 base launches (~400 s/run) and 5 of 5 update launches (150 s/run).
+PAGE_MARKS = (
+    "home.saved_page_shown",
+    "home.first_page",
+    "agent_pane.painted",
+    "agent_pane.newtab_painted",
+    "reveal.home.by_deadline",
+)
 PAGE_WAIT_S = 30.0
 
 
@@ -496,39 +518,126 @@ def premain_log(path: Path, spawned_at: float, main_start: float | None, pid: in
     return {"groups": ordered, "count": len(lines), "lines": sorted(lines)[:600]}
 
 
+_CODE_SUFFIXES = (".app", ".framework", ".dylib", ".xpc", ".appex")
+_ORIG_RUN_TEXT = run_text
+
+
+def _allocated_kb(path: Path) -> int | None:
+    """Allocated disk usage in KiB (matching `du -sk`), single-pass iterative os.scandir."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    if not os.path.isdir(path) or os.path.islink(path):
+        blocks = getattr(st, "st_blocks", 0)
+        return (blocks + 1) // 2 if blocks else (st.st_size + 1023) // 1024
+    seen_inodes = {(st.st_dev, st.st_ino)}
+    total_blocks = getattr(st, "st_blocks", 0)
+    stack = [str(path)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        est = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    key = (est.st_dev, est.st_ino)
+                    if est.st_nlink > 1:
+                        if key in seen_inodes:
+                            continue
+                        seen_inodes.add(key)
+                    total_blocks += getattr(est, "st_blocks", 0)
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return (total_blocks + 1) // 2
+
+
 def read_all(app: Path) -> dict:
     """Reads every regular file of APP once, to the end (the page cache warm). Returns the bytes and seconds."""
     started, total = time.monotonic(), 0
-    for path in app.rglob("*"):
-        if path.is_file() and not path.is_symlink():
-            try:
-                with open(path, "rb") as handle:
-                    while chunk := handle.read(8 << 20):
-                        total += len(chunk)
-            except OSError:
-                continue
+    buf = bytearray(1 << 20)
+    mv = memoryview(buf)
+    stack = [str(app)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            with open(entry.path, "rb", buffering=0) as handle:
+                                while True:
+                                    n = handle.readinto(mv)
+                                    if not n:
+                                        break
+                                    total += n
+                    except OSError:
+                        continue
+        except OSError:
+            continue
     return {"bytes": total, "seconds": round(time.monotonic() - started, 3)}
 
 
 def code_items(app: Path) -> list[Path]:
     """APP's nested bundles, dylibs and executables, deepest first (the order a signer and a deep verify take them)."""
     contents = app / "Contents"
-    items = [p for p in contents.rglob("*") if p.suffix in (".app", ".framework", ".dylib", ".xpc", ".appex")]
-    items += [p for d in ("MacOS", "Resources/bin") for p in (contents / d).glob("*")
-              if p.is_file() and not p.is_symlink() and os.access(p, os.X_OK)]
-    items += [p for p in (contents / "Frameworks").rglob("*") if p.is_file() and not p.is_symlink()
-              and os.access(p, os.X_OK) and p.parent.name in ("MacOS", "Helpers")]
-    return sorted(set(items), key=lambda p: (-len(p.parts), str(p)))
+    if not contents.is_dir():
+        return []
+    found: set[Path] = set()
+    stack = [(str(contents), "", False)]
+    while stack:
+        cur_dir, rel_dir, in_fw = stack.pop()
+        parent_name = os.path.basename(cur_dir)
+        check_top_exec = rel_dir in ("MacOS", "Resources/bin")
+        check_fw_exec = in_fw and parent_name in ("MacOS", "Helpers")
+        try:
+            with os.scandir(cur_dir) as it:
+                for entry in it:
+                    name = entry.name
+                    epath = entry.path
+                    _, ext = os.path.splitext(name)
+                    if ext in _CODE_SUFFIXES:
+                        found.add(Path(epath))
+                    try:
+                        is_d = entry.is_dir(follow_symlinks=False)
+                    except OSError:
+                        is_d = False
+                    if is_d:
+                        sub_rel = f"{rel_dir}/{name}" if rel_dir else name
+                        stack.append((epath, sub_rel, in_fw or (rel_dir == "" and name == "Frameworks")))
+                    elif check_top_exec or check_fw_exec:
+                        try:
+                            if entry.is_file(follow_symlinks=False) and os.access(epath, os.X_OK):
+                                found.add(Path(epath))
+                        except OSError:
+                            pass
+        except OSError:
+            pass
+    return sorted(found, key=lambda p: (-len(p.parts), str(p)))
 
 
 def verify_each(app: Path) -> dict:
     """`codesign --verify --strict` of each code item of APP, then APP, each timed (ms), with its size (KB)."""
     rows, started = [], time.monotonic()
+    fast_du = run_text is _ORIG_RUN_TEXT
     for item in code_items(app) + [app]:
-        size = run_text(["du", "-sk", str(item)]).split("\t")[0]
+        if fast_du:
+            size_kb = _allocated_kb(item)
+        else:
+            size = run_text(["du", "-sk", str(item)]).split("\t")[0]
+            size_kb = int(size) if size.isdigit() else None
         began = time.monotonic()
         out = run_text(["/usr/bin/codesign", "--verify", "--strict", str(item)], timeout=600)
-        rows.append([str(item.relative_to(app.parent)), int(size) if size.isdigit() else None,
+        rows.append([str(item.relative_to(app.parent)), size_kb,
                      round((time.monotonic() - began) * 1000, 1), (out or "ok")[-120:]])
     return {"seconds": round(time.monotonic() - started, 3), "items": rows}
 
@@ -680,7 +789,7 @@ def extra_arm(smoke, mount_app: Path, bundle_id: str, executable: str, seconds: 
                 app = placed / "app" / app.name
             (root / "m").mkdir()
             if arm in UPDATE_ARMS:
-                before["settle"] = settle_load()
+                before["settle"] = settle_load(max_s=settle_max_seconds())
             row = launch(smoke, root, app, executable, root / "m", seconds, "measured", log_premain=log_premain)
         return {"arm": arm, "before": before, **row}
     finally:

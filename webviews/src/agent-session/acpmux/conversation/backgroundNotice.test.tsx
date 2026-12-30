@@ -137,8 +137,23 @@ describe("useBackgroundNotice", () => {
     expect(notice()).toBe("nothing");
     await act(async () => {
       dom!.window.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "b", ctrlKey: true, repeat: true }));
-      for (const key of ["Control", "Meta", "Alt", "Shift"])
+      for (const key of [
+        "Control",
+        "Meta",
+        "Alt",
+        "AltGraph",
+        "Shift",
+        "CapsLock",
+        "Fn",
+        "Dead",
+        "Process",
+        "Unidentified",
+      ])
         dom!.window.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key }));
+      dom!.window.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "a", isComposing: true }));
+      const ime229 = new dom!.window.KeyboardEvent("keydown", { key: "a" });
+      Object.defineProperty(ime229, "keyCode", { value: 229 });
+      dom!.window.dispatchEvent(ime229);
     });
     expect(notice()).toBe("nothing");
   });

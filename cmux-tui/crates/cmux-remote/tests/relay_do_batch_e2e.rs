@@ -18,7 +18,7 @@
 //!
 //! The wall-clock bounds stay as an ignored measurement of the whole stack
 //! (TLS, the front, the relay's hops, Nagle), which a fake socket cannot see:
-//! `cargo test -p cmux-remote --test relay_do_batch_e2e -- --ignored --exact relay_do_echo_and_batch_bounds_on_a_quiet_host --nocapture`.
+//! `cargo test -p cmux-remote --test it_e2e -- --ignored --exact relay_do_batch_e2e::relay_do_echo_and_batch_bounds_on_a_quiet_host --nocapture`.
 //! Whoever changes the batched sender (`run_batched_relay_sender`) or the relay
 //! path runs it on a quiet host, before and after. Each test trusts its own CA
 //! through [`RelayTls`], so the two can run at once.

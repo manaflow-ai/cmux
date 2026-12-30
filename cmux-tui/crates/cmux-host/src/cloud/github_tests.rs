@@ -340,6 +340,42 @@ fn the_minter_answers_each_connection_off_the_poll_loop() {
     drop(minter);
 }
 
+/// A fake with one pooled connection: once a pause killed it, every post fails until it is reset.
+struct Pooled {
+    inner: Fake,
+    dead: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Http for Pooled {
+    fn post(&self, url: &str, body: &Value, bearer: Option<&str>) -> Result<(u16, Value), String> {
+        if self.dead.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("connection reset".to_owned());
+        }
+        self.inner.post(url, body, bearer)
+    }
+
+    fn reset(&self) {
+        self.dead.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn the_first_ask_after_a_pause_dials_a_fresh_connection() {
+    let fake = Fake::default();
+    fake.0.lock().unwrap().answers.extend([minted(), minted()]);
+    let dead = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let minter: Minter<Pooled> = Minter::spawn(fixed_now, no_log, Arc::default()).unwrap();
+    // Before a bind there is no connection to drop.
+    minter.woke();
+    minter.bound(client_with(Pooled { inner: fake, dead: Arc::clone(&dead) }));
+    let a = ask(json!({ "contents": "write" }));
+    assert_eq!(ask_minter(&minter, Ok(a.clone()))["ok"], true);
+    // The pause: nothing says that the pooled connection died.
+    dead.store(true, std::sync::atomic::Ordering::SeqCst);
+    minter.woke();
+    assert_eq!(ask_minter(&minter, Ok(a))["ok"], true);
+}
+
 /// A fake whose token route says it was reached, then waits for the test
 /// to release each call.
 struct Gated {

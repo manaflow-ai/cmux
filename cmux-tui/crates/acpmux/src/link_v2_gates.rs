@@ -176,7 +176,7 @@ async fn reconnect(total: usize, live: usize, storm: Storm) -> (u128, u64) {
         .collect();
     let mut wires = Vec::new();
     for task in reconnects {
-        wires.push(tokio::time::timeout(WAIT, task).await.unwrap().unwrap());
+        wires.push(crate::timeout(WAIT, task).await.unwrap().unwrap());
     }
     done.store(true, Ordering::Relaxed);
     let (peak, held) = sampler.await.unwrap();
@@ -234,7 +234,7 @@ async fn ack_round(hub: &Arc<crate::hub::Hub>, cursor: u64) -> Vec<u128> {
         .collect();
     let mut samples = Vec::new();
     for task in tasks {
-        samples.push(tokio::time::timeout(WAIT, task).await.unwrap().unwrap());
+        samples.push(crate::timeout(WAIT, task).await.unwrap().unwrap());
     }
     samples
 }

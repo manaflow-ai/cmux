@@ -1,4 +1,6 @@
+import { getMediaQuery, REDUCED_MOTION_QUERY } from "../../ui/mediaQuery";
 import { observeRootAttributes } from "../../ui/rootAttributeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { observeElementIntersection } from "../../ui/sharedIntersectionObserver";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { useEffect, useRef } from "react";
@@ -7,31 +9,51 @@ import { drawParticles, ParticleField, particlePreset } from "./particleField";
 import { sceneColor, sceneNumber } from "./sceneStyle";
 import type { SceneNode } from "./store";
 
+function particleColorsKey(colors: unknown): string {
+  if (!Array.isArray(colors)) return colors === undefined || colors === null ? "" : JSON.stringify(colors);
+  let key = `${colors.length}:`;
+  for (let i = 0; i < colors.length; i += 1) {
+    const item = colors[i];
+    if (typeof item !== "string") return JSON.stringify(colors);
+    key += `${item.length}:${item}|`;
+  }
+  return key;
+}
+
 /** The longest step one frame advances the field (a frame after a stall does not jump). */
 const MAX_FRAME_SECONDS = 0.05;
+const NOOP = () => {};
 
 /** Resolves theme tokens (`accent`, `var(--...)`) to colors a canvas can paint: every color is
  * written to a hidden probe first and all are read after, so the style resolves once. */
 function canvasColors(canvas: HTMLCanvasElement, value: unknown): string[] | null {
-  if (!Array.isArray(value)) return null;
+  if (!Array.isArray(value) || value.length === 0) return null;
   const doc = canvas.ownerDocument;
   const view = doc.defaultView;
   if (!view) return null;
-  const colors = value
-    .slice(0, 16)
-    .map(sceneColor)
-    .filter((color): color is string => !!color);
-  if (colors.length === 0) return null;
-  const holder = doc.createElement("span");
-  holder.hidden = true;
-  const probes = colors.map((color) => {
+  const limit = Math.min(value.length, 16);
+  let holder: HTMLSpanElement | undefined;
+  const colors: string[] = [];
+  const probes: HTMLSpanElement[] = [];
+  for (let i = 0; i < limit; i += 1) {
+    const color = sceneColor(value[i]);
+    if (!color) continue;
+    if (!holder) {
+      holder = doc.createElement("span");
+      holder.hidden = true;
+    }
     const probe = doc.createElement("span");
     probe.style.color = color;
-    return probe;
-  });
-  holder.append(...probes);
+    holder.appendChild(probe);
+    colors.push(color);
+    probes.push(probe);
+  }
+  if (!holder) return null;
   canvas.parentElement?.append(holder);
-  const resolved = probes.map((probe, index) => view.getComputedStyle(probe).color || colors[index]!);
+  const resolved: string[] = [];
+  for (let i = 0; i < probes.length; i += 1) {
+    resolved.push(view.getComputedStyle(probes[i]!).color || colors[i]!);
+  }
   holder.remove();
   return resolved;
 }
@@ -45,7 +67,7 @@ function canvasColors(canvas: HTMLCanvasElement, value: unknown): string[] | nul
 export function SceneParticles({ node }: { node: SceneNode }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const field = useRef<ParticleField | null>(null);
-  const kick = useRef<() => void>(() => {});
+  const kick = useRef<() => void>(NOOP);
   const lastBurst = useRef<number | undefined>(undefined);
   const preset = particlePreset(node.props.preset);
   const rate = sceneNumber(node.props.rate);
@@ -72,7 +94,7 @@ export function SceneParticles({ node }: { node: SceneNode }) {
     // Read when the loop starts and when a switch changes, never per frame.
     let env = sceneMotionEnv(doc, canvas);
 
-    const allowed = () => onScreen && doc.visibilityState !== "hidden" && env.mode === "full";
+    const allowed = () => onScreen && !isPageHidden(doc) && env.mode === "full";
     const clear = () => context?.clearRect(0, 0, current.width, current.height);
     const stop = () => {
       if (frame) view.cancelAnimationFrame(frame);
@@ -106,16 +128,28 @@ export function SceneParticles({ node }: { node: SceneNode }) {
     };
     kick.current = start;
 
-    const resize = () => {
+    let sawPositiveSize = false;
+    const planResize = (fromObserver = false): (() => void) | undefined => {
       const rect = canvas.getBoundingClientRect();
-      scale = Math.min(view.devicePixelRatio || 1, 3);
-      canvas.width = Math.max(1, Math.round(rect.width * scale));
-      canvas.height = Math.max(1, Math.round(rect.height * scale));
-      current.resize(rect.width, rect.height);
-      context?.setTransform(scale, 0, 0, scale, 0, 0);
+      // Ignore hidden-tab 0x0 collapse once a positive canvas size has been measured.
+      if (fromObserver && rect.width <= 0 && rect.height <= 0 && sawPositiveSize) return undefined;
+      const nextScale = Math.min(view.devicePixelRatio || 1, 3);
+      const nextWidth = Math.max(1, Math.round(rect.width * nextScale));
+      const nextHeight = Math.max(1, Math.round(rect.height * nextScale));
+      const cssWidth = rect.width;
+      const cssHeight = rect.height;
+      return () => {
+        if (!canvas.isConnected) return;
+        if (cssWidth > 0 && cssHeight > 0) sawPositiveSize = true;
+        scale = nextScale;
+        if (canvas.width !== nextWidth) canvas.width = nextWidth;
+        if (canvas.height !== nextHeight) canvas.height = nextHeight;
+        current.resize(cssWidth, cssHeight);
+        context?.setTransform(scale, 0, 0, scale, 0, 0);
+      };
     };
-    resize();
-    const stopResize = observeElementResize(canvas, resize);
+    planResize(false)?.();
+    const stopResize = observeElementResize(canvas, () => planResize(true));
     const stopVisibility = observeElementIntersection(canvas, (entry) => {
       onScreen = entry.isIntersecting;
       if (onScreen) start();
@@ -132,17 +166,17 @@ export function SceneParticles({ node }: { node: SceneNode }) {
       }
     };
     const stopSwitches = observeRootAttributes(doc, ["data-cmux-motion", "data-agent-motion"], recheck);
-    const reduced = view.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const reduced = getMediaQuery(REDUCED_MOTION_QUERY, view);
     reduced?.addEventListener?.("change", recheck);
-    doc.addEventListener("visibilitychange", recheck);
+    const stopPageVisibility = onPageVisibilityChange(recheck, doc);
     return () => {
       stop();
       stopResize();
       stopVisibility();
       stopSwitches();
       reduced?.removeEventListener?.("change", recheck);
-      doc.removeEventListener("visibilitychange", recheck);
-      kick.current = () => {};
+      stopPageVisibility();
+      kick.current = NOOP;
       field.current = null;
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- rate, colors and bursts reach the running field below; only a new preset makes a new field
@@ -153,7 +187,7 @@ export function SceneParticles({ node }: { node: SceneNode }) {
     kick.current();
   }, [rate]);
 
-  const colorKey = JSON.stringify(colors ?? null);
+  const colorKey = particleColorsKey(colors);
   useEffect(() => {
     const canvas = canvasRef.current;
     if (canvas && field.current) field.current.setColors(canvasColors(canvas, colors));

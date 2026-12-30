@@ -31,8 +31,9 @@ an empty name at the end of __TEXT,__text: addresses past it (__stubs,
 __objc_stubs) name no function.
 
 Format, little-endian: b"CMXSYM3\\0", u32 slice count, then per slice the
-16-byte UUID, u32 payload size and the payload as XZ/LZMA (preset 6, what
-Foundation's `.lzma` and macOS libcompression COMPRESSION_LZMA read): u32
+16-byte UUID, u32 payload size and the payload as XZ/LZMA2 (preset 8 extreme,
+byte-aligned lc=4/lp=0/pb=0, adaptive dictionary up to 32 MiB; decoded by
+Foundation's `.lzma` and macOS libcompression COMPRESSION_LZMA): u32
 symbol count, one unsigned
 LEB128 offset delta per symbol, one byte per symbol (how many leading bytes
 the name shares with the one before it, at most 255), then each name's
@@ -52,6 +53,7 @@ An executable with no such symbols also leaves OUT alone.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 import re
 import struct
@@ -62,7 +64,9 @@ import zlib
 
 MH_MAGIC_64 = 0xFEEDFACF
 V1, V2, V3 = b"CMXSYM1\0", b"CMXSYM2\0", b"CMXSYM3\0"
-LZMA_PRESET = 6
+LZMA_PRESET = 8 | lzma.PRESET_EXTREME
+LZMA_MIN_DICT_SIZE = 4096
+LZMA_MAX_DICT_SIZE = 32 * 1024 * 1024
 FAT_MAGICS = {0xCAFEBABE: 20, 0xCAFEBABF: 32}  # fat_arch, fat_arch_64 sizes
 LC_SEGMENT_64, LC_SYMTAB, LC_UUID = 0x19, 0x2, 0x1B
 N_STAB, N_TYPE, N_SECT = 0xE0, 0x0E, 0x0E
@@ -252,6 +256,24 @@ def reader_version(reader: str | None) -> int:
     return 1
 
 
+def lzma2_filters(raw_len: int) -> list[dict[str, int]]:
+    """Tuned LZMA2 filter for byte-aligned mangled symbol tables (lc=4, lp=0, pb=0)
+    with a power-of-two dictionary capped at 32 MiB so small fixtures allocate 4 KiB
+    while full ~30 MiB symbol tables match across their entire length."""
+    if raw_len <= LZMA_MIN_DICT_SIZE:
+        dict_size = LZMA_MIN_DICT_SIZE
+    else:
+        dict_size = min(LZMA_MAX_DICT_SIZE, 1 << (raw_len - 1).bit_length())
+    return [{
+        "id": lzma.FILTER_LZMA2,
+        "preset": LZMA_PRESET,
+        "dict_size": dict_size,
+        "lc": 4,
+        "lp": 0,
+        "pb": 0,
+    }]
+
+
 def payload(symbols: list[tuple[int, str]], version: int) -> bytes:
     body = bytearray(struct.pack("<I", len(symbols)))
     previous = 0
@@ -266,7 +288,8 @@ def payload(symbols: list[tuple[int, str]], version: int) -> bytes:
     names = [name.encode() for _, name in symbols]
     body += names_block(names) if version >= 2 else b"\0".join(names)
     if version == 3:
-        return lzma.compress(bytes(body), format=lzma.FORMAT_XZ, preset=LZMA_PRESET)
+        raw = bytes(body)
+        return lzma.compress(raw, format=lzma.FORMAT_XZ, filters=lzma2_filters(len(raw)))
     compressor = zlib.compressobj(9, zlib.DEFLATED, -15)
     return compressor.compress(bytes(body)) + compressor.flush()
 
@@ -312,8 +335,12 @@ def main() -> int:
     magic = {1: V1, 2: V2, 3: V3}[version]
     blob = bytearray(magic + struct.pack("<I", len(tables)))
     count = 0
-    for uuid, symbols in tables:
-        packed = payload(symbols, version)
+    if len(tables) > 1:
+        with ThreadPoolExecutor(max_workers=min(len(tables), 4)) as pool:
+            packed_slices = list(pool.map(lambda item: payload(item[1], version), tables))
+    else:
+        packed_slices = [payload(symbols, version) for _, symbols in tables]
+    for (uuid, symbols), packed in zip(tables, packed_slices):
         blob += uuid + struct.pack("<I", len(packed)) + packed
         count += len(symbols) - 1  # not the end-of-__text entry
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(out) or ".", prefix=".cmux-symbols-")

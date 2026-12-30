@@ -528,10 +528,8 @@ pub struct Peer {
     /// One more than the link epoch whose handshake listed `sessionResume`
     /// (`server/requests/session_open.rs`); 0 when the last handshake did not.
     session_resume_link: AtomicU64,
-    /// The peer lists `session-messages-v1`: its prompt acceptances name the message they kept.
-    session_messages: AtomicBool,
-    /// The peer serves agent byte channels (`server/channels.rs`, `agent-channels-v1`).
-    agent_channels: AtomicBool,
+    /// Capability flags advertised in `initialize` `_meta.acpmux.capabilities` (`peer_features.rs`).
+    caps: features::PeerCapabilities,
     /// The peer lists `personStop` (`server/requests/person_stop.rs`).
     pub(crate) person_stop: AtomicBool,
     /// The peer token was held back: the transport is plain `ws://` to a
@@ -736,7 +734,7 @@ impl ReceivedBytes {
             let serde_json::Value::Object(o) = v else { return };
             for (k, child) in o {
                 let at = if path.is_empty() { format!("patch:{k}") } else { format!("{path}.{k}") };
-                r.add_kind(&at, serde_json::to_string(child).map_or(0, |s| s.len()));
+                r.add_kind(&at, crate::hub::page_bytes::json_bytes(child));
                 if depth < 3 {
                     walk(r, child, &at, depth + 1);
                 }
@@ -938,7 +936,7 @@ fn timed_out(started: tokio::time::Instant) -> String {
 /// mean row size. None for a page with no rows.
 fn next_page_rows(page: &Value) -> Option<u64> {
     let rows = u64::try_from(page.get("sessions")?.as_array()?.len()).ok().filter(|n| *n > 0)?;
-    let bytes = u64::try_from(serde_json::to_vec(page).ok()?.len()).ok()?;
+    let bytes = u64::try_from(crate::hub::page_bytes::json_bytes(page)).ok()?;
     let fit = rows.saturating_mul(WATCH_PAGE_BYTES).checked_div(bytes)?;
     Some(fit.clamp(1, WATCH_MAX_ROWS))
 }

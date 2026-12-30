@@ -98,7 +98,7 @@ impl HybridStream {
     /// rows are tried ([`Overlay::delta_over_blank`]): no full-screen diff or clone per frame.
     pub fn update(&mut self, real: &Grid, at_ms: u64) -> Option<Frame> {
         grid_row_hashes(real, self.cols, self.rows, &mut self.real_hashes);
-        let delta = self.shown.delta_over_blank(
+        let (delta, data) = self.shown.delta_over_blank_encoded(
             real,
             &self.shown_hashes,
             &self.real_hashes,
@@ -109,7 +109,6 @@ impl HybridStream {
         self.shown.apply_delta_over_blank(&delta);
         // The shown screen now looks like `real`, row for row.
         std::mem::swap(&mut self.shown_hashes, &mut self.real_hashes);
-        let data = delta.encode();
         let base = self.frame;
         self.frame += 1;
         self.sent_bytes += data.len();
@@ -127,7 +126,7 @@ impl HybridStream {
 
     /// The newest screen as one delta over a blank screen.
     pub fn keyframe(&self, at_ms: u64) -> Frame {
-        let delta = Overlay::new(self.cols, self.rows).delta(&self.blank, &self.shown(), 0, at_ms);
+        let delta = self.shown.keyframe_delta_over_blank(0, at_ms);
         Frame { frame: self.frame, base: None, data: delta.encode() }
     }
 

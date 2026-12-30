@@ -54,7 +54,7 @@ pub fn clean(raw: Option<&str>) -> Option<String> {
 /// choice whatever source the daemon recorded (#26680).
 pub fn is_numbered_default_name(name: &str) -> bool {
     name.strip_prefix("workspace-")
-        .is_some_and(|number| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()))
+        .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// A name the daemon gave: `workspace-N`, or the empty and home-folder
@@ -69,14 +69,18 @@ pub fn is_default_workspace_name(name: &str) -> bool {
 /// of the work, so its folder names the workspace (`TerminalTitle.isBareShell`).
 pub fn is_bare_shell(title: &str) -> bool {
     let title = title.strip_prefix('-').unwrap_or(title);
-    ["zsh", "bash", "fish", "sh", "nu", "dash", "ksh", "tcsh", "pwsh", "login", "~"]
-        .contains(&title)
+    matches!(
+        title,
+        "zsh" | "bash" | "fish" | "sh" | "nu" | "dash" | "ksh" | "tcsh" | "pwsh" | "login" | "~"
+    )
 }
 
 /// The blank page's and the New Tab page's addresses: what a conversation,
 /// page or app tab's record carries as its title, never a name.
 fn is_placeholder(title: &str) -> bool {
-    matches!(title.to_lowercase().as_str(), "about:blank" | "chrome://newtab" | "chrome://newtab/")
+    title.eq_ignore_ascii_case("about:blank")
+        || title.eq_ignore_ascii_case("chrome://newtab")
+        || title.eq_ignore_ascii_case("chrome://newtab/")
 }
 
 /// The last path component, as `NSString.lastPathComponent` reads it.

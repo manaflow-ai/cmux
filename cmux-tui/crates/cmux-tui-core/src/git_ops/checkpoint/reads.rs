@@ -2,13 +2,15 @@
 //! mutation lock: records and identities are written atomically, so a read
 //! sees a whole file and never waits behind a running capture.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
 
 use super::ledger::{self, Identity};
 use super::record::{self, Limits};
-use super::scan::{self, refused};
+use super::refused;
+use super::scan;
 use super::store::{Store, io_failed};
 use super::{Target, not_found, target};
 use crate::Mux;
@@ -67,7 +69,7 @@ pub(super) fn list(
         .into_iter()
         .filter(|stored| stored.record.worktree_id == target.worktree_id)
         .collect::<Vec<_>>();
-    records.sort_by_key(|stored| std::cmp::Reverse(stored.order_key()));
+    records.sort_by_key_erased(|stored| std::cmp::Reverse(stored.order_key()));
     let mut page = records
         .into_iter()
         .filter(|stored| after.as_ref().is_none_or(|after| stored.order_key() < *after))
@@ -109,7 +111,8 @@ fn parse_cursor(cursor: &str) -> Result<(u64, String), ResourceError> {
 /// `max_files`.
 fn candidates(target: &Target, limits: Limits) -> Result<(Value, u32), ResourceError> {
     const OPERATION: &str = "git.checkpoint.list";
-    let untracked = scan::untracked(&target.repository, OPERATION)?;
+    let untracked =
+        scan::untracked(&target.repository, OPERATION).map_err(super::super::git_err)?;
     let total = untracked.len();
     if total > limits.max_files as usize {
         let message =
@@ -117,7 +120,7 @@ fn candidates(target: &Target, limits: Limits) -> Result<(Value, u32), ResourceE
         let extra = json!({"candidate_total":total});
         return Err(refused(OPERATION, "budget_exceeded", message, extra));
     }
-    let ignored = scan::ignored(&target.repository, OPERATION)?;
+    let ignored = scan::ignored(&target.repository, OPERATION).map_err(super::super::git_err)?;
     let ignored_total = record::saturate(ignored.len() as u64);
     let mut candidates = untracked
         .iter()
@@ -143,7 +146,7 @@ fn candidates(target: &Target, limits: Limits) -> Result<(Value, u32), ResourceE
         });
         (path, value)
     }));
-    candidates.sort_by(|left, right| left.0.cmp(&right.0));
+    candidates.sort_by_erased(|left, right| left.0.cmp(&right.0));
     let candidates = candidates.into_iter().map(|(_, value)| value).collect();
     Ok((Value::Array(candidates), ignored_total))
 }

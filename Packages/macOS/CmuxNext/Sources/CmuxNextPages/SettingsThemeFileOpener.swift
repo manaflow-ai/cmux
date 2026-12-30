@@ -102,11 +102,14 @@ public struct SettingsThemeFileOpener {
             throw PageError.failed(error, code: "cmux.settings.theme.file_failed")
         }
         guard outcome.succeeded else {
-            let lines = String(decoding: outcome.errorOutput, as: UTF8.self).split(whereSeparator: \.isNewline)
-                .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-            throw PageError(code: "cmux.settings.theme.file_failed",
-                            message: lines.isEmpty ? "cmux \(arguments.joined(separator: " ")) failed (exit \(outcome.status))"
-                                : lines.joined(separator: " "))
+            let message = await Self.failureMessage(errorOutput: outcome.errorOutput, arguments: arguments, status: outcome.status)
+            throw PageError(code: "cmux.settings.theme.file_failed", message: message)
         }
+    }
+
+    @concurrent nonisolated private static func failureMessage(errorOutput: Data, arguments: [String], status: Int32) async -> String {
+        let lines = String(decoding: errorOutput, as: UTF8.self).split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        return lines.isEmpty ? "cmux \(arguments.joined(separator: " ")) failed (exit \(status))" : lines.joined(separator: " ")
     }
 }

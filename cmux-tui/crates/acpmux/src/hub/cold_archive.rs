@@ -42,6 +42,7 @@
 
 use super::*;
 use crate::store::{ColdPreview, PreviewMessage};
+use cmux_tui_util::sort::SliceSortErased as _;
 
 /// The `dir` and `kind` of the unlogged hub event that says a chat's archive came or went
 /// (`cold_changed`); `server::deliver` sends it as a `session_changed`. Its `dir` also routes
@@ -121,12 +122,16 @@ pub(crate) struct Recent {
     /// `(when, id)` in the order they came; an entry whose `when` is no longer the chat's own
     /// in `at` was replaced by a later rehydrate and is skipped.
     order: std::collections::VecDeque<(u64, String)>,
+    /// Cold archives (`session_id -> archived_at`) that hit the 64 MiB single-blob cap after
+    /// sealing, so later passes skip them until they are rehydrated and archived anew.
+    oversize: std::collections::HashMap<String, u64>,
 }
 
 impl Recent {
     /// Notes `id` brought back at `now`, and lets go what is past the hold or over the cap:
     /// how many it let go while still inside the hold.
     pub(crate) fn note(&mut self, id: &str, now: u64) -> u64 {
+        self.oversize.remove(id);
         self.at.insert(id.to_owned(), now);
         self.order.push_back((now, id.to_owned()));
         let mut evicted = 0;
@@ -160,6 +165,23 @@ impl Recent {
 
     pub(crate) fn len(&self) -> usize {
         self.at.len()
+    }
+
+    /// Remembers that `id`'s current cold archive (`archived_at`) sealed over the 64 MiB cap.
+    pub(crate) fn note_oversize(&mut self, id: &str, archived_at: u64) {
+        if self.oversize.len() >= RECENT_CAP
+            && !self.oversize.contains_key(id)
+            && let Some(oldest) =
+                self.oversize.iter().min_by_key(|(_, at)| **at).map(|(k, _)| k.clone())
+        {
+            self.oversize.remove(&oldest);
+        }
+        self.oversize.insert(id.to_owned(), archived_at);
+    }
+
+    /// Whether `id`'s current cold archive (`archived_at`) already hit the 64 MiB cap.
+    pub(crate) fn is_oversize(&self, id: &str, archived_at: u64) -> bool {
+        self.oversize.get(id) == Some(&archived_at)
     }
 }
 
@@ -269,7 +291,7 @@ impl Hub {
 
     /// [`Self::cold_archive_chat`], with `background` lowering the lock-free preview scan and zstd
     /// staging to [`crate::qos::background`] while keeping the locked commit at normal priority.
-    fn cold_archive_chat_at(
+    pub(super) fn cold_archive_chat_at(
         &self,
         session: &Arc<Session>,
         cutoff: Option<u64>,
@@ -436,6 +458,20 @@ impl Hub {
             crate::gauges::cold_rehydrates().held_back(1);
         }
         lately
+    }
+
+    /// Whether an automatic pass holds `session` back after a rehydrate, either from `cold_recent`
+    /// in memory or from its log's write time on disk across a daemon restart.
+    pub(super) fn cold_held_after_rehydrate(&self, session: &Session, now: u64) -> bool {
+        if self.rehydrated_lately(session) {
+            return true;
+        }
+        let updated_at = session.read_meta(|m| m.updated_at);
+        if log_back_lately(self.store.log_written_at(&session.id), updated_at, now) {
+            crate::gauges::cold_rehydrates().held_back(1);
+            return true;
+        }
+        false
     }
 
     /// Drops the preview of every chat the store brought back since the last call, in memory and
@@ -619,18 +655,7 @@ impl Hub {
             }
             return true;
         }
-        if self.rehydrated_lately(session) {
-            return true;
-        }
-        // `Recent` is in memory: a restart forgot every chat a read brought back, and this
-        // pass (on the retention worker, minutes after the start) archived them all again.
-        // A developer Mac, 2026-12-08..10: 45 daemon starts, about 17k rehydrates and 17k
-        // archives, 70% of them in the 10 minutes after a start, one 34 MB chat archived 7
-        // times byte for byte the same; the daemon sat at 100-110% CPU in `stage_cold`
-        // (zstd and sha256) after each start. The log's own write time holds it across one.
-        let updated_at = session.read_meta(|m| m.updated_at);
-        if log_back_lately(self.store.log_written_at(&session.id), updated_at, now_ms()) {
-            crate::gauges::cold_rehydrates().held_back(1);
+        if self.cold_held_after_rehydrate(session, now_ms()) {
             return true;
         }
         self.coldable(session, Some(cutoff), hosted).is_err()
@@ -666,7 +691,7 @@ impl Hub {
         let Ok((hosted, sessions)) = tokio::task::spawn_blocking(move || {
             let hosted = Arc::new(Self::live_host_sessions());
             let mut sessions = hub.sessions();
-            sessions.sort_by_key(|s| s.read_meta(|m| m.updated_at));
+            sessions.sort_by_key_erased(|s| s.read_meta(|m| m.updated_at));
             (hosted, sessions)
         })
         .await
@@ -736,7 +761,7 @@ impl Hub {
         let cutoff = now_ms().saturating_sub(u64::try_from(after.as_millis()).unwrap_or(u64::MAX));
         let hosted = Self::live_host_sessions();
         let mut sessions = self.sessions();
-        sessions.sort_by_key(|s| s.read_meta(|m| m.updated_at));
+        sessions.sort_by_key_erased(|s| s.read_meta(|m| m.updated_at));
         let (mut archived, mut before, mut after_bytes, mut has_more) = (0u64, 0u64, 0u64, false);
         for session in sessions {
             if self.shutting_down() {

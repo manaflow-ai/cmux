@@ -1,4 +1,4 @@
-public import CmuxNextBrowser
+public import CmuxNextBrowserCore
 import Foundation
 
 /// Typed reads of a driver call's params. A missing required field or a field

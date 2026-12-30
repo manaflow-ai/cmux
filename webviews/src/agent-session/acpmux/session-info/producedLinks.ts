@@ -22,6 +22,8 @@ import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { mcpCall } from "../conversation/mcpCalls";
 import { pullRequestSourceCommand } from "../summary/transcriptPullRequests";
 
+const WS_SPLIT_RE = /\s+/;
+
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 
 export type ProducedKind = "pullRequest" | "issue" | "commit";
@@ -167,7 +169,7 @@ function githubTool(name: string, repo: string | undefined, args: unknown, outpu
 /// The pull request a merge names: its first argument, after the flags and their values.
 function mergeTarget(rest: string): Finding | undefined {
   const repoFlag = REPO_FLAG.exec(rest)?.[1];
-  const words = rest.trim().split(/\s+/);
+  const words = rest.trim().split(WS_SPLIT_RE);
   for (let index = 0; index < words.length; index++) {
     const word = words[index]!;
     if (!word) continue;
@@ -273,15 +275,31 @@ function replyFindings(text: string): Finding[] {
 
 type Kept = { text?: string; items?: unknown; findings: Finding[] };
 const perRow = new WeakMap<AcpmuxRow, Kept>();
+const EMPTY_FINDINGS: Finding[] = [];
 
 function rowFindings(row: AcpmuxRow): Finding[] {
-  if (row.kind === "assistant" ? row.streaming || !row.text : row.kind !== "activity") return [];
+  if (row.kind === "assistant" ? row.streaming || !row.text : row.kind !== "activity") return EMPTY_FINDINGS;
   const kept = perRow.get(row);
   if (kept && kept.text === row.text && kept.items === row.items) return kept.findings;
-  const findings =
-    row.kind === "activity"
-      ? (row.items ?? []).flatMap((item) => (item.tool ? toolFindings(item.tool) : []))
-      : replyFindings(row.text ?? "");
+  let findings: Finding[];
+  if (row.kind === "activity") {
+    const items = row.items;
+    if (!items?.length) {
+      findings = EMPTY_FINDINGS;
+    } else {
+      findings = [];
+      for (let i = 0; i < items.length; i += 1) {
+        const tool = items[i]!.tool;
+        if (!tool) continue;
+        const found = toolFindings(tool);
+        for (let j = 0; j < found.length; j += 1) findings.push(found[j]!);
+      }
+      if (findings.length === 0) findings = EMPTY_FINDINGS;
+    }
+  } else {
+    findings = replyFindings(row.text ?? "");
+    if (findings.length === 0) findings = EMPTY_FINDINGS;
+  }
   perRow.set(row, { text: row.text, items: row.items, findings });
   return findings;
 }
@@ -301,9 +319,12 @@ export function producedLabel(link: ProducedLink, pullRequest: (n: number) => st
 export function producedLinks(rows: readonly AcpmuxRow[], repository?: string | null): ProducedLink[] {
   const key = repository ?? "";
   let fold = folds.get(key);
-  if (!fold) {
-    // A page shows a few folders' chats: the folds stay few, and each holds its rows weakly.
-    if (folds.size >= 8) folds.clear();
+  if (fold) {
+    folds.delete(key);
+    folds.set(key, fold);
+  } else {
+    // A page shows a few folders' chats: evict only the least-recently-used repo past 8.
+    if (folds.size >= 8) folds.delete(folds.keys().next().value!);
     folds.set(
       key,
       (fold = new PrefixFold(
@@ -339,17 +360,15 @@ function linksOf(findings: readonly Finding[], repository?: string | null): Prod
     const prior = found.get(key);
     const pr = finding.kind === "pullRequest" || finding.kind === "pullRequestIn" || prior?.kind === "pullRequest";
     const merged = !!(finding.merged || prior?.merged);
+    const nextKind = pr ? "pullRequest" : "issue";
+    if (prior && prior.kind === nextKind && Boolean(prior.merged) === merged) continue;
+    const resolvedRepo = prior?.repo ?? repo;
     // A Map keeps a key where it was first set: a later merge of an opened pull request moves nothing.
-    found.set(key, {
-      key,
-      // An unknown kind ("opened #12") reads as an issue's `#N`: GitHub sends an /issues/N that is a
-      // pull request on to it.
-      kind: pr ? "pullRequest" : "issue",
-      repo: prior?.repo ?? repo,
-      number: finding.number,
-      url: `https://github.com/${prior?.repo ?? repo}/${pr ? "pull" : "issues"}/${finding.number}`,
-      ...(merged ? { merged: true as const } : {}),
-    });
+    const url = `https://github.com/${resolvedRepo}/${pr ? "pull" : "issues"}/${finding.number}`;
+    const nextLink: ProducedLink = merged
+      ? { key, kind: nextKind, repo: resolvedRepo, number: finding.number, url, merged: true }
+      : { key, kind: nextKind, repo: resolvedRepo, number: finding.number, url };
+    found.set(key, nextLink);
   }
-  return [...found.values()];
+  return Array.from(found.values());
 }

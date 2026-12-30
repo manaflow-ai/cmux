@@ -1,30 +1,31 @@
-//! The phone's presence-key approve proof (`FeedApproveProofCheck`): an allow answered on a phone
-//! reaches the agent only with an ECDSA P-256 signature, by an attested, active, cooled-down iOS
-//! key of the answering install, over exactly what the phone showed (`FeedApproveShownText`) and
-//! the decision (`FeedApproveProofMessage`).
+//! The phone's approve proof (`FeedApproveProofCheck`, `FeedApproveShownText`,
+//! `FeedApproveProofMessage`), presence keys and install token claims.
 
-use crate::json::{is_true, obj_at, sha256_hex, str_at};
+use crate::json::{
+    ByteSink, Sha256Sink, hex_encode_lower, is_true, obj_at, str_at, write_i64, write_u64,
+};
 use base64::Engine;
-use base64::engine::{GeneralPurpose, GeneralPurposeConfig};
+use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use p256::ecdsa::signature::Verifier;
 use p256::ecdsa::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
-/// How old a proof may be (ms).
+/// A proof older than this is refused (10 minutes).
 pub const MAX_AGE_MS: f64 = 300_000.0;
-/// How far ahead of this Mac's clock a proof may be signed (ms).
+
+/// Clock skew ahead of this Mac allowed on a proof (1 minute).
 pub const MAX_SKEW_MS: f64 = 60_000.0;
 
-/// One install's presence key, as `user.presence_key.list` returns it.
+/// One presence key (`FeedPresenceKey`), as `user.presence_key.list` returns it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Key {
     pub platform: String,
-    /// X9.63 `0x04‖x‖y`, lowercase hex.
+    /// Uncompressed P-256 public key (`04 ‖ x ‖ y`), lowercase hex.
     pub public_key: String,
     pub attested: bool,
-    /// When the key may sign (ms since 1970).
+    /// Epoch ms when the key becomes usable after enrollment.
     pub usable_from: Option<f64>,
     pub revoked: bool,
     pub install_active: bool,
@@ -153,34 +154,119 @@ const LENIENT: GeneralPurpose = GeneralPurpose::new(
     GeneralPurposeConfig::new().with_decode_allow_trailing_bits(true),
 );
 
+const LENIENT_URL: GeneralPurpose = GeneralPurpose::new(
+    &base64::alphabet::URL_SAFE,
+    GeneralPurposeConfig::new()
+        .with_decode_padding_mode(DecodePaddingMode::Indifferent)
+        .with_decode_allow_trailing_bits(true),
+);
+
+#[inline]
+fn is_unpadded_b64url(bytes: &[u8]) -> bool {
+    bytes.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Decodes base64url directly into `out`, returning the decoded length.
+fn base64_url_into(text: &str, out: &mut [u8]) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if is_unpadded_b64url(bytes) {
+        return LENIENT_URL.decode_slice(bytes, out).ok();
+    }
+    if !bytes.is_ascii() {
+        return None;
+    }
+    let pad = (4 - bytes.len() % 4) % 4;
+    let total = bytes.len() + pad;
+    if total <= 256 {
+        let mut norm = [b'='; 256];
+        for (dst, &src) in norm.iter_mut().zip(bytes.iter()) {
+            *dst = match src {
+                b'-' => b'+',
+                b'_' => b'/',
+                other => other,
+            };
+        }
+        return LENIENT.decode_slice(norm.get(..total)?, out).ok();
+    }
+    let mut norm = Vec::with_capacity(total);
+    for &src in bytes {
+        norm.push(match src {
+            b'-' => b'+',
+            b'_' => b'/',
+            other => other,
+        });
+    }
+    norm.resize(total, b'=');
+    LENIENT.decode_slice(&norm, out).ok()
+}
+
 /// Base64url (unpadded or padded) decoded as Foundation's `Data(base64Encoded:)` would after the
 /// alphabet swap and padding.
 pub fn base64_url(text: &str) -> Option<Vec<u8>> {
-    let mut base = text.replace('-', "+").replace('_', "/");
-    let pad = (4 - base.chars().count() % 4) % 4;
-    base.push_str(&"=".repeat(pad));
-    LENIENT.decode(base).ok()
+    let bytes = text.as_bytes();
+    if is_unpadded_b64url(bytes) {
+        return LENIENT_URL.decode(bytes).ok();
+    }
+    if !bytes.is_ascii() {
+        return None;
+    }
+    let pad = (4 - bytes.len() % 4) % 4;
+    let total = bytes.len() + pad;
+    if total <= 256 {
+        let mut norm = [b'='; 256];
+        for (dst, &src) in norm.iter_mut().zip(bytes.iter()) {
+            *dst = match src {
+                b'-' => b'+',
+                b'_' => b'/',
+                other => other,
+            };
+        }
+        return LENIENT.decode(norm.get(..total)?).ok();
+    }
+    let mut norm = Vec::with_capacity(total);
+    for &src in bytes {
+        norm.push(match src {
+            b'-' => b'+',
+            b'_' => b'/',
+            other => other,
+        });
+    }
+    norm.resize(total, b'=');
+    LENIENT.decode(&norm).ok()
 }
 
 /// The presence keys of `user.presence_key.list`'s value, by install. An entry without a 32-byte
 /// `x` and `y` or a numeric `usable_from` is left out; a missing `revoked_at` counts as revoked.
 pub fn keys(value: &Value) -> BTreeMap<String, Key> {
     let mut out = BTreeMap::new();
+    let mut public_key = [0u8; 65];
+    if let Some(first) = public_key.first_mut() {
+        *first = 0x04;
+    }
+    let mut coord_buf = [0u8; 48];
     for entry in value.get("keys").and_then(Value::as_array).into_iter().flatten() {
         let Some(install) = str_at(entry, "install") else { continue };
         let Some(jwk) = entry.get("jwk").filter(|jwk| jwk.is_object()) else { continue };
-        let coordinate =
-            |name: &str| str_at(jwk, name).and_then(base64_url).filter(|bytes| bytes.len() == 32);
-        let (Some(x), Some(y)) = (coordinate("x"), coordinate("y")) else { continue };
+        let Some(x_str) = str_at(jwk, "x") else { continue };
+        if base64_url_into(x_str, &mut coord_buf) != Some(32) {
+            continue;
+        }
+        if let (Some(dst), Some(src)) = (public_key.get_mut(1..33), coord_buf.get(..32)) {
+            dst.copy_from_slice(src);
+        }
+        let Some(y_str) = str_at(jwk, "y") else { continue };
+        if base64_url_into(y_str, &mut coord_buf) != Some(32) {
+            continue;
+        }
+        if let (Some(dst), Some(src)) = (public_key.get_mut(33..65), coord_buf.get(..32)) {
+            dst.copy_from_slice(src);
+        }
         let Some(usable_from) = entry.get("usable_from").and_then(Value::as_f64) else { continue };
-        let mut public_key = vec![0x04];
-        public_key.extend(x);
-        public_key.extend(y);
         out.insert(
             install.to_owned(),
             Key {
                 platform: str_at(entry, "platform").unwrap_or_default().to_owned(),
-                public_key: public_key.iter().map(|byte| format!("{byte:02x}")).collect(),
+                public_key: hex_encode_lower(&public_key),
                 attested: is_true(entry, "attested"),
                 usable_from: Some(usable_from),
                 revoked: entry.get("revoked_at") != Some(&Value::Null),
@@ -193,20 +279,24 @@ pub fn keys(value: &Value) -> BTreeMap<String, Key> {
 
 /// A JWT's claims (the middle of three non-empty dot-separated parts), as `split(".")` reads it.
 fn claims(token: &str) -> Option<Value> {
-    let parts: Vec<&str> = token.split('.').filter(|part| !part.is_empty()).collect();
-    let [_, payload, _] = parts.as_slice() else { return None };
-    let claims: Value = serde_json::from_slice(&base64_url(payload)?).ok()?;
+    let mut parts = token.split('.').filter(|part| !part.is_empty());
+    let _header = parts.next()?;
+    let payload = parts.next()?;
+    let _sig = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let decoded = base64_url(payload)?;
+    let claims: Value = serde_json::from_slice(&decoded).ok()?;
     claims.is_object().then_some(claims)
 }
 
 const ISSUER: &str = "https://cmux-api/";
 
-/// This Mac's context from its install token: `iss` `https://cmux-api/<env>`, `sub`, `inst`.
-pub fn context_of_token(token: &str) -> Option<Context> {
-    let claims = claims(token)?;
-    let environment = str_at(&claims, "iss")?.strip_prefix(ISSUER)?;
-    let user = str_at(&claims, "sub").filter(|user| !user.is_empty())?;
-    let install = str_at(&claims, "inst").filter(|install| !install.is_empty())?;
+fn context_from_claims(claims: &Value) -> Option<Context> {
+    let environment = str_at(claims, "iss")?.strip_prefix(ISSUER)?;
+    let user = str_at(claims, "sub").filter(|user| !user.is_empty())?;
+    let install = str_at(claims, "inst").filter(|install| !install.is_empty())?;
     if environment.is_empty() {
         return None;
     }
@@ -215,6 +305,19 @@ pub fn context_of_token(token: &str) -> Option<Context> {
         user: user.to_owned(),
         mac_install: install.to_owned(),
     })
+}
+
+/// Parses a JWT once for both `context_of_token` and `install_of_token` (used by `ops.rs`).
+pub(crate) fn context_and_install_of_token(token: &str) -> (Option<Context>, Option<String>) {
+    let Some(claims) = claims(token) else { return (None, None) };
+    let context = context_from_claims(&claims);
+    let install = str_at(&claims, "inst").filter(|install| !install.is_empty()).map(str::to_owned);
+    (context, install)
+}
+
+/// This Mac's context from its install token: `iss` `https://cmux-api/<env>`, `sub`, `inst`.
+pub fn context_of_token(token: &str) -> Option<Context> {
+    context_from_claims(&claims(token)?)
 }
 
 /// The install an install token names (`FeedInstallPrincipal.install(ofToken:)`).
@@ -230,6 +333,74 @@ pub struct ShownText {
     pub command: String,
     pub input: BTreeMap<String, String>,
     pub truncated: bool,
+}
+
+#[inline]
+fn write_shown_field<S: ByteSink>(name: &str, value: &str, out: &mut S) {
+    out.push_str(name);
+    out.push_byte(b':');
+    write_u64(value.len() as u64, out);
+    out.push_byte(b':');
+    out.push_str(value);
+    out.push_byte(b'\n');
+}
+
+#[inline]
+fn write_shown_input<S: ByteSink>(key: &str, value: &str, out: &mut S) {
+    out.push_str("input:");
+    write_u64(key.len() as u64, out);
+    out.push_byte(b':');
+    out.push_str(key);
+    out.push_byte(b':');
+    write_u64(value.len() as u64, out);
+    out.push_byte(b':');
+    out.push_str(value);
+    out.push_byte(b'\n');
+}
+
+#[inline]
+fn is_sorted_map(map: &Map<String, Value>) -> bool {
+    let mut prev: Option<&str> = None;
+    for key in map.keys() {
+        if let Some(p) = prev
+            && p > key.as_str()
+        {
+            return false;
+        }
+        prev = Some(key.as_str());
+    }
+    true
+}
+
+fn write_action_canonical<S: ByteSink>(action: &Value, out: &mut S) {
+    out.push_str("cmux-feed-shown-v2\n");
+    write_shown_field("tool", str_at(action, "tool").unwrap_or_default(), out);
+    write_shown_field("summary", str_at(action, "summary").unwrap_or_default(), out);
+    write_shown_field("command", str_at(action, "command").unwrap_or_default(), out);
+    if let Some(input) = obj_at(action, "input") {
+        if input.len() <= 1 || is_sorted_map(input) {
+            for (key, value) in input {
+                if let Some(val_str) = value.as_str() {
+                    write_shown_input(key, val_str, out);
+                }
+            }
+        } else {
+            let mut entries: Vec<(&str, &str)> =
+                input.iter().filter_map(|(k, v)| Some((k.as_str(), v.as_str()?))).collect();
+            entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+            for (key, val_str) in entries {
+                write_shown_input(key, val_str, out);
+            }
+        }
+    }
+    out.push_str(if is_true(action, "truncated") { "truncated:1\n" } else { "truncated:0\n" });
+}
+
+/// Builds the canonical shown text directly from an action `Value` without allocating `ShownText`.
+pub(crate) fn action_canonical(action: &Value) -> String {
+    let mut out = String::with_capacity(128);
+    write_action_canonical(action, &mut out);
+    out
 }
 
 impl ShownText {
@@ -253,29 +424,41 @@ impl ShownText {
         }
     }
 
+    fn write_canonical<S: ByteSink>(&self, out: &mut S) {
+        out.push_str("cmux-feed-shown-v2\n");
+        write_shown_field("tool", &self.tool, out);
+        write_shown_field("summary", &self.summary, out);
+        write_shown_field("command", &self.command, out);
+        for (key, value) in &self.input {
+            write_shown_input(key, value, out);
+        }
+        out.push_str(if self.truncated { "truncated:1\n" } else { "truncated:0\n" });
+    }
+
     /// The length-prefixed canonical text (`cmux-feed-shown-v2`).
     pub fn canonical(&self) -> String {
-        let mut text = String::from("cmux-feed-shown-v2\n");
-        for (name, value) in
-            [("tool", &self.tool), ("summary", &self.summary), ("command", &self.command)]
-        {
-            text.push_str(&format!("{name}:{}:{value}\n", value.len()));
-        }
-        for (key, value) in &self.input {
-            text.push_str(&format!("input:{}:{key}:{}:{value}\n", key.len(), value.len()));
-        }
-        text.push_str(&format!("truncated:{}\n", u8::from(self.truncated)));
+        let cap = 64
+            + self.tool.len()
+            + self.summary.len()
+            + self.command.len()
+            + self.input.iter().map(|(k, v)| k.len() + v.len() + 16).sum::<usize>();
+        let mut text = String::with_capacity(cap);
+        self.write_canonical(&mut text);
         text
     }
 
     pub fn sha256(&self) -> String {
-        sha256_hex(self.canonical().as_bytes())
+        let mut sink = Sha256Sink::new();
+        self.write_canonical(&mut sink);
+        sink.finish_hex()
     }
 }
 
 /// `FeedApproveProofCheck.shownSHA256(action:)`.
 pub fn shown_sha256(action: &Value) -> String {
-    ShownText::of_action(action).sha256()
+    let mut sink = Sha256Sink::new();
+    write_action_canonical(action, &mut sink);
+    sink.finish_hex()
 }
 
 /// The bytes a phone signs (`cmux-feed-approve-v1`).
@@ -288,29 +471,58 @@ pub fn message(
     scope: &str,
     timestamp_ms: i64,
 ) -> String {
-    [
-        "cmux-feed-approve-v1",
-        &context.environment,
-        &context.user,
+    let cap = 21
+        + context.environment.len()
+        + context.user.len()
+        + phone_install.len()
+        + context.mac_install.len()
+        + item.len()
+        + shown_sha256.len()
+        + decision.len()
+        + scope.len()
+        + 32;
+    let mut out = String::with_capacity(cap);
+    out.push_str("cmux-feed-approve-v1\n");
+    for part in [
+        context.environment.as_str(),
+        context.user.as_str(),
         phone_install,
-        &context.mac_install,
+        context.mac_install.as_str(),
         item,
         shown_sha256,
         decision,
         scope,
-        &timestamp_ms.to_string(),
-    ]
-    .join("\n")
+    ] {
+        out.push_str(part);
+        out.push('\n');
+    }
+    write_i64(timestamp_ms, &mut out);
+    out
+}
+
+#[inline]
+const fn hex_nibble_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }
 
 fn hex_bytes(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) {
+    let bytes = text.as_bytes();
+    let (pairs, rem) = bytes.as_chunks::<2>();
+    if !rem.is_empty() {
         return None;
     }
-    (0..text.len())
-        .step_by(2)
-        .map(|index| u8::from_str_radix(text.get(index..index + 2)?, 16).ok())
-        .collect()
+    let mut out = Vec::with_capacity(pairs.len());
+    for &[hi, lo] in pairs {
+        let h = hex_nibble_val(hi)?;
+        let l = hex_nibble_val(lo)?;
+        out.push((h << 4) | l);
+    }
+    Some(out)
 }
 
 /// Whether `decision`'s proof holds for the answer `by` gave to `item`, at `now_ms`.
@@ -366,6 +578,7 @@ pub fn check(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json::sha256_hex;
     use serde_json::json;
 
     #[test]
@@ -375,24 +588,42 @@ mod tests {
         {
             let action = json!({"tool": "execute", "summary": "Run", "truncated": value});
             assert_eq!(ShownText::of_action(&action).truncated, truncated, "{value}");
+            assert_eq!(shown_sha256(&action), ShownText::of_action(&action).sha256());
         }
         let action = json!({"tool": "execute"});
         assert!(!ShownText::of_action(&action).truncated);
+        assert_eq!(
+            shown_sha256(&action),
+            sha256_hex(ShownText::of_action(&action).canonical().as_bytes())
+        );
     }
 
     #[test]
     fn shown_text_canonical_counts_utf8_bytes_and_sorts_inputs() {
         let action = json!({"tool": "t", "summary": "é", "command": "", "input": {"b": "2", "a": "1", "n": 3}});
-        assert_eq!(
-            ShownText::of_action(&action).canonical(),
-            "cmux-feed-shown-v2\ntool:1:t\nsummary:2:é\ncommand:0:\ninput:1:a:1:1\ninput:1:b:1:2\ntruncated:0\n"
-        );
+        let expected = "cmux-feed-shown-v2\ntool:1:t\nsummary:2:é\ncommand:0:\ninput:1:a:1:1\ninput:1:b:1:2\ntruncated:0\n";
+        assert_eq!(ShownText::of_action(&action).canonical(), expected);
+        assert_eq!(action_canonical(&action), expected);
+        assert_eq!(shown_sha256(&action), sha256_hex(expected.as_bytes()));
     }
 
     #[test]
     fn base64_url_pads_and_swaps() {
         assert_eq!(base64_url("-_8").unwrap(), vec![0xfb, 0xff]);
         assert_eq!(base64_url("YQ").unwrap(), b"a");
+        assert_eq!(base64_url("YQ==").unwrap(), b"a");
+        assert_eq!(base64_url("YQ=").unwrap(), b"a");
         assert_eq!(base64_url("Y"), None);
+        assert_eq!(base64_url("é"), None);
+        assert_eq!(base64_url(""), Some(vec![]));
+        let long = "ABCD".repeat(80);
+        assert_eq!(base64_url(&long).unwrap().len(), 240);
+    }
+
+    #[test]
+    fn hex_bytes_decodes_case_insensitively() {
+        assert_eq!(hex_bytes("04aBcDeF"), Some(vec![0x04, 0xab, 0xcd, 0xef]));
+        assert_eq!(hex_bytes("abc"), None);
+        assert_eq!(hex_bytes("zz"), None);
     }
 }

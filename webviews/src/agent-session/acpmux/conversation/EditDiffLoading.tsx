@@ -44,46 +44,59 @@ function editParts(edit: DiffEdit, budget: number): { parts: Part[]; digits: num
 export function EditDiffLoading({ file, wrap }: { file: TurnFile; wrap: boolean }) {
   const t = useT();
   let budget = LOADING_TEXT_LINES;
+  const editNodes: ReactNode[] = [];
+  for (let index = 0; index < file.edits.length; index += 1) {
+    const edit = file.edits[index]!;
+    if (!edit.hunks.length) {
+      editNodes.push(
+        <div key={edit.toolId + index} className="cv-edit-diff__empty">
+          {t("changes.noLineChanges")}
+        </div>,
+      );
+      continue;
+    }
+    const { parts, digits } = editParts(edit, Math.max(0, budget));
+    let linesUsed = 0;
+    const children: ReactNode[] = [];
+    for (let at = 0; at < parts.length; at += 1) {
+      const part = parts[at]!;
+      if (part.kind === "sep") {
+        children.push(<div key={at} className="cv-edit-diff__loading-sep" />);
+      } else if (part.kind === "rest") {
+        children.push(
+          <div
+            key={at}
+            className="cv-edit-diff__loading-rest"
+            style={{ "--cv-loading-lines": part.lines } as CSSProperties}
+          />,
+        );
+      } else {
+        linesUsed += 1;
+        children.push(
+          <div key={at} className="cv-edit-diff__loading-line">
+            {part.text ? <span>{part.text}</span> : null}
+          </div>,
+        );
+      }
+    }
+    budget -= linesUsed;
+    editNodes.push(
+      <div
+        key={edit.toolId + index}
+        className="cv-edit-diff__loading-lines"
+        data-numbered={edit.numbered}
+        data-wrap={wrap}
+        data-find-skip=""
+        aria-hidden="true"
+        style={{ "--cv-loading-digits": digits } as CSSProperties}
+      >
+        {children}
+      </div>,
+    );
+  }
   return (
     <section className="cv-edit-diff__loading" aria-label={t("changes.loading")} aria-busy="true">
-      {file.edits.map((edit, index) => {
-        if (!edit.hunks.length)
-          return (
-            <div key={edit.toolId + index} className="cv-edit-diff__empty">
-              {t("changes.noLineChanges")}
-            </div>
-          );
-        const { parts, digits } = editParts(edit, Math.max(0, budget));
-        budget -= parts.filter((part) => part.kind === "line").length;
-        const children: ReactNode[] = parts.map((part, at) =>
-          part.kind === "sep" ? (
-            <div key={at} className="cv-edit-diff__loading-sep" />
-          ) : part.kind === "rest" ? (
-            <div
-              key={at}
-              className="cv-edit-diff__loading-rest"
-              style={{ "--cv-loading-lines": part.lines } as CSSProperties}
-            />
-          ) : (
-            <div key={at} className="cv-edit-diff__loading-line">
-              {part.text ? <span>{part.text}</span> : null}
-            </div>
-          ),
-        );
-        return (
-          <div
-            key={edit.toolId + index}
-            className="cv-edit-diff__loading-lines"
-            data-numbered={edit.numbered}
-            data-wrap={wrap}
-            data-find-skip=""
-            aria-hidden="true"
-            style={{ "--cv-loading-digits": digits } as CSSProperties}
-          >
-            {children}
-          </div>
-        );
-      })}
+      {editNodes}
     </section>
   );
 }

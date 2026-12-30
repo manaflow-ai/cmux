@@ -1,6 +1,7 @@
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { HELP_SECTIONS, helpRows, searchHelp, type HelpRow } from "./composerHelp";
 import { focusRoute } from "../../ui/focusRoute";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useT } from "./i18n";
 import { ShortcutsContext } from "./shortcuts";
 import { KeyHint } from "../../ui/KeyHint";
@@ -36,13 +37,35 @@ export function HelpSheet({
   const all = useMemo(() => helpRows(commands, shortcuts, t), [commands, shortcuts, t]);
   const rows = useMemo(() => searchHelp(all, query), [all, query]);
   const at = Math.min(active, Math.max(0, rows.length - 1));
-  useLayoutEffect(() => void focusRoute(search.current, "person", "/help opened: its search"), []);
+  useLayoutEffect(() => {
+    const input = search.current;
+    if (!input) return;
+    if (!isPageHidden(input.ownerDocument)) {
+      void focusRoute(input, "person", "/help opened: its search");
+      return;
+    }
+    const stop = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      stop();
+      void focusRoute(search.current, "person", "/help opened: its search");
+    }, input.ownerDocument);
+    return stop;
+  }, []);
 
   const pick = (row: HelpRow | undefined): void => {
     if (row?.kind === "command") onInsert(row.command);
   };
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing) return;
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    )
+      return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (!rows.length) return;
@@ -50,6 +73,7 @@ export function HelpSheet({
       setActive((at + step + rows.length) % rows.length);
     } else if (event.key === "Enter") {
       event.preventDefault();
+      event.stopPropagation();
       pick(rows[at]);
     } else if (event.key === "Escape") {
       event.preventDefault();
@@ -76,6 +100,7 @@ export function HelpSheet({
     [firstLabelById, t],
   );
   return (
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- keeps focus in the search input when clicking non-input popup chrome
     <div
       ref={settle}
       className="ui-popup ui-glass acpmux-slash-menu acpmux-help-sheet"
@@ -84,7 +109,7 @@ export function HelpSheet({
       onMouseDown={(event) => {
         // Keep focus in the search input when clicking non-input chrome (headers, padding, empty state)
         // while letting scrollbar drags on the list container behave normally.
-        if (event.target === search.current) return;
+        if (event.target === search.current || isPageHidden(event.currentTarget.ownerDocument)) return;
         const scroller = list.current;
         if (scroller && event.target === scroller) {
           const rect = scroller.getBoundingClientRect();

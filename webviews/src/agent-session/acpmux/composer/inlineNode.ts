@@ -1,3 +1,4 @@
+import { isPageHidden } from "../../../ui/visibleInterval";
 // An attachment placed in the prompt's text (Leo, 2026-10-25: "the actual input, as a default, I
 // don't think it's gonna be worse to put the things inline, like how iMessage on Mac does it"): one
 // ProseMirror atom per attachment, tied to it by id, never by position. The draft writes it as the
@@ -90,7 +91,29 @@ export const sliceHoldsInline = (slice: Slice) => holds(slice.content, (node) =>
 /// composer/inlineAttachments.tsx, would each walk it); each caller gets its own copy.
 export const inlineIds = (doc: ProseNode) => {
   let ids = inlineIdsOf.get(doc);
-  if (!ids) inlineIdsOf.set(doc, (ids = [...new Set(inlineNodes(doc).map((node) => node.id))]));
+  if (!ids) {
+    const out: string[] = [];
+    let seen: Set<string> | undefined;
+    doc.descendants((node) => {
+      if (node.type.name === INLINE_NODE) {
+        const id = idOf(node);
+        if (out.length === 0) {
+          out.push(id);
+        } else if (out.length === 1) {
+          if (out[0] !== id) out.push(id);
+        } else {
+          if (!seen) seen = new Set(out);
+          if (!seen.has(id)) {
+            seen.add(id);
+            out.push(id);
+          }
+        }
+      }
+      return node.isTextblock ? node.type.spec.code !== true : true;
+    });
+    ids = out;
+    inlineIdsOf.set(doc, ids);
+  }
   return ids.slice();
 };
 const inlineIdsOf = new WeakMap<ProseNode, readonly string[]>();
@@ -205,6 +228,7 @@ const onControl = (target: EventTarget | null, dom: HTMLElement) => {
 /// drop before it and a chip never moved onto its right neighbour. False for other drops, which
 /// ProseMirror places.
 export function dropOnChip(view: EditorView, event: DragEvent, moved: boolean): boolean {
+  if (isPageHidden(view.dom.ownerDocument)) return false;
   // ProseMirror keeps the dragged node's selection on `dragging` (its Dragging class); its types omit it.
   const dragging = (view.dragging as { node?: NodeSelection } | null)?.node;
   if (!moved || !(dragging instanceof NodeSelection) || dragging.node.type.name !== INLINE_NODE) return false;
@@ -416,10 +440,18 @@ function pastNodes(doc: ProseNode, pos: number, backward: boolean): number {
 
 /// The length of the last (`backward`) or first user-visible character of `text`: an emoji, flag or
 /// accented letter is one. A long text is read only near the end the key reaches.
+const MAC_PLATFORM_RE = /Mac|iPhone|iPad/;
+
 function charLength(whole: string, backward: boolean): number {
   const text = whole.length <= 4096 ? whole : backward ? whole.slice(-4096) : whole.slice(0, 4096);
-  const parts = Array.from(intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text));
-  return (backward ? parts[parts.length - 1] : parts[0])?.segment.length ?? 1;
+  const segments = intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text);
+  if (!backward) {
+    for (const part of segments) return part.segment.length;
+    return 1;
+  }
+  let lastLen = 1;
+  for (const part of segments) lastLen = part.segment.length;
+  return lastLen;
 }
 
 /// Which way a key deletes: Backspace and Ctrl-H back, Delete and Ctrl-D forward; plus whether Option
@@ -428,7 +460,7 @@ function deleteKey(view: EditorView, event: KeyboardEvent): { backward: boolean;
   if (event.key === "Backspace" || event.key === "Delete")
     return { backward: event.key === "Backspace", wide: event.altKey || event.metaKey || event.ctrlKey };
   if (!event.ctrlKey || event.altKey || event.metaKey) return undefined;
-  if (!/Mac|iPhone|iPad/.test(view.dom.ownerDocument.defaultView?.navigator.platform ?? "")) return undefined;
+  if (!MAC_PLATFORM_RE.test(view.dom.ownerDocument.defaultView?.navigator.platform ?? "")) return undefined;
   return event.code === "KeyH"
     ? { backward: true, wide: false }
     : event.code === "KeyD"
@@ -674,7 +706,11 @@ function placeNear(doc: ProseNode, pos: number, nodes: Fragment): number | undef
 function keepHidden(transactions: readonly Transaction[], previous: EditorState, tr: Transaction) {
   if (!removesInline(transactions)) return;
   if (transactions.some((each) => each.getMeta(INLINE_REMOVE) || isHistoryTransaction(each))) return;
-  const now = new Set(inlineNodes(tr.doc).map((node) => node.id));
+  const now = new Set<string>();
+  tr.doc.descendants((node) => {
+    if (node.type.name === INLINE_NODE) now.add(idOf(node));
+    return node.isTextblock ? node.type.spec.code !== true : true;
+  });
   const composing = transactions.some((each) => each.getMeta("composition") !== undefined);
   // A node inside a deleted range is placed at the range's start.
   const lost = new Map<number, ProseNode[]>();
@@ -709,8 +745,12 @@ export function onlyInline(slice: Slice): boolean {
 
 /// Removes attachment `id`'s node from the prompt as an undoable edit.
 export function removeInline(view: EditorView, id: string, caret = false) {
-  const found = inlineNodes(view.state.doc).filter((node) => node.id === id);
-  if (!found.length) {
+  const positions: number[] = [];
+  view.state.doc.descendants((node, pos) => {
+    if (node.type.name === INLINE_NODE && idOf(node) === id) positions.push(pos);
+    return node.isTextblock ? node.type.spec.code !== true : true;
+  });
+  if (!positions.length) {
     // A chip with no place (oversized paste in a code fence keeps its chip in the strip): what goes in
     // next goes after the selection, never over the selected draft.
     const { selection } = view.state;
@@ -722,8 +762,11 @@ export function removeInline(view: EditorView, id: string, caret = false) {
   // `caret`: what goes in next (a pasted chip's text) takes the attachment's place, not the caret's,
   // as its own undo step, like a Backspace over the node: undo restores the chip, not earlier typing.
   const tr = (caret ? closeHistory(view.state.tr) : view.state.tr).setMeta(INLINE_REMOVE, true);
-  const first = found[0]!.pos;
-  for (const { pos } of found.reverse()) tr.delete(pos, pos + 1);
+  const first = positions[0]!;
+  for (let i = positions.length - 1; i >= 0; i -= 1) {
+    const pos = positions[i]!;
+    tr.delete(pos, pos + 1);
+  }
   if (caret) tr.setSelection(TextSelection.create(tr.doc, first));
   view.dispatch(tr);
 }
@@ -732,10 +775,33 @@ export function removeInline(view: EditorView, id: string, caret = false) {
 /// (the strip's drag, composer/stripReorder.ts).
 export function orderInline(view: EditorView, ids: readonly string[]) {
   const wanted = new Set(ids);
-  const nodes = inlineNodes(view.state.doc).filter((node) => wanted.has(node.id));
-  const order = ids.filter((id) => nodes.some((node) => node.id === id));
-  if (nodes.length !== order.length || nodes.every((node, index) => node.id === order[index])) return;
+  const nodes: { id: string; pos: number }[] = [];
+  const present = new Set<string>();
+  view.state.doc.descendants((node, pos) => {
+    if (node.type.name === INLINE_NODE) {
+      const id = idOf(node);
+      if (wanted.has(id)) {
+        nodes.push({ id, pos });
+        present.add(id);
+      }
+    }
+    return node.isTextblock ? node.type.spec.code !== true : true;
+  });
+  const order: string[] = [];
+  for (let i = 0; i < ids.length; i += 1) {
+    const id = ids[i]!;
+    if (present.has(id)) order.push(id);
+  }
+  if (nodes.length !== order.length) return;
+  let sameOrder = true;
+  for (let i = 0; i < nodes.length; i += 1) {
+    if (nodes[i]!.id !== order[i]) {
+      sameOrder = false;
+      break;
+    }
+  }
+  if (sameOrder) return;
   const tr = view.state.tr;
-  nodes.forEach(({ pos }, index) => tr.setNodeMarkup(pos, undefined, { id: order[index] }));
+  for (let i = 0; i < nodes.length; i += 1) tr.setNodeMarkup(nodes[i]!.pos, undefined, { id: order[i] });
   view.dispatch(tr);
 }

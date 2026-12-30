@@ -92,11 +92,7 @@ pub(super) fn unpin(tx: &mut Tx, ids: &[ItemId]) -> Result<(), Refusal> {
             continue;
         }
         let machine = unpin_machine(tx.doc, item).ok_or(Refusal::NoMachine)?;
-        if tx
-            .doc
-            .section(&item.section)
-            .is_some_and(|section| section.kind.machine() == Some(machine.as_str()))
-        {
+        if tx.doc.section(&item.section).is_some_and(|section| section.kind.machine().is_some()) {
             continue;
         }
         if !seen_workspaces.insert(id.clone()) {

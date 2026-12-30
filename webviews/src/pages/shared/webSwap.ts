@@ -43,8 +43,10 @@ export function holdWebSwap(hold: WebSwapHold): () => void {
 /** Holds a chat's wake state carries back, so a hidden-chat release need not keep the page for them:
  * shell mode and its text (the composer's `shell` and `shellText`). A web swap still waits on them. */
 export const WAKE_CARRIED_HOLDS: ReadonlySet<string> = new Set(["composer.shell"]);
+const NO_CARRIED_HOLDS: ReadonlySet<string> = new Set();
+const TEXT_INPUT_TYPE_RE = /^(text|search|url|tel|email|password|number|)$/;
 
-function registeredPageHold(doc: Document, carried: ReadonlySet<string> = new Set()): string | null {
+function registeredPageHold(doc: Document, carried: ReadonlySet<string> = NO_CARRIED_HOLDS): string | null {
   for (const hold of holds) {
     const reason = hold();
     if (reason && !carried.has(reason)) return reason;
@@ -54,7 +56,9 @@ function registeredPageHold(doc: Document, carried: ReadonlySet<string> = new Se
 }
 
 function unkeptFieldHold(doc: Document, edited = false): string | null {
-  for (const field of doc.querySelectorAll<HTMLElement>("input, textarea, [contenteditable]")) {
+  const fields = doc.querySelectorAll<HTMLElement>("input, textarea, [contenteditable]");
+  for (let i = 0; i < fields.length; i += 1) {
+    const field = fields[i]!;
     if (field.closest(`[${WEB_SWAP_KEPT_TEXT}]`) || !isEditable(field)) continue;
     if ((field as HTMLInputElement).readOnly || (field as HTMLInputElement).disabled) continue;
     const text = isTextField(field) ? field.value : field.textContent;
@@ -95,7 +99,9 @@ function selectionHold(doc: Document): string | null {
 }
 
 function unkeptScrollHold(doc: Document): string | null {
-  for (const element of doc.querySelectorAll<HTMLElement>("*")) {
+  const elements = doc.querySelectorAll<HTMLElement>("*");
+  for (let i = 0; i < elements.length; i += 1) {
+    const element = elements[i]!;
     const kept = element.getAttribute(WEB_SWAP_KEPT_SCROLL);
     if (kept === "kept") continue;
     if (kept === "end") {
@@ -167,7 +173,9 @@ export function installWebSwap(doc: Document = document): void {
       const owner = focusOwner(doc);
       try {
         if (owner) view.sessionStorage.setItem(WEB_SWAP_FOCUS_KEY, JSON.stringify({ owner, at: Date.now() }));
-        else view.sessionStorage.removeItem(WEB_SWAP_FOCUS_KEY);
+        else if (view.sessionStorage.getItem(WEB_SWAP_FOCUS_KEY) !== null) {
+          view.sessionStorage.removeItem(WEB_SWAP_FOCUS_KEY);
+        }
       } catch {
         // No storage: the page comes back without the keyboard, which loses nothing.
       }
@@ -195,7 +203,7 @@ function isTextField(element: Element | null): element is TextField {
   if (element.tagName === "TEXTAREA") return true;
   if (element.tagName !== "INPUT") return false;
   // Only the input types with a caret; a checkbox or button keeps nothing a reload loses.
-  return /^(text|search|url|tel|email|password|number|)$/.test((element as HTMLInputElement).type ?? "");
+  return TEXT_INPUT_TYPE_RE.test((element as HTMLInputElement).type ?? "");
 }
 
 function isEditable(element: Element): boolean {

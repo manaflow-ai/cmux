@@ -4,6 +4,8 @@
 // server, acpmux_mcp.rs), team_send and inbox_reply. The transcript draws them as message cards (MessageCard.tsx) instead of
 // raw shell or JSON. A shell `acpmux send` is acpmuxSends.ts's.
 import type { AcpmuxActivity } from "../model";
+import { registerHiddenCacheTrimmer } from "./hiddenStringCache";
+import { createStringLru } from "./jsonParseCache";
 import { mcpCall } from "./mcpCalls";
 import { unwrapTruncatedJsonString } from "../subagents/subagent";
 
@@ -162,6 +164,8 @@ function acpmuxTeamMessage(tool: Tool, call: ReturnType<typeof mcpCall>): AgentM
   };
 }
 
+const parsedMessageInputCache = createStringLru<Record<string, unknown> | undefined>(256);
+
 function parseInput(summary: string | undefined): Record<string, unknown> | undefined {
   if (!summary) return undefined;
   let i = 0;
@@ -172,12 +176,14 @@ function parseInput(summary: string | undefined): Record<string, unknown> | unde
     i += 1;
   }
   if (i >= len || summary.charCodeAt(i) !== 123) return undefined;
-  try {
-    const value = JSON.parse(summary);
-    return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
-  } catch {
-    return undefined;
-  }
+  return parsedMessageInputCache.getOrCompute(summary, (raw) => {
+    try {
+      const value = JSON.parse(raw);
+      return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
+    } catch {
+      return undefined;
+    }
+  });
 }
 
 const MAILBOX_RE = /(?:^|\/)coordinator-inbox\/([\w-]+)\.jsonl$/;
@@ -199,29 +205,102 @@ const FEEDS = new Set(["echo", "printf", "cat"]);
 /// A shell command line's message: a command that does nothing but send one. A command that
 /// also builds, pushes or tests (`git push && tell-coordinator "pushed"`) stays a command row,
 /// so its output stays reachable.
+const COMMAND_MESSAGES_KEPT = 2000;
+const COMMAND_MESSAGES_MAX_KEY_CHARS = 16_384;
+const COMMAND_MESSAGES_MAX_TOTAL_CHARS = 512_000;
+
 export function commandMessage(command: string): AgentMessage | undefined {
-  // Read for every shell row on every reshape of the running turn: the same command line is split
-  // and tokenized once. A copy goes out, so no caller shares the kept one.
+  if (command.length > COMMAND_MESSAGES_MAX_KEY_CHARS) {
+    const direct = readCommandMessage(command);
+    return direct ? { ...direct } : undefined;
+  }
   let kept = commandMessages.get(command);
-  if (kept === undefined) {
-    if (commandMessages.size >= 2000) commandMessages.clear();
-    kept = readCommandMessage(command) ?? null;
+  if (kept !== undefined) {
+    commandMessages.delete(command);
     commandMessages.set(command, kept);
+    return kept ? { ...kept } : undefined;
+  }
+  kept = readCommandMessage(command) ?? null;
+  commandMessages.set(command, kept);
+  commandMessagesChars += command.length;
+  while (
+    commandMessages.size > COMMAND_MESSAGES_KEPT ||
+    (commandMessages.size > 1 && commandMessagesChars > COMMAND_MESSAGES_MAX_TOTAL_CHARS)
+  ) {
+    const oldest = commandMessages.keys().next().value;
+    if (oldest === undefined) break;
+    commandMessages.delete(oldest);
+    commandMessagesChars = Math.max(0, commandMessagesChars - oldest.length);
   }
   return kept ? { ...kept } : undefined;
 }
 
 const commandMessages = new Map<string, AgentMessage | null>();
+let commandMessagesChars = 0;
+
+registerHiddenCacheTrimmer(() => {
+  const dropped = commandMessages.size;
+  if (dropped === 0) return 0;
+  commandMessages.clear();
+  commandMessagesChars = 0;
+  return dropped;
+});
+
+/// Finds `needle` in `haystack` at or after `from`, allowing only quote/backslash chars (`'`, `"`, `\`)
+/// between consecutive characters of `needle`. Returns the index past the match, or -1 if absent.
+/// Sound because `parseStep` only strips quotes and backslashes: any other character between two
+/// letters of `needle` remains in the parsed word or splits it.
+function findQuotedToken(haystack: string, needle: string, from: number): number {
+  const direct = haystack.indexOf(needle, from);
+  if (direct >= 0) return direct + needle.length;
+  const hLen = haystack.length;
+  const nLen = needle.length;
+  const firstChar = needle[0]!;
+  let pos = from;
+  while (pos < hLen) {
+    pos = haystack.indexOf(firstChar, pos);
+    if (pos < 0) return -1;
+    let hi = pos + 1;
+    let ni = 1;
+    while (ni < nLen && hi < hLen) {
+      const c = haystack.charCodeAt(hi);
+      if (c === needle.charCodeAt(ni)) {
+        ni += 1;
+        hi += 1;
+      } else if (c === 39 || c === 34 || c === 92) {
+        hi += 1;
+      } else {
+        break;
+      }
+    }
+    if (ni === nLen) return hi;
+    pos += 1;
+  }
+  return -1;
+}
+
+/// Sound pre-filter for `readCommandMessage`: `stepMessage` matches only `tell-coordinator`,
+/// `cmux`/`cmux-debug-cli.sh` followed by `send`, or a `coordinator-inbox/<name>.jsonl` target.
+function mayNameAgentMessageCommand(command: string): boolean {
+  const hasQuoteOrEsc = command.indexOf("'") >= 0 || command.indexOf('"') >= 0 || command.indexOf("\\") >= 0;
+  if (!hasQuoteOrEsc) {
+    if (command.indexOf("tell-coordinator") >= 0) return true;
+    const cmuxAt = command.indexOf("cmux");
+    if (cmuxAt >= 0 && command.indexOf("send", cmuxAt + 4) >= 0) return true;
+    const inboxAt = command.indexOf("coordinator-inbox/");
+    if (inboxAt >= 0 && command.indexOf(".jsonl", inboxAt + 18) >= 0) return true;
+    return false;
+  }
+  const cmuxEnd = findQuotedToken(command, "cmux", 0);
+  if (cmuxEnd >= 0 && findQuotedToken(command, "send", cmuxEnd) >= 0) return true;
+  if (findQuotedToken(command, "tell-coordinator", 0) >= 0) return true;
+  const inboxEnd = findQuotedToken(command, "coordinator-inbox/", 0);
+  if (inboxEnd >= 0 && findQuotedToken(command, ".jsonl", inboxEnd) >= 0) return true;
+  return false;
+}
 
 function readCommandMessage(command: string): AgentMessage | undefined {
-  if (
-    !command.includes("tell-coordinator") &&
-    !command.includes("cmux") &&
-    !command.includes("coordinator-inbox") &&
-    !command.includes("'") &&
-    !command.includes('"') &&
-    !command.includes("\\")
-  ) {
+  if (!mayNameAgentMessageCommand(command)) {
     return undefined;
   }
   const { body: heredoc, stripped } = splitHeredoc(command);
@@ -369,11 +448,12 @@ function hasNonAscii(value: string): boolean {
 
 function toStripRegex(target: string): RegExp {
   let re = TO_STRIP_CACHE.get(target);
-  if (!re) {
+  if (re) TO_STRIP_CACHE.delete(target);
+  else {
     re = new RegExp(`\\bto\\s+${target.replace(ESCAPE_RE, "\\$&")}(?![\\w-])`, "gi");
     if (TO_STRIP_CACHE.size >= 64) TO_STRIP_CACHE.delete(TO_STRIP_CACHE.keys().next().value!);
-    TO_STRIP_CACHE.set(target, re);
   }
+  TO_STRIP_CACHE.set(target, re);
   return re;
 }
 
@@ -439,13 +519,17 @@ export function notDeliveredReason(tool: Pick<Tool, "output">): NotDelivered {
   return "other";
 }
 
+const parsedMessageOutputCache = createStringLru<unknown>(256);
+
 function parseJson(text: string): unknown {
   if (!text.startsWith("{")) return undefined;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
+  return parsedMessageOutputCache.getOrCompute(text, (raw) => {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return undefined;
+    }
+  });
 }
 
 const HEREDOC = /<<-?\s*(['"]?)(\w+)\1[^\n]*\n/;
@@ -555,14 +639,32 @@ function oneMessage(text: string): string {
   return unwrapTruncatedJsonString(text).replace(/\\n/g, "\n").trim();
 }
 
+function isAllAsciiDigits(text: string): boolean {
+  const len = text.length;
+  if (len === 0) return false;
+  for (let i = 0; i < len; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c < 48 || c > 57) return false;
+  }
+  return true;
+}
+
+const NON_ASCII_SPACE_RE = /\s/;
+
+function isSpaceCode(line: string, index: number, code: number): boolean {
+  if (code < 128) return code === 32 || code === 9 || code === 10 || code === 13 || code === 11 || code === 12;
+  return NON_ASCII_SPACE_RE.test(line[index]!);
+}
+
 /// A command step's words as a POSIX shell reads quotes and backslashes, and the files its
 /// output redirects (`>`, `>>`, `&>`) write. An input redirect or here-document takes its word
 /// from neither; a file descriptor before a redirect (`2>&1`) is not a word.
 export function parseStep(line: string): { words: string[]; redirects: string[] } {
+  const len = line.length;
   const words: string[] = [];
   const redirects: string[] = [];
   let word = "";
-  let quote: "'" | '"' | undefined;
+  let quote = 0;
   let started = false;
   /// Where the next word goes: an argument, a redirect's file, or nowhere (`<`, `>&1`).
   let into: "word" | "redirect" | "skip" = "word";
@@ -574,38 +676,85 @@ export function parseStep(line: string): { words: string[]; redirects: string[] 
     word = "";
     started = false;
   };
-  for (let index = 0; index < line.length; index++) {
-    const char = line[index]!;
-    if (quote) {
-      if (char === quote) quote = undefined;
-      // In double quotes a backslash escapes only $ ` " \ and a line break; elsewhere it stays.
-      else if (char === "\\" && quote === '"' && /[$`"\\\n]/.test(line[index + 1] ?? "")) word += line[++index];
-      else word += char;
-    } else if (char === "'" || char === '"') {
-      quote = char;
+  for (let index = 0; index < len; index += 1) {
+    const code = line.charCodeAt(index);
+    if (quote !== 0) {
+      if (code === quote) {
+        quote = 0;
+      } else if (quote === 39) {
+        const close = line.indexOf("'", index);
+        if (close < 0) {
+          word += line.slice(index);
+          break;
+        }
+        word += line.slice(index, close);
+        index = close;
+        quote = 0;
+      } else {
+        let segStart = index;
+        while (index < len) {
+          const dc = line.charCodeAt(index);
+          if (dc === 34) {
+            if (index > segStart) word += line.slice(segStart, index);
+            quote = 0;
+            break;
+          }
+          // In double quotes a backslash escapes only $ ` " \ and a line break; elsewhere it stays.
+          if (dc === 92 && index + 1 < len) {
+            const next = line.charCodeAt(index + 1);
+            if (next === 36 || next === 96 || next === 34 || next === 92 || next === 10) {
+              if (index > segStart) word += line.slice(segStart, index);
+              index += 1;
+              segStart = index;
+            }
+          }
+          index += 1;
+        }
+        if (quote !== 0 && index > segStart) word += line.slice(segStart, index);
+      }
+    } else if (code === 39 || code === 34) {
+      quote = code;
       started = true;
-    } else if (char === "\\" && index + 1 < line.length) {
-      word += line[++index];
+    } else if (code === 92 && index + 1 < len) {
+      word += line[++index]!;
       started = true;
-    } else if (/\s/.test(char)) {
+    } else if (isSpaceCode(line, index, code)) {
       end();
-    } else if (char === ">" || char === "<") {
+    } else if (code === 62 || code === 60) {
       // `2>`: the digits before a redirect name a descriptor, not a word.
-      if (started && /^\d+$/.test(word)) {
+      if (started && isAllAsciiDigits(word)) {
         word = "";
         started = false;
       }
       end();
-      if (line[index + 1] === char) index++;
-      if (line[index + 1] === "&") {
-        index++;
+      if (index + 1 < len && line.charCodeAt(index + 1) === code) index += 1;
+      if (index + 1 < len && line.charCodeAt(index + 1) === 38) {
+        index += 1;
         into = "skip";
-      } else into = char === ">" ? "redirect" : "skip";
-    } else if (char === "&" && line[index + 1] === ">") {
+      } else into = code === 62 ? "redirect" : "skip";
+    } else if (code === 38 && index + 1 < len && line.charCodeAt(index + 1) === 62) {
       end();
     } else {
-      word += char;
+      const segStart = index;
       started = true;
+      index += 1;
+      while (index < len) {
+        const uc = line.charCodeAt(index);
+        if (
+          uc === 39 ||
+          uc === 34 ||
+          uc === 92 ||
+          uc === 62 ||
+          uc === 60 ||
+          (uc === 38 && index + 1 < len && line.charCodeAt(index + 1) === 62) ||
+          isSpaceCode(line, index, uc)
+        ) {
+          break;
+        }
+        index += 1;
+      }
+      word += line.slice(segStart, index);
+      index -= 1;
     }
   }
   end();

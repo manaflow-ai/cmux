@@ -42,21 +42,37 @@ export type PaletteReturnLook = "none" | "keycap" | "verb" | "footer";
 
 // Words a description may add without saying more than the title: articles and the verbs every row means.
 const RESTATING_WORDS = new Set(["a", "an", "the", "open", "new", "find", "search", "show", "start", "create"]);
+const WORD_SPLIT_RE = /[^\p{L}\p{N}]+/u;
+const PALETTE_SECTION_ORDER = ["tools", "apps", "sessions", "tabs"] as const;
+const PALETTE_SECTION_TITLE_KEYS: Record<(typeof PALETTE_SECTION_ORDER)[number], string> = {
+  tools: "plus.tools",
+  apps: "plus.apps",
+  sessions: "sidebar.sessions",
+  tabs: "newTab.openTabs",
+};
+
 const stem = (word: string) => (word.length > 3 && word.endsWith("s") ? word.slice(0, -1) : word);
-const words = (text: string) =>
-  text
-    .toLocaleLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter(Boolean)
-    .map(stem);
 
 /** A description that only restates its row's title ("New Browser Tab" / "Open a browser tab"): every word it
  * has is the title's or a word every row means. Such a line is narration (design/menus.md) and can go. */
 export function descriptionRestatesName(name: string, description: string | undefined): boolean {
   if (!description) return false;
-  const title = new Set(words(name));
-  const said = words(description);
-  return said.length > 0 && said.every((word) => title.has(word) || RESTATING_WORDS.has(word));
+  const titleParts = name.toLocaleLowerCase().split(WORD_SPLIT_RE);
+  const title = new Set<string>();
+  for (let i = 0; i < titleParts.length; i += 1) {
+    const part = titleParts[i]!;
+    if (part) title.add(stem(part));
+  }
+  const descParts = description.toLocaleLowerCase().split(WORD_SPLIT_RE);
+  let count = 0;
+  for (let i = 0; i < descParts.length; i += 1) {
+    const part = descParts[i]!;
+    if (!part) continue;
+    count += 1;
+    const stemmed = stem(part);
+    if (!title.has(stemmed) && !RESTATING_WORDS.has(stemmed)) return false;
+  }
+  return count > 0;
 }
 
 /** The tools and navigation exposed from the same native action catalog as Cmd-P. */
@@ -65,48 +81,86 @@ export function paletteSections(
   t: Translate,
   extensions: readonly ComposerPlusExtension[] = [],
 ): PaletteSection[] {
-  return (["tools", "apps", "sessions", "tabs"] as const).flatMap((section) => {
-    const entries = extensions.filter((entry) => entry.section === section);
-    return entries.length
-      ? [
-          {
-            title: t(
-              { tools: "plus.tools", apps: "plus.apps", sessions: "sidebar.sessions", tabs: "newTab.openTabs" }[
-                section
-              ] as Parameters<Translate>[0],
-            ),
-            verb: PALETTE_RETURN_VERBS[section],
-            choices: entries.map((entry) => ({
-              id: entry.id,
-              name: entry.name,
-              description: entry.description,
-              keywords: entry.keywords,
-              icon: <CmuxIcon name={entry.icon} size={16} />,
-            })),
-            onPick: (id: string) => {
-              const entry = entries.find((row) => row.id === id);
-              if (entry?.action.kind !== "command") return "keep" as const;
-              return onAction(entry.action.id);
-            },
-          },
-        ]
-      : [];
-  });
+  if (extensions.length === 0) return [];
+  const buckets = new Map<string, ComposerPlusExtension[]>();
+  for (let i = 0; i < extensions.length; i += 1) {
+    const entry = extensions[i]!;
+    let list = buckets.get(entry.section);
+    if (!list) {
+      list = [];
+      buckets.set(entry.section, list);
+    }
+    list.push(entry);
+  }
+  const out: PaletteSection[] = [];
+  for (let s = 0; s < PALETTE_SECTION_ORDER.length; s += 1) {
+    const section = PALETTE_SECTION_ORDER[s]!;
+    const entries = buckets.get(section);
+    if (!entries || entries.length === 0) continue;
+    const choices: PaletteChoice[] = [];
+    const byId = new Map<string, ComposerPlusExtension>();
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i]!;
+      byId.set(entry.id, entry);
+      choices.push({
+        id: entry.id,
+        name: entry.name,
+        description: entry.description,
+        keywords: entry.keywords,
+        icon: <CmuxIcon name={entry.icon} size={16} />,
+      });
+    }
+    out.push({
+      title: t(PALETTE_SECTION_TITLE_KEYS[section] as Parameters<Translate>[0]),
+      verb: PALETTE_RETURN_VERBS[section],
+      choices,
+      onPick: (id: string) => {
+        const entry = byId.get(id);
+        if (entry?.action.kind !== "command") return "keep" as const;
+        return onAction(entry.action.id);
+      },
+    });
+  }
+  return out;
+}
+
+function choiceMatchesQuery(choice: PaletteChoice, text: string): boolean {
+  if (choice.name.toLocaleLowerCase().includes(text)) return true;
+  if (choice.description && choice.description.toLocaleLowerCase().includes(text)) return true;
+  const keywords = choice.keywords;
+  if (keywords) {
+    for (let i = 0; i < keywords.length; i += 1) {
+      if (keywords[i]!.toLocaleLowerCase().includes(text)) return true;
+    }
+  }
+  // Cross-field queries like "<name> <description>" still match via the combined fallback when space-separated.
+  if (text.includes(" ")) {
+    const combined = choice.keywords?.length
+      ? `${choice.name} ${choice.description ?? ""} ${choice.keywords.join(" ")}`
+      : `${choice.name} ${choice.description ?? ""}`;
+    return combined.toLocaleLowerCase().includes(text);
+  }
+  return false;
 }
 
 export function filterPaletteSections(sections: readonly PaletteSection[], query: string): PaletteSection[] {
   const text = query.trim().toLocaleLowerCase();
-  return sections
-    .map((section) => ({
-      ...section,
-      choices: text
-        ? section.choices.filter((choice) =>
-            [choice.name, choice.description ?? "", ...(choice.keywords ?? [])]
-              .join(" ")
-              .toLocaleLowerCase()
-              .includes(text),
-          )
-        : section.choices,
-    }))
-    .filter((section) => section.choices.length > 0);
+  const out: PaletteSection[] = [];
+  if (!text) {
+    for (let i = 0; i < sections.length; i += 1) {
+      const section = sections[i]!;
+      if (section.choices.length > 0) out.push(section);
+    }
+    return out;
+  }
+  for (let i = 0; i < sections.length; i += 1) {
+    const section = sections[i]!;
+    const matched: PaletteChoice[] = [];
+    for (let c = 0; c < section.choices.length; c += 1) {
+      const choice = section.choices[c]!;
+      if (choiceMatchesQuery(choice, text)) matched.push(choice);
+    }
+    if (matched.length > 0) out.push({ ...section, choices: matched });
+  }
+  return out;
 }

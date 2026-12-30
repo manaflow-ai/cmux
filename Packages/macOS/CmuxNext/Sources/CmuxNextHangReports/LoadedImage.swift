@@ -12,7 +12,7 @@ public nonisolated struct LoadedImage: Sendable, Equatable {
     /// Makes the value from its parts.
     public init(path: String, uuid: String, base: UInt64, size: UInt64) {
         self.path = path
-        self.uuid = uuid.uppercased()
+        self.uuid = HangReportByteValidator().uppercasedASCIIHexIfNeeded(uuid)
         self.base = base
         self.size = size
     }

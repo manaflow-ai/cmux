@@ -7,6 +7,7 @@
 // Cleanup: window and scroll listeners and the frame request are removed on pointerup, on a move with the button up, on window blur, and on unmount. A selection the drag leaves keeps its two end rows mounted via one `selectionchange` listener and one childList MutationObserver on those rows' parents. Both go when the selection is cleared, leaves its row or loses an end row, on the next margin press, on chat change, or on unmount. One caret hit test per animation frame during a drag. Edge scrolling repeats only while the pointer stays above or below the view, and stops at the view's end.
 
 import { swallowsPress } from "../menuPressGuard";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// A row held mounted while a drag's selection starts in it: its id and its index at drag start (from `aria-posinset`, no row walk).
 export type HeldRow = { id: string; index: number };
@@ -89,19 +90,54 @@ function shadowTextPress(event: PointerEvent): boolean {
 
 type CaretHit = { caret: Caret; row: HTMLElement };
 
+function cachedStyle(element: HTMLElement, cache?: Map<HTMLElement, CSSStyleDeclaration>): CSSStyleDeclaration {
+  if (!cache) return getComputedStyle(element);
+  let style = cache.get(element);
+  if (!style) {
+    style = getComputedStyle(element);
+    cache.set(element, style);
+  }
+  return style;
+}
+
+function elementVisibleInRow(
+  element: HTMLElement,
+  styleCache?: Map<HTMLElement, CSSStyleDeclaration>,
+  visibleCache?: Map<HTMLElement, boolean>,
+): boolean {
+  const cached = visibleCache?.get(element);
+  if (cached !== undefined) return cached;
+  const style = cachedStyle(element, styleCache);
+  if (style.visibility === "hidden" || style.pointerEvents === "none" || Number.parseFloat(style.opacity) <= 0) {
+    visibleCache?.set(element, false);
+    return false;
+  }
+  const visible =
+    element.classList.contains("acpmux-row") ||
+    !element.parentElement ||
+    elementVisibleInRow(element.parentElement, styleCache, visibleCache);
+  visibleCache?.set(element, visible);
+  return visible;
+}
+
 /// A text node a native selection would include. Used only in the one pointerdown that resolves a gap anchor; mounted rows are bounded by virtualization.
-function selectableTextNode(node: Node): boolean {
+function selectableTextNode(
+  node: Node,
+  styleCache?: Map<HTMLElement, CSSStyleDeclaration>,
+  visibleCache?: Map<HTMLElement, boolean>,
+  selectableCache?: Map<HTMLElement, boolean>,
+): boolean {
   const element = node.parentElement;
   if (!element || !node.textContent?.trim()) return false;
-  const select = getComputedStyle(element);
-  if (select.userSelect === "none" || select.getPropertyValue("-webkit-user-select") === "none") return false;
-  for (let current: HTMLElement | null = element; current; current = current.parentElement) {
-    const style = getComputedStyle(current);
-    if (style.visibility === "hidden" || style.pointerEvents === "none" || Number.parseFloat(style.opacity) <= 0)
-      return false;
-    if (current.classList.contains("acpmux-row")) break;
-  }
-  return true;
+  const cached = selectableCache?.get(element);
+  if (cached !== undefined) return cached;
+  const select = cachedStyle(element, styleCache);
+  const ok =
+    select.userSelect !== "none" &&
+    select.getPropertyValue("-webkit-user-select") !== "none" &&
+    elementVisibleInRow(element, styleCache, visibleCache);
+  selectableCache?.set(element, ok);
+  return ok;
 }
 
 /// Native selection owns presses on rendered selectable text. Padding can share the text's event target, so the actual text rectangles decide.
@@ -111,9 +147,12 @@ function hitsText(doc: Document, thread: HTMLElement, x: number, y: number): boo
     return false;
   const range = doc.createRange();
   range.selectNodeContents(caret.node);
-  return Array.from(range.getClientRects()).some(
-    (rect) => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom,
-  );
+  const rects = range.getClientRects();
+  for (let i = 0; i < rects.length; i += 1) {
+    const rect = rects[i]!;
+    if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return true;
+  }
+  return false;
 }
 
 /// Finds the closest visible text line around a gap: a line above gives its end caret, below its start caret, and a side gutter uses the nearest line edge. Walks only the mounted thread subtree, once at pointerdown, never in the drag's frame path.
@@ -125,44 +164,53 @@ function nearestCaretAtPoint(
   view: GutterGeometry["view"],
 ): CaretHit | undefined {
   const walker = doc.createTreeWalker(thread, 4);
+  const styleCache = new Map<HTMLElement, CSSStyleDeclaration>();
+  const visibleCache = new Map<HTMLElement, boolean>();
+  const selectableCache = new Map<HTMLElement, boolean>();
+  const range = doc.createRange();
   let best:
     | { distance: number; boundary: "above" | "below" | "inside"; edge: number; node: Node; x: number; y: number }
     | undefined;
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (!selectableTextNode(node)) continue;
-    if (!rowOf(node)) continue;
-    const range = doc.createRange();
-    range.selectNodeContents(node);
-    const rtl = getComputedStyle(node.parentElement!).direction === "rtl";
-    for (const rect of Array.from(range.getClientRects())) {
-      if (rect.width <= 0 || rect.height <= 0 || rect.bottom <= view.top || rect.top >= view.bottom) continue;
-      const above = y >= rect.bottom;
-      const below = y <= rect.top;
-      const distance = above ? y - rect.bottom : below ? rect.top - y : 0;
-      const startX = rtl ? rect.right - 0.5 : rect.left + 0.5;
-      const endX = rtl ? rect.left + 0.5 : rect.right - 0.5;
-      const lineX = above ? endX : below ? startX : Math.min(Math.max(x, rect.left + 0.5), rect.right - 0.5);
-      const horizontal = Math.max(rect.left - x, x - rect.right, 0);
-      const edge = above ? (rtl ? rect.left : -rect.right) : below ? (rtl ? -rect.right : rect.left) : horizontal;
-      // Prefer the nearest line; an exact midpoint picks the line above so its end is the anchor and moving toward the next row extends the right way.
-      if (
-        !best ||
-        distance < best.distance - 0.01 ||
-        (Math.abs(distance - best.distance) <= 0.01 &&
-          ((above && best.boundary !== "above") ||
-            (!above && !below && best.boundary === "below") ||
-            (above === (best.boundary === "above") && edge < best.edge)))
-      ) {
-        best = {
-          distance,
-          boundary: above ? "above" : below ? "below" : "inside",
-          edge,
-          node,
-          x: lineX,
-          y: Math.min(Math.max(rect.top + rect.height / 2, view.top + 1), view.bottom - 1),
-        };
+  try {
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!selectableTextNode(node, styleCache, visibleCache, selectableCache)) continue;
+      if (!rowOf(node)) continue;
+      range.selectNodeContents(node);
+      const rtl = cachedStyle(node.parentElement!, styleCache).direction === "rtl";
+      const rects = range.getClientRects();
+      for (let i = 0; i < rects.length; i += 1) {
+        const rect = rects[i]!;
+        if (rect.width <= 0 || rect.height <= 0 || rect.bottom <= view.top || rect.top >= view.bottom) continue;
+        const above = y >= rect.bottom;
+        const below = y <= rect.top;
+        const distance = above ? y - rect.bottom : below ? rect.top - y : 0;
+        const startX = rtl ? rect.right - 0.5 : rect.left + 0.5;
+        const endX = rtl ? rect.left + 0.5 : rect.right - 0.5;
+        const lineX = above ? endX : below ? startX : Math.min(Math.max(x, rect.left + 0.5), rect.right - 0.5);
+        const horizontal = Math.max(rect.left - x, x - rect.right, 0);
+        const edge = above ? (rtl ? rect.left : -rect.right) : below ? (rtl ? -rect.right : rect.left) : horizontal;
+        // Prefer the nearest line; an exact midpoint picks the line above so its end is the anchor and moving toward the next row extends the right way.
+        if (
+          !best ||
+          distance < best.distance - 0.01 ||
+          (Math.abs(distance - best.distance) <= 0.01 &&
+            ((above && best.boundary !== "above") ||
+              (!above && !below && best.boundary === "below") ||
+              (above === (best.boundary === "above") && edge < best.edge)))
+        ) {
+          best = {
+            distance,
+            boundary: above ? "above" : below ? "below" : "inside",
+            edge,
+            node,
+            x: lineX,
+            y: Math.min(Math.max(rect.top + rect.height / 2, view.top + 1), view.bottom - 1),
+          };
+        }
       }
     }
+  } finally {
+    range.detach?.();
   }
   const caret = best
     ? best.boundary === "above"
@@ -242,6 +290,7 @@ export function installGutterSelect(
   };
   let drag: Drag | undefined;
   let frame = 0;
+  let stopDragVisibility: (() => void) | undefined;
   /// Rows held (`hold`) for the drag or its selection: the start row, and the end row once the button lifts.
   let held: { row: HTMLElement; focus?: HTMLElement } | undefined;
   const inThread = (caret: Caret | undefined): caret is Caret => caret != null && thread.contains(caret.node);
@@ -259,6 +308,10 @@ export function installGutterSelect(
     frame = 0;
     const current = drag;
     if (!current?.selecting) return;
+    if (isPageHidden(doc)) {
+      stop();
+      return;
+    }
     const step = edgeScrollStep(current.y, current.geometry.view);
     const before = scroller.scrollTop;
     if (step !== 0) {
@@ -275,7 +328,12 @@ export function installGutterSelect(
   };
   /// The view scrolled under a still pointer (wheel or edge scroll), so the caret under it moved.
   const onScroll = () => {
-    if (drag?.selecting && !frame) frame = win.requestAnimationFrame(tick);
+    if (!drag?.selecting) return;
+    if (isPageHidden(doc)) {
+      stop();
+      return;
+    }
+    if (!frame) frame = win.requestAnimationFrame(tick);
   };
   /// Frees the held rows: selection cleared, moved, or another press began.
   const release = () => {
@@ -320,14 +378,26 @@ export function installGutterSelect(
     const anchorRow = held?.row;
     if (current?.selecting && anchorRow?.isConnected && selection && !selection.isCollapsed) {
       const focusRow = rowOf(selection.focusNode);
-      const rows = [anchorRow, ...(focusRow && focusRow !== anchorRow ? [focusRow] : [])];
+      const distinctFocus = focusRow && focusRow !== anchorRow ? focusRow : undefined;
       held = { row: anchorRow, focus: focusRow };
-      hold(rows.map(heldRow).filter((row): row is HeldRow => row !== undefined));
+      const heldRows: HeldRow[] = [];
+      const heldAnchor = heldRow(anchorRow);
+      if (heldAnchor) heldRows.push(heldAnchor);
+      if (distinctFocus) {
+        const heldFocus = heldRow(distinctFocus);
+        if (heldFocus) heldRows.push(heldFocus);
+      }
+      hold(heldRows);
       doc.addEventListener("selectionchange", onSelectionChange);
-      for (const row of rows) if (row.parentNode) rowsGone.observe(row.parentNode, { childList: true });
+      if (anchorRow.parentNode) rowsGone.observe(anchorRow.parentNode, { childList: true });
+      if (distinctFocus?.parentNode && distinctFocus.parentNode !== anchorRow.parentNode) {
+        rowsGone.observe(distinctFocus.parentNode, { childList: true });
+      }
     } else release();
     if (frame) win.cancelAnimationFrame(frame);
     frame = 0;
+    stopDragVisibility?.();
+    stopDragVisibility = undefined;
     win.removeEventListener("pointermove", onMove, true);
     win.removeEventListener("pointerup", onUp, true);
     win.removeEventListener("pointercancel", stop, true);
@@ -446,6 +516,10 @@ export function installGutterSelect(
       row,
       selecting: false,
     };
+    stopDragVisibility?.();
+    stopDragVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) stop();
+    }, doc);
     win.addEventListener("pointermove", onMove, true);
     win.addEventListener("pointerup", onUp, true);
     win.addEventListener("pointercancel", stop, true);

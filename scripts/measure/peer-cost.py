@@ -56,36 +56,51 @@ def free_port():
         return s.getsockname()[1]
 
 
+def _proc_raw(p, max_bytes=16384):
+    fd = os.open(p, os.O_RDONLY)
+    try:
+        return os.read(fd, max_bytes)
+    finally:
+        os.close(fd)
+
+
 def stat_of(pid):
     """(ppid, cpu_self_s, cpu_reaped_children_s, comm) from /proc/PID/stat, or None."""
     try:
-        raw = open(f"/proc/{pid}/stat").read()
+        raw = _proc_raw(f"/proc/{pid}/stat", 4096)
     except OSError:
         return None
-    rp = raw.rindex(")")
-    comm = raw[raw.index("(") + 1:rp]
+    rp = raw.rfind(b")")
+    lp = raw.find(b"(")
+    if lp < 0 or rp <= lp:
+        return None
+    comm = raw[lp + 1:rp].decode("utf-8", "replace")
     f = raw[rp + 2:].split()
     ppid, ut, st, cut, cst = int(f[1]), int(f[11]), int(f[12]), int(f[13]), int(f[14])
     return ppid, (ut + st) / TICK, (cut + cst) / TICK, comm
 
 
 def rss_kb(pid, key="VmRSS"):
+    prefix = (key + ":").encode("ascii")
     try:
-        for line in open(f"/proc/{pid}/status"):
-            if line.startswith(key + ":"):
-                return int(line.split()[1])
+        raw = _proc_raw(f"/proc/{pid}/status", 16384)
     except OSError:
-        pass
+        return None
+    for line in raw.splitlines():
+        if line.startswith(prefix):
+            return int(line.split()[1])
     return None
 
 
 def children_map():
     kids = {}
-    for name in os.listdir("/proc"):
-        if name.isdigit():
-            s = stat_of(int(name))
-            if s:
-                kids.setdefault(s[0], []).append(int(name))
+    with os.scandir("/proc") as it:
+        for entry in it:
+            name = entry.name
+            if name.isdigit():
+                s = stat_of(int(name))
+                if s:
+                    kids.setdefault(s[0], []).append(int(name))
     return kids
 
 
@@ -100,7 +115,7 @@ def descendants(root, kids):
 
 def cmdline(pid):
     try:
-        return open(f"/proc/{pid}/cmdline", "rb").read().replace(b"\0", b" ").decode(errors="replace")
+        return _proc_raw(f"/proc/{pid}/cmdline", 65536).replace(b"\0", b" ").decode(errors="replace")
     except OSError:
         return ""
 
@@ -193,12 +208,17 @@ class Fleet:
         found = set(desc)
         if self.style == "fleet":
             far = self.far_pids(kids)
-            for name in os.listdir("/proc"):
-                pid = int(name) if name.isdigit() else 0
-                if pid and pid not in desc and pid not in far and pid != os.getpid():
-                    st = stat_of(pid)
-                    if st and st[3] in ("ssh", "python3") and self.tmp in cmdline(pid):
-                        found.add(pid)
+            mypid = os.getpid()
+            with os.scandir("/proc") as it:
+                for entry in it:
+                    name = entry.name
+                    if not name.isdigit():
+                        continue
+                    pid = int(name)
+                    if pid not in desc and pid not in far and pid != mypid:
+                        st = stat_of(pid)
+                        if st and st[3] in ("ssh", "python3") and self.tmp in cmdline(pid):
+                            found.add(pid)
         return found
 
     def env(self, home, path):

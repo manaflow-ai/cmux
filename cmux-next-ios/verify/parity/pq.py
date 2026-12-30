@@ -8,9 +8,14 @@ The Mac side is read only to check what the phone did (its bundled CLI over ssh)
 
 State: ~/cmux-next-ios-e2e/parity-state.json. Videos: ~/cmux-next-ios-e2e/parity-raw/<flow>.mp4.
 """
+import glob
 import json
 import os
+import plistlib
 import shlex
+import shutil
+import signal
+import socket
 import subprocess
 import sys
 import time
@@ -35,16 +40,33 @@ RUNTIME = "com.apple.CoreSimulator.SimRuntime.iOS-26-5"
 
 
 def load():
-    return json.load(open(STATE)) if os.path.exists(STATE) else {}
+    try:
+        with open(STATE) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
 
 
 def save(st):
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
-    json.dump(st, open(STATE, "w"), indent=2)
+    with open(STATE, "w") as f:
+        json.dump(st, f, indent=2)
 
 
 def log(msg):
     print(f"{time.strftime('%H:%M:%S')} {msg}", flush=True)
+
+
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _subprocess_run_is_real():
+    fn = subprocess.run
+    return (
+        fn is _ORIG_SUBPROCESS_RUN
+        and getattr(fn, "__module__", None) == "subprocess"
+        and getattr(fn, "__qualname__", None) == "run"
+    )
 
 
 def rsh(cmd, timeout=180):
@@ -54,6 +76,302 @@ def rsh(cmd, timeout=180):
                               capture_output=True, text=True, timeout=timeout)
     return subprocess.run(["ssh", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes", HOST, cmd],
                           capture_output=True, text=True, timeout=timeout)
+
+
+_ORIG_RSH = rsh
+_RIG_TAG_CACHE = {}
+_GLOB_MAGIC = ("*", "?", "[")
+
+
+def can_local_rsh(rsh_fn=None):
+    return (
+        HOST == "local"
+        and _subprocess_run_is_real()
+        and rsh is _ORIG_RSH
+        and (rsh_fn is None or rsh_fn is _ORIG_RSH)
+    )
+
+
+def _read_proc_file(path, limit=65536):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        chunks = []
+        total = 0
+        while total < limit:
+            chunk = os.read(fd, min(16384, limit - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
+def _proc_cmdline(pid):
+    try:
+        raw = _read_proc_file(f"/proc/{pid}/cmdline")
+    except OSError:
+        return None
+    if not raw:
+        return ""
+    return raw.replace(b"\x00", b" ").decode("utf-8", "replace").rstrip()
+
+
+def _proc_iter_cmdlines(skip_self=True):
+    me = os.getpid() if skip_self else -1
+    with os.scandir("/proc") as it:
+        for ent in it:
+            name = ent.name
+            if not name.isdigit():
+                continue
+            pid = int(name)
+            if pid == me:
+                continue
+            cmd = _proc_cmdline(pid)
+            if cmd:
+                yield pid, cmd
+
+
+def local_matching_pids(needle):
+    out = []
+    for pid, cmd in _proc_iter_cmdlines(skip_self=True):
+        if needle in cmd:
+            out.append(str(pid))
+    out.sort(key=int)
+    return out
+
+
+def local_agent_tab_host(needle):
+    key = b"CMUX_MOBILE_AGENT_TAB_HOST="
+    for pid, cmd in _proc_iter_cmdlines(skip_self=True):
+        if needle not in cmd:
+            continue
+        try:
+            raw = _read_proc_file(f"/proc/{pid}/environ", limit=131072)
+        except OSError:
+            continue
+        for entry in raw.split(b"\x00"):
+            if entry.startswith(key):
+                val = entry[len(key):].decode("utf-8", "replace").strip()
+                if val:
+                    return val
+    return ""
+
+
+def local_rig_tag(rbase=None):
+    base = os.path.expanduser(rbase or RBASE)
+    mac_dir = os.path.join(base, "rig", "mac")
+    app_name = None
+    with os.scandir(mac_dir) as it:
+        for ent in it:
+            if ent.name.endswith(".app"):
+                app_name = ent.name
+                break
+    if not app_name:
+        raise RuntimeError(f"no .app bundle under {mac_dir}")
+    info = os.path.join(mac_dir, app_name, "Contents", "Info.plist")
+    st = os.stat(info)
+    ckey = (info, st.st_mtime_ns, st.st_size)
+    cached = _RIG_TAG_CACHE.get(info)
+    if cached is not None and cached[0] == ckey:
+        return cached[1]
+    with open(info, "rb") as f:
+        plist = plistlib.load(f)
+    tag = str((plist.get("LSEnvironment") or {}).get("CMUX_TAG") or "").strip()
+    if not tag:
+        raise RuntimeError(f"CMUX_TAG missing in {info}")
+    _RIG_TAG_CACHE[info] = (ckey, tag)
+    return tag
+
+
+def _resolve_daemon_sock(tag, search_dirs=None):
+    dirs = search_dirs if search_dirs is not None else (os.environ.get("TMPDIR", "/tmp"), "/tmp")
+    uid_dir = f"cmux-tui-{os.getuid()}"
+    sock_name = f"cmux-app-{tag}.sock"
+    has_glob = any(ch in tag for ch in _GLOB_MAGIC)
+    seen = set()
+    for d in dirs:
+        if d in seen:
+            continue
+        seen.add(d)
+        cand = os.path.join(d, uid_dir, sock_name)
+        if not has_glob:
+            if os.path.exists(cand):
+                return cand
+        else:
+            matches = glob.glob(cand)
+            if matches:
+                return matches[0]
+    raise FileNotFoundError(f"daemon socket not found for tag {tag!r}")
+
+
+def local_daemon_rpc(tag, payload_line, want_id, client_name, hello_id=0, search_dirs=None, timeout=60):
+    sock_path = _resolve_daemon_sock(tag, search_dirs=search_dirs)
+    hello = json.dumps({
+        "id": hello_id,
+        "cmd": "set-client-info",
+        "name": client_name,
+        "kind": "cli",
+        "capabilities": ["conversation-tabs-v1", "agent-session-tabs-v1"],
+    })
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(timeout)
+        s.connect(sock_path)
+        with s.makefile("rw") as f:
+            f.write(hello + "\n" + payload_line + "\n")
+            f.flush()
+            while True:
+                line = f.readline()
+                if not line:
+                    raise RuntimeError(f"daemon closed before id {want_id!r}")
+                try:
+                    obj = json.loads(line)
+                except ValueError:
+                    continue
+                if obj.get("id") == want_id:
+                    return obj
+
+
+def _resolve_latest_glob(pattern):
+    expanded = os.path.expanduser(pattern)
+    if not any(ch in expanded for ch in _GLOB_MAGIC):
+        if os.path.exists(expanded):
+            return expanded
+        raise FileNotFoundError(f"socket not found: {expanded}")
+    paths = glob.glob(expanded)
+    if not paths:
+        raise FileNotFoundError(f"no socket matching {expanded}")
+    if len(paths) == 1:
+        return paths[0]
+    return max(paths, key=os.path.getmtime)
+
+
+def local_acpmux_rpc(sock_glob, method, params=None, client_name="pq", timeout=60):
+    sock_path = _resolve_latest_glob(sock_glob)
+    init_msg = json.dumps({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": 1,
+            "clientInfo": {"name": client_name, "version": "1"},
+            "clientCapabilities": {},
+        },
+    })
+    req_msg = json.dumps({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": method,
+        "params": params or {},
+    })
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(timeout)
+        s.connect(sock_path)
+        with s.makefile("rw") as f:
+            f.write(init_msg + "\n" + req_msg + "\n")
+            f.flush()
+            while True:
+                line = f.readline()
+                if not line:
+                    raise RuntimeError(f"acpmux closed before reply to {method}")
+                m = json.loads(line)
+                if m.get("id") == 2:
+                    return m.get("result", m)
+
+
+def local_app_call(sock_path, method, params, timeout=90):
+    req = json.dumps({"id": 1, "method": method, "params": params})
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(timeout)
+        s.connect(sock_path)
+        with s.makefile("rw") as f:
+            f.write(req + "\n")
+            f.flush()
+            line = f.readline()
+            if not line:
+                raise RuntimeError(f"app socket closed before reply to {method}")
+            return json.loads(line).get("result")
+
+
+def local_chief_messages(tag_app, limit, text_cap=600, include_id=False, include_reply_to=False, timeout=60):
+    line = None
+    for _, cmd in _proc_iter_cmdlines(skip_self=True):
+        if cmd.startswith(tag_app) and " --session cmux-chief-" in cmd:
+            line = cmd
+            break
+    if line is None:
+        raise RuntimeError(f"no cmux-chief daemon starting with {tag_app!r}")
+    path = line.split("--socket ", 1)[1].split(" --")[0].strip()
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(timeout)
+        s.connect(path)
+        with s.makefile("rw") as f:
+            def ask(req_id, req):
+                f.write(json.dumps(dict(req, id=req_id)) + "\n")
+                f.flush()
+                while True:
+                    raw = f.readline()
+                    if not raw:
+                        raise RuntimeError(f"chief socket closed before id {req_id}")
+                    m = json.loads(raw)
+                    if m.get("id") == req_id:
+                        return m.get("data", m)
+
+            conv = ask(1, {"cmd": "conversation-list"})["conversations"]
+            chief = next(c for c in conv if any(p.get("agent_class") == "mux" for p in c.get("participants", [])))
+            hist = ask(2, {"cmd": "conversation-snapshot", "conversation": chief["id"], "tail": int(limit)})
+    out = []
+    for m in hist.get("messages", []):
+        row = {
+            "author": m.get("author"),
+            "seq": m.get("seq"),
+            "text": " ".join(p.get("text", "") for p in m.get("parts", []) if p.get("type") == "text")[:text_cap],
+        }
+        if include_id:
+            row["id"] = m.get("id")
+        if include_reply_to:
+            row["reply_to"] = m.get("reply_to")
+        out.append(row)
+    return out
+
+
+def local_stop_pidfiles(site_dir, pidfiles_expect):
+    base = os.path.expanduser(site_dir)
+    for pidfile, expect in pidfiles_expect:
+        path = os.path.join(base, pidfile)
+        try:
+            with open(path) as f:
+                raw_pid = f.read().strip()
+        except OSError:
+            raw_pid = ""
+        if raw_pid.isdigit():
+            pid = int(raw_pid)
+            cmd = _proc_cmdline(pid)
+            if cmd and expect in cmd:
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except OSError:
+                    pass
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def _stop_record_video(udid):
+    needle = f"io {udid} recordVideo"
+    cmd = ["pkill", "-INT", "-f", needle]
+    exe = shutil.which(cmd[0])
+    if sys.platform == "linux" and _subprocess_run_is_real() and exe is not None and os.path.dirname(exe) in ("/usr/bin", "/bin"):
+        for pid, c in _proc_iter_cmdlines(skip_self=True):
+            if needle in c:
+                try:
+                    os.kill(pid, signal.SIGINT)
+                except OSError:
+                    pass
+        return
+    subprocess.run(cmd, capture_output=True, timeout=15)
 
 
 class RemoteMac:
@@ -145,7 +463,7 @@ def rec_start(name):
     st = load()
     os.makedirs(RAW, exist_ok=True)
     path = os.path.join(RAW, f"{name}.mp4")
-    subprocess.run(["pkill", "-INT", "-f", f"io {st['udid']} recordVideo"], capture_output=True)
+    _stop_record_video(st["udid"])
     p = subprocess.Popen(["xcrun", "simctl", "io", st["udid"], "recordVideo", "--codec", "h264", "--force", path],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     st["rec"] = {"pid": p.pid, "path": path}

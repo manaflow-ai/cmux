@@ -17,6 +17,7 @@ inputs = [
   "ci/steps.d/shell-guards-reading-changes.toml",
   "scripts/ci/new_red_only.sh",
   "scripts/ci/shell_guards_reading_changes.py",
+  "scripts/ci/init-submodule.sh",
   "tests/test_shell_guards_reading_changes.py",
   ".github/workflows/ci-guards.yml",
 ]

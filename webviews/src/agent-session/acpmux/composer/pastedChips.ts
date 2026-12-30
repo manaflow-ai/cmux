@@ -9,6 +9,47 @@ import { remember } from "./pasteMarks";
 import { isHugePrompt } from "../conversation/promptCollapse";
 import { installPlainPaste, plainPasteRunning } from "./plainPaste";
 
+function pasteRawText(expanding: { current: boolean }, field: MarkdownFieldHandle | null, text: string) {
+  expanding.current = true;
+  try {
+    field?.pasteText(text);
+  } finally {
+    expanding.current = false;
+  }
+}
+
+function removeAttachmentById(current: ComposerAttachment[], id: string): ComposerAttachment[] {
+  let at = -1;
+  for (let i = 0; i < current.length; i += 1) {
+    if (current[i]!.id === id) {
+      at = i;
+      break;
+    }
+  }
+  if (at < 0) return current;
+  const next: ComposerAttachment[] = [];
+  for (let i = 0; i < current.length; i += 1) {
+    if (current[i]!.id !== id) next.push(current[i]!);
+  }
+  return next;
+}
+
+function findAttachmentById(current: readonly ComposerAttachment[], id: string): ComposerAttachment | undefined {
+  for (let i = 0; i < current.length; i += 1) {
+    const held = current[i]!;
+    if (held.id === id) return held;
+  }
+  return undefined;
+}
+
+function removeAttachmentFromRef(attachments: RefObject<ComposerAttachment[]>, id: string) {
+  attachments.current = removeAttachmentById(attachments.current, id);
+}
+
+function appendAttachmentToRef(attachments: RefObject<ComposerAttachment[]>, chip: ComposerAttachment) {
+  attachments.current = [...attachments.current, chip];
+}
+
 export function usePastedChips(
   attachments: RefObject<ComposerAttachment[]>,
   setAttachments: (update: (current: ComposerAttachment[]) => ComposerAttachment[]) => void,
@@ -38,26 +79,21 @@ export function usePastedChips(
   /// Puts chip `id`'s text back in the prompt, as a paste of it, and drops the chip: at the chip's
   /// place in the text, or at the caret when it has none.
   const expand = (id: string) => {
-    const chip = attachments.current.find((held) => held.id === id);
+    const chip = findAttachmentById(attachments.current, id);
     if (chip?.kind !== "pasted" || chip.text === undefined) return;
     // Ahead of the render, so a paste of the same block at once makes it a chip again.
-    attachments.current = attachments.current.filter((held) => held.id !== id);
-    setAttachments((current) => current.filter((held) => held.id !== id));
+    removeAttachmentFromRef(attachments, id);
+    setAttachments((current) => removeAttachmentById(current, id));
     field.current?.focus();
     // Its place in the text goes, and the caret with it, so its text goes in where the chip was
     // (composer/inlineAttachments.tsx), wherever the caret was before.
     field.current?.removeInline(id, true);
-    expanding.current = true;
-    try {
-      field.current?.pasteText(chip.text);
-    } finally {
-      expanding.current = false;
-    }
+    pasteRawText(expanding, field.current, chip.text);
   };
   /// Sends chip `id`'s text as a file instead (Leo, 2026-11-07: "it just becomes this, like, .txt,
   /// kind of like an attachment"): the chip and its place in the prompt go, a Pasted text.txt comes.
   const keepAsFile = (id: string) => {
-    const chip = attachments.current.find((held) => held.id === id);
+    const chip = findAttachmentById(attachments.current, id);
     if (!attachFile || chip?.kind !== "pasted" || chip.text === undefined) return;
     // A chip with no node in the text (a value from outside took it away) gets its node back first,
     // at the start of the prompt where every such attachment goes, as no undo step of its own: the
@@ -66,8 +102,8 @@ export function usePastedChips(
     const inText =
       (field.current?.inlineIds()?.includes(id) ?? true) ||
       (field.current?.insertInline([id], false, "restore") ?? false);
-    attachments.current = attachments.current.filter((held) => held.id !== id);
-    setAttachments((current) => current.filter((held) => held.id !== id));
+    removeAttachmentFromRef(attachments, id);
+    setAttachments((current) => removeAttachmentById(current, id));
     // The caret goes to where the chip was, so the file is placed there, wherever the caret was.
     field.current?.removeInline(id, true);
     attachFile({ name: PASTED_TEXT_NAME, type: "text/plain", file: pastedTextFile(chip.text) }, inText);
@@ -101,14 +137,22 @@ export function usePastedChips(
         pastes.current = remember(pastes.current, text);
         return false;
       }
-      const same = attachments.current.find((held) => held.kind === "pasted" && held.text === text);
+      let same: ComposerAttachment | undefined;
+      const heldList = attachments.current;
+      for (let i = 0; i < heldList.length; i += 1) {
+        const held = heldList[i]!;
+        if (held.kind === "pasted" && held.text === text) {
+          same = held;
+          break;
+        }
+      }
       if (same) {
         (opens.current ?? expand)(same.id);
         return true;
       }
       const chip = pastedTextAttachment(text);
       // Ahead of the render, so a second paste at once counts this one.
-      attachments.current = [...attachments.current, chip];
+      appendAttachmentToRef(attachments, chip);
       setAttachments((current) => [...current, chip]);
       return true;
     },

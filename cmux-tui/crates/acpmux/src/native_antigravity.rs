@@ -3,6 +3,7 @@
 
 use crate::{adopt_antigravity as agy, home_fs, store::SessionMeta};
 use anyhow::Result;
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::{
     fs,
     io::Read as _,
@@ -167,7 +168,7 @@ pub fn export(
         return Ok(out);
     }
     let mut raw = walk_files(&brain_dir, MAX_BRAIN_DEPTH - 1, false).unwrap_or_default();
-    raw.sort_by_key(|p| {
+    raw.sort_by_key_erased(|p| {
         (p.strip_prefix(&brain_dir).is_ok_and(|r| r.starts_with(".system_generated")), p.clone())
     });
     let (dst_brain, mut total, mut count) = (native_dir.join(BRAIN_LABEL).join(sid), 0u64, 0usize);
@@ -317,7 +318,7 @@ pub fn restore_into(
     fail_exists: bool,
 ) -> Result<usize> {
     let mut plan = guarded_plan(b, m, store).map_err(anyhow::Error::msg)?;
-    plan.sort_by_key(|(_, _, is_db)| *is_db);
+    plan.sort_by_key_erased(|(_, _, is_db)| *is_db);
     let mut staged: Vec<(&Path, PathBuf, bool)> = Vec::new();
     for item in &plan {
         match stage_one(item, store, (replace, fail_exists)) {

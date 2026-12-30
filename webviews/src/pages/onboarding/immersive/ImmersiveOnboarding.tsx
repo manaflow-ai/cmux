@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, lazy, Suspense } from "react";
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, lazy, Suspense } from "react";
 import { Tooltip, TooltipProvider } from "../../../ui/Tooltip";
 import { setAppLanguage } from "../../shared/appLanguage";
 import type { Strings } from "../../shared/i18n";
@@ -360,7 +362,22 @@ function ImmersiveOnboardingPage({
   const [splashIdle, setSplashIdle] = useState(false);
   const [agentsInlineSignIn, setAgentsInlineSignIn] = useState(false);
   const [ctaHop, setCtaHop] = useState(false);
+  const ctaHopRafRef = useRef<number | null>(null);
   const ctaHopTimerRef = useRef<number | null>(null);
+  const ctaHopStopVisRef = useRef<(() => void) | null>(null);
+
+  const cancelCtaHop = useCallback(() => {
+    if (ctaHopRafRef.current !== null) {
+      window.cancelAnimationFrame(ctaHopRafRef.current);
+      ctaHopRafRef.current = null;
+    }
+    if (ctaHopTimerRef.current !== null) {
+      window.clearTimeout(ctaHopTimerRef.current);
+      ctaHopTimerRef.current = null;
+    }
+    ctaHopStopVisRef.current?.();
+    ctaHopStopVisRef.current = null;
+  }, []);
   const lastCtaHopAtRef = useRef(0);
   // Pre-decode installed browser icons & dark-template probe while Permissions is on screen so
   // Stage 5 (Import) lands with zero icon pop-in or vertical layout shift.
@@ -386,23 +403,37 @@ function ImmersiveOnboardingPage({
 
   const overlayIdleShake = useIdleCtaShake(overlayCtaReady, overlayActivityKey);
 
-  useEffect(() => {
-    return () => {
-      if (ctaHopTimerRef.current !== null) window.clearTimeout(ctaHopTimerRef.current);
-    };
-  }, []);
+  useEffect(() => cancelCtaHop, [cancelCtaHop]);
 
   const triggerOverlayCtaHop = () => {
+    const doc = typeof document === "undefined" ? undefined : document;
+    if (isPageHidden(doc)) return;
     const now = performance.now();
     if (now - lastCtaHopAtRef.current < 450) return;
     lastCtaHopAtRef.current = now;
-    if (ctaHopTimerRef.current !== null) window.clearTimeout(ctaHopTimerRef.current);
+    cancelCtaHop();
     setCtaHop(false);
-    window.requestAnimationFrame(() => {
+    if (doc && typeof doc.addEventListener === "function") {
+      ctaHopStopVisRef.current = onPageVisibilityChange((hidden) => {
+        if (hidden) {
+          cancelCtaHop();
+          setCtaHop(false);
+        }
+      }, doc);
+    }
+    ctaHopRafRef.current = window.requestAnimationFrame(() => {
+      ctaHopRafRef.current = null;
+      if (isPageHidden(doc)) {
+        cancelCtaHop();
+        setCtaHop(false);
+        return;
+      }
       setCtaHop(true);
       ctaHopTimerRef.current = window.setTimeout(() => {
-        setCtaHop(false);
         ctaHopTimerRef.current = null;
+        ctaHopStopVisRef.current?.();
+        ctaHopStopVisRef.current = null;
+        setCtaHop(false);
       }, 400);
     });
   };
@@ -1389,7 +1420,18 @@ function PersonalizeStage({ state, send, strings }: { state: ImmersivePayload; s
     const w = window as { __cmuxPersonalizeToggle?: () => void };
     w.__cmuxPersonalizeToggle = () => handleToggleRef.current();
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.keyCode === 229 ||
+        e.repeat ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.shiftKey ||
+        e.key !== "Escape"
+      )
+        return;
       e.preventDefault();
       e.stopPropagation();
       handleToggleRef.current();
@@ -1909,7 +1951,7 @@ function WelcomeCardStage({
     onLaunchingChange?.(false);
     cancelAnimationFrame(eatRafRef.current);
 
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduced = prefersReducedMotion(window);
     const lockupEl = lockupRef.current;
     const chevEl = chevRef.current;
     const measuredShift =
@@ -1956,7 +1998,7 @@ function WelcomeCardStage({
     timersRef.current.forEach((id) => window.clearTimeout(id));
     cancelAnimationFrame(eatRafRef.current);
 
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduced = prefersReducedMotion(window);
     if (reduced) {
       sendRef.current("finish", { completed: true });
       return;
@@ -2074,7 +2116,7 @@ function WelcomeCardStage({
       timers.push(window.setTimeout(fn, ms));
     };
 
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduced = prefersReducedMotion(window);
     if (reduced) {
       schedule(() => {
         handleLaunchRef.current();
@@ -2128,7 +2170,17 @@ function WelcomeCardStage({
     const trigger = () => handleLaunchRef.current();
     win.__cmuxFinaleLaunch = trigger;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (
+        !e.defaultPrevented &&
+        !e.isComposing &&
+        e.keyCode !== 229 &&
+        !e.repeat &&
+        e.key === "Enter" &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.shiftKey
+      ) {
         e.preventDefault();
         handleLaunchRef.current();
       }

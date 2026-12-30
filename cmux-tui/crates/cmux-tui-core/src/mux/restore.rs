@@ -1,6 +1,7 @@
 //! Restoring mux state from the durable registry snapshot: resource state, expected panes, and layout trees.
 
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 
 pub(super) fn expected_panes_by_screen(
     panes: &[RegistryPane],
@@ -141,7 +142,7 @@ pub(super) fn restore_resource_state(
         "resource topology contains orphan browser metadata"
     );
     for tabs in tabs_by_pane.values_mut() {
-        tabs.sort_by_key(|tab| tab.position);
+        tabs.sort_by_key_erased(|tab| tab.position);
     }
 
     let mut panes = HashMap::new();
@@ -278,7 +279,7 @@ pub(super) fn restore_resource_state(
             .push((screen.position, restored_screen));
     }
     for (workspace_id, mut screens) in screens_by_workspace {
-        screens.sort_by_key(|(position, _)| *position);
+        screens.sort_by_key_erased(|(position, _)| *position);
         let workspace_index = workspace_index_by_public[&workspace_id];
         workspaces[workspace_index].screens =
             screens.into_iter().map(|(_, screen)| screen).collect();

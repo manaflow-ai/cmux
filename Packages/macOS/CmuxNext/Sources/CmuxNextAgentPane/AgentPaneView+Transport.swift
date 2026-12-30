@@ -34,17 +34,15 @@ extension AgentPaneView {
                   let context = self.model.transport.decisions.context(session: snapshot.target.sessionID,
                                                                                 permission: snapshot.target.permissionID),
                   context == boundContext,
-                  context.isQuestion, let witness = self.model.transport.gestures.questionReturnWitness,
-                  let reply = try? JSONSerialization.jsonObject(with: Data(snapshot.replyJSON.utf8)) as? [String: Any],
-                  let option = reply["optionId"] as? String,
-                  let answers = reply["answers"] as? [String: Any] else {
+                  context.isQuestion, let witness = self.model.transport.gestures.questionReturnWitness else {
                 self.model.transport.rejectQuestionKeyReply(connection: connection, requestID: requestID, target: snapshot.target)
                 return
             }
-            let annotations = reply["annotations"] as? [String: Any]
+            let parsed = snapshot.parsedReply
             var params: [String: Any] = ["sessionId": snapshot.target.sessionID, "permissionId": snapshot.target.permissionID,
-                                          "optionId": option, "answers": answers]
-            if let annotations { params["annotations"] = annotations }
+                                          "optionId": parsed.optionID,
+                                          "answers": parsed.answers.mapValues(\.foundationObject)]
+            if let annotations = parsed.annotations { params["annotations"] = annotations.mapValues(\.foundationObject) }
             var refusal: String?
             let intent = AgentPaneGestureIntent(gestureParams: ["intent": ["method": "_acpmux/permission_respond",
                 "params": params]], refusal: &refusal)

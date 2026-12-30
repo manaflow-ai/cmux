@@ -79,8 +79,18 @@ pub fn is_capacity(message: &str) -> bool {
 }
 
 /// Whether an account's own rate limit refused the request (HTTP 429, "rate limit",
-/// "too many requests").
+/// "too many requests"). A 429 carrying a refused connection or an unreachable gateway
+/// ("Request rejected (429) · ... gateway unreachable ... (connect: connection refused)") is a
+/// transport outage, and a 429 saying "no non-exhausted ... accounts" is pool capacity, not an
+/// account's own limit.
 pub fn is_account_limit(message: &str) -> bool {
+    if contains_ascii_ci(message, "econnrefused")
+        || contains_ascii_ci(message, "connection refused")
+        || contains_ascii_ci(message, "gateway unreachable")
+        || (is_capacity(message) && contains_ascii_ci(message, "no non-exhausted"))
+    {
+        return false;
+    }
     has_status(message, "429")
         || contains_ascii_ci(message, "rate limit")
         || contains_ascii_ci(message, "rate_limit")
@@ -137,7 +147,7 @@ mod tests {
             assert_eq!(retry_after(message), wait, "retry_after({message})");
             rows += 1;
         }
-        assert_eq!(rows, 12, "cases.tsv rows");
+        assert_eq!(rows, 14, "cases.tsv rows");
     }
 
     #[test]

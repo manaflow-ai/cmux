@@ -1,3 +1,5 @@
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 // Long names in the changes tree and the diff tab's files tree: clipped at the right edge with a fade (no ellipsis, no middle
 // truncation that keeps the extension), the +N -M counts always whole, and on hover or keyboard
 // focus the name scrolls once to show its end (the tabs' and workspaces' marquee: ui/titleFade.ts).
@@ -5,6 +7,7 @@
 // section, and this layer measures which names are clipped (one read pass, then one write pass,
 // after each change of rows) and runs the marquee on the hovered or focused one.
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { MOTION_SPRINGS, springCurve } from "../../../files-panel-motion";
 import { marqueeKeyframes, marqueeTiming, titleFade, titleFadeMask } from "../../../ui/titleFade";
 import { tunableValue } from "../../../experiments/tunable";
@@ -55,7 +58,7 @@ export const TREE_TITLE_CSS = /* css */ `
 /** The marquee is ambient: it never holds a gallery step (gallery/frame/experimentRunner.ts). */
 const MARQUEE_ID = "cmux-ambient:marquee";
 
-const reducedMotion = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+const reducedMotion = () => prefersReducedMotion();
 
 /** Fades and scrolls the clipped names of the tree inside `container`. Returns the cleanup. */
 export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: number }): () => void {
@@ -76,14 +79,15 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
   let hovered: HTMLElement | null = null;
   let focused: HTMLElement | null = null;
 
-  const measure = () => {
-    frame = 0;
+  const readRows = () => {
     const reduce = reducedMotion();
-    // Reads.
-    const rows = [...shadow.querySelectorAll<HTMLElement>(ROWS)].flatMap((row) => {
+    const rowNodes = shadow.querySelectorAll<HTMLElement>(ROWS);
+    const rows: { row: HTMLElement; content: HTMLElement; fade: ReturnType<typeof titleFade> }[] = [];
+    for (let i = 0; i < rowNodes.length; i += 1) {
+      const row = rowNodes[i]!;
       const content = row.querySelector<HTMLElement>(CONTENT);
       const text = content?.firstElementChild as HTMLElement | null | undefined;
-      if (!content || !text) return [];
+      if (!content || !text) continue;
       const span = content.clientWidth - TITLE_LEAD_PX;
       const fade = titleFade({
         // The name's box, or what overflows the section (a flattened folder's segments).
@@ -95,24 +99,49 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
         trailingPadding: TITLE_TAIL_PX,
         fadeWidth: options.fadeWidth,
       });
-      return [{ row, content, fade }];
-    });
-    // Writes.
-    for (const { row, content, fade } of rows) {
+      rows.push({ row, content, fade });
+    }
+    return { reduce, rows };
+  };
+  const writeRows = ({
+    reduce,
+    rows,
+  }: {
+    reduce: boolean;
+    rows: { row: HTMLElement; content: HTMLElement; fade: ReturnType<typeof titleFade> }[];
+  }) => {
+    // Writes (guarded so unchanged rows do not dirty DOM attributes or trigger style recalcs).
+    for (let i = 0; i < rows.length; i += 1) {
+      const { row, content, fade } = rows[i]!;
       if (fade.truncated) {
-        content.dataset.cmuxClipped = "";
-        content.dataset.cmuxTravel = String(fade.marqueeTravel);
+        if (!("cmuxClipped" in content.dataset)) content.dataset.cmuxClipped = "";
+        const travel = String(fade.marqueeTravel);
+        if (content.dataset.cmuxTravel !== travel) content.dataset.cmuxTravel = travel;
       } else {
-        delete content.dataset.cmuxClipped;
-        delete content.dataset.cmuxTravel;
+        if ("cmuxClipped" in content.dataset) delete content.dataset.cmuxClipped;
+        if ("cmuxTravel" in content.dataset) delete content.dataset.cmuxTravel;
       }
       // Reduce Motion: no marquee, so the whole name is in the tooltip.
-      const label = row.getAttribute("aria-label") ?? "";
-      if (reduce && fade.truncated) row.title = label;
-      else if (row.title === label) row.removeAttribute("title");
+      if (reduce && fade.truncated) {
+        const label = row.getAttribute("aria-label") ?? "";
+        if (row.title !== label) row.title = label;
+      } else if (row.hasAttribute("title")) {
+        const label = row.getAttribute("aria-label") ?? "";
+        if (row.title === label) row.removeAttribute("title");
+      }
     }
   };
+  const measure = () => {
+    frame = 0;
+    writeRows(readRows());
+  };
+  const doc = host.ownerDocument;
+  let pending = false;
   const schedule = () => {
+    if (isPageHidden(doc)) {
+      pending = true;
+      return;
+    }
     if (!frame) frame = requestAnimationFrame(measure);
   };
 
@@ -120,10 +149,14 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
     if (!active) return;
     const { text, animation } = active;
     active = null;
+    if (!animated || isAgentMotionOff() || reducedMotion()) {
+      animation.cancel();
+      return;
+    }
     // Where the name is on screen now: a name caught mid-scroll springs back from there.
-    const shown = animated ? Number.parseFloat(getComputedStyle(text).translate) || 0 : 0;
+    const shown = Number.parseFloat(getComputedStyle(text).translate) || 0;
     animation.cancel();
-    if (isAgentMotionOff() || Math.abs(shown) <= 0.5 || reducedMotion()) return;
+    if (Math.abs(shown) <= 0.5) return;
     const { durationMs, progress } = springCurve(MOTION_SPRINGS.disappear);
     const keyframes = progress.map((value, index) => ({
       offset: index / (progress.length - 1),
@@ -196,16 +229,49 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
     attributes: true,
     attributeFilter: ["data-item-path"],
   });
-  const resize = new ResizeObserver(schedule);
-  resize.observe(host);
+  let lastHostWidth = host.clientWidth;
+  const onResize = (): (() => void) | undefined => {
+    if (isPageHidden(doc)) {
+      pending = true;
+      return;
+    }
+    const width = host.clientWidth;
+    if (width === lastHostWidth) {
+      schedule();
+      return;
+    }
+    lastHostWidth = width;
+    if (frame) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
+    const measured = readRows();
+    return () => {
+      writeRows(measured);
+    };
+  };
+  const stopResize = observeElementResize(host, onResize);
   shadow.addEventListener("pointerover", onOver);
   host.addEventListener("pointerleave", onLeave);
   shadow.addEventListener("focusin", onFocusIn);
   shadow.addEventListener("focusout", onFocusOut);
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        pending = true;
+      }
+    } else if (pending) {
+      pending = false;
+      schedule();
+    }
+  }, doc);
   schedule();
   return () => {
+    stopVisibility();
     mutations.disconnect();
-    resize.disconnect();
+    stopResize();
     stopMotion();
     shadow.removeEventListener("pointerover", onOver);
     host.removeEventListener("pointerleave", onLeave);

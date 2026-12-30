@@ -7,7 +7,7 @@
 //! Leo, 2026-11-27: "maybe we ought to optimize our ds & a for our tooling + whatever stuff wrt
 //! the rendering of the app and whatnot".
 //!
-//! Run by hand: `cargo test -p cmux-history --release --test visits_search_scale -- --ignored
+//! Run by hand: `cargo test -p cmux-history --release --test it_scale -- visits_search_scale:: --ignored
 //! --nocapture`. `VISITS_SCALE_SIZES=10000,100000` picks the sizes; the first is the 1x.
 
 use std::path::PathBuf;

@@ -11,9 +11,21 @@
 /// (CmuxNextCloud CloudMoveFolder `remoteName` and `remote(under:)`, under CloudMoveSetup
 /// `workRoots`). The page can't see which folder holds `.git`, so every folder from the chat's up to
 /// the disk's root is a candidate; only one is the copy's name.
+import { utf8Encoder } from "../../ui/utf8";
 import { listed, type AcpmuxSessionEntry } from "./sessionList";
 
-export type RunLocation = "local" | "cloud";
+export type PeerRunLocation = `peer:${string}`;
+export type RunLocation = "local" | "cloud" | PeerRunLocation;
+
+const PEER_PREFIX = "peer:";
+
+export function peerRunLocation(peer: string): PeerRunLocation {
+  return `${PEER_PREFIX}${peer}`;
+}
+
+export function runLocationPeer(location: RunLocation | undefined): string | undefined {
+  return location?.startsWith(PEER_PREFIX) ? location.slice(PEER_PREFIX.length) || undefined : undefined;
+}
 
 /// Where a new chat runs when its composer picks nothing: Cloud when Settings' Start New Chats In
 /// (`agentPane.newChatsIn`) says Cloud, else where the person last picked for a new chat
@@ -62,13 +74,28 @@ export function normalizedFolder(path: string | undefined): string | undefined {
 
 /// The copied folder's name on a machine (CloudMoveFolder `remoteName`): the folder's own name and
 /// the low 24 bits of the 32-bit FNV-1a hash of its path's UTF-8 bytes, as 6 hex digits.
+
 export function cloudFolderName(root: string): string {
   let hash = 0x811c9dc5;
-  for (const byte of new TextEncoder().encode(root)) {
-    hash ^= byte;
+  let ascii = true;
+  for (let i = 0; i < root.length; i += 1) {
+    const code = root.charCodeAt(i);
+    if (code >= 0x80) {
+      ascii = false;
+      break;
+    }
+    hash ^= code;
     hash = Math.imul(hash, 0x01000193) >>> 0;
   }
-  const name = root.split("/").pop() || "folder";
+  if (!ascii) {
+    hash = 0x811c9dc5;
+    for (const byte of utf8Encoder.encode(root)) {
+      hash ^= byte;
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+  }
+  const slash = root.lastIndexOf("/");
+  const name = (slash < 0 ? root : root.slice(slash + 1)) || "folder";
   return `${name}-${(hash & 0xffffff).toString(16).padStart(6, "0")}`;
 }
 
@@ -102,12 +129,11 @@ export function withoutStartPlace(cwd: string): string {
 
 type Peers = Readonly<Record<string, "ssh" | "cloud">> | undefined;
 
-/// Where a chat of the list runs: this Mac, a Cloud machine, or elsewhere (an SSH machine: never
-/// this folder's history).
+/// Where a chat of the list runs: this Mac, a Cloud machine, or an SSH/acpmux peer (`peer:<name>`).
 function placeOf(session: AcpmuxSessionEntry, peerKinds: Peers): RunLocation | undefined {
   if (session.hostKind === "cloud") return "cloud";
   if (!session.peer) return "local";
-  return peerKinds?.[session.peer] === "cloud" ? "cloud" : undefined;
+  return peerKinds?.[session.peer] === "cloud" ? "cloud" : peerRunLocation(session.peer);
 }
 
 /// When a chat began, for "newest": its creation, else its last activity, else its last write.
@@ -129,7 +155,7 @@ export function folderRunLocation(
     const where = placeOf(session, peerKinds);
     const cwd = normalizedFolder(session.cwd);
     if (!where || !cwd) continue;
-    const here = where === "local" ? cwd === local : remote.has(cwd) || remote.has(withoutStartPlace(cwd));
+    const here = where === "cloud" ? remote.has(cwd) || remote.has(withoutStartPlace(cwd)) : cwd === local;
     if (!here) continue;
     const at = startedAt(session);
     if (!newest || at > newest.at) newest = { at, where };

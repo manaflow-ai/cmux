@@ -99,7 +99,7 @@ impl PortTunnel for LoopbackTunnel {
             .is_some_and(|caps| caps.iter().any(|c| c == CAPABILITY));
         if !capable {
             return Err(TunnelError::Unsupported(format!(
-                "the machine's cmux-tui lacks {CAPABILITY}; update the machine's image"
+                "this machine does not open its ports to this Mac ({CAPABILITY})"
             )));
         }
         let info = json!({"id": 2, "cmd": "set-client-info", "name": "cmux-cloud port forward",
@@ -140,8 +140,10 @@ fn request(
     let id = line["id"].clone();
     shared.send(&line).map_err(|e| TunnelError::Down(e.to_string()))?;
     loop {
-        let message =
-            next_line_before(lines, deadline).map_err(|e| TunnelError::Down(e.to_string()))?;
+        let message = next_line_before(lines, deadline).map_err(|e| match e.kind() {
+            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => TunnelError::Silent,
+            _ => TunnelError::Down(e.to_string()),
+        })?;
         if message.get("event").is_some() {
             early.push_back(message);
             continue;

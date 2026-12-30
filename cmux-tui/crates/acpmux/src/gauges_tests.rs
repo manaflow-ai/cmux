@@ -308,14 +308,22 @@ fn idle_canary(
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let ring: &'static WorkerLag = Box::leak(Box::default());
     // As the daemon's runtime (`cli/entry.rs`): a worker that unparks tells the canary's watch.
+    // The workers start only once the canary waits for them, so none parks and unparks before it:
+    // the watch must rest without having seen one unpark.
+    let start = std::sync::Arc::new(std::sync::Barrier::new(workers + 1));
+    let worker_start = start.clone();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(workers)
         .enable_time()
-        .on_thread_unpark(runtime_unparked)
+        .on_thread_start(move || {
+            worker_start.wait();
+        })
+        .on_thread_unpark(unpark_hook(|| {}))
         .build()
         .unwrap();
     let quiet = (CANARY_IDLE_PERIOD, Duration::from_secs(60));
     runtime.spawn(canary_from(ring, quiet, Duration::from_millis(50)));
+    start.wait();
     std::thread::sleep(Duration::from_millis(200));
     let metrics = runtime.metrics();
     let counts = || (0..workers).map(|w| metrics.worker_park_unpark_count(w)).collect::<Vec<_>>();

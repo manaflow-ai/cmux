@@ -71,7 +71,7 @@ p256 = { version = "0.13", default-features = false, features = ["ecdh", "ecdsa"
 parking_lot = { version = "0.12", features = ["arc_lock"] }
 percent-encoding = { version = "2" }
 pkcs8 = { version = "0.10", default-features = false, features = ["pem", "std"] }
-plist = { version = "1" }
+plist = { version = "1", default-features = false }
 portable-atomic = { version = "1", features = ["serde"] }
 ppv-lite86 = { version = "0.2", default-features = false, features = ["simd", "std"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
@@ -110,7 +110,7 @@ syn-f595c2ba2a3f28df = { package = "syn", version = "2", features = ["extra-trai
 sync_wrapper = { version = "1", default-features = false, features = ["futures"] }
 tar = { version = "0.4", default-features = false }
 thiserror = { version = "2" }
-time = { version = "0.3", features = ["formatting", "local-offset", "macros", "parsing"] }
+time = { version = "0.3", default-features = false, features = ["formatting", "local-offset", "parsing", "std"] }
 tinystr = { version = "0.8", default-features = false, features = ["zerovec"] }
 tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "test-util"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "ring", "tls12"] }
@@ -196,7 +196,7 @@ p256 = { version = "0.13", default-features = false, features = ["ecdh", "ecdsa"
 parking_lot = { version = "0.12", features = ["arc_lock"] }
 percent-encoding = { version = "2" }
 pkcs8 = { version = "0.10", default-features = false, features = ["pem", "std"] }
-plist = { version = "1" }
+plist = { version = "1", default-features = false }
 portable-atomic = { version = "1", features = ["serde"] }
 ppv-lite86 = { version = "0.2", default-features = false, features = ["simd", "std"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
@@ -236,7 +236,7 @@ syn-f595c2ba2a3f28df = { package = "syn", version = "2", features = ["extra-trai
 sync_wrapper = { version = "1", default-features = false, features = ["futures"] }
 tar = { version = "0.4", default-features = false }
 thiserror = { version = "2" }
-time = { version = "0.3", features = ["formatting", "local-offset", "macros", "parsing"] }
+time = { version = "0.3", default-features = false, features = ["formatting", "local-offset", "parsing", "std"] }
 tinystr = { version = "0.8", default-features = false, features = ["zerovec"] }
 tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "test-util"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "ring", "tls12"] }

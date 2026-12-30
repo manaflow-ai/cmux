@@ -13,6 +13,7 @@
 //! before the attach answer wait for the snapshot. A prompt's state only moves forward (a
 //! decision is final; held replaces refused), kept in the guest's [`Ledger`].
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -195,7 +196,7 @@ impl Ledger {
         let mut known: Vec<(&String, &String, &State)> = (self.clients.iter())
             .filter_map(|(prompt, client)| Some((prompt, client, self.states.get(prompt)?)))
             .collect();
-        known.sort_by_key(|(_, _, state)| std::cmp::Reverse(state.at));
+        known.sort_by_key_erased(|(_, _, state)| std::cmp::Reverse(state.at));
         let (held, decided): (Vec<_>, Vec<_>) =
             known.into_iter().partition(|(_, _, s)| s.state == "held");
         let entry = |(prompt, client, state): (&String, &String, &State)| json!({"client_id": client, "prompt_id": prompt, "state": state.state});
@@ -678,7 +679,7 @@ impl Link {
 /// The page's records, oldest first.
 pub(super) fn ordered(data: &Value) -> Vec<Value> {
     let mut records = data.get("events").and_then(Value::as_array).cloned().unwrap_or_default();
-    records.sort_by_key(|record| record.get("seq").and_then(Value::as_u64).unwrap_or(0));
+    records.sort_by_key_erased(|record| record.get("seq").and_then(Value::as_u64).unwrap_or(0));
     records
 }
 

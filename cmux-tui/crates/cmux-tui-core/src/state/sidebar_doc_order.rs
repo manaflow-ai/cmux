@@ -10,9 +10,10 @@
 //! app's store) apply to the listed array. Without the document the order
 //! is unchanged.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::{HashMap, HashSet};
 
-use cmux_layout_reducer::sidebar_doc::{Doc, Item};
+use cmux_layout_reducer::sidebar_doc::{Doc, Item, SectionId, machine_section_id};
 use rusqlite::Connection;
 use serde_json::Value;
 
@@ -112,7 +113,7 @@ pub(crate) fn sort_workspaces(
         |workspace: &Value| workspace[id_field].as_str().and_then(|id| rank.get(id).copied());
     let (mut placed, unplaced): (Vec<Value>, Vec<Value>) =
         std::mem::take(workspaces).into_iter().partition(|workspace| rank_of(workspace).is_some());
-    placed.sort_by_key(|workspace| rank_of(workspace).unwrap_or(usize::MAX));
+    placed.sort_by_key_erased(|workspace| rank_of(workspace).unwrap_or(usize::MAX));
     let top = placed
         .iter()
         .take_while(|workspace| rank_of(workspace).is_some_and(|rank| rank < order.machine_start))
@@ -142,3 +143,15 @@ pub(crate) fn sort_workspaces(
 #[cfg(test)]
 #[path = "sidebar_doc_order_tests.rs"]
 mod tests;
+
+pub(super) fn in_machine_section(doc: &Doc, item: &Item) -> bool {
+    doc.section(&item.section).is_some_and(|section| section.kind.machine().is_some())
+}
+
+/// The section a loose workspace of `session` lists in: the machine's list that holds it (`cmux ssh` puts one in
+/// another machine's), else its own machine's.
+pub(super) fn loose_section(doc: &Doc, placed: Option<&Item>, session: &str) -> SectionId {
+    placed
+        .filter(|item| item.parent.is_none() && in_machine_section(doc, item))
+        .map_or_else(|| machine_section_id(session), |item| item.section.clone())
+}

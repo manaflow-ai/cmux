@@ -1,5 +1,4 @@
 import CmuxNextAgentPane
-import CmuxNextPages
 import CmuxNextSettings
 
 /// The GitHub page's review writes: a review of the pull request, and a reply to or a resolve of

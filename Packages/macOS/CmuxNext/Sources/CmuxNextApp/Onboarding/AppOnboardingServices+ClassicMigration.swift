@@ -46,11 +46,16 @@ extension AppOnboardingServices {
     /// An update from classic (``AppEnvironment/classicUpgrade``) asks nothing: classic's workspaces and settings come
     /// over by themselves, then terminal-first and classic's default keys (``ClassicUpgradeDefaults``).
     /// Only the upgrade's own restore goes unasked; it counts as done once a run ends without classic still open.
-    func migrateClassicAtLaunch(firstWorkspace: String?) async {
+    /// Returns whether this launch still had the upgrade's restore to run or finish: it makes no other offer.
+    @discardableResult func migrateClassicAtLaunch(firstWorkspace: String?) async -> Bool {
         let onboarding = FirstLaunchOnboarding(defaults: owner.firstLaunchDefaults)
-        let unasked = classicMigrationRunsAtLaunch && (services.environment.classicUpgrade || onboarding.classicRestorePending)
-        if await runLaunchMigration(firstWorkspace: firstWorkspace, asks: !unasked), unasked { onboarding.recordClassicRestored() }
+        let restores = classicMigrationRunsAtLaunch && onboarding.classicRestorePending, unasked = restores || (classicMigrationRunsAtLaunch && services.environment.classicUpgrade)
+        if restores, let firstWorkspace { onboarding.classicStartingWorkspace = HalfMadeWorkspace(firstWorkspace, on: services.daemon).recorded }
+        let done = await runLaunchMigration(firstWorkspace: firstWorkspace, asks: !unasked) && unasked
+        if done, firstWorkspace == nil, let left = onboarding.classicStartingWorkspace { await HalfMadeWorkspace(recorded: left, on: services.daemon).closeUntouched(windows: services.windows.registry.value.windows.map(\.ownedIDs)) } // a cut-off run's
+        if done { onboarding.recordClassicRestored() }
         if services.environment.classicUpgrade { await services.settings?.applyClassicUpgradeDefaults(marker: owner.firstLaunchDefaults, log: services.daemon.logger) }
+        return restores
     }
 
     /// The launch's migration; `asks` false accepts it without the card or dialog, and says only what went wrong.
@@ -80,12 +85,12 @@ extension AppOnboardingServices {
             notice = said
             retry = !outcome.failures.isEmpty || outcome.summary.leftSSH
         } catch {
-            owner.classicRestoreProgress.finish(nil, failure: ClassicImportStrings.failed, summarize: ClassicImportStrings.notice)
+            notice = ClassicImportStrings.failure(error); retry = true
+            owner.classicRestoreProgress.finish(nil, failure: notice, summarize: ClassicImportStrings.notice)
             services.daemon.logger.error("classic migration failed: \(String(describing: error), privacy: .public)")
             if !FirstLaunchOnboarding(defaults: owner.firstLaunchDefaults).classicRestorePending {
                 guard await ClassicDockSnapshot.hasSavedSession(in: owner.classicSessionsDirectory, work: services.work) else { return false }
             }
-            notice = ClassicImportStrings.failed
         }
         owner.classicImportNotice = notice
         guard !owner.classicRestoreProgress.waitingForWelcome, !services.environment.noActivate else { return done }
@@ -191,10 +196,10 @@ extension AppOnboardingServices {
             if firstContact { try await client.record(.seen) }
             throw error
         }
-        let restored = try await restoreClassicWorkspaces(reply, client: client, mode: mode,
+        let restored = try await owner.classicRestoreProgress.restoring { try await restoreClassicWorkspaces(reply, client: client, mode: mode,
             firstContact: firstContact, firstWorkspace: firstWorkspace, refuseWhileClassicRunning: refuseWhileClassicRunning, parksBackgroundTerminals: parksBackgroundTerminals,
-            settingsImported: settingsError == nil, observed: probe.observed, progress: progress)
-        if let settingsError { throw settingsError }
+            settingsImported: settingsError == nil, observed: probe.observed, progress: progress) }
+        if let settingsError { throw restored.failures.isEmpty ? ClassicSettingsNotImported(settingsError) : settingsError }
         return restored
     }
 
@@ -246,7 +251,6 @@ extension AppOnboardingServices {
         let firstWindow = resumeWindow ?? firstWorkspace.flatMap { windows.registry.value.owner(of: $0) } ?? windows.active?.state.id
 
         // A cut-off run's half-made workspaces close before they are made again, except one the person works in: that one stays beside its remake.
-        let store = services.daemon.store
         for half in plan.cleanup { await HalfMadeWorkspace(half, on: services.daemon).closeUnlessUsed() }
         let groups = await makeClassicGroups(plan.groups, client: client)
 
@@ -291,9 +295,7 @@ extension AppOnboardingServices {
             for turn in later.sorted(by: { $0.index < $1.index }) { try await makeClassicWorkspace(turn.saved, window: turn.index, run: run) }
         }
         outcome = run.outcome
-        // Below the person's own rows, in classic's order. An SSH host's workspaces are its own section's, placed as they were made.
-        let newGroups = plan.groups.compactMap { $0.existing == nil ? groups[$0.classic.id] : nil }
-        await services.sidebarDoc.placeImported(outcome.opened.compactMap { store.workspace(id: $0) }, session: store.registryID, groups: newGroups)
+        await services.sidebarDoc.placeLast(emptyOf: plan.groups.compactMap { $0.existing == nil || reply.decision?.decision == "resume" ? groups[$0.classic.id] : nil })
         let lastError = run.lastError, reveal = run.reveal, openedInFirstWindow = run.openedInFirstWindow
         // Leave a wholly or partially failed import in progress so the next launch/retry resumes only what failed.
         if outcome.opened.isEmpty, let lastError { throw lastError }
@@ -306,10 +308,7 @@ extension AppOnboardingServices {
         if let reveal { _ = windows.reveal(workspaceID: reveal) }
         // The New Tab page launch made for an empty tree gives way to classic's workspaces. A first
         // launch that landed on Home (FirstWorkspaceLaunch) made none: Home stays.
-        if openedInFirstWindow, let firstWorkspace, let made = store.workspace(id: firstWorkspace), made.kind != "home",
-           let key = made.key, let connection = services.daemon.connection {
-            _ = try? await connection.closeWorkspace(key, endTerminals: true, ifEmpty: false)
-        }
+        if openedInFirstWindow, let firstWorkspace { await HalfMadeWorkspace(firstWorkspace, on: services.daemon).closeUnlessHome() }
         return outcome
     }
 
@@ -332,7 +331,8 @@ extension AppOnboardingServices {
         let window = run.plan.windows[index]
         let frame = index == 0 ? nil : window.frame(onScreens: NSScreen.screens.map(\.visibleFrame))
         let client = run.client
-        try await client.record(.workspace(key: saved.key, stage: .pending))
+        let key = WorkspaceKey.generate() // recorded before the daemon has it: a run cut off in between knows it as its own
+        try await client.record(.workspace(key: saved.key, stage: .pending, nextWorkspace: key.rawValue))
         var made: String?
         var resumes: [SurfaceID: ClassicSessionAgent] = [:]
         // This call's own copies, merged after: nothing holds the run's state across a suspension.
@@ -346,11 +346,9 @@ extension AppOnboardingServices {
         let scope = saved.key == window.selectedKey ? ActionRunScope.current : ActionRunScope(origin: .user, allowsViewChange: false)
         do {
             made = try await ActionRunScope.$current.withValue(scope) { // concurrency-allow: the async overload binds inside this run's task
-                try await importClassicWorkspace(saved, into: run.targets[index], frame: frame, summary: &summary,
+                try await importClassicWorkspace(saved, as: key, into: run.targets[index], frame: frame, summary: &summary,
                                                  unreachable: &unreachable, resumes: &resumes,
-                                                 on: saved.remote.flatMap { run.hosts[$0.sshDestination] }) { id in
-                    _ = try? await client.record(.workspace(key: saved.key, stage: .created, nextWorkspace: id))
-                }
+                                                 on: saved.remote.flatMap { run.hosts[$0.sshDestination] })
             }
         } catch {
             // Stays pending with its half-made workspace: the next manual run closes and remakes it.

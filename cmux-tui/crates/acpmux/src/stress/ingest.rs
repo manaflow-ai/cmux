@@ -9,6 +9,7 @@
 
 use crate::config::{StoreConfig, StoreMode};
 use crate::store::{CHECKPOINT_BYTES, EventRecord, META_SCHEMA, SessionMeta, Store};
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -65,7 +66,7 @@ fn p95(mut v: Vec<f64>) -> f64 {
     if v.is_empty() {
         return 0.0;
     }
-    v.sort_by(|a, b| a.total_cmp(b));
+    v.sort_by_erased(|a, b| a.total_cmp(b));
     v[(v.len() - 1) * 95 / 100]
 }
 

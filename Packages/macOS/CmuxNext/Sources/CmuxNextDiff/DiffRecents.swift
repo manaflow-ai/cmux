@@ -1,5 +1,6 @@
-public import CmuxNextSettings
+public import CmuxNextPageContract
 public import Foundation
+import CmuxNextCompat
 
 /// One repository the diff viewer opened (diff-host.md "Empty state",
 /// `cmux.diff.recents`): its top level, when, with which source kind, on
@@ -13,8 +14,8 @@ public nonisolated struct DiffRecent: Codable, Sendable, Equatable {
     public var source: String?
     public var branch: String?
 
-    var json: CmuxNextSettings.JSONValue {
-        var object: [String: CmuxNextSettings.JSONValue] = ["path": .string(path), "openedAt": .number(openedAt)]
+    var json: CmuxNextPageContract.JSONValue {
+        var object: [String: CmuxNextPageContract.JSONValue] = ["path": .string(path), "openedAt": .number(openedAt)]
         if let name { object["name"] = .string(name) }
         if let source { object["source"] = .string(source) }
         if let branch { object["branch"] = .string(branch) }
@@ -60,7 +61,7 @@ public final class DiffRecents {
     }
 
     /// `cmux.diff.recents`: `{home, items}`.
-    public func page() async -> CmuxNextSettings.JSONValue {
+    public func page() async -> CmuxNextPageContract.JSONValue {
         ["home": .string(NSHomeDirectory()), "items": .array(await list().map(\.json))]
     }
 
@@ -85,13 +86,13 @@ public final class DiffRecents {
         guard let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size <= 1024 * 1024,
               // concurrency-allow: @concurrent, one capped read of a small local file
               let data = try? Data(contentsOf: url),
-              let items = try? JSONDecoder().decode([DiffRecent].self, from: data) else { return [] }
+              let items = try? JSONCoders.decode([DiffRecent].self, from: data) else { return [] }
         return items.sorted { $0.openedAt > $1.openedAt }
     }
 
     @concurrent private static func write(_ items: [DiffRecent], to url: URL) async {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        guard let data = try? JSONEncoder().encode(items) else { return }
+        guard let data = try? JSONCoders.encode(items) else { return }
         try? data.write(to: url, options: .atomic)
     }
 }

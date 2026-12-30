@@ -579,13 +579,13 @@ impl<F: Fetch> Poller<F> {
         };
         lock(&self.counters).requests += 1;
         let left = deadline.saturating_duration_since(Instant::now());
-        let viewed =
-            match tokio::time::timeout_at(deadline, self.fetch.view(&key.repo, key.number)).await {
-                Ok(viewed) => viewed,
-                Err(_) => {
-                    Err(format!("it did not answer in the {}s left of the bound", left.as_secs()))
-                }
-            };
+        let viewed = match crate::timeout_at(deadline, self.fetch.view(&key.repo, key.number)).await
+        {
+            Ok(viewed) => viewed,
+            Err(_) => {
+                Err(format!("it did not answer in the {}s left of the bound", left.as_secs()))
+            }
+        };
         match viewed {
             Ok(pr) => {
                 lock(&self.counters).charged += 1;
@@ -642,7 +642,7 @@ impl<F: Fetch> Poller<F> {
         let (repo, n) = (&key.repo, key.number);
         let pulls = format!("repos/{repo}/pulls/{n}");
         let bound = deadline.min(Instant::now() + PULL_BOUND);
-        let pull = match tokio::time::timeout_at(bound, self.read(e, used, pulls.clone())).await {
+        let pull = match crate::timeout_at(bound, self.read(e, used, pulls.clone())).await {
             Ok(read) => read?.0,
             Err(_) => {
                 return Err(ReadError::Other(format!(
@@ -670,8 +670,7 @@ impl<F: Fetch> Poller<F> {
         let rollup = if sha.is_empty() {
             Vec::new()
         } else {
-            match tokio::time::timeout_at(deadline, self.rollup(repo, &sha, e, used, &mut at)).await
-            {
+            match crate::timeout_at(deadline, self.rollup(repo, &sha, e, used, &mut at)).await {
                 Ok(Ok(rollup)) => rollup,
                 Ok(Err(err)) => {
                     unread.insert("checks".to_owned(), json!(format!("{at}: {}", err.text())));
@@ -683,7 +682,7 @@ impl<F: Fetch> Poller<F> {
                 }
             }
         };
-        let comments = match tokio::time::timeout_at(
+        let comments = match crate::timeout_at(
             deadline,
             self.comments(repo, n, &pull, e, used, &mut at),
         )
@@ -1043,7 +1042,7 @@ async fn broker_get(program: &std::path::Path, path: &str) -> Result<Reply, Stri
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
-    let out = match tokio::time::timeout(GH_TIMEOUT, cmd.output()).await {
+    let out = match crate::timeout(GH_TIMEOUT, cmd.output()).await {
         Err(_) => return Err(format!("{BROKER} did not answer in {}s", GH_TIMEOUT.as_secs())),
         Ok(Err(e)) => return Err(format!("{BROKER} could not run: {e}")),
         Ok(Ok(out)) => out,
@@ -1080,7 +1079,7 @@ async fn run_gh(args: Vec<String>) -> Result<(bool, Vec<u8>, String), String> {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
-    let out = match tokio::time::timeout(GH_TIMEOUT, cmd.output()).await {
+    let out = match crate::timeout(GH_TIMEOUT, cmd.output()).await {
         Err(_) => return Err(format!("gh did not answer in {}s", GH_TIMEOUT.as_secs())),
         Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
             return Err("gh is not installed or not on the daemon's PATH".to_owned());

@@ -256,7 +256,7 @@ final class CloudService {
             return try await appOps(op, args, idempotencyKey, .user)
         }
     }
-    private nonisolated static func encodeArgs(_ args: JSONValue) throws -> Data { try JSONEncoder().encode(args) }
+    private nonisolated static func encodeArgs(_ args: JSONValue) throws -> Data { try JSONCoders.encode(args) }
 
     func sessionCall(team: String? = nil) -> CloudApprovalAnswer.Call {
         let base = FeedService.apiBaseURL(auth: auth), auth = auth, io = auth.machineIO, space = configuration.buildSpace

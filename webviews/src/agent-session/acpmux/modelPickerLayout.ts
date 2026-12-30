@@ -150,12 +150,17 @@ export function pickerHeightBounds(
 }
 
 const LOCAL_HEIGHT_KEY = "cmux.acpmux.localPickerHeight";
+let cachedLocalHeight: { raw: string | null; height: number } | undefined;
 
 /// The height the This Mac picker last opened at. The Cloud picker opens at least this tall, so a Connect-only family keeps the local height; before any local open, MODEL_PICKER_INITIAL_HEIGHT. Both stay within the anchor's room (pickerHeightBounds).
 export function cloudPickerFloor(): number {
   try {
-    const saved = Number(localStorage.getItem(LOCAL_HEIGHT_KEY));
-    return Number.isFinite(saved) && saved >= MODEL_PICKER_MIN_HEIGHT ? saved : MODEL_PICKER_INITIAL_HEIGHT;
+    const raw = localStorage.getItem(LOCAL_HEIGHT_KEY);
+    if (cachedLocalHeight && cachedLocalHeight.raw === raw) return cachedLocalHeight.height;
+    const saved = Number(raw);
+    const height = Number.isFinite(saved) && saved >= MODEL_PICKER_MIN_HEIGHT ? saved : MODEL_PICKER_INITIAL_HEIGHT;
+    cachedLocalHeight = { raw, height };
+    return height;
   } catch {
     return MODEL_PICKER_INITIAL_HEIGHT;
   }
@@ -163,8 +168,15 @@ export function cloudPickerFloor(): number {
 
 export function rememberLocalPickerHeight(height: number): void {
   if (!Number.isFinite(height) || height < MODEL_PICKER_MIN_HEIGHT) return;
+  const rounded = Math.round(height);
+  const raw = String(rounded);
   try {
-    localStorage.setItem(LOCAL_HEIGHT_KEY, String(Math.round(height)));
+    if (localStorage.getItem(LOCAL_HEIGHT_KEY) === raw) {
+      cachedLocalHeight = { raw, height: rounded };
+      return;
+    }
+    localStorage.setItem(LOCAL_HEIGHT_KEY, raw);
+    cachedLocalHeight = { raw, height: rounded };
   } catch {
     // Blocked storage: the Cloud picker uses the initial height.
   }

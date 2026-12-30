@@ -151,7 +151,10 @@ async fn a_stop_its_agent_answers_end_turn_still_ends_the_turn_cancelled() {
     assert_eq!(answer.unwrap()["stopReason"], "end_turn");
     let result = record(&hub, &s, "mux", "turn_result", |_| true).await;
     assert_eq!(result.msg["status"], "cancelled", "{:?}", result.msg);
-    assert_eq!(s.meta().last_turn.as_ref().map(|t| t["status"].clone()), Some(json!("cancelled")));
+    assert_eq!(
+        s.meta().last_turn.as_ref().map(|t| t.to_value()["status"].clone()),
+        Some(json!("cancelled"))
+    );
 
     // A turn nobody stopped still completes.
     let next = prompt(&hub, &s, "hello");

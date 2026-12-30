@@ -87,7 +87,9 @@ import Testing
         var parent: pid_t
         var realized = 0, realizedAtDrop = 0
         var idle = Counts(), selection = Counts(), click = Counts(), streaming = Counts(), typing = Counts()
-        var moves = Counts(), drop = Counts()
+        var moves = Counts(), held = Counts(), drop = Counts()
+        /// The row views the held drag's frames gave: the list's, and the lifted card's past its cut.
+        var viewsGivenWhileHeld = 0
         var patchesAccepted = true
         var failure: String?
     }
@@ -126,13 +128,13 @@ import Testing
         let r = try JSONDecoder().decode(Report.self, from: data)
         try #require(r.parent == getpid(), "the report is another process's (parent \(r.parent))")
         if let failure = r.failure { Issue.record("the child could not measure: \(failure)") }
-        let (realized, idle, selection, click, streaming, typing, moves, drop, realizedAtDrop) =
-            (r.realized, r.idle, r.selection, r.click, r.streaming, r.typing, r.moves, r.drop, r.realizedAtDrop)
+        let (realized, idle, selection, click, streaming, typing, moves, held, drop, realizedAtDrop) =
+            (r.realized, r.idle, r.selection, r.click, r.streaming, r.typing, r.moves, r.held, r.drop, r.realizedAtDrop)
         try #require(realized > 4, "rows realized: \(realized)")
         #expect(r.patchesAccepted, "the model refused a row patch")
 
         print("render-counts n=\(count) realized=\(realized) idle=\(idle) selection=\(selection) click=\(click) streaming=\(streaming) "
-              + "typing=\(typing) dragMoves=\(moves) drop=\(drop) realizedAtDrop=\(realizedAtDrop)")
+              + "typing=\(typing) dragMoves=\(moves) held=\(held) drop=\(drop) realizedAtDrop=\(realizedAtDrop)")
 
         #expect(idle.reloads == 0 && idle.configures == 0, "idle re-rendered: \(idle)")
         #expect(selection.reloads == 0, "a selection change laid the whole list out: \(selection)")
@@ -144,6 +146,9 @@ import Testing
         #expect(streaming.configures <= 20 * 2, "20 patches of one row configured \(streaming.configures) rows")
         #expect(typing.reloads == 0 && typing.configures == 0 && typing.patches == 0, "an unchanged row re-rendered: \(typing)")
         #expect(moves.reloads == 0 && moves.configures <= 2, "drag moves re-rendered rows: \(moves)")
+        // The held drag's frames configure each row they give a view once, and no other row.
+        #expect(held.reloads == 0 && held.configures <= r.viewsGivenWhileHeld,
+                "the held drag's frames configured \(held.configures) rows for \(r.viewsGivenWhileHeld) views: \(held)")
         // The drop moves rows (one layout); it configures each realized row at most once.
         #expect(drop.reloads <= 1 && drop.configures <= realizedAtDrop,
                 "the drop re-rendered \(drop.configures) for \(realizedAtDrop) realized rows: \(drop)")
@@ -203,14 +208,34 @@ import Testing
         let group = try #require(h.groups.first)
         let header = try #require(h.list.displayed.row(for: .group(group)))
         let start = NSPoint(x: 80, y: header.y + header.height / 2)
+        // A held group's rows past its card's cut get their views a frame at a time, ahead of the landing that shows
+        // them (`SidebarListView.fillDragRows`): eight here. A drop in the lift's own turn made them itself, which no
+        // hand can do. The test runs those frames.
+        var frames: [@MainActor () -> Void] = []
+        h.list.afterFrameCommit = { frames.append($0) }
         h.list.press = SidebarPress(key: header.key, point: start)
         h.list.beginDrag(try #require(h.list.press))
         _ = Self.counts()
         // The rows drawn now: the list's own views and the ones that ride on the lifted group's card
         // (`SidebarListView.lendRowView`), which the drop's reload draws in the list again.
-        report.realizedAtDrop = h.realized + (h.list.drag?.liftBlock?.owed.count ?? 0)
+        let drag = try #require(h.list.drag, "the group is held")
+        let owed = drag.liftBlock?.owed ?? []
+        let drawnAtLift = Set(h.list.rowViews.keys).union(owed)
+        report.realizedAtDrop = h.realized + owed.count
         for step in 1...20 { h.list.updateDrag(windowPoint: h.list.convert(NSPoint(x: start.x, y: start.y + CGFloat(step) * 3), to: nil)) }
         report.moves = Self.counts()
+        let realizedBefore = h.realized
+        while h.list.dragRowsWait(drag), !frames.isEmpty {
+            let work = frames
+            frames = []
+            work.forEach { $0() }
+        }
+        try #require(!h.list.dragRowsWait(drag), "the held drag's rows have their views after its frames")
+        report.held = Self.counts()
+        let cardRowsPastCut = drag.liftBlock == nil ? 0 : max(0, drag.hiddenKeys.count - SidebarListLift.cardRows)
+        report.viewsGivenWhileHeld = h.realized - realizedBefore + cardRowsPastCut
+        // Rows the frames brought into the list are drawn now too.
+        report.realizedAtDrop += Set(h.list.rowViews.keys).subtracting(drawnAtLift).count
         h.list.finishDrag()
         if let landing = h.list.landing { h.list.finishLand(landing, then: nil) }
         report.drop = Self.counts()

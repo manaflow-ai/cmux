@@ -1,6 +1,5 @@
-public import CmuxNextPages
 public import CmuxNextSettings
-import CmuxNextCompat
+public import CmuxNextCompat
 import Foundation
 
 /// Settings > Updates' App Update card: where a download shows its progress and its Cancel now
@@ -247,6 +246,6 @@ nonisolated extension UpdaterStrings {
 
     /// The staged span's PRs as the Settings status's `prs` object.
     nonisolated static func pullRequestsJSON(_ prs: BuildPullRequests) -> JSONValue? {
-        try? JSONValue.parse(JSONEncoder().encode(prs))
+        try? JSONValue.parse(JSONCoders.encode(prs))
     }
 }

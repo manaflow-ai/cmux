@@ -173,11 +173,7 @@ async fn quick_status(
     if now >= end {
         return queued.clone();
     }
-    tokio::time::timeout_at(end, read)
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .unwrap_or_else(|| queued.clone())
+    crate::timeout_at(end, read).await.ok().and_then(Result::ok).unwrap_or_else(|| queued.clone())
 }
 
 /// How far a send got once it left the sender: the word its first stdout line and `--json`'s

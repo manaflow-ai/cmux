@@ -62,9 +62,11 @@ public nonisolated final class ColumnScrollState {
             raw = Self.sync(handle, &spring, strip, focused: focused, source: source, animated: animated, reveals: reveals,
                             anchor: anchor ?? kept, keepsView: kept != nil)
         case let .center(pane, animated):
-            raw = Array(pane.rawValue.utf8).withUnsafeBufferPointer { cmux_scroll_center(handle, &spring, $0.baseAddress, $0.count, animated ? 1 : 0) }
+            var paneID = pane.rawValue
+            raw = paneID.withUTF8 { cmux_scroll_center(handle, &spring, $0.baseAddress, $0.count, animated ? 1 : 0) }
         case let .reveal(pane, animated):
-            raw = Array(pane.rawValue.utf8).withUnsafeBufferPointer { cmux_scroll_reveal(handle, &spring, $0.baseAddress, $0.count, animated ? 1 : 0) }
+            var paneID = pane.rawValue
+            raw = paneID.withUTF8 { cmux_scroll_reveal(handle, &spring, $0.baseAddress, $0.count, animated ? 1 : 0) }
         case .gestureBegan:
             raw = cmux_scroll_gesture_began(handle, &spring)
         case let .gestureChanged(deltaX, time):
@@ -109,17 +111,52 @@ public nonisolated final class ColumnScrollState {
         func rect(_ frame: CGRect) -> CmuxScrollRect {
             CmuxScrollRect(x: Double(frame.minX), y: Double(frame.minY), width: Double(frame.width), height: Double(frame.height))
         }
+        var totalPanes = 0
+        for column in strip.columns { totalPanes += max(column.panes.count, column.paneFrames.count) }
+        bytes.reserveCapacity((totalPanes + strip.columns.count + 2) * 24)
         var columns: [CmuxScrollColumn] = []
         var panes: [CmuxScrollPane] = []
         columns.reserveCapacity(strip.columns.count)
+        panes.reserveCapacity(totalPanes)
+        let zeroRect = CmuxScrollRect(x: 0, y: 0, width: 0, height: 0)
         for column in strip.columns {
             let start = panes.count
-            let listed = Set(column.panes)
-            for pane in column.panes + column.paneFrames.keys.filter({ !listed.contains($0) }).sorted() {
+            var matchedFrames = 0
+            for pane in column.panes {
                 let frame = column.paneFrames[pane]
-                panes.append(CmuxScrollPane(id: range(pane.rawValue), frame: frame.map(rect) ?? CmuxScrollRect(x: 0, y: 0, width: 0, height: 0),
-                                            has_frame: frame == nil ? 0 : 1, listed: listed.contains(pane) ? 1 : 0,
+                if frame != nil { matchedFrames += 1 }
+                panes.append(CmuxScrollPane(id: range(pane.rawValue), frame: frame.map(rect) ?? zeroRect,
+                                            has_frame: frame == nil ? 0 : 1, listed: 1,
                                             reserved: (0, 0, 0, 0, 0, 0)))
+            }
+            var hasUnlisted = false
+            if !column.paneFrames.isEmpty {
+                if matchedFrames < column.paneFrames.count {
+                    hasUnlisted = true
+                } else if column.panes.count > 1 {
+                    if column.panes.count <= 8 {
+                        outer: for i in 0..<column.panes.count {
+                            for j in (i + 1)..<column.panes.count where column.panes[i] == column.panes[j] {
+                                hasUnlisted = true
+                                break outer
+                            }
+                        }
+                    } else {
+                        hasUnlisted = true
+                    }
+                }
+            }
+            if hasUnlisted {
+                let listed = Set(column.panes)
+                var extra: [PaneID] = []
+                for pane in column.paneFrames.keys where !listed.contains(pane) { extra.append(pane) }
+                if extra.count > 1 { extra.sort() }
+                for pane in extra {
+                    let frame = column.paneFrames[pane]
+                    panes.append(CmuxScrollPane(id: range(pane.rawValue), frame: frame.map(rect) ?? zeroRect,
+                                                has_frame: frame == nil ? 0 : 1, listed: 0,
+                                                reserved: (0, 0, 0, 0, 0, 0)))
+                }
             }
             columns.append(CmuxScrollColumn(id: range(column.id.rawValue), frame: rect(column.frame), pane_start: UInt32(start),
                                             pane_count: UInt32(panes.count - start)))

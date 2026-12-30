@@ -1,5 +1,6 @@
 public import CmuxNextDaemon
 import Foundation
+import CmuxNextCompat
 
 extension AcpmuxEnvironment {
     /// Reads this environment's cached harness inventory from its running daemon.
@@ -21,6 +22,6 @@ extension AcpmuxEnvironment {
         } catch AcpmuxStatusClient.Failure.unreachable(let detail) {
             throw AcpmuxRPCError(name: AcpmuxRPCError.unreachable, message: detail)
         }
-        return try JSONDecoder().decode(AcpmuxHarnessInventory.self, from: JSONSerialization.data(withJSONObject: result))
+        return try JSONCoders.decode(AcpmuxHarnessInventory.self, from: JSONSerialization.data(withJSONObject: result))
     }
 }

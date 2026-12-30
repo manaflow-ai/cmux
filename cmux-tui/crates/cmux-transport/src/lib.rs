@@ -53,3 +53,12 @@ pub use relay_frame::{FrameKind, PeerId, RelayFrame, RelayFrameError, RelaySende
 pub use selector::{
     PathState, PathView, ProbeOutcome, Selector, SelectorConfig, SelectorError, Switch,
 };
+
+#[cfg(test)]
+mod perf_bench_tests;
+#[cfg(test)]
+mod perf_parity_tests;
+#[cfg(test)]
+mod perf_ref_tests;
+#[cfg(test)]
+mod perf_selector_ref_tests;

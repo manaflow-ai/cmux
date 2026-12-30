@@ -256,6 +256,71 @@ sys.exit(2)
         )
         return uploader
 
+    def _publish(self, root: Path, uploader: Path, commit: str, commands: dict) -> None:
+        """The publish job's own steps, from the reused downloads to the upload, against the fake R2."""
+        mode = rc_tui_reuse.detect_supplement_r2(uploader=uploader, endpoint_url="fake", bucket="fake", sha=commit)
+        env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", RUNNER_TEMP=str(root), R2_ENDPOINT="fake",
+                   GITHUB_SHA=commit, GITHUB_RUN_ID="42", GITHUB_SERVER_URL="https://github.com",
+                   GITHUB_REPOSITORY="manaflow-ai/cmux", SIGNER="fixture", CMUX_TUI_DARWIN_X86_64="1",
+                   RC_BUILD_MODE="full", RC_REUSE_COMMIT="", RC_REUSE_MANIFEST="manifest.json",
+                   RC_REUSE_X86_COMMIT="", RC_SUPPLEMENT=mode["supplement"], CMUX_R2_ADOPT_WAIT_SECONDS="0",
+                   RC_REPAIR_PREFIXES=mode.get("repair_prefixes", ""), MANIFEST_FILENAME=mode["manifest_name"])
+        for step in ("Fetch reused targets from R2 and verify source attestations", "Build manifest and checksums", "Upload to R2"):
+            result = subprocess.run(["bash", "-c", commands[step]], cwd=root, env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, f"{step}: {result.stderr} {result.stdout[-500:]}")
+
+    def _assert_universal_names_published_bytes(self, bucket: Path, commit: str) -> None:
+        for prefix in rc_tui_reuse.PREFIXES:
+            directory = bucket / prefix / commit
+            published = json.loads((directory / "manifest-universal.json").read_text())
+            named = dict(published.get("binaries", {}))
+            for artifacts in published.get("artifacts", {}).values():
+                named.update({item["name"]: item["sha256"] for item in artifacts.values()})
+            self.assertTrue(named)
+            for name, digest in named.items():
+                self.assertEqual(_sha((directory / name).read_bytes()), digest, f"{prefix}/{name}")
+
+    def test_universal_manifest_names_each_prefixs_own_build(self) -> None:
+        # Commit 16f60ae88f8c, 2026-12-25: one run wrote cmux-tui/ from the published tree, a second run of the same
+        # commit had rebuilt it and wrote chatmux-relay/ with its own cmux-tui. The RC Intel dry run then named the
+        # first build's cmux-tui in chatmux-relay/manifest-universal.json, and the write-once path held the second's.
+        commit = "e" * 40
+        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["publish"]["steps"]
+        commands = {step.get("name"): step.get("run") for step in steps}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            bucket = root / "r2"
+            uploader = self._make_fake_uploader(root, bucket)
+            _write_exec(root / "git", '#!/bin/sh\ncase "$1" in rev-parse) echo "$GITHUB_SHA";; show) echo 2026-12-11T08:00:00Z;; *) exit 1;; esac\n')
+            _write_exec(root / "curl", "#!/bin/sh\nexit 22\n")
+            _write_exec(root / "scripts/ci/ensure-gh-attestation.sh", 'gh_waiting_out_rate_limit() { echo "$3" >> verified; }\n')
+            (root / "scripts/ci/upload-r2-object.py").symlink_to(uploader)
+            (root / "scripts/cmux-next").symlink_to(ROOT / "scripts/cmux-next")
+            for url, manifest in _make_prefix_manifests(commit, rc_tui_reuse.BASE_TARGETS).items():
+                prefix = url.split("/")[3]
+                directory = bucket / prefix / commit
+                directory.mkdir(parents=True)
+                for name in manifest.get("binaries", {}):
+                    (directory / name).write_bytes(f"{commit}:{name}".encode())
+                for entry in manifest.get("artifacts", {}).values():
+                    relay, tui = entry["chatmux-relay"], entry["cmux-tui"]
+                    (directory / relay["name"]).write_bytes(f"{commit}:{relay['name']}".encode())
+                    (directory / tui["name"]).write_bytes(b"the second run's build of " + tui["name"].encode())
+                    tui["sha256"] = _sha((directory / tui["name"]).read_bytes())
+                (directory / "manifest.json").write_text(json.dumps(manifest))
+            before = {f: f.read_bytes() for f in bucket.rglob("*") if f.is_file()}
+            for url, manifest in _make_prefix_manifests(commit, rc_tui_reuse.ALL_TARGETS).items():
+                directory = root / "assets" / url.split("/")[3]
+                directory.mkdir(parents=True)
+                names = manifest.get("binaries") or [entry["chatmux-relay"]["name"] for entry in manifest["artifacts"].values()]
+                for name in names:
+                    (directory / name).write_bytes(b"fresh build")
+
+            self._publish(root, uploader, commit, commands)
+            self._assert_universal_names_published_bytes(bucket, commit)
+            for file, content in before.items():
+                self.assertEqual(file.read_bytes(), content, f"{file} was published before and must not change")
+
     def test_cancelled_after_tui_repairs_both_relays_without_replacing_tui(self) -> None:
         commit = "a" * 40
         steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["publish"]["steps"]
@@ -282,28 +347,12 @@ sys.exit(2)
                 for name in names:
                     (directory / name).write_bytes(b"fresh build")
 
-            mode = rc_tui_reuse.detect_supplement_r2(uploader=uploader, endpoint_url="fake", bucket="fake", sha=commit)
-            env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", RUNNER_TEMP=temp, R2_ENDPOINT="fake",
-                       GITHUB_SHA=commit, GITHUB_RUN_ID="42", GITHUB_SERVER_URL="https://github.com",
-                       GITHUB_REPOSITORY="manaflow-ai/cmux", SIGNER="fixture", CMUX_TUI_DARWIN_X86_64="1",
-                       RC_BUILD_MODE="full", RC_REUSE_COMMIT="", RC_REUSE_MANIFEST="manifest.json",
-                       RC_REUSE_X86_COMMIT="", RC_SUPPLEMENT=mode["supplement"], CMUX_R2_ADOPT_WAIT_SECONDS="0",
-                       RC_REPAIR_PREFIXES=mode["repair_prefixes"], MANIFEST_FILENAME=mode["manifest_name"])
-            for step in ("Fetch reused targets from R2 and verify source attestations", "Build manifest and checksums", "Upload to R2"):
-                result = subprocess.run(["bash", "-c", commands[step]], cwd=root, env=env, capture_output=True, text=True, timeout=60)
-                self.assertEqual(result.returncode, 0, f"{step}: {result.stderr} {result.stdout[-500:]}")
+            self._publish(root, uploader, commit, commands)
             self.assertIn("base-cmux-tui-manifest.json", (root / "verified").read_text())
             self.assertEqual(json.loads((original / "manifest.json").read_text()), base)
             for name, digest in base["binaries"].items():
                 self.assertEqual(_sha((original / name).read_bytes()), digest)
-            for prefix in rc_tui_reuse.PREFIXES:
-                directory = bucket / prefix / commit
-                published = json.loads((directory / "manifest-universal.json").read_text())
-                for name, digest in published.get("binaries", {}).items():
-                    self.assertEqual(_sha((directory / name).read_bytes()), digest)
-                for artifacts in published.get("artifacts", {}).values():
-                    for item in artifacts.values():
-                        self.assertEqual(_sha((directory / item["name"]).read_bytes()), item["sha256"])
+            self._assert_universal_names_published_bytes(bucket, commit)
 
             def read_back(url):
                 path = bucket / url.removeprefix("https://files.cmux.com/").split("?", 1)[0]
@@ -330,8 +379,8 @@ sys.exit(2)
                 prefix = rel.split("/", 1)[0]
                 if prefix == "chatmux-relay":
                     for entry in doc["artifacts"].values():
-                        name = entry["chatmux-relay"]["name"]
-                        (bucket / prefix / base_commit / name).write_bytes(f"{base_commit}:{name}".encode())
+                        for name in (entry["chatmux-relay"]["name"], entry["cmux-tui"]["name"]):
+                            (bucket / prefix / base_commit / name).write_bytes(f"{base_commit}:{name}".encode())
                 else:
                     for name in doc["binaries"]:
                         (bucket / prefix / base_commit / name).write_bytes(f"{base_commit}:{name}".encode())

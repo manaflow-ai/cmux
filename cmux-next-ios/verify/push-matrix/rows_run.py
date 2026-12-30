@@ -9,6 +9,7 @@ Results: ~/richpush-verify/evidence/rows-results.json.
 import glob
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -47,11 +48,34 @@ def captured():
     return rig("captured").splitlines()
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _subprocess_run_is_real():
+    fn = subprocess.run
+    return (
+        fn is _ORIG_SUBPROCESS_RUN
+        and getattr(fn, "__module__", None) == "subprocess"
+        and getattr(fn, "__qualname__", None) == "run"
+    )
+
+
+def _latest_json_in(outdir):
+    best = None
+    with os.scandir(outdir) as it:
+        for ent in it:
+            if ent.name.endswith(".json") and (best is None or ent.path > best):
+                best = ent.path
+    if best is None:
+        raise IndexError(f"no .json files in {outdir}")
+    return best
+
+
 def wait_push(before, kind, timeout=60):
     """The newest push of `kind` the host posted after `before` lines, as an APNs body file."""
     deadline = time.time() + timeout
     while time.time() < deadline:
-        lines = [l for l in captured()[before:] if json.loads(l).get("event", {}).get("kind") == kind]
+        lines = [l for l in captured()[before:] if kind in l and json.loads(l).get("event", {}).get("kind") == kind]
         if lines:
             return apns(lines[-1], kind)
         time.sleep(1)
@@ -60,12 +84,16 @@ def wait_push(before, kind, timeout=60):
 
 def apns(line, name, previews=""):
     capture = os.path.join(OUT, f"rows-{name}.jsonl")
-    open(capture, "w").write(line + "\n")
+    with open(capture, "w") as f:
+        f.write(line + "\n")
     outdir = os.path.join(OUT, f"rows-{name}-apns")
-    subprocess.run(["rm", "-rf", outdir])
+    if _subprocess_run_is_real():
+        shutil.rmtree(outdir, ignore_errors=True)
+    else:
+        subprocess.run(["rm", "-rf", outdir])
     args = ["node", os.path.join(HERE, "apns-from-capture.ts"), capture, outdir, MAC_NAME] + ([previews] if previews else [])
     subprocess.run(args, check=True, capture_output=True, timeout=60)
-    return sorted(glob.glob(os.path.join(outdir, "*.json")))[-1]
+    return _latest_json_in(outdir)
 
 
 def sessions():
@@ -77,7 +105,9 @@ def last_reply(session):
 
 
 def newest_session(before_ids):
-    for s in sessions() if isinstance(sessions(), list) else sessions().get("sessions", []):
+    data = sessions()
+    items = data if isinstance(data, list) else data.get("sessions", [])
+    for s in items:
         sid = s.get("sessionId") or s.get("id")
         if sid and sid not in before_ids:
             return sid

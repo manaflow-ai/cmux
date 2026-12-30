@@ -1,5 +1,6 @@
 [package]
 name = "cmux-rd-host"
+autotests = false
 version = "0.2.12"
 edition = "2021"
 license = "GPL-3.0-or-later"
@@ -18,6 +19,10 @@ path = "src/lib.rs"
 [[bin]]
 name = "cmux-rd"
 path = "src/main.rs"
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
 
 [dependencies]
 cmux-rd-proto = { path = "../cmux-rd-proto", features = ["serde"] }

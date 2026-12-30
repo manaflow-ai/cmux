@@ -60,3 +60,45 @@ fn a_padded_or_plain_base64_payload_reads_too() {
     let padded = format!("h.{}.s", STANDARD.encode(&claims));
     assert!(is_token_fresh_enough(Some(&padded), LEAD, now()));
 }
+
+#[test]
+fn jwt_claims_handles_non_numeric_duplicate_nested_and_large_payloads() {
+    // Non-object JSON is rejected.
+    let arr = format!("h.{}.s", URL_SAFE_NO_PAD.encode("[1,2,3]"));
+    assert!(is_token_expired(Some(&arr), now()));
+
+    // Non-numeric exp/iat values are ignored without failing parse (no exp -> never expires).
+    let non_numeric = format!(
+        "h.{}.s",
+        URL_SAFE_NO_PAD
+            .encode(r#"{"exp":"not-a-num","iat":[1,2],"nested":{"a":true,"b":null},"arr":[{}]}"#)
+    );
+    assert!(!is_token_expired(Some(&non_numeric), now()));
+
+    // Duplicate keys: last value wins, matching serde_json::Map.
+    let dup_overwritten = format!(
+        "h.{}.s",
+        URL_SAFE_NO_PAD.encode(format!(r#"{{"exp":{},"exp":{}}}"#, NOW - 10, NOW + 600))
+    );
+    assert!(!is_token_expired(Some(&dup_overwritten), now()));
+    let dup_cleared = format!(
+        "h.{}.s",
+        URL_SAFE_NO_PAD.encode(format!(r#"{{"exp":{},"exp":"invalid"}}"#, NOW - 10))
+    );
+    assert!(!is_token_expired(Some(&dup_cleared), now()));
+
+    // Large payload (> 2 KiB stack decode cap) falls back to heap decode cleanly.
+    let pad = "x".repeat(3000);
+    let large = token(serde_json::json!({
+        "pad": pad,
+        "exp": NOW + 600,
+        "iat": NOW - 60,
+        "extra": { "roles": ["admin", "member"] }
+    }));
+    assert!(is_token_fresh_enough(Some(&large), LEAD, now()));
+
+    // Trailing syntax error after exp still rejects the token.
+    let bad_tail =
+        format!("h.{}.s", URL_SAFE_NO_PAD.encode(format!(r#"{{"exp":{},"bad":"#, NOW + 600)));
+    assert!(is_token_expired(Some(&bad_tail), now()));
+}

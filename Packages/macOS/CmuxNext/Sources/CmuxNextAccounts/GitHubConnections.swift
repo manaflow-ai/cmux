@@ -1,4 +1,5 @@
 import CmuxNextCloud
+import CmuxNextCompat
 public import CmuxNextSettings
 import CryptoKit
 public import Foundation
@@ -268,18 +269,18 @@ public final class GitHubConnections {
         guard let stackTeam else { return nil }
         let team = UUID(uuidString: stackTeam) == nil ? stackTeam : stackTeam.lowercased()
         let digest = SHA256.hash(data: Data("stack-team:\(project):\(team)".utf8))
-        return "team_" + digest.prefix(10).map { String(format: "%02x", $0) }.joined()
+        return "team_" + HexEncoding.lowercase(digest.prefix(10))
     }
 
     /// The person's personal team (`domains/user.ts::personalTeamIdFor`): a scope with no Stack team acts in it.
     public nonisolated static func personalTeam(user: String) -> String {
         let digest = SHA256.hash(data: Data("personal:\(user)".utf8))
-        return "team_" + digest.prefix(10).map { String(format: "%02x", $0) }.joined()
+        return "team_" + HexEncoding.lowercase(digest.prefix(10))
     }
 
     public nonisolated static func backendUser(project: String, stackUser: String) -> String {
         let digest = SHA256.hash(data: Data("stack:\(project):\(stackUser)".utf8))
-        return "user_" + digest.prefix(10).map { String(format: "%02x", $0) }.joined()
+        return "user_" + HexEncoding.lowercase(digest.prefix(10))
     }
 
     public enum GitHubFailure: Error { case changedAccount, invalidReply, refused }

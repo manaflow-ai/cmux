@@ -3,14 +3,15 @@ import Testing
 @testable import CmuxMobileModel
 
 @Suite struct WorkspaceListLoadTests {
-    /// A recorder whose origin is fixed: `elapsedMs` is what "now" reads as since the attempt began.
+    /// A recorder whose origin is a deterministic fake clock with no wall-clock drift.
     private final class Origin: @unchecked Sendable {
         let start = ContinuousClock.now
-        var ms: Double { WorkspaceListLoadRecorder.ms(ContinuousClock.now - start) }
+        var now: ContinuousClock.Instant { start }
+        var ms: Double { 0 }
     }
 
     private func recorder(_ origin: Origin, network: String? = "cellular") -> WorkspaceListLoadRecorder {
-        WorkspaceListLoadRecorder(elapsed: { ("launch", origin.ms) }, network: { network })
+        WorkspaceListLoadRecorder(elapsed: { ("launch", origin.ms) }, network: { network }, now: { origin.now })
     }
 
     @Test func aLoadRecordsItsPhasesInOrder() {
@@ -46,9 +47,9 @@ import Testing
         // Compressed replies imply deflate; the Mac's words give the rest, in a fixed order.
         #expect(load.capabilities == [.deflate, .omitEmpty, .slim])
         #expect(load.phases.map(\.name) == ["connect", "channel", "setup", "pages", "apply", "reads"])
-        #expect(abs((load.linkUpMs ?? 0) - 900) < 5)
+        #expect(load.linkUpMs == 900)
         // Three pages read one after another: three round trips of waiting, plus the setup's.
-        #expect(abs(load.pageWaitMs - 1_200) < 5)
+        #expect(load.pageWaitMs == 1_200)
         #expect(load.biggestPhase?.name == "pages")
     }
 
@@ -104,7 +105,7 @@ import Testing
     @Test func aStaleLinkIsNotThisLoadsConnect() {
         let origin = Origin()
         let loads = recorder(origin)
-        let now = ContinuousClock.now
+        let now = origin.now
         loads.noteLink(macID: "m", path: "direct", transport: "wireguard", at: now - .seconds(600))
         loads.begin(macID: "m", at: now)
         loads.finish(macID: "m", outcome: .complete)

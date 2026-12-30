@@ -89,11 +89,14 @@ export class SessionStore {
     return found ? { id: found[0], record: found[1] } : undefined;
   }
 
-  /** The newest started chat cmux knows by `chat`, other than `not`. */
-  byChat(chat: string, not: string): { id: string; record: SessionRecord } | undefined {
+  /** Another bridge can start this very session. Only a restored chat can also use an earlier session. */
+  started(id: string, restoredChat?: string): { id: string; record: SessionRecord } | undefined {
     const map = this.refresh();
+    const exact = map[id];
+    if (exact?.threadId) return { id, record: exact };
+    if (!restoredChat) return undefined;
     const found = Object.entries(map)
-      .filter(([id, r]) => id !== not && r.chat === chat && r.threadId)
+      .filter(([, r]) => r.chat === restoredChat && r.threadId)
       .sort((a, b) => b[1].createdAt - a[1].createdAt)[0];
     return found ? { id: found[0], record: found[1] } : undefined;
   }
@@ -106,6 +109,8 @@ export class SessionStore {
     // Another bridge process (cmux runs one per chat) may have written other sessions since this one read:
     // keep disk's latest copy of every other session and update only `id`.
     const base = this.refresh();
+    // A late pick from an open draft cannot turn an already started session back into a draft.
+    if (!r.threadId && base[id]?.threadId) return;
     const merged: Record<string, SessionRecord> = { ...base, [id]: r };
     this.owned.add(id);
     this.map = merged;

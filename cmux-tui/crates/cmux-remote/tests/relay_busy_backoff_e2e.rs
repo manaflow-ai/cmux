@@ -5,7 +5,7 @@
 //!
 //! A real native `cmux-relay` limited to one WebSocket, held by another daemon's registration.
 //!
-//! `cargo test -p cmux-remote --test relay_busy_backoff_e2e`
+//! `cargo test -p cmux-remote --test it_e2e relay_busy_backoff_e2e::`
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};

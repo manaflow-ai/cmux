@@ -99,7 +99,7 @@ pub async fn probe_as(
     asker: crate::background_cli::Asker,
 ) -> Result<Vec<LiveModel>> {
     let mut child = Probe::spawn(cli, argv, env, cwd, asker).await?;
-    let listed = tokio::time::timeout(timeout, async {
+    let listed = crate::timeout(timeout, async {
         match cli {
             Cli::Claude => claude::list(&mut child).await,
             Cli::Codex => codex::list(&mut child).await,
@@ -121,7 +121,7 @@ pub async fn codex_rate_limits(
 ) -> Result<Value> {
     let mut child =
         Probe::spawn(Cli::Codex, argv, env, cwd, crate::background_cli::Asker::Person).await?;
-    let read = tokio::time::timeout(timeout, codex::rate_limits(&mut child)).await;
+    let read = crate::timeout(timeout, codex::rate_limits(&mut child)).await;
     child.kill().await;
     read.map_err(|_| anyhow!("the usage limits did not arrive within {} s", timeout.as_secs()))?
 }

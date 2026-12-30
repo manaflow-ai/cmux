@@ -51,7 +51,9 @@ impl BrowserMessages {
     }
 }
 
-pub(super) const ENGLISH: BrowserMessages = BrowserMessages {
+#[rustfmt::skip]
+pub(super) fn english() -> BrowserMessages {
+    cmux_embed::packed_struct!(BrowserMessages {
     failed_prefix: "browser failed: ",
     control_failed: "browser command failed: {error}",
     control_unavailable: "the browser connection is backed up, so this command was not sent",
@@ -68,9 +70,12 @@ pub(super) const ENGLISH: BrowserMessages = BrowserMessages {
     not_browser: "active surface is not a browser",
     unknown_surface: "unknown browser surface",
     rendered_by_app: "The cmux app draws this browser, so the session cannot drive it here. Use `cmux browser {tab} press|type|click|scroll`, or run this command in a shell of the app's session.",
-};
+})
+}
 
-pub(super) const JAPANESE: BrowserMessages = BrowserMessages {
+#[rustfmt::skip]
+pub(super) fn japanese() -> BrowserMessages {
+    cmux_embed::packed_struct!(BrowserMessages {
     failed_prefix: "ブラウザでエラーが発生しました: ",
     control_failed: "ブラウザ操作に失敗しました: {error}",
     control_unavailable: "ブラウザ接続が混み合っているため、このコマンドは送信されませんでした",
@@ -87,4 +92,5 @@ pub(super) const JAPANESE: BrowserMessages = BrowserMessages {
     not_browser: "アクティブなサーフェスはブラウザではありません",
     unknown_surface: "不明なブラウザサーフェスです",
     rendered_by_app: "このブラウザは cmux アプリが描画しているため、ここではセッションから操作できません。`cmux browser {tab} press|type|click|scroll` を使うか、アプリのセッションのシェルでこのコマンドを実行してください。",
-};
+})
+}

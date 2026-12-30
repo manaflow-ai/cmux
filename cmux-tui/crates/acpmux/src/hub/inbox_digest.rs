@@ -55,6 +55,7 @@ use super::super::queue::{PromptRun, QueuedPrompt};
 use super::super::*;
 use super::{DIGEST_MAX_BYTES, DigestTurn, Joined};
 use crate::prompt_class::PromptClass as Class;
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::sync::atomic::Ordering;
 
 /// The provenance kind of an inbox digest.
@@ -124,7 +125,7 @@ pub(crate) struct Rendered {
 pub(crate) fn render(digest_id: &str, parts: &[Part]) -> Rendered {
     // Oldest first; a stable sort keeps the queue's order between equal times.
     let mut order: Vec<&Part> = parts.iter().collect();
-    order.sort_by_key(|p| p.received_at);
+    order.sort_by_key_erased(|p| p.received_at);
     // Each sender's text once: its newest copy, and how many came.
     // A sender is its address: a name it changed between two copies does not split them.
     let key = |p: &Part| (p.from.clone(), p.text.clone());

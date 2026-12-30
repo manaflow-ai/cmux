@@ -11,6 +11,9 @@
 // (the one-time Cloud hint's claim, cloudChatHintModel.ts) reads `pageIsKey` and `watchPageKey`,
 // and adds no focus or visibility listener of its own.
 
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../ui/visibleInterval";
+
 const watchers = new WeakMap<Document, Set<() => void>>();
 
 /// Whether `doc`'s page is the key one now (a page with no `installPageKey` counts as key).
@@ -36,24 +39,45 @@ export function installPageKey(doc: Document = document): () => void {
     if (key === pageIsKey(doc)) return;
     if (key) delete root.dataset.pageInactive;
     else root.dataset.pageInactive = "";
-    for (const run of watchers.get(doc) ?? []) run();
+    const list = watchers.get(doc);
+    if (list) {
+      for (const run of list) run();
+    }
   };
-  const check = () => set(doc.visibilityState !== "hidden" && doc.hasFocus());
+  let inputBound = false;
   const key = () => set(true);
+  const syncInput = (hidden: boolean) => {
+    if (hidden) {
+      if (inputBound) {
+        doc.removeEventListener("pointerdown", key, true);
+        doc.removeEventListener("keydown", key, true);
+        inputBound = false;
+      }
+      return;
+    }
+    if (!inputBound) {
+      doc.addEventListener("pointerdown", key, true);
+      // ui-allow: a key press only marks the page key; it handles no key.
+      doc.addEventListener("keydown", key, true);
+      inputBound = true;
+    }
+  };
+  const check = () => {
+    const hidden = isPageHidden(doc);
+    syncInput(hidden);
+    set(!hidden && doc.hasFocus());
+  };
+  const onFocus = () => set(!isPageHidden(doc));
   const away = () => set(false);
   check();
-  view.addEventListener("focus", key);
+  view.addEventListener("focus", onFocus);
   view.addEventListener("blur", away);
-  doc.addEventListener("visibilitychange", check);
-  doc.addEventListener("pointerdown", key, true);
-  // ui-allow: a key press only marks the page key; it handles no key.
-  doc.addEventListener("keydown", key, true);
+  const stopVisibility = subscribePageVisibilityWake(check, doc);
   return () => {
-    view.removeEventListener("focus", key);
+    view.removeEventListener("focus", onFocus);
     view.removeEventListener("blur", away);
-    doc.removeEventListener("visibilitychange", check);
-    doc.removeEventListener("pointerdown", key, true);
-    doc.removeEventListener("keydown", key, true);
+    stopVisibility();
+    syncInput(true);
     delete root.dataset.pageInactive;
   };
 }

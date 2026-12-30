@@ -66,12 +66,6 @@ reason = "one palette event: a session id, a page name and an id or the typed qu
 bound = "unmeasured"
 
 [[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/ClickTraceControl.swift"
-site = "let json = try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: JSONEncoder().encode(report))"
-reason = "the report is at most ClickTrace.capacity (200) presses per window, fewer with `limit`."
-bound = "unmeasured"
-
-[[exemption]]
 file = "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/UIPointerNativeElement.swift"
 site = "let inPane = chain.contains { $0.accessibilityIdentifier().hasPrefix(Self.paneID) }"
 reason = "walks one hit-test's superview chain (tens of views) for identifiers, on a picking move only."
@@ -167,18 +161,6 @@ ui_type = "NSWindow"
 file = "Packages/macOS/CmuxNext/Sources/CmuxNextFloating/SleepyMode/SleepyMacLock.swift"
 site = "let process = Process()"
 reason = "only builds the Process; ProcessLauncher spawns it off the main thread"
-bound = "unmeasured"
-
-[[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeChiefComputer.swift"
-site = "guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], root[\"ok\"] as? Bool == true,"
-reason = "the status route's fixed-shape object (a few flags, one id and state), no list or blob."
-bound = "unmeasured"
-
-[[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeChiefComputerRoute+MachineInput.swift"
-site = "(try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? \"{}\""
-reason = "one input's args (a point, a key chord or a typed text); the order is read: sorted keys write the same command bytes as Rust's desktop_step (serde_json's sorted map)."
 bound = "unmeasured"
 
 [[exemption]]

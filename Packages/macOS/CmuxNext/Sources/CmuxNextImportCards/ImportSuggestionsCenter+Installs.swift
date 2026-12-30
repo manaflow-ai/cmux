@@ -1,10 +1,11 @@
 import AppKit
 import CmuxNextBrowserImport
-import CmuxNextDaemon
-import CmuxNextDesign
+import CmuxNextProcessEnvironment
+import CmuxNextDesignTokens
 import CmuxNextImportSuggestions
 import Foundation
 import os
+import CmuxNextCompat
 
 /// Another cmux install's settings and setup (a DEV build, NIGHTLY, RC, the release), through the
 /// bundled `cmux import`: the Rust `cmux-install-import` crate finds the installs, plans the dry run
@@ -52,7 +53,7 @@ extension ImportSuggestionsCenter {
             }
             saveLedger()
             running[id] = nil
-            if announce { Self.toast(applied ? ImportSuggestionStrings.offerDone(name) : ImportSuggestionStrings.offerFailed(name)) }
+            if announce { toast(applied ? ImportSuggestionStrings.offerDone(name) : ImportSuggestionStrings.offerFailed(name)) }
             // What is left to bring (or to replace), now that this run is in.
             installsReadAt = nil
             readInstallsIfStale()
@@ -69,9 +70,9 @@ extension ImportSuggestionsCenter {
         let replace = CmuxDialogButton(id: "replace", title: ImportSuggestionStrings.replaceConfirm, role: .destructive)
         let spec = CmuxDialogSpec(usesTransientMaterial: true, title: ImportSuggestionStrings.replaceTitle(finding.name),
                                   lines: [ImportSuggestionStrings.replaceDetail(finding.name), ImportSuggestionStrings.replaceBackup],
-                                  buttons: [.cancel(), replace], identifier: "cmux.dialog.importReplace")
+                                  buttons: [CmuxDialogButton(id: "cancel", title: (host?.modalHost ?? .noop).cancelTitle, role: .cancel), replace], identifier: "cmux.dialog.importReplace")
         let window = NSApp.keyWindow ?? NSApp.mainWindow
-        CmuxDialogCenter.shared.present(spec, in: window.map { .window($0) } ?? .app) { [weak self] answer in
+        (host?.modalHost ?? .noop).presentDialog(spec, window) { [weak self] answer in
             guard let self else { return }
             asking = false
             guard answer.button == "replace", ledger.job(id)?.isActive != true else { return }
@@ -104,8 +105,7 @@ extension ImportSuggestionsCenter {
         offering = true
         defer { offering = false }
         let window = NSApp.keyWindow ?? NSApp.mainWindow
-        let answer = await CmuxDialogCenter.shared.present(Self.offerSpec(name: name, ghostty: source == nil),
-                                                           in: window.map { .window($0) } ?? .app)
+        let answer = await host.modalHost.presentDialogAsync(Self.offerSpec(name: name, ghostty: source == nil), window)
         guard !answer.isDismissal else { return }
         guard answer.button == Self.offerImportButton else {
             _ = await Self.importCLI(cli, ["import", "offer", "--answered", "--json"])
@@ -121,7 +121,7 @@ extension ImportSuggestionsCenter {
             let applied = await Self.apply(at: cli, from: "ghostty", replace: false)
             // Ghostty's apply records no answer of its own.
             _ = await Self.importCLI(cli, ["import", "offer", "--answered", "--json"])
-            Self.toast(applied ? ImportSuggestionStrings.offerDone(name) : ImportSuggestionStrings.offerFailed(name))
+            toast(applied ? ImportSuggestionStrings.offerDone(name) : ImportSuggestionStrings.offerFailed(name))
         }
     }
 
@@ -131,14 +131,14 @@ extension ImportSuggestionsCenter {
     static func offerSpec(name: String, ghostty: Bool) -> CmuxDialogSpec {
         CmuxDialogSpec(usesTransientMaterial: false, title: ImportSuggestionStrings.offerTitle(name),
                        lines: [ghostty ? ImportSuggestionStrings.offerGhostty : ImportSuggestionStrings.install(name), ImportSuggestionStrings.offerLater],
-                       buttons: [.cancel(ImportSuggestionStrings.notNow),
+                       buttons: [CmuxDialogButton(id: "cancel", title: ImportSuggestionStrings.notNow, role: .cancel),
                                  CmuxDialogButton(id: offerImportButton, title: ImportSuggestionStrings.importButton, role: .default)],
                        leadsWithIcon: false, identifier: "cmux.dialog.installImport", usesNeutralSheetStyle: true)
     }
 
-    static func toast(_ message: String) {
+    func toast(_ message: String) {
         guard let window = NSApp.keyWindow ?? NSApp.mainWindow else { return }
-        _ = CmuxToastCenter.shared.show(CmuxToast(id: "installImport", message: message), in: window)
+        host?.modalHost.showToast(CmuxToast(id: "installImport", message: message), window)
     }
 
     // MARK: The CLI
@@ -147,7 +147,7 @@ extension ImportSuggestionsCenter {
     /// when it did not run.
     @concurrent nonisolated static func importCLI(_ cli: URL, _ arguments: [String], timeout: Duration = .seconds(60)) async -> Data? {
         do {
-            return try await ProcessRunner.run(executable: cli, arguments: arguments, environment: ProcessInfo.processInfo.environment,
+            return try await ChildProcessRunner.run(executable: cli, arguments: arguments, environment: ProcessInfo.processInfo.environment,
                                                timeout: timeout, clock: ContinuousClock()).stdout
         } catch {
             Logger(subsystem: "com.cmuxterm.app.next", category: "import")
@@ -230,8 +230,6 @@ extension ImportSuggestionsCenter {
     }
 
     nonisolated static func decodeReply<T: Decodable>(_ type: T.Type, _ data: Data) -> T? {
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return try? decoder.decode(type, from: data)
+        return try? JSONCoders.decodeSnakeCase(type, from: data)
     }
 }

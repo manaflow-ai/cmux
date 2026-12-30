@@ -13,8 +13,7 @@ struct AccountJSONRedactor {
     let accountRows: Bool
 
     static func isAccountEndpoint(_ path: String) -> Bool {
-        let path = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
-        return ["/api/coderouter/accounts", "/api/coderouter/claude-upstream"].contains { path == $0 || path.hasPrefix($0 + "/") }
+        CodeRouterUTF8Scanner().isAccountEndpointPath(path)
     }
 
     func redact(_ data: Data) -> Data {
@@ -35,9 +34,10 @@ struct AccountJSONRedactor {
     }
 
     private func redact(object: [String: Any]) -> [String: Any] {
-        var output: [String: Any] = [:]
+        let emailScanner = EmailRedactionScanner()
+        var output = Dictionary<String, Any>(minimumCapacity: object.count + (accountRows ? 2 : 0))
         for (key, value) in object {
-            let safeKey = EmailRedaction.containsEmail(key) ? labeler.handle(namespace: "json-key", identity: key) : key
+            let safeKey = emailScanner.containsEmail(key) ? labeler.handle(namespace: "json-key", identity: key) : key
             output[safeKey] = redact(value: value)
         }
         guard accountRows, let account = accountLabel(object) else { return output }

@@ -7,6 +7,7 @@ pub const REMOTE_PROTOCOL_VERSION: u8 = 5;
 pub const MAX_FRAME_PAYLOAD: usize = 48 * 1024;
 const MAGIC: [u8; 4] = *b"CMXR";
 const HEADER_BYTES: usize = 60;
+pub const WIRE_FRAME_HEADER_BYTES: usize = HEADER_BYTES;
 pub const MAX_WIRE_FRAME_BYTES: usize = HEADER_BYTES + MAX_FRAME_PAYLOAD;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -120,33 +121,58 @@ impl FromStr for LanePolicy {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SessionId(pub [u8; 16]);
 
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+
+const HEX_DECODE: [u8; 256] = [
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+];
+
 impl SessionId {
     pub const ZERO: Self = Self([0; 16]);
 
     pub fn from_hex(value: &str) -> Result<Self, String> {
-        if value.len() != 32 {
+        let raw = value.as_bytes();
+        if raw.len() != 32 {
             return Err("session ID must contain exactly 32 hexadecimal characters".into());
         }
-        if !value.is_ascii() {
-            return Err("session ID contains a non-hexadecimal character".into());
-        }
         let mut bytes = [0_u8; 16];
-        for (index, byte) in bytes.iter_mut().enumerate() {
-            // ASCII was checked above, so every two-byte range is a str.
-            *byte = value
-                .get(index * 2..index * 2 + 2)
-                .and_then(|encoded| u8::from_str_radix(encoded, 16).ok())
-                .ok_or_else(|| "session ID contains a non-hexadecimal character".to_string())?;
+        for (slot, pair) in bytes.iter_mut().zip(raw.chunks_exact(2)) {
+            let [b0, b1] = *pair else {
+                return Err("session ID contains a non-hexadecimal character".into());
+            };
+            let hi = HEX_DECODE.get(usize::from(b0)).copied().unwrap_or(0xff);
+            let lo = HEX_DECODE.get(usize::from(b1)).copied().unwrap_or(0xff);
+            if (hi | lo) >= 16 {
+                return Err("session ID contains a non-hexadecimal character".into());
+            }
+            *slot = (hi << 4) | lo;
         }
         Ok(Self(bytes))
     }
 
     pub fn to_hex(self) -> String {
-        const HEX: &[u8; 16] = b"0123456789abcdef";
-        let mut output = String::with_capacity(self.0.len() * 2);
+        let mut output = String::with_capacity(self.0.len().saturating_mul(2));
         for byte in self.0 {
-            for nibble in [byte >> 4, byte & 0x0f] {
-                output.push(char::from(HEX.get(usize::from(nibble)).copied().unwrap_or(b'0')));
+            if let Some(&hi) = HEX_LOWER.get(usize::from(byte >> 4)) {
+                output.push(char::from(hi));
+            }
+            if let Some(&lo) = HEX_LOWER.get(usize::from(byte & 0x0f)) {
+                output.push(char::from(lo));
             }
         }
         output
@@ -155,10 +181,14 @@ impl SessionId {
 
 impl fmt::Debug for SessionId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for byte in self.0 {
-            write!(formatter, "{byte:02x}")?;
+        let mut buf = [0_u8; 32];
+        for (&byte, pair) in self.0.iter().zip(buf.chunks_exact_mut(2)) {
+            if let [hi, lo] = pair {
+                *hi = HEX_LOWER.get(usize::from(byte >> 4)).copied().unwrap_or(b'0');
+                *lo = HEX_LOWER.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0');
+            }
         }
-        Ok(())
+        formatter.write_str(std::str::from_utf8(&buf).unwrap_or_default())
     }
 }
 
@@ -233,6 +263,55 @@ impl FrameFlags {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WireFrameHeader {
+    pub session: SessionId,
+    pub generation: u64,
+    pub lane: Lane,
+    pub flags: FrameFlags,
+    pub sequence: u64,
+    pub acknowledgement: u64,
+    pub stream: u64,
+}
+
+impl WireFrameHeader {
+    /// Encodes this header with `payload` at `version` without copying `payload`
+    /// into an intermediate `WireFrame`.
+    pub fn encode_with_payload(
+        &self,
+        version: u8,
+        payload: &[u8],
+    ) -> Result<Vec<u8>, FrameDecodeError> {
+        if !crate::ProtocolRange::ours().contains(version) {
+            return Err(FrameDecodeError::UnsupportedVersion(version));
+        }
+        if payload.len() > MAX_FRAME_PAYLOAD {
+            return Err(FrameDecodeError::PayloadTooLarge(payload.len()));
+        }
+        if self.flags.contains(FrameFlags::ACK_ONLY) && !payload.is_empty() {
+            return Err(FrameDecodeError::AckHasPayload);
+        }
+        validate_session_close(self.lane, self.flags, self.stream, payload.len())?;
+        validate_heartbeat(self.lane, self.flags, self.stream, payload.len())?;
+
+        let payload_len = u32::try_from(payload.len())
+            .map_err(|_| FrameDecodeError::PayloadTooLarge(payload.len()))?;
+        let mut encoded = Vec::with_capacity(HEADER_BYTES.saturating_add(payload.len()));
+        encoded.extend_from_slice(&MAGIC);
+        encoded.push(version);
+        encoded.push(self.lane as u8);
+        encoded.extend_from_slice(&self.flags.bits().to_be_bytes());
+        encoded.extend_from_slice(&self.session.0);
+        encoded.extend_from_slice(&self.generation.to_be_bytes());
+        encoded.extend_from_slice(&self.sequence.to_be_bytes());
+        encoded.extend_from_slice(&self.acknowledgement.to_be_bytes());
+        encoded.extend_from_slice(&self.stream.to_be_bytes());
+        encoded.extend_from_slice(&payload_len.to_be_bytes());
+        encoded.extend_from_slice(payload);
+        Ok(encoded)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WireFrame {
     pub session: SessionId,
@@ -246,6 +325,19 @@ pub struct WireFrame {
 }
 
 impl WireFrame {
+    /// Header fields without cloning the payload.
+    pub const fn header(&self) -> WireFrameHeader {
+        WireFrameHeader {
+            session: self.session,
+            generation: self.generation,
+            lane: self.lane,
+            flags: self.flags,
+            sequence: self.sequence,
+            acknowledgement: self.acknowledgement,
+            stream: self.stream,
+        }
+    }
+
     /// Encodes at this build's newest version. A link that negotiated a version (hq RFD 0224)
     /// encodes with [`WireFrame::encode_at`] instead.
     pub fn encode(&self) -> Result<Vec<u8>, FrameDecodeError> {
@@ -254,34 +346,12 @@ impl WireFrame {
 
     /// Encodes at `version`, the one the link negotiated; any version this build speaks.
     pub fn encode_at(&self, version: u8) -> Result<Vec<u8>, FrameDecodeError> {
-        if !crate::ProtocolRange::ours().contains(version) {
-            return Err(FrameDecodeError::UnsupportedVersion(version));
-        }
-        if self.payload.len() > MAX_FRAME_PAYLOAD {
-            return Err(FrameDecodeError::PayloadTooLarge(self.payload.len()));
-        }
-        if self.flags.contains(FrameFlags::ACK_ONLY) && !self.payload.is_empty() {
-            return Err(FrameDecodeError::AckHasPayload);
-        }
-        validate_session_close(self.lane, self.flags, self.stream, self.payload.len())?;
-        validate_heartbeat(self.lane, self.flags, self.stream, self.payload.len())?;
-
-        let mut encoded = Vec::with_capacity(HEADER_BYTES + self.payload.len());
-        encoded.extend_from_slice(&MAGIC);
-        encoded.push(version);
-        encoded.push(self.lane as u8);
-        encoded.extend_from_slice(&self.flags.bits().to_be_bytes());
-        encoded.extend_from_slice(&self.session.0);
-        encoded.extend_from_slice(&self.generation.to_be_bytes());
-        encoded.extend_from_slice(&self.sequence.to_be_bytes());
-        encoded.extend_from_slice(&self.acknowledgement.to_be_bytes());
-        encoded.extend_from_slice(&self.stream.to_be_bytes());
-        encoded.extend_from_slice(&(self.payload.len() as u32).to_be_bytes());
-        encoded.extend_from_slice(&self.payload);
-        Ok(encoded)
+        self.header().encode_with_payload(version, &self.payload)
     }
 
-    pub fn decode(encoded: &[u8]) -> Result<Self, FrameDecodeError> {
+    /// Validates an encoded frame and returns its header plus a borrowed payload
+    /// slice without allocating or copying the payload.
+    pub fn decode_header(encoded: &[u8]) -> Result<(WireFrameHeader, &[u8]), FrameDecodeError> {
         let Some((header, payload)) = encoded.split_first_chunk::<HEADER_BYTES>() else {
             return Err(FrameDecodeError::Truncated {
                 expected: HEADER_BYTES,
@@ -321,14 +391,30 @@ impl WireFrame {
         validate_session_close(lane, flags, stream, payload_len)?;
         validate_heartbeat(lane, flags, stream, payload_len)?;
 
+        Ok((
+            WireFrameHeader {
+                session: SessionId(session),
+                generation,
+                lane,
+                flags,
+                sequence,
+                acknowledgement,
+                stream,
+            },
+            payload,
+        ))
+    }
+
+    pub fn decode(encoded: &[u8]) -> Result<Self, FrameDecodeError> {
+        let (header, payload) = Self::decode_header(encoded)?;
         Ok(Self {
-            session: SessionId(session),
-            generation,
-            lane,
-            flags,
-            sequence,
-            acknowledgement,
-            stream,
+            session: header.session,
+            generation: header.generation,
+            lane: header.lane,
+            flags: header.flags,
+            sequence: header.sequence,
+            acknowledgement: header.acknowledgement,
+            stream: header.stream,
             payload: payload.to_vec(),
         })
     }

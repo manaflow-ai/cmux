@@ -1,7 +1,7 @@
 # Non-component exports in a component file, per file, from before the rule (scripts/check-refresh-exports.mjs). Only moves down.
 src/BranchBasePicker.tsx	4
 src/agent-activity/main.tsx	1
-src/agent-activity/viewer.tsx	2
+src/agent-activity/viewer.tsx	1
 src/agent-session/acpmux/ComposerContext.tsx	1
 src/agent-session/acpmux/InspectorTiming.tsx	2
 src/agent-session/acpmux/MarkdownField.tsx	1

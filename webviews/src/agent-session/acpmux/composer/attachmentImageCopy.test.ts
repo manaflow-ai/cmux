@@ -62,6 +62,9 @@ test("only a bare Cmd-C is Copy", () => {
   expect(isCopyKey({ ...key, altKey: true })).toBe(false);
   expect(isCopyKey({ ...key, metaKey: false, ctrlKey: true })).toBe(false);
   expect(isCopyKey({ ...key, key: "v" })).toBe(false);
+  expect(isCopyKey({ ...key, defaultPrevented: true })).toBe(false);
+  expect(isCopyKey({ ...key, isComposing: true })).toBe(false);
+  expect(isCopyKey({ ...key, keyCode: 229 })).toBe(false);
 });
 
 test("a chip tears off the strip only past its margin or out of the page", () => {

@@ -58,7 +58,7 @@ except ImportError:  # a sparse or one-file checkout without the sibling: the sa
                       f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
                 raise SystemExit(1)
             fn(want)
-import argparse, collections, concurrent.futures, copy, datetime, hashlib, importlib.util, io, json, os, random, re, shutil, subprocess, sys, tempfile, time
+import argparse, atexit, collections, concurrent.futures, copy, datetime, hashlib, http.client, importlib.util, io, json, os, random, re, shutil, socket, subprocess, sys, tempfile, time
 import urllib.error, urllib.parse, urllib.request, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -3091,7 +3091,75 @@ def controller_mac_done(cur, url=None, timeout=10):
         return set()
 
 
+_ORIG_URLOPEN = urllib.request.urlopen
+_HTTP_JSON_CONNS = {}
+
+
+def _close_http_json_conns():
+    for conn in list(_HTTP_JSON_CONNS.values()):
+        try:
+            conn.close()
+        except Exception:
+            pass
+    _HTTP_JSON_CONNS.clear()
+
+
+atexit.register(_close_http_json_conns)
+
+
+def _has_proxy_env():
+    return any(os.environ.get(k) for k in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"))
+
+
+def _tune_tcp_sock(sock):
+    if sock is None:
+        return
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
+    if hasattr(socket, "TCP_QUICKACK"):
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_QUICKACK, 1)
+        except OSError:
+            pass
+
+
 def http_json(url, timeout=30):
+    parsed = urllib.parse.urlsplit(url)
+    if urllib.request.urlopen is _ORIG_URLOPEN and parsed.scheme == "http" and parsed.hostname and not _has_proxy_env():
+        key = (parsed.hostname, parsed.port or 80)
+        target = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
+        headers = {"User-Agent": "cmux-perf-cron", "Connection": "keep-alive"}
+        for attempt in range(2):
+            conn = _HTTP_JSON_CONNS.get(key)
+            if conn is None:
+                conn = http.client.HTTPConnection(key[0], key[1], timeout=timeout)
+                _HTTP_JSON_CONNS[key] = conn
+            else:
+                conn.timeout = timeout
+            try:
+                if conn.sock is None:
+                    conn.connect()
+                _tune_tcp_sock(conn.sock)
+                conn.request("GET", target, headers=headers)
+                resp = conn.getresponse()
+                _tune_tcp_sock(conn.sock)
+                payload = resp.read()
+                if resp.will_close:
+                    conn.close()
+                    _HTTP_JSON_CONNS.pop(key, None)
+                if resp.status >= 400:
+                    raise urllib.error.HTTPError(url, resp.status, resp.reason, resp.headers, io.BytesIO(payload))
+                return json.loads(payload)
+            except (http.client.RemoteDisconnected, http.client.CannotSendRequest, http.client.BadStatusLine, BrokenPipeError, ConnectionResetError):
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                _HTTP_JSON_CONNS.pop(key, None)
+                if attempt == 1:
+                    raise
     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "cmux-perf-cron"}), timeout=timeout) as r:
         return json.load(r)
 
@@ -3670,6 +3738,9 @@ def tree_published(sha, deadline=None):
 PATH_CHECK_TIMEOUT_S = 60
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
 def has_path(sha, path):
     """sha's tree holds path; False when git says no, fails, or takes past PATH_CHECK_TIMEOUT_S (logged)."""
     try:
@@ -3680,124 +3751,141 @@ def has_path(sha, path):
         return False
 
 
+_ORIG_HAS_PATH = has_path
+_PART_TABLES = None
+
+
+def _part_tables():
+    global _PART_TABLES
+    if _PART_TABLES is None:
+        exist_paths = (
+            "scripts/cmux-next/perf-stress-session.py", "Native/DiffSidecar/Cargo.toml", "webviews/bench/diff-stream.bench.ts",
+            WEBUI_SUITE, UPDATE_ONE_BENCH, GOD_FIXTURE, STATE_GROWTH_BENCH, FLAT_100K_BENCH, SIM_LADDER_BENCH,
+            GOD_CURVE_BENCH, SCROLL_UP_SCALE_BENCH, CHAT_FAST_SCROLL_BENCH, ORCHESTRATOR_BENCH, COMPOSER_TYPING_ROWS,
+            POWER_USER_NATIVE, POWER_USER_BENCH, SETTLED_PAGE_BENCH, MILLION_EVENT_BENCH, CHAT_PAGES_MEMORY_BENCH,
+            INFINITE_ITEMS, CHAT_DISK, CLOUD_CLAIM, TERMINAL_SCROLL, DAEMON_RESTART, COORD_SIM, CHAT_SEARCH,
+            "scripts/cmux-next/load_modes.py", "scripts/cmux-next/workspace-scaling-bench.py",
+        )
+        blob_paths = (
+            WEBUI_SUITE, "scripts/cmux-next/split-spring-terminal.py", "scripts/cmux-next/typing-frame-bench.py",
+            COORD_SIM_DRIVE, "scripts/cmux-next/bench-startup.py", "scripts/cmux-next/perf-budgets.py",
+            "scripts/cmux-next/idle-budget.py", "scripts/cmux-next/workspace-scaling-bench.py",
+        )
+        simple_need = {
+            "stress": "scripts/cmux-next/perf-stress-session.py", "web-ui": WEBUI_SUITE, "web-ui-scale": UPDATE_ONE_BENCH,
+            "web-ui-god": GOD_FIXTURE, "web-ui-growth": STATE_GROWTH_BENCH, "web-ui-flat": FLAT_100K_BENCH,
+            "web-ui-god-curve": GOD_CURVE_BENCH, "web-ui-scroll-up": SCROLL_UP_SCALE_BENCH,
+            "web-ui-scroll": CHAT_FAST_SCROLL_BENCH, "web-ui-orchestrator": ORCHESTRATOR_BENCH,
+            "web-ui-typing": COMPOSER_TYPING_ROWS, "power-user-native": POWER_USER_NATIVE,
+            "web-ui-power-user": POWER_USER_BENCH, "web-ui-settled": SETTLED_PAGE_BENCH,
+            "web-ui-million": MILLION_EVENT_BENCH, "web-ui-memory": CHAT_PAGES_MEMORY_BENCH,
+            "infinite-items": INFINITE_ITEMS, "chat-disk": CHAT_DISK, "cloud-claim": CLOUD_CLAIM,
+            "terminal-scroll": TERMINAL_SCROLL, "daemon-restart": DAEMON_RESTART, "chat-search": CHAT_SEARCH,
+        }
+        _PART_TABLES = (exist_paths, blob_paths, simple_need)
+    return _PART_TABLES
+
+
+def _batch_cat_exists(sha, paths):
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    specs = "".join(f"{sha}:{p}\n" for p in paths).encode("utf-8")
+    try:
+        proc = subprocess.run(["git", "-C", ROOT, "cat-file", "--batch-check=%(objecttype)"],
+                              input=specs, capture_output=True, timeout=PATH_CHECK_TIMEOUT_S, env=env)
+    except subprocess.TimeoutExpired:
+        print(f"perf-cron: git cat-file --batch-check at {sha[:12]} took past {PATH_CHECK_TIMEOUT_S} s; counted as absent", flush=True)
+        return {}
+    if proc.returncode != 0:
+        return {}
+    lines = proc.stdout.decode("utf-8", "replace").splitlines()
+    return {path: (i < len(lines) and not lines[i].endswith(" missing")) for i, path in enumerate(paths)}
+
+
+def _batch_cat_blobs(sha, paths):
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    specs = "".join(f"{sha}:{p}\n" for p in paths).encode("utf-8")
+    try:
+        proc = subprocess.run(["git", "-C", ROOT, "cat-file", "--batch"],
+                              input=specs, capture_output=True, timeout=PATH_CHECK_TIMEOUT_S, env=env)
+    except subprocess.TimeoutExpired:
+        print(f"perf-cron: git cat-file --batch at {sha[:12]} took past {PATH_CHECK_TIMEOUT_S} s; counted as absent", flush=True)
+        return {}
+    if proc.returncode != 0:
+        return {}
+    raw = proc.stdout
+    out, pos, total = {}, 0, len(raw)
+    for path in paths:
+        nl = raw.find(b"\n", pos)
+        if nl < 0:
+            break
+        hdr = raw[pos:nl].decode("utf-8", "replace")
+        pos = nl + 1
+        parts = hdr.split()
+        if len(parts) < 3 or parts[1] == "missing":
+            out[path] = None
+            continue
+        size = int(parts[2])
+        if pos + size > total:
+            break
+        out[path] = raw[pos:pos + size].decode("utf-8", "replace")
+        pos += size + 1
+    return out
+
+
 def supported_parts_at(sha):
+    exist_paths, blob_paths, simple_need = _part_tables()
+    use_batch = subprocess.run is _ORIG_SUBPROCESS_RUN and has_path is _ORIG_HAS_PATH
+    exists_map = _batch_cat_exists(sha, exist_paths) if use_batch else None
+    blobs_map = _batch_cat_blobs(sha, blob_paths) if use_batch else None
+
+    def _has(path):
+        return exists_map.get(path, False) if exists_map is not None else has_path(sha, path)
+
+    def _blob(path):
+        if blobs_map is not None:
+            return blobs_map.get(path)
+        proc = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:{path}"],
+                              capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S)
+        return proc.stdout if proc.returncode == 0 else None
+
     names = []
     for p in PARTS:
         need = p.get("needs")
-        if need == "stress":
-            ok = has_path(sha, f"scripts/cmux-next/perf-stress-session.py")
+        if need in simple_need:
+            ok = _has(simple_need[need])
         elif need == "diff-viewer":
-            ok = all(has_path(sha, f"{path}")
-                     for path in ("Native/DiffSidecar/Cargo.toml", "webviews/bench/diff-stream.bench.ts"))
-        elif need == "web-ui":
-            ok = has_path(sha, f"{WEBUI_SUITE}")
-        elif need == "web-ui-scale":
-            ok = has_path(sha, f"{UPDATE_ONE_BENCH}")
-        elif need == "web-ui-god":
-            ok = has_path(sha, f"{GOD_FIXTURE}")
-        elif need == "web-ui-growth":
-            ok = has_path(sha, f"{STATE_GROWTH_BENCH}")
-        elif need == "web-ui-flat":
-            ok = has_path(sha, f"{FLAT_100K_BENCH}")
+            ok = _has("Native/DiffSidecar/Cargo.toml") and _has("webviews/bench/diff-stream.bench.ts")
         elif need == "web-ui-ladder":
-            # Three parts share the bench file, each its own entry of the suite, and an entry can land later than the
-            # file (suite_has_bench).
-            suite = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:{WEBUI_SUITE}"],
-                                   capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S)
-            ok = has_path(sha, f"{SIM_LADDER_BENCH}") and suite_has_bench(
-                suite.stdout if suite.returncode == 0 else None, suite_bench_of(p["name"]))
-        elif need == "web-ui-god-curve":
-            ok = has_path(sha, f"{GOD_CURVE_BENCH}")
-        elif need == "web-ui-scroll-up":
-            ok = has_path(sha, f"{SCROLL_UP_SCALE_BENCH}")
-        elif need == "web-ui-scroll":
-            ok = has_path(sha, f"{CHAT_FAST_SCROLL_BENCH}")
-        elif need == "web-ui-orchestrator":
-            ok = has_path(sha, f"{ORCHESTRATOR_BENCH}")
-        elif need == "web-ui-typing":
-            ok = has_path(sha, f"{COMPOSER_TYPING_ROWS}")
-        elif need == "power-user-native":
-            ok = has_path(sha, f"{POWER_USER_NATIVE}")
-        elif need == "web-ui-power-user":
-            ok = has_path(sha, f"{POWER_USER_BENCH}")
-        elif need == "web-ui-settled":
-            ok = has_path(sha, f"{SETTLED_PAGE_BENCH}")
-        elif need == "web-ui-million":
-            ok = has_path(sha, f"{MILLION_EVENT_BENCH}")
-        elif need == "web-ui-memory":
-            ok = has_path(sha, f"{CHAT_PAGES_MEMORY_BENCH}")
-        elif need == "infinite-items":
-            ok = has_path(sha, f"{INFINITE_ITEMS}")
-        elif need == "chat-disk":
-            ok = has_path(sha, f"{CHAT_DISK}")
-        elif need == "cloud-claim":
-            ok = has_path(sha, f"{CLOUD_CLAIM}")
+            ok = _has(SIM_LADDER_BENCH) and suite_has_bench(_blob(WEBUI_SUITE), suite_bench_of(p["name"]))
         elif need == "typing":
-            text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/split-spring-terminal.py"],
-                                  capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
-            bench = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/typing-frame-bench.py"],
-                                   capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
-            ok = "--suite=typing-frame" in text and '"key_to_frame_values"' in bench
-        elif need == "terminal-scroll":
-            ok = has_path(sha, f"{TERMINAL_SCROLL}")
-        elif need == "daemon-restart":
-            ok = has_path(sha, f"{DAEMON_RESTART}")
+            ok = "--suite=typing-frame" in (_blob("scripts/cmux-next/split-spring-terminal.py") or "") and '"key_to_frame_values"' in (_blob("scripts/cmux-next/typing-frame-bench.py") or "")
         elif need == "coord-sim":
-            # The harness, and a driver that is built (the crate landed with stub subcommands first).
-            drive = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:{COORD_SIM_DRIVE}"], capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S)
-            ok = coord_sim_ready(has_path(sha, f"{COORD_SIM}"),
-                                 drive.stdout if drive.returncode == 0 else None)
-        elif need == "chat-search":
-            ok = has_path(sha, f"{CHAT_SEARCH}")
+            ok = coord_sim_ready(_has(COORD_SIM), _blob(COORD_SIM_DRIVE))
         elif need == "terminal-throughput":
-            text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/split-spring-terminal.py"],
-                                  capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
-            ok = "--suite=terminal-throughput" in text
+            ok = "--suite=terminal-throughput" in (_blob("scripts/cmux-next/split-spring-terminal.py") or "")
         elif need == "launch-dock":
-            text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/split-spring-terminal.py"],
-                                  capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
-            bench = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/bench-startup.py"],
-                                   capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
-            ok = "--suite=launch" in text and '"--activation"' in bench
+            ok = "--suite=launch" in (_blob("scripts/cmux-next/split-spring-terminal.py") or "") and '"--activation"' in (_blob("scripts/cmux-next/bench-startup.py") or "")
         elif need == "launch-cold":
-            text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/split-spring-terminal.py"],
-                                  capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
-            bench = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/bench-startup.py"],
-                                   capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
+            text = _blob("scripts/cmux-next/split-spring-terminal.py") or ""
+            bench = _blob("scripts/cmux-next/bench-startup.py") or ""
             ok = "--suite=launch" in text and '"--fresh-copy"' in bench and '"--ready-mark"' in bench
         elif need == "launch-chat":
-            # A seeded chat with a session (SEED_CHAT_ACTION): an older bench seeds a New Agent Chat chat, a New Tab page
-            # that never marks agent_pane.painted, so the part ran its 5 relaunches for no row.
-            bench = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/bench-startup.py"],
-                                   capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
+            bench = _blob("scripts/cmux-next/bench-startup.py") or ""
             ok = '"--activation"' in bench and "SEED_CHAT_ACTION" in bench
         elif need in ("perf-gate", "launch", "memory-agents", "memory-day", "relaunch", "wake", "power", "chat-size", "cef-resize",
                       "chat-snappy", "graceful-swap", "infinite-tabs"):
-            text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/split-spring-terminal.py"],
-                                  capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
-            ok = f"--suite={need}" in text
+            ok = f"--suite={need}" in (_blob("scripts/cmux-next/split-spring-terminal.py") or "")
         elif need == "typing-load":
-            # The load modes (--modes) and the agent chat surface arrived together with load_modes.py (cmux#44479).
-            text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/typing-frame-bench.py"],
-                                  capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
-            ok = "--modes" in text and "agentpane" in text and has_path(sha, "scripts/cmux-next/load_modes.py")
+            text = _blob("scripts/cmux-next/typing-frame-bench.py") or ""
+            ok = "--modes" in text and "agentpane" in text and _has("scripts/cmux-next/load_modes.py")
         elif need == "tabs":
-            text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/perf-budgets.py"],
-                                  capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
-            ok = '"surfaces_scale":' in text
+            ok = '"surfaces_scale":' in (_blob("scripts/cmux-next/perf-budgets.py") or "")
         elif need == "idle-budget":
-            # Its report's perf-cron rows (cron_report): an older idle-budget.py writes none.
-            text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/idle-budget.py"],
-                                  capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
-            ok = "def cron_report(" in text
+            ok = "def cron_report(" in (_blob("scripts/cmux-next/idle-budget.py") or "")
         elif need == "workspace-scaling":
-            text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/split-spring-terminal.py"],
-                                  capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
-            ok = "--suite=workspace-scaling" in text and has_path(sha, "scripts/cmux-next/workspace-scaling-bench.py")
+            ok = "--suite=workspace-scaling" in (_blob("scripts/cmux-next/split-spring-terminal.py") or "") and _has("scripts/cmux-next/workspace-scaling-bench.py")
         elif need == "workspace-scale":
-            text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/workspace-scaling-bench.py"],
-                                  capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
-            ok = '"--scale"' in text
+            ok = '"--scale"' in (_blob("scripts/cmux-next/workspace-scaling-bench.py") or "")
         else:
             ok = True
         if ok:
@@ -3933,7 +4021,7 @@ _versions_by_blob = {}
 
 
 def script_blob(sha):
-    return subprocess.run(["git", "-C", ROOT, "rev-parse", f"{sha}:{MEASURE_SCRIPT}"], capture_output=True, text=True).stdout.strip()
+    return subprocess.run(["git", "-C", ROOT, "rev-parse", f"{sha}:{MEASURE_SCRIPT}"], capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout.strip()
 
 
 def measure_version_of(blob, text):

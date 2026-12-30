@@ -1,4 +1,4 @@
-package import CmuxNextSettings
+package import CmuxNextPageContract
 
 extension WorkspacePrewarmer {
     /// `debug.workspace_prewarm`'s row for one window (plans/cmux-next/workspace-prewarm-DESIGN.md): the shown

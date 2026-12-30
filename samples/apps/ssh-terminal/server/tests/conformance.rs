@@ -9,7 +9,7 @@
 //! The bottom of this file runs every vector against the SSH backend over
 //! the in-memory fake host (tests/common).
 
-mod common;
+use crate::common;
 
 pub mod vectors {
     use ssh_terminal::iface::{

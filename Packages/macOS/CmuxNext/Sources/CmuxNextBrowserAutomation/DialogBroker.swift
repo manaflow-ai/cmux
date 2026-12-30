@@ -1,4 +1,4 @@
-import CmuxNextBrowser
+import CmuxNextBrowserCore
 import CmuxNextCompat
 import Foundation
 import Observation
@@ -23,7 +23,7 @@ final class DialogBroker {
     }
 
     /// Starts watching a tab's prompts; idempotent.
-    func watch(_ tab: WebKitTab) {
+    func watch(_ tab: any BrowserAutomationWebKitTab) {
         guard watched.insert(tab.id).inserted else { return }
         observe(tab)
     }
@@ -33,7 +33,7 @@ final class DialogBroker {
         registrations.removeValue(forKey: id)?.cancel()
     }
 
-    private func observe(_ tab: WebKitTab) {
+    private func observe(_ tab: any BrowserAutomationWebKitTab) {
         guard watched.contains(tab.id) else { return }
         registrations[tab.id]?.cancel()
         let (prompts, registration) = CancellableTracking.track {

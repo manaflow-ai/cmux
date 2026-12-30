@@ -680,7 +680,7 @@ fn set_prompt(slot: &mut Option<String>, text: String) -> Result<(), UsageError>
 pub(super) struct Reads<C, S, L, P> {
     /// The daemon's machine catalog (`machine.list`, `catalog: true`).
     pub catalog: C,
-    /// The app's cloud sign-in now.
+    /// The app's cloud sign-in now, or why the app could not say.
     pub signed_in: S,
     /// The app's `cloud list-machines` answer.
     pub cloud_machines: L,
@@ -694,7 +694,7 @@ pub(super) struct Reads<C, S, L, P> {
 pub(super) fn route<C, S, L, P>(on: Option<&str>, reads: Reads<C, S, L, P>) -> Result<Route, Value>
 where
     C: FnOnce() -> Result<Value, Value>,
-    S: FnOnce() -> bool,
+    S: FnOnce() -> Result<bool, Value>,
     L: FnOnce() -> Result<Value, Value>,
     P: FnOnce() -> Result<Value, String>,
 {
@@ -704,7 +704,7 @@ where
     }
     // `cloud` is cmux Cloud's choice of place, never a question (module docs); `vm` is my VM.
     if on == "cloud" || on == "vm" {
-        if let Err(refusal) = cmux::resolve_chat_target("cloud", &Value::Null, (reads.signed_in)())
+        if let Err(refusal) = cmux::resolve_chat_target("cloud", &Value::Null, (reads.signed_in)()?)
         {
             return Err(refused(&refusal));
         }
@@ -817,14 +817,14 @@ fn device_route<S, L>(
     cloud_machines: L,
 ) -> Result<Route, Value>
 where
-    S: FnOnce() -> bool,
+    S: FnOnce() -> Result<bool, Value>,
     L: FnOnce() -> Result<Value, Value>,
 {
     let id = device_id(on, catalog)?;
     let record =
         machines(catalog).iter().find(|machine| machine.get_str("id") == Some(id.as_str()));
     let origin = record.and_then(|machine| machine.get_str("origin")).unwrap_or("local");
-    let signed_in = origin == "cloud" && signed_in();
+    let signed_in = origin == "cloud" && signed_in()?;
     match cmux::resolve_chat_target(&id, catalog, signed_in) {
         Err(refusal) => Err(refused(&refusal)),
         Ok(ChatTarget::Cloud) => Ok(Route::Cloud(Machine::New)),
@@ -996,7 +996,7 @@ fn run(global: &GlobalArgs, mut start: Start) -> i32 {
     }
     let reads = Reads {
         catalog: || read_catalog(global),
-        signed_in: || cloud_start_chat::app_signed_in(global),
+        signed_in: || cloud_start_chat::sign_in::app_signed_in(global),
         cloud_machines: || cloud_start_chat::app_machines(global),
         peers: || super::agents::chat::chat_peers(global),
     };
@@ -1215,12 +1215,12 @@ pub(super) fn route_start<C, S, L, P>(
 ) -> Result<Route, Value>
 where
     C: FnOnce() -> Result<Value, Value>,
-    S: FnOnce() -> bool,
+    S: FnOnce() -> Result<bool, Value>,
     L: FnOnce() -> Result<Value, Value>,
     P: FnOnce() -> Result<Value, String>,
 {
     if start.environment.is_some() && start.on.as_deref() == Some("cloud") {
-        if let Err(refusal) = cmux::resolve_chat_target("cloud", &Value::Null, (reads.signed_in)())
+        if let Err(refusal) = cmux::resolve_chat_target("cloud", &Value::Null, (reads.signed_in)()?)
         {
             return Err(refused(&refusal));
         }

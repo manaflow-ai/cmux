@@ -11,6 +11,7 @@
 //! the range starts after; else the next older build in the index), `publishedAt` (else `builtAt`,
 //! else `date`), and each item's `area` (else "Other"), `url` and `mergedAt`.
 
+use crate::block_on::BlockOnErased as _;
 use std::time::Duration;
 
 use cmux_json::JsonGet as _;
@@ -47,7 +48,7 @@ pub(super) fn fetch_all(names: &[String]) -> Vec<Result<Fetched, String>> {
         Err(error) => return names.iter().map(|_| Err(error.to_string())).collect(),
     };
     let key = crate::feature_flags::public_key();
-    runtime.block_on(futures_util::future::join_all(
+    runtime.block_on_erased(futures_util::future::join_all(
         names.iter().map(|name| fetch_one(&client, name, &key)),
     ))
 }

@@ -1,5 +1,4 @@
 import AppKit
-public import CmuxNextBrowserCore
 public import CmuxNextCompat
 import CryptoKit
 public import Foundation
@@ -126,7 +125,7 @@ public final class OriginFaviconKeeper {
     }
 
     private nonisolated static func file(in directory: URL, profile: BrowserProfileID, origin: String) -> URL {
-        let name = SHA256.hash(data: Data(origin.utf8)).map { String(format: "%02x", $0) }.joined()
+        let name = HexEncoding.lowercase(SHA256.hash(data: Data(origin.utf8)))
         return directory.appending(path: profile.rawValue.uuidString, directoryHint: .isDirectory)
             .appending(path: name + ".png", directoryHint: .notDirectory)
     }

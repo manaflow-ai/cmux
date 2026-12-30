@@ -2,6 +2,7 @@ use super::removal::{guard_of, may_hold_checkout, still_an_entry};
 use super::*;
 use crate::procs::Process;
 use crate::store::care_tests::scratch;
+use std::time::Instant;
 
 const DAY_MS: u64 = 24 * HOUR_MS;
 

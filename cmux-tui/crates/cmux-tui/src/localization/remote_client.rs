@@ -319,7 +319,8 @@ impl RemoteClientMessages {
     }
 }
 
-pub(super) const ENGLISH: RemoteClientMessages = RemoteClientMessages {
+#[rustfmt::skip]
+pub(super) fn english() -> RemoteClientMessages { cmux_embed::packed_struct!(RemoteClientMessages {
     connect_help: r#"USAGE: cmux remote connect [ROUTE] [OPTIONS]
 
 ROUTES:
@@ -628,9 +629,10 @@ EXAMPLES:
     cp_hash_mismatch: "{path} arrived with a different SHA-256 than was sent",
     cp_remote_step_failed: "remote {step} exited with status {status}: {stderr}",
     remote_unexpected_response: "the daemon answered {request} with an unexpected response",
-};
+}) }
 
-pub(super) const JAPANESE: RemoteClientMessages = RemoteClientMessages {
+#[rustfmt::skip]
+pub(super) fn japanese() -> RemoteClientMessages { cmux_embed::packed_struct!(RemoteClientMessages {
     connect_help: r#"使用方法: cmux remote connect [ルート] [オプション]
 
 ルート:
@@ -933,4 +935,4 @@ N で終了したときは 128+N、接続やこの CLI が失敗したときは 
     cp_hash_mismatch: "{path} の SHA-256 が送信したものと一致しません",
     cp_remote_step_failed: "リモートの {step} が終了コード {status} で終了しました: {stderr}",
     remote_unexpected_response: "デーモンが {request} に予期しない応答を返しました",
-};
+}) }

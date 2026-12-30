@@ -5,6 +5,7 @@
 // from its bottom edge, the same side edge, and that corner.
 
 import { watchPress } from "./pressRelease";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
 /// One size the person dragged a popup to, in px, kept in local storage under `key`. The sizes kept
 /// under `retired` keys (an older default's) are dropped once, so an update that changes the default
@@ -12,7 +13,12 @@ import { watchPress } from "./pressRelease";
 /// (another chat's tab, the New Tab page) follows a change through the storage event.
 export function sizeStore(key: string, least: number, retired: readonly string[] = []) {
   try {
-    for (const old of retired) globalThis.localStorage?.removeItem(old);
+    const store = globalThis.localStorage;
+    if (store) {
+      for (const old of retired) {
+        if (store.getItem(old) !== null) store.removeItem(old);
+      }
+    }
   } catch {
     // A blocked store has nothing to drop.
   }
@@ -34,27 +40,35 @@ export function sizeStore(key: string, least: number, retired: readonly string[]
     if (value === size) return;
     size = value;
     try {
-      if (value === undefined) globalThis.localStorage?.removeItem(key);
-      else globalThis.localStorage?.setItem(key, String(value));
+      const store = globalThis.localStorage;
+      const raw = value === undefined ? null : String(value);
+      if (store && store.getItem(key) !== raw) {
+        if (raw === null) store.removeItem(key);
+        else store.setItem(key, raw);
+      }
     } catch {
       // A blocked store keeps the size for this page only.
     }
     for (const listener of listeners) listener();
   };
+  // One shared storage listener per store (avoids N listeners each notifying all N subscribers).
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== key && event.key !== null) return;
+    const next = stored();
+    if (next === size) return;
+    size = next;
+    for (const each of listeners) each();
+  };
   const subscribe = (listener: () => void) => {
+    if (listeners.size === 0) {
+      globalThis.addEventListener?.("storage", onStorage);
+    }
     listeners.add(listener);
-    // Another page (another chat's tab, the New Tab page) changed it.
-    const changed = (event: StorageEvent) => {
-      if (event.key !== key && event.key !== null) return;
-      const next = stored();
-      if (next === size) return;
-      size = next;
-      for (const each of listeners) each();
-    };
-    globalThis.addEventListener?.("storage", changed);
     return () => {
       listeners.delete(listener);
-      globalThis.removeEventListener?.("storage", changed);
+      if (listeners.size === 0) {
+        globalThis.removeEventListener?.("storage", onStorage);
+      }
     };
   };
   return { get, set, subscribe };
@@ -168,13 +182,16 @@ export function startPopupResize(
   grip.setPointerCapture?.(event.pointerId ?? 0);
   grip.dataset.dragging = "";
   drag.onStart?.();
+  const doc = popup.ownerDocument;
   let frame = 0;
+  let pendingApply = false;
   let pointerX = startX;
   let pointerY = startY;
   // A press with no move (a click, a double-click's first half) changes nothing.
   let moved = false;
   const apply = () => {
     frame = 0;
+    pendingApply = false;
     if (horizontal) {
       const delta = (pointerX - startX) * (fromEnd ? -1 : 1);
       width = Math.round(Math.min(mostWidth, Math.max(leastWidth, start.width + delta)));
@@ -191,16 +208,41 @@ export function startPopupResize(
     }
     pin();
   };
+  const scheduleApply = () => {
+    if (isPageHidden(doc)) {
+      pendingApply = true;
+      return;
+    }
+    if (!frame) frame = view?.requestAnimationFrame(apply) ?? 0;
+    if (!frame) apply();
+  };
   const move = (next: PointerEvent) => {
     pointerX = next.clientX;
     pointerY = next.clientY;
     moved ||= pointerX !== startX || pointerY !== startY;
     if (!moved) return;
-    if (!frame) frame = view?.requestAnimationFrame(apply) ?? 0;
-    if (!frame) apply();
+    scheduleApply();
   };
+  const stopVisibility =
+    typeof doc.addEventListener === "function"
+      ? onPageVisibilityChange((hidden) => {
+          if (hidden) {
+            if (frame) {
+              view?.cancelAnimationFrame(frame);
+              frame = 0;
+              pendingApply = true;
+            }
+          } else if (pendingApply && dragging && moved) {
+            pendingApply = false;
+            scheduleApply();
+          }
+        }, doc)
+      : () => {};
   const end = () => {
+    stopVisibility();
     if (frame) view?.cancelAnimationFrame(frame);
+    frame = 0;
+    pendingApply = false;
     if (moved) apply();
     delete grip.dataset.dragging;
     dragging = false;

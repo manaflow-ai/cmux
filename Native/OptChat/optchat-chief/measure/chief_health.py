@@ -141,6 +141,13 @@ def dead_pings(msgs, start):
     return count
 
 
+_CMUX_CMD_RE = re.compile(
+    r"cmux ((?:[a-z][\w-]*|<[^>]+>|\S+_\w+)(?: (?:--?[\w-]+|[a-z][\w-]*))?(?: (?:--?[\w-]+|[a-z][\w-]*))?)"
+)
+_ID_SHAPE_RE = re.compile(r"\b(tab|pane|ws|term|browser|screen)_[0-9a-f]+")
+_SPAWN_LINE_RE = re.compile(r"- a\d+: ([^\n]*)")
+
+
 def usage_errors(msgs, start):
     """(cmux tool calls, usage errors, {command shape: count}) from tool/echo pairs."""
     calls, errors, shapes = 0, 0, {}
@@ -150,8 +157,8 @@ def usage_errors(msgs, start):
         calls += 1
         if n["kind"] == "echo" and n["text"].lstrip().startswith("cmux: usage"):
             errors += 1
-            cmd = re.search(r"cmux ((?:[a-z][\w-]*|<[^>]+>|\S+_\w+)(?: (?:--?[\w-]+|[a-z][\w-]*))?(?: (?:--?[\w-]+|[a-z][\w-]*))?)", m["text"])
-            shape = re.sub(r"\b(tab|pane|ws|term|browser|screen)_[0-9a-f]+", r"\1_…", cmd.group(1)) if cmd else "?"
+            cmd = _CMUX_CMD_RE.search(m["text"])
+            shape = _ID_SHAPE_RE.sub("\1_\u2026", cmd.group(1)) if cmd else "?"
             shapes[shape] = shapes.get(shape, 0) + 1
     return calls, errors, shapes
 
@@ -164,15 +171,23 @@ def spawned(msgs, start):
             continue
         if n["kind"] != "echo":
             continue
-        for line in re.findall(r"- a\d+: ([^\n]*)", n["text"]):
+        for line in _SPAWN_LINE_RE.findall(n["text"]):
             total += 1
             if line.startswith("no cmux workspace"):
                 without += 1
     return total, without
 
 
+def _iter_jsonl_paths(traces):
+    try:
+        with os.scandir(traces) as it:
+            return sorted(e.path for e in it if e.name.endswith(".jsonl"))
+    except OSError:
+        return []
+
+
 def trace_events(traces):
-    for path in sorted(glob.glob(os.path.join(traces, "*.jsonl"))):
+    for path in _iter_jsonl_paths(traces):
         with open(path, errors="replace") as f:
             for line in f:
                 try:
@@ -181,9 +196,25 @@ def trace_events(traces):
                     continue
 
 
+_ORIG_TRACE_EVENTS = trace_events
+
+
+def _filtered_trace_events(traces):
+    for path in _iter_jsonl_paths(traces):
+        with open(path, errors="replace") as f:
+            for line in f:
+                if '"turn.end"' not in line and '"tool"' not in line:
+                    continue
+                try:
+                    yield json.loads(line)
+                except ValueError:
+                    continue
+
+
 def from_traces(traces, start_ms):
     turns, tools, no_tool, no_tool_names = [], 0, 0, {}
-    for e in trace_events(traces):
+    source = _filtered_trace_events(traces) if trace_events is _ORIG_TRACE_EVENTS else trace_events(traces)
+    for e in source:
         if (e.get("ts") or 0) < start_ms:
             continue
         ev = e.get("ev")

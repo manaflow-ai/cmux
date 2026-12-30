@@ -4383,6 +4383,137 @@
         "wait": true
       },
       "source": "cmux agent set-computer-use-approval --app-id /tmp/contract --decision always"
+    },
+    {
+      "params": {
+        "action": "helper open",
+        "args": {
+          "args": "/tmp/contract",
+          "focus": true,
+          "pane": "pane:contract-1",
+          "path": "/tmp/contract",
+          "socket": "/tmp/contract"
+        },
+        "cli": true,
+        "focus": true,
+        "wait": true
+      },
+      "source": "cmux helper open --path /tmp/contract --args /tmp/contract --arg socket=/tmp/contract --pane pane:contract-1 --focus"
+    },
+    {
+      "params": {
+        "action": "helper open-named",
+        "args": {
+          "focus": true,
+          "helper": "/tmp/contract",
+          "pane": "pane:contract-1"
+        },
+        "cli": true,
+        "focus": true,
+        "wait": true
+      },
+      "source": "cmux helper open-named --helper /tmp/contract --pane pane:contract-1 --focus"
+    },
+    {
+      "params": {
+        "action": "helper add",
+        "args": {
+          "path": "/tmp/contract"
+        },
+        "cli": true,
+        "wait": true
+      },
+      "source": "cmux helper add --path /tmp/contract"
+    },
+    {
+      "params": {
+        "action": "helper remove",
+        "args": {
+          "helper": "/tmp/contract"
+        },
+        "cli": true,
+        "wait": true
+      },
+      "source": "cmux helper remove --helper /tmp/contract"
+    },
+    {
+      "params": {
+        "action": "helper reload",
+        "args": {
+          "helper": "/tmp/contract"
+        },
+        "cli": true,
+        "wait": true
+      },
+      "source": "cmux helper reload --helper /tmp/contract"
+    },
+    {
+      "params": {
+        "action": "helper access",
+        "args": {
+          "access": "none",
+          "helper": "/tmp/contract"
+        },
+        "cli": true,
+        "wait": true
+      },
+      "source": "cmux helper access --helper /tmp/contract --access none"
+    },
+    {
+      "params": {
+        "action": "helper check",
+        "args": {
+          "path": "/tmp/contract",
+          "socket": "/tmp/contract"
+        },
+        "cli": true,
+        "wait": true
+      },
+      "source": "cmux helper check --path /tmp/contract --arg socket=/tmp/contract"
+    },
+    {
+      "params": {
+        "action": "helper state",
+        "args": {
+          "tab": "/tmp/contract"
+        },
+        "cli": true,
+        "wait": true
+      },
+      "source": "cmux helper state --tab /tmp/contract"
+    },
+    {
+      "params": {
+        "action": "helper tree",
+        "args": {
+          "tab": "/tmp/contract"
+        },
+        "cli": true,
+        "wait": true
+      },
+      "source": "cmux helper tree --tab /tmp/contract"
+    },
+    {
+      "params": {
+        "action": "helper restart",
+        "args": {
+          "tab": "/tmp/contract"
+        },
+        "cli": true,
+        "wait": true
+      },
+      "source": "cmux helper restart --tab /tmp/contract"
+    },
+    {
+      "params": {
+        "action": "helper quit",
+        "args": {
+          "tab": "/tmp/contract"
+        },
+        "cli": true,
+        "wait": true
+      },
+      "source": "cmux helper quit --tab /tmp/contract"
     }
   ]
 }

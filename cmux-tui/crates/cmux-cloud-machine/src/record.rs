@@ -5,6 +5,9 @@
 //! timestamps in epoch milliseconds, statuses and reasons as their raw words. The app writes the
 //! same JSON back when it asks a rule about a record it holds.
 
+use std::fmt::{self, Write as _};
+
+use serde::de::{self, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -92,11 +95,9 @@ impl Capabilities {
     /// (`persistentHome`) and snake case (`persistent_home`); names that are not provider
     /// operations (such as `agent_session`) are ignored.
     pub fn from_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Capabilities {
-        let named: Vec<String> =
-            names.into_iter().map(|name| name.replace('_', "").to_lowercase()).collect();
         let mut capabilities = Capabilities::default();
-        for operation in Operation::ALL {
-            if named.iter().any(|name| *name == operation.word().to_lowercase()) {
+        for name in names {
+            if let Some(operation) = operation_from_name(name) {
                 capabilities.set(operation, true);
             }
         }
@@ -371,6 +372,29 @@ pub struct Machine {
     pub serves_desktop: bool,
 }
 
+fn eq_ignore_ascii_case_no_underscores(input: &str, target: &str) -> bool {
+    let mut iter = input.bytes().filter(|&b| b != b'_');
+    for t in target.bytes() {
+        let Some(b) = iter.next() else {
+            return false;
+        };
+        if !b.eq_ignore_ascii_case(&t) {
+            return false;
+        }
+    }
+    iter.next().is_none()
+}
+
+fn operation_from_name(name: &str) -> Option<Operation> {
+    if name.is_ascii() {
+        return Operation::ALL
+            .into_iter()
+            .find(|op| eq_ignore_ascii_case_no_underscores(name, op.word()));
+    }
+    let lowered = name.replace('_', "").to_lowercase();
+    Operation::ALL.into_iter().find(|op| lowered.eq_ignore_ascii_case(op.word()))
+}
+
 /// Presentation records are forward-compatible: an unknown provider word is
 /// retained as `Unknown`. Operation boundaries use `Status`'s strict parser and
 /// never deserialize through this compatibility adapter.
@@ -378,16 +402,46 @@ fn status_compat<'de, D>(deserializer: D) -> Result<Status, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    let word = String::deserialize(deserializer)?;
-    Ok(Status::from_word(&word))
+    struct StatusVisitor;
+    impl Visitor<'_> for StatusVisitor {
+        type Value = Status;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a status string")
+        }
+        fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(Status::from_word(v))
+        }
+    }
+    deserializer.deserialize_str(StatusVisitor)
 }
 
 fn optional_status_compat<'de, D>(deserializer: D) -> Result<Option<Status>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    Option::<String>::deserialize(deserializer)
-        .map(|word| word.map(|word| Status::from_word(&word)))
+    struct OptStatusVisitor;
+    impl<'de> Visitor<'de> for OptStatusVisitor {
+        type Value = Option<Status>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("an optional status string")
+        }
+        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_some<D2: serde::Deserializer<'de>>(
+            self,
+            deserializer: D2,
+        ) -> Result<Self::Value, D2::Error> {
+            status_compat(deserializer).map(Some)
+        }
+        fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(Some(Status::from_word(v)))
+        }
+    }
+    deserializer.deserialize_option(OptStatusVisitor)
 }
 
 impl Machine {
@@ -553,15 +607,24 @@ fn pending_error(value: &Value) -> Option<ChangeFailure> {
         ChangeFailure::new(code.to_owned(), message, error.get("at").and_then(Value::as_f64));
     let tries = error.get("attempts").and_then(Value::as_u64);
     let wait = error.get("retry_after_ms").and_then(Value::as_u64);
-    let mut facts = Vec::new();
-    if let Some(n) = tries {
-        facts.push(format!("{n} failed {}", if n == 1 { "try" } else { "tries" }));
+    let mut text = String::with_capacity(64 + failure.text.len());
+    text.push_str("the provider's create is retrying");
+    if tries.is_some() || wait.is_some() {
+        text.push_str(" (");
+        if let Some(n) = tries {
+            let _ = write!(text, "{n} failed {}", if n == 1 { "try" } else { "tries" });
+            if wait.is_some() {
+                text.push_str(", ");
+            }
+        }
+        if let Some(ms) = wait {
+            let _ = write!(text, "next in {} s", ms.div_ceil(1000));
+        }
+        text.push(')');
     }
-    if let Some(ms) = wait {
-        facts.push(format!("next in {} s", ms.div_ceil(1000)));
-    }
-    let facts = if facts.is_empty() { String::new() } else { format!(" ({})", facts.join(", ")) };
-    failure.text = format!("the provider's create is retrying{facts}: {}", failure.text);
+    text.push_str(": ");
+    text.push_str(&failure.text);
+    failure.text = text;
     Some(failure)
 }
 
@@ -680,13 +743,18 @@ pub fn from_next(value: &Value) -> Option<Machine> {
 /// (`FLEET_NAME_PREFIXES`) names every VM it makes with one; the two lists stay the same.
 pub const AGENT_INFRASTRUCTURE_PREFIXES: [&str; 4] = ["fleet-", "fs-", "sr2-", "lane-vm-"];
 
+fn starts_with_ignore_ascii_case(text: &str, prefix: &str) -> bool {
+    text.as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
+}
+
 /// Whether a machine named `name` is agent infrastructure (trimmed, case-insensitive).
 pub fn is_agent_infrastructure(name: Option<&str>) -> bool {
-    let Some(name) = name.map(|name| name.trim().to_lowercase()).filter(|name| !name.is_empty())
-    else {
+    let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) else {
         return false;
     };
-    AGENT_INFRASTRUCTURE_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+    AGENT_INFRASTRUCTURE_PREFIXES.iter().any(|prefix| starts_with_ignore_ascii_case(name, prefix))
 }
 
 /// The prefix of the name `cmux cloud start-chat` gives the machine it makes (cmux-tui
@@ -695,15 +763,24 @@ pub const CHAT_MACHINE_NAME_PREFIX: &str = "chat-";
 
 /// The name `cmux cloud start-chat` gives a machine it makes, from a fresh UUID's simple form.
 pub fn chat_machine_name(uuid_simple: &str) -> String {
-    format!("{CHAT_MACHINE_NAME_PREFIX}{}", uuid_simple.chars().take(16).collect::<String>())
+    let mut out = String::with_capacity(CHAT_MACHINE_NAME_PREFIX.len() + 16);
+    out.push_str(CHAT_MACHINE_NAME_PREFIX);
+    for ch in uuid_simple.chars().take(16) {
+        out.push(ch);
+    }
+    out
 }
 
 /// Whether `name` is one cmux generated rather than words a person reads: a start-chat
 /// machine's `chat-` and 16 hex characters (trimmed, case-insensitive).
 pub fn is_generated_name(name: &str) -> bool {
-    let name = name.trim().to_lowercase();
-    name.strip_prefix(CHAT_MACHINE_NAME_PREFIX)
-        .is_some_and(|hex| hex.len() == 16 && hex.chars().all(|c| c.is_ascii_hexdigit()))
+    let name = name.trim();
+    name.len() == CHAT_MACHINE_NAME_PREFIX.len() + 16
+        && starts_with_ignore_ascii_case(name, CHAT_MACHINE_NAME_PREFIX)
+        && name
+            .as_bytes()
+            .get(CHAT_MACHINE_NAME_PREFIX.len()..)
+            .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit))
 }
 
 /// What the app reads off one record, in one answer.

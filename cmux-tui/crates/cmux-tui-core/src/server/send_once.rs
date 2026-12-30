@@ -24,13 +24,17 @@ use std::time::Instant;
 pub(super) const SEND_KEY_CAPABILITY: &str = "send-key-v1";
 /// How long an applied key is remembered. A client resends within its own input hold (10 s on
 /// the phone); this leaves a wide margin.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) const TTL: Duration = Duration::from_secs(600);
 /// How many keys are remembered; past it the oldest goes first.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) const MAX_KEYS: usize = 1024;
 /// A longer key is refused (a key is an id, not a payload).
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) const MAX_KEY_LEN: usize = 128;
 
 /// Applied keys, oldest first in `order`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) struct SentKeys {
     at: HashMap<String, Instant>,
     order: VecDeque<(String, Instant)>,
@@ -38,6 +42,7 @@ pub(super) struct SentKeys {
     max: usize,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 impl SentKeys {
     pub(super) fn new(ttl: Duration, max: usize) -> Self {
         Self { at: HashMap::new(), order: VecDeque::new(), ttl, max: max.max(1) }
@@ -85,6 +90,7 @@ impl SentKeys {
 }
 
 /// The daemon's applied keys.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn sent_keys() -> &'static Mutex<SentKeys> {
     static KEYS: OnceLock<Mutex<SentKeys>> = OnceLock::new();
     KEYS.get_or_init(|| Mutex::new(SentKeys::new(TTL, MAX_KEYS)))

@@ -30,6 +30,8 @@ final class AgentHarnessCenter {
     @ObservationIgnored private var removed: JSONValue?
     @ObservationIgnored private var watchers = 0
     @ObservationIgnored private var watch: Task<Void, Never>?
+    @ObservationIgnored let statusSession = AcpmuxStatusSessionSlot()
+    @ObservationIgnored private let refreshes = AcpmuxRefreshCoalescer()
     /// SF Symbol images for Settings' harness icons (`agents.run {action: "symbol"}`).
     @ObservationIgnored let symbols = HarnessSymbolImages()
 
@@ -47,17 +49,13 @@ final class AgentHarnessCenter {
 
     // MARK: Operations
 
-    /// The harness list again (`_acpmux/harnesses`).
+    /// The harness list again (`_acpmux/harnesses`), coalescing concurrent bursts.
     func refresh() async {
-        do {
-            list = try await call(.list)
-            status = "ready"
-            message = nil
-        } catch {
-            status = "unreachable"
-            message = Self.text(error)
+        await refreshes.run {
+            do { list = try await call(.list); status = "ready"; message = nil }
+            catch { status = "unreachable"; message = Self.text(error) }
+            publish()
         }
-        publish()
     }
 
     /// The ACP Registry's agents (`_acpmux/registry`); `refresh` fetches it now.
@@ -183,11 +181,9 @@ final class AgentHarnessCenter {
 
     private func call(_ method: AcpmuxHarnessMethod, _ params: [String: any Sendable] = [:]) async throws -> JSONValue {
         guard let environment = environment() else { throw AgentHarnessFailure.noDaemon }
-        do {
-            return try JSONValue.parse(try await environment.harness(method, params: params))
-        } catch let error as AcpmuxRPCError where error.isUnreachable {
-            throw AgentHarnessFailure.noDaemon
-        }
+        let reused = statusSession.session(for: environment.socketPath)
+        do { return try JSONValue.parse(try await environment.harness(method, params: params, session: reused)) }
+        catch let error as AcpmuxRPCError where error.isUnreachable { throw AgentHarnessFailure.noDaemon }
     }
 
     private func publish() {

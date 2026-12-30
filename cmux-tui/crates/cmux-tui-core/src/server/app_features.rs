@@ -86,7 +86,7 @@ const CURATED: &[Curated] = &[
     toggle("appearance.detailedStatusIcons", "Appearance", "sidebar.detailedStatusIcons"),
     choice("editor.splitDiff", "Editor", "diff.layout", "split"),
     toggle("editor.minimap", "Editor", "editor.minimap.enabled"),
-    toggle("sidebar.priorityView", "Sidebar", "sidebar.priorityView"),
+    toggle("sidebar.priorityView", "Sidebar", "sidebar.priorityView.enabled"),
     toggle("sidebar.hoverCards", "Sidebar", "sidebar.hoverCards.enabled"),
     toggle("sidebar.workspacesAsTabs", "Sidebar", "sidebar.workspacesAsTabs"),
     toggle("sidebar.sessionTree", "Sidebar", "sidebar.sessionTree"),

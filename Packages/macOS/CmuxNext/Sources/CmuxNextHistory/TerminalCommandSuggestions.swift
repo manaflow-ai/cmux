@@ -35,8 +35,14 @@ public nonisolated struct TerminalCommandSuggestionStore: Sendable {
         }
     }
 
+    private struct HeapEntry: Sendable {
+        var startedAt: TimeInterval
+        var key: String
+    }
+
     public let policy: Policy
     private var records: [String: TerminalCommand] = [:]
+    private var evictionHeap: [HeapEntry] = []
     private var dismissed: Set<String> = []
     private var clearedThrough: Date?
 
@@ -44,45 +50,101 @@ public nonisolated struct TerminalCommandSuggestionStore: Sendable {
 
     public mutating func replace(_ commands: [TerminalCommand]) {
         records.removeAll(keepingCapacity: true)
+        evictionHeap.removeAll(keepingCapacity: true)
+        let cap = min(commands.count, policy.maximumRecords)
+        records.reserveCapacity(cap)
+        evictionHeap.reserveCapacity(cap)
+        let threshold = clearedThrough
         for command in commands where Self.isEligible(command)
-            && (clearedThrough.map { command.startedAt > $0 } ?? true) {
-            records[command.qualifiedID] = command
+            && (threshold.map { command.startedAt > $0 } ?? true) {
+            let key = command.qualifiedID
+            let startedAt = command.startedAt.timeIntervalSinceReferenceDate
+            if records.count < policy.maximumRecords {
+                records[key] = command
+                heapPush(HeapEntry(startedAt: startedAt, key: key))
+            } else if records[key] != nil {
+                records[key] = command
+                heapPush(HeapEntry(startedAt: startedAt, key: key))
+            } else {
+                pruneStaleHeapHead()
+                if let oldest = evictionHeap.first, startedAt > oldest.startedAt {
+                    records[key] = command
+                    heapPush(HeapEntry(startedAt: startedAt, key: key))
+                    evictOneOldest()
+                }
+            }
         }
-        trim()
+        compactHeapIfNeeded()
     }
 
     public mutating func record(_ command: TerminalCommand) {
         guard Self.isEligible(command), clearedThrough.map({ command.startedAt > $0 }) ?? true else { return }
-        records[command.qualifiedID] = command
-        trim()
+        let key = command.qualifiedID
+        let startedAt = command.startedAt.timeIntervalSinceReferenceDate
+        records[key] = command
+        heapPush(HeapEntry(startedAt: startedAt, key: key))
+        while records.count > policy.maximumRecords {
+            evictOneOldest()
+        }
+        compactHeapIfNeeded()
     }
 
     /// Exact machine and directory scope, ranked by frequency and recency.
     public func suggestions(machine: String, cwd: String) -> [TerminalCommandSuggestion] {
         guard !machine.isEmpty, !cwd.isEmpty else { return [] }
-        let grouped = Dictionary(grouping: records.values.filter { $0.machine == machine && $0.cwd == cwd }) {
-            Self.key(machine: $0.machine, cwd: $0.cwd ?? "", command: $0.command ?? "")
+        var counts: [String: (count: Int, lastRunAt: Date)] = [:]
+        for record in records.values where record.machine == machine && record.cwd == cwd {
+            guard let command = record.command else { continue }
+            if let idx = counts.index(forKey: command) {
+                counts.values[idx].count &+= 1
+                if record.startedAt > counts.values[idx].lastRunAt {
+                    counts.values[idx].lastRunAt = record.startedAt
+                }
+            } else {
+                counts[command] = (1, record.startedAt)
+            }
         }
-        return grouped.compactMap { key, rows in
-            guard rows.count >= policy.minimumCount, !dismissed.contains(key),
-                  let first = rows.first, let command = first.command, let rowCWD = first.cwd else { return nil }
-            return TerminalCommandSuggestion(machine: machine, command: command, cwd: rowCWD,
-                                             count: rows.count, lastRunAt: rows.map(\.startedAt).max() ?? first.startedAt)
+        guard !counts.isEmpty else { return [] }
+        let minCount = policy.minimumCount
+        let hasDismissed = !dismissed.isEmpty
+        var results: [TerminalCommandSuggestion] = []
+        for (command, stats) in counts where stats.count >= minCount {
+            if hasDismissed && dismissed.contains(Self.key(machine: machine, cwd: cwd, command: command)) {
+                continue
+            }
+            results.append(TerminalCommandSuggestion(
+                machine: machine,
+                command: command,
+                cwd: cwd,
+                count: stats.count,
+                lastRunAt: stats.lastRunAt
+            ))
         }
-        .sorted {
+        results.sort {
             if $0.count != $1.count { return $0.count > $1.count }
             if $0.lastRunAt != $1.lastRunAt { return $0.lastRunAt > $1.lastRunAt }
             return $0.command < $1.command
         }
-        .prefix(policy.maximumSuggestions)
-        .map { $0 }
+        if results.count > policy.maximumSuggestions {
+            results.removeLast(results.count - policy.maximumSuggestions)
+        }
+        return results
     }
 
     public mutating func dismiss(_ suggestion: TerminalCommandSuggestion) { dismissed.insert(suggestion.id) }
 
     public mutating func clear() {
-        clearedThrough = records.values.map(\.startedAt).max() ?? Date()
+        var latest: Date?
+        for record in records.values {
+            if let current = latest {
+                if record.startedAt > current { latest = record.startedAt }
+            } else {
+                latest = record.startedAt
+            }
+        }
+        clearedThrough = latest ?? Date()
         records.removeAll(keepingCapacity: true)
+        evictionHeap.removeAll(keepingCapacity: true)
         dismissed.removeAll(keepingCapacity: true)
     }
 
@@ -108,30 +170,8 @@ public nonisolated struct TerminalCommandSuggestionStore: Sendable {
 
     /// Unknown results, leading-space entries, likely secrets, and risky
     /// destructive/network patterns never qualify.
-    private static let secretMarkers = [
-        "password=", "passwd=", "token=", "secret=", "api_key=", "apikey=",
-        "authorization:", "bearer ", "api-key", "aws_secret_access_key", "aws_session_token",
-        "client_secret", "private_key", "refresh_token", "-----begin", "_authtoken", "--with-token",
-    ]
-    private static let riskyPatterns = ["rm -rf", "rm -r ", "git reset --hard", "git push --force", "sudo "]
-    private static let whitespaceRunRegex = try? NSRegularExpression(pattern: #"\s+"#)
-    private static let pipesToShellRegex = try? NSRegularExpression(pattern: #"\|\s*(?:(?:/bin/)?(?:ba|z)?sh)\b"#)
-    private static let credentialArgumentRegexes = credentialArgumentPatterns.compactMap { try? NSRegularExpression(pattern: $0) }
-
     public static func isEligible(_ command: TerminalCommand) -> Bool {
-        guard command.exitCode == 0,
-              let text = command.command, !text.isEmpty,
-              let cwd = command.cwd, !cwd.isEmpty,
-              text.first?.isWhitespace != true else { return false }
-        let lower = text.lowercased()
-        guard !secretMarkers.contains(where: lower.contains),
-              !Self.hasURLCredentials(in: lower) else { return false }
-        let lowerRange = NSRange(lower.startIndex..., in: lower)
-        guard !credentialArgumentRegexes.contains(where: { $0.firstMatch(in: lower, range: lowerRange) != nil }) else { return false }
-        let normalized = whitespaceRunRegex?.stringByReplacingMatches(in: lower, range: lowerRange, withTemplate: " ") ?? lower
-        let normalizedRange = NSRange(normalized.startIndex..., in: normalized)
-        return pipesToShellRegex?.firstMatch(in: normalized, range: normalizedRange) == nil
-            && !riskyPatterns.contains(where: normalized.contains)
+        TerminalCommandEligibility.isEligible(command)
     }
 
     /// Credentials passed as arguments rather than `key=value`: a credential flag with its value
@@ -145,35 +185,76 @@ public nonisolated struct TerminalCommandSuggestionStore: Sendable {
         #"(?:^|[\s;&|('"])(?:[^\s'"]*/)?(?:mysql|mariadb)[\w-]*['"]?\s(?:.*[\s'"])?-p\S"#,
     ]
 
-    private static func hasURLCredentials(in text: String) -> Bool {
-        let end = text.endIndex
-        var searchStart = text.startIndex
-        while searchStart < end {
-            let http = text.range(of: "http://", range: searchStart..<end)
-            let https = text.range(of: "https://", range: searchStart..<end)
-            guard let scheme = [http, https].compactMap({ $0 }).min(by: { $0.lowerBound < $1.lowerBound }) else {
-                return false
-            }
-            let authorityStart = scheme.upperBound
-            let authorityEnd = text[authorityStart...].firstIndex(where: { "/?# \t\r\n\"'<>".contains($0) }) ?? end
-            let authority = text[authorityStart..<authorityEnd]
-            if let at = authority.lastIndex(of: "@"), authority[..<at].contains(":") {
-                return true
-            }
-            guard authorityEnd < end else { return false }
-            searchStart = text.index(after: authorityEnd)
-        }
-        return false
-    }
-
     fileprivate static func key(machine: String, cwd: String, command: String) -> String {
         [machine, cwd, command].joined(separator: "\u{0}")
     }
 
-    private mutating func trim() {
-        guard records.count > policy.maximumRecords else { return }
-        let keep = records.values.sorted { $0.startedAt > $1.startedAt }.prefix(policy.maximumRecords)
-        records = Dictionary(uniqueKeysWithValues: keep.map { ($0.qualifiedID, $0) })
+    private mutating func heapPush(_ entry: HeapEntry) {
+        evictionHeap.append(entry)
+        var child = evictionHeap.count &- 1
+        while child > 0 {
+            let parent = (child &- 1) >> 1
+            if evictionHeap[child].startedAt < evictionHeap[parent].startedAt {
+                evictionHeap.swapAt(child, parent)
+                child = parent
+            } else {
+                break
+            }
+        }
+    }
+
+    @discardableResult
+    private mutating func heapPop() -> HeapEntry? {
+        guard !evictionHeap.isEmpty else { return nil }
+        let top = evictionHeap[0]
+        if evictionHeap.count == 1 {
+            evictionHeap.removeLast()
+            return top
+        }
+        evictionHeap[0] = evictionHeap.removeLast()
+        var parent = 0
+        let count = evictionHeap.count
+        while (parent << 1) &+ 1 < count {
+            let left = (parent << 1) &+ 1
+            let right = left &+ 1
+            var smallest = left
+            if right < count && evictionHeap[right].startedAt < evictionHeap[left].startedAt {
+                smallest = right
+            }
+            if evictionHeap[smallest].startedAt < evictionHeap[parent].startedAt {
+                evictionHeap.swapAt(parent, smallest)
+                parent = smallest
+            } else {
+                break
+            }
+        }
+        return top
+    }
+
+    private mutating func pruneStaleHeapHead() {
+        while let head = evictionHeap.first {
+            if let live = records[head.key], live.startedAt.timeIntervalSinceReferenceDate == head.startedAt {
+                return
+            }
+            _ = heapPop()
+        }
+    }
+
+    private mutating func evictOneOldest() {
+        while let head = heapPop() {
+            if let live = records[head.key], live.startedAt.timeIntervalSinceReferenceDate == head.startedAt {
+                records.removeValue(forKey: head.key)
+                return
+            }
+        }
+    }
+
+    private mutating func compactHeapIfNeeded() {
+        guard evictionHeap.count > max(policy.maximumRecords * 2, 64) else { return }
+        evictionHeap.removeAll(keepingCapacity: true)
+        for (key, command) in records {
+            heapPush(HeapEntry(startedAt: command.startedAt.timeIntervalSinceReferenceDate, key: key))
+        }
     }
 
     private static func actionName(_ raw: String) -> String? {
@@ -188,7 +269,15 @@ public nonisolated struct TerminalCommandSuggestionStore: Sendable {
     }
 
     private static func jsonQuote(_ text: String) -> String {
+        let needsEscape = text.utf8.withContiguousStorageIfAvailable { buf -> Bool in
+            for b in buf {
+                if b < 0x20 || b == 0x22 || b == 0x5C { return true }
+            }
+            return false
+        } ?? true
+        guard needsEscape else { return text }
         var result = ""
+        result.reserveCapacity(text.utf8.count + 8)
         for scalar in text.unicodeScalars {
             switch scalar.value {
             case 0x08: result += "\\b"

@@ -6,21 +6,31 @@ import type { IncomingMessage } from "./incomingMessage";
 /// pendingMessages.ts `bySender` groups them; two sessions that share a name are two senders, and
 /// so are two harnesses (cmux#30821).
 export function groupSender(messages: readonly (IncomingMessage | undefined)[]): IncomingMessage | undefined {
-  const known = messages.filter((message): message is IncomingMessage => Boolean(message));
-  const senders = new Set(
-    known.map((message) =>
-      message.sessionId
-        ? `session:${message.sessionId}`
-        : message.lookup
-          ? `lookup:${message.lookup}`
-          : `name:${message.name}`,
-    ),
-  );
-  if (senders.size !== 1) return undefined;
-  if (new Set(known.flatMap((message) => (message.harness ? [message.harness] : []))).size > 1) return undefined;
-  return (
-    [...known].reverse().find((message) => message.harness) ??
-    [...known].reverse().find((message) => message.sessionId) ??
-    known.at(-1)
-  );
+  let senderKind: 0 | 1 | 2 | 3 = 0;
+  let senderVal: string | undefined;
+  let singleHarness: string | undefined;
+  let lastWithHarness: IncomingMessage | undefined;
+  let lastWithSession: IncomingMessage | undefined;
+  let lastKnown: IncomingMessage | undefined;
+  for (let i = 0; i < messages.length; i += 1) {
+    const message = messages[i];
+    if (!message) continue;
+    const kind: 1 | 2 | 3 = message.sessionId ? 1 : message.lookup ? 2 : 3;
+    const val = kind === 1 ? message.sessionId : kind === 2 ? message.lookup : message.name;
+    if (senderKind === 0) {
+      senderKind = kind;
+      senderVal = val;
+    } else if (senderKind !== kind || senderVal !== val) {
+      return undefined;
+    }
+    if (message.harness) {
+      if (singleHarness === undefined) singleHarness = message.harness;
+      else if (singleHarness !== message.harness) return undefined;
+      lastWithHarness = message;
+    }
+    if (message.sessionId) lastWithSession = message;
+    lastKnown = message;
+  }
+  if (senderKind === 0) return undefined;
+  return lastWithHarness ?? lastWithSession ?? lastKnown;
 }

@@ -76,36 +76,47 @@ export function settingsAskCall(tool: Tool): Omit<GitHubConnectNeed, "callId"> |
       (call.server === "cmux" && call.tool === SETTINGS_ASK_FOLDED));
   if (!named || !isRecord(call.args)) return undefined;
   const args = call.args;
-  const text = (...keys: string[]) =>
-    keys
-      .map((k) => args[k])
-      .find((v): v is string => typeof v === "string" && v.trim() !== "")
-      ?.trim();
+  const text = (...keys: string[]): string | undefined => {
+    for (let i = 0; i < keys.length; i += 1) {
+      const value = args[keys[i]!];
+      if (typeof value === "string") {
+        const trimmed = value.trim();
+        if (trimmed) return trimmed;
+      }
+    }
+    return undefined;
+  };
   const target = text("target", "setting", "connection", "id", "key", "name");
   if (!target) return undefined;
-  const rest = target.replace(/^connection:/, "");
-  const [provider, ...scopeParts] = rest.split(":");
-  if (provider?.toLowerCase() !== "github") return undefined;
-  const scope = scopeParts
-    .join(":")
-    .trim()
-    .replace(/^https:\/\/github\.com\//, "")
-    .replace(/\/$/, "");
+  const rest = target.startsWith("connection:") ? target.slice(11) : target;
+  const colon = rest.indexOf(":");
+  const provider = colon < 0 ? rest : rest.slice(0, colon);
+  if (provider.toLowerCase() !== "github") return undefined;
+  const rawScope = colon < 0 ? "" : rest.slice(colon + 1).trim();
+  const scope = rawScope.replace(GITHUB_URL_PREFIX_RE, "").replace(TRAILING_SLASH_RE, "");
   const why = text("why", "reason", "message", "text")?.slice(0, MAX_WHY);
-  const names = isGitHubRepo(scope)
-    ? { repo: scope, org: scope.split("/")[0]! }
-    : isGitHubOwner(scope)
-      ? { org: scope }
-      : {};
-  return { reason: "asked", ...names, ...(why && { why }) };
+  const slash = scope.indexOf("/");
+  const out: Omit<GitHubConnectNeed, "callId"> = { reason: "asked" };
+  if (isGitHubRepo(scope)) {
+    out.repo = scope;
+    out.org = slash < 0 ? scope : scope.slice(0, slash);
+  } else if (isGitHubOwner(scope)) {
+    out.org = scope;
+  }
+  if (why) out.why = why;
+  return out;
 }
 
 /// A GitHub repository's full name as GitHub allows it (an owner of up to 39 letters, digits and
 /// inner dashes; a name of letters, digits, `.`, `_`, `-`, never `.` or `..`). The Mac checks the
 /// same before it passes one on (AgentPaneRequest+Decoding.swift `isGitHubRepo`).
+const GITHUB_URL_PREFIX_RE = /^https:\/\/github\.com\//;
+const TRAILING_SLASH_RE = /\/$/;
+const GITHUB_REPO_RE = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\/([A-Za-z0-9._-]{1,100})$/;
+
 export function isGitHubRepo(value: unknown): value is string {
   if (typeof value !== "string" || value.length > 140) return false;
-  const match = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\/([A-Za-z0-9._-]{1,100})$/.exec(value);
+  const match = GITHUB_REPO_RE.exec(value);
   return Boolean(match && match[2] !== "." && match[2] !== "..");
 }
 
@@ -225,7 +236,8 @@ function structuredNeed(value: unknown): { reason: GitHubConnectReason; repo?: s
   const reason =
     reasonOf(typeof error.detail === "string" ? error.detail : undefined, deny) ??
     reasonOf(typeof error.code === "string" ? error.code : undefined, deny);
-  return reason ? { reason, ...(typeof error.repo === "string" && { repo: error.repo }) } : undefined;
+  if (!reason) return undefined;
+  return typeof error.repo === "string" ? { reason, repo: error.repo } : { reason };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -258,7 +270,13 @@ const phases = new Map<string, GitHubConnectPhase>();
 const PHASES_KEPT = 64;
 
 export function cardPhase(key: string): GitHubConnectPhase {
-  return phases.get(key) ?? { kind: "idle" };
+  const hit = phases.get(key);
+  if (hit) {
+    phases.delete(key);
+    phases.set(key, hit);
+    return hit;
+  }
+  return { kind: "idle" };
 }
 
 export function setCardPhase(key: string, phase: GitHubConnectPhase): void {

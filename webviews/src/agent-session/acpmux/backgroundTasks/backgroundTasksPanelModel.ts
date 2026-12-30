@@ -51,17 +51,27 @@ export function finishedWindowRange(
 }
 
 export function panelSections(groups: readonly BackgroundGroup[], omittedFinished = 0): PanelSection[] {
-  const agents = groups.filter((group) => group.kind !== "commands");
-  const own = groups.filter((group) => group.kind === "commands");
-  return [
-    { id: "running" as const, groups: agents.filter(isLive), commands: own.flatMap((group) => group.running) },
-    {
-      id: "finished" as const,
-      groups: agents.filter((group) => !isLive(group)),
-      commands: own.flatMap((group) => group.finished),
-    },
-  ].filter(
-    (section) =>
-      section.groups.length + section.commands.length + (section.id === "finished" ? omittedFinished : 0) > 0,
-  );
+  const runningGroups: BackgroundGroup[] = [];
+  const finishedGroups: BackgroundGroup[] = [];
+  const runningCommands: BackgroundTask[] = [];
+  const finishedCommands: BackgroundTask[] = [];
+  for (let i = 0; i < groups.length; i += 1) {
+    const group = groups[i]!;
+    if (group.kind === "commands") {
+      for (let j = 0; j < group.running.length; j += 1) runningCommands.push(group.running[j]!);
+      for (let j = 0; j < group.finished.length; j += 1) finishedCommands.push(group.finished[j]!);
+    } else if (isLive(group)) {
+      runningGroups.push(group);
+    } else {
+      finishedGroups.push(group);
+    }
+  }
+  const sections: PanelSection[] = [];
+  if (runningGroups.length + runningCommands.length > 0) {
+    sections.push({ id: "running", groups: runningGroups, commands: runningCommands });
+  }
+  if (finishedGroups.length + finishedCommands.length + omittedFinished > 0) {
+    sections.push({ id: "finished", groups: finishedGroups, commands: finishedCommands });
+  }
+  return sections;
 }

@@ -59,7 +59,7 @@ public struct BrowserSourceRegistry: Sendable, Codable, Equatable {
 
     /// Decodes a registry document.
     public static func decode(_ data: Data) throws -> BrowserSourceRegistry {
-        try JSONDecoder().decode(BrowserSourceRegistry.self, from: data)
+        try JSONCoders.decode(BrowserSourceRegistry.self, from: data)
     }
 
     /// The checked-in registry. A missing or broken resource leaves an empty

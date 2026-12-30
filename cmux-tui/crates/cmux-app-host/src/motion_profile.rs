@@ -26,7 +26,7 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Number, Value, json};
 
 use crate::motion::{DAMPING_RANGE, MOTION_TOKENS, TIME_RANGE};
 
@@ -66,12 +66,12 @@ impl SpringSpec {
 
     /// The canonical JSON: `{duration, bounce, response, dampingFraction}`.
     pub fn to_json(self) -> Value {
-        json!({
-            "duration": self.duration,
-            "bounce": self.bounce,
-            "response": self.response(),
-            "dampingFraction": self.damping_fraction(),
-        })
+        let mut map = Map::new();
+        map.insert("duration".to_owned(), f64_value(self.duration));
+        map.insert("bounce".to_owned(), f64_value(self.bounce));
+        map.insert("response".to_owned(), f64_value(self.response()));
+        map.insert("dampingFraction".to_owned(), f64_value(self.damping_fraction()));
+        Value::Object(map)
     }
 }
 
@@ -118,13 +118,15 @@ impl MotionProfile {
         }
         if let Some(presets) = entries(fields, "presets", &mut problems) {
             for (name, value) in presets {
-                let path = format!("{KEY}.presets.{name}");
                 if let Err(message) = check_preset_name(name) {
-                    problems.push(problem(&path, &message));
+                    problems.push(problem(&format!("{KEY}.presets.{name}"), &message));
                 } else if profile.presets.len() >= MAX_PRESETS {
-                    problems.push(problem(&path, &format!("more than {MAX_PRESETS} presets")));
+                    problems.push(problem(
+                        &format!("{KEY}.presets.{name}"),
+                        &format!("more than {MAX_PRESETS} presets"),
+                    ));
                 } else {
-                    match spring(value, &path) {
+                    match spring(value, "presets", name) {
                         Ok(spec) => {
                             profile.presets.insert(name.clone(), spec);
                         }
@@ -135,7 +137,7 @@ impl MotionProfile {
         }
         if let Some(springs) = entries(fields, "springs", &mut problems) {
             for (name, value) in springs {
-                match spring(value, &format!("{KEY}.springs.{name}")) {
+                match spring(value, "springs", name) {
                     Ok(spec) => {
                         profile.springs.insert(name.clone(), spec);
                     }
@@ -145,12 +147,14 @@ impl MotionProfile {
         }
         if let Some(fades) = entries(fields, "fades", &mut problems) {
             for (name, value) in fades {
-                let path = format!("{KEY}.fades.{name}");
                 match value.as_f64().filter(|seconds| seconds.is_finite()) {
                     Some(seconds) => {
                         profile.fades.insert(name.clone(), clamp(seconds, TIME_RANGE));
                     }
-                    None => problems.push(problem(&path, "expected a number of seconds")),
+                    None => problems.push(problem(
+                        &format!("{KEY}.fades.{name}"),
+                        "expected a number of seconds",
+                    )),
                 }
             }
         }
@@ -181,10 +185,11 @@ impl MotionProfile {
 /// A preset name: a letter, then letters, digits, `-` or `_`, at most [`MAX_PRESET_NAME`], and no
 /// `cmux.motion/1` token (`smooth`, `move`, ...), so an `animation` name means one thing.
 pub fn check_preset_name(name: &str) -> Result<(), String> {
-    let mut chars = name.chars();
     let valid = name.len() <= MAX_PRESET_NAME
-        && chars.next().is_some_and(|c| c.is_ascii_alphabetic())
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        && name.as_bytes().split_first().is_some_and(|(&first, rest)| {
+            first.is_ascii_alphabetic()
+                && rest.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        });
     if !valid {
         return Err(format!(
             "a preset name is a letter, then letters, digits, - or _, at most {MAX_PRESET_NAME}"
@@ -244,25 +249,34 @@ fn entries<'a>(
     entries
 }
 
-fn spring(value: &Value, path: &str) -> Result<SpringSpec, Problem> {
-    let fields = value
-        .as_object()
-        .ok_or_else(|| problem(path, "a spring is {duration, bounce?} (seconds, 0 to 0.7)"))?;
+fn f64_value(n: f64) -> Value {
+    Number::from_f64(n).map_or(Value::Null, Value::Number)
+}
+
+fn spring(value: &Value, section: &str, name: &str) -> Result<SpringSpec, Problem> {
+    let fields = value.as_object().ok_or_else(|| {
+        problem(
+            &format!("{KEY}.{section}.{name}"),
+            "a spring is {duration, bounce?} (seconds, 0 to 0.7)",
+        )
+    })?;
     if let Some(key) = fields.keys().find(|key| !matches!(key.as_str(), "duration" | "bounce")) {
-        return Err(problem(&format!("{path}.{key}"), "unknown key (duration or bounce)"));
+        return Err(problem(
+            &format!("{KEY}.{section}.{name}.{key}"),
+            "unknown key (duration or bounce)",
+        ));
     }
     let number = |key: &str| -> Result<Option<f64>, Problem> {
         match fields.get(key) {
             None => Ok(None),
-            Some(value) => value
-                .as_f64()
-                .filter(|n| n.is_finite())
-                .map(Some)
-                .ok_or_else(|| problem(&format!("{path}.{key}"), "expected a number")),
+            Some(value) => value.as_f64().filter(|n| n.is_finite()).map(Some).ok_or_else(|| {
+                problem(&format!("{KEY}.{section}.{name}.{key}"), "expected a number")
+            }),
         }
     };
-    let duration =
-        number("duration")?.ok_or_else(|| problem(path, "duration (seconds) is required"))?;
+    let duration = number("duration")?.ok_or_else(|| {
+        problem(&format!("{KEY}.{section}.{name}"), "duration (seconds) is required")
+    })?;
     Ok(SpringSpec::new(duration, number("bounce")?.unwrap_or(0.0)))
 }
 

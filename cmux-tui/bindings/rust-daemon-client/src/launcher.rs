@@ -326,7 +326,7 @@ fn user_temp_dir() -> Option<PathBuf> {
         if len == 0 || len > buffer.len() {
             return None;
         }
-        buffer.truncate(len - 1);
+        buffer.truncate(len.saturating_sub(1));
         String::from_utf8(buffer).ok().filter(|s| !s.is_empty()).map(PathBuf::from)
     }
     #[cfg(not(target_os = "macos"))]

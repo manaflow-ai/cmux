@@ -146,6 +146,13 @@ def valid_frame(path: Path) -> bool:
     return True
 
 
+def _file_sha256(path: Path) -> str:
+    with path.open("rb") as handle:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+        return hashlib.sha256(handle.read()).hexdigest()
+
+
 def completed_movie(video: Path, frames: list[Path]) -> bool:
     """Accept a resume only when the sidecar and every media byte are valid."""
     try:
@@ -154,14 +161,16 @@ def completed_movie(video: Path, frames: list[Path]) -> bool:
             return False
         if video.is_symlink() or not video.is_file():
             return False
-        REPORT["inspect_media"](video.read_bytes(), ".mp4")
+        video_bytes = video.read_bytes()
+        REPORT["inspect_media"](video_bytes, ".mp4")
+        hashes = {video.name: hashlib.sha256(video_bytes).hexdigest()}
         for path in frames:
             if path.is_symlink() or not path.is_file():
                 return False
-            REPORT["inspect_media"](path.read_bytes(), ".png")
-        return sidecar["sha256"] == {
-            path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in [video, *frames]
-        }
+            frame_bytes = path.read_bytes()
+            REPORT["inspect_media"](frame_bytes, ".png")
+            hashes[path.name] = hashlib.sha256(frame_bytes).hexdigest()
+        return sidecar["sha256"] == hashes
     except (KeyError, TypeError, OSError, ValueError):
         return False
 
@@ -192,7 +201,7 @@ def publish_movie(video: Path, data: bytes, timeline: str, frames: dict[str, Pat
             if not 0 <= start < stop <= duration:
                 raise ValueError(f"Incomplete recording for {frame.stem}")
             evidence[frame.stem] = {"recording": {"key": video.stem, "android": [start, stop]}}
-        hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in frames.values()}
+        hashes = {p.name: _file_sha256(p) for p in frames.values()}
         hashes[video.name] = hashlib.sha256(data).hexdigest()
         meta.write_text(json.dumps({"evidence": evidence, "sha256": hashes}, indent=2) + "\n")
         temp.replace(video)

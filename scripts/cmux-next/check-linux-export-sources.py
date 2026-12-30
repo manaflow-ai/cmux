@@ -18,7 +18,9 @@ ContextMenuCatalog.swift read it, and the Linux exporter failed from then on ("v
 has no member 'isPaletteOnly'", base autofix run 48461431854). No Swift toolchain needed: this runs in
 the guards.
 
-Usage: check-linux-export-sources.py [PACKAGE_DIR]   (default Packages/macOS/CmuxNext)
+Usage: check-linux-export-sources.py [--sources | --modules] [PACKAGE_DIR]   (default Packages/macOS/CmuxNext)
+  --sources   the CmuxNextActions files the exporter compiles
+  --modules   the files of this package's other modules they need, as MODULE/FILE
 """
 from __future__ import annotations
 
@@ -357,6 +359,26 @@ def closure(src, listed):
     return files
 
 
+IMPORT = re.compile(r"^\s*(?:@\w+\s+)*(?:(?:public|internal|package|private|fileprivate)\s+)?import\s+(\w+)", re.M)
+
+
+def module_sources(sources, listed):
+    """{module: files} for each module of this package (a folder of SOURCES) the compiled files LISTED import: the
+    module's files that declare a type they name, and what those files use in turn."""
+    index = _SourceIndex(sources / "CmuxNextActions")
+    used: dict[str, set[str]] = {}
+    for rel in listed:
+        for module in IMPORT.findall(index.linux(rel)):
+            if (sources / module).is_dir():
+                used.setdefault(module, set()).update(index.words(rel))
+    found = {}
+    for module, words in sorted(used.items()):
+        own = _SourceIndex(sources / module)
+        seed = [rel for rel, _ in own.all_swift if words.intersection(own.linux_decls(rel))]
+        found[module] = sorted(closure(sources / module, seed))
+    return found
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     pkg = pathlib.Path(args[0] if args else "Packages/macOS/CmuxNext")
@@ -364,6 +386,10 @@ def main():
     listed = read_listed(pkg)
     if "--sources" in sys.argv[1:]:
         print("\n".join(closure(src, listed)))
+        return 0
+    if "--modules" in sys.argv[1:]:
+        for module, files in module_sources(pkg / "Sources", closure(src, listed)).items():
+            print("\n".join(f"{module}/{file}" for file in files))
         return 0
     closed, missing, bad, bad_members = _closure_with_analysis(src, listed)
     listed_set = set(listed)

@@ -17,7 +17,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import textwrap
 from unittest import TestCase, TestResult, main
 from unittest.mock import patch
 
@@ -27,6 +26,7 @@ import yaml
 SCRIPT = Path(__file__).with_name("verify_published_manifest.py")
 ROOT = SCRIPT.parents[2]
 ARTIFACT_WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
+MACHINE_MANIFEST = ROOT / "scripts" / "cmux-next" / "machine_manifest.py"
 BUILD_PROFILES = ROOT / "scripts" / "cmux-next" / "cmux-tui-build-profiles.json"
 WINDOWS_INSTALLER = ROOT / "web" / "public" / "tui" / "install-static.ps1"
 SPEC = importlib.util.spec_from_file_location("verify_published_manifest", SCRIPT)
@@ -325,32 +325,27 @@ class VerifyPublishedManifestTests(TestCase):
     def workflow_machine_manifest(
         self, payloads: dict[str, bytes], *, intel_mac: bool, darwin_only: bool = False
     ) -> dict[str, object]:
-        """The machine manifest as the workflow's own build_machine_manifest writes it for these files."""
-        workflow = ARTIFACT_WORKFLOW.read_text(encoding="utf-8")
-        function = workflow.split("build_machine_manifest() {", 1)[1]
-        builder = textwrap.dedent(function.split("<<'PY'\n", 1)[1].split("\n          PY\n", 1)[0])
-        self.assertIn("CMUX_TUI_DARWIN_X86_64", builder)
+        """The machine manifest as the workflow's own machine_manifest.py writes it for these files."""
         environment = os.environ.copy()
-        environment.pop("CMUX_TUI_DARWIN_X86_64", None)
-        environment.pop("CMUX_TUI_DARWIN_ONLY", None)
+        for name in ("CMUX_TUI_DARWIN_X86_64", "CMUX_TUI_DARWIN_ONLY", "MANIFEST_FILENAME"):
+            environment.pop(name, None)
+        environment.update(
+            GITHUB_SHA=self.COMMIT, GITHUB_SERVER_URL="https://github.com",
+            GITHUB_REPOSITORY="manaflow-ai/cmux", GITHUB_RUN_ID="123456789",
+        )
         if darwin_only:
             environment["CMUX_TUI_DARWIN_ONLY"] = ""
         if intel_mac:
             environment["CMUX_TUI_DARWIN_X86_64"] = "1"
         with tempfile.TemporaryDirectory() as directory:
-            relay, tui = Path(directory) / "chatmux-relay", Path(directory) / "cmux-tui"
+            # The one directory that is published: the workflow copies cmux-tui's binaries into it first.
+            relay = Path(directory) / "chatmux-relay"
             relay.mkdir()
-            tui.mkdir()
             for name, payload in payloads.items():
-                ((tui if name.startswith("cmux-tui-") else relay) / name).write_bytes(payload)
+                (relay / name).write_bytes(payload)
             subprocess.run(
-                [
-                    sys.executable, "-", str(relay), str(tui), self.COMMIT, f"0.0.0-r2.sha-{self.COMMIT}",
-                    "https://github.com", "manaflow-ai/cmux", "123456789",
-                    f"https://github.com/manaflow-ai/cmux/releases/tag/chatmux-relay-r2-{self.COMMIT}",
-                    "https://github.com/manaflow-ai/cmux/actions/runs/123456789",
-                ],
-                input=builder, text=True, check=True, capture_output=True, env=environment,
+                [sys.executable, str(MACHINE_MANIFEST), str(relay)],
+                text=True, check=True, capture_output=True, env=environment,
             )
             return json.loads((relay / "manifest.json").read_text(encoding="utf-8"))
 
@@ -767,7 +762,8 @@ class VerifyPublishedManifestTests(TestCase):
         self.assertIn("--machine-manifest", before_upload_run)
         self.assertIn("--machine-manifest", before_latest_run)
         self.assertIn("--machine-manifest", after_publish_run)
-        self.assertIn("0.0.0-r2.sha-${GITHUB_SHA}", ARTIFACT_WORKFLOW.read_text(encoding="utf-8"))
+        # The manifest's version (0.0.0-r2.sha-<commit>) is compared whole against what the script writes
+        # (test_the_workflow_writes_and_checks_the_same_machine_targets_on_each_ref).
 
         rolling_run = steps[rolling]["run"]
         self.assertNotIn("cmux-tui-windows", rolling_run)
@@ -780,15 +776,13 @@ class VerifyPublishedManifestTests(TestCase):
         self.assertEqual(attestation["with"]["push-to-registry"], False)
 
     @_fork_case("VerifyPublishedManifestTests")
-    def test_machine_manifest_builder_copies_dependency_before_directory_change(self) -> None:
-        workflow = ARTIFACT_WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn(
-            'cp "assets/cmux-tui/cmux-tui-${target}" "assets/chatmux-relay/cmux-tui-${target}"',
-            workflow,
-        )
-        self.assertIn('directory="$(cd "$directory" && pwd)"', workflow)
-        self.assertIn('dependency_directory="$(cd "$dependency_directory" && pwd)"', workflow)
-        self.assertIn("build_machine_manifest assets/chatmux-relay assets/cmux-tui", workflow)
+    def test_machine_manifest_is_written_after_the_dependency_is_copied_in(self) -> None:
+        steps = _artifact_workflow_doc()["jobs"]["publish"]["steps"]
+        run = next(step["run"] for step in steps if step.get("name") == "Build manifest and checksums")
+        copy = 'cp "assets/cmux-tui/cmux-tui-${target}" "assets/chatmux-relay/cmux-tui-${target}"'
+        write = "python3 scripts/cmux-next/machine_manifest.py assets/chatmux-relay"
+        self.assertEqual((run.count(copy), run.count(write)), (1, 1))
+        self.assertLess(run.index(copy), run.index(write))
 
     @_fork_case("VerifyPublishedManifestTests")
     def test_machine_manifest_requires_dual_unix_binaries_and_full_digests(self) -> None:

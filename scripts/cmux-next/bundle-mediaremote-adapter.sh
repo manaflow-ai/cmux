@@ -37,12 +37,12 @@ stamp="$work/stamp"
 # Single-process input key: replaces find/sort/xargs/sh/2x shasum/cut forks
 # on every warm incremental build with one python3 -I pass.
 key="$(
-  python3 -I - "${archs[*]} $minimum ${EXPANDED_CODE_SIGN_IDENTITY:--}" "$src" <<'PY'
+  python3 -I - "${archs[*]} $minimum ${EXPANDED_CODE_SIGN_IDENTITY:--}" "${BASH_SOURCE[0]}" "$src" <<'PY'
 import hashlib
 import os
 import sys
 
-header, src = sys.argv[1], sys.argv[2]
+header, script_path, src = sys.argv[1], sys.argv[2], sys.argv[3]
 files = []
 stack = [("", src)]
 while stack:
@@ -58,6 +58,11 @@ files.sort()
 
 h = hashlib.sha256()
 h.update((header + "\n").encode("utf-8", "surrogateescape"))
+sh = hashlib.sha256()
+with open(script_path, "rb") as sf:
+    for chunk in iter(lambda: sf.read(65536), b""):
+        sh.update(chunk)
+h.update(f"{sh.hexdigest()}  script\n".encode("utf-8"))
 for rel_dot, full_path in files:
     fh = hashlib.sha256()
     with open(full_path, "rb") as f:
@@ -78,7 +83,7 @@ slices=()
 if (( ${#archs[@]} <= 1 )); then
   for arch in "${archs[@]}"; do
     out="$work/MediaRemoteAdapter-$arch"
-    xcrun clang -arch "$arch" -mmacosx-version-min="$minimum" -dynamiclib -O2 -fobjc-arc -fvisibility=default \
+    xcrun clang -arch "$arch" -mmacosx-version-min="$minimum" -dynamiclib -Os -Wl,-dead_strip -fobjc-arc -fvisibility=default \
       -I"$src/include" -I"$src/src" \
       -install_name @rpath/MediaRemoteAdapter.framework/Versions/A/MediaRemoteAdapter \
       -framework Foundation -framework AppKit -framework UniformTypeIdentifiers \
@@ -90,7 +95,7 @@ else
   for arch in "${archs[@]}"; do
     out="$work/MediaRemoteAdapter-$arch"
     slices+=("$out")
-    xcrun clang -arch "$arch" -mmacosx-version-min="$minimum" -dynamiclib -O2 -fobjc-arc -fvisibility=default \
+    xcrun clang -arch "$arch" -mmacosx-version-min="$minimum" -dynamiclib -Os -Wl,-dead_strip -fobjc-arc -fvisibility=default \
       -I"$src/include" -I"$src/src" \
       -install_name @rpath/MediaRemoteAdapter.framework/Versions/A/MediaRemoteAdapter \
       -framework Foundation -framework AppKit -framework UniformTypeIdentifiers \

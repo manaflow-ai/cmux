@@ -44,7 +44,7 @@ impl CpuLoad {
                     .ok()
             })
             .collect::<Vec<_>>();
-        trace.note(format!("cpu load ready: {} threads", threads.len()));
+        trace.note(format_args!("cpu load ready: {} threads", threads.len()));
         Self { stop, duty, spins, threads, trace: trace.clone() }
     }
 
@@ -64,7 +64,7 @@ impl CpuLoad {
         if percent == 0 {
             self.trace.note("heal cpu");
         } else {
-            self.trace.note(format!("fault cpu {percent}% x {} threads", self.threads.len()));
+            self.trace.note(format_args!("fault cpu {percent}% x {} threads", self.threads.len()));
         }
         self.duty.store(percent, Ordering::SeqCst);
     }

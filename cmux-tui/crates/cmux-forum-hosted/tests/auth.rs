@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use cmux_forum_hosted::{Credential, ForumClient, ForumError, Method, Request};
 use common::{FakeClock, FakeTransport};

@@ -76,6 +76,7 @@ const MAX_TTL_SECS: u64 = 600;
 pub(super) const USB_TTL_SECS: u64 = MAX_TTL_SECS;
 
 mod bootstrap;
+mod generated;
 mod placement;
 mod session;
 #[cfg(test)]
@@ -626,22 +627,13 @@ impl Platform {
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
         let bytes = response.bytes().await.map_err(|_| CallError::Unreadable(status))?;
-        let parsed: Option<Value> = if bytes.iter().all(u8::is_ascii_whitespace) {
-            Some(Value::Null)
-        } else {
-            serde_json::from_slice(&bytes).ok()
-        };
-        if (200..300).contains(&status) {
-            return parsed.ok_or(CallError::Unreadable(status));
+        if !(200..300).contains(&status) {
+            return Err(CallError::refused(status, retry_after.as_deref(), &bytes));
         }
-        let parsed = parsed.unwrap_or_default();
-        let code = parsed
-            .get("code")
-            .or_else(|| parsed.get("error").and_then(|e| e.get("code")))
-            .and_then(Value::as_str);
-        let code = known_code(code);
-        let facts = Some(refusals::Facts::read(Some(&parsed), retry_after.as_deref()));
-        Err(CallError::Status { status, code, facts })
+        if bytes.iter().all(u8::is_ascii_whitespace) {
+            return Ok(Value::Null);
+        }
+        serde_json::from_slice(&bytes).map_err(|_| CallError::Unreadable(status))
     }
 
     async fn credentials_async(&self) -> Result<Vec<Value>, CallError> {

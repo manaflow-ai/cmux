@@ -547,7 +547,10 @@ fn an_acpmux_that_cannot_follow_keeps_no_cursor() {
     serve.join().expect("the fake acpmux");
     assert_eq!(cursor, None);
     assert!(chats.contains_key("chat-1"));
-    assert_eq!(watch_request(2, None)["params"], json!({"enabled": true, "limit": PAGE_SESSIONS}));
+    assert_eq!(
+        watch_request(2, None)["params"],
+        json!({"enabled": true, "limit": PAGE_SESSIONS, "fields": NOTICE_SESSION_FIELDS})
+    );
 }
 
 #[test]
@@ -1034,4 +1037,30 @@ fn a_completed_turn_seen_before_the_status_flips_posts_finished_once_idle() {
     let keys: Vec<_> = quiet.notices(Some(&recorded)).into_iter().map(|n| n.key).collect();
     assert_eq!(keys, ["done-turn-2"]);
     assert!(idle.held_turn.is_none());
+}
+
+#[test]
+fn filtered_daemon_pages_exclude_closed_and_project_notice_fields() {
+    let mux = test_mux("notices-filtered-pages");
+    let mut chats = HashMap::new();
+    let init = format!(
+        "{}\n",
+        json!({"jsonrpc": "2.0", "id": 1, "result": {"_meta": {"acpmux": {"capabilities": [ACPMUX_LIST_FOLLOW, ACPMUX_LIST_FILTERS]}}}})
+    );
+    let (client, serve) = fake_acpmux(vec![
+        format!("{init}{}", list_reply(2, &[local("chat-1")], Some("k5.1"))),
+        list_reply(3, &[local("chat-2")], None),
+    ]);
+    let _ = follow(&Arc::downgrade(&mux), client, &mut chats, &mut None);
+    let requests = serve.join().expect("the fake acpmux");
+    assert_eq!(requests[1]["method"], "_acpmux/watch");
+    assert_eq!(requests[1]["params"]["fields"], json!(NOTICE_SESSION_FIELDS));
+    assert_eq!(requests[2]["method"], "_acpmux/sessions");
+    assert_eq!(requests[2]["params"]["limit"], PAGE_SESSIONS);
+    assert_eq!(requests[2]["params"]["cursor"], "k5.1");
+    assert_eq!(requests[2]["params"]["excludeStatus"], json!(["closed"]));
+    assert_eq!(requests[2]["params"]["fields"], json!(NOTICE_SESSION_FIELDS));
+    let mut known: Vec<_> = chats.keys().cloned().collect();
+    known.sort();
+    assert_eq!(known, ["chat-1", "chat-2"]);
 }

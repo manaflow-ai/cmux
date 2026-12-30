@@ -22,6 +22,7 @@
 //! also when one of their tools' inputs happens to name the field.
 
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
@@ -191,7 +192,7 @@ impl AcpBackground {
     pub(super) fn tick(&mut self, now: u64) -> Vec<Value> {
         let mut due: Vec<(&String, &mut Open)> =
             self.open.iter_mut().filter(|(_, o)| !o.background && o.due <= now).collect();
-        due.sort_by(|(a, x), (b, y)| x.started_at.cmp(&y.started_at).then_with(|| a.cmp(b)));
+        due.sort_by_erased(|(a, x), (b, y)| x.started_at.cmp(&y.started_at).then_with(|| a.cmp(b)));
         due.into_iter()
             .map(|(id, open)| {
                 open.background = true;

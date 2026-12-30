@@ -1,6 +1,8 @@
 /// Dropped files go to session storage and are linked from the prompt (composer/intakeFiles.ts).
 /// Images go as a metadata-free ACP image block preview plus their original session path.
 /// Older persisted drafts' document/text chips stay readable.
+import { latin1Decoder, utf8FatalDecoder } from "../../ui/utf8";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { base64 } from "./composer/imageWork";
 import type { localDraftShape, LocalDraftShape } from "./composer/draftMediaShape";
 import type { DictationRecording } from "./dictationText";
@@ -71,21 +73,32 @@ export type AttachmentSource = { name: string; bundleId?: string; site?: string 
 const BUNDLE_ID = /^[A-Za-z0-9_-][A-Za-z0-9._-]*\.[A-Za-z0-9._-]+$/;
 const SITE = /^[a-z0-9.-]+$/;
 
+function codePointsExceed(text: string, max: number): boolean {
+  if (text.length <= max) return false;
+  let count = 0;
+  for (let i = 0; i < text.length;) {
+    const cp = text.codePointAt(i)!;
+    i += cp > 0xffff ? 2 : 1;
+    count += 1;
+    if (count > max) return true;
+  }
+  return false;
+}
+
 /// A host- or acpmux-sent source, fields validated; undefined otherwise.
 export function attachmentSource(value: unknown): AttachmentSource | undefined {
   if (!value || typeof value !== "object") return undefined;
   const { name, bundleId, site } = value as Record<string, unknown>;
   if (typeof name !== "string") return undefined;
   const trimmed = name.trim();
-  if (!trimmed || Array.from(trimmed).length > 64) return undefined;
+  if (!trimmed || codePointsExceed(trimmed, 64)) return undefined;
   if (bundleId !== undefined && (typeof bundleId !== "string" || bundleId.length > 255 || !BUNDLE_ID.test(bundleId)))
     return undefined;
   if (site !== undefined && (typeof site !== "string" || site.length > 253 || !SITE.test(site))) return undefined;
-  return {
-    name: trimmed,
-    ...(bundleId !== undefined ? { bundleId: bundleId as string } : {}),
-    ...(site !== undefined ? { site: site as string } : {}),
-  };
+  const out: AttachmentSource = { name: trimmed };
+  if (bundleId !== undefined) out.bundleId = bundleId;
+  if (site !== undefined) out.site = site;
+  return out;
 }
 
 /// Page-made files that already know their source (a cmux capture): their chips show it.
@@ -441,7 +454,7 @@ async function imageChip(file: File, id: string, name: string): Promise<Composer
 /// UTF-8 text without NUL bytes, else undefined (binary).
 export function decodeText(bytes: Uint8Array): string | undefined {
   try {
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    const text = utf8FatalDecoder.decode(bytes);
     return text.includes("\u0000") ? undefined : text;
   } catch {
     return undefined;
@@ -738,10 +751,13 @@ export function recordingLeftOutNotice(
 }
 
 /** Counts PDF page objects without parsing or rendering. */
+const PDF_PAGE_RE = /\/Type\s*\/Page(?:\s|\/|>)/g;
+
 function pdfPageCount(bytes: Uint8Array): number | undefined {
   try {
-    const source = new TextDecoder("latin1").decode(bytes);
-    const count = [...source.matchAll(/\/Type\s*\/Page(?:\s|\/|>)/g)].length;
+    const source = latin1Decoder.decode(bytes);
+    let count = 0;
+    for (const _ of source.matchAll(PDF_PAGE_RE)) count += 1;
     return count > 0 ? count : undefined;
   } catch {
     return undefined;
@@ -924,10 +940,13 @@ export function installFileDropLifecycle(
   // staying now"). So a drag that goes quiet for two checks in a row ends: two, so a check that
   // runs right after a long task, ahead of the dragovers queued behind it, never ends a live drag.
   let watch: number | undefined;
+  let stopVisibility: (() => void) | undefined;
   let quiet = 0;
   const stopWatch = () => {
     if (watch !== undefined) view.clearInterval(watch);
     watch = undefined;
+    stopVisibility?.();
+    stopVisibility = undefined;
   };
   const reset = () => {
     depth = 0;
@@ -935,14 +954,33 @@ export function installFileDropLifecycle(
     onActiveChange(false);
   };
   const beat = () => {
+    if (isPageHidden(target)) {
+      reset();
+      return;
+    }
     quiet = 0;
-    watch ??= view.setInterval(() => {
-      quiet += 1;
-      if (quiet >= 2) reset();
-    }, STALE_DRAG_CHECK_MS);
+    if (watch === undefined) {
+      if (typeof target.addEventListener === "function") {
+        stopVisibility = onPageVisibilityChange((hidden) => {
+          if (hidden) reset();
+        }, target);
+      }
+      watch = view.setInterval(() => {
+        if (isPageHidden(target)) {
+          reset();
+          return;
+        }
+        quiet += 1;
+        if (quiet >= 2) reset();
+      }, STALE_DRAG_CHECK_MS);
+    }
   };
   const enter = (event: DragEvent) => {
     if (!dragHasFiles(event.dataTransfer)) return;
+    if (isPageHidden(target)) {
+      if (depth > 0 || watch !== undefined) reset();
+      return;
+    }
     event.preventDefault();
     depth += 1;
     beat();
@@ -950,6 +988,10 @@ export function installFileDropLifecycle(
   };
   const over = (event: DragEvent) => {
     if (!dragHasFiles(event.dataTransfer)) return;
+    if (isPageHidden(target)) {
+      if (depth > 0 || watch !== undefined) reset();
+      return;
+    }
     event.preventDefault();
     beat();
     onActiveChange(true, event);

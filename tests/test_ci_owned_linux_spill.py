@@ -50,8 +50,7 @@ def release(job: dict) -> bool:
 # - The re-run rung, for the rest (20 jobs), except these, which stay owned on every attempt: they publish, deploy,
 #   touch staging or production, seal secrets or sign, so no vendor VM runs them.
 STAYS_OWNED = {
-    "cloud-chief-machine.yml:publish", "cloudflare-relay.yml:migration-approval", "cloudflare-relay.yml:journey-staging",
-    "cloudflare-relay.yml:journey-production-baseline", "cloudflare-relay.yml:journey-production",
+    "cloud-chief-machine.yml:publish",
     "cmux-next-hot-verify.yml:publish", "cmux-next-ios-verify-auto.yml:resume", "cmux-next-ios-verify-auto.yml:requeue",
     "cmux-next-media.yml:hand-off", "cmux-next-media.yml:publish", "cmux-next.yml:release-compile-fast-admission",
     "cmux-next.yml:request-cmux-next-dev-publish", "cmux-vm.yml:journey-production", "cmux-vm-secrets-seal.yml:keys",

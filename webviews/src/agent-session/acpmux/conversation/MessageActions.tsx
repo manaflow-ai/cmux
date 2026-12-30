@@ -4,7 +4,7 @@
 // prompt's read receipt, Copy, Fork from here (its title and what it does), Pin, Read
 // aloud and More (the message's right-click menu), each glyph ROW_ICON px in a 24 px button. The rows show on hover or keyboard focus only,
 // with Claude's fade (conversation.css).
-import { useContext, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useLabelClock } from "../clock";
 import { usePaneLanguage, useT } from "../i18n";
 import { Icon } from "../icons/Icon";
@@ -16,6 +16,7 @@ import { WaitSpinner } from "./WaitSpinner";
 import { canReadAloud, readAloud, useReadingAloud } from "./readAloud";
 import { exactTime, messageAge, nextMessageAge, messageAgeWidest } from "./relativeTime";
 import { CopyButton } from "./CopyButton";
+import { COPIED_MS } from "./copyButtonModel";
 import { copyMarkdownResult } from "../richClipboard";
 import { hasMessageMenuHost, openMessageMenu, openForkMenu, releaseMessagePopupOnUnmount } from "./messageMenu";
 import { RowReplyButton } from "./SelectionReply";
@@ -92,6 +93,14 @@ export function MessageCopy({ text }: { text: string }) {
 /// dispatched and a ref closes the same-frame duplicate-click window.
 /// `unavailable`: why this message cannot be forked (its agent forks only from its latest reply):
 /// the control stays, dimmed, and says so, rather than vanishing from some messages only.
+function startForkCall(onFork: () => unknown): { ok: true; value: unknown } | { ok: false } {
+  try {
+    return { ok: true, value: onFork() };
+  } catch {
+    return { ok: false };
+  }
+}
+
 export function ForkButton({
   onFork,
   throughSeq,
@@ -104,7 +113,37 @@ export function ForkButton({
   const t = useT();
   const { forkPending } = useContext(TurnActionsContext);
   const inFlight = useRef(false);
+  const mounted = useRef(true);
+  const generation = useRef(0);
+  const resetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [state, setState] = useState<"idle" | "pending" | "done" | "failed">("idle");
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      generation.current += 1;
+      inFlight.current = false;
+      clearTimeout(resetTimer.current);
+      resetTimer.current = undefined;
+    };
+  }, []);
+  useEffect(() => {
+    generation.current += 1;
+    inFlight.current = false;
+    clearTimeout(resetTimer.current);
+    resetTimer.current = undefined;
+    setState("idle");
+  }, [throughSeq]);
+  const markDone = () => {
+    setState("done");
+    clearTimeout(resetTimer.current);
+    const handle = setTimeout(() => {
+      if (resetTimer.current !== handle) return;
+      resetTimer.current = undefined;
+      if (mounted.current) setState((current) => (current === "done" ? "idle" : current));
+    }, COPIED_MS);
+    resetTimer.current = handle;
+  };
   const readOnly = useTranscriptReadOnly();
   const label =
     state === "pending"
@@ -116,29 +155,33 @@ export function ForkButton({
           : t("turn.fork");
   const fork = () => {
     if (inFlight.current) return;
+    clearTimeout(resetTimer.current);
+    resetTimer.current = undefined;
     inFlight.current = true;
+    const run = ++generation.current;
     setState("pending");
-    let result: unknown;
-    try {
-      result = onFork();
-    } catch {
+    const call = startForkCall(onFork);
+    if (!call.ok) {
       inFlight.current = false;
       setState("failed");
       return;
     }
+    const result = call.value;
     if (!result || typeof (result as PromiseLike<unknown>).then !== "function") {
       inFlight.current = false;
-      setState("done");
+      markDone();
       return;
     }
-    Promise.resolve(result).then(
+    void Promise.resolve(result).then(
       () => {
+        if (generation.current !== run) return;
         inFlight.current = false;
-        setState("done");
+        if (mounted.current) markDone();
       },
       () => {
+        if (generation.current !== run) return;
         inFlight.current = false;
-        setState("failed");
+        if (mounted.current) setState("failed");
       },
     );
   };

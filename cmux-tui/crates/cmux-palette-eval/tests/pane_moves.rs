@@ -6,8 +6,7 @@
 //! The rows are the catalog's own palette rows in English (`support/catalog.rs`), ranked by the
 //! real ranker, so a catalog edit that loses one of these phrases fails here.
 
-#[path = "support/catalog.rs"]
-mod catalog;
+use crate::support_catalog as catalog;
 
 use catalog::{ranked, ranked_rows};
 

@@ -1,6 +1,5 @@
 public import AppKit
 public import CmuxNextAgentPane
-public import CmuxNextPages
 public import CmuxNextSettings
 
 /// The owner side of the GitHub page (`cmux.github.*`).

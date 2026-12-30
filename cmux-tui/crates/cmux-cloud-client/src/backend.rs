@@ -24,19 +24,22 @@ pub const PLATFORM_ORIGIN_ALIAS_ENV: &str = "CMUX_PLATFORM_URL";
 /// only one of them set, the cmux CLI and acpmux never ask two hubs (Door A timing run,
 /// 2026-11-16: acpmux joined the staging hub while chat's account read went to production).
 pub fn platform_origin_from(env: impl Fn(&str) -> Option<String>) -> Option<String> {
-    [PLATFORM_ORIGIN_ENV, PLATFORM_ORIGIN_ALIAS_ENV]
-        .into_iter()
-        .filter_map(&env)
-        .map(|value| value.trim().to_owned())
-        .find(|value| !value.is_empty())
+    for key in [PLATFORM_ORIGIN_ENV, PLATFORM_ORIGIN_ALIAS_ENV] {
+        let Some(value) = env(key) else { continue };
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let origin = if trimmed.len() == value.len() { value } else { trimmed.to_owned() };
         // The person named this hub (CMUX_PLATFORM_ORIGIN); a redirect off it is still checked.
         // Only an https origin passes: every caller refuses plain http to a remote hub, and a
         // refused origin must not stay allowed (loopback is local to the gate anyway).
-        .inspect(|origin| {
-            if origin.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://")) {
-                cmux_egress::allow_named(origin);
-            }
-        })
+        if origin.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://")) {
+            cmux_egress::allow_named(&origin);
+        }
+        return Some(origin);
+    }
+    None
 }
 
 /// [`platform_origin_from`] of this process's environment.
@@ -68,11 +71,16 @@ pub enum Backend {
 impl Backend {
     /// Reads `production`/`prod`, `staging`, `development`/`dev`.
     pub fn parse(name: &str) -> Option<Self> {
-        match name.trim().to_ascii_lowercase().as_str() {
-            "production" | "prod" => Some(Self::Production),
-            "staging" => Some(Self::Staging),
-            "development" | "dev" => Some(Self::Development),
-            _ => None,
+        let trimmed = name.trim();
+        if trimmed.eq_ignore_ascii_case("production") || trimmed.eq_ignore_ascii_case("prod") {
+            Some(Self::Production)
+        } else if trimmed.eq_ignore_ascii_case("staging") {
+            Some(Self::Staging)
+        } else if trimmed.eq_ignore_ascii_case("development") || trimmed.eq_ignore_ascii_case("dev")
+        {
+            Some(Self::Development)
+        } else {
+            None
         }
     }
 
@@ -105,18 +113,22 @@ impl Backend {
 
     /// Which backend `owner_api` is, when it is one of the three.
     pub fn of_owner_api(owner_api: &str) -> Option<Self> {
-        let origin = owner_api.trim().trim_end_matches('/');
-        [Self::Production, Self::Staging, Self::Development]
-            .into_iter()
-            .find(|b| b.owner_api() == origin)
+        match owner_api.trim().trim_end_matches('/') {
+            env::PRODUCTION_API => Some(Self::Production),
+            env::STAGING_API => Some(Self::Staging),
+            env::DEVELOPMENT_API => Some(Self::Development),
+            _ => None,
+        }
     }
 
     /// Which backend `platform_origin` is, when it is one of the three.
     pub fn of_platform(platform_origin: &str) -> Option<Self> {
-        let origin = platform_origin.trim_end_matches('/');
-        [Self::Production, Self::Staging, Self::Development]
-            .into_iter()
-            .find(|b| b.platform() == origin)
+        match platform_origin.trim_end_matches('/') {
+            env::PRODUCTION_PLATFORM => Some(Self::Production),
+            env::STAGING_PLATFORM => Some(Self::Staging),
+            env::DEVELOPMENT_PLATFORM => Some(Self::Development),
+            _ => None,
+        }
     }
 }
 

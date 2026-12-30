@@ -213,7 +213,7 @@ pub(crate) struct LossMeter {
     missing: u64,
     /// Counters the peer sent off the data path that the data path has not
     /// passed yet, with their session: skipped, not missing.
-    off_path: Vec<([u8; 4], u64)>,
+    off_path: std::collections::VecDeque<([u8; 4], u64)>,
     sample: LossSample,
     /// The carrier's routes reorder ([`crate::Underlay::reorders`]): a jump
     /// counts only the counters the window follows.
@@ -316,9 +316,9 @@ impl LossMeter {
                 continue;
             }
             if self.off_path.len() >= OFF_PATH_KEPT {
-                self.off_path.remove(0);
+                self.off_path.pop_front();
             }
-            self.off_path.push((index, counter));
+            self.off_path.push_back((index, counter));
         }
     }
 

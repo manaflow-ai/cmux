@@ -6,7 +6,7 @@ extension AgentPaneView {
     /// The pid a flicker line names for this pane's page: the WebKit WebContent process last seen at a
     /// finished load (the old host's, or the page host's ``PageWebView``), and 0 for a page that shows
     /// in Chromium, whose renderer pid the app does not know (the line then has no `pid`).
-    var flickerPid: Int32 {
+    package var flickerPid: Int32 {
         guard let page else { return knownWebContentPid }
         return page.showsChromium ? 0 : page.knownWebContentPid
     }

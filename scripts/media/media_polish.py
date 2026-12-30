@@ -48,7 +48,9 @@ Needs ffmpeg and ffprobe, nothing else. --dry-run prints the ffmpeg commands and
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import importlib.util
+from operator import sub as _sub
 import json
 import math
 import os
@@ -396,29 +398,56 @@ def band_height(lines: int, scale: int) -> int:
     return even_up(lines * FONT_ROWS * scale + max(0, lines - 1) * 3 * scale + 2 * pad)
 
 
+_COL_MASKS = tuple(1 << (FONT_COLS - 1 - c) for c in range(FONT_COLS))
+
+
 def render_band(lines: Sequence[tuple[str, tuple[int, int, int]]], width: int, height: int, scale: int,
                 background: tuple[int, int, int]) -> bytes:
     """A width x height binary PPM (P6): each (text, color) line left-aligned in the bitmap font."""
     pad = 3 * scale
-    pixels = bytearray(bytes(background) * (width * height))
+    stride = width * 3
+    pixels = bytearray((bytes(background) * width) * height)
     max_chars = max(0, (width - 2 * pad + scale) // (6 * scale))
+    col_masks = _COL_MASKS
+    span_bytes = 3 * scale
     for line_index, (text, color) in enumerate(lines):
         top = pad + line_index * (FONT_ROWS + 3) * scale
-        for char_index, char in enumerate(fit_text(text, max_chars)):
-            left = pad + char_index * 6 * scale
-            for row, bits in enumerate(glyph(char)):
+        if top >= height:
+            continue
+        fitted = fit_text(text, max_chars)
+        if not fitted:
+            continue
+        fg_px = bytes(color)
+        fg_span = fg_px * scale
+        glyphs = [glyph(ch) for ch in fitted]
+        for row in range(FONT_ROWS):
+            y0 = top + row * scale
+            if y0 >= height:
+                break
+            y_end = height if y0 + scale > height else y0 + scale
+            row_base = y0 * stride
+            for char_index, g in enumerate(glyphs):
+                bits = g[row]
+                if not bits:
+                    continue
+                left = pad + char_index * 6 * scale
                 for col in range(FONT_COLS):
-                    if not bits & (1 << (FONT_COLS - 1 - col)):
+                    if not (bits & col_masks[col]):
                         continue
-                    for dy in range(scale):
-                        y = top + row * scale + dy
-                        if y >= height:
-                            continue
-                        for dx in range(scale):
-                            x = left + col * scale + dx
-                            if x < width:
-                                offset = (y * width + x) * 3
-                                pixels[offset:offset + 3] = bytes(color)
+                    x0 = left + col * scale
+                    if x0 >= width:
+                        break
+                    x1 = width if x0 + scale > width else x0 + scale
+                    off = row_base + x0 * 3
+                    if x1 - x0 == scale:
+                        pixels[off:off + span_bytes] = fg_span
+                    else:
+                        pixels[off:off + (x1 - x0) * 3] = fg_px * (x1 - x0)
+            if y_end - y0 > 1:
+                row_slice = pixels[row_base:row_base + stride]
+                for y in range(y0 + 1, y_end):
+                    dst = y * stride
+                    pixels[dst:dst + stride] = row_slice
     return f"P6\n{width} {height}\n255\n".encode() + bytes(pixels)
 
 
@@ -543,8 +572,12 @@ class Context:
         print(f"wrote {path}", file=self.out)
 
 
+_SHELL_SAFE_RE = re.compile(r"[\w@%+=:,./-]+")
+_SANITIZE_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
 def shell_quote(part: str) -> str:
-    return part if re.fullmatch(r"[\w@%+=:,./-]+", part) else "'" + part.replace("'", "'\\''") + "'"
+    return part if _SHELL_SAFE_RE.fullmatch(part) else "'" + part.replace("'", "'\\''") + "'"
 
 
 def private_path(path: Path) -> str:
@@ -596,7 +629,7 @@ def prepare_out(out: Path, sources: Sequence[Path], ctx: Context) -> None:
 
 
 def sanitize(name: str) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-.")
+    cleaned = _SANITIZE_RE.sub("-", name).strip("-.")
     return cleaned or "input"
 
 
@@ -663,7 +696,11 @@ def default_labels(paths: Sequence[Path], given: Sequence[str] | None) -> list[s
 
 
 def load_inputs(paths: Sequence[Path], ctx: Context) -> list[Media]:
-    inputs = [probe(path, ctx.run) for path in paths]
+    if len(paths) > 1 and ctx.run is subprocess.run:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(paths))) as pool:
+            inputs = list(pool.map(lambda p: probe(p, ctx.run), paths))
+    else:
+        inputs = [probe(path, ctx.run) for path in paths]
     kinds = {media.kind for media in inputs}
     if len(kinds) > 1:
         raise PolishError("mix of screenshots and clips; pair or grid stills with stills and clips with clips")
@@ -695,14 +732,27 @@ def cmd_pair(args: argparse.Namespace, ctx: Context) -> int:
                                      scales=scales, even=kind == "video")
     suffix = ".png" if kind == "image" else ".mp4"
     background = "0x" + "".join(f"{c:02x}" for c in hex_color(args.background))
+    outputs = [args.out_dir / f"{sanitize(label)}{suffix}" for label in labels]
+    seen_outputs: set[Path] = set()
+    duplicates = set()
+    for out in outputs:
+        resolved = out.resolve()
+        if resolved in seen_outputs:
+            duplicates.add(out.name)
+        seen_outputs.add(resolved)
+    if duplicates:
+        raise PolishError(f"labels resolve to the same output: {', '.join(sorted(duplicates))}; use distinct --label values")
     if not ctx.dry_run:
         args.out_dir.mkdir(parents=True, exist_ok=True)
-    for index, (media, label, placement) in enumerate(zip(inputs, labels, placements)):
-        out = args.out_dir / f"{sanitize(label)}{suffix}"
+    jobs = []
+    for index, (media, label, placement, out) in enumerate(zip(inputs, labels, placements, outputs)):
         prepare_out(out, paths, ctx)
         chain = place_filter(0, (media.w, media.h), placement, canvas, background, "v")
-        ctx.ffmpeg(ffmpeg(["-i", str(media.path), "-filter_complex", chain, "-map", "[v]",
-                           *encode_args(kind, out)]))
+        argv = ffmpeg(["-i", str(media.path), "-filter_complex", chain, "-map", "[v]", *encode_args(kind, out)])
+        jobs.append((index, media, label, placement, out, argv))
+
+    def write_pair_sidecar(job) -> None:
+        index, media, label, placement, out, _ = job
         ctx.write_json(sidecar_path(out), sidecar(
             args, command="pair", source=private_path(media.path), dims=canvas,
             scale=tidy(scales[index]) if scales else None, labels=[label],
@@ -710,6 +760,25 @@ def cmd_pair(args: argparse.Namespace, ctx: Context) -> int:
                    "placed": {"x": placement.x, "y": placement.y, "w": placement.w, "h": placement.h},
                    "source_dims": {"w": media.w, "h": media.h},
                    "pair": [private_path(path) for path in paths]}))
+
+    if not ctx.dry_run and len(jobs) > 1 and ctx.run is subprocess.run:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(jobs))) as pool:
+            futures = [pool.submit(ctx.ffmpeg, job[5]) for job in jobs]
+            first_error = None
+            for job, future in zip(jobs, futures):
+                try:
+                    future.result()
+                except Exception as error:
+                    if first_error is None:
+                        first_error = error
+                else:
+                    write_pair_sidecar(job)
+        if first_error is not None:
+            raise first_error
+    else:
+        for job in jobs:
+            ctx.ffmpeg(job[5])
+            write_pair_sidecar(job)
     return 0
 
 
@@ -830,9 +899,17 @@ def cmd_trim(args: argparse.Namespace, ctx: Context) -> int:
                        "-vf", even, *VIDEO_ENCODE, str(args.out)]))
     fps = args.fps or media.fps or 30.0
     at = window.event_start if args.poster_at == "start" else max(window.event_start, window.event_end - 1 / fps)
-    ctx.ffmpeg(ffmpeg(["-ss", f"{at:.3f}", "-i", str(args.source), "-vf", even,
-                       "-frames:v", "1", "-update", "1", str(poster)]))
-    make_gif(args.out, gif, min(args.gif_width, GIF_MAX_WIDTH), ctx)
+    poster_argv = ffmpeg(["-ss", f"{at:.3f}", "-i", str(args.source), "-vf", even,
+                          "-frames:v", "1", "-update", "1", str(poster)])
+    if not ctx.dry_run and ctx.run is subprocess.run:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            f_poster = pool.submit(ctx.ffmpeg, poster_argv)
+            f_gif = pool.submit(make_gif, args.out, gif, min(args.gif_width, GIF_MAX_WIDTH), ctx)
+            f_poster.result()
+            f_gif.result()
+    else:
+        ctx.ffmpeg(poster_argv)
+        make_gif(args.out, gif, min(args.gif_width, GIF_MAX_WIDTH), ctx)
     dims = (media.w - media.w % 2, media.h - media.h % 2)
     gif_dims = dims if args.dry_run else probe_dims(gif, ctx, dims)
     frames = args.window_frames
@@ -908,13 +985,36 @@ def gray_frames(media: Media, size: tuple[int, int], fps: float, ctx: Context) -
 
 
 def changed_fraction(a: bytes, b: bytes, threshold: int) -> float:
-    if not a:
+    n = len(a)
+    if not n:
         return 0.0
-    return sum(1 for x, y in zip(a, b) if abs(x - y) > threshold) / len(a)
+    if a == b:
+        return 0.0
+    m = len(b)
+    if m < n:
+        a = a[:m]
+    elif m > n:
+        b = b[:n]
+        m = n
+    diff = 0
+    neg_t = -threshold
+    sub = _sub
+    for start in range(0, m, 512):
+        end = start + 512
+        ac = a[start:end]
+        bc = b[start:end]
+        if ac == bc:
+            continue
+        for d in map(sub, ac, bc):
+            if d > threshold or d < neg_t:
+                diff += 1
+    return diff / n
 
 
 def cut_frames(frames: Sequence[bytes], threshold: int, cut_fraction: float) -> set[int]:
     """Frames at a whole-picture change (first paint, a cut) and the two frames either side of it."""
+    if cut_fraction > 1.0 or len(frames) < 2:
+        return set()
     cuts = {i for i in range(1, len(frames)) if changed_fraction(frames[i - 1], frames[i], threshold) >= cut_fraction}
     return {j for i in cuts for j in range(i - 2, i + 3)}
 
@@ -927,7 +1027,19 @@ def divergence(before: Sequence[bytes], after: Sequence[bytes], *, threshold: in
     the first paint, a page load) within two frames of each other, those frames are not compared: the arms
     painting a frame apart is not the difference under test. A whole-picture change in one clip only counts."""
     fractions = [changed_fraction(a, b, threshold) for a, b in zip(before, after)]
-    skip = cut_frames(before, threshold, cut_fraction) & cut_frames(after, threshold, cut_fraction)
+    if cut_fraction <= 1.0 and len(before) >= 2 and len(after) >= 2:
+        raw_cuts_b = [i for i in range(1, len(before))
+                      if changed_fraction(before[i - 1], before[i], threshold) >= cut_fraction]
+        if raw_cuts_b:
+            skip_b = {j for i in raw_cuts_b for j in range(i - 2, i + 3)}
+            n_after = len(after)
+            candidates = {i + d for i in raw_cuts_b for d in (-4, -3, -2, -1, 0, 1, 2, 3, 4) if 1 <= i + d < n_after}
+            raw_cuts_a = [i for i in candidates if changed_fraction(after[i - 1], after[i], threshold) >= cut_fraction]
+            skip = skip_b & {j for i in raw_cuts_a for j in range(i - 2, i + 3)} if raw_cuts_a else set()
+        else:
+            skip = set()
+    else:
+        skip = set()
     differing = [i for i, value in enumerate(fractions) if value >= min_fraction and i not in skip]
     if not differing:
         return None
@@ -969,9 +1081,30 @@ def sbs_window(diverge_start: float, diverge_end: float, duration: float, *, pad
                      round(used_pad, 3), capped)
 
 
+def sbs_divergence(before: Media, after: Media, size: tuple[int, int], fps: float, ctx: Context, *,
+                   threshold: int, min_fraction: float, cut_fraction: float):
+    """Decode and compare here so the full-frame lists and their futures die before output encoding begins."""
+    if ctx.run is subprocess.run:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            fb = pool.submit(gray_frames, before, size, fps, ctx)
+            fa = pool.submit(gray_frames, after, size, fps, ctx)
+            before_frames, after_frames = fb.result(), fa.result()
+    else:
+        before_frames = gray_frames(before, size, fps, ctx)
+        after_frames = gray_frames(after, size, fps, ctx)
+    return divergence(before_frames, after_frames, threshold=threshold, min_fraction=min_fraction,
+                      cut_fraction=cut_fraction)
+
+
 def cmd_sbs(args: argparse.Namespace, ctx: Context) -> int:
     paths = [args.before, args.after]
-    before, after = (probe(path, ctx.run) for path in paths)
+    if ctx.run is subprocess.run:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            f_b = pool.submit(probe, args.before, ctx.run)
+            f_a = pool.submit(probe, args.after, ctx.run)
+            before, after = f_b.result(), f_a.result()
+    else:
+        before, after = (probe(path, ctx.run) for path in paths)
     for media in (before, after):
         if media.kind != "video" or media.path.suffix.lower() == ".gif":
             raise PolishError(f"{media.path.name}: sbs takes two clips (mp4, mov, webm)")
@@ -985,9 +1118,8 @@ def cmd_sbs(args: argparse.Namespace, ctx: Context) -> int:
     if duration <= 0:
         raise PolishError("ffprobe gave no duration for one of the clips")
     size = analysis_size(before, args.analysis_width)
-    found = divergence(gray_frames(before, size, args.analysis_fps, ctx),
-                       gray_frames(after, size, args.analysis_fps, ctx),
-                       threshold=args.threshold, min_fraction=args.min_fraction, cut_fraction=args.cut_fraction)
+    found = sbs_divergence(before, after, size, args.analysis_fps, ctx, threshold=args.threshold,
+                           min_fraction=args.min_fraction, cut_fraction=args.cut_fraction)
     if found is None:
         raise PolishError(
             f"{before.path.name} and {after.path.name} never differ (no frame with >= {args.min_fraction:g} of "
@@ -1028,9 +1160,17 @@ def cmd_sbs(args: argparse.Namespace, ctx: Context) -> int:
     gif = args.out.with_suffix(".gif")
     poster = args.out.with_suffix(".poster.png")
     poster_at = max(0.0, min(length, window.diverge_end - window.start) - 0.1)
-    ctx.ffmpeg(ffmpeg(["-ss", f"{poster_at:.3f}", "-i", str(args.out), "-frames:v", "1", "-update", "1",
-                       str(poster)]))
-    make_gif(args.out, gif, GIF_MAX_WIDTH, ctx)
+    poster_argv = ffmpeg(["-ss", f"{poster_at:.3f}", "-i", str(args.out), "-frames:v", "1", "-update", "1",
+                          str(poster)])
+    if not ctx.dry_run and ctx.run is subprocess.run:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            f_poster = pool.submit(ctx.ffmpeg, poster_argv)
+            f_gif = pool.submit(make_gif, args.out, gif, GIF_MAX_WIDTH, ctx)
+            f_poster.result()
+            f_gif.result()
+    else:
+        ctx.ffmpeg(poster_argv)
+        make_gif(args.out, gif, GIF_MAX_WIDTH, ctx)
     dims = (2 * canvas[0] + 3 * gap, canvas[1] + band + 2 * gap)
     gif_dims = dims if args.dry_run else probe_dims(gif, ctx, dims)
     trim = {"start": window.start, "end": window.end, "diverge_start": window.diverge_start,
@@ -1281,3 +1421,4 @@ def main(argv: Sequence[str] | None = None, runner: Runner | None = None, out=No
 
 if __name__ == "__main__":
     sys.exit(main())
+

@@ -271,3 +271,98 @@ fn fuzz_regressions_replay() {
         assert!(outcome.is_ok(), "fuzz regression {} diverges", path.display());
     }
 }
+
+/// Naive reference oracle for `might_contain` to verify the LUT/chunked fast path bit-for-bit.
+fn might_contain_reference(text: &[u8]) -> bool {
+    let mut line_start = true;
+    let mut indent = 0u32;
+    for &b in text {
+        if b == 10 || b == 13 {
+            line_start = true;
+            indent = 0;
+            continue;
+        }
+        if line_start && (b == 32 || b == 9) {
+            indent = indent.saturating_add(if b == 9 { 4 } else { 1 });
+            if indent >= 4 {
+                return true;
+            }
+            continue;
+        }
+        match b {
+            b'*' | b'_' | b'`' | b'~' | b'|' | b'[' | b'\\' | b'&' | b'<' => return true,
+            b'#' | b'>' | b'+' | b'-' | b'=' | b'0'..=b'9' if line_start => return true,
+            _ => {}
+        }
+        line_start = false;
+    }
+    false
+}
+
+#[test]
+fn byte_native_edge_cases_and_encode_exact_sizing() {
+    let cases = [
+        "*`\n`_",
+        "``````a``\n``\\",
+        "\r\nwww.a.b",
+        "> a\nwww.a.b~",
+        "\r\n<a@b.co>\n\r",
+        "| |\n|---|\n| a |",
+        "|\n---|",
+        "- [x] émoji 👍🏽\n- [ ] plain\n- [X]",
+        "\tcode\n \tindented\n>\tquoted",
+        "`` \u{0301} `` and ` a ` and `  `",
+        "snake_case_identifier *unmatched and **bold** and ~~strike~~",
+        "`[``*](x)````*`````",
+        "a@b.co",
+        "x_ya@b.co*",
+        "`http://x.y/p_qa@b.co",
+        "<http://x.y/p_q\r\n> ",
+    ];
+    for text in cases {
+        assert_same(text);
+        let doc = crate::parse(text, &crate::DefaultPolicy);
+        let ref_doc = crate::reference::parse(text, &crate::DefaultPolicy);
+        assert_eq!(doc, ref_doc, "doc mismatch on {text:?}");
+        let enc = crate::encode::document(&doc);
+        let ref_enc = crate::encode::document(&ref_doc);
+        assert_eq!(enc, ref_enc, "encoded bytes mismatch on {text:?}");
+        assert_eq!(enc.len(), enc.capacity(), "encode::document must pre-size exact capacity");
+        let blk_enc = crate::encode::blocks(&doc.blocks);
+        assert_eq!(
+            blk_enc.len(),
+            blk_enc.capacity(),
+            "encode::blocks must pre-size exact capacity"
+        );
+    }
+}
+
+#[test]
+fn bench_corpus_matches_reference_bit_exact() {
+    let mut reply = String::new();
+    for i in 0..8 {
+        reply.push_str(&format!("## Step {i}: what changed\n\n"));
+        reply.push_str("The daemon now keeps **one** buffer per session and writes it with a single `write_all`, so a burst of updates costs one syscall instead of one per line. See [the PR](https://github.com/manaflow-ai/cmux/pull/1) for the numbers.\n\n");
+        reply.push_str("- first item with `inline code` and *emphasis*\n- second item, a longer one that wraps past eighty columns of text in the pane\n- third\n\n");
+        reply.push_str("```rust\nfn main() {\n    let mut out = Vec::new();\n    for line in text.lines() {\n        out.push(line.to_owned());\n    }\n}\n```\n\n");
+        reply.push_str("| stage | before | after |\n|---|---:|---:|\n| send | 1.2 ms | 0.8 ms |\n| render | 3.4 ms | 2.1 ms |\n\n");
+    }
+    let worst_openers = "*a".repeat(256);
+    let worst_partial = "**a* ".repeat(128);
+    let worst_ticks: String = (1..=80).map(|k| "`".repeat(k) + "x").collect();
+    for sample in
+        [reply.as_str(), worst_openers.as_str(), worst_partial.as_str(), worst_ticks.as_str()]
+    {
+        let doc = crate::parse(sample, &crate::DefaultPolicy);
+        let ref_doc = crate::reference::parse(sample, &crate::DefaultPolicy);
+        assert_eq!(doc, ref_doc);
+        assert_eq!(crate::encode::document(&doc), crate::encode::document(&ref_doc));
+    }
+}
+
+proptest! {
+    #[test]
+    fn might_contain_matches_naive_oracle(bytes in proptest::collection::vec(any::<u8>(), 0..128)) {
+        prop_assert_eq!(crate::might_contain(&bytes), might_contain_reference(&bytes));
+    }
+}

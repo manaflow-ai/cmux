@@ -22,25 +22,33 @@ struct TabCellTitleTruncationTests {
         #expect(geometry.layerWidth(marquee: true) == 160)
     }
 
+    /// `cell` as wide as leaves its title `room` beside its marks. What the marks take is measured, not summed from
+    /// the metrics: a closable tab's status holds the x's slot, which is wider than the dot in it.
+    private func give(_ cell: TabCell, titleRoom room: CGFloat, height: CGFloat) throws {
+        let wide: CGFloat = 200
+        cell.frame = CGRect(x: 0, y: 0, width: wide, height: height)
+        let shown = try #require(cell.titleFade.geometry).visibleWidth
+        cell.frame = CGRect(x: 0, y: 0, width: wide - shown + room, height: height)
+        try #require(abs(try #require(cell.titleFade.geometry).visibleWidth - room) < 0.01, "the title has the room this test is about")
+    }
+
     @Test func hidesAStatusClippedSliverButKeepsARealShortTitle() throws {
         var metrics = TabStripMetrics.standard
         metrics.crowdedMarks = .trailing
         let longTitle = TabItem(id: TabID("long"), title: "A long tab title", icon: .icon(.browser), status: .success)
         let shortTitle = TabItem(id: TabID("short"), title: "A", icon: .icon(.browser), status: .success)
         let threshold = max(metrics.titleMinVisibleWidth, ceil(Typography.tabTitle.pointSize * 0.55 * 3))
-        let titleX = metrics.contentLeadingInset + metrics.iconSize + metrics.iconTitleSpacing
-        let width = 2 * metrics.tabBackgroundInset + titleX + metrics.contentTrailingInset + metrics.badgeSize + Metrics.space2 + threshold - 1
 
         let clipped = TabCell(item: longTitle)
         clipped.metrics = metrics
-        clipped.frame = CGRect(x: 0, y: 0, width: width, height: metrics.tabHeight)
+        try give(clipped, titleRoom: threshold - 1, height: metrics.tabHeight)
         #expect(clipped.visibility.showsTitle)
         #expect((try #require(clipped.titleFade.geometry).visibleWidth) < threshold)
         #expect(clipped.titleLayer.opacity == 0, "a status should not leave a one- or two-character title sliver")
 
         let short = TabCell(item: shortTitle)
         short.metrics = metrics
-        short.frame = CGRect(x: 0, y: 0, width: width, height: metrics.tabHeight)
+        try give(short, titleRoom: threshold - 1, height: metrics.tabHeight)
         #expect(short.visibility.showsTitle)
         #expect(short.titleLayer.opacity == 1, "a title shorter than the hide threshold should remain visible")
     }

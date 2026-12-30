@@ -2475,7 +2475,7 @@ struct ShimmerText: View {
         Text(text)
             .foregroundStyle(theme.colors.label2)
             .overlay {
-                if !reduceMotion {
+                if !reduceMotion, !CmuxSpinnerLayer.holdsStill {
                     ShimmerHighlight(text: text)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
@@ -2550,7 +2550,12 @@ final class ShimmerHighlightView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil { startSweep() }
+        if window != nil {
+            startSweep()
+        } else {
+            band.removeAnimation(forKey: "sweep")
+            sweptSize = .zero
+        }
     }
 
     @objc private func restartSweep() { startSweep() }

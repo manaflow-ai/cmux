@@ -9,47 +9,80 @@ const MAX_DISMISSED = 200;
 /// Told on each dismissal on this page: the transcript's recap pass reads the list again
 /// (App.tsx, useSyncExternalStore over `dismissedRecapKeys`).
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 const NONE: readonly string[] = [];
 
 export function subscribeRecapDismissed(listener: () => void): () => void {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
-/// The last list read, by the text it was read from: a transcript reads it on each change.
-let cache: { raw: string; keys: string[] } | undefined;
+type RecapCache = { raw: string; keys: readonly string[]; set: ReadonlySet<string> };
+const EMPTY_CACHE: RecapCache = { raw: "[]", keys: NONE, set: new Set() };
 
-function read(): readonly string[] {
+/// The last list read, by the text it was read from: a transcript reads it on each change.
+let cache: RecapCache | undefined;
+
+function readEntry(): RecapCache {
   try {
     const raw = globalThis.localStorage?.getItem(DISMISSED) ?? "[]";
-    if (cache?.raw === raw) return cache.keys;
+    if (cache?.raw === raw) return cache;
     const value: unknown = JSON.parse(raw);
-    const keys = Array.isArray(value) ? value.filter((key): key is string => typeof key === "string") : [];
-    cache = { raw, keys };
-    return keys;
+    let keys: readonly string[] = NONE;
+    if (Array.isArray(value) && value.length > 0) {
+      const parsedKeys: string[] = [];
+      for (let i = 0; i < value.length; i += 1) {
+        const key = value[i];
+        if (typeof key === "string") parsedKeys.push(key);
+      }
+      if (parsedKeys.length > 0) keys = parsedKeys;
+    }
+    cache = { raw, keys, set: new Set(keys) };
+    return cache;
   } catch {
-    return NONE;
+    return EMPTY_CACHE;
   }
 }
 
 /// Every recap key dismissed on this device (`chat:seq`), oldest first: the same array until the
 /// list changes, so it is a useSyncExternalStore snapshot.
 export function dismissedRecapKeys(): readonly string[] {
-  return read();
+  return readEntry().keys;
 }
 
 export function recapDismissed(key: string): boolean {
-  return read().includes(key);
+  return readEntry().set.has(key);
 }
 
 export function rememberRecapDismissed(key: string): void {
+  const existing = readEntry().keys;
+  if (existing.length > 0 && existing[existing.length - 1] === key) return;
+  const filtered: string[] = [];
+  for (let i = 0; i < existing.length; i += 1) {
+    const other = existing[i]!;
+    if (other !== key) filtered.push(other);
+  }
+  filtered.push(key);
+  const next = filtered.length > MAX_DISMISSED ? filtered.slice(filtered.length - MAX_DISMISSED) : filtered;
   try {
-    const kept = read().filter((other) => other !== key);
-    globalThis.localStorage?.setItem(DISMISSED, JSON.stringify([...kept, key].slice(-MAX_DISMISSED)));
+    const store = globalThis.localStorage;
+    const raw = JSON.stringify(next);
+    if (store && store.getItem(DISMISSED) !== raw) store.setItem(DISMISSED, raw);
+    cache = { raw: store ? raw : "[]", keys: next, set: new Set(next) };
   } catch {
     // Storage refused: the recap is gone from this page only (the list read keeps it until the
     // stored text changes).
-    cache = { raw: cache?.raw ?? "[]", keys: [...read().filter((other) => other !== key), key] };
+    cache = { raw: cache?.raw ?? "[]", keys: next, set: new Set(next) };
   }
-  for (const listener of [...listeners]) listener();
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    const snap: (() => void)[] = [];
+    for (const listener of listeners) snap.push(listener);
+    listenersSnapshot = snap;
+  }
+  const snap = listenersSnapshot;
+  for (let i = 0; i < snap.length; i += 1) snap[i]!();
 }

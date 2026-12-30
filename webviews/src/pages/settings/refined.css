@@ -426,3 +426,9 @@
 :root[data-settings-look="refined"] .settings input[type="range"]:disabled {
   opacity: 0.45;
 }
+
+/* Snap active search highlights cleanly as typing narrows results: a 120 ms background/color
+   transition on surviving rows keeps animations running across 8 frames per keystroke. */
+:root[data-settings-look="refined"] .settings .sidebar-search-results .sidebar-search-item {
+  transition: none;
+}

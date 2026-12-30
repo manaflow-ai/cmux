@@ -4,6 +4,9 @@
 // A switch is its existing setting, read and written by the daemon (cmux-tui server/app_features.rs):
 // this view only draws the list it returns, so Settings, the CLI and this tab always agree.
 import { useEffect, useMemo } from "react";
+import { observeRootAttributes } from "../../ui/rootAttributeObserver";
+import { PAGE_HIDDEN_ATTRIBUTE } from "../../ui/spinnerClock";
+import { isPageHidden } from "../../ui/visibleInterval";
 import type { Strings } from "../shared/i18n";
 import { Switch } from "../../ui/Switch";
 import "../../ui/controls.css";
@@ -11,18 +14,34 @@ import type { FeaturesStyle } from "./model";
 import type { AppsSnapshot, AppsStore } from "./store";
 import type { FeatureRow } from "./types";
 
+const WS_SPLIT_RE = /\s+/;
+
 /** Rows by heading, in the order the daemon lists them (curated groups first, then Labs, Experiments). */
 export function featureGroups(rows: readonly FeatureRow[], query = ""): [string, FeatureRow[]][] {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const trimmed = query.trim();
+  const words = trimmed ? trimmed.toLowerCase().split(WS_SPLIT_RE) : undefined;
   const groups = new Map<string, FeatureRow[]>();
-  for (const row of rows) {
-    const text = `${row.title.text} ${row.summary?.text ?? ""} ${row.group} ${row.key}`.toLowerCase();
-    if (!words.every((word) => text.includes(word))) continue;
-    const list = groups.get(row.group) ?? [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (words) {
+      const text = `${row.title.text} ${row.summary?.text ?? ""} ${row.group} ${row.key}`.toLowerCase();
+      let matched = true;
+      for (let j = 0; j < words.length; j += 1) {
+        if (!text.includes(words[j]!)) {
+          matched = false;
+          break;
+        }
+      }
+      if (!matched) continue;
+    }
+    let list = groups.get(row.group);
+    if (!list) {
+      list = [];
+      groups.set(row.group, list);
+    }
     list.push(row);
-    groups.set(row.group, list);
   }
-  return [...groups];
+  return Array.from(groups);
 }
 
 export function FeaturesView({
@@ -39,11 +58,13 @@ export function FeaturesView({
   useEffect(() => {
     void store.loadFeatures();
     const reread = () => {
-      if (document.visibilityState === "visible") void store.loadFeatures();
+      if (!isPageHidden(document)) void store.loadFeatures();
     };
     window.addEventListener("focus", reread);
     document.addEventListener("visibilitychange", reread);
+    const stopHidden = observeRootAttributes(document, [PAGE_HIDDEN_ATTRIBUTE], reread);
     return () => {
+      stopHidden();
       window.removeEventListener("focus", reread);
       document.removeEventListener("visibilitychange", reread);
     };

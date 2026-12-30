@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import type { DiffFindController } from "./useDiffFind";
 
 export type FindKeyboardBridge = {
@@ -12,7 +13,7 @@ export type FindKeyboardBridge = {
  * bridge, so this listener mostly serves Cmd+G/Shift+Cmd+G (which cmux
  * routes into web content first) and any non-embedded (plain browser)
  * serving of the diff viewer. Cmd+Shift+F is left alone: that is cmux's
- * find-in-directory shortcut.
+ * find-in-directory shortcut. Hibernates while the page is hidden.
  */
 export function useFindKeyboard(
   dispatch: React.Dispatch<{ type: "request-find" }>,
@@ -20,9 +21,12 @@ export function useFindKeyboard(
 ): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      const meta = event.metaKey || event.ctrlKey;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) {
+        return;
+      }
+      const primary = event.metaKey !== event.ctrlKey;
       const key = event.key.toLowerCase();
-      if (meta && !event.shiftKey && !event.altKey && key === "f") {
+      if (primary && !event.shiftKey && !event.altKey && key === "f") {
         event.preventDefault();
         dispatch({ type: "request-find" });
         return;
@@ -31,7 +35,7 @@ export function useFindKeyboard(
       if (!bridge.open) {
         return;
       }
-      if (meta && !event.altKey && key === "g") {
+      if (primary && !event.altKey && key === "g") {
         event.preventDefault();
         if (event.shiftKey) {
           bridge.controller.goToPrevious();
@@ -40,16 +44,35 @@ export function useFindKeyboard(
         }
         return;
       }
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
         // Only close when the key belongs to the viewer or the find bar;
         // other overlays (file search, options menu) own their own Escape.
         const target = event.target;
         if (target instanceof Element && target.closest("#viewer, #diff-find-bar") != null) {
+          event.preventDefault();
           bridge.controller.closeFind();
         }
       }
     };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      attached = true;
+      document.addEventListener("keydown", onKeyDown);
+    };
+    const detach = () => {
+      if (!attached) return;
+      attached = false;
+      document.removeEventListener("keydown", onKeyDown);
+    };
+    if (!isPageHidden()) attach();
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) detach();
+      else attach();
+    });
+    return () => {
+      stopVisibility();
+      detach();
+    };
   }, [dispatch, bridgeRef]);
 }

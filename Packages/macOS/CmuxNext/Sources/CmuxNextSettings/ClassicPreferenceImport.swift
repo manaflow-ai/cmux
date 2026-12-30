@@ -1,4 +1,3 @@
-import CmuxNextCompat
 public import Foundation
 
 /// Classic cmux settings its Settings window kept only in its preferences
@@ -50,19 +49,17 @@ extension SettingsController {
         async throws -> Bool {
         let done = marker.stringArray(forKey: ClassicPreferenceImport.importedKey) ?? []
         guard try ClassicPreferenceImport.pendingKeys(done: done) != nil else { return false }
-        // A DEV build never derives its settings from another build's preferences (BuildStatePaths): its own only.
-        let others = BuildIdentity(bundleID: bundleIdentifier, bundledTag: nil).isolatesSharedState ? []
-            : ClassicShortcutImport.domains.filter { $0 != bundleIdentifier }.compactMap { UserDefaults(suiteName: $0) }
-        return try await importClassicPreferences(from: [marker] + others, marker: marker)
+        return try await importClassicPreferences(from: [marker] + UserDefaults.otherClassicChannels(bundleIdentifier: bundleIdentifier), marker: marker)
     }
 
     /// Writes each classic preference Rust's table names to `cmux.json` from
-    /// the first of `sources` that holds one, once per key (`marker` records
-    /// it). A value `cmux.json` already has wins, and a value equal to next's
-    /// default isn't written. Returns whether it wrote.
+    /// the first of `sources` that holds one, once per key (`marker` records it, and
+    /// ``ClassicImportRecord`` for every channel). A value `cmux.json` already has wins,
+    /// and a value equal to next's default isn't written. Returns whether it wrote.
     @discardableResult
     public func importClassicPreferences(from sources: [UserDefaults], marker: UserDefaults) async throws -> Bool {
-        let done = marker.stringArray(forKey: ClassicPreferenceImport.importedKey) ?? []
+        let ledger = ClassicImportLedger(self, marker: marker, channels: sources)
+        let done = (try await ledger.record()?.keys[.preferences] ?? []).sorted()
         guard let keys = try ClassicPreferenceImport.pendingKeys(done: done) else { return false }
         let root = try await file.value(at: []) ?? .object([:])
         let reply = try SettingsRust.call("import.classic_preferences", .object([
@@ -74,9 +71,10 @@ extension SettingsController {
             guard let value = edit["value"] else { return nil }
             return ((edit["path"]?.arrayValue ?? []).compactMap(\.stringValue), value)
         }
-        let applied = edits.isEmpty ? [] : try await file.setUnset(edits)
-        if !applied.isEmpty { await reloadAfterWrite() }
-        marker.set((reply["done"]?.arrayValue ?? []).compactMap(\.stringValue), forKey: ClassicPreferenceImport.importedKey)
-        return !applied.isEmpty
+        let wrote = try await ledger.write(edits, as: .preferences)
+        let imported = (reply["done"]?.arrayValue ?? []).compactMap(\.stringValue)
+        try await ledger.add([.preferences: Set(imported)])
+        marker.set(imported, forKey: ClassicPreferenceImport.importedKey)
+        return wrote
     }
 }

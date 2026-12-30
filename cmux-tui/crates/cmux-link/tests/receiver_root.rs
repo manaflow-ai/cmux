@@ -55,16 +55,13 @@ mod linux {
             let daemon = cmux_link::root_bootstrap::Daemon::from_stdin()
                 .unwrap()
                 .expect("the spawner discarded its private root channel");
-            let probe = Command::new(std::env::current_exe().unwrap())
-                .args(["--ignored", "--exact", "linux::receiver_root_fixture"])
-                .env_clear()
-                .env(FIXTURE, "fd_probe")
-                .stdin(Stdio::inherit())
-                .stdout(Stdio::null())
-                .stderr(Stdio::inherit())
-                .status()
-                .unwrap();
-            assert!(probe.success());
+            cmux_unix_socket::runs_one_test(
+                Command::new(std::env::current_exe().unwrap())
+                    .args(["--ignored", "--exact", "linux::receiver_root_fixture"])
+                    .env_clear()
+                    .env(FIXTURE, "fd_probe")
+                    .stdin(Stdio::inherit()),
+            );
             daemon.wait().unwrap();
             return;
         }

@@ -5,6 +5,10 @@ use crate::{Color, Style};
 const TEXT: u8 = 1;
 
 pub(super) fn put(out: &mut Vec<u8>, mut value: u64) {
+    if value < 0x80 {
+        out.push(value as u8);
+        return;
+    }
     loop {
         let byte = (value & 0x7f) as u8;
         value >>= 7;
@@ -25,8 +29,8 @@ pub(super) fn put_shift(out: &mut Vec<u8>, shift: i16) {
 fn put_color(out: &mut Vec<u8>, color: Color) {
     match color {
         Color::Default => out.push(0),
-        Color::Palette(index) => out.extend([1, index]),
-        Color::Rgb(r, g, b) => out.extend([2, r, g, b]),
+        Color::Palette(index) => out.extend_from_slice(&[1, index]),
+        Color::Rgb(r, g, b) => out.extend_from_slice(&[2, r, g, b]),
     }
 }
 
@@ -84,8 +88,12 @@ impl<'a> Reader<'a> {
     /// The tenth byte holds bit 63 alone: anything more (a higher bit, or an eleventh byte) is a
     /// value past 64 bits, which the shift would drop and read as a smaller one.
     pub(super) fn varint(&mut self) -> Option<u64> {
-        let mut value = 0u64;
-        let mut shift = 0;
+        let first = self.byte()?;
+        if first < 0x80 {
+            return Some(u64::from(first));
+        }
+        let mut value = u64::from(first & 0x7f);
+        let mut shift = 7;
         loop {
             let byte = self.byte()?;
             if shift == 63 && byte > 1 {
@@ -121,15 +129,21 @@ impl<'a> Reader<'a> {
         Some(Style { fg: self.color()?, bg: self.color()?, attrs: self.u16()? })
     }
 
-    pub(super) fn text(&mut self, empty: u8) -> Option<String> {
-        Some(match self.byte()? {
-            byte @ 0x20..=0x7e => char::from(byte).to_string(),
-            byte if byte == empty => String::new(),
+    /// Zero-allocation cell text decode borrowing directly from the wire buffer.
+    pub(super) fn text_slice(&mut self, empty: u8) -> Option<&'a str> {
+        let start = self.pos;
+        match self.byte()? {
+            0x20..=0x7e => std::str::from_utf8(self.bytes.get(start..start + 1)?).ok(),
+            byte if byte == empty => Some(""),
             TEXT => {
                 let len = usize::try_from(self.varint()?).ok()?;
-                String::from_utf8(self.take(len)?.to_vec()).ok()?
+                std::str::from_utf8(self.take(len)?).ok()
             }
-            _ => return None,
-        })
+            _ => None,
+        }
+    }
+
+    pub(super) fn text(&mut self, empty: u8) -> Option<String> {
+        self.text_slice(empty).map(str::to_owned)
     }
 }

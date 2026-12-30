@@ -73,7 +73,11 @@ impl Patience {
     pub fn new(what: impl Into<String>, total: Duration) -> Self {
         let started = Instant::now();
         Self {
-            budget: RetryBudget::until(FIRST_WAIT, MAX_WAIT, started + total),
+            budget: RetryBudget::until(
+                FIRST_WAIT,
+                MAX_WAIT,
+                started.checked_add(total).unwrap_or(started),
+            ),
             started,
             what: what.into(),
             notice_after: NOTICE_AFTER,
@@ -104,7 +108,9 @@ impl Patience {
     /// deadline. Prints the one "waiting for" line when it is due.
     pub fn next_wait(&mut self, retry_after: Option<Duration>) -> Option<Duration> {
         let wait = self.budget.next_wait(retry_after)?;
-        if self.notice == Notice::Pending && self.elapsed() + wait >= self.notice_after {
+        if self.notice == Notice::Pending
+            && self.elapsed().saturating_add(wait) >= self.notice_after
+        {
             self.notice = Notice::Done;
             eprintln!("waiting for {}\u{2026}", self.what);
         }

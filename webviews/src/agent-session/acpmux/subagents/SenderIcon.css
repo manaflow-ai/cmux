@@ -9,8 +9,8 @@
   justify-content: center;
   vertical-align: middle;
 }
-.cv-sender-icon > *,
-.cv-sender-icon__main > *,
+.cv-sender-icon > :where(span, svg, img),
+.cv-sender-icon__main > :where(span, svg, img),
 .cv-sender-icon__toned {
   display: inline-flex;
   align-items: center;

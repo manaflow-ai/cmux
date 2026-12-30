@@ -116,7 +116,6 @@ class ClassifyTests(unittest.TestCase):
             NEXT + "CmuxNextControl/ControlAuthorizer.swift",
             NEXT + "CmuxNextControl/ControlPeerAncestry.swift",
             "cmux-tui/crates/chatmux-relay/src/lib.rs",
-            "cmux-tui/relays/cloudflare-do/src/index.ts",
             "web/services/relay/forward.ts",
             "web/db/migrations/20260707032007_same_quicksilver/migration.sql",
             "backend/db/drizzle/0042_add.sql",
@@ -265,7 +264,7 @@ class ClassifyTests(unittest.TestCase):
             ".github/workflows/auth-refresh-tests.yml", ".github/workflows/vercel-auth-health.yml",
             "cmux-tui/crates/cmux-tui-core/src/login_shell.rs",
             "cmux-tui/crates/cmux-tui/src/localization/auth_token.rs",
-            "cmux-tui/relays/cloudflare-do/Cargo.toml", "cmux-tui/crates/cmux-auth-coordinator/Cargo.toml",
+            "cmux-tui/crates/cmux-auth-coordinator/Cargo.toml",
             "Native/OptChat/optchat-chief/src/migrate_cloud.rs", "cmux-tui/crates/cmux-migrate/src/plan.rs",
         ):
             with self.subTest(path=path):
@@ -279,7 +278,6 @@ class ClassifyTests(unittest.TestCase):
             ".github/workflows/mobile-worker-prod-deploy.yml", "scripts/sign-cmux-bundle-helpers.sh",
             NEXT + "CmuxNextUpdater/UpdaterService.swift",
             "cmux-tui/crates/acpmux/src/login.rs", "cmux-tui/crates/cmux-git-cache/src/auth.rs",
-            "cmux-tui/relays/cloudflare-do/src/index.ts", "cmux-tui/relays/cloudflare-do/wrangler.toml",
             NEXT + "CmuxNextApp/AppOnboardingServices+ClassicMigration.swift",
             "cmux-tui/crates/acpmux/src/hub/place_migrate.rs", "web/drizzle/0001_x.sql",
             NEXT + "CmuxNextDaemon/Conversations/ChiefSecureStore.swift",

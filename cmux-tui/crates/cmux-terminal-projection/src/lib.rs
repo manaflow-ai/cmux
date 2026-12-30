@@ -24,6 +24,7 @@
 //! text area reports are answered here in host cells
 //! ([`Projection::take_replies`]).
 
+mod csi;
 #[cfg(test)]
 mod feed_differential_tests;
 /// [`Projection::feed`] as it was, a byte at a time: the oracle of the differential tests and
@@ -181,7 +182,7 @@ impl Projection {
             // part) and a screen above them stay in the window.
             let live = old.live_rows();
             if self.reader_rows_from_end > live {
-                let back = self.reader_rows_from_end - live + old.rows;
+                let back = self.reader_rows_from_end.saturating_sub(live).saturating_add(old.rows);
                 let from = project::rows_back(
                     &self.term,
                     self.term.history.len(),
@@ -189,7 +190,11 @@ impl Projection {
                     back,
                     old.compact,
                 );
-                view.keep_from = Some(self.term.history_dropped + from as u64);
+                view.keep_from = Some(
+                    self.term
+                        .history_dropped
+                        .saturating_add(u64::try_from(from).unwrap_or(u64::MAX)),
+                );
             }
         }
         self.view = Some(view);
@@ -264,7 +269,7 @@ impl Projection {
         let mut sync_open = false;
         if reading.is_some() {
             let mut live = held::paint_live(&self.term);
-            live.truncate(live.len() - b"\x1b[?2026l".len());
+            live.truncate(live.len().saturating_sub(b"\x1b[?2026l".len()));
             segments.push(Segment::Raw(live));
             sync_open = true;
         } else {
@@ -276,21 +281,14 @@ impl Projection {
         let mut raw_start: Option<usize> = self.term.is_alternate().then_some(0);
         let mut next = 0;
         while let Some(rest) = bytes.get(next..).filter(|rest| !rest.is_empty()) {
-            // Printable ASCII (most output) a run at a time: it never
-            // switches screens.
-            let run = self.term.print_ascii(rest);
-            if run > 0 {
-                next += run;
-                continue;
-            }
-            let (i, byte) = (next, rest.first().copied().unwrap_or_default());
-            next += 1;
             let was = self.term.is_alternate();
-            self.term.advance(byte);
+            let consumed = self.term.advance_until_alt_switch(rest);
+            next = next.saturating_add(consumed);
             let now = self.term.is_alternate();
             if was == now {
                 continue;
             }
+            let i = next.saturating_sub(1);
             if now {
                 // Entering: what the primary screen drew so far, then the switch.
                 if let Some(paint) = self.paint() {
@@ -301,7 +299,7 @@ impl Projection {
                 // The mode it was entered with (47 and 1047 neither save the
                 // cursor nor clear as 1049 does).
                 segments.push(Segment::Raw(format!("\x1b[?{}h", self.term.alt_mode).into_bytes()));
-                raw_start = Some(i + 1);
+                raw_start = Some(i.saturating_add(1));
             } else {
                 let start = raw_start.take().unwrap_or(0);
                 let mut raw = bytes.get(start..=i).unwrap_or_default().to_vec();
@@ -335,7 +333,8 @@ impl Projection {
             match reading {
                 Some(anchor) if self.term.is_alternate() && !self.term.held.is_empty() => {
                     let held = &self.term.held;
-                    let back = held.pushed().saturating_sub(anchor) as usize;
+                    let back =
+                        usize::try_from(held.pushed().saturating_sub(anchor)).unwrap_or(usize::MAX);
                     self.alt_back = back.clamp(1, held.len());
                     segments.push(Segment::Raw(held::paint_back(&self.term, held, self.alt_back)));
                 }
@@ -375,6 +374,11 @@ impl Projection {
         self.alt_fraction += rows;
         let whole = self.alt_fraction.trunc();
         self.alt_fraction -= whole;
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "guarded above: whole is finite, non-negative after abs(), and capped at 1e9"
+        )]
         let step = whole.abs().min(1e9) as usize;
         if step == 0 {
             return AltPan::default();
@@ -384,19 +388,19 @@ impl Projection {
         let mut forward = 0.0;
         if whole > 0.0 {
             let take = step.min(held.saturating_sub(self.alt_back));
-            self.alt_back += take;
-            let past = step - take;
+            self.alt_back = self.alt_back.saturating_add(take);
+            let past = step.saturating_sub(take);
             if past > 0 {
                 let back = if self.alt_forwarded { 0 } else { self.alt_back };
-                forward = (back + past) as f64;
+                forward = f64::from(u32::try_from(back.saturating_add(past)).unwrap_or(u32::MAX));
                 self.alt_forwarded = true;
             }
         } else {
             let take = step.min(self.alt_back);
-            self.alt_back -= take;
-            let past = step - take;
+            self.alt_back = self.alt_back.saturating_sub(take);
+            let past = step.saturating_sub(take);
             if past > 0 {
-                forward = -(past as f64);
+                forward = -f64::from(u32::try_from(past).unwrap_or(u32::MAX));
             }
         }
         let paint = if self.alt_back == before {

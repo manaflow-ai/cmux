@@ -44,9 +44,15 @@ import argparse
 import json
 import os
 from array import array
+from operator import add
 import subprocess
 import sys
 from pathlib import Path
+
+try:
+    import numpy as _np
+except ImportError:
+    _np = None
 
 # Frames are analysed this many pixels wide. The blink and staggered grid
 # keeps its old meaning (a --cell of 6 is 6 px at 192 wide, so 12 px here);
@@ -153,7 +159,7 @@ def scale_plane(plane, source_width, crop, width, height):
     return bytes(out)
 
 
-def frames(path, crop, width, height, rate):
+def frames(path, crop, width, height, rate, captured=None):
     if path.suffix == ".y4m":
         header = y4m_header(path)
         area = crop or [0, 0, header["width"], header["height"]]
@@ -161,11 +167,18 @@ def frames(path, crop, width, height, rate):
             yield scale_plane(plane, header["width"], area, width, height)
         return
     # A constant rate: screen recordings are variable-rate, and frame n is
-    # then at n / rate (a held frame repeats).
-    filters = [f"fps={rate}"]
+    # then at n / rate (a held frame repeats). When the source averages fewer
+    # frames/s than `rate`, scale each unique decoded frame before `fps`
+    # duplicates it (bit-identical output, ~3x faster ffmpeg on VFR captures);
+    # when captured >= rate (e.g. 120 fps), drop frames with `fps` first.
+    spatial = []
     if crop:
-        filters.append("crop={2}:{3}:{0}:{1}".format(*crop))
-    filters.append(f"scale={width}:{height}:flags=area,format=gray")
+        spatial.append("crop={2}:{3}:{0}:{1}".format(*crop))
+    spatial.append(f"scale={width}:{height}:flags=area,format=gray")
+    if captured is not None and captured < rate:
+        filters = [*spatial, f"fps={rate}"]
+    else:
+        filters = [f"fps={rate}", *spatial]
     decode, filter_threads = ffmpeg_threads()
     proc = subprocess.Popen(
         ["ffmpeg", "-v", "error", *decode, "-i", str(path), *filter_threads, "-vf", ",".join(filters),
@@ -180,33 +193,62 @@ def frames(path, crop, width, height, rate):
     proc.wait()
 
 
-def cell_means(frame, width, height, cell):
+def cell_means(frame, width, height, cell, previous=None, prev_means=None):
+    cols = width // cell
+    rows = height // cell
+    inv_area = 1.0 / (cell * cell)
+    if _np is not None and previous is None:
+        arr = _np.frombuffer(frame, dtype=_np.uint8).reshape(height, width)
+        blocks = arr[:rows * cell, :cols * cell].reshape(rows, cell, cols, cell)
+        return (blocks.sum(axis=(1, 3), dtype=_np.uint32) * inv_area).ravel().tolist()
     means = []
-    for top in range(0, height - cell + 1, cell):
-        for left in range(0, width - cell + 1, cell):
-            total = 0
-            for row in range(top, top + cell):
-                start = row * width + left
-                total += sum(frame[start:start + cell])
-            means.append(total / (cell * cell))
+    band_bytes = cell * width
+    for band in range(rows):
+        b0 = band * band_bytes
+        b1 = b0 + band_bytes
+        if previous is not None and prev_means is not None and frame[b0:b1] == previous[b0:b1]:
+            c0 = band * cols
+            means.extend(prev_means[c0:c0 + cols])
+            continue
+        if _np is not None:
+            band_arr = _np.frombuffer(frame, dtype=_np.uint8, count=band_bytes, offset=b0).reshape(cell, width)
+            blocks = band_arr[:, :cols * cell].reshape(cell, cols, cell)
+            means.extend((blocks.sum(axis=(0, 2), dtype=_np.uint32) * inv_area).tolist())
+            continue
+        row_sums = [0] * cols
+        for row_off in range(b0, b1, width):
+            for c in range(cols):
+                s = row_off + c * cell
+                row_sums[c] += sum(frame[s:s + cell])
+        means.extend(total * inv_area for total in row_sums)
     return means
 
 
 def find(series, change, blink_frames):
     """series[i][c] is cell c's mean in frame i."""
+    n = len(series)
+    if n < 2:
+        return []
+    moves_by_cell = {}
+    for i in range(1, n):
+        prev, cur = series[i - 1], series[i]
+        if prev is cur:
+            continue
+        for c, (a, b) in enumerate(zip(prev, cur)):
+            if abs(b - a) > change:
+                moves_by_cell.setdefault(c, []).append(i)
     findings = []
-    cells = len(series[0]) if series else 0
-    for c in range(cells):
-        values = [frame[c] for frame in series]
-        moves = [i for i in range(1, len(values)) if abs(values[i] - values[i - 1]) > change]
+    half = change / 2
+    for c in sorted(moves_by_cell):
         reported = -1
-        for i in moves:
+        for i in moves_by_cell[c]:
             if i <= reported:
                 continue
-            before = values[i - 1]
-            for j in range(i + 1, min(len(values), i + blink_frames + 1)):
-                if abs(values[j] - before) <= change / 2 and all(
-                        abs(values[k] - before) <= change / 2 for k in range(j, min(len(values), j + 3))):
+            before = series[i - 1][c]
+            end = min(n, i + blink_frames + 1)
+            for j in range(i + 1, end):
+                if abs(series[j][c] - before) <= half and all(
+                        abs(series[k][c] - before) <= half for k in range(j, min(n, j + 3))):
                     findings.append({"kind": "blink", "cell": c, "frame": i, "frames": j - i})
                     reported = j
                     break
@@ -218,7 +260,10 @@ def staggered(series, change, settle_frames, steps, columns, cell):
     steps (not one continuous fade) within settle_frames."""
     moving = []
     for i in range(1, len(series)):
-        cells = [c for c, (a, b) in enumerate(zip(series[i - 1], series[i])) if abs(b - a) > change]
+        prev, cur = series[i - 1], series[i]
+        if prev is cur:
+            continue
+        cells = [c for c, (a, b) in enumerate(zip(prev, cur)) if abs(b - a) > change]
         if cells:
             moving.append((i, cells))
     events, index = [], 0
@@ -246,6 +291,8 @@ def changed_regions(before, after, change, columns, rows):
 
 def changed_groups(before, after, change, columns, rows):
     """The changed cells between two frames, as 8-connected groups: (cell indexes, box in cells)."""
+    if before is after:
+        return []
     changed = {c for c, (a, b) in enumerate(zip(before, after)) if abs(b - a) > change}
     regions = []
     while changed:
@@ -280,17 +327,26 @@ def flashes(series, change, blink_frames, flash_frames, hold_frames, min_cells, 
     busy = {}  # cell -> the last frame an earlier group's scan already covered it
     found = []
     for i in range(1, len(series)):
-        for cells, box in changed_groups(series[i - 1], series[i], change, columns, rows):
+        prev_i, cur_i = series[i - 1], series[i]
+        if prev_i is cur_i:
+            continue
+        for cells, box in changed_groups(prev_i, cur_i, change, columns, rows):
             if len(cells) < min_cells or all(busy.get(c, -1) >= i for c in cells):
                 continue
-            before = [series[i - 1][c] for c in cells]
+            before = [prev_i[c] for c in cells]
             end = min(len(series), i + flash_frames + 1)
             back_at, k = None, i
             for k in range(i + 1, end):
-                off = sum(1 for c, b in zip(cells, before) if abs(series[k][c] - b) > tol)
+                cur_k = series[k]
+                if k > i + 1 and cur_k is series[k - 1]:
+                    continue
+                off = sum(1 for c, b in zip(cells, before) if abs(cur_k[c] - b) > tol)
                 if off == 0:
                     settled = k + hold_frames <= len(series) and all(
-                        abs(series[m][c] - b) <= tol for m in range(k, k + hold_frames) for c, b in zip(cells, before))
+                        abs(series[m][c] - b) <= tol
+                        for m in range(k, k + hold_frames)
+                        if m == k or series[m] is not series[m - 1]
+                        for c, b in zip(cells, before))
                     back_at = k if settled else None
                     break
                 if off * 2 < len(cells):
@@ -316,24 +372,30 @@ def signatures(frame, width, box, along_rows, chunks):
     """Per row (or per column) of box [x0, y0, x1, y1], the mean brightness of
     `chunks` equal pieces of it: a row's coarse look, cheap to compare."""
     x0, y0, x1, y1 = box
-    sigs = []
     if along_rows:
-        edges = [x0 + (x1 - x0) * k // chunks for k in range(chunks + 1)]
+        spans = [(x0 + (x1 - x0) * k // chunks, x0 + (x1 - x0) * (k + 1) // chunks) for k in range(chunks)]
+        spans = [(a, b, 1.0 / max(1, b - a)) for a, b in spans]
+        sigs = []
         for y in range(y0, y1):
-            line = frame[y * width:(y + 1) * width]
-            sigs.append([sum(line[a:b]) / max(1, b - a) for a, b in zip(edges, edges[1:])])
+            base = y * width
+            sigs.append([sum(frame[base + a:base + b]) * inv for a, b, inv in spans])
         return sigs
     edges = [y0 + (y1 - y0) * k // chunks for k in range(chunks + 1)]
-    columns = [[0] * (x1 - x0) for _ in range(chunks)]
-    for k, (a, b) in enumerate(zip(edges, edges[1:])):
-        acc = columns[k]
+    span_w = x1 - x0
+    columns = []
+    for a, b in zip(edges, edges[1:]):
+        if _np is not None and b > a:
+            # Slice rows [a..b), cols [x0..x1) and sum vertically in C.
+            arr = _np.frombuffer(frame, dtype=_np.uint8, count=(b - a) * width, offset=a * width).reshape(b - a, width)
+            columns.append((arr[:, x0:x1].sum(axis=0, dtype=_np.uint32) * (1.0 / (b - a))).tolist())
+            continue
+        acc = [0] * span_w
         for y in range(a, b):
-            line = frame[y * width + x0:y * width + x1]
-            for i, v in enumerate(line):
-                acc[i] += v
-        n = max(1, b - a)
-        columns[k] = [v / n for v in acc]
-    return [[columns[k][i] for k in range(chunks)] for i in range(x1 - x0)]
+            row_off = y * width + x0
+            acc = list(map(add, acc, frame[row_off:row_off + span_w]))
+        inv = 1.0 / max(1, b - a)
+        columns.append([v * inv for v in acc])
+    return [[columns[k][i] for k in range(chunks)] for i in range(span_w)]
 
 
 def best_offset(before, after, start, end, reach, tol, min_lines):
@@ -341,25 +403,42 @@ def best_offset(before, after, start, end, reach, tol, min_lines):
     before's lines moved by d. Only lines that changed and carry something
     (not one flat colour) count. Returns (d, matched, counted) or None."""
     def differs(a, b):
-        return max(abs(p - q) for p, q in zip(a, b)) > tol
+        for p, q in zip(a, b):
+            if abs(p - q) > tol:
+                return True
+        return False
 
     def textured(sig, neighbour):
         return max(sig) - min(sig) > tol or (neighbour is not None and differs(sig, neighbour))
 
     counted = [i for i in range(start, end)
                if differs(before[i], after[i]) and textured(after[i], after[i - 1] if i > 0 else None)]
-    if len(counted) < min_lines:
+    n_counted = len(counted)
+    if n_counted < min_lines:
         return None
-    best = None
+    threshold = max(min_lines, n_counted / 2)
+    n_before = len(before)
+    best_d = None
+    best_matched = -1
     for d in sorted(range(-reach, reach + 1), key=abs):
         if d == 0:
             continue
-        matched = sum(1 for i in counted if 0 <= i - d < len(before) and not differs(after[i], before[i - d]))
-        if best is None or matched > best[1]:
-            best = (d, matched)
-    if best is None or best[1] < max(min_lines, len(counted) / 2):
+        need = best_matched + 1 if best_matched >= threshold else threshold
+        matched = 0
+        rem = n_counted
+        for i in counted:
+            j = i - d
+            if 0 <= j < n_before and not differs(after[i], before[j]):
+                matched += 1
+            rem -= 1
+            if matched + rem < need:
+                break
+        if matched > best_matched:
+            best_d = d
+            best_matched = matched
+    if best_d is None or best_matched < threshold:
         return None
-    return best[0], best[1], len(counted)
+    return best_d, best_matched, n_counted
 
 
 def shift_of(before, after, width, height, box, reach, tol, min_lines, chunks=8):
@@ -491,10 +570,14 @@ def analyse(recording, crop=None, cell=6, change=6.0, blink_frames=6, settle_fra
     # Streamed: only the previous frame is kept, and each frame's cell means
     # as floats, so a recording of minutes fits in a few hundred MB at most.
     series, found, previous = [], [], None
-    for frame in frames(recording, crop, WIDTH, scaled_height, RATE):
-        means = array("f", cell_means(frame, WIDTH, scaled_height, grid))
+    for frame in frames(recording, crop, WIDTH, scaled_height, RATE, captured=captured):
+        if previous is not None and frame == previous:
+            series.append(series[-1])
+            continue
+        prev_means = series[-1] if previous is not None else None
+        means = array("f", cell_means(frame, WIDTH, scaled_height, grid, previous=previous, prev_means=prev_means))
         if previous is not None:
-            found += moves_between(previous, frame, series[-1], means, len(series), WIDTH, scaled_height, grid,
+            found += moves_between(previous, frame, prev_means, means, len(series), WIDTH, scaled_height, grid,
                                    change, reach, shift_tol, min_lines, 2)
         series.append(means)
         previous = frame

@@ -91,7 +91,7 @@ export function presetApprovalDecision(
   return preset && digest && outcome ? { preset, digest, outcome } : undefined;
 }
 
-const keyOf = (ask: { preset: string; digest: string }) => JSON.stringify([ask.preset, ask.digest]);
+const keyOf = (ask: { preset: string; digest: string }) => `${ask.preset.length}:${ask.preset}:${ask.digest}`;
 
 /// Smallest index in ascending-`seq` `list` whose `seq >= target` (or `list.length`).
 function lowerBound(list: readonly { seq: number }[], target: number): number {
@@ -195,7 +195,14 @@ export class PresetApprovalFold {
   }
 
   private cardsOf(key: string): PresetApprovalCardState[] {
-    return (this.shown.get(key) ?? []).flatMap((id) => this.cards.get(id) ?? []);
+    const ids = this.shown.get(key);
+    if (!ids || ids.length === 0) return [];
+    const out: PresetApprovalCardState[] = [];
+    for (let i = 0; i < ids.length; i += 1) {
+      const card = this.cards.get(ids[i]!);
+      if (card) out.push(card);
+    }
+    return out;
   }
 
   private reconcile(key: string): PresetApprovalChange {

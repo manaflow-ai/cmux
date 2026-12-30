@@ -82,19 +82,19 @@ public final class PanePaintHold {
     /// How often the screen showing a host draws; a test sets its own.
     public var displayFramesPerSecond: @MainActor (NSView) -> Int = { PanePaintHold.framesPerSecond(of: $0) }
 
-    private weak var outgoing: NSView?
-    private weak var incoming: NSView?
-    private var token: UInt64 = 0
-    private var holding = false
-    private var release: ((NSView) -> Void)?
-    private var ended: (() -> Void)?
-    private var deadline: DemandTimer
+    weak var outgoing: NSView?
+    weak var incoming: NSView?
+    var token: UInt64 = 0
+    var holding = false
+    var release: ((NSView) -> Void)?
+    var ended: (() -> Void)?
+    var deadline: DemandTimer
     /// Where the outgoing view shows in the container (``begin(outgoing:incoming:in:keepingPlaceIn:release:ended:)``).
     private var place: KeptPlace?
     /// Work that waits for the kept view to stop showing (``afterHold(of:_:)``); it outlives a hand-off to the next hold.
-    private var afterEnd: [() -> Void] = []
+    var afterEnd: [() -> Void] = []
     /// Brings back the incoming view that draws out of sight for this hold (``PanePaintHoldUnseen``).
-    private var unseen: (() -> Void)?
+    var unseen: (() -> Void)?
     #if DEBUG || CMUX_BENCH_HOOKS
     /// Bench and DEBUG builds: takes one line per hold's begin and end (a pane's hold writes them to the app's input
     /// journal, `debug.journal`), so a run says how long each hold kept the view before it and whether it ended with
@@ -105,7 +105,7 @@ public final class PanePaintHold {
     #endif
 
     /// The incoming view that drew out of sight is back in place.
-    private func showUnseen() {
+    func showUnseen() {
         let back = unseen
         unseen = nil
         back?()
@@ -256,13 +256,12 @@ public final class PanePaintHold {
         deadline.cancel()
         release = nil
         ended = nil
-        showUnseen()
         if let incoming {
-            remove(incoming)
+            remove(incoming); showUnseen() // retire unseen before restoring placement
             // Page views are reused: one shown later must not stay invisible.
             incoming.alphaValue = 1
             PageWebView.syncChromiumVisibility(in: incoming)
-        }
+        } else { showUnseen() }
         #if DEBUG || CMUX_BENCH_HOOKS
         journalEnd("handoff", incoming: incoming)
         #endif
@@ -349,7 +348,7 @@ public final class PanePaintHold {
     /// incoming view had painted when it went (0: the limit, or a newer swap, ended it first). A hold that ended
     /// before the paint writes `paint-hold late-paint … ms_after_end=N` when the view paints: how long the pane showed
     /// a view that had drawn nothing.
-    private func journalEnd(_ how: String, incoming: NSView?) {
+    func journalEnd(_ how: String, incoming: NSView?) {
         guard let journalled else { return }
         self.journalled = nil
         guard let journal else { return }
@@ -394,7 +393,7 @@ public final class PanePaintHold {
     }
 
     /// The kept view resizes with its host again.
-    private func releasePlace() {
+    func releasePlace() {
         guard let kept = place else { return }
         place = nil
         kept.view?.autoresizingMask = kept.autoresizingMask

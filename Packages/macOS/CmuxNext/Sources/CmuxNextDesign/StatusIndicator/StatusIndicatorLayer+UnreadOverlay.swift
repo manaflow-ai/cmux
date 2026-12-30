@@ -12,6 +12,11 @@ public nonisolated enum StatusIndicatorUnreadOverlay: Hashable, Sendable {
     case tintSpinner
 }
 
+struct StatusCenterDotGeometryKey: Equatable {
+    let size: CGSize
+    let scale: CGFloat
+}
+
 extension StatusIndicatorLayer {
     /// Whether `plan.glyph` is a true hollow ring that cleanly frames a centered unread dot.
     var isHollowRingGlyph: Bool {
@@ -70,27 +75,37 @@ extension StatusIndicatorLayer {
         let side = sidePx / scale
         let x = ((rect.midX - side / 2) * scale).rounded() / scale
         let y = ((rect.midY - side / 2) * scale).rounded() / scale
-        let dot = makeCenterDot(frame: CGRect(x: x, y: y, width: side, height: side))
-        dot.path = CGPath(ellipseIn: dot.bounds, transform: nil)
-        dot.strokeColor = nil
-        dot.lineWidth = 0
-        dot.fillColor = colors?.color(for: .unread)
+        let dotFrame = CGRect(x: x, y: y, width: side, height: side)
+        let dot = makeCenterDot(frame: dotFrame)
+        let geomKey = StatusCenterDotGeometryKey(size: dotFrame.size, scale: contentsScale)
+        if centerDotGeometryKey != geomKey || dot.path == nil {
+            dot.path = CGPath(ellipseIn: dot.bounds, transform: nil)
+            centerDotGeometryKey = geomKey
+        }
+        if dot.strokeColor != nil { dot.strokeColor = nil }
+        if dot.lineWidth != 0 { dot.lineWidth = 0 }
+        let nextFill = colors?.color(for: .unread)
+        if dot.fillColor != nextFill { dot.fillColor = nextFill }
     }
 
     /// Applies the unread blue color to the centered dot sublayer when present.
     func applyUnreadOverlayColor(_ colors: Colors) {
-        centerDotLayer?.fillColor = colors.color(for: .unread)
+        guard let dot = centerDotLayer else { return }
+        let nextFill = colors.color(for: .unread)
+        if dot.fillColor != nextFill { dot.fillColor = nextFill }
     }
 
     private func makeCenterDot(frame: CGRect) -> CAShapeLayer {
         let dot = centerDotLayer ?? {
             let dot = CAShapeLayer()
             dot.actions = Self.noActions
+            dot.strokeColor = nil
+            dot.lineWidth = 0
             layer.addSublayer(dot)
             centerDotLayer = dot
             return dot
         }()
-        dot.contentsScale = contentsScale
+        if dot.contentsScale != contentsScale { dot.contentsScale = contentsScale }
         if dot.frame != frame { dot.frame = frame }
         return dot
     }
@@ -98,5 +113,6 @@ extension StatusIndicatorLayer {
     func removeCenterDot() {
         centerDotLayer?.removeFromSuperlayer()
         centerDotLayer = nil
+        centerDotGeometryKey = nil
     }
 }

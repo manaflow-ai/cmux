@@ -1,4 +1,4 @@
-import CmuxNextCloud
+import CmuxNextProcessEnvironment
 public import Foundation
 import CmuxNextCompat
 

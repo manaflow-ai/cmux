@@ -101,6 +101,9 @@ pub struct SocketCarrier<'a, S> {
     pub out: DatagramOut,
     /// Where the viewer's datagrams come from (UDP carrier); `None` on the stream carrier.
     pub peer_udp: Option<SocketAddr>,
+    /// Reusable UDP receive buffer (lazily allocated once when UDP is enabled, avoiding a
+    /// 64 KiB heap allocation and zero-fill on every event-loop wake).
+    udp_buf: Vec<u8>,
 }
 
 impl<'a, S> SocketCarrier<'a, S> {
@@ -122,6 +125,7 @@ impl<'a, S> SocketCarrier<'a, S> {
             peer_udp,
             departures: VecDeque::new(),
             departure_overflows: 0,
+            udp_buf: Vec::new(),
         }
     }
 }
@@ -145,32 +149,37 @@ impl<S: Read + Write + AsRawFd> Carrier for SocketCarrier<'_, S> {
         // Control and stream-carried datagrams.
         self.reader.fill(self.stream).map_err(|e| format!("viewer closed: {e}"))?;
         loop {
-            match self.reader.next() {
+            match self.reader.next_ref() {
                 Ok(Some((FRAME_CONTROL, payload))) => {
                     // A message the host does not know is ignored, as before.
-                    if let Ok(control) = serde_json::from_slice::<Control>(&payload) {
+                    if let Ok(control) = serde_json::from_slice::<Control>(payload) {
                         out.push(Incoming::Control(Box::new(control)));
                     }
                 }
-                Ok(Some((FRAME_DATAGRAM, payload))) => out.push(Incoming::Datagram(payload)),
+                Ok(Some((FRAME_DATAGRAM, payload))) => {
+                    out.push(Incoming::Datagram(payload.to_vec()));
+                }
                 Ok(Some(_)) => {}
                 Ok(None) => break,
                 Err(e) => return Err(format!("bad frame: {e}")),
             }
         }
         // UDP datagrams, only from the viewer's own socket, at most 64 per wake.
-        let mut buf = vec![0u8; 65536];
-        for _ in 0..MAX_UDP_PER_WAKE {
-            let (Some(udp), Some(_)) = (self.udp, self.peer_udp) else {
-                break;
-            };
-            match udp.recv_from(&mut buf) {
-                Ok((n, from)) if Some(from) == self.peer_udp => {
-                    out.push(Incoming::Datagram(buf[..n].to_vec()));
+        if let (Some(udp), Some(peer_udp)) = (self.udp, self.peer_udp) {
+            if self.udp_buf.len() < 65_536 {
+                self.udp_buf.resize(65_536, 0);
+            }
+            for _ in 0..MAX_UDP_PER_WAKE {
+                match udp.recv_from(&mut self.udp_buf) {
+                    Ok((n, from)) if from == peer_udp => {
+                        if let Some(slice) = self.udp_buf.get(..n) {
+                            out.push(Incoming::Datagram(slice.to_vec()));
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(e) => return Err(format!("udp failed: {e}")),
                 }
-                Ok(_) => {}
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                Err(e) => return Err(format!("udp failed: {e}")),
             }
         }
         Ok(())

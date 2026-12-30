@@ -6,7 +6,9 @@
 use anyhow::{bail, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::keys::{ProfileKey, b64, open, seal, unb64};
+use crate::keys::{
+    ProfileKey, b64, open_owned, push_u32_bytes, seal, seal_owned, unb64, unb64_nonce,
+};
 
 /// The format version.
 pub const ENVELOPE_VERSION: u32 = 1;
@@ -27,8 +29,24 @@ pub struct Envelope {
 }
 
 fn header(profile: &str, collection: &str, record: &str, key_version: u32) -> Vec<u8> {
-    format!("cmux-browser-sync/envelope/v{ENVELOPE_VERSION}\n{profile}\n{collection}\n{record}\n{key_version}")
-        .into_bytes()
+    const PREFIX: &[u8] = b"cmux-browser-sync/envelope/v1\n";
+    let mut out = Vec::with_capacity(
+        PREFIX
+            .len()
+            .saturating_add(profile.len())
+            .saturating_add(collection.len())
+            .saturating_add(record.len())
+            .saturating_add(16),
+    );
+    out.extend_from_slice(PREFIX);
+    out.extend_from_slice(profile.as_bytes());
+    out.push(b'\n');
+    out.extend_from_slice(collection.as_bytes());
+    out.push(b'\n');
+    out.extend_from_slice(record.as_bytes());
+    out.push(b'\n');
+    push_u32_bytes(&mut out, key_version);
+    out
 }
 
 impl Envelope {
@@ -65,7 +83,35 @@ impl Envelope {
             bail!("envelope version {} is not supported", self.v);
         }
         let aad = header(&self.profile, &self.collection, &self.record, self.key_version);
-        open(key.bytes(), &aad, &unb64(&self.nonce)?, &unb64(&self.ciphertext)?)
+        open_owned(key.bytes(), &aad, &unb64_nonce(&self.nonce)?, unb64(&self.ciphertext)?)
+    }
+
+    fn seal_owned_plaintext(
+        key: &ProfileKey,
+        profile: &str,
+        collection: &str,
+        record: &str,
+        key_version: u32,
+        plaintext: Vec<u8>,
+    ) -> anyhow::Result<Self> {
+        for (name, value) in [("profile", profile), ("collection", collection), ("record", record)]
+        {
+            ensure!(
+                !value.is_empty() && !value.contains('\n'),
+                "envelope {name} must be one non-empty line"
+            );
+        }
+        let (nonce, ciphertext) =
+            seal_owned(key.bytes(), &header(profile, collection, record, key_version), plaintext)?;
+        Ok(Self {
+            v: ENVELOPE_VERSION,
+            profile: profile.to_owned(),
+            collection: collection.to_owned(),
+            record: record.to_owned(),
+            key_version,
+            nonce: b64(&nonce),
+            ciphertext: b64(&ciphertext),
+        })
     }
 }
 
@@ -101,7 +147,9 @@ impl OpenTabs {
         profile: &str,
         key_version: u32,
     ) -> anyhow::Result<Envelope> {
-        Envelope::seal(key, profile, TABS, &self.device, key_version, &serde_json::to_vec(self)?)
+        let mut buf = Vec::with_capacity(self.tabs.len().saturating_mul(128).saturating_add(128));
+        serde_json::to_writer(&mut buf, self)?;
+        Envelope::seal_owned_plaintext(key, profile, TABS, &self.device, key_version, buf)
     }
 
     pub fn open(envelope: &Envelope, key: &ProfileKey) -> anyhow::Result<Self> {

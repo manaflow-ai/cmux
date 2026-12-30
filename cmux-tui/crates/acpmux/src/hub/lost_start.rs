@@ -20,6 +20,7 @@
 
 use super::queue_waiting::{Order, Waiting};
 use crate::store::EventRecord;
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 
@@ -187,7 +188,7 @@ impl Unstarted {
     fn settle(&mut self, slots: Vec<usize>) -> Vec<(Value, Value)> {
         let mut settled: Vec<(usize, Lost)> =
             slots.into_iter().filter_map(|i| self.take(i).map(|q| (i, q))).collect();
-        settled.sort_by_key(|(i, _)| *i);
+        settled.sort_by_key_erased(|(i, _)| *i);
         settled
             .into_iter()
             .map(|(_, q)| (Value::from(q.prompt_id), Value::from(q.turn_id)))

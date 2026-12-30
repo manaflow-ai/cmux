@@ -179,7 +179,7 @@ enum RemoteHandlers {
     /// `createNewWorkspace` is true or when the machine has none). Keeps
     /// recovery available through retries; ends on dismissal or disconnect.
     static func showWhenConnected(_ session: SSHMachineSession, _ context: AppActionContext,
-                                  createNewWorkspace: Bool = false, focus: Bool = true) {
+                                  createNewWorkspace: Bool = false, focus: Bool = true, caller: String? = nil) {
         session.connectPresentationTask?.cancel()
         session.connectRecovery?.stop()
         let recovery = SSHConnectRecovery(
@@ -188,7 +188,21 @@ enum RemoteHandlers {
             },
             dismissed: { [weak session] in session?.connectPresentationTask?.cancel() })
         session.connectRecovery = recovery
-        let daemon = session.daemon
+        let daemon = session.daemon, windows = context.services.windows
+        // Its place is Cmd-N's as of this request, not as of when the machine answers (the person may have switched since).
+        let window = windows.active?.state.id, rule = NewWorkspacePlacements.rule(for: window, in: windows, caller: caller)
+        session.connectingPlace = createNewWorkspace && NewWorkspacePlacements.mixesMachines(context.services) ? rule : nil
+        let create = { () async -> String? in
+            let key = WorkspaceKey.generate()
+            var spawn = WorkspaceSpawn()
+            (spawn.key, spawn.placesBySetting) = (key, false)
+            NewWorkspacePlacements.expect(key.rawValue, in: window.flatMap { windows.controller(for: $0) == nil ? nil : $0 }, byDefault: rule, windows: windows)
+            do { return try await windows.createWorkspace(spawn, on: daemon) } catch {
+                windows.forgetCreate(key.rawValue)
+                daemon.logger.error("remote new workspace failed: \(String(describing: error), privacy: .public)")
+                return nil
+            }
+        }
         var requestedRecoveryWindow = false
         // task-owner: ends on loaded workspace, disconnect, dismissal, removed session, or closed window.
         session.connectPresentationTask = Task { @MainActor in
@@ -203,9 +217,9 @@ enum RemoteHandlers {
                                                            failureAttempt: failure?.attemptID, currentAttempt: attemptID))
                 if step?.showWorkspace == true {
                     recovery.stop()
-                    let id: String? = if createNewWorkspace { await context.services.windows.createWorkspace(on: daemon) ?? daemon.store.workspaces.first?.id }
+                    let id: String? = if createNewWorkspace { await create() ?? daemon.store.workspaces.first?.id }
                         else if let first = daemon.store.workspaces.first { first.id }
-                        else { await context.services.windows.createWorkspace(on: daemon) }
+                        else { await create() }
                     if focus, let id, !Task.isCancelled { CloudHandlers.show(id, context) }
                     return
                 }

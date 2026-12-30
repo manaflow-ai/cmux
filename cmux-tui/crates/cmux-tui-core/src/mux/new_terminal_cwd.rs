@@ -17,6 +17,7 @@
 //!    launch folder, else the home folder).
 
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 
 impl Mux {
     /// The folder of a new terminal created next to `pane` (or in
@@ -61,7 +62,7 @@ fn new_terminal_cwd_candidates(
             screen.root.pane_ids(&mut ids);
         }
         panes.extend(ids.iter().filter_map(|id| state.panes.get(id)));
-        panes.sort_by_key(|pane| std::cmp::Reverse((pane.focused_at, pane.active_at)));
+        panes.sort_by_key_erased(|pane| std::cmp::Reverse((pane.focused_at, pane.active_at)));
     }
     if let Some(lead) = lead.and_then(|lead| state.panes.get(&lead)) {
         panes.retain(|pane| pane.id != lead.id);

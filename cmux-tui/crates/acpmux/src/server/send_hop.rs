@@ -101,7 +101,7 @@ pub(super) async fn try_hop(
     let asks = peers.iter().map(|p| {
         let probe = probe.clone();
         async move {
-            let answer = tokio::time::timeout(PROBE_WAIT, p.request(MUX_SEND_HOP, probe)).await;
+            let answer = crate::timeout(PROBE_WAIT, p.request(MUX_SEND_HOP, probe)).await;
             (p.clone(), answer)
         }
     });
@@ -134,7 +134,7 @@ pub(super) async fn try_hop(
         "from": {"machine": here, "session": session},
     });
     let route = |why: String| json!({"peer": via.name, "why": why});
-    match tokio::time::timeout(SEND_WAIT, via.request(MUX_SEND_HOP, send)).await {
+    match crate::timeout(SEND_WAIT, via.request(MUX_SEND_HOP, send)).await {
         Ok(Ok(mut answer)) => {
             if let Some(o) = answer.as_object_mut() {
                 o.insert("via".into(), json!(via.name));

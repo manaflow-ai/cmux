@@ -212,3 +212,20 @@ fn a_chat_read_without_the_machine_is_no_wake() {
         "allowed": true, "loaded": true, "status": "paused"}));
     assert_eq!(hints.hint(&old, 0), HintDecision::Resume);
 }
+
+#[test]
+fn skipped_unlisted_hints_do_not_allocate_machine_entries() {
+    let mut ledger = WakeHints::default();
+    let unlisted = Hint {
+        v: WAKE_HINT_VERSION,
+        machine: "vm-unlisted".into(),
+        signal: Some(Signal::Focus),
+        enabled: true,
+        allowed: true,
+        loaded: true,
+        status: None,
+        reads_without_wake: false,
+    };
+    assert_eq!(ledger.hint(&unlisted, 1_000), HintDecision::Skip("notListed"));
+    assert!(ledger.machines.is_empty());
+}

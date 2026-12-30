@@ -1,5 +1,4 @@
 import CmuxNextCompat
-import CmuxNextWakeups
 import Foundation
 
 /// Runs the real `serve-web` binary and waits for its `Web UI available at <url>` line.

@@ -17,6 +17,8 @@
 # Prints the receipt (LOOK_KEYS_READBACK {json}) and keeps result.json, the PNGs and the copy's log in report.tgz.
 # The copy is removed at the end.
 set -uo pipefail
+# shellcheck source=scripts/measure/nightly-dmg-cache.sh
+source "$(cd "$(dirname "$0")" && pwd)/nightly-dmg-cache.sh"
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/look-keys-readback"
@@ -49,18 +51,18 @@ side="$root/scripts/cmux-next/side-instance.sh"
 name="lookkeys"
 cleanup() {
   "$side" remove "$name" >/dev/null 2>&1 || true
-  [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
+  [[ -n "${mnt:-}" ]] && measure_detach_dmg "$mnt"
   rm -rf "$work"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "LKR download failed"; exit 3; }
+measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" "cmux-measure/1" "LKR" || { echo "LKR download failed"; exit 3; }
 mnt="$work/mnt"; mkdir -p "$mnt" "$work/app"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHTLY.app"
-hdiutil detach "$mnt" >/dev/null; mnt=""
+measure_detach_dmg "$mnt"; mnt=""
 "$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux look keys" >&2 || exit 3
 config="$CMUX_SIDE_ROOT/$name/config"
 # The copy starts on an empty theme file of the run's own; each case rewrites only that file (the app watches it).

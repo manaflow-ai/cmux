@@ -48,6 +48,16 @@ export function attentionFirst(
   // An ended line never nests under a running one: the ended lines start a group of their own.
   if (finished.length > 0) groups.push({ cards: [], urgent: false });
   for (const item of finished) add(item, true);
-  const ordered = [...groups.filter((group) => group.urgent), ...groups.filter((group) => !group.urgent)];
-  return ordered.flatMap((group) => group.cards);
+  const out: TrayCard[] = [];
+  for (let i = 0; i < groups.length; i += 1) {
+    const group = groups[i]!;
+    if (!group.urgent) continue;
+    for (let j = 0; j < group.cards.length; j += 1) out.push(group.cards[j]!);
+  }
+  for (let i = 0; i < groups.length; i += 1) {
+    const group = groups[i]!;
+    if (group.urgent) continue;
+    for (let j = 0; j < group.cards.length; j += 1) out.push(group.cards[j]!);
+  }
+  return out;
 }

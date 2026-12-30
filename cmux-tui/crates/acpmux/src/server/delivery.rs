@@ -13,6 +13,50 @@ fn shared_event(ev: &HubEvent) -> Option<Arc<Value>> {
         .get_or_build_for(ev.row.fanout.owed(), || Some(event_value(&ev.session_id, &ev.record)))
 }
 
+/// Formats a remote `_acpmux/session_changed` JSON-RPC notification line directly from a
+/// pre-serialized [`crate::hub::PeerRow`] JSON payload without parsing into a `Value` DOM or
+/// cloning/re-serializing it.
+pub(super) fn format_remote_session_changed_line(
+    sid: &str,
+    qualified: &str,
+    session_json: &str,
+    kind: &str,
+    seq: u64,
+    peer: &str,
+    list_seq: u64,
+) -> Option<String> {
+    use std::io::Write as _;
+    if session_json.is_empty() {
+        return None;
+    }
+    let mut buf = Vec::with_capacity(session_json.len().saturating_add(256));
+    buf.extend_from_slice(
+        br#"{"jsonrpc":"2.0","method":"_acpmux/session_changed","params":{"kind":"#,
+    );
+    serde_json::to_writer(&mut buf, kind).ok()?;
+    write!(buf, r#","listSeq":{list_seq},"peer":"#).ok()?;
+    serde_json::to_writer(&mut buf, peer).ok()?;
+    buf.extend_from_slice(br#","qualifiedSessionId":"#);
+    serde_json::to_writer(&mut buf, qualified).ok()?;
+    buf.extend_from_slice(br#","recordKind":"#);
+    serde_json::to_writer(&mut buf, kind).ok()?;
+    write!(buf, r#","seq":{seq},"session":"#).ok()?;
+    buf.extend_from_slice(session_json.as_bytes());
+    buf.extend_from_slice(br#","sessionId":"#);
+    serde_json::to_writer(&mut buf, sid).ok()?;
+    buf.extend_from_slice(b"}}\n");
+    String::from_utf8(buf).ok()
+}
+
+/// The pre-serialized `_acpmux/event` JSON-RPC notification line for a local record (without
+/// per-connection `prev` or `chunkRef`), built once directly from `EventRecord` and shared by
+/// every local raw-text connection. None when the line exceeds `MAX_MESSAGE_BYTES`.
+fn shared_event_line(ev: &HubEvent) -> Option<Arc<String>> {
+    ev.row.event_line.get_or_build_for(ev.row.fanout.owed(), || {
+        pending::event_notification_line(&ev.session_id, &ev.record)
+    })
+}
+
 /// Turn a hub record into client notifications for one connection. It is called only for the
 /// records routed to the connection (`interest.rs`): a record a watcher is sent anything for here
 /// must be one `interest::watch_hears` names.
@@ -164,17 +208,82 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
                 } else {
                     0
                 };
-                match shared_event(&ev) {
-                    // A compact chunk reads the shared params in place; `prev` rides the frame.
-                    Some(params) => {
-                        conn.send(&conn.chunk_deltas.frame_shared(&ev.session_id, &params, prev))
-                    }
-                    None => {
-                        let mut params = routed(event_value(&ev.session_id, rec));
-                        if prev > 0 {
-                            params.set("prev", json!(prev));
+                if ev.remote.is_none() && conn.origin != Origin::Peer && conn.raw_text {
+                    match conn.chunk_deltas.frame_local_record(&ev.session_id, rec, prev) {
+                        chunk_deltas::LocalFrame::CompactChunk(line) => {
+                            conn.send_notification_line(
+                                chunk_deltas::CHUNK,
+                                std::borrow::Cow::Owned(line),
+                            );
                         }
-                        conn.send(&conn.chunk_deltas.frame(&ev.session_id, params));
+                        chunk_deltas::LocalFrame::ChunkTooLarge => {
+                            crate::wire_size::observe(
+                                crate::wire_size::What::Method(chunk_deltas::CHUNK),
+                                crate::rpc::OVER_CAP,
+                            );
+                            conn.left_out_too_large(
+                                Some(chunk_deltas::CHUNK),
+                                crate::rpc::OVER_CAP,
+                            );
+                        }
+                        chunk_deltas::LocalFrame::FullEvent { chunk_ref } => {
+                            match shared_event_line(&ev) {
+                                Some(base) if prev == 0 && chunk_ref.is_none() => {
+                                    conn.send_notification_line(
+                                        method::MUX_EVENT,
+                                        std::borrow::Cow::Borrowed(&base),
+                                    );
+                                }
+                                Some(base) => {
+                                    if let Some(line) =
+                                        chunk_deltas::splice_event_line(&base, prev, chunk_ref)
+                                    {
+                                        conn.send_notification_line(
+                                            method::MUX_EVENT,
+                                            std::borrow::Cow::Owned(line),
+                                        );
+                                    } else {
+                                        let mut params = event_value(&ev.session_id, rec);
+                                        if prev > 0 {
+                                            params.set("prev", json!(prev));
+                                        }
+                                        if let Some(chunk_ref) = chunk_ref {
+                                            params.set("chunkRef", json!(chunk_ref));
+                                        }
+                                        conn.send(&Message::notification(
+                                            method::MUX_EVENT,
+                                            params,
+                                        ));
+                                    }
+                                }
+                                None => {
+                                    crate::wire_size::observe(
+                                        crate::wire_size::What::Method(method::MUX_EVENT),
+                                        crate::rpc::OVER_CAP,
+                                    );
+                                    conn.left_out_too_large(
+                                        Some(method::MUX_EVENT),
+                                        crate::rpc::OVER_CAP,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    match shared_event(&ev) {
+                        // A compact chunk reads the shared params in place; `prev` rides the frame.
+                        Some(params) => conn.send(&conn.chunk_deltas.frame_shared(
+                            &ev.session_id,
+                            &params,
+                            prev,
+                        )),
+                        None => {
+                            let mut params = routed(event_value(&ev.session_id, rec));
+                            if prev > 0 {
+                                params.set("prev", json!(prev));
+                            }
+                            conn.send(&conn.chunk_deltas.frame(&ev.session_id, params));
+                        }
                     }
                 }
             }
@@ -214,11 +323,27 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
                 sent = true;
             }
             if rec.dir == "mux" {
-                let params = match shared_event(&ev) {
-                    Some(params) => Value::clone(&params),
-                    None => routed(event_value(&ev.session_id, rec)),
-                };
-                conn.send(&Message::notification(method::MUX_EVENT, params));
+                if ev.remote.is_none() && conn.origin != Origin::Peer && conn.raw_text {
+                    match shared_event_line(&ev) {
+                        Some(line) => conn.send_notification_line(
+                            method::MUX_EVENT,
+                            std::borrow::Cow::Borrowed(&line),
+                        ),
+                        None => {
+                            crate::wire_size::observe(
+                                crate::wire_size::What::Method(method::MUX_EVENT),
+                                crate::rpc::OVER_CAP,
+                            );
+                            conn.left_out_too_large(Some(method::MUX_EVENT), crate::rpc::OVER_CAP);
+                        }
+                    }
+                } else {
+                    let params = match shared_event(&ev) {
+                        Some(params) => Value::clone(&params),
+                        None => routed(event_value(&ev.session_id, rec)),
+                    };
+                    conn.send(&Message::notification(method::MUX_EVENT, params));
+                }
                 sent = true;
             }
         }
@@ -327,13 +452,36 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
                     return;
                 }
                 let lean = conn.omit_time_breakdown.load(Ordering::SeqCst);
-                let session = ev
-                    .row
-                    .peer_cell(tools, lean)
+                let row = if attached {
+                    outbound::Row::Attached
+                } else {
+                    outbound::Row::Latest(row_key())
+                };
+                if !conn.session_delta.load(Ordering::SeqCst)
+                    && conn.raw_text
+                    && conn.origin != Origin::Peer
+                {
+                    let session_json = remote.summary.changed_text_with_options(tools, !lean);
+                    if let Some(line) = format_remote_session_changed_line(
+                        sid,
+                        &qualified,
+                        &session_json,
+                        &rec.kind,
+                        rec.seq,
+                        &remote.peer,
+                        ev.list_seq,
+                    ) {
+                        conn.send_row_line(method::MUX_SESSION_CHANGED, line, row);
+                        return;
+                    }
+                }
+                let peer_cell = ev.row.peer_cell(tools, lean);
+                let session = peer_cell
                     .get_or_build_for(ev.row.fanout.owed(), || {
-                        let mut session: Value =
-                            serde_json::from_str(&remote.summary.changed_text(tools))
-                                .unwrap_or(Value::Null);
+                        let mut session: Value = serde_json::from_str(
+                            &remote.summary.changed_text_with_options(tools, !lean),
+                        )
+                        .unwrap_or(Value::Null);
                         if lean {
                             requests::without_time_breakdown(&mut session);
                         }
@@ -342,16 +490,18 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
                     .unwrap_or_default();
                 if session.is_object() {
                     let notice = json!({"sessionId": sid, "qualifiedSessionId": qualified, "kind": rec.kind, "recordKind": rec.kind, "seq": rec.seq, "peer": remote.peer, "listSeq": ev.list_seq});
-                    if session_patch::send_row(conn, &qualified, tools, attached, &session, notice)
-                    {
+                    if session_patch::send_row_with_shape(
+                        conn,
+                        &qualified,
+                        tools,
+                        attached,
+                        &session,
+                        || peer_cell.shape_for(&session),
+                        notice,
+                    ) {
                         return;
                     }
                 }
-                let row = if attached {
-                    outbound::Row::Attached
-                } else {
-                    outbound::Row::Latest(row_key())
-                };
                 conn.send_row(
                     &Message::notification(
                         method::MUX_SESSION_CHANGED,
@@ -445,7 +595,15 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
         });
         if let Some(summary) = summary {
             let notice = json!({"sessionId": ev.session_id, "kind": kind, "recordKind": rec.kind, "seq": rec.seq, "listSeq": ev.list_seq});
-            if !session_patch::send_row(conn, &ev.session_id, full, attached, &summary, notice) {
+            if !session_patch::send_row_with_shape(
+                conn,
+                &ev.session_id,
+                full,
+                attached,
+                &summary,
+                || row.shape_for(&summary),
+                notice,
+            ) {
                 let row = if attached {
                     outbound::Row::Attached
                 } else {

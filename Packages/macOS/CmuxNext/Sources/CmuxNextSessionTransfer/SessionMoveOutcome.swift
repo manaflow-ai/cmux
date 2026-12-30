@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+public import CmuxNextPageContract
 import Foundation
 
 /// What Move Sessions from Another cmux Build… did (cx-yxmkh), as its toast

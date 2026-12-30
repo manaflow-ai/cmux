@@ -28,6 +28,7 @@ enum AgentPaneHandshakeReply {
         }
         // Each step's end, for the relaunch bench (first ready only: the App keeps each name's first time).
         let step: (String) -> Void = { name in if request == .ready { AgentPaneLaunchTimings.shared.mark("agent_pane.ready.\(name)") } }
+        let asked = model.sessionId
         do {
             var handshake = request == .ready
                 ? try await model.host.handshake(sessionId: model.sessionId)
@@ -94,6 +95,15 @@ enum AgentPaneHandshakeReply {
                 handshake.wake = model.pendingWake
                 (model.handedWake, model.pendingWake) = (model.pendingWake, nil)
                 model.openWaits.ran(.handshake)
+            }
+            // Another device moved the tab during the awaits above (``AgentPaneTabFollower``): the page opens
+            // that chat. What was kept of the one it left (its place, its last screen) stays with that one.
+            if asked != nil, let session = model.sessionId, session != asked {
+                handshake.sessionId = session
+                (handshake.wake, model.handedWake) = (nil, nil)
+                if request == .ready {
+                    handshake.place = AgentPaneHandshake.Place(session: session, tab: model.tabKey(), in: AgentPaneScrollAnchors.shared)
+                }
             }
             // Read pending reveals after the last `await` so in-flight reveals ride on this handshake.
             let chat = model.sessionId ?? handshake.sessionId

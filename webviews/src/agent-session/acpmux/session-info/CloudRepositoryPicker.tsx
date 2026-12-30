@@ -1,9 +1,20 @@
-import { useEffect, useRef, useState, type RefObject, memo, useId, useLayoutEffect, type CSSProperties } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type RefObject,
+  memo,
+  useId,
+  useLayoutEffect,
+  type CSSProperties,
+} from "react";
 import { flushSync } from "react-dom";
 import { Button } from "../../../ui/Button";
 import { focusRoute } from "../../../ui/focusRoute";
 import { Popover, type UiAnchor } from "../../../ui/Popover";
 import { VirtualList } from "../../../ui/VirtualList";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { postNative } from "../native";
 import { NativeError } from "../nativeError";
 import { useT, type Translate } from "../i18n";
@@ -127,7 +138,7 @@ const CloudRepositoryOption = memo(function CloudRepositoryOption({
   onAttach,
   onFocusIndex,
   onTabFrom,
-  onWidth,
+  onMeasureWidth,
 }: {
   fullName: string;
   detail: string;
@@ -140,14 +151,14 @@ const CloudRepositoryOption = memo(function CloudRepositoryOption({
   onFocusIndex: (index: number | undefined) => void;
   /// Tab or Shift+Tab from this row to the next one, which may not be drawn yet.
   onTabFrom: (index: number, setSize: number, back: boolean) => boolean;
-  /// The row's natural width (its name and label unclipped), measured when it mounts or its text changes.
-  onWidth: (width: number) => void;
+  /// Measures and reports the row's natural width (its name and label unclipped) when it mounts or its text changes.
+  onMeasureWidth: (button: HTMLElement) => void;
 }) {
   const option = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const button = option.current;
-    if (button) onWidth(naturalWidth(button));
-  }, [fullName, detail, onWidth]);
+    if (button) onMeasureWidth(button);
+  }, [fullName, detail, onMeasureWidth]);
   return (
     <div
       ref={measure}
@@ -169,7 +180,16 @@ const CloudRepositoryOption = memo(function CloudRepositoryOption({
         onFocus={() => onFocusIndex(index)}
         onBlur={() => onFocusIndex(undefined)}
         onKeyDown={(event) => {
-          if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
+          if (
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            event.key !== "Tab" ||
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey
+          )
+            return;
           if (onTabFrom(index, setSize, event.shiftKey)) event.preventDefault();
         }}
       >
@@ -183,25 +203,49 @@ const CloudRepositoryOption = memo(function CloudRepositoryOption({
 /// An option's width with its name on one line: its name's and label's text as wide as their fonts
 /// draw it, the gap between them and the option's padding (the width the option asked for when every
 /// row was drawn). The text is measured, not the laid-out spans: a long name is wrapped there.
+type OptionStyleMetrics = {
+  gap: number;
+  padX: number;
+  nameFont: string | undefined;
+  labelFont: string | undefined;
+};
+
 let textMeasure: CanvasRenderingContext2D | null | undefined;
-function textWidth(element: Element | null): number {
-  if (!element?.textContent) return 0;
+function measureTextWithFont(
+  element: Element | null,
+  font: string | undefined,
+): { width: number; font: string | undefined } {
+  if (!element?.textContent) return { width: 0, font };
   textMeasure ??= document.createElement("canvas").getContext("2d");
-  if (!textMeasure) return element.scrollWidth;
-  textMeasure.font = getComputedStyle(element).font;
-  return textMeasure.measureText(element.textContent).width;
+  if (!textMeasure) return { width: element.scrollWidth, font };
+  const resolvedFont = font ?? getComputedStyle(element).font;
+  textMeasure.font = resolvedFont;
+  return { width: textMeasure.measureText(element.textContent).width, font: resolvedFont };
 }
 
-function naturalWidth(button: HTMLElement): number {
-  const style = getComputedStyle(button);
+function naturalWidth(button: HTMLElement, cache: RefObject<OptionStyleMetrics | null>): number {
+  let metrics = cache.current;
+  if (!metrics) {
+    const style = getComputedStyle(button);
+    metrics = {
+      gap: parseFloat(style.columnGap) || 0,
+      padX: (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0),
+      nameFont: undefined,
+      labelFont: undefined,
+    };
+    cache.current = metrics;
+  }
   const name = button.firstElementChild;
   const label = button.lastElementChild;
-  return Math.ceil(
-    textWidth(name) +
-      (label && label !== name && label.textContent ? textWidth(label) + (parseFloat(style.columnGap) || 0) : 0) +
-      (parseFloat(style.paddingLeft) || 0) +
-      (parseFloat(style.paddingRight) || 0),
-  );
+  const measuredName = measureTextWithFont(name, metrics.nameFont);
+  metrics.nameFont = measuredName.font;
+  let labelWidth = 0;
+  if (label && label !== name && label.textContent) {
+    const measuredLabel = measureTextWithFont(label, metrics.labelFont);
+    metrics.labelFont = measuredLabel.font;
+    labelWidth = measuredLabel.width + metrics.gap;
+  }
+  return Math.ceil(measuredName.width + labelWidth + metrics.padX);
 }
 
 export function CloudRepositoryPicker({
@@ -231,6 +275,7 @@ export function CloudRepositoryPicker({
   const t = useT();
   const [query, setQuery] = useState("");
   const [repos, setRepos] = useState<CloudRepo[]>([]);
+  const [reposKey, setReposKey] = useState<string>();
   /// The row holding focus stays mounted when it scrolls out of view (VirtualList's active row).
   const [focusedIndex, setFocusedIndex] = useState<number>();
   const listId = useId();
@@ -243,7 +288,41 @@ export function CloudRepositoryPicker({
     setWidthOpen(open);
     setRowWidth(0);
   }
-  const onRowWidth = (width: number) => setRowWidth((widest) => Math.max(widest, width));
+  const optionMetrics = useRef<OptionStyleMetrics | null>(null);
+  const pendingWidthMeasure = useRef(false);
+  useEffect(() => {
+    if (!open) {
+      optionMetrics.current = null;
+      pendingWidthMeasure.current = false;
+      return;
+    }
+    const doc = anchor.current?.ownerDocument ?? document;
+    const flushPendingWidth = () => {
+      if (!pendingWidthMeasure.current || isPageHidden(doc)) return;
+      pendingWidthMeasure.current = false;
+      const listEl = doc.getElementById(listId);
+      if (!listEl) return;
+      let nextWidest = 0;
+      for (const btn of listEl.querySelectorAll<HTMLElement>("button")) {
+        const w = naturalWidth(btn, optionMetrics);
+        if (w > nextWidest) nextWidest = w;
+      }
+      if (nextWidest > 0) setRowWidth((widest) => Math.max(widest, nextWidest));
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden) flushPendingWidth();
+    }, doc);
+    flushPendingWidth();
+    return stopVisibility;
+  }, [anchor, listId, open]);
+  const measureRowWidth = useCallback((button: HTMLElement) => {
+    if (isPageHidden(button.ownerDocument)) {
+      pendingWidthMeasure.current = true;
+      return;
+    }
+    const width = naturalWidth(button, optionMetrics);
+    setRowWidth((widest) => Math.max(widest, width));
+  }, []);
   /// Tab walks every repository as it did when all were drawn: the next row is made the list's
   /// active row (drawn and scrolled to) before it takes focus, so a held Tab does not run past the
   /// drawn rows. From the first or last row the browser moves focus out of the list.
@@ -266,17 +345,38 @@ export function CloudRepositoryPicker({
   const [attaching, setAttaching] = useState<string>();
   const [error, setError] = useState<string>();
   const generation = useRef(0);
+  const mounted = useRef(true);
+  const attachGeneration = useRef(0);
+  const attachingRef = useRef(false);
   /// The search field takes focus when the popover opens (the Popover moves it, not autoFocus).
   const search = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      attachGeneration.current += 1;
+      attachingRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    attachGeneration.current += 1;
+    attachingRef.current = false;
+    setAttaching((current) => (current === undefined ? current : undefined));
+  }, [open, session]);
+
+  const currentQueryKey = `${session}\u0000${query.trim()}`;
+
+  useEffect(() => {
     if (!open) return;
     const id = ++generation.current;
-    const key = `${session}\u0000${query.trim()}`;
+    const key = currentQueryKey;
     const lastRepos = knownRepos(request);
     const known = lastRepos.get(key);
     if (known) {
       setRepos(known.repos);
+      setReposKey(key);
       setConnectUrl(known.connectUrl);
       setError(undefined);
       // An earlier query's read may still be out: the known list shows, not its "Searching" line.
@@ -299,6 +399,7 @@ export function CloudRepositoryPicker({
             const connectUrl = githubInstallUrl(reply?.connect?.install_url) ?? githubInstallUrl(syncedInstallUrl);
             lastRepos.set(key, { repos, ...(connectUrl ? { connectUrl } : {}) });
             setRepos(repos);
+            setReposKey(key);
             setConnectUrl(connectUrl);
             const detected = setupFromListReply(reply, repos);
             if (detected)
@@ -317,7 +418,7 @@ export function CloudRepositoryPicker({
       query.trim() ? 120 : 0,
     );
     return () => window.clearTimeout(timer);
-  }, [open, query, reloadNonce, request, session, t]);
+  }, [currentQueryKey, open, query, reloadNonce, request, session, t]);
 
   const showOnboarding = replySetup !== undefined && shouldShowGitHubCloudSetup(replySetup);
   const chooseSetup = (choice: GitHubCloudSetupChoice) => {
@@ -336,12 +437,23 @@ export function CloudRepositoryPicker({
   };
 
   const attach = (fullName: string) => {
-    if (attaching) return;
+    if (attachingRef.current || attaching) return;
+    attachingRef.current = true;
+    const id = ++attachGeneration.current;
+    const isCurrent = () => mounted.current && attachGeneration.current === id;
     setAttaching(fullName);
     setError(undefined);
-    void (request === postNative ? syncRepoCatalog(session) : Promise.resolve(undefined))
+    const startSync = request === postNative ? () => syncRepoCatalog(session) : () => Promise.resolve(undefined);
+    let synced: Promise<unknown>;
+    try {
+      synced = Promise.resolve(startSync());
+    } catch (reason) {
+      synced = Promise.reject(reason);
+    }
+    void synced
       .then(() => request<AddReply>("cloud.repo.add", { repo: fullName }))
       .then((reply) => {
+        if (!isCurrent()) return;
         if (reply?.state === "done" && !(reply as { code?: unknown }).code && reply.repo) {
           onAttached({ repo: reply.repo, folder: reply.folder, head: reply.head });
           onOpenChange(false);
@@ -353,12 +465,17 @@ export function CloudRepositoryPicker({
         }
       })
       .catch((reason: unknown) => {
+        if (!isCurrent()) return;
         const code = errorCode(reason);
         setError(
           code === "repo.needs_github" ? t("cloudRepository.connectToAttach") : t("cloudRepository.attachFailed"),
         );
       })
-      .finally(() => setAttaching(undefined));
+      .finally(() => {
+        if (attachGeneration.current === id) attachingRef.current = false;
+        if (!isCurrent()) return;
+        setAttaching(undefined);
+      });
   };
 
   return (
@@ -385,8 +502,21 @@ export function CloudRepositoryPicker({
           aria-label={t("cloudRepository.search")}
           onChange={(event) => setQuery(event.currentTarget.value)}
           onKeyDown={(event) => {
-            if (event.key === "Escape") onOpenChange(false);
-            if (event.key === "Enter") {
+            if (
+              event.nativeEvent.isComposing ||
+              event.keyCode === 229 ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.altKey
+            ) {
+              if (event.key === "Escape") event.stopPropagation();
+              return;
+            }
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              onOpenChange(false);
+            } else if (event.key === "Enter" && !loading && reposKey === currentQueryKey) {
               const first = repos[0];
               if (first) {
                 event.preventDefault();
@@ -422,7 +552,7 @@ export function CloudRepositoryPicker({
                   onAttach={attach}
                   onFocusIndex={setFocusedIndex}
                   onTabFrom={tabFrom}
-                  onWidth={onRowWidth}
+                  onMeasureWidth={measureRowWidth}
                 />
               );
             }}

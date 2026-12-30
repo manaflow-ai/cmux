@@ -75,6 +75,9 @@ package final class TextBoxView: NSView, NSTextViewDelegate {
 
     /// The armed tracking of the model: one at a time, cancelled when the view is released.
     private var modelTracking: CancellableTracking.Held?
+    private var shownAction: (symbol: String, title: String)?
+    private(set) var cachedLineHeight: (font: NSFont, height: CGFloat)?
+    private(set) var appliedBackgroundColor: CGColor?
 
     /// Shows the model's text, action and visibility now and on every change.
     private func follow() {
@@ -85,13 +88,16 @@ package final class TextBoxView: NSView, NSTextViewDelegate {
         }
         modelTracking = registration.held
         if textView.string != text { textView.replaceText(text) }
-        actionButton.image = NSImage.icon(symbol: action.symbol, size: 14)
-        actionButton.setAccessibilityLabel(action.title)
-        // The tooltip names the action (a1315: a name and a shortcut, one line); VoiceOver hears how to change it.
-        actionButton.themedToolTip = action.title
-        // Shift-Tab picks the next action: the tooltip shows it as the action's shortcut.
-        actionButton.themedToolTipShortcut = "⇧⇥"
-        actionButton.setAccessibilityHelp(TextBoxStrings.cycleHelp)
+        if shownAction?.symbol != action.symbol || shownAction?.title != action.title {
+            shownAction = (action.symbol, action.title)
+            actionButton.image = NSImage.icon(symbol: action.symbol, size: 14)
+            actionButton.setAccessibilityLabel(action.title)
+            // The tooltip names the action (a1315: a name and a shortcut, one line); VoiceOver hears how to change it.
+            actionButton.themedToolTip = action.title
+            // Shift-Tab picks the next action: the tooltip shows it as the action's shortcut.
+            actionButton.themedToolTipShortcut = "⇧⇥"
+            actionButton.setAccessibilityHelp(TextBoxStrings.cycleHelp)
+        }
         if isHidden == visible { isHidden = !visible }
         refreshHeight()
     }
@@ -107,14 +113,18 @@ package final class TextBoxView: NSView, NSTextViewDelegate {
     }
 
     private func refreshHeight() {
-        placeholder.isHidden = !textView.string.isEmpty
+        let hidePlaceholder = !textView.string.isEmpty
+        if placeholder.isHidden != hidePlaceholder { placeholder.isHidden = hidePlaceholder }
         superview?.needsLayout = true
         needsLayout = true
     }
 
     private var lineHeight: CGFloat {
         let font = textView.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        return ceil(textView.layoutManager?.defaultLineHeight(for: font) ?? font.pointSize * 1.2)
+        if let cached = cachedLineHeight, cached.font == font { return cached.height }
+        let height = ceil(textView.layoutManager?.defaultLineHeight(for: font) ?? font.pointSize * 1.2)
+        cachedLineHeight = (font, height)
+        return height
     }
 
     /// The editor's height: its lines, at least one and at most ``maxLines``.
@@ -131,23 +141,36 @@ package final class TextBoxView: NSView, NSTextViewDelegate {
         NSSize(width: frame.width, height: editorHeight + Self.inset * 2)
     }
 
+    private func place(_ view: NSView, _ rect: CGRect) { if view.frame != rect { view.frame = rect } }
+
     package override func layout() {
         super.layout()
-        let side = Self.buttonSide, inset = Self.inset
-        separator.frame = CGRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1)
-        actionButton.frame = CGRect(x: inset, y: inset + (lineHeight - side) / 2, width: side, height: side).integral
-        attachButton.frame = CGRect(x: bounds.width - inset - side, y: actionButton.frame.minY, width: side, height: side)
+        let side = Self.buttonSide, inset = Self.inset, lh = lineHeight
+        place(separator, CGRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1))
+        place(actionButton, CGRect(x: inset, y: inset + (lh - side) / 2, width: side, height: side).integral)
+        place(attachButton, CGRect(x: bounds.width - inset - side, y: actionButton.frame.minY, width: side, height: side))
         let editor = CGRect(x: actionButton.frame.maxX + 6, y: inset, width: max(0, attachButton.frame.minX - 6 - actionButton.frame.maxX - 6),
                             height: max(0, bounds.height - inset * 2))
-        if scroll.frame != editor { scroll.frame = editor }
-        textView.minSize = NSSize(width: 0, height: editor.height)
-        textView.maxSize = NSSize(width: editor.width, height: .greatestFiniteMagnitude)
+        place(scroll, editor)
+        let minSize = NSSize(width: 0, height: editor.height)
+        if textView.minSize != minSize { textView.minSize = minSize }
+        let maxSize = NSSize(width: editor.width, height: .greatestFiniteMagnitude)
+        if textView.maxSize != maxSize { textView.maxSize = maxSize }
         if textView.frame.width != editor.width { textView.setFrameSize(NSSize(width: editor.width, height: max(editor.height, textView.frame.height))) }
-        placeholder.frame = CGRect(x: editor.minX, y: editor.maxY - lineHeight, width: editor.width, height: lineHeight)
+        if !placeholder.isHidden {
+            place(placeholder, CGRect(x: editor.minX, y: editor.maxY - lh, width: editor.width, height: lh))
+        }
     }
 
     package override func updateLayer() {
-        layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.85).cgColor  // glass-opaque-allow: an editable text box's field fill (85%)
+        guard let hostLayer = layer else { return }
+        var color = NSColor.controlBackgroundColor.withAlphaComponent(0.85).cgColor  // glass-opaque-allow: an editable text box's field fill (85%)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            color = NSColor.controlBackgroundColor.withAlphaComponent(0.85).cgColor  // glass-opaque-allow: an editable text box's field fill (85%)
+        }
+        if appliedBackgroundColor == color, hostLayer.backgroundColor == color { return }
+        hostLayer.backgroundColor = color
+        appliedBackgroundColor = color
     }
 
     package override var wantsUpdateLayer: Bool { true }

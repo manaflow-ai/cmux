@@ -1,3 +1,5 @@
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { acpmuxPerf } from "./perf";
 import { withoutHandedBack } from "./handedBack";
 import { sentWords } from "./computerUse/computerUseState";
@@ -53,10 +55,12 @@ import { chatProcessesHere } from "./processTerminal";
 import type { Project } from "./ProjectChooser";
 import { ComposerContext, ComposerBranch } from "./ComposerContext";
 import type { CloudMachine } from "./cloudMachines";
-import { chatHasFirstSend, showsLocationRow, stripSlot, type StripSlot } from "./locationRow";
+import { chatHasFirstSend, showsLocationRow, useStripSlot } from "./locationRow";
+import { useSessionScopedState } from "./useSessionScopedState";
 import { createUnsentDraftThrottle, type UnsentDraftThrottle } from "./unsentDraftThrottle";
 import type { QueueReturns } from "./composerRestore";
-import { ComposerQueue, type ComposerQueueHandle } from "./ComposerQueue";
+import type { ComposerQueueHandle } from "./ComposerQueue";
+import { LazyComposerQueue } from "./LazyComposerQueue";
 import { ownQueue } from "./conversation/queuedMessages";
 import { BuildIcon, PlanIcon, LiveContextRing } from "./ComposerPickers";
 import { type Choice } from "./composerPickerModel";
@@ -125,6 +129,7 @@ import {
   draftHistory,
   draftWasRead,
   flushPendingDraftWrites,
+  flushScheduledDraftWrites,
   forgetQueuedDraft,
   hydratedDraft,
   lastQueuedDraftText,
@@ -136,6 +141,7 @@ import {
   readDurableDraftState,
   readsDurableDrafts,
   readPersistedDraft,
+  scheduleTypedDraftWrite,
   settlePendingDraftWrites,
   writePersistedDraft,
   restoredPrompt,
@@ -898,20 +904,36 @@ function ComposerFrame({
   // A press outside an open chip menu only closes it (menuPressGuard.ts).
   useMenuPressGuard();
   /// Where the open Search files palette draws (the form's parent); null while closed.
-  const [findingFiles, setFindingFiles] = useState<HTMLElement | null>(null);
-  // `/help`'s sheet (HelpSheet.tsx), where the `/` list draws.
-  const [helpOpen, setHelpOpen] = useState(false);
-  useEffect(() => setHelpOpen(false), [sessionId]);
-  const openFileSearch = () => setFindingFiles(form.current?.parentElement ?? null);
-  // A new folder (another chat) closes the palette, so no stale row stays pickable.
-  useEffect(() => setFindingFiles(null), [searchFiles]);
+  // Keyed by `searchFiles` so switching chats/folders closes the palette on Frame 1 with no post-paint flash.
+  const [findingFilesFor, setFindingFilesFor] = useState<{ key: typeof searchFiles; host: HTMLElement } | undefined>(
+    undefined,
+  );
+  const findingFiles =
+    findingFilesFor !== undefined && findingFilesFor.key === searchFiles ? findingFilesFor.host : null;
+  // `/help`'s sheet (HelpSheet.tsx), where the `/` list draws. Keyed by `sessionId` so switching chats closes it on Frame 1.
+  const [helpOpenFor, setHelpOpenFor] = useState<{ session: string | undefined } | undefined>(undefined);
+  const helpOpen = helpOpenFor !== undefined && helpOpenFor.session === sessionId;
+  useLayoutEffect(() => {
+    if (helpOpenFor !== undefined && helpOpenFor.session !== sessionId) {
+      setHelpOpenFor((current) => (current !== undefined && current.session !== sessionId ? undefined : current));
+    }
+  }, [helpOpenFor, sessionId]);
+  useLayoutEffect(() => {
+    if (findingFilesFor !== undefined && findingFilesFor.key !== searchFiles) {
+      setFindingFilesFor((current) => (current !== undefined && current.key !== searchFiles ? undefined : current));
+    }
+  }, [findingFilesFor, searchFiles]);
+  const openFileSearch = useCallback(() => {
+    const host = form.current?.parentElement;
+    setFindingFilesFor(host ? { key: searchFiles, host } : undefined);
+  }, [searchFiles]);
   // Search Files… (command palette, cx-ncc.69) opens the same search as the + menu.
   useEffect(() => {
     if (!searchFiles) return;
     const open = () => openFileSearch();
     window.addEventListener("cmux-acpmux-searchFiles", open);
     return () => window.removeEventListener("cmux-acpmux-searchFiles", open);
-  }, [searchFiles]);
+  }, [openFileSearch, searchFiles]);
   // Search files covers the transcript, so it mounts in the composer's parent (pane's main column),
   // not in the composer the slash menu anchors to.
   const form = useRef<HTMLFormElement>(null);
@@ -956,33 +978,35 @@ function ComposerFrame({
     promptRef.current.draw();
   };
   /// Runs a text change's draft writes once per change, after its handler, as React's flush did.
-  const textChanged = useRef<() => void>(() => {});
+  const textChanged = useRef<(fromTyping?: boolean) => void>(() => {});
   /// The session `textChanged` writes for, so a switch flushes a typed change to the chat it was typed in.
   const textChangedFor = useRef<string | undefined>(undefined);
   /// The person's typing presence (`onTyping`) for the current text.
   const typingSignal = useRef<() => void>(() => {});
   /// The text change underway is the person's own key (`promptChange`): its writes wait.
   const typingChange = useRef(false);
-  /// A typed change's draft writes (remount cache, acpmux draft, new chat's `chat.unsentDraft`) and
-  /// typing presence run once, `TYPED_FLUSH_MS` after a run's first key, never in the key's task
+  /// A typed change's draft writes (remount cache, coalesced acpmux draft, new chat's `chat.unsentDraft`)
+  /// and typing presence run once, `TYPED_FLUSH_MS` after a run's first key, never in the key's task
   /// (goals/typing-latency.md: about 0.5 ms a key on Linux WebKit). Each reads the text as it is then,
-  /// so keys between cost one write. Any other text write, send, blur, page hidden, switch, quit or
-  /// unmount runs them first, at once.
+  /// so keys between cost one local cache write and coalesce daemon writes. Any blur, page hidden,
+  /// switch, quit or unmount flushes both at once (`flushDaemon`).
   const typedFlush = useRef<{ timer: ReturnType<typeof setTimeout>; text: boolean; signal: boolean } | undefined>(
     undefined,
   );
-  const flushTyped = () => {
+  const flushTyped = (flushDaemon = true) => {
     const pending = typedFlush.current;
-    if (!pending) return;
-    clearTimeout(pending.timer);
-    typedFlush.current = undefined;
-    if (pending.text) textChanged.current();
-    if (pending.signal) typingSignal.current();
+    if (pending) {
+      clearTimeout(pending.timer);
+      typedFlush.current = undefined;
+      if (pending.text) textChanged.current(!flushDaemon);
+      if (pending.signal) typingSignal.current();
+    }
+    if (flushDaemon && textChangedFor.current) flushScheduledDraftWrites(textChangedFor.current);
   };
   const holdTyped = (part: "text" | "signal") => {
     let pending = typedFlush.current;
     if (pending == null) {
-      pending = { timer: setTimeout(() => flushTyped(), TYPED_FLUSH_MS), text: false, signal: false };
+      pending = { timer: setTimeout(() => flushTyped(false), TYPED_FLUSH_MS), text: false, signal: false };
       typedFlush.current = pending;
     }
     pending[part] = true;
@@ -999,29 +1023,26 @@ function ComposerFrame({
         if (live) textChanged.current();
       });
     });
-    const hidden = () => {
-      if (document.visibilityState === "hidden") flushTyped();
-    };
-    window.addEventListener("pagehide", flushTyped);
-    document.addEventListener("visibilitychange", hidden);
+    const flushAll = () => flushTyped(true);
+    window.addEventListener("pagehide", flushAll);
+    const stopVisibility = subscribePageVisibilityWake(() => isPageHidden(document) && flushTyped());
     return () => {
       // Unmounting or a new store: write what was typed first.
-      flushTyped();
+      flushTyped(true);
       live = false;
       stop();
-      window.removeEventListener("pagehide", flushTyped);
-      document.removeEventListener("visibilitychange", hidden);
+      window.removeEventListener("pagehide", flushAll);
+      stopVisibility();
     };
   }, [promptText]);
-  const [doneWhen, setDoneWhen] = useState("");
+  const [doneWhen, setDoneWhen] = useSessionScopedState(sessionId, "");
   const outcomeFieldId = useId();
   const doneWhenRef = useRef(doneWhen);
   // A relay's message goes as typed: no done-when.
   const outcomeAskEnabled = experimentArm(outcomeAsk) === "on" && !relayed;
-  useEffect(() => {
-    doneWhenRef.current = "";
-    setDoneWhen("");
-  }, [sessionId]);
+  useLayoutEffect(() => {
+    doneWhenRef.current = doneWhen;
+  }, [doneWhen]);
   /// Shell mode: plain monospace field, Enter runs a command. The markdown prompt stays mounted beneath, keeping its draft.
   const [shell, setShell] = useState(false);
   const [shellText, setShellText] = useState("");
@@ -1117,7 +1138,6 @@ function ComposerFrame({
   /// A folder-trust recovery carries only draft text: keep source chips with their chat while the destination is selected, release once rendered.
   const suppressedAttachmentCarry = useRef<{ from?: string } | undefined>(undefined);
   // After a new chat shows its location strip, keep its layout slot through the first send; reset on session key so a reopened chat doesn't inherit it.
-  const [locationSlot, setLocationSlot] = useState<StripSlot>({});
   const sendButton = useRef<HTMLButtonElement>(null);
   const {
     showContextUsage,
@@ -1403,7 +1423,7 @@ function ComposerFrame({
       const annotated = parseAnnotatedPrompt(text);
       if (annotated) {
         if (sessionId) restoreAnnotations(sessionId, annotated.annotations);
-        restoredAnnotations ||= annotated.annotations.length > 0;
+        if (annotated.annotations.length > 0) restoredAnnotations = true;
         text = annotated.request;
       }
       for (const name of pickedSkillsOf(text, commandsNow.current)) pickedSkills.current.add(name);
@@ -1670,8 +1690,12 @@ function ComposerFrame({
     // holds was typed for this chat, so it stays, merged with the saved draft.
     const typedBefore =
       previous === undefined && !carryPrompt.current ? (field.current?.value() ?? promptRef.current.text) : "";
-    if (previous && hydratedSession.current === previous)
-      writePersistedDraft(previous, field.current?.value() ?? promptRef.current.text);
+    if (previous && hydratedSession.current === previous) {
+      flushScheduledDraftWrites(previous);
+      const leaving = field.current?.value() ?? promptRef.current.text;
+      const known = lastQueuedDraftText(previous) ?? hydratedText.current;
+      if (leaving !== known) writePersistedDraft(previous, leaving);
+    }
     // Leaving that chat: only a quit compares its queued text, and only for the shown chat.
     forgetQueuedDraft(previous);
     persistedSession.current = sessionId;
@@ -1708,6 +1732,10 @@ function ComposerFrame({
     setAttachments,
     keptAttachments,
     () => !suppressedAttachmentCarry.current && carryPrompt.current,
+    (from) => {
+      const suppressed = suppressedAttachmentCarry.current;
+      return Boolean(suppressed && suppressed.from === from);
+    },
   );
   // Read later by the stash and the handle, from the committed render (a write during render
   // keeps the composer out of the React Compiler).
@@ -1808,7 +1836,7 @@ function ComposerFrame({
     return () => window.removeEventListener(RESTORED_CHAT_EVENT, take);
   }, [sessionId]);
   /// The text's draft write: on each text change (`textChanged`) and on a new session.
-  const persistText = (session: string | undefined, text: string) => {
+  const persistText = (session: string | undefined, text: string, fromTyping = false) => {
     if (restoringSession.current) {
       restoringSession.current = false;
       return;
@@ -1819,7 +1847,8 @@ function ComposerFrame({
       if (editedBeforeHydration.current) cachePersistedDraft(session, text);
       return;
     }
-    writePersistedDraft(session, text);
+    if (fromTyping) scheduleTypedDraftWrite(session, text);
+    else writePersistedDraft(session, text);
   };
   useEffect(() => persistText(sessionId, promptRef.current.text), [sessionId]);
   // Detach at commit. Reattach after the session reset and its saved chips, even
@@ -1841,14 +1870,11 @@ function ComposerFrame({
     });
     unsentDraft.current = throttle;
     const flush = () => throttle.flush();
-    const hidden = () => {
-      if (document.visibilityState === "hidden") throttle.flush();
-    };
     window.addEventListener("pagehide", flush);
-    document.addEventListener("visibilitychange", hidden);
+    const stopVisibility = subscribePageVisibilityWake(() => isPageHidden(document) && throttle.flush());
     return () => {
       window.removeEventListener("pagehide", flush);
-      document.removeEventListener("visibilitychange", hidden);
+      stopVisibility();
       throttle.flush();
       throttle.dispose();
       if (unsentDraft.current === throttle) unsentDraft.current = undefined;
@@ -1868,8 +1894,8 @@ function ComposerFrame({
     // Another chat now: a pending typed change is the previous chat's, written with its writes.
     if (textChangedFor.current !== sessionId) flushTyped();
     textChangedFor.current = sessionId;
-    textChanged.current = () => {
-      persistText(sessionId, promptRef.current.text);
+    textChanged.current = (fromTyping = false) => {
+      persistText(sessionId, promptRef.current.text, fromTyping);
       pushUnsent(promptRef.current.text);
     };
     typingSignal.current = () => {
@@ -2227,7 +2253,7 @@ function ComposerFrame({
         plusDraft.current = undefined;
         edit("", 0);
         sentAt.current = Date.now();
-        setHelpOpen(true);
+        setHelpOpenFor({ session: sessionId });
         return true;
       }
       if (owned.name === "import") {
@@ -2375,8 +2401,9 @@ function ComposerFrame({
     }
     const fromSend = document.activeElement?.classList.contains("acpmux-send") ?? false;
     // The key that sent it is spent: the composer's writes after the send are not typing.
+    // Don't flush the pending typed draft to acpmux right before sending and clearing it.
     notTyped();
-    flushTyped();
+    flushTyped(false);
     unsentDraft.current?.flush();
     // Each paste still as pasted goes as a pasted block, not typed words (composer/pasteMarks.ts); a slash command's text stays the command.
     const marked = isCommand ? placed : markPastes(placed, box.current?.pastes() ?? []);
@@ -3001,17 +3028,14 @@ function ComposerFrame({
   const locationKey = snapshot.sessionId ?? snapshot.summary?.sessionId;
   // A gallery or reopened pane can render an unselected snapshot before its session arrives.
   // A slot counts only after the visible strip was seen for a known session, so it never reserves space for another started chat.
-  const stripNow = stripSlot(locationSlot, {
+  const keepLocationSlot = useStripSlot({
     visible: locationVisible,
     session: locationKey,
     queued: ownQueue(snapshot.queue).length > 0,
     stackAbove,
     // The relaunch copy drew the slot: the live composer keeps it, so the swap moves nothing.
-    restored: locationSlot.session === undefined && !locationVisible && restoredStripSlot(locationKey),
+    readRestored: () => restoredStripSlot(locationKey),
   });
-  // Slot as last rendered, kept until its session changes (new object every render).
-  if (stripNow.slot.session !== locationSlot.session) setLocationSlot(stripNow.slot);
-  const keepLocationSlot = stripNow.keep;
   // Page's route to its acpmux; ComposerContext keys lists on that name, not this object.
   const route = chatPlace(snapshot);
   const context = locationVisible ? (
@@ -3228,41 +3252,32 @@ function ComposerFrame({
     const quick = Boolean(onOpenInWindow);
     const commandReturnKey = sendChoiceForKey(event, followUpMode);
     const commandReturn = (commandReturnKey === "queue" || commandReturnKey === "steer") && !quick;
-    const annotated = annotationsNow().length > 0;
-    if (commandReturn && queues && (text.trim() || attachments.length > 0 || annotated)) {
-      event.preventDefault();
-      send(false, followUpSteers("commandReturn", followUpMode, followUp));
-      return;
-    }
-    // ⌘Return on an empty composer while a non-steering harness runs triggers Stop & send on the next queued follow-up.
-    if (
-      commandReturn &&
-      !event.repeat &&
-      !shell &&
-      running &&
-      snapshot.summary?.steering === false &&
-      !text.trim() &&
-      attachments.length === 0 &&
-      !annotated &&
-      queueHandle.current?.stopAndSend()
-    ) {
-      event.preventDefault();
-      return;
-    }
-    // ⌘Return on an empty prompt after a turn answers a waiting tagged ask (NextStepCard.tsx).
-    if (
-      commandReturn &&
-      onEmptyCommandReturn &&
-      !shell &&
-      remote.canSend &&
-      !snapshot.isWorking &&
-      !text.trim() &&
-      attachments.length === 0 &&
-      !annotated
-    ) {
-      event.preventDefault();
-      onEmptyCommandReturn();
-      return;
+    if (commandReturn) {
+      const annotated = annotationsNow().length > 0;
+      const hasContent = Boolean(text.trim()) || attachments.length > 0 || annotated;
+      if (queues && hasContent) {
+        event.preventDefault();
+        send(false, followUpSteers("commandReturn", followUpMode, followUp));
+        return;
+      }
+      // ⌘Return on an empty composer while a non-steering harness runs triggers Stop & send on the next queued follow-up.
+      if (
+        !event.repeat &&
+        !shell &&
+        running &&
+        snapshot.summary?.steering === false &&
+        !hasContent &&
+        queueHandle.current?.stopAndSend()
+      ) {
+        event.preventDefault();
+        return;
+      }
+      // ⌘Return on an empty prompt after a turn answers a waiting tagged ask (NextStepCard.tsx).
+      if (onEmptyCommandReturn && !shell && remote.canSend && !snapshot.isWorking && !hasContent) {
+        event.preventDefault();
+        onEmptyCommandReturn();
+        return;
+      }
     }
     // The @ picker owns arrows (and Ctrl-N/P/J/K), Return, Tab and Esc while it lists files.
     if (mentionAt) {
@@ -3651,17 +3666,17 @@ function ComposerFrame({
           <FileSearch
             search={searchFiles}
             onClose={() => {
-              setFindingFiles(null);
+              setFindingFilesFor(undefined);
               field.current?.focus();
             }}
             onPick={(path) => {
-              setFindingFiles(null);
+              setFindingFilesFor(undefined);
               mention(path);
             }}
           />,
           findingFiles,
         )}
-      <ComposerQueue
+      <LazyComposerQueue
         // One per chat: a long queue keeps its fold state across chat switches.
         key={snapshot.summary?.sessionId || sessionId}
         chat={snapshot.summary?.sessionId || sessionId}
@@ -3895,11 +3910,11 @@ function ComposerFrame({
                 <HelpSheet
                   commands={listed}
                   onInsert={(command) => {
-                    setHelpOpen(false);
+                    setHelpOpenFor(undefined);
                     pickFromPlus(command);
                   }}
                   onClose={() => {
-                    setHelpOpen(false);
+                    setHelpOpenFor(undefined);
                     focusRoute(field.current, "person", "/help closed: the composer");
                   }}
                 />

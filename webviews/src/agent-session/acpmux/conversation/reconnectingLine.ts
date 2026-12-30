@@ -14,6 +14,7 @@
 // past ``LIVE_LINK_DEADLINE_MS``, says it cannot reach the machine, why, and when the app tries again
 // on its own (AgentPaneMachineLink.swift `EndedLinkRetry`): never a Retry the person must click.
 import { createContext, useEffect, useMemo, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useLinkDownSaid } from "../afterDelay";
 import { reconnectingWordsKey } from "../composerStatusModel";
 import { PEER_LINK_DEADLINE_MS } from "../hostLine";
@@ -139,7 +140,7 @@ export function liveLinkLine(state: LiveTurnLinkState, downForMs: number | undef
   const ended =
     link !== null && link.link === "offline" && link.status !== undefined && LINK_ENDED_STATUSES.has(link.status);
   if (ended || (downForMs !== undefined && downForMs >= LIVE_LINK_DEADLINE_MS)) {
-    return { kind: "failed", ...(link?.detail ? { detail: link.detail } : {}) };
+    return link?.detail ? { kind: "failed", detail: link.detail } : { kind: "failed" };
   }
   return { kind: "reconnecting", cause };
 }
@@ -198,14 +199,53 @@ function usePast(start: number | undefined, ms: number): boolean {
       setPast(false);
       return;
     }
-    const left = start + ms - Date.now();
-    if (left <= 0) {
+    const now = Date.now();
+    const dueAt = start + ms;
+    if (dueAt <= now) {
       setPast(true);
       return;
     }
     setPast(false);
-    const timer = setTimeout(() => setPast(true), left);
-    return () => clearTimeout(timer);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
+    let done = false;
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const stop = () => {
+      done = true;
+      clear();
+      unsubscribe?.();
+      unsubscribe = undefined;
+    };
+    const finish = () => {
+      timer = undefined;
+      if (done) return;
+      stop();
+      setPast(true);
+    };
+    const arm = (at: number) => {
+      if (done || timer !== undefined) return;
+      const left = dueAt - at;
+      if (left <= 0) {
+        finish();
+        return;
+      }
+      // timeout: link-down elapsed deadline timer; hibernates while hidden.
+      timer = setTimeout(finish, left);
+    };
+    if (!isPageHidden()) arm(now);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return stop;
   }, [start, ms]);
   return start !== undefined && past;
 }
@@ -233,20 +273,19 @@ export function useLiveReconnectingLabel(
   const progressSince = shows && line?.kind === "reconnecting" && line.cause !== "thisMac" ? downSince : undefined;
   const retryAt = failed ? state.machineLink?.retryAt : undefined;
   const detail = failed && line?.kind === "failed" ? line.detail : undefined;
-  const progress = useMemo<LiveLinkProgress | undefined>(
-    () =>
-      failed
-        ? {
-            failed: true,
-            ...(retryAt !== undefined
-              ? { retryAt, retryWords: (leftMs: number) => liveLinkRetryWords(leftMs, t) }
-              : {}),
-            ...(detail ? { detail } : {}),
-          }
-        : progressSince !== undefined
-          ? { since: progressSince }
-          : undefined,
-    [failed, retryAt, detail, progressSince, t],
-  );
+  const progress = useMemo<LiveLinkProgress | undefined>(() => {
+    if (failed) {
+      const out: { failed: true; retryAt?: number; retryWords?: (leftMs: number) => string; detail?: string } = {
+        failed: true,
+      };
+      if (retryAt !== undefined) {
+        out.retryAt = retryAt;
+        out.retryWords = (leftMs: number) => liveLinkRetryWords(leftMs, t);
+      }
+      if (detail) out.detail = detail;
+      return out;
+    }
+    return progressSince !== undefined ? { since: progressSince } : undefined;
+  }, [failed, retryAt, detail, progressSince, t]);
   return { label, progress };
 }

@@ -49,20 +49,94 @@ impl Vv {
     /// The pointwise maximum.
     pub fn join(&mut self, other: &Vv) {
         for (actor, &seq) in &other.0 {
-            let mine = self.0.entry(actor.clone()).or_insert(0);
-            *mine = (*mine).max(seq);
+            if let Some(mine) = self.0.get_mut(actor) {
+                *mine = (*mine).max(seq);
+            } else {
+                self.0.insert(actor.clone(), seq);
+            }
         }
     }
 
     /// Covers everything `other` covers.
     pub fn dominates(&self, other: &Vv) -> bool {
-        other.0.iter().all(|(actor, &seq)| self.get(actor) >= seq)
+        if other.0.is_empty() {
+            return true;
+        }
+        if other.0.len().saturating_mul(4) < self.0.len() {
+            return other.0.iter().all(|(actor, &seq)| self.get(actor) >= seq);
+        }
+        let mut a = self.0.iter().peekable();
+        for (ob, &oseq) in &other.0 {
+            if oseq == 0 {
+                continue;
+            }
+            loop {
+                match a.peek() {
+                    Some(&(aa, _)) if aa < ob => {
+                        a.next();
+                    }
+                    Some(&(aa, &aseq)) if aa == ob => {
+                        a.next();
+                        if aseq < oseq {
+                            return false;
+                        }
+                        break;
+                    }
+                    _ => return false,
+                }
+            }
+        }
+        true
     }
 
     /// `Some` when one covers the other (or they are equal), `None` when each has edits the other
     /// lacks (concurrent).
     pub fn partial_cmp_vv(&self, other: &Vv) -> Option<Ordering> {
-        match (self.dominates(other), other.dominates(self)) {
+        let mut a = self.0.iter().peekable();
+        let mut b = other.0.iter().peekable();
+        let mut a_ge_b = true;
+        let mut b_ge_a = true;
+        while a_ge_b || b_ge_a {
+            match (a.peek(), b.peek()) {
+                (None, None) => break,
+                (Some(&(_, &aseq)), None) => {
+                    a.next();
+                    if aseq > 0 {
+                        b_ge_a = false;
+                    }
+                }
+                (None, Some(&(_, &bseq))) => {
+                    b.next();
+                    if bseq > 0 {
+                        a_ge_b = false;
+                    }
+                }
+                (Some(&(ak, &aseq)), Some(&(bk, &bseq))) => match ak.cmp(bk) {
+                    Ordering::Less => {
+                        a.next();
+                        if aseq > 0 {
+                            b_ge_a = false;
+                        }
+                    }
+                    Ordering::Greater => {
+                        b.next();
+                        if bseq > 0 {
+                            a_ge_b = false;
+                        }
+                    }
+                    Ordering::Equal => {
+                        a.next();
+                        b.next();
+                        if aseq < bseq {
+                            a_ge_b = false;
+                        } else if bseq < aseq {
+                            b_ge_a = false;
+                        }
+                    }
+                },
+            }
+        }
+        match (a_ge_b, b_ge_a) {
             (true, true) => Some(Ordering::Equal),
             (true, false) => Some(Ordering::Greater),
             (false, true) => Some(Ordering::Less),

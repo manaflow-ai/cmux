@@ -195,7 +195,7 @@ extension AcpmuxStatusClient {
         throw AgentPaneFilePutFailure.failed
     }
 
-    private nonisolated static func streamOnce(
+    @concurrent private static func streamOnce(
         sessionId: String, name: String, size: Int, source: FilePutSource, transport: any AcpmuxRPCTransport,
         chunkBytes: Int = filePutChunkBytes, limit: Int = 1 << 20, forceWindow: Int? = nil,
         cancel: (@Sendable (_ uploadId: String) async -> Void)? = nil) async throws -> String {

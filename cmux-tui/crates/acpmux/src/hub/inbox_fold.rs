@@ -8,6 +8,7 @@
 //! 3. A thread read takes memory, then the archive file for the threads it names: never the
 //!    chat's whole journal, which is gigabytes for a coordinator.
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::path::{Path, PathBuf};
@@ -309,7 +310,7 @@ pub(super) fn archived_thread(dir: &Path, thread: &str) -> Vec<Value> {
             found.push(v);
         }
     });
-    found.sort_by_key(|m| std::cmp::Reverse(m["at"].as_u64().unwrap_or(0)));
+    found.sort_by_key_erased(|m| std::cmp::Reverse(m["at"].as_u64().unwrap_or(0)));
     found
 }
 
@@ -418,7 +419,7 @@ impl Hub {
                 map.remove("thread");
             }
         }
-        found.sort_by_key(|m| std::cmp::Reverse(m["at"].as_u64().unwrap_or(0)));
+        found.sort_by_key_erased(|m| std::cmp::Reverse(m["at"].as_u64().unwrap_or(0)));
         found
     }
 }

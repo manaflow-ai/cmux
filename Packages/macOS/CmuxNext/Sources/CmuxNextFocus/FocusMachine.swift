@@ -288,7 +288,7 @@ public nonisolated struct FocusCheckpoint: Hashable, Sendable, Codable {
         var browserFocusMode: [String]?
     }
 
-    var saved: Saved? { try? JSONDecoder().decode(Saved.self, from: Data(json.utf8)) }
+    var saved: Saved? { try? FocusReducer.decode(Saved.self, from: Data(json.utf8)) }
 
     /// Same state (the JSON's key order is not part of it).
     public func matches(_ other: FocusCheckpoint) -> Bool {

@@ -14,7 +14,8 @@
 // Leo, 2026-11-24: "i think we might as well just go ahead and add a bunch of integrations into our
 // app that people would want... we can just set up allllll the backend stuff and whatever may be
 // useful.... just code up and merge the ones we care about if they dont already exist"
-import { startVisibleInterval } from "../../../ui/visibleInterval";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden, startVisibleInterval } from "../../../ui/visibleInterval";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
@@ -273,15 +274,15 @@ export function ConnectionsPanel({ refreshSignal = 0 }: { refreshSignal?: number
   useEffect(() => {
     void refresh();
     const again = () => {
-      if (document.visibilityState !== "hidden") void refresh();
+      if (!isPageHidden(document)) void refresh();
     };
     window.addEventListener("focus", again);
     window.addEventListener("hashchange", again);
-    document.addEventListener("visibilitychange", again);
+    const stopVisibility = subscribePageVisibilityWake(again);
     return () => {
       window.removeEventListener("focus", again);
       window.removeEventListener("hashchange", again);
-      document.removeEventListener("visibilitychange", again);
+      stopVisibility();
     };
   }, [refresh]);
   // The card's Refresh reads this list again too.

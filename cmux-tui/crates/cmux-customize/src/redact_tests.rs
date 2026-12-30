@@ -131,3 +131,60 @@ fn a_token_is_found_by_its_prefix_and_ordinary_text_is_not() {
     assert_eq!(find_secret("task-sk-ip and risk-free and AKIA"), None);
     assert_eq!(find_secret("color: #abcdef; /* sk-short */"), None);
 }
+
+#[test]
+fn token_scanners_agree_across_prefixes_boundaries_and_overlaps() {
+    let cases: &[(&str, usize, &str)] = &[
+        ("sk-", 24, "an API key"),
+        ("ghp_", 30, "a GitHub token"),
+        ("gho_", 30, "a GitHub token"),
+        ("ghs_", 30, "a GitHub token"),
+        ("github_pat_", 30, "a GitHub token"),
+        ("xoxb-", 20, "a chat token"),
+        ("xoxp-", 20, "a chat token"),
+        ("AKIA", 16, "a cloud access key"),
+    ];
+
+    for &(prefix, least, expected_what) in cases {
+        let too_short = format!("{prefix}{}", "a".repeat(least - 1));
+        assert!(tokens(&too_short).is_empty(), "{prefix} at least-1");
+        assert_eq!(find_secret(&too_short), None, "{prefix} find_secret at least-1");
+        assert!(!sensitive_value(&json!(too_short), false), "{prefix} sensitive_value at least-1");
+        assert_eq!(text(&too_short), too_short, "{prefix} text at least-1");
+
+        let exact = format!("{prefix}{}", "a".repeat(least));
+        assert_eq!(tokens(&exact), vec![(0, exact.len(), expected_what)], "{prefix} at least");
+        assert_eq!(find_secret(&exact), Some((1, expected_what)), "{prefix} find_secret at least");
+        assert!(sensitive_value(&json!(exact), false), "{prefix} sensitive_value at least");
+        assert_eq!(text(&exact), MARK, "{prefix} text at least");
+
+        // Preceding ASCII alphanumeric disqualifies the match; non-ASCII boundary allows it.
+        let glued = format!("x{exact}");
+        assert!(tokens(&glued).is_empty(), "{prefix} glued");
+        assert_eq!(find_secret(&glued), None, "{prefix} glued find_secret");
+        assert_eq!(text(&glued), glued, "{prefix} glued text");
+
+        let unicode_bound = format!("é{exact}");
+        assert_eq!(
+            tokens(&unicode_bound),
+            vec![("é".len(), unicode_bound.len(), expected_what)],
+            "{prefix} unicode boundary"
+        );
+        assert_eq!(find_secret(&unicode_bound), Some((1, expected_what)));
+        assert_eq!(text(&unicode_bound), format!("é{MARK}"));
+    }
+
+    // Multiple / overlapping tokens: earliest match wins in find_secret and text masks all.
+    let akia = format!("AKIA{}", "B".repeat(16));
+    let sk = format!("sk-{}", "c".repeat(24));
+    let multi = format!("first {akia} then {sk}");
+    assert_eq!(find_secret(&multi), Some((1, "a cloud access key")));
+    assert_eq!(text(&multi), format!("first {MARK} then {MARK}"));
+
+    // Nested prefix inside an earlier token body is suppressed consistently.
+    let nested = format!("sk-aaaa{}bbbbbbbbbbbbbbbbbbbb", "ghp_012345678901234567890123456789");
+    let found = tokens(&nested);
+    assert_eq!(found.len(), 1);
+    assert_eq!(find_secret(&nested), Some((1, "an API key")));
+    assert_eq!(text(&nested), MARK);
+}

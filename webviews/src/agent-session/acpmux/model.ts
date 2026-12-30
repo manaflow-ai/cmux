@@ -586,6 +586,8 @@ export type AcpmuxRow = {
   /// each phrase draws a mark (conversation/ClaimMark.tsx).
   claims?: ClaimCheck[];
   streaming?: boolean;
+  /// Assistant reply text was authoritatively trimmed (leaked `<SYSTEM_MESSAGE>` trailer or hidden error chunk), allowing stream reveal to shrink.
+  trimmed?: boolean;
   pending?: boolean;
   failed?: boolean;
   /// A prompt this pane sent: its delivery state (PromptDelivery).
@@ -1680,6 +1682,7 @@ export type AcpmuxSnapshot = {
   /// acpmux forks a subagent's context into its own chat (`acp.session.fork.subagent.v1`):
   /// subagent chips offer Fork with <model>… / <mode>… (SubagentForkChips.tsx).
   canForkSubagent?: true;
+  canSwitchPeerAccount?: true;
   /// Chat's own machine (Cloud or SSH) opens its side chats there: New side chat and `/side`
   /// (direct.ts `sideChatOnMachine`).
   sideChatOnMachine?: true;
@@ -2180,7 +2183,7 @@ const noteGap = () => TRANSCRIPT_RUN_GAP * chromeScale;
 /// Prepared texts of notes for estimates; cleared past 256, as a row's are.
 const notePrepared = new Map<string, PreparedText | null>();
 function noteHeight(text: string | undefined, width: number): number {
-  if (notePrepared.size > 256) notePrepared.clear();
+  while (notePrepared.size > 256) notePrepared.delete(notePrepared.keys().next().value!);
   // `.cv-tool-note` wraps with `white-space: normal`, so newlines and space runs draw as one space: measure that way,
   // not as the replies' pre-wrap.
   const flat = text?.replace(/\s+/g, " ").trim();
@@ -2311,7 +2314,7 @@ const TOOL_TEXT_INSET_PT = 24;
 /// An opened thought's text (ThoughtRow.tsx): the fold's gap, then parts on 20px lines from the text column, a title
 /// 10px under the text before it (`.cv-thought__title`).
 function openThoughtBody(text: string, width: number): number {
-  if (openedPrepared.size > 256) openedPrepared.clear();
+  while (openedPrepared.size > 256) openedPrepared.delete(openedPrepared.keys().next().value!);
   const room = Math.max(80, width - TOOL_TEXT_INSET_PT * chromeScale);
   let height = gridLength("base") * chromeScale;
   let after = false;
@@ -2329,7 +2332,7 @@ function openThoughtBody(text: string, width: number): number {
 function noticeHeight(text: string, width: number): number {
   const line = toolRowHeight();
   if (!text) return line;
-  if (openedPrepared.size > 256) openedPrepared.clear();
+  while (openedPrepared.size > 256) openedPrepared.delete(openedPrepared.keys().next().value!);
   const lines = textHeight(text, Math.max(80, width), openedPrepared, undefined, 20 * chromeScale);
   return Math.max(line, lines + line - 22 * chromeScale);
 }
@@ -2378,7 +2381,7 @@ function openSendBody(
   let height = 0;
   for (const send of sends) {
     if (!send.text?.trim() || !lineOpen(sessionId, sendDisclosureKey(tool.id, send.index), false, false)) continue;
-    if (openedPrepared.size > 256) openedPrepared.clear();
+    while (openedPrepared.size > 256) openedPrepared.delete(openedPrepared.keys().next().value!);
     height += 12 + 24 + textHeight(send.text.trim(), Math.max(80, width - 62), openedPrepared) + 24 + 12;
   }
   return height;
@@ -2656,7 +2659,7 @@ function inboxThreadCard(
   // A short one-line newest message reads on the line, no card (inboxThreadRead.ts `fitsLine`).
   if (!messageOpened(sessionId, key) && fitsLine(messages?.at(-1)?.text ?? newest)) return messagePreviewLine(true);
   const { lineHeight } = metrics();
-  if (receivedPrepared.size > 256) receivedPrepared.clear();
+  while (receivedPrepared.size > 256) receivedPrepared.delete(receivedPrepared.keys().next().value!);
   const measure = (text: string) => (text ? textHeight(text, Math.max(80, width - 44), receivedPrepared) : lineHeight);
   // 2px above, 4px below, 8px padding each side, as an opened received message's panel.
   const panel = 2 + 4 + 16;
@@ -2788,104 +2791,14 @@ export function maySetextHeading(src: string): boolean {
   return false;
 }
 
-/// marked's tokenizer, with `lheading` asked only of text that may hold a setext heading. Under JavaScriptCore
-/// (WKWebView) its regex is quadratic in paragraph length when it fails (nearly always): the streaming reply's
-/// open paragraph, re-lexed per token (`lexIncrementally`), spent most of its estimate there
-/// (bench/markdown-estimate-lex.bench.ts). Tokens are unchanged.
-class EstimateTokenizer extends Tokenizer {
-  override lheading(src: string) {
-    return maySetextHeading(src) ? super.lheading(src) : undefined;
-  }
-}
-
-const sharedEstimateLexerOptions = { gfm: true, breaks: true, tokenizer: new EstimateTokenizer() };
-
-/// True when `source` is guaranteed to lex as a single plain paragraph token with identical `raw` and
-/// `measuredText` under GFM + `breaks: true` (no newlines, block markers, inline syntax, entities, or
-/// autolinks). Streaming prose tails spend most of `layoutConversation` re-lexing the open paragraph;
-/// bypassing `marked.lexer` for plain single-line tails keeps estimates identical at O(tail) char scan.
-function isPlainSingleParagraph(source: string): boolean {
-  const len = source.length;
-  if (len === 0) return false;
-  let firstNonSpace = -1;
-  for (let i = 0; i < len; i += 1) {
-    const c = source.charCodeAt(i);
-    if (c < 32 || c === 127 || c === 160) return false;
-    if (c >= 0x2000 && (c <= 0x200b || c === 0x2028 || c === 0x2029 || c === 0x3000 || c === 0xfeff)) return false;
-    if (c !== 32 && firstNonSpace === -1) {
-      firstNonSpace = i;
-      if (i >= 4) return false;
-      // Leading block markers: # > - * + = ~ ` < | ! or digit (ordered list).
-      if (
-        c === 35 ||
-        c === 62 ||
-        c === 45 ||
-        c === 42 ||
-        c === 43 ||
-        c === 61 ||
-        c === 126 ||
-        c === 96 ||
-        c === 60 ||
-        c === 124 ||
-        c === 33 ||
-        (c >= 48 && c <= 57)
-      ) {
-        return false;
-      }
-    }
-    // Intraword `_` between ASCII word characters cannot trigger GFM emphasis (`a_b_c`).
-    if (c === 95) {
-      const prev = i > 0 ? source.charCodeAt(i - 1) : 0;
-      const next = i + 1 < len ? source.charCodeAt(i + 1) : 0;
-      const prevWord = (prev >= 48 && prev <= 57) || (prev >= 65 && prev <= 90) || (prev >= 97 && prev <= 122);
-      const nextWord = (next >= 48 && next <= 57) || (next >= 65 && next <= 90) || (next >= 97 && next <= 122);
-      if (!prevWord || !nextWord) return false;
-      continue;
-    }
-    // Inline / autolink / entity markers: ` * ~ [ ] < > \ & ! : @ |
-    if (
-      c === 96 ||
-      c === 42 ||
-      c === 126 ||
-      c === 91 ||
-      c === 93 ||
-      c === 60 ||
-      c === 62 ||
-      c === 92 ||
-      c === 38 ||
-      c === 33 ||
-      c === 58 ||
-      c === 64 ||
-      c === 124
-    ) {
-      return false;
-    }
-    // GFM `www.` autolink (case-insensitive).
-    if (
-      (c === 119 || c === 87) &&
-      i + 3 < len &&
-      (source.charCodeAt(i + 1) === 119 || source.charCodeAt(i + 1) === 87) &&
-      (source.charCodeAt(i + 2) === 119 || source.charCodeAt(i + 2) === 87) &&
-      source.charCodeAt(i + 3) === 46
-    ) {
-      return false;
-    }
-  }
-  return firstNonSpace !== -1;
-}
+/// marked's tokenizer with an O(N) line-by-line GFM `lheading` override (`fastMarkedLex.ts`).
+/// Prevents JSC's quadratic regex backtracking on both non-setext and setext long paragraphs.
+const sharedEstimateLexerOptions = { gfm: true, breaks: true, tokenizer: new LinearLheadingTokenizer() };
 
 export function markdownBlocks(source: string): Token[] {
   if (!source) return [];
-  if (isPlainSingleParagraph(source)) {
-    return [
-      {
-        type: "paragraph",
-        raw: source,
-        text: source,
-        tokens: [{ type: "text", raw: source, text: source, escaped: false }],
-      } as Token,
-    ];
-  }
+  const fast = fastMarkdownBlocks(source);
+  if (fast !== null) return fast;
   try {
     return lexer(source, sharedEstimateLexerOptions).filter((token) => token.type !== "space");
   } catch {
@@ -3968,7 +3881,7 @@ function measuredRowHeight(
     if (!opened && !card) return finish(line + messagePreviewLine(!message.notice));
     const { lineHeight } = metrics();
     const text = message.text;
-    if (receivedPrepared.size > 256) receivedPrepared.clear();
+    while (receivedPrepared.size > 256) receivedPrepared.delete(receivedPrepared.keys().next().value!);
     // A title-only notice opens to its title (agentNotice.ts `openedNoticeText`).
     const shown = text || (message.notice?.title ?? "");
     const whole = shown ? textHeight(shown, Math.max(80, width - 44), receivedPrepared) : lineHeight;
@@ -5378,7 +5291,8 @@ export function scrollLeadRanges(
     );
   return mergeRowRanges(ranges);
 }
-import { lexer, Tokenizer, type Token, type Tokens } from "marked";
+import { lexer, type Token, type Tokens } from "marked";
+import { fastMarkdownBlocks, LinearLheadingTokenizer } from "./conversation/fastMarkedLex";
 import { runStretches, staysInSight, stretchStart, toolGroups, type ToolGroup } from "./conversation/toolGroups";
 import {
   callDisclosureKey,

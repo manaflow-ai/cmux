@@ -10,6 +10,7 @@
 //   page bridge; a paste, or a drop with no path, still uploads through the bridge.
 import type { KnownPaths, LinkItem } from "../attachments";
 import type { UploadCancelled, UploadProgressReport, UploadResult } from "../cloudUploads";
+import { trailingTimer } from "../../../ui/trailingTimer";
 import { translate } from "../i18n";
 
 /// The window event the host dispatches with a native drop's files (AgentPaneView+ContextMenu.swift).
@@ -37,19 +38,39 @@ const waiting = new Set<() => void>();
 
 const fresh = () => {
   const now = performance.now();
-  held = held.filter((drop) => now - drop.at <= LIFETIME_MS && drop.items.some((item) => !item.taken));
-  ignored = ignored.filter((drop) => now - drop.at <= LIFETIME_MS);
+  let write = 0;
+  for (let i = 0; i < held.length; i += 1) {
+    const drop = held[i]!;
+    if (now - drop.at > LIFETIME_MS) continue;
+    for (let j = 0; j < drop.items.length; j += 1) {
+      if (!drop.items[j]!.taken) {
+        held[write++] = drop;
+        break;
+      }
+    }
+  }
+  held.length = write;
+  write = 0;
+  for (let i = 0; i < ignored.length; i += 1) {
+    const entry = ignored[i]!;
+    if (now - entry.at <= LIFETIME_MS) ignored[write++] = entry;
+  }
+  ignored.length = write;
 };
 
 /// Takes the host's push (the window event's detail).
 export function receivePushedDrop(detail: unknown): void {
   const drop = (detail ?? {}) as { id?: unknown; local?: unknown; items?: unknown };
   if (!Array.isArray(drop.items)) return;
-  const items = drop.items.flatMap((entry: unknown) => {
-    const { path, folder, token } = (entry ?? {}) as { path?: unknown; folder?: unknown; token?: unknown };
-    if (typeof path !== "string" || !path.startsWith("/")) return [];
-    return [{ path, folder: folder === true, ...(typeof token === "string" && token ? { token } : {}) }];
-  });
+  const items: (PushedItem & { taken?: boolean })[] = [];
+  for (let i = 0; i < drop.items.length; i += 1) {
+    const entry = drop.items[i] as { path?: unknown; folder?: unknown; token?: unknown } | null | undefined;
+    const path = entry?.path;
+    if (typeof path !== "string" || !path.startsWith("/")) continue;
+    const item: PushedItem & { taken?: boolean } = { path, folder: entry?.folder === true };
+    if (typeof entry?.token === "string" && entry.token) item.token = entry.token;
+    items.push(item);
+  }
   if (!items.length) return;
   fresh();
   const at = performance.now();
@@ -69,8 +90,12 @@ export function receivePushedDrop(detail: unknown): void {
 }
 
 /// The page took a DOM drop of `files`: their push, if it has not come yet, is waited for.
-export function noteDomDrop(files: readonly File[]): void {
-  lastDrop = { at: performance.now(), names: new Set(files.map((file) => file.name.normalize("NFC"))) };
+export function noteDomDrop(files: ArrayLike<File>): void {
+  const names = new Set<string>();
+  for (let i = 0; i < files.length; i += 1) {
+    names.add(files[i]!.name.normalize("NFC"));
+  }
+  lastDrop = { at: performance.now(), names };
 }
 
 /// Forgets every push (tests).
@@ -89,7 +114,7 @@ export function listenForDropPush(target: EventTarget): void {
     "drop",
     (event) => {
       const files = (event as DragEvent).dataTransfer?.files;
-      if (files?.length) noteDomDrop(Array.from(files));
+      if (files?.length) noteDomDrop(files);
     },
     true,
   );
@@ -97,7 +122,12 @@ export function listenForDropPush(target: EventTarget): void {
 
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") listenForDropPush(window);
 
-const basename = (path: string) => path.replace(/\/+$/, "").split("/").pop() ?? "";
+const TRAILING_SLASHES_RE = /\/+$/;
+const basename = (path: string) => {
+  const trimmed = path.endsWith("/") ? path.replace(TRAILING_SLASHES_RE, "") : path;
+  const slash = trimmed.lastIndexOf("/");
+  return slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
+};
 /// Whether WebKit names the file at `path` `name`: its own name, or `<name>.zip` for a folder.
 const named = (path: string, name: string) => {
   const last = basename(path).normalize("NFC");
@@ -108,7 +138,8 @@ const named = (path: string, name: string) => {
 /// The newest local push that holds exactly `files`, in their order, used up; undefined otherwise.
 function takeLocal(files: readonly File[]): LinkItem[] | undefined {
   fresh();
-  for (const drop of [...held].reverse()) {
+  for (let i = held.length - 1; i >= 0; i -= 1) {
+    const drop = held[i]!;
     if (!drop.local || drop.items.length !== files.length || drop.items.some((item) => item.taken)) continue;
     const left = [...drop.items];
     const picked: PushedItem[] = [];
@@ -140,7 +171,8 @@ function heldRemote(files: readonly File[]): boolean {
 /// The newest remote push's untaken item for a file named `name`, used up.
 function takeRemote(name: string): PushedItem | undefined {
   fresh();
-  for (const drop of [...held].reverse()) {
+  for (let i = held.length - 1; i >= 0; i -= 1) {
+    const drop = held[i]!;
     if (drop.local) continue;
     const item = drop.items.find((entry) => !entry.taken && entry.token && named(entry.path, name));
     if (item) {
@@ -156,11 +188,12 @@ function nextPush(ms: number): Promise<void> {
   return new Promise((resolve) => {
     const wake = () => {
       waiting.delete(wake);
-      clearTimeout(timer);
+      timer.stop();
       resolve();
     };
-    const timer = setTimeout(wake, ms);
+    const timer = trailingTimer(wake);
     waiting.add(wake);
+    timer.push(ms);
   });
 }
 
@@ -196,7 +229,7 @@ export function pushedDropPaths(
       if (done) return;
       done = true;
       waiting.delete(wake);
-      clearTimeout(timer);
+      timer.stop();
       resolve(items);
     };
     const wake = () => {
@@ -205,10 +238,11 @@ export function pushedDropPaths(
       else if (heldRemote(files)) finish(undefined);
     };
     waiting.add(wake);
-    const timer = setTimeout(() => {
+    const timer = trailingTimer(() => {
       waited = true;
       if (asked) finish(undefined);
-    }, PUSH_WAIT_MS);
+    });
+    timer.push(PUSH_WAIT_MS);
     void ask().then(
       (items) => {
         if (done) return;
@@ -311,13 +345,16 @@ export async function uploadDropped(
       progress ? (at, done) => progress(indices[at]!, done) : undefined,
     );
   };
-  const paths: string[] = files.map(() => "");
+  const paths: string[] = Array.from({ length: files.length }, () => "");
   let failure: { error: string; final?: boolean } | undefined;
   const take = (indices: number[], sent: UploadResult) => {
     if (sent && "paths" in sent) indices.forEach((index, at) => (paths[index] = sent.paths[at] ?? ""));
     if (sent && "error" in sent) failure ??= { error: sent.error, ...(sent.final ? { final: true } : {}) };
   };
-  const unknown = files.flatMap((_, index) => (tokens[index] ? [] : [index]));
+  const unknown: number[] = [];
+  for (let index = 0; index < files.length; index += 1) {
+    if (!tokens[index]) unknown.push(index);
+  }
   const [puts, rest] = await Promise.all([
     Promise.all(
       files.map((file, index) =>

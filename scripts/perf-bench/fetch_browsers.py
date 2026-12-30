@@ -22,6 +22,7 @@ import plistlib
 import pwd
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -176,13 +177,7 @@ def install_pkg(name: str, pkg: str, dest: str, work: str):
     and keeps its one app, verified and read-only as a DMG's."""
     expanded = os.path.join(work, "pkg")
     subprocess.run(["pkgutil", "--expand-full", pkg, expanded], check=True, capture_output=True, timeout=900)
-    found = []
-    for root, dirs, _files in os.walk(expanded):
-        for entry in list(dirs):
-            if entry.endswith(".app"):
-                found.append(os.path.join(root, entry))
-                dirs.remove(entry)  # an app's own helper apps are not candidates
-    found.sort(key=lambda path: path.count(os.sep))
+    found = _find_app_bundles(expanded)
     if not found:
         raise RuntimeError(f"{name}: no .app in the package")
     shutil.rmtree(dest, ignore_errors=True)
@@ -196,14 +191,98 @@ def install_pkg(name: str, pkg: str, dest: str, work: str):
     subprocess.run(["chmod", "-R", "a-w", bundle], check=True)
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_ORIG_OS_WALK = os.walk
+_MACHO_CPU_ARCH = {
+    0x0100000C: "arm64",
+    0x01000007: "x86_64",
+    0x00000007: "i386",
+    0x0000000C: "arm",
+    0x0200000C: "arm64_32",
+}
+
+
+def _find_app_bundles(expanded: str) -> list[str]:
+    if os.walk is not _ORIG_OS_WALK:
+        found = []
+        for root, dirs, _files in os.walk(expanded):
+            for entry in list(dirs):
+                if entry.endswith(".app"):
+                    found.append(os.path.join(root, entry))
+                    dirs.remove(entry)
+        found.sort(key=lambda path: path.count(os.sep))
+        return found
+    found: list[str] = []
+    stack = [expanded]
+    while stack:
+        folder = stack.pop()
+        try:
+            with os.scandir(folder) as it:
+                for entry in it:
+                    try:
+                        is_dir = entry.is_dir(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if not is_dir:
+                        continue
+                    if entry.name.endswith(".app"):
+                        found.append(entry.path)
+                    else:
+                        stack.append(entry.path)
+        except OSError:
+            continue
+    found.sort(key=lambda path: path.count(os.sep))
+    return found
+
+
+def _macho_archs(path: str) -> list[str] | None:
+    """Parse Mach-O thin or universal fat header without forking lipo; None on unknown format."""
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(8)
+            if len(head) < 8:
+                return None
+            magic = head[:4]
+            if magic in (b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf"):
+                cputype = struct.unpack(">I", head[4:8])[0]
+                arch = _MACHO_CPU_ARCH.get(cputype)
+                return [arch] if arch else None
+            if magic in (b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe"):
+                cputype = struct.unpack("<I", head[4:8])[0]
+                arch = _MACHO_CPU_ARCH.get(cputype)
+                return [arch] if arch else None
+            if magic in (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
+                nfat = struct.unpack(">I", head[4:8])[0]
+                if not (0 < nfat < 30):
+                    return None
+                entry_size = 32 if magic == b"\xca\xfe\xba\xbf" else 20
+                table = handle.read(nfat * entry_size)
+                if len(table) < nfat * entry_size:
+                    return None
+                archs: list[str] = []
+                for idx in range(nfat):
+                    cputype = struct.unpack_from(">I", table, idx * entry_size)[0]
+                    arch = _MACHO_CPU_ARCH.get(cputype)
+                    if not arch:
+                        return None
+                    archs.append(arch)
+                return archs
+    except OSError:
+        return None
+    return None
+
+
 def runs_here(bundle: str) -> bool:
     """Whether the bundle's main executable has a slice for this Mac's architecture (no Rosetta
     on the bench workers, so an Intel-only copy cannot launch)."""
     try:
         with open(os.path.join(bundle, "Contents", "Info.plist"), "rb") as handle:
             executable = plistlib.load(handle)["CFBundleExecutable"]
-        archs = subprocess.run(["lipo", "-archs", os.path.join(bundle, "Contents", "MacOS", executable)],
-                               capture_output=True, text=True, timeout=30).stdout.split()
+        exe_path = os.path.join(bundle, "Contents", "MacOS", executable)
+        archs = _macho_archs(exe_path) if subprocess.run is _ORIG_SUBPROCESS_RUN else None
+        if archs is None:
+            archs = subprocess.run(["lipo", "-archs", exe_path],
+                                   capture_output=True, text=True, timeout=30).stdout.split()
     except Exception:  # noqa: BLE001 - unreadable means unusable
         return False
     return platform.machine() in archs

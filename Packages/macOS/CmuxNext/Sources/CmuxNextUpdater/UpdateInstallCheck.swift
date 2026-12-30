@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// Restart to Update hands the app to Sparkle's installer, which swaps the bundle after the app has
 /// quit. When the swap fails there is no app on screen to say so: Sparkle reopens the old build,
@@ -63,7 +64,7 @@ public nonisolated struct UpdateInstallCheck: Codable, Equatable, Sendable {
 
     /// Writes `record`, or removes any record (nil: Sparkle did not name the build it installs).
     public static func write(_ record: UpdateInstallCheck?, defaults: UserDefaults) {
-        guard let record, let data = try? JSONEncoder().encode(record) else {
+        guard let record, let data = try? JSONCoders.encode(record) else {
             defaults.removeObject(forKey: key)
             return
         }
@@ -93,7 +94,7 @@ public nonisolated struct UpdateInstallCheck: Codable, Equatable, Sendable {
         -> (record: UpdateInstallCheck, outcome: Outcome)? {
         let data = defaults.data(forKey: key)
         if data != nil { defaults.removeObject(forKey: key) }
-        guard let record = data.flatMap({ try? JSONDecoder().decode(UpdateInstallCheck.self, from: $0) }),
+        guard let record = data.flatMap({ try? JSONCoders.decode(UpdateInstallCheck.self, from: $0) }),
               let outcome = record.outcome(runningBuild: build, now: now) else { return nil }
         return (record, outcome)
     }

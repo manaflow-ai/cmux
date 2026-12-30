@@ -17,6 +17,8 @@ import {
   SIDEWAYS_SCROLLER_ATTRIBUTE,
   sidewaysEdges,
 } from "../../../scrollers";
+import { createSharedResizeBatchObserver } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { MORE_BELOW, moreBelow } from "./moreBelow";
 
 /// On a sideways scroller while content lies past its right edge.
@@ -95,18 +97,31 @@ export function watchSideways(container: HTMLElement): () => void {
   const hosts = new Set<Element>();
   /// The change observer of `container` and of each shadow root in it, so one leaves with its host.
   const observers = new Map<Node, MutationObserver>();
+  const doc = container.ownerDocument;
   let frame: number | undefined;
-  const resize = view?.ResizeObserver
-    ? new view.ResizeObserver((entries) => {
-        const batch = new Set<Element>();
-        for (const { target } of entries) {
-          const owner = targetToBox.get(target);
-          if (owner && watched.has(owner)) batch.add(owner);
-          if (hosts.has(target)) adopt(target, batch);
-        }
-        if (batch.size > 0) flushBoxes(batch);
-      })
-    : undefined;
+  const scheduleFlush = () => {
+    if (frame !== undefined || isPageHidden(doc)) return;
+    if (view?.requestAnimationFrame) {
+      frame = view.requestAnimationFrame(flush);
+    } else {
+      flush();
+    }
+  };
+  const resize = createSharedResizeBatchObserver((entries) => {
+    const batch = new Set<Element>();
+    for (const { target } of entries) {
+      const owner = targetToBox.get(target);
+      if (owner && watched.has(owner)) batch.add(owner);
+      if (hosts.has(target)) adopt(target, batch);
+    }
+    if (batch.size > 0) {
+      if (isPageHidden(doc)) {
+        for (const box of batch) dirty.add(box);
+      } else {
+        flushBoxes(batch);
+      }
+    }
+  });
   const observe = (root: Node) => {
     if (!view?.MutationObserver || observers.has(root)) return;
     const observer = new view.MutationObserver((records) => changed(records));
@@ -116,7 +131,8 @@ export function watchSideways(container: HTMLElement): () => void {
   const watch = (box: Element, pending?: Set<Element>) => {
     if (watched.has(box)) return;
     const onScroll = () => {
-      writeBox(readBox(box));
+      dirty.add(box);
+      scheduleFlush();
     };
     const sized = [box, ...box.children];
     // A page-side sideways box (a table, a Shell body) fades its thumb in and out by script: WebKit
@@ -174,27 +190,48 @@ export function watchSideways(container: HTMLElement): () => void {
     if (element.hasAttribute("data-code")) watch(element, pending);
     if (element.shadowRoot || element.localName.includes("-")) adopt(element, pending);
   };
+  /// Walks descendant elements without allocating a NodeList; short-circuits leaf elements in O(1).
+  function walkElements(parent: ParentNode, fn: (element: Element) => void) {
+    for (let child = parent.firstElementChild; child; child = child.nextElementSibling) {
+      fn(child);
+      if (child.firstElementChild) walkElements(child, fn);
+    }
+  }
   /// `node` and what lies under it: an added node, a shadow root, or the block at mount.
   function take(node: Node, pending?: Set<Element>) {
-    if (node.nodeType === 1) visit(node as Element, pending);
-    else if (node.nodeType !== 11) return;
-    for (const element of (node as ParentNode).querySelectorAll("*")) visit(element, pending);
+    if (node.nodeType === 1) {
+      const element = node as Element;
+      visit(element, pending);
+      if (!element.firstElementChild) return;
+      walkElements(element, (desc) => visit(desc, pending));
+      return;
+    }
+    if (node.nodeType !== 11) return;
+    walkElements(node as ParentNode, (desc) => visit(desc, pending));
   }
   /// A removed node and what lies under it, shadow roots too.
   function drop(node: Node) {
     if (node.nodeType !== 1) return;
-    forget(node as Element);
-    for (const element of (node as Element).querySelectorAll("*")) forget(element);
+    const element = node as Element;
+    forget(element);
+    if (!element.firstElementChild) return;
+    walkElements(element, forget);
   }
   function changed(records: MutationRecord[]) {
     for (const record of records) {
-      const at = record.target.nodeType === 1 ? (record.target as Element) : record.target.parentElement;
-      const box = at?.closest("[data-code]");
-      dirty.add(box && watched.has(box) ? box : container);
+      if (watched.size > 1) {
+        const at = record.target.nodeType === 1 ? (record.target as Element) : record.target.parentElement;
+        const box = at?.closest("[data-code]");
+        dirty.add(box && watched.has(box) ? box : container);
+      } else {
+        dirty.add(container);
+      }
       for (const node of record.addedNodes) take(node, dirty);
-      for (const node of record.removedNodes) drop(node);
+      if (record.removedNodes.length > 0 && (watched.size > 1 || hosts.size > 0 || observers.size > 1)) {
+        for (const node of record.removedNodes) drop(node);
+      }
     }
-    frame ??= view?.requestAnimationFrame(flush);
+    scheduleFlush();
   }
   function flush() {
     frame = undefined;
@@ -208,11 +245,25 @@ export function watchSideways(container: HTMLElement): () => void {
   }
   const initial = new Set<Element>();
   watch(container, initial);
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      if (frame !== undefined) {
+        view?.cancelAnimationFrame(frame);
+        frame = undefined;
+      }
+    } else if (dirty.size > 0 || hosts.size > 0) {
+      scheduleFlush();
+    }
+  }, doc);
   observe(container);
   take(container, initial);
   if (initial.size > 0) flushBoxes(initial);
   return () => {
-    if (frame !== undefined) view?.cancelAnimationFrame(frame);
+    stopVisibility();
+    if (frame !== undefined) {
+      view?.cancelAnimationFrame(frame);
+      frame = undefined;
+    }
     for (const observer of observers.values()) observer.disconnect();
     observers.clear();
     resize?.disconnect();

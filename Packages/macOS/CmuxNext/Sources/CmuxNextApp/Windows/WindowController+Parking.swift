@@ -19,27 +19,26 @@ extension WindowController {
     /// (the zoomed pane alone when one is zoomed), this window's selection when it is parked here, else
     /// the daemon's default tab. None for the workspace this window shows.
     func shownTabsIfSelected(_ id: String) -> [String] {
-        guard id != state.workspaceID else { return [] }
+        guard state.page != nil || id != state.workspaceID else { return [] }
         let kept = parked[id]
         guard let workspace = kept?.workspace ?? services.machines.workspace(id: id)?.0,
               let screen = workspace.screens.first(where: \.isActive) ?? workspace.screens.first else { return [] }
         var chosen: [String: String] = [:]
         if let kept { for pane in kept.panes.values { if let key = pane.currentTabKey { chosen[pane.paneKey] = key } } }
-        let panes = screen.panes.map { pane in
-            // The parked pane's tab, else this window's remembered tab of the pane, else the daemon's default:
-            // the order a show resolves it in.
-            let remembered = state.selection.selection(in: pane.id).flatMap { tab in pane.tabs.contains { $0.id == tab } ? tab : nil }
-            let fallback = pane.tabs.indices.contains(pane.defaultTabIndex) ? pane.tabs[pane.defaultTabIndex].id : pane.tabs.first?.id
-            return HoverWakePanes.Pane(id: pane.id, selected: chosen[pane.id] ?? remembered ?? fallback)
-        }
-        let zoomed = screen.zoomedPane.flatMap { handle in screen.panes.first { $0.handle == handle }?.id }
-        return HoverWakePanes(panes, zoomed: zoomed).shownTabs()
+        return shownTabs(in: screen, chosen: chosen)
+    }
+    /// Tabs an inactive screen draws when selected (hover browser wake: `limit: 8`; terminal prewarm: `nil` = all panes).
+    func shownTabsIfScreenSelected(_ screen: String, limit: Int? = 8) -> [String] { guard let content, let model = content.workspace.screens.first(where: { $0.id == screen }), content.layoutModel.activeScreenID.map({ $0.rawValue != model.id }) ?? !model.isActive else { return [] }; return shownTabs(in: model, limit: limit ?? model.panes.count) }
+    /// The tabs `screen` draws when shown: parked/remembered live tab or default per pane, zoomed pane alone when zoomed.
+    private func shownTabs(in screen: ScreenModel, chosen: [String: String] = [:], limit: Int = 8) -> [String] {
+        let panes = screen.panes.map { pane in HoverWakePanes.Pane(id: pane.id, selected: chosen[pane.id] ?? state.selection.selection(in: pane.id).flatMap { tab in pane.tabs.contains { $0.id == tab } ? tab : nil } ?? (pane.tabs.indices.contains(pane.defaultTabIndex) ? pane.tabs[pane.defaultTabIndex].id : pane.tabs.first?.id)) }
+        return HoverWakePanes(panes, zoomed: screen.zoomedPane.flatMap { handle in screen.panes.first { $0.handle == handle }?.id }).shownTabs(limit: limit)
     }
 
     /// The window's half of the warm-up (plans/cmux-next/workspace-prewarm-DESIGN.md): a premounted view is built as the
     /// next Cmd-N's is, parked off screen; its shown tabs' content is made hidden; terminals attach ahead hidden.
     var prewarmHooks: WorkspacePrewarmer<WorkspaceContentController>.Hooks {
-        .init(shown: { [weak self] in self?.state.workspaceID }, parked: { [weak self] in self?.parked[$0] },
+        .init(shown: { [weak self] in self.flatMap { $0.state.page == nil ? $0.state.workspaceID : nil } }, parked: { [weak self] in self?.parked[$0] },
               order: { [weak self] in self?.sidebar.container.sidebarView.workspaceListOrder.map(\.rawValue) ?? [] },
               budget: { [weak self] in .live(pressure: self?.services.memoryPressure.levelForWarming() ?? .normal, lowPower: LowPowerMode.system.isEnabled) }, // the app's level, read again while not normal
               build: { [weak self] id in
@@ -58,10 +57,7 @@ extension WindowController {
                   }
               },
               workspaceTabs: { [weak self] id in self?.shownTabsIfSelected(id) ?? [] },
-              screenTabs: { [weak self] screen in
-                  guard let self, let content, let model = content.workspace.screens.first(where: { $0.id == screen }), !model.isActive else { return [] }
-                  return model.panes.compactMap { pane in state.selection.selection(in: pane.id) ?? (pane.tabs.indices.contains(pane.defaultTabIndex) ? pane.tabs[pane.defaultTabIndex].id : pane.tabs.first?.id) }
-              },
+              screenTabs: { [weak self] screen in self?.shownTabsIfScreenSelected(screen, limit: nil) ?? [] },
               dropAttach: { [weak self] key in self?.services.cache.attachAhead.drop(key) ?? false },
               attachTab: { [weak self] key in self.flatMap { w in (w.services.machines.local.store.tab(id: key) != nil ? w.services.machines.local : w.services.machines.firstRemote { $0.store.tab(id: key) != nil }).flatMap { d in d.store.tab(id: key).map { w.services.cache.attachAhead($0, daemon: d, visible: false) } } } ?? false })
     }

@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextControl
 import CmuxNextCrashReporting
 import Darwin
@@ -229,9 +230,7 @@ final class AppRunMarker {
         {
             var marker = marker
             marker.context?.footprintMegabytes = footprint()
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .secondsSince1970
-            do { return try encoder.encode(marker) } catch {
+            do { return try JSONCoders.encodeSecondsSince1970(marker) } catch {
                 logger.error("run marker encode failed: \(String(describing: error), privacy: .public)")
                 return nil
             }
@@ -241,9 +240,7 @@ final class AppRunMarker {
     nonisolated static func readPrevious(marker: URL, signal: URL, exception: URL? = nil) -> PreviousRun? {
         // concurrency-allow: once at launch before the first window, a file of about 150 bytes in Application Support.
         guard let data = try? Data(contentsOf: marker) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .secondsSince1970
-        guard var run = try? decoder.decode(PreviousRun.self, from: data) else { return nil }
+        guard var run = try? JSONCoders.decodeSecondsSince1970(PreviousRun.self, from: data) else { return nil }
         // concurrency-allow: once at launch before the first window, a file of at most 3 bytes.
         if let text = try? String(contentsOf: signal, encoding: .utf8),
            let first = text.split(whereSeparator: \.isNewline).first,

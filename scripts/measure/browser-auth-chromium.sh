@@ -9,6 +9,12 @@
 #     --artifact .build/browser-auth-chromium/report.tgz --timeout 3000
 # Prints the script's ok/FAIL lines and BROWSER_AUTH_CHROMIUM exit=N.
 set -uo pipefail
+# shellcheck source=scripts/measure/nightly-dmg-cache.sh
+source "$(cd "$(dirname "$0")" && pwd)/nightly-dmg-cache.sh"
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh" ]]; then
+  # shellcheck source=scripts/measure/build-cache-env.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh"
+fi
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/browser-auth-chromium"
@@ -39,7 +45,7 @@ mnt=""
 # shellcheck disable=SC2317  # run by the EXIT trap
 cleanup() {
   "$side" remove "$name" >/dev/null 2>&1 || true
-  [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
+  [[ -n "$mnt" ]] && measure_detach_dmg "$mnt"
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -67,6 +73,7 @@ if [[ "$build_job" == here ]]; then
   fi
   echo "BROWSER_AUTH_CHROMIUM building the app at $(git rev-parse HEAD) (reload.sh --tag $tag)"
   # Streamed into the step's output (and kept), so a failure shows its cause, not only cargo's last line.
+  if declare -F measure_configure_build_caches >/dev/null 2>&1; then measure_configure_build_caches browser-auth-chromium; fi
   CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" 2>&1 | tee "$out/reload.log"
   built="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/reload.log" | tail -n 1)"
   if [[ -z "$built" || ! -d "$built" ]]; then
@@ -85,12 +92,12 @@ elif [[ -n "$build_job" ]]; then
   ditto -x -k "$work/app.zip" "$work/app" || exit 3
   app="$(find "$work/app" -maxdepth 3 -name '*.app' -prune -print | head -1)"
 else
-  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "BROWSER_AUTH_CHROMIUM download failed"; exit 3; }
+  measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" "cmux-measure/1" "BAC" || { echo "BROWSER_AUTH_CHROMIUM download failed"; exit 3; }
   mnt="$work/mnt"; mkdir -p "$mnt"
   hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
   app="$work/app/cmux NIGHTLY.app"
   ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$app" || exit 3
-  hdiutil detach "$mnt" >/dev/null || exit 3
+  measure_detach_dmg "$mnt" || exit 3
   mnt=""
 fi
 [[ -f "$app/Contents/Info.plist" ]] || { echo "BROWSER_AUTH_CHROMIUM no app in the supplied artifact" >&2; exit 3; }

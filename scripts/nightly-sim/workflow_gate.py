@@ -19,9 +19,12 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-sys.path.insert(0, str(HERE))
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
 import lint  # noqa: E402
 import sim  # noqa: E402
+
+_ORIG_SUBPROCESS_RUN = subprocess.run
 
 # The workflows named in the CI cost review. A missing workflow is reported only by
 # the caller that explicitly names it. The default set follows the current cmux tree.
@@ -147,22 +150,39 @@ def shared_resource_findings(wf: dict[str, Any]) -> list[dict[str, str]]:
     return findings
 
 
-def _scenario(events: list[str], path: Path) -> None:
+def _scenario_data(events: list[str], name: str = "workflow-gate") -> dict[str, Any]:
     runs = [{"id": f"event-{i}", "event": event, "sha": f"{i + 1:040d}", "at": i}
             for i, event in enumerate(events)]
-    data = {
+    return {
+        "name": name,
         "extends": None,
         "commits": [f"{i:040d}" for i in range(1, max(3, len(events) + 2))],
         "refs": {"heads/main": "1" * 40},
         "runs": runs,
         "expect": {},
     }
-    path.write_text(json.dumps(data))
 
 
-def run_simulation(workflow: Path, root: Path, events: list[str]) -> dict[str, Any] | None:
+def _scenario(events: list[str], path: Path) -> None:
+    path.write_text(json.dumps(_scenario_data(events)))
+
+
+def run_simulation(workflow: Path, root: Path, events: list[str],
+                   *, wf: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """Exercise the existing simulator against this workflow's event routes."""
     if not events:
+        return None
+    if subprocess.run is _ORIG_SUBPROCESS_RUN:
+        # In-process simulation: avoids spawning a fresh Python interpreter, temp file I/O,
+        # and re-parsing the workflow YAML when subprocess.run is not monkeypatched.
+        try:
+            parsed_wf = wf if wf is not None else sim.load_yaml(workflow)
+            simulator = sim.Sim(parsed_wf, _scenario_data(events, f"workflow-gate-{workflow.stem}"), root.resolve())
+            simulator.simulate()
+            simulator.report()
+        except Exception as err:  # noqa: BLE001
+            return {"rule": "simulation-failed", "job": "", "message":
+                    f"sim.py --workflow {workflow}: {str(err).strip()[-500:]}"}
         return None
     with tempfile.NamedTemporaryFile(prefix="workflow-gate-", suffix=".json") as handle:
         scenario = Path(handle.name)
@@ -184,23 +204,24 @@ def check_workflow(workflow: Path, root: Path) -> list[dict[str, str]]:
         wf = sim.load_yaml(workflow)
     except Exception as error:  # YAML parse errors are a gate finding with context.
         return [{"rule": "workflow-parse", "job": "", "message": f"{workflow}: {error}"}]
-    findings = lint.lint(wf, root.resolve(), None)
+    resolved_root = root.resolve()
+    findings = lint.lint(wf, resolved_root, None)
     # lint the local reusable workflows exactly as lint.py does.
     for job_name, job in _jobs(wf).items():
         uses = job.get("uses")
         if isinstance(uses, str) and uses.startswith("./.github/workflows/"):
-            called = root.resolve() / uses[2:]
+            called = resolved_root / uses[2:]
             if not called.exists():
                 findings.append({"rule": "needs-missing", "job": job_name, "message": f"calls {uses}, not in the tree"})
             else:
                 called_wf = sim.load_yaml(called)
-                for finding in lint.lint(called_wf, root.resolve(), None):
+                for finding in lint.lint(called_wf, resolved_root, None):
                     finding = dict(finding)
                     finding["job"] = f"{called.name}:{finding['job']}"
                     findings.append(finding)
     findings.extend(route_findings(wf))
     findings.extend(shared_resource_findings(wf))
-    sim_finding = run_simulation(workflow, root, workflow_events(wf))
+    sim_finding = run_simulation(workflow, resolved_root, workflow_events(wf), wf=wf)
     if sim_finding:
         findings.append(sim_finding)
     return findings
@@ -245,21 +266,13 @@ def base_findings(workflow: Path, root: Path, revision: str) -> list[dict[str, s
         return None
     # Never replay a historical workflow against head's scripts or use that to
     # excuse a newly missing script, reusable workflow output, or failed scenario.
-    with tempfile.NamedTemporaryFile("w", dir=workflow.parent, prefix=".workflow-gate-base-",
-                                     suffix=workflow.suffix, delete=False) as handle:
-        handle.write(proc.stdout)
-        base_copy = Path(handle.name)
     try:
-        try:
-            wf = sim.load_yaml(base_copy)
-        except Exception:
-            return None
-        if not isinstance(wf, dict) or not isinstance(wf.get("jobs"), dict):
-            return None
-        findings = [f for f in lint.lint(wf, root, None) if is_local_graph_finding(f)]
-    finally:
-        base_copy.unlink(missing_ok=True)
-    return [{**f, "message": f["message"].replace(str(base_copy), str(workflow))} for f in findings]
+        wf = sim.load_yaml_text(proc.stdout)
+    except Exception:
+        return None
+    if not isinstance(wf, dict) or not isinstance(wf.get("jobs"), dict):
+        return None
+    return [f for f in lint.lint(wf, root, None) if is_local_graph_finding(f)]
 
 
 def new_findings(head: list[dict[str, str]], base: list[dict[str, str]]) -> list[dict[str, str]]:

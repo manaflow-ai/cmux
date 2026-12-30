@@ -232,7 +232,11 @@ export class ArtifactsStore {
     if (!client || !path) return false;
     // Reading the same revision again (a refresh) keeps its change on screen meanwhile.
     const same = this.snapshot.diff?.sha === commit.sha;
-    this.set({ selectedCommit: commit.sha, fileFailure: undefined, ...(same ? {} : { diff: undefined }) });
+    this.set(
+      same
+        ? { selectedCommit: commit.sha, fileFailure: undefined }
+        : { selectedCommit: commit.sha, fileFailure: undefined, diff: undefined },
+    );
     const read = (ref: string) => client.call<ArtifactFile>(ArtifactsOps.file, { path, ref });
     try {
       const parent = commit.parents[0];
@@ -280,7 +284,7 @@ export class ArtifactsStore {
     const read = async (folder: string): Promise<void> => {
       // Folders read at the root's commit, so a save landing meanwhile cannot mix two trees.
       const tree = await client.call<ArtifactsTree>(ArtifactsOps.tree, folder ? { path: folder, ref: sha } : {});
-      sha ??= tree.sha;
+      if (sha === undefined) sha = tree.sha;
       for (const entry of tree.entries) {
         if (entry.type === "blob") files.push(entry.path);
         else if (listed < MAX_FOLDERS) {

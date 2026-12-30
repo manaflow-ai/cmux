@@ -385,7 +385,7 @@ async fn run_workspace_http_server(
     }
 
     connection_shutdown.send_replace(true);
-    let graceful = tokio::time::timeout(limits.graceful_shutdown_timeout, async {
+    let graceful = crate::timeout(limits.graceful_shutdown_timeout, async {
         while let Some(result) = connections.join_next().await {
             if let Err(error) = result
                 && error.is_panic()

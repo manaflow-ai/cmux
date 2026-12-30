@@ -15,6 +15,7 @@
 //! vault store ([`OsDeviceStore`]). Supersedes the Credential Vault of cmux#26487,
 //! whose noun this takes.
 
+use crate::block_on::BlockOnErased as _;
 use std::io::{BufRead as _, IsTerminal as _, Write as _};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -281,7 +282,7 @@ impl Http for Transport {
         if let Some(body) = body {
             request = request.json(body);
         }
-        self.runtime.block_on(async move {
+        self.runtime.block_on_erased(async move {
             let response = request
                 .send()
                 .await

@@ -1,6 +1,7 @@
 import CmuxNextCloud
 public import Foundation
 public import Observation
+import CmuxNextCompat
 
 /// Settings > Accounts > Cloud Environments (plans/cmux-next/cloud-environments-DESIGN.md): the team's
 /// environments through the Cloud app server (`cloud.environment.*` on CloudDO), on the cmux-next
@@ -142,10 +143,10 @@ private nonisolated enum CloudEnvironmentsCodec {
     }
 
     static func decodeList(_ data: Data) throws -> [CloudEnvironmentRow] {
-        try JSONDecoder().decode(ListAnswer.self, from: data).environments
+        try JSONCoders.decode(ListAnswer.self, from: data).environments
     }
 
     static func encodeSave(_ request: CloudEnvironmentsRun) throws -> Data {
-        try JSONEncoder().encode(SaveArgs(request: request))
+        try JSONCoders.encode(SaveArgs(request: request))
     }
 }

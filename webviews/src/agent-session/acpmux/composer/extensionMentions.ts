@@ -22,14 +22,16 @@ export type ExtensionMention = {
 
 const NONE: readonly ExtensionMention[] = [];
 const NO_PREFIXES: readonly string[] = [];
+const EMPTY_PARAMS: Record<string, unknown> = {};
+const NOOP = () => undefined;
 
 /// The prefixes of the mention providers in an `apps.composer.list` reply.
 export function mentionPrefixesFrom(reply: unknown): string[] {
   const mentions = (reply as { mentions?: unknown } | null)?.mentions;
-  if (!Array.isArray(mentions)) return [];
+  if (!Array.isArray(mentions) || mentions.length === 0) return [];
   const out: string[] = [];
-  for (const entry of mentions) {
-    const prefix = (entry as { prefix?: unknown } | null)?.prefix;
+  for (let i = 0; i < mentions.length; i += 1) {
+    const prefix = (mentions[i] as { prefix?: unknown } | null)?.prefix;
     if (typeof prefix === "string" && prefix && !out.includes(prefix)) out.push(prefix);
   }
   return out;
@@ -39,21 +41,23 @@ export function mentionPrefixesFrom(reply: unknown): string[] {
 /// one with no insert text writes its label.
 export function extensionMentionsFrom(reply: unknown): ExtensionMention[] {
   const mentions = (reply as { mentions?: unknown } | null)?.mentions;
-  if (!Array.isArray(mentions)) return [];
+  if (!Array.isArray(mentions) || mentions.length === 0) return [];
   const out: ExtensionMention[] = [];
-  for (const entry of mentions) {
+  for (let i = 0; i < mentions.length; i += 1) {
+    const entry = mentions[i];
     if (!entry || typeof entry !== "object") continue;
     const { app, extension, prefix, id, label, detail, insert } = entry as Record<string, unknown>;
     if (typeof id !== "string" || !id || typeof label !== "string" || !label) continue;
-    out.push({
+    const item: ExtensionMention = {
       app: typeof app === "string" ? app : "",
       extension: typeof extension === "string" ? extension : "",
       prefix: typeof prefix === "string" ? prefix : "",
       id,
       label,
-      ...(typeof detail === "string" && detail && { detail }),
       insert: typeof insert === "string" && insert ? insert : label,
-    });
+    };
+    if (typeof detail === "string" && detail) item.detail = detail;
+    out.push(item);
   }
   return out;
 }
@@ -76,6 +80,7 @@ export function mentionAsk(word: string, prefixes: readonly string[]): { query: 
 export class ExtensionMentionProviders {
   private snapshot: readonly string[] = NO_PREFIXES;
   private readonly listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private reading = 0;
   private run = 0;
   private active = false;
@@ -86,8 +91,9 @@ export class ExtensionMentionProviders {
   getSnapshot = (): readonly string[] => this.snapshot;
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
+    this.listenersSnapshot = null;
     return () => {
-      this.listeners.delete(listener);
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
     };
   };
 
@@ -106,7 +112,7 @@ export class ExtensionMentionProviders {
           void this.refresh();
         }
       })
-      .catch(() => undefined);
+      .catch(NOOP);
     void this.refresh();
   }
 
@@ -123,14 +129,30 @@ export class ExtensionMentionProviders {
     const reading = ++this.reading;
     let next: string[];
     try {
-      next = mentionPrefixesFrom(await this.client.call("cmux.apps.panels.composer", {}));
+      next = mentionPrefixesFrom(await this.client.call("cmux.apps.panels.composer", EMPTY_PARAMS));
     } catch {
       next = [];
     }
     if (!this.active || reading !== this.reading) return;
-    if (next.length === this.snapshot.length && next.every((prefix, index) => prefix === this.snapshot[index])) return;
+    if (next.length === this.snapshot.length) {
+      let same = true;
+      for (let i = 0; i < next.length; i += 1) {
+        if (next[i] !== this.snapshot[i]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return;
+    }
     this.snapshot = next.length ? next : NO_PREFIXES;
-    for (const listener of this.listeners) listener();
+    if (this.listeners.size === 0) return;
+    if (this.listeners.size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    if (this.listenersSnapshot === null) this.listenersSnapshot = Array.from(this.listeners);
+    const snapshot = this.listenersSnapshot;
+    for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
   }
 }
 

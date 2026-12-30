@@ -370,11 +370,14 @@ test("a box wider than its content area marks its right edge until scrolled to t
     // Both scroll sideways, so both keep their thumb at rest (scrollers.ts SIDEWAYS_ATTRIBUTE).
     expect([box.hasAttribute(SIDEWAYS_ATTRIBUTE), code.hasAttribute(SIDEWAYS_ATTRIBUTE)]).toEqual([true, true]);
     expect([fits.hasAttribute(MORE_RIGHT), fits.hasAttribute(SIDEWAYS_ATTRIBUTE)]).toEqual([false, false]);
+    const nextFrame = () => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
     box.scrollLeft = 600;
     box.dispatchEvent(new window.Event("scroll"));
+    await nextFrame();
     expect(box.hasAttribute(MORE_RIGHT)).toBe(false);
     code.scrollLeft = 900;
     code.dispatchEvent(new window.Event("scroll"));
+    await nextFrame();
     expect(code.hasAttribute(MORE_RIGHT)).toBe(false);
     // Scrolled to the end they still scroll: the thumb stays.
     expect([box.hasAttribute(SIDEWAYS_ATTRIBUTE), code.hasAttribute(SIDEWAYS_ATTRIBUTE)]).toEqual([true, true]);

@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 // CMUX_NO_PASSWORD_IMPORT (set only by the cx-f58x notary test build,
 // nightly.yml input notary_test_without_password_import) compiles out the
@@ -37,15 +38,17 @@ public struct FirefoxLoginReader {
         let key4 = try SQLiteSnapshot(copying: profile.appending(path: "key4.db"))
         guard key4.hasTable("metaData"), key4.hasTable("nssPrivate") else { throw FirefoxPasswordCrypto.Failure.malformed }
         let crypto = try FirefoxPasswordCrypto(key4: key4, primaryPassword: primaryPassword)
-        let file = try JSONDecoder().decode(LoginsFile.self, from: Data(contentsOf: profile.appending(path: "logins.json")))
+        let file = try JSONCoders.decode(LoginsFile.self, from: Data(contentsOf: profile.appending(path: "logins.json")))
 
         var skipped = LoginSkipCounts()
-        var byKey: [String: ImportedLogin] = [:]
-        var order: [String] = []
+        var logins: [ImportedLogin] = []
+        logins.reserveCapacity(file.logins.count)
+        var indexByKey: [LoginDedupKey: Int] = [:]
+        let webFormParser = PasswordCSVWebFormParser()
         for (index, entry) in file.logins.enumerated() {
             if index % 256 == 255 { try Task.checkCancellation() }
             // HTTP authentication rows carry a realm; extension and about: origins are not web forms.
-            guard entry.httpRealm == nil, let (url, realm) = PasswordCSVReader.webForm(entry.hostname) else {
+            guard entry.httpRealm == nil, let (url, realm) = webFormParser.parse(entry.hostname) else {
                 skipped.notWebForm += 1
                 continue
             }
@@ -68,16 +71,18 @@ public struct FirefoxLoginReader {
             }
             let created = entry.timeCreated.map { Date(timeIntervalSince1970: $0 / 1000) }
             let login = ImportedLogin(url: url, signonRealm: realm, username: username, password: password, created: created)
-            let key = realm + "\u{0}" + username
-            if let kept = byKey[key] {
+            let key = LoginDedupKey(realm: realm, username: username)
+            if let existingIndex = indexByKey[key] {
                 skipped.duplicate += 1
-                if (created ?? .distantPast) > (kept.created ?? .distantPast) { byKey[key] = login }
+                if (created ?? .distantPast) > (logins[existingIndex].created ?? .distantPast) {
+                    logins[existingIndex] = login
+                }
             } else {
-                byKey[key] = login
-                order.append(key)
+                indexByKey[key] = logins.count
+                logins.append(login)
             }
         }
-        return (order.compactMap { byKey[$0] }, skipped)
+        return (logins, skipped)
     }
 }
 #endif

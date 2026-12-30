@@ -423,6 +423,7 @@
     "helper.check",
     "helper.list",
     "helper.open",
+    "helper.openNamed",
     "helper.quit",
     "helper.reload",
     "helper.remove",

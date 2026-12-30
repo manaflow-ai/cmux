@@ -1,6 +1,7 @@
 //! A message as its lines of words (`crate::lines`).
 
-use crate::{MessagePreview, Words, folded};
+use crate::parse::LinePreviewer;
+use crate::{Words, folded};
 
 /// Each line's preview; consecutive `|` lines as one block (a pipe table, or
 /// rows the preview keeps as words); a fenced block's lines as written.
@@ -8,6 +9,7 @@ pub(crate) fn lines(markdown: &str, words: &Words) -> Vec<String> {
     let mut out = Vec::new();
     let mut table = String::new();
     let mut fence: Option<char> = None;
+    let mut previewer = LinePreviewer::default();
     for raw in markdown.lines() {
         let line = raw.trim_start();
         let marker = if line.starts_with("```") {
@@ -19,7 +21,7 @@ pub(crate) fn lines(markdown: &str, words: &Words) -> Vec<String> {
         };
         if let Some(c) = marker {
             if !table.is_empty() {
-                push(&mut out, MessagePreview::new(&table).text(words));
+                push(&mut out, previewer.preview_block(&table, words));
                 table.clear();
             }
             fence = match fence {
@@ -30,7 +32,9 @@ pub(crate) fn lines(markdown: &str, words: &Words) -> Vec<String> {
             continue;
         }
         if fence.is_some() {
-            push(&mut out, folded(raw));
+            if !line.is_empty() {
+                push(&mut out, folded(raw));
+            }
             continue;
         }
         if line.starts_with('|') {
@@ -41,13 +45,15 @@ pub(crate) fn lines(markdown: &str, words: &Words) -> Vec<String> {
             continue;
         }
         if !table.is_empty() {
-            push(&mut out, MessagePreview::new(&table).text(words));
+            push(&mut out, previewer.preview_block(&table, words));
             table.clear();
         }
-        push(&mut out, MessagePreview::new(raw).text(words));
+        if !line.is_empty() {
+            push(&mut out, previewer.preview_single_line(raw, words));
+        }
     }
     if !table.is_empty() {
-        push(&mut out, MessagePreview::new(&table).text(words));
+        push(&mut out, previewer.preview_block(&table, words));
     }
     out
 }

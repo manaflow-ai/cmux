@@ -6,7 +6,7 @@
 use super::*;
 use crate::{HomeListState, PreviewWords, home_inbox};
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const ME: &str = "user_local";
 
@@ -180,5 +180,53 @@ fn the_order_needs_no_last_message() {
             .map(|(summary, whole)| HomeHead { summary, activity_at: whole.activity_at })
             .collect();
         assert_eq!(HomeOrder::new(&heads, &input).ids(), HomeOrder::new(&full, &input).ids());
+    }
+}
+
+#[test]
+fn activity_key_and_hex_match_reference_oracle() {
+    use crate::home::ActivityKey;
+
+    fn reference_activity_key(at: &str) -> std::borrow::Cow<'_, str> {
+        let Some(body) = at.strip_suffix('Z').filter(|body| body.len() >= 19) else {
+            return std::borrow::Cow::Borrowed(at);
+        };
+        let Some((seconds, fraction)) = body.split_at_checked(19) else {
+            return std::borrow::Cow::Borrowed(at);
+        };
+        let digits = fraction.strip_prefix('.').unwrap_or(fraction);
+        if digits.len() == 3 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return std::borrow::Cow::Borrowed(at);
+        }
+        let millis: String = digits.chars().chain(std::iter::repeat('0')).take(3).collect();
+        std::borrow::Cow::Owned(format!("{seconds}.{millis}Z"))
+    }
+
+    let cases = [
+        "",
+        "shortZ",
+        "2026-12-25T10:00:00Z",
+        "2026-12-25T10:00:00.Z",
+        "2026-12-25T10:00:00.5Z",
+        "2026-12-25T10:00:00.50Z",
+        "2026-12-25T10:00:00.500Z",
+        "2026-12-25T10:00:00.500999Z",
+        "2026-12-25T10:00:00123Z",
+        "2026-12-25T10:00:0012Z",
+        "2026-12-25T10:00:00.abcZ",
+        "2026-12-25T10:00:00+02:00",
+        "2026-12-25T10:00:00.000Z",
+        "2026-12-25T09:59:59.999999Z",
+    ];
+    for a in cases {
+        for b in cases {
+            let expected = reference_activity_key(a).cmp(&reference_activity_key(b));
+            let actual = ActivityKey::of(a).cmp_bytes(&ActivityKey::of(b));
+            assert_eq!(actual, expected, "a={a:?} b={b:?}");
+        }
+    }
+
+    for v in [0u64, 1, 9, 10, 15, 16, 255, 0xdead_beef, 0x0123_4567_89ab_cdef, u64::MAX] {
+        assert_eq!(format_hex_u64(v), format!("{v:x}"), "hex {v}");
     }
 }

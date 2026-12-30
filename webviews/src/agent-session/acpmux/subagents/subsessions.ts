@@ -113,11 +113,20 @@ function fallbackName(agent: { id: string; name: string; task?: string; kind?: s
   return namedBy(agent, firstLine(agent.task)) ?? namedBy(agent, firstLine(agent.prompt)) ?? namedBy(agent, agent.kind);
 }
 
-const firstLine = (text: string | undefined) =>
-  text
-    ?.split("\n")
-    .map((line) => line.trim())
-    .find(Boolean);
+function firstLine(text: string | undefined): string | undefined {
+  if (!text) return undefined;
+  let pos = 0;
+  const len = text.length;
+  while (pos < len) {
+    const nl = text.indexOf("\n", pos);
+    const end = nl < 0 ? len : nl;
+    const trimmed = text.slice(pos, end).trim();
+    if (trimmed) return trimmed;
+    if (nl < 0) break;
+    pos = nl + 1;
+  }
+  return undefined;
+}
 
 /// One line for what a sub-session waits on the person for: a question (first prompt, cut if no room), tool permission, secret, root command or MCP connect. Only the person answers, in its chat (person proof), not its parent's agent; the line says where.
 export function waitingLine(t: Translate, waiting: SessionWaiting): string {
@@ -158,58 +167,44 @@ export function subsessionState(entry: AcpmuxSessionEntry): SubsessionState {
 
 export function subsessionInfo(entry: AcpmuxSessionEntry): SubsessionInfo {
   const state = subsessionState(entry);
-  const name = entry.shortName || entry.displayTitle || entry.title || entry.sessionId;
+  const id = entry.sessionId;
+  const name = entry.shortName || entry.displayTitle || entry.title || id;
   // First title that is not its name or id: the display title is the session name (`lead/october-review`) when acpmux gave one, hiding the real title.
-  const title = [entry.displayTitle, entry.title].find(
-    (candidate) => candidate && candidate !== name && candidate !== entry.name && candidate !== entry.sessionId,
-  );
-  return {
-    sessionId: entry.sessionId,
-    ...(entry.harness ? { harness: entry.harness } : {}),
-    name,
-    ...(title ? { title } : {}),
-    state,
-    ...(state === "done" && entry.unread ? { unread: true as const } : {}),
-    ...(entry.queued ? { queued: entry.queued } : {}),
-    ...(state === "working" && entry.doing ? { doing: entry.doing } : {}),
-    ...(state === "input" && entry.waitingOn ? { waiting: entry.waitingOn } : {}),
-    ...(entry.waitsForSlot ? { slot: true as const } : {}),
-    ...(entry.model ? { model: entry.model } : {}),
-    ...(entry.effort ? { effort: entry.effort } : {}),
-    ...(entry.startedBy ? { parent: entry.startedBy } : {}),
-    ...(entry.lastMessage ? { lastMessage: entry.lastMessage } : {}),
-    // Read via retryState.ts `sessionRetry`, which ignores them on a non-failed row.
-    ...(entry.retry ? { retry: entry.retry } : {}),
-    ...(entry.retryDeciding ? { retryDeciding: true as const } : {}),
-    ...(state === "failed" && !entry.retry && entry.laneError ? { error: entry.laneError } : {}),
-    // Only a stop of a sub-session its parent started resumes (hub/subsession_resume.rs).
-    ...(state === "done" && entry.startedBy && entry.stoppedAt !== undefined ? { stoppedAt: entry.stoppedAt } : {}),
-  };
+  let title: string | undefined;
+  const d = entry.displayTitle;
+  if (d && d !== name && d !== entry.name && d !== id) title = d;
+  else {
+    const t = entry.title;
+    if (t && t !== name && t !== entry.name && t !== id) title = t;
+  }
+  const info: SubsessionInfo = { sessionId: id, name, state };
+  if (entry.harness) info.harness = entry.harness;
+  if (title) info.title = title;
+  if (state === "done" && entry.unread) info.unread = true;
+  if (entry.queued) info.queued = entry.queued;
+  if (state === "working" && entry.doing) info.doing = entry.doing;
+  if (state === "input" && entry.waitingOn) info.waiting = entry.waitingOn;
+  if (entry.waitsForSlot) info.slot = true;
+  if (entry.model) info.model = entry.model;
+  if (entry.effort) info.effort = entry.effort;
+  if (entry.startedBy) info.parent = entry.startedBy;
+  if (entry.lastMessage) info.lastMessage = entry.lastMessage;
+  // Read via retryState.ts `sessionRetry`, which ignores them on a non-failed row.
+  if (entry.retry) info.retry = entry.retry;
+  if (entry.retryDeciding) info.retryDeciding = true;
+  if (state === "failed" && !entry.retry && entry.laneError) info.error = entry.laneError;
+  // Only a stop of a sub-session its parent started resumes (hub/subsession_resume.rs).
+  if (state === "done" && entry.startedBy && entry.stoppedAt !== undefined) info.stoppedAt = entry.stoppedAt;
+  return info;
 }
 
+const nf = (v: string | undefined) => (v === undefined ? "-" : `${v.length}:${v}`);
 /// What SubsessionStore's name index reads of a listed chat, as one string: an unchanged string leaves the index alone.
 function nameFields(entry: AcpmuxSessionEntry): string {
-  return JSON.stringify([
-    entry.name,
-    entry.displayName,
-    entry.formerNames,
-    iconKey(entry.icon),
-    entry.shortName,
-    entry.peer,
-    entry.harness,
-    entry.host,
-    entry.hostKind,
-    entry.startedBy,
-    entry.spawnedBy,
-    entry.archived ?? false,
-    entry.model,
-    entry.effort,
-    entry.cwd,
-    // Used only as another machine's chat name in its machine menu, when unnamed.
-    cloudHost(entry) && !entry.name?.trim() ? entry.displayTitle : undefined,
-    cloudHost(entry) ?? "",
-    listed(entry),
-  ]);
+  const host = cloudHost(entry);
+  const former = entry.formerNames ? `${entry.formerNames.length}:${entry.formerNames.map(nf).join(",")}` : "-";
+  const title = host && !entry.name?.trim() ? entry.displayTitle : undefined;
+  return `${nf(entry.name)},${nf(entry.displayName)},${former},${nf(iconKey(entry.icon))},${nf(entry.shortName)},${nf(entry.peer)},${nf(entry.harness)},${nf(entry.host)},${nf(entry.hostKind)},${nf(entry.startedBy)},${nf(entry.spawnedBy)},${entry.archived ? 1 : 0},${nf(entry.model)},${nf(entry.effort)},${nf(entry.cwd)},${nf(title)},${nf(host ?? "")},${listed(entry) ? 1 : 0}`;
 }
 
 /// What tells chat icons apart (an image is keyed by length and tail, not its base64).
@@ -251,11 +246,28 @@ export function subsessionRows(sessions: readonly AcpmuxSessionEntry[], chatId: 
   // A session listed twice (a peer's copy) or a link loop draws once.
   const seen = new Set<string>([chatId]);
   const visit = (parent: string, depth: number) => {
-    const level = (children.get(parent) ?? [])
-      .filter((entry) => !seen.has(entry.sessionId))
-      .map((entry) => ({ entry, info: subsessionInfo(entry) }))
-      .sort((a, b) => RANK[a.info.state] - RANK[b.info.state] || (b.entry.createdAt ?? 0) - (a.entry.createdAt ?? 0));
-    for (const { entry, info } of level) {
+    const raw = children.get(parent);
+    if (!raw || raw.length === 0) return;
+    if (raw.length === 1) {
+      const entry = raw[0]!;
+      if (seen.has(entry.sessionId)) return;
+      seen.add(entry.sessionId);
+      out.push({ ...subsessionInfo(entry), depth });
+      visit(entry.sessionId, depth + 1);
+      return;
+    }
+    const level: Array<{ entry: AcpmuxSessionEntry; info: SubsessionInfo }> = [];
+    for (let i = 0; i < raw.length; i += 1) {
+      const entry = raw[i]!;
+      if (!seen.has(entry.sessionId)) level.push({ entry, info: subsessionInfo(entry) });
+    }
+    if (level.length > 1) {
+      level.sort(
+        (a, b) => RANK[a.info.state] - RANK[b.info.state] || (b.entry.createdAt ?? 0) - (a.entry.createdAt ?? 0),
+      );
+    }
+    for (let i = 0; i < level.length; i += 1) {
+      const { entry, info } = level[i]!;
       if (seen.has(entry.sessionId)) continue;
       seen.add(entry.sessionId);
       out.push({ ...info, depth });
@@ -811,45 +823,25 @@ export class SubsessionStore {
       const ids = new Set(sessions.map((entry) => entry.sessionId));
       for (const chats of machines.values())
         chats.sort((a, b) => a.name.localeCompare(b.name) || (a.sessionId < b.sessionId ? -1 : 1));
-      const namedKey = JSON.stringify([
-        sorted(named),
-        sorted(harnesses),
-        sorted(places),
-        sorted(runs),
-        sorted(machines),
-        [...ids].sort(),
-        [...sessions]
+      const mapKey = <T>(m: Map<string, T>, fmt: (v: T) => string) =>
+        `${m.size}:${sorted(m)
+          .map(([k, v]) => `${nf(k)}=${fmt(v)}`)
+          .join(",")}`;
+      const namedKey = [
+        mapKey(named, nf),
+        mapKey(harnesses, nf),
+        mapKey(places, (v) => `${nf(v.cwd)},${nf(v.host)}`),
+        mapKey(runs, (v) => `${nf(v.model)},${nf(v.effort)}`),
+        mapKey(machines, (v) => `${v.length}:${v.map((c) => `${nf(c.sessionId)},${nf(c.name)}`).join(";")}`),
+        `${ids.size}:${[...ids].sort().map(nf).join(",")}`,
+        `${sessions.length}:${[...sessions]
           .sort((a, b) => (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0))
           .map(
-            ({
-              sessionId,
-              name,
-              displayName,
-              formerNames,
-              icon,
-              shortName,
-              peer,
-              harness,
-              host,
-              hostKind,
-              startedBy,
-              spawnedBy,
-            }) => [
-              sessionId,
-              name,
-              displayName,
-              formerNames,
-              iconKey(icon),
-              shortName,
-              peer,
-              harness,
-              host,
-              hostKind,
-              startedBy,
-              spawnedBy,
-            ],
-          ),
-      ]);
+            (s) =>
+              `${nf(s.sessionId)},${nf(s.name)},${nf(s.displayName)},${s.formerNames ? `${s.formerNames.length}:${s.formerNames.map(nf).join(",")}` : "-"},${nf(iconKey(s.icon))},${nf(s.shortName)},${nf(s.peer)},${nf(s.harness)},${nf(s.host)},${nf(s.hostKind)},${nf(s.startedBy)},${nf(s.spawnedBy)}`,
+          )
+          .join(";")}`,
+      ].join("|");
       const renamed = namedKey !== this.namedKey;
       this.named = named;
       this.ids = ids;
@@ -1038,20 +1030,25 @@ export function useSubsessionInfo(sessionId: string | undefined): SubsessionInfo
   return useSyncExternalStore(store.subscribe, read, read);
 }
 
+function createSubsessionInfosReader(
+  store: SubsessionStore,
+  sessionIds: readonly (string | undefined)[],
+): () => readonly (SubsessionInfo | undefined)[] {
+  let previous: readonly (SubsessionInfo | undefined)[] = [];
+  return () => {
+    const next = sessionIds.map((id) => (id ? store.get(id) : undefined));
+    if (next.length !== previous.length || next.some((info, index) => info !== previous[index])) previous = next;
+    return previous;
+  };
+}
+
 /// A group's children from the same store as useSubsessionInfo. Keep the snapshot stable when
 /// unrelated sessions change; subscribe once even when a group gains another start call.
 export function useSubsessionInfos(
   sessionIds: readonly (string | undefined)[],
 ): readonly (SubsessionInfo | undefined)[] {
   const store = useContext(SubsessionContext)?.store ?? EMPTY;
-  const read = useMemo(() => {
-    let previous: readonly (SubsessionInfo | undefined)[] = [];
-    return () => {
-      const next = sessionIds.map((id) => (id ? store.get(id) : undefined));
-      if (next.length !== previous.length || next.some((info, index) => info !== previous[index])) previous = next;
-      return previous;
-    };
-  }, [store, sessionIds]);
+  const read = useMemo(() => createSubsessionInfosReader(store, sessionIds), [store, sessionIds]);
   return useSyncExternalStore(store.subscribe, read, read);
 }
 

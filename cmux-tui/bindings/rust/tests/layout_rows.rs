@@ -1,7 +1,7 @@
 //! rows-v1: layout documents carry a column's rows, both ways.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use cmux::{LayoutNode, LayoutOptions, ScreenId, WorkspaceId};
 use serde_json::{Value, json};

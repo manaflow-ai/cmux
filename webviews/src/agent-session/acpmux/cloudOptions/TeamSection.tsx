@@ -11,18 +11,25 @@ export function TeamSection({
   teams,
 }: CloudOptionsSectionProps & { teams: readonly CloudTeamRow[] }) {
   if (teams.length < 2) return null;
-  const active = teams.find((team) => team.active)?.id ?? "";
-  const picked = value.team && teams.some((team) => team.id === value.team) ? value.team : active;
+  let active = "";
+  let hasPicked = false;
+  for (let i = 0; i < teams.length; i += 1) {
+    const team = teams[i]!;
+    if (!active && team.active) active = team.id;
+    if (value.team && team.id === value.team) hasPicked = true;
+  }
+  const picked = hasPicked && value.team ? value.team : active;
   return (
     <MenuRadioGroup
       value={picked}
       onValueChange={(id) => {
         if (disabled) return;
         const nextTeam = id === active ? undefined : id;
-        onChange({
-          team: nextTeam,
-          ...(value.snapshot !== undefined && nextTeam !== value.team ? { snapshot: undefined } : {}),
-        });
+        onChange(
+          value.snapshot !== undefined && nextTeam !== value.team
+            ? { team: nextTeam, snapshot: undefined }
+            : { team: nextTeam },
+        );
       }}
     >
       {teams.map((team) => (

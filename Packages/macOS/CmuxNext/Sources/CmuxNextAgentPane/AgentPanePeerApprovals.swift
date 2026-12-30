@@ -38,9 +38,21 @@ public final class AgentPanePeerApprover {
     /// this Mac's key): nil once enrolled, else what failed, in that command's words. nil offers
     /// no Enroll button.
     public let enroll: ((_ peer: String, _ daemon: [String: String]) async -> String?)?
+    private struct RegisteredDaemon: Equatable {
+        var pid: Int32
+        var process: AcpmuxDaemonStop.Daemon
+        var identityID: String
+    }
+
     /// The `ACPMUX_HOME` and `ACPMUX_SOCKET` of each local daemon this app gave its key to, by
     /// socket path: what a pane on that socket enrolls through.
     var daemons: [String: [String: String]] = [:]
+    /// Live daemon instances that already accepted `_acpmux/mac_approver_set` for our current key.
+    private var registered: [String: RegisteredDaemon] = [:]
+    /// Coalesces concurrent registrations for the same daemon socket.
+    private var inFlightRegistrations: [String: Task<Void, Never>] = [:]
+    /// Pooled person connection reused across daemon restarts instead of opening a fresh socket per connect.
+    private let personSession = AcpmuxPersonSession()
 
     public init(key: AcpmuxMacApprover, enroll: ((_ peer: String, _ daemon: [String: String]) async -> String?)? = nil) {
         self.key = key
@@ -55,22 +67,53 @@ public final class AgentPanePeerApprover {
     }
 
     /// Gives this Mac's acpmux the public key, so `acpmux host enroll` there knows which key to
-    /// enroll on a peer (`_acpmux/mac_approver_set`, the person only), each time the host connects
-    /// to that daemon (a restarted daemon holds none: `thisMac` is in its memory only). Off the
-    /// pane's connect path.
-    nonisolated func register(_ environment: AcpmuxEnvironment) {
-        // task-owner: one short person connection (5 s deadline at most) per daemon connect
-        Task { @MainActor in await self.registerNow(environment) }
+    /// enroll on a peer (`_acpmux/mac_approver_set`, the person only), once per live daemon
+    /// instance (a restarted daemon holds none: `thisMac` is in its memory only). Off the pane's
+    /// connect path.
+    nonisolated func register(_ environment: AcpmuxEnvironment, daemonPid: Int32? = nil) {
+        // task-owner: one short coalesced person call (5 s deadline at most) per new daemon instance
+        Task { @MainActor in await self.registerNow(environment, daemonPid: daemonPid) }
     }
 
-    private func registerNow(_ environment: AcpmuxEnvironment) async {
-        daemons[environment.socketPath] = ["ACPMUX_HOME": environment.home.path, "ACPMUX_SOCKET": environment.socketPath]
+    func registerNow(_ environment: AcpmuxEnvironment, daemonPid: Int32? = nil,
+                     processLookup: @escaping @Sendable (Int32) -> AcpmuxDaemonStop.Daemon? = AcpmuxDaemonStop.kernelProcess(pid:),
+                     sendApprover: (@MainActor (AcpmuxEnvironment, (id: String, publicKey: String), String) async -> Bool)? = nil) async {
+        let socket = environment.socketPath
+        daemons[socket] = ["ACPMUX_HOME": environment.home.path, "ACPMUX_SOCKET": socket]
+        if let running = inFlightRegistrations[socket] {
+            await running.value
+        }
         guard let identity = await key.loadedIdentity() else { return }
-        guard let line = await AcpmuxPersonLine.open(environment) else { return }
-        defer { line.close() }
-        guard line.isPerson else { return }
-        let name = await MacName().displayName()
-        // nil: a daemon too old for peer-route approvals, nothing to give it.
-        _ = await line.call("_acpmux/mac_approver_set", ["id": identity.id, "publicKey": identity.publicKey, "name": name])
+        let liveProcess = daemonPid.flatMap(processLookup)
+        if let daemonPid, let liveProcess,
+           registered[socket] == RegisteredDaemon(pid: daemonPid, process: liveProcess, identityID: identity.id) {
+            return
+        }
+        // task-owner: stored in inFlightRegistrations and removed when complete; bounded by 5 s socket deadline.
+        let task = Task {
+            let name = await MacName().displayName()
+            let accepted: Bool
+            if let sendApprover {
+                accepted = await sendApprover(environment, identity, name)
+            } else if let lease = await personSession.open(environment) {
+                defer { lease.close() }
+                if lease.isPerson {
+                    // nil: a daemon too old for peer-route approvals, nothing to give it.
+                    accepted = await lease.call("_acpmux/mac_approver_set", ["id": identity.id, "publicKey": identity.publicKey, "name": name]) != nil
+                } else {
+                    accepted = false
+                }
+            } else {
+                accepted = false
+            }
+            if accepted, let daemonPid, let liveProcess {
+                registered[socket] = RegisteredDaemon(pid: daemonPid, process: liveProcess, identityID: identity.id)
+            }
+        }
+        inFlightRegistrations[socket] = task
+        await task.value
+        if inFlightRegistrations[socket] == task {
+            inFlightRegistrations[socket] = nil
+        }
     }
 }

@@ -6,6 +6,26 @@ import CmuxNextIcons
 /// and the disabled look laid out on the whole button, with gray hover
 /// and press fills.
 final class ExtensionActionButton: ClickableButton, PointerHoverReporting {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedFillKey: Equatable {
+        let color: ColorKey
+        let pressed: Bool
+    }
+
     let actionID: String
     var onRun: (() -> Void)?
     var onMenu: ((CGPoint) -> Void)?
@@ -22,6 +42,8 @@ final class ExtensionActionButton: ClickableButton, PointerHoverReporting {
     private var hover: PointerHover?
     private var isHovering: Bool { hover?.isHovering ?? false }
     var isPointerHovering: Bool { isHovering }
+    private var appliedFillKey: AppliedFillKey?
+    var onUpdateFill: (@MainActor () -> Void)?
 
     init(actionID: String) {
         self.actionID = actionID
@@ -89,6 +111,10 @@ final class ExtensionActionButton: ClickableButton, PointerHoverReporting {
     /// A click runs the action; a horizontal drag past 3 pt reorders the
     /// pinned buttons.
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) {
+            rightMouseDown(with: event)
+            return
+        }
         guard isEnabled, let window else { return super.mouseDown(with: event) }
         let start = event.locationInWindow
         var dragging = false
@@ -118,7 +144,12 @@ final class ExtensionActionButton: ClickableButton, PointerHoverReporting {
         onMenu?(point)
     }
 
-    override var isHighlighted: Bool { didSet { updateFill() } }
+    override var isHighlighted: Bool {
+        didSet {
+            guard isHighlighted != oldValue else { return }
+            updateFill()
+        }
+    }
 
     /// Pressed while this action's context menu is open; when it closes the hover is read again
     /// (the menu tracked the mouse, so no exit event arrived).
@@ -153,7 +184,11 @@ final class ExtensionActionButton: ClickableButton, PointerHoverReporting {
     private func updateFill(animated: Bool = false) {
         performWithTheme {
             let color: NSColor = isHighlighted || isMenuOpen ? Palette.selectionFill : (isHovering && DesignSettings.shared.showsHoverFills ? Palette.hoverFill : .clear)
+            let key = AppliedFillKey(color: ColorKey(color), pressed: isHighlighted)
+            guard appliedFillKey != key else { return }
+            appliedFillKey = key
             if let layer { ChromeHover.paint(layer, color, animated: animated && window != nil, pressed: isHighlighted) }
+            onUpdateFill?()
         }
     }
 }

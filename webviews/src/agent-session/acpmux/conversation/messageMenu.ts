@@ -3,7 +3,9 @@
 // the message (text, reply Markdown, fork point, Retry, links) and any selected transcript text, or null.
 // An image that opens on click (`data-open-image`) adds `openImage` (`openReportedImage`).
 // A code block, command, path or link adds its `part` (menuParts.ts), even in a tool row; with a selection, only a link.
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { Lexer, lexer, type Token, walkTokens } from "marked";
+import { fastInlinePlainText, fastPlainText, fastWebLinks, LinearLheadingTokenizer } from "./fastMarkedLex";
 import { turnRows } from "../diff";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
 import { findSession } from "../sessionIndex";
@@ -132,12 +134,35 @@ export function forkToTarget(snapshot: AcpmuxSnapshot): { live: true } | { throu
 export function forksAnyTurn(snapshot: Pick<AcpmuxSnapshot, "summary" | "sessions" | "sessionId">): boolean {
   const id = snapshot.summary?.sessionId ?? snapshot.sessionId;
   const listed = id ? findSession(snapshot.sessions ?? [], id)?.forksAnyTurn : undefined;
-  if (id && listed !== undefined) knownForksAnyTurn.set(id, listed);
-  return listed ?? (id ? knownForksAnyTurn.get(id) : undefined) ?? familyForksAnyTurn(snapshot.summary?.family);
+  if (id && listed !== undefined) rememberKnownForksAnyTurn(id, listed);
+  if (listed !== undefined) return listed;
+  const cached = id ? readKnownForksAnyTurn(id) : undefined;
+  return cached ?? familyForksAnyTurn(snapshot.summary?.family);
 }
 
-/// Each chat's last `forksAnyTurn` from acpmux, for later rows that omit it; one boolean per chat opened in this page.
+export const MAX_KNOWN_FORKS_ANY_TURN = 512;
+
+/// Each chat's last `forksAnyTurn` from acpmux, for later rows that omit it; bounded in LRU order.
 const knownForksAnyTurn = new Map<string, boolean>();
+
+function rememberKnownForksAnyTurn(id: string, value: boolean): void {
+  knownForksAnyTurn.delete(id);
+  knownForksAnyTurn.set(id, value);
+  while (knownForksAnyTurn.size > MAX_KNOWN_FORKS_ANY_TURN) {
+    const oldest = knownForksAnyTurn.keys().next().value;
+    if (oldest === undefined) break;
+    knownForksAnyTurn.delete(oldest);
+  }
+}
+
+function readKnownForksAnyTurn(id: string): boolean | undefined {
+  const value = knownForksAnyTurn.get(id);
+  if (value !== undefined) {
+    knownForksAnyTurn.delete(id);
+    knownForksAnyTurn.set(id, value);
+  }
+  return value;
+}
 
 /// Tests: forget every remembered answer.
 export function resetKnownForksAnyTurnForTests(): void {
@@ -258,12 +283,15 @@ const HTML_TAG_RE = /<[^>]*>/g;
 const HTML_BR_RE = /^<br\s*\/?>$/i;
 const INLINE_PLAIN_SPECIAL = /[`*_[\]<>~\\&!"'@\r\n]|https?:\/\/|www\./i;
 const BLOCK_PLAIN_SPECIAL = /[`*_[\]<>~\\&!"'@#+=|\-\r\n]|^\s*\d+[.)](?:\s|$)|https?:\/\/|www\./i;
+const sharedMenuLexerOptions = { gfm: true, tokenizer: new LinearLheadingTokenizer() };
 
 export function webLinks(markdown: string): string[] {
   if (!MAY_HAVE_WEB_LINK.test(markdown)) return [];
+  const fast = fastWebLinks(markdown);
+  if (fast !== null) return fast;
   const links: string[] = [];
   const seen = new Set<string>();
-  void walkTokens(lexer(markdown), (token) => {
+  void walkTokens(lexer(markdown, sharedMenuLexerOptions), (token) => {
     if (token.type !== "link" && token.type !== "image") return;
     const href = String(token.href);
     if (HTTP_HREF.test(href) && !seen.has(href)) {
@@ -278,7 +306,9 @@ export function webLinks(markdown: string): string[] {
 export function plainText(markdown: string): string {
   if (!markdown) return "";
   if (!BLOCK_PLAIN_SPECIAL.test(markdown)) return markdown.trim();
-  return blocks(lexer(markdown)).join("\n\n").trim();
+  const fast = fastPlainText(markdown);
+  if (fast !== null) return fast;
+  return blocks(lexer(markdown, sharedMenuLexerOptions)).join("\n\n").trim();
 }
 
 function blocks(tokens: Token[]): string[] {
@@ -319,6 +349,8 @@ function blocks(tokens: Token[]): string[] {
 /// One line of inline Markdown (a table cell) as read; `---` or `# x` stay text.
 export function inlinePlainText(markdown: string): string {
   if (!markdown || !INLINE_PLAIN_SPECIAL.test(markdown)) return markdown;
+  const fast = fastInlinePlainText(markdown);
+  if (fast !== null) return fast;
   return inline(Lexer.lexInline(markdown));
 }
 
@@ -358,9 +390,10 @@ const webkitHandler = () =>
 /// Where reports go: the handler `installMessageMenuReporter` was given.
 let menuHandler: () => Handler | undefined = () => undefined;
 /// The open menu's opener: lit (`data-popup-open`), its row marked (ui/popupWithin.ts) until the host reports the close.
-let openPopup: { id: string; anchor: Element; unmark: () => void } | undefined;
+let openPopup: { id: string; anchor: Element; unmark: () => void; stopVisibility: () => void } | undefined;
 
 function clearMessagePopup() {
+  openPopup?.stopVisibility();
   openPopup?.anchor.removeAttribute("data-popup-open");
   openPopup?.unmark();
   openPopup = undefined;
@@ -384,6 +417,7 @@ export function openForkMenu(throughSeq: number, anchor?: Element): boolean {
   const handler = menuHandler();
   if (!handler) return false;
   const at = anchor ?? document.body;
+  if (isPageHidden(at.ownerDocument)) return false;
   // The anchor's position under a trackpad pinch, so the App's menu opens under it.
   const { left, top, right, bottom } = onVisualViewport(at.getBoundingClientRect(), at.ownerDocument.defaultView);
   // Its opener stays lit while the menu is open, as More's does; the host reports the close.
@@ -391,7 +425,10 @@ export function openForkMenu(throughSeq: number, anchor?: Element): boolean {
   const popupId = anchor ? crypto.randomUUID() : undefined;
   if (anchor && popupId) {
     anchor.setAttribute("data-popup-open", "");
-    openPopup = { id: popupId, anchor, unmark: markPopupWithin(anchor) };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) clearMessagePopup();
+    }, anchor.ownerDocument);
+    openPopup = { id: popupId, anchor, unmark: markPopupWithin(anchor), stopVisibility };
   }
   try {
     handler.postMessage({
@@ -407,6 +444,7 @@ export function openForkMenu(throughSeq: number, anchor?: Element): boolean {
 }
 
 export function openMessageMenu(rowId: string, anchor: Element): boolean {
+  if (isPageHidden(anchor.ownerDocument)) return false;
   if (anchor.closest("[data-read-only-transcript]")) return false;
   const message = source?.(rowId);
   const handler = menuHandler();
@@ -420,7 +458,10 @@ export function openMessageMenu(rowId: string, anchor: Element): boolean {
   clearMessagePopup();
   const popupId = crypto.randomUUID();
   anchor.setAttribute("data-popup-open", "");
-  openPopup = { id: popupId, anchor, unmark: markPopupWithin(anchor) };
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) clearMessagePopup();
+  }, anchor.ownerDocument);
+  openPopup = { id: popupId, anchor, unmark: markPopupWithin(anchor), stopVisibility };
   try {
     handler.postMessage({ ...message, popUp: { left, top, right, bottom }, popupId } satisfies MessageMenuReport);
   } catch {

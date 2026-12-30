@@ -7,11 +7,12 @@
 
 use crate::wire::{
     self, Anchor, Blob, BlobHead, ChatOp, ChatPageResult, ChatWindow, Cursor, Frame, FrameError,
-    FrameKind, Page, PageSide, RawJson, Request, Sub,
+    FrameKind, Page, PageSide, RawJson, ReadChatOp, Request, Sub,
 };
 use crate::{Change, Client, Phase};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::value::RawValue;
+use std::borrow::Cow;
 
 /// The most rows a chat's window or page holds, a refused row counted as one.
 pub const MAX_CHAT_ROWS: usize = 400;
@@ -147,21 +148,36 @@ pub(crate) struct PendingBlob {
 }
 
 #[derive(Deserialize)]
-struct Hint {
-    #[serde(default)]
-    sid: Option<String>,
-    #[serde(default)]
-    id: Option<String>,
+struct Hint<'a> {
+    #[serde(default, borrow)]
+    sid: Option<Cow<'a, str>>,
+    #[serde(default, borrow)]
+    id: Option<Cow<'a, str>>,
 }
 
 /// A delta whose ops are kept as their bytes until each is read, so one op the core does not know
 /// is skipped and the others are not.
 #[derive(Deserialize)]
-struct RawDelta {
+struct RawDelta<Op> {
     sid: String,
     #[serde(default)]
     replay: Option<String>,
-    ops: Vec<Box<RawValue>>,
+    ops: Vec<Op>,
+}
+
+/// A delta whose ops read. One pass over the frame reads almost every one; only a frame with a
+/// malformed op is read again op by op, so that op alone is lost and not the frame.
+fn read_delta(frame: &Frame) -> Result<RawDelta<ReadChatOp>, FrameError> {
+    if let Ok(delta) = frame.decode_json::<RawDelta<ReadChatOp>>() {
+        return Ok(delta);
+    }
+    let RawDelta { sid, replay, ops } = frame.decode_json::<RawDelta<Box<RawValue>>>()?;
+    let read = |raw: Box<RawValue>| {
+        serde_json::from_str(raw.get()).unwrap_or_else(|_| ReadChatOp::Unknown {
+            seq: serde_json::from_str::<OpSeq>(raw.get()).ok().and_then(|op| op.seq),
+        })
+    };
+    Ok(RawDelta { sid, replay, ops: ops.into_iter().map(read).collect() })
 }
 
 #[derive(Deserialize)]
@@ -463,7 +479,9 @@ where
         ) {
             return Some(frame);
         }
-        let Ok(hint) = frame.decode_json::<Hint>() else { return Some(frame) };
+        let Ok(hint) = serde_json::from_slice::<Hint<'_>>(frame.payload()) else {
+            return Some(frame);
+        };
         let chat = hint.sid.as_deref().is_some_and(|sid| self.chats.contains_key(sid));
         let blob = frame.kind == FrameKind::Error
             && hint.id.as_deref().is_some_and(|id| self.blobs.iter().any(|b| b.request.id == id));
@@ -570,7 +588,7 @@ where
     }
 
     fn accept_chat_delta(&mut self, frame: &Frame, frame_bytes: u64) {
-        let Ok(delta) = frame.decode_json::<RawDelta>() else {
+        let Ok(delta) = read_delta(frame) else {
             self.protocol_error("malformed delta");
             return;
         };
@@ -590,31 +608,34 @@ where
         }
         let mut newest_seq = chat.cursor.0;
         let mut charged = false;
-        for raw in delta.ops {
-            match serde_json::from_str::<ChatOp>(raw.get()) {
-                Ok(op) => {
-                    // Only a settled row and a patch carry a seq of their own. A row that begins
-                    // carries the last record's, which the cursor already is at.
-                    if let ChatOp::Row { seq, .. } | ChatOp::Patch { seq, .. } = &op {
-                        newest_seq = newest_seq.max(*seq);
-                    }
-                    let charge = !charged;
-                    charged = true;
-                    self.push_change(
-                        Change::Chat(ChatChange::Op { sid: sid.clone(), replay, op }),
-                        Some(sid.clone()),
-                        frame_bytes,
-                        charge,
-                    );
+        for op in delta.ops {
+            let op = match op {
+                ReadChatOp::Op(op) => op,
+                // Skipped: a kind this client does not know, or a malformed op. The cursor passes
+                // it when its seq reads.
+                ReadChatOp::Unknown { seq: Some(seq) } => {
+                    self.skips.unknown_op = self.skips.unknown_op.saturating_add(1);
+                    newest_seq = newest_seq.max(seq);
+                    continue;
                 }
-                Err(_) => match serde_json::from_str::<OpSeq>(raw.get()).ok().and_then(|o| o.seq) {
-                    None => self.skips.missing_seq = self.skips.missing_seq.saturating_add(1),
-                    Some(seq) => {
-                        self.skips.unknown_op = self.skips.unknown_op.saturating_add(1);
-                        newest_seq = newest_seq.max(seq);
-                    }
-                },
+                ReadChatOp::Unknown { seq: None } => {
+                    self.skips.missing_seq = self.skips.missing_seq.saturating_add(1);
+                    continue;
+                }
+            };
+            // Only a settled row and a patch carry a seq of their own. A row that begins
+            // carries the last record's, which the cursor already is at.
+            if let ChatOp::Row { seq, .. } | ChatOp::Patch { seq, .. } = &op {
+                newest_seq = newest_seq.max(*seq);
             }
+            let charge = !charged;
+            charged = true;
+            self.push_change(
+                Change::Chat(ChatChange::Op { sid: sid.clone(), replay, op }),
+                Some(sid.clone()),
+                frame_bytes,
+                charge,
+            );
         }
         if let Some(chat) = self.chats.get_mut(&sid) {
             chat.advance(newest_seq);

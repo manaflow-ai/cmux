@@ -7,6 +7,8 @@ that turns warnings into errors (`-D warnings`, `-warnings-as-errors`, `--deny-w
 runs through warnings_policy.py, and the workflow sets CI_WARNINGS for pull requests only. A new
 `cargo clippy -- -D warnings` step in a pull request workflow is red here, not on the first PR it fails.
 """
+# Warnings never fail a pull request's compile (Leo, 2026-11-19); pushes, dispatches, nightly and release
+# keep them errors. scripts/ci/warnings_policy.py. The same decision: .github/workflows/ci-macos.yml:149.
 from __future__ import annotations
 
 import importlib.util

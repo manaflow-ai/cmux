@@ -52,10 +52,6 @@ pub trait Shared: Send + Sync {
     fn publishes(&self) -> bool;
 }
 
-fn hex(key: &[u8; 32]) -> String {
-    key.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
 /// A shared folder: `<root>/<team>/<first two hex>/<hex>`.
 pub struct Dir {
     root: PathBuf,
@@ -71,8 +67,9 @@ impl Dir {
     }
 
     fn path(&self, key: &[u8; 32]) -> PathBuf {
-        let name = hex(key);
-        let fan = name.get(..2).unwrap_or_default().to_owned();
+        let buf = crate::hex_32_buf(key);
+        let name = std::str::from_utf8(&buf).unwrap_or_default();
+        let fan = name.get(..2).unwrap_or_default();
         self.root.join(fan).join(name)
     }
 }
@@ -181,7 +178,9 @@ pub(super) type Chunks = Vec<([u8; 32], u32)>;
 pub(super) const RECIPE_MAGIC: &[u8] = b"cmux-cdc1\n";
 
 pub(super) fn encode_recipe(size: u64, chunks: &[([u8; 32], u32)]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(RECIPE_MAGIC.len() + 8 + chunks.len() * 36);
+    let mut out = Vec::with_capacity(
+        RECIPE_MAGIC.len().saturating_add(8).saturating_add(chunks.len().saturating_mul(36)),
+    );
     out.extend_from_slice(RECIPE_MAGIC);
     out.extend_from_slice(&size.to_le_bytes());
     for (hash, len) in chunks {
@@ -200,7 +199,9 @@ pub(super) fn decode_recipe(bytes: &[u8]) -> Option<(u64, Chunks)> {
         return None;
     }
     let chunks: Chunks = rest
-        .chunks_exact(36)
+        .as_chunks::<36>()
+        .0
+        .iter()
         .filter_map(|record| {
             let (hash, len) = record.split_first_chunk::<32>()?;
             Some((*hash, u32::from_le_bytes(len.try_into().ok()?)))

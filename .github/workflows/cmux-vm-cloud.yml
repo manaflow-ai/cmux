@@ -8,7 +8,7 @@ on:
   pull_request:
     branches-ignore: [feat-cmux-next]
     types: [opened, synchronize, reopened, ready_for_review, labeled]
-    paths: ["workers/cmux-vm/sdk/**", "workers/cmux-vm/src/**", "libs/vm-instance-identity/**", "backend/apps/api/src/team-vm-api*", "backend/apps/api/test/team-vm-api*", ".github/workflows/cmux-vm-cloud.yml"]
+    paths: ["clients/ts/cloud/src/generated.ts", "workers/cmux-vm/sdk/**", "workers/cmux-vm/src/**", "libs/vm-instance-identity/**", "backend/apps/api/src/team-vm-api*", "backend/apps/api/test/team-vm-api*", ".github/workflows/cmux-vm-cloud.yml"]
 permissions:
   contents: read
 concurrency:

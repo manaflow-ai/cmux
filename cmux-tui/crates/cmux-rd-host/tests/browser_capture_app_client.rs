@@ -9,8 +9,6 @@
 //!
 //! Run: `cargo test --features bench,browser-capture --test browser_capture_app_client` (macOS).
 
-#![cfg(all(target_os = "macos", feature = "browser-capture", feature = "bench"))]
-
 use std::path::PathBuf;
 use std::process::Command;
 

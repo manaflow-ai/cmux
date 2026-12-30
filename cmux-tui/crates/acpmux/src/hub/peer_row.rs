@@ -10,7 +10,12 @@
 //! so a list writes the row with no parse and no member twice.
 
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::value::RawValue;
+use std::sync::LazyLock;
+
+#[path = "peer_row_intern.rs"]
+mod intern;
 
 /// A member kept apart from the row's other text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -66,11 +71,11 @@ struct Hot {
     alias: Option<Box<str>>,
     /// Its `formerNames`; None (no allocation) for a row never renamed.
     former_names: Option<Box<[Box<str>]>>,
-    status: Option<Box<str>>,
-    peer: Option<Box<str>>,
+    status: Option<Arc<str>>,
+    peer: Option<Arc<str>>,
     agent_session_id: Option<Box<str>>,
-    family: Option<Box<str>>,
-    harness: Option<Box<str>>,
+    family: Option<Arc<str>>,
+    harness: Option<Arc<str>>,
     created_at: Option<u64>,
     updated_at: u64,
     pending: u64,
@@ -88,7 +93,7 @@ struct Hot {
 }
 
 impl Hot {
-    fn of(summary: &Value) -> Self {
+    fn of(summary: &Value, scratch: &mut Vec<u8>) -> Self {
         let text = |key: &str| summary.get(key).and_then(Value::as_str).map(Box::from);
         let number = |key: &str| summary.get(key).and_then(Value::as_u64);
         Self {
@@ -109,11 +114,11 @@ impl Hot {
                     names.iter().filter_map(Value::as_str).map(Box::from).collect()
                 })
                 .filter(|names| !names.is_empty()),
-            status: text("status"),
-            peer: text("peer"),
+            status: summary.get("status").and_then(Value::as_str).map(intern::status),
+            peer: summary.get("peer").and_then(Value::as_str).map(intern::short),
             agent_session_id: text("agentSessionId"),
-            family: text("family"),
-            harness: text("harness"),
+            family: summary.get("family").and_then(Value::as_str).map(intern::harness),
+            harness: summary.get("harness").and_then(Value::as_str).map(intern::harness),
             created_at: number("createdAt"),
             updated_at: number("updatedAt").unwrap_or_default(),
             pending: number("pendingPermissions").unwrap_or_default(),
@@ -125,10 +130,15 @@ impl Hot {
             usage_stats: summary
                 .get("usageStats")
                 .filter(|stats| !stats.is_null())
-                .map(|stats| json_text(stats).into()),
+                .map(|stats| Box::from(json_into(scratch, stats))),
         }
     }
 }
+
+// test-hook-allow: immutable empty apart slice sentinel, never a test hook
+static EMPTY_APART: LazyLock<Arc<[(Apart, Arc<str>)]>> = LazyLock::new(|| Arc::from([]));
+// test-hook-allow: immutable default Hot sentinel, never a test hook
+static EMPTY_HOT: LazyLock<Arc<Hot>> = LazyLock::new(|| Arc::new(Hot::default()));
 
 /// A row's `(mux.parent, mux.handle)` tags, as its summary lists them.
 fn pair_of(summary: &Value) -> Option<(Box<str>, Box<str>)> {
@@ -143,7 +153,7 @@ fn pair_of(summary: &Value) -> Option<(Box<str>, Box<str>)> {
     Some((tag("mux.parent")?, tag("mux.handle")?))
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct PeerRow {
     /// `{...}`: every member but those kept apart, in the tree's order. A row that is not an
     /// object is its whole text.
@@ -153,21 +163,44 @@ pub struct PeerRow {
     /// `keeping_time_breakdown` copy no payload bytes).
     apart: Arc<[(Apart, Arc<str>)]>,
     /// The title a list without tools shows (`views::without_summary_tools`), when it is cut.
-    short_title: Option<Box<str>>,
+    short_title: Option<Arc<str>>,
     /// The `composerStatus` a list without tools shows (`composer_status::census`): None when it
     /// shows none.
-    census_status: Option<Box<str>>,
-    hot: Hot,
+    census_status: Option<Arc<str>>,
+    /// Hot metadata fields, shared via `Arc` so `PeerRow::clone` (broadcast ring events,
+    /// `RemoteSession::clone`, `stale_announced`) copies zero strings and keeps `PeerRow` small.
+    hot: Arc<Hot>,
     /// A stale mark not yet written into the text (`PeerRow::stale_announced`): `Some(last_seen)`
     /// reads as `peer_cache::mark_stale` would write the row. Only a hub event holds one, so an
     /// outage announces each row as the row it already has, with no copy of its text.
     mark: Option<Option<u64>>,
 }
 
+impl Default for PeerRow {
+    fn default() -> Self {
+        Self {
+            base: intern::empty_str(),
+            apart: Arc::clone(&EMPTY_APART),
+            short_title: None,
+            census_status: None,
+            hot: Arc::clone(&EMPTY_HOT),
+            mark: None,
+        }
+    }
+}
+
 /// Two rows are the same when their text is: what changed detection compares.
 impl PartialEq for PeerRow {
     fn eq(&self, other: &Self) -> bool {
-        self.base == other.base && self.apart == other.apart && self.mark == other.mark
+        self.mark == other.mark
+            && (Arc::ptr_eq(&self.base, &other.base) || self.base == other.base)
+            && (Arc::ptr_eq(&self.apart, &other.apart)
+                || (self.apart.len() == other.apart.len()
+                    && self
+                        .apart
+                        .iter()
+                        .zip(other.apart.iter())
+                        .all(|((w1, v1), (w2, v2))| w1 == w2 && (Arc::ptr_eq(v1, v2) || v1 == v2))))
     }
 }
 
@@ -179,26 +212,77 @@ impl From<Value> for PeerRow {
 
 /// A whole `composerStatus` as a census row carries it (`composer_status::census`); None when a
 /// census row carries none.
-fn census_text(value: &Value) -> Option<Box<str>> {
+fn census_text(value: &Value, scratch: &mut Vec<u8>) -> Option<Arc<str>> {
     use crate::protocol::composer_status::{ComposerStatus, census};
     let status = <ComposerStatus as serde::Deserialize>::deserialize(value).ok()?;
-    census(status).map(|status| json_text(&status).into())
+    census(status).map(|status| intern::short(json_into(scratch, &status)))
 }
 
-/// JSON text of `value`, compact.
-fn json_text(value: &impl serde::Serialize) -> String {
-    let mut buf = Vec::new();
-    let _ = serde_json::to_writer(&mut buf, value);
-    String::from_utf8(buf).unwrap_or_default()
+/// Serializes `value` as compact JSON into `scratch`, returning the UTF-8 slice.
+fn json_into<'a>(scratch: &'a mut Vec<u8>, value: &impl serde::Serialize) -> &'a str {
+    scratch.clear();
+    let _ = serde_json::to_writer(&mut *scratch, value);
+    std::str::from_utf8(scratch).unwrap_or_default()
+}
+
+/// Appends `s` as a JSON string directly to `out`, avoiding temporary allocations for clean ASCII.
+fn push_json_str(out: &mut String, s: &str) {
+    if !s.bytes().any(|b| b < 0x20 || b == b'"' || b == b'\\') {
+        out.push('"');
+        out.push_str(s);
+        out.push('"');
+        return;
+    }
+    if let Ok(encoded) = serde_json::to_string(s) {
+        out.push_str(&encoded);
+    }
+}
+
+fn pack_apart(which: Apart, value: &Value, scratch: &mut Vec<u8>) -> Arc<str> {
+    match (which, value) {
+        (Apart::Stale | Apart::ToolsMutable, Value::Bool(b)) => intern::json_bool(*b),
+        (Apart::PeerState, Value::String(state)) => intern::peer_state_json(state)
+            .unwrap_or_else(|| intern::short(json_into(scratch, value))),
+        (Apart::Tools, Value::Array(items)) if items.is_empty() => intern::json_empty_arr(),
+        (Apart::Tools, _) => intern::tools(json_into(scratch, value)),
+        (Apart::ComposerStatus | Apart::Stale | Apart::ToolsMutable | Apart::PeerState, _) => {
+            intern::short(json_into(scratch, value))
+        }
+        (Apart::Tags, Value::Object(map)) if map.is_empty() => intern::json_empty_obj(),
+        _ => Arc::from(json_into(scratch, value)),
+    }
+}
+
+fn serialize_base(map: &serde_json::Map<String, Value>, cap: usize) -> Arc<str> {
+    let mut base: Vec<u8> = Vec::with_capacity(cap);
+    base.push(b'{');
+    for (key, value) in map {
+        if Apart::of(key).is_some() {
+            continue;
+        }
+        if base.len() > 1 {
+            base.push(b',');
+        }
+        let _ = serde_json::to_writer(&mut base, key);
+        base.push(b':');
+        let _ = serde_json::to_writer(&mut base, value);
+    }
+    base.push(b'}');
+    String::from_utf8(base).unwrap_or_default().into()
 }
 
 impl PeerRow {
     /// `summary`, packed.
     pub fn new(summary: &Value) -> Self {
         super::remote_table::under_writer::built();
-        let hot = Hot::of(summary);
+        let mut scratch: Vec<u8> = Vec::with_capacity(256);
+        let hot = Arc::new(Hot::of(summary, &mut scratch));
         let Some(map) = summary.as_object() else {
-            return Self { base: json_text(summary).into(), hot, ..Self::default() };
+            return Self {
+                base: Arc::from(json_into(&mut scratch, summary)),
+                hot,
+                ..Self::default()
+            };
         };
         // One buffer for the whole base, sized near its final text: a member is written into
         // it, never through a String of its own (a round of 2000 rows each allocated about two
@@ -213,13 +297,13 @@ impl PeerRow {
                 if let (Apart::Title, Value::String(title)) = (which, value) {
                     let short = super::views::summary_title(title);
                     if short != *title {
-                        short_title = Some(json_text(&short).into());
+                        short_title = Some(Arc::from(json_into(&mut scratch, &short)));
                     }
                 }
                 if which == Apart::ComposerStatus {
-                    census_status = census_text(value);
+                    census_status = census_text(value, &mut scratch);
                 }
-                apart.push((which, json_text(value).into()));
+                apart.push((which, pack_apart(which, value, &mut scratch)));
                 continue;
             }
             if base.len() > 1 {
@@ -231,24 +315,46 @@ impl PeerRow {
         }
         base.push(b'}');
         let base = String::from_utf8(base).unwrap_or_default();
-        Self { base: base.into(), apart: apart.into(), short_title, census_status, hot, mark: None }
+        let apart = if apart.is_empty() { Arc::clone(&EMPTY_APART) } else { apart.into() };
+        Self { base: base.into(), apart, short_title, census_status, hot, mark: None }
     }
 
     /// The row as JSON text: every member, `stale` as `stale` says (else as kept), `peerState`
-    /// as `peer_state` says (else as kept), and without tools (`tools`, `toolsMutable`,
-    /// `timeBreakdown`, a long title cut) unless `tools`.
-    fn text_with(&self, stale: Option<bool>, peer_state: Option<&str>, tools: bool) -> String {
+    /// as `peer_state` says (else as kept), without tools (`tools`, `toolsMutable`, a long title
+    /// cut) unless `tools`, and without `timeBreakdown` unless `tools && include_time_breakdown`.
+    fn text_with_options(
+        &self,
+        stale: Option<bool>,
+        peer_state: Option<&str>,
+        tools: bool,
+        include_time_breakdown: bool,
+    ) -> String {
         if let Some(last_seen) = self.mark {
-            let plain = Self { mark: None, ..self.clone() };
-            let mut summary = plain.value();
-            super::peer_cache::mark_stale(&mut summary, last_seen);
-            return Self::new(&summary).text_with(stale, peer_state, tools);
+            let mut marked = Self { mark: None, ..self.clone() };
+            marked.mark_stale(last_seen);
+            return marked.text_with_options(stale, peer_state, tools, include_time_breakdown);
         }
         let Some(open) = self.base.strip_suffix('}') else {
             return self.base.to_string();
         };
-        let extra: usize = self.apart.iter().map(|(_, v)| v.len() + 16).sum();
-        let mut out = String::with_capacity(open.len() + extra + 48);
+        let mut extra =
+            if stale.is_some() { 14 } else { 0 } + peer_state.map_or(0, |state| 15 + state.len());
+        for (which, value) in self.apart.iter() {
+            let emitted: &str = match which {
+                Apart::Stale if stale.is_some() => continue,
+                Apart::PeerState if peer_state.is_some() => continue,
+                Apart::Tools | Apart::ToolsMutable if !tools => continue,
+                Apart::TimeBreakdown if !tools || !include_time_breakdown => continue,
+                Apart::Title if !tools => self.short_title.as_deref().unwrap_or(value),
+                Apart::ComposerStatus if !tools => match self.census_status.as_deref() {
+                    Some(census) => census,
+                    None => continue,
+                },
+                _ => value,
+            };
+            extra += which.key().len() + emitted.len() + 4;
+        }
+        let mut out = String::with_capacity(open.len() + extra + 1);
         out.push_str(open);
         let member = |out: &mut String, key: &str, value: &str| {
             if out.len() > 1 {
@@ -266,7 +372,8 @@ impl PeerRow {
             let value: &str = match which {
                 Apart::Stale if stale.is_some() => continue,
                 Apart::PeerState if peer_state.is_some() => continue,
-                Apart::Tools | Apart::ToolsMutable | Apart::TimeBreakdown if !tools => continue,
+                Apart::Tools | Apart::ToolsMutable if !tools => continue,
+                Apart::TimeBreakdown if !tools || !include_time_breakdown => continue,
                 Apart::Title if !tools => self.short_title.as_deref().unwrap_or(value),
                 Apart::ComposerStatus if !tools => match self.census_status.as_deref() {
                     Some(census) => census,
@@ -277,7 +384,11 @@ impl PeerRow {
             member(&mut out, which.key(), value);
         }
         if let Some(state) = peer_state {
-            member(&mut out, "peerState", &json_text(&state));
+            if out.len() > 1 {
+                out.push(',');
+            }
+            out.push_str("\"peerState\":");
+            push_json_str(&mut out, state);
         }
         out.push('}');
         out
@@ -286,18 +397,24 @@ impl PeerRow {
     /// The row as a session list lists it (`peers::listed_remote_row`): `stale` always set,
     /// `peerState` its link's state when known, with tools only when `tools`. No parse.
     pub fn listed(&self, peer_state: Option<&str>, tools: bool) -> String {
-        self.text_with(Some(self.hot.stale), peer_state, tools)
+        self.text_with_options(Some(self.hot.stale), peer_state, tools, tools)
     }
 
     /// The whole row as JSON text.
     pub fn text(&self) -> String {
-        self.text_with(None, None, true)
+        self.text_with_options(None, None, true, true)
     }
 
     /// The row a `session_changed` carries: whole with `tools`, else as
     /// `views::without_summary_tools` cuts it (no tools, a long title cut). No parse.
     pub fn changed_text(&self, tools: bool) -> String {
-        self.text_with(None, None, tools)
+        self.text_with_options(None, None, tools, tools)
+    }
+
+    /// [`Self::changed_text`], optionally leaving out `timeBreakdown` even when `tools` is true
+    /// (a client that asked for `omitTimeBreakdown`), avoiding copying or parsing up to 512 spans.
+    pub fn changed_text_with_options(&self, tools: bool, include_time_breakdown: bool) -> String {
+        self.text_with_options(None, None, tools, include_time_breakdown)
     }
 
     /// The whole row, parsed: for a reader that needs more than the hot fields.
@@ -341,7 +458,7 @@ impl PeerRow {
                     .filter(|(which, _)| matches!(which, Apart::Tools | Apart::ToolsMutable))
                     .cloned(),
             );
-            apart.sort_by_key(|(which, _)| *which);
+            apart.sort_by_key_erased(|(which, _)| *which);
             self.apart = apart.into();
         }
         self
@@ -361,23 +478,101 @@ impl PeerRow {
         {
             let mut apart: Vec<(Apart, Arc<str>)> =
                 self.apart.iter().cloned().chain([kept]).collect();
-            apart.sort_by_key(|(which, _)| *which);
+            apart.sort_by_key_erased(|(which, _)| *which);
             self.apart = apart.into();
         }
         self
     }
 
+    /// Assembles only `base` plus the small apart members (`stale`, `tags`, `title`) read by
+    /// `peer_cache::mark_stale` and `views::decide`, skipping multi-kilobyte `tools`,
+    /// `timeBreakdown`, `composerStatus`, and `peerState`.
+    fn stale_input_text(&self) -> Option<String> {
+        let open = self.base.strip_suffix('}')?;
+        let extra: usize = self
+            .apart
+            .iter()
+            .filter(|(w, _)| matches!(w, Apart::Stale | Apart::Tags | Apart::Title))
+            .map(|(w, v)| w.key().len() + v.len() + 4)
+            .sum();
+        let mut out = String::with_capacity(open.len() + extra + 1);
+        out.push_str(open);
+        for (which, value) in self.apart.iter() {
+            if !matches!(which, Apart::Stale | Apart::Tags | Apart::Title) {
+                continue;
+            }
+            if out.len() > 1 {
+                out.push(',');
+            }
+            out.push('"');
+            out.push_str(which.key());
+            out.push_str("\":");
+            out.push_str(value);
+        }
+        out.push('}');
+        Some(out)
+    }
+
     /// Marks it last-known (`peer_cache::mark_stale`): whether it changed.
+    ///
+    /// Parses and re-serializes only `base` (+ `stale`/`tags`/`title`), keeping `tools`,
+    /// `timeBreakdown`, `composerStatus`, `peerState`, `tags`, and `title` shared without parsing
+    /// or copying them.
     pub(super) fn mark_stale(&mut self, last_seen: Option<u64>) -> bool {
         if self.closed() {
             return false;
         }
-        let mut summary = self.value();
+        let Some(input) = self.stale_input_text() else {
+            let mut summary = self.value();
+            let changed = super::peer_cache::mark_stale(&mut summary, last_seen);
+            if changed {
+                *self = Self::new(&summary);
+            }
+            return changed;
+        };
+        let Ok(mut summary) = serde_json::from_str::<Value>(&input) else {
+            let mut summary = self.value();
+            let changed = super::peer_cache::mark_stale(&mut summary, last_seen);
+            if changed {
+                *self = Self::new(&summary);
+            }
+            return changed;
+        };
         let changed = super::peer_cache::mark_stale(&mut summary, last_seen);
-        if changed {
-            *self = Self::new(&summary);
+        if !changed {
+            return false;
         }
-        changed
+        let Some(map) = summary.as_object() else {
+            *self = Self::new(&summary);
+            return true;
+        };
+        self.base = serialize_base(map, self.base.len() + 128);
+        let stale_true = intern::json_bool(true);
+        let mut apart: Vec<(Apart, Arc<str>)> = Vec::with_capacity(self.apart.len() + 1);
+        let mut inserted_stale = false;
+        for (which, value) in self.apart.iter() {
+            if *which == Apart::Stale {
+                apart.push((Apart::Stale, Arc::clone(&stale_true)));
+                inserted_stale = true;
+            } else {
+                if !inserted_stale && *which > Apart::Stale {
+                    apart.push((Apart::Stale, Arc::clone(&stale_true)));
+                    inserted_stale = true;
+                }
+                apart.push((*which, Arc::clone(value)));
+            }
+        }
+        if !inserted_stale {
+            apart.push((Apart::Stale, stale_true));
+        }
+        self.apart = apart.into();
+        let mut hot = (*self.hot).clone();
+        hot.status = Some(intern::status("unreachable"));
+        hot.stale = true;
+        hot.last_seen = map.get("lastSeen").and_then(Value::as_u64);
+        self.hot = Arc::new(hot);
+        self.mark = None;
+        true
     }
 
     /// The row `before` marked stale with `last_seen` (`marked`, which `mark_stale` made of
@@ -385,7 +580,7 @@ impl PeerRow {
     /// a connection writes the row, and `marked`'s hot fields. A peer's outage announces every row
     /// of it, and the 8,192-event ring holds each announcement until every connection read it.
     pub(super) fn stale_announced(before: &Self, marked: &Self, last_seen: Option<u64>) -> Self {
-        Self { hot: marked.hot.clone(), mark: Some(last_seen), ..before.clone() }
+        Self { hot: Arc::clone(&marked.hot), mark: Some(last_seen), ..before.clone() }
     }
 
     pub fn session_id(&self) -> Option<&str> {
@@ -480,6 +675,42 @@ impl PeerRow {
 
     pub fn pair(&self) -> Option<(String, String)> {
         self.hot.pair.as_ref().map(|(parent, handle)| (parent.to_string(), handle.to_string()))
+    }
+
+    #[cfg(test)]
+    pub(super) fn shares_hot(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.hot, &other.hot)
+    }
+
+    #[cfg(test)]
+    fn apart_ref(&self, target: Apart) -> Option<&Arc<str>> {
+        self.apart.iter().find(|(w, _)| *w == target).map(|(_, v)| v)
+    }
+
+    #[cfg(test)]
+    pub(super) fn shares_tools(&self, other: &Self) -> bool {
+        matches!(
+            (self.apart_ref(Apart::Tools), other.apart_ref(Apart::Tools)),
+            (Some(a), Some(b)) if Arc::ptr_eq(a, b)
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn shares_time_breakdown(&self, other: &Self) -> bool {
+        matches!(
+            (self.apart_ref(Apart::TimeBreakdown), other.apart_ref(Apart::TimeBreakdown)),
+            (Some(a), Some(b)) if Arc::ptr_eq(a, b)
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn shares_peer_name(&self, other: &Self) -> bool {
+        matches!((&self.hot.peer, &other.hot.peer), (Some(a), Some(b)) if Arc::ptr_eq(a, b))
+    }
+
+    #[cfg(test)]
+    pub(super) fn shares_status(&self, other: &Self) -> bool {
+        matches!((&self.hot.status, &other.hot.status), (Some(a), Some(b)) if Arc::ptr_eq(a, b))
     }
 }
 

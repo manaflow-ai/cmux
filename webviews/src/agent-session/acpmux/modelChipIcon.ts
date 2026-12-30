@@ -8,6 +8,7 @@
 // persistent, so a choice kept only there was lost at every restart, as the composer's look once was
 // before cmux#43272. Until the host's value comes, the launch's copy shows; once it came, it wins.
 import { useSyncExternalStore } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import {
   changeChatDisplay,
   notePickedElsewhere,
@@ -42,8 +43,12 @@ export function setModelChipIcon(next: boolean) {
   if (next === modelChipIconShown()) return;
   on = next;
   try {
-    if (next) globalThis.localStorage?.removeItem(STORAGE_KEY);
-    else globalThis.localStorage?.setItem(STORAGE_KEY, "off");
+    const store = globalThis.localStorage;
+    const raw = next ? null : "off";
+    if (store && store.getItem(STORAGE_KEY) !== raw) {
+      if (raw === null) store.removeItem(STORAGE_KEY);
+      else store.setItem(STORAGE_KEY, raw);
+    }
   } catch {
     // A blocked store keeps the choice for this page only.
   }
@@ -52,22 +57,61 @@ export function setModelChipIcon(next: boolean) {
   for (const listener of listeners) listener();
 }
 
+// One shared storage listener across all mounted subscribers so cross-tab changes read storage once.
+function onStorage(event: StorageEvent) {
+  if (event.key !== STORAGE_KEY && event.key !== null) return;
+  on = stored();
+  // Another page's pick is the newest: it stands over the host's last value until the host's push.
+  if (event.key === STORAGE_KEY) notePickedElsewhere(MODEL_CHIP_ICON_KEY, on ? null : false);
+  for (const listener of listeners) listener();
+}
+
+let storageAttached = false;
+let stopStorageVisibility: (() => void) | undefined;
+
+function attachStorage() {
+  if (storageAttached) return;
+  storageAttached = true;
+  globalThis.addEventListener?.("storage", onStorage);
+}
+
+function detachStorage() {
+  if (!storageAttached) return;
+  storageAttached = false;
+  globalThis.removeEventListener?.("storage", onStorage);
+}
+
+function startStorageWatch() {
+  if (stopStorageVisibility) return;
+  if (!isPageHidden()) attachStorage();
+  stopStorageVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      detachStorage();
+      return;
+    }
+    attachStorage();
+    const next = stored();
+    if (next !== on) {
+      on = next;
+      for (const listener of listeners) listener();
+    }
+  });
+}
+
+function stopStorageWatch() {
+  stopStorageVisibility?.();
+  stopStorageVisibility = undefined;
+  detachStorage();
+}
+
 function subscribe(listener: () => void) {
+  if (listeners.size === 0) startStorageWatch();
   listeners.add(listener);
-  // Another page (another chat's tab, the New Tab page) changed it in this launch.
-  const changed = (event: StorageEvent) => {
-    if (event.key !== STORAGE_KEY && event.key !== null) return;
-    on = stored();
-    // Another page's pick is the newest: it stands over the host's last value until the host's push.
-    if (event.key === STORAGE_KEY) notePickedElsewhere(MODEL_CHIP_ICON_KEY, on ? null : false);
-    listener();
-  };
-  globalThis.addEventListener?.("storage", changed);
   // The host's value came or changed.
   const unfollow = subscribeChatDisplay(listener);
   return () => {
     listeners.delete(listener);
-    globalThis.removeEventListener?.("storage", changed);
+    if (listeners.size === 0) stopStorageWatch();
     unfollow();
   };
 }

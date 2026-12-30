@@ -56,7 +56,7 @@ if [ -n "$REPORT_DIR" ]; then mkdir -p "$REPORT_DIR"; fi
 # English, no fetch before first paint). The loader is a file too (locales/loader.js).
 # build-web-bundles.sh ran the full gen-strings already (CMUX_WEB_BUNDLES_PREPARED): a rerun here would
 # rewrite tables the builders beside it read.
-[ "${CMUX_WEB_BUNDLES_PREPARED:-0}" = 1 ] || bun scripts/pages/gen-strings.mjs agentPane
+[ "${CMUX_WEB_BUNDLES_PREPARED:-0}" = 1 ] || bun scripts/pages/gen-strings.mjs agentPane cloud-env
 # githubRefsStore.ts's wasm (gitignored build output) is made here too: a builder run alone (the dev build)
 # never runs postinstall. A current file costs one hash (tests/test_web_build_generators.py).
 bun scripts/gen-github-refs-wasm.mjs
@@ -261,6 +261,19 @@ if ! grep -lq 'KaTeX_Main' "$WORK"/pane/chunks/*.js; then
   echo "error: no chunk carries KaTeX's stylesheet (katexStylePlugin.mjs)" >&2
   exit 1
 fi
+if find "$WORK/pane/chunks" -maxdepth 2 \( -name '*.css' -o -name '*.css.map' \) | grep -q .; then
+  echo "error: stray chunk CSS left in $WORK/pane/chunks (agent-pane/bundle.mjs must drop .css outputs)" >&2
+  exit 1
+fi
+# Settings (ChatFontChunkReader.swift) serves chat UI font previews from agent-pane/chunks/
+# instead of bundling a second copy of the 11 .woff2 files in CmuxNextPages.
+for font in "$ROOT"/webviews/src/agent-session/acpmux/chatFonts/*.woff2; do
+  stem="$(basename "$font" .woff2)"
+  if ! grep -lq 'data:font/woff2;base64,' "$WORK"/pane/chunks/"$stem"-*.js 2>/dev/null; then
+    echo "error: agent-pane chunks missing chat font chunk for $stem (ChatFontChunkReader relies on it)" >&2
+    exit 1
+  fi
+done
 
 if [ "$MODE" = "--check" ]; then
   echo "agent pane web bundle builds"

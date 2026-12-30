@@ -112,7 +112,7 @@ public struct CloudCLICall: Sendable {
 
     /// One `cmux cloud api` answer line (the child's whole last stdout line), decoded off the main actor.
     @concurrent private static func answer<Answer: Decodable & Sendable>(_ type: Answer.Type, from line: Data) async -> Answer? {
-        try? JSONDecoder().decode(type, from: line)
+        try? JSONCoders.decode(type, from: line)
     }
 
     /// `cmux cloud api` (cmux-tui `cli/cloud_api.rs`, the cmux-cloud-api crate behind the daemon's

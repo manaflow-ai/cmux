@@ -2,7 +2,9 @@
 // the active row (`activeIndex`), so `aria-activedescendant` never names a missing element, and the
 // list scrolls to the active row (only if it is out of view) when it changes. Each row gets
 // `aria-posinset`/`aria-setsize` from the caller's renderRow (it receives the index and the count).
+import { flushSync } from "react-dom";
 import { observeElementsResize } from "./sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import {
   isValidElement,
   useCallback,
@@ -55,6 +57,37 @@ export interface VirtualListProps {
 
 /** Scrolls to the active row when its index or `key` changes: never on the user's own scrolling. The
  * active result can change without changing its numeric index (a filter keeps the highlight at 0). */
+const STYLE_OVERFLOW_VISIBLE: CSSProperties = Object.freeze({ overflow: "visible" });
+const STYLE_OVERFLOW_AUTO: CSSProperties = Object.freeze({ overflow: "auto" });
+
+function insertSortedIndex(indexes: number[], value: number): number[] {
+  const len = indexes.length;
+  if (len === 0) {
+    indexes.push(value);
+    return indexes;
+  }
+  const lo = indexes[0]!;
+  if (value < lo) {
+    indexes.unshift(value);
+    return indexes;
+  }
+  const hi = indexes[len - 1]!;
+  if (value > hi) {
+    indexes.push(value);
+    return indexes;
+  }
+  if (hi - lo + 1 === len) return indexes;
+  for (let i = 0; i < len; i += 1) {
+    const cur = indexes[i]!;
+    if (cur === value) return indexes;
+    if (cur > value) {
+      indexes.splice(i, 0, value);
+      return indexes;
+    }
+  }
+  return indexes;
+}
+
 function useScrollToIndex(index: number | undefined, key: string, scrollTo: (index: number) => void) {
   const last = useRef<{ index: number; key: string } | null>(null);
   useLayoutEffect(() => {
@@ -109,25 +142,33 @@ export function VirtualList(props: VirtualListProps) {
   // whose size can move its origin, and measure after parent renders too (skipping scroll-only
   // re-renders from useVirtualizer so scrolling never forces synchronous layout). No animation
   // loop; all observers disconnect.
-  const measureMargin = useCallback(() => {
-    if (!scrollParent || !space.current) return;
+  const lastMarginRef = useRef<number | null>(null);
+  const readMargin = useCallback((): number | undefined => {
+    if (!scrollParent || !space.current) return undefined;
     const viewport = parent();
-    if (!viewport) {
-      setMeasuredMargin((previous) => (previous === 0 ? previous : 0));
-      return;
-    }
-    const next =
+    if (!viewport) return 0;
+    if (viewport.clientHeight <= 0) return undefined;
+    return (
       space.current.getBoundingClientRect().top -
       viewport.getBoundingClientRect().top +
       viewport.scrollTop -
-      viewport.clientTop;
-    setMeasuredMargin((previous) => (previous === next ? previous : next));
+      viewport.clientTop
+    );
   }, [parent, scrollParent]);
+  const measureMargin = useCallback(() => {
+    const next = readMargin();
+    if (next === undefined) return;
+    lastMarginRef.current = next;
+    setMeasuredMargin((previous) => (previous === next ? previous : next));
+  }, [readMargin]);
   const prevProps = useRef<VirtualListProps | null>(null);
   useLayoutEffect(() => {
     const sameProps = prevProps.current === props;
     prevProps.current = props;
-    if (!scrollParent) return;
+    if (!scrollParent) {
+      lastMarginRef.current = null;
+      return;
+    }
     if (sameProps && measuredMargin !== null) return;
     measureMargin();
   });
@@ -151,8 +192,34 @@ export function VirtualList(props: VirtualListProps) {
         pushSibling(prev);
       }
     }
-    return observeElementsResize(targets, measureMargin);
-  }, [measureMargin, parent, scrollParent]);
+    const doc = viewport?.ownerDocument ?? scroller.current?.ownerDocument;
+    let pending = false;
+    let observing = false;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        measureMargin();
+      }
+    }, doc);
+    const stopResize = observeElementsResize(targets, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      const next = readMargin();
+      if (next === undefined || next === lastMarginRef.current) return;
+      const commit = () => {
+        lastMarginRef.current = next;
+        setMeasuredMargin((previous) => (previous === next ? previous : next));
+      };
+      return observing ? () => flushSync(commit) : commit;
+    });
+    observing = true;
+    return () => {
+      stopVisibility();
+      stopResize();
+    };
+  }, [measureMargin, parent, readMargin, scrollParent]);
   const virtualizer = useVirtualizer({
     count,
     getScrollElement: parent,
@@ -162,9 +229,8 @@ export function VirtualList(props: VirtualListProps) {
     overscan,
     rangeExtractor: (range: Range) => {
       const indexes = defaultRangeExtractor(range);
-      if (activeIndex !== undefined && activeIndex >= 0 && activeIndex < count && !indexes.includes(activeIndex)) {
-        indexes.push(activeIndex);
-        indexes.sort((a, b) => a - b);
+      if (activeIndex !== undefined && activeIndex >= 0 && activeIndex < count) {
+        return insertSortedIndex(indexes, activeIndex);
       }
       return indexes;
     },
@@ -187,34 +253,40 @@ export function VirtualList(props: VirtualListProps) {
     count > 0 &&
     (scrollOffset + viewportHeight + offscreenBuffer < scrollMargin ||
       scrollOffset - offscreenBuffer > scrollMargin + totalSize);
-  const items =
-    marginReady && !offscreen
-      ? virtualizer.getVirtualItems().map((item) => ({ index: item.index, start: item.start, size: item.size }))
-      : [];
-  if (
-    activeIndex !== undefined &&
-    activeIndex >= 0 &&
-    activeIndex < count &&
-    !items.some((item) => item.index === activeIndex)
-  ) {
-    const measured = virtualizer.measurementsCache[activeIndex];
-    items.push({
-      index: activeIndex,
-      start: measured?.start ?? 0,
-      size: measured?.size ?? estimateSize(activeIndex),
-    });
+  const measureEl = measureRows ? virtualizer.measureElement : undefined;
+  const rows: ReactNode[] = [];
+  let activeRow: ReactNode;
+  let sawActive = false;
+  if (marginReady && !offscreen) {
+    const virtualItems = virtualizer.getVirtualItems();
+    for (let i = 0; i < virtualItems.length; i += 1) {
+      const item = virtualItems[i]!;
+      const rendered = renderRow(
+        item.index,
+        virtualRowStyle(item.start - scrollMargin, measureRows ? undefined : item.size),
+        measureEl,
+      );
+      rows.push(rendered);
+      if (item.index === activeIndex) {
+        sawActive = true;
+        activeRow = rendered;
+      }
+    }
   }
-  const rows = items.map((item) =>
-    renderRow(
-      item.index,
-      virtualRowStyle(item.start - scrollMargin, measureRows ? undefined : item.size),
-      measureRows ? virtualizer.measureElement : undefined,
-    ),
-  );
+  if (!sawActive && activeIndex !== undefined && activeIndex >= 0 && activeIndex < count) {
+    const measured = virtualizer.measurementsCache[activeIndex];
+    const start = measured?.start ?? 0;
+    const size = measured?.size ?? estimateSize(activeIndex);
+    activeRow = renderRow(
+      activeIndex,
+      virtualRowStyle(start - scrollMargin, measureRows ? undefined : size),
+      measureEl,
+    );
+    rows.push(activeRow);
+  }
   // The active row's identity: its React key (a filter's new first result at the same index), or the
   // count for a row without one. Not the count beside a key: a live list growing past the active
   // row (a feed) does not pull a list the user scrolled back to it.
-  const activeRow = rows[items.findIndex((item) => item.index === activeIndex)];
   const activeRowKey = isValidElement(activeRow) && activeRow.key !== null ? `key:${activeRow.key}` : `count:${count}`;
   useScrollToIndex(activeIndex, `${activeRowKey}\0${activeScrollKey ?? ""}`, (index) =>
     virtualizer.scrollToIndex(index, { align: "auto" }),
@@ -227,7 +299,7 @@ export function VirtualList(props: VirtualListProps) {
       ref={mounted}
       id={id}
       className={cx("ui-virtual", fade && !scrollParent && "ui-scroll-edge-fade", className)}
-      style={{ overflow: scrollParent ? "visible" : "auto" }}
+      style={scrollParent ? STYLE_OVERFLOW_VISIBLE : STYLE_OVERFLOW_AUTO}
       role={role}
       aria-label={label}
       aria-rowcount={role === "grid" ? rowCount : undefined}
@@ -251,7 +323,11 @@ const rowStyles = new Map<string, CSSProperties>();
 export function virtualRowStyle(offset: number, height: number | undefined): CSSProperties {
   const key = `${offset}|${height ?? ""}`;
   const kept = rowStyles.get(key);
-  if (kept) return kept;
+  if (kept) {
+    rowStyles.delete(key);
+    rowStyles.set(key, kept);
+    return kept;
+  }
   const style: CSSProperties = Object.freeze({
     position: "absolute",
     top: 0,

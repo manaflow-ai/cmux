@@ -72,19 +72,24 @@ export const SYNTAX_ROLES = {
 export type SyntaxRoleName = keyof typeof SYNTAX_ROLES;
 type TokenRule = { scope?: string[]; settings: { foreground: string; background?: string; fontStyle?: FontStyle } };
 
+const SYNTAX_ROLE_ENTRIES = Object.entries(SYNTAX_ROLES) as ReadonlyArray<readonly [SyntaxRoleName, SyntaxRole]>;
+
 /** Shiki token rules, the plain-text rule first, with each role's color from `color`. */
 export function syntaxTokenRules(
   plain: { foreground: string; background?: string },
   color: (role: SyntaxRoleName, spec: SyntaxRole) => string,
 ): TokenRule[] {
-  const roles = Object.entries(SYNTAX_ROLES) as Array<[SyntaxRoleName, SyntaxRole]>;
-  return [
-    { settings: plain },
-    ...roles.map(([role, spec]) => ({
+  const rules: TokenRule[] = [{ settings: plain }];
+  for (let i = 0; i < SYNTAX_ROLE_ENTRIES.length; i += 1) {
+    const [role, spec] = SYNTAX_ROLE_ENTRIES[i]!;
+    rules.push({
       scope: spec.scopes,
-      settings: { foreground: color(role, spec), ...(spec.fontStyle ? { fontStyle: spec.fontStyle } : {}) },
-    })),
-  ];
+      settings: spec.fontStyle
+        ? { foreground: color(role, spec), fontStyle: spec.fontStyle }
+        : { foreground: color(role, spec) },
+    });
+  }
+  return rules;
 }
 
 /** The variable a page's code reads for `role` in a scheme (appearance.ts sets it). */
@@ -103,13 +108,12 @@ export function syntaxRoleColors(
   backgrounds: string | readonly string[],
   foreground: string,
 ): Record<SyntaxRoleName, string> {
-  const roles = Object.entries(SYNTAX_ROLES) as Array<[SyntaxRoleName, SyntaxRole]>;
-  return Object.fromEntries(
-    roles.map(([role, spec]) => [
-      role,
-      spec.slots.length ? syntaxPaletteColor(palette, spec.slots, type, backgrounds, foreground) : foreground,
-    ]),
-  ) as Record<SyntaxRoleName, string>;
+  const out = {} as Record<SyntaxRoleName, string>;
+  for (let i = 0; i < SYNTAX_ROLE_ENTRIES.length; i += 1) {
+    const [role, spec] = SYNTAX_ROLE_ENTRIES[i]!;
+    out[role] = spec.slots.length ? syntaxPaletteColor(palette, spec.slots, type, backgrounds, foreground) : foreground;
+  }
+  return out;
 }
 
 /** The agent pane's color for a role: its lifted ANSI slot, the default palette behind it. */

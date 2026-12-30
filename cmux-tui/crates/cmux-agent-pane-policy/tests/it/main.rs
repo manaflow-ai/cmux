@@ -15,6 +15,8 @@ mod check_frame_op;
 mod click_only;
 #[path = "../context.rs"]
 mod context;
+#[path = "../ffi.rs"]
+mod ffi;
 #[path = "../ffi_bench.rs"]
 mod ffi_bench;
 #[path = "../frame_refusal_parity.rs"]

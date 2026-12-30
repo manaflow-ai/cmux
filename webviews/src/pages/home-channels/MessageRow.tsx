@@ -78,7 +78,18 @@ export const MessageRow = memo(function MessageRow({
   const author = people.get(message.author);
   const time = timeFormat.format(message.createdAt);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const textOnly = message.parts.length > 0 && message.parts.every((part) => part.type === "text");
+  let textOnly = message.parts.length > 0;
+  let attachments: HomeAttachment[] | undefined;
+  for (let i = 0; i < message.parts.length; i += 1) {
+    const part = message.parts[i]!;
+    if (part.type !== "text") {
+      textOnly = false;
+      if (part.type === "attachment") {
+        if (attachments === undefined) attachments = [];
+        attachments.push(part);
+      }
+    }
+  }
   const own = !message.retracted && message.author === me && pending === undefined;
   const canEdit = own && textOnly && onEdit !== undefined && onEditStart !== undefined;
   const body = (
@@ -124,12 +135,8 @@ export const MessageRow = memo(function MessageRow({
             {message.parts.map((part, index) => (
               <Part key={index} part={part} strings={strings} messageAt={message.createdAt} />
             ))}
-            {message.parts.some((part) => part.type === "attachment") && (
-              <MessageAttachments
-                conversation={message.conversation}
-                parts={message.parts.filter((part): part is HomeAttachment => part.type === "attachment")}
-                strings={strings}
-              />
+            {attachments && (
+              <MessageAttachments conversation={message.conversation} parts={attachments} strings={strings} />
             )}
           </>
         )}
@@ -191,7 +198,7 @@ export const MessageRow = memo(function MessageRow({
         onCopyLink={onCopyLink ? () => onCopyLink(message) : undefined}
         onEdit={() => onEditStart?.(message)}
         onDelete={() => setConfirmDelete(true)}
-        onCopy={() => void navigator.clipboard?.writeText(messageText(message))}
+        onCopy={() => void navigator.clipboard?.writeText(messageText(message)).catch(() => undefined)}
       >
         {body}
       </MessageActions>
@@ -297,28 +304,32 @@ function Reactions({
   onReact(message: HomeMessage, value: string): void;
 }) {
   const counts = new Map<string, { authors: string[]; mine: boolean }>();
-  for (const reaction of message.reactions) {
-    const entry = counts.get(reaction.value) ?? { authors: [], mine: false };
+  for (let i = 0; i < message.reactions.length; i += 1) {
+    const reaction = message.reactions[i]!;
+    let entry = counts.get(reaction.value);
+    if (entry === undefined) {
+      entry = { authors: [], mine: false };
+      counts.set(reaction.value, entry);
+    }
     entry.authors.push(people.get(reaction.author)?.name ?? reaction.author);
-    entry.mine = entry.mine || reaction.author === me;
-    counts.set(reaction.value, entry);
+    if (reaction.author === me) entry.mine = true;
   }
-  return (
-    <div className="hc-reactions">
-      {[...counts].map(([value, entry]) => (
-        <button
-          key={value}
-          type="button"
-          className={`hc-reaction${entry.mine ? " mine" : ""}`}
-          aria-pressed={entry.mine}
-          // tooltip-allow: who reacted, shown nowhere else
-          title={entry.authors.join(", ")}
-          onClick={() => onReact(message, value)}
-        >
-          <span>{value}</span>
-          <span className="hc-reaction-count">{entry.authors.length}</span>
-        </button>
-      ))}
-    </div>
-  );
+  const items: ReactElement[] = [];
+  for (const [value, entry] of counts) {
+    items.push(
+      <button
+        key={value}
+        type="button"
+        className={`hc-reaction${entry.mine ? " mine" : ""}`}
+        aria-pressed={entry.mine}
+        // tooltip-allow: who reacted, shown nowhere else
+        title={entry.authors.join(", ")}
+        onClick={() => onReact(message, value)}
+      >
+        <span>{value}</span>
+        <span className="hc-reaction-count">{entry.authors.length}</span>
+      </button>,
+    );
+  }
+  return <div className="hc-reactions">{items}</div>;
 }

@@ -11,11 +11,42 @@ public import CmuxNextDaemon
 /// mappings; the same list answers the same lookup, so its images keep their identity.
 @MainActor
 public final class HarnessIconArtwork {
+    private enum ArtKey: Hashable {
+        case brand(String)
+        case glyph(String)
+        case emoji(String)
+        case symbol(String, monogram: String, hue: Int)
+        case image(Data, mime: String)
+        case monogram(String, hue: Int)
+
+        init(_ spec: HarnessIconSpec) {
+            switch spec {
+            case .brand(let brand, _): self = .brand(brand)
+            case .glyph(let name, _): self = .glyph(name)
+            case .emoji(let text, _): self = .emoji(text)
+            case .symbol(let name, let letters, let hue, _): self = .symbol(name, monogram: letters, hue: hue)
+            case .image(let data, let mime, _): self = .image(data, mime: mime)
+            case .monogram(let letters, let hue, _): self = .monogram(letters, hue: hue)
+            }
+        }
+    }
+
     /// Pixels of a drawn icon's side: the 16 pt icon box at 3x.
     static let pixels = 48
+    private let maxCachedSpecs: Int
     private var last: (icons: HarnessIcons, lookup: HarnessIconLookup)?
+    private var artCache: [ArtKey: HarnessIconLookup.Art?] = [:]
+    private var artOrder: [ArtKey] = []
+    private(set) var artRenderCount = 0
+    var cachedSpecCount: Int { artCache.count }
 
-    public init() {}
+    public init() {
+        self.maxCachedSpecs = 128
+    }
+
+    init(maxCachedSpecs: Int) {
+        self.maxCachedSpecs = max(1, maxCachedSpecs)
+    }
 
     /// The drawn icons of `icons`.
     /// - Parameter icons: The icons of the last `_acpmux/harnesses` reply.
@@ -23,10 +54,24 @@ public final class HarnessIconArtwork {
         if let last, last.icons == icons { return last.lookup }
         var lookup = HarnessIconLookup()
         for (harness, spec) in icons.specs {
-            if let art = Self.art(spec) { lookup.art[harness] = (art, spec.isOwn) }
+            if let art = resolvedArt(for: spec) { lookup.art[harness] = (art, spec.isOwn) }
         }
         last = (icons, lookup)
         return lookup
+    }
+
+    private func resolvedArt(for spec: HarnessIconSpec) -> HarnessIconLookup.Art? {
+        let key = ArtKey(spec)
+        if let cached = artCache[key] { return cached }
+        let rendered = Self.art(spec)
+        artRenderCount += 1
+        if artOrder.count >= maxCachedSpecs {
+            let evicted = artOrder.removeFirst()
+            artCache.removeValue(forKey: evicted)
+        }
+        artOrder.append(key)
+        artCache[key] = rendered
+        return rendered
     }
 
     static func art(_ spec: HarnessIconSpec) -> HarnessIconLookup.Art? {
@@ -64,9 +109,11 @@ public final class HarnessIconArtwork {
 
     /// `letters` in white on a rounded square of `hue` (the pages' light-surface color, which
     /// reads on both themes).
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
     static func monogram(_ letters: String, hue: Int) -> CGImage? {
         let side = CGFloat(pixels)
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let space = srgbSpace,
               let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         let fill = NSColor(hue: CGFloat(hue) / 360, saturation: 0.62, brightness: 0.70, alpha: 1)

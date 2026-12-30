@@ -264,7 +264,7 @@ async fn remove_stale_socket(path: &Path) -> Result<(), UnixSocketError> {
             path.display()
         )));
     }
-    match tokio::time::timeout(SOCKET_PROBE_TIMEOUT, tokio::net::UnixStream::connect(path)).await {
+    match crate::timeout(SOCKET_PROBE_TIMEOUT, tokio::net::UnixStream::connect(path)).await {
         Ok(Ok(_)) => Err(UnixSocketError::Protocol(format!(
             "another process is listening at {}",
             path.display()
@@ -317,4 +317,4 @@ fn contextual_io(error: io::Error, context: String) -> UnixSocketError {
 
 #[cfg(test)]
 #[path = "unix_socket_tests.rs"]
-mod tests;
+pub(crate) mod tests;

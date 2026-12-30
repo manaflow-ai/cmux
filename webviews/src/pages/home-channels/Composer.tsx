@@ -15,6 +15,7 @@ import { useContext, useEffect, useRef, useState, type RefObject } from "react";
 import { pastedImageFiles, pasteIsOnlyFileNames } from "../../agent-session/acpmux/attachments";
 import { plainPasteWords } from "../../agent-session/acpmux/composer/plainPaste";
 import { PromptEditor, type PromptEditorHandle } from "../../agent-session/acpmux/composer/PromptEditor";
+import { composerKeyAction } from "./composerKeys";
 import type { MarkdownFormat } from "../../agent-session/acpmux/markdownFormat";
 import type { EmojiTable } from "../../icon-picker/emojiData";
 import { ContextMenu, type ContextMenuItem } from "../../ui/ContextMenu";
@@ -123,8 +124,13 @@ export function Composer({
   const picker = useRef<HTMLInputElement | null>(null);
   const uploads = useRef(new Map<string, AbortController>());
   const nextFile = useRef(1);
-  const ready = files.filter((item) => item.part).map((item) => item.part as HomeAttachment);
-  const uploading = files.some((item) => !item.part && !item.error);
+  const ready: HomeAttachment[] = [];
+  let uploading = false;
+  for (let i = 0; i < files.length; i += 1) {
+    const item = files[i]!;
+    if (item.part) ready.push(item.part);
+    else if (!item.error) uploading = true;
+  }
   // WEB-SWAP: staged files live only in this composer (an upload aborts on unmount), so a web
   // update's reload waits for them to be sent or removed (pages/shared/webSwap.ts).
   useWebSwapHold(uploading ? "home.uploading" : files.length ? "home.attachments" : null);
@@ -163,7 +169,8 @@ export function Composer({
   };
   /// Takes `items` out of the tray; an upload still running stops.
   const takeOut = (items: readonly PendingAttachment[]) => {
-    const ids = new Set(items.map((item) => item.id));
+    const ids = new Set<string>();
+    for (let i = 0; i < items.length; i += 1) ids.add(items[i]!.id);
     for (const id of ids) {
       uploads.current.get(id)?.abort();
       uploads.current.delete(id);
@@ -177,7 +184,8 @@ export function Composer({
     for (const item of items)
       if (!item.part && !item.error && !uploads.current.has(item.id)) upload(item.id, item.file);
     const place = (current: readonly PendingAttachment[]) => {
-      const ids = new Set(items.map((item) => item.id));
+      const ids = new Set<string>();
+      for (let i = 0; i < items.length; i += 1) ids.add(items[i]!.id);
       const rest = current.filter((item) => !ids.has(item.id));
       const at = Math.min(index, rest.length);
       return [...rest.slice(0, at), ...items, ...rest.slice(at)];
@@ -475,12 +483,17 @@ export function Composer({
           onCaret={refreshFormats}
           onKeyDown={(event) => {
             if (fileUndo.keyDown(event)) return;
-            if (event.key === "Escape" && onCancel) {
+            const action = composerKeyAction(event, {
+              canCancel: Boolean(onCancel),
+              canEditLast: Boolean(onEditLast),
+              isEmpty: editor.current?.value() === "",
+            });
+            if (action === "cancel") {
               event.preventDefault();
-              onCancel();
-            } else if (event.key === "ArrowUp" && onEditLast && !event.shiftKey && editor.current?.value() === "") {
+              onCancel?.();
+            } else if (action === "edit-last") {
               event.preventDefault();
-              onEditLast();
+              onEditLast?.();
             }
           }}
           onSubmit={(markdown, { cmd }) => (cmd ? undefined : submit(markdown))}

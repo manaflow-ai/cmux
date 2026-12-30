@@ -87,11 +87,18 @@ pub const USD_MAX: f64 = 10_000.0;
 /// The largest integer Validate.ts takes as a u64 (JavaScript's safe integer).
 pub const U64_MAX_SAFE: u64 = (1 << 53) - 1;
 
+const TOKEN_ASCII: [u8; 128] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0,
+    0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1,
+    0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0,
+];
+
 /// `text` when it is a token Validate.ts takes (`^[A-Za-z0-9._:\[\]-]{1,64}$`).
 pub fn token(text: &str) -> Option<String> {
     let ok = !text.is_empty()
         && text.len() <= 64
-        && text.bytes().all(|b| b.is_ascii_alphanumeric() || b".:_[]-".contains(&b));
+        && text.bytes().all(|b| TOKEN_ASCII.get(usize::from(b)).copied().unwrap_or(0) != 0);
     ok.then(|| text.to_owned())
 }
 

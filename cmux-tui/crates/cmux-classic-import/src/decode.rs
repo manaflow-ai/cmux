@@ -216,7 +216,7 @@ static EMPTY: std::sync::LazyLock<Map<String, Value>> = std::sync::LazyLock::new
 
 fn integer(value: Option<&Value>) -> Option<i64> {
     let value = value?;
-    value.as_i64().or_else(|| value.as_f64().map(|number| number as i64))
+    value.as_i64().or_else(|| value.as_f64().map(f64_trunc_i64))
 }
 
 fn rect(value: Option<&Value>) -> Option<Rect> {
@@ -292,18 +292,21 @@ impl Checkpoints {
         if text.len() > remaining {
             return None;
         }
-        self.spent += text.len();
+        self.spent = self.spent.saturating_add(text.len());
         Some(text.to_string())
     }
 }
 
 /// `8-4-4-4-12` hexadecimal digits.
 fn is_uuid(text: &str) -> bool {
-    let groups: Vec<&str> = text.split('-').collect();
-    groups.len() == 5
-        && groups.iter().zip([8, 4, 4, 4, 12]).all(|(group, length)| {
-            group.len() == length && group.bytes().all(|byte| byte.is_ascii_hexdigit())
-        })
+    let bytes = text.as_bytes();
+    if bytes.len() != 36 {
+        return false;
+    }
+    bytes.iter().enumerate().all(|(idx, &b)| match idx {
+        8 | 13 | 18 | 23 => b == b'-',
+        _ => b.is_ascii_hexdigit(),
+    })
 }
 
 fn decode_dock(
@@ -666,4 +669,29 @@ fn layout<'a>(
         .and_then(|chosen| resolved.iter().position(|(id, _)| *id == chosen))
         .unwrap_or(0);
     Layout::Pane(Pane { tabs, selected_tab: selected })
+}
+
+#[inline]
+fn f64_trunc_i64(val: f64) -> i64 {
+    if !val.is_finite() || val == 0.0 {
+        return 0;
+    }
+    let neg = val.is_sign_negative();
+    let bits = val.abs().to_bits();
+    let exp = (bits >> 52) & 0x7ff;
+    if exp < 1023 {
+        return 0;
+    }
+    let shift = exp.wrapping_sub(1023);
+    if shift >= 63 {
+        return if neg { i64::MIN } else { i64::MAX };
+    }
+    let mantissa = (bits & ((1u64 << 52) - 1)) | (1u64 << 52);
+    let mag = if shift >= 52 {
+        mantissa << shift.wrapping_sub(52)
+    } else {
+        mantissa >> 52u64.wrapping_sub(shift)
+    };
+    let mag_i64 = i64::try_from(mag).unwrap_or(i64::MAX);
+    if neg { mag_i64.wrapping_neg() } else { mag_i64 }
 }

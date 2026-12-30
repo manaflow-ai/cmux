@@ -4,6 +4,7 @@ import table from "./generated/strings.json";
 import type { OnboardingFooter } from "./ops";
 import {
   countsLine,
+  isTextInput,
   keychainLine,
   keyIntent,
   primaryLabel,
@@ -105,5 +106,22 @@ describe("Return and Escape", () => {
     expect(keyIntent({ key: "Enter", target: element(null, { tagName: "INPUT", type: "checkbox" }) }, footer)).toBe(
       "next",
     );
+  });
+  test("ignores WebKit IME keyCode 229, Shift+Escape, and alertdialog targets", () => {
+    expect(keyIntent({ key: "Enter", keyCode: 229, target: element(null) }, footer)).toBeNull();
+    expect(keyIntent({ key: "Escape", keyCode: 229, target: element(null) }, footer)).toBeNull();
+    expect(keyIntent({ key: "Escape", shiftKey: true, target: element(null) }, footer)).toBeNull();
+    expect(keyIntent({ key: "Enter", target: element('[role="alertdialog"]') }, footer)).toBeNull();
+    expect(keyIntent({ key: "Escape", target: element('[role="alertdialog"]') }, footer)).toBeNull();
+  });
+  test("isTextInput identifies editable inputs and excludes non-text inputs", () => {
+    expect(isTextInput(element(null, { tagName: "INPUT" }))).toBe(true);
+    expect(isTextInput(element(null, { tagName: "INPUT", type: "search" }))).toBe(true);
+    expect(isTextInput(element(null, { tagName: "INPUT", type: "email" }))).toBe(true);
+    expect(isTextInput(element(null, { tagName: "TEXTAREA" }))).toBe(true);
+    expect(isTextInput(element("[contenteditable]"))).toBe(true);
+    expect(isTextInput(element(null, { tagName: "INPUT", type: "checkbox" }))).toBe(false);
+    expect(isTextInput(element(null, { tagName: "INPUT", type: "radio" }))).toBe(false);
+    expect(isTextInput(element(null, { tagName: "INPUT", type: "range" }))).toBe(false);
   });
 });

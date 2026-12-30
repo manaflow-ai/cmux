@@ -85,7 +85,7 @@ public nonisolated final class AgentPaneStateLoss: Sendable {
     public func lastQuitNames() -> [String] {
         state.withLock { state in
             if let cached = state.lastQuit { return cached }
-            let names = record.flatMap { try? Data(blockingContentsOf: $0) }.flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+            let names = record.flatMap { try? Data(blockingContentsOf: $0) }.flatMap { try? JSONCoders.decode([String].self, from: $0) } ?? []
             let paired = names.filter(Self.isPaired)
             state.lastQuit = names
             state.pending = paired
@@ -101,7 +101,7 @@ public nonisolated final class AgentPaneStateLoss: Sendable {
             guard !state.pending.isEmpty else { return }
             let pending = state.pending
             state.pending = []
-            let onDisk = record.flatMap { try? Data(blockingContentsOf: $0) }.flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+            let onDisk = record.flatMap { try? Data(blockingContentsOf: $0) }.flatMap { try? JSONCoders.decode([String].self, from: $0) } ?? []
             write(onDisk.filter { !pending.contains($0) && !Self.isPaired($0) })
         }
     }
@@ -113,7 +113,7 @@ public nonisolated final class AgentPaneStateLoss: Sendable {
             try? FileManager.checked.removeItem(at: record)
             return
         }
-        guard let data = try? JSONEncoder().encode(names) else { return }
+        guard let data = try? JSONCoders.encode(names) else { return }
         try? data.blockingWrite(to: record, options: .atomic)
     }
 

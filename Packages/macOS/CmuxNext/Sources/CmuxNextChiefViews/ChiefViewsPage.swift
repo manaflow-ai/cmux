@@ -1,10 +1,9 @@
-public import CmuxNextActions
+public import CmuxNextPageContract
 public import CmuxNextDaemon
 public import CmuxNextDesign
 public import Foundation
 import CmuxNextAgentActivity
 import CmuxNextHomeModel
-public import CmuxNextPages
 
 extension PageDescriptor {
     /// The Chief view gallery (webviews/src/pages/chief-views): experimental views beside the Chief,
@@ -57,14 +56,14 @@ public struct ChiefViewsHost {
 /// tab, which in the home workspace lands in Home's right column beside the Chief dock.
 @MainActor
 public final class ChiefViewsPage {
-    public static let actionID: ActionID = "chief.openViews"
+    public static let actionID = "chief.openViews"
     public static let symbol = "square.grid.2x2"
     /// The tab's title.
     public static var title: String { ChiefViewsStrings.title }
     /// Why `chief.openViews` is unavailable: Release and RC, or Debug Settings > Home >
     /// "Chief view gallery" off. Nil when it opens.
-    public static var unavailableReason: String? {
-        DevTools.isEnabled && ChiefViewsTunables.gallery.value ? nil : ChiefViewsStrings.off
+    public static func unavailableReason(devToolsEnabled: Bool) -> String? {
+        devToolsEnabled && ChiefViewsTunables.gallery.value ? nil : ChiefViewsStrings.off
     }
     /// The gallery's Debug Settings rows.
     public nonisolated static var tunables: [TunableDescriptor] { ChiefViewsTunables.all }
@@ -75,10 +74,10 @@ public final class ChiefViewsPage {
         self.host = host
     }
 
-    /// A new page view with its own provider; nil when the page's bundle is missing.
-    public func makeView() -> PageWebView? {
+    /// The descriptor and routes for a new gallery page with its own provider.
+    public func makePageSpec() -> (descriptor: PageDescriptor, routes: [PageRoute]) {
         let provider = ChiefViewsPageProvider(host: .live(host))
-        return PageWebView(descriptor: .chiefViews, routes: [PageRoute(prefix: ChiefViewsPageProvider.prefix, provider: provider)])
+        return (.chiefViews, [PageRoute(prefix: ChiefViewsPageProvider.prefix, provider: provider)])
     }
 }
 

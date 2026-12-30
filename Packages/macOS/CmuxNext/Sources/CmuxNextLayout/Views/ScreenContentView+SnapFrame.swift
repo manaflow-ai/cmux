@@ -212,7 +212,7 @@ extension ScreenContentView {
         }
         frameInput.commitAwaited = []
         applyPresentation()
-        ScreenSnapCommit.finishIfPending(self)
+        ScreenSnapCommit.finishHeld(self)
     }
 
     /// Each pane host of this screen lets a size drawn ahead go that no placement took (``PaneHostView/snapDidShow()``):
@@ -289,6 +289,14 @@ enum ScreenSnapCommit {
         screen.frameInput.commitAwaited = []
         for pane in screen.frameInput.snapResizedPanes { screen.context.hosts[pane]?.showsLateGround = false }
         return true
+    }
+
+    /// Finalizes the held snap the frame tick showed. Untaken draw-ahead sizes go whatever it resizes now: a press taken
+    /// back before the tick resizes no pane, so ``finishIfPending(_:)`` has nothing to finish, and the size its first
+    /// press drew ahead stayed with Ghostty and the program.
+    static func finishHeld(_ screen: ScreenContentView) {
+        screen.releaseUntakenAhead()
+        finishIfPending(screen)
     }
 
     /// Finalizes a structural snap once `applyPresentation()` has placed every pane: drops untaken draw-ahead sizes,

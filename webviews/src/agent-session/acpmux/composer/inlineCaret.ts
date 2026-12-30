@@ -8,13 +8,21 @@
 // (markdownField.css .acpmux-md-caret-line) and a bar of the text's line height stands where the
 // caret is, in the field's own caret color, blinking as the native one does. Every other line keeps
 // the native caret.
+import { createSharedResizeObserver, type SharedResizeObserverHandle } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import type { Node as ProseNode } from "@milkdown/kit/prose/model";
 import { type EditorState, Plugin, PluginKey, TextSelection } from "@milkdown/kit/prose/state";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
 import { watchPageKey } from "../pageKey";
+import {
+  applyInlineAttachmentPresence,
+  initInlineAttachmentPresence,
+  type InlineAttachmentPresence,
+} from "./inlineAttachmentTrack";
 import { INLINE_NODE } from "./inlineNode";
 
-export const inlineCaretKey = new PluginKey("acpmux-inline-caret");
+export const inlineCaretKey = new PluginKey<InlineAttachmentPresence>("acpmux-inline-caret");
+const COMPOSITION_EVENTS = ["compositionstart", "compositionupdate", "compositionend"] as const;
 
 /// The paragraph the caret is in, when the caret is a plain caret in a paragraph that holds an
 /// attachment: its position and node. Null for a range, a node selection, or a line of text alone.
@@ -119,7 +127,17 @@ function caretPlace(
 export function inlineCaretPlugin(): Plugin {
   return new Plugin({
     key: inlineCaretKey,
-    props: { decorations: lineDecorations },
+    state: {
+      init: (_config, state) => initInlineAttachmentPresence(state.doc),
+      apply: (tr, prev, _old, next) => applyInlineAttachmentPresence(tr, prev, next),
+    },
+    props: {
+      decorations: (state) => {
+        const presence = inlineCaretKey.getState(state);
+        if (presence?.active && !presence.hasInline) return null;
+        return lineDecorations(state);
+      },
+    },
     view(view) {
       const caret = document.createElement("span");
       caret.className = "acpmux-md-caret";
@@ -145,10 +163,19 @@ export function inlineCaretPlugin(): Plugin {
       caret.hidden = true;
       // The field and every chip drawn on a caret line (`draw`); a chip gone from the editor is
       // let go by the observer with its node.
-      let observer: ResizeObserver | undefined;
+      const doc = view.dom.ownerDocument;
+      let pendingDraw = false;
+      let observer: SharedResizeObserverHandle | undefined;
       const observed = new WeakSet<Element>();
       // perf-hot: one caret layout read per selection change, only on a line with an attachment composer-draft-typing
       const draw = () => {
+        if (isPageHidden(doc)) {
+          pendingDraw = true;
+          return;
+        }
+        pendingDraw = false;
+        const presence = inlineCaretKey.getState(view.state);
+        if (presence?.active && !presence.hasInline) return hide();
         const line = caretLine(view.state);
         // During IME composition too: the paragraph's native caret is clear, so the bar stays.
         if (!line || !view.hasFocus()) return hide();
@@ -163,12 +190,12 @@ export function inlineCaretPlugin(): Plugin {
               draw();
             };
             field.addEventListener("scroll", redraw, { passive: true });
-            for (const type of ["compositionstart", "compositionupdate", "compositionend"])
-              view.dom.addEventListener(type, redraw);
+            for (let i = 0; i < COMPOSITION_EVENTS.length; i += 1)
+              view.dom.addEventListener(COMPOSITION_EVENTS[i]!, redraw);
             stopFieldEvents = () => {
               field?.removeEventListener("scroll", redraw);
-              for (const type of ["compositionstart", "compositionupdate", "compositionend"])
-                view.dom.removeEventListener(type, redraw);
+              for (let i = 0; i < COMPOSITION_EVENTS.length; i += 1)
+                view.dom.removeEventListener(COMPOSITION_EVENTS[i]!, redraw);
             };
           }
         }
@@ -213,14 +240,11 @@ export function inlineCaretPlugin(): Plugin {
           blink.play();
         }
       };
-      observer =
-        typeof ResizeObserver === "function"
-          ? new ResizeObserver(() => {
-              caretWidth = 0;
-              draw();
-            })
-          : undefined;
-      observer?.observe(view.dom);
+      observer = createSharedResizeObserver(() => {
+        caretWidth = 0;
+        draw();
+      });
+      observer.observe(view.dom);
       // Each attachment's node too: a chip changes its width with no transaction and, beside other
       // chips or text, without changing the field's size (its React chip portals in after the
       // transaction that placed the node, its picture or its ready chip comes in later), and the bar
@@ -254,15 +278,29 @@ export function inlineCaretPlugin(): Plugin {
         caretWidth = 0;
         resetLast();
         draw();
-      }, view.dom.ownerDocument);
+      }, doc);
+      const stopVisibility = onPageVisibilityChange((hidden) => {
+        if (hidden || !pendingDraw) return;
+        pendingDraw = false;
+        caretWidth = 0;
+        resetLast();
+        draw();
+      }, doc);
       // A chip's picture loading grows its line without a transaction.
       view.dom.addEventListener("load", draw, true);
       return {
         update: (_view: EditorView, previous: EditorState) => {
-          if (previous.doc !== view.state.doc) watchChips();
+          const presence = inlineCaretKey.getState(view.state);
+          if (
+            previous.doc !== view.state.doc &&
+            (!presence?.active || presence.dirty || presence.hasInline || watched.size > 0)
+          ) {
+            watchChips();
+          }
           draw();
         },
         destroy() {
+          stopVisibility();
           observer?.disconnect();
           stopFieldEvents?.();
           view.dom.removeEventListener("focus", draw);

@@ -64,7 +64,14 @@ struct AcpActivity {
     /// The newest `last_person_prompt_at` any daemon sent (a person's prompt into a chat). Like
     /// `last_action_at`, it outlives a daemon's count and never moves backwards.
     last_person_prompt_at: Option<u64>,
+    /// How each daemon's turns ended, as its last line said (`turn_ends`, a count since its
+    /// start). Kept past its count's lapse: the turns ended all the same.
+    turn_ends: BTreeMap<String, Value>,
 }
+
+/// The most daemons whose [`AcpActivity::turn_ends`] a report carries, and the longest block.
+const TURN_ENDS_DAEMONS: usize = 4;
+const TURN_ENDS_BYTES: usize = 4096;
 
 #[derive(Debug)]
 struct AcpDaemon {
@@ -96,6 +103,15 @@ fn read_phases(line: &Value, sessions: u64) -> Option<(bool, Vec<Value>)> {
 }
 
 impl AcpActivity {
+    /// Keeps daemon `id`'s `turn_ends` block of `line`; the Cloud reads what is in it.
+    fn read_turn_ends(&mut self, id: &str, line: &Value) {
+        let block = line.field("turn_ends");
+        let room = self.turn_ends.contains_key(id) || self.turn_ends.len() < TURN_ENDS_DAEMONS;
+        if room && block.is_object() && block.to_string().len() <= TURN_ENDS_BYTES {
+            self.turn_ends.insert(id.to_owned(), block.clone());
+        }
+    }
+
     /// Every daemon's sessions at work.
     fn sessions(&self) -> u64 {
         self.daemons.values().map(|d| d.sessions).sum()
@@ -295,6 +311,8 @@ impl Session {
         self.acp.absent_known = false;
         let phases = read_phases(line, sessions);
         let turn_end = line.field("turn_end").as_u64() == Some(1);
+        self.acp.read_turn_ends(&id, line);
+        self.reporter.set_turn_ends(self.acp.turn_ends.values().cloned().collect());
         let expires_at = now + ACP_ACTIVITY_TTL_MS;
         self.acp.daemons.insert(id, AcpDaemon { sessions, expires_at, phases, turn_end });
         self.acp_refresh(now)

@@ -31,7 +31,7 @@ function chat(
   menuBox: Box = { left: 100, top: 480, width: 300, height: 200 },
 ): { doc: Document; menu: HTMLElement } {
   dom = new JSDOM(
-    `<!doctype html><html><body>
+    `<!doctype html><html data-cmux-see-through><body>
       <section class="acpmux-shell"><div class="acpmux-main">
         <div class="acpmux-stage"><div class="acpmux-empty"></div></div>
         <div class="acpmux-dock"><div class="acpmux-composer"></div></div>

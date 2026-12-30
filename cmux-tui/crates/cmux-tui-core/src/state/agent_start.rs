@@ -24,6 +24,7 @@
 //! The home folder is never a default: only the user's answer in the pane
 //! starts one chat there.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -199,7 +200,7 @@ pub(crate) fn resolve(inputs: &Inputs<'_>) -> Value {
 pub(crate) fn tab_folders(snapshot: &Value, workspace: &str) -> Vec<String> {
     let list = |key: &str| snapshot[key].as_array().cloned().unwrap_or_default();
     let ordered = |mut items: Vec<Value>| {
-        items.sort_by_key(|item| item["index"].as_u64().unwrap_or(u64::MAX));
+        items.sort_by_key_erased(|item| item["index"].as_u64().unwrap_or(u64::MAX));
         items
     };
     let screens: Vec<String> = ordered(list("screens"))

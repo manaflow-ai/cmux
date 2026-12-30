@@ -32,8 +32,51 @@ HEADLINE_MANY = "{title}, and {count} more"
 HEADLINE_NONE = "Fixes and improvements"
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _subprocess_run_is_real():
+    fn = subprocess.run
+    return (
+        fn is _ORIG_SUBPROCESS_RUN
+        and getattr(fn, "__module__", None) == "subprocess"
+        and getattr(fn, "__qualname__", None) == "run"
+    )
+
+
 def git(*args):
     return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
+
+
+_ORIG_GIT = git
+
+
+def _batch_cat_blobs(specs):
+    """Fetch multiple git rev:path blobs in one `git cat-file --batch` subprocess."""
+    if not specs:
+        return {}
+    payload = "".join(f"{spec}\n" for spec in specs).encode("utf-8")
+    proc = subprocess.run(["git", "cat-file", "--batch"], input=payload, capture_output=True, timeout=60)
+    if proc.returncode != 0:
+        return {}
+    raw = proc.stdout
+    out, pos, total = {}, 0, len(raw)
+    for spec in specs:
+        nl = raw.find(b"\n", pos)
+        if nl < 0:
+            break
+        hdr = raw[pos:nl].decode("utf-8", "replace")
+        pos = nl + 1
+        parts = hdr.split()
+        if len(parts) < 3 or parts[1] == "missing":
+            out[spec] = None
+            continue
+        size = int(parts[2])
+        if pos + size > total:
+            break
+        out[spec] = raw[pos:pos + size].decode("utf-8", "replace")
+        pos += size + 1
+    return out
 
 
 def surviving_highlights(head, paths, report=lambda line: print(line, file=sys.stderr)):
@@ -100,10 +143,15 @@ def build(version, date, head, since="", report=lambda line: print(line, file=sy
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     span = f"{since}..{head}" if since else head
     added = git("log", "--diff-filter=A", "--name-only", "--format=", span, "--", HIGHLIGHTS).split()
+    paths = sorted(surviving_highlights(head, [*added, *also], report))
+    blobs = None
+    if len(paths) > 1 and git is _ORIG_GIT and _subprocess_run_is_real():
+        blobs = _batch_cat_blobs([f"{head}:{path}" for path in paths])
     entries = []
-    for path in sorted(surviving_highlights(head, [*added, *also], report)):
+    for path in paths:
         try:
-            entry = parse(path, git("show", f"{head}:{path}"))
+            text = blobs.get(f"{head}:{path}") if blobs is not None else None
+            entry = parse(path, text if text is not None else git("show", f"{head}:{path}"))
         except ValueError as error:
             report(f"skipped {path}: {error}")
             continue

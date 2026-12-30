@@ -266,6 +266,16 @@ pub(super) fn rpc_params(request: &NativeSshRequest) -> Value {
     Value::Object(params)
 }
 
+/// Names where the command ran (`params.caller`), so the app puts the new
+/// workspace where Cmd-N in that workspace would.
+pub(super) fn name_caller(params: &mut Value, env: impl Fn(&str) -> Option<String>) {
+    if let Some(caller) = app::caller_from(env)
+        && let Some(params) = params.as_object_mut()
+    {
+        params.insert("caller".into(), caller);
+    }
+}
+
 fn fallback_action_params(request: &NativeSshRequest) -> Value {
     let mut args = Map::new();
     args.insert("destination".into(), json!(request.destination));
@@ -298,7 +308,8 @@ fn open_native(global: &GlobalArgs, request: &NativeSshRequest) -> i32 {
         Ok(stream) => stream,
         Err(error) => return wire::print_local_error(&error, global.output, 3),
     };
-    let params = rpc_params(request);
+    let mut params = rpc_params(request);
+    name_caller(&mut params, |key| std::env::var(key).ok());
     match app::exchange(&mut stream, "remote.ssh", params, app::WAITING_RUN_TIMEOUT) {
         Ok(Ok(result)) => print_success(global.output, request, &result),
         Ok(Err(error)) if is_method_not_found(&error) => {

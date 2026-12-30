@@ -21,6 +21,7 @@
 
 use std::time::Duration;
 
+use cmux_cloud_client::types;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
@@ -409,22 +410,31 @@ fn github_events(events: &[String]) -> Vec<&'static str> {
     out
 }
 
-fn fork_path(plan: &Plan) -> String {
-    format!("/v1/machines/{}/fork", plan.from)
-}
-
-fn fork_body(plan: &Plan) -> Value {
-    json!({"clientKey": plan.client_key()})
-}
-
-fn bind_path(plan: &Plan) -> String {
-    format!("/v1/workspaces/{}/machine/import", plan.workspace())
-}
-
 /// Adopts the fork for the workspace: generation 0 for a workspace with no machine yet (a retry
 /// replays the finished import).
-fn bind_body(plan: &Plan, fork: &str) -> Value {
-    json!({"carrierMachine": fork, "expectedGeneration": 0, "clientKey": plan.client_key()})
+fn bind(platform: &Platform, plan: &Plan, fork: &str) -> Result<String, CallError> {
+    let workspace = typed(plan.workspace())?;
+    let body: types::WorkspaceMachinesImportBody = typed(
+        json!({"carrierMachine": fork, "expectedGeneration": 0, "clientKey": plan.client_key()}),
+    )?;
+    let bound = platform
+        .send(|client| async move { client.workspace_machines_import(&workspace, &body).await })?;
+    Ok(bound.machine_id.to_string())
+}
+
+/// A copy of the source machine: its id. The key makes a retried create reach the same one.
+fn fork(platform: &Platform, plan: &Plan) -> Result<String, CallError> {
+    let from = typed(&plan.from)?;
+    let body: types::MachinesForkBody = typed(json!({"clientKey": plan.client_key()}))?;
+    let fork = platform.send(|client| async move { client.machines_fork(&from, &body).await })?;
+    Ok(fork.id.to_string())
+}
+
+/// `value` as the platform's own type for it.
+fn typed<T: serde::de::DeserializeOwned>(value: impl serde::Serialize) -> Result<T, CallError> {
+    serde_json::to_value(value)
+        .and_then(serde_json::from_value)
+        .map_err(|e| CallError::Unreachable(format!("the platform takes no such value: {e}")))
 }
 
 fn trigger_body(plan: &Plan, fork: &str) -> Value {
@@ -513,20 +523,11 @@ fn text_at<'a>(v: &'a Value, path: &[&str]) -> Option<&'a str> {
 fn register(platform: &Platform, plan: &Plan) -> Result<Registered, Box<Stopped>> {
     let unreadable =
         |step, machine: Option<&str>| stopped(step, machine, Why::Call(CallError::Unreadable(200)));
-    let fork = platform
-        .post(&fork_path(plan), fork_body(plan))
-        .map_err(|e| stopped(Step::Fork, None, Why::Call(e)))?;
-    let machine = text_at(&fork, &["id"])
-        .or_else(|| text_at(&fork, &["machine", "id"]))
-        .ok_or_else(|| unreadable(Step::Fork, None))?
-        .to_owned();
-    let bound = platform
-        .post(&bind_path(plan), bind_body(plan, &machine))
+    let machine = fork(platform, plan).map_err(|e| stopped(Step::Fork, None, Why::Call(e)))?;
+    let bound = bind(platform, plan, &machine)
         .map_err(|e| stopped(Step::Bind, Some(&machine), Why::Call(e)))?;
-    if let Some(other) = text_at(&bound, &["machineId"])
-        && other != machine
-    {
-        return Err(stopped(Step::Bind, Some(&machine), Why::Bound(other.to_owned())));
+    if bound != machine {
+        return Err(stopped(Step::Bind, Some(&machine), Why::Bound(bound)));
     }
     let answer = platform
         .post(TRIGGERS_PATH, trigger_body(plan, &machine))

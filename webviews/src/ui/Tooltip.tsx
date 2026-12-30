@@ -145,7 +145,19 @@ export function Tooltip({
   // A card taller than the window scrolls (desktop.css .ui-tooltip.ui-card); from the keyboard, its
   // trigger focused, Page Down and Page Up scroll it, and the transcript under it stays.
   const scrollCard = (event: KeyboardEvent<HTMLElement>) => {
-    if (!wraps || !popup || (event.key !== "PageDown" && event.key !== "PageUp")) return;
+    if (
+      !wraps ||
+      !popup ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey ||
+      (event.key !== "PageDown" && event.key !== "PageUp")
+    )
+      return;
     if (popup.scrollHeight <= popup.clientHeight) return;
     event.preventDefault();
     const page = Math.max(1, popup.clientHeight - UI_TOOLTIP_EDGE * 2 * tooltipScale(popup.ownerDocument));
@@ -153,7 +165,7 @@ export function Tooltip({
   };
   return (
     <BaseTooltip.Root disabled={disabled} onOpenChange={setOpen}>
-      <BaseTooltip.Trigger ref={triggerRef} render={children} {...(wraps && { onKeyDown: scrollCard })} />
+      <BaseTooltip.Trigger ref={triggerRef} render={children} onKeyDown={wraps ? scrollCard : undefined} />
       {/* Disabled while it shows (the control changed under the pointer), it goes at once. */}
       {!disabled && (
         <BaseTooltip.Portal container={container}>
@@ -164,7 +176,7 @@ export function Tooltip({
             collisionPadding={padding}
             // Above or below its row only, a tooltip as a card (CARD_COLLISION): never beside it.
             collisionAvoidance={CARD_COLLISION}
-            {...(anchor && { anchor: () => placed() })}
+            anchor={anchor ? () => placed() : undefined}
           >
             <BaseTooltip.Popup
               ref={setPopup}
@@ -229,8 +241,15 @@ export interface AnchoredCardProps {
 }
 
 /** Data marker shared with useHoverCard while the portal card is in the DOM. */
+function assignRef<T>(ref: Ref<T> | undefined, node: T | null): void {
+  if (typeof ref === "function") ref(node);
+  else if (ref) ref.current = node;
+}
+
+const EMPTY_BRIDGE_MARKER: { "data-cmux-hover-bridge"?: number } = {};
+
 export function hoverBridgeMarker(id: number | undefined): { "data-cmux-hover-bridge"?: number } {
-  return id === undefined ? {} : { "data-cmux-hover-bridge": id };
+  return id === undefined ? EMPTY_BRIDGE_MARKER : { "data-cmux-hover-bridge": id };
 }
 
 /**
@@ -265,8 +284,7 @@ export function AnchoredCard({
   const setPopup = useCallback(
     (node: HTMLDivElement | null) => {
       setPopupNode(node);
-      if (typeof popupRef === "function") popupRef(node);
-      else if (popupRef) popupRef.current = node;
+      assignRef(popupRef, node);
     },
     [popupRef],
   );
@@ -294,7 +312,7 @@ export function AnchoredCard({
           collisionPadding={padding}
           // A card above or below its anchor stays off the anchor's row (CARD_COLLISION); one placed
           // beside it on purpose keeps Base UI's flips.
-          {...((side === "top" || side === "bottom") && { collisionAvoidance: CARD_COLLISION })}
+          collisionAvoidance={side === "top" || side === "bottom" ? CARD_COLLISION : undefined}
         >
           <BaseTooltip.Popup
             ref={setPopup}

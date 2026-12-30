@@ -58,17 +58,52 @@ public struct GoToFolderResolver: Sendable {
     /// Completions for the last path part of `text` from `names` (the
     /// children of the folder before it), case-insensitive, in name order.
     public func completions(for text: String, names: [String]) -> [String] {
-        let prefix = (text.hasSuffix("/") ? "" : (text as NSString).lastPathComponent)
-            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-        return names.filter {
-            !$0.hasPrefix(".") || prefix.hasPrefix(".")
-        }.filter {
-            $0.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).hasPrefix(prefix)
-        }.sorted { FileNameSortKey($0) < FileNameSortKey($1) }
+        let scanner = FilePathFastScanner()
+        let rawPrefix = text.hasSuffix("/") ? "" : scanner.lastPathComponent(of: text)
+        let asciiPrefix: [UInt8]? = rawPrefix.utf8.withContiguousStorageIfAvailable { bytes -> [UInt8]? in
+            guard scanner.isASCII(bytes) else { return nil }
+            guard !bytes.isEmpty, let base = bytes.baseAddress else { return [] }
+            return [UInt8](unsafeUninitializedCapacity: bytes.count) { dst, initializedCount in
+                for i in 0..<bytes.count {
+                    let b = base[i]
+                    dst[i] = (b >= 0x41 && b <= 0x5A) ? (b | 0x20) : b
+                }
+                initializedCount = bytes.count
+            }
+        } ?? nil
+        let foldedPrefix: String = if let asciiPrefix {
+            String(decoding: asciiPrefix, as: UTF8.self)
+        } else {
+            rawPrefix.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        }
+        let allowHidden = foldedPrefix.hasPrefix(".")
+        var matched: [(name: String, key: FileNameSortKey)] = []
+        if let asciiPrefix {
+            asciiPrefix.withUnsafeBufferPointer { pin in
+                for name in names {
+                    if !allowHidden && name.utf8.first == 0x2E { continue }
+                    if let hit = scanner.hasASCIIFoldedPrefix(name, lowercasedPrefix: pin) {
+                        if hit { matched.append((name, FileNameSortKey(name))) }
+                    } else if name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).hasPrefix(foldedPrefix) {
+                        matched.append((name, FileNameSortKey(name)))
+                    }
+                }
+            }
+        } else {
+            for name in names {
+                if !allowHidden && name.utf8.first == 0x2E { continue }
+                if name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).hasPrefix(foldedPrefix) {
+                    matched.append((name, FileNameSortKey(name)))
+                }
+            }
+        }
+        matched.sort { $0.key < $1.key }
+        return matched.map(\.name)
     }
 
     private static func unescapeShell(_ text: String) -> String {
         var out = ""
+        out.reserveCapacity(text.utf8.count)
         var escaping = false
         for character in text {
             if escaping { out.append(character); escaping = false } else if character == "\\" { escaping = true } else { out.append(character) }

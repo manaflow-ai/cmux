@@ -123,8 +123,16 @@ export function autoSizeRowView(row: AutoSizeRow, t: Translate, lang: string): A
   };
 }
 
-const KINDS: readonly AutoSizeKind[] = ["grow", "shrink", "hold"];
-const CAUSES: readonly AutoSizeCause[] = ["memory", "cpu", "disk", "oom", "heavy_task", "idle", "unknown"];
+const KINDS: ReadonlySet<string> = new Set<AutoSizeKind>(["grow", "shrink", "hold"]);
+const CAUSES: ReadonlySet<string> = new Set<AutoSizeCause>([
+  "memory",
+  "cpu",
+  "disk",
+  "oom",
+  "heavy_task",
+  "idle",
+  "unknown",
+]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -169,7 +177,7 @@ function rowOf(value: unknown): AutoSizeRow | undefined {
   if (!isText(key) || key === "" || !isText(machine) || !isText(record) || !isText(cause_text) || !isText(line)) {
     return undefined;
   }
-  if (!KINDS.includes(kind as AutoSizeKind) || !CAUSES.includes(cause as AutoSizeCause)) return undefined;
+  if (!isText(kind) || !KINDS.has(kind) || !isText(cause) || !CAUSES.has(cause)) return undefined;
   if (!isNumber(hourly_usd) || !isNumber(rate_change_usd) || !isNumber(at_ms) || !isNumber(last_at_ms)) {
     return undefined;
   }
@@ -180,30 +188,38 @@ function rowOf(value: unknown): AutoSizeRow | undefined {
   if (value.to !== undefined && value.to !== null && !to) return undefined;
   const hold = value.hold === undefined || value.hold === null ? undefined : holdOf(value.hold);
   const offer = value.offer === undefined || value.offer === null ? undefined : offerOf(value.offer);
-  return {
+  const row: { -readonly [K in keyof AutoSizeRow]: AutoSizeRow[K] } = {
     key,
     machine,
     record,
     kind: kind as AutoSizeKind,
-    ...(hold ? { hold } : {}),
     cause: cause as AutoSizeCause,
     cause_text,
     from,
-    ...(to ? { to } : {}),
     hourly_usd,
     rate_change_usd,
     line,
-    ...(offer ? { offer } : {}),
     at_ms,
     last_at_ms,
     count,
   };
+  if (hold) row.hold = hold;
+  if (to) row.to = to;
+  if (offer) row.offer = offer;
+  return row;
 }
 
 /// `place.autosize` (Rust `autosize_row::Row` JSON, oldest first): every well-formed row, a malformed one dropped;
 /// undefined when none is left.
 export function autoSizeRowsOf(value: unknown): readonly AutoSizeRow[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const rows = value.map(rowOf).filter((row): row is AutoSizeRow => row !== undefined);
-  return rows.length > 0 ? rows : undefined;
+  if (!Array.isArray(value) || value.length === 0) return undefined;
+  let rows: AutoSizeRow[] | undefined;
+  for (let i = 0; i < value.length; i += 1) {
+    const row = rowOf(value[i]);
+    if (row !== undefined) {
+      if (!rows) rows = [];
+      rows.push(row);
+    }
+  }
+  return rows;
 }

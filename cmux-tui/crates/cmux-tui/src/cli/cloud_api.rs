@@ -145,6 +145,13 @@ pub(super) fn call_socket_with_diagnostics(
     request: &Request,
     key: &[u8],
 ) -> (Result<Value, Failure>, Option<CloudBackendDiagnostics>) {
+    if let Some(refusal) = cmux_cloud_api::refused_on_cloud_v3(
+        request.cloud_backend.as_deref(),
+        &request.api,
+        &request.call,
+    ) {
+        return (Err(refusal), None);
+    }
     let connect = || -> Result<_, Failure> {
         let operation: ResourceOperation =
             serde_json::from_value(json!(format!("cloud.{}", request.call)))
@@ -194,7 +201,7 @@ pub(super) fn call_socket_with_diagnostics(
         ) => (Err(from_error(&e)), diag(&e, "/details/extra/cloud_backend_diagnostics")),
         Err(super::resolve::Failure::Transport(msg)) => (Err(Failure::Transport(msg)), None),
         Err(super::resolve::Failure::Refused) => {
-            (Err(Failure::Transport("the cmux daemon refused the connection".into())), None)
+            (Err(Failure::Transport(super::resolve::REFUSED.into())), None)
         }
         Err(super::resolve::Failure::AppAction { action, .. }) => (
             Err(Failure::Transport(format!("cloud.{} is the app's ({action})", request.call))),

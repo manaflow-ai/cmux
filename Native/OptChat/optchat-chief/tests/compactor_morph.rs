@@ -126,11 +126,16 @@ fn run_probe(real: bool) {
                 .args([
                     "--ignored",
                     "--exact",
-                    "startup_probe_uses_the_real_daemon_after_link",
+                    "compactor_morph::startup_probe_uses_the_real_daemon_after_link",
                 ]);
+        } else {
+            // This binary holds the rest of the Chief suite too: only this test runs again.
+            cmd.args([
+                "--exact",
+                "compactor_morph::a_morph_probe_does_not_open_a_pi_or_opencode_session",
+            ]);
         }
-        let status = cmd
-            .env("TEST_MORPH_CONFIG", "1")
+        cmd.env("TEST_MORPH_CONFIG", "1")
             .env("XDG_CONFIG_HOME", dir.path())
             .env("HOME", dir.path())
             .env_remove("PI_CODING_AGENT_DIR")
@@ -142,10 +147,8 @@ fn run_probe(real: bool) {
             .env_remove("OPENCODE_DB")
             .env_remove("OPENCODE_AUTH_CONTENT")
             .env("XDG_DATA_HOME", dir.path())
-            .arg("--nocapture")
-            .status()
-            .unwrap();
-        assert!(status.success());
+            .arg("--nocapture");
+        common::runs_one_test(&mut cmd);
         return;
     }
 

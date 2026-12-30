@@ -1,6 +1,6 @@
 import CmuxNextCompat
 public import CmuxNextDaemon
-import CryptoKit
+public import CmuxNextWakeups
 import Foundation
 
 /// Keeps ``AgentPaneAttentionTabs`` (every agent page's Needs you list) and the palette's Go to
@@ -293,17 +293,11 @@ public final class AttentionTabsWatch {
     public static func key(machine: String, tab: String, requestID: String) -> String { "\(machineDigest(machine))/\(requestID)/\(tab)" }
 
     /// The first 8 bytes of SHA-256 of `machine`, in hex.
-    public static func machineDigest(_ machine: String) -> String {
-        SHA256.hash(data: Data(machine.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
-    }
+    public static func machineDigest(_ machine: String) -> String { TabAttention.machineDigest(machine) }
 
     /// The machine (of `daemons`) and tab id that row key `key` names; nil for a key that names
     /// no connected machine.
     public static func locate<Daemon>(_ key: String, in daemons: [Daemon], machineID: (Daemon) -> String) -> (daemon: Daemon, tab: String, requestID: String)? {
-        let parts = key.split(separator: "/", omittingEmptySubsequences: false)
-        guard parts.count == 3, TabAttention.validRequestID(String(parts[1])) else { return nil }
-        let digest = parts[0], tab = String(parts[2])
-        guard !tab.isEmpty, let daemon = daemons.first(where: { machineDigest(machineID($0)) == digest }) else { return nil }
-        return (daemon, tab, String(parts[1]))
+        TabAttention.locate(key, in: daemons, machineID: machineID)
     }
 }

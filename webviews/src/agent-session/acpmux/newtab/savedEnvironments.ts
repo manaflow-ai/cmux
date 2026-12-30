@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useLayoutEffect } from "react";
 import {
   type SavedEnvironment,
   type SavedEnvironmentDraft,
@@ -17,18 +17,29 @@ export function useSavedEnvironments(host: SavedEnvironmentHost | undefined) {
   const [editing, setEditing] = useState<SavedEnvironment | null | undefined>(undefined);
   // The App hands new actions on each render: the list is read when a host arrives, not then.
   const latest = useRef(host);
-  latest.current = host;
+  useLayoutEffect(() => {
+    latest.current = host;
+  }, [host]);
   useEffect(() => {
     if (!on) return;
     let live = true;
     void latest.current?.list().then(
       (environments) => {
         // A save that landed first stays: the host's list may predate it.
-        if (live)
-          setList((current) => [
-            ...current.filter((kept) => !environments.some((environment) => environment.id === kept.id)),
-            ...environments,
-          ]);
+        if (live) {
+          setList((current) => {
+            if (current.length === 0) return environments;
+            const incoming = new Set<string>();
+            for (let i = 0; i < environments.length; i += 1) incoming.add(environments[i]!.id);
+            const merged: SavedEnvironment[] = [];
+            for (let i = 0; i < current.length; i += 1) {
+              const kept = current[i]!;
+              if (!incoming.has(kept.id)) merged.push(kept);
+            }
+            for (let i = 0; i < environments.length; i += 1) merged.push(environments[i]!);
+            return merged;
+          });
+        }
       },
       () => undefined,
     );
@@ -36,7 +47,15 @@ export function useSavedEnvironments(host: SavedEnvironmentHost | undefined) {
       live = false;
     };
   }, [on]);
-  const picked = on ? list.find((environment) => environment.id === pickedId) : undefined;
+  let picked: SavedEnvironment | undefined;
+  if (on && pickedId !== undefined) {
+    for (let i = 0; i < list.length; i += 1) {
+      if (list[i]!.id === pickedId) {
+        picked = list[i];
+        break;
+      }
+    }
+  }
   return {
     on,
     list,

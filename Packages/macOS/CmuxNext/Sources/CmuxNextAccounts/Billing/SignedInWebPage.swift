@@ -1,7 +1,6 @@
-public import CmuxNextBrowser
-import CmuxNextBrowserImport
+public import CmuxNextBrowserCore
 public import CmuxNextCloud
-import CmuxNextCompat
+public import CmuxNextCompat
 public import Foundation
 
 /// Opens cmux's own site signed in (Leo, 2026-12-01: "trying it out as a first-time user, as an individual
@@ -84,14 +83,14 @@ public struct SignedInWebPage {
 
     /// `request` as the CLI reads it, encoded off the main actor.
     @concurrent nonisolated static func encoded(_ request: Request) async -> Data? {
-        try? JSONEncoder().encode(request)
+        try? JSONCoders.encode(request)
     }
 
     /// The cookies of the CLI's last answer line in `output`, decoded off the main actor; nil when it answered
     /// anything but cookies (open the page as it is).
     @concurrent nonisolated static func answeredCookies(_ output: Data) async -> [Cookie]? {
         guard let line = output.split(separator: UInt8(ascii: "\n")).last(where: { !$0.isEmpty }),
-              let answer = try? JSONDecoder().decode(Answer.self, from: Data(line)),
+              let answer = try? JSONCoders.decode(Answer.self, from: Data(line)),
               answer.kind == "cookies", let cookies = answer.cookies, !cookies.isEmpty else { return nil }
         return cookies
     }

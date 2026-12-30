@@ -49,7 +49,7 @@ pub async fn ask(
     body: &Value,
     wait: std::time::Duration,
 ) -> Asked {
-    let mut pages = match tokio::time::timeout(DIAL_WAIT, dial.open(holder)).await {
+    let mut pages = match crate::timeout(DIAL_WAIT, dial.open(holder)).await {
         Ok(Ok(pages)) => pages,
         Ok(Err(e)) => return Asked::ToHub(format!("no circuit: {e}")),
         Err(_) => return Asked::ToHub(format!("no circuit within {DIAL_WAIT:?}")),

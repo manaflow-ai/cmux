@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::{
@@ -100,7 +100,7 @@ impl Snapshot<'_> {
             return Err(io::Error::other("expected a regular Ghostty configuration file or asset"));
         }
         let limit = if config { self.remaining.min(4 * 1024 * 1024) } else { self.remaining };
-        let mut reader = file.take(limit + 1);
+        let mut reader = file.take(limit.saturating_add(1));
         let target = self.stage.join(name);
         if !config {
             let copied = io::copy(&mut reader, &mut File::create(target)?)?;
@@ -109,7 +109,7 @@ impl Snapshot<'_> {
         let mut contents = String::new();
         let size = reader.read_to_string(&mut contents)?;
         self.account(size as u64, limit)?;
-        let mut output = File::create(target)?;
+        let mut output = BufWriter::new(File::create(target)?);
         for line in contents.trim_start_matches('\u{feff}').lines() {
             let base = source.parent().unwrap_or(self.home);
             let Some((key, value)) = line.split_once('=') else {
@@ -163,14 +163,14 @@ impl Snapshot<'_> {
                 _ => writeln!(output, "{line}")?,
             }
         }
-        Ok(())
+        output.flush()
     }
 
     fn account(&mut self, size: u64, limit: u64) -> io::Result<()> {
         if size > limit {
             return Err(io::Error::other("Classic terminal settings exceed the import size limit"));
         }
-        self.remaining -= size;
+        self.remaining = self.remaining.saturating_sub(size);
         Ok(())
     }
 

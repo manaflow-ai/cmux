@@ -27,6 +27,7 @@
 //!   or held (and `--help`/`-h`, which print the usage), 1 failed, 3
 //!   unavailable, 64 bad usage.
 
+use crate::block_on::BlockOnErased as _;
 use std::io::{BufRead as _, Read as _, Write as _};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -297,7 +298,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         Ok(runtime) => runtime,
         Err(_) => return usage("no async runtime"),
     };
-    runtime.block_on(async move {
+    runtime.block_on_erased(async move {
         // Tokio's own signal streams, in place before anything starts: the
         // carrier verbs run before `main` installs its shutdown handlers, so
         // its shutdown waiter has nothing to wait on here (as `carrier serve`).

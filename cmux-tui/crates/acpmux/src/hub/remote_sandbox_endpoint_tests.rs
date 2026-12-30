@@ -6,11 +6,13 @@ const LOADER_KEYS: &str = "GCONV_PATH GETCONF_DIR GLIBC_TUNABLES HOSTALIASES LD_
 /// 2026-12-09: #78608 reworded a comment in remote-chain.sb (a host name out of public text),
 /// which moved this identity from 528b8c36...; the moved identity has been on the base since,
 /// so it is the one kept (moving it back would change every checkpoint's sandbox_profile again).
+/// 2026-12-15: #84955 moved it from da26cdf0... on purpose: Git's config and hooks stay read-only
+/// behind the HEAD exception too.
 #[test]
 fn macos_profile_identity_stays_at_base() {
     assert_eq!(
         platform_profile_id(false),
-        "da26cdf013958b4f8636f4e4ab6ebfe6a36325ea99f2ac914c0d4e6dcf324ec3"
+        "fb1a1ab60d712e6cd5ee167fc82df2d4cef82745760eee151578d4377c229952"
     );
 }
 

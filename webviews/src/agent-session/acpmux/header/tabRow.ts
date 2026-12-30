@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, type CSSProperties } from "react";
 import { viewStore } from "../paneViewStore";
 import { setPopupInsetTop } from "../../../ui/popupInset";
+import { observeElementsResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// The pane's tab row the chat header's tools may sit in (CmuxNextAgentPane AgentPaneTabRow; Leo
 /// 2026-10-14, "why is there even a top bar"). The App offers it with the `tabRow` event only while
@@ -50,13 +52,20 @@ export function setTabRow(value: unknown, view: string | null = null): void {
   const nativeRowTools = raw.nativeRowTools === true;
   const current: TabRow =
     height > 0
-      ? {
-          height,
-          trailingInset: pixels(raw.trailingInset),
-          nativeRowTools,
-          soloTab: raw.soloTab === true,
-          ...(accessoryRoom === undefined ? {} : { accessoryRoom }),
-        }
+      ? accessoryRoom !== undefined
+        ? {
+            height,
+            trailingInset: pixels(raw.trailingInset),
+            nativeRowTools,
+            soloTab: raw.soloTab === true,
+            accessoryRoom,
+          }
+        : {
+            height,
+            trailingInset: pixels(raw.trailingInset),
+            nativeRowTools,
+            soloTab: raw.soloTab === true,
+          }
       : nativeRowTools
         ? { height: 0, trailingInset: 0, nativeRowTools: true }
         : NONE;
@@ -187,9 +196,11 @@ export function useTabRowTools(
       return;
     }
     const rowElement = element.parentElement;
+    let lastRoom: string | undefined;
+    let lastHidden: boolean | undefined;
     // Each offered row is a new one: its first measure reports even an unchanged width (the App may have forgotten it),
     // once per row however often the element is followed.
-    const measure = () => {
+    const prepareMeasure = (fromObserver: boolean): (() => void) | undefined => {
       const box = Math.round(element.getBoundingClientRect().width);
       const styleOf = (node: Element) => node.ownerDocument.defaultView?.getComputedStyle(node);
       let accessories = 0;
@@ -206,23 +217,55 @@ export function useTabRowTools(
           (parseFloat(style?.paddingLeft ?? "") || 0) -
           (parseFloat(style?.paddingRight ?? "") || 0);
       }
+      // Ignore 0-width hidden-tab resize deliveries so hiding a tab neither emits a spurious 0 report
+      // nor clobbers --acpmux-tab-row-accessory-room.
+      if (fromObserver && box <= 0 && (!rowElement || rowWidth <= 0)) return;
       // The App's room is for an accessory and its gap, as they count in the width.
       const limit = row.accessoryRoom === undefined ? Number.POSITIVE_INFINITY : row.accessoryRoom - gap;
       const fit = tabRowToolsFit(box, Math.round(accessories), rowWidth, limit);
-      element.style.setProperty("--acpmux-tab-row-accessory-room", `${fit.room}px`);
-      if (fit.room > 0) element.removeAttribute("data-tab-row-accessories");
-      else element.setAttribute("data-tab-row-accessories", "hidden");
-      if (fit.width === reported.current && fit.need === reportedNeed.current && reportedRow.current === row) return;
-      reportedRow.current = row;
-      reported.current = fit.width;
-      reportedNeed.current = fit.need;
-      report(fit.width, fit.need);
+      const nextRoom = `${fit.room}px`;
+      const nextHidden = fit.room <= 0;
+      const needsReport =
+        fit.width !== reported.current || fit.need !== reportedNeed.current || reportedRow.current !== row;
+      if (nextRoom === lastRoom && nextHidden === lastHidden && !needsReport) return;
+      return () => {
+        if (nextRoom !== lastRoom) {
+          lastRoom = nextRoom;
+          element.style.setProperty("--acpmux-tab-row-accessory-room", nextRoom);
+        }
+        if (nextHidden !== lastHidden) {
+          lastHidden = nextHidden;
+          if (!nextHidden) element.removeAttribute("data-tab-row-accessories");
+          else element.setAttribute("data-tab-row-accessories", "hidden");
+        }
+        if (fit.width === reported.current && fit.need === reportedNeed.current && reportedRow.current === row) return;
+        reportedRow.current = row;
+        reported.current = fit.width;
+        reportedNeed.current = fit.need;
+        report(fit.width, fit.need);
+      };
     };
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    if (rowElement) observer.observe(rowElement);
-    measure();
-    stop.current = () => observer.disconnect();
+    const doc = element.ownerDocument;
+    let pending = false;
+    const onResize = (): (() => void) | undefined => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      return prepareMeasure(true);
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        prepareMeasure(true)?.();
+      }
+    }, doc);
+    const stopResize = observeElementsResize([element, rowElement], onResize);
+    prepareMeasure(false)?.();
+    stop.current = () => {
+      stopVisibility();
+      stopResize();
+    };
   }, [row, report, parked]);
   useEffect(() => {
     follow();
@@ -231,22 +274,42 @@ export function useTabRowTools(
       stop.current = undefined;
     };
   }, [follow]);
+  const latest = useRef(follow);
+  const pendingFollow = useRef(false);
+  const scheduledFollow = useRef(false);
   // Unmounted: the tools left the row.
   useEffect(
     () => () => {
+      pendingFollow.current = false;
       if (reported.current > 0) report(0, 0);
       reported.current = 0;
       reportedNeed.current = 0;
     },
     [report],
   );
+  // Runs after ref callbacks commit in the same render, so a keyed subtree swap alongside a
+  // `parked` or `row` change follows once with the current values rather than the prior render's.
+  useLayoutEffect(() => {
+    latest.current = follow;
+    if (!pendingFollow.current) return;
+    pendingFollow.current = false;
+    follow();
+  });
   // One ref callback for the hook's life: a new one per row had React detach the old with null first, and that
-  // reported 0 before the new one reported the width again.
-  const latest = useRef(follow);
-  latest.current = follow;
+  // reported 0 before the new one reported the width again. If a child mounts or unmounts the tools
+  // element without re-rendering this hook, the microtask runs the latest `follow` right after commit.
   return useCallback((element: HTMLElement | null) => {
     if (tools.current === element) return;
     tools.current = element;
-    latest.current();
+    pendingFollow.current = true;
+    if (!scheduledFollow.current) {
+      scheduledFollow.current = true;
+      queueMicrotask(() => {
+        scheduledFollow.current = false;
+        if (!pendingFollow.current) return;
+        pendingFollow.current = false;
+        latest.current();
+      });
+    }
   }, []);
 }

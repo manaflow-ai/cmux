@@ -243,6 +243,9 @@ pub fn xterm_palette() -> [(u8, u8, u8); 256] {
 /// Terminal columns `c` takes: 2 for East Asian wide and emoji ranges, 0 for combining marks,
 /// else 1. Enough for agent transcripts; a grapheme the table gets wrong shows as a parity gap.
 pub fn char_width(c: char) -> usize {
+    if c.is_ascii() {
+        return 1;
+    }
     let u = u32::from(c);
     match u {
         0x0300..=0x036F | 0x200B..=0x200F | 0xFE00..=0xFE0F => 0,
@@ -266,6 +269,9 @@ pub fn char_width(c: char) -> usize {
 
 /// Columns `s` takes.
 pub fn str_width(s: &str) -> usize {
+    if s.is_ascii() {
+        return s.len();
+    }
     s.chars().map(char_width).sum()
 }
 
@@ -284,32 +290,50 @@ impl Line {
         self.cells.len()
     }
 
-    /// Appends `text` in `style`, a cell per column.
-    pub fn push(&mut self, text: &str, style: Style) -> &mut Line {
-        for c in text.chars() {
-            match char_width(c) {
-                0 => {
-                    if let Some(last) =
-                        self.cells.iter_mut().rev().find(|cell| !cell.text.is_empty())
-                    {
-                        last.text.push(c);
-                    }
-                }
-                w => {
-                    self.cells.push(Cell { text: c.to_string(), style });
-                    for _ in 1..w {
-                        self.cells.push(Cell { text: String::new(), style });
-                    }
+    /// Appends one scalar in `style` without allocating a temporary string.
+    pub(crate) fn push_char(&mut self, c: char, style: Style) {
+        match char_width(c) {
+            0 => {
+                if let Some(last) = self.cells.iter_mut().rev().find(|cell| !cell.text.is_empty()) {
+                    last.text.push(c);
                 }
             }
+            w => {
+                let mut text = String::with_capacity(c.len_utf8());
+                text.push(c);
+                self.cells.push(Cell { text, style });
+                for _ in 1..w {
+                    self.cells.push(Cell { text: String::new(), style });
+                }
+            }
+        }
+    }
+
+    /// Appends `text` in `style`, a cell per column.
+    pub fn push(&mut self, text: &str, style: Style) -> &mut Line {
+        if text.is_ascii() {
+            self.cells.reserve(text.len());
+            for byte in text.bytes() {
+                let mut s = String::with_capacity(1);
+                s.push(char::from(byte));
+                self.cells.push(Cell { text: s, style });
+            }
+            return self;
+        }
+        self.cells.reserve(text.len() / 2);
+        for c in text.chars() {
+            self.push_char(c, style);
         }
         self
     }
 
     /// Pads with `style` spaces to `width` columns.
     pub fn pad_to(&mut self, width: usize, style: Style) -> &mut Line {
-        while self.cells.len() < width {
-            self.cells.push(Cell { text: " ".to_owned(), style });
+        if self.cells.len() < width {
+            self.cells.reserve(width - self.cells.len());
+            while self.cells.len() < width {
+                self.cells.push(Cell { text: " ".to_owned(), style });
+            }
         }
         self
     }
@@ -346,38 +370,37 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
             let word = rest.get(..word_end).unwrap_or_default();
             let spaces = rest.get(word_end..space_end).unwrap_or_default();
             rest = rest.get(space_end..).unwrap_or_default();
-            let ww = str_width(word);
+            let mut ww = str_width(word);
             if line_w > 0 && line_w + ww > width {
                 out.push(std::mem::take(&mut line));
                 line_w = 0;
             }
-            // A word longer than a line is cut at the width.
-            let mut word = word.to_owned();
-            while str_width(&word) > width {
-                let mut head = String::new();
+            // A word longer than a line is cut at the width without cloning per word.
+            let mut slice = word;
+            while ww > width {
                 let mut head_w = 0;
                 let mut cut = 0;
-                for (i, c) in word.char_indices() {
-                    if line_w + head_w + char_width(c) > width {
+                for (i, c) in slice.char_indices() {
+                    let cw = char_width(c);
+                    if line_w + head_w + cw > width {
                         cut = i;
                         break;
                     }
-                    head.push(c);
-                    head_w += char_width(c);
+                    head_w += cw;
                 }
-                line.push_str(&head);
+                line.push_str(slice.get(..cut).unwrap_or_default());
                 out.push(std::mem::take(&mut line));
                 line_w = 0;
-                word = word.get(cut..).unwrap_or_default().to_owned();
+                slice = slice.get(cut..).unwrap_or_default();
+                ww = ww.saturating_sub(head_w);
             }
-            line.push_str(&word);
-            line_w += str_width(&word);
+            line.push_str(slice);
+            line_w += ww;
             // The spaces after a word stay with it while they fit.
-            for c in spaces.chars() {
-                if line_w < width {
-                    line.push(c);
-                    line_w += 1;
-                }
+            let fit = spaces.len().min(width.saturating_sub(line_w));
+            if fit > 0 {
+                line.push_str(spaces.get(..fit).unwrap_or_default());
+                line_w += fit;
             }
         }
         out.push(line);

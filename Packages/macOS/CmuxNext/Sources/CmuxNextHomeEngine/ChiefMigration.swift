@@ -1,3 +1,4 @@
+public import CmuxNextHostedChief
 public import CmuxNextDaemon
 import Darwin
 public import Foundation
@@ -126,7 +127,7 @@ public nonisolated enum ChiefMigration {
     /// host imports them at its first start. `host.json` binds the host to
     /// the Chief conversation with every imported message logged (the store
     /// takes it in once, at attach).
-    static func writeMemory(home: ChiefHome, plan: ChiefMigrationPlan, sources: [ChiefMigrationSource],
+    @concurrent static func writeMemory(home: ChiefHome, plan: ChiefMigrationPlan, sources: [ChiefMigrationSource],
                             conversation: String, loggedSeq: UInt64, tool: (any ChiefMemoryTool)? = nil,
                             scratch: URL? = nil) async throws -> Int {
         let fm = FileManager.default

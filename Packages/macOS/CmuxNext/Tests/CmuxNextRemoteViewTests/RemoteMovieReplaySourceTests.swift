@@ -41,8 +41,13 @@ import Testing
         #expect(source.samples.first?.keyframe == true)
 
         var units: [RemoteAccessUnit] = []
-        for await unit in source.accessUnits() { units.append(unit) }
+        // The replay runs on a clock, and a viewer that falls behind keeps the newest units only. A busy test process
+        // falls behind, so this reader keeps them all, and starts once the replay is over to show it.
+        let replay = source.accessUnits(keeping: .unbounded)
+        try await Task.sleep(for: .milliseconds(200))
+        for await unit in replay { units.append(unit) }
         #expect(units.map(\.frame) == (0 ..< UInt32(frames * 2)).map { $0 })
+        try #require(units.count == frames * 2)
         #expect(units.allSatisfy { $0.releasedAtNanos > 0 })
         #expect(units[0].isKeyframe && units[frames].isKeyframe)
         #expect(RemoteAnnexB().parse(units[0].data, codec: .h264).parameterSets.count == 2)

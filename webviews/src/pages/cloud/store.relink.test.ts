@@ -8,6 +8,7 @@
 import { afterEach, expect, jest, test } from "bun:test";
 import { MockPageStreams } from "../shared/pageStreams";
 import { MockCloudProvider, sampleMachines } from "./mockProvider";
+import { CloudOps } from "./ops";
 import { CloudStore } from "./store";
 
 const settle = async () => {
@@ -102,3 +103,52 @@ test("measure: link back to connected, 10 s and 60 s drops, with and without the
     }
   }
 }, 120_000);
+
+test("the host link retries only the interrupted section, even if that retry also loses the link", async () => {
+  jest.useFakeTimers();
+  const provider = new LinkedProvider(true);
+  const store = new CloudStore(provider);
+  const stop = store.subscribe(() => undefined);
+  try {
+    await settle();
+    provider.failCode = "cmux.protocol.transport";
+    provider.failAlways = CloudOps.portList;
+    await store.select(sampleMachines()[0].id);
+    expect(store.getSnapshot().connection).toBe("disconnected");
+    const snapshots = store.getSnapshot().detail?.snapshots;
+    expect(snapshots?.length).toBeGreaterThan(0);
+    for (let i = 0; i < 2; i++) {
+      provider.drop();
+      provider.back();
+      await settle();
+    }
+    expect(provider.calls.filter(({ op }) => op === CloudOps.portList)).toHaveLength(2);
+    expect(store.getSnapshot().detail?.snapshots).toBe(snapshots);
+    expect(store.getSnapshot().connection).toBe("connected");
+  } finally {
+    stop();
+  }
+});
+
+test("a removal that restores the link drops the interrupted selection without reading it again", async () => {
+  jest.useFakeTimers();
+  const provider = new LinkedProvider(true);
+  const store = new CloudStore(provider);
+  const stop = store.subscribe(() => undefined);
+  try {
+    await settle();
+    const machine = sampleMachines()[0].id;
+    provider.drop();
+    await store.select(machine);
+    expect(store.getSnapshot().connection).toBe("disconnected");
+    provider.offline = false;
+    provider.emitRemoved(machine);
+    await settle();
+    expect(store.getSnapshot().connection).toBe("connected");
+    expect(store.getSnapshot().selection).toBeUndefined();
+    expect(store.getSnapshot().detail).toBeUndefined();
+    expect(provider.calls.filter(({ op }) => op === CloudOps.portList)).toHaveLength(1);
+  } finally {
+    stop();
+  }
+});

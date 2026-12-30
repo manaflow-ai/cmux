@@ -3,6 +3,7 @@
 //! closed tabs, so reopening them forms it again: Close Group, a closed
 //! screen, pane or workspace, or the last tab of a group.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -125,7 +126,7 @@ impl Mux {
                 }
                 let strip = state.panes[&pane].tabs.clone();
                 // A tab reopened in another pane goes to the end of the block.
-                members.sort_by_key(|surface| {
+                members.sort_by_key_erased(|surface| {
                     strip.iter().position(|tab| tab == surface).unwrap_or(usize::MAX)
                 });
                 let anchor = strip

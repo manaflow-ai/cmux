@@ -96,7 +96,7 @@ pub static ACTIONS: &[Action] = &[
         surfaces: PALETTE | KEYBOARD,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
         cli_name: "errors clear",
-        request: Some(Request { lane: RequestLane::App, operation: "errors.clear", params: &[] }),
+        request: Some(&Request { lane: RequestLane::App, operation: "errors.clear", params: &[] }),
         ..Action::DEFAULT
     },
 ];

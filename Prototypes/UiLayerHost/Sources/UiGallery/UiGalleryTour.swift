@@ -38,21 +38,24 @@ enum UiGalleryTour {
         // Rows a segment-variant scene learns when it opens appear under it, so the walk re-reads the list each step.
         while let next = model.sections.flatMap(\.entries).first(where: { !visited.contains($0.id) }) {
             visited.insert(next.id)
-            model.selection = next.id
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
-            guard let frame = compose(gallery: window, state: model.openedWindows.first, title: next.id) else { continue }
-            let file = output.appending(path: String(format: "frame-%03d.png", index))
-            if let tiff = frame.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
-               let png = rep.representation(using: .png, properties: [:]) {
-                try png.write(to: file, options: .atomic)
+            try autoreleasepool {
+                model.selection = next.id
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
+                guard let frame = compose(gallery: window, state: model.openedWindows.first, title: next.id) else { return }
+                let file = output.appending(path: String(format: "frame-%03d.png", index))
+                if let tiff = frame.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+                   let png = rep.representation(using: .png, properties: [:]) {
+                    try png.write(to: file, options: .atomic)
+                }
+                if let buffer = pixelBuffer(frame, pool: adaptor.pixelBufferPool) {
+                    while !input.isReadyForMoreMediaData { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+                    adaptor.append(buffer, withPresentationTime: CMTime(seconds: Double(index) * seconds, preferredTimescale: 600))
+                }
+                print("ui-gallery: tour \(index) \(next.id)")
+                index += 1
             }
-            if let buffer = pixelBuffer(frame, pool: adaptor.pixelBufferPool) {
-                while !input.isReadyForMoreMediaData { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
-                adaptor.append(buffer, withPresentationTime: CMTime(seconds: Double(index) * seconds, preferredTimescale: 600))
-            }
-            print("ui-gallery: tour \(index) \(next.id)")
-            index += 1
         }
+        model.closeOpened()
         input.markAsFinished()
         writer.endSession(atSourceTime: CMTime(seconds: Double(index) * seconds, preferredTimescale: 600))
         var finished = false

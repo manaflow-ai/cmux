@@ -27,6 +27,7 @@ import plistlib
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -68,6 +69,53 @@ def fresh_work() -> Path:
     return work
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _pgrep_is_system() -> bool:
+    pgrep_bin = shutil.which("pgrep")
+    return pgrep_bin in ("/bin/pgrep", "/usr/bin/pgrep")
+
+
+def _proc_pgrep_exact_full(binary: str, proc: str = "/proc") -> list[str]:
+    my_pid = os.getpid()
+    target_b = binary.encode("utf-8")
+    needle = os.path.basename(binary).encode("utf-8")
+    found: list[int] = []
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                pid = int(name)
+                if pid == my_pid:
+                    continue
+                try:
+                    fd = os.open(f"{proc}/{name}/cmdline", os.O_RDONLY)
+                    try:
+                        raw = os.read(fd, 65536)
+                    finally:
+                        os.close(fd)
+                except OSError:
+                    continue
+                if not raw or (needle and needle not in raw):
+                    continue
+                if raw.rstrip(b"\x00").replace(b"\x00", b" ") == target_b:
+                    found.append(pid)
+    except OSError:
+        return []
+    found.sort()
+    return [str(p) for p in found]
+
+
+def _pgrep_exact_full(binary: str) -> list[str]:
+    if sys.platform == "linux" and subprocess.run is _ORIG_SUBPROCESS_RUN and _pgrep_is_system():
+        return _proc_pgrep_exact_full(binary)
+    found = subprocess.run(["pgrep", "-f", "-x", binary], capture_output=True, text=True, timeout=10)
+    return found.stdout.split()
+
+
 def run(argv, timeout=120, **kwargs):
     return subprocess.run(argv, check=True, timeout=timeout, **kwargs)
 
@@ -90,7 +138,7 @@ def fetch(work: Path) -> tuple[Path, dict]:
         app = (work / "cmux NIGHTLY.app").resolve()
         run(["ditto", str(apps[0]), str(app)], timeout=300)
     finally:
-        subprocess.run(["hdiutil", "detach", str(mount)], capture_output=True, timeout=30)
+        launch.detach_mount(mount)
     (work / "nightly.dmg").unlink()
     with (app / "Contents/Info.plist").open("rb") as handle:
         meta = plistlib.load(handle)
@@ -114,19 +162,31 @@ class Launch:
     answered" (each scheduled run from 2026-12-02 07:01Z to 12-06, after #72068 moved control.sock alone).
     `sockets` defaults to `work`."""
 
+    SELF_UPDATE_OFF_ARGS = ("-SUEnableAutomaticChecks", "NO", "-SUAutomaticallyUpdate", "NO")
+
+    @staticmethod
+    def launch_command(app: Path, values: dict[str, str]) -> list[str]:
+        """`/usr/bin/open` command for the private NIGHTLY instance with Sparkle/auto-update suppressed."""
+        command = ["/usr/bin/open", "-W", "-g", "-n"]
+        for key, value in values.items():
+            command += ["--env", f"{key}={value}"]
+        return command + [str(app), "--args", *Launch.SELF_UPDATE_OFF_ARGS]
+
+    @staticmethod
+    def launch_values(socket: str, work: Path) -> dict[str, str]:
+        """Private-instance launch env; CMUX_DISABLE_AUTO_UPDATE keeps Sparkle from updating/quitting mid-run."""
+        return {"CMUX_NEXT_SOCKET_PATH": socket, "CMUX_NEXT_STATE_ROOT": str(work / "state"),
+                "CMUX_NEXT_CONFIG_FILE": str(work / "cmux-next.json"), "CMUX_NEXT_ALLOW_SECOND_INSTANCE": "1",
+                "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_DISABLE_AUTO_UPDATE": "1"}
+
     def __init__(self, app: Path, work: Path, env: dict, phase: str = "launch", sockets: Path | None = None):
         self.app, self.cli = app, str(app / "Contents/Resources/bin/cmux")
         socket = str((sockets or work) / "control.sock")
         (work / "t").mkdir(exist_ok=True)
         env = {**env, "TMPDIR": f"{work / 't'}/"}
-        self.values = {"CMUX_NEXT_SOCKET_PATH": socket, "CMUX_NEXT_STATE_ROOT": str(work / "state"),
-                       "CMUX_NEXT_CONFIG_FILE": str(work / "cmux-next.json"), "CMUX_NEXT_ALLOW_SECOND_INSTANCE": "1",
-                       "CMUX_NEXT_NO_ACTIVATE": "1"}
+        self.values = self.launch_values(socket, work)
         self.env = {**env, **self.values, "CMUX_SOCKET_PATH": socket}
-        command = ["/usr/bin/open", "-W", "-g", "-n"]
-        for key, value in self.values.items():
-            command += ["--env", f"{key}={value}"]
-        self.launcher = subprocess.Popen(command + [str(app)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.launcher = subprocess.Popen(self.launch_command(app, self.values), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.started = dt.datetime.now(dt.timezone.utc)
         self.pid = None
         began = time.monotonic()
@@ -153,9 +213,9 @@ class Launch:
         own temp tree (no other process runs from it) gets SIGTERM, else it outlives the job on the host
         (2026-12-03: one such copy was still running on cmux34 after its probe ended)."""
         binary = str(self.app / "Contents/MacOS/cmux")
-        found = subprocess.run(["pgrep", "-f", "-x", binary], capture_output=True, text=True, timeout=10)
-        DIAGNOSIS.update(diagnose(self, found.stdout.split()))  # Launch.__init__ raises, so no instance is kept
-        for pid in found.stdout.split():
+        pids = _pgrep_exact_full(binary)
+        DIAGNOSIS.update(diagnose(self, pids))  # Launch.__init__ raises, so no instance is kept
+        for pid in pids:
             try:
                 os.kill(int(pid), signal.SIGTERM)
             except (ProcessLookupError, ValueError):

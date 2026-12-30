@@ -89,6 +89,10 @@ grep -qF "pool-warm-target.sh record base-autofix-cargo $disk" < <(printf '%s\n'
 # A pool miss writes keep=true, not linked=true: record must run on it, or no pool job ever keeps a tree (job 150724571548).
 record_if="$(printf '%s\n' "$job" | awk '/name: Record this runner.s warm cargo target/{getline; print; exit}')"
 [[ "$record_if" == *"steps.warm.outputs.keep == 'true'"* ]] || fail "the record step skips a pool miss (keep=true): $record_if"
+# The kept tree is about 40 GiB: a lower limit throws it away before every build. Recording bounds it below that limit.
+max="$(sed -nE 's/^ *CMUX_POOL_WARM_TARGET_MAX_GIB: "([0-9]+)"$/\1/p' < <(printf '%s\n' "$job"))"
+bound="$(sed -nE 's/.*target-prune\.sh "\$CARGO_TARGET_DIR" \$\(\(([0-9]+) \* 1024 \* 1024 \* 1024\)\).*/\1/p' < <(printf '%s\n' "$job"))"
+((${max:-16} > ${bound:-0} && ${bound:-0} >= 60)) || fail "the cargo-repairs job drops its kept tree (limit ${max:-16} GiB, pruned to ${bound:-nothing} GiB)"
 # The cargo steps share a deadline that ends them before the job's timeout, so record and the upload still run.
 grep -qF "CMUX_BASE_AUTOFIX_CARGO_DEADLINE=" < <(printf '%s\n' "$job") || fail "the cargo-repairs job's steps have no shared deadline"
 grep -qF "base-autofix.sh --cargo-only" < <(printf '%s\n' "$job") || fail "the cargo-repairs job does not run base-autofix.sh --cargo-only"

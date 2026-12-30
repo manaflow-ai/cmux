@@ -41,7 +41,7 @@ const WRITTEN_AT_MS: u64 = 1_763_500_000_123;
 fn encode_v2(r: &LaunchRecordData) -> Vec<u8> {
     let mut o = Vec::from(&MAGIC[..]);
     for n in [2, r.windows.len(), r.sidebar_rows.len()] {
-        put_u16(&mut o, n);
+        put_u16(&mut o, n).unwrap();
     }
     for w in &r.windows {
         put_string(&mut o, &w.id).unwrap();
@@ -56,7 +56,7 @@ fn encode_v2(r: &LaunchRecordData) -> Vec<u8> {
         put_frame(&mut o, w.screen_frame);
         o.extend_from_slice(&[w.appearance, w.appearance_follows_system, w.fullscreen]);
         put_string(&mut o, &w.visible_workspace_id).unwrap();
-        put_u16(&mut o, w.visible_tab_ids.len());
+        put_u16(&mut o, w.visible_tab_ids.len()).unwrap();
         for t in &w.visible_tab_ids {
             put_string(&mut o, t).unwrap();
         }
@@ -73,7 +73,7 @@ fn encode_v2(r: &LaunchRecordData) -> Vec<u8> {
 fn encode_v1(r: &LaunchRecordData) -> Vec<u8> {
     let mut o = Vec::from(&MAGIC[..]);
     for n in [1, r.windows.len(), r.sidebar_rows.len()] {
-        put_u16(&mut o, n);
+        put_u16(&mut o, n).unwrap();
     }
     for w in &r.windows {
         put_string(&mut o, &w.id).unwrap();
@@ -85,7 +85,7 @@ fn encode_v1(r: &LaunchRecordData) -> Vec<u8> {
         o.extend_from_slice(&w.image_pixel_width.to_le_bytes());
         o.extend_from_slice(&w.image_pixel_height.to_le_bytes());
         put_string(&mut o, &w.visible_workspace_id).unwrap();
-        put_u16(&mut o, w.visible_tab_ids.len());
+        put_u16(&mut o, w.visible_tab_ids.len()).unwrap();
         for t in &w.visible_tab_ids {
             put_string(&mut o, t).unwrap();
         }
@@ -498,13 +498,13 @@ fn ffi_strings_are_terminated_or_output_is_zero() {
 fn ffi_rejects_impossible_counts_before_dereference() {
     assert!(
         unsafe {
-            input_data(std::ptr::null(), usize::MAX, std::ptr::null(), 0, std::ptr::null(), "", 0)
+            encode_ffi(std::ptr::null(), usize::MAX, std::ptr::null(), 0, std::ptr::null(), "", 0)
         }
         .is_none()
     );
     assert!(
         unsafe {
-            input_data(std::ptr::null(), 0, std::ptr::null(), usize::MAX, std::ptr::null(), "", 0)
+            encode_ffi(std::ptr::null(), 0, std::ptr::null(), usize::MAX, std::ptr::null(), "", 0)
         }
         .is_none()
     );
@@ -550,6 +550,63 @@ fn stage_zero_is_closed_over_allowlist() {
         name: "restore_everything",
         stage: LaunchStage::Shell
     }));
+}
+
+#[test]
+fn encode_ffi_matches_rust_encode_byte_for_byte() {
+    let data = sample();
+    let expected = encode(&data).unwrap();
+    let c = |s: &str| std::ffi::CString::new(s).unwrap();
+    let w = &data.windows[0];
+    let (wid, wimg, wws) = (c(&w.id), c(&w.image_key), c(&w.visible_workspace_id));
+    let wtabs: Vec<_> = w.visible_tab_ids.iter().map(|t| c(t)).collect();
+    let wtab_ptrs: Vec<_> = wtabs.iter().map(|t| t.as_ptr()).collect();
+    let win = CmuxLaunchWindowInput {
+        frame_x: w.frame.x,
+        frame_y: w.frame.y,
+        frame_width: w.frame.width,
+        frame_height: w.frame.height,
+        display_id: w.display_id,
+        background_rgba: w.background_rgba,
+        bar_rgba: w.bar_rgba,
+        image_pixel_width: w.image_pixel_width,
+        image_pixel_height: w.image_pixel_height,
+        window_id: wid.as_ptr(),
+        image_key: wimg.as_ptr(),
+        visible_workspace_id: wws.as_ptr(),
+        visible_tab_ids: wtab_ptrs.as_ptr(),
+        visible_tab_count: wtab_ptrs.len(),
+        backing_scale: w.backing_scale,
+        screen_frame_x: w.screen_frame.x,
+        screen_frame_y: w.screen_frame.y,
+        screen_frame_width: w.screen_frame.width,
+        screen_frame_height: w.screen_frame.height,
+        appearance: w.appearance,
+        appearance_follows_system: w.appearance_follows_system,
+        fullscreen: w.fullscreen,
+        sidebar_width: w.sidebar_width,
+    };
+    let s = &data.sidebar_rows[0];
+    let (sid, stitle, sicon) = (c(&s.id), c(&s.title), c(&s.icon_key));
+    let sidebar = CmuxLaunchSidebarInput {
+        id: sid.as_ptr(),
+        title: stitle.as_ptr(),
+        icon_key: sicon.as_ptr(),
+    };
+    let sock = c(&data.session_socket_path);
+    let actual = unsafe {
+        encode_ffi(
+            &win,
+            1,
+            &sidebar,
+            1,
+            sock.as_ptr(),
+            &data.session_registry_id,
+            data.written_at_ms,
+        )
+    }
+    .unwrap();
+    assert_eq!(actual, expected);
 }
 
 proptest! {

@@ -1,4 +1,5 @@
 import Foundation
+import CmuxNextCompat
 
 extension AgentPaneView {
     /// Cmd-T adopted this prewarmed page (plans/cmux-next/new-tab.md section
@@ -20,12 +21,17 @@ extension AgentPaneView {
         }
         // Read before the model takes the context: a painted page that drew another screen until now keeps that
         // screen's frame until it draws again.
-        let drewAnotherScreen = !replay && model.hasPainted && model.newTab.map { !$0.drawsSameScreen(as: page) } == true
+        let previous = model.newTab
+        let drewAnotherScreen = !replay && model.hasPainted && previous.map { !$0.drawsSameScreen(as: page) } == true
+        let folderChanged = previous.map { !$0.hasSameFolder(as: page) } ?? true
+        let keepsRememberedFrame = previous.map { $0.keepsCoverScreen(for: page) } == true
         model.adoptNewTab(page)
         model.newTabPrepared = false
         model.newTabAdoptUnheard = !model.hasHandshake
         show(page, sending: model.newTabForPage)
-        if drewAnotherScreen { oweNewTabFrame() }
+        if drewAnotherScreen {
+            oweNewTabFrame(folderChanged: folderChanged, keepsRememberedFrame: keepsRememberedFrame)
+        }
         // The New Tab data a chat page was not sent (``AgentPaneShownPushes/push(_:to:newTabOnly:_:)``).
         shownPushes.flush(self)
     }
@@ -39,12 +45,14 @@ extension AgentPaneView {
     public func prepareNewTab(_ page: AgentPaneNewTab) -> Bool {
         var page = page
         page.postOnboardingAgents = nil
-        guard model.hasHandshake, model.hasPainted, model.newTab != nil, !model.userTouched,
-              model.newTab?.drawsSameScreen(as: page) != true else { return false }
+        guard model.hasHandshake, model.hasPainted, let previous = model.newTab, !model.userTouched,
+              !previous.drawsSameScreen(as: page) else { return false }
+        let folderChanged = !previous.hasSameFolder(as: page)
+        let keepsRememberedFrame = previous.keepsCoverScreen(for: page)
         model.adoptNewTab(page)
         model.newTabPrepared = true
         show(page)
-        oweNewTabFrame()
+        oweNewTabFrame(folderChanged: folderChanged, keepsRememberedFrame: keepsRememberedFrame)
         return true
     }
 
@@ -93,7 +101,7 @@ extension AgentPaneView {
         // rest of its bar (webviews newtab/adoption.ts `useNewTabPlaces`). The whole bar (every palette action,
         // recent pages, commands) was 32 of the 37 ms after Ctrl-`'s handler: each tab change runs this before
         // the key's commit (NewTabPlacesFeed, SHORTCUT LATENCY 2026-11-02).
-        guard let data = try? JSONEncoder().encode(PlacesEvent(tabs: tabs, workspaces: workspaces)),
+        guard let data = try? JSONCoders.encode(PlacesEvent(tabs: tabs, workspaces: workspaces)),
               let json = String(data: data, encoding: .utf8) else { return }
         evaluateScript("window.dispatchEvent(new CustomEvent('acpmux-newtab-places', {detail: \(json)}))")
     }
@@ -108,12 +116,11 @@ extension AgentPaneView {
     /// shows, so Cmd-T does not wait for them): the page takes them in place, in the same
     /// `acpmux-newtab-places` event, with no remount, so what is typed stays. The actions' JSON comes encoded
     /// (off the main thread, once for every page); only the page's own tabs and workspaces are encoded here.
-    public func refreshNewTabActions(_ listed: AgentPaneNewTabActions.Listed) {
+    public func refreshNewTabActions(_ listed: AgentPaneNewTabListedActions) {
         guard model.sessionId == nil, var page = model.newTab, page.omnibar.actions != listed.actions else { return }
         page.omnibar.actions = listed.actions
         model.adoptNewTab(page)
-        let encoder = JSONEncoder()
-        guard let tabs = try? encoder.encode(page.omnibar.tabs), let workspaces = try? encoder.encode(page.omnibar.workspaces),
+        guard let tabs = try? JSONCoders.encode(page.omnibar.tabs), let workspaces = try? JSONCoders.encode(page.omnibar.workspaces),
               let tabsJSON = String(data: tabs, encoding: .utf8), let workspacesJSON = String(data: workspaces, encoding: .utf8) else { return }
         // The page's places handler sets the bar's tabs and workspaces from each event: they go with the actions.
         let detail = "{\"tabs\":\(tabsJSON),\"workspaces\":\(workspacesJSON),\"actions\":\(listed.json)}"

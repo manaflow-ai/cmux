@@ -5,6 +5,27 @@ public import AppKit
 /// instance is reused for every group card of its source; the app's one `HoverCardPanel` hosts it.
 @MainActor
 public final class GroupHoverCardView: NSView {
+    private struct ColorKey: Equatable {
+        let r: CGFloat
+        let g: CGFloat
+        let b: CGFloat
+        let a: CGFloat
+
+        init(_ color: NSColor) {
+            let srgb = color.usingColorSpace(.sRGB) ?? color
+            r = srgb.redComponent
+            g = srgb.greenComponent
+            b = srgb.blueComponent
+            a = srgb.alphaComponent
+        }
+    }
+
+    private struct ConfigureKey: Equatable {
+        let summary: GroupHoverCardSummary
+        let wrapWidth: CGFloat
+        let secondaryFont: NSFont
+    }
+
     private static var padding: CGFloat { HoverCardStyle.shared.padding }
     static var cardWidth: CGFloat { 280 }
     static var minCardWidth: CGFloat { 180 }
@@ -12,6 +33,10 @@ public final class GroupHoverCardView: NSView {
     private let titleLabel = ChromeLabel(labelWithString: "")
     private let stack = NSStackView()
     private var rows: [HoverCardRowView] = []
+    private var appliedConfigureKey: ConfigureKey?
+    private var appliedTitleColor: ColorKey?
+    var configureApplyCount = 0
+    var titleColorApplyCount = 0
     public private(set) var summary = GroupHoverCardSummary(title: "", blocks: [])
 
     public init() {
@@ -46,8 +71,17 @@ public final class GroupHoverCardView: NSView {
 
     /// Shows `summary`.
     public func configure(_ summary: GroupHoverCardSummary) {
+        let wrap = Self.cardWidth - 2 * Self.padding
+        let secondaryFont = HoverCardStyle.shared.secondaryFont
+        let key = ConfigureKey(summary: summary, wrapWidth: wrap, secondaryFont: secondaryFont)
+        guard appliedConfigureKey != key else {
+            applyColors()
+            return
+        }
+        appliedConfigureKey = key
+        configureApplyCount += 1
         self.summary = summary
-        titleLabel.stringValue = summary.title
+        if titleLabel.stringValue != summary.title { titleLabel.stringValue = summary.title }
         while rows.count < summary.blocks.count {
             let row = HoverCardRowView()
             row.textLabel.setContentCompressionResistancePriority(.keepsTextWidth, for: .horizontal)
@@ -55,14 +89,13 @@ public final class GroupHoverCardView: NSView {
             row.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: 0).isActive = true
             rows.append(row)
         }
-        let wrap = Self.cardWidth - 2 * Self.padding
         for (index, row) in rows.enumerated() {
             guard index < summary.blocks.count else {
-                row.isHidden = true
+                if !row.isHidden { row.isHidden = true }
                 continue
             }
             let block = summary.blocks[index]
-            row.isHidden = false
+            if row.isHidden { row.isHidden = false }
             let ink: HoverCardTone = switch block.section == .status ? block.tone : .secondary {
             case .secondary: .secondary
             case .working: .working
@@ -70,7 +103,7 @@ public final class GroupHoverCardView: NSView {
             case .danger: .danger
             }
             row.configure(HoverCardRowContent(text: block.lines.joined(separator: "\n"), ink: ink, lines: block.lines.count),
-                          image: nil, font: HoverCardStyle.shared.secondaryFont, wrapWidth: wrap)
+                          image: nil, font: secondaryFont, wrapWidth: wrap)
         }
         setAccessibilityLabel(summary.lines.joined(separator: ", "))
         applyColors()
@@ -78,13 +111,36 @@ public final class GroupHoverCardView: NSView {
 
     /// The text the card shows, one entry per line (tests, `debug.hover_cards`).
     public var lines: [String] {
-        [titleLabel.stringValue] + rows.filter { !$0.isHidden }.flatMap { $0.textLabel.stringValue.components(separatedBy: "\n") }
+        var out = [titleLabel.stringValue]
+        for row in rows where !row.isHidden {
+            Self.appendLines(of: row.textLabel.stringValue, to: &out)
+        }
+        return out
+    }
+
+    private nonisolated static func appendLines(of text: String, to out: inout [String]) {
+        let utf8 = text.utf8
+        var start = utf8.startIndex
+        var done = false
+        while !done {
+            let nl = utf8[start..<utf8.endIndex].firstIndex(of: 0x0A)
+            out.append(String(text[start..<(nl ?? utf8.endIndex)]))
+            if let nl { start = utf8.index(after: nl) } else { done = true }
+        }
     }
 
     /// Recolors in the card's theme scope; the panel runs it on adopt and on every scope change.
     public func applyColors() {
-        performWithTheme { titleLabel.textColor = HoverCardStyle.shared.titleInk.color }
-        for row in rows { row.applyColors() }
+        performWithTheme {
+            let titleColor = HoverCardStyle.shared.titleInk.color
+            let key = ColorKey(titleColor)
+            if appliedTitleColor != key {
+                appliedTitleColor = key
+                titleColorApplyCount += 1
+                titleLabel.textColor = titleColor
+            }
+        }
+        for row in rows where !row.isHidden { row.applyColors() }
     }
 }
 

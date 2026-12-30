@@ -27,8 +27,11 @@ export function installBrowserHost(): void {
   const listener = fragment.get("token");
   let token = listener;
   try {
-    if (listener) sessionStorage.setItem("cmux.browser.appLink", listener);
-    else token = sessionStorage.getItem("cmux.browser.appLink");
+    if (listener) {
+      if (sessionStorage.getItem("cmux.browser.appLink") !== listener) {
+        sessionStorage.setItem("cmux.browser.appLink", listener);
+      }
+    } else token = sessionStorage.getItem("cmux.browser.appLink");
   } catch {
     // A tab with storage disabled still has its launch token until it closes.
   }

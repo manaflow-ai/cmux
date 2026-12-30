@@ -3,6 +3,7 @@
 //! ask. This machine's own socket only (the app, or the person's own CLI): a route is a way into
 //! another machine's session, so no paired device, web page or peer gets one.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -139,7 +140,7 @@ pub(crate) fn echo_reply(
     let ms = |d: &std::time::Duration| (d.as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
     let trips: Vec<f64> = rounds.round_trips.iter().map(ms).collect();
     let mut sorted = trips.clone();
-    sorted.sort_by(f64::total_cmp);
+    sorted.sort_by_erased(f64::total_cmp);
     let rank = |q: f64| {
         let i = ((q * sorted.len() as f64).ceil() as usize).clamp(1, sorted.len().max(1)) - 1;
         sorted.get(i).copied()

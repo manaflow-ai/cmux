@@ -19,7 +19,9 @@ public nonisolated enum OmnibarRules {
     /// Search, remote and Switch to Tab rows never complete.
     public static func inlineCompletion(for row: BrowserSuggestion, typed: String) -> String? {
         guard row.inlineCompletable, row.kind != .search, row.kind != .keyword, row.kind != .switchToTab, row.kind != .answer,
-              !typed.isEmpty, typed.last?.isWhitespace == false else { return nil }
+              !typed.isEmpty else { return nil }
+        if let fast = fastASCIIInlineCompletion(for: row, typed: typed) { return fast }
+        guard typed.last?.isWhitespace == false else { return nil }
         let lowered = typed.lowercased()
         for form in completionForms(of: row.url) where form.lowercased().hasPrefix(lowered) && form.count > typed.count {
             return String(form.dropFirst(typed.count))
@@ -31,6 +33,10 @@ public nonisolated enum OmnibarRules {
     /// that has no dot (`example`, `google/maps`, `www.example`), nil for
     /// anything else (a scheme, a port, spaces, a host with a TLD).
     public static func desiredTLDURL(for typed: String, resolver: BrowserURLResolver) -> URL? {
+        if let fast = fastASCIIDesiredTLDTarget(for: typed) {
+            guard let target = fast else { return nil }
+            return resolver.url(for: target)
+        }
         let text = typed.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty, !text.contains(where: \.isWhitespace), !text.contains(":") else { return nil }
         let hostEnd = text.firstIndex { "/?#".contains($0) } ?? text.endIndex
@@ -44,6 +50,7 @@ public nonisolated enum OmnibarRules {
     /// Pasted text on one line: every line break becomes a space, so UTF-16
     /// offsets (and the caret) stay where they were.
     public static func singleLine(_ text: String) -> String {
+        if let fast = fastASCIISingleLine(text) { return fast }
         guard text.contains(where: \.isNewline) else { return text }
         return String(text.unicodeScalars.map { CharacterSet.newlines.contains($0) ? " " : Character($0) })
     }
@@ -54,6 +61,7 @@ public nonisolated enum OmnibarRules {
     /// a space otherwise, and strips leading `javascript:` schemes.
     public static func sanitizedForPaste(_ text: String) -> String {
         guard !text.isEmpty else { return "" }
+        if let fast = fastASCIISanitizedForPaste(text) { return fast }
         let scalars = Array(text.unicodeScalars)
         let isWS: (Unicode.Scalar) -> Bool = { CharacterSet.whitespacesAndNewlines.contains($0) }
         // Treat ASCII tab as line-break-like (stripped when joining URLs, or
@@ -95,10 +103,12 @@ public nonisolated enum OmnibarRules {
     /// whitespace become one space, the ends are trimmed, and leading `javascript:` schemes (any
     /// case, with the spaces after them) are stripped (`omnibox::StripJavascriptSchemas`).
     static func droppedText(_ text: String) -> String {
-        stripJavascriptSchemes(text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " "))
+        if let fast = fastASCIIDroppedText(text) { return fast }
+        return stripJavascriptSchemes(text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " "))
     }
 
     static func stripJavascriptSchemes(_ text: String) -> String {
+        if let fast = fastASCIIStripJavascriptSchemes(text) { return fast }
         var cleaned = text
         let scheme = "javascript:"
         while cleaned.lowercased().hasPrefix(scheme) {
@@ -130,8 +140,9 @@ public nonisolated enum OmnibarRules {
     /// `url` is the https upgrade of scheme-less typed `text`: the text
     /// names no scheme and resolves to this https URL by itself.
     static func isHTTPSUpgrade(of text: String, to url: URL, resolver: BrowserURLResolver) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        guard url.scheme?.lowercased() == "https", !trimmed.contains("://") else { return false }
+        let trimmed = BrowserUTF8FastPaths.trimHorizontalWhitespace(text)
+        guard let scheme = url.scheme, BrowserUTF8FastPaths.equalsLowerASCII(scheme, "https"),
+              !trimmed.contains("://") else { return false }
         return resolver.url(for: trimmed) == url
     }
 }
@@ -174,8 +185,11 @@ nonisolated extension OmnibarReducer {
         guard let current, isHTTP(current), isHTTP(url), current.host() == url.host() else {
             return OmnibarCopy(text: selected, url: nil)
         }
-        let lowered = selected.lowercased()
-        if !lowered.hasPrefix("http://"), !lowered.hasPrefix("https://"),
+        let hasHTTPScheme = selected.utf8.withContiguousStorageIfAvailable { buf in
+            BrowserUTF8FastPaths.hasPrefixLowerASCII(buf, start: 0, end: buf.count, "http://")
+                || BrowserUTF8FastPaths.hasPrefixLowerASCII(buf, start: 0, end: buf.count, "https://")
+        } ?? (selected.lowercased().hasPrefix("http://") || selected.lowercased().hasPrefix("https://"))
+        if !hasHTTPScheme,
            var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
             components.scheme = current.scheme
             if let rewritten = components.url { url = rewritten }
@@ -184,6 +198,8 @@ nonisolated extension OmnibarReducer {
     }
 
     private static func isHTTP(_ url: URL) -> Bool {
-        url.scheme?.lowercased() == "http" || url.scheme?.lowercased() == "https"
+        guard let scheme = url.scheme else { return false }
+        return BrowserUTF8FastPaths.equalsLowerASCII(scheme, "http")
+            || BrowserUTF8FastPaths.equalsLowerASCII(scheme, "https")
     }
 }

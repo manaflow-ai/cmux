@@ -178,6 +178,9 @@ impl HubCarrier {
         path: Path,
         quiet: Duration,
     ) -> bool {
+        if matches!(path, Path::Iroh) && !self.iroh.on() {
+            return false;
+        }
         let slot = match path {
             Path::Relay => self.kept.slot(daemon, lane),
             Path::Direct(_) | Path::Punched => self.direct.kept.slot(daemon, lane),
@@ -188,7 +191,7 @@ impl HubCarrier {
             return false;
         }
         let why = match self.open_kept(daemon, lane, path).await {
-            Ok((mux, said, _)) => match tokio::time::timeout(self.timings.handshake, said).await {
+            Ok((mux, said, _)) => match crate::timeout(self.timings.handshake, said).await {
                 Ok(Ok(Ok(()))) => {
                     self.stats.kept_circuits.fetch_add(1, Ordering::Relaxed);
                     kept.live = Some(mux);

@@ -38,8 +38,22 @@ public nonisolated struct Shortcut: Hashable, Sendable {
     public let modifiers: NSEvent.ModifierFlags
 
     public init(_ key: String, modifiers: NSEvent.ModifierFlags = [.command]) {
-        self.key = key.lowercased()
+        self.key = Self.lowercaseKey(key)
         self.modifiers = modifiers.intersection(Self.relevantModifiers)
+    }
+
+    private static func lowercaseKey(_ key: String) -> String {
+        let utf8 = key.utf8
+        if utf8.count == 1, let byte = utf8.first, byte < 0x80 {
+            if byte >= 0x41 && byte <= 0x5A { return String(UnicodeScalar(byte &+ 32)) }
+            return key
+        }
+        var hasUppercase = false
+        for byte in utf8 {
+            if byte >= 0x80 { return key.lowercased() }
+            if byte >= 0x41 && byte <= 0x5A { hasUppercase = true }
+        }
+        return hasUppercase ? key.lowercased() : key
     }
 
     /// Modifiers that participate in matching; caps lock, fn, and numeric pad

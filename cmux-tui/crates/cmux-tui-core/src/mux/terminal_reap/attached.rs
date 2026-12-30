@@ -2,6 +2,7 @@
 //! the grace cap, and the reap close re-checks attach streams under its locks.
 
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 
 /// The closed terminals past [`MAX_TERMINALS_IN_REAP_GRACE`], longest closed first: each holds a
 /// PTY for its grace, and a burst of closes must not hold the machine's PTYs (STATUS 7998). An
@@ -20,7 +21,7 @@ pub(super) fn over_grace_cap(
     else {
         return Vec::new();
     };
-    oldest.sort_by(|a, b| b.0.cmp(a.0).then_with(|| a.1.cmp(b.1)));
+    oldest.sort_by_erased(|a, b| b.0.cmp(a.0).then_with(|| a.1.cmp(b.1)));
     oldest.into_iter().take(over).map(|(_, terminal_id)| terminal_id.clone()).collect()
 }
 

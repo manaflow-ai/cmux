@@ -1,4 +1,4 @@
-import CmuxAgentBrands
+import CmuxNextTabs
 public import CmuxNextDaemon
 public import CmuxNextSidebar
 import Foundation
@@ -44,6 +44,6 @@ public struct WorkspaceTimelineReader {
 
     /// "Claude Code" for "claude"; the id itself for an agent cmux does not list.
     static func displayName(_ id: String) -> String {
-        AgentBrandCatalog.agents.first { $0.id == id.lowercased() }?.name ?? id
+        TabAgentBrandLookup.displayName(for: id) ?? id
     }
 }

@@ -672,6 +672,31 @@ report() {
 report
 report_status=$?
 
+# A suite its own trait skipped ("➜ Suite X skipped: "needs a display ..."") ran none of its tests, and Swift
+# Testing still counts it as passed. Name and count each one here and in the check's summary, so a green check
+# never reads as if it had run. A skip changes no verdict.
+awk -v summary_file="${GITHUB_STEP_SUMMARY:-}" '
+  /^➜ Suite .* skipped(\.|: )/ {
+    name = $0; sub(/^➜ Suite /, "", name); why = name
+    sub(/ skipped(\.|: ).*$/, "", name)
+    if (name in seen) next
+    seen[name] = 1
+    if (why ~ / skipped: /) { sub(/^.* skipped: /, "", why); gsub(/"/, "", why) } else why = "no reason given"
+    if (why ~ /[Dd]isplay|[Ss]creen|GUI/) display++
+    line[++count] = "`" name "`: " why; names = names (count > 1 ? "; " : "") name
+  }
+  END {
+    if (!count) exit
+    title = sprintf("%d Swift suite%s did not run (%d need%s a display)", count, count == 1 ? "" : "s", display, display == 1 ? "s" : "")
+    printf "::notice title=cmux-next swift suites not run::%s: %s\n", title, names
+    if (summary_file != "") {
+      printf "### %s\n\n", title >> summary_file
+      for (i = 1; i <= count; i++) printf "- %s\n", line[i] >> summary_file
+      printf "\n" >> summary_file
+    }
+  }
+' "$log" || true
+
 # A test helper killed by a signal (5 is a Swift runtime trap) leaves no
 # summary and thousands of unfinished tests; its crash report names the test.
 crash_signal=$(sed -n 's/.*exited with unexpected signal code \([0-9][0-9]*\).*/\1/p' "$log" | head -n 1)

@@ -16,6 +16,7 @@
 // (overlay.ts, labelModel.ts). The page takes its keys in the capture phase, ahead of the composer:
 // Esc cancels, the arrows walk the tree (walk.ts), Enter picks the outlined element. A walked
 // element holds against the pointer by the same grace rule as Inspect Element's.
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { graceAfterMove, startGrace, type UiPointerGrace } from "./grace";
 import {
   UI_POINTER_LABEL_DENSITY,
@@ -52,12 +53,12 @@ type Options = {
 
 /** How far the native menu's point may sit from the page's recorded right-click and still be it. */
 const MENU_POINT_SLOP_PX = 12;
-const WALK_KEYS: Record<string, WalkDirection> = {
-  ArrowUp: "up",
-  ArrowDown: "down",
-  ArrowLeft: "left",
-  ArrowRight: "right",
-};
+const WALK_KEYS = new Map<string, WalkDirection>([
+  ["ArrowUp", "up"],
+  ["ArrowDown", "down"],
+  ["ArrowLeft", "left"],
+  ["ArrowRight", "right"],
+]);
 
 /**
  * Installs the picker in `doc`: the right-click recorder now (it must see the `contextmenu` that
@@ -112,28 +113,56 @@ export function installUiPointer(doc: Document, options: Options): UiPointerCont
     return ours(element) ? null : element;
   };
 
-  const onMove = (event: MouseEvent) => {
-    pointer = { x: event.clientX, y: event.clientY };
-    if (held && grace) {
-      grace = graceAfterMove(grace, now(), event.clientX, event.clientY);
-      if (grace) {
-        overlay?.show(current, pointer);
-        return;
-      }
-      held = null;
+  let moveFrame = 0;
+  let pendingMove: { x: number; y: number } | null = null;
+  const cancelPendingMove = () => {
+    if (moveFrame) {
+      view?.cancelAnimationFrame?.(moveFrame);
+      moveFrame = 0;
     }
-    const element = elementAt(event.clientX, event.clientY);
+    pendingMove = null;
+  };
+  const flushMove = () => {
+    moveFrame = 0;
+    const next = pendingMove;
+    pendingMove = null;
+    if (!next || !listening) return;
+    if (held && grace) {
+      overlay?.show(current, next);
+      return;
+    }
+    const element = elementAt(next.x, next.y);
     if (element !== current) trail = [];
     outlineOn(element);
   };
+  const onMove = (event: MouseEvent) => {
+    const next = { x: event.clientX, y: event.clientY };
+    pointer = next;
+    // Update the hold's grace state synchronously on every move (pure math, zero DOM reads) so two
+    // moves B -> C within one frame preserve B as the grace origin rather than overwriting it with C.
+    if (held && grace) {
+      grace = graceAfterMove(grace, now(), next.x, next.y);
+      if (!grace) held = null;
+    }
+    if (isPageHidden(doc)) return;
+    pendingMove = next;
+    if (moveFrame) return;
+    if (view?.requestAnimationFrame) {
+      moveFrame = view.requestAnimationFrame(flushMove);
+    } else {
+      flushMove();
+    }
+  };
 
   const onKey = (event: KeyboardEvent) => {
-    if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
-    const direction = WALK_KEYS[event.key];
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    const direction = WALK_KEYS.get(event.key);
     if (event.key !== "Escape" && event.key !== "Enter" && !direction) return;
     // The picker's key: no composer caret move, no send, no other page handler.
     event.preventDefault();
     event.stopImmediatePropagation();
+    cancelPendingMove();
     if (event.key === "Escape") {
       control.stop();
       options.cancel?.();
@@ -143,23 +172,35 @@ export function installUiPointer(doc: Document, options: Options): UiPointerCont
       const next = walkFrom(current, direction, trail, ours);
       if (!next) return;
       if (direction === "up") trail.push(current);
-      else if (direction === "down") trail = trail.filter((element) => element !== next);
-      else trail = [];
+      else if (direction === "down") {
+        let write = 0;
+        for (let i = 0; i < trail.length; i += 1) {
+          if (trail[i] !== next) trail[write++] = trail[i]!;
+        }
+        trail.length = write;
+      } else trail.length = 0;
       hold(next);
       outlineOn(next);
     }
   };
 
   let listening = false;
+  let stopVisibility: (() => void) | undefined;
   const control: UiPointerControl = {
     start() {
       ensure();
       if (listening) return;
       listening = true;
-      doc.addEventListener("mousemove", onMove, true);
+      doc.addEventListener("mousemove", onMove, { capture: true, passive: true });
       (view ?? doc).addEventListener("keydown", onKey as EventListener, true);
+      stopVisibility = onPageVisibilityChange((hidden) => {
+        if (hidden) cancelPendingMove();
+      }, doc);
     },
     stop() {
+      cancelPendingMove();
+      stopVisibility?.();
+      stopVisibility = undefined;
       if (listening) {
         doc.removeEventListener("mousemove", onMove, true);
         (view ?? doc).removeEventListener("keydown", onKey as EventListener, true);
@@ -174,10 +215,12 @@ export function installUiPointer(doc: Document, options: Options): UiPointerCont
       trail = [];
     },
     highlight(x, y) {
+      cancelPendingMove();
       control.start();
       outlineOn(elementAt(Number(x), Number(y)));
     },
     pick(x, y) {
+      cancelPendingMove();
       control.start();
       // The click's own point is a pointer position too: a deliberate move made inside the grace
       // time and clicked after it, with no mousemove since, releases the hold here.
@@ -190,9 +233,11 @@ export function installUiPointer(doc: Document, options: Options): UiPointerCont
       if (element) options.post(reportOf(element));
     },
     hide() {
+      cancelPendingMove();
       overlay?.hide();
     },
     inspectMenuTarget(x, y) {
+      cancelPendingMove();
       control.start();
       const recorded = menuTarget;
       const matches =

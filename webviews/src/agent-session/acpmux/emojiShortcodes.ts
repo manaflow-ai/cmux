@@ -512,11 +512,25 @@ export function emojiMatches(
 
 const RECENTS_KEY = "cmux.acpmux.recentEmoji";
 const RECENTS_EMPTY: PickerPrefs = { tone: 0, recents: [] };
+let cachedRecentEmoji: { raw: string | null; prefs: PickerPrefs } | undefined;
 
 /// The person's recent emoji picks (this Mac's local UI memory, never sent to the host).
 export function loadRecentEmoji(): PickerPrefs {
   try {
-    return decodePrefs(JSON.parse(globalThis.localStorage?.getItem(RECENTS_KEY) ?? "null"));
+    const raw = globalThis.localStorage?.getItem(RECENTS_KEY) ?? null;
+    if (cachedRecentEmoji && cachedRecentEmoji.raw === raw) return cachedRecentEmoji.prefs;
+    if (raw === null) {
+      cachedRecentEmoji = { raw: null, prefs: RECENTS_EMPTY };
+      return RECENTS_EMPTY;
+    }
+    let prefs: PickerPrefs = RECENTS_EMPTY;
+    try {
+      prefs = decodePrefs(JSON.parse(raw));
+    } catch {
+      prefs = RECENTS_EMPTY;
+    }
+    cachedRecentEmoji = { raw, prefs };
+    return prefs;
   } catch {
     return RECENTS_EMPTY;
   }
@@ -528,7 +542,12 @@ export function rememberEmoji(emoji: string, now = Date.now(), tone?: SkinTone):
   const used = recordUse(loadRecentEmoji(), emoji, now);
   const next = tone === undefined ? used : { ...used, tone };
   try {
-    globalThis.localStorage?.setItem(RECENTS_KEY, JSON.stringify(next));
+    const storage = globalThis.localStorage;
+    if (storage) {
+      const serialized = JSON.stringify(next);
+      storage.setItem(RECENTS_KEY, serialized);
+      cachedRecentEmoji = { raw: serialized, prefs: next };
+    }
   } catch {
     // Private windows and blocked storage keep the menu working without recents.
   }

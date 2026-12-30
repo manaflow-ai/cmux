@@ -1,5 +1,5 @@
+import CmuxNextWakeups
 public import WebKit
-import CmuxNextBrowserCore
 import CmuxNextSettings
 
 /// Whether a page's document can take typing yet (spec app-screens.md

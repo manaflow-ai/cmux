@@ -29,18 +29,35 @@ public struct PasswordCSVHeader: Equatable, Sendable {
     static let longestName = 40
 
     public static func read(_ bytes: UnsafeRawBufferPointer) -> PasswordCSVHeader? {
-        var records = PasswordCSVReader.records(in: bytes)
-        guard !records.isEmpty else { return nil }
-        let names = records.removeFirst().map { PasswordCSVReader.text($0, in: bytes).trimmingCharacters(in: .whitespaces) }
+        var index = PasswordCSVReader.startIndex(in: bytes)
+        var row: [PasswordCSVReader.Field] = []
+        row.reserveCapacity(16)
+        guard PasswordCSVReader.scanRow(in: bytes, index: &index, into: &row) else { return nil }
+        let names = row.map { PasswordCSVReader.textTrimmedWhitespaces($0, in: bytes) }
         guard names.count >= 2, !names.contains(where: looksLikeData) else { return nil }
-        let rows = records.filter { !($0.count == 1 && $0[0].isEmpty) }
+
         // A website column in the data, whose header field is a name (checked above), not a website.
-        // Checked on the bytes in place: a data field (maybe a password) never becomes a String.
-        let websiteColumn = names.indices.contains { column in
-            rows.contains { column < $0.count && looksLikeWebsite(UnsafeRawBufferPointer(rebasing: bytes[$0[column].range])) }
+        // Checked on the bytes in place in a single streaming pass: a data field (maybe a password)
+        // never becomes a String.
+        var rowCount = 0
+        var hasWebsiteColumn = false
+        let columnCount = names.count
+        while PasswordCSVReader.scanRow(in: bytes, index: &index, into: &row) {
+            if row.count == 1 && row[0].isEmpty { continue }
+            rowCount += 1
+            if !hasWebsiteColumn {
+                let limit = min(columnCount, row.count)
+                for column in 0..<limit {
+                    let field = UnsafeRawBufferPointer(rebasing: bytes[row[column].range])
+                    if looksLikeWebsite(field) {
+                        hasWebsiteColumn = true
+                        break
+                    }
+                }
+            }
         }
-        guard websiteColumn else { return nil }
-        return PasswordCSVHeader(names: names, rows: rows.count)
+        guard hasWebsiteColumn else { return nil }
+        return PasswordCSVHeader(names: names, rows: rowCount)
     }
 
     private static func looksLikeData(_ name: String) -> Bool {
@@ -49,7 +66,13 @@ public struct PasswordCSVHeader: Equatable, Sendable {
 
     /// "https://…", "www.…", or a dotted word with no space ("example.com").
     private static func looksLikeWebsite(_ text: String) -> Bool {
-        Array(text.trimmingCharacters(in: .whitespaces).utf8).withUnsafeBytes(looksLikeWebsite)
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        if let result = trimmed.utf8.withContiguousStorageIfAvailable({ buf in
+            looksLikeWebsite(UnsafeRawBufferPointer(buf))
+        }) {
+            return result
+        }
+        return Array(trimmed.utf8).withUnsafeBytes(looksLikeWebsite)
     }
 
     private static func looksLikeWebsite(_ field: UnsafeRawBufferPointer) -> Bool {
@@ -57,18 +80,27 @@ public struct PasswordCSVHeader: Equatable, Sendable {
         var start = field.startIndex, end = field.endIndex
         while start < end, field[start] == space { start += 1 }
         while end > start, field[end - 1] == space { end -= 1 }
-        let value = UnsafeRawBufferPointer(rebasing: field[start..<end])
+        let count = end - start
         var hasDot = false, hasSpace = false
-        for index in value.indices {
-            switch value[index] {
-            case dot: hasDot = true
-            case space: hasSpace = true
-            case colon where index + 2 < value.endIndex && value[index + 1] == slash && value[index + 2] == slash: return true
-            default: break
+        var index = start
+        while index < end {
+            let b = field[index]
+            if b == dot {
+                hasDot = true
+            } else if b == space {
+                hasSpace = true
+            } else if b == colon && index + 2 < end && field[index + 1] == slash && field[index + 2] == slash {
+                return true
             }
+            index += 1
         }
-        let www: [UInt8] = Array("www.".utf8)
-        if value.count >= 4, zip(value.prefix(4), www).allSatisfy({ $0 | 0x20 == $1 | 0x20 }) { return true }
+        if count >= 4,
+           (field[start] | 0x20) == 0x77,
+           (field[start + 1] | 0x20) == 0x77,
+           (field[start + 2] | 0x20) == 0x77,
+           (field[start + 3] | 0x20) == 0x2E {
+            return true
+        }
         return hasDot && !hasSpace
     }
 }

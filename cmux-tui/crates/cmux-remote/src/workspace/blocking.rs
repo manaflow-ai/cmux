@@ -180,7 +180,7 @@ impl WorkspaceBlockingPool {
             if active == 0 {
                 return 0;
             }
-            if tokio::time::timeout_at(deadline, changed).await.is_err() {
+            if crate::timeout_at(deadline, changed).await.is_err() {
                 return self
                     .lifecycle
                     .state

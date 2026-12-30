@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
+import tomllib
 import types
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "measure"))
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, os.path.join(ROOT, "scripts", "measure"))
 import memory_bisect  # noqa: E402
 import memory_gate  # noqa: E402
 
@@ -105,6 +110,65 @@ class Bisect(unittest.TestCase):
         args.direction = "shrank"
         values["probe"] = 0.20
         self.assertTrue(is_bad("P"))
+
+
+class Gate(unittest.TestCase):
+    """memory-gate-linux.sh in a repository of its own, with a stand-in for the harness that builds and measures."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root)
+        measure = os.path.join(self.root, "scripts", "measure")
+        os.makedirs(measure)
+        for name in ("memory-gate-linux.sh", "memory_gate.py"):
+            shutil.copy(os.path.join(ROOT, "scripts", "measure", name), measure)
+        rows = "\n".join(log([0.40, 0.42, 0.41], [0.55, 0.56, 0.54]))
+        self.write("scripts/measure/infinite-items-linux.sh", f"#!/bin/bash\necho HARNESS\ncat <<'ROWS'\n{rows}\nROWS\n")
+        os.chmod(os.path.join(measure, "infinite-items-linux.sh"), 0o755)
+        self.write("cmux-tui/main.rs", "one")
+        self.git("init", "-q")
+        self.commit()
+
+    def write(self, path, text):
+        path = os.path.join(self.root, path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", self.root, "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                       check=True, capture_output=True)
+
+    def commit(self):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "x")
+
+    def gate(self, base="HEAD^1"):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k != "GITHUB_STEP_SUMMARY"}
+        return subprocess.run(["bash", "scripts/measure/memory-gate-linux.sh", f"base={base}"], cwd=self.root, env=env,
+                              capture_output=True, text=True)
+
+    def test_a_commit_that_leaves_the_build_alone_is_not_measured(self):
+        self.write("web/page.tsx", "x")
+        self.commit()
+        done = self.gate()
+        self.assertEqual((done.returncode, "HARNESS" in done.stdout), (0, False), done.stdout + done.stderr)
+        self.assertIn("nothing to measure", done.stdout)
+
+    def test_a_change_to_the_build_or_the_harness_is_measured(self):
+        for path in ("cmux-tui/main.rs", "scripts/measure/infinite-items.py"):
+            with self.subTest(path):
+                self.write(path, "two")
+                self.commit()
+                done = self.gate()
+                self.assertEqual((done.returncode, "HARNESS" in done.stdout), (1, True), done.stdout + done.stderr)
+
+    def test_a_base_this_checkout_lacks_is_measured(self):
+        self.assertIn("HARNESS", self.gate("0" * 40).stdout)
+
+    def test_the_step_asks_for_the_zig_its_build_needs(self):
+        with open(os.path.join(ROOT, "ci", "steps.toml"), "rb") as fh:
+            self.assertLessEqual({"rust", "zig"}, set(tomllib.load(fh)["step"]["memory-per-item"]["needs"]))
 
 
 if __name__ == "__main__":

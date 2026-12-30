@@ -468,10 +468,24 @@ pub fn components_in(request: &Request, manifest: &Value, path: &Path) -> Result
             .find(|c| c["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name)))
     };
     let missing = |name: &str| {
+        let needle = name.to_lowercase();
+        let needle_ascii = needle.is_ascii();
         let close: Vec<&str> = all
             .iter()
             .filter_map(|c| c["name"].as_str())
-            .filter(|n| n.to_lowercase().contains(&name.to_lowercase()))
+            .filter(|n| {
+                if needle_ascii && n.is_ascii() {
+                    if needle.is_empty() {
+                        true
+                    } else {
+                        n.as_bytes()
+                            .windows(needle.len())
+                            .any(|win| win.eq_ignore_ascii_case(needle.as_bytes()))
+                    }
+                } else {
+                    n.to_lowercase().contains(&needle)
+                }
+            })
             .take(8)
             .collect();
         format!(

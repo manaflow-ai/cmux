@@ -3,7 +3,7 @@ import CmuxNextAgentPane
 import CmuxNextPages
 import CmuxNextSettings
 import CmuxNextUpdater
-import Foundation
+import CmuxNextCompat; import Foundation
 
 /// Where the changelog page reads verified notes (``ReleaseNotesStore`` in the app).
 protocol ChangelogSource: Sendable {
@@ -115,5 +115,5 @@ final class ChangelogPageProvider: PageProvider {
         return true
     }
 
-    @concurrent static func json(_ value: some Encodable & Sendable) async throws -> JSONValue { try JSONValue.parse(JSONEncoder().encode(value)) }
+    @concurrent static func json(_ value: some Encodable & Sendable) async throws -> JSONValue { try JSONValue.parse(JSONCoders.encode(value)) }
 }

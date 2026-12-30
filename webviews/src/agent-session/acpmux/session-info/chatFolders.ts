@@ -15,16 +15,53 @@ import { isAgentHome, isTemporaryFolder, projectLabel } from "../sessionList";
 
 type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
 
-const HOME_OR_ROOT = /^\/(?:(?:Users|home)(?:\/[^/]+)?)?$/;
+function isHomeOrRoot(clean: string): boolean {
+  const len = clean.length;
+  if (len === 1) return true;
+  let prefixLen = 0;
+  if (len >= 6 && clean.startsWith("/Users")) prefixLen = 6;
+  else if (len >= 5 && clean.startsWith("/home")) prefixLen = 5;
+  else return false;
+  if (len === prefixLen) return true;
+  return clean.charCodeAt(prefixLen) === 47 && len > prefixLen + 1 && clean.indexOf("/", prefixLen + 1) === -1;
+}
 
-const trim = (path: string) => (path.length > 1 ? path.replace(/\/+$/, "") : path);
+function hasHiddenOrNoindexSegment(clean: string): boolean {
+  const len = clean.length;
+  let start = 1;
+  while (start < len) {
+    let end = clean.indexOf("/", start);
+    if (end === -1) end = len;
+    const segLen = end - start;
+    if (segLen > 0) {
+      if (clean.charCodeAt(start) === 46) return true;
+      if (segLen >= 8 && clean.endsWith(".noindex", end)) return true;
+    }
+    start = end + 1;
+  }
+  return false;
+}
+
+function trim(path: string): string {
+  let end = path.length;
+  if (end <= 1 || path.charCodeAt(end - 1) !== 47) return path;
+  while (end > 0 && path.charCodeAt(end - 1) === 47) end -= 1;
+  return path.slice(0, end);
+}
 
 /// Whether `path` is never a project: a temporary or system folder, agent-home, the home folder or
 /// `/`, or (unless `inGit`) a hidden or `.noindex` folder.
 export function internalFolder(path: string, inGit = false): boolean {
   const clean = trim(path);
-  if (!clean.startsWith("/") || isTemporaryFolder(clean) || HOME_OR_ROOT.test(clean) || isAgentHome(clean)) return true;
-  return !inGit && clean.split("/").some((segment) => segment.startsWith(".") || segment.endsWith(".noindex"));
+  if (
+    clean.length === 0 ||
+    clean.charCodeAt(0) !== 47 ||
+    isTemporaryFolder(clean) ||
+    isHomeOrRoot(clean) ||
+    isAgentHome(clean)
+  )
+    return true;
+  return !inGit && hasHiddenOrNoindexSegment(clean);
 }
 
 /// The chat's project: its folder (`path`, which only the row's tooltip shows), its name, and
@@ -37,11 +74,20 @@ export function chatProject(summary: Summary | undefined, repository?: string): 
   const cwd = summary?.cwd ? trim(summary.cwd) : undefined;
   const top = summary?.worktree ? trim(summary.worktree) : undefined;
   // The worktree's top when the chat's folder is in it; else the folder itself.
-  const worktree = top && cwd && (cwd === top || cwd.startsWith(`${top}/`)) ? top : undefined;
+  const worktree =
+    top && cwd && (cwd === top || (cwd.length > top.length && cwd.charCodeAt(top.length) === 47 && cwd.startsWith(top)))
+      ? top
+      : undefined;
   const path = worktree ?? cwd;
   if (!path) return undefined;
   const inGit = Boolean(summary?.branch || worktree || repository);
-  if (internalFolder(path, inGit) || (cwd !== undefined && internalFolder(cwd, inGit))) return undefined;
-  const name = repository?.split("/").pop() || projectLabel(path);
+  if (internalFolder(path, inGit) || (cwd !== undefined && cwd !== path && internalFolder(cwd, inGit)))
+    return undefined;
+  let repoName = "";
+  if (repository) {
+    const slash = repository.lastIndexOf("/");
+    repoName = slash >= 0 ? repository.slice(slash + 1) : repository;
+  }
+  const name = repoName || projectLabel(path);
   return { path, name, worktree: worktree !== undefined };
 }

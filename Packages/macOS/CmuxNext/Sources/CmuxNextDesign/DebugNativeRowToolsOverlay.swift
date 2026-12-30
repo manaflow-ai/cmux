@@ -12,6 +12,6 @@ public protocol DebugNativeRowToolsOverlay: NSView {
     /// Opens the menu of the visible enabled tool `id`; false when there is none.
     func openMenu(_ id: String) -> Bool
     /// The capture rectangle in window coordinates, or nil when it extends outside the window.
-    func snapshotBounds() -> (capture: NSRect, menuVisible: Bool)?
+    func snapshotBounds() async -> (capture: NSRect, menuVisible: Bool)?
 }
 #endif

@@ -24,3 +24,19 @@ fn a_state_must_be_read_right_after_its_bound() {
     assert!(restarts_within("d", 3, 2).is_err());
     assert!(recovered_within("d", None, Duration::ZERO).is_err());
 }
+
+#[test]
+fn client_equals_journal_edge_cases_match_exact_error_priority() {
+    assert_eq!(
+        client_equals_journal(&[1, 2, 3], &[3, 3, 1, 1, 3]).unwrap_err(),
+        "the client saw 2 records twice: [1, 3]"
+    );
+    assert_eq!(
+        client_equals_journal(&[1, 2, 3], &[2, 9]).unwrap_err(),
+        "2 journal records never reached the client: [1, 3]"
+    );
+    assert_eq!(
+        client_equals_journal(&[1, 1, 2], &[1, 2]).unwrap_err(),
+        "the client saw the journal's records out of order"
+    );
+}

@@ -21,7 +21,9 @@ import {
 } from "react";
 import { Tooltip } from "../../../ui/Tooltip";
 import { hasResizeObserver, observeElementResizeBatch } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { motionMode } from "../../../ui/motion/motionMode";
+import { motionToken } from "../../../ui/motion/motionTokens";
 import { experimentArm } from "../../../experiments/experiment";
 import { usePaneLanguage, useT } from "../i18n";
 import { AgentNamesContext } from "./agentNames";
@@ -194,22 +196,26 @@ type ThinkingProps = NonNullable<Parameters<typeof ThinkingLine>[0]>;
 /// to the latest; words returning to what shows roll nothing. At most three 80 ms rolls a second.
 export const LINE_DWELL_MS = 320;
 
-function saysKey(props: ThinkingProps): string {
-  return JSON.stringify([
-    props.starting ?? false,
-    props.doing,
-    props.doingShell ?? false,
-    props.sendTo,
-    props.sendSession,
-    props.draft ?? false,
-    props.done ?? false,
-    props.call,
-    props.liveState,
-    props.liveAgents ?? 0,
-    props.liveAgentNames,
-    props.command ?? false,
-    props.retry !== undefined,
-  ]);
+function sameNames(a?: readonly string[], b?: readonly string[]): boolean {
+  return a === b || (!!a && !!b && a.length === b.length && a.every((name, i) => name === b[i]));
+}
+
+function sameSays(a: Says, b: ThinkingProps): boolean {
+  return (
+    (a.starting ?? false) === (b.starting ?? false) &&
+    a.doing === b.doing &&
+    (a.doingShell ?? false) === (b.doingShell ?? false) &&
+    a.sendTo === b.sendTo &&
+    a.sendSession === b.sendSession &&
+    (a.draft ?? false) === (b.draft ?? false) &&
+    (a.done ?? false) === (b.done ?? false) &&
+    a.call === b.call &&
+    a.liveState === b.liveState &&
+    (a.liveAgents ?? 0) === (b.liveAgents ?? 0) &&
+    sameNames(a.liveAgentNames, b.liveAgentNames) &&
+    (a.command ?? false) === (b.command ?? false) &&
+    (a.retry !== undefined) === (b.retry !== undefined)
+  );
 }
 
 function rollsNothing(says: Says): boolean {
@@ -223,27 +229,23 @@ function pickSays(props: ThinkingProps): Says {
 }
 
 /// The line's words held for `LINE_DWELL_MS` since they last changed (one timeout per held change,
-/// cleared by the next). The timeout ends the dwell whatever the clock reads, so a frozen `now`
-/// never holds words for good. Reduced or no motion shows each change at once.
+/// cleared by the next). Reduced or no motion shows each change at once.
 function useLineDwell(props: ThinkingProps): ThinkingProps {
-  const key = saysKey(props);
   const clock = props.now ?? Date.now;
   // A wake since the shown words were set means their dwell ran out.
   const [woken, wake] = useReducer((n: number) => n + 1, 0);
-  const [shown, setShown] = useState(() => ({ key, at: clock(), says: pickSays(props), woken }));
+  const [shown, setShown] = useState(() => ({ at: clock(), says: pickSays(props), woken }));
   let hold = false;
-  if (shown.key !== key) {
+  if (!sameSays(shown.says, props)) {
     const at = clock();
     hold =
-      // Only words that roll into words wait; a start look, a retry, and words back after one show at once.
       !rollsNothing(props) &&
       !rollsNothing(shown.says) &&
       at - shown.at < LINE_DWELL_MS &&
       woken === shown.woken &&
       motionMode() === "full" &&
-      // The line as before the dwell, for the gallery's before frames (agent-pane.status-swap `rapid-send-before`).
       document.documentElement.dataset.liveDwell !== "off";
-    if (!hold) setShown({ key, at, says: pickSays(props), woken });
+    if (!hold) setShown({ at, says: pickSays(props), woken });
   }
   const since = shown.at;
   useEffect(() => {
@@ -316,6 +318,9 @@ class LineBoxes {
   private drawn: readonly unknown[] | undefined;
   private resized = false;
   private connected = false;
+  private hiddenDirty = false;
+  private stopVisibility: (() => void) | undefined;
+  private visibilityDoc: Document | undefined;
   private watched = new Map<Element, () => void>();
   private boxes = new Map<Element, string>();
   /// The words' box (`output.cv-thinking`) width as the observer last reported it: the width they
@@ -332,25 +337,52 @@ class LineBoxes {
   }
 
   private readonly onResize = (entries: readonly ResizeObserverEntry[]) => {
+    if (!this.connected) return;
+    const hidden = this.node !== undefined && isPageHidden(this.node.ownerDocument);
     for (const entry of entries) {
       const box = entry.borderBoxSize?.[0];
-      const size = box
-        ? `${box.inlineSize}x${box.blockSize}`
-        : `${entry.contentRect.width}x${entry.contentRect.height}`;
+      const inlineSize = box ? box.inlineSize : entry.contentRect.width;
+      const blockSize = box ? box.blockSize : entry.contentRect.height;
+      // Ignore hidden-tab 0x0 collapse while keeping real non-zero entry widths up to date.
+      if (hidden && inlineSize <= 0 && blockSize <= 0) continue;
+      const size = `${inlineSize}x${blockSize}`;
       const before = this.boxes.get(entry.target);
       this.boxes.set(entry.target, size);
-      if (entry.target.matches("output.cv-thinking")) this.wordsWidth = box ? box.inlineSize : entry.contentRect.width;
+      if (entry.target.matches("output.cv-thinking")) this.wordsWidth = inlineSize;
       // A box's first report is its size when observed, already read in that commit.
       if (before !== undefined && before !== size) this.resized = true;
     }
-    if (this.node) this.countLefts = readLefts(this.node);
+    if (!this.node) return;
+    if (hidden) {
+      this.hiddenDirty = true;
+      return;
+    }
+    this.countLefts = readLefts(this.node);
   };
+
+  private watchVisibility(doc: Document | undefined) {
+    if (!this.connected || doc === this.visibilityDoc) return;
+    this.stopVisibility?.();
+    this.stopVisibility = undefined;
+    this.visibilityDoc = doc;
+    if (!doc) return;
+    this.stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!this.connected || hidden || !this.hiddenDirty) return;
+      this.hiddenDirty = false;
+      this.resized = true;
+      if (this.node) this.countLefts = readLefts(this.node);
+    }, doc);
+  }
 
   /// Connects the line to the shared observer for its life; the returned cleanup releases its boxes.
   connect(): () => void {
     this.connected = true;
     return () => {
       this.connected = false;
+      this.hiddenDirty = false;
+      this.stopVisibility?.();
+      this.stopVisibility = undefined;
+      this.visibilityDoc = undefined;
       for (const stop of this.watched.values()) stop();
       this.watched.clear();
       this.boxes = new Map();
@@ -380,6 +412,7 @@ class LineBoxes {
   /// those gone. Only while connected.
   private track(node: HTMLDivElement | undefined) {
     if (!this.connected) return;
+    this.watchVisibility(node?.ownerDocument);
     const boxes = new Set<Element>();
     if (node && hasResizeObserver(node)) {
       boxes.add(node);
@@ -499,13 +532,9 @@ function countsMove(node: Element): boolean {
 
 /// The arrival step (`--agent-motion-arrive`), in ms.
 function arriveMs(node: Element): number {
-  const value = node.ownerDocument.defaultView?.getComputedStyle(node).getPropertyValue("--agent-motion-arrive").trim();
-  const ms = value?.endsWith("ms")
-    ? Number.parseFloat(value)
-    : value?.endsWith("s")
-      ? Number.parseFloat(value) * 1000
-      : NaN;
-  return Number.isFinite(ms) ? ms : 120;
+  const v = motionToken(node, "--agent-motion-arrive");
+  const n = Number.parseFloat(v);
+  return Number.isFinite(n) && (v.endsWith("ms") || v.endsWith("s")) ? (v.endsWith("ms") ? n : n * 1000) : 120;
 }
 
 /// `doing`, `doingAt`, `doingShell`, `draft`, `untimed`, `quietKey`: the Codex-style live line at the

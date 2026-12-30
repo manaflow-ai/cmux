@@ -10,12 +10,19 @@
 mod agent_cursor_visibility;
 #[path = "../close_selection.rs"]
 mod close_selection;
+#[path = "../focus_rules/main.rs"]
+mod focus_rules;
+#[path = "../input_router/main.rs"]
+mod input_router;
 #[path = "../restored_pane.rs"]
 mod restored_pane;
 #[path = "../stand_in_address_bar.rs"]
 mod stand_in_address_bar;
 #[path = "../state_rules.rs"]
 mod state_rules;
+#[path = "../successor_columns.rs"]
+mod successor_columns;
+#[allow(clippy::module_inception)]
 #[path = "../window_close_selection.rs"]
 mod window_close_selection;
 #[path = "../window_close_selection_press.rs"]
@@ -31,6 +38,7 @@ fn every_test_file_in_tests_is_registered() {
         "restored_pane.rs",
         "stand_in_address_bar.rs",
         "state_rules.rs",
+        "successor_columns.rs",
         "window_close_selection.rs",
         "window_close_selection_press.rs",
         "window_close_selection_root.rs",

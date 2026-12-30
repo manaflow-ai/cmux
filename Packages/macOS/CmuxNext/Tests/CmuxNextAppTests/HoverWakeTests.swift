@@ -28,6 +28,9 @@ import Testing
             hibernation.workspaceHover = HoverWakeGate(owner: "BrowserHoverWorkspace", clock: clock, now: now) { [weak hibernation] in
                 hibernation?.hoverIntent($0)
             }
+            hibernation.screenHover = HoverWakeGate(owner: "BrowserHoverScreen", clock: clock, now: now) { [weak hibernation] in
+                hibernation?.hoverIntent($0)
+            }
         }
 
         /// The first hover armed the dwell timer: returns once it sleeps on the clock.
@@ -275,5 +278,42 @@ import Testing
             #expect(!rig.hibernation.probing.contains(keys[0]), "a later replan probed the kept page")
         }
         #expect(rig.services.cache.phase(of: keys[0]) == .mountedHidden)
+    }
+
+    /// Hovering an inactive screen tab wakes its frozen browser tabs after the dwell, while a sweep wakes nothing.
+    @Test func restingOnAScreenTabWakesItsFrozenBrowserTabs() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let dwell = DwellClock()
+        dwell.drive(rig.hibernation)
+        let keys = try await rig.pages(["s1-tab", "s2-tab", "s3-tab"])
+        try await rig.until("every hidden page freezes") { keys.allSatisfy(rig.hibernation.frozen.contains) }
+        rig.hibernation.screenTabs = { screen, window in
+            guard window == "win" else { return [] }
+            switch screen {
+            case "s1": return [keys[0]]
+            case "s2": return [keys[1]]
+            case "s3": return [keys[2]]
+            default: return []
+            }
+        }
+        let before = rig.hibernation.prewarmedCount
+
+        // Sweeping across s1 and s2 without resting wakes nothing.
+        rig.hibernation.noteScreenHover("s1", window: "win")
+        try await dwell.armed()
+        try await dwell.frame(.milliseconds(8))
+        rig.hibernation.noteScreenHover("s2", window: "win")
+        try await dwell.frame(.milliseconds(8))
+        rig.hibernation.noteScreenHover(nil, window: "win")
+        dwell.clock.advance(by: BrowserHibernation.hoverDwellDelay)
+
+        // Resting on s3 thaws its browser tab.
+        rig.hibernation.noteScreenHover("s3", window: "win")
+        try await dwell.rest()
+        try await rig.until("s3 browser tab thaws on screen-tab hover") { !rig.hibernation.frozen.contains(keys[2]) }
+        #expect(rig.hibernation.frozen.contains(keys[0]))
+        #expect(rig.hibernation.frozen.contains(keys[1]))
+        #expect(rig.hibernation.prewarmedCount - before == 1)
     }
 }

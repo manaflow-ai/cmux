@@ -77,7 +77,7 @@ impl Hub {
             let log_dirs = self.agy_log_dirs(session).await;
             cancel_one(log_dirs, pid, sid).await
         };
-        match tokio::time::timeout(MAIN_ONLY_BUDGET, run).await {
+        match crate::timeout(MAIN_ONLY_BUDGET, run).await {
             Ok(Ok(MainOnlyOutcome::Stopped(port))) => {
                 tracing::info!(session = %session.id, port, "antigravity: stopped the main agent only; its subagents run on");
                 true

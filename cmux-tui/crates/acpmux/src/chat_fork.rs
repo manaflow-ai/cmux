@@ -45,7 +45,7 @@ pub async fn fork(
     if !crate::adopt::is_bare_id(id) {
         return Err(RpcError::invalid_params("agentSessionId must be one plain session id"));
     }
-    match tokio::time::timeout(FORK_TIMEOUT, run(harness, profile_name, profile, id, cwd)).await {
+    match crate::timeout(FORK_TIMEOUT, run(harness, profile_name, profile, id, cwd)).await {
         Ok(forked) => forked,
         Err(_) => Err(RpcError::internal(format!(
             "{harness} did not fork the chat within {} s",

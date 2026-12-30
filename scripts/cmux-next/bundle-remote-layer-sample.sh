@@ -104,6 +104,10 @@ rm -f "$key_file" "$stamp"
 # Xcode's build settings would steer SwiftPM (SDKROOT, the arch lists, CC): build in a clean environment.
 # The release job thins this app for each CPU. Keep SwiftPM's configuration
 # symlink separate per slice, then sign the combined executable once.
+release_flags=()
+if [[ "$swift_config" == "release" ]]; then
+  release_flags+=(-Xswiftc -Osize -Xlinker -dead_strip)
+fi
 slices=()
 for arch in "${archs[@]}"; do
   arch_scratch="$scratch/$arch"
@@ -112,6 +116,7 @@ for arch in "${archs[@]}"; do
   if ! env -i PATH="/usr/bin:/bin:/usr/sbin:/sbin" HOME="${HOME:-/tmp}" DEVELOPER_DIR="${DEVELOPER_DIR:-}" TMPDIR="${TMPDIR:-/tmp}" \
     "$xcrun_bin" swift build -c "$swift_config" --arch "$arch" --product cmux-remote-layer-sample \
     --package-path "$package" --scratch-path "$arch_scratch" \
+    ${release_flags[@]+"${release_flags[@]}"} \
     -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$package/RemoteLayerSample-Info.plist" >"$log" 2>&1; then
     tail -20 "$log" >&2 || true
     skip "swift build failed (log: $log)"

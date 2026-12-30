@@ -1,6 +1,7 @@
 use super::*;
-use cmux_remote::resume_hold::{Held, hold};
+use cmux_remote::resume_hold::{HANDSHAKE_LEN, Held, hold};
 use std::sync::Mutex as StdMutex;
+use std::sync::atomic::AtomicBool;
 use tokio::io::DuplexStream;
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
@@ -45,27 +46,52 @@ fn host(idle: Duration) -> (tempfile::TempDir, PathBuf, JoinHandle<Option<PathBu
 
 /// The daemons between the dialer and the host: each connect is one daemon's hop (the stream
 /// it serves, bridged to the host), and `restart` ends the newest one as a daemon's exit does.
+/// Only once the pipe is open: a pipe whose first transport breaks before that was never held, and
+/// its failure is the caller's to report (`resume_hold::hold`).
 struct Daemons {
     socket: PathBuf,
     header: Header,
     hops: StdMutex<Vec<JoinHandle<()>>>,
+    open: AtomicBool,
+    /// The connections of an open pipe that `restart` ended while they still carried it.
+    cuts: AtomicUsize,
 }
 
 impl Daemons {
     fn connect(self: &Arc<Self>) -> impl Future<Output = Result<DuplexStream, String>> + use<> {
         let daemons = self.clone();
         async move {
-            let (near, far) = tokio::io::duplex(32 * 1024);
-            let conn = super::connect(&daemons.socket, &daemons.header).await?;
-            let hop = tokio::spawn(bridge(far, conn));
+            let (near, mut far) = tokio::io::duplex(32 * 1024);
+            let mut conn = super::connect(&daemons.socket, &daemons.header).await?;
+            let serving = daemons.clone();
+            let hop = tokio::spawn(async move {
+                // The dialer's handshake, then the host's answer: with that answer in the near
+                // stream's buffer the pipe is open, whatever becomes of this hop.
+                let mut said = [0u8; HANDSHAKE_LEN];
+                if far.read_exact(&mut said).await.is_err()
+                    || conn.write_all(&said).await.is_err()
+                    || conn.read_exact(&mut said).await.is_err()
+                    || far.write_all(&said).await.is_err()
+                {
+                    return;
+                }
+                serving.open.store(true, Ordering::SeqCst);
+                bridge(far, conn).await;
+            });
             daemons.hops.lock().unwrap().push(hop);
             Ok(near)
         }
     }
 
     fn restart(&self) {
-        if let Some(hop) = self.hops.lock().unwrap().last() {
+        if !self.open.load(Ordering::SeqCst) {
+            return;
+        }
+        if let Some(hop) = self.hops.lock().unwrap().last()
+            && !hop.is_finished()
+        {
             hop.abort();
+            self.cuts.fetch_add(1, Ordering::SeqCst);
         }
     }
 }
@@ -93,6 +119,8 @@ async fn a_held_pipe_lives_through_its_far_daemon_restarting() {
         socket,
         header: header("dialer", target),
         hops: StdMutex::new(Vec::new()),
+        open: AtomicBool::new(false),
+        cuts: AtomicUsize::new(0),
     });
     let (near_app, near_local) = tokio::io::duplex(8 * 1024);
     let near_got = tokio::spawn(exchange(near_app, to_far.clone()));
@@ -155,6 +183,8 @@ fn held_pipe(
         socket: socket.to_owned(),
         header: header("dialer", target),
         hops: StdMutex::new(Vec::new()),
+        open: AtomicBool::new(false),
+        cuts: AtomicUsize::new(0),
     });
     let (app, local) = tokio::io::duplex(8 * 1024);
     let held = {
@@ -314,6 +344,8 @@ async fn held_broker_calls_live_through_repeated_updates_under_load() {
             socket: socket.clone(),
             header: broker_header("held-broker-under-load", &broker_socket),
             hops: StdMutex::new(Vec::new()),
+            open: AtomicBool::new(false),
+            cuts: AtomicUsize::new(0),
         });
         all_daemons.push(daemons.clone());
         let mut request =
@@ -329,11 +361,18 @@ async fn held_broker_calls_live_through_repeated_updates_under_load() {
     let updates = {
         let all_daemons = all_daemons.clone();
         tokio::spawn(async move {
-            for i in 0..UPDATES {
-                tokio::time::sleep(Duration::from_millis(3 + (i % 5) * 4)).await;
+            // Updates from before the pipes open until each has lost a connection it was using.
+            while all_daemons.iter().any(|d| d.cuts.load(Ordering::SeqCst) == 0) {
                 for daemons in &all_daemons {
                     daemons.restart();
                 }
+                tokio::task::yield_now().await;
+            }
+            for i in 0..UPDATES {
+                for daemons in &all_daemons {
+                    daemons.restart();
+                }
+                tokio::time::sleep(Duration::from_millis(3 + (i % 5) * 4)).await;
             }
         })
     };
@@ -345,7 +384,7 @@ async fn held_broker_calls_live_through_repeated_updates_under_load() {
         assert_eq!(answer, pattern(1000 + n, 2 << 20), "call {n}'s answer lost or doubled bytes");
         requests.push(request);
     }
-    updates.await.unwrap();
+    tokio::time::timeout(BOUND, updates).await.expect("a call was never cut while open").unwrap();
     let mut got = broker_task.await.unwrap();
     got.sort();
     requests.sort();
@@ -353,7 +392,11 @@ async fn held_broker_calls_live_through_repeated_updates_under_load() {
     assert_eq!(connections.load(Ordering::SeqCst), CALLS, "a call reached the broker twice");
     let hops: usize = all_daemons.iter().map(|d| d.hops.lock().unwrap().len()).sum();
     eprintln!("{CALLS} calls rode {hops} daemon hops through {UPDATES} updates");
-    assert!(hops > CALLS, "no update landed inside a call");
+    for (n, daemons) in all_daemons.iter().enumerate() {
+        let (cuts, hops) =
+            (daemons.cuts.load(Ordering::SeqCst), daemons.hops.lock().unwrap().len());
+        assert!(cuts > 0 && hops > 1, "call {n} lost {cuts} open connections and used {hops}");
+    }
     serving.abort();
 }
 
@@ -530,6 +573,8 @@ async fn dial_seed(seed: u64) -> Result<(), String> {
         socket: far_socket,
         header: header("near", target),
         hops: StdMutex::new(Vec::new()),
+        open: AtomicBool::new(false),
+        cuts: AtomicUsize::new(0),
     });
     // This machine: its dial host and its daemon.
     let near_dir = tempfile::tempdir().unwrap();
@@ -658,4 +703,166 @@ async fn a_dialed_pipe_lives_through_its_dialing_daemon_restarting() {
     }
     eprintln!("dial side: {seed} seeds, {} cut", cut.len());
     assert!(cut.is_empty(), "held pipes cut by their dialing daemon's restart: {}", cut.join("; "));
+}
+
+/// A daemon at `socket` that lists `ids` (None: it knows no `initialize`) and serves a circuit only
+/// if `serves`; the methods it was asked, in order.
+fn listing_daemon(
+    socket: &Path,
+    ids: Option<&'static [&'static str]>,
+    serves: bool,
+) -> Arc<StdMutex<Vec<String>>> {
+    let listener = UnixListener::bind(socket).unwrap();
+    let asked = Arc::new(StdMutex::new(Vec::new()));
+    let seen = asked.clone();
+    tokio::spawn(async move {
+        while let Ok((conn, _)) = listener.accept().await {
+            let mut conn = BufReader::new(conn);
+            let mut line = String::new();
+            conn.read_line(&mut line).await.unwrap();
+            let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+            let method = request["method"].as_str().unwrap().to_owned();
+            let result = match (method.as_str(), ids) {
+                ("initialize", Some(ids)) => {
+                    Some(serde_json::json!({"_meta": {"acpmux": {"capabilities": ids}}}))
+                }
+                ("_acpmux/remote.circuit", _) if serves => Some(serde_json::json!({})),
+                _ => None,
+            };
+            seen.lock().unwrap().push(method);
+            let reply = match result {
+                Some(result) => serde_json::json!({"jsonrpc": "2.0", "id": 1, "result": result}),
+                None => serde_json::json!({
+                    "jsonrpc": "2.0", "id": 1, "error": {"code": -32601, "message": "no"},
+                }),
+            };
+            conn.get_mut().write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+        }
+    });
+    asked
+}
+
+/// The dial host asks for a circuit only where the daemon announces it, still gets one from the
+/// daemons that serve it without the id (#85974 up to `remote-circuit-v1`), and asks a daemon that
+/// says nothing, as it always did.
+#[tokio::test]
+async fn a_circuit_is_asked_only_of_a_daemon_that_serves_them() {
+    const CIRCUIT: &str = "_acpmux/remote.circuit";
+    let cases: [(&str, Option<&'static [&'static str]>, bool, Result<(), &str>); 5] = [
+        ("announced", Some(&["acpmux-v1", "remote-pipe-v1", "remote-circuit-v1"]), true, Ok(())),
+        ("serves it unannounced", Some(&["acpmux-v1", "remote-pipe-v1"]), true, Ok(())),
+        ("no list", None, true, Ok(())),
+        (
+            "older than the method",
+            Some(&["acpmux-v1", "remote-pipe-v1"]),
+            false,
+            Err("the daemon refused the circuit: no"),
+        ),
+        ("no carrier", Some(&["acpmux-v1"]), true, Err("the daemon does not serve circuits")),
+    ];
+    for (name, ids, serves, want) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("d.sock");
+        let asked = listing_daemon(&socket, ids, serves);
+        let circuits = Circuits::new(Dial::new(socket, serde_json::json!({})));
+        let got = circuits.next().await.map(|_| ());
+        assert_eq!(got, want.map_err(str::to_owned), "{name}");
+        let circuits = asked.lock().unwrap().iter().filter(|m| *m == CIRCUIT).count();
+        assert_eq!(circuits, usize::from(name != "no carrier"), "{name}");
+    }
+}
+
+/// A break waits for no answer from a daemon that already said it serves circuits; one that said
+/// no is asked again, for it may have been updated since.
+#[tokio::test]
+async fn a_known_yes_is_not_asked_again_and_a_no_is() {
+    const CIRCUIT: &str = "_acpmux/remote.circuit";
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("yes.sock");
+    let asked = listing_daemon(&socket, Some(&["remote-circuit-v1"]), true);
+    let circuits = Circuits::new(Dial::new(socket, serde_json::json!({})));
+    assert_eq!(circuits.learn().await, Some(true));
+    for _ in 0..2 {
+        circuits.next().await.unwrap();
+    }
+    assert_eq!(*asked.lock().unwrap(), ["initialize", CIRCUIT, CIRCUIT]);
+
+    let socket = dir.path().join("no.sock");
+    listing_daemon(&socket, Some(&["acpmux-v1"]), false);
+    let circuits = Circuits::new(Dial::new(socket.clone(), serde_json::json!({})));
+    assert_eq!(circuits.learn().await, Some(false));
+    std::fs::remove_file(&socket).unwrap();
+    listing_daemon(&socket, Some(&["remote-circuit-v1"]), true);
+    circuits.next().await.unwrap();
+}
+
+/// Many dialed pipes sharing the pipe host's cache against the same daemon socket send only one
+/// `initialize` handshake (both sequentially and concurrently), eliminating per-pipe `initialize`
+/// storms.
+#[tokio::test]
+async fn shared_circuit_cache_coalesces_and_reuses_initialize_across_pipes() {
+    const CIRCUIT: &str = "_acpmux/remote.circuit";
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("shared.sock");
+    let asked = listing_daemon(&socket, Some(&["acpmux-v1", "remote-circuit-v1"]), true);
+    let cache = Arc::new(CircuitSupportCache::default());
+
+    // Burst of concurrent pipes learning at startup coalesces to one `initialize`.
+    let mut joins = Vec::new();
+    for _ in 0..8 {
+        let c =
+            Circuits::with_cache(Dial::new(socket.clone(), serde_json::json!({})), cache.clone());
+        joins.push(tokio::spawn(async move { c.learn().await }));
+    }
+    for j in joins {
+        assert_eq!(j.await.unwrap(), Some(true));
+    }
+    // Subsequent pipes reuse the cached yes with zero additional `initialize` RPCs.
+    for _ in 0..10 {
+        let c =
+            Circuits::with_cache(Dial::new(socket.clone(), serde_json::json!({})), cache.clone());
+        assert!(c.is_known_yes());
+        assert_eq!(c.learn().await, Some(true));
+        c.next().await.unwrap();
+    }
+    let init_count = asked.lock().unwrap().iter().filter(|m| *m == "initialize").count();
+    let circuit_count = asked.lock().unwrap().iter().filter(|m| *m == CIRCUIT).count();
+    assert_eq!(init_count, 1, "expected 1 initialize across 18 pipes, got {init_count}");
+    assert_eq!(circuit_count, 10);
+}
+
+/// When the daemon socket is replaced on disk (or a circuit dial fails), the shared cache re-probes
+/// `initialize` on the new daemon instead of serving a stale positive entry.
+#[tokio::test]
+async fn shared_circuit_cache_reprobes_after_socket_replace_or_circuit_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("swap.sock");
+    let asked_old = listing_daemon(&socket, Some(&["remote-circuit-v1"]), true);
+    let cache = Arc::new(CircuitSupportCache::default());
+    let first =
+        Circuits::with_cache(Dial::new(socket.clone(), serde_json::json!({})), cache.clone());
+    assert_eq!(first.learn().await, Some(true));
+    assert_eq!(*asked_old.lock().unwrap(), ["initialize"]);
+
+    // Invalidate on circuit refusal (e.g., exec-handover to a build without remote.circuit).
+    let refusal_dir = tempfile::tempdir().unwrap();
+    let refusal_sock = refusal_dir.path().join("refuse.sock");
+    let asked_refuse = listing_daemon(&refusal_sock, Some(&["remote-pipe-v1"]), false);
+    let refusing =
+        Circuits::with_cache(Dial::new(refusal_sock.clone(), serde_json::json!({})), cache.clone());
+    assert_eq!(refusing.learn().await, Some(true));
+    assert!(refusing.is_known_yes());
+    assert!(refusing.next().await.is_err());
+    assert!(!refusing.is_known_yes(), "a refused circuit must invalidate the cached yes");
+    assert_eq!(*asked_refuse.lock().unwrap(), ["initialize", "_acpmux/remote.circuit"]);
+
+    // Replacing the socket file on disk invalidates the cached SocketId automatically.
+    std::fs::remove_file(&socket).unwrap();
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let asked_new = listing_daemon(&socket, Some(&["acpmux-v1"]), false);
+    let after_swap =
+        Circuits::with_cache(Dial::new(socket.clone(), serde_json::json!({})), cache.clone());
+    let err = after_swap.next().await.expect_err("new daemon without carrier must be refused");
+    assert_eq!(err, "the daemon does not serve circuits");
+    assert_eq!(*asked_new.lock().unwrap(), ["initialize"]);
 }

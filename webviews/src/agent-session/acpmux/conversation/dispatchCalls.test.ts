@@ -216,9 +216,9 @@ test("each call is read once: a pass over a long history parses no call again, a
     const dispatch = activity("dispatch", { title: "A brief" });
     expect(dispatchCall(read)).toBeUndefined();
     const first = dispatchCall(dispatch);
-    // The read's input is JSON; its output, a file's text, is never parsed.
+    // Neither the read's non-dispatch JSON input nor its plain-text output is parsed.
     const once = parsed;
-    expect(once).toBe(2);
+    expect(once).toBe(1);
     for (let pass = 0; pass < 3; pass += 1) {
       expect(dispatchCall(read)).toBeUndefined();
       expect(dispatchCall(dispatch)).toBe(first);

@@ -50,6 +50,7 @@
 //! statuses heard for running ones; a task list is checked against the running ones only.
 
 use super::SubagentTree;
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::{HashMap, HashSet};
 
 /// How long a background subagent missing from Claude's task list may stay running after its last
@@ -295,7 +296,7 @@ impl SubagentTree {
     /// (`harness_exit`), taken once.
     pub fn take_orphans(&mut self) -> Vec<Ended> {
         let mut orphans: Vec<(String, Orphan)> = self.expiry.orphans.drain().collect();
-        orphans.sort_by(|a, b| a.0.cmp(&b.0));
+        orphans.sort_by_erased(|a, b| a.0.cmp(&b.0));
         orphans
             .into_iter()
             .map(|(id, o)| Ended {

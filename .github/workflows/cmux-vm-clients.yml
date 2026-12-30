@@ -20,6 +20,7 @@ on:
       - workers/cmux-vm/cli/**
       # The agent-key mint's rules the CLI shares with the cmux app.
       - cmux-tui/crates/cmux-cloud-config/**
+      - cmux-tui/crates/cmux-lifeline/**
       - workers/cmux-vm/sdk/**
       # The cli tests run every command in this agent guide (tests/agent_doc.rs).
       - skills/cmux-cloud-vm/references/headless.md
@@ -28,6 +29,7 @@ on:
       - .github/actions/runner-cargo-home/**
       - .github/workflows/cmux-vm-clients.yml
       # Scripts and actions its steps run (as on push).
+      - scripts/ci/cargo-mem-env.sh
       - scripts/ci/toolchain-r2.sh
       - scripts/ci/warnings_policy.py
   push:
@@ -39,6 +41,7 @@ on:
       - workers/cmux-vm/cli/**
       # The agent-key mint's rules the CLI shares with the cmux app.
       - cmux-tui/crates/cmux-cloud-config/**
+      - cmux-tui/crates/cmux-lifeline/**
       - workers/cmux-vm/sdk/**
       # The cli tests run every command in this agent guide (tests/agent_doc.rs).
       - skills/cmux-cloud-vm/references/headless.md
@@ -47,6 +50,7 @@ on:
       - .github/actions/runner-cargo-home/**
       - .github/workflows/cmux-vm-clients.yml
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - scripts/ci/cargo-mem-env.sh
       - scripts/ci/toolchain-r2.sh
       - scripts/ci/warnings_policy.py
 

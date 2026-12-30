@@ -25,7 +25,8 @@ measure_quiet() {
   ticker=$!
   "$@" >>"$log" 2>&1
   status=$?
-  kill "$ticker" 2>/dev/null || true
+  # KILL: a TERM that lands before the subshell has dropped this shell's EXIT trap runs it there, and the caller's folder is gone.
+  kill -KILL "$ticker" 2>/dev/null || true
   wait "$ticker" 2>/dev/null || true
   return "$status"
 }

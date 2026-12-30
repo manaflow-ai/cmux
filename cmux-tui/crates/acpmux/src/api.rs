@@ -4,6 +4,7 @@
 //! common envelope and discovery operations without maintaining a second
 //! method list that could drift from the dispatcher.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::OnceLock;
@@ -15,7 +16,8 @@ use crate::rpc::RpcError;
 /// The envelope shared by every daemon's registry response.
 pub const API_ENVELOPE: &str = "cmux.api/1";
 
-const API_REGISTRY: &str = include_str!("../../../spec/api-registry.json");
+static API_REGISTRY: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../../spec/api-registry.json"));
 const SURFACE_ID: &str = "acpmux";
 const SURFACE_PROTOCOL: &str = "ACP JSON-RPC";
 
@@ -24,7 +26,7 @@ pub const API_DESCRIBE: &str = "api.describe";
 pub const API_LLMS: &str = "api.llms";
 
 fn registry_name() -> Value {
-    serde_json::from_str::<Value>(API_REGISTRY)
+    serde_json::from_str::<Value>(&API_REGISTRY.inflate())
         .ok()
         .and_then(|registry| registry.get("registry").cloned())
         .unwrap_or_else(|| json!("cmux.api-registry/1"))
@@ -33,7 +35,7 @@ fn registry_name() -> Value {
 fn method_rows(ir: &Value) -> Vec<Value> {
     let mut methods: Vec<Value> =
         ir.get("methods").and_then(Value::as_array).into_iter().flatten().cloned().collect();
-    methods.sort_by(|left, right| {
+    methods.sort_by_erased(|left, right| {
         left.get("name").and_then(Value::as_str).cmp(&right.get("name").and_then(Value::as_str))
     });
     methods

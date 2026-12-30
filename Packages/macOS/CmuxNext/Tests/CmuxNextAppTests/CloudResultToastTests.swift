@@ -14,4 +14,11 @@ import Testing
     @Test func everyRefusedCloseSharesTheRefusalToast() {
         #expect(RefusalHUD.toastID == CmuxToast.refusalID)
     }
+
+    @Test func summaryReturnsSingleLineOrFirstNonEmptyLineTruncated() {
+        #expect(CloudPresenter.summary("  \n  ready  \n  ", limit: 20) == "ready")
+        #expect(CloudPresenter.summary("first line\nsecond line", limit: 20) == "first line…")
+        #expect(CloudPresenter.summary("abcdefghij", limit: 5) == "abcde…")
+        #expect(CloudPresenter.summary("   \n\t  ", limit: 20) == "   \n\t  ")
+    }
 }

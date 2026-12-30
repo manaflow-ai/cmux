@@ -2,6 +2,7 @@ import CmuxHomeCore
 import CmuxNextCloud
 import CmuxNextHomeModel
 import Foundation
+import CmuxNextCompat
 
 // HomeDirectory's `compose.directory.*` requests and answers: the decisions live in cmux-home-rules.
 
@@ -51,14 +52,14 @@ extension HomeDirectory {
 
     /// A generated wire value as JSON (`JSONSerialization`'s objects).
     nonisolated static func encode(_ value: some Encodable) -> Any {
-        (try? JSONEncoder().encode(value)).flatMap { try? JSONSerialization.jsonObject(with: $0, options: [.fragmentsAllowed]) } ?? NSNull()
+        (try? JSONCoders.encode(value)).flatMap { try? JSONSerialization.jsonObject(with: $0, options: [.fragmentsAllowed]) } ?? NSNull()
     }
 
     /// A rule's JSON answer as its generated wire type; nil when it is missing or does not read.
     nonisolated static func decode<T: Decodable>(_ value: Any?) -> T? {
         guard let value, JSONSerialization.isValidJSONObject(value),
               let data = try? JSONSerialization.data(withJSONObject: value) else { return nil }
-        return try? JSONDecoder().decode(T.self, from: data)
+        return try? JSONCoders.decode(T.self, from: data)
     }
 }
 

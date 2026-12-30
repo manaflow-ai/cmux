@@ -118,7 +118,71 @@ fn whole_inbox_receipts_can_start_with_the_daemons_attribution_warning() {
 
 #[test]
 fn a_person_sending_their_own_xml_metadata_still_gets_an_outgoing_row() {
-    assert!(!super::is_inbox_notice(
+    assert!(!is_inbox_notice(
         "<restored_transcript note=\"my notes\">\nuser: project\n</restored_transcript>\n\nWhere is the typo?"
     ));
+}
+
+#[test]
+fn display_part_and_validator_match_reference_oracle() {
+    fn reference_display_part(text: &str) -> Option<String> {
+        let part: String = text
+            .trim()
+            .chars()
+            .map(|c| if c.is_control() || matches!(c, '[' | ']' | '›') { ' ' } else { c })
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(MAX_DISPLAY_PART)
+            .collect();
+        (!part.is_empty()).then_some(part)
+    }
+
+    fn reference_valid(part: &str) -> bool {
+        if part.ends_with(' ') && part.chars().count() == MAX_DISPLAY_PART {
+            reference_display_part(&format!("{part}x")).as_deref() == Some(part)
+        } else {
+            reference_display_part(part).as_deref() == Some(part)
+        }
+    }
+
+    let edge_47_space = format!("{} ", "a".repeat(MAX_DISPLAY_PART - 1));
+    let edge_47_space_more = format!("{}  tail", "a".repeat(MAX_DISPLAY_PART - 1));
+    let edge_48_exact = "x".repeat(MAX_DISPLAY_PART);
+    let edge_49 = "x".repeat(MAX_DISPLAY_PART + 1);
+    let edge_48_double_space = format!("{}  ", "a".repeat(MAX_DISPLAY_PART - 2));
+    let edge_48_nbsp = format!("{}\u{00A0}", "a".repeat(MAX_DISPLAY_PART - 1));
+    let edge_48_emoji = format!("{} ", "🚀".repeat(MAX_DISPLAY_PART - 1));
+
+    let samples = [
+        "",
+        " ",
+        "   \t\n  ",
+        "[]›\x00\x1f",
+        "Review Bot",
+        " Review Bot",
+        "Review Bot ",
+        "Review  Bot",
+        "Review\tBot",
+        "Review\u{00A0}Bot",
+        "Review\u{2003}Bot",
+        "Review[Bot]",
+        "Review›Bot",
+        "Review\nBot",
+        "α β γ",
+        edge_47_space.as_str(),
+        edge_47_space_more.as_str(),
+        edge_48_exact.as_str(),
+        edge_49.as_str(),
+        edge_48_double_space.as_str(),
+        edge_48_nbsp.as_str(),
+        edge_48_emoji.as_str(),
+    ];
+
+    for sample in samples {
+        assert_eq!(display_part(sample), reference_display_part(sample), "part {sample:?}");
+        assert_eq!(is_valid_display_part(sample), reference_valid(sample), "valid {sample:?}");
+    }
 }

@@ -16,6 +16,7 @@ needs = ["rust"]
 reads_diff = false
 ignore = ["cmux-tui/crates/**/*.md"]
 inputs = [
+  "scripts/ci/apt-retry.sh",
   "ci/steps.d/pool-build-path.toml",
   "cmux-tui/bindings/rust/**",
   "cmux-tui/crates/acpmux-client/**",

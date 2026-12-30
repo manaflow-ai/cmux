@@ -99,7 +99,7 @@ pub(crate) async fn run(client: Arc<Client>, a: ContinueArgs, json_out: bool) ->
     }
     // Start answers once the target records the prompt; no answer by then
     // is uncertain, and the same promptId retries safely.
-    let reply = tokio::time::timeout(START_TIMEOUT, client.request(method::MUX_HANDOFF_START, p))
+    let reply = crate::timeout(START_TIMEOUT, client.request(method::MUX_HANDOFF_START, p))
         .await
         .unwrap_or_else(|_| {
             Err(anyhow::anyhow!(

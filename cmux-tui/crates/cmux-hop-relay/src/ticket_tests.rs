@@ -31,3 +31,31 @@ fn open_mode_takes_any_ticket_as_its_session() {
     assert_eq!(TicketAuthority::open().verify(b"lab").unwrap(), b"lab");
     assert!(TicketAuthority::open().verify(&[0; 600]).is_err());
 }
+
+#[test]
+fn oversized_and_malformed_signatures_preserve_exact_errors() -> Result<(), String> {
+    let a = TicketAuthority::hmac(vec![7; 32]).map_err(|e| e.to_string())?;
+    let now = unix_now().map_err(|e| e.to_string())?;
+    let exp = now + 60;
+    // Valid base64url encoding >32 bytes must still report BadSignature, not Malformed.
+    let long_sig = "A".repeat(86);
+    let oversized_valid = format!("hop1.sess-1.{exp}.{long_sig}");
+    if a.verify(oversized_valid.as_bytes()) != Err(TicketError::BadSignature) {
+        return Err("expected BadSignature for oversized valid base64".to_owned());
+    }
+    // Invalid base64 >43 chars must report Malformed.
+    let bad_b64 = format!("hop1.sess-1.{exp}.{}", "!".repeat(60));
+    if a.verify(bad_b64.as_bytes()) != Err(TicketError::Malformed) {
+        return Err("expected Malformed for oversized invalid base64".to_owned());
+    }
+    // Multiple issues and verifies with the same pre-keyed authority all succeed.
+    for i in 0..8_u32 {
+        let sess = format!("sess-{i}");
+        let issued = a.issue(&sess, exp).map_err(|e| e.to_string())?;
+        let verified = a.verify(issued.as_bytes()).map_err(|e| e.to_string())?;
+        if verified != sess.as_bytes() {
+            return Err(format!("session mismatch for {sess}"));
+        }
+    }
+    Ok(())
+}

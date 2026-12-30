@@ -47,12 +47,11 @@ final class AgentPaneComposerStaging {
             let target = Target(owner: owner, revision: model.replyLinks.composerCopyRevision)
             let place = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
             let file = place.appendingPathComponent(name, isDirectory: false)
-            guard (try? await work.run(.userBlocking, mayBlock: .files, { () throws -> Void in
+            let staged: Void? = try? await work.run(.userBlocking, mayBlock: .files) {
                 try FileManager.checked.createDirectory(at: place, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-                guard FileManager.checked.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
-                    throw CocoaError(.fileWriteUnknown)
-                }
-            })) != nil else { return AgentPaneModel.replyFailure(.openFailed) }
+                guard FileManager.checked.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { throw CocoaError(.fileWriteUnknown) }
+            }
+            guard staged != nil else { return AgentPaneModel.replyFailure(.openFailed) }
             guard owns(target), let stage = stages.begin(name: name, size: size, batchToken: batchToken, manifest: manifest,
                                                        target: target, work: work, make: { _ in (file, place) }) else {
                 _ = try? await work.run(.userBlocking, mayBlock: .files) { try? FileManager.checked.removeItem(at: place) }

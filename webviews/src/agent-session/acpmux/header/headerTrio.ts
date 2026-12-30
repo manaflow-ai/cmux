@@ -44,9 +44,12 @@ export function readLastKind(storage: Pick<Storage, "getItem"> | undefined = saf
   return NEW_KINDS.includes(value as NewKind) ? (value as NewKind) : undefined;
 }
 
-export function writeLastKind(kind: NewKind, storage: Pick<Storage, "setItem"> | undefined = safeStorage()): void {
+export function writeLastKind(
+  kind: NewKind,
+  storage: (Pick<Storage, "setItem"> & Partial<Pick<Storage, "getItem">>) | undefined = safeStorage(),
+): void {
   try {
-    storage?.setItem(LAST_KIND_KEY, kind);
+    if (storage && storage.getItem?.(LAST_KIND_KEY) !== kind) storage.setItem(LAST_KIND_KEY, kind);
   } catch {
     // A full or blocked store only forgets the pick: the next click opens the New Tab page.
   }

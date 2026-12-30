@@ -18,20 +18,50 @@ export const SUBAGENT_STARTED = "subagentStarted";
 /// A Claude workflow's card where it started (Labs `workflowLabs`, summary/WorkflowCard.tsx;
 /// runningTray.ts `withSubagentLines`): a row per workflow a group started, in the group's place.
 export const WORKFLOW_CARD = "workflowCard";
+const EMPTY_VIEWS: Record<string, AcpmuxRow[]> = {};
+const EMPTY_ROWS: readonly AcpmuxRow[] = [];
 
 /// Every subagent the rows list, nested views' included.
 export function subagentsIn(
   rows: readonly AcpmuxRow[],
-  views: Record<string, AcpmuxRow[]> = {},
+  views: Record<string, AcpmuxRow[]> = EMPTY_VIEWS,
 ): Map<string, Subagent> {
   const found = new Map<string, Subagent>();
   // The chat calls this on every snapshot: its agents come from a pass that reads only the rows the
   // snapshot changed (prefixFlatMap.ts), and a view's from the last read of that same view.
-  for (const agent of agentReads.read(rows).items) found.set(agent.id, agent);
-  for (const view of Object.values(views)) {
-    for (const row of viewGroups(view)) for (const agent of row.subagents ?? []) found.set(agent.id, agent);
+  const topAgents = agentReads.read(rows).items;
+  for (let i = 0; i < topAgents.length; i += 1) {
+    const agent = topAgents[i]!;
+    found.set(agent.id, agent);
+  }
+  for (const key in views) {
+    if (!Object.hasOwn(views, key)) continue;
+    const groups = viewGroups(views[key]!);
+    for (let i = 0; i < groups.length; i += 1) {
+      const subagents = groups[i]!.subagents;
+      if (!subagents) continue;
+      for (let j = 0; j < subagents.length; j += 1) {
+        const agent = subagents[j]!;
+        found.set(agent.id, agent);
+      }
+    }
   }
   return found;
+}
+
+function rowsVersionHash(rows: readonly AcpmuxRow[]): number {
+  let sum = rows.length;
+  for (let i = 0; i < rows.length; i += 1) sum = (sum * 31 + rows[i]!.version) % 2_147_483_647;
+  return sum;
+}
+
+function hasRunningSubagent(row: AcpmuxRow): boolean {
+  if (row.kind !== SUBAGENTS || !row.subagents) return false;
+  const subagents = row.subagents;
+  for (let i = 0; i < subagents.length; i += 1) {
+    if (subagents[i]!.state === "running") return true;
+  }
+  return false;
 }
 
 const NO_AGENTS: readonly Subagent[] = [];
@@ -60,13 +90,16 @@ export function childView(
 ): AcpmuxRow[] | undefined {
   const agent = subagentsIn(rows, views).get(id);
   if (!agent) return undefined;
-  const own = views?.[id] ?? [];
+  const own = views?.[id] ?? EMPTY_ROWS;
   const content = withSubagentRows(own, expanded);
   // Views are populated by recorded child events, not a separate fetch. An absent entry does
   // not mean a request is pending; describe the empty transcript without claiming it is loading.
   if (!content.length) return [{ id: `${id}:empty`, version: 1, at: agent.startedAt, kind: SUBAGENT_EMPTY }];
   const footer = subagentFooter(agent, own);
-  return footer ? [...content, footer] : content;
+  if (!footer) return content;
+  const out = content.slice();
+  out.push(footer);
+  return out;
 }
 
 /// The footer (TurnRows.tsx TurnFooter: Copy, Pin, Timeline, Read aloud, More, its time) under a
@@ -88,11 +121,11 @@ export function subagentFooter(agent: Subagent, rows: readonly AcpmuxRow[]): Acp
   const work = turnWork(rows);
   const last = rows.at(-1)!;
   const ended = agent.endedAt ?? last.at;
-  return {
+  const summary: AcpmuxRow = {
     id: `${agent.id}:end`,
     kind: "turnSummary",
     // The memoized footer redraws when the subagent's rows do.
-    version: rows.reduce((sum, row) => (sum * 31 + row.version) % 2_147_483_647, rows.length),
+    version: rowsVersionHash(rows),
     at: ended,
     // A failed subagent says so on its own line (SubagentDoneLine.tsx), not on a failure card here.
     status: "completed",
@@ -100,8 +133,9 @@ export function subagentFooter(agent: Subagent, rows: readonly AcpmuxRow[]): Acp
     text: answer.text,
     answerId: answer.id,
     turnCopy: parts,
-    ...(work && { turnWork: work }),
   };
+  if (work) summary.turnWork = work;
+  return summary;
 }
 
 export const isSubagentGroup = (row: AcpmuxRow) => row.kind === SUBAGENTS;
@@ -114,7 +148,7 @@ export const isRunGroup = (row: AcpmuxRow) =>
 /// The latest turn's groups, nested views' included, with an agent still running: in a working
 /// turn they start open (App.tsx), after Codex and Claude Code. An earlier turn's group stays as
 /// it was, its agent still running in the background.
-export function runningGroups(rows: readonly AcpmuxRow[], views: Record<string, AcpmuxRow[]> = {}): string[] {
+export function runningGroups(rows: readonly AcpmuxRow[], views: Record<string, AcpmuxRow[]> = EMPTY_VIEWS): string[] {
   // The turn starts after its prompt; a prompt still waiting to send starts none, nor does a steer.
   let start = rows.length;
   while (
@@ -126,9 +160,18 @@ export function runningGroups(rows: readonly AcpmuxRow[], views: Record<string, 
   )
     start -= 1;
   const found: string[] = [];
-  for (const list of [rows.slice(start), ...Object.values(views)])
-    for (const row of list)
-      if (row.kind === SUBAGENTS && row.subagents?.some((agent) => agent.state === "running")) found.push(row.id);
+  for (let i = start; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (hasRunningSubagent(row)) found.push(row.id);
+  }
+  for (const key in views) {
+    if (!Object.hasOwn(views, key)) continue;
+    const list = views[key]!;
+    for (let i = 0; i < list.length; i += 1) {
+      const row = list[i]!;
+      if (hasRunningSubagent(row)) found.push(row.id);
+    }
+  }
   return found;
 }
 
@@ -157,11 +200,12 @@ function drawnGroup(row: AcpmuxRow, expanded: Folds): readonly AcpmuxRow[] {
   const open = expanded.has(kept?.id ?? row.id);
   if (kept?.open === open) return kept.drawn;
   const drawn: AcpmuxRow[] = [{ ...row, version: row.version * 2 + (open ? 1 : 0) }];
-  if (open) {
-    const agents = row.subagents ?? [];
-    agents.forEach((agent, index) => {
-      const edge =
-        agents.length === 1 ? "only" : index === 0 ? "first" : index === agents.length - 1 ? "last" : "middle";
+  if (open && row.subagents) {
+    const agents = row.subagents;
+    const len = agents.length;
+    for (let index = 0; index < len; index += 1) {
+      const agent = agents[index]!;
+      const edge = len === 1 ? "only" : index === 0 ? "first" : index === len - 1 ? "last" : "middle";
       drawn.push({
         id: `${row.id}:${agent.id}`,
         version: row.version,
@@ -170,7 +214,7 @@ function drawnGroup(row: AcpmuxRow, expanded: Folds): readonly AcpmuxRow[] {
         subagents: [agent],
         status: edge,
       });
-    });
+    }
   }
   drawnGroups.set(row, { id: row.id, open, drawn });
   return drawn;

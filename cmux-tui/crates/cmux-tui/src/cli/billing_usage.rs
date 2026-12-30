@@ -22,6 +22,7 @@
 //! it isn't already there. because we know what numbers to show, we need to at least put that
 //! first pass in"
 
+use crate::block_on::BlockOnErased as _;
 use serde_json::{Value, json};
 
 use super::{Awake, Reader, read_awake};
@@ -317,8 +318,9 @@ fn read_included_with(
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Option<Value> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
-    let (token, issued_by) =
-        runtime.block_on(crate::cli::inference_gateway::backend_credential(source, None)).ok()?;
+    let (token, issued_by) = runtime
+        .block_on_erased(crate::cli::inference_gateway::backend_credential(source, None))
+        .ok()?;
     let token = zeroize::Zeroizing::new(token);
     let named = env("CMUX_PLATFORM_URL")
         .or_else(|| env("CMUX_PLATFORM_ORIGIN"))
@@ -335,7 +337,7 @@ fn read_included_with(
         .user_agent(concat!("cmux/", env!("CARGO_PKG_VERSION"), " billing-usage"))
         .build()
         .ok()?;
-    runtime.block_on(async {
+    runtime.block_on_erased(async {
         let response = http
             .get(format!("{platform}{INCLUDED_PATH}"))
             .bearer_auth(token.as_str())

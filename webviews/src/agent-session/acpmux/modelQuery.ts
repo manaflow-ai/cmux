@@ -343,10 +343,118 @@ export function fitsKeys(
   return true;
 }
 
+let lastFlatWords: { ref?: readonly string[]; flats: readonly string[] } | undefined;
+
+function cachedFlatWords(words: readonly string[]): readonly string[] {
+  if (lastFlatWords?.ref === words) return lastFlatWords.flats;
+  const flats = words.map(compact);
+  lastFlatWords = { ref: words, flats };
+  return flats;
+}
+
+function isPureLowerAscii(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c >= 128 || (c >= 65 && c <= 90)) return false;
+  }
+  return true;
+}
+
+/// ASCII case-insensitive substring check without allocating `haystack.toLowerCase()`; falls back
+/// to `.toLowerCase().includes()` if either string contains non-ASCII or `needle` has uppercase.
+function containsLower(haystack: string, needle: string): boolean {
+  const nLen = needle.length;
+  if (nLen === 0) return true;
+  const hLen = haystack.length;
+  if (hLen < nLen) return false;
+  if (!isPureLowerAscii(needle)) return haystack.toLowerCase().includes(needle);
+  if (nLen === 1) {
+    const nc = needle.charCodeAt(0);
+    const isLetter = nc >= 97 && nc <= 122;
+    for (let i = 0; i < hLen; i += 1) {
+      const hc = haystack.charCodeAt(i);
+      if (hc >= 128) return haystack.toLowerCase().includes(needle);
+      if (hc === nc || (isLetter && (hc | 32) === nc)) return true;
+    }
+    return false;
+  }
+  const n0 = needle.charCodeAt(0);
+  const n0Letter = n0 >= 97 && n0 <= 122;
+  const limit = hLen - nLen;
+  for (let i = 0; i <= limit; i += 1) {
+    const hc = haystack.charCodeAt(i);
+    if (hc >= 128) return haystack.toLowerCase().includes(needle);
+    if (hc === n0 || (n0Letter && (hc | 32) === n0)) {
+      let matched = true;
+      for (let j = 1; j < nLen; j += 1) {
+        const c = haystack.charCodeAt(i + j);
+        if (c >= 128) return haystack.toLowerCase().includes(needle);
+        const nj = needle.charCodeAt(j);
+        if (c !== nj && !(nj >= 97 && nj <= 122 && (c | 32) === nj)) {
+          matched = false;
+          break;
+        }
+      }
+      if (matched) return true;
+    }
+  }
+  for (let i = limit + 1; i < hLen; i += 1) {
+    if (haystack.charCodeAt(i) >= 128) return haystack.toLowerCase().includes(needle);
+  }
+  return false;
+}
+
+function hasEffort(efforts: readonly string[], wanted: string): boolean {
+  for (let i = 0; i < efforts.length; i += 1) {
+    if (efforts[i]!.toLowerCase() === wanted) return true;
+  }
+  return false;
+}
+
+function matchesReversedFamilyVersion(modelId: string, word: string): boolean {
+  const reversed = FAMILY_VERSION.exec(word);
+  if (!reversed) return false;
+  const lower = modelId.toLowerCase();
+  const slash = lower.lastIndexOf("/");
+  const base = slash >= 0 ? lower.slice(slash + 1) : lower;
+  const lastDash = base.lastIndexOf("-");
+  if (lastDash < 0) return false;
+  const prevDash = base.lastIndexOf("-", lastDash - 1);
+  const tail2 = prevDash < 0 ? base : base.slice(prevDash + 1);
+  return tail2 === `${reversed[2]}-${reversed[1]}`;
+}
+
 /// Whether `model` of `harnessName` fits the query: every word in its name, id or harness name;
 /// the named effort among its efforts and fast mode among its options, when the catalog lists them.
 export function fitsQuery(model: QueryModel, harnessName: string, query: ParsedQuery): boolean {
-  return fitsKeys(searchKeys(model, harnessName), model, query, queryFlatWords(query));
+  if (query.fast && model.fast === false) return false;
+  if (query.effort && model.efforts && !hasEffort(model.efforts, query.effort)) return false;
+  const words = query.words;
+  const count = words.length;
+  if (count === 0) return true;
+  let flatWords: readonly string[] | undefined;
+  let flatName: string | undefined;
+  let flatId: string | undefined;
+  let flatHarness: string | undefined;
+  for (let index = 0; index < count; index += 1) {
+    const word = words[index]!;
+    if (word.includes(" ")) {
+      return fitsKeys(searchKeys(model, harnessName), model, query, flatWords ?? cachedFlatWords(words));
+    }
+    if (containsLower(model.name, word) || containsLower(model.id, word) || containsLower(harnessName, word)) continue;
+    flatWords ??= cachedFlatWords(words);
+    const flatWord = flatWords[index]!;
+    if (flatWord !== "") {
+      flatName ??= compact(model.name);
+      if (flatName.includes(flatWord)) continue;
+      flatId ??= compact(model.id);
+      if (flatId.includes(flatWord)) continue;
+      flatHarness ??= compact(harnessName);
+      if (flatHarness.includes(flatWord)) continue;
+    }
+    if (!matchesReversedFamilyVersion(model.id, word)) return false;
+  }
+  return true;
 }
 
 /// The effort id as the model lists it (its case), for the pick.

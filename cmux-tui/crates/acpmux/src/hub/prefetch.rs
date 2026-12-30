@@ -828,7 +828,7 @@ impl super::Hub {
             let plan = plan(&text, &cwd, dirs::home_dir().as_deref(), first)?;
             Some((plan, std::fs::canonicalize(&cwd).ok()))
         });
-        let Ok(Ok(Some((plan, folder)))) = tokio::time::timeout(BUDGET, job).await else { return };
+        let Ok(Ok(Some((plan, folder)))) = crate::timeout(BUDGET, job).await else { return };
         if let Some(folder) = folder {
             self.keep_working_set(session, &folder, &plan);
         }

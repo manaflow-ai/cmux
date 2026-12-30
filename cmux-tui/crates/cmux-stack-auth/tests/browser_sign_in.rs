@@ -1,6 +1,6 @@
 //! Browser enrollment exercises the existing Stack wire flow without any daemon credential.
 
-mod fake;
+use crate::fake;
 
 use std::time::Duration;
 

@@ -29,9 +29,10 @@ enum MockMacCatalog {
             })
         }
         let base = AgentSessionDirectory.shared.makeSource
-        AgentSessionDirectory.shared.makeSource = { summary in
+        AgentSessionDirectory.shared.makeSource = { [weak mock] summary in
             guard let choices = AgentNewChatChoices(catalog: catalog, harness: summary.harness) else { return base(summary) }
-            let picks = AgentChatStart()
+            // A chat switched to another agent runs the model its message was sent on.
+            let picks = mock?.switched[summary.id] ?? AgentChatStart()
             let efforts = choices.efforts(picks)
             let effort = efforts.isEmpty ? nil : ACPConfigOption(
                 id: choices.effortOptionID, name: "Effort", category: "thought_level", currentValue: choices.effort(picks),

@@ -1,7 +1,7 @@
+import CmuxNextCompat
 package import AppKit
-import CmuxNextBrowser
+public import CmuxNextBrowserCore
 package import CmuxNextBrowserAutomation
-import CmuxNextWakeups
 package import WebKit
 
 /// Off-screen render windows for agent-driven WebKit tabs that no pane shows

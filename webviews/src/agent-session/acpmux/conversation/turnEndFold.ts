@@ -14,6 +14,7 @@
 // `data-agent-motion="off"` or no Web Animations: the swap applies at once. Work is bounded by the
 // mounted rows, never the whole chat.
 import { declareMove } from "../../../layout/motionContract";
+import { motionTokens } from "../../../ui/motion/motionTokens";
 import {
   MOTION_MS,
   MOTION_SETTLE,
@@ -23,6 +24,8 @@ import {
   MOTION_EASE_OUT,
 } from "../../../motion/scale.generated";
 import { bezierAt, cssBezier, parseBezier, type CubicBezier } from "../../../ui/cubicBezier";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { currentChatMetrics } from "../chatDisplay";
 import { EXIT_EASING, exitLeadMs } from "./exitLead";
 import { cssTimeMs, foldMs } from "./fold";
@@ -37,7 +40,7 @@ import {
   isLiveClockNode,
   placeCopy,
 } from "./turnFold";
-import { LIVE_THINKING, WORKED, NEXT_STEP, WORKING } from "./turns";
+import { LIVE_THINKING, WORKED, NEXT_STEP, WORKING, SUPERSEDED } from "./turns";
 import { isLineRow, type AcpmuxRow, type AcpmuxSnapshot } from "../model";
 import { experimentArm } from "../../../experiments/experiment";
 import { retainedFoldCover, type RetainedFoldEnvelope, type RetainedFoldPath } from "./retainedFoldCover";
@@ -277,6 +280,20 @@ function workedUnderNextPrompt(before: readonly AcpmuxRow[], after: readonly Acp
   for (let index = after.length - 1; index >= 0; index -= 1) {
     const row = after[index]!;
     if (row.id === prompt) return undefined;
+    // A mid-turn steer (`steeredLiveTurn`) closes the pre-steer stretch's `worked-<prompt>` while
+    // the same turn keeps running, placing a steer prompt and synthetic `superseded-*` footer below
+    // it. That is a steer, not a turn end: playing `playTurnEnd` there holds the sent steer bubble
+    // invisible (`opacity: 0`) and clips/shifts the live line and preceding reply.
+    if (
+      (row.kind === "user" &&
+        !isLineRow(row) &&
+        (row.steer !== undefined ||
+          row.continues === true ||
+          (row.pending === true && row.delivery?.queued === true))) ||
+      (row.kind === "turnSummary" && row.id.startsWith(`${SUPERSEDED}-`))
+    ) {
+      return undefined;
+    }
     // An ended header only (turns.ts `turnHeaderId`).
     if (row.id === worked) return row.turnPhase === "running" ? undefined : worked;
   }
@@ -385,7 +402,11 @@ export const turnEndFoldPerf = {
   sameFramePasses: 0,
 };
 export function resetTurnEndFoldPerf(): void {
-  for (const key of Object.keys(turnEndFoldPerf) as (keyof typeof turnEndFoldPerf)[]) turnEndFoldPerf[key] = 0;
+  for (const key in turnEndFoldPerf) {
+    if (Object.hasOwn(turnEndFoldPerf, key)) {
+      turnEndFoldPerf[key as keyof typeof turnEndFoldPerf] = 0;
+    }
+  }
 }
 
 /// Reads the rows `thread` draws now, before `after` replaces them: undefined when the fold would not
@@ -403,10 +424,12 @@ export function captureTurnEnd(
   const liveLine = (node: HTMLElement) => node.dataset.rowId === LIVE_LINE;
   if (!held && !nodes.some(liveLine)) return undefined;
   // Ids the swap keeps, from the first mounted row on: earlier rows never matter.
-  const first = Math.max(
-    0,
-    Math.min(...nodes.map((node) => (Number(node.getAttribute("aria-posinset")) || 1) - 1)) - 1,
-  );
+  let minPos = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < nodes.length; i += 1) {
+    const pos = (Number(nodes[i]!.getAttribute("aria-posinset")) || 1) - 1;
+    if (pos < minPos) minPos = pos;
+  }
+  const first = Math.max(0, minPos - 1);
   const kept = new Set<string>();
   // The edits card takes its first edit's row id (turns.ts `editsCard`) but is a new row under the
   // answer, not that run moved: the run goes, the card comes in.
@@ -606,9 +629,13 @@ function curveProgress(easing: string): ((x: number) => number) | undefined {
 }
 
 function settle(thread: HTMLElement): { ms: number; easing: string } {
-  const style = thread.ownerDocument.defaultView?.getComputedStyle(thread);
-  const token = cssTimeMs(style?.getPropertyValue("--cmux-motion-settle") ?? "") ?? SETTLE_FALLBACK_MS;
-  const easing = style?.getPropertyValue("--cmux-ease-settle").trim() || SETTLE_FALLBACK_EASE;
+  const [settleRaw, easeRaw] = motionTokens(
+    thread,
+    ["--cmux-motion-settle", "--cmux-ease-settle"],
+    thread.ownerDocument,
+  );
+  const token = cssTimeMs(settleRaw) ?? SETTLE_FALLBACK_MS;
+  const easing = easeRaw || SETTLE_FALLBACK_EASE;
   // The fold runs at its own pace on the house settle: a page that slows or speeds the token moves it
   // in step, and a page on the 0 token still folds at once.
   return { ms: (token * turnEndPaceMs(thread)) / MOTION_SETTLE_MS, easing };
@@ -642,7 +669,12 @@ const foldFrameBound = () => ARRIVAL_FRAME_LINES * currentChatMetrics().lineHeig
 function longestFoldFrame(px: number, ms: number, curve: CubicBezier, over = Infinity): number {
   if (curve[0] === curve[1] && curve[2] === curve[3]) return px * Math.min(1, FRAME_MS / ms);
   const quarter = FRAME_MS / 4;
-  const ring = [0, 1, 2, 3].map((index) => bezierAt(curve, (index * quarter) / ms));
+  const ring = [
+    bezierAt(curve, 0),
+    bezierAt(curve, quarter / ms),
+    bezierAt(curve, (2 * quarter) / ms),
+    bezierAt(curve, (3 * quarter) / ms),
+  ];
   let longest = 0;
   for (let index = 0; index * quarter < ms; index += 1) {
     const end = bezierAt(curve, ((index + 4) * quarter) / ms);
@@ -789,11 +821,7 @@ export function settleTurnEnd(thread: HTMLElement | null, fold: TurnEndFold | un
 /// the renderer freezes, never paused mid-fold over the final reply.
 function endOnHidden(thread: HTMLElement, fold: TurnEndFold): () => void {
   const doc = thread.ownerDocument;
-  const onVisibility = () => {
-    if (doc.visibilityState === "hidden") settleTurnEnd(thread, fold);
-  };
-  doc.addEventListener("visibilitychange", onVisibility);
-  return () => doc.removeEventListener("visibilitychange", onVisibility);
+  return subscribePageVisibilityWake(() => isPageHidden(doc) && settleTurnEnd(thread, fold), doc);
 }
 
 /// The reader's own scroll ends a fold in flight (cmuxterm-hq docs/design/transcript-animation-rules.md,
@@ -840,29 +868,68 @@ function endOnReaderScroll(
 function inlineTranslateY(node: HTMLElement): number {
   const transform = node.style.transform;
   if (!transform) return 0;
-  const matchY = /translateY\(\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(?:px)?\s*\)/i.exec(transform);
+  if (!transform.includes("translate") && !transform.includes("TRANSLATE")) return 0;
+  const matchY = TRANSLATE_Y_RE.exec(transform);
   if (matchY) return Number.parseFloat(matchY[1]!) || 0;
-  const match3d = /translate3d\(\s*[^,]+,\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(?:px)?\s*,/i.exec(transform);
+  const match3d = TRANSLATE_3D_RE.exec(transform);
   if (match3d) return Number.parseFloat(match3d[1]!) || 0;
-  const match2d = /translate\(\s*[^,]+,\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(?:px)?\s*\)/i.exec(transform);
+  const match2d = TRANSLATE_2D_RE.exec(transform);
   if (match2d) return Number.parseFloat(match2d[1]!) || 0;
   return 0;
+}
+
+const TRANSLATE_Y_RE = /translateY\(\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(?:px)?\s*\)/i;
+const TRANSLATE_3D_RE = /translate3d\(\s*[^,]+,\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(?:px)?\s*,/i;
+const TRANSLATE_2D_RE = /translate\(\s*[^,]+,\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(?:px)?\s*\)/i;
+
+/// Fast deterministic key for coverClip keyframes without JSON.stringify allocation.
+function coverClipKey(frames: readonly Keyframe[]): string {
+  let out = "";
+  for (let i = 0; i < frames.length; i += 1) {
+    const frame = frames[i]!;
+    if (i > 0) out += "|";
+    out += `${frame.offset ?? ""}:${frame.clipPath ?? ""}`;
+  }
+  return out;
 }
 
 /// Where `nodes` lie in the view without any fold translate: offset parent's top plus their offsets
 /// (including any composited `style.transform` vertical translate used in place of `top`). All read
 /// before any write.
 function layoutTops(nodes: readonly HTMLElement[]): number[] {
-  const parents = new Map<Element | null, number>();
-  return nodes.map((node) => {
+  const len = nodes.length;
+  const out: number[] = [];
+  if (len === 0) return out;
+  // Common case: every mounted row shares one offsetParent (the thread), avoiding a Map allocation.
+  let hasFirst = false;
+  let firstParent: Element | null = null;
+  let firstTop = 0;
+  let parents: Map<Element | null, number> | undefined;
+  for (let i = 0; i < len; i += 1) {
+    const node = nodes[i]!;
     const parent = node.offsetParent;
-    let top = parents.get(parent);
-    if (top === undefined) {
-      top = parent ? parent.getBoundingClientRect().top + parent.clientTop : 0;
-      parents.set(parent, top);
+    let top: number | undefined;
+    if (!hasFirst) {
+      hasFirst = true;
+      firstParent = parent;
+      firstTop = parent ? parent.getBoundingClientRect().top + parent.clientTop : 0;
+      top = firstTop;
+    } else if (parent === firstParent) {
+      top = firstTop;
+    } else {
+      if (!parents) {
+        parents = new Map<Element | null, number>();
+        parents.set(firstParent, firstTop);
+      }
+      top = parents.get(parent);
+      if (top === undefined) {
+        top = parent ? parent.getBoundingClientRect().top + parent.clientTop : 0;
+        parents.set(parent, top);
+      }
     }
-    return top + node.offsetTop + inlineTranslateY(node);
-  });
+    out.push(top + node.offsetTop + inlineTranslateY(node));
+  }
+  return out;
 }
 
 /// What one fold row plays: its start offset `delta` and its animations.
@@ -927,22 +994,31 @@ export type WipeSpan = { from: number; to: number };
 
 /// The stretches a wipe's edge runs over: changed boxes, merged where they touch or overlap, clipped to the view (`top`, `bottom`), top to bottom. Unchanged rows between them are left out, since the edge crossing them changes nothing on screen; otherwise folds with distant changes played as 2-3 motions with stills between (fold fuzzer: 78 of 500 seeds). Never empty: with nothing in view, a 1 px run at the first box's start.
 export function wipeSpans(boxes: { top: number; height: number }[], top?: number, bottom?: number): WipeSpan[] {
-  const sorted = boxes
-    .map((box) => ({
-      from: top === undefined ? box.top : Math.max(top, box.top),
-      to: bottom === undefined ? box.top + box.height : Math.min(bottom, box.top + box.height),
-    }))
-    .filter((span) => span.to > span.from)
-    .sort((a, b) => a.from - b.from);
-  const spans: WipeSpan[] = [];
-  for (const span of sorted) {
-    const last = spans.at(-1);
-    if (last && span.from <= last.to + WIPE_SPAN_JOIN_PX) last.to = Math.max(last.to, span.to);
-    else spans.push({ ...span });
+  const sorted: WipeSpan[] = [];
+  let minTop = bottom ?? Number.POSITIVE_INFINITY;
+  for (let i = 0; i < boxes.length; i += 1) {
+    const box = boxes[i]!;
+    if (box.top < minTop) minTop = box.top;
+    const from = top === undefined ? box.top : Math.max(top, box.top);
+    const to = bottom === undefined ? box.top + box.height : Math.min(bottom, box.top + box.height);
+    if (to > from) sorted.push({ from, to });
   }
-  if (spans.length) return spans;
-  const at = Math.min(...boxes.map((box) => box.top), bottom ?? Infinity);
-  return [{ from: Number.isFinite(at) ? at : 0, to: (Number.isFinite(at) ? at : 0) + 1 }];
+  if (sorted.length === 0) {
+    const fallback = Number.isFinite(minTop) ? minTop : 0;
+    return [{ from: fallback, to: fallback + 1 }];
+  }
+  if (sorted.length > 1) sorted.sort((a, b) => a.from - b.from);
+  const spans: WipeSpan[] = [sorted[0]!];
+  for (let i = 1; i < sorted.length; i += 1) {
+    const span = sorted[i]!;
+    const last = spans[spans.length - 1]!;
+    if (span.from <= last.to + WIPE_SPAN_JOIN_PX) {
+      if (span.to > last.to) last.to = span.to;
+    } else {
+      spans.push(span);
+    }
+  }
+  return spans;
 }
 
 /// Rows closer than this join into one wipe stretch: a gap one frame's step crosses anyway.
@@ -950,26 +1026,35 @@ const WIPE_SPAN_JOIN_PX = 8;
 
 /// Edge position (px, in the view) after running `along` (0 to 1) of the spans' length.
 export function wipeEdge(spans: WipeSpan[], along: number, up = false): number {
-  const total = spans.reduce((sum, span) => sum + span.to - span.from, 0);
+  let total = 0;
+  for (let i = 0; i < spans.length; i += 1) total += spans[i]!.to - spans[i]!.from;
   let left = Math.min(1, Math.max(0, up ? 1 - along : along)) * total;
-  for (const span of spans) {
+  for (let i = 0; i < spans.length; i += 1) {
+    const span = spans[i]!;
     const length = span.to - span.from;
     if (left <= length) return span.from + left;
     left -= length;
   }
-  return spans.at(-1)!.to;
+  return spans[spans.length - 1]!.to;
 }
 
 /// How far along the spans (0 to 1) the edge reaches `y`; inverse of `wipeEdge`.
 export function wipeReach(spans: WipeSpan[], y: number, up = false): number {
-  const total = spans.reduce((sum, span) => sum + span.to - span.from, 0);
+  let total = 0;
   let before = 0;
-  for (const span of spans) {
-    if (y < span.to) {
-      before += Math.max(0, y - span.from);
-      break;
+  let reached = false;
+  for (let i = 0; i < spans.length; i += 1) {
+    const span = spans[i]!;
+    const len = span.to - span.from;
+    total += len;
+    if (!reached) {
+      if (y < span.to) {
+        if (y > span.from) before += y - span.from;
+        reached = true;
+      } else {
+        before += len;
+      }
     }
-    before += span.to - span.from;
   }
   const along = total > 0 ? Math.min(1, before / total) : 0;
   return up ? 1 - along : along;
@@ -994,13 +1079,22 @@ function playReplace(
   const settleMs = settle(thread).ms;
   const ms = look === "snapshot" ? settleMs : look === "sprout" ? SPROUT_TRAVEL_MS + SPROUT_FADE_MS : WIPE.ms;
   const edgeAt = curveProgress(WIPE.easing) ?? ((x: number) => x);
-  const was = new Map(capture.rows.filter((row) => !row.copy).map((row) => [row.id, row]));
-  const gone = capture.rows.filter((row) => row.copy);
+  const was = new Map<string, (typeof capture.rows)[number]>();
+  const gone: (typeof capture.rows)[number][] = [];
   /// The old frame: each element and the top it was drawn at (in the view, as `layoutTops`).
-  const old = new Map<HTMLElement, number>([
-    ...gone.map((row) => [row.copy!, row.top] as const),
-    ...[...was.values()].filter((row) => row.snapshot).map((row) => [row.snapshot!, row.top] as const),
-  ]);
+  const old = new Map<HTMLElement, number>();
+  for (let i = 0; i < capture.rows.length; i += 1) {
+    const row = capture.rows[i]!;
+    if (row.copy) {
+      gone.push(row);
+      old.set(row.copy, row.top);
+    } else {
+      was.set(row.id, row);
+    }
+  }
+  for (const row of was.values()) {
+    if (row.snapshot) old.set(row.snapshot, row.top);
+  }
   /// When the swap starts: first painted frame, `defer`'s hold after it, or a reader gesture.
   let startsAt: number | undefined;
   let hold = look === "defer" ? DEFER_MS : 0;
@@ -1056,10 +1150,15 @@ function playReplace(
       }
     }
     const tops = layoutTops(nodes);
-    const layers = [...old.keys()].filter((element) => fold.copies.has(element));
+    const layers: HTMLElement[] = [];
+    for (const element of old.keys()) {
+      if (fold.copies.has(element)) layers.push(element);
+    }
     const layerTops = layoutTops(layers);
-    const heights = nodes.map((node) => node.offsetHeight);
-    const layerHeights = layers.map((element) => element.offsetHeight);
+    const heights: number[] = [];
+    for (let i = 0; i < nodes.length; i += 1) heights.push(nodes[i]!.offsetHeight);
+    const layerHeights: number[] = [];
+    for (let i = 0; i < layers.length; i += 1) layerHeights.push(layers[i]!.offsetHeight);
     const view = scroller?.getBoundingClientRect();
     // Rows that change: added and moved ones. An unmoved kept row is identical in both frames, so its snapshot goes.
     const fresh: { node: HTMLElement; top: number; height: number }[] = [];
@@ -1139,14 +1238,13 @@ function playReplace(
             [[{ opacity: 0 }, { opacity: 1 }], { delay, duration: SPROUT_FADE_MS, easing: MOTION_EASE_OUT }],
           ]);
       } else
-        play(node, key, seen, () => [
-          [
-            Array.from({ length: WIPE_POINTS + 1 }, (_, step) => ({
-              clipPath: clipAt(true, top, height, edgeY(step, top, height)),
-            })),
-            { easing: "linear" },
-          ],
-        ]);
+        play(node, key, seen, () => {
+          const kf: Keyframe[] = [];
+          for (let step = 0; step <= WIPE_POINTS; step += 1) {
+            kf.push({ clipPath: clipAt(true, top, height, edgeY(step, top, height)) });
+          }
+          return [[kf, { easing: "linear" }]];
+        });
     }
     for (const { element, top, height, lands } of stale) {
       // An unseen row's old copy has no visible final state, so drop it now like a never-moved copy (`still`): `drop`, out of the thread and `fold.copies`. Left undrawn-animated it would hold full ink for the whole fold, then vanish in one frame. The edge was measured over every box, so in-view rows keep their run.
@@ -1168,22 +1266,23 @@ function playReplace(
           [[{ opacity: 1 }, { opacity: 0 }], { delay, duration: SPROUT_FADE_MS, easing: EASE_IN, fill: "both" }],
         ]);
       } else
-        play(element, key, seen, () => [
-          [
-            Array.from({ length: WIPE_POINTS + 1 }, (_, step) => {
-              const y = edgeY(step, top, height);
-              // On the last step the row is drawn in its new place and the old copy goes. A row landing where its copy is drawn, or wholly past the run's far end (out of view), is not drawn twice in view, so both copies go with the edge. Held whole to the last step, such a copy (14 px in view) vanished in one frame 60 ms after the edge stopped (wipe seed 193 on cmux#50751).
-              const drawnThere =
-                !lands ||
-                step === WIPE_POINTS ||
-                (Math.abs(lands.top - top) < 0.5 && Math.abs(lands.height - height) < 0.5) ||
-                (up ? lands.top + lands.height <= spans[0]!.from : lands.top >= spans.at(-1)!.to) ||
-                (up ? y <= lands.top : y >= lands.top + lands.height);
-              return { clipPath: drawnThere ? clipAt(false, top, height, y) : clipTop(0) };
-            }),
-            { easing: "linear", fill: "both" },
-          ],
-        ]);
+        play(element, key, seen, () => {
+          const kf: Keyframe[] = [];
+          const spanStart = spans[0]!.from;
+          const spanEnd = spans[spans.length - 1]!.to;
+          for (let step = 0; step <= WIPE_POINTS; step += 1) {
+            const y = edgeY(step, top, height);
+            // On the last step the row is drawn in its new place and the old copy goes. A row landing where its copy is drawn, or wholly past the run's far end (out of view), is not drawn twice in view, so both copies go with the edge. Held whole to the last step, such a copy (14 px in view) vanished in one frame 60 ms after the edge stopped (wipe seed 193 on cmux#50751).
+            const drawnThere =
+              !lands ||
+              step === WIPE_POINTS ||
+              (Math.abs(lands.top - top) < 0.5 && Math.abs(lands.height - height) < 0.5) ||
+              (up ? lands.top + lands.height <= spanStart : lands.top >= spanEnd) ||
+              (up ? y <= lands.top : y >= lands.top + lands.height);
+            kf.push({ clipPath: drawnThere ? clipAt(false, top, height, y) : clipTop(0) });
+          }
+          return [[kf, { easing: "linear", fill: "both" }]];
+        });
     }
   };
   pass();
@@ -1195,7 +1294,7 @@ function playReplace(
   const firstFrame = View?.requestAnimationFrame(() => {
     startsAt = now() + hold;
     // The clock starts with the first painted frame: every animation plays again on it.
-    for (const element of Array.from(played.keys())) drop(element);
+    for (const element of played.keys()) drop(element);
     pass();
     arm();
   });
@@ -1206,7 +1305,7 @@ function playReplace(
     if (toStart() <= 0) return;
     hold = 0;
     startsAt = now();
-    for (const element of Array.from(played.keys())) drop(element);
+    for (const element of played.keys()) drop(element);
     pass();
     arm();
   };
@@ -1388,10 +1487,20 @@ export function playTurnEnd(
   };
   // Rows the swap kept, by id; a row it took away left its copy, and its id may return as a new row
   // (the edits card), which comes in as one.
-  const was = new Map(capture.rows.filter((row) => !row.copy).map((row) => [row.id, row]));
-  const gone = capture.rows.filter((row) => row.copy);
-  const goneByCopy = new Map(gone.map((row) => [row.copy!, row]));
-  const crossed = new Set(gone.filter((row) => row.crosses).map((row) => row.id));
+  const was = new Map<string, (typeof capture.rows)[number]>();
+  const gone: (typeof capture.rows)[number][] = [];
+  const goneByCopy = new Map<HTMLElement, (typeof capture.rows)[number]>();
+  const crossed = new Set<string>();
+  for (let i = 0; i < capture.rows.length; i += 1) {
+    const row = capture.rows[i]!;
+    if (row.copy) {
+      gone.push(row);
+      goneByCopy.set(row.copy, row);
+      if (row.crosses) crossed.add(row.id);
+    } else {
+      was.set(row.id, row);
+    }
+  }
   const moving = new Map<HTMLElement, Moving>();
   const copyMoves = new Map<HTMLElement, Moving>();
   /// Where each row's or copy's motion on the current clock starts (a top in the view, as `tops`),
@@ -1418,7 +1527,16 @@ export function playTurnEnd(
               ? 0
               : Math.min(Math.abs(row.top - center), Math.abs(bottom - center));
           };
-          return [...was.values()].sort((a, b) => away(a) - away(b))[0];
+          let best: Drawn | undefined;
+          let bestDist = Number.POSITIVE_INFINITY;
+          for (const candidate of was.values()) {
+            const dist = away(candidate);
+            if (dist < bestDist) {
+              bestDist = dist;
+              best = candidate;
+            }
+          }
+          return best;
         })()
       : undefined;
   /// The subagent block's snapshots (`swap`), by row pictured; in before the rows, like the copies.
@@ -1539,18 +1657,39 @@ export function playTurnEnd(
           dropped.add(row.copy!);
           row.copy!.remove();
         }
-    const copies = gone.map((row) => row.copy!).filter((copy) => fold.copies.has(copy));
+    const copies: HTMLElement[] = [];
+    for (let i = 0; i < gone.length; i += 1) {
+      const copy = gone[i]!.copy!;
+      if (fold.copies.has(copy)) copies.push(copy);
+    }
     // The copies' drawn tops, with the rows' above: still the read phase, before anything plays.
-    for (const copy of copies) drawnTop.set(copy, copy.getBoundingClientRect().top);
+    for (let i = 0; i < copies.length; i += 1) {
+      const copy = copies[i]!;
+      drawnTop.set(copy, copy.getBoundingClientRect().top);
+    }
     const copyTops = layoutTops(copies);
     // Each box's height and paddings, read with the places (only while a copy shows): where text draws
     // (`coverClip`).
-    const boxes = copies.length ? [...nodes, ...copies].map(boxOf) : [];
     // Each row's and copy's height, read with the places: a height read between the `animate()` writes
     // forced a style pass per row (chat-render-pipeline R2). Translate, clip and opacity never change
     // height, so these are the loop's heights.
-    const heights = boxes.length ? boxes.slice(0, nodes.length).map((box) => box.height) : nodes.map(heightOf);
-    const copyHeights = boxes.length ? boxes.slice(nodes.length).map((box) => box.height) : copies.map(heightOf);
+    const boxes: ReturnType<typeof boxOf>[] = [];
+    const heights: number[] = [];
+    const copyHeights: number[] = [];
+    if (copies.length > 0) {
+      for (let i = 0; i < nodes.length; i += 1) {
+        const box = boxOf(nodes[i]!);
+        boxes.push(box);
+        heights.push(box.height);
+      }
+      for (let i = 0; i < copies.length; i += 1) {
+        const box = boxOf(copies[i]!);
+        boxes.push(box);
+        copyHeights.push(box.height);
+      }
+    } else {
+      for (let i = 0; i < nodes.length; i += 1) heights.push(heightOf(nodes[i]!));
+    }
     // The top of everything the swap changed: the highest row it took away (where drawn) or added
     // (where it lands). Rows whole above it aren't the turn's; the fold may carry them down as the work
     // folds away, never up (`risen`).
@@ -1643,16 +1782,19 @@ export function playTurnEnd(
         // never read back from what is drawn: that moved the reply's clip 8 px on the second frame and split
         // the fold around the lead (fade seed 74 on cmux#50751).
         const moveRuns = movesAt !== undefined && now() >= movesAt;
-        const drawn = [...moving.keys(), ...copyMoves.keys()].flatMap((node) => {
+        const drawn: Array<{ node: HTMLElement; top: number; opacity: number; shown: number | undefined }> = [];
+        const readDrawn = (node: HTMLElement) => {
           const top = laid.get(node);
-          if (top === undefined) return [];
+          if (top === undefined) return;
           const style = (View ?? window).getComputedStyle(node);
           const y = style.translate === "none" ? 0 : Number.parseFloat(style.translate.split(" ")[1] ?? "") || 0;
           const captured = moving.get(node)?.clip;
           const clip = captured ? (moveRuns ? clippedBottom(node) : captured) : 0;
           const shown = clip > 0 ? top + y + node.offsetHeight - clip : undefined;
-          return [{ node, top: top + y, opacity: Number.parseFloat(style.opacity), shown }];
-        });
+          drawn.push({ node, top: top + y, opacity: Number.parseFloat(style.opacity), shown });
+        };
+        for (const node of moving.keys()) readDrawn(node);
+        for (const node of copyMoves.keys()) readDrawn(node);
         for (const { node, top, opacity, shown } of drawn)
           starts.set(node, { top, opacity: Number.isFinite(opacity) ? opacity : undefined, shown });
         // The move's clock restarts from this pass, or where the exit ends if later.
@@ -1801,7 +1943,7 @@ export function playTurnEnd(
         endpoints && coverMotion === "jump"
           ? [endpoints[0], { ...endpoints[0], offset: 0.35 }, { ...endpoints[1], offset: 0.35 }, endpoints[1]]
           : endpoints;
-      next.covered = cover ? JSON.stringify(cover) : undefined;
+      next.covered = cover ? coverClipKey(cover) : undefined;
       const frames = keyframes();
       // One clip combines the bottom reveal with the stationary row cover: separate clip
       // animations replace each other and would reopen the bottom mid-move.
@@ -2123,7 +2265,11 @@ export function playTurnEnd(
       retainedCovers.set(node, { cover, animation });
     }
     for (const [snapshot, offset] of snapshotPlaces) snapshot.style.translate = `0 ${offset}px`;
-    const placedById = new Map(nodes.map((node, index) => [node.dataset.rowId!, { node, index }]));
+    const placedById = new Map<string, { node: HTMLElement; index: number }>();
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i]!;
+      placedById.set(node.dataset.rowId!, { node, index: i });
+    }
     // A snapshot whose row did not move (or is not drawn) pictures nothing that changes: drop it.
     for (const [id, snapshot] of snapshots) {
       const row = placedById.get(id)?.node;
@@ -2187,14 +2333,13 @@ export function playTurnEnd(
         below ? from + height - startTop(below.node, below.row.top) : 0,
       );
       const bottomTo = below ? Math.max(0, copyTops[order]! + end + height - tops[below.index]!) : 0;
-      const cropFrom = `inset(${topFrom}px -4096px ${Math.max(0, bottomFrom)}px -4096px)`;
-      const cropTo = `inset(${topTo}px -4096px ${bottomTo}px -4096px)`;
-      const crop = [topFrom, topTo, bottomFrom, bottomTo].some((value) => value >= 0.5)
-        ? `${cropFrom}|${cropTo}`
-        : undefined;
+      const hasCrop = topFrom >= 0.5 || topTo >= 0.5 || bottomFrom >= 0.5 || bottomTo >= 0.5;
+      const cropFrom = hasCrop ? `inset(${topFrom}px -4096px ${Math.max(0, bottomFrom)}px -4096px)` : undefined;
+      const cropTo = hasCrop ? `inset(${topTo}px -4096px ${bottomTo}px -4096px)` : undefined;
+      const crop = hasCrop ? `${cropFrom}|${cropTo}` : undefined;
       const box = boxes[nodes.length + order]!;
       const cover = coverClip({ from, to: copyTops[order]! + end, ...box }, paths, clippedBottomOf(copy));
-      const covered = cover ? JSON.stringify(cover) : undefined;
+      const covered = cover ? coverClipKey(cover) : undefined;
       // A copy drawn outside the view where its animation would start takes its final state at once: no ink,
       // no exit fade and no move. The row it pictures is gone from the new frame, so there is no other
       // place it could be drawn -- but neither place is in the view, and the "drawn in at least one
@@ -2270,10 +2415,14 @@ export function playTurnEnd(
       const first = gone[0]?.copy;
       const above = first ? boundaries.get(first)?.above : undefined;
       // The lowest row that stays with folded rows over it: the live line, the turn's last row, has none.
-      const below = gone
-        .map((row) => boundaries.get(row.copy!)?.below)
-        .filter((boundary) => boundary !== undefined)
-        .at(-1);
+      let below: Boundary | undefined;
+      for (let i = gone.length - 1; i >= 0; i -= 1) {
+        const candidate = boundaries.get(gone[i]!.copy!)?.below;
+        if (candidate !== undefined) {
+          below = candidate;
+          break;
+        }
+      }
       if (!first || !below || nodes.length === 0) return;
       const parentTop = tops[0]! - nodes[0]!.offsetTop - inlineTranslateY(nodes[0]!);
       // The line over the work was out of the window at turn end (long turn, read at its bottom): the
@@ -2292,7 +2441,7 @@ export function playTurnEnd(
       const top = Math.min(fromTop, toTop);
       const bottom = Math.max(fromBottom, toBottom);
       if (!(bottom - top > 1)) return;
-      const key = [fromTop, toTop, fromBottom, toBottom].map((value) => Math.round(value)).join(" ");
+      const key = `${Math.round(fromTop)} ${Math.round(toTop)} ${Math.round(fromBottom)} ${Math.round(toBottom)}`;
       if (card && card.key === key && !grew) return;
       if (!card) {
         const element = thread.ownerDocument.createElement("div");

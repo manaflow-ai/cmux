@@ -3,6 +3,7 @@
 // still state. Elements to point at carry `data-ui-pointer-target="<name>"`. Not used by the pane,
 // which installs the picker itself (mountModel.tsx).
 import React, { useLayoutEffect, useRef, type ReactNode } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import type { LabelDensity, LabelPlacement } from "./labelModel";
 
 /** The state to drive to: picking started; an element hovered (then keys pressed); or held after Inspect Element. */
@@ -23,7 +24,7 @@ export function UiPointerStage({ step, density, placement, children }: UiPointer
   useLayoutEffect(() => {
     let stop = () => {};
     let cancelled = false;
-    void import("./picker").then(({ installUiPointer }) => {
+    void loadUiPointer().then(({ installUiPointer }) => {
       if (cancelled) return;
       const doc = root.current?.ownerDocument ?? document;
       const picker = installUiPointer(doc, { post: () => {}, label: { density, placement } });
@@ -33,6 +34,7 @@ export function UiPointerStage({ step, density, placement, children }: UiPointer
       };
       const drive = () => {
         picker.stop();
+        if (isPageHidden(doc)) return;
         picker.start();
         if (step.kind === "hover") {
           const [x, y] = centre(step.target);
@@ -46,8 +48,13 @@ export function UiPointerStage({ step, density, placement, children }: UiPointer
       };
       drive();
       // A resized stage (the gallery's width switch) drives again, to the same state at the new size.
-      doc.defaultView?.addEventListener("resize", drive);
+      doc.defaultView?.addEventListener("resize", drive, { passive: true });
+      const stopVisibility = onPageVisibilityChange((hidden) => {
+        if (hidden) picker.stop();
+        else drive();
+      }, doc);
       stop = () => {
+        stopVisibility();
         doc.defaultView?.removeEventListener("resize", drive);
         picker.stop();
       };
@@ -59,3 +66,5 @@ export function UiPointerStage({ step, density, placement, children }: UiPointer
   }, [step, density, placement]);
   return <div ref={root}>{children}</div>;
 }
+
+const loadUiPointer = () => import("./picker");

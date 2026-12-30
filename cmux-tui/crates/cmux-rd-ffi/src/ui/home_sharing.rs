@@ -7,12 +7,11 @@
 //! - `homeSharing.sessionText` `{session?}` → Text (`MacScreenHomeView.sessionText`).
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use super::card::{Text, key, keyed};
-use super::{Answer, answer, args};
+use super::{Answer, RawArgs, answer, args};
 
-pub(crate) fn handle(name: &str, a: &Value) -> Answer {
+pub(crate) fn handle_raw(name: &str, a: RawArgs<'_>) -> Answer {
     Some(match name {
         "status" => args::<Sharing>(a).and_then(|s| answer(&status(&s))),
         "sessionText" => args::<Sharing>(a).and_then(|s| answer(&session_text(s.session.as_ref()))),

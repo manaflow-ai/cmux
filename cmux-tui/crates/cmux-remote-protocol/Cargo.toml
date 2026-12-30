@@ -20,7 +20,7 @@ schema = ["dep:schemars"]
 
 [dependencies]
 base64.workspace = true
-# A path dep, not `workspace = true`: relays/cloudflare-do builds this crate under its own workspace.
+# A path dep, not `workspace = true`: cmux-platform's relay Worker builds this crate under its own workspace.
 cmux-braid-class = { path = "../cmux-braid-class" }
 serde.workspace = true
 serde_json.workspace = true

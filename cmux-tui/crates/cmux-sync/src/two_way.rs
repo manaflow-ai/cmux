@@ -103,6 +103,36 @@ pub fn round(synced: &Tree, local: &Tree, remote: &Tree, content: &mut impl Cont
         out.synced.insert(path.to_owned(), hash.to_owned());
     }
     let decisions = three_tree::decide_tree(synced, local, remote);
+    if !decisions.values().any(|d| matches!(d, Decision::Conflict(_))) {
+        for (path, decision) in decisions {
+            match decision {
+                Decision::Nothing | Decision::Conflict(_) => {}
+                Decision::Push(Some(hash)) => {
+                    out.remote_ops.push(Op::Write { path: path.clone(), hash: hash.clone() });
+                    out.synced.insert(path, hash);
+                }
+                Decision::Push(None) => {
+                    out.synced.remove(&path);
+                    out.remote_ops.push(Op::Delete { path });
+                }
+                Decision::Apply(Some(hash)) => {
+                    out.local_ops.push(Op::Write { path: path.clone(), hash: hash.clone() });
+                    out.synced.insert(path, hash);
+                }
+                Decision::Apply(None) => {
+                    out.synced.remove(&path);
+                    out.local_ops.push(Op::Delete { path });
+                }
+                Decision::RecordSynced(Some(hash)) => {
+                    out.synced.insert(path, hash);
+                }
+                Decision::RecordSynced(None) => {
+                    out.synced.remove(&path);
+                }
+            }
+        }
+        return out;
+    }
     for (path, decision) in &decisions {
         match decision {
             Decision::Nothing => {}
@@ -205,59 +235,178 @@ impl std::fmt::Display for BadRevision {
 
 impl std::error::Error for BadRevision {}
 
+#[inline]
+fn usize_decimal_len(mut n: usize) -> usize {
+    let mut digits = 1usize;
+    while n >= 10 {
+        n /= 10;
+        digits += 1;
+    }
+    digits
+}
+
+#[inline]
+fn format_usize_buf(mut n: usize, buf: &mut [u8; 20]) -> &[u8] {
+    let mut pos = buf.len();
+    loop {
+        pos -= 1;
+        if let Some(slot) = buf.get_mut(pos) {
+            *slot = b'0'.saturating_add(u8::try_from(n % 10).unwrap_or(0));
+        }
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    buf.get(pos..).unwrap_or_default()
+}
+
+fn encode_tree(tree: &Tree) -> Vec<u8> {
+    let mut cap = REVISION_MAGIC.len();
+    for (path, hash) in tree {
+        cap += usize_decimal_len(path.len()) + 1 + path.len();
+        cap += usize_decimal_len(hash.len()) + 1 + hash.len();
+    }
+    let mut bytes = Vec::with_capacity(cap);
+    bytes.extend_from_slice(REVISION_MAGIC.as_bytes());
+    let mut num_buf = [0u8; 20];
+    for (path, hash) in tree {
+        for field in [path.as_str(), hash.as_str()] {
+            bytes.extend_from_slice(format_usize_buf(field.len(), &mut num_buf));
+            bytes.push(b':');
+            bytes.extend_from_slice(field.as_bytes());
+        }
+    }
+    bytes
+}
+
+#[inline]
+fn parse_decimal_len(bytes: &[u8]) -> Option<(usize, bool)> {
+    let (digits, has_plus) = match bytes.strip_prefix(b"+") {
+        Some(rest) if !rest.is_empty() => (rest, true),
+        _ => (bytes, false),
+    };
+    let &first = digits.first()?;
+    if !first.is_ascii_digit() {
+        return None;
+    }
+    let canonical = !has_plus && (digits.len() == 1 || first != b'0');
+    let mut val = usize::from(first.wrapping_sub(b'0'));
+    for &b in digits.get(1..).unwrap_or_default() {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        val = val.checked_mul(10)?.checked_add(usize::from(b.wrapping_sub(b'0')))?;
+    }
+    Some((val, canonical))
+}
+
+fn decode_tree_with_canonical(bytes: &[u8]) -> Result<(Tree, bool), BadRevision> {
+    let mut rest = bytes.strip_prefix(REVISION_MAGIC.as_bytes()).ok_or(BadRevision("magic"))?;
+    let mut canonical = true;
+    let mut next_field = |canonical: &mut bool| -> Result<Option<&str>, BadRevision> {
+        if rest.is_empty() {
+            return Ok(None);
+        }
+        let colon = rest.iter().position(|&b| b == b':').ok_or(BadRevision("length"))?;
+        let len_bytes = rest.get(..colon).ok_or(BadRevision("length"))?;
+        let (len, is_canonical) = parse_decimal_len(len_bytes).ok_or(BadRevision("length"))?;
+        if !is_canonical {
+            *canonical = false;
+        }
+        let start = colon + 1;
+        let end = start.checked_add(len).ok_or(BadRevision("truncated"))?;
+        let body = rest.get(start..end).ok_or(BadRevision("truncated"))?;
+        let text = std::str::from_utf8(body).map_err(|_| BadRevision("utf-8"))?;
+        rest = rest.get(end..).ok_or(BadRevision("truncated"))?;
+        Ok(Some(text))
+    };
+    let mut tree = Tree::new();
+    let mut last: Option<&str> = None;
+    while let Some(path) = next_field(&mut canonical)? {
+        let hash = next_field(&mut canonical)?.ok_or(BadRevision("path without hash"))?;
+        if last.is_some_and(|prev| prev >= path) {
+            return Err(BadRevision("paths out of order"));
+        }
+        last = Some(path);
+        tree.insert(path.to_owned(), hash.to_owned());
+    }
+    Ok((tree, canonical))
+}
+
 impl Revision {
     /// Canonical bytes: the magic line, then each path and hash length-prefixed, in path order, so
     /// any path (newlines included) round-trips and equal trees have equal bytes.
     pub fn encode(&self) -> Vec<u8> {
-        let mut bytes = REVISION_MAGIC.as_bytes().to_vec();
-        for (path, hash) in &self.tree {
-            for field in [path, hash] {
-                bytes.extend_from_slice(field.len().to_string().as_bytes());
-                bytes.push(b':');
-                bytes.extend_from_slice(field.as_bytes());
-            }
-        }
-        bytes
+        encode_tree(&self.tree)
     }
 
     /// Reads canonical bytes back.
     pub fn decode(bytes: &[u8]) -> Result<Self, BadRevision> {
-        let mut rest = bytes.strip_prefix(REVISION_MAGIC.as_bytes()).ok_or(BadRevision("magic"))?;
-        let mut field = || -> Result<Option<String>, BadRevision> {
-            if rest.is_empty() {
-                return Ok(None);
-            }
-            let colon = rest.iter().position(|&b| b == b':').ok_or(BadRevision("length"))?;
-            let len: usize = std::str::from_utf8(rest.get(..colon).ok_or(BadRevision("length"))?)
-                .ok()
-                .and_then(|s| s.parse().ok())
-                .ok_or(BadRevision("length"))?;
-            let body = rest.get(colon + 1..colon + 1 + len).ok_or(BadRevision("truncated"))?;
-            let text = String::from_utf8(body.to_vec()).map_err(|_| BadRevision("utf-8"))?;
-            rest = rest.get(colon + 1 + len..).ok_or(BadRevision("truncated"))?;
-            Ok(Some(text))
-        };
-        let mut tree = Tree::new();
-        let mut last: Option<String> = None;
-        while let Some(path) = field()? {
-            let hash = field()?.ok_or(BadRevision("path without hash"))?;
-            if last.as_ref().is_some_and(|last| *last >= path) {
-                return Err(BadRevision("paths out of order"));
-            }
-            last = Some(path.clone());
-            tree.insert(path, hash);
-        }
+        let (tree, _) = decode_tree_with_canonical(bytes)?;
         Ok(Self { tree })
     }
 
     /// The revision's id: the SHA-256 of its canonical bytes, hex.
     pub fn id(&self) -> String {
-        hex(&Sha256::digest(self.encode()))
+        let mut hasher = Sha256::new();
+        let mut buf = [0u8; 1024];
+        let mut filled = 0usize;
+        let flush = |hasher: &mut Sha256, buf: &[u8; 1024], filled: &mut usize| {
+            if *filled > 0 {
+                if let Some(slice) = buf.get(..*filled) {
+                    hasher.update(slice);
+                }
+                *filled = 0;
+            }
+        };
+        let write = |hasher: &mut Sha256, buf: &mut [u8; 1024], filled: &mut usize, data: &[u8]| {
+            if data.len() > buf.len().saturating_sub(*filled) {
+                flush(hasher, buf, filled);
+                if data.len() >= buf.len() {
+                    hasher.update(data);
+                    return;
+                }
+            }
+            let end = filled.saturating_add(data.len());
+            if let Some(dst) = buf.get_mut(*filled..end) {
+                dst.copy_from_slice(data);
+                *filled = end;
+            } else {
+                hasher.update(data);
+            }
+        };
+        write(&mut hasher, &mut buf, &mut filled, REVISION_MAGIC.as_bytes());
+        let mut num_buf = [0u8; 20];
+        for (path, hash) in &self.tree {
+            for field in [path.as_str(), hash.as_str()] {
+                write(
+                    &mut hasher,
+                    &mut buf,
+                    &mut filled,
+                    format_usize_buf(field.len(), &mut num_buf),
+                );
+                write(&mut hasher, &mut buf, &mut filled, b":");
+                write(&mut hasher, &mut buf, &mut filled, field.as_bytes());
+            }
+        }
+        flush(&mut hasher, &buf, &mut filled);
+        hex(&hasher.finalize())
     }
 }
 
+#[inline]
+const fn nibble_hex(n: u8) -> u8 {
+    if n < 10 { b'0' + n } else { b'a' + (n - 10) }
+}
+
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    let mut out = Vec::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(nibble_hex(b >> 4));
+        out.push(nibble_hex(b & 0x0f));
+    }
+    String::from_utf8(out).unwrap_or_default()
 }
 
 /// Where synced revisions live: content-addressed blobs plus one head per folder pair. Both sides
@@ -275,19 +424,21 @@ pub trait Store {
 pub fn load(store: &impl Store, pair: &str) -> Result<Tree, BadRevision> {
     let Some(id) = store.head(pair) else { return Ok(Tree::new()) };
     let bytes = store.get(&id).ok_or(BadRevision("head names a missing revision"))?;
-    let revision = Revision::decode(&bytes)?;
-    if revision.id() != id {
+    let (tree, canonical) = decode_tree_with_canonical(&bytes)?;
+    let actual_id =
+        if canonical { hex(&Sha256::digest(&bytes)) } else { Revision { tree: tree.clone() }.id() };
+    if actual_id != id {
         return Err(BadRevision("revision does not hash to its id"));
     }
-    Ok(revision.tree)
+    Ok(tree)
 }
 
 /// Records `tree` as the pair's synced revision: the revision first, then the head, so a crash in
 /// between leaves the old head pointing at a whole revision. Returns the id.
 pub fn commit(store: &mut impl Store, pair: &str, tree: &Tree) -> String {
-    let revision = Revision { tree: tree.clone() };
-    let id = revision.id();
-    store.put(&id, revision.encode());
+    let bytes = encode_tree(tree);
+    let id = hex(&Sha256::digest(&bytes));
+    store.put(&id, bytes);
     store.set_head(pair, &id);
     id
 }
@@ -311,5 +462,105 @@ impl Store for MemStore {
     }
     fn set_head(&mut self, pair: &str, id: &str) {
         self.heads.insert(pair.to_owned(), id.to_owned());
+    }
+}
+
+#[cfg(test)]
+mod decimal_len_tests {
+    use super::*;
+
+    #[test]
+    fn parse_decimal_len_matches_usize_from_str_and_canonical_flag() {
+        for raw in [
+            b"".as_slice(),
+            b"+",
+            b"0",
+            b"00",
+            b"05",
+            b"+5",
+            b"42",
+            b"123456",
+            b"-1",
+            b"12a",
+            b"999999999999999999999999999999",
+        ] {
+            let expected = std::str::from_utf8(raw).ok().and_then(|s| s.parse::<usize>().ok());
+            let expected_canon =
+                raw == b"0" || raw.first().is_some_and(|b| (b'1'..=b'9').contains(b));
+            let got = parse_decimal_len(raw);
+            assert_eq!(got.map(|(v, _)| v), expected, "value mismatch for {raw:?}");
+            if let Some((_, canon)) = got {
+                assert_eq!(canon, expected_canon, "canonical mismatch for {raw:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn revision_id_matches_sha256_of_encode_across_buffer_boundaries() {
+        let check = |label: &str, tree: Tree| {
+            let rev = Revision { tree };
+            let encoded = rev.encode();
+            let digest = Sha256::digest(&encoded);
+            let mut expected = String::with_capacity(64);
+            for byte in digest {
+                use std::fmt::Write as _;
+                let _ = write!(&mut expected, "{byte:02x}");
+            }
+            assert_eq!(
+                rev.id(),
+                expected,
+                "Revision::id() mismatch for {label} (encoded len {})",
+                encoded.len()
+            );
+        };
+
+        // 1. Empty tree
+        check("empty", BTreeMap::new());
+
+        // 2. Exact 1024-byte buffer fill (and +/- 1 byte boundaries)
+        for target_len in [1023usize, 1024, 1025] {
+            let mut hash_len = None;
+            for digits in [3usize, 4] {
+                let candidate = target_len
+                    .saturating_sub(REVISION_MAGIC.len())
+                    .saturating_sub(3) // "1:a"
+                    .saturating_sub(digits + 1); // "<digits>:"
+                if usize_decimal_len(candidate) == digits {
+                    hash_len = Some(candidate);
+                    break;
+                }
+            }
+            let hlen = hash_len.expect("solvable target encoded length");
+            let mut tree = BTreeMap::new();
+            tree.insert("a".to_owned(), "z".repeat(hlen));
+            let rev = Revision { tree: tree.clone() };
+            assert_eq!(rev.encode().len(), target_len);
+            check(&format!("exact_{target_len}"), tree);
+        }
+
+        // 3. Multiple buffer flushes across many entries
+        let mut multi = BTreeMap::new();
+        for i in 0..64 {
+            multi.insert(
+                format!("dir/sub/file_{i:03}.txt"),
+                format!("hash-{i:03}-{}", "a".repeat(48)),
+            );
+        }
+        check("multi_flush", multi);
+
+        // 4. Single fields larger than 1024 bytes (both path and hash)
+        let mut large_hash = BTreeMap::new();
+        large_hash.insert("big.bin".to_owned(), "h".repeat(2500));
+        check("large_hash", large_hash);
+
+        let mut large_path = BTreeMap::new();
+        large_path.insert("p".repeat(1500), "short".to_owned());
+        check("large_path", large_path);
+
+        let mut large_both = BTreeMap::new();
+        large_both.insert("a".repeat(20), "prefix".to_owned());
+        large_both.insert("q".repeat(1400), "x".repeat(2300));
+        large_both.insert("z".repeat(10), "suffix".to_owned());
+        check("large_both", large_both);
     }
 }

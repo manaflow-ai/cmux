@@ -30,13 +30,13 @@ extension PageInfoController {
             showCertificate(site: site)
         case .siteSettings:
             guard let origin = site.origin, let store, let provider else { return }
-            close()
+            close(restoreFocus: false)
             windows.showSiteSettings(origin: origin, site: site, store: store, provider: provider, send: { [weak self] in self?.send($0) })
         case .manageSiteData:
             guard let provider else { return }
             // Managing the site's data can change its counts: the next opening waits for the engine.
             siteDataMemory.forget(site)
-            close()
+            close(restoreFocus: false)
             windows.showSiteData(site: site, provider: provider, send: { [weak self] in self?.send($0) })
         case .deleteSiteData(let domain):
             guard let provider else { return }
@@ -59,7 +59,7 @@ extension PageInfoController {
             }
         case .aboutThisPage:
             guard let url = model.aboutThisPageURL ?? PageInfoModel.aboutURL(for: site) else { return }
-            close()
+            close(restoreFocus: false)
             tab.delegate?.browserTab(tab, didRequest: .openURL(url, .foregroundTab))
         case .reenableCertificateWarnings:
             guard let revoking = tab as? any BrowserCertificateWarningRevoking else { return }
@@ -79,14 +79,14 @@ extension PageInfoController {
     /// one whose automatic downloads were blocked), from outside the bubble.
     public func showSiteSettings(origin: String) {
         guard !isRetired, let store, let provider, let url = URL(string: origin) else { return }
-        close()
+        close(restoreFocus: false)
         let site = PageInfoSite(url: url, security: url.scheme == "https" ? .secure : .insecure)
         windows.showSiteSettings(origin: origin, site: site, store: store, provider: provider, send: { [weak self] in self?.send($0) })
     }
 
     private func showCertificate(site: PageInfoSite) {
         guard let provider else { return }
-        close()
+        close(restoreFocus: false)
         let failure = provider.pageInfoActivity.failedCertificateReason
         certificateTask?.cancel()
         // task-owner: the certificate viewer request; retirement cancels it and prevents late presentation
@@ -106,7 +106,7 @@ extension PageInfoController {
         observation = ObservationLoop { [weak self] in
             guard let self, let tab = self.tab else { return }
             if tab.state.url != self.openedURL {
-                Task { @MainActor [weak self] in self?.close() }
+                Task { @MainActor [weak self] in self?.close(restoreFocus: false) }
                 return
             }
             self.refreshPermissions()

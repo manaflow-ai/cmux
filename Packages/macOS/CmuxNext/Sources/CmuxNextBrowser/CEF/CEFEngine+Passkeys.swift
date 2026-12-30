@@ -1,4 +1,5 @@
-import Foundation
+public import CmuxNextCompat
+import Foundation; public import CmuxNextWakeups
 
 /// The Passwords page's passkey section (plans/cmux-next/passwords.md 1.4): the fork's
 /// `cmux_profile_passkeys_list` and `cmux_profile_passkey_delete` (API 18) through the shim.

@@ -122,26 +122,50 @@ type Schema = {
 
 const document = exported as unknown as Schema;
 
+const visibleRows: SchemaRow[] = [];
+const visibleRowsByKey = new Map<string, SchemaRow>();
+const allHostRowsByKey = new Map<string, SchemaRow>();
+const rowsBySectionMap = new Map<string, SchemaRow[]>();
+
+for (let i = 0; i < document.rows.length; i += 1) {
+  const row = document.rows[i]!;
+  allHostRowsByKey.set(row.key, row);
+  if (!row.page_hidden && row.consumers.includes("cmux-next")) {
+    visibleRows.push(row);
+    visibleRowsByKey.set(row.key, row);
+    let bucket = rowsBySectionMap.get(row.section);
+    if (!bucket) {
+      bucket = [];
+      rowsBySectionMap.set(row.section, bucket);
+    }
+    bucket.push(row);
+  }
+}
+
 /** The page's schema: only keys cmux-next reads and that are not page-hidden. Keys only
  * cmux-browser reads stay valid and documented in the export, but this page shows no control that
  * changes nothing here; page-hidden keys (raw workspace ids) are edited elsewhere. */
 export const schema: Schema = {
   ...document,
-  rows: document.rows.filter((row) => row.consumers.includes("cmux-next") && !row.page_hidden),
+  rows: visibleRows,
 };
 
 export const sections: SchemaSection[] = schema.sections;
 
-export const rowsByKey: ReadonlyMap<string, SchemaRow> = new Map(schema.rows.map((row) => [row.key, row]));
+const sectionIds = new Set<string>();
+for (let i = 0; i < sections.length; i += 1) sectionIds.add(sections[i]!.id);
+
+export const rowsByKey: ReadonlyMap<string, SchemaRow> = visibleRowsByKey;
 
 /** Every row the host accepts a write for, page-hidden ones too (a card writes those itself, as the
  * customize checklist writes `customize.checklist.done`); the mock host validates against it. */
-export const hostRowsByKey: ReadonlyMap<string, SchemaRow> = new Map(document.rows.map((row) => [row.key, row]));
+export const hostRowsByKey: ReadonlyMap<string, SchemaRow> = allHostRowsByKey;
 
 export function rowsInSection(section: string): SchemaRow[] {
-  return schema.rows.filter((row) => row.section === section);
+  const rows = rowsBySectionMap.get(section);
+  return rows ? rows.slice() : [];
 }
 
 export function isSection(id: string | undefined): id is string {
-  return id !== undefined && sections.some((section) => section.id === id);
+  return id !== undefined && sectionIds.has(id);
 }

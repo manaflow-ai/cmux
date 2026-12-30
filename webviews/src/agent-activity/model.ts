@@ -165,6 +165,19 @@ export function listOrder(a: ActivitySession, b: ActivitySession): number {
   return a.id.localeCompare(b.id);
 }
 
+const EMPTY_SESSIONS: readonly ActivitySession[] = [];
+const sortedSessionsCache = new WeakMap<readonly ActivitySession[], readonly ActivitySession[]>();
+
+function sortedMachineSessions(list: readonly ActivitySession[] | undefined): readonly ActivitySession[] {
+  if (!list || list.length === 0) return EMPTY_SESSIONS;
+  let sorted = sortedSessionsCache.get(list);
+  if (!sorted) {
+    sorted = list.length <= 1 ? list : list.slice().sort(listOrder);
+    sortedSessionsCache.set(list, sorted);
+  }
+  return sorted;
+}
+
 let lastGroups:
   | {
       sessionsByMachine: ActivityState["sessionsByMachine"];
@@ -204,18 +217,39 @@ export function groups(state: ActivityState): ActivityGroup[] {
 
 function projectGroups(state: ActivityState): ActivityGroup[] {
   const needle = normalizeFilter(state.filter);
-  const machines = new Set([...Object.keys(state.sessionsByMachine), ...Object.keys(state.connections)]);
-  return [...machines]
-    .sort((a, b) => {
+  const machineIds: string[] = [];
+  for (const id in state.sessionsByMachine) machineIds.push(id);
+  for (const id in state.connections) {
+    if (!(id in state.sessionsByMachine)) machineIds.push(id);
+  }
+  if (machineIds.length > 1) {
+    machineIds.sort((a, b) => {
       if ((a === "local") !== (b === "local")) return a === "local" ? -1 : 1;
       return (state.machineNames[a] ?? a).localeCompare(state.machineNames[b] ?? b);
-    })
-    .map((id) => ({
+    });
+  }
+  const out: ActivityGroup[] = [];
+  for (let i = 0; i < machineIds.length; i += 1) {
+    const id = machineIds[i]!;
+    const sorted = sortedMachineSessions(state.sessionsByMachine[id]);
+    let sessions: ActivitySession[];
+    if (needle === "") {
+      sessions = sorted.slice();
+    } else {
+      sessions = [];
+      for (let j = 0; j < sorted.length; j += 1) {
+        const s = sorted[j]!;
+        if (matchesNeedle(s, needle)) sessions.push(s);
+      }
+    }
+    out.push({
       id,
       name: state.machineNames[id] ?? (id === "local" ? state.strings.thisMac : id),
       connection: state.connections[id] ?? "connected",
-      sessions: (state.sessionsByMachine[id] ?? []).filter((s) => matchesNeedle(s, needle)).sort(listOrder),
-    }));
+      sessions,
+    });
+  }
+  return out;
 }
 
 const sessionIndexCache = new WeakMap<ActivityState["sessionsByMachine"], Map<string, ActivitySession>>();
@@ -281,6 +315,17 @@ export function frameEvents(events: readonly ActivityEvent[]): ActivityEvent[] {
     frameEventsCache.set(events, cached);
   }
   return cached;
+}
+
+/** The newest event carrying a displayable screenshot, without allocating a filtered frames array. */
+export function latestFrameEvent(events: readonly ActivityEvent[]): ActivityEvent | undefined {
+  const cached = frameEventsCache.get(events);
+  if (cached) return cached.length > 0 ? cached[cached.length - 1] : undefined;
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i]!;
+    if (displayFrame(event) !== undefined) return event;
+  }
+  return undefined;
 }
 
 /** Index of the latest frame with `frame.seq <= seq`, or -1 when none exists. */
@@ -477,14 +522,23 @@ export function reduceActivity(state: ActivityState, action: any): ActivityState
       ...state.sessionsByMachine,
       [action.machine]: action.sessions,
     };
-    const selected =
-      state.selectedSessionID && sessionIndex(sessionsByMachine).has(state.selectedSessionID)
-        ? state.selectedSessionID
-        : groups({
-            ...state,
-            sessionsByMachine,
-            selectedSessionID: undefined,
-          }).flatMap((g) => g.sessions)[0]?.id;
+    let selected: string | undefined;
+    if (state.selectedSessionID && sessionIndex(sessionsByMachine).has(state.selectedSessionID)) {
+      selected = state.selectedSessionID;
+    } else {
+      const nextGroups = groups({
+        ...state,
+        sessionsByMachine,
+        selectedSessionID: undefined,
+      });
+      for (let i = 0; i < nextGroups.length; i += 1) {
+        const first = nextGroups[i]!.sessions[0];
+        if (first) {
+          selected = first.id;
+          break;
+        }
+      }
+    }
     next = {
       ...state,
       sessionsByMachine,

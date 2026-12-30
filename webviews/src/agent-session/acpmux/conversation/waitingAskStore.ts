@@ -23,46 +23,90 @@ export const askKey = (row: AcpmuxRow) => `${row.at}\u0000${row.nextStep?.ask.qu
 /// The dismissals as this page last read or wrote them: a page without local storage (or one that
 /// refuses a write) keeps them here, so a second dismissal never brings the first back.
 let memory: Stored | undefined;
+const EMPTY_DISMISSED: ReadonlySet<string> = new Set();
+const dismissedSets = new Map<string, ReadonlySet<string>>();
 
-function read(): Stored {
-  if (memory) return { ...memory };
+function loadMemory(): Stored {
+  if (memory) return memory;
   try {
     const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? "{}");
     memory = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Stored) : {};
   } catch {
     memory = {};
   }
-  return { ...memory };
+  return memory;
 }
 
 /// The cards the person dismissed in chat `sessionId`.
 export function dismissedAsks(sessionId: string | undefined): ReadonlySet<string> {
-  if (!sessionId) return new Set();
-  const keys = read()[sessionId];
-  return new Set(Array.isArray(keys) ? keys.filter((key) => typeof key === "string") : []);
+  if (!sessionId) return EMPTY_DISMISSED;
+  const cached = dismissedSets.get(sessionId);
+  if (cached) return cached;
+  const keys = loadMemory()[sessionId];
+  if (!Array.isArray(keys) || keys.length === 0) return EMPTY_DISMISSED;
+  let set: Set<string> | undefined;
+  for (let i = 0; i < keys.length; i += 1) {
+    const key = keys[i];
+    if (typeof key === "string") {
+      if (!set) set = new Set();
+      set.add(key);
+    }
+  }
+  if (!set) return EMPTY_DISMISSED;
+  dismissedSets.set(sessionId, set);
+  return set;
 }
 
 /// Records the dismissal of card `key` in chat `sessionId`; returns the chat's dismissed cards now.
 export function dismissAsk(sessionId: string | undefined, key: string): ReadonlySet<string> {
   if (!sessionId) return new Set([key]);
-  const stored = read();
-  const keys = [...(stored[sessionId] ?? []).filter((kept) => kept !== key), key].slice(-DISMISSED_CAP);
+  const stored = loadMemory();
+  const prev = stored[sessionId];
+  const kept: string[] = [];
+  if (Array.isArray(prev)) {
+    for (let i = 0; i < prev.length; i += 1) {
+      const entry = prev[i]!;
+      if (entry !== key) kept.push(entry);
+    }
+  }
+  kept.push(key);
+  const keys = kept.length > DISMISSED_CAP ? kept.slice(kept.length - DISMISSED_CAP) : kept;
   delete stored[sessionId];
-  const chats = Object.entries(stored).slice(-(CHATS_CAP - 1));
-  memory = Object.fromEntries([...chats, [sessionId, keys]]);
+  const chatIds = Object.keys(stored);
+  if (chatIds.length > CHATS_CAP - 1) {
+    const excess = chatIds.length - (CHATS_CAP - 1);
+    for (let i = 0; i < excess; i += 1) {
+      const stale = chatIds[i]!;
+      delete stored[stale];
+      dismissedSets.delete(stale);
+    }
+  }
+  stored[sessionId] = keys;
+  const nextSet: ReadonlySet<string> = new Set(keys);
+  dismissedSets.set(sessionId, nextSet);
   try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(memory));
+    const store = globalThis.localStorage;
+    const raw = JSON.stringify(stored);
+    if (store && store.getItem(STORAGE_KEY) !== raw) store.setItem(STORAGE_KEY, raw);
   } catch {
     // A full or blocked store keeps the dismissal for this page only.
   }
-  return new Set(keys);
+  return nextSet;
 }
 
 /// `asks` without the ones the person dismissed; the same list when none was.
 export function shownAsks(asks: readonly AcpmuxRow[], dismissed: ReadonlySet<string>): readonly AcpmuxRow[] {
   if (!dismissed.size) return asks;
-  const shown = asks.filter((row) => !dismissed.has(askKey(row)));
-  return shown.length === asks.length ? asks : shown;
+  let shown: AcpmuxRow[] | undefined;
+  for (let i = 0; i < asks.length; i += 1) {
+    const row = asks[i]!;
+    if (dismissed.has(askKey(row))) {
+      if (!shown) shown = asks.slice(0, i);
+    } else if (shown) {
+      shown.push(row);
+    }
+  }
+  return shown ?? asks;
 }
 
 /// Which card an answer was for. With several questions waiting, "Yes" clicked on an older card
@@ -79,35 +123,65 @@ const CLAIMS_CAP = 100;
 export const CLAIM_SLACK_MS = 60_000;
 
 let claims: AnswerClaim[] | undefined;
+let claimsByKey: Map<string, AnswerClaim> | undefined;
 
 function readClaims(): AnswerClaim[] {
   if (claims) return claims;
+  const loaded: AnswerClaim[] = [];
+  const index = new Map<string, AnswerClaim>();
   try {
     const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(CLAIMS_KEY) ?? "[]");
-    claims = Array.isArray(parsed)
-      ? parsed.filter(
-          (c): c is AnswerClaim =>
-            !!c && typeof c.key === "string" && typeof c.text === "string" && typeof c.at === "number",
-        )
-      : [];
+    if (Array.isArray(parsed)) {
+      for (let i = 0; i < parsed.length; i += 1) {
+        const entry = parsed[i] as Partial<AnswerClaim> | null | undefined;
+        if (entry && typeof entry.key === "string" && typeof entry.text === "string" && typeof entry.at === "number") {
+          const claim = entry as AnswerClaim;
+          loaded.push(claim);
+          index.set(claim.key, claim);
+        }
+      }
+    }
   } catch {
-    claims = [];
+    // Malformed or blocked storage starts empty.
   }
-  return claims;
+  claims = loaded;
+  claimsByKey = index;
+  return loaded;
 }
 
 /// The claim of card `key`, if an answer was sent from it.
 export function answerClaim(key: string): AnswerClaim | undefined {
-  const all = readClaims();
-  for (let index = all.length - 1; index >= 0; index -= 1) if (all[index]!.key === key) return all[index];
-  return undefined;
+  readClaims();
+  return claimsByKey!.get(key);
 }
 
 /// Records that `text` was sent as the answer to card `key`, now.
 export function claimAnswer(key: string, text: string, at = Date.now()): void {
-  claims = [...readClaims().filter((c) => c.key !== key), { key, text, at }].slice(-CLAIMS_CAP);
+  const list = readClaims();
+  const index = claimsByKey!;
+  if (index.has(key)) {
+    let write = 0;
+    for (let i = 0; i < list.length; i += 1) {
+      const entry = list[i]!;
+      if (entry.key !== key) list[write++] = entry;
+    }
+    list.length = write;
+  }
+  const nextClaim: AnswerClaim = { key, text, at };
+  list.push(nextClaim);
+  index.set(key, nextClaim);
+  if (list.length > CLAIMS_CAP) {
+    const excess = list.length - CLAIMS_CAP;
+    for (let i = 0; i < excess; i += 1) {
+      const evicted = list[i]!;
+      if (index.get(evicted.key) === evicted) index.delete(evicted.key);
+    }
+    list.splice(0, excess);
+  }
   try {
-    globalThis.localStorage?.setItem(CLAIMS_KEY, JSON.stringify(claims));
+    const store = globalThis.localStorage;
+    const raw = JSON.stringify(list);
+    if (store && store.getItem(CLAIMS_KEY) !== raw) store.setItem(CLAIMS_KEY, raw);
   } catch {
     // A full or blocked store keeps the claim for this page only.
   }
@@ -116,7 +190,9 @@ export function claimAnswer(key: string, text: string, at = Date.now()): void {
 /// Forgets the claims and dismissals read so far, and the answers given (tests, a storage swap).
 export function resetAnswerClaims(): void {
   claims = undefined;
+  claimsByKey = undefined;
   memory = undefined;
+  dismissedSets.clear();
   answerStates.clear();
   answered = new Set();
 }
@@ -126,8 +202,10 @@ export function resetAnswerClaims(): void {
 /// row behind a running turn). Undefined for any other prompt. Read from the claims, so a reload
 /// still reads it. Leo, 2026-11-17, on the queue row that showed "> Claude Code: [physical] Plug
 /// your iPhone...": "after i click the behaviour is very weird".
+const QUOTE_LEAD_RE = /^\s{0,3}>/;
+
 export function claimedReply(prompt: string): string | undefined {
-  if (!/^\s{0,3}>/.test(prompt)) return undefined;
+  if (!QUOTE_LEAD_RE.test(prompt)) return undefined;
   const all = readClaims();
   for (let index = all.length - 1; index >= 0; index -= 1) {
     const { key, text } = all[index]!;
@@ -145,7 +223,9 @@ export function claimedReply(prompt: string): string | undefined {
 export type AnswerState = { sending?: string; sent?: string; failed?: boolean; typed?: string };
 const answerStates = new Map<string, AnswerState>();
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 const keyedListeners = new Map<string, Set<() => void>>();
+const keyedSnapshots = new Map<string, (() => void)[]>();
 const IDLE: AnswerState = {};
 
 export const answerState = (key: string): AnswerState => answerStates.get(key) ?? IDLE;
@@ -165,33 +245,61 @@ export function setAnswerState(key: string, state: AnswerState): void {
   else answerStates.set(key, state);
   // Only this key can change membership. Keep the existing snapshot and avoid walking
   // retained answers when a send settles or a failed answer's draft changes.
-  if (answered.has(key) !== (givenAnswer(answerState(key)) !== undefined)) {
-    const keys = [...answerStates].filter(([, kept]) => givenAnswer(kept) !== undefined).map(([kept]) => kept);
-    answered = new Set(keys);
+  const nowAnswered = givenAnswer(answerState(key)) !== undefined;
+  if (answered.has(key) !== nowAnswered) {
+    const next = new Set(answered);
+    if (nowAnswered) next.add(key);
+    else next.delete(key);
+    answered = next;
   }
   const keyed = keyedListeners.get(key);
-  if (keyed) for (const listener of keyed) listener();
-  for (const listener of listeners) listener();
+  if (keyed && keyed.size > 0) {
+    let ksnap = keyedSnapshots.get(key);
+    if (!ksnap) {
+      ksnap = [];
+      for (const listener of keyed) ksnap.push(listener);
+      keyedSnapshots.set(key, ksnap);
+    }
+    for (let i = 0; i < ksnap.length; i += 1) ksnap[i]!();
+  }
+  if (listeners.size > 0) {
+    if (listenersSnapshot === null) {
+      const snap: (() => void)[] = [];
+      for (const listener of listeners) snap.push(listener);
+      listenersSnapshot = snap;
+    }
+    const snap = listenersSnapshot;
+    for (let i = 0; i < snap.length; i += 1) snap[i]!();
+  }
 }
 
 /// `dismissed` with the cards answered from this page: what the pinned asks and the hat leave out.
 export function withAnswered(dismissed: ReadonlySet<string>, given: ReadonlySet<string>): ReadonlySet<string> {
   if (!given.size) return dismissed;
   if (!dismissed.size) return given;
-  return new Set([...dismissed, ...given]);
+  const merged = new Set(dismissed);
+  for (const key of given) merged.add(key);
+  return merged;
 }
 
 /// With a key, only that answer's changes wake the listener; without one, every update does.
 export function subscribeAnswers(listener: () => void, key?: string): () => void {
   if (key === undefined) {
     listeners.add(listener);
-    return () => listeners.delete(listener);
+    listenersSnapshot = null;
+    return () => {
+      if (listeners.delete(listener)) listenersSnapshot = null;
+    };
   }
-  const keyed = keyedListeners.get(key) ?? new Set<() => void>();
-  keyedListeners.set(key, keyed);
+  let keyed = keyedListeners.get(key);
+  if (!keyed) {
+    keyed = new Set<() => void>();
+    keyedListeners.set(key, keyed);
+  }
   keyed.add(listener);
+  keyedSnapshots.delete(key);
   return () => {
-    keyed.delete(listener);
+    if (keyed.delete(listener)) keyedSnapshots.delete(key);
     if (keyed.size === 0 && keyedListeners.get(key) === keyed) keyedListeners.delete(key);
   };
 }

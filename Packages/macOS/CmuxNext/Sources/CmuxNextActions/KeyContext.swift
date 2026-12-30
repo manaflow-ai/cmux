@@ -144,14 +144,28 @@ extension ActionContext {
     /// address bar's key holds with another, the browser's it sits in, and a markdown page's
     /// read-only or editor key with `markdownFocused` (`KeyRouter.keyContext`).
     public nonisolated static func focusKeysExclude(_ lhs: String, _ rhs: String) -> Bool {
-        guard lhs != rhs, focusKeyNames.contains(lhs), focusKeyNames.contains(rhs) else { return false }
-        return !focusKeysHoldingTogether.contains(Set([lhs, rhs]))
+        guard lhs != rhs, isFocusKeyName(lhs), isFocusKeyName(rhs) else { return false }
+        return !focusKeysHoldTogether(lhs, rhs)
     }
 
-    private nonisolated static let focusKeysHoldingTogether: Set<Set<String>> = [
-        ["omnibarFocused", "browserFocused"], ["markdownFocused", "markdownReadOnlyFocused"],
-        ["markdownFocused", "markdownEditorFocused"],
-    ]
+    private nonisolated static func isFocusKeyName(_ name: String) -> Bool {
+        switch name {
+        case "terminalFocused", "browserFocused", "agentPaneFocused", "omnibarFocused",
+             "diffViewerFocused", "codeEditorFocused", "markdownFocused", "markdownReadOnlyFocused",
+             "markdownEditorFocused", "textBoxFocused", "simulatorFocused", "fileExplorerFocused":
+            return true
+        default:
+            return false
+        }
+    }
 
-    private nonisolated static let focusKeyNames = Set(keyNames.filter { focusBits.contains($0.0) }.map(\.1))
+    private nonisolated static func focusKeysHoldTogether(_ lhs: String, _ rhs: String) -> Bool {
+        switch lhs {
+        case "omnibarFocused": return rhs == "browserFocused"
+        case "browserFocused": return rhs == "omnibarFocused"
+        case "markdownFocused": return rhs == "markdownReadOnlyFocused" || rhs == "markdownEditorFocused"
+        case "markdownReadOnlyFocused", "markdownEditorFocused": return rhs == "markdownFocused"
+        default: return false
+        }
+    }
 }

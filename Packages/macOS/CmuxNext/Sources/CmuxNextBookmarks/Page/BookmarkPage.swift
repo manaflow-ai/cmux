@@ -1,7 +1,6 @@
 public import AppKit
 import CmuxNextCompat
-public import CmuxNextPages
-public import CmuxNextSettings
+public import CmuxNextPageContract
 import Foundation
 
 /// What the Bookmarks page needs from the app (``BookmarkPageHostProvider``): the profile a tab

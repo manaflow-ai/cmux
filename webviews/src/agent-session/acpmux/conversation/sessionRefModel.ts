@@ -1,9 +1,9 @@
 import { useContext, useMemo, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from "react";
 import { SubsessionContext } from "../subagents/subsessions";
 import { useTranscriptReadOnly } from "./readOnly";
-import { openSessionAttributes } from "./menuParts";
 import {
   agentRef,
+  canSpeculateNameRef,
   knownSessionRef,
   resolveSessionRef,
   sessionRefsResolve,
@@ -11,7 +11,8 @@ import {
   type SessionRefTarget,
 } from "./sessionRefs";
 
-const noStore = () => () => {};
+const NOOP = () => {};
+const noStore = () => NOOP;
 const NO_PROPS: Partial<ReturnType<typeof agentLinkProps>> = {};
 
 /// The session `query` names: a listed chat's id by name at once (no ask), else the daemon's
@@ -23,6 +24,12 @@ export function useSessionRef(query: string | undefined, byName: boolean): Sessi
   const readKnown = () => (query ? knownSessionRef(query) : null);
   const known = useSyncExternalStore(subscribeSessionRefs, readKnown, readKnown);
   return listed ? { sessionId: listed } : known;
+}
+
+/// Whether `query` (`HOST/NAME` inline code) should be speculatively resolved on idle.
+export function useCanSpeculateNameRef(query: string | undefined): boolean {
+  const read = () => (query ? canSpeculateNameRef(query) : false);
+  return useSyncExternalStore(subscribeSessionRefs, read, read);
 }
 
 /// The handlers that make an agent link open the reader's own session (`target` resolved, or
@@ -54,14 +61,25 @@ export function agentLinkProps(
       }
     });
   };
-  return {
+  const props: {
+    "data-session-ref": string | undefined;
+    "data-open-session"?: string;
+    "data-open-session-sender"?: string;
+    onPointerEnter: (() => void) | undefined;
+    onFocus: (() => void) | undefined;
+    onClick: (event: ReactMouseEvent<HTMLAnchorElement>) => void;
+  } = {
     "data-session-ref": target ? "" : undefined,
-    // Once it names the reader's chat, its right-click is that chat's menu, its link rows kept.
-    ...(target && open ? openSessionAttributes(target.sessionId, sender) : {}),
     onPointerEnter: prefetch,
     onFocus: prefetch,
     onClick,
   };
+  // Once it names the reader's chat, its right-click is that chat's menu, its link rows kept.
+  if (target && open) {
+    props["data-open-session"] = target.sessionId;
+    if (sender) props["data-open-session-sender"] = "";
+  }
+  return props;
 }
 
 /// An agent link drawn elsewhere (a bare URL's chip, chips/LinkChips.tsx UrlChip): the same

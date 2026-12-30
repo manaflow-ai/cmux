@@ -93,7 +93,7 @@ public final class ProcessDirectoryLister: Sendable {
             client.cancel(id.value.withLock { $0 })
         }
         try Task.checkCancellation()
-        guard let line, let wire = try? JSONDecoder().decode(WireReply.self, from: line) else { return nil }
+        guard let line, let wire = try? JSONCoders.decode(WireReply.self, from: line) else { return nil }
         return wire.reply(in: parent)
     }
 
@@ -221,7 +221,7 @@ private struct WireEntry: Decodable {
         let kind: FileKind
         switch k {
         case "dir":
-            let ext = (n as NSString).pathExtension
+            let ext = FilePathFastScanner().pathExtension(of: n)
             if ext.isEmpty {
                 kind = .folder
             } else if let cached = packages[ext] {

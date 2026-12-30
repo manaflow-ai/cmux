@@ -42,6 +42,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -68,25 +69,78 @@ PIN_HINT = (
 class Tree:
     """Read-only view of a Ghostty tree: a checkout or a git revision."""
 
-    def __init__(self, files: Iterable[str], read: Callable[[str], bytes]) -> None:
+    def __init__(
+        self,
+        files: Iterable[str],
+        read: Callable[[str], bytes],
+        read_many: Callable[[Iterable[str]], dict[str, bytes]] | None = None,
+    ) -> None:
         self.files = sorted(files)
         self.read = read
+        self.read_many = read_many
 
     @classmethod
     def from_directory(cls, root: Path) -> "Tree":
-        files = []
+        files: list[str] = []
+        root_str = str(root)
         for top in VENDORED_ROOTS:
             base = root / top
             if not base.is_dir():
                 continue
-            for path in base.rglob("*"):
-                relative = path.relative_to(root)
-                if path.is_file() and ".git" not in relative.parts:
-                    files.append(relative.as_posix())
-        return cls(files, lambda path: (root / path).read_bytes())
+            stack = [(str(base), top)]
+            while stack:
+                cur_dir, rel_prefix = stack.pop()
+                with os.scandir(cur_dir) as it:
+                    for entry in it:
+                        name = entry.name
+                        if name == ".git":
+                            continue
+                        rel = f"{rel_prefix}/{name}"
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, rel))
+                        elif entry.is_file(follow_symlinks=True):
+                            files.append(rel)
+        return cls(files, lambda path: (Path(root_str) / path).read_bytes())
 
     @classmethod
     def from_git(cls, git_dir: Path, revision: str) -> "Tree":
+        if subprocess.run is _ORIG_SUBPROCESS_RUN:
+            raw = subprocess.run(
+                ["git", "-C", str(git_dir), "ls-tree", "-r", "-z", revision, "--", *VENDORED_ROOTS],
+                check=True, capture_output=True,
+            ).stdout
+            path_to_oid: dict[str, str] = {}
+            for entry in raw.split(b"\0"):
+                if not entry:
+                    continue
+                meta, _, name_b = entry.partition(b"\t")
+                parts = meta.split()
+                if len(parts) < 3:
+                    continue
+                path_to_oid[name_b.decode("utf-8", "replace")] = parts[2].decode("ascii")
+
+            def read(path: str) -> bytes:
+                oid = path_to_oid.get(path)
+                if oid is not None:
+                    return _read_git_blobs_batch(git_dir, [oid])[0]
+                return subprocess.run(
+                    ["git", "-C", str(git_dir), "show", f"{revision}:{path}"],
+                    check=True, capture_output=True,
+                ).stdout
+
+            def read_many(paths: Iterable[str]) -> dict[str, bytes]:
+                ordered = list(dict.fromkeys(paths))
+                oids = [path_to_oid[p] for p in ordered if p in path_to_oid]
+                known = [p for p in ordered if p in path_to_oid]
+                blobs = _read_git_blobs_batch(git_dir, oids)
+                out = dict(zip(known, blobs))
+                for p in ordered:
+                    if p not in out:
+                        out[p] = read(p)
+                return out
+
+            return cls(path_to_oid.keys(), read, read_many=read_many)
+
         listed = subprocess.run(
             ["git", "-C", str(git_dir), "ls-tree", "-r", "--name-only", revision, "--", *VENDORED_ROOTS],
             check=True, capture_output=True, text=True,
@@ -110,26 +164,41 @@ class Tree:
         return found
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_ZON_COMMENT_RE = re.compile(r'"(?:\\.|[^"\\\n])*(?:"|$)|(?P<comment>//[^\n]*)')
+
+
+def _read_git_blobs_batch(git_dir: Path, oids: list[str]) -> list[bytes]:
+    if not oids:
+        return []
+    payload = ("\n".join(oids) + "\n").encode("ascii")
+    out = subprocess.run(
+        ["git", "-C", str(git_dir), "cat-file", "--batch"],
+        input=payload, check=True, capture_output=True,
+    ).stdout
+    results: list[bytes] = []
+    pos = 0
+    for oid in oids:
+        nl = out.index(b"\n", pos)
+        header = out[pos:nl].decode("ascii").split()
+        if len(header) < 3 or header[1] == "missing":
+            raise subprocess.CalledProcessError(1, ["git", "cat-file", "--batch"], stderr=f"missing {oid}".encode())
+        size = int(header[2])
+        body_start = nl + 1
+        body_end = body_start + size
+        results.append(out[body_start:body_end])
+        pos = body_end + 1
+    return results
+
+
+def _drop_zon_comment(match: re.Match[str]) -> str:
+    return "" if match.lastgroup == "comment" else match.group()
+
+
 def strip_zon_comments(text: str) -> str:
-    lines = []
-    for line in text.splitlines():
-        in_string = escaped = False
-        cut = len(line)
-        for index, character in enumerate(line):
-            if in_string:
-                if escaped:
-                    escaped = False
-                elif character == "\\":
-                    escaped = True
-                elif character == '"':
-                    in_string = False
-            elif character == '"':
-                in_string = True
-            elif line.startswith("//", index):
-                cut = index
-                break
-        lines.append(line[:cut])
-    return "\n".join(lines)
+    if "//" not in text:
+        return "\n".join(text.splitlines())
+    return _ZON_COMMENT_RE.sub(_drop_zon_comment, "\n".join(text.splitlines()))
 
 
 def declared_dependencies(zon: bytes) -> set[str]:
@@ -179,7 +248,32 @@ def check_tree(tree: Tree, vendored: dict) -> tuple[list[str], list[tuple[str, s
     """(problems, [(directory, pinned packages key)]) for one Ghostty tree."""
     problems: list[str] = []
     pinned: list[tuple[str, str]] = []
-    for directory, files in sorted(tree.directories().items()):
+    directories = sorted(tree.directories().items())
+    prefetched: dict[str, bytes] = {}
+    if tree.read_many is not None:
+        needed: list[str] = []
+        for directory, files in directories:
+            entry = vendored.get(directory)
+            if entry is None:
+                continue
+            for name in files:
+                if name.endswith((".zig", ".zon")):
+                    continue
+                reviewed = entry["files"].get(name)
+                if reviewed is not None and reviewed != "*":
+                    needed.append(f"{directory}/{name}")
+            kind, _, _ = entry["covered_by"].partition(":")
+            if kind == "zig-dependency" and "build.zig.zon" in files:
+                needed.append(f"{directory}/build.zig.zon")
+        if needed:
+            prefetched = tree.read_many(needed)
+
+    def read_bytes(rel_path: str) -> bytes:
+        if rel_path in prefetched:
+            return prefetched[rel_path]
+        return tree.read(rel_path)
+
+    for directory, files in directories:
         entry = vendored.get(directory)
         # A reviewed directory stays reviewed when upstream adds a license file
         # to it (pkg/simdutf at vt-1.0.1): its pinned texts can carry more
@@ -198,7 +292,7 @@ def check_tree(tree: Tree, vendored: dict) -> tuple[list[str], list[tuple[str, s
                 continue
             if reviewed == "*":
                 continue
-            digest = hashlib.sha256(tree.read(f"{directory}/{name}")).hexdigest()
+            digest = hashlib.sha256(read_bytes(f"{directory}/{name}")).hexdigest()
             if digest not in ([reviewed] if isinstance(reviewed, str) else reviewed):
                 problems.append(
                     f"{directory}/{name}: content {digest} is not a reviewed version; {PIN_HINT}"
@@ -206,7 +300,7 @@ def check_tree(tree: Tree, vendored: dict) -> tuple[list[str], list[tuple[str, s
         kind, _, value = entry["covered_by"].partition(":")
         if kind == "zig-dependency":
             zon = f"{directory}/build.zig.zon"
-            declared = declared_dependencies(tree.read(zon)) if zon[len(directory) + 1:] in files else set()
+            declared = declared_dependencies(read_bytes(zon)) if zon[len(directory) + 1:] in files else set()
             if value not in declared:
                 problems.append(f"{directory}: build.zig.zon declares no dependency {value!r}; {PIN_HINT}")
         elif kind == "pinned":

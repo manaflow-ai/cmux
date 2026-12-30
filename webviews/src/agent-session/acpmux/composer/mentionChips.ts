@@ -11,9 +11,12 @@ import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/
 
 /// The class a mention draws with (composerV2.css).
 export const MENTION_CHIP_CLASS = "acpmux-mention-chip";
+const MENTION_CHIP_ATTRS = { class: MENTION_CHIP_CLASS };
 
 /// The switch's attribute on the composer box (ComposerBox.tsx).
-const V2_BOX = "[data-composer-v2]";
+const V2_ATTR = "data-composer-v2";
+const V2_BOX = `[${V2_ATTR}]`;
+const COMPOSER_BOX = ".acpmux-composer-box";
 
 const key = new PluginKey<DecorationSet>("acpmuxMentionChips");
 
@@ -46,18 +49,23 @@ function redecorate(set: DecorationSet, doc: ProseNode, block: ProseNode, pos: n
   const old = set.find(start, end);
   const next = old.length ? set.remove(old) : set;
   const text = block.textBetween(0, block.content.size, undefined, "￼");
-  const found = mentionRanges(text).filter(
-    ([from]) =>
-      !doc
-        .resolve(start + from + 1)
-        .marks()
-        .some((mark) => mark.type.spec.code),
-  );
-  if (!found.length) return next;
-  return next.add(
-    doc,
-    found.map(([from, to]) => Decoration.inline(start + from, start + to, { class: MENTION_CHIP_CLASS })),
-  );
+  if (!text.includes("@")) return next;
+  const ranges = mentionRanges(text);
+  if (ranges.length === 0) return next;
+  const decorations: Decoration[] = [];
+  for (let i = 0; i < ranges.length; i += 1) {
+    const [from, to] = ranges[i]!;
+    const marks = doc.resolve(start + from + 1).marks();
+    let inCode = false;
+    for (let m = 0; m < marks.length; m += 1) {
+      if (marks[m]!.type.spec.code) {
+        inCode = true;
+        break;
+      }
+    }
+    if (!inCode) decorations.push(Decoration.inline(start + from, start + to, MENTION_CHIP_ATTRS));
+  }
+  return decorations.length ? next.add(doc, decorations) : next;
 }
 
 /// Runs `visit` on each textblock (not code) that `from...to` touches.
@@ -82,11 +90,15 @@ function decorateAll(doc: ProseNode): DecorationSet {
 
 /// Marks each `@` mention in the draft while the composer box carries the refresh's attribute.
 export function mentionChipsPlugin(): Plugin {
-  // Per editor ($prose makes one plugin per editor): whether its box has the refresh on, read on
-  // each view update (one `closest` walk, the box's depth) and when the view is made.
+  // Per editor ($prose makes one plugin per editor): cache the surrounding composer box so each
+  // keystroke reads `hasAttribute` in O(1) instead of walking ancestors to `<html>` with `closest`.
   let on = false;
+  let composerBox: Element | null = null;
   const read = (view: EditorView) => {
-    const now = view.dom.closest(V2_BOX) !== null;
+    if (!composerBox || !composerBox.isConnected || !composerBox.contains(view.dom)) {
+      composerBox = view.dom.closest(COMPOSER_BOX);
+    }
+    const now = composerBox ? composerBox.hasAttribute(V2_ATTR) : view.dom.closest(V2_BOX) !== null;
     if (now === on) return;
     on = now;
     // Draw (or drop) the chips with no transaction: the same state, its decorations read again.

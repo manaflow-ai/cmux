@@ -21,7 +21,7 @@ pub(crate) async fn host_census(
             classify(&found, pid, &servers, Some(&path), crate::agent_host::tree::identity);
         Some(matches!(census, Census::Clear))
     });
-    matches!(tokio::time::timeout(under_load(CENSUS_BUDGET), found).await, Ok(Ok(Some(true))))
+    matches!(crate::timeout(under_load(CENSUS_BUDGET), found).await, Ok(Ok(Some(true))))
 }
 
 /// A live turn cannot use the idle pass's exemption for finished
@@ -65,5 +65,5 @@ pub(crate) async fn clear_for_interrupt(
             },
         )
     });
-    matches!(tokio::time::timeout(budget.min(CENSUS_BUDGET), read).await, Ok(Ok(Some(true))))
+    matches!(crate::timeout(budget.min(CENSUS_BUDGET), read).await, Ok(Ok(Some(true))))
 }

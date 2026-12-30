@@ -15,6 +15,9 @@ import { reactCompilerPlugin } from "../agent-pane/reactCompilerPlugin.mjs";
 import { createTailwindPlugin } from "../agent-pane/tailwindCompile.mjs";
 import { gateCssFocusVisible } from "../postcss/focusRingGate.mjs";
 import { factorSharedCss } from "./factor-shared-css.mjs";
+import { packedIconsPlugin } from "./packedIconsPlugin.mjs";
+import { sharedChatFontsPlugin } from "./sharedChatFontsPlugin.mjs";
+import { assertSplitStringsIsolated, createSplitStringsPlugin, parseSplitPages } from "./splitStringsPlugin.mjs";
 
 const [outdir, ...pages] = process.argv.slice(2);
 if (!outdir || !pages.length) throw new Error("usage: bundle.mjs OUTDIR PAGE...");
@@ -22,6 +25,11 @@ const srcRoot = fileURLToPath(new URL("../../src", import.meta.url));
 const artifactMetafile = process.env.CMUX_ARTIFACT_RUNTIME_METAFILE;
 const mode = reactCompilerMode();
 const jsonParseSettingsPagePlugin = createJsonParsePlugin({ settingsPageOnly: true });
+const splitStrings = createSplitStringsPlugin({
+  splitPages: parseSplitPages(process.env.CMUX_PAGES_SPLIT_STRINGS, pages),
+  splitPanePages: parseSplitPages(process.env.CMUX_PAGES_SPLIT_PANE_STRINGS, pages),
+  srcRoot,
+});
 // Memoize Tailwind compilation across the JS pass and all isolated per-page CSS passes so each
 // `tailwind.css` entry runs `@tailwindcss/node` + `@tailwindcss/oxide` once per build.
 const memoizedTailwindPlugin = createTailwindPlugin();
@@ -71,6 +79,9 @@ const result = await build({
   logLevel: "warning",
   metafile: true,
   plugins: [
+    // Serve bundled chat UI faces from CmuxNextAgentPane via /chat-font/<Name>.woff2 instead of
+    // inlining a second base64 copy of all 11 .woff2 files into pages/__shared/.
+    sharedChatFontsPlugin(),
     reactCompilerPlugin({
       mode,
       srcRoot,
@@ -79,6 +90,9 @@ const result = await build({
     }),
     artifactRuntimePlugin({ metafile: artifactMetafile }),
     memoizedTailwindPlugin,
+    splitStrings.plugin,
+    // Keep cmuxIcons.json deflated in the unpacked sidebar-chats shared chunk (app size).
+    packedIconsPlugin,
     jsonParseSettingsPagePlugin,
     // Preserve the existing pages' math styling; splitting must not add new styling defaults.
     katexStylePlugin({ split: false }),
@@ -86,6 +100,7 @@ const result = await build({
     packedShikiPlugin,
   ],
 });
+assertSplitStringsIsolated({ metafile: result.metafile, pages, outdir, targets: splitStrings.targets });
 // The split JS pass also writes a stylesheet per CSS-importing chunk (`__shared/RunSheet-<hash>.css`
 // for a lazy sheet). Nothing loads those: each page's CSS, lazy chunks' rules included, comes from
 // the isolated pass below. Drop them so the app does not ship unreferenced copies.

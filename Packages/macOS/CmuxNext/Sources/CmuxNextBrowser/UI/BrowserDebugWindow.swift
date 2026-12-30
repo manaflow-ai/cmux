@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import AppKit
 import CmuxNextDesign
 import Foundation
@@ -97,19 +98,38 @@ public final class BrowserDebugWindow: NSObject, BrowserTabDelegate {
         }
     }
 
+    private nonisolated struct ExtensionSummary: Encodable, Sendable {
+        let id: String
+        let name: String
+        let badge: String
+    }
+
+    private nonisolated struct DebugReport: Encodable, Sendable {
+        let engine: String
+        let url: String
+        let title: String
+        let loading: Bool
+        let tabs: Int
+        let windowNumber: Int
+        var error: String?
+        var eval: String?
+        var extensions: [ExtensionSummary]?
+        var openedExtension: String?
+    }
+
     private func report() {
         let tab = chrome.tab
         let state = tab.state
-        var fields: [String: Any] = [
-            "engine": tab.engineKind.rawValue,
-            "url": state.url?.absoluteString ?? "",
-            "title": state.title ?? "",
-            "loading": state.isLoading,
-            "tabs": tabs.count,
-            "windowNumber": window.windowNumber,
-        ]
-        if let error = state.loadError { fields["error"] = error.message }
-        if let evalResult { fields["eval"] = evalResult }
+        var payload = DebugReport(
+            engine: tab.engineKind.rawValue,
+            url: state.url?.absoluteString ?? "",
+            title: state.title ?? "",
+            loading: state.isLoading,
+            tabs: tabs.count,
+            windowNumber: window.windowNumber,
+            error: state.loadError?.message,
+            eval: evalResult
+        )
         if let script = evalScript, !state.isLoading, let url = state.url, url != evaluatedURL {
             evaluatedURL = url
             Task { [weak self] in
@@ -120,19 +140,32 @@ public final class BrowserDebugWindow: NSObject, BrowserTabDelegate {
             }
         }
         if let extensions = tab as? any BrowserExtensionActionHosting {
-            fields["extensions"] = extensions.extensionActions.map { ["id": $0.id, "name": $0.name, "badge": $0.badge] }
+            payload.extensions = extensions.extensionActions.map { ExtensionSummary(id: $0.id, name: $0.name, badge: $0.badge) }
             if openExtension, !state.isLoading, let first = extensions.extensionActions.first {
                 openExtension = false
                 let width = tab.contentView.bounds.width
                 extensions.runExtensionAction(first.id, anchor: CGRect(x: width - 40, y: 0, width: 32, height: 32))
-                fields["openedExtension"] = first.id
+                payload.openedExtension = first.id
             }
         }
-        Self.writeReport(fields, to: reportURL)
+        guard let url = reportURL else { return }
+        reportWriteTask = Self.enqueueReportWrite(payload, to: url, after: reportWriteTask)
     }
 
-    private static func writeReport(_ fields: [String: Any], to url: URL?) {
-        guard let url, let data = try? JSONSerialization.data(withJSONObject: fields, options: [.prettyPrinted, .sortedKeys]) else { return }
-        try? data.write(to: url, options: .atomic)
+    private var reportWriteTask: Task<Void, Never>?
+
+    private static func enqueueReportWrite(_ report: DebugReport, to url: URL, after previous: Task<Void, Never>?) -> Task<Void, Never> {
+        Task.detached(priority: .utility) {
+            await previous?.value
+            guard let data = try? JSONCoders.encodePrettySorted(report) else { return }
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    static func enqueueReportWrite(_ data: Data, to url: URL, after previous: Task<Void, Never>?) -> Task<Void, Never> {
+        Task.detached(priority: .utility) {
+            await previous?.value
+            try? data.write(to: url, options: .atomic)
+        }
     }
 }

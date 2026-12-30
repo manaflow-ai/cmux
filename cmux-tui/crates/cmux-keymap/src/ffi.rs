@@ -181,9 +181,9 @@ pub unsafe extern "C" fn cmux_keymap_stroke_matches(
     let (binding, key, shifted_key) = unsafe { (text(binding), text(key), text(shifted_key)) };
     let Some(binding) = binding else { return false };
     catch_unwind(|| {
-        let Some(stroke) = Stroke::parse(binding) else { return false };
+        let Some(target) = Stroke::parse_candidate(binding) else { return false };
         let event = event(mac_key_code, key, shifted_key, mods);
-        crate::stroke_matches(layout_from_u8(layout), &stroke, &event)
+        crate::key_candidates(layout_from_u8(layout), &event).contains_candidate(&target)
     })
     .unwrap_or(false)
 }
@@ -233,11 +233,10 @@ pub unsafe extern "C" fn cmux_keymap_candidates(
         // SAFETY: `out` points to `cap` writable strokes (the caller's contract).
         let out = unsafe { std::slice::from_raw_parts_mut(out, cap) };
         for (slot, candidate) in out.iter_mut().zip(found.iter()) {
-            let mut bytes = [0u8; CMUX_KEYMAP_STROKE_KEY_LEN];
-            for (dst, src) in bytes.iter_mut().zip(candidate.key_bytes()) {
-                *dst = *src;
-            }
-            *slot = CmuxKeymapStroke { key: bytes, mods: candidate.mods.bits() };
+            *slot = CmuxKeymapStroke {
+                key: candidate.copy_nul_terminated(),
+                mods: candidate.mods.bits(),
+            };
         }
     }
     found.len()

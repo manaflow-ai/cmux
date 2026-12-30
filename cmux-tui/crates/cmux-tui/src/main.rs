@@ -33,6 +33,7 @@ mod app;
 #[cfg(unix)]
 mod app_identity;
 mod attention;
+mod block_on;
 mod browser_input;
 #[cfg(unix)]
 mod build_adopt;
@@ -49,7 +50,6 @@ mod client_log;
 mod cloud_conversations_backend;
 #[cfg(unix)]
 mod cloud_environment;
-#[cfg(unix)]
 #[cfg(unix)]
 mod codex_wrapper;
 #[cfg(not(target_os = "macos"))]
@@ -68,6 +68,8 @@ mod local_actor;
 #[cfg(unix)]
 mod machine_identity;
 mod measure_clock;
+#[cfg(target_os = "linux")]
+mod one_allocator;
 #[cfg(unix)]
 mod own_build_helpers;
 mod page_listener;
@@ -1864,8 +1866,9 @@ fn normalize_remote_resource_args(raw_args: &mut Vec<String>) -> Result<(), Stri
         if let Some(action) = raw_args.get(action_index).cloned() {
             raw_args.remove(action_index);
             if let Some(command) = cli::remote_action_command(&action) {
-                raw_args.remove(0);
-                raw_args.insert(0, command.to_string());
+                if let Some(slot) = raw_args.first_mut() {
+                    *slot = command.to_string();
+                }
                 return Ok(());
             } else {
                 raw_args.insert(1, action);
@@ -1878,7 +1881,7 @@ fn normalize_remote_resource_args(raw_args: &mut Vec<String>) -> Result<(), Stri
             raw_args.insert(0, "remote-stop".to_string());
         }
         Some("connect" | "ssh" | "forward" | "dial-tcp" | "rpc" | "enroll" | "known-daemons") => {
-            raw_args.remove(0);
+            raw_args.drain(..1);
         }
         Some("-h" | "--help") | None => {}
         Some(_)
@@ -1896,6 +1899,8 @@ fn normalize_remote_resource_args(raw_args: &mut Vec<String>) -> Result<(), Stri
 /// Windows with the `windows-thin-exe` feature the thin `cmux-tui.exe` calls
 /// it through [`cmux_tui_dll_main`] in `cmux_tui.dll`.
 pub fn main() -> std::process::ExitCode {
+    #[cfg(unix)]
+    link::install_sync_hooks();
     // A measurement build's heap profile (`dhat-heap`); nothing otherwise.
     heap_profile::start();
     // glibc builds: two malloc arenas, not eight per core (malloc_arenas.rs).

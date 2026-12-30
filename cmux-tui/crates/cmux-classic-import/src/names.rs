@@ -50,22 +50,22 @@ pub struct Clues {
 
 pub fn clues(value: &Map<String, Value>, home: &str) -> Clues {
     let panels = objects(value.get("panels")).unwrap_or_default();
-    let mut raw = vec![value.get("processTitle")];
+    let mut titles = Vec::new();
+    let mut push_title = |raw: Option<&Value>| {
+        if let Some(title) = raw.and_then(Value::as_str).map(trim_spaces)
+            && !title.is_empty()
+            && title != "~"
+            && !title.starts_with("~/")
+            && !title.starts_with('/')
+        {
+            titles.push(title.to_string());
+        }
+    };
+    push_title(value.get("processTitle"));
     for panel in &panels {
-        raw.push(panel.get("customTitle"));
-        raw.push(panel.get("title"));
+        push_title(panel.get("customTitle"));
+        push_title(panel.get("title"));
     }
-    let titles = raw
-        .into_iter()
-        .filter_map(|title| title.and_then(Value::as_str).map(trim_spaces))
-        .filter(|title| {
-            !title.is_empty()
-                && *title != "~"
-                && !title.starts_with("~/")
-                && !title.starts_with('/')
-        })
-        .map(str::to_string)
-        .collect();
     let agent = panels
         .iter()
         .filter_map(|panel| panel.get("terminal")?.get("agent")?.get("kind")?.as_str())
@@ -115,12 +115,17 @@ pub fn names(clues: &[Clues]) -> Vec<String> {
             fitting(name, MAX_NAME_BYTES - 128)
         })
         .collect();
-    let mut counts: HashMap<String, usize> = HashMap::new();
+    let mut counts: HashMap<&str, usize> = HashMap::with_capacity(names.len());
     for name in &names {
-        *counts.entry(name.clone()).or_default() += 1;
+        let entry = counts.entry(name.as_str()).or_default();
+        *entry = entry.saturating_add(1);
     }
-    for (name, clue) in names.iter_mut().zip(clues) {
-        if counts.get(name.as_str()).is_some_and(|count| *count > 1)
+    let duplicated: Vec<bool> = names
+        .iter()
+        .map(|name| counts.get(name.as_str()).is_some_and(|&count| count > 1))
+        .collect();
+    for ((name, clue), is_dup) in names.iter_mut().zip(clues).zip(duplicated) {
+        if is_dup
             && clue.custom.is_none()
             && let Some(branch) = clue.branch.as_ref().filter(|branch| *branch != name)
         {
@@ -128,7 +133,9 @@ pub fn names(clues: &[Clues]) -> Vec<String> {
             name.push_str(branch);
         }
         // Cut before numbering, with room for ` <n>`, so a number always tells two apart.
-        *name = fitting(name, MAX_NAME_BYTES - NUMBER_ROOM);
+        if name.len() > MAX_NAME_BYTES - NUMBER_ROOM {
+            *name = fitting(name, MAX_NAME_BYTES - NUMBER_ROOM);
+        }
     }
     let mut used: HashSet<String> = HashSet::new();
     let mut next: HashMap<String, usize> = HashMap::new();
@@ -139,10 +146,10 @@ pub fn names(clues: &[Clues]) -> Vec<String> {
             let mut numbered = if *count == 1 { name.clone() } else { format!("{name} {count}") };
             // A number another workspace already has as its own name is skipped.
             while !used.insert(numbered.clone()) {
-                *count += 1;
+                *count = count.saturating_add(1);
                 numbered = format!("{name} {count}");
             }
-            *count += 1;
+            *count = count.saturating_add(1);
             numbered
         })
         .collect()
@@ -156,10 +163,11 @@ pub fn fitting(name: &str, bytes: usize) -> String {
     if name.len() <= bytes {
         return name.to_string();
     }
-    name.char_indices()
-        .take_while(|(index, character)| index + character.len_utf8() <= bytes)
-        .map(|(_, character)| character)
-        .collect()
+    let mut end = bytes;
+    while end > 0 && !name.is_char_boundary(end) {
+        end = end.saturating_sub(1);
+    }
+    name.get(..end).unwrap_or("").to_string()
 }
 
 /// The workspace's identity across classic saves: `stableId`, else
@@ -177,14 +185,29 @@ pub fn key(value: &Map<String, Value>, name: &str, home: &str) -> String {
     if let Some(id) = id {
         return id.to_string();
     }
-    let panels = objects(value.get("panels")).unwrap_or_default();
-    let mut parts = vec![directory(value, home), name.to_string()];
-    parts.extend(panels.iter().filter_map(|panel| panel.get("id")?.as_str().map(str::to_string)));
+    let dir = text(value, &["currentDirectory", "current_directory"]).unwrap_or(home);
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in parts.join("\u{1f}").bytes() {
-        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+    fnv_update(&mut hash, dir.as_bytes());
+    fnv_update(&mut hash, &[0x1f]);
+    fnv_update(&mut hash, name.as_bytes());
+    if let Some(panels) = value.get("panels").and_then(Value::as_array)
+        && panels.iter().all(Value::is_object)
+    {
+        for panel in panels.iter().filter_map(Value::as_object) {
+            if let Some(pid) = panel.get("id").and_then(Value::as_str) {
+                fnv_update(&mut hash, &[0x1f]);
+                fnv_update(&mut hash, pid.as_bytes());
+            }
+        }
     }
     format!("derived:{hash:x}")
+}
+
+#[inline]
+fn fnv_update(hash: &mut u64, bytes: &[u8]) {
+    for &byte in bytes {
+        *hash = (*hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+    }
 }
 
 /// Stable ledger key for a classic window's Dock (`window.dock`, cmux#74660): `dock:<windowId>`
@@ -196,14 +219,40 @@ pub fn dock_key(window_id: Option<&str>, window_index: usize, dock: &Map<String,
             return candidate;
         }
     }
-    let panels = objects(dock.get("panels")).unwrap_or_default();
-    let mut parts = vec![format!("dock-window-{window_index}")];
-    parts.extend(panels.iter().filter_map(|panel| panel.get("id")?.as_str().map(str::to_string)));
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in parts.join("\u{1f}").bytes() {
-        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+    fnv_update(&mut hash, b"dock-window-");
+    fnv_update_usize(&mut hash, window_index);
+    if let Some(panels) = dock.get("panels").and_then(Value::as_array)
+        && panels.iter().all(Value::is_object)
+    {
+        for panel in panels.iter().filter_map(Value::as_object) {
+            if let Some(pid) = panel.get("id").and_then(Value::as_str) {
+                fnv_update(&mut hash, &[0x1f]);
+                fnv_update(&mut hash, pid.as_bytes());
+            }
+        }
     }
     format!("dock:derived:{hash:x}")
+}
+
+#[inline]
+fn fnv_update_usize(hash: &mut u64, mut v: usize) {
+    let mut buf = [0u8; 20];
+    let mut pos = buf.len();
+    loop {
+        pos = pos.saturating_sub(1);
+        let digit = u8::try_from(v.checked_rem(10).unwrap_or(0)).unwrap_or(0);
+        if let Some(slot) = buf.get_mut(pos) {
+            *slot = b'0'.wrapping_add(digit);
+        }
+        v = v.checked_div(10).unwrap_or(0);
+        if v == 0 {
+            break;
+        }
+    }
+    if let Some(slice) = buf.get(pos..) {
+        fnv_update(hash, slice);
+    }
 }
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
 import CmuxNextAgentActivity
+import CmuxNextCompat
 import CmuxNextPages
 import CmuxNextSettings
 import Foundation
@@ -55,11 +56,8 @@ final class AgentActivityPageProvider: PageProvider {
         }
     }
 
-    /// The request types' Foundation graph (with `nil` optionals) as JSON: through
-    /// `JSONSerialization`, which writes a missing optional as null.
+    /// The request types' Foundation graph (with `nil` optionals) as JSON.
     static func json(_ value: Any) -> JSONValue {
-        guard let data = try? JSONSerialization.data(withJSONObject: ["v": value]),
-              case .object(let members)? = try? JSONValue.parse(data) else { return .null }
-        return members["v"] ?? .null
+        JSONCoders.jsonData(foundation: value).flatMap { try? JSONValue.parse($0) } ?? .null
     }
 }

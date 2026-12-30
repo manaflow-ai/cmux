@@ -14,6 +14,7 @@
 //! `cmux cloud team-keys` takes them. The ops are sent as JSON (`cmux_cloud_client::ops::call`), as
 //! vm_gcp.rs sends its create, until this build's generated wire carries them.
 
+use crate::block_on::BlockOnErased as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -258,9 +259,11 @@ pub(super) fn run(
         .build()
         .map_err(|e| local("cloud.unreachable", e.to_string()))?;
     if name == GcpGetOp::NAME {
-        runtime.block_on(call::<GcpGetOp>(&http, &base, params, None, None))?.into_result()
+        runtime.block_on_erased(call::<GcpGetOp>(&http, &base, params, None, None))?.into_result()
     } else {
-        runtime.block_on(call::<GcpSetOp>(&http, &base, params, Some(key), None))?.into_result()
+        runtime
+            .block_on_erased(call::<GcpSetOp>(&http, &base, params, Some(key), None))?
+            .into_result()
     }
 }
 

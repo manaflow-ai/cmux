@@ -3,16 +3,26 @@
 // row keys are stable, so React keeps the DOM of rows that stay on screen. The viewport is a tiny
 // external store driven by the scroll and resize events (no effects).
 import { observeElementResize } from "../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import { useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { rowAt, scrollToReveal, visibleRows, type GridLayout } from "./gridModel";
 
 export class GridViewport {
   private element: HTMLElement | null = null;
   private stopResize?: () => void;
+  private stopVisibility?: () => void;
+  private pendingMeasure = false;
+  private pendingScroll = false;
+  private pendingReveal: { layout: GridLayout<unknown> | (() => GridLayout<unknown>); item: number } | undefined;
   private state = { row: 0, height: 0, top: 0 };
+  private lastWidth = -1;
+  private observing = false;
   private readonly listeners = new Set<() => void>();
   /** Called with the usable width when it changes (the store derives columns from it). */
   onWidth?: (width: number) => void;
+  /** Optional resolver returning the latest layout after `onWidth` rebuilds columns. */
+  getLayout?: () => GridLayout<unknown>;
 
   constructor(private readonly cell: number) {}
 
@@ -29,17 +39,48 @@ export class GridViewport {
     this.element?.removeEventListener("scroll", this.onScroll);
     this.stopResize?.();
     this.stopResize = undefined;
+    this.stopVisibility?.();
+    this.stopVisibility = undefined;
+    this.pendingMeasure = false;
+    this.pendingScroll = false;
+    this.pendingReveal = undefined;
     this.element = element;
     if (!element) return;
     element.addEventListener("scroll", this.onScroll, { passive: true });
-    this.stopResize = observeElementResize(element, () => this.measure());
+    this.observing = false;
+    this.stopResize = observeElementResize(element, () => this.measureOnResize());
+    this.observing = true;
+    this.stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      if (this.pendingMeasure) {
+        this.pendingMeasure = false;
+        this.measure();
+      }
+      if (this.pendingReveal) {
+        const next = this.pendingReveal;
+        this.pendingReveal = undefined;
+        const resolved = typeof next.layout === "function" ? next.layout() : (this.getLayout?.() ?? next.layout);
+        this.reveal(resolved, next.item);
+        this.pendingScroll = false;
+        this.onScroll();
+      } else if (this.pendingScroll) {
+        this.pendingScroll = false;
+        this.onScroll();
+      }
+    }, element.ownerDocument);
     this.measure();
   };
 
   /** Scrolls so `item` is fully visible (keyboard moves). */
-  reveal<T>(layout: GridLayout<T>, item: number) {
+  reveal<T>(layout: GridLayout<T> | (() => GridLayout<T>), item: number) {
     if (!this.element || item < 0) return;
-    const top = scrollToReveal(layout, item, this.element.scrollTop, this.element.clientHeight);
+    if (isPageHidden(this.element.ownerDocument)) {
+      this.pendingReveal = { layout: layout as GridLayout<unknown> | (() => GridLayout<unknown>), item };
+      return;
+    }
+    this.pendingReveal = undefined;
+    const current = typeof layout === "function" ? layout() : layout;
+    const top = scrollToReveal(current, item, this.element.scrollTop, this.element.clientHeight);
     if (top !== null) this.element.scrollTop = top;
   }
 
@@ -49,18 +90,60 @@ export class GridViewport {
 
   /** Scrolls to offset `top` (a category jump to its section header). */
   scrollTo(top: number) {
+    this.pendingReveal = undefined;
     if (this.element) this.element.scrollTop = top;
     this.onScroll();
   }
 
   private measure() {
     if (!this.element) return;
-    this.onWidth?.(this.element.clientWidth);
-    this.publish({ row: this.state.row, height: this.element.clientHeight, top: this.element.scrollTop });
+    if (isPageHidden(this.element.ownerDocument)) {
+      this.pendingMeasure = true;
+      return;
+    }
+    this.pendingMeasure = false;
+    const width = this.element.clientWidth;
+    const height = this.element.clientHeight;
+    if (width <= 0 || height <= 0) return;
+    this.lastWidth = width;
+    this.onWidth?.(width);
+    this.publish({ row: this.state.row, height, top: this.element.scrollTop });
+  }
+
+  private measureOnResize(): (() => void) | undefined {
+    if (!this.element) return undefined;
+    if (isPageHidden(this.element.ownerDocument)) {
+      this.pendingMeasure = true;
+      return undefined;
+    }
+    this.pendingMeasure = false;
+    const width = this.element.clientWidth;
+    const height = this.element.clientHeight;
+    if (width <= 0 || height <= 0) return undefined;
+    const top = this.element.scrollTop;
+    const widthChanged = width !== this.lastWidth;
+    const heightChanged = height !== this.state.height;
+    if (!widthChanged && !heightChanged) return undefined;
+    return () => {
+      const commit = () => {
+        if (widthChanged) {
+          this.lastWidth = width;
+          this.onWidth?.(width);
+        }
+        this.publish({ row: this.state.row, height, top });
+      };
+      if (this.observing && this.listeners.size > 0) flushSync(commit);
+      else commit();
+    };
   }
 
   private readonly onScroll = () => {
     if (!this.element) return;
+    if (isPageHidden(this.element.ownerDocument)) {
+      this.pendingScroll = true;
+      return;
+    }
+    this.pendingScroll = false;
     const top = this.element.scrollTop;
     // 4 px buckets: the window and the docked header follow the scroll closely, and a frame
     // that scrolls less than 4 px renders nothing.

@@ -1,7 +1,7 @@
 //! The backend owns client configuration. Build-time values are an origin
 //! allowlist and a temporary fallback for deployments predating this endpoint.
 
-use crate::{Configuration, Environment, Resolver, Selection, namespace};
+use crate::{Configuration, Environment, Resolver, Selection, push_namespace};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
@@ -63,13 +63,13 @@ pub fn check_create_capabilities(selection: &Selection, params: &Value) -> Resul
         if object.get(*field).is_none_or(Value::is_null) {
             continue;
         }
-        let read = |group: &str, key: &str| {
+        let read = |group: &'static str, key: &'static str| {
             selection
                 .capabilities
                 .get(group)
                 .and_then(Value::as_object)
                 .and_then(|capabilities| capabilities.get(key))
-                .map(|value| (format!("{group}.{key}"), value))
+                .map(|value| (group, key, value))
         };
         let mac_applied = MAC_APPLIED_CREATE_KEYS
             .iter()
@@ -82,16 +82,16 @@ pub fn check_create_capabilities(selection: &Selection, params: &Value) -> Resul
         // vm --help's own example, refused "machine_create.size_name") still takes it.
         if *field == "size_name"
             && object.get("size").is_some_and(Value::is_object)
-            && !matches!(mac_applied, Some((_, Value::Bool(false))))
+            && !matches!(mac_applied, Some((_, _, Value::Bool(false))))
         {
             continue;
         }
         let advertised = mac_applied.or_else(|| read("machine_create", field));
         match advertised {
-            Some((_, Value::Bool(true))) => {}
-            Some((name, Value::Bool(false))) => {
+            Some((_, _, Value::Bool(true))) => {}
+            Some((group, key, Value::Bool(false))) => {
                 return Err(format!(
-                    "backend capability refused: {name} (backend {})",
+                    "backend capability refused: {group}.{key} (backend {})",
                     selection.api_origin
                 ));
             }
@@ -118,13 +118,9 @@ pub(crate) fn create_needs_capabilities(params: &Value) -> Result<bool, String> 
         .any(|field| object.get(*field).is_some_and(|value| !value.is_null())))
 }
 
-pub(crate) fn cached(
-    resolver: &Resolver,
-    mut selection: Selection,
-) -> Result<Option<Selection>, String> {
-    let origin = selection.api_origin.clone();
-    Environment::parse(&origin)?;
-    let path = cache_path(resolver, &origin)?;
+fn read_cached_config(resolver: &Resolver, origin: &str) -> Result<Option<ClientConfig>, String> {
+    Environment::parse(origin)?;
+    let path = cache_path(resolver, origin)?;
     let body = match fs::read(&path) {
         Ok(body) => body,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -132,9 +128,41 @@ pub(crate) fn cached(
     };
     let config: ClientConfig = serde_json::from_slice(&body)
         .map_err(|error| format!("invalid cached client-config for {origin}: {error}"))?;
-    validate(&config, &origin)?;
+    validate(&config, origin)?;
+    Ok(Some(config))
+}
+
+pub(crate) fn cached(
+    resolver: &Resolver,
+    mut selection: Selection,
+) -> Result<Option<Selection>, String> {
+    let Some(config) = read_cached_config(resolver, &selection.api_origin)? else {
+        return Ok(None);
+    };
     apply(&mut selection, config, ConfigSource::Cache);
     Ok(Some(selection))
+}
+
+/// Applies the launch answer that needs no fetch (a valid cache, else a known deployment's
+/// built-in configuration) directly onto `selection`, returning `true` when resolved locally and
+/// `false` when the HTTP fetch path must run.
+pub(crate) fn apply_without_fetch(resolver: &Resolver, selection: &mut Selection) -> bool {
+    match read_cached_config(resolver, &selection.api_origin) {
+        Ok(Some(config)) => {
+            apply(selection, config, ConfigSource::Cache);
+            true
+        }
+        Ok(None)
+            if !matches!(
+                Environment::parse(&selection.api_origin),
+                Ok(Environment::LocalOrigin(_) | Environment::Tailnet(_)) | Err(_)
+            ) =>
+        {
+            selection.config_source = ConfigSource::KnownOriginFallback;
+            true
+        }
+        Ok(None) | Err(_) => false,
+    }
 }
 
 /// The launch answer that needs no fetch: a valid cache, else a known deployment's built-in
@@ -143,28 +171,19 @@ pub(crate) fn cached(
 /// development table instead would register the Mac with the shared mobile service while the
 /// tag's iPhone build, on the stack's, looks for it there (scripts/cmux-next/cloud-dev-stack).
 pub(crate) fn without_fetch(resolver: &Resolver, mut selection: Selection) -> Option<Selection> {
-    match cached(resolver, selection.clone()) {
-        Ok(Some(cached)) => Some(cached),
-        Ok(None)
-            if !matches!(
-                Environment::parse(&selection.api_origin),
-                Ok(Environment::LocalOrigin(_) | Environment::Tailnet(_)) | Err(_)
-            ) =>
-        {
-            selection.config_source = ConfigSource::KnownOriginFallback;
-            Some(selection)
-        }
-        Ok(None) | Err(_) => None,
-    }
+    apply_without_fetch(resolver, &mut selection).then_some(selection)
 }
 
 fn cache_path(resolver: &Resolver, origin: &str) -> Result<std::path::PathBuf, String> {
+    let mut file_name = String::with_capacity(origin.len().saturating_mul(2) + 5);
+    push_namespace(&mut file_name, origin);
+    file_name.push_str(".json");
     Ok(resolver
         .state_path()
         .parent()
         .ok_or("cloud state has no parent")?
         .join("client-config")
-        .join(format!("{}.json", namespace(origin))))
+        .join(file_name))
 }
 
 #[cfg(feature = "fetch")]
@@ -255,7 +274,7 @@ fn cached_or_fallback(
 }
 
 fn apply(selection: &mut Selection, config: ClientConfig, source: ConfigSource) {
-    let name = selection.configuration.name.clone();
+    let name = std::mem::take(&mut selection.configuration.name);
     // Historical credentials belong to the historical Stack project. A
     // backend moving projects must restore from its isolated storage instead.
     if selection.legacy_storage
@@ -272,7 +291,7 @@ fn apply(selection: &mut Selection, config: ClientConfig, source: ConfigSource) 
     selection.image_channel = Some(config.image_channel);
 }
 
-pub(crate) fn bare_origin(value: &str) -> Result<String, String> {
+fn parse_bare_url(value: &str) -> Result<url::Url, String> {
     let url = url::Url::parse(value).map_err(|error| format!("invalid origin {value}: {error}"))?;
     if !matches!(url.scheme(), "http" | "https")
         || url.host_str().is_none()
@@ -284,14 +303,22 @@ pub(crate) fn bare_origin(value: &str) -> Result<String, String> {
     {
         return Err(format!("expected a bare HTTP(S) origin: {value}"));
     }
-    Ok(url.origin().ascii_serialization())
+    Ok(url)
 }
 
-pub(crate) fn is_loopback_origin(value: &str) -> bool {
-    url::Url::parse(value).is_ok_and(|url| {
-        url.scheme() == "http"
-            && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
-    })
+pub(crate) fn parse_bare_origin(value: &str) -> Result<(url::Url, String), String> {
+    let url = parse_bare_url(value)?;
+    let origin = url.origin().ascii_serialization();
+    Ok((url, origin))
+}
+
+#[cfg(all(test, feature = "fetch"))]
+pub(crate) fn bare_origin(value: &str) -> Result<String, String> {
+    parse_bare_url(value).map(|url| url.origin().ascii_serialization())
+}
+
+pub(crate) fn is_loopback_url(url: &url::Url) -> bool {
+    url.scheme() == "http" && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
 }
 
 /// The classic web app's staging host. It still serves the staging sign-in page, so it is approved
@@ -302,17 +329,15 @@ const CLASSIC_STAGING_SIGN_IN_HOST: &str = "cmux-staging.vercel.app";
 /// A tailnet backend: `https://<machine>.tail137216.ts.net[:port]` ([`TEAM_TAILNET_SUFFIX`]), the
 /// name Tailscale Serve gives a dev VM's per-tag stack on the team's tailnet. HTTPS only (Serve's
 /// certificate); another tailnet's name, a bare `ts.net` or an IP never matches.
-pub(crate) fn is_tailnet_origin(value: &str) -> bool {
-    url::Url::parse(value).is_ok_and(|url| {
-        url.scheme() == "https"
-            && matches!(url.host(), Some(url::Host::Domain(_)))
-            && url.host_str().is_some_and(|host| {
-                host.strip_suffix(TEAM_TAILNET_SUFFIX).is_some_and(|machine| {
-                    !machine.is_empty()
-                        && machine.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                })
+pub(crate) fn is_tailnet_url(url: &url::Url) -> bool {
+    url.scheme() == "https"
+        && matches!(url.host(), Some(url::Host::Domain(_)))
+        && url.host_str().is_some_and(|host| {
+            host.strip_suffix(TEAM_TAILNET_SUFFIX).is_some_and(|machine| {
+                !machine.is_empty()
+                    && machine.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
             })
-    })
+        })
 }
 
 /// The team's tailnet (its MagicDNS suffix): a tailnet origin is one machine of it,
@@ -333,25 +358,49 @@ fn public_stack_slot(host: &str) -> Option<(&str, &str)> {
 
 /// A tag stack's public API origin: `https://api.s<N>.wdev.cmux.dev`, HTTPS on the default port, the
 /// one host the gateway answers for a slot's API. Its mobile and hub siblings are never a backend.
+pub(crate) fn is_public_stack_url(url: &url::Url) -> bool {
+    url.scheme() == "https"
+        && url.port().is_none()
+        && url.host_str().and_then(public_stack_slot).is_some_and(|(service, _)| service == "api")
+}
+
+#[cfg(all(test, feature = "fetch"))]
 pub(crate) fn is_public_stack_origin(value: &str) -> bool {
-    url::Url::parse(value).is_ok_and(|url| {
-        url.scheme() == "https"
-            && url.port().is_none()
-            && url
-                .host_str()
-                .and_then(public_stack_slot)
-                .is_some_and(|(service, _)| service == "api")
-    })
+    url::Url::parse(value).is_ok_and(|url| is_public_stack_url(&url))
 }
 
-fn host(value: &str) -> Option<String> {
-    url::Url::parse(value).ok()?.host_str().map(str::to_owned)
+struct SelectedOrigin<'a> {
+    is_loopback: bool,
+    is_tailnet: bool,
+    host: Option<&'a str>,
+    public_stack_slot: Option<&'a str>,
 }
 
-fn allowed_origin(field: &str, value: &str, selected: &str) -> Result<(), String> {
-    let origin = bare_origin(value).map_err(|error| format!("client-config {field}: {error}"))?;
-    if is_loopback_origin(&origin) {
-        return if is_loopback_origin(selected) {
+impl<'a> SelectedOrigin<'a> {
+    fn from_url(url: &'a url::Url) -> Self {
+        let host = url.host_str();
+        let public_stack_slot = if is_public_stack_url(url) {
+            host.and_then(public_stack_slot).map(|(_, slot)| slot)
+        } else {
+            None
+        };
+        Self {
+            is_loopback: is_loopback_url(url),
+            is_tailnet: is_tailnet_url(url),
+            host,
+            public_stack_slot,
+        }
+    }
+}
+
+fn allowed_origin_url(
+    field: &str,
+    value: &str,
+    url: &url::Url,
+    selected: &SelectedOrigin<'_>,
+) -> Result<(), String> {
+    if is_loopback_url(url) {
+        return if selected.is_loopback {
             Ok(())
         } else {
             Err(format!("remote client-config cannot name a loopback origin for {field}: {value}"))
@@ -359,15 +408,12 @@ fn allowed_origin(field: &str, value: &str, selected: &str) -> Result<(), String
     }
     // A public stack may name its own other services (the same slot's mobile and hub); no other
     // backend may send credentials to a tag stack's public host, though it is under cmux.dev.
-    if let Some((service, slot)) = host(&origin).as_deref().and_then(public_stack_slot) {
-        let own_slot = is_public_stack_origin(selected)
-            && host(selected)
-                .as_deref()
-                .and_then(public_stack_slot)
-                .is_some_and(|(_, selected_slot)| selected_slot == slot);
+    if let Some((service, slot)) = url.host_str().and_then(public_stack_slot) {
+        let own_slot = selected.public_stack_slot == Some(slot);
         return if own_slot
             && matches!(service, "api" | "mobile" | "hub")
-            && url::Url::parse(&origin).is_ok_and(|u| u.scheme() == "https" && u.port().is_none())
+            && url.scheme() == "https"
+            && url.port().is_none()
         {
             Ok(())
         } else {
@@ -376,15 +422,15 @@ fn allowed_origin(field: &str, value: &str, selected: &str) -> Result<(), String
     }
     // A tailnet stack may name its own other services (same host, any port); no other backend
     // may send credentials to a tailnet host.
-    if is_tailnet_origin(&origin) {
-        return if is_tailnet_origin(selected) && host(&origin) == host(selected) {
+    if is_tailnet_url(url) {
+        return if selected.is_tailnet && url.host_str() == selected.host {
             Ok(())
         } else {
             Err(format!("client-config cannot name another tailnet host: {value}"))
         };
     }
-    if approved_remote_host(&origin)
-        || (field == "auth_web_origin" && is_classic_staging_sign_in(&origin))
+    if approved_remote_url(url)
+        || (field == "auth_web_origin" && is_classic_staging_sign_in_url(url))
     {
         Ok(())
     } else {
@@ -392,23 +438,20 @@ fn allowed_origin(field: &str, value: &str, selected: &str) -> Result<(), String
     }
 }
 
-fn is_classic_staging_sign_in(origin: &str) -> bool {
-    url::Url::parse(origin).is_ok_and(|url| {
-        url.scheme() == "https" && url.host_str() == Some(CLASSIC_STAGING_SIGN_IN_HOST)
-    })
+fn is_classic_staging_sign_in_url(url: &url::Url) -> bool {
+    url.scheme() == "https" && url.host_str() == Some(CLASSIC_STAGING_SIGN_IN_HOST)
 }
 
 /// Client-config is backend-owned, but it is also allowed to name credential
 /// destinations. Keep that data constrained to domains operated by cmux (and
 /// Stack's documented API) so a compromised response cannot exfiltrate tokens.
-fn approved_remote_host(origin: &str) -> bool {
-    let Ok(url) = url::Url::parse(origin) else {
-        return false;
-    };
-    if url.scheme() != "https" || url.host_str().is_none() {
+fn approved_remote_url(url: &url::Url) -> bool {
+    if url.scheme() != "https" {
         return false;
     }
-    let host = url.host_str().unwrap_or_default();
+    let Some(host) = url.host_str() else {
+        return false;
+    };
     host == "api.stack-auth.com"
         || host == "cmux.com"
         || host.ends_with(".cmux.com")
@@ -421,13 +464,17 @@ fn validate(config: &ClientConfig, selected: &str) -> Result<(), String> {
     if config.version != 1 {
         return Err(format!("unsupported client-config version: {}", config.version));
     }
-    if bare_origin(&config.configuration.api_origin)? != selected {
+    let c = &config.configuration;
+    let api_url = parse_bare_url(&c.api_origin)?;
+    if api_url.origin().ascii_serialization() != selected {
         return Err("client-config API origin differs from the selected backend".into());
     }
-    let c = &config.configuration;
+    let selected_origin = SelectedOrigin::from_url(&api_url);
+    allowed_origin_url("api_origin", &c.api_origin, &api_url, &selected_origin)?;
+    let auth_web_url = parse_bare_url(&c.auth_web_origin)
+        .map_err(|error| format!("client-config auth_web_origin: {error}"))?;
+    allowed_origin_url("auth_web_origin", &c.auth_web_origin, &auth_web_url, &selected_origin)?;
     for (field, origin) in [
-        ("api_origin", &c.api_origin),
-        ("auth_web_origin", &c.auth_web_origin),
         ("vm_origin", &c.vm_origin),
         ("platform_origin", &c.platform_origin),
         ("mobile_origin", &c.mobile_origin),
@@ -436,13 +483,23 @@ fn validate(config: &ClientConfig, selected: &str) -> Result<(), String> {
         ("share_api_origin", &c.share_api_origin),
         ("stack_origin", &c.stack_origin),
     ] {
-        allowed_origin(field, origin, selected)?;
+        let url =
+            parse_bare_url(origin).map_err(|error| format!("client-config {field}: {error}"))?;
+        allowed_origin_url(field, origin, &url, &selected_origin)?;
     }
     // Production signs in at the official site with a production project, whatever the response or the
     // cache file says: the staging sign-in host allowed above is only for the other backends.
     if selected == crate::PRODUCTION_API {
         let official = crate::PRODUCTION_DEPLOYMENT.auth_web_origin;
-        if bare_origin(&c.auth_web_origin)? != official {
+        let matches_official = match official.strip_prefix("https://") {
+            Some(host) if !host.contains(':') => {
+                auth_web_url.scheme() == "https"
+                    && auth_web_url.port().is_none()
+                    && auth_web_url.host_str() == Some(host)
+            }
+            _ => auth_web_url.origin().ascii_serialization() == official,
+        };
+        if !matches_official {
             return Err(format!(
                 "production client-config auth_web_origin must be {official}: {}",
                 c.auth_web_origin

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Base autofix's repair of a checkout (cmux-next-base-autofix.yml): runs base-autofix.sh on REPO
-# with the repairs the changed areas call for, and prints its "fixed:"/"left:" lines. It makes no
-# commit and never sees the push token.
+# with the repairs the changed areas call for, and prints its "fixed:"/"left:"/"failed:" lines. It makes no
+# commit and never sees the push token. Exit status 3: some repairs failed (the "failed:" lines name them) and the
+# others are made, so the caller lands them and ends red.
 #
 # The workflow's Changed areas step decides the repairs (GRAPH, STRINGS, SDK, CAPABILITIES, SHORTCUTS, APPHOST,
 # ACTIONS, SETTINGS, RATCHETS, CLOUD, LOCKS, ACPMUXIR, PHONEAPI, IOSFFI, FMT, CLIPPY: true or false); the Mac job hands on its verdicts
@@ -111,7 +112,7 @@ if [[ -n "$dump_only" ]]; then
   exit 0
 fi
 
-args=(--app-host-committed-exports)
+args=(--app-host-committed-exports) dump_failed=0
 shortcuts="${SHORTCUTS:-false}" apphost="${APPHOST:-false}"
 if [[ "$again" == 1 ]]; then
   shortcuts=false apphost=false
@@ -136,8 +137,12 @@ else
   [[ -n "${WEBVIEWS_PATCH:-}" && -s "$WEBVIEWS_PATCH" ]] && args+=(--webviews-fmt-patch "$WEBVIEWS_PATCH")
 fi
 if [[ "${GRAPH:-}" == true ]]; then
-  package_dump "$repo" > "$work/package-dump.json"
-  args+=(--package-dump "$work/package-dump.json")
+  if package_dump "$repo" > "$work/package-dump.json"; then
+    args+=(--package-dump "$work/package-dump.json")
+  else
+    dump_failed=1
+    echo "failed: CI target graph: the package dump failed (see the job log)"
+  fi
 fi
 [[ "${STRINGS:-}" == true ]] && args+=(--strings)
 [[ "${SDK:-}" == true ]] && args+=(--sdk)
@@ -200,6 +205,9 @@ if [[ -n "${OBJC_PROBE_ANSWERS:-}" && -s "$OBJC_PROBE_ANSWERS" ]]; then
   python3 -I "${CMUX_BASE_AUTOFIX_OBJC_CHECK:-$here/check-objc-selectors.py}" --root "$repo" --merge-answers "$OBJC_PROBE_ANSWERS" \
     || echo "left: ${OBJC_PROBE_ANSWERS} could not be recorded in scripts/cmux-next/objc-selector-table.json (see the job log)"
 fi
+status=0
 # Each later cargo step gets 15 minutes too (base-autofix.sh cargo_step): run 46301641807's cold acpmux bless took 32.
 CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S="${CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S:-900}" \
-  "$autofix" ${args[@]+"${args[@]}"} "$repo"
+  "$autofix" ${args[@]+"${args[@]}"} "$repo" || status=$?
+if ((status == 0 && dump_failed)); then status=3; fi
+exit "$status"

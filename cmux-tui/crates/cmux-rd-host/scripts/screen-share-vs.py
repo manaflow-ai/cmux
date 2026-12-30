@@ -1677,7 +1677,7 @@ def cmd_peer_relay(args):
             except urllib.error.HTTPError as e:
                 self.reply(e.code, e.read() or b"{}")
             except OSError as e:
-                self.reply(502, json.dumps({"relay": f"{target}: {e!r}"}).encode())
+                self.reply(502, json.dumps({"relay": f"{target}: {e} ({e!r})"}).encode())
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.daemon_threads = True

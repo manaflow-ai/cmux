@@ -132,9 +132,13 @@ struct HomeSidebarDragTests {
         p.split.setPosition(0, ofDividerAt: 0) // where `constrainSplitPosition` puts a drag past half the strip
         #expect(p.split.subviews.first?.frame.width ?? 99 < 1, "the list is \(p.split.subviews.first?.frame.width ?? -1) pt")
         p.split.endDrag(from: 300)
-        #expect(!p.split.showsList && p.home.isHidden, "the list stayed after the drag closed it")
+        // The list slides out and in (#53496): hidden, and at its width, where the slide lands.
+        #expect(!p.split.showsList)
+        p.split.endSlide()
+        #expect(p.home.isHidden, "the list stayed after the drag closed it")
         #expect(p.split.widths.width(window: "w") == 300)
         p.split.showsList = true
+        p.split.endSlide()
         #expect(abs(p.split.sidebarWidth - 300) < 1, "the Chats button opened the list at \(p.split.sidebarWidth) pt")
     }
 

@@ -195,6 +195,7 @@ pub struct Http {
     local_only: bool,
     cloud_backend: Option<&'static str>,
     diagnostics: std::sync::Mutex<Option<crate::CloudBackendDiagnostics>>,
+    may_have_arrived: std::sync::atomic::AtomicBool,
 }
 
 impl Http {
@@ -224,11 +225,24 @@ impl Http {
                 &request.call,
             ),
             diagnostics: std::sync::Mutex::new(None),
+            may_have_arrived: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
     pub(crate) fn take_diagnostics(&self) -> Option<crate::CloudBackendDiagnostics> {
         self.diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+    }
+
+    /// The backend the last answer named, if it named one.
+    pub(crate) fn resolved_backend(&self) -> Option<String> {
+        let last = self.diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        last.as_ref().map(|d| d.resolved_backend.clone())
+    }
+
+    /// Whether a request of this call may have reached the server, whatever came back: false only
+    /// while none was sent and after a connection that was never made.
+    pub(crate) fn may_have_arrived(&self) -> bool {
+        self.may_have_arrived.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The call's own credential: the bearer, which `owner.account` also hands on in its account
@@ -304,17 +318,15 @@ impl Http {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
-    async fn send_with(
+    /// The request with every header [`Http::send`] adds and no body yet: what goes to the API,
+    /// so a test can read it for an address no test may call.
+    pub(crate) fn builder(
         &self,
         method: reqwest::Method,
         url: reqwest::Url,
-        body: Option<Body>,
         named: (Option<&str>, &[(&'static str, String)]),
         timeout: Duration,
-        path: &str,
-        mode: BodyMode,
-    ) -> Result<(Reply, usize), Failure> {
+    ) -> reqwest::RequestBuilder {
         let (idempotency_key, headers) = named;
         let mut builder = self.clients.fast.request(method, url).timeout(timeout);
         // An empty credential is `owner.flags` signed out (the daemon refuses one for every other
@@ -364,6 +376,21 @@ impl Http {
         if let Some(backend) = self.cloud_backend {
             builder = builder.header(crate::CLOUD_BACKEND_REQUEST_HEADER, backend);
         }
+        builder
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn send_with(
+        &self,
+        method: reqwest::Method,
+        url: reqwest::Url,
+        body: Option<Body>,
+        named: (Option<&str>, &[(&'static str, String)]),
+        timeout: Duration,
+        path: &str,
+        mode: BodyMode,
+    ) -> Result<(Reply, usize), Failure> {
+        let mut builder = self.builder(method, url, named, timeout);
         builder = match body {
             Some(Body::Json(value)) => builder.json(&value),
             Some(Body::Bytes(bytes, content_type)) => builder
@@ -373,7 +400,11 @@ impl Http {
         };
         // Sent again only when it did not connect: no byte of it reached the server.
         let send = cmux_cloud_client::connect_retry::send(&self.clients, builder);
-        let response = match tokio::time::timeout(timeout, send).await {
+        let sent = tokio::time::timeout(timeout, send).await;
+        if !matches!(&sent, Ok(Err(e)) if e.is_connect() || e.is_builder()) {
+            self.may_have_arrived.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        let response = match sent {
             Err(_) => return Err(Failure::TimedOut(path.to_owned())),
             Ok(Err(e)) if e.is_timeout() => return Err(Failure::TimedOut(path.to_owned())),
             Ok(Err(e)) if self.local_only && e.is_connect() => return Err(Failure::NoBackend),

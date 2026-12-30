@@ -3,7 +3,7 @@
 //! at (Codex review F-003, F-004, F-006). Driven through `Services` with a
 //! Linux or macOS layout, so both run on any host.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

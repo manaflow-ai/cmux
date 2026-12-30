@@ -233,7 +233,9 @@ export class ChatSource {
     if (this.shown?.chat === chat && this.shown.view) return this.shown.view;
     const drawing = this.drawing;
     if (drawing?.chat !== chat) return undefined;
-    drawing.kept.view ??= drawing.kept.adapter.adapt(drawing.kept.snapshot);
+    if (drawing.kept.view === undefined) {
+      drawing.kept.view = drawing.kept.adapter.adapt(drawing.kept.snapshot);
+    }
     return drawing.kept.view;
   }
 
@@ -284,9 +286,21 @@ export class ChatSource {
     receiveChatRows(event);
   }
 
+  /// Drops cached off-chat row windows when a tab stays hidden, keeping `keepSessionId` warm.
+  trimHidden(keepSessionId?: string): number {
+    let evicted = 0;
+    for (const chat of this.kept.keys()) {
+      if (chat === keepSessionId || chat === this.shown?.chat) continue;
+      this.kept.delete(chat);
+      evicted += 1;
+    }
+    return evicted;
+  }
+
   /// The pane client is dropped: its chat on the store is closed and its host takes no more batches.
   dispose(): void {
     this.close();
+    this.kept.clear();
     removeChatRowsHost(this.host);
   }
 

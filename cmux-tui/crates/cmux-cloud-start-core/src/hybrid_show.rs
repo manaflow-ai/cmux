@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize as _, Serialize};
 use serde_json::{Value, json};
 
 use crate::hybrid::Cloud;
@@ -88,9 +88,13 @@ pub fn show_line(
 type Shown = (Cloud, Option<String>, Option<u64>, Option<u8>);
 
 fn show_of(line: &str) -> Option<Shown> {
-    let value: Value = serde_json::from_str(line.trim()).ok()?;
+    let trimmed = line.trim();
+    if !trimmed.starts_with('{') || (!trimmed.contains("\"show\"") && !trimmed.contains("\\u")) {
+        return None;
+    }
+    let value: Value = serde_json::from_str(trimmed).ok()?;
     let show = value.get("show")?;
-    let cloud: Cloud = serde_json::from_value(show.get("cloud")?.clone()).ok()?;
+    let cloud = Cloud::deserialize(show.get("cloud")?).ok()?;
     let reason = show.get("reason").and_then(Value::as_str).map(str::to_owned);
     // A line from before readiness was written: its stage's.
     let readiness = crate::hybrid_tools::readiness(cloud, &[]).map(|stage| {

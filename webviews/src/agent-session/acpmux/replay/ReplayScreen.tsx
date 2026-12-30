@@ -15,6 +15,52 @@ import {
 } from "./timeline";
 import "./replay.css";
 import { rangeDrag } from "../../../ui/rangeRelease";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
+
+function startReplayLoop(step: (deltaMs: number) => boolean): () => void {
+  const doc = typeof document === "undefined" ? undefined : document;
+  let last = performance.now();
+  let frame: number | undefined;
+  let stopped = false;
+  let stopVisibility: (() => void) | undefined;
+  const cancelFrame = () => {
+    if (frame !== undefined) {
+      cancelAnimationFrame(frame);
+      frame = undefined;
+    }
+  };
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    cancelFrame();
+    stopVisibility?.();
+    stopVisibility = undefined;
+  };
+  const tick = (now: number) => {
+    frame = undefined;
+    if (stopped || isPageHidden(doc)) return;
+    const delta = Math.max(0, now - last);
+    last = now;
+    if (!step(delta)) {
+      stop();
+      return;
+    }
+    if (!stopped && !isPageHidden(doc)) frame = requestAnimationFrame(tick);
+  };
+  const arm = () => {
+    if (stopped || frame !== undefined || isPageHidden(doc)) return;
+    last = performance.now();
+    frame = requestAnimationFrame(tick);
+  };
+  if (doc && typeof doc.addEventListener === "function") {
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) cancelFrame();
+      else arm();
+    }, doc);
+  }
+  arm();
+  return stop;
+}
 
 type Loaded = { client: AcpmuxDirectClient; timeline: ReplayTimeline };
 
@@ -94,15 +140,15 @@ export function ReplayScreen({
     if (!ready) return;
     showAt(ready, time, scrub, setSecond, setForkSeq);
     if (!playing) return;
-    let last = performance.now();
-    let frame = requestAnimationFrame(function tick(now) {
-      time.current = Math.min(time.current + (now - last) * speed, ready.timeline.duration);
-      last = now;
+    return startReplayLoop((delta) => {
+      time.current = Math.min(time.current + delta * speed, ready.timeline.duration);
       showAt(ready, time, scrub, setSecond, setForkSeq);
-      if (time.current >= ready.timeline.duration) setPlaying(false);
-      else frame = requestAnimationFrame(tick);
+      if (time.current >= ready.timeline.duration) {
+        setPlaying(false);
+        return false;
+      }
+      return true;
     });
-    return () => cancelAnimationFrame(frame);
   }, [ready, playing, speed]);
 
   const seek = (to: number) => {
@@ -123,11 +169,26 @@ export function ReplayScreen({
   const speeds: readonly number[] = REPLAY_SPEEDS;
   const nextSpeed = () => setSpeed(speeds[(speeds.indexOf(speed) + 1) % speeds.length]!);
   const onKeyDown = (event: KeyboardEvent) => {
-    if (!ready || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (
+      !ready ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey
+    )
+      return;
+    if (event.shiftKey && (event.key === " " || event.key === "ArrowLeft" || event.key === "ArrowRight")) return;
     const target = event.target as HTMLElement;
     // A focused control keeps its own keys: Space and Enter press a button, arrows move the
     // scrubber, and a text field keeps every key.
-    if (target.closest("textarea, select, [contenteditable]")) return;
+    if (
+      target.closest(
+        'textarea, select, [contenteditable], input:not([type="range"]):not([type="button"]):not([type="checkbox"]):not([type="radio"])',
+      )
+    )
+      return;
     if (target.closest("button") && (event.key === " " || event.key === "Enter")) return;
     if (target.closest("input") && event.key.startsWith("Arrow")) return;
     const action: Record<string, () => void> = {

@@ -27,6 +27,17 @@ pub const LINUX_READ_DENIES: &[&str] = &[
     ".claude/.credentials.json",
 ];
 
+/// Files hidden by the start of their name: everything in that folder whose name starts with
+/// theirs is hidden like them.
+const HIDDEN_BY_NAME_START: [&str; 6] = [
+    ".claude/.credentials.json",
+    ".codex/auth.json",
+    ".docker/config.json",
+    ".netrc",
+    ".git-credentials",
+    ".npmrc",
+];
+
 mod aliases;
 mod home;
 #[cfg(test)]
@@ -134,7 +145,7 @@ fn open_bind_source(path: &Path) -> Result<OwnedFd, String> {
         resolve: (RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS) as u64,
     };
     // SAFETY: the path and open_how point to live NUL-terminated/read-only data.
-    let raw = unsafe {
+    let raw_long = unsafe {
         libc::syscall(
             libc::SYS_openat2,
             libc::AT_FDCWD,
@@ -142,7 +153,8 @@ fn open_bind_source(path: &Path) -> Result<OwnedFd, String> {
             &how,
             size_of::<OpenHow>(),
         )
-    } as RawFd;
+    };
+    let raw = RawFd::try_from(raw_long).unwrap_or(-1);
     if raw < 0 {
         return Err(format!("cannot open bind source {text}: {}", io::Error::last_os_error()));
     }
@@ -438,7 +450,7 @@ fn plan_with_mount_id(
     let mut home = home_view_pinned(&paths.home, denied, Some(&snapshot))?;
     // Each view holds the same descriptors again. Refuse with the count
     // before opening them, rather than meet the open-file limit mid-plan.
-    rebuild_fd_budget(home.1.len(), views.len() + 1)?;
+    rebuild_fd_budget(home.1.len(), views.len().saturating_add(1))?;
     for (_, view) in &views {
         let (args, fds) = home_view_pinned_at(&paths.home, view, denied, Some(&snapshot))?;
         home.0.extend(args);

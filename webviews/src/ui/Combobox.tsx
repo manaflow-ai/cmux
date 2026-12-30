@@ -21,12 +21,14 @@ import {
 } from "react";
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { useVirtualizer, type Virtualizer, defaultRangeExtractor, type Range } from "@tanstack/react-virtual";
+import { insertSortedUnique } from "./virtualRange";
 import { usePopupHost, usePortalContainer } from "./UiProvider";
 import { useEscapingPopup } from "./popupHost";
 import { cx } from "./cx";
 import { useScrollEdges } from "./scrollEdges";
 import { ScrollArea } from "./ScrollArea";
 import { virtualRowStyle } from "./VirtualList";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import { useNativePopup, type NativePopupDescription } from "./nativePopup";
 import type { NativePopupEvent } from "./popupProtocol";
 import { popupAction, popupActionByValue, popupSearchId } from "./popupDescriptors";
@@ -290,14 +292,39 @@ export function Combobox({
   const [tallest, setTallest] = useState(0);
   useLayoutEffect(() => {
     if (!keep) return;
-    const height = listRef.current?.getBoundingClientRect().height ?? 0;
-    if (height > tallest + 0.5) setTallest(height);
+    const node = listRef.current;
+    if (!node) return;
+    const doc = node.ownerDocument;
+    const measureTallest = () => {
+      const current = listRef.current;
+      if (!current || isPageHidden(doc)) return false;
+      const height = current.getBoundingClientRect().height;
+      if (height > tallest + 0.5) setTallest(height);
+      return true;
+    };
+    if (measureTallest()) return;
+    let done = false;
+    let stop = () => {};
+    const replay = () => {
+      if (done || isPageHidden(doc)) return;
+      done = true;
+      stop();
+      measureTallest();
+    };
+    stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) replay();
+    }, doc);
+    if (!isPageHidden(doc)) replay();
+    return () => {
+      done = true;
+      stop();
+    };
   }, [keep, suggestions, tallest]);
   // A resized window may cap the list lower (max-height from the room left): measure again.
   useLayoutEffect(() => {
     if (!keep) return;
     const reset = () => setTallest(0);
-    window.addEventListener("resize", reset);
+    window.addEventListener("resize", reset, { passive: true });
     return () => window.removeEventListener("resize", reset);
   }, [keep]);
   const held = keep && tallest > 0;
@@ -379,16 +406,42 @@ export function Combobox({
     if (revealedCurrent.current || !isItemCurrent || autoHighlight === "always") return;
     const index = enabledSuggestions.findIndex((item) => isItemCurrent(item));
     if (index < 0) return;
-    if (virtualized) {
+    let stopReveal = () => {};
+    const runReveal = () => {
+      if (revealedCurrent.current) return;
+      if (virtualized) {
+        revealedCurrent.current = true;
+        if (index < scrollingRows) virtualizer.current?.scrollToIndex(index, { align: "center" });
+        return;
+      }
+      const list = listRef.current;
+      const row = list?.querySelector<HTMLElement>('[aria-current="true"]');
+      if (!list || !row) return;
       revealedCurrent.current = true;
-      if (index < scrollingRows) virtualizer.current?.scrollToIndex(index, { align: "center" });
-      return;
+      stopReveal = revealRow(row, list);
+    };
+    const doc = listRef.current?.ownerDocument ?? document;
+    if (!isPageHidden(doc)) {
+      runReveal();
+      return () => stopReveal();
     }
-    const list = listRef.current;
-    const row = list?.querySelector<HTMLElement>('[aria-current="true"]');
-    if (!list || !row) return;
-    revealedCurrent.current = true;
-    revealRow(row, list);
+    let done = false;
+    let stop = () => {};
+    const replay = () => {
+      if (done || isPageHidden(doc)) return;
+      done = true;
+      stop();
+      runReveal();
+    };
+    stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) replay();
+    }, doc);
+    if (!isPageHidden(doc)) replay();
+    return () => {
+      done = true;
+      stop();
+      stopReveal();
+    };
   }, [enabledSuggestions, isItemCurrent, autoHighlight, virtualized, scrollingRows]);
   const update = (next: string) => {
     setValue(next);
@@ -418,22 +471,25 @@ export function Combobox({
     return selected ?? completedKey ?? matchingCurrent ?? firstMatch ?? typed;
   };
   const onKeyDown = (event: BaseUIKeyEvent) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
     onCommand?.(event);
     if (event.defaultPrevented) return;
-    if (
-      native &&
-      (event.key === "ArrowDown" ||
-        event.key === "ArrowUp" ||
-        (event.ctrlKey && (event.key === "n" || event.key === "p")))
-    )
-      setNativeSessionOpen(true);
+    const plainArrow =
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.shiftKey &&
+      (event.key === "ArrowDown" || event.key === "ArrowUp");
+    const emacsNav =
+      event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && (event.key === "n" || event.key === "p");
+    if (native && (plainArrow || emacsNav)) setNativeSessionOpen(true);
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const typed = event.currentTarget.value;
-    if (event.key === "Enter") {
+    if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       event.preventBaseUIHandler?.();
       submit(resolveSubmission(typed, highlightedRef.current, deliberatelyHighlighted.current));
-    } else if (event.key === "Escape") {
+    } else if (event.key === "Escape" && !event.shiftKey) {
       event.preventDefault();
       event.stopPropagation();
       event.preventBaseUIHandler?.();
@@ -687,25 +743,84 @@ export function Combobox({
 /// ScrollArea viewport) unless wholly in view. Only that scroller moves, not the page
 /// (`scrollIntoView` scrolls every ancestor). A popup laid out after this commit has no height:
 /// retry on the next frames.
-export function revealRow(row: HTMLElement, list: HTMLElement, framesLeft = 3): void {
+const pendingRevealRowCancel = new WeakMap<HTMLElement, () => void>();
+
+export function revealRow(row: HTMLElement, list: HTMLElement, framesLeft = 3): () => void {
+  pendingRevealRowCancel.get(list)?.();
+  pendingRevealRowCancel.delete(list);
+  const cancelCurrent = () => {
+    pendingRevealRowCancel.get(list)?.();
+    pendingRevealRowCancel.delete(list);
+  };
+  const doc = row.ownerDocument;
+  if (isPageHidden(doc)) {
+    let done = false;
+    let stop = () => {};
+    const clear = () => {
+      if (done) return;
+      done = true;
+      stop();
+      if (pendingRevealRowCancel.get(list) === clear) pendingRevealRowCancel.delete(list);
+    };
+    const replay = () => {
+      if (done || isPageHidden(doc)) return;
+      clear();
+      if (row.isConnected && list.isConnected) revealRow(row, list, framesLeft);
+    };
+    pendingRevealRowCancel.set(list, clear);
+    stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) replay();
+    }, doc);
+    if (!isPageHidden(doc)) replay();
+    return cancelCurrent;
+  }
   let scroller: HTMLElement | null = row.parentElement;
   while (scroller && scroller !== list && scroller.scrollHeight <= scroller.clientHeight) {
     scroller = scroller.parentElement;
   }
-  if (!scroller) return;
+  if (!scroller) return cancelCurrent;
   if (scroller.clientHeight === 0) {
     if (framesLeft > 0) {
+      const view = doc?.defaultView;
       const raf =
-        row.ownerDocument?.defaultView?.requestAnimationFrame ??
+        view?.requestAnimationFrame ??
         (typeof requestAnimationFrame === "function" ? requestAnimationFrame : undefined);
-      raf?.(() => revealRow(row, list, framesLeft - 1));
+      const caf =
+        view?.cancelAnimationFrame ?? (typeof cancelAnimationFrame === "function" ? cancelAnimationFrame : undefined);
+      if (raf) {
+        let frameId = 0;
+        let stopVis = () => {};
+        let done = false;
+        const clear = () => {
+          if (done) return;
+          done = true;
+          if (frameId) {
+            caf?.(frameId);
+            frameId = 0;
+          }
+          stopVis();
+          if (pendingRevealRowCancel.get(list) === clear) pendingRevealRowCancel.delete(list);
+        };
+        pendingRevealRowCancel.set(list, clear);
+        stopVis = onPageVisibilityChange((hidden) => {
+          if (!hidden || done) return;
+          clear();
+          if (row.isConnected && list.isConnected) revealRow(row, list, framesLeft);
+        }, doc);
+        frameId = raf(() => {
+          frameId = 0;
+          clear();
+          if (row.isConnected && list.isConnected) revealRow(row, list, framesLeft - 1);
+        });
+      }
     }
-    return;
+    return cancelCurrent;
   }
   const view = scroller.getBoundingClientRect();
   const box = row.getBoundingClientRect();
-  if (box.top >= view.top && box.bottom <= view.bottom) return;
+  if (box.top >= view.top && box.bottom <= view.bottom) return cancelCurrent;
   scroller.scrollTop += box.top - view.top - (scroller.clientHeight - box.height) / 2;
+  return cancelCurrent;
 }
 
 /// Scrolling rows of a virtualized list: only rows near the scroller's viewport mount, each at its
@@ -777,10 +892,7 @@ function VirtualRows({
     },
     rangeExtractor: (range: Range) => {
       const indexes = defaultRangeExtractor(range);
-      if (keep >= 0 && keep < count && !indexes.includes(keep)) {
-        indexes.push(keep);
-        indexes.sort((a, b) => a - b);
-      }
+      insertSortedUnique(indexes, keep, count - 1);
       return indexes;
     },
   });
@@ -788,10 +900,26 @@ function VirtualRows({
   useLayoutEffect(() => {
     if (rowHeight !== undefined) virtualizer.measure();
   }, [rowHeight, virtualizer]);
+  useLayoutEffect(() => {
+    const el = spacer.current;
+    if (!el) return;
+    const doc = el.ownerDocument;
+    return onPageVisibilityChange((hidden) => {
+      if (hidden || measured.current) return;
+      const first = spacer.current?.firstElementChild;
+      if (!first) return;
+      const height = first.getBoundingClientRect().height;
+      if (height > 0) {
+        measured.current = true;
+        if (Math.abs(height - estimate) > 0.01) setRowHeight(height);
+      }
+      virtualizer.measure();
+    }, doc);
+  }, [estimate, virtualizer]);
   // Stable while mounted, so learning the row height does not re-render every row.
   const measure = useCallback(
     (node: Element | null) => {
-      if (node && !measured.current) {
+      if (node && !measured.current && !isPageHidden(node.ownerDocument)) {
         const height = node.getBoundingClientRect().height;
         if (height > 0) {
           measured.current = true;

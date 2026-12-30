@@ -7,6 +7,7 @@
 // `useSyncExternalStore`; tests drive it directly.
 import { AutoRetryLoop } from "../../agent-session/acpmux/autoRetry";
 import { createNoticeQueue, type NoticeQueue } from "../../ui/NoticeStack";
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
 import { isPageError, type PageClient } from "../shared/pageClient";
 import { userMessage } from "../shared/userMessage";
 import { LINK_CLOSED, subscribePageStreams } from "../shared/pageStreams";
@@ -217,10 +218,7 @@ export class FeedStore {
       if (alive()) void this.reload();
     });
     this.readRetry = retry;
-    if (typeof document === "undefined") return;
-    const wake = () => retry.wake();
-    document.addEventListener("visibilitychange", wake);
-    this.unwake = () => document.removeEventListener("visibilitychange", wake);
+    this.unwake = subscribePageVisibilityWake(() => retry.wake());
   }
 
   /** Subscribes to the view's changes unless that is live or under way; a failed one (the daemon
@@ -517,7 +515,11 @@ export class FeedStore {
   private async intent(params: Omit<FeedIntentParams, "idempotency_key">, items: readonly string[]): Promise<void> {
     if (!this.client) return;
     const lifetime = this.lifetime;
-    if (items.length) this.set({ inflight: new Set([...this.snapshot.inflight, ...items]), now: this.clock() });
+    if (items.length) {
+      const inflight = new Set(this.snapshot.inflight);
+      for (let i = 0; i < items.length; i += 1) inflight.add(items[i]!);
+      this.set({ inflight, now: this.clock() });
+    }
     try {
       await this.client.call(FeedOps.intent, { ...params, idempotency_key: this.key() });
     } catch (error) {
@@ -617,7 +619,9 @@ export class FeedStore {
     const text = reportDraft.trim();
     if (!this.client || !report || !text || reportSending.has(report.id)) return;
     const reply = reportReply(report.sender, text, this.unsent.get(report.id), () => this.key());
-    this.set({ reportSending: new Set([...reportSending, report.id]), reportNotSent: undefined });
+    const nextSending = new Set(reportSending);
+    nextSending.add(report.id);
+    this.set({ reportSending: nextSending, reportNotSent: undefined });
     let sent = false;
     try {
       const result = await this.client.call<{ sent: boolean }>(FeedOps.reportsReply, {

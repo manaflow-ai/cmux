@@ -132,3 +132,133 @@ fn replay_refuses_a_batch_uikit_would_refuse() {
         StructureChange { deleted_items: vec![IndexPath::new(0, 9)], ..StructureChange::default() };
     assert!(replay(&old, &out_of_range, &new).is_err());
 }
+
+fn reference_natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (x.peek().copied(), y.peek().copied()) {
+            (None, None) => return a.cmp(b),
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
+                let mut left = String::new();
+                while let Some(c) = x.peek().copied().filter(char::is_ascii_digit) {
+                    left.push(c);
+                    x.next();
+                }
+                let mut right = String::new();
+                while let Some(d) = y.peek().copied().filter(char::is_ascii_digit) {
+                    right.push(d);
+                    y.next();
+                }
+                let (l, r) = (left.trim_start_matches('0'), right.trim_start_matches('0'));
+                let by_value = l.len().cmp(&r.len()).then_with(|| l.cmp(r));
+                if by_value != Ordering::Equal {
+                    return by_value;
+                }
+            }
+            (Some(c), Some(d)) => {
+                let by_char = c.to_lowercase().cmp(d.to_lowercase());
+                if by_char != Ordering::Equal {
+                    return by_char;
+                }
+                x.next();
+                y.next();
+            }
+        }
+    }
+}
+
+#[test]
+fn natural_cmp_matches_reference_oracle_across_ascii_digits_and_unicode() {
+    let samples = [
+        "",
+        "0",
+        "00",
+        "000",
+        "1",
+        "01",
+        "001",
+        "2",
+        "10",
+        "010",
+        "99999999999999999999999999999999",
+        "100000000000000000000000000000000",
+        "a",
+        "A",
+        "a1",
+        "A1",
+        "a01",
+        "A01",
+        "a2",
+        "a10",
+        "a1b02c",
+        "A01B2C",
+        "worker-007-v2",
+        "worker-7-v10",
+        "Café 2",
+        "café 02",
+        "CAFÉ 10",
+        "Aé",
+        "aé",
+        "k1",
+        "\u{212A}1",
+        "I1",
+        "\u{0130}1",
+        "ß1",
+        "ss1",
+        "日本語 09",
+        "日本語 10",
+        "🎉 1",
+        "🎉 02",
+        "a\u{00e9}10",
+        "a\u{00c9}2",
+    ];
+    for &a in &samples {
+        for &b in &samples {
+            let got = crate::order::natural_cmp(a, b);
+            let want = reference_natural_cmp(a, b);
+            assert_eq!(got, want, "mismatch for ({a:?}, {b:?})");
+        }
+    }
+}
+
+#[test]
+fn structure_handles_sparse_keys_duplicate_keys_and_many_sections() {
+    // Sparse huge u64 RowKeys (forces FxHashMap fallback path).
+    let huge_a = u64::MAX - 10;
+    let huge_b = 1u64 << 50;
+    let huge_c = 1u64 << 42;
+    let old = plan(&[(1, &[huge_a, huge_b, 5]), (2, &[huge_c])]);
+    let new = plan(&[(1, &[5, huge_b, huge_c]), (2, &[huge_a, 999_999_999])]);
+    let _ = check(&old, &new);
+
+    // Duplicate section keys in identical plans must not trigger fast-path skip.
+    let dup_sec = plan(&[(7, &[1, 2]), (7, &[3, 4])]);
+    let change = structure(&dup_sec, &dup_sec);
+    assert!(!change.moved_sections.is_empty());
+
+    // > 16 sections (forces FxHashMap section map path).
+    let old_many_rows: Vec<(u64, Vec<u64>)> =
+        (0..20u64).map(|s| (s, vec![s * 10, s * 10 + 1])).collect();
+    let mut new_many_rows = old_many_rows.clone();
+    new_many_rows.swap(2, 17);
+    new_many_rows.remove(5);
+    new_many_rows.push((99, vec![999]));
+    let old_refs: Vec<(u64, &[u64])> =
+        old_many_rows.iter().map(|(k, v)| (*k, v.as_slice())).collect();
+    let new_refs: Vec<(u64, &[u64])> =
+        new_many_rows.iter().map(|(k, v)| (*k, v.as_slice())).collect();
+    let _ = check(&plan(&old_refs), &plan(&new_refs));
+}
+
+#[test]
+fn longest_increasing_handles_sorted_reversed_duplicates_and_random() {
+    let sorted: Vec<u32> = (0..200).collect();
+    assert_eq!(longest_increasing(&sorted), (0..200).collect::<Vec<_>>());
+    let reversed: Vec<u32> = (0..50).rev().collect();
+    assert_eq!(longest_increasing(&reversed).len(), 1);
+    assert_eq!(longest_increasing(&[5, 5, 5, 5]).len(), 1);
+    assert_eq!(longest_increasing(&[1]), vec![0]);
+}

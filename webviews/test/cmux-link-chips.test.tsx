@@ -858,7 +858,14 @@ function compiledChips(): Promise<Compiled> {
       format: "esm",
       platform: "browser",
       define: { "process.env.NODE_ENV": '"development"' },
-      loader: { ".css": "empty", ".svg": "text", ".woff2": "empty", ".png": "empty", ".json": "json" },
+      loader: {
+        ".css": "empty",
+        ".svg": "text",
+        ".woff2": "empty",
+        ".png": "empty",
+        ".webp": "empty",
+        ".json": "json",
+      },
       outfile: path.join(out, "chips.js"),
       logLevel: "silent",
       plugins: [

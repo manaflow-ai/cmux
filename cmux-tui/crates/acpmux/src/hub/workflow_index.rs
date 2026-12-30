@@ -18,6 +18,7 @@
 
 use super::Hub;
 use crate::rpc::RpcError;
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex as StdMutex;
@@ -178,7 +179,7 @@ impl WorkflowIndex {
                 .map(|(id, row)| (id.clone(), row.clone()))
                 .collect()
         };
-        rows.sort_by(|(a_id, a), (b_id, b)| {
+        rows.sort_by_erased(|(a_id, a), (b_id, b)| {
             (a.ended_at.is_some(), std::cmp::Reverse(a.started_at), a_id).cmp(&(
                 b.ended_at.is_some(),
                 std::cmp::Reverse(b.started_at),

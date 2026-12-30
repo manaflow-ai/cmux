@@ -186,3 +186,43 @@ fn own_threads() -> Option<usize> {
             .count(),
     )
 }
+
+#[test]
+fn serve_exits_promptly_when_last_task_ends_without_1hz_polling() -> anyhow::Result<()> {
+    let tmp = cmux_unix_socket::short_test_dir("bg-serve-wake");
+    let sock = tmp.path().join("sup.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&sock)?;
+    listener.set_nonblocking(true)?;
+    let dir = tmp.path().to_path_buf();
+    let rt = runtime()?;
+    let local = tokio::task::LocalSet::new();
+    let elapsed = local.block_on(&rt, async move {
+        let (wakes, stop_tx) = wakes()?;
+        let sock_client = sock.clone();
+        let dir_client = dir.clone();
+        let client = tokio::task::spawn_local(async move {
+            use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+            let stream = tokio::net::UnixStream::connect(&sock_client).await?;
+            let (read, mut write) = stream.into_split();
+            let line = serde_json::to_string(&spec(&dir_client, "quick", "sleep 0.15", false))?;
+            write.write_all(format!("{line}\n").as_bytes()).await?;
+            let mut reader = tokio::io::BufReader::new(read);
+            let mut reply = String::new();
+            reader.read_line(&mut reply).await?;
+            // Ask supervisor to stop right after accepting the short task.
+            let _ = stop_tx.send(true);
+            anyhow::Ok(())
+        });
+        let began = std::time::Instant::now();
+        serve_with(listener, &sock, wakes, Duration::from_secs(60)).await?;
+        client.await??;
+        anyhow::Ok(began.elapsed())
+    })?;
+    // Previously `serve` could wait up to a full 1 s polling tick after the task ended;
+    // with `LiveGuard` + `Notify`, it wakes immediately once the ~150 ms task exits.
+    assert!(
+        elapsed < Duration::from_millis(750),
+        "serve_with took {elapsed:?} to exit after a 150 ms task"
+    );
+    Ok(())
+}

@@ -43,15 +43,54 @@ def retire_n() -> int:
     return max(1, int(os.environ.get(RETIRE_ENV, "3")))
 
 
+_DIGEST_CACHE: dict[str, tuple[int, int, int, str]] = {}
+_HAS_FILE_DIGEST = hasattr(hashlib, "file_digest")
+
+
 def _file_digest(path: str) -> str:
-    h = hashlib.sha256()
+    try:
+        st = os.stat(path)
+    except OSError:
+        _DIGEST_CACHE.pop(path, None)
+        return "missing"
+    cached = _DIGEST_CACHE.get(path)
+    if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size and cached[2] == st.st_ino:
+        return cached[3]
     try:
         with open(path, "rb") as f:
-            for block in iter(lambda: f.read(1 << 20), b""):
-                h.update(block)
+            if _HAS_FILE_DIGEST:
+                digest = hashlib.file_digest(f, "sha256").hexdigest()
+            else:
+                h = hashlib.sha256()
+                for block in iter(lambda: f.read(1 << 18), b""):
+                    h.update(block)
+                digest = h.hexdigest()
     except OSError:
+        _DIGEST_CACHE.pop(path, None)
         return "missing"
-    return h.hexdigest()
+    _DIGEST_CACHE[path] = (st.st_mtime_ns, st.st_size, st.st_ino, digest)
+    return digest
+
+
+def _scandir_files(root: str) -> list[str]:
+    found: list[str] = []
+    stack = [root]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        else:
+                            found.append(entry.path)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    found.sort()
+    return found
 
 
 def fixture_files(task: dict, platform: str | None) -> list[str]:
@@ -64,7 +103,7 @@ def fixture_files(task: dict, platform: str | None) -> list[str]:
             from .tasks import site_root
             names.add("web_site.py")
             root = site_root(task, s["site"])
-            extra += sorted(os.path.join(d, f) for d, _, fs in os.walk(root) for f in fs)
+            extra += _scandir_files(root)
         elif kind == "upload":
             names.add("web_upload.py")
         elif kind in ("catalog", "prefs") or (kind == "form" and platform == "macos"):
@@ -231,13 +270,21 @@ def record_results(results_path: str, ledger_path: str, run_id: str | None = Non
     mine = [r for r in rows if r.get("run_id") == run_id and "skipped" not in r and r.get("arm") and r.get("task")]
     tasks = {t["id"]: t for t in tasksmod.load_tasks(split="all")}
     hashes: dict[str, str] = {}
+    arm_cache: dict[str, tuple[dict, str]] = {}
     for r in mine:
         k = key(r["arm"], r["task"])
         if k in hashes or r["task"] not in tasks:
             continue
+        arm_id = r["arm"]
+        cached_arm = arm_cache.get(arm_id)
+        if cached_arm is None:
+            arm_obj = armsmod.load_arm(arm_id)
+            cached_arm = (arm_obj, driver_id(arm_obj))
+            arm_cache[arm_id] = cached_arm
         plat = r.get("platform")
-        hashes[k] = case_hash(tasks[r["task"]], armsmod.load_arm(r["arm"]), str(r.get("agent")),
-                              str(r.get("model")), None if plat == "fake" else plat, max_turns_cap)
+        hashes[k] = case_hash(tasks[r["task"]], cached_arm[0], str(r.get("agent")),
+                              str(r.get("model")), None if plat == "fake" else plat, max_turns_cap,
+                              driver=cached_arm[1])
     ledger = record(load(ledger_path), mine, hashes, rev=rev)
     save(ledger_path, ledger)
     return run_id, len(hashes)

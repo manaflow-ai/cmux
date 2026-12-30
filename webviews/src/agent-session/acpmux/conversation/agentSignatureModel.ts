@@ -18,21 +18,45 @@ export type AgentSignatureSource = {
 /// A source for one subtree (tests, the gallery); the pane's own chat is `setAgentSignatureSource`.
 export const AgentSignatureContext = createContext<AgentSignatureSource | null>(null);
 
+const HEX_ACCENT_RE = /^#[0-9a-fA-F]{6}$/;
+
 let on = false;
 let paneSource: AgentSignatureSource | null = null;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
+}
 
 /// The host pushed the theme (`agentSignature`): only `true` turns the glyph on.
 export function configureAgentSignature(value: unknown): void {
   const next = value === true;
   if (next === on) return;
   on = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 };
 const snapshot = () => on;
 
@@ -43,11 +67,11 @@ const paneSnapshot = () => paneSource;
 /// The page's pane names its chat (App.tsx); the returned cleanup clears it again.
 export function setAgentSignatureSource(next: AgentSignatureSource): () => void {
   paneSource = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
   return () => {
     if (paneSource !== next) return;
     paneSource = null;
-    for (const listener of listeners) listener();
+    notifyListeners();
   };
 }
 
@@ -57,11 +81,11 @@ const unit = (value: unknown): value is number => typeof value === "number" && N
 export function readGlyph(raw: unknown): SignatureGlyph | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const glyph = raw as Record<string, unknown>;
-  if (typeof glyph.accent !== "string" || !/^#[0-9a-fA-F]{6}$/.test(glyph.accent)) return undefined;
+  if (typeof glyph.accent !== "string" || !HEX_ACCENT_RE.test(glyph.accent)) return undefined;
   if (!Array.isArray(glyph.dots)) return undefined;
   const dots: SignatureDot[] = [];
-  for (const entry of glyph.dots) {
-    const dot = entry as Record<string, unknown> | null;
+  for (let i = 0; i < glyph.dots.length; i += 1) {
+    const dot = glyph.dots[i] as Record<string, unknown> | null | undefined;
     if (!dot || !unit(dot.x) || !unit(dot.y) || !unit(dot.r)) continue;
     dots.push({ x: dot.x, y: dot.y, r: dot.r, phase: unit(dot.phase) ? dot.phase : 0 });
   }
@@ -75,21 +99,45 @@ export function readGlyph(raw: unknown): SignatureGlyph | undefined {
   };
 }
 
+/// Cap on cached session signature glyphs in LRU order (active mounted sessions are pinned).
+export const MAX_SIGNATURE_GLYPHS = 256;
+
 /// Glyphs by session id, and the asks in flight; `null` is an id acpmux gave no glyph for.
 const glyphs = new Map<string, SignatureGlyph | null>();
 const asking = new Map<string, Promise<SignatureGlyph | null>>();
+const drawn = new Map<string, number>();
+let signatureEpoch = 0;
+
+function trimGlyphs(): void {
+  if (glyphs.size <= MAX_SIGNATURE_GLYPHS) return;
+  for (const key of glyphs.keys()) {
+    if (glyphs.size <= MAX_SIGNATURE_GLYPHS) break;
+    if (drawn.has(key) || asking.has(key)) continue;
+    glyphs.delete(key);
+  }
+}
+
+function rememberGlyph(sessionId: string, glyph: SignatureGlyph | null): void {
+  glyphs.delete(sessionId);
+  glyphs.set(sessionId, glyph);
+  trimGlyphs();
+}
 
 function ask(source: AgentSignatureSource): Promise<SignatureGlyph | null> {
   const { sessionId } = source;
   const pending = asking.get(sessionId);
   if (pending) return pending;
+  const epoch = signatureEpoch;
   const request = source
     .fetch([sessionId])
-    .then((result) => readGlyph((result as { signatures?: Record<string, unknown> } | null)?.signatures?.[sessionId]))
+    .then((result) => {
+      const signatures = (result as { signatures?: Record<string, unknown> } | null)?.signatures;
+      return signatures && Object.hasOwn(signatures, sessionId) ? readGlyph(signatures[sessionId]) : undefined;
+    })
     .catch(() => undefined)
     .then((glyph) => {
-      glyphs.set(sessionId, glyph ?? null);
-      asking.delete(sessionId);
+      if (asking.get(sessionId) === request) asking.delete(sessionId);
+      if (epoch === signatureEpoch) rememberGlyph(sessionId, glyph ?? null);
       return glyph ?? null;
     });
   asking.set(sessionId, request);
@@ -104,11 +152,23 @@ export function useAgentSignature(): SignatureGlyph | undefined {
   const sessionId = enabled ? source?.sessionId : undefined;
   const [, redraw] = useState(0);
   useEffect(() => {
-    if (!sessionId || !source || glyphs.has(sessionId)) return;
+    if (!sessionId) return;
+    drawn.set(sessionId, (drawn.get(sessionId) ?? 0) + 1);
+    const cached = glyphs.get(sessionId);
+    if (cached !== undefined) {
+      glyphs.delete(sessionId);
+      glyphs.set(sessionId, cached);
+    }
     let live = true;
-    void ask(source).then(() => live && redraw((n) => n + 1));
+    if (source && cached === undefined) {
+      void ask(source).then(() => live && redraw((n) => n + 1));
+    }
     return () => {
       live = false;
+      const count = (drawn.get(sessionId) ?? 1) - 1;
+      if (count <= 0) drawn.delete(sessionId);
+      else drawn.set(sessionId, count);
+      trimGlyphs();
     };
   }, [sessionId, source]);
   return sessionId ? (glyphs.get(sessionId) ?? undefined) : undefined;
@@ -116,8 +176,10 @@ export function useAgentSignature(): SignatureGlyph | undefined {
 
 /// Tests: forget every glyph and the setting.
 export function resetAgentSignatures(): void {
+  signatureEpoch += 1;
   glyphs.clear();
   asking.clear();
+  drawn.clear();
   configureAgentSignature(false);
   paneSource = null;
 }

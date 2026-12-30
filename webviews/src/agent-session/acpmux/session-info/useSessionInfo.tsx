@@ -1,4 +1,6 @@
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
+import { flushSync } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, useContext } from "react";
 import { useChatDisplay } from "../chatDisplay";
 import { useKept } from "./keptValue";
@@ -53,12 +55,49 @@ function useNarrowPane(shell: HTMLElement | null | undefined, live: boolean, bes
   const [narrow, setNarrow] = useState<boolean>();
   useLayoutEffect(() => {
     if (!shell || !live) return;
-    const measure = () => {
+    const doc = shell.ownerDocument;
+    let active = true;
+    let pending = false;
+    let lastNarrow: boolean | undefined;
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else {
+      const initialWidth = paneRoom(shell).width;
+      if (initialWidth > 0) {
+        lastNarrow = !sessionInfoFits(initialWidth);
+        setNarrow(lastNarrow);
+      }
+    }
+    const prepareNarrow = (): (() => void) | undefined => {
+      if (!active) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       const width = paneRoom(shell).width;
-      if (width > 0) setNarrow(!sessionInfoFits(width));
+      if (width <= 0) return;
+      const next = !sessionInfoFits(width);
+      if (next === lastNarrow) return;
+      return () => {
+        if (!active) return;
+        flushSync(() => {
+          lastNarrow = next;
+          setNarrow(next);
+        });
+      };
     };
-    measure();
-    return observeElementResize(shell, measure);
+    const stopResize = observeElementResize(shell, prepareNarrow);
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!active || hidden || !pending) return;
+      pending = false;
+      prepareNarrow()?.();
+    }, doc);
+    return () => {
+      active = false;
+      stopVisibility();
+      stopResize();
+    };
   }, [shell, live, beside]);
   return narrow;
 }
@@ -220,18 +259,24 @@ export function useSessionInfo({
   // doesn't redraw the chat pane.
   const open = useSessionInfoOpen(paneSession);
   // Closed for now (not remembered): an output's diff split left no room beside the chat.
-  const [suppressed, setSuppressed] = useState(false);
-  const suppress = useCallback(() => setSuppressed(true), []);
+  const paneSessionRef = useRef(paneSession);
+  const [suppressedFor, setSuppressedFor] = useState<{ session: string | undefined } | undefined>(undefined);
+  const suppressed = suppressedFor !== undefined && suppressedFor.session === paneSession;
+  const suppress = useCallback(() => setSuppressedFor({ session: paneSessionRef.current }), []);
   // The person opened it in this pane (toggle, running line count, palette), not merely saved state:
   // a popover shows only then (SessionInfoPresence). Per chat: a switched pane starts unasked and
   // unsuppressed, so saved open state never pops over it.
-  const [asked, setAsked] = useState(false);
-  const [askedFor, setAskedFor] = useState(paneSession);
-  if (askedFor !== paneSession) {
-    setAskedFor(paneSession);
-    setAsked(false);
-    setSuppressed(false);
-  }
+  const [askedFor, setAskedFor] = useState<{ session: string | undefined } | undefined>(undefined);
+  const asked = askedFor !== undefined && askedFor.session === paneSession;
+  useLayoutEffect(() => {
+    paneSessionRef.current = paneSession;
+    if (askedFor !== undefined && askedFor.session !== paneSession) {
+      setAskedFor((current) => (current !== undefined && current.session !== paneSession ? undefined : current));
+    }
+    if (suppressedFor !== undefined && suppressedFor.session !== paneSession) {
+      setSuppressedFor((current) => (current !== undefined && current.session !== paneSession ? undefined : current));
+    }
+  }, [paneSession, askedFor, suppressedFor]);
   // Aside while what one of its rows opened shows (stepAside.ts): the folder, Changes, an output.
   const stepAside = useStepAside(lit, shell);
   const backFromAside = stepAside.cancel;
@@ -266,14 +311,14 @@ export function useSessionInfo({
   const keeps = narrow === true && narrowWas === false && shownAt(false);
   if (narrowWas !== narrow) {
     setNarrowWas(narrow);
-    if (keeps) setAsked(true);
+    if (keeps) setAskedFor({ session: paneSession });
   }
   // Held only where it would show: not when aside for a row's view, covered, closed, or kept on narrowing.
   if (narrow && !asked && !keeps && !held && roomyShown) setHeldChats(new Set(heldChats).add(heldKey));
   const shown = shownAt(narrow);
   // The person opens it here (toggle, palette, running line count).
   const ask = useCallback(() => {
-    setAsked(true);
+    setAskedFor({ session: paneSessionRef.current });
     setHeldChats((chats) => {
       if (!chats.has(heldKey)) return chats;
       const next = new Set(chats);
@@ -360,7 +405,7 @@ export function useSessionInfo({
     return registerPicker(label, () => {
       onBeforeOpen?.();
       uncover.current?.();
-      setSuppressed(false);
+      setSuppressedFor(undefined);
       backFromAside();
       ask();
       setSessionInfoOpen(true);
@@ -373,7 +418,17 @@ export function useSessionInfo({
   useEffect(() => {
     if (!shown) return;
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey
+      )
+        return;
       const focus = document.activeElement;
       if (!(focus instanceof HTMLElement) || !focus.closest(`aside.acpmux-session-info, ${SESSION_INFO_TOGGLE}`))
         return;
@@ -396,7 +451,7 @@ export function useSessionInfo({
     else {
       onBeforeOpen?.();
       bringBack?.();
-      setSuppressed(false);
+      setSuppressedFor(undefined);
       backFromAside();
       ask();
       setSessionInfoOpen(true);
@@ -405,7 +460,7 @@ export function useSessionInfo({
   const reveal = (section: SessionInfoSectionId) => {
     onBeforeOpen?.();
     bringBack?.();
-    setSuppressed(false);
+    setSuppressedFor(undefined);
     backFromAside();
     ask();
     setSessionInfoSection(section, true);
@@ -652,16 +707,21 @@ function sameButRows(previous: AcpmuxSnapshot, next: AcpmuxSnapshot): boolean {
   if (previous === next) return true;
   const before = previous as unknown as Record<string, unknown>;
   const after = next as unknown as Record<string, unknown>;
-  const keys = Object.keys(after);
-  return (
-    keys.length === Object.keys(before).length &&
-    keys.every(
-      (key) =>
-        key === "rows" ||
-        (key in before &&
-          (Object.is(before[key], after[key]) || (key === "connection" && sameLink(before[key], after[key])))),
-    )
-  );
+  let afterCount = 0;
+  for (const key in after) {
+    if (!Object.hasOwn(after, key)) continue;
+    afterCount += 1;
+    if (key === "rows") continue;
+    if (!Object.hasOwn(before, key)) return false;
+    if (!Object.is(before[key], after[key]) && !(key === "connection" && sameLink(before[key], after[key]))) {
+      return false;
+    }
+  }
+  let beforeCount = 0;
+  for (const key in before) {
+    if (Object.hasOwn(before, key)) beforeCount += 1;
+  }
+  return afterCount === beforeCount;
 }
 
 /// Closes Session Info from Esc and focuses its header toggle, so focus isn't dropped on the page.

@@ -1,4 +1,4 @@
-public import Foundation
+public import Foundation; public import CmuxNextSettings
 
 /// The diff page's host commands on `cmux.page.command` (diff-host.md S1). The app's single key
 /// dispatcher (R59) maps the `diffViewer*` actions to these; the page adds no key handling.
@@ -27,11 +27,16 @@ public nonisolated struct DiffPageCommand {
     /// Puts the diff's text back at its default size (Cmd-0).
     public static let zoomReset = "zoomReset"
 
+    /// Shared find commands (`find`, `findNext`, `findPrevious`, `hideFind`) routed from Cmd-F / Cmd-G / Opt-Cmd-G / hideFind.
+    public static let findCommands: Set<String> = [
+        EditorPageCommand.find, EditorPageCommand.findNext, EditorPageCommand.findPrevious, EditorPageCommand.hideFind,
+    ]
+
     /// Every diff command; the diff page also takes the shared ``PageNativeOp/commands``.
-    public static let all: Set<String> = [
+    public static let all: Set<String> = Set([
         nextLine, previousLine, halfPageDown, halfPageUp, nextHunk, previousHunk, goToTop, goToBottom,
         nextFile, previousFile, toggleViewed, collapseFile, expandFile, zoomIn, zoomOut, zoomReset,
-    ]
+    ]).union(findCommands)
 
     /// The page command each of the 14 `diffViewer*` registry actions sends (CmuxNextActions,
     /// BrowserActionCatalog). `diffViewerSearch` (`/`) is the shared `find` command; the three
@@ -92,21 +97,6 @@ public nonisolated struct MarkdownPageCommand {
 }
 
 public extension PageDescriptor {
-    /// The diff page's root: the one webviews-app build (`markdown-viewer/webviews-app` in the
-    /// app bundle's resources, built by scripts/build-webviews-app.sh), not a copy under this
-    /// module's `Resources/pages/`. Its files live outside this module, so the app registers the
-    /// root once at launch with ``registerDiffRoot(appResources:)``; the DEBUG override
-    /// `CMUX_NEXT_PAGE_ROOT_cmux_diff` still wins for the page dev loop. The one place to change
-    /// if the page moves.
-    static let diffResource = "webviews-app"
-    /// The diff page's entry html inside ``diffResource`` (named by the S3 lane).
-    static let diffEntry = "diff-page.html"
-    /// Where the diff page's root sits inside the app bundle's resources directory.
-    static func diffRoot(inAppResources resources: URL) -> URL {
-        resources.appending(path: "markdown-viewer", directoryHint: .isDirectory)
-            .appending(path: diffResource, directoryHint: .isDirectory)
-    }
-
     /// The one call the app makes at launch (diff-host S4): registers the app bundle's
     /// webviews-app directory as the `cmux.diff` root (``PageID/registerBundledRoot(_:for:)``;
     /// the first registration wins). Returns the root it registered, nil without a resources
@@ -135,6 +125,12 @@ public extension PageDescriptor {
     /// markdown page's `__lib` libraries.
     nonisolated static func markdownLibraries(inAppResources resources: URL) -> URL {
         resources.appending(path: "markdown-viewer", directoryHint: .isDirectory)
+    }
+
+    /// The bundled agent-pane folder (`CmuxNext_CmuxNextAgentPane.bundle/Contents/Resources/agent-pane`),
+    /// whose `chunks/` hold the bundled chat UI `.woff2` faces shared with Settings.
+    nonisolated static func agentPaneResources(inAppResources resources: URL) -> URL {
+        resources.appending(path: "CmuxNext_CmuxNextAgentPane.bundle/Contents/Resources/agent-pane", directoryHint: .isDirectory)
     }
 
     /// The markdown page's entry html inside ``diffResource``.

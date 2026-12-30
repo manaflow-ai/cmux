@@ -36,12 +36,7 @@ extension NSView {
     /// Puts the subviews in `front` (Floating docks) above every other subview, without detaching any view
     /// (`sortSubviews` keeps terminal surfaces and page windows in the window). No reorder when already in order.
     public func stackFloatingDocks(front: Set<ObjectIdentifier>) {
-        let ranks = subviews.enumerated().map { (front.contains(ObjectIdentifier($1)) ? 1 : 0) * 100_000 + $0 }
-        guard ranks != ranks.sorted() else { return }
-        let table = StackingTable(ranks: Dictionary(uniqueKeysWithValues: zip(subviews.map(ObjectIdentifier.init), ranks)))
-        withExtendedLifetime(table) {
-            sortSubviews(compareStacking, context: Unmanaged.passUnretained(table).toOpaque())
-        }
+        reorderSubviewsIfNeeded { front.contains(ObjectIdentifier($0)) ? 1 : 0 }
     }
 }
 
@@ -50,9 +45,32 @@ extension NSView {
 /// scope and again whenever the theme changes or the dock shows after being hidden. Clicks pass through it.
 @MainActor
 final class DockRimView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ThemeKey: Equatable {
+        let border: ColorKey
+        let cornerRadius: CGFloat
+        let borderWidth: CGFloat
+    }
+
     private static let identifier = NSUserInterfaceItemIdentifier("cmux.dock.rim")
     private var tracksShadow = false
     private var lastShadowKey: (size: CGSize, radius: CGFloat)?
+    private var appliedThemeKey: ThemeKey?
+    var onApplyTheme: (@MainActor () -> Void)?
 
     /// Adds the rim on top of `host` (or removes it), sized to `host`, and synchronizes `host.layer?.shadowPath`
     /// while `floating` is true.
@@ -96,9 +114,18 @@ final class DockRimView: NSView {
 
     func applyTheme() {
         guard let layer else { return }
-        layer.cornerRadius = Metrics.surfaceCornerRadius
-        layer.borderWidth = 1 / max(1, window?.backingScaleFactor ?? 2)
-        layer.borderColor = performWithTheme { Palette.paneBorder }.cgColor
+        let cornerRadius = Metrics.surfaceCornerRadius
+        let borderWidth = 1 / max(1, window?.backingScaleFactor ?? 2)
+        performWithTheme {
+            let border = Palette.paneBorder
+            let key = ColorKey(border).map { ThemeKey(border: $0, cornerRadius: cornerRadius, borderWidth: borderWidth) }
+            if let key, appliedThemeKey == key { return }
+            if layer.cornerRadius != cornerRadius { layer.cornerRadius = cornerRadius }
+            if layer.borderWidth != borderWidth { layer.borderWidth = borderWidth }
+            layer.borderColor = border.cgColor
+            appliedThemeKey = key
+            onApplyTheme?()
+        }
     }
 
     func syncHostShadowPath() {

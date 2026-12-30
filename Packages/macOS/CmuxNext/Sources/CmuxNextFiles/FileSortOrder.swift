@@ -30,65 +30,45 @@ public struct FileSortOrder: Sendable, Hashable, Codable {
         self.foldersFirst = foldersFirst
     }
 
+    private struct PrefixSortItem {
+        var prefix: UInt64
+        var overflowOffset: UInt32
+        var overflowLength: UInt32
+        var index: UInt32
+        var isFolder: UInt8
+    }
+
+    private struct DoubleSortItem {
+        var value: Double
+        var index: UInt32
+        var isFolder: UInt8
+    }
+
+    private struct SizeSortItem {
+        var value: Int64
+        var index: UInt32
+        var isFolder: UInt8
+    }
+
     /// `entries` in this order; ties fall back to name order, then the raw name.
     ///
-    /// The sort compares flat copies of the keys (one byte buffer of name
-    /// keys, one array of numbers) by index, so no entry is copied or
-    /// retained per comparison: 100 000 items sort in tens of milliseconds.
+    /// Sorts compact value-type rows carrying inline 8-byte key prefixes or scalar keys so
+    /// most comparisons resolve in registers without copying entries or indirect `memcmp` calls.
     public func sorted(_ entries: [FileEntry]) -> [FileEntry] {
         let count = entries.count
         guard count > 1 else { return entries }
-        var offsets = [Int](repeating: 0, count: count + 1)
-        var total = 0
-        for (index, entry) in entries.enumerated() {
-            offsets[index] = total
-            total += entry.sortKey.bytes.count
+        switch field {
+        case .name:
+            return sortByName(entries)
+        case .modified:
+            return sortByDouble(entries, extracting: { $0.modified.timeIntervalSinceReferenceDate })
+        case .created:
+            return sortByDouble(entries, extracting: { $0.created.timeIntervalSinceReferenceDate })
+        case .size:
+            return sortBySize(entries)
+        case .kind:
+            return sortByKind(entries)
         }
-        offsets[count] = total
-        var names = [UInt8]()
-        names.reserveCapacity(total)
-        for entry in entries { names.append(contentsOf: entry.sortKey.bytes) }
-        let numbers: [Double] = switch field {
-        case .name, .kind: []
-        case .modified: entries.map { $0.modified.timeIntervalSinceReferenceDate }
-        case .created: entries.map { $0.created.timeIntervalSinceReferenceDate }
-        case .size: entries.map { Double($0.size) }
-        }
-        let kinds: [FileNameSortKey] = field == .kind ? entries.map(Self.kindRank) : []
-        let folders: [Bool] = foldersFirst ? entries.map(\.kind.isFolderLike) : []
-        let ascending = ascending
-        let byField = field
-        var order = Array(0..<count)
-        names.withUnsafeBufferPointer { nameBytes in
-            offsets.withUnsafeBufferPointer { offs in
-                func nameCompare(_ a: Int, _ b: Int) -> Int {
-                    let la = offs[a + 1] - offs[a], lb = offs[b + 1] - offs[b]
-                    let common = min(la, lb)
-                    if common > 0, let base = nameBytes.baseAddress {
-                        let r = memcmp(base + offs[a], base + offs[b], common)
-                        if r != 0 { return Int(r) }
-                    }
-                    return la - lb
-                }
-                order.sort { a, b in
-                    if !folders.isEmpty, folders[a] != folders[b] { return folders[a] }
-                    var primary = 0
-                    switch byField {
-                    case .name: primary = nameCompare(a, b)
-                    case .kind: primary = kinds[a].compare(kinds[b])
-                    case .modified, .created, .size:
-                        primary = numbers[a] < numbers[b] ? -1 : (numbers[a] > numbers[b] ? 1 : 0)
-                    }
-                    if primary != 0 { return ascending ? primary < 0 : primary > 0 }
-                    if byField != .name {
-                        let byName = nameCompare(a, b)
-                        if byName != 0 { return byName < 0 }
-                    }
-                    return entries[a].name < entries[b].name
-                }
-            }
-        }
-        return order.map { entries[$0] }
     }
 
     /// True when `a` comes before `b`.
@@ -106,6 +86,149 @@ public struct FileSortOrder: Sendable, Hashable, Codable {
         let byName = a.sortKey.compare(b.sortKey)
         if byName != 0 { return byName < 0 }
         return a.name < b.name
+    }
+
+    private func sortByName(_ entries: [FileEntry]) -> [FileEntry] {
+        let count = entries.count
+        let encoder = FileNameSortKeyEncoder()
+        let keepFoldersFirst = foldersFirst
+        let isAscending = ascending
+        var overflowTotal = 0
+        for entry in entries {
+            let extra = entry.sortKey.bytes.count &- 8
+            if extra > 0 { overflowTotal &+= extra }
+        }
+        var overflow: [UInt8] = []
+        overflow.reserveCapacity(overflowTotal)
+        var items: [PrefixSortItem] = []
+        items.reserveCapacity(count)
+        for index in 0..<count {
+            let entry = entries[index]
+            let isFolder: UInt8 = keepFoldersFirst && entry.kind.isFolderLike ? 1 : 0
+            let keyBytes = entry.sortKey.bytes
+            let prefix = keyBytes.withUnsafeBufferPointer { encoder.prefixUInt64($0) }
+            let extra = keyBytes.count &- 8
+            if extra > 0 {
+                let off = UInt32(overflow.count)
+                keyBytes.withUnsafeBufferPointer { buf in
+                    overflow.append(contentsOf: UnsafeBufferPointer(rebasing: buf[8..<buf.count]))
+                }
+                items.append(PrefixSortItem(prefix: prefix, overflowOffset: off, overflowLength: UInt32(extra),
+                                            index: UInt32(index), isFolder: isFolder))
+            } else {
+                items.append(PrefixSortItem(prefix: prefix, overflowOffset: 0, overflowLength: 0,
+                                            index: UInt32(index), isFolder: isFolder))
+            }
+        }
+        overflow.withUnsafeBufferPointer { overflowBuf in
+            let overflowBase = overflowBuf.baseAddress
+            items.sort { lhs, rhs in
+                if keepFoldersFirst && lhs.isFolder != rhs.isFolder { return lhs.isFolder != 0 }
+                if lhs.prefix != rhs.prefix {
+                    return isAscending ? lhs.prefix < rhs.prefix : lhs.prefix > rhs.prefix
+                }
+                let cmp = Self.compareOverflow(lhs, rhs, base: overflowBase, encoder: encoder)
+                if cmp != 0 { return isAscending ? cmp < 0 : cmp > 0 }
+                return entries[Int(lhs.index)].name < entries[Int(rhs.index)].name
+            }
+        }
+        return items.map { entries[Int($0.index)] }
+    }
+
+    private func sortByKind(_ entries: [FileEntry]) -> [FileEntry] {
+        let count = entries.count
+        let encoder = FileNameSortKeyEncoder()
+        let scanner = FilePathFastScanner()
+        let keepFoldersFirst = foldersFirst
+        let isAscending = ascending
+        var overflow: [UInt8] = []
+        var items: [PrefixSortItem] = []
+        items.reserveCapacity(count)
+        for index in 0..<count {
+            let entry = entries[index]
+            let isFolder: UInt8 = keepFoldersFirst && entry.kind.isFolderLike ? 1 : 0
+            let encoded = encoder.encodeKindKey(for: entry, scanner: scanner, overflow: &overflow)
+            items.append(PrefixSortItem(prefix: encoded.prefix, overflowOffset: encoded.offset,
+                                        overflowLength: encoded.length, index: UInt32(index), isFolder: isFolder))
+        }
+        overflow.withUnsafeBufferPointer { overflowBuf in
+            let overflowBase = overflowBuf.baseAddress
+            items.sort { lhs, rhs in
+                if keepFoldersFirst && lhs.isFolder != rhs.isFolder { return lhs.isFolder != 0 }
+                if lhs.prefix != rhs.prefix {
+                    return isAscending ? lhs.prefix < rhs.prefix : lhs.prefix > rhs.prefix
+                }
+                let cmp = Self.compareOverflow(lhs, rhs, base: overflowBase, encoder: encoder)
+                if cmp != 0 { return isAscending ? cmp < 0 : cmp > 0 }
+                let a = entries[Int(lhs.index)]
+                let b = entries[Int(rhs.index)]
+                let byName = a.sortKey.compare(b.sortKey)
+                if byName != 0 { return byName < 0 }
+                return a.name < b.name
+            }
+        }
+        return items.map { entries[Int($0.index)] }
+    }
+
+    private func sortByDouble(_ entries: [FileEntry], extracting extract: (FileEntry) -> Double) -> [FileEntry] {
+        let count = entries.count
+        let keepFoldersFirst = foldersFirst
+        let isAscending = ascending
+        var items: [DoubleSortItem] = []
+        items.reserveCapacity(count)
+        for index in 0..<count {
+            let entry = entries[index]
+            let isFolder: UInt8 = keepFoldersFirst && entry.kind.isFolderLike ? 1 : 0
+            items.append(DoubleSortItem(value: extract(entry), index: UInt32(index), isFolder: isFolder))
+        }
+        items.sort { lhs, rhs in
+            if keepFoldersFirst && lhs.isFolder != rhs.isFolder { return lhs.isFolder != 0 }
+            if lhs.value < rhs.value { return isAscending }
+            if lhs.value > rhs.value { return !isAscending }
+            let a = entries[Int(lhs.index)]
+            let b = entries[Int(rhs.index)]
+            let byName = a.sortKey.compare(b.sortKey)
+            if byName != 0 { return byName < 0 }
+            return a.name < b.name
+        }
+        return items.map { entries[Int($0.index)] }
+    }
+
+    private func sortBySize(_ entries: [FileEntry]) -> [FileEntry] {
+        let count = entries.count
+        let keepFoldersFirst = foldersFirst
+        let isAscending = ascending
+        var items: [SizeSortItem] = []
+        items.reserveCapacity(count)
+        for index in 0..<count {
+            let entry = entries[index]
+            let isFolder: UInt8 = keepFoldersFirst && entry.kind.isFolderLike ? 1 : 0
+            items.append(SizeSortItem(value: entry.size, index: UInt32(index), isFolder: isFolder))
+        }
+        items.sort { lhs, rhs in
+            if keepFoldersFirst && lhs.isFolder != rhs.isFolder { return lhs.isFolder != 0 }
+            if lhs.value < rhs.value { return isAscending }
+            if lhs.value > rhs.value { return !isAscending }
+            let a = entries[Int(lhs.index)]
+            let b = entries[Int(rhs.index)]
+            let byName = a.sortKey.compare(b.sortKey)
+            if byName != 0 { return byName < 0 }
+            return a.name < b.name
+        }
+        return items.map { entries[Int($0.index)] }
+    }
+
+    private static func compareOverflow(_ lhs: PrefixSortItem, _ rhs: PrefixSortItem,
+                                        base: UnsafePointer<UInt8>?, encoder: FileNameSortKeyEncoder) -> Int {
+        let la = Int(lhs.overflowLength)
+        let lb = Int(rhs.overflowLength)
+        if la == 0 && lb == 0 { return 0 }
+        if la == 0 { return -1 }
+        if lb == 0 { return 1 }
+        guard let base else { return la &- lb }
+        let bufA = UnsafeBufferPointer(start: base.advanced(by: Int(lhs.overflowOffset)), count: la)
+        let bufB = UnsafeBufferPointer(start: base.advanced(by: Int(rhs.overflowOffset)), count: lb)
+        return encoder.compare(bufA, bufB)
     }
 
     private static func kindRank(_ entry: FileEntry) -> FileNameSortKey {

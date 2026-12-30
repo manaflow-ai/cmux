@@ -1,3 +1,4 @@
+import { utf8ExceedsBytes } from "../../../ui/utf8";
 import { translate } from "../i18n";
 import { servesOperation } from "../operations";
 import { invalidReply } from "../invalidReply";
@@ -52,8 +53,13 @@ export type StartReceipt = {
   outcome: "started" | "already_started";
 };
 
+const HANDOFF_OP_VALUES = Object.values(HANDOFF_OPS);
+
 export function supportsHandoff(initialized: unknown): boolean {
-  return Object.values(HANDOFF_OPS).every((op) => servesOperation(initialized, op));
+  for (let i = 0; i < HANDOFF_OP_VALUES.length; i += 1) {
+    if (!servesOperation(initialized, HANDOFF_OP_VALUES[i]!)) return false;
+  }
+  return true;
 }
 
 function object(value: unknown): Record<string, any> {
@@ -92,6 +98,9 @@ function session(value: unknown): HandoffSession {
 }
 
 /** Refuse malformed owner data before using it for selection, permission labels or startup. */
+const HANDOFF_STATES = new Set(["draft", "starting", "started", "discarded"]);
+const exceedsUtf8 = utf8ExceedsBytes;
+
 export function handoffRecord(value: unknown): Handoff {
   const record = object(value);
   const source = session(record.source);
@@ -104,12 +113,13 @@ export function handoffRecord(value: unknown): Handoff {
     source.sessionId === target.sessionId ||
     source.cwd !== target.cwd ||
     source.harness === target.harness ||
-    !["draft", "starting", "started", "discarded"].includes(record.state) ||
+    typeof record.state !== "string" ||
+    !HANDOFF_STATES.has(record.state) ||
     !Number.isSafeInteger(record.source.seq) ||
     record.source.seq < 0 ||
     typeof capsule.text !== "string" ||
     capsule.maxBytes !== MAX_CAPSULE_BYTES_V1 ||
-    new TextEncoder().encode(capsule.text).length > capsule.maxBytes ||
+    exceedsUtf8(capsule.text, capsule.maxBytes) ||
     !Array.isArray(capsule.memoryRefs) ||
     capsule.memoryRefs.some((ref: unknown) => typeof ref !== "string") ||
     typeof context.truncated !== "boolean" ||

@@ -10,6 +10,8 @@
 
 /// The words an older acpmux appended to a name it could not verify.
 const UNVERIFIED_SUFFIX = /\s*\(self-declared, unauthenticated\)\s*$/i;
+const UNVERIFIED_LITERAL = "(self-declared, unauthenticated)";
+const UNVERIFIED_LEN = UNVERIFIED_LITERAL.length;
 
 /// How acpmux knows the sender: `verified` by its session, `declared` (it only named itself with
 /// `--from`), `legacy` (a record from before it said).
@@ -36,23 +38,78 @@ export type SenderRecord = {
 export const relayAddress = (relay: SenderRelay | undefined): string | undefined =>
   relay?.machine && relay.session ? `${relay.machine}/${relay.session}` : undefined;
 
+function trimAsciiFast(name: string): string {
+  const len = name.length;
+  if (len === 0) return name;
+  const first = name.charCodeAt(0);
+  const last = name.charCodeAt(len - 1);
+  return first > 32 && first < 128 && last > 32 && last < 128 ? name : name.trim();
+}
+
 /// `name` without the unverified suffix an older acpmux wrote into it, and whether it had one.
 export function bareSender(name: string): { name: string; declared: boolean } {
+  const len = name.length;
+  if (len === 0) return { name: "", declared: false };
+  const last = name.charCodeAt(len - 1);
+  // Fast reject: almost all sender names are already trimmed ASCII and do not end with ')'.
+  if (last > 32 && last < 128) {
+    if (last !== 41) {
+      const first = name.charCodeAt(0);
+      return { name: first > 32 && first < 128 ? name : name.trim(), declared: false };
+    }
+    if (len >= UNVERIFIED_LEN && name.endsWith(UNVERIFIED_LITERAL)) {
+      return { name: name.slice(0, len - UNVERIFIED_LEN).trim(), declared: true };
+    }
+  } else {
+    const trimmed = name.trim();
+    const tLen = trimmed.length;
+    if (tLen === 0 || trimmed.charCodeAt(tLen - 1) !== 41) return { name: trimmed, declared: false };
+    if (tLen >= UNVERIFIED_LEN && trimmed.endsWith(UNVERIFIED_LITERAL)) {
+      return { name: trimmed.slice(0, tLen - UNVERIFIED_LEN).trim(), declared: true };
+    }
+  }
   const bare = name.replace(UNVERIFIED_SUFFIX, "");
-  return { name: bare.trim(), declared: bare !== name };
+  return { name: trimAsciiFast(bare), declared: bare !== name };
 }
 
 /// `name` as the transcript draws it: bare.
-export const senderName = (name: string): string => bareSender(name).name;
+export function senderName(name: string): string {
+  const len = name.length;
+  if (len === 0) return "";
+  const last = name.charCodeAt(len - 1);
+  if (last > 32 && last < 128) {
+    if (last !== 41) {
+      const first = name.charCodeAt(0);
+      return first > 32 && first < 128 ? name : name.trim();
+    }
+    if (len >= UNVERIFIED_LEN && name.endsWith(UNVERIFIED_LITERAL)) {
+      return name.slice(0, len - UNVERIFIED_LEN).trim();
+    }
+  } else {
+    const trimmed = name.trim();
+    const tLen = trimmed.length;
+    if (tLen === 0 || trimmed.charCodeAt(tLen - 1) !== 41) return trimmed;
+    if (tLen >= UNVERIFIED_LEN && trimmed.endsWith(UNVERIFIED_LITERAL)) {
+      return trimmed.slice(0, tLen - UNVERIFIED_LEN).trim();
+    }
+  }
+  return trimAsciiFast(name.replace(UNVERIFIED_SUFFIX, ""));
+}
 
-const word = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim() ? value.trim() : undefined;
+function word(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length === 0) return undefined;
+  const first = value.charCodeAt(0);
+  const last = value.charCodeAt(value.length - 1);
+  if (first > 32 && first < 128 && last > 32 && last < 128) return value;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
 
 /// acpmux's sender record (a thread's or a message's `sender`), or nothing when it carries none.
 export function senderRecord(value: unknown): SenderRecord | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const r = value as Record<string, unknown>;
-  const verification =
+  const verification: SenderVerification | undefined =
     r.verification === "verified" || r.verification === "declared" || r.verification === "legacy"
       ? r.verification
       : r.authenticated === true
@@ -61,25 +118,44 @@ export function senderRecord(value: unknown): SenderRecord | undefined {
           r.labelDeclared === true || r.authenticated === false
           ? "declared"
           : undefined;
-  const harness = word(r.harness);
-  const relay = r.relay && typeof r.relay === "object" ? (r.relay as Record<string, unknown>) : undefined;
-  const by = word(relay?.by);
-  const machine = word(relay?.machine);
-  const session = word(relay?.session);
   const label = word(r.label);
   const senderSession = word(r.session);
-  const record: SenderRecord = {
-    ...(verification && { verification }),
-    ...(label && { label }),
-    ...(senderSession && { session: senderSession }),
-    ...(harness && { harness }),
-    ...(relay && { relay: { ...(by && { by }), ...(machine && { machine }), ...(session && { session }) } }),
-  };
-  return Object.keys(record).length ? record : undefined;
+  const harness = word(r.harness);
+  const rawRelay = r.relay;
+  const hasRelay = !!rawRelay && typeof rawRelay === "object";
+  if (!verification && !label && !senderSession && !harness && !hasRelay) return undefined;
+  const record: SenderRecord = {};
+  if (verification) record.verification = verification;
+  if (label) record.label = label;
+  if (senderSession) record.session = senderSession;
+  if (harness) record.harness = harness;
+  if (hasRelay) {
+    const relay = rawRelay as Record<string, unknown>;
+    const by = word(relay.by);
+    const machine = word(relay.machine);
+    const session = word(relay.session);
+    const outRelay: SenderRelay = {};
+    if (by) outRelay.by = by;
+    if (machine) outRelay.machine = machine;
+    if (session) outRelay.session = session;
+    record.relay = outRelay;
+  }
+  return record;
 }
 
 /// A relay's or a machine's name as acpmux takes it (prompt_provenance.rs `harness_fits`).
-const RELAY_NAME = /^[A-Za-z0-9._-]{1,64}$/;
+function isRelayName(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const len = value.length;
+  if (len === 0 || len > 64) return false;
+  for (let i = 0; i < len; i++) {
+    const c = value.charCodeAt(i);
+    if (!((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 46 || c === 95 || c === 45)) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /// Whether a prompt's provenance carries acpmux's own proof of its sender, as acpmux's sender record
 /// reads it (prompt_provenance.rs `sender_record_with_auth`): a session it stamped (`fromSessionId`)
@@ -90,8 +166,8 @@ export function provenanceAuthenticated(provenance: Record<string, unknown> | un
   if (word(provenance.fromSessionId)) return true;
   const relay = provenance.fromRelay;
   if (!relay || typeof relay !== "object" || Array.isArray(relay)) return false;
-  const { by, machine } = relay as Record<string, unknown>;
-  return typeof by === "string" && RELAY_NAME.test(by) && typeof machine === "string" && RELAY_NAME.test(machine);
+  const r = relay as Record<string, unknown>;
+  return isRelayName(r.by) && isRelayName(r.machine);
 }
 
 /// Whether acpmux verified a named sender by this host's sender token (`verifiedBy: "host-token"`,

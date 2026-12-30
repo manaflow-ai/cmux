@@ -22,14 +22,13 @@
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::resource::{ResourceError, ResourceOperation};
 
 mod page_access;
-pub(crate) mod page_router_table;
+pub(crate) use cmux_tui_runtime::page_router_table;
 pub(crate) use page_access::page_forbidden;
 
 /// Advertised by `identify` once client-hello step 1, the envelope `origin`
@@ -79,61 +78,8 @@ const MAX_CONFIRMATIONS_PER_RELAY: usize = 16;
 pub(crate) const ORIGIN_FORBIDDEN: &str = "origin.forbidden";
 pub(crate) const NEEDS_VERIFIED_APP: &str = "needs a verified cmux app connection";
 
-/// The origin of one request, least to most trusted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RequestOrigin {
-    Page,
-    Agent,
-    App,
-    User,
-}
-
-impl RequestOrigin {
-    pub(crate) const fn wire_name(self) -> &'static str {
-        match self {
-            Self::Page => "page",
-            Self::Agent => "agent",
-            Self::App => "app",
-            Self::User => "user",
-        }
-    }
-}
-
-/// The role a connection fixes with `client-hello`; `Legacy` without one.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum HelloRole {
-    #[default]
-    Legacy,
-    Main,
-    PageRelay,
-}
-
-impl HelloRole {
-    /// A role a client may declare (`main` or `page_relay`).
-    pub(crate) fn declared(value: &str) -> Option<Self> {
-        match value {
-            "main" => Some(Self::Main),
-            "page_relay" => Some(Self::PageRelay),
-            _ => None,
-        }
-    }
-}
-
-/// `install_id`: 1 to 128 characters of `[A-Za-z0-9_-]`.
-pub(crate) fn valid_install_id(value: &str) -> bool {
-    (1..=128).contains(&value.len())
-        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
-}
-
-/// The envelope's optional `origin` member.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct OriginClaim {
-    pub claim: RequestOrigin,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub confirmation: Option<String>,
-}
+pub(crate) use cmux_tui_runtime::origin_claim::{HelloRole, valid_install_id};
+pub use cmux_tui_runtime::origin_claim::{OriginClaim, RequestOrigin};
 
 /// What the daemon knows about one connection's origin. Lives in the
 /// connection's registry record, so it ends with the connection.

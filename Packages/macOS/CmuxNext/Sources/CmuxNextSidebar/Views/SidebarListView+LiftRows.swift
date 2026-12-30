@@ -29,10 +29,7 @@ extension SidebarListViewComponents {
         view.clearFoldClip()
         view.layer?.zPosition = 0
         view.isVeiled = false
-        if view.key == hoveredKey {
-            hoveredKey = nil
-            view.clearHoverImmediately()
-        }
+        if view.key == hoveredKey { clearHovered(view) }
         // At rest, whole, where it draws the row: a move or a fade still running on it (a fold that just opened the
         // group, an earlier drag's spring) does not go on on the card.
         view.layer?.removeAllAnimations()

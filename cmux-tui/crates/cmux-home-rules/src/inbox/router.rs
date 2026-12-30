@@ -134,14 +134,14 @@ fn merge(state: &mut State, local: &[String], cloud: &[String]) -> Effect {
         state.owners.insert(id.clone(), Owner::Cloud);
     }
     state.cloud_listed = cloud.iter().cloned().collect();
-    state.inbox_rev += 1;
+    state.inbox_rev = state.inbox_rev.saturating_add(1);
     Effect::Inbox { rev: state.inbox_rev }
 }
 
 fn changed(state: &mut State, id: &str) -> Effect {
     state.cloud_listed.insert(id.to_owned());
     state.owners.insert(id.to_owned(), Owner::Cloud);
-    state.inbox_rev += 1;
+    state.inbox_rev = state.inbox_rev.saturating_add(1);
     Effect::Changed { id: id.to_owned(), rev: state.inbox_rev }
 }
 
@@ -191,7 +191,7 @@ pub fn step(state: &mut State, event: &Event) -> Vec<Effect> {
             let mut effects = Vec::new();
             for id in removed {
                 state.cloud_listed.remove(&id);
-                state.inbox_rev += 1;
+                state.inbox_rev = state.inbox_rev.saturating_add(1);
                 effects.push(Effect::Removed { id, rev: state.inbox_rev });
             }
             for id in ids {
@@ -202,7 +202,7 @@ pub fn step(state: &mut State, event: &Event) -> Vec<Effect> {
         Event::CloudInboxChanged { id } => vec![changed(state, id)],
         Event::CloudRemoved { id } => {
             state.cloud_listed.remove(id);
-            state.inbox_rev += 1;
+            state.inbox_rev = state.inbox_rev.saturating_add(1);
             vec![Effect::Removed { id: id.clone(), rev: state.inbox_rev }]
         }
         Event::CloudListed { id } => {

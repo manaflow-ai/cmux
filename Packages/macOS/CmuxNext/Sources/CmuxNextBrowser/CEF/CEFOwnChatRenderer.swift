@@ -29,6 +29,9 @@ final class CEFOwnChatRenderer {
     static let chatHost = "cmux.agent"
 
     private var owner: ObjectIdentifier?
+    /// A page focused before its URL was known (e.g. a fresh tab focused prior to `load(_:)`); becomes `owner`
+    /// if its next load is an agent chat.
+    private var pendingFocused: ObjectIdentifier?
     /// The owner's browser once it exists; 0 before.
     private var ownerBrowser: Int32 = 0
     /// Whether a chat streams now; the owner is named only then (or always, with the override).
@@ -66,9 +69,25 @@ final class CEFOwnChatRenderer {
         url?.scheme == "cmux-page" && url?.host == chatHost
     }
 
-    /// A page was given focus. An agent chat becomes the owner; any other page leaves the owner as it is.
-    /// A chat focused before its browser exists is named once it does (``attached(_:browser:)``).
+    /// A page was given focus. An agent chat becomes the owner; a page focused before its URL is known is
+    /// remembered so its first agent-chat load (``navigated(_:url:browser:)``) claims the owner; any other page
+    /// leaves the owner as it is. A chat focused before its browser exists is named once it does (``attached(_:browser:)``).
     func focused(_ page: ObjectIdentifier, url: URL?, browser: Int32?) {
+        guard Self.isAgentChat(url) else {
+            pendingFocused = url == nil ? page : nil
+            return
+        }
+        pendingFocused = nil
+        owner = page
+        ownerBrowser = browser ?? 0
+        update()
+    }
+
+    /// A page started loading `url` (`CEFTab.load`). If this page was focused while its URL was still nil and
+    /// is now loading an agent chat, it becomes the owner before the navigation reaches Chromium.
+    func navigated(_ page: ObjectIdentifier, url: URL, browser: Int32?) {
+        guard page == pendingFocused else { return }
+        pendingFocused = nil
         guard Self.isAgentChat(url) else { return }
         owner = page
         ownerBrowser = browser ?? 0
@@ -80,6 +99,16 @@ final class CEFOwnChatRenderer {
     func attached(_ page: ObjectIdentifier, browser: Int32) {
         guard page == owner else { return }
         ownerBrowser = browser
+        update()
+    }
+
+    /// A page closed (`CEFTab.browserDidClose` / `CEFTab.close`): clear any stale owner browser id so the shim
+    /// does not retain a closed id until another chat takes focus.
+    func closed(_ page: ObjectIdentifier) {
+        if pendingFocused == page { pendingFocused = nil }
+        guard page == owner else { return }
+        owner = nil
+        ownerBrowser = 0
         update()
     }
 

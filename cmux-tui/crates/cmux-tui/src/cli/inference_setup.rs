@@ -17,6 +17,7 @@
 //! Every step on the machine is one exec as its work user through the cmux API (`cloud machine-io`'s route).
 //! Nothing here prints or logs a token; the device code is the provider's one-time code, shown to the person.
 
+use crate::block_on::BlockOnErased as _;
 use std::io::Write as _;
 use std::time::Duration;
 
@@ -229,7 +230,7 @@ fn run(options: Options) -> i32 {
             return 1;
         }
     };
-    runtime.block_on(async {
+    runtime.block_on_erased(async {
         match setup(&options).await {
             Ok(()) => 0,
             Err(error) => {

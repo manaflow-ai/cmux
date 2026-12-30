@@ -30,7 +30,7 @@ import Testing
     }
 
     private static func scrollEvent(dx: Int32 = 0, dy: Int32 = 0) throws -> NSEvent {
-        let cg = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0))
+        let cg = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)?.withoutHeldKeys())
         cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
         return try #require(NSEvent(cgEvent: cg))
     }

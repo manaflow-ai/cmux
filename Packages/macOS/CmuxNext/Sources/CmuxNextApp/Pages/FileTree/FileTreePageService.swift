@@ -129,7 +129,7 @@ final class FileTreePageService: InternalPageProvider {
                                             recentFolders: recentFolders, onFolderChanged: folderChanged, startDrag: startDrag, open: onOpen)
         let native = AppPageNativeProvider(services: services, page: .files)
         guard let page = PageWebView(descriptor: .files, routes: [PageRoute(prefix: "cmux.files.", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)]) else { return nil }
-        weakPage = page; native.anchor = { [weak page] in page }; page.fileDrop = provider.folderDrop(page: page)
+        weakPage = page; native.anchor = { [weak page] in page }; page.fileDrop = provider.folderDrop { [weak page] in page?.reload() }
         return page
     }
 

@@ -281,7 +281,7 @@ async fn take_over_holder(
             client.request(crate::rpc::method::MUX_STATUS, serde_json::json!({})).await.ok()?;
         Some((client, status))
     };
-    let Ok(Some((client, status))) = tokio::time::timeout(probe, asked).await else {
+    let Ok(Some((client, status))) = crate::timeout(probe, asked).await else {
         return Ok(None);
     };
     let same = |key: &str, want: &std::path::Path| {

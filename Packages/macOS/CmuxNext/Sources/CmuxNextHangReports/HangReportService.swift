@@ -1,5 +1,6 @@
 public import Foundation
 import os
+import CmuxNextCompat
 
 /// Runs opt-in hang reports: follows the setting, turns a trigger (a MetricKit delivery, the
 /// launch) into at most one report, checks it, keeps its readable copy, and sends it through the
@@ -137,7 +138,7 @@ public actor HangReportService {
     /// actor only reads at the next launch's `setEnabled(true)`.
     public nonisolated func saveForNextLaunch() {
         let aggregate = collector.snapshot()
-        guard collector.isEnabled, !aggregate.isEmpty, let data = try? JSONEncoder().encode(aggregate) else { return }
+        guard collector.isEnabled, !aggregate.isEmpty, let data = try? JSONCoders.encode(aggregate) else { return }
         let url = store.directory.appending(path: "pending.json")
         try? FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
         try? data.write(to: url, options: .atomic)
@@ -201,7 +202,7 @@ public actor HangReportService {
         guard generation == started else { return }
         await store.enqueue(body, reportId: report.reportId)
         // The readable copy (View Hang Report) is the queued body's, written only while reports are on.
-        if generation == started, let readable = try? HangReport.readableEncoder.encode(report) { await store.saveLastReport(readable) }
+        if generation == started, let readable = try? JSONCoders.encodePrettySortedWithoutEscapingSlashes(report) { await store.saveLastReport(readable) }
         await flushOutbox()
     }
 
@@ -240,7 +241,7 @@ public actor HangReportService {
 
     /// Whether a queued body would be sent: built by this build (its schema and app), and clean.
     private func isSendable(_ body: Data) -> Bool {
-        guard let report = try? JSONDecoder().decode(HangReport.self, from: body), report.schema == HangReport.schemaVersion,
+        guard let report = try? JSONCoders.decode(HangReport.self, from: body), report.schema == HangReport.schemaVersion,
               report.app == HangReportBuilder.safeApp(environment.app) else { return false }
         return scanner.findings(in: body).isEmpty
     }
@@ -267,7 +268,7 @@ public actor HangReportService {
     /// exceptions, then intervals go first.
     static func fitted(_ report: HangReport) -> HangReport {
         var report = report
-        while (try? HangReport.encoder.encode(report).count) ?? 0 > HangReport.maxBodyBytes {
+        while (try? JSONCoders.encodeSortedWithoutEscapingSlashes(report).count) ?? 0 > HangReport.maxBodyBytes {
             if !report.hangs.isEmpty { report.hangs.removeLast() } else if !report.cpuExceptions.isEmpty {
                 report.cpuExceptions.removeLast()
             } else if !report.intervals.isEmpty { report.intervals.removeLast() } else { break }

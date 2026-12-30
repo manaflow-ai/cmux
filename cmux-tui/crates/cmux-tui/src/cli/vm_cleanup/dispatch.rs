@@ -1,6 +1,7 @@
 //! App and VM API transports and command routing for machine and snapshot cleanup.
 
 use super::*;
+use crate::block_on::BlockOnErased as _;
 
 fn text<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a str> {
     keys.iter().find_map(|key| value.get(*key).and_then(Value::as_str))
@@ -345,7 +346,7 @@ fn vm_api_call(runtime: &tokio::runtime::Runtime, args: &[String]) -> Ran {
     let env = |name: &str| std::env::var(name).ok();
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     let words = std::iter::once("cmux vm".to_owned()).chain(args.iter().cloned());
-    let code = runtime.block_on(cmux_vm::run(
+    let code = runtime.block_on_erased(cmux_vm::run(
         words,
         &env,
         &mut cmux_vm::StdinPrompt,

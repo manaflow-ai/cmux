@@ -127,6 +127,23 @@ git -C "$tmp/remote.git" log -1 --format=%s feat | grep -qE "^chore\(next\): bas
 [[ "$(wc -l < "$tmp/again" | tr -d ' ')" == 1 ]] || fail "the repair was made again $(wc -l < "$tmp/again" | tr -d ' ') times, not once"
 grep -q "again on ${moved:0:12}" "$tmp/out" || fail "the run does not say it made the repair again on the tip: $(cat "$tmp/out")"
 
+# One repair fails on the moved tip (status 3) and the graph is made: the graph lands and the failed one is named for
+# the job's last step. Without the file nobody would name it, so the run fails.
+printf '#!/usr/bin/env bash\n"%s" "$@" || exit 1\necho "failed: cargo fmt in cmux-tui: broke"\nexit 3\n' "$tmp/fake-repair.sh" > "$tmp/fake-repair-some.sh"
+chmod +x "$tmp/fake-repair-some.sh"
+setup
+first_repair
+lane_commit "lane edits the manifest" "$manifest" "manifest v2"
+rm -f "$tmp/failed"
+run CMUX_BASE_AUTOFIX_REPAIR="$tmp/fake-repair-some.sh" CMUX_BASE_AUTOFIX_FAILED="$tmp/failed" > "$tmp/out" 2>&1 \
+  || fail "a failed repair held back the others on a moved tip: $(cat "$tmp/out")"
+[[ "$(remote_show "$graph")" == "graph for manifest v2" ]] || fail "the graph did not land beside a failed repair: $(remote_show "$graph")"
+[[ "$(cat "$tmp/failed")" == "cargo fmt in cmux-tui: broke" ]] || fail "the failed repair is not named: $(cat "$tmp/failed" 2>/dev/null)"
+setup
+first_repair
+lane_commit "lane edits the manifest" "$manifest" "manifest v2"
+if run CMUX_BASE_AUTOFIX_REPAIR="$tmp/fake-repair-some.sh" > "$tmp/out" 2>&1; then fail "a failed repair passed with nobody to name it"; fi
+
 # The source-derived capability export is also remade on a moved tip.
 setup cap
 first_repair
@@ -236,6 +253,29 @@ rm -f "$tmp/remote.git/hooks/pre-receive"
 [[ ! -s "$tmp/again" ]] || fail "a push that never got through was taken for a hold and made again: $(cat "$tmp/out")"
 [[ "$(remote_show "$schema")" == "schema old" ]] || fail "the settings exports landed: $(remote_show "$schema")"
 
+# 7b2. The branch moved under every push (base-autofix-push.sh exits 75: another run of this workflow, or merges,
+#      pushed each time). Nothing of the repair landed and the run ends green, so it names every file it made in
+#      CMUX_BASE_AUTOFIX_LEFT: with the own-exports marker the next run's "since" would start after them.
+setup
+first_repair settings
+printf '#!/usr/bin/env bash\nexit 75\n' > "$tmp/push-moved.sh"
+chmod +x "$tmp/push-moved.sh"
+rm -f "$tmp/left"
+run CMUX_BASE_AUTOFIX_PUSH="$tmp/push-moved.sh" CMUX_BASE_AUTOFIX_LEFT="$tmp/left" > "$tmp/out" 2>&1 \
+  || fail "a branch that moved under every push failed the run: $(cat "$tmp/out")"
+for file in "$schema" "$graph"; do
+  grep -qxF "$file" "$tmp/left" 2>/dev/null || fail "$file never landed and is not left to the next run: $(cat "$tmp/left" 2>/dev/null)"
+done
+
+# 7b3. The graph's inputs move in every round while the settings exports wait: the exports are left to the next run too.
+setup
+first_repair settings
+lane_commit "lane edits a setting and the manifest" "$setting" "setting v2" "$manifest" "manifest v2"
+rm -f "$tmp/left"
+run FAKE_MOVE=always CMUX_BASE_AUTOFIX_ROUNDS=3 CMUX_BASE_AUTOFIX_LEFT="$tmp/left" > "$tmp/out" 2>&1 \
+  || fail "a base that kept moving failed the run: $(cat "$tmp/out")"
+grep -qxF "$schema" "$tmp/left" 2>/dev/null || fail "the waiting settings export is not left to the next run: $(cat "$tmp/out")"
+
 # 7c. A held Chief inspector page comes only from the webviews formatting job's patch, which a round
 #     on the tip does not apply: it waits for the next run (left), and the run passes.
 setup
@@ -249,12 +289,62 @@ grep -qxF "$inspector" "$tmp/left" || fail "the left list does not name the held
 [[ "$(remote_show "$inspector")" == "page lane" ]] || fail "the lane's page was overwritten"
 grep -q "$inspector" "$tmp/out" || fail "the run does not name the held page: $(cat "$tmp/out")"
 
+# 7d. A round on a moved tip makes only what is held, and only the repairs that need no cargo build: clippy, the acpmux
+#     and phone API contracts and the iPhone bindings have warm jobs of their own in the next run. Here they built cold
+#     for 48 to 54 minutes, past their budgets, for one held file (runs 50717208715, 50699480404, 50683833413 and
+#     51859240125, 2026-12-20 to 25). The clippy fix that was held goes to the next run by name.
+setup
+clippy_fix=cmux-tui/crates/a/src/lib.rs phone_api=cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.json
+first_repair
+(cd "$tmp/bot" && for file in "$clippy_fix" "$phone_api"; do mkdir -p "$(dirname "$file")" && echo "made at base" > "$file"; done && git add -A \
+  && git commit -q --amend -m "chore(next): base autofix at ${base:0:12}" -m "- regenerated $graph
+- cargo clippy --fix $clippy_fix")
+lane_commit "lane edits all their inputs" "$manifest" "manifest v2" "$clippy_fix" "lane code" "$phone_api" "lane contract"
+printf '#!/usr/bin/env bash\nfor name in GRAPH SDK RATCHETS CLOUD CAPABILITIES LOCKS FMT CLIPPY ACPMUXIR PHONEAPI IOSFFI; do echo "$name=${!name:-}"; done > "%s"\nexec "%s" "$@"\n' \
+  "$tmp/round-areas" "$tmp/fake-repair.sh" > "$tmp/fake-repair-areas.sh"
+chmod +x "$tmp/fake-repair-areas.sh"
+rm -f "$tmp/left" "$tmp/round-areas"
+run GRAPH=true SDK=true RATCHETS=true CLOUD=true CAPABILITIES=true LOCKS=true FMT=true CLIPPY=true ACPMUXIR=true PHONEAPI=true IOSFFI=true \
+  CMUX_BASE_AUTOFIX_REPAIR="$tmp/fake-repair-areas.sh" CMUX_BASE_AUTOFIX_LEFT="$tmp/left" > "$tmp/out" 2>&1 \
+  || fail "a round with clippy and phone API files held failed: $(cat "$tmp/out")"
+[[ "$(remote_show "$graph")" == "graph for manifest v2" ]] || fail "the held graph was not made again: $(remote_show "$graph")"
+[[ "$(grep -x '.*=true' "$tmp/round-areas" | tr '\n' ' ')" == "GRAPH=true " ]] \
+  || fail "a round for one held graph runs other repairs too: $(tr '\n' ' ' < "$tmp/round-areas")"
+for file in "$clippy_fix" "$phone_api"; do
+  grep -qxF "$file" "$tmp/left" 2>/dev/null || fail "$file is not left to the next run: $(cat "$tmp/left" 2>/dev/null)"
+done
+[[ "$(remote_show "$clippy_fix")" == "lane code" ]] || fail "the lane's code was overwritten"
+
+# 7e. The live scripts/ci the job laid over the checkout is still there in a round on a moved tip, and is never part of
+#     its commit. A round ran the branch's old cmux-tui-fmt.sh and ended red on it (run 51859240125).
+setup
+first_repair
+lane_commit "lane edits the manifest" "$manifest" "manifest v2" scripts/ci/tool.sh "tool of the branch"
+(cd "$tmp/bot" && mkdir -p scripts/ci && echo "live tool" > scripts/ci/tool.sh && echo "live only" > scripts/ci/new.sh)
+printf '#!/usr/bin/env bash\ncat "$1/scripts/ci/tool.sh" "$1/scripts/ci/new.sh" > "%s" 2>&1\nexec "%s" "$@"\n' "$tmp/round-ci" "$tmp/fake-repair.sh" > "$tmp/fake-repair-ci.sh"
+chmod +x "$tmp/fake-repair-ci.sh"
+run CMUX_BASE_AUTOFIX_REPAIR="$tmp/fake-repair-ci.sh" > "$tmp/out" 2>&1 || fail "a round beside the live scripts/ci failed: $(cat "$tmp/out")"
+[[ "$(cat "$tmp/round-ci")" == "live tool"$'\n'"live only" ]] || fail "a round lost the live scripts/ci: $(cat "$tmp/round-ci")"
+[[ "$(remote_show "$graph")" == "graph for manifest v2" ]] || fail "the graph was not made again beside the live scripts/ci"
+[[ "$(remote_show scripts/ci/tool.sh)" == "tool of the branch" ]] || fail "a round committed the live scripts/ci"
+git -C "$tmp/remote.git" cat-file -e feat:scripts/ci/new.sh 2>/dev/null && fail "a round committed a file of the live scripts/ci"
+
+# 7f. What a round could not finish by the deadline is left to the next run by name.
+setup
+first_repair
+lane_commit "lane edits the manifest" "$manifest" "manifest v2"
+rm -f "$tmp/left"
+run FAKE_SLOW=60 CMUX_BASE_AUTOFIX_AGAIN_MIN_S=1 CMUX_BASE_AUTOFIX_AGAIN_DEADLINE="$(( $(date +%s) + 3 ))" CMUX_BASE_AUTOFIX_LEFT="$tmp/left" > "$tmp/out" 2>&1 \
+  || fail "a round cut off at the deadline failed the run: $(cat "$tmp/out")"
+grep -qxF "$graph" "$tmp/left" 2>/dev/null || fail "the graph a cut-off round did not finish is not left to the next run: $(cat "$tmp/out")"
+
 # 8. The workflow lands its repair through this script, with the same repair for every round.
 workflow="$here/../../../.github/workflows/cmux-next-base-autofix.yml"
 grep -qF 'scripts/cmux-next/base-autofix-land.sh "$remote" feat-cmux-next "$HEAD_SHA" "$SETTINGS_MADE_AT"' "$workflow" \
   || fail "the Push the repairs step does not land the repair with base-autofix-land.sh"
 grep -qF 'CMUX_BASE_AUTOFIX_REPAIR: scripts/cmux-next/base-autofix-repair.sh' "$workflow" \
   || fail "the Push the repairs step does not make the repair again with base-autofix-repair.sh"
+grep -qF 'again_deadline=$(($(date +%s) + 20 * 60))' "$workflow" || fail "the rounds on a moved tip have no 20-minute limit"
 grep -qF 'scripts/cmux-next/base-autofix-repair.sh "$GITHUB_WORKSPACE"' "$workflow" \
   || fail "the Repair step does not use base-autofix-repair.sh"
 

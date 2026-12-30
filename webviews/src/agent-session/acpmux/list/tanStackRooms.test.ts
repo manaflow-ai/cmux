@@ -629,6 +629,87 @@ describe("TailRoomTracker", () => {
     });
     expect(t1?.hold).toBeCloseTo(100, 1);
   });
+
+  test("does not invent phantom tail hold when unmeasured chat-switch estimates shrink on first DOM measurement", () => {
+    const tracker = new TailRoomTracker();
+    const rows = [
+      row("u1", "user"),
+      row("a1", "assistant", { streaming: true, text: "line 1\nline 2\nline 3\nline 4" }),
+    ];
+    const estimated = makeMeasurements([48, 220]);
+    const t0 = tracker.plan({
+      session: "s-switch",
+      tookSession: false,
+      rows,
+      ...estimated,
+      shift: 0,
+      follows: true,
+      running: true,
+    });
+    // Commit with uncached tail rows (estimate-only before first DOM measurement).
+    tracker.commit(
+      "s-switch",
+      t0,
+      rows,
+      estimated.measurements,
+      estimated.estimateHeights,
+      estimated.estimateGaps,
+      0,
+      0,
+      () => false,
+    );
+
+    // First DOM measurement is shorter than the initial estimate (220 -> 60).
+    // Must not hold phantom bottom padding that would later drop after TAIL_ROOM_QUIET_MS.
+    const measured = makeMeasurements([48, 60]);
+    const t1 = tracker.plan({
+      session: "s-switch",
+      tookSession: false,
+      rows,
+      ...measured,
+      shift: 0,
+      follows: true,
+      running: true,
+    });
+    expect(t1?.hold ?? 0).toBe(0);
+
+    // Once committed with measured DOM sizes, a genuine mid-turn shrink (60 -> 24) IS held.
+    tracker.commit(
+      "s-switch",
+      t1,
+      rows,
+      measured.measurements,
+      measured.estimateHeights,
+      measured.estimateGaps,
+      0,
+      0,
+      () => true,
+    );
+    const shrunk = makeMeasurements([48, 24]);
+    const t2 = tracker.plan({
+      session: "s-switch",
+      tookSession: false,
+      rows,
+      ...shrunk,
+      shift: 0,
+      follows: true,
+      running: true,
+    });
+    expect(t2?.hold).toBeCloseTo(36, 1);
+
+    // Resetting (e.g. tab hidden/released or session pendingScroll) clears prevMeasured too.
+    tracker.reset("s-switch");
+    const t3 = tracker.plan({
+      session: "s-switch",
+      tookSession: false,
+      rows,
+      ...shrunk,
+      shift: 0,
+      follows: true,
+      running: true,
+    });
+    expect(t3?.hold ?? 0).toBe(0);
+  });
 });
 
 describe("send-top, footRoom, liveTailFloor, scrollTop clamp, session adoption, and sentPromptIds", () => {

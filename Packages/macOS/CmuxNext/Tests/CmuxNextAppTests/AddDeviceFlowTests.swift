@@ -228,8 +228,8 @@ import Testing
         let pin = AddDevicePlatform.installStaticSHA256
         #expect(pin.count == 64 && pin.allSatisfy { $0.isHexDigit && !$0.isUppercase })
         #expect(AddDevicePlatform.macOrLinux.setupLine == "(d=\"$(mktemp -d)\" && curl -fsSL https://cmux.com/tui/install-static/\(pin).sh"
-            + " -o \"$d/install.sh\" && echo \"\(pin)  $d/install.sh\" | $(command -v sha256sum || echo shasum -a 256) -c"
-            + " && sh \"$d/install.sh\"; s=$?; rm -rf \"$d\"; exit \"$s\") && ~/.cmux/bin/cmux server pair",
+            + " -o \"$d/install.sh\" && echo \"\(pin)  $d/install.sh\" | $(command -v sha256sum || echo shasum -a 256) -c -"
+            + " && sh \"$d/install.sh\" $([ \"$(uname)\" = Darwin ] && echo --nightly); s=$?; rm -rf \"$d\"; exit \"$s\") && ~/.cmux/bin/cmux server pair",
                 "the line runs only the script whose sha256 it pins, never curl | sh")
         #expect(AddDevicePlatform.macOrLinux.setupLine?.contains("| sh") == false)
         #expect(AddDevicePlatform.macOrLinux.setupLine?.hasSuffix("cmux server pair") == true)
@@ -350,6 +350,46 @@ import Testing
         #expect(lists() == 2, "the trailing read runs once the window ends")
         await directory.refresh()
         #expect(lists() == 3, "a person's own refresh reads at once")
+    }
+
+    @Test func peerChangesSkipSubprocessesWhileUnobservedAndReadOnDemand() async throws {
+        let cli = FakeCLI()
+        let clock = ManualClock()
+        var observed = false
+        let directory = DeviceDirectory(run: { cli.run($0) }, removePhone: { cli.removedPhones.append($0) },
+                                        peerReadClock: clock, shouldRefreshForPeerChange: { observed })
+        directory.peerReadEvery = .milliseconds(300)
+        let lists = { cli.calls.filter { $0 == ["device", "list", "--json"] }.count }
+        let audits = { cli.calls.filter { $0 == ["device", "audit", "--json", "--limit", "8"] }.count }
+
+        // Background peer churn while Settings is closed spawns zero subprocesses and arms zero timers.
+        for _ in 0..<20 { directory.refreshForPeerChange() }
+        #expect(directory.peerRead == nil, "unobserved peer churn must not spawn a refresh task")
+        #expect(lists() == 0 && audits() == 0, "unobserved peer churn spawned CLI processes")
+        #expect(clock.sleeperCount == 0, "unobserved peer churn must not arm a DemandTimer")
+        #expect(directory.peerChangePending, "unobserved peer churn marks a read owed on demand")
+
+        // On-demand consumer (e.g. Move to…) reads `device list` once and skips `device audit`.
+        let loaded = await directory.readDevicesIfNeeded()
+        #expect(loaded != nil)
+        #expect(lists() == 1 && audits() == 0, "on-demand read runs device list only")
+        #expect(!directory.peerChangePending)
+        _ = await directory.readDevicesIfNeeded()
+        #expect(lists() == 1, "clean on-demand read is a no-op")
+
+        // While Settings is open, peer churn refreshes spaced; closing Settings mid-window stops the trailing read.
+        observed = true
+        directory.refreshForPeerChange()
+        let live = try #require(directory.peerRead)
+        await live.value
+        #expect(lists() == 2 && audits() == 1)
+        directory.refreshForPeerChange() // inside window -> marks peerChangedInWindow
+        try await clock.waitForSleeper()
+        observed = false // Settings closed before window ends
+        clock.advance(by: .milliseconds(300))
+        for _ in 0..<6 { await Task.yield() }
+        #expect(lists() == 2 && audits() == 1, "closing Settings before window end must not run trailing subprocesses")
+        #expect(directory.peerChangePending)
     }
 
     @Test func removeGoesThroughOnePathAndReadsAgain() async {

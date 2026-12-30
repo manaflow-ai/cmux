@@ -5,6 +5,7 @@
 //! state between calls, the toast's window and title, and the reopen.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 /// A closed item's kind.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -62,17 +63,13 @@ pub fn page_key(item: &ClosedItem) -> Option<(&str, &str)> {
 /// The items (newest first) a list shows: a page closed again
 /// ([`page_key`]) once, at its newest close (Recently Closed, Search Tabs).
 pub fn newest_once(items: &[ClosedItem]) -> Vec<usize> {
-    let mut seen = Vec::new();
+    let mut seen: HashSet<(&str, &str)> = HashSet::new();
     items
         .iter()
         .enumerate()
         .filter(|(_, item)| match page_key(item) {
             None => true,
-            Some(key) if seen.contains(&key) => false,
-            Some(key) => {
-                seen.push(key);
-                true
-            }
+            Some(key) => seen.insert(key),
         })
         .map(|(index, _)| index)
         .collect()
@@ -224,10 +221,15 @@ pub fn expect(
     if tabs.is_empty() {
         return Announced::Empty;
     }
-    let waiting =
-        |id: &String| state.expected.iter().any(|close| close.tabs.iter().any(|tab| &tab.id == id));
-    if tabs.iter().any(|tab| waiting(&tab.id)) {
-        return Announced::Repeated;
+    if !state.expected.is_empty() {
+        let waiting: HashSet<&str> = state
+            .expected
+            .iter()
+            .flat_map(|close| close.tabs.iter().map(|tab| tab.id.as_str()))
+            .collect();
+        if tabs.iter().any(|tab| waiting.contains(tab.id.as_str())) {
+            return Announced::Repeated;
+        }
     }
     tabs.sort_by_key(|tab| tab.index);
     state.expected.push(Expected { token, tabs, panes, costly, ..Expected::default() });

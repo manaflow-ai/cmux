@@ -31,48 +31,88 @@ export { COMMAND_LABELS_KEY };
 /// cannot stall the tray on a huge line.
 const MATCH_MAX = 2000;
 
+const TEMPLATE_SLOT_RE = /\{(\w+)\}/g;
+const DIGITS_RE = /^\d+$/;
+const HTTP_URL_RE = /^https?:\/\/\S+$/i;
+const MAX_COMPILED_PATTERNS = 64;
+const compiledPatterns = new Map<string, RegExp | null>();
+
+function compilePattern(source: string): RegExp | null {
+  const cached = compiledPatterns.get(source);
+  if (cached !== undefined) {
+    compiledPatterns.delete(source);
+    compiledPatterns.set(source, cached);
+    return cached;
+  }
+  let re: RegExp | null = null;
+  try {
+    re = new RegExp(source);
+  } catch {
+    re = null;
+  }
+  if (compiledPatterns.size >= MAX_COMPILED_PATTERNS) {
+    const oldest = compiledPatterns.keys().next().value;
+    if (oldest !== undefined) compiledPatterns.delete(oldest);
+  }
+  compiledPatterns.set(source, re);
+  return re;
+}
+
 const text = (value: unknown): string | undefined => (typeof value === "string" && value.trim() ? value : undefined);
 
-/// `template` with `{0}`, `{1}` and `{name}` filled from `match`; a missing group is empty.
-const fill = (template: string, match: RegExpExecArray) =>
-  template.replace(/\{(\w+)\}/g, (_, name: string) =>
-    /^\d+$/.test(name) ? (match[Number(name)] ?? "") : (match.groups?.[name] ?? ""),
-  );
+/// `template` with `{0}`, `{1}` and `{name}` filled from `match` (or whole `line` when no pattern); missing groups are empty.
+const fill = (template: string, match: RegExpExecArray | string) =>
+  template.indexOf("{") < 0
+    ? template
+    : template.replace(TEMPLATE_SLOT_RE, (_, name: string) =>
+        typeof match === "string"
+          ? name === "0"
+            ? match
+            : ""
+          : DIGITS_RE.test(name)
+            ? (match[Number(name)] ?? "")
+            : (match.groups?.[name] ?? ""),
+      );
 
 /// One rule of a person's own, or undefined when `value` is not one.
 export function configuredRule(value: unknown, index: number): CommandRule | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const item = value as Record<string, unknown>;
   const label = text(item.label);
-  const programs = (Array.isArray(item.program) ? item.program : [item.program]).filter(
-    (program): program is string => typeof program === "string" && program.trim() !== "",
-  );
+  const programs: string[] = [];
+  if (Array.isArray(item.program)) {
+    for (let i = 0; i < item.program.length; i += 1) {
+      const program = item.program[i];
+      if (typeof program === "string" && program.trim() !== "") programs.push(program);
+    }
+  } else if (typeof item.program === "string" && item.program.trim() !== "") {
+    programs.push(item.program);
+  }
   const source = text(item.match);
   if (!label || (!programs.length && !source)) return undefined;
   let pattern: RegExp | undefined;
   if (source) {
-    try {
-      pattern = new RegExp(source);
-    } catch {
-      return undefined;
-    }
+    const compiled = compilePattern(source);
+    if (!compiled) return undefined;
+    pattern = compiled;
   }
   const link = text(item.link);
-  return {
+  const rule: CommandRule = {
     id: `configured-${index}`,
-    ...(programs.length ? { program: programs } : {}),
     icon: text(item.icon) ?? "terminal",
     read: (words) => {
       const line = words.join(" ").slice(0, MATCH_MAX);
       // Without a pattern the whole line is the match (`{0}`).
-      const match = pattern ? pattern.exec(line) : /^.*$/s.exec(line);
-      if (!match) return undefined;
+      const match = pattern ? pattern.exec(line) : line;
+      if (match === null) return undefined;
       const said = fill(label, match).trim();
       if (!said) return undefined;
       const url = link ? fill(link, match) : undefined;
-      return { text: said, ...(url && /^https?:\/\/\S+$/i.test(url) ? { link: { url } } : {}) };
+      return url && HTTP_URL_RE.test(url) ? { text: said, link: { url } } : { text: said };
     },
   };
+  if (programs.length > 0) rule.program = programs;
+  return rule;
 }
 
 /// The rules a `commandLabels` value lists: presets expanded, rules of one's own compiled, the rest

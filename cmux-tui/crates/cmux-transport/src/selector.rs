@@ -155,6 +155,10 @@ pub struct Selector {
     /// The held path (`chosen()`): `current()` is this path only while
     /// it is alive.
     held_id: Option<PathId>,
+    /// Cached index of `held_id` in `paths` for O(1) lookups.
+    held_index: Option<usize>,
+    /// Cached `current()` result updated on every reselection for O(1) hot reads.
+    cached_current: Option<PathId>,
     retired: Vec<PathId>,
 }
 
@@ -166,15 +170,21 @@ pub enum SelectorError {
 
 impl Selector {
     pub fn new(config: SelectorConfig) -> Self {
-        Self { config, paths: Vec::new(), held_id: None, retired: Vec::new() }
+        Self {
+            config,
+            paths: Vec::new(),
+            held_id: None,
+            held_index: None,
+            cached_current: None,
+            retired: Vec::new(),
+        }
     }
 
     /// The path the next datagram takes; `None` means every path (a dial,
     /// every path dead, or the chosen path is suspect).
+    #[inline]
     pub fn current(&self) -> Option<PathId> {
-        let id = self.held_id?;
-        let path = self.paths.iter().find(|path| path.view.id == id)?;
-        (path.view.state == PathState::Alive).then_some(id)
+        self.cached_current
     }
 
     /// The path the selector holds to, even while it is suspect.
@@ -241,6 +251,11 @@ impl Selector {
         let index = self.find(id).ok_or(SelectorError::UnknownPath(id))?;
         let before = self.current();
         self.paths.remove(index);
+        self.held_index = self.held_index.and_then(|hi| match hi.cmp(&index) {
+            std::cmp::Ordering::Less => Some(hi),
+            std::cmp::Ordering::Equal => None,
+            std::cmp::Ordering::Greater => Some(hi.saturating_sub(1)),
+        });
         self.retired.push(id);
         Ok(self.reselect(before))
     }
@@ -347,18 +362,17 @@ impl Selector {
         self.paths.iter().position(|path| path.view.id == id)
     }
 
-    fn alive(&self, id: Option<PathId>) -> Option<&Path> {
-        let id = id?;
-        let path = self.paths.iter().find(|path| path.view.id == id)?;
-        (path.view.state == PathState::Alive).then_some(path)
-    }
-
     /// After an answer on `answered`: a challenger's own answer advances its
     /// streak when it beats the current path by the margin and resets it
     /// otherwise; an answer of the current path can only reset streaks (a
     /// challenger that no longer beats it starts over), never advance them.
     fn update_streaks(&mut self, answered: PathId) {
-        let Some(incumbent) = self.alive(self.held_id).map(|path| path.view) else {
+        let Some(incumbent) = self
+            .held_index
+            .and_then(|idx| self.paths.get(idx))
+            .filter(|path| path.view.state == PathState::Alive)
+            .map(|path| path.view)
+        else {
             return;
         };
         let config = self.config;
@@ -411,92 +425,91 @@ impl Selector {
         path.answered >= first.max(regain)
     }
 
-    /// Regain: the alive relay a suspect held direct path hands the
-    /// session to (the fastest one that answers).
-    fn relay_for_suspect(&self, held: &Path) -> Option<&Path> {
-        if !self.regain()
-            || held.view.state != PathState::Suspect
-            || !held.view.kind.class().is_direct()
-        {
-            return None;
-        }
-        self.paths
-            .iter()
-            .filter(|path| {
-                path.view.state == PathState::Alive && !path.view.kind.class().is_direct()
-            })
-            .min_by_key(|path| (path.view.rtt_us.unwrap_or(u64::MAX), path.view.id))
-    }
-
-    /// The best alive path that may take the session; under relay-first, a
-    /// direct path short of its streak only while no other path qualifies
-    /// (the first path to answer carries; a dead relay never strands it).
-    fn best_alive(&self) -> Option<&Path> {
-        let key =
-            |path: &&Path| (path.view.rank(), path.view.rtt_us.unwrap_or(u64::MAX), path.view.id);
-        let alive = || self.paths.iter().filter(|path| path.view.state == PathState::Alive);
-        alive()
-            .filter(|path| self.qualified(path))
-            .min_by_key(key)
-            .or_else(|| alive().min_by_key(key))
-    }
-
-    /// Relay-first: the relay that takes the session back from `held`, an
-    /// alive direct path it beat by the margin on `switch_streak` answers.
-    fn relay_takes_back(&self, held: &Path) -> Option<&Path> {
-        if !self.relay_first()
-            || held.view.state != PathState::Alive
-            || !held.view.kind.class().is_direct()
-        {
-            return None;
-        }
-        self.paths
-            .iter()
-            .filter(|path| {
-                path.view.state == PathState::Alive
-                    && !path.view.kind.class().is_direct()
-                    && path.better_streak >= self.config.switch_streak
-                    && beats_by_margin(&self.config, &path.view, &held.view)
-            })
-            .min_by_key(|path| (path.view.rtt_us.unwrap_or(u64::MAX), path.view.id))
-    }
-
-    /// The chosen path while it is alive or suspect: a suspect is held (and
-    /// sprayed around) until it answers or dies.
-    fn held(&self) -> Option<&Path> {
-        let id = self.held_id?;
-        self.paths.iter().find(|path| {
-            path.view.id == id && matches!(path.view.state, PathState::Alive | PathState::Suspect)
-        })
-    }
-
-    /// Picks the chosen path and reports a change of what `current()`
-    /// answers since `before`.
+    /// Picks the chosen path in a single scan over `self.paths` and reports
+    /// a change of what `current()` answers since `before`.
     fn reselect(&mut self, before: Option<PathId>) -> Option<Switch> {
         let chosen = self.held_id;
-        let to = match (self.held(), self.best_alive()) {
-            (held, None) => held.map(|path| path.view.id),
-            (None, Some(best)) => Some(best.view.id),
-            (Some(held), Some(best)) => {
-                let rank = held.view.rank();
-                let challenger = self
-                    .paths
-                    .iter()
-                    .filter(|path| {
-                        held.view.state == PathState::Alive
-                            && path.view.state == PathState::Alive
-                            && path.view.rank() == rank
-                            && path.better_streak >= self.config.switch_streak
-                            && beats_by_margin(&self.config, &path.view, &held.view)
-                    })
-                    .min_by_key(|path| (path.view.rtt_us.unwrap_or(u64::MAX), path.view.id));
+        let held_info = self.held_index.and_then(|idx| {
+            let path = self.paths.get(idx)?;
+            matches!(path.view.state, PathState::Alive | PathState::Suspect)
+                .then_some((idx, path.view))
+        });
+
+        let relay_first = self.relay_first();
+        let regain = self.regain();
+        let check_challenger = held_info.is_some_and(|(_, v)| v.state == PathState::Alive);
+        let check_relay_for_suspect = regain
+            && held_info
+                .is_some_and(|(_, v)| v.state == PathState::Suspect && v.kind.class().is_direct());
+        let check_relay_takes_back = relay_first
+            && held_info
+                .is_some_and(|(_, v)| v.state == PathState::Alive && v.kind.class().is_direct());
+        let held_rank = held_info.map(|(_, v)| v.rank());
+
+        type RankKey = ((PathClass, Medium), u64, PathId);
+        type BestCandidate = (usize, PathView, RankKey);
+        type RttCandidate = (usize, PathView, (u64, PathId));
+
+        let mut best_qualified: Option<BestCandidate> = None;
+        let mut best_any: Option<BestCandidate> = None;
+        let mut challenger: Option<RttCandidate> = None;
+        let mut relay_for_suspect: Option<RttCandidate> = None;
+        let mut relay_takes_back: Option<RttCandidate> = None;
+
+        for (idx, path) in self.paths.iter().enumerate() {
+            if path.view.state != PathState::Alive {
+                continue;
+            }
+            let view = path.view;
+            let rtt_key = (view.rtt_us.unwrap_or(u64::MAX), view.id);
+            let full_key = (view.rank(), rtt_key.0, rtt_key.1);
+            if best_any.is_none_or(|(_, _, k)| full_key < k) {
+                best_any = Some((idx, view, full_key));
+            }
+            if self.qualified(path) && best_qualified.is_none_or(|(_, _, k)| full_key < k) {
+                best_qualified = Some((idx, view, full_key));
+            }
+            if let Some((_, held_view)) = held_info {
+                if check_challenger
+                    && Some(view.rank()) == held_rank
+                    && path.better_streak >= self.config.switch_streak
+                    && beats_by_margin(&self.config, &view, &held_view)
+                    && challenger.is_none_or(|(_, _, k)| rtt_key < k)
+                {
+                    challenger = Some((idx, view, rtt_key));
+                }
+                if !view.kind.class().is_direct() {
+                    if check_relay_for_suspect
+                        && relay_for_suspect.is_none_or(|(_, _, k)| rtt_key < k)
+                    {
+                        relay_for_suspect = Some((idx, view, rtt_key));
+                    }
+                    if check_relay_takes_back
+                        && path.better_streak >= self.config.switch_streak
+                        && beats_by_margin(&self.config, &view, &held_view)
+                        && relay_takes_back.is_none_or(|(_, _, k)| rtt_key < k)
+                    {
+                        relay_takes_back = Some((idx, view, rtt_key));
+                    }
+                }
+            }
+        }
+
+        let best_is_qualified = best_qualified.is_some();
+        let best = best_qualified.or(best_any).map(|(idx, view, _)| (idx, view));
+
+        let picked: Option<(usize, PathView)> = match (held_info, best) {
+            (held, None) => held,
+            (None, Some(best)) => Some(best),
+            (Some((held_idx, held_view)), Some((best_idx, best_view))) => {
+                let rank = held_view.rank();
                 // Relay-first: a direct path slower than the alive relay it would
                 // replace leaves the session there (it takes it at no worse an RTT).
-                let slower_than_held_relay = self.relay_first()
-                    && held.view.state == PathState::Alive
-                    && !held.view.kind.class().is_direct()
-                    && best.view.kind.class().is_direct()
-                    && matches!((best.view.rtt_us, held.view.rtt_us), (Some(new), Some(old)) if new > old);
+                let slower_than_held_relay = relay_first
+                    && held_view.state == PathState::Alive
+                    && !held_view.kind.class().is_direct()
+                    && best_view.kind.class().is_direct()
+                    && matches!((best_view.rtt_us, held_view.rtt_us), (Some(new), Some(old)) if new > old);
                 // Regain: a relay the session rides that lost one probe is
                 // held while it is suspect, not handed to a direct path short
                 // of its streak (the unqualified fallback is for when nothing
@@ -504,20 +517,23 @@ impl Selector {
                 // flapping direct path answered once flipped the session
                 // there and back, a few seconds apart (Leo's phone on lossy
                 // cellular, 2026-11-27), whatever the streak.
-                let relay_holds = !held.view.kind.class().is_direct() && !self.qualified(best);
-                if best.view.rank() < rank && !slower_than_held_relay && !relay_holds {
-                    Some(best.view.id)
-                } else if let Some(relay) = self.relay_for_suspect(held) {
-                    Some(relay.view.id)
-                } else if let Some(relay) = self.relay_takes_back(held) {
-                    Some(relay.view.id)
-                } else if let Some(challenger) = challenger {
-                    Some(challenger.view.id)
+                let relay_holds = !held_view.kind.class().is_direct() && !best_is_qualified;
+                if best_view.rank() < rank && !slower_than_held_relay && !relay_holds {
+                    Some((best_idx, best_view))
+                } else if let Some((idx, view, _)) = relay_for_suspect {
+                    Some((idx, view))
+                } else if let Some((idx, view, _)) = relay_takes_back {
+                    Some((idx, view))
+                } else if let Some((idx, view, _)) = challenger {
+                    Some((idx, view))
                 } else {
-                    Some(held.view.id)
+                    Some((held_idx, held_view))
                 }
             }
         };
+
+        let to = picked.map(|(_, view)| view.id);
+        let to_index = picked.map(|(idx, _)| idx);
         if to != chosen {
             // Relay-first and regain: a direct path the session left for a
             // relay needs a longer streak (from zero) to take it again, and
@@ -528,17 +544,18 @@ impl Selector {
             // it a second later: the session hopped from address to address,
             // the label flipping Direct/Turn and the echo stalling 2 s each
             // time (Leo's phone, 2026-11-27).
-            let to_relay =
-                to.and_then(|id| self.path(id)).is_some_and(|view| !view.kind.class().is_direct());
-            let relay_first = self.relay_first() || self.regain();
-            let left_direct = chosen
-                .and_then(|id| self.paths.iter().find(|path| path.view.id == id))
+            let to_relay = picked.is_some_and(|(_, view)| !view.kind.class().is_direct());
+            let track_demotions = relay_first || regain;
+            let left_direct = self
+                .held_index
+                .and_then(|idx| self.paths.get(idx))
                 .filter(|path| path.view.kind.class().is_direct())
                 .map(|path| path.demotions.saturating_add(1));
             self.held_id = to;
+            self.held_index = to_index;
             for path in &mut self.paths {
                 path.better_streak = 0;
-                if relay_first
+                if track_demotions
                     && to_relay
                     && let Some(demotions) = left_direct
                     && path.view.kind.class().is_direct()
@@ -547,8 +564,12 @@ impl Selector {
                     path.answered = 0;
                 }
             }
+        } else {
+            self.held_index = to_index;
         }
-        let after = self.current();
+        let after =
+            picked.filter(|(_, view)| view.state == PathState::Alive).map(|(_, view)| view.id);
+        self.cached_current = after;
         // A held path that dies while it was being sprayed around changes
         // nothing visible (`current()` stays None) but is still news: it is
         // when callers learn the path is gone and what it lost.

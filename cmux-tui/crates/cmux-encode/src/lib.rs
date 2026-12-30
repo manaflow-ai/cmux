@@ -62,3 +62,6 @@ pub struct EncCfg {
     /// Screen content (text, UI) rather than camera video.
     pub screen_content: bool,
 }
+
+#[cfg(test)]
+mod bench_tests;

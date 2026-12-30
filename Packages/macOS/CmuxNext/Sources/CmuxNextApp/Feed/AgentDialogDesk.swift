@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxAgentQuestion
 import CmuxNextAgentPane
 import CmuxNextControl
@@ -143,7 +144,7 @@ final class AgentDialogDesk {
             throw ControlError(code: "person_required", message: Self.text("agentDialogs.notPerson",
                 "Answer this question in the cmux window"), data: ["request_id": .string(id)])
         }
-        guard let data = try? built.params.data(), let reply = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+        guard let data = try? built.params.data(), let reply = await JSONCoders.decodeObjectOffMain(data) else {
             throw ControlError(code: "internal", message: Self.text("agentDialogs.encodeFailed", "The answer could not be encoded"))
         }
         try await respond(line, reply, id: id)
@@ -256,7 +257,7 @@ protocol AgentDialogAppAsks: AnyObject {
 extension AgentDialogPrompt {
     /// The prompt as a question this socket may answer; nil for a tool permission.
     var question: AgentQuestion? {
-        guard let data = try? JSONSerialization.data(withJSONObject: request),
+        guard let data = JSONCoders.jsonData(foundation: request, fragmentsAllowed: false),
               let json = try? AgentQuestionJSON(data: data),
               let question = AgentQuestion(permissionRequest: json, permissionId: permission, session: session),
               question.source.harness != .acp else { return nil }

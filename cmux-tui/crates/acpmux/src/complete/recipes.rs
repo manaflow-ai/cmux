@@ -108,6 +108,11 @@ pub fn program(
     Some((program, Vec::new()))
 }
 
+/// How many times a Claude Code one-shot retries a failed request: one, so a model the
+/// provider refuses fails within a couple of seconds and the caller's deadline is left for
+/// another model, while a single dropped request still goes through.
+pub const CLAUDE_ONE_SHOT_MAX_RETRIES: &str = "1";
+
 /// How one completion runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invocation {
@@ -185,6 +190,20 @@ pub fn invocation(
                 NO_HOOKS_SETTINGS,
             ]));
             out.stdin_prompt = true;
+            // A one-shot has a deadline of seconds: Claude Code's own retries of a 5xx (ten by
+            // default, more under a chat's retry watchdog) outlast it, so a model its gateway
+            // refuses with a 502 timed out at 20 s instead of failing in one, and the caller
+            // (a chat title) never got to try another model (2026-12-26: every Claude chat
+            // title on a gateway whose Haiku answered 502).
+            out.env_set = vec![(
+                "CLAUDE_CODE_MAX_RETRIES".to_owned(),
+                CLAUDE_ONE_SHOT_MAX_RETRIES.to_owned(),
+            )];
+            out.env_remove = crate::harness_limits::CLAUDE_RETRY_CHOICES
+                .iter()
+                .filter(|name| **name != "CLAUDE_CODE_MAX_RETRIES")
+                .map(|name| (*name).to_owned())
+                .collect();
         }
         Recipe::Codex => {
             let last = dir.join("last-message.txt");

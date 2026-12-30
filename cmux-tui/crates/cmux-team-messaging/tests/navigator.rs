@@ -1,6 +1,6 @@
 //! RFD 0170 phase 1, team navigator and search.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

@@ -56,7 +56,7 @@ nonisolated public struct KeptRecord: Codable, Equatable, Sendable {
     /// signing a record read from disk unchecked would vouch for what another process wrote.
     mutating func sign(key: SymmetricKey?) {
         mac = key.flatMap { key in
-            message.map { HMAC<SHA256>.authenticationCode(for: $0, using: key).map { String(format: "%02x", $0) }.joined() }
+            message.map { HexEncoding.lowercase(HMAC<SHA256>.authenticationCode(for: $0, using: key)) }
         }
     }
 

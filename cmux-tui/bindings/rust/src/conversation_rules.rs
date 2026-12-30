@@ -18,6 +18,7 @@
 //! log) is the daemon's; no client keeps a mirror of it.
 
 use serde_json::{Map, Value, json};
+use std::collections::HashSet;
 
 /// Decoded bytes per attachment chunk and per read: the daemon's limit
 /// (4 MiB, about 5.6 MiB of base64 inside a 16 MiB request line).
@@ -89,10 +90,16 @@ pub fn clamp_page(limit: i64) -> u64 {
 /// turns in batches of [`RUNS_KEY_BATCH`], then (when the daemon serves
 /// `conversation-run-answers-v1`) the answered message ids likewise.
 pub fn runs_key_batches(turns: &[String], answers: &[String], answers_served: bool) -> Vec<Value> {
-    let mut batches: Vec<Value> =
-        turns.chunks(RUNS_KEY_BATCH).map(|keys| json!({ "turns": keys })).collect();
+    let turn_chunks = turns.len().div_ceil(RUNS_KEY_BATCH);
+    let answer_chunks = if answers_served { answers.len().div_ceil(RUNS_KEY_BATCH) } else { 0 };
+    let mut batches = Vec::with_capacity(turn_chunks.saturating_add(answer_chunks));
+    for keys in turns.chunks(RUNS_KEY_BATCH) {
+        batches.push(json!({ "turns": keys }));
+    }
     if answers_served {
-        batches.extend(answers.chunks(RUNS_KEY_BATCH).map(|ids| json!({ "answers": ids })));
+        for ids in answers.chunks(RUNS_KEY_BATCH) {
+            batches.push(json!({ "answers": ids }));
+        }
     }
     batches
 }
@@ -106,11 +113,19 @@ fn oldest(started_at: &[f64]) -> Option<f64> {
 
 /// A start time as the next strict `before_started_at` cursor: a finite,
 /// whole, non-negative number below `u64::MAX` that moves below `before`.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "caller verified finite, non-negative, integral, and strictly below u64::MAX"
+)]
+fn exact_f64_to_u64(value: f64) -> u64 {
+    value as u64
+}
+
 fn strict_cursor(oldest: f64, before: Option<u64>) -> Option<u64> {
     if !oldest.is_finite() || oldest < 0.0 || oldest >= u64::MAX as f64 || oldest.fract() != 0.0 {
         return None;
     }
-    let next = oldest as u64;
+    let next = exact_f64_to_u64(oldest);
     before.is_none_or(|before| next < before).then_some(next)
 }
 
@@ -170,8 +185,12 @@ pub fn runs_next(page: &RunsPage<'_>) -> (Option<u64>, Vec<String>) {
             local_runs_cursor(page.has_more, page.started_at, page.before, page.oldest_started_at);
         return (next, Vec::new());
     }
-    let unresolved: Vec<String> =
-        page.unresolved.iter().filter(|key| !page.turns.contains(key)).cloned().collect();
+    let unresolved: Vec<String> = if page.turns.len() > 8 && !page.unresolved.is_empty() {
+        let turn_set: HashSet<&str> = page.turns.iter().map(String::as_str).collect();
+        page.unresolved.iter().filter(|key| !turn_set.contains(key.as_str())).cloned().collect()
+    } else {
+        page.unresolved.iter().filter(|key| !page.turns.contains(key)).cloned().collect()
+    };
     if unresolved.is_empty()
         && let Some(oldest) = oldest(page.started_at)
         && oldest <= page.oldest_started_at
@@ -231,9 +250,9 @@ impl UploadPiece {
             return None;
         }
         // index < chunk_count, so offset < size and nothing overflows.
-        let offset = index * ATTACHMENT_CHUNK_BYTES;
-        let length = ATTACHMENT_CHUNK_BYTES.min(self.size - offset);
-        let sent = self.sent_before.saturating_add(offset + length);
+        let offset = index.saturating_mul(ATTACHMENT_CHUNK_BYTES);
+        let length = ATTACHMENT_CHUNK_BYTES.min(self.size.saturating_sub(offset));
+        let sent = self.sent_before.saturating_add(offset.saturating_add(length));
         let progress = UPLOAD_PROGRESS_CAP.min(sent as f64 / total.max(1) as f64);
         Some(UploadChunk { offset, length, progress })
     }
@@ -260,12 +279,35 @@ pub fn upload_plan(
     has_poster_file: bool,
     has_preview_file: bool,
 ) -> Result<UploadPlan, RuleReject> {
-    let original = ["original".to_string()];
-    let needs = needs.unwrap_or(&original);
-    let mut pieces = Vec::with_capacity(needs.len());
+    match needs {
+        Some(list) => upload_plan_iter(
+            attachment,
+            list.iter().map(String::as_str),
+            list.len(),
+            has_poster_file,
+            has_preview_file,
+        ),
+        None => upload_plan_iter(
+            attachment,
+            std::iter::once("original"),
+            1,
+            has_poster_file,
+            has_preview_file,
+        ),
+    }
+}
+
+fn upload_plan_iter<'a>(
+    attachment: &Value,
+    needs: impl IntoIterator<Item = &'a str>,
+    cap: usize,
+    has_poster_file: bool,
+    has_preview_file: bool,
+) -> Result<UploadPlan, RuleReject> {
+    let mut pieces = Vec::with_capacity(cap);
     let mut total = 0u64;
     for variant in needs {
-        let (variant, size) = match variant.as_str() {
+        let (variant, size) = match variant {
             "original" => ("original", byte_count(Some(attachment)).ok_or(RuleReject::Invalid)?),
             "poster" => {
                 let size = byte_count(attachment.get("poster")).filter(|_| has_poster_file);
@@ -320,12 +362,12 @@ pub fn tool_input(input: &Value) -> Value {
     let mut tell = false;
     let mut spawn = false;
     if let Some(fields) = input.as_object() {
-        if fields.contains_key("arguments") {
-            if let Some(arguments) = fields.get("arguments").and_then(Value::as_object) {
-                let server = string(fields, "server");
-                let tool = string(fields, "tool");
-                tell = server.as_deref() == Some("optchat") && tool.as_deref() == Some("tell");
-                spawn = server.as_deref() == Some("optchat") && tool.as_deref() == Some("spawn");
+        if let Some(raw_args) = fields.get("arguments") {
+            if let Some(arguments) = raw_args.as_object() {
+                let server = fields.get("server").and_then(Value::as_str);
+                let tool = fields.get("tool").and_then(Value::as_str);
+                tell = server == Some("optchat") && tool == Some("tell");
+                spawn = server == Some("optchat") && tool == Some("spawn");
                 insert(&mut out, "id", string(arguments, "id"));
                 insert(&mut out, "message", string(arguments, "message"));
                 insert(&mut out, "tasks", strings(arguments, "tasks"));
@@ -435,17 +477,28 @@ fn field<'a>(request: &'a Value, key: &str) -> Option<&'a Value> {
 fn string_list(request: &Value, key: &str) -> Result<Vec<String>, RuleReject> {
     match field(request, key) {
         None => Ok(Vec::new()),
-        Some(value) => serde_json::from_value(value.clone()).map_err(|_| RuleReject::Invalid),
+        Some(value) => {
+            let items = value.as_array().ok_or(RuleReject::Invalid)?;
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                out.push(item.as_str().ok_or(RuleReject::Invalid)?.to_owned());
+            }
+            Ok(out)
+        }
     }
 }
 
-fn number_list<T: serde::de::DeserializeOwned>(
-    request: &Value,
-    key: &str,
-) -> Result<Vec<T>, RuleReject> {
+fn f64_list(request: &Value, key: &str) -> Result<Vec<f64>, RuleReject> {
     match field(request, key) {
         None => Ok(Vec::new()),
-        Some(value) => serde_json::from_value(value.clone()).map_err(|_| RuleReject::Invalid),
+        Some(value) => {
+            let items = value.as_array().ok_or(RuleReject::Invalid)?;
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                out.push(item.as_f64().ok_or(RuleReject::Invalid)?);
+            }
+            Ok(out)
+        }
     }
 }
 
@@ -482,7 +535,7 @@ pub fn call(op: &str, request: &Value) -> Option<Result<Value, RuleReject>> {
                 Some("cloud") => true,
                 _ => return Err(RuleReject::Invalid),
             };
-            let started_at: Vec<f64> = number_list(request, "started_at")?;
+            let started_at = f64_list(request, "started_at")?;
             let turns = string_list(request, "turns")?;
             let unresolved = string_list(request, "unresolved")?;
             let page = RunsPage {
@@ -501,20 +554,43 @@ pub fn call(op: &str, request: &Value) -> Option<Result<Value, RuleReject>> {
             Ok(json!({ "before": before, "unresolved": unresolved }))
         })(),
         "run_steps_next" => (|| {
-            let keys: Vec<u64> = number_list(request, "keys")?;
+            let max_key = match field(request, "keys") {
+                None => None,
+                Some(value) => {
+                    let items = value.as_array().ok_or(RuleReject::Invalid)?;
+                    let mut best: Option<u64> = None;
+                    for item in items {
+                        let key = item.as_u64().ok_or(RuleReject::Invalid)?;
+                        best = Some(best.map_or(key, |b| b.max(key)));
+                    }
+                    best
+                }
+            };
             let cursor = optional_u64(request, "cursor")?.unwrap_or(0);
-            Ok(json!({ "after": run_steps_next(flag(request, "has_more"), cursor, &keys) }))
+            let after = max_key.filter(|&last| flag(request, "has_more") && last > cursor);
+            Ok(json!({ "after": after }))
         })(),
         "upload_plan" => (|| {
             let attachment = field(request, "attachment").ok_or(RuleReject::Invalid)?;
-            let needs =
-                field(request, "needs").map(|_| string_list(request, "needs")).transpose()?;
-            let plan = upload_plan(
-                attachment,
-                needs.as_deref(),
-                flag(request, "has_poster_file"),
-                flag(request, "has_preview_file"),
-            )?;
+            let has_poster = flag(request, "has_poster_file");
+            let has_preview = flag(request, "has_preview_file");
+            let plan = match field(request, "needs") {
+                None => upload_plan_iter(
+                    attachment,
+                    std::iter::once("original"),
+                    1,
+                    has_poster,
+                    has_preview,
+                )?,
+                Some(value) => {
+                    let items = value.as_array().ok_or(RuleReject::Invalid)?;
+                    let mut variants = Vec::with_capacity(items.len());
+                    for item in items {
+                        variants.push(item.as_str().ok_or(RuleReject::Invalid)?);
+                    }
+                    upload_plan_iter(attachment, variants, items.len(), has_poster, has_preview)?
+                }
+            };
             let pieces: Vec<Value> = plan
                 .pieces
                 .iter()
@@ -560,4 +636,57 @@ pub fn call(op: &str, request: &Value) -> Option<Result<Value, RuleReject>> {
         })(),
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runs_next_hashset_path_matches_linear_filtering() {
+        let turns: Vec<String> = (0..16).map(|i| format!("turn_{i}")).collect();
+        let unresolved: Vec<String> =
+            vec!["turn_0".into(), "missing_a".into(), "turn_15".into(), "missing_b".into()];
+        let page = RunsPage {
+            cloud: true,
+            has_more: true,
+            started_at: &[500.0, 400.0, 300.0],
+            turns: &turns,
+            before: Some(600),
+            oldest_started_at: 350.0,
+            unresolved: &unresolved,
+        };
+        let (next, still_unresolved) = runs_next(&page);
+        assert_eq!(next, Some(300));
+        assert_eq!(still_unresolved, vec!["missing_a".to_string(), "missing_b".to_string()]);
+    }
+
+    #[test]
+    fn call_rules_handle_zero_clone_arrays_and_envelopes() {
+        let steps =
+            call("run_steps_next", &json!({"has_more": true, "cursor": 4, "keys": [2, 9, 5]}))
+                .expect("known op")
+                .expect("valid");
+        assert_eq!(steps, json!({"after": 9}));
+
+        let bad_steps = call("run_steps_next", &json!({"has_more": true, "keys": ["not_u64"]}))
+            .expect("known op");
+        assert_eq!(bad_steps, Err(RuleReject::Invalid));
+
+        let plan = call("upload_plan", &json!({"attachment": {"byte_count": 1024}}))
+            .expect("known op")
+            .expect("valid");
+        assert_eq!(plan["total"], json!(1024));
+        assert_eq!(plan["pieces"][0]["variant"], json!("original"));
+
+        let tool = tool_input(&json!({
+            "server": "optchat",
+            "tool": "tell",
+            "arguments": {"id": "c1", "message": "hi"}
+        }));
+        assert_eq!(tool["is_tell_envelope"], json!(true));
+        assert_eq!(tool["is_spawn_envelope"], json!(false));
+        assert_eq!(tool["id"], json!("c1"));
+        assert_eq!(tool["message"], json!("hi"));
+    }
 }

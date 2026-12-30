@@ -80,6 +80,7 @@
     "field:_meta.acpmux#restricted",
     "field:_meta.acpmux#roles",
     "field:_meta.acpmux#route",
+    "field:_meta.acpmux#routeId",
     "field:_meta.acpmux#senderHarness",
     "field:_meta.acpmux#senderHarnessChecked",
     "field:_meta.acpmux#sessionChangedDelta",
@@ -110,8 +111,6 @@
     "method:_acpmux/account/sign_in.finish",
     "method:_acpmux/account/sign_out",
     "method:_acpmux/account/switch",
-    "method:_acpmux/account/usage",
-    "method:_acpmux/accounts",
     "method:_acpmux/agent_login/logout",
     "method:_acpmux/agent_login/recover_finish",
     "method:_acpmux/agent_login/recover_start",
@@ -137,7 +136,6 @@
     "method:_acpmux/browser_workspace_source_set",
     "method:_acpmux/browser_workspaces",
     "method:_acpmux/callers",
-    "method:_acpmux/chat/route.set",
     "method:_acpmux/chat_export",
     "method:_acpmux/chat_fork",
     "method:_acpmux/chat_move",
@@ -307,7 +305,6 @@
     "method:_acpmux/register",
     "method:_acpmux/registry",
     "method:_acpmux/reload_config",
-    "method:_acpmux/remote.circuit",
     "method:_acpmux/report",
     "method:_acpmux/request_state",
     "method:_acpmux/resolve",
@@ -404,7 +401,6 @@
     "method:chat.fix_from_link",
     "method:chat.fix_from_link.prepare",
     "method:session/close",
-    "method:session/fork",
     "method:session/list",
     "method:session/load",
     "method:session/request_permission",
@@ -776,6 +772,7 @@
     "param:acp.session.fork#mode",
     "param:acp.session.fork#model",
     "param:acp.session.fork#requestId",
+    "param:acp.session.fork#routeId",
     "param:acp.session.fork#sessionId",
     "param:acp.session.fork#subagentId",
     "param:acp.session.fork#throughSeq",
@@ -996,6 +993,12 @@
     "feature:cancelRequestV2": [
       "method:$/cancel_request"
     ],
+    "feature:cancelRunningPrompt": [
+      "field:_meta.acpmux#ifRunningPromptId"
+    ],
+    "feature:cancelTextAtRevision": [
+      "field:_meta.acpmux#ifTextAtRevision"
+    ],
     "feature:filePut": [
       "method:_acpmux/file_put"
     ],
@@ -1042,6 +1045,10 @@
     ],
     "feature:nativeHistory": [
       "method:_acpmux/native_history"
+    ],
+    "feature:peerAccounts": [
+      "method:_acpmux/account/usage",
+      "method:_acpmux/accounts"
     ],
     "feature:peerStateEvents": [
       "notify:_acpmux/peer_state_changed"
@@ -1107,6 +1114,9 @@
     ],
     "feature:steerInterrupt": [
       "field:_meta.acpmux#interrupt"
+    ],
+    "feature:steerRunningPrompt": [
+      "field:_meta.acpmux#ifRunningPromptId"
     ],
     "feature:stopIfIdle": [
       "param:_acpmux/kill#ifIdle"
@@ -1210,6 +1220,12 @@
     "paused-reads-v1": [
       "method:_acpmux/paused_files"
     ],
+    "peer-account-switch-v1": [
+      "method:_acpmux/chat/route.set",
+      "method:_acpmux/route/list",
+      "method:acp.session.fork",
+      "method:session/fork"
+    ],
     "peer-row-batches-v1": [
       "method:_acpmux/watch",
       "method:initialize",
@@ -1267,6 +1283,9 @@
     ],
     "read-through-v1": [
       "method:_acpmux/seen"
+    ],
+    "remote-circuit-v1": [
+      "method:_acpmux/remote.circuit"
     ],
     "remote-pipe-v1": [
       "method:_acpmux/remote.pipe"

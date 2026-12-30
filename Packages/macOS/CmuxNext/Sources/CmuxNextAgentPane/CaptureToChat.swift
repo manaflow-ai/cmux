@@ -1,6 +1,4 @@
 public import CmuxNextActions
-public import CmuxNextControl
-import CmuxNextSettings
 public import Foundation
 
 /// Capture Screenshot to Chat (`palette.captureScreenshotToChat`), one of the doors from another app
@@ -58,7 +56,7 @@ public struct CaptureToChat: Sendable {
 
     /// Takes, routes and records the destination in one main-actor turn. The session lookup follows
     /// `attach` synchronously, before this method's caller can interleave another route operation.
-    @MainActor private func runAndReport(_ pick: ScreenshotToChat.Pick) async -> (ScreenshotToChat.Outcome, String?) {
+    @MainActor package func runAndReport(_ pick: ScreenshotToChat.Pick) async -> (ScreenshotToChat.Outcome, String?) {
         let outcome = await take(pick)
         guard case .taken(let file, _) = outcome else { return (outcome, nil) }
         attach([file], source)
@@ -75,30 +73,5 @@ public struct CaptureToChat: Sendable {
                 return nil
             }))
         })
-    }
-
-    /// `chat.capture.toChat`: runs the system's pick, where the person chooses what to take. Answers
-    /// `{session, path, bytes}`, or `{cancelled: true}` for an Esc; a capture that fails is the
-    /// `capture_failed` error. A `region` is refused as person-only: a picture with no pick would hand
-    /// the caller whatever is on screen, past the person and past the browser's capture mask.
-    public func controlMethod() -> ControlMethod {
-        let capture = self
-        return ControlMethod.async(Self.method) { call in
-            try await capture.respond(to: call.params)
-        }.withDeadline(.fixed(.seconds(120)))
-    }
-
-    /// The method's answer for `params`; a region is refused before anything is taken.
-    func respond(to params: [String: JSONValue]) async throws -> JSONValue {
-        if let region = params["region"], region != .null { throw ControlError.personOnly() }
-        let (outcome, destination) = await runAndReport(.picker)
-        switch outcome {
-        case .taken(let file, let bytes):
-            return ScreenshotToChat.answer(session: destination, file: file, bytes: bytes)
-        case .cancelled:
-            return ScreenshotToChat.cancelledAnswer
-        case .failed(let reason):
-            throw ControlError(code: "capture_failed", message: reason)
-        }
     }
 }

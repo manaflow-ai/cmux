@@ -15,8 +15,9 @@
 
 use serde_json::{Value, json};
 
-/// The app's spawn list at this client's source commit.
-const SPEC: &str = include_str!("../../../spec/app-client-contract.json");
+/// The app's spawn list at this client's source commit, compressed and inflated on read.
+static SPEC: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../../spec/app-client-contract.json"));
 
 fn words(spec: &Value, key: &str) -> Vec<String> {
     spec.get(key)
@@ -27,7 +28,7 @@ fn words(spec: &Value, key: &str) -> Vec<String> {
 
 /// `(contract_version, commands)`: the commands sorted, each once.
 pub(super) fn contract() -> (u64, Vec<String>) {
-    let spec: Value = serde_json::from_str(SPEC).unwrap_or(Value::Null);
+    let spec: Value = serde_json::from_str(&SPEC.inflate()).unwrap_or(Value::Null);
     let version = spec.get("contract_version").and_then(Value::as_u64).unwrap_or(0);
     let mut commands = words(&spec, "commands");
     commands.extend(words(&spec, "commands_built"));

@@ -203,3 +203,40 @@ fn duress_dead_peers_rows_cost() {
         if sweep { "on" } else { "off" }
     );
 }
+
+#[test]
+fn cold_peer_sweep_releases_writer_on_disk_row_arcs_and_rewarms_cleanly() {
+    let dir = cmux_unix_socket::short_test_dir("acpmux-cold-drop");
+    let hub = hub_at(dir.path());
+    let rows = vec![row("m1", "lane", "idle"), row("m2", "old", "closed")];
+    let peer = down_peer(&hub, "dead-vm", rows, COLD_AFTER_MS + 1_000);
+
+    let weak_rows: Vec<std::sync::Weak<RemoteSession>> =
+        hub.remote_sessions.read().of_peer("dead-vm").map(|(_, r)| Arc::downgrade(r)).collect();
+    assert_eq!(weak_rows.len(), 2);
+
+    assert_eq!(hub.sweep_cold_peers(), 2);
+    assert!(hub.is_cold_peer("dead-vm"));
+    assert!(
+        !hub.peer_cache_writer("dead-vm").lock().unwrap().has_rows(),
+        "peer cache writer must drop OnDisk row mirrors once peer goes cold"
+    );
+    for weak in &weak_rows {
+        assert_eq!(
+            weak.strong_count(),
+            0,
+            "cold peer Arc<RemoteSession> must not remain pinned after sweep"
+        );
+    }
+    assert_eq!(saved_rows(dir.path(), "dead-vm"), 2, "disk snapshot remains intact");
+
+    // Re-warming via a fresh notice writes a clean snapshot on the next save.
+    hub.apply_peer_notice(
+        "dead-vm",
+        peer.generation,
+        PeerNotice::sessions_from_values(vec![row("m1", "lane", "idle")]),
+    );
+    assert!(!hub.is_cold_peer("dead-vm"));
+    hub.save_peer_cache_now("dead-vm", peer.generation, true);
+    assert_eq!(saved_rows(dir.path(), "dead-vm"), 1);
+}

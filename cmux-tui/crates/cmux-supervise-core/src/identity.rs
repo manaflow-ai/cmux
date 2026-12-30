@@ -12,7 +12,12 @@
 //! The same rule as leo-workspace `tools/process_identity.py` (handbook
 //! `kill-by-recorded-owner`), in Rust for every cmux supervisor.
 
+use std::sync::OnceLock;
+
 use serde::{Deserialize, Serialize};
+
+/// Cached machine boot id: constant for the lifetime of the running process.
+static BOOT_ID_CACHE: OnceLock<String> = OnceLock::new();
 
 /// A process as recorded: enough to tell it from any later holder of its pid.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,20 +69,59 @@ pub fn current() -> Option<Identity> {
 
 /// Whether `recorded` still runs. A record from another boot is dead whatever its pid holds now.
 pub fn check(recorded: &Identity) -> Liveness {
-    let Some(boot) = boot_id() else { return Liveness::Unknown };
-    if boot != recorded.boot_id {
+    check_parts(recorded.pid, recorded.start_time, &recorded.boot_id)
+}
+
+/// Allocation-free liveness check from a record's identity fields.
+pub(crate) fn check_parts(pid: u32, start_time: u64, recorded_boot_id: &str) -> Liveness {
+    let Some(boot) = boot_id_str() else { return Liveness::Unknown };
+    if boot != recorded_boot_id {
         return Liveness::Dead;
     }
-    match read(recorded.pid) {
-        Read::Running { start_time, .. } if start_time == recorded.start_time => Liveness::Alive,
+    match read(pid) {
+        Read::Running { start_time: current_start, .. } if current_start == start_time => {
+            Liveness::Alive
+        }
         Read::Running { .. } | Read::Gone => Liveness::Dead,
         Read::Unknown => Liveness::Unknown,
     }
 }
 
+/// Whether the given identity fields name the calling process, short-circuiting on pid mismatch
+/// before reading process identity.
+pub(crate) fn is_current_parts(
+    pid: u32,
+    start_time: u64,
+    pgid: u32,
+    recorded_boot_id: &str,
+) -> bool {
+    if pid != std::process::id() {
+        return false;
+    }
+    let Some(boot) = boot_id_str() else { return false };
+    if boot != recorded_boot_id {
+        return false;
+    }
+    matches!(
+        read(pid),
+        Read::Running { start_time: current_start, pgid: current_pgid }
+            if current_start == start_time && current_pgid == pgid
+    )
+}
+
+/// The id of this boot as a cached static slice; `None` when it cannot be read.
+pub(crate) fn boot_id_str() -> Option<&'static str> {
+    if let Some(id) = BOOT_ID_CACHE.get() {
+        return Some(id.as_str());
+    }
+    let id = platform::boot_id()?;
+    let _ = BOOT_ID_CACHE.set(id);
+    BOOT_ID_CACHE.get().map(String::as_str)
+}
+
 /// The id of this boot; `None` when it cannot be read.
 pub fn boot_id() -> Option<String> {
-    platform::boot_id()
+    boot_id_str().map(str::to_owned)
 }
 
 /// One read of `pid`.

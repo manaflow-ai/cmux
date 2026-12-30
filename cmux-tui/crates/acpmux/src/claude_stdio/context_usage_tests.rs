@@ -3,6 +3,9 @@
 //! writes them.
 
 use super::*;
+use acpmux_claude_stdio::test_support::context_breakdown;
+use acpmux_rpc::rpc::{Message, method};
+use serde_json::{Value, json};
 
 fn breakdowns(msgs: &[Message]) -> Vec<Value> {
     msgs.iter()

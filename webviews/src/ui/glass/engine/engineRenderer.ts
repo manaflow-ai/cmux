@@ -12,6 +12,8 @@
 // and nothing here runs. Reduce Motion and the cmux motion switch (data-cmux-motion other than full)
 // hold the light still and drop the motion energy: the frame is the settled one.
 
+import { prefersReducedMotion } from "../../mediaQuery";
+import { isPageHidden, onPageVisibilityChange } from "../../visibleInterval";
 import type { GlassShaderDialect } from "../glslDialect";
 import { shaderSource } from "../glslDialect";
 import { PREFILTER_FRAGMENT, PREFILTER_VERTEX } from "./engineShader";
@@ -190,6 +192,8 @@ export class PointerLight {
   readonly value: [number, number, number] = [0, 0, 0];
   private target: [number, number, number] = [0, 0, 0];
   private doc: Document | null = null;
+  private stopVisibility: (() => void) | undefined;
+  private redrawOnShow = false;
 
   constructor(private readonly onMove: () => void) {}
 
@@ -198,9 +202,26 @@ export class PointerLight {
     this.doc = doc;
     doc.addEventListener("pointermove", this.onPointer, { passive: true });
     doc.documentElement.addEventListener("pointerleave", this.onLeave, { passive: true });
+    if (typeof doc.addEventListener === "function") {
+      this.stopVisibility = onPageVisibilityChange((hidden) => {
+        if (hidden) {
+          if (this.value[2] !== 0 || this.target[2] !== 0) {
+            this.value[2] = 0;
+            this.target[2] = 0;
+            this.redrawOnShow = true;
+          }
+        } else if (this.redrawOnShow) {
+          this.redrawOnShow = false;
+          this.onMove();
+        }
+      }, doc);
+    }
   }
 
   detach(): void {
+    this.stopVisibility?.();
+    this.stopVisibility = undefined;
+    this.redrawOnShow = false;
     this.doc?.removeEventListener("pointermove", this.onPointer);
     this.doc?.documentElement.removeEventListener("pointerleave", this.onLeave);
     this.doc = null;
@@ -228,17 +249,29 @@ export class PointerLight {
   }
 
   private readonly onPointer = (event: PointerEvent) => {
+    if (isPageHidden(this.doc ?? undefined)) return;
+    this.redrawOnShow = false;
     // The first move jumps there: the light comes up where the pointer is, not from the corner.
     if (this.target[2] === 0) {
       this.value[0] = event.clientX;
       this.value[1] = event.clientY;
     }
-    this.target = [event.clientX, event.clientY, 1];
+    this.target[0] = event.clientX;
+    this.target[1] = event.clientY;
+    this.target[2] = 1;
     this.onMove();
   };
 
   private readonly onLeave = () => {
     this.target[2] = 0;
+    if (isPageHidden(this.doc ?? undefined)) {
+      if (this.value[2] !== 0) {
+        this.value[2] = 0;
+        this.redrawOnShow = true;
+      }
+      return;
+    }
+    this.redrawOnShow = false;
     this.onMove();
   };
 }
@@ -247,7 +280,7 @@ export class PointerLight {
 export function motionHeld(root: HTMLElement, view: Window): boolean {
   const policy = root.getAttribute("data-cmux-motion");
   if (policy === "off" || policy === "reduced") return true;
-  return typeof view.matchMedia === "function" && view.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return prefersReducedMotion(view);
 }
 
 /** How fast a glass moved this frame (CSS px) as motion energy: a jump up, then 15% less a frame. */

@@ -75,6 +75,17 @@
 # Output: PERF-IDLE lines (PERF-IDLE-PROC: the app's top processes with their commands, and VMMAP lines); JSON under
 # .build/perf-idle.
 set -euo pipefail
+_cmux_measure_dmg_cache="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/measure/nightly-dmg-cache.sh"
+if [[ -f "$_cmux_measure_dmg_cache" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$_cmux_measure_dmg_cache"
+else
+  measure_download_nightly_dmg() { curl -fsSL --proto "=https" --retry 3 --retry-all-errors -A "${3:-cmux-measure/1}" -o "$2" "$1"; }
+fi
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh" ]]; then
+  # shellcheck source=scripts/measure/build-cache-env.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh"
+fi
 # PATH=VALUE[:PATH=VALUE] (or JSON, kept as is) to the nested cmux.json object bench_memory.py --config takes.
 settings_from_paths() {
   python3 -I -c '
@@ -181,7 +192,7 @@ elif [[ -n "$published_app" ]]; then
     [[ -n "$published_app" ]] || { echo "perf-10x-idle: no DMG in the nightly-next appcast" >&2; exit 3; }
   fi
   echo "PERF-IDLE-APP dmg $published_app"
-  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/app.dmg" "$published_app" || { echo "perf-10x-idle: download failed" >&2; exit 3; }
+  measure_download_nightly_dmg "$published_app" "$work/app.dmg" "cmux-measure/1" "PERF-IDLE-APP" || { echo "perf-10x-idle: download failed" >&2; exit 3; }
   mkdir -p "$work/mnt" "$work/published"
   hdiutil attach -nobrowse -readonly -noverify -mountpoint "$work/mnt" "$work/app.dmg" >/dev/null
   dmg_app="$(ls -d "$work"/mnt/*.app | head -n 1)"
@@ -204,6 +215,7 @@ if [ ! -f GhosttyKit.xcframework/Info.plist ]; then
   ./scripts/download-prebuilt-ghosttykit.sh
 fi
 tag="perfidle"
+if declare -F measure_configure_build_caches >/dev/null 2>&1; then measure_configure_build_caches perf-10x-idle; fi
 CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" ${reload_config[@]+"${reload_config[@]}"} 2>&1 | tee "$work/reload.log" || { tail -n 80 "$work/reload.log"; exit 1; }
 app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$work/reload.log" | tail -n 1)"
 [[ -n "$app" && -d "$app" ]] || { echo "perf-10x-idle: reload printed no app path" >&2; tail -n 40 "$work/reload.log"; exit 1; }

@@ -16,6 +16,8 @@ final class SidebarAvatarView: NSView {
         }
     }
     private var decodedPicture: NSImage?
+    private var cachedInitialInk: (initial: String, font: NSFont, midX: CGFloat)?
+    var measureInitialInkMidX: @MainActor (String, NSFont) -> CGFloat = SidebarAvatarView.defaultMeasureInitialInkMidX
     /// Full strength under the pointer or keyboard focus, secondary at rest
     /// (the same rule as the sidebar's other icon items).
     var isStrong = false { didSet { if isStrong != oldValue { needsDisplay = true } } }
@@ -35,9 +37,29 @@ final class SidebarAvatarView: NSView {
         avatar?.imageData.flatMap(NSImage.init(data:)).flatMap { $0.isValid ? $0 : nil }
     }
 
+    private func cachedInitialInkMidX(_ initial: String, font: NSFont) -> CGFloat {
+        if let cached = cachedInitialInk, cached.initial == initial, cached.font == font { return cached.midX }
+        let measured = measureInitialInkMidX(initial, font)
+        cachedInitialInk = (initial, font, measured)
+        return measured
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsDisplay = true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let avatar else { return }
-        performWithTheme { Self.draw(avatar, picture: decodedPicture, in: circleFrame, strong: isStrong) }
+        performWithTheme {
+            Self.draw(avatar, picture: decodedPicture, in: circleFrame, strong: isStrong,
+                      measureInkMidX: cachedInitialInkMidX)
+        }
     }
 
     /// The picture clipped round, else the initial on the profile's color or the theme accent,
@@ -47,28 +69,32 @@ final class SidebarAvatarView: NSView {
         draw(avatar, picture: picture(avatar), in: circle, strong: strong)
     }
 
-    private static func draw(_ avatar: SidebarAvatar, picture: NSImage?, in circle: NSRect, strong: Bool) {
+    private static func draw(_ avatar: SidebarAvatar, picture: NSImage?, in circle: NSRect, strong: Bool, // theme-scoped
+                             measureInkMidX: @MainActor (String, NSFont) -> CGFloat = defaultMeasureInitialInkMidX) {
+        guard circle.width > 0, circle.height > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
         if let picture {
-            NSGraphicsContext.saveGraphicsState()
-            NSBezierPath(ovalIn: circle).addClip()
+            ctx.saveGState()
+            ctx.addEllipse(in: circle)
+            ctx.clip()
             picture.draw(in: circle, from: .zero, operation: .sourceOver, fraction: strong ? 1 : 0.85, respectFlipped: true, hints: nil)
-            NSGraphicsContext.restoreGraphicsState()
-            drawRim(in: circle)
+            ctx.restoreGState()
+            drawRim(in: circle, ctx: ctx)
             return
         }
         // Glass, never opaque: the disc lets the sidebar through a little, more at rest.
         let glass: CGFloat = strong ? 0.94 : 0.84
         let fill = avatar.color.map { SidebarStyle.color($0) } ?? Palette.accentFill
-        fill.withAlphaComponent(glass).setFill()
-        NSBezierPath(ovalIn: circle).fill()
-        drawGlaze(in: circle)
-        drawRim(in: circle)
+        ctx.setFillColor(fill.withAlphaComponent(glass).cgColor)
+        ctx.fillEllipse(in: circle)
+        drawGlaze(in: circle, ctx: ctx)
+        drawRim(in: circle, ctx: ctx)
         let text = avatar.color == nil ? Palette.onAccent : Palette.textOnPrimary
         let scale: CGFloat = avatar.initial.count > 1 ? 0.44 : 0.56
         let font = NSFont.systemFont(ofSize: circle.height * scale, weight: TypeScale.strong)
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: text]
         avatar.initial.draw(at: initialOrigin(avatar.initial, font: font, in: circle,
-                                              flipped: NSGraphicsContext.current?.isFlipped ?? true),
+                                              flipped: NSGraphicsContext.current?.isFlipped ?? true,
+                                              measureInkMidX: measureInkMidX),
                             withAttributes: attributes)
     }
 
@@ -78,30 +104,37 @@ final class SidebarAvatarView: NSView {
     )
 
     /// The glass sheen: light falling on the disc's top half and fading out by its middle.
-    private static func drawGlaze(in circle: NSRect) {
+    private static func drawGlaze(in circle: NSRect, ctx: CGContext) {
         guard let glaze = glazeGradient else { return }
         // Angle 90 runs from minY to maxY: the top in a flipped view, the bottom in a bitmap.
         let flipped = NSGraphicsContext.current?.isFlipped ?? true
-        glaze.draw(in: NSBezierPath(ovalIn: circle), angle: flipped ? 90 : -90)
+        ctx.saveGState()
+        ctx.addEllipse(in: circle)
+        ctx.clip()
+        glaze.draw(in: circle, angle: flipped ? 90 : -90)
+        ctx.restoreGState()
     }
 
     /// The glass rim: a hairline just inside the edge, so the disc reads crisp on any backdrop.
-    private static func drawRim(in circle: NSRect) {
-        let width = Metrics.lineWidth(1) / max(NSGraphicsContext.current?.cgContext.userSpaceToDeviceSpaceTransform.a ?? 2, 1)
+    private static func drawRim(in circle: NSRect, ctx: CGContext) { // theme-scoped
+        let width = Metrics.lineWidth(1) / max(ctx.userSpaceToDeviceSpaceTransform.a, 1)
         guard width > 0 else { return }
-        let rim = NSBezierPath(ovalIn: circle.insetBy(dx: width / 2, dy: width / 2))
-        rim.lineWidth = width
-        Palette.textPrimary.withAlphaComponent(0.18).setStroke()
-        rim.stroke()
+        ctx.setStrokeColor(Palette.textPrimary.withAlphaComponent(0.18).cgColor)
+        ctx.setLineWidth(width)
+        ctx.strokeEllipse(in: circle.insetBy(dx: width / 2, dy: width / 2))
     }
 
     /// Where `initial` draws so its ink sits in the middle of `circle` (Leo 2026-10-20: the "L"
     /// sat off center): the glyphs' ink box across, the capital letters' height down, not the
     /// line box with its leading, descender and side bearings.
-    static func initialOrigin(_ initial: String, font: NSFont, in circle: NSRect, flipped: Bool) -> NSPoint {
-        let ink = (initial as NSString).boundingRect(with: .zero, options: [.usesLineFragmentOrigin, .usesDeviceMetrics],
-                                                     attributes: [.font: font])
-        let x = circle.midX - ink.midX
+    private static func defaultMeasureInitialInkMidX(_ initial: String, font: NSFont) -> CGFloat {
+        (initial as NSString).boundingRect(with: .zero, options: [.usesLineFragmentOrigin, .usesDeviceMetrics],
+                                           attributes: [.font: font]).midX
+    }
+
+    static func initialOrigin(_ initial: String, font: NSFont, in circle: NSRect, flipped: Bool,
+                              measureInkMidX: @MainActor (String, NSFont) -> CGFloat = defaultMeasureInitialInkMidX) -> NSPoint {
+        let x = circle.midX - measureInkMidX(initial, font)
         // draw(at:) puts the line box's top (flipped) or bottom at y; the baseline sits
         // `ascender` below the top, or `-descender` above the bottom.
         let baseline = flipped ? circle.midY + font.capHeight / 2 : circle.midY - font.capHeight / 2

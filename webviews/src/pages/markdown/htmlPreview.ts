@@ -1,6 +1,7 @@
 // The preview of an HTML block (README badges, <details>, <p align="center"><img></p>): parsed
 // inertly and rebuilt from an allowlist, so a markdown file cannot run script or load anything but
 // its own images in the page. The editor keeps the HTML source verbatim; this is display only.
+import { sharedDOMParser } from "../../ui/domParser";
 const TAGS = new Set([
   "a",
   "abbr",
@@ -75,11 +76,15 @@ export function htmlPreview(
   imageURL: (src: string) => string,
   blockedImage?: (src: string, alt: string) => HTMLElement,
 ): DocumentFragment | null {
-  const parsed = new DOMParser().parseFromString(`<body>${html}</body>`, "text/html").body;
+  const parsed = (sharedDOMParser() ?? new DOMParser()).parseFromString(`<body>${html}</body>`, "text/html").body;
   const fragment = document.createDocumentFragment();
   copyChildren(parsed, fragment, imageURL, blockedImage);
   return fragment.childNodes.length ? fragment : null;
 }
+
+const DROPPED_TAGS = new Set(["script", "style", "iframe", "object", "embed", "template", "noscript", "svg", "math"]);
+const HTTP_SCHEME_RE = /^https?:\/\//i;
+const UNSAFE_HREF_RE = /^\s*(?:javascript|data|vbscript):/i;
 
 function copyChildren(
   from: Node,
@@ -87,7 +92,7 @@ function copyChildren(
   imageURL: (src: string) => string,
   blockedImage?: (src: string, alt: string) => HTMLElement,
 ): void {
-  for (const child of Array.from(from.childNodes)) {
+  for (let child = from.firstChild; child !== null; child = child.nextSibling) {
     if (child.nodeType === 3) {
       to.appendChild(document.createTextNode(child.textContent ?? ""));
       continue;
@@ -97,24 +102,24 @@ function copyChildren(
     const tag = element.tagName.toLowerCase();
     if (!TAGS.has(tag)) {
       // Unknown wrappers keep their content; script, style and embeds are dropped whole.
-      if (!["script", "style", "iframe", "object", "embed", "template", "noscript", "svg", "math"].includes(tag)) {
-        copyChildren(element, to, imageURL, blockedImage);
-      }
+      if (!DROPPED_TAGS.has(tag)) copyChildren(element, to, imageURL, blockedImage);
       continue;
     }
     const source = tag === "img" ? (element.getAttribute("src") ?? "").trim() : "";
     const resolvedSource = source ? imageURL(source) : "";
-    if (source && !resolvedSource && /^https?:\/\//i.test(source) && blockedImage) {
+    if (source && !resolvedSource && HTTP_SCHEME_RE.test(source) && blockedImage) {
       to.appendChild(blockedImage(source, element.getAttribute("alt") ?? ""));
       continue;
     }
     const copy = document.createElement(tag);
-    for (const attribute of Array.from(element.attributes)) {
+    const attrs = element.attributes;
+    for (let i = 0; i < attrs.length; i += 1) {
+      const attribute = attrs[i]!;
       const name = attribute.name.toLowerCase();
       // Preserve an authored name on an image-only link; keep all other attributes allowlisted.
       if (!ATTRIBUTES.has(name) && !(tag === "a" && name === "aria-label")) continue;
       let value = attribute.value;
-      if (name === "href" && /^\s*(javascript|data|vbscript):/i.test(value)) continue;
+      if (name === "href" && UNSAFE_HREF_RE.test(value)) continue;
       if (name === "src") {
         value = tag === "img" && value.trim() === source ? resolvedSource : imageURL(value);
         if (!value) continue;

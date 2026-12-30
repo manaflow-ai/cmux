@@ -44,7 +44,9 @@ impl Pending {
         let mut updated = current.clone();
         let (answer, changed) = apply(&mut updated)?;
         if changed {
-            if serde_json::to_vec(&updated).map_err(|_| "share.unsaved")?.len() > MAX_SAVED_BYTES {
+            if crate::json_bytes::serialized_bytes(&updated).map_err(|_| "share.unsaved")?
+                > MAX_SAVED_BYTES
+            {
                 return Err("share.limit");
             }
             if let Some(directory) = directory {

@@ -13,20 +13,29 @@ pub fn record_id(install: Option<&str>, window: &str) -> Option<String> {
 /// The window of this app a window record names (`CloudInstallIDs.windowID`): the rest of
 /// `recorded` after the first of `installs` it starts with followed by `/`; None when it is
 /// another install's.
-pub fn window_id(recorded: &str, installs: &[String]) -> Option<String> {
+/// Borrowed version of [`window_id`] avoiding allocation on ownership checks.
+pub(crate) fn window_id_ref<'a>(recorded: &'a str, installs: &[String]) -> Option<&'a str> {
     installs.iter().find_map(|install| {
-        recorded
-            .strip_prefix(install.as_str())
-            .and_then(|rest| rest.strip_prefix('/'))
-            .map(str::to_owned)
+        recorded.strip_prefix(install.as_str()).and_then(|rest| rest.strip_prefix('/'))
     })
+}
+
+pub fn window_id(recorded: &str, installs: &[String]) -> Option<String> {
+    window_id_ref(recorded, installs).map(str::to_owned)
 }
 
 /// The window id a reopened window's record (`ReopenedItem.window`) names: Swift's
 /// `split(separator: "/", maxSplits: 1).last`, which skips empty pieces, so `abc/` reads
 /// `abc`, `/w` reads `w`, `i//w` reads `/w` and an empty record reads None.
 pub fn reopened_window_id(record: &str) -> Option<String> {
-    split_once_omitting_empty(record, '/').pop()
+    let trimmed = record.trim_start_matches('/');
+    if trimmed.is_empty() {
+        return None;
+    }
+    match trimmed.split_once('/') {
+        Some((first, rest)) => Some(if rest.is_empty() { first } else { rest }.to_owned()),
+        None => Some(trimmed.to_owned()),
+    }
 }
 
 /// `split(separator:maxSplits: 1)` with `omittingEmptySubsequences` (Swift's default): empty

@@ -55,7 +55,17 @@
       "ui": [],
       "build_for_testing": true,
       "paths": [
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTerminalSession.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTerminalDetach.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTerminalEvents.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/KeptTerminals.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LinkController.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LinkMachine.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+Links.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/MacSession.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/TerminalLinkCheck.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/TerminalOutputLane.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/**",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/**",
         "cmux-next-ios/rust/crates/cmux-mobile-link/**",
@@ -92,7 +102,6 @@
       "source": ["regression:3"],
       "kit": [],
       "ui": ["WorkspaceRowNoHighlightUITests"],
-      "build_for_testing": true,
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/**",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/**",
@@ -126,7 +135,6 @@
       "source": ["regression:8", "pr:74001"],
       "kit": [],
       "ui": ["TerminalPasteKeyUITests"],
-      "build_for_testing": true,
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/**",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/**"
@@ -138,7 +146,6 @@
       "source": ["aziz:keybar-customize-2026-12-03"],
       "kit": ["CmuxMobileTerminalTests/KeyBarLayoutTests"],
       "ui": ["KeyBarCustomizeUITests"],
-      "build_for_testing": true,
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/KeyBar/**",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalModel.swift"
@@ -262,7 +269,26 @@
         "cmux-next-ios/rust/crates/cmux-mobile-host/**",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/**",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/**",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/**"
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LinkController.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LinkMachine.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LinkPairing.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LinkConnectivityEvents.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LinkBannerTimeline.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+Links.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+LinkReport.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/MacSession.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/MacLinkPolicy.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/MacLivenessTracker.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/MacWake.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/ConnectionLedger.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/ConnectionWindow.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/ConnectivityIncidentDetector.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/RetryBounds.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/CloudMachineConnection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTerminalSession.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTerminalDetach.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/TerminalLinkCheck.swift"
       ],
       "note": "A pair-e2e run (scripts/ci/cmux_next_pair_e2e.py reconnect leg): the tagged Mac app and its cmux-mobile-host are frozen (SIGSTOP) for each drop, then resumed; the phone's own marks and the Mac's connected phones decide, and simctl records the screen (reconnect-after-drop.mp4 in the evidence zip)."
     },
@@ -291,7 +317,8 @@
       "ui": [],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/**",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTerminalSession.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/HostSizePolicyChannel.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/**"
       ]
     },

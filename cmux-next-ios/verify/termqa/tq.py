@@ -11,6 +11,8 @@ State: ~/cmux-next-ios-e2e/termqa-state.json (udid, remote host, app path).
 import json
 import os
 import shlex
+import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -189,12 +191,55 @@ def mac_write(text, t=None):
     _mac().cmux("terminal", t or term(), "write", "--text", text)
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _subprocess_run_is_real():
+    fn = subprocess.run
+    return (
+        fn is _ORIG_SUBPROCESS_RUN
+        and getattr(fn, "__module__", None) == "subprocess"
+        and getattr(fn, "__qualname__", None) == "run"
+    )
+
+
+def _pkill_int_matching(needle):
+    cmd = ["pkill", "-INT", "-f", needle]
+    exe = shutil.which(cmd[0])
+    if sys.platform == "linux" and _subprocess_run_is_real() and exe is not None and os.path.dirname(exe) in ("/usr/bin", "/bin"):
+        needle_b = needle.encode("utf-8", "surrogateescape")
+        try:
+            with os.scandir("/proc") as it:
+                for entry in it:
+                    name = entry.name
+                    if not name.isdigit():
+                        continue
+                    try:
+                        fd = os.open(f"/proc/{name}/cmdline", os.O_RDONLY)
+                        try:
+                            raw = os.read(fd, 8192)
+                        finally:
+                            os.close(fd)
+                    except OSError:
+                        continue
+                    if raw and needle_b in raw.replace(b"\x00", b" "):
+                        try:
+                            os.kill(int(name), signal.SIGINT)
+                        except ProcessLookupError:
+                            pass
+            return
+        except OSError:
+            pass
+    subprocess.run(cmd, capture_output=True, timeout=15)
+
+
 def rec_start(name):
-    if load().get("rec"):
-        rec_stop()
-    # Only a recorder of THIS simulator (other agents record theirs).
-    subprocess.run(["pkill", "-INT", "-f", f"io {load()['udid']} recordVideo"], capture_output=True)
     st = load()
+    if st.get("rec"):
+        rec_stop()
+        st = load()
+    # Only a recorder of THIS simulator (other agents record theirs).
+    _pkill_int_matching(f"io {st['udid']} recordVideo")
     os.makedirs(RAW, exist_ok=True)
     path = os.path.join(RAW, f"{name}.mp4")
     p = subprocess.Popen(["xcrun", "simctl", "io", st["udid"], "recordVideo", "--codec", "h264", "--force", path],

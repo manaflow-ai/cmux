@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { onInterfaceScaleChange } from "../../ui/interfaceScale";
 import { chatDisplay, type ChatDisplay } from "./chatDisplay";
 
 /// The chat's one column: Settings > Agents > Chat Layout > Chat Text Width (`agentPane.display.width`,
@@ -20,8 +21,21 @@ export interface ChatColumn {
 export const CHAT_LAYOUT_EVENT = "cmux-chat-layout";
 
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+const FULL_WIDTH_COLUMN: ChatColumn = { min: 0, max: Infinity };
 export type ChatSizing = { scale: number };
 type Snapshot = ChatSizing;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  if (listeners.size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  if (listenersSnapshot === null) listenersSnapshot = Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 /// `--cmux-ui-scale` from `<html>`'s inline style, never computed: only inline writes of it exist (the
 /// host's zoom scripts, PageChromiumDocumentScripts.swift and DesignSettings.swift, the gallery and the
@@ -45,18 +59,19 @@ const refreshUIScale = (): void => {
   if (next === currentScale) return;
   currentScale = next;
   currentSnapshot = { scale: currentScale };
-  for (const listener of listeners) listener();
+  notifyListeners();
 };
 
 let watched: Window | undefined;
+let stopWatchedScale: (() => void) | undefined;
 /// Listens for the page's scale changes on its window. A page keeps one window for its life; a test
 /// that installs its DOM after this module loaded has a new one, so the next subscriber moves the
 /// listener there and reads that window's scale.
 const watchUIScale = (): void => {
   if (typeof window === "undefined" || watched === window) return;
-  watched?.removeEventListener("cmux-ui-scale-change", refreshUIScale);
+  stopWatchedScale?.();
   watched = window;
-  window.addEventListener("cmux-ui-scale-change", refreshUIScale);
+  stopWatchedScale = onInterfaceScaleChange(refreshUIScale, window);
   refreshUIScale();
 };
 watchUIScale();
@@ -64,9 +79,7 @@ watchUIScale();
 /// The column the user's Text Width or Full Width sets (`agentPane.display.*`, chatDisplay.ts),
 /// mirroring its `--cv-column`: the pane's whole width up to the cap, at least 720px or the cap.
 export const displayColumn = (display: ChatDisplay, scale: number = currentScale): ChatColumn =>
-  display.fullWidth
-    ? { min: 0, max: Infinity }
-    : { min: Math.min(720, display.width) / scale, max: display.width / scale };
+  display.fullWidth ? FULL_WIDTH_COLUMN : { min: Math.min(720, display.width) / scale, max: display.width / scale };
 /// The column `display` sets, at the page zoom `scale`.
 export const chatColumnOf = (display: ChatDisplay = chatDisplay(), scale: number = currentScale): ChatColumn =>
   displayColumn(display, scale);
@@ -76,7 +89,10 @@ export const chatColumn = (): ChatColumn => chatColumnOf();
 const subscribe = (listener: () => void) => {
   watchUIScale();
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 };
 const snapshot = () => currentSnapshot;
 

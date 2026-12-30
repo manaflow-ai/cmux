@@ -12,6 +12,7 @@
 //! [`BUCKET_SECS`]; a new pair past the cap takes the place of the one seen longest ago (counted
 //! in `evicted`). No timer: a bucket is reused when its slot comes round again.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
 use std::sync::Mutex;
@@ -323,7 +324,7 @@ impl CallerStats {
                 m.1 += 1;
             }
             let mut callers: Vec<_> = callers.into_iter().collect();
-            callers.sort_by(|a, b| {
+            callers.sort_by_erased(|a, b| {
                 let key = |s: &Sum| (if by_busy { s.busy_us } else { s.requests }, s.reply_bytes);
                 (key(&b.1.0), a.0).cmp(&(key(&a.1.0), b.0))
             });
@@ -332,7 +333,7 @@ impl CallerStats {
                 .into_iter()
                 .take(top)
                 .map(|(caller, (sum, mut by_method))| {
-                    by_method.sort_by(|a, b| {
+                    by_method.sort_by_erased(|a, b| {
                         let key = |s: &Sum| if by_busy { s.busy_us } else { s.requests };
                         (key(&b.1), a.0).cmp(&(key(&a.1), b.0))
                     });
@@ -360,7 +361,7 @@ impl CallerStats {
                 })
                 .collect();
             let mut methods: Vec<_> = methods.into_iter().collect();
-            methods.sort_by(|a, b| {
+            methods.sort_by_erased(|a, b| {
                 let key = |s: &Sum| if by_busy { s.busy_us } else { s.requests };
                 (key(&b.1.0), a.0).cmp(&(key(&a.1.0), b.0))
             });

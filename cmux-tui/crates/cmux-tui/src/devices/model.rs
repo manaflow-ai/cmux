@@ -3,6 +3,7 @@
 //! inputs are the JSON the stores already print, so tests drive it with
 //! fixtures and no daemon.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -482,7 +483,7 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
     for d in devices.iter_mut().filter(|d| d.screen.is_none()) {
         d.screen = screen_of(d);
     }
-    devices.sort_by(|a, b| {
+    devices.sort_by_erased(|a, b| {
         rank(a.state).cmp(&rank(b.state)).then_with(|| cmp_case_insensitive(&a.name, &b.name))
     });
 
@@ -507,7 +508,7 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
         })
         .collect();
     let (mut available, pools) = fold_pools(available);
-    available.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
+    available.sort_by_erased(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
     let known = |host: &str| {
         let host = host.trim_end_matches('.');
         let by_peer = array(&sources.peers, "peers").iter().any(|p| {
@@ -543,7 +544,7 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
             ssh: None,
         })
         .collect();
-    ssh.sort_by(|a, b| cmp_ascii_case_insensitive(&a.name, &b.name));
+    ssh.sort_by_erased(|a, b| cmp_ascii_case_insensitive(&a.name, &b.name));
 
     let invites = array(&sources.pairing, "tickets")
         .iter()

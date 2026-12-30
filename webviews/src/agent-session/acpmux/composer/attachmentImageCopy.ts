@@ -64,6 +64,13 @@ export async function dragAttachmentImage(
 }
 
 /// Cmd-C alone (no Shift, Option or Control): the chip's Copy when the chip has focus.
-export function isCopyKey(event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">): boolean {
+export function isCopyKey(
+  event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"> & {
+    defaultPrevented?: boolean;
+    isComposing?: boolean;
+    keyCode?: number;
+  },
+): boolean {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return false;
   return event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "c";
 }

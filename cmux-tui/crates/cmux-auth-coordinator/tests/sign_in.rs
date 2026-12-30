@@ -1,7 +1,7 @@
 //! Sign-in flows: Swift `AuthCoordinatorTests` (sign-in), the stale-completion
 //! cases of `AuthCoordinatorStaleClearTests`, and the token-read ownership cases.
 
-mod common;
+use crate::common;
 
 use cmux_auth_coordinator::{
     AuthFailure, AuthPhase, Effect, Event, LaunchOptions, Persisted, PhaseBudget, RestoreTrigger,

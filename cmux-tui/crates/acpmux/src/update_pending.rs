@@ -20,9 +20,7 @@ pub async fn status_field() -> Value {
     // Reused for a second (`qos::Recent`): a status asked many times a second reads it once.
     static PENDING: crate::qos::Recent<(), Value> =
         crate::qos::Recent::new(crate::qos::STATUS_READ_KEEP);
-    match tokio::time::timeout(crate::hub::views::STATUS_READING_BUDGET, PENDING.get((), read))
-        .await
-    {
+    match crate::timeout(crate::hub::views::STATUS_READING_BUDGET, PENDING.get((), read)).await {
         Ok(Some(v)) => v,
         _ => Value::Null,
     }

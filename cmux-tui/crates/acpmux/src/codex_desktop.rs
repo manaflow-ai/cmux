@@ -342,7 +342,7 @@ impl Link {
                 // Its input closed, the server exits; one that does not is ended.
                 drop(stdin);
                 // timeout: reaping a `codex app-server` child after its input closed; one still running is ended, the delivery already finished
-                let waited = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+                let waited = crate::timeout(Duration::from_secs(2), child.wait()).await;
                 if waited.is_err() {
                     let _ = child.kill().await;
                 }
@@ -370,7 +370,7 @@ pub async fn deliver(
         link.close().await;
         result
     };
-    tokio::time::timeout(limit, run)
+    crate::timeout(limit, run)
         .await
         .unwrap_or_else(|_| Err("the Codex app-server did not answer in time".into()))
 }

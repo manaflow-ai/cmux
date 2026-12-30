@@ -49,6 +49,19 @@ pub struct Table {
     pub cli: HashMap<String, CliEntry>,
 }
 
+/// If `exact` equals `path[..n].join(" ")` for some `1 <= n <= path.len()`, returns `Some(n)`.
+pub(crate) fn exact_prefix_len(exact: &str, path: &[String]) -> Option<usize> {
+    let mut rest = exact;
+    for (idx, seg) in path.iter().enumerate() {
+        let after = rest.strip_prefix(seg.as_str())?;
+        if after.is_empty() {
+            return Some(idx + 1);
+        }
+        rest = after.strip_prefix(' ')?;
+    }
+    None
+}
+
 impl Table {
     /// The table in `json`; an unreadable one is an empty table (the layer never costs a CLI its refusal).
     pub fn parse(json: &str) -> Self {
@@ -87,16 +100,28 @@ impl Table {
 
     /// Whether the subcommand path `path` of `prog` (or a prefix of it) is listed under the CLI's `exact`.
     pub fn exact_path(&self, prog: &str, path: &[String]) -> bool {
+        if path.is_empty() {
+            return false;
+        }
         let Some(entry) = self.cli_entry(prog) else { return false };
-        (1..=path.len()).any(|n| path.get(..n).is_some_and(|p| entry.exact.contains(&p.join(" "))))
+        entry.exact.iter().any(|e| exact_prefix_len(e, path).is_some())
     }
 
     /// Whether `tok` (a subcommand or flag) is a destructive or outward word: any of its `-`/`_`
     /// parts is in the unsafe list.
     pub fn unsafe_word(&self, tok: &str) -> bool {
-        let name = tok.split('=').next().unwrap_or(tok).trim_start_matches('-').to_lowercase();
+        let raw = tok.split('=').next().unwrap_or(tok).trim_start_matches('-');
+        if raw.is_empty() {
+            return false;
+        }
+        let has_sep = raw.as_bytes().iter().any(|&b| b == b'-' || b == b'_');
+        if raw.is_ascii() {
+            let hit = |w: &str| self.unsafe_words.iter().any(|u| u.eq_ignore_ascii_case(w));
+            return hit(raw) || (has_sep && raw.split(['-', '_']).any(hit));
+        }
+        let name = raw.to_lowercase();
         let hit = |w: &str| self.unsafe_words.iter().any(|u| u == w);
-        !name.is_empty() && (hit(&name) || name.replace('_', "-").split('-').any(hit))
+        hit(&name) || (has_sep && name.split(['-', '_']).any(hit))
     }
 }
 

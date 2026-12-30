@@ -28,6 +28,8 @@ OUT = REPO / "webviews" / "src" / "ui" / "deviceGlyphPaths.ts"
 MACBOOK_INK_WIDTH = (19.97081 - 0.02919) * 0.825
 CENTER = (10.0, 1.435 + (2.575 + 13.825) / 2 * 0.825)
 NUM = re.compile(r"-?\d+(?:\.\d+)?")
+_TOKEN_RE = re.compile(r"[MLCZ]|-?\d+(?:\.\d+)?")
+_CMD_SPACE_RE = re.compile(r"([MLCZ]) ")
 
 
 def points(d):
@@ -36,24 +38,39 @@ def points(d):
 
 
 def ink_box(layers):
-    pts = [p for layer in layers for p in points(layer["d"])]
-    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
-    return min(xs), min(ys), max(xs), max(ys)
+    min_x = min_y = float("inf")
+    max_x = max_y = float("-inf")
+    findall = NUM.findall
+    for layer in layers:
+        vals = findall(layer["d"])
+        for i in range(0, len(vals) - 1, 2):
+            x = float(vals[i])
+            y = float(vals[i + 1])
+            if x < min_x: min_x = x
+            if x > max_x: max_x = x
+            if y < min_y: min_y = y
+            if y > max_y: max_y = y
+    return min_x, min_y, max_x, max_y
 
 
 def transform(d, k, dx, dy):
-    out, i = [], 0
-    for token in re.findall(r"[MLCZ]|-?\d+(?:\.\d+)?", d):
+    out = []
+    append = out.append
+    i = 0
+    for token in _TOKEN_RE.findall(d):
         if token in "MLCZ":
-            out.append(token)
+            append(token)
             i = 0
             continue
-        v = float(token)
-        v = v * k + (dx if i % 2 == 0 else dy)
+        v = float(token) * k + (dx if (i & 1) == 0 else dy)
         i += 1
-        out.append(f"{v:.3f}".rstrip("0").rstrip("."))
-    text = " ".join(out)
-    return re.sub(r"([MLCZ]) ", r"\1", text)
+        s = f"{v:.3f}"
+        if s[-1] == "0":
+            s = s.rstrip("0")
+            if s[-1] == ".":
+                s = s[:-1]
+        append(s)
+    return _CMD_SPACE_RE.sub(r"\1", " ".join(out))
 
 
 def glyphs(paths, weight, scale):

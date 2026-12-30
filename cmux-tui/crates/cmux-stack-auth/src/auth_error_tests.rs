@@ -93,4 +93,23 @@ fn the_failure_line_names_code_status_and_request_id_only() {
         AuthError::BrowserSignInFailed("closed".into()).failure_detail(),
         "BROWSER_SIGN_IN_FAILED"
     );
+
+    // Mixed-case redirect origin strips userinfo, query, and fragment while lowercasing ASCII.
+    let mixed_origin = StackError::Known {
+        code: "redirect_url_not_whitelisted".into(),
+        message: "m".into(),
+        http_status: 400,
+        request_id: Some("req-9".into()),
+        details: Some(serde_json::json!({
+            "redirect_url": "HTTPS://user:pass@Auth.Example.COM:8443/cb?x=1#frag"
+        })),
+    };
+    assert_eq!(
+        rejected_redirect_origin(&mixed_origin).as_deref(),
+        Some("https://auth.example.com:8443")
+    );
+    assert_eq!(
+        AuthError::failure_detail_for(&mixed_origin),
+        "REDIRECT_URL_NOT_WHITELISTED · HTTP 400 · Request ID req-9"
+    );
 }

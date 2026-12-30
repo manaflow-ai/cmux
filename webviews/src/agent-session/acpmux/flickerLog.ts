@@ -37,6 +37,9 @@
 // shared page host as the `cmux.agent.diag.flicker` op (AgentPageProvider), else via the app's WebKit handler. The
 // gallery's stand-in handler, and tests with no sender, send nothing.
 
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
+import { writeStorageIfChanged } from "../../ui/runtimeCache";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { watchFirstLoad } from "./firstLoadWatch";
 import { watchFocusLoss } from "./focusLossWatch";
 import { postNative } from "./native";
@@ -55,7 +58,9 @@ const WATCH_MS = 1000;
 const MAX_HELD = 64;
 
 export class FlickerLog {
-  private held: FlickerEvent[] = [];
+  private held: (FlickerEvent | undefined)[] = [];
+  private heldHead = 0;
+  private heldCount = 0;
   private dropped = 0;
   /// A flush waits for the end of the recording task (`soon`).
   private queued = false;
@@ -68,12 +73,11 @@ export class FlickerLog {
   ) {}
 
   record(kind: string, fields: Record<string, string | number | boolean> = {}): void {
-    if (this.held.length >= MAX_HELD) {
-      this.held.shift();
-      this.dropped += 1;
-    }
+    if (this.heldCount >= MAX_HELD) this.dropped += 1;
     const at = this.now();
-    this.held.push({ ...fields, kind, at });
+    this.held[this.heldHead] = { ...fields, kind, at };
+    this.heldHead = (this.heldHead + 1) % MAX_HELD;
+    if (this.heldCount < MAX_HELD) this.heldCount += 1;
     if (this.queued) return;
     // The batch goes out at the end of the recording task, already awake: no timer. A throttle timer woke a chat at rest
     // after a switch (the long frame reached the PerformanceObserver ~280 ms later and armed one;
@@ -93,10 +97,17 @@ export class FlickerLog {
   }
 
   flush(): void {
-    if (!this.held.length) return;
-    const events = this.held;
+    if (this.heldCount === 0) return;
+    const events = new Array<FlickerEvent>(this.heldCount);
+    const start = (this.heldHead - this.heldCount + MAX_HELD) % MAX_HELD;
+    for (let i = 0; i < this.heldCount; i += 1) {
+      const idx = (start + i) % MAX_HELD;
+      events[i] = this.held[idx]!;
+      this.held[idx] = undefined;
+    }
+    this.heldHead = 0;
+    this.heldCount = 0;
     if (this.dropped) events[0] = { ...events[0]!, dropped: this.dropped };
-    this.held = [];
     this.dropped = 0;
     this.send(events);
   }
@@ -243,8 +254,7 @@ let applyFrameWatch: ((on: boolean) => void) | undefined;
 /// Turns the frame watch on or off: here at once, in the origin's other pages via `storage`, and in later pages.
 export function setFrameWatch(on: boolean, win: Window = window): void {
   try {
-    if (on) win.localStorage?.setItem(FRAME_WATCH_KEY, "on");
-    else win.localStorage?.removeItem(FRAME_WATCH_KEY);
+    writeStorageIfChanged(win.localStorage, FRAME_WATCH_KEY, on ? "on" : null);
   } catch {
     // No storage: this page still follows the call.
   }
@@ -316,7 +326,7 @@ function observeLongFrames(
   if (!types?.includes("long-animation-frame")) return false;
   try {
     new PerformanceObserver((list) => {
-      if (doc.visibilityState !== "visible") return;
+      if (isPageHidden(doc)) return;
       for (const entry of list.getEntries()) if (entry.duration > LONG_FRAME_MS) longFrame(Math.round(entry.duration));
     }).observe({ type: "long-animation-frame", buffered: false });
     return true;
@@ -401,7 +411,7 @@ function install(win: Window, pageHostSend: FlickerSend | undefined): void {
   const engineLongFrames = observeLongFrames(types, doc, longFrame);
   const watch = new FrameWatch(
     engineLongFrames ? () => undefined : longFrame,
-    () => doc.visibilityState === "visible",
+    () => !isPageHidden(doc),
     (run) => win.requestAnimationFrame(run),
     () => win.performance.now(),
     (stats) => flicker.record("frames", stats),
@@ -426,17 +436,15 @@ function install(win: Window, pageHostSend: FlickerSend | undefined): void {
   win.addEventListener("storage", (event) => {
     if (event.key === FRAME_WATCH_KEY || event.key === null) follow(frameWatchFlag(win));
   });
-
-  doc.addEventListener("visibilitychange", () => {
-    flicker.record("visibility", { state: doc.visibilityState });
-    // The perf watch times a switch back to this page to its settled transcript (perfReporter.ts).
-    perfReporter.visibilityChanged(doc.visibilityState === "visible");
+  subscribePageVisibilityWake(() => {
+    const visible = !isPageHidden(doc);
+    flicker.record("visibility", { state: visible ? doc.visibilityState : "hidden" });
+    perfReporter.visibilityChanged(visible);
     watch.reset();
-    if (doc.visibilityState !== "visible") return;
-    // A flag set in this page's own console fires no `storage` event here, so reread it on show.
+    if (!visible) return;
     follow(frameWatchFlag(win));
     if (observer) watch.arm();
-  });
+  }, doc);
   win.addEventListener("pagehide", () => flicker.flush());
   // A text input losing the keyboard with no key or click: the app's focus log (focusLossWatch.ts).
   watchFocusLoss(win, (fields) => flicker.record("focus-lost", fields));

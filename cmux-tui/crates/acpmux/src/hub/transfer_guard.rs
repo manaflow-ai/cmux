@@ -650,7 +650,7 @@ impl Hub {
         from: &Value,
         replaceable: Option<&str>,
     ) -> Result<(SessionMeta, bool), RpcError> {
-        if !serde_json::to_vec(from).is_ok_and(|f| f.len() <= MAX_FROM) {
+        if super::page_bytes::json_bytes(from) > MAX_FROM {
             return Err(guard_error("from", format!("from is over {MAX_FROM} bytes")));
         }
         let path = bundle.join("session.json");
@@ -729,7 +729,9 @@ impl Hub {
                     format!("policy {policy} does not ask before it acts"),
                 ));
             }
-            if !person::rules_cannot_auto_approve(meta.permission_rules.as_ref()) {
+            if !person::rules_cannot_auto_approve(
+                meta.permission_rules.as_ref().map(crate::store::CompactJson::to_value).as_ref(),
+            ) {
                 return Err(guard_error(
                     "policy",
                     "its permission rules could approve without asking",
@@ -862,6 +864,10 @@ mod retired_root_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_guard_config_root_tests.rs"]
 mod config_root_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_guard_kept_choices_tests.rs"]
+mod kept_choices_tests;
 
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_guard_policy_tests.rs"]

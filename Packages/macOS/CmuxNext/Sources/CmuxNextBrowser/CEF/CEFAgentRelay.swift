@@ -1,15 +1,6 @@
+public import CmuxNextBrowserCore
 import CmuxNextCompat
 import Foundation
-
-/// What a raw DevTools send did (`cmux_shim_devtools_send`).
-public nonisolated enum CEFDevToolsRawSend: Hashable, Sendable {
-    case sent
-    /// The tab has no Chromium browser (never shown, or closed).
-    case noBrowser
-    /// The shim refused the message (not a JSON object, an "id" below 2^30,
-    /// or Chromium refused it).
-    case refused
-}
 
 /// The browser host's raw DevTools relay of one CEF tab
 /// (plans/cmux-next/browser-host.md, "CEF relay"). The relay owns every raw

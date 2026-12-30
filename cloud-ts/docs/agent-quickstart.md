@@ -64,6 +64,10 @@ Environments stay `cmux env`; `start-chat --environment` takes their ids and nam
 
 - `--json` prints one JSON object on stdout. Field names are the ones above and in `packages/client/src/ops.ts`
   (`thread_id`, `machine_id`, `state`, `reply`, `stages`, `timed_out`, `exit_code`, ...).
+- `start-chat --machine` resolves the name once and checks that machine by ID before submitting the prompt.
+  Without `--wait`, `sent: true` means Cloud accepted the prompt. Placement can still fail, for example if
+  the machine disappears after that check. Use `--wait` or `cloud status CHAT` to check the turn. In MCP,
+  a failed turn has `state: "failed"`, while a refused tool call has `isError: true`.
 - A refusal prints `{"error": "...", "code": "..."}` and exits non-zero. `code` is the backend's own when it gave
   one (`cloud_plan_required`, `cloud_environment.not_found`, `not_signed_in`, ...), else this layer's
   (`chat.not_found`, `machine.not_found`, `usage`, `server.unreachable`, ...).

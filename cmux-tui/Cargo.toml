@@ -33,6 +33,9 @@ members = [
     "crates/cmux-tailnet-front",
     "crates/cmux-tailnet-local",
     "crates/acpmux-build-id",
+    "crates/acpmux-rpc",
+    "crates/acpmux-claude-stdio",
+    "crates/acpmux-store",
     "crates/acpmux-sandbox",
     "crates/acpmux-standalone",
     "crates/acpmux-book",
@@ -69,6 +72,12 @@ members = [
     "crates/cmux-classic-import",
     "crates/cmux-install-import",
     "crates/cmux-tui-core",
+    "crates/cmux-tui-apps",
+    "crates/cmux-tui-git",
+    "crates/cmux-tui-hosts",
+    "crates/cmux-tui-link-sync",
+    "crates/cmux-tui-runtime",
+    "crates/cmux-tui-stores",
     "crates/cmux-tui-cloud-conversations",
     "crates/cmux-tui-platform",
     "crates/cmux-tui-image-paste",
@@ -270,6 +279,9 @@ default-members = [
     "crates/acpmux-list-types",
     "crates/acpmux-team-space",
     "crates/acpmux-build-id",
+    "crates/acpmux-rpc",
+    "crates/acpmux-claude-stdio",
+    "crates/acpmux-store",
     "crates/acpmux-sandbox",
     "crates/acpmux-standalone",
     "crates/acpmux-book",
@@ -296,6 +308,12 @@ default-members = [
     "crates/cmux-classic-import",
     "crates/cmux-install-import",
     "crates/cmux-tui-core",
+    "crates/cmux-tui-apps",
+    "crates/cmux-tui-git",
+    "crates/cmux-tui-hosts",
+    "crates/cmux-tui-link-sync",
+    "crates/cmux-tui-runtime",
+    "crates/cmux-tui-stores",
     "crates/cmux-tui-cloud-conversations",
     "crates/cmux-tui-platform",
     "crates/cmux-tui-image-paste",
@@ -607,6 +625,15 @@ cmux-config = { path = "crates/cmux-config" }
 cmux-home-rules = { path = "crates/cmux-home-rules" }
 cmux-customize = { path = "crates/cmux-customize" }
 cmux-customize-recipes = { path = "crates/cmux-customize-recipes" }
+cmux-tui-apps = { path = "crates/cmux-tui-apps" }
+cmux-tui-git = { path = "crates/cmux-tui-git" }
+acpmux-rpc = { path = "crates/acpmux-rpc" }
+acpmux-claude-stdio = { path = "crates/acpmux-claude-stdio" }
+acpmux-store = { path = "crates/acpmux-store" }
+cmux-tui-hosts = { path = "crates/cmux-tui-hosts" }
+cmux-tui-link-sync = { path = "crates/cmux-tui-link-sync" }
+cmux-tui-runtime = { path = "crates/cmux-tui-runtime" }
+cmux-tui-stores = { path = "crates/cmux-tui-stores" }
 cmux-tui-cloud-conversations = { path = "crates/cmux-tui-cloud-conversations" }
 cmux-tui-platform = { path = "crates/cmux-tui-platform" }
 cmux-tui-image-paste = { path = "crates/cmux-tui-image-paste" }
@@ -667,7 +694,7 @@ toml_edit = "0.22"
 portable-pty = "0.9"
 crossterm = "0.29"
 crossbeam-channel = "0.5"
-ratatui = "0.30"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache", "underline-color"] }
 # ratatui-core 0.1 adds one cell for each halfwidth katakana sound mark
 # (U+FF9E, U+FF9F) because unicode-width gave them 0; unicode-width 0.2.3
 # gives them 1 itself, so with 0.2.3 each mark takes 2 cells in every layout
@@ -724,7 +751,7 @@ flate2 = "1"
 # Journal segments at rest (`zstd-json-v1`). No dictionary builder: whole-segment
 # frames compress the repeated records better than per-record dictionaries.
 zstd = { version = "0.13", default-features = false }
-bindgen = "0.72"
+bindgen = { version = "0.72", default-features = false, features = ["runtime"] }
 smallvec = "1"
 getrandom = "0.3"
 glob = "0.3"

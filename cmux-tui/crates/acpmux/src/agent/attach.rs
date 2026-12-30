@@ -53,6 +53,7 @@ impl ChildAgent {
             map,
             orphans: Default::default(),
             cancelled: Default::default(),
+            terminal_error: None,
         }));
         let agent = Arc::new(Self {
             name: name.to_owned(),

@@ -35,7 +35,8 @@ fn takes_value(arg: &Arg) -> bool {
 
 /// Every flag spelling of `cmd` (a built command: help, version and the parents' globals are in).
 pub fn options(cmd: &Command) -> Opts {
-    let mut out = Opts::default();
+    let cap = cmd.get_arguments().size_hint().0.saturating_mul(2);
+    let mut out = Opts { items: Vec::with_capacity(cap), index: HashMap::with_capacity(cap) };
     for arg in cmd.get_arguments() {
         let takes = takes_value(arg);
         if let Some(long) = arg.get_long() {
@@ -58,14 +59,32 @@ pub fn options(cmd: &Command) -> Opts {
     out
 }
 
-/// The flag `name` reads as: exact, or a short flag with its value or group glued on (`-n5`).
-pub fn lookup(name: &str, known: &Opts) -> Option<bool> {
-    if let Some(takes) = known.get(name) {
-        return Some(takes);
+/// Zero-allocation lookup equivalent to `lookup(name, &options(cmd))`.
+fn lookup_in_cmd(name: &str, cmd: &Command) -> Option<bool> {
+    if let Some(long) = name.strip_prefix("--") {
+        for arg in cmd.get_arguments() {
+            if arg.get_long() == Some(long)
+                || arg.get_all_aliases().is_some_and(|v| v.contains(&long))
+            {
+                return Some(takes_value(arg));
+            }
+            if long.is_empty()
+                && (arg.get_short() == Some('-')
+                    || arg.get_all_short_aliases().is_some_and(|v| v.contains(&'-')))
+            {
+                return Some(takes_value(arg));
+            }
+        }
+        return None;
     }
-    if !name.starts_with("--") && name.chars().count() > 2 {
-        let head: String = name.chars().take(2).collect();
-        return known.get(&head);
+    let rest = name.strip_prefix('-')?;
+    let ch = rest.chars().next()?;
+    for arg in cmd.get_arguments() {
+        if arg.get_short() == Some(ch)
+            || arg.get_all_short_aliases().is_some_and(|v| v.contains(&ch))
+        {
+            return Some(takes_value(arg));
+        }
     }
     None
 }
@@ -84,8 +103,20 @@ pub fn sub_names(cmd: &Command, visible_only: bool) -> Vec<String> {
     out
 }
 
+/// Whether `cmd` has a subcommand (visible or hidden) whose name or alias is `name`.
+pub fn has_sub_name(cmd: &Command, name: &str) -> bool {
+    cmd.get_subcommands()
+        .any(|sub| sub.get_name() == name || sub.get_all_aliases().any(|a| a == name))
+}
+
 pub fn is_number(tok: &str) -> bool {
-    tok.parse::<f64>().is_ok()
+    let b = tok.as_bytes();
+    let first = match b.first().copied() {
+        Some(b'-' | b'+') => b.get(1).copied(),
+        other => other,
+    };
+    matches!(first, Some(b'0'..=b'9' | b'.' | b'i' | b'I' | b'n' | b'N'))
+        && tok.parse::<f64>().is_ok()
 }
 
 pub struct Level<'a> {
@@ -109,8 +140,8 @@ pub fn walk<'a>(root: &'a Command, argv: &[String]) -> Walk<'a> {
     let mut levels = vec![Level { cmd: root, start: 0, sub: None }];
     let (mut unknown, mut positionals, mut bad_sub) = (Vec::new(), Vec::new(), None);
     let mut cur = root;
-    let mut known = options(cur);
     let mut room = cur.get_positionals().count();
+    let mut has_subs = cur.get_subcommands().next().is_some();
     let mut i = 0;
     while i < argv.len() {
         let Some(tok) = argv.get(i) else { break };
@@ -120,11 +151,14 @@ pub fn walk<'a>(root: &'a Command, argv: &[String]) -> Walk<'a> {
         }
         if tok.starts_with('-') && tok.len() > 1 && !is_number(tok) {
             let (name, eq) = tok.split_once('=').map_or((tok.as_str(), false), |(n, _)| (n, true));
-            match lookup(name, &known) {
+            match lookup_in_cmd(name, cur) {
                 None if bad_sub.is_some() => {} // whose flag it is cannot be read yet
                 None => unknown.push((i, levels.len() - 1)),
                 Some(takes) => {
-                    if !eq && takes && (name.chars().count() <= 2 || name.starts_with("--")) {
+                    if !eq
+                        && takes
+                        && (name.starts_with("--") || name.char_indices().nth(2).is_none())
+                    {
                         i += 1;
                     }
                 }
@@ -132,15 +166,14 @@ pub fn walk<'a>(root: &'a Command, argv: &[String]) -> Walk<'a> {
             i += 1;
             continue;
         }
-        let has_subs = cur.get_subcommands().next().is_some();
         if has_subs && bad_sub.is_none() {
             if let Some(next) = cur.find_subcommand(tok) {
                 if let Some(level) = levels.last_mut() {
                     level.sub = Some(i);
                 }
                 cur = next;
-                known = options(cur);
                 room = cur.get_positionals().count();
+                has_subs = cur.get_subcommands().next().is_some();
                 levels.push(Level { cmd: cur, start: i + 1, sub: None });
             } else if room > 0 {
                 room -= 1;

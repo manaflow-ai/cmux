@@ -20,6 +20,7 @@ Run ON the rig mini (PQ_HOST=local), one flow at a time, each recorded to PQ_RAW
 import json
 import os
 import shlex
+import sys
 import time
 
 import pq
@@ -47,6 +48,11 @@ while True:
 def acpmux(method, params=None, timeout=60):
     sock = os.environ.get("PQ_ACPMUX_SOCK", "")
     check(sock, "PQ_ACPMUX_SOCK (the rig Mac's acpmux socket glob) is not set")
+    if pq.can_local_rsh():
+        try:
+            return pq.local_acpmux_rpc(sock, method, params, client_name="pq_panes", timeout=timeout)
+        except Exception as exc:
+            check(False, f"acpmux {method}: {str(exc)[:300]}")
     r = pq.rsh(f"python3 -c {shlex.quote(_ACPMUX)} {shlex.quote(sock)} {shlex.quote(method)} "
                f"{shlex.quote(json.dumps(params or {}))}", timeout=timeout)
     check(r.returncode == 0, f"acpmux {method}: {r.stderr.strip()[:300]}")
@@ -328,8 +334,11 @@ def fork(j, label):
     acpmux("acp.trust.set", {"cwd": folder, "level": "trusted"})
     sid = start_chat(folder, "Reply with the single word PONG.")
     pane = t.ws_tabs(ws)[0][0]
-    host = pq.rsh("ps eww -o command -p $(pgrep -f 'panes-parity.app/Contents/Resources/bin/cmux-mobile-host') "
-                  "| tr ' ' '\\n' | sed -n 's/^CMUX_MOBILE_AGENT_TAB_HOST=//p'").stdout.strip()
+    if pq.can_local_rsh() and sys.platform == "linux":
+        host = pq.local_agent_tab_host("panes-parity.app/Contents/Resources/bin/cmux-mobile-host")
+    else:
+        host = pq.rsh("ps eww -o command -p $(pgrep -f 'panes-parity.app/Contents/Resources/bin/cmux-mobile-host') "
+                      "| tr ' ' '\\n' | sed -n 's/^CMUX_MOBILE_AGENT_TAB_HOST=//p'").stdout.strip()
     check(host, "the rig Mac's agent tab host")
     t.mac_raw({"cmd": "new-conversation-tab", "pane": pane, "agent_session": {"host": host, "harness": "claude", "session": sid}})
     out = {"start": mac_layout(key), "session": sid}

@@ -1,6 +1,7 @@
 //! Rate decisions belong to the receiver. A chat can process one ordinary message per
 //! measured reply period. Keep one arrival timestamp regardless of how many senders it has.
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 
 /// The last journaled snapshot powers the single chat row even when older posts leave memory.
 #[derive(Clone, Copy, Default, Debug, serde::Serialize, serde::Deserialize)]
@@ -203,7 +204,7 @@ impl Hub {
             }
         }
         // Newest first, as the thread reads in memory.
-        messages.sort_by_key(|m| std::cmp::Reverse(m["at"].as_u64().unwrap_or(0)));
+        messages.sort_by_key_erased(|m| std::cmp::Reverse(m["at"].as_u64().unwrap_or(0)));
         reply["messages"] = Value::Array(messages);
         Ok(reply)
     }

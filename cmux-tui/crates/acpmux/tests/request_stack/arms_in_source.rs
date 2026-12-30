@@ -10,7 +10,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 const REQUESTS: &str = include_str!("../../src/server/requests.rs");
-const RPC: &str = include_str!("../../src/rpc.rs");
+const RPC: &str = concat!(
+    "pub mod method {\n",
+    include_str!("../../../acpmux-rpc/src/rpc/method/mod.rs"),
+    "\n",
+    include_str!("../../../acpmux-rpc/src/rpc/method/ext.rs"),
+    "\n}\n",
+);
 const COMPOSER: &str = include_str!("../../src/server/requests/composer.rs");
 const QUEUED: &str = include_str!("../../src/server/requests/queued.rs");
 const AGENT_LOGIN: &str = include_str!("../../src/server/agent_login.rs");

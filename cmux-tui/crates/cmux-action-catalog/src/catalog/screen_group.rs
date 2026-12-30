@@ -72,7 +72,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "pencil",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screenGroup", "identity", 1).label(t("Localizable", "menu.group.rename", "Rename Group…"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screenGroup", "identity", 1).label(&t("Localizable", "menu.group.rename", "Rename Group…"))], ..SurfacePlan::DEFAULT },
         arguments: &[args::NAME.optional()],
         targets: &["screen-group"],
         cli_name: "screen-group rename",
@@ -86,7 +86,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "paintpalette",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screenGroup", "identity", 2).style("submenu").folder("appearance").label(t("Localizable", "argument.color", "Color"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screenGroup", "identity", 2).style("submenu").folder("appearance").label(&t("Localizable", "argument.color", "Color"))], ..SurfacePlan::DEFAULT },
         arguments: &[args::COLOR],
         targets: &["screen-group"],
         cli_name: "screen-group set-color",
@@ -100,7 +100,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "face.smiling",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screenGroup", "identity", 5).folder("appearance").label(t("Localizable", "menu.icon.set", "Set Icon…"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screenGroup", "identity", 5).folder("appearance").label(&t("Localizable", "menu.icon.set", "Set Icon…"))], ..SurfacePlan::DEFAULT },
         arguments: &[args::ICON.optional()],
         targets: &["screen-group"],
         cli_name: "screen-group set-icon",
@@ -114,7 +114,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "xmark.circle",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screenGroup", "identity", 6).folder("appearance").label(t("Localizable", "menu.icon.remove", "Remove Icon"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screenGroup", "identity", 6).folder("appearance").label(&t("Localizable", "menu.icon.remove", "Remove Icon"))], ..SurfacePlan::DEFAULT },
         targets: &["screen-group"],
         cli_name: "screen-group clear-icon",
         ..Action::DEFAULT
@@ -127,7 +127,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "chevron.up.chevron.down",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screenGroup", "organize", 3).label(t("Localizable", "menu.group.toggleCollapsed", "Collapse/Expand Group"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screenGroup", "organize", 3).label(&t("Localizable", "menu.group.toggleCollapsed", "Collapse/Expand Group"))], ..SurfacePlan::DEFAULT },
         targets: &["screen-group"],
         cli_name: "screen-group toggle-collapse",
         ..Action::DEFAULT
@@ -164,7 +164,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "rectangle.stack.badge.minus",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screenGroup", "close", 300).label(t("Localizable", "menu.group.ungroup", "Ungroup"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screenGroup", "close", 300).label(&t("Localizable", "menu.group.ungroup", "Ungroup"))], ..SurfacePlan::DEFAULT },
         targets: &["screen-group"],
         cli_name: "screen-group ungroup",
         ..Action::DEFAULT
@@ -177,7 +177,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "xmark.rectangle.portrait",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screenGroup", "close", 301).label(t("Localizable", "menu.group.close", "Close Group"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screenGroup", "close", 301).label(&t("Localizable", "menu.group.close", "Close Group"))], ..SurfacePlan::DEFAULT },
         arguments: &[args::CONFIRM.optional()],
         targets: &["screen-group"],
         cli_name: "screen-group close",
@@ -192,7 +192,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "arrow.left",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screenGroup", "move", 200).folder("move").label(t("Localizable", "menu.object.moveLeft", "Move Left"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screenGroup", "move", 200).folder("move").label(&t("Localizable", "menu.object.moveLeft", "Move Left"))], ..SurfacePlan::DEFAULT },
         targets: &["screen-group"],
         cli_name: "screen-group move-left",
         ..Action::DEFAULT
@@ -205,7 +205,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "arrow.right",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screenGroup", "move", 201).folder("move").label(t("Localizable", "menu.object.moveRight", "Move Right"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screenGroup", "move", 201).folder("move").label(&t("Localizable", "menu.object.moveRight", "Move Right"))], ..SurfacePlan::DEFAULT },
         targets: &["screen-group"],
         cli_name: "screen-group move-right",
         ..Action::DEFAULT
@@ -218,7 +218,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "arrow.right.square",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screenGroup", "move", 202).folder("move").label(t("Localizable", "menu.object.moveToWorkspace", "Move to Workspace…"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screenGroup", "move", 202).folder("move").label(&t("Localizable", "menu.object.moveToWorkspace", "Move to Workspace…"))], ..SurfacePlan::DEFAULT },
         arguments: &[args::WORKSPACE],
         targets: &["screen-group"],
         cli_name: "screen-group move-to-workspace",
@@ -232,7 +232,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "plus.rectangle.on.rectangle",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screenGroup", "move", 203).folder("move").label(t("Localizable", "menu.object.moveToNewWorkspace", "Move to New Workspace"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screenGroup", "move", 203).folder("move").label(&t("Localizable", "menu.object.moveToNewWorkspace", "Move to New Workspace"))], ..SurfacePlan::DEFAULT },
         targets: &["screen-group"],
         cli_name: "screen-group move-to-new-workspace",
         ..Action::DEFAULT
@@ -245,7 +245,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "macwindow.badge.plus",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screenGroup", "move", 204).folder("move").label(t("Localizable", "menu.object.moveToNewWindow", "Move to New Window"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screenGroup", "move", 204).folder("move").label(&t("Localizable", "menu.object.moveToNewWindow", "Move to New Window"))], ..SurfacePlan::DEFAULT },
         targets: &["screen-group"],
         cli_name: "screen-group move-to-new-window",
         ..Action::DEFAULT
@@ -309,7 +309,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screenGroup", "identity", 0).parent("screenGroup.setColor").label(t("Localizable", "argument.value.grey", "Grey"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screenGroup", "identity", 0).parent("screenGroup.setColor").label(&t("Localizable", "argument.value.grey", "Grey"))], ..SurfacePlan::DEFAULT },
         targets: &["screen-group"],
         cli_name: "screen-group color-grey",
         ..Action::DEFAULT
@@ -322,7 +322,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screenGroup", "identity", 1).parent("screenGroup.setColor").label(t("Localizable", "argument.value.blue", "Blue"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screenGroup", "identity", 1).parent("screenGroup.setColor").label(&t("Localizable", "argument.value.blue", "Blue"))], ..SurfacePlan::DEFAULT },
         targets: &["screen-group"],
         cli_name: "screen-group color-blue",
         ..Action::DEFAULT
@@ -335,7 +335,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screenGroup", "identity", 2).parent("screenGroup.setColor").label(t("Localizable", "argument.value.red", "Red"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screenGroup", "identity", 2).parent("screenGroup.setColor").label(&t("Localizable", "argument.value.red", "Red"))], ..SurfacePlan::DEFAULT },
         targets: &["screen-group"],
         cli_name: "screen-group color-red",
         ..Action::DEFAULT
@@ -348,7 +348,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screenGroup", "identity", 3).parent("screenGroup.setColor").label(t("Localizable", "argument.value.yellow", "Yellow"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screenGroup", "identity", 3).parent("screenGroup.setColor").label(&t("Localizable", "argument.value.yellow", "Yellow"))], ..SurfacePlan::DEFAULT },
         targets: &["screen-group"],
         cli_name: "screen-group color-yellow",
         ..Action::DEFAULT
@@ -361,7 +361,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screenGroup", "identity", 4).parent("screenGroup.setColor").label(t("Localizable", "argument.value.green", "Green"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screenGroup", "identity", 4).parent("screenGroup.setColor").label(&t("Localizable", "argument.value.green", "Green"))], ..SurfacePlan::DEFAULT },
         targets: &["screen-group"],
         cli_name: "screen-group color-green",
         ..Action::DEFAULT
@@ -374,7 +374,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screenGroup", "identity", 5).parent("screenGroup.setColor").label(t("Localizable", "argument.value.pink", "Pink"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screenGroup", "identity", 5).parent("screenGroup.setColor").label(&t("Localizable", "argument.value.pink", "Pink"))], ..SurfacePlan::DEFAULT },
         targets: &["screen-group"],
         cli_name: "screen-group color-pink",
         ..Action::DEFAULT
@@ -387,7 +387,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screenGroup", "identity", 6).parent("screenGroup.setColor").label(t("Localizable", "argument.value.purple", "Purple"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screenGroup", "identity", 6).parent("screenGroup.setColor").label(&t("Localizable", "argument.value.purple", "Purple"))], ..SurfacePlan::DEFAULT },
         targets: &["screen-group"],
         cli_name: "screen-group color-purple",
         ..Action::DEFAULT
@@ -400,7 +400,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screenGroup", "identity", 7).parent("screenGroup.setColor").label(t("Localizable", "argument.value.cyan", "Cyan"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screenGroup", "identity", 7).parent("screenGroup.setColor").label(&t("Localizable", "argument.value.cyan", "Cyan"))], ..SurfacePlan::DEFAULT },
         targets: &["screen-group"],
         cli_name: "screen-group color-cyan",
         ..Action::DEFAULT
@@ -413,7 +413,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screenGroup", "identity", 8).parent("screenGroup.setColor").label(t("Localizable", "argument.value.orange", "Orange"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screenGroup", "identity", 8).parent("screenGroup.setColor").label(&t("Localizable", "argument.value.orange", "Orange"))], ..SurfacePlan::DEFAULT },
         targets: &["screen-group"],
         cli_name: "screen-group color-orange",
         ..Action::DEFAULT

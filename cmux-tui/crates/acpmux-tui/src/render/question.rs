@@ -17,7 +17,11 @@ pub(super) fn wrap_text(text: &str, width: usize) -> Vec<String> {
     for raw in text.trim().split('\n') {
         let mut line = String::new();
         for word in raw.split_whitespace() {
-            let need = if line.is_empty() { word.width() } else { line.width() + 1 + word.width() };
+            let need = if line.is_empty() {
+                word.width()
+            } else {
+                line.width().saturating_add(1).saturating_add(word.width())
+            };
             if need > width && !line.is_empty() {
                 lines.push(std::mem::take(&mut line));
             }
@@ -26,7 +30,7 @@ pub(super) fn wrap_text(text: &str, width: usize) -> Vec<String> {
             }
             for ch in word.chars() {
                 let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-                if line.width() + cw > width {
+                if line.width().saturating_add(cw) > width {
                     lines.push(std::mem::take(&mut line));
                 }
                 line.push(ch);
@@ -40,7 +44,7 @@ pub(super) fn wrap_text(text: &str, width: usize) -> Vec<String> {
     if lines.len() > MAX_TEXT_LINES {
         lines.truncate(MAX_TEXT_LINES);
         if let Some(last) = lines.last_mut() {
-            while last.width() + 1 > width {
+            while last.width().saturating_add(1) > width {
                 last.pop();
             }
             last.push('…');
@@ -60,7 +64,7 @@ pub(super) fn card_height(flow: &Answering, card_w: u16) -> u16 {
     let options = item.and_then(|i| i["options"].as_array()).map_or(0, Vec::len);
     let prompt = item.and_then(|i| i["prompt"].as_str()).unwrap_or("");
     let prompt_rows = wrap_text(prompt, text_width(card_w)).len().max(1);
-    4 + prompt_rows as u16 + options.min(9) as u16
+    4u16.saturating_add(sat_u16(prompt_rows)).saturating_add(sat_u16(options.min(9)))
 }
 
 pub(super) fn draw_question_card(
@@ -80,34 +84,34 @@ pub(super) fn draw_question_card(
     fill(buf, area, Style::default());
     super::composer::rounded_border(buf, area, Style::default().fg(c.attention_fg));
     let inner_w = area.width.saturating_sub(4) as usize;
-    let x = area.x + 2;
+    let x = area.x.saturating_add(2);
     let total = acpmux::question_answer::items(&flow.question).len();
     let agent = flow.question.get("agent").and_then(|agent| agent.as_str()).unwrap_or("The agent");
     let header = item["header"].as_str().unwrap_or("");
     let mut head = format!("{agent} asks");
     if total > 1 {
-        head.push_str(&format!("  ·  {}/{total}", flow.item + 1));
+        head.push_str(&format!("  ·  {}/{total}", flow.item.saturating_add(1)));
     }
     if !header.is_empty() {
         head.push_str(&format!("  ·  {header}"));
     }
     let bold = Style::default().fg(c.attention_fg).add_modifier(Modifier::BOLD);
-    buf.set_stringn(x, area.y + 1, truncate(&head, inner_w), inner_w, bold);
+    buf.set_stringn(x, area.y.saturating_add(1), truncate(&head, inner_w), inner_w, bold);
     // The whole question, wrapped at word breaks (cmux#49455), never cut to one line.
     let prompt = item["prompt"].as_str().unwrap_or("");
-    let last = area.y + area.height.saturating_sub(2);
+    let last = area.y.saturating_add(area.height.saturating_sub(2));
     let prompt_lines = wrap_text(prompt, inner_w);
-    for (y, line) in (area.y + 2..).zip(&prompt_lines) {
+    for (y, line) in (area.y.saturating_add(2)..).zip(&prompt_lines) {
         if y >= last {
             break;
         }
         buf.set_stringn(x, y, line, inner_w, Style::default());
     }
-    let first_option = area.y + 2 + prompt_lines.len().max(1) as u16;
+    let first_option = area.y.saturating_add(2).saturating_add(sat_u16(prompt_lines.len().max(1)));
     let multi = item["multiSelect"].as_bool().unwrap_or(false);
     let options = item["options"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     for (i, option) in options.iter().enumerate().take(9) {
-        let y = first_option + i as u16;
+        let y = first_option.saturating_add(sat_u16(i));
         if y >= last {
             break;
         }
@@ -120,10 +124,9 @@ pub(super) fn draw_question_card(
         let label = option["label"].as_str().unwrap_or("");
         let detail = option["detail"].as_str().unwrap_or("");
         let detail = if detail.is_empty() { String::new() } else { format!("  {detail}") };
-        let line = format!("{mark} {}. {check}{label}", i + 1);
+        let line = format!("{mark} {}. {check}{label}", i.saturating_add(1));
         let r = Rect { x, y, width: area.width.saturating_sub(4), height: 1 };
-        let hovered =
-            hover.map(|(hx, hy)| hy == r.y && hx >= r.x && hx < r.x + r.width).unwrap_or(false);
+        let hovered = hover.is_some_and(|(hx, hy)| hy == r.y && hx >= r.x && hx < r.right());
         let style = if hovered {
             Style::default().bg(c.status_active_bg).fg(c.status_active_fg)
         } else if i == flow.highlight {
@@ -133,8 +136,14 @@ pub(super) fn draw_question_card(
         };
         buf.set_stringn(x, y, &line, inner_w, style);
         let used = line.width();
-        if used + 2 < inner_w {
-            buf.set_stringn(x + used as u16, y, &detail, inner_w - used, c.dim());
+        if used.saturating_add(2) < inner_w {
+            buf.set_stringn(
+                x.saturating_add(sat_u16(used)),
+                y,
+                &detail,
+                inner_w.saturating_sub(used),
+                c.dim(),
+            );
         }
         app.perm_rows.push((r, ButtonAction::PermissionOption(i)));
     }

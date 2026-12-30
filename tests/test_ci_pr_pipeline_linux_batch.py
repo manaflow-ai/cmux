@@ -18,6 +18,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import ci_steps  # noqa: E402
 
+# The batch's run step begins with this: cmux-next-daemon-tests has leg 7/7 to itself and runs on no other leg.
+DAEMON = "cmux-next-daemon-tests"
+PREFIX_START, PREFIX_END = "# " + DAEMON + " has leg 7/7", "# end of the legs' split\n"
 PIPELINE = ROOT / ".github/workflows/pr-pipeline.yml"
 BATCH = ROOT / ".github/workflows/cmux-next-pr-pipeline-linux-batch.yml"
 POST_MERGE = ROOT / ".github/workflows/cmux-next-post-merge.yml"
@@ -61,8 +64,9 @@ class PrPipelineLinuxBatch(unittest.TestCase):
                 # The batch alone budgets its alone steps (from the step's start) and rotates who goes first.
                 w["env"]["CI_ALONE_BUDGET_MINUTES"] = "${{ vars.CI_PR_PIPELINE_LINUX_BATCH_ALONE_MINUTES || '120' }}"
                 w["env"]["CI_ALONE_TURN"] = "${{ github.run_number }}"
+                split = g["run"][g["run"].index(PREFIX_START):g["run"].index(PREFIX_END) + len(PREFIX_END)]
                 w["run"] = ('[ "${CI_ALONE_BUDGET_MINUTES:-0}" -gt 0 ] && export CI_ALONE_DEADLINE=$(( $(date +%s)'
-                            ' + CI_ALONE_BUDGET_MINUTES * 60 ))\n') + w["run"]
+                            ' + CI_ALONE_BUDGET_MINUTES * 60 ))\n') + split + w["run"]
             if w.get("id") == "tooling-tests-base-red":
                 # The batch runs on owned cmux-linux (it holds secrets), so its base-red read keeps the App token
                 # first; the pull request's job may run on an overflow VM, which holds none, and reads the run token.
@@ -87,14 +91,61 @@ class PrPipelineLinuxBatch(unittest.TestCase):
         self.assertLessEqual(job_of(BATCH)["timeout-minutes"], 180)
         self.assertEqual(job_of(BATCH)["permissions"], job_of(PIPELINE)["permissions"])
 
-    def test_the_batch_is_six_legs_a_probe_runs_one_of(self) -> None:
+    def leg_command(self, shard: str, route: str | None) -> tuple[list[str], dict[str, str]]:
+        """The `ci/run run` arguments leg SHARD ends up with, and its environment (ROUTE: what `ci/run route` prints,
+        None when it fails)."""
+        import subprocess
+        import tempfile
+        run = next(s for s in job_of(BATCH)["steps"] if s.get("id") == "run")["run"]
+        with tempfile.TemporaryDirectory(prefix="batch-leg.") as d:
+            work = Path(d, "work/cmux/cmux")
+            (work / "ci").mkdir(parents=True)
+            Path(d, "route").write_text(route or "")
+            fake = work / "ci/run"
+            fake.write_text('#!/usr/bin/env bash\nif [ "$1" = route ]; then '
+                            + ('cat "$FAKE/route"; exit 0' if route is not None else "exit 1")
+                            + '; fi\nprintf "%s\\n" "$@" > "$FAKE/args"\nenv > "$FAKE/env"\n')
+            fake.chmod(0o755)
+            env = {"PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": d, "FAKE": d, "TIER": "full", "CI_RUN_SHARD": shard,
+                   "CI_ALONE_BUDGET_MINUTES": "120", "GITHUB_WORKSPACE": str(work), "CI_PR_PIPELINE_LINUX_PR_SCOPE": "0"}
+            done = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", run], cwd=work, env=env, capture_output=True,
+                                  text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            args = Path(d, "args").read_text().splitlines()
+            got = dict(line.split("=", 1) for line in Path(d, "env").read_text().splitlines() if "=" in line)
+            got["WORK"] = str(Path(d, "work"))
+        return args, got
+
+    def test_the_daemon_tests_have_a_large_leg_of_their_own(self) -> None:
+        # Beside a sixth of the job's steps they were cut in 12 of 15 batches (2026-12-23 to 2026-12-25), so a batch
+        # rarely had a verdict for them.
+        route = json.dumps({"linux": ["a", DAEMON, "b"]})
+        only = lambda args: re.split(r"[ ,]", args[args.index("--only") + 1])  # noqa: E731
+        args, env = self.leg_command("7/7", route)
+        self.assertEqual(only(args), [DAEMON])
+        self.assertEqual(env.get("CI_RUN_SHARD"), "", "7/7 is not a share of the table: it must not reach ci/run")
+        self.assertEqual(env["CARGO_HOME"], f"{env['WORK']}/.cargo-home", "the daemon gate's: its saved build fits no other")
+        for shard in ("1/6", "2/6", "6/6"):
+            args, env = self.leg_command(shard, route)
+            self.assertEqual(only(args), ["a", "b"], shard)
+            self.assertEqual(env["CI_RUN_SHARD"], shard)
+        # A route that cannot be read runs the leg's whole share.
+        args, env = self.leg_command("2/6", None)
+        self.assertNotIn("--only", args)
+        self.assertEqual(env["CI_RUN_SHARD"], "2/6")
+        runs_on = job_of(BATCH)["runs-on"]
+        self.assertIn("matrix.shard == '7/7' && 'cmux-need-build-l' || 'cmux-linux'", runs_on)
+        self.assertIn(DAEMON, ci_steps.load().steps)
+
+    def test_the_batch_is_seven_legs_a_probe_runs_one_of(self) -> None:
         job = job_of(BATCH)
         self.assertEqual(job["env"]["CI_RUN_SHARD"], "${{ matrix.shard }}")
         self.assertIn("startsWith(inputs.only, 'linux-')", job["if"])
         legs = job["strategy"]["matrix"]["shard"]
         for n in range(1, 7):
             self.assertIn(f"inputs.only == 'linux-{n}' && '[\"{n}/6\"]'", legs)
-        self.assertIn('\'["1/6","2/6","3/6","4/6","5/6","6/6"]\')', legs)
+        self.assertIn("inputs.only == 'linux-7' && '[\"7/7\"]'", legs)
+        self.assertIn('\'["1/6","2/6","3/6","4/6","5/6","6/6","7/7"]\')', legs)
         suite = json.loads(MANIFEST.read_text())["suites"]["pr-pipeline-linux"]
         self.assertIn("linux", suite["leg_probes"])
 

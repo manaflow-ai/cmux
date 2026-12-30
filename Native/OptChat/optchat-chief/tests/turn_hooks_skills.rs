@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 
 #[test]
 fn a_chief_turn_keeps_the_named_hooks_skills_and_agent_memory() {
+    let mut _env = crate::env_guard::lock();
     // The tool list: Skill on, skills and slash commands no longer disabled.
     assert!(TURN_TOOLS.contains(&"Skill"), "{TURN_TOOLS:?}");
     assert!(
@@ -93,11 +94,8 @@ fn a_chief_turn_keeps_the_named_hooks_skills_and_agent_memory() {
 }"#,
     )
     .unwrap();
-    // SAFETY: this test binary runs this one test; nothing else reads the env meanwhile.
-    unsafe {
-        std::env::set_var("CLAUDE_CONFIG_DIR", &claude_home);
-        std::env::set_var("CMUX_NEXT_CONFIG_FILE", &config);
-    }
+    _env.set("CLAUDE_CONFIG_DIR", &claude_home);
+    _env.set("CMUX_NEXT_CONFIG_FILE", &config);
     let setup = SessionSetup {
         exe: "/x/optchat-chief".into(),
         env: Default::default(),
@@ -173,10 +171,9 @@ fn a_chief_turn_keeps_the_named_hooks_skills_and_agent_memory() {
 
     // OPTCHAT_RIGHTS=0: no rights hook, and hooks off as before (the only
     // test in this binary, so the variable reaches no other test).
-    // SAFETY: no other thread of this test binary reads the environment now.
-    unsafe { std::env::set_var("OPTCHAT_RIGHTS", "0") };
+    _env.set("OPTCHAT_RIGHTS", "0");
     write(&paths, &setup).unwrap();
-    unsafe { std::env::remove_var("OPTCHAT_RIGHTS") };
+    _env.remove("OPTCHAT_RIGHTS");
     let settings = read("settings.json");
     assert_eq!(settings["disableAllHooks"], json!(true), "{settings}");
     assert!(settings.get("hooks").is_none(), "{settings}");

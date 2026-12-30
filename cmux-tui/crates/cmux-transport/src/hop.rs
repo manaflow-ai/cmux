@@ -254,75 +254,103 @@ pub enum HopError {
 
 impl HopMsg {
     pub fn encode(&self) -> Result<Vec<u8>, HopError> {
-        let mut out = Vec::with_capacity(32);
-        out.push(HOP_MAGIC);
         match self {
             Self::Data { seq, records } => {
                 if records.is_empty() {
                     return Err(HopError::NoRecords);
                 }
+                let total: usize = records
+                    .iter()
+                    .fold(DATA_HEADER_LEN, |acc, r| acc.saturating_add(r.encoded_len()));
+                let mut out = Vec::with_capacity(total);
+                out.push(HOP_MAGIC);
                 out.push(TYPE_DATA);
                 out.extend_from_slice(&seq.to_be_bytes());
                 for record in records {
                     record.encode_into(&mut out)?;
                 }
+                Ok(out)
             }
             Self::Nack { base, bitmap, highest, loss_permille } => {
-                out.push(TYPE_NACK);
-                out.extend_from_slice(&base.to_be_bytes());
-                out.extend_from_slice(&bitmap.to_be_bytes());
-                out.extend_from_slice(&highest.to_be_bytes());
-                out.extend_from_slice(&loss_permille.to_be_bytes());
+                let mut buf = [0u8; 20];
+                buf[0] = HOP_MAGIC;
+                buf[1] = TYPE_NACK;
+                buf[2..6].copy_from_slice(&base.to_be_bytes());
+                buf[6..14].copy_from_slice(&bitmap.to_be_bytes());
+                buf[14..18].copy_from_slice(&highest.to_be_bytes());
+                buf[18..20].copy_from_slice(&loss_permille.to_be_bytes());
+                Ok(buf.to_vec())
             }
             Self::Parity { first_seq, count, len_xor, xor } => {
                 if *count == 0 || xor.is_empty() {
                     return Err(HopError::BadParity);
                 }
+                let mut out = Vec::with_capacity(9usize.saturating_add(xor.len()));
+                out.push(HOP_MAGIC);
                 out.push(TYPE_PARITY);
                 out.extend_from_slice(&first_seq.to_be_bytes());
                 out.push(*count);
                 out.extend_from_slice(&len_xor.to_be_bytes());
                 out.extend_from_slice(xor);
+                Ok(out)
             }
             Self::Bind { ticket } => {
                 let len =
                     u16::try_from(ticket.len()).map_err(|_| HopError::TooLarge(ticket.len()))?;
+                let mut out = Vec::with_capacity(4usize.saturating_add(ticket.len()));
+                out.push(HOP_MAGIC);
                 out.push(TYPE_BIND);
                 out.extend_from_slice(&len.to_be_bytes());
                 out.extend_from_slice(ticket);
+                Ok(out)
             }
-            Self::BindOk { addr, lifetime_s } => {
-                out.push(TYPE_BIND_OK);
-                match addr.ip() {
-                    IpAddr::V4(ip) => {
-                        out.push(4);
-                        out.extend_from_slice(&ip.octets());
-                    }
-                    IpAddr::V6(ip) => {
-                        out.push(6);
-                        out.extend_from_slice(&ip.octets());
-                    }
+            Self::BindOk { addr, lifetime_s } => match addr.ip() {
+                IpAddr::V4(ip) => {
+                    let mut buf = [0u8; 13];
+                    buf[0] = HOP_MAGIC;
+                    buf[1] = TYPE_BIND_OK;
+                    buf[2] = 4;
+                    buf[3..7].copy_from_slice(&ip.octets());
+                    buf[7..9].copy_from_slice(&addr.port().to_be_bytes());
+                    buf[9..13].copy_from_slice(&lifetime_s.to_be_bytes());
+                    Ok(buf.to_vec())
                 }
-                out.extend_from_slice(&addr.port().to_be_bytes());
-                out.extend_from_slice(&lifetime_s.to_be_bytes());
-            }
+                IpAddr::V6(ip) => {
+                    let mut buf = [0u8; 25];
+                    buf[0] = HOP_MAGIC;
+                    buf[1] = TYPE_BIND_OK;
+                    buf[2] = 6;
+                    buf[3..19].copy_from_slice(&ip.octets());
+                    buf[19..21].copy_from_slice(&addr.port().to_be_bytes());
+                    buf[21..25].copy_from_slice(&lifetime_s.to_be_bytes());
+                    Ok(buf.to_vec())
+                }
+            },
             Self::Ping { nonce, sent_ms } => {
-                out.push(TYPE_PING);
-                out.extend_from_slice(&nonce.to_be_bytes());
-                out.extend_from_slice(&sent_ms.to_be_bytes());
+                let mut buf = [0u8; 10];
+                buf[0] = HOP_MAGIC;
+                buf[1] = TYPE_PING;
+                buf[2..6].copy_from_slice(&nonce.to_be_bytes());
+                buf[6..10].copy_from_slice(&sent_ms.to_be_bytes());
+                Ok(buf.to_vec())
             }
             Self::Pong { nonce, sent_ms, loss_permille } => {
-                out.push(TYPE_PONG);
-                out.extend_from_slice(&nonce.to_be_bytes());
-                out.extend_from_slice(&sent_ms.to_be_bytes());
-                out.extend_from_slice(&loss_permille.to_be_bytes());
+                let mut buf = [0u8; 12];
+                buf[0] = HOP_MAGIC;
+                buf[1] = TYPE_PONG;
+                buf[2..6].copy_from_slice(&nonce.to_be_bytes());
+                buf[6..10].copy_from_slice(&sent_ms.to_be_bytes());
+                buf[10..12].copy_from_slice(&loss_permille.to_be_bytes());
+                Ok(buf.to_vec())
             }
             Self::Error { code } => {
-                out.push(TYPE_ERROR);
-                out.extend_from_slice(&code.to_be_bytes());
+                let mut buf = [0u8; 4];
+                buf[0] = HOP_MAGIC;
+                buf[1] = TYPE_ERROR;
+                buf[2..4].copy_from_slice(&code.to_be_bytes());
+                Ok(buf.to_vec())
             }
         }
-        Ok(out)
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, HopError> {
@@ -407,6 +435,45 @@ impl HopMsg {
     }
 }
 
+/// A zero-copy view of one decoded hop/1 DATA record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BorrowedRecord<'a> {
+    pub(crate) class: HopClass,
+    pub(crate) tag: Option<StreamTag>,
+    pub(crate) bytes: &'a [u8],
+}
+
+/// Validates a hop/1 DATA record payload in place with zero allocations.
+/// Checks every field in the exact same order as [`decode_records`].
+pub(crate) fn validate_records(payload: &[u8]) -> Result<usize, HopError> {
+    if payload.is_empty() {
+        return Err(HopError::NoRecords);
+    }
+    let mut r = Reader { rest: payload };
+    let mut count = 0usize;
+    while !r.rest.is_empty() {
+        let _ = decode_borrowed_record(&mut r)?;
+        count = count.saturating_add(1);
+    }
+    Ok(count)
+}
+
+/// Walks every record of a hop/1 DATA body without allocating per-record
+/// `Vec<u8>` buffers.
+pub(crate) fn visit_records<'a, F>(payload: &'a [u8], mut f: F) -> Result<(), HopError>
+where
+    F: FnMut(BorrowedRecord<'a>),
+{
+    if payload.is_empty() {
+        return Err(HopError::NoRecords);
+    }
+    let mut r = Reader { rest: payload };
+    while !r.rest.is_empty() {
+        f(decode_borrowed_record(&mut r)?);
+    }
+    Ok(())
+}
+
 /// The records of a DATA body (everything after `[magic][type][u32 seq]`),
 /// or of a relay frame that carries the same record layout. At least one
 /// record; errors as [`HopMsg::decode`] gives them for a DATA.
@@ -417,7 +484,8 @@ pub fn decode_records(payload: &[u8]) -> Result<Vec<Record>, HopError> {
     let mut r = Reader { rest: payload };
     let mut records = Vec::new();
     while !r.rest.is_empty() {
-        records.push(decode_record(&mut r)?);
+        let rec = decode_borrowed_record(&mut r)?;
+        records.push(Record { class: rec.class, tag: rec.tag, bytes: rec.bytes.to_vec() });
     }
     Ok(records)
 }
@@ -435,8 +503,8 @@ pub fn encode_records(records: &[Record]) -> Result<Vec<u8>, HopError> {
 }
 
 /// `[u8 class][u8 flags][u32 key, u32 key_seq if flags & 1][u16 len][bytes]`,
-/// checked in that order.
-fn decode_record(r: &mut Reader<'_>) -> Result<Record, HopError> {
+/// checked in that order, borrowing the record payload slice in place.
+fn decode_borrowed_record<'a>(r: &mut Reader<'a>) -> Result<BorrowedRecord<'a>, HopError> {
     let (Some(class_byte), Some(flags)) = (r.u8(), r.u8()) else {
         return Err(HopError::RecordTruncated);
     };
@@ -460,7 +528,23 @@ fn decode_record(r: &mut Reader<'_>) -> Result<Record, HopError> {
         return Err(HopError::EmptyRecord);
     }
     let bytes = r.take(usize::from(len)).ok_or(HopError::RecordTruncated)?;
-    Ok(Record { class, tag, bytes: bytes.to_vec() })
+    Ok(BorrowedRecord { class, tag, bytes })
+}
+
+/// Word-wide safe XOR (`dst[..n] ^= src[..n]` where `n = dst.len().min(src.len())`).
+pub(crate) fn xor_into(dst: &mut [u8], src: &[u8]) {
+    let n = dst.len().min(src.len());
+    let (Some(dst), Some(src)) = (dst.get_mut(..n), src.get(..n)) else {
+        return;
+    };
+    let (dst_chunks, dst_rem) = dst.as_chunks_mut::<8>();
+    let (src_chunks, src_rem) = src.as_chunks::<8>();
+    for (d, s) in dst_chunks.iter_mut().zip(src_chunks.iter()) {
+        *d = (u64::from_ne_bytes(*d) ^ u64::from_ne_bytes(*s)).to_ne_bytes();
+    }
+    for (d, s) in dst_rem.iter_mut().zip(src_rem.iter()) {
+        *d ^= *s;
+    }
 }
 
 struct Reader<'a> {
@@ -505,3 +589,28 @@ pub(crate) fn seq_newer(a: u32, b: u32) -> bool {
 #[cfg(test)]
 #[path = "hop_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+pub(crate) struct TestRx(rx::Rx);
+
+#[cfg(test)]
+impl TestRx {
+    pub(crate) fn new() -> Self {
+        Self(rx::Rx::new())
+    }
+
+    pub(crate) fn arrive_and_keep(
+        &mut self,
+        seq: u64,
+        raw: &[u8],
+        now: std::time::Instant,
+        guard: std::time::Duration,
+    ) -> bool {
+        if self.0.arrive(seq, now, guard) == rx::Seen::Fresh {
+            self.0.keep_raw(seq, raw);
+            true
+        } else {
+            false
+        }
+    }
+}

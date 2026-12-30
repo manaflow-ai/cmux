@@ -1,0 +1,18 @@
+# The acpmux tests' stand-in agents strip the text the product puts around a prompt. Their two lists stay the same.
+[step.fake-prompt-wrappers-unit]
+job = "linux"
+reads_diff = false
+tier = "pr"
+land_gate = false
+timeout = 60
+title = "Stand-in agents' prompt wrappers"
+about = "both stand-in agents know the same text around a prompt and strip it"
+needs = []
+inputs = [
+  "ci/steps.d/fake-prompt-wrappers-unit.toml",
+  "tests/test_fake_prompt_wrappers.py",
+  "cmux-tui/crates/acpmux/tests/fake_agent.py",
+  "cmux-tui/crates/acpmux/tests/fake_claude.py",
+]
+ignore = ["**/*.md"]
+run = "python3 tests/test_fake_prompt_wrappers.py"

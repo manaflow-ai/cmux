@@ -41,6 +41,17 @@ export type SavedEnvironmentPanelProps = {
 /// Create environment and Edit environment on the New Tab page (preview), inline under the
 /// composer, never a modal: a name, This computer or SSH, the machine, its folder and, on this
 /// computer, Use worktree. Escape cancels; ⌘↵ saves.
+function runSaveEnvironment(
+  onSave: (environment: SavedEnvironmentDraft) => Promise<void>,
+  value: SavedEnvironmentDraft,
+): Promise<void> {
+  try {
+    return Promise.resolve(onSave(value));
+  } catch (error) {
+    return Promise.reject(error);
+  }
+}
+
 export function SavedEnvironmentPanel({
   environment,
   initial,
@@ -55,25 +66,30 @@ export function SavedEnvironmentPanel({
 }: SavedEnvironmentPanelProps) {
   const t = useT();
   const id = useId();
-  const [draft, setDraft] = useState<SavedEnvironmentDraft>(
-    () =>
-      environment ?? {
-        name: "",
-        kind: initial?.kind ?? "local",
-        ...(initial?.folder ? { folder: initial.folder } : {}),
-      },
-  );
+  const [draft, setDraft] = useState<SavedEnvironmentDraft>(() => {
+    if (environment) return environment;
+    const next: SavedEnvironmentDraft = { name: "", kind: initial?.kind ?? "local" };
+    if (initial?.folder) next.folder = initial.folder;
+    return next;
+  });
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [browsing, setBrowsing] = useState(false);
   const [browseFailed, setBrowseFailed] = useState(false);
   const name = useRef<HTMLInputElement>(null);
+  const mounted = useRef(true);
   const browseRequest = useRef(0);
   const browsePending = useRef(false);
+  const saveAttempt = useRef(0);
+  const savingRef = useRef(false);
   useEffect(() => {
+    mounted.current = true;
     name.current?.focus();
     return () => {
+      mounted.current = false;
       browseRequest.current += 1;
+      saveAttempt.current += 1;
+      savingRef.current = false;
     };
   }, []);
   const ready = savedEnvironmentReady(draft) && !saving && !browsing;
@@ -87,19 +103,28 @@ export function SavedEnvironmentPanel({
     setDraft((current) => ({ ...current, ...change }));
   };
   const save = () => {
-    if (!ready) return;
+    if (!ready || savingRef.current) return;
+    savingRef.current = true;
+    const attempt = ++saveAttempt.current;
     setSaving(true);
     setError(undefined);
     setBrowseFailed(false);
-    void onSave(savedEnvironmentToSave(draft))
-      .catch((failure: unknown) =>
+    void runSaveEnvironment(onSave, savedEnvironmentToSave(draft)).then(
+      () => {
+        if (saveAttempt.current === attempt) savingRef.current = false;
+        if (mounted.current && saveAttempt.current === attempt) setSaving(false);
+      },
+      (failure: unknown) => {
+        if (saveAttempt.current === attempt) savingRef.current = false;
+        if (!mounted.current || saveAttempt.current !== attempt) return;
+        setSaving(false);
         setError(
           t("environment.saveFailed", {
             reason: failure instanceof Error ? failure.message : String(failure),
           }),
-        ),
-      )
-      .finally(() => setSaving(false));
+        );
+      },
+    );
   };
   const browse = (request?: BrowseRequest) => {
     if (!onBrowse) return Promise.resolve(undefined);
@@ -135,11 +160,19 @@ export function SavedEnvironmentPanel({
   const command = (event: KeyboardEvent<HTMLDivElement>) => {
     // A menu or folder popover the panel opened draws elsewhere on the page and keeps its own keys.
     if (!event.currentTarget.contains(event.target as Node)) return;
-    if (event.key === "Escape" && !event.defaultPrevented) {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (
+      event.key === "Escape" &&
+      !event.defaultPrevented &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.shiftKey
+    ) {
       event.preventDefault();
       event.stopPropagation();
       onClose();
-    } else if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+    } else if (event.metaKey !== event.ctrlKey && !event.altKey && !event.shiftKey && event.key === "Enter") {
       event.preventDefault();
       event.stopPropagation();
       save();
@@ -180,11 +213,11 @@ export function SavedEnvironmentPanel({
                   setBrowsing(false);
                   setBrowseFailed(false);
                   setError(undefined);
-                  setDraft(({ id: kept, name: named }) => ({
-                    ...(kept ? { id: kept } : {}),
-                    name: named,
-                    kind,
-                  }));
+                  setDraft(({ id: kept, name: named }) => {
+                    const next: SavedEnvironmentDraft = { name: named, kind };
+                    if (kept) next.id = kept;
+                    return next;
+                  });
                 }
               }}
             >
@@ -244,13 +277,9 @@ export function SavedEnvironmentPanel({
               }
               folders={folderChoices}
               remote={ssh}
-              {...(draft.folder ? { current: draft.folder } : {})}
+              current={draft.folder || undefined}
               onPick={(folder) => update({ folder })}
-              {...(!ssh && onBrowse
-                ? {
-                    onBrowse: browse,
-                  }
-                : {})}
+              onBrowse={!ssh && onBrowse ? browse : undefined}
             />
           </div>
         )}

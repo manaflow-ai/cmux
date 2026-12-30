@@ -6,7 +6,17 @@ import { BlockTail, InlineTail } from "./InlineTail";
 // code blocks rendered by @pierre/diffs (see CodeBlock.tsx), vega-lite charts (DiagramBlock.tsx), live
 // ```cmux-render pages (RenderCard.tsx), and `$…$`, `$$…$$`, `\(…\)`
 // and `\[…\]` math typeset by KaTeX (see Math.tsx).
-import { Fragment, memo, useId, useMemo, useRef, type CSSProperties, type ReactNode, useLayoutEffect } from "react";
+import {
+  Fragment,
+  memo,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  useLayoutEffect,
+} from "react";
 
 import { CodeBlock } from "./CodeBlock";
 import { InlinePreview } from "./InlinePreview";
@@ -542,6 +552,66 @@ function noteRank(block: MdBlock, opts: InlineOptions): number {
 }
 
 /** Assistant-message Markdown. A growing source (a streaming reply) is parsed incrementally. */
+/// Per-instance incremental parse and block-identity cache for `Markdown`. Holds the streaming
+/// parser, closed-prefix scanner, and per-block entrance/fence/revision records so streaming appends
+/// stay O(1) without reading or writing React refs during render.
+class MarkdownStreamCache {
+  private readonly parser = new IncrementalMarkdown();
+  private readonly scan = new ReplyScan();
+  private readonly awayBlocks = new Set<string>();
+  private readonly streamedFences = new Set<string>();
+  private readonly artifactRevisions = new WeakMap<MdBlock, number | undefined>();
+  private latestArtifactRevision: number | undefined = undefined;
+
+  parse(
+    children: string,
+    streaming: boolean,
+    messageAt: number | undefined,
+  ): {
+    closedBlocks: readonly KeyedBlock[];
+    tailBlocks: readonly KeyedBlock[];
+    closedEnd: number;
+    generation: number;
+  } {
+    acpmuxPerf.timed("markdown.parse", () => this.parser.advance(children, { streaming, messageAt }));
+    return {
+      closedBlocks: this.parser.closedBlocks,
+      tailBlocks: this.parser.tailBlocks,
+      closedEnd: this.parser.closedState.end,
+      generation: this.parser.closedState.generation,
+    };
+  }
+
+  readScan(children: string, end: number, generation: number) {
+    return this.scan.read(children, { end, generation });
+  }
+
+  noteArtifactRevision(revision: number | undefined): void {
+    this.latestArtifactRevision = revision;
+  }
+
+  revisionFor(block: MdBlock): number | undefined {
+    if (!this.artifactRevisions.has(block)) {
+      this.artifactRevisions.set(block, this.latestArtifactRevision);
+    }
+    return this.artifactRevisions.get(block);
+  }
+
+  noteAway(key: string, live: boolean, streaming: boolean): boolean {
+    if (live && streaming && !entranceAllowed()) this.awayBlocks.add(key);
+    return this.awayBlocks.has(key);
+  }
+
+  noteFence(key: string, open: boolean): boolean {
+    if (open) this.streamedFences.add(key);
+    return this.streamedFences.has(key);
+  }
+
+  hasStreamedFence(key: string): boolean {
+    return this.streamedFences.has(key);
+  }
+}
+
 export function Markdown({
   children,
   className = "",
@@ -565,8 +635,7 @@ export function Markdown({
 }: MarkdownProps) {
   // A selection copied out of a message keeps its formatting (selectionCopy.ts); once per page.
   installSelectionCopy();
-  const parser = useRef<IncrementalMarkdown | null>(null);
-  parser.current ??= new IncrementalMarkdown();
+  const [cache] = useState(() => new MarkdownStreamCache());
   // A sent prompt (`commonmark`) is whole, never streamed: it parses at once, its code read as send
   // reads it (parseMarkdown `commonmark`), which the streaming boundaries do not follow.
   const whole = useMemo(
@@ -579,36 +648,29 @@ export function Markdown({
         : undefined,
     [commonmark, children, messageAt],
   );
-  if (!whole) {
-    acpmuxPerf.timed("markdown.parse", () => parser.current!.advance(children, { streaming, messageAt }));
-  }
-  const closedBlocks: readonly KeyedBlock[] = whole ? EMPTY_KEYED_BLOCKS : parser.current!.closedBlocks;
-  const tailBlocks: readonly KeyedBlock[] = whole ?? parser.current!.tailBlocks;
+  const parsed = whole ? undefined : cache.parse(children, streaming, messageAt);
+  const closedBlocks: readonly KeyedBlock[] = parsed ? parsed.closedBlocks : EMPTY_KEYED_BLOCKS;
+  const tailBlocks: readonly KeyedBlock[] = whole ?? parsed!.tailBlocks;
   const totalBlocks = closedBlocks.length + tailBlocks.length;
   // While streaming, the blocks before the parser's last safe boundary are closed (BlockView).
   const closedCount = streaming && !whole ? closedBlocks.length : 0;
   // Blocks there at the first render (history, a row scrolled into view) never animate.
-  const atMount = useRef<Set<string> | null>(null);
-  if (atMount.current === null) {
+  const [atMount] = useState<ReadonlySet<string>>(() => {
     const keys = new Set<string>();
     for (const entry of closedBlocks) keys.add(entry.key);
     for (const entry of tailBlocks) keys.add(entry.key);
-    atMount.current = keys;
-  }
-  // Blocks first drawn while entrances wait (the page hidden or just shown again).
-  const awayBlocks = useRef(new Set<string>());
+    return keys;
+  });
   // A streaming reply's closed text is read once, as it closes, and only the text after it on each
   // chunk (replyScan.ts), so a chunk costs the same at 200 words and at 20,000.
-  const scan = useRef<ReplyScan | null>(null);
-  scan.current ??= new ReplyScan();
-  const closedEnd = whole ? -1 : parser.current!.closedState.end;
-  const generation = whole ? -1 : parser.current!.closedState.generation;
+  const closedEnd = parsed ? parsed.closedEnd : -1;
+  const generation = parsed ? parsed.generation : -1;
   const scanned = useMemo(
     () =>
       closedEnd < 0
         ? { noteIds: footnoteOrder(children).join(" "), folderKey: replyFolders(children).join("\n") }
-        : scan.current!.read(children, { end: closedEnd, generation }),
-    [children, closedEnd, generation],
+        : cache.readScan(children, closedEnd, generation),
+    [cache, children, closedEnd, generation],
   );
   // Notes are numbered by first reference; the key keeps `opts` (and every memoized block) the
   // same object until a new reference arrives.
@@ -659,22 +721,14 @@ export function Markdown({
     commonmark,
     claims,
   ]);
-  // Fences this reply drew open: they hand over to the highlighted card once, when they close.
-  const streamedFences = useRef(new Set<string>());
   // A later token must not invalidate every completed code block's memoized props.
-  const artifactRevisions = useRef(new WeakMap<MdBlock, number | undefined>());
-  const artifactRevisionRef = useRef(artifactRevision);
-  artifactRevisionRef.current = artifactRevision;
+  cache.noteArtifactRevision(artifactRevision);
   const freshChars = fresh?.reduce((sum, step) => sum + step.count, 0) ?? 0;
   // Only a revealed reply (RevealedMarkdown passes `fresh`) fades its newest text in.
   const freshTail: FreshTail | undefined =
     streaming && fresh
       ? { steps: fresh, text: freshChars ? children.slice(children.length - freshChars) : "", now }
       : undefined;
-  // A block that streamed in while the chat was hidden, or that lands before its first frame back,
-  // came while the user was away: it never enters (WebKit would play its suspended entrance on
-  // return, shared/pageReveal.ts). It still hands its code over like any live block.
-  const away = streaming && !entranceAllowed();
   // A streamed block's entrance (`.cv-enter`) that WebKit never plays is finished, not left at
   // opacity 0 (entranceClock.ts). One timer per page, armed only while a reply streams.
   useLayoutEffect(() => {
@@ -688,7 +742,7 @@ export function Markdown({
     for (let index = 0; index < closedBlocks.length; index += 1) {
       const entry = closedBlocks[index]!;
       if (entry.block.type === "footnote") {
-        found ??= [];
+        if (!found) found = [];
         found.push({ entry, index });
       }
     }
@@ -698,7 +752,7 @@ export function Markdown({
   for (let i = 0; i < tailBlocks.length; i += 1) {
     const entry = tailBlocks[i]!;
     if (entry.block.type === "footnote") {
-      tailNotes ??= [];
+      if (!tailNotes) tailNotes = [];
       tailNotes.push({ entry, index: closedBlocks.length + i });
     }
   }
@@ -711,17 +765,16 @@ export function Markdown({
   // Notes are displayed in reference order, which may differ from their source order.
   const trailingIndex = notes.at(-1)?.index ?? totalBlocks - 1;
   const draw = (entry: KeyedBlock, index: number, blockTrailing: ReactNode) => {
-    if (!artifactRevisions.current.has(entry.block)) {
-      artifactRevisions.current.set(entry.block, artifactRevisionRef.current);
-    }
-    const live = !atMount.current!.has(entry.key);
-    if (live && away) awayBlocks.current.add(entry.key);
+    const revision = cache.revisionFor(entry.block);
+    const live = !atMount.has(entry.key);
+    // A block drawn while hidden/settling is recorded live so mid-stream visibility changes are never stale-memoized.
+    const wasAway = cache.noteAway(entry.key, live, streaming);
     // The last block is a fence still arriving. Read from the parsed (safe) tail, not the raw
     // fence count: a closer still being typed is held back (safeTail.ts), so the card stays open
     // until the closed one draws the same lines, and an opener held back after a closed fence does
     // not turn that fence back into an open one.
     const open = streaming && index === totalBlocks - 1 && entry.block.type === "code" && entry.block.open === true;
-    if (open) streamedFences.current.add(entry.key);
+    const streamedFence = cache.noteFence(entry.key, open);
     return (
       <BlockView
         key={entry.key}
@@ -729,13 +782,13 @@ export function Markdown({
         block={entry.block}
         opts={opts}
         depth={0}
-        enter={streaming && live && !awayBlocks.current.has(entry.key)}
-        code={open ? "open" : plainCode ? "plain" : live || streamedFences.current.has(entry.key) ? "handoff" : "final"}
+        enter={streaming && live && !wasAway}
+        code={open ? "open" : plainCode ? "plain" : live || streamedFence ? "handoff" : "final"}
         // Only the open block fades its newest text in: a closed block is drawn once and never again.
         tail={index === totalBlocks - 1 && index >= closedCount ? freshTail : undefined}
         trailing={blockTrailing}
         artifactIdentity={artifactIdentity ? `${artifactIdentity}\u0000${entry.key}` : undefined}
-        artifactRevision={artifactRevisions.current.get(entry.block)}
+        artifactRevision={revision}
       />
     );
   };
@@ -752,11 +805,9 @@ export function Markdown({
         out.push(null);
         continue;
       }
-      if (!artifactRevisions.current.has(entry.block)) {
-        artifactRevisions.current.set(entry.block, artifactRevisionRef.current);
-      }
-      const live = !atMount.current!.has(entry.key);
-      if (live && away) awayBlocks.current.add(entry.key);
+      const revision = cache.revisionFor(entry.block);
+      const live = !atMount.has(entry.key);
+      const wasAway = cache.noteAway(entry.key, live, streaming);
       out.push(
         <BlockView
           key={entry.key}
@@ -764,17 +815,17 @@ export function Markdown({
           block={entry.block}
           opts={opts}
           depth={0}
-          enter={streaming && live && !awayBlocks.current.has(entry.key)}
-          code={plainCode ? "plain" : live || streamedFences.current.has(entry.key) ? "handoff" : "final"}
+          enter={streaming && live && !wasAway}
+          code={plainCode ? "plain" : live || cache.hasStreamedFence(entry.key) ? "handoff" : "final"}
           tail={undefined}
           trailing={index === closedBlocks.length - 1 ? trailingInClosed : undefined}
           artifactIdentity={artifactIdentity ? `${artifactIdentity}\u0000${entry.key}` : undefined}
-          artifactRevision={artifactRevisions.current.get(entry.block)}
+          artifactRevision={revision}
         />,
       );
     }
     return out;
-  }, [closedBlocks, closedCount, opts, streaming, plainCode, away, artifactIdentity, trailingInClosed]);
+  }, [cache, atMount, closedBlocks, closedCount, opts, streaming, plainCode, artifactIdentity, trailingInClosed]);
   const childrenNodes: ReactNode[] =
     tailBlocks.length === 0
       ? closedElements

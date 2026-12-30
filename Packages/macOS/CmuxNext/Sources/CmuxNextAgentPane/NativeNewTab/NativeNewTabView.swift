@@ -10,6 +10,39 @@ import CmuxNextDesign
 /// the keyboard at once. Rows come from ``NativeNewTabModel/rows`` as values; the view keeps no
 /// state but its row views.
 public final class NativeNewTabView: NSView, NSTextFieldDelegate {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ThemeKey: Equatable {
+        let surface: ColorKey
+        let separator: ColorKey
+        let scale: CGFloat
+    }
+
+    private struct LayoutKey: Equatable {
+        let size: CGSize
+        let padding: CGFloat
+        let spacing: CGFloat
+        let inset: CGFloat
+        let space2: CGFloat
+        let space3: CGFloat
+        let switchSize: CGSize
+        let fieldHeight: CGFloat
+        let rowCount: Int
+    }
+
     /// The page's model: a prepared page adopts a tab's context through it.
     public let model: NativeNewTabModel
     private let strings = NativeNewTabStrings()
@@ -25,6 +58,11 @@ public final class NativeNewTabView: NSView, NSTextFieldDelegate {
     private var followingFavicons: Task<Void, Never>?
     /// Decoded favicon images by data URL, owned by this page (not a global).
     private let faviconImages = NSCache<NSString, NSImage>()
+    private var appliedThemeKey: ThemeKey?
+    private var appliedLayoutKey: LayoutKey?
+    private var cachedFieldHeight: (font: NSFont?, height: CGFloat)?
+    var onUpdateColors: (@MainActor () -> Void)?
+    var onLayoutPass: (@MainActor () -> Void)?
 
     /// The field's height.
     static let fieldHeight: CGFloat = 44
@@ -142,7 +180,11 @@ public final class NativeNewTabView: NSView, NSTextFieldDelegate {
         if field.stringValue != model.text { field.stringValue = model.text }
         // Set only on a change: a font write while the field is editing can touch marked (IME) text.
         let font = Typography.search
-        if field.font != font { field.font = font }
+        if field.font != font {
+            field.font = font
+            cachedFieldHeight = nil
+            appliedLayoutKey = nil
+        }
         let rows = model.rows
         // The model's `selectedIndex`, from the rows read once.
         let selected = rows.isEmpty ? nil : min(model.highlighted ?? 0, rows.count - 1)
@@ -154,19 +196,21 @@ public final class NativeNewTabView: NSView, NSTextFieldDelegate {
         for (index, view) in rowViews.enumerated() {
             guard index < rows.count else {
                 // A row out of the list holds no action and no place under the field.
-                view.isHidden = true
+                if !view.isHidden { view.isHidden = true }
                 view.activate = { _ in }
-                view.frame = .zero
+                if view.frame != .zero { view.frame = .zero }
                 continue
             }
             let row = rows[index]
-            view.isHidden = false
+            if view.isHidden { view.isHidden = false }
             view.show(NativeNewTabRowContent(row, strings: strings, home: model.page.home), selected: index == selected, images: faviconImages)
             view.activate = { [weak model] event in model?.activate(row, event: event) }
         }
-        divider.isHidden = rows.isEmpty
+        let dividerHidden = rows.isEmpty
+        if divider.isHidden != dividerHidden { divider.isHidden = dividerHidden }
         if rows != shownRows {
             shownRows = rows
+            appliedLayoutKey = nil
             needsLayout = true
         }
     }
@@ -205,44 +249,75 @@ public final class NativeNewTabView: NSView, NSTextFieldDelegate {
     }
 
     public override func setFrameSize(_ newSize: NSSize) {
+        let changed = newSize != frame.size
         super.setFrameSize(newSize)
-        needsLayout = true
+        if changed { needsLayout = true }
     }
 
     public override var isFlipped: Bool { true }
+
+    private func resolvedFieldHeight() -> CGFloat {
+        let font = field.font
+        if let cached = cachedFieldHeight, cached.font == font { return cached.height }
+        let height = ceil(field.intrinsicContentSize.height)
+        cachedFieldHeight = (font, height)
+        return height
+    }
 
     public override func layout() {
         super.layout()
         let padding = Metrics.space6
         let spacing = Metrics.space4
+        let inset = Metrics.space4
+        let space2 = Metrics.space2
+        let space3 = Metrics.space3
         let switchSize = kinds.intrinsicContentSize
+        let fieldHeight = resolvedFieldHeight()
+        let key = LayoutKey(
+            size: bounds.size,
+            padding: padding,
+            spacing: spacing,
+            inset: inset,
+            space2: space2,
+            space3: space3,
+            switchSize: switchSize,
+            fieldHeight: fieldHeight,
+            rowCount: shownRows.count
+        )
+        if appliedLayoutKey == key { return }
         let cardHeight = cardHeight
         // Two flexible gaps share the room left; the one above the switch stops at 120 pt.
         let room = bounds.height - 2 * padding - switchSize.height - cardHeight - 3 * spacing
         let top = padding + min(Self.maxTopGap, max(0, room / 2)) + spacing
-        kinds.frame = NSRect(x: floor((bounds.width - switchSize.width) / 2), y: top,
-                             width: switchSize.width, height: switchSize.height)
+        let kindsFrame = NSRect(x: floor((bounds.width - switchSize.width) / 2), y: top,
+                                width: switchSize.width, height: switchSize.height)
+        if kinds.frame != kindsFrame { kinds.frame = kindsFrame }
         let width = max(0, min(Self.maxCardWidth, bounds.width - 2 * padding))
-        card.frame = NSRect(x: floor((bounds.width - width) / 2), y: kinds.frame.maxY + spacing, width: width, height: cardHeight)
-        layoutCard(width: width)
+        let cardFrame = NSRect(x: floor((bounds.width - width) / 2), y: kindsFrame.maxY + spacing, width: width, height: cardHeight)
+        if card.frame != cardFrame { card.frame = cardFrame }
+        layoutCard(width: width, inset: inset, space2: space2, space3: space3, fieldHeight: fieldHeight)
+        appliedLayoutKey = key
+        onLayoutPass?()
     }
 
-    private func layoutCard(width: CGFloat) {
+    private func layoutCard(width: CGFloat, inset: CGFloat, space2: CGFloat, space3: CGFloat, fieldHeight: CGFloat) {
         // The card is not flipped: lay out from its top edge down.
-        let inset = Metrics.space4
         var y = card.bounds.height - Self.fieldHeight
-        glass.frame = NSRect(x: inset, y: y + (Self.fieldHeight - 16) / 2, width: 16, height: 16)
-        let fieldX = glass.frame.maxX + Metrics.space3
-        let fieldHeight = ceil(field.intrinsicContentSize.height)
-        field.frame = NSRect(x: fieldX, y: y + floor((Self.fieldHeight - fieldHeight) / 2),
-                             width: max(0, width - fieldX - inset), height: fieldHeight)
+        let glassFrame = NSRect(x: inset, y: y + (Self.fieldHeight - 16) / 2, width: 16, height: 16)
+        if glass.frame != glassFrame { glass.frame = glassFrame }
+        let fieldX = glassFrame.maxX + space3
+        let fieldFrame = NSRect(x: fieldX, y: y + floor((Self.fieldHeight - fieldHeight) / 2),
+                                width: max(0, width - fieldX - inset), height: fieldHeight)
+        if field.frame != fieldFrame { field.frame = fieldFrame }
         guard !shownRows.isEmpty else { return }
         y -= 1
-        divider.frame = NSRect(x: 0, y: y, width: width, height: 1)
-        y -= Metrics.space2
+        let dividerFrame = NSRect(x: 0, y: y, width: width, height: 1)
+        if divider.frame != dividerFrame { divider.frame = dividerFrame }
+        y -= space2
         for row in rows {
             y -= NativeNewTabRowView.height
-            row.frame = NSRect(x: 0, y: y, width: width, height: NativeNewTabRowView.height)
+            let rowFrame = NSRect(x: 0, y: y, width: width, height: NativeNewTabRowView.height)
+            if row.frame != rowFrame { row.frame = rowFrame }
         }
     }
 
@@ -253,11 +328,28 @@ public final class NativeNewTabView: NSView, NSTextFieldDelegate {
         updateColors()
     }
 
+    public override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        updateColors()
+    }
+
     /// The card in the theme's colors: the surface, edged by the separator (a theme change re-runs it).
     private func updateColors() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            card.layer?.backgroundColor = Palette.surfaceBackground.cgColor
-            card.layer?.borderColor = Palette.separator.cgColor
+        let scale = window?.backingScaleFactor ?? 2
+        performWithTheme {
+            let surface = Palette.surfaceBackground
+            let separator = Palette.separator
+            let key: ThemeKey?
+            if let surfaceKey = ColorKey(surface), let separatorKey = ColorKey(separator) {
+                key = ThemeKey(surface: surfaceKey, separator: separatorKey, scale: scale)
+            } else {
+                key = nil
+            }
+            if let key, appliedThemeKey == key { return }
+            card.layer?.backgroundColor = surface.cgColor
+            card.layer?.borderColor = separator.cgColor
+            appliedThemeKey = key
+            onUpdateColors?()
         }
     }
 }

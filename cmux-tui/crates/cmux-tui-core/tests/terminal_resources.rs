@@ -1,5 +1,4 @@
 //! `terminal-resources` for a PTY the daemon owns itself (no terminal host).
-#![cfg(unix)]
 
 use cmux_tui_core::Actor;
 use std::io::{BufRead, BufReader, Write};

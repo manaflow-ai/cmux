@@ -8,6 +8,7 @@
 //! [`shrink_largest`] is the one rule: replace the largest parts, largest first, until the
 //! value fits. [`fit_object`] applies it to an object's own fields and marks what it trimmed.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::cmp::Reverse;
 
 use serde_json::{Map, Value, json};
@@ -45,7 +46,7 @@ const KEEP: &[&str] = &[
 ];
 
 fn size(value: &Value) -> usize {
-    serde_json::to_string(value).map_or(usize::MAX, |text| text.len())
+    super::page_bytes::json_bytes(value)
 }
 
 /// Replaces the parts of `value` at `pointers` (JSON pointers), largest first, with
@@ -65,7 +66,7 @@ pub(crate) fn shrink_largest(
             Some((at, part))
         })
         .collect();
-    parts.sort_by_key(|(_, part)| Reverse(*part));
+    parts.sort_by_key_erased(|(_, part)| Reverse(*part));
     let mut replaced = Vec::new();
     for (at, part) in parts {
         if bytes <= budget {

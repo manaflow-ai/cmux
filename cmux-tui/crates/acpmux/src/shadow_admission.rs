@@ -27,6 +27,7 @@
 
 use crate::host_pressure::{ShadowInputs, ShadowVerdict, shadow_verdict};
 use crate::placement::Candidate;
+use cmux_tui_util::sort::SliceSortErased as _;
 // Not through host_pressure, whose glob re-export the test-hooks check cannot follow.
 use cmux_host_budget::ShadowState;
 use cmux_json::JsonSet as _;
@@ -253,7 +254,7 @@ pub fn local_candidate() -> Candidate {
 pub fn last_verdicts() -> Vec<Value> {
     let kept = lock();
     let mut out: Vec<Value> = kept.values().map(|k| k.verdict.clone()).collect();
-    out.sort_by(|a, b| a["host"].as_str().cmp(&b["host"].as_str()));
+    out.sort_by_erased(|a, b| a["host"].as_str().cmp(&b["host"].as_str()));
     out
 }
 

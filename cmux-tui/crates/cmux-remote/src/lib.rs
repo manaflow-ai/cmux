@@ -114,3 +114,5 @@ mod feature_gate_tests {
         ) -> _ = crate::daemon::serve_direct_websocket;
     }
 }
+
+pub(crate) use cmux_deadline::{timeout, timeout_at};

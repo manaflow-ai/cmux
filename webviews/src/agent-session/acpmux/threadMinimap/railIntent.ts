@@ -9,6 +9,8 @@
 /// How long a pointer with no button down rests on the strip before the rail reveals. A sweep past
 /// the edge is on it for 30 to 100 ms; a deliberate approach (hover wave, scrub) rests longer.
 // hover-timing: the rail's reveal rest on the pane-edge strip, not a hover card's show delay.
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
+
 export const REVEAL_DWELL = 140;
 
 export interface RevealClock {
@@ -23,6 +25,7 @@ const realClock: RevealClock = {
 
 export class RailRevealIntent {
   private timer: unknown;
+  private stopVisibility: (() => void) | undefined;
   private onStrip = false;
   private textPress = false;
 
@@ -68,17 +71,25 @@ export class RailRevealIntent {
   }
 
   cancel() {
-    if (this.timer === undefined) return;
-    this.clock.clear(this.timer);
-    this.timer = undefined;
+    if (this.timer !== undefined) {
+      this.clock.clear(this.timer);
+      this.timer = undefined;
+    }
+    this.stopVisibility?.();
+    this.stopVisibility = undefined;
   }
 
   private arm(buttons: number) {
     this.cancel();
-    if (buttons !== 0 || this.textPress) return;
+    if (buttons !== 0 || this.textPress || isPageHidden()) return;
+    this.stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) this.cancel();
+    });
     this.timer = this.clock.set(() => {
       this.timer = undefined;
-      if (this.onStrip && !this.textPress) this.reveal();
+      this.stopVisibility?.();
+      this.stopVisibility = undefined;
+      if (this.onStrip && !this.textPress && !isPageHidden()) this.reveal();
     }, this.dwell);
   }
 }

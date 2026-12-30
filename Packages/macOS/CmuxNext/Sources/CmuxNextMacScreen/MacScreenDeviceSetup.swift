@@ -1,6 +1,7 @@
 public import CmuxNextDaemon
 import Foundation
 public import Observation
+import CmuxNextCompat
 
 /// Set up cmux and Start cmux on one of the user's own Macs, from Screen Sharing: each is one
 /// `device-setup {device, verb}` request to this app's own daemon (``DeviceSetupRequest``), which runs
@@ -103,9 +104,8 @@ public nonisolated enum MacScreenDeviceLine: Equatable, Sendable {
 
     /// Reads one JSON object (a step event's fields, or the reply); nil for any other shape.
     static func parse(data: Data) -> MacScreenDeviceLine? {
-        let decoder = JSONDecoder()
-        if let summary = try? decoder.decode(MacScreenDeviceSummary.self, from: data) { return .summary(summary) }
-        if let step = try? decoder.decode(MacScreenDeviceStep.self, from: data) { return .step(step) }
+        if let summary = try? JSONCoders.decode(MacScreenDeviceSummary.self, from: data) { return .summary(summary) }
+        if let step = try? JSONCoders.decode(MacScreenDeviceStep.self, from: data) { return .step(step) }
         return nil
     }
 }
@@ -291,7 +291,7 @@ public final class MacScreenDeviceSetup {
 
     /// A step event's or reply's fields as a line (nil for any other shape).
     nonisolated static func line(_ value: CmuxNextDaemon.JSONValue) -> MacScreenDeviceLine? {
-        guard let data = try? JSONEncoder().encode(value) else { return nil }
+        guard let data = try? JSONCoders.encode(value) else { return nil }
         return MacScreenDeviceLine.parse(data: data)
     }
 

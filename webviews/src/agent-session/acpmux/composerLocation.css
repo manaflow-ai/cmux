@@ -789,8 +789,8 @@
 /* The New Tab row wraps (.nt-pickers): its chips take the free space from a zero basis, so they
    shrink before the mic and Send would wrap under them. */
 .nt-pickers .acpmux-chips { flex: 1 1 0%; min-width: 0; }
-.acpmux-composer-bar > :not(.acpmux-chips),
-:is(.acpmux-composer-bar, .nt-pickers) .acpmux-chips > * { flex: none; }
+.acpmux-composer-bar > :where(span, div, button, svg, a, kbd, time, output, img, input, label, p):not(.acpmux-chips),
+:is(.acpmux-composer-bar, .nt-pickers) .acpmux-chips > :where(span, div, button, svg, a, kbd, time, output, img, input, label, p) { flex: none; }
 /* The New Tab card's model chip still gives way by shrinking (#20548); its effort chip steps whole,
    as the chat bar's does: "Med", never "M…" (the effortShort query below). */
 .nt-pickers .acpmux-chips > .acpmux-model { flex: 0 1 auto; min-width: 56px; }
@@ -802,8 +802,8 @@
 .nt-pickers .acpmux-model .acpmux-picker-button:has(.acpmux-model-detail) { position: relative; overflow: clip; }
 .nt-pickers .acpmux-model .acpmux-model-detail[data-fit-part] { display: block; white-space: nowrap; }
 .nt-pickers .acpmux-effort .acpmux-picker-button > span { overflow: visible; text-overflow: clip; }
-.nt-pickers .acpmux-picker-button > :not(span) { flex: none; }
-.acpmux-composer-bar .acpmux-picker-button > * { flex: none; }
+.nt-pickers .acpmux-picker-button > :where(svg, div, img, kbd) { flex: none; }
+.acpmux-composer-bar .acpmux-picker-button > :where(span, svg, div, img, kbd) { flex: none; }
 /* The row swaps whole units as the composer narrows (composerRowFit.ts COMPOSER_FIT_STEPS):
    labels shorten early and whole, effort's short name ("Med") at 470 px, the model's family at
    440, the access label (its glyph stays) at 420, the model's mark alone at 370; the mic
@@ -1625,7 +1625,7 @@
    to no class, so a class that changed on any element in the pane restyled the whole subtree of every
    sibling after it, and each transcript row that arrived or changed kind restyled the whole thread
    (bench/transcript-replay.bench.ts INVALIDATIONS=1; test/css-invalidation-scope.test.ts). */
-.acpmux-composer-foot .acpmux-chips > :not(.acpmux-access):not(:first-child) {
+.acpmux-composer-foot .acpmux-chips > :where(span, div, button, svg, a, kbd, time, output, img, input, label, p):not(.acpmux-access):not(:first-child) {
   margin-inline-start: calc(var(--ds-space-fixed-2) - 2 * var(--acpmux-row-inset));
 }
 .acpmux-composer-foot .acpmux-chips > .acpmux-effort:not(:first-child) {
@@ -1812,14 +1812,14 @@
 .acpmux-composer-box > .acpmux-unsigned-top-strip { grid-column: 1 / -1; grid-row: 1; align-self: stretch; }
 .acpmux-composer-box > .acpmux-attachments { grid-column: 1 / -1; grid-row: 1; }
 .acpmux-composer-box[data-composer-grid][data-unsigned-strip] > .acpmux-attachments { grid-row: 2; }
-.acpmux-composer-box[data-composer-grid] > .acpmux-composer-field-menu > * {
+.acpmux-composer-box[data-composer-grid] > .acpmux-composer-field-menu > :where(div, ul, section, nav, button, span) {
   grid-column: 2;
   grid-row: 2;
 }
-.acpmux-composer-box[data-composer-grid][data-unsigned-strip] > .acpmux-composer-field-menu > * {
+.acpmux-composer-box[data-composer-grid][data-unsigned-strip] > .acpmux-composer-field-menu > :where(div, ul, section, nav, button, span) {
   grid-row: 3;
 }
-.acpmux-composer-box[data-composer-grid][data-unsigned-strip] .acpmux-composer-inner > :not(.acpmux-composer-actions),
+.acpmux-composer-box[data-composer-grid][data-unsigned-strip] .acpmux-composer-inner > :where(span, div, button, svg, a, kbd, time, output, img, input, label, p):not(.acpmux-composer-actions),
 .acpmux-composer-box[data-composer-grid][data-unsigned-strip] .acpmux-composer-inner > .acpmux-composer-actions {
   grid-row: 3;
 }
@@ -1834,7 +1834,7 @@
    glyph), and the block inset (10 px) over the bottom on a one-line prompt, as far as under the top.
    + is one 28 px flex box on the first line: no line box of its own (a baseline gap under
    the button raised + over the box's middle in the app's font, Leo 2026-11-01). */
-.acpmux-composer-inner > :not(.acpmux-composer-actions) {
+.acpmux-composer-inner > :where(span, div, button, svg, a, kbd, time, output, img, input, label, p):not(.acpmux-composer-actions) {
   grid-column: 1;
   grid-row: 2;
   align-self: end;
@@ -1878,7 +1878,7 @@
   overflow-x: auto;
   scrollbar-width: none;
 }
-.acpmux-composer-extension-buttons > * { flex-shrink: 0; }
+.acpmux-composer-extension-buttons > :where(button, span, div) { flex-shrink: 0; }
 .acpmux-composer-inner > .acpmux-composer-actions {
   grid-column: 3;
   grid-row: 2;
@@ -2031,7 +2031,7 @@
 .acpmux-location-picker > .acpmux-env-more { display: contents; }
 /* The control's looks (gallery variants): its icon alone, or a bordered chip as Codex's row above
    its composer. The default is the icon and the short name. */
-.acpmux-location-picker[data-face="icon"] .acpmux-location-button > :not(svg) { display: none; }
+.acpmux-location-picker[data-face="icon"] .acpmux-location-button > :where(span, div, img, kbd) { display: none; }
 .acpmux-location-picker[data-face="chip"] .acpmux-location-button {
   box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) color-mix(in srgb, var(--agent-text) 18%, transparent);
   border-radius: var(--ds-radius-control);
@@ -2208,7 +2208,7 @@
 /* Cloud rows of the list kept from the last launch (EnvironmentPicker `lastSeenLook`): dimmed under
    their "Last seen" caption (the row's data-section heading), or a notice with Retry over the list. */
 /* The row's children, not the row: its "Last seen" caption (a data-section heading) stays readable. */
-.acpmux-env-row[data-last-seen="dimmed-header"] > * { opacity: .55; }
+.acpmux-env-row[data-last-seen="dimmed-header"] > :where(span, div, svg, button) { opacity: .55; }
 .acpmux-env-popover .acpmux-env-last-seen-banner {
   display: flex;
   align-items: center;
@@ -2292,7 +2292,7 @@
   flex-direction: column;
   overflow: hidden;
 }
-.acpmux-location-menu[data-resized-height]:not(.ui-menu, .acpmux-folder-popover) > * { flex-shrink: 0; }
+.acpmux-location-menu[data-resized-height]:not(.ui-menu, .acpmux-folder-popover) > :where(div, section, nav, ul, header, footer, button, span) { flex-shrink: 0; }
 /* The list, a plain one (no pinned rows) or the scroll area of one with pinned rows. */
 .acpmux-menu.acpmux-location-menu[data-resized-height]:not(.ui-menu, .acpmux-folder-popover) .acpmux-location-folders.acpmux-location-folders {
   flex: 1 1 0%;

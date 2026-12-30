@@ -7,6 +7,7 @@ import argparse
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 import re
 import runpy
@@ -139,15 +140,50 @@ def ios_flows() -> set[str]:
     return set(ids)
 
 
+_TEST_FUN_RE = re.compile(r"(?m)^\s*@Test\s+fun\s+(\w+)\s*\(")
+
+
+def _iter_files_matching(root: Path, *, prefix: str = "", suffix: str = "") -> list[Path]:
+    if not root.is_dir():
+        return []
+    found: list[Path] = []
+    stack = [str(root)]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif (
+                            (not prefix or name.startswith(prefix))
+                            and (not suffix or name.endswith(suffix))
+                            and entry.is_file(follow_symlinks=True)
+                        ):
+                            found.append(Path(entry.path))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return found
+
+
 def android_tests() -> set[str]:
     methods = set()
+    findall = _TEST_FUN_RE.findall
     for suite in ("test", "androidTest"):
-        for path in (ANDROID / "app/src" / suite).rglob("*.kt"):
-            text = path.read_text()
-            if not re.search(rf"\bclass\s+{re.escape(path.stem)}\b", text):
+        for path in _iter_files_matching(ANDROID / "app/src" / suite, suffix=".kt"):
+            raw = path.read_bytes()
+            if b"@Test" not in raw:
                 continue
-            for name in re.findall(r"(?m)^\s*@Test\s+fun\s+(\w+)\s*\(", text):
-                methods.add(f"{path.stem}#{name}")
+            text = raw.decode("utf-8")
+            stem = path.stem
+            if stem not in text or not re.search(rf"\bclass\s+{re.escape(stem)}\b", text):
+                continue
+            for name in findall(text):
+                methods.add(f"{stem}#{name}")
     return methods
 
 
@@ -155,7 +191,7 @@ def passed_tests(paths: list[Path]) -> set[str]:
     """One failed or skipped occurrence prevents a pass across variants."""
     passed, failed = set(), set()
     for root in paths:
-        for path in root.rglob("TEST-*.xml"):
+        for path in _iter_files_matching(root, prefix="TEST-", suffix=".xml"):
             for case in ET.parse(path).iter("testcase"):
                 owner = case.get("classname", "")
                 if not owner.startswith("dev.cmux.android."):

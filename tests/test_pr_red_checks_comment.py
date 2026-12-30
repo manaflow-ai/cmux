@@ -6,11 +6,14 @@ line of the PR's status comment naming each red web/size check, an in-place edit
 pass, the old red-checks comment edited into the status comment, and no write for a clean PR or an unchanged red list.
 """
 import json
+import math
+import multiprocessing
 import os
 import subprocess
-import tempfile
 import sys
+import tempfile
 import threading
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
@@ -694,18 +697,65 @@ def test_ci_and_cmux_next_call_only_after_their_tracked_job_ran():
     assert "skipped" not in guards["if"]
 
 
+def _available_cpus() -> int:
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                return max(1, math.ceil(quota / period))
+    except OSError:
+        pass
+    try:
+        if hasattr(os, "sched_getaffinity"):
+            return max(1, len(os.sched_getaffinity(0)))
+    except OSError:
+        pass
+    return max(1, os.cpu_count() or 1)
+
+
+def _run_named_test(name: str) -> tuple[str, bool, str]:
+    try:
+        globals()[name]()
+        return (name, True, "")
+    except Exception:  # noqa: BLE001 - report every failure
+        return (name, False, traceback.format_exc(limit=1))
+
+
 if __name__ == "__main__":
-    import traceback
+    _names = [
+        _name for _name, _fn in sorted(globals().items())
+        if _name.startswith("test_") and callable(_fn)
+    ]
+    _workers = min(_available_cpus(), 8, len(_names))
+    if (
+        os.environ.get("TEST_PR_RED_CHECKS_COMMENT_SERIAL") != "1"
+        and _workers > 1
+        and threading.active_count() == 1
+        and not multiprocessing.current_process().daemon
+        and hasattr(os, "fork")
+    ):
+        _ctx = multiprocessing.get_context("fork")
+        _pool = _ctx.Pool(processes=_workers)
+        try:
+            _results = _pool.map(_run_named_test, _names)
+        except BaseException:
+            _pool.terminate()
+            _pool.join()  # bounded: each FakeGitHub subprocess enforces its timeout
+            raise
+        else:
+            _pool.close()
+            _pool.join()  # bounded: map() already returned all test results
+    else:
+        _results = [_run_named_test(_name) for _name in _names]
     bad = 0
-    for _name, _fn in sorted(globals().items()):
-        if _name.startswith("test_") and callable(_fn):
-            try:
-                _fn()
-                print("PASS", _name)
-            except Exception:  # noqa: BLE001 - report every failure
-                bad += 1
-                print("FAIL", _name)
-                traceback.print_exc(limit=1)
+    for _name, _ok, _tb in _results:
+        if _ok:
+            print("PASS", _name)
+        else:
+            bad += 1
+            print("FAIL", _name)
+            sys.stderr.write(_tb)
     sys.exit(1 if bad else 0)
 
 

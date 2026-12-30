@@ -54,7 +54,9 @@ import Testing
         DesignSettings.shared.animationSpeed = .fast
         defer { DesignSettings.shared.animationSpeed = speed }
         Motion.reduceMotionOverride = false
+        // A tab in the strip has a width: one too narrow for its icon shows none, so nothing of it moves.
         let cell = TabCell(item: item(dormant: false))
+        cell.frame = CGRect(x: 0, y: 0, width: 200, height: 32)
         cell.update(item: item(dormant: true))
         if Motion.indicators.animatesMovement {
             #expect(cell.iconLayer.animation(forKey: "transform") != nil, "the favicon jumps to its small size")
@@ -66,6 +68,7 @@ import Testing
         Motion.reduceMotionOverride = true
         defer { Motion.reduceMotionOverride = nil }
         let reduced = TabCell(item: item(dormant: false))
+        reduced.frame = CGRect(x: 0, y: 0, width: 200, height: 32)
         reduced.update(item: item(dormant: true))
         #expect(reduced.iconLayer.animation(forKey: "transform") == nil, "Reduce Motion still animates the favicon's size")
         #expect(abs(reduced.iconLayer.transform.m11 - 14.0 / 16.0) < 0.0001)
@@ -75,6 +78,7 @@ import Testing
         Motion.reduceMotionOverride = false
         defer { Motion.reduceMotionOverride = nil }
         let cell = TabCell(item: item(dormant: true))
+        cell.frame = CGRect(x: 0, y: 0, width: 200, height: 32)
         #expect(cell.iconLayer.animation(forKey: "transform") == nil)
         #expect(cell.hibernationRingLayer?.animation(forKey: "opacity") == nil)
     }

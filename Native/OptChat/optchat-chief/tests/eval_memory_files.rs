@@ -4,9 +4,7 @@
 //! the block every turn reads; a turn another person started may write
 //! loops only; a subagent may not write at all; a forgotten note is never
 //! written again by the nightly review; a check-in wakes only on open loops.
-#![cfg(unix)]
-
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::Duration;

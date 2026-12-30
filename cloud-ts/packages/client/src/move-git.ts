@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
@@ -112,7 +112,13 @@ export async function snapshot(cwd: string): Promise<Snapshot> {
   try {
     const realIndex = line(await git(root, ["rev-parse", "--path-format=absolute", "--git-path", "index"]));
     const env = { GIT_INDEX_FILE: join(tmp, "index") };
-    if (existsSync(realIndex)) copyFileSync(realIndex, env.GIT_INDEX_FILE);
+    if (existsSync(realIndex)) {
+      copyFileSync(realIndex, env.GIT_INDEX_FILE);
+      // The copy keeps the index's time. git reads a file whose time is not older than the index's, as it may have been
+      // edited in the same tick; a copy that looks newer hid such an edit of the same length, and the move lost it.
+      const { atime, mtimeMs } = statSync(realIndex);
+      utimesSync(env.GIT_INDEX_FILE, atime, Math.floor(mtimeMs) / 1000);
+    }
     await git(root, ["add", "-u", "--", "."], { env });
     if (add.length) await git(root, ["update-index", "--add", "-z", "--stdin"], { env, input: `${add.join("\0")}\0` });
     const tree = line(await git(root, ["write-tree"], { env }));
@@ -142,11 +148,28 @@ async function hasCommit(root: string, sha: string) {
   return /^[0-9a-f]{40,64}$/.test(sha) && (await git(root, ["cat-file", "-e", `${sha}^{commit}`], { ok: true })).code === 0;
 }
 
+/** The bundle being written in each repository. */
+const bundling = new Map<string, Promise<unknown>>();
+
 /**
  * Write a bundle with what the other side lacks, given the commits it has. Returns null when
  * it already has all three snapshot commits (a repeat move with nothing new).
+ *
+ * One at a time per repository: a bundle's refs have fixed names (the other side reads them), and a working chat's
+ * checkpoint may still be writing its own when the chat moves. The first to end took the other's refs away.
  */
 export async function makeBundle(s: Snapshot, otherHaves: string[], outPath: string): Promise<string | null> {
+  const before = bundling.get(s.root) ?? Promise.resolve();
+  const mine = before.catch(() => {}).then(() => writeBundle(s, otherHaves, outPath));
+  bundling.set(s.root, mine);
+  try {
+    return await mine;
+  } finally {
+    if (bundling.get(s.root) === mine) bundling.delete(s.root);
+  }
+}
+
+async function writeBundle(s: Snapshot, otherHaves: string[], outPath: string): Promise<string | null> {
   const bases: string[] = [];
   for (const h of otherHaves) if (await hasCommit(s.root, h)) bases.push(h);
   const tmpRefs: string[] = [];
@@ -360,9 +383,14 @@ export async function downloadFile(io: BlobIO, ref: BlobRef, dest: string): Prom
 
 // ---------- transcripts ----------
 
-/** Claude Code keeps a session at <home>/.claude/projects/<cwd, every non-alphanumeric as "-">/<id>.jsonl. */
-export function claudeProjectDir(home: string, cwd: string) {
-  return join(home, ".claude", "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+/** Where `agent` keeps its files: the folder it was given (`own`: CLAUDE_CONFIG_DIR, CODEX_HOME), else its usual one under `home`. */
+export function agentDir(agent: AgentKind, home: string, own?: string): string {
+  return own ?? join(home, agent === "codex" ? ".codex" : ".claude");
+}
+
+/** Claude Code keeps a session at <~/.claude or its own folder>/projects/<cwd, every non-alphanumeric as "-">/<id>.jsonl. */
+export function claudeProjectDir(home: string, cwd: string, own?: string) {
+  return join(agentDir("claude", home, own), "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
 }
 
 function walk(dir: string, out: string[] = []): string[] {
@@ -376,12 +404,12 @@ function walk(dir: string, out: string[] = []): string[] {
 
 export type LocalTranscriptFile = { kind: "session" | "aux"; rel: string; abs: string };
 
-/** The files a harness wrote for a session: its transcript and, for Claude, its side folder. */
-export function findTranscript(agent: AgentKind, home: string, cwd: string, sessionId: string): LocalTranscriptFile[] {
+/** The files a harness wrote for a session: its transcript and, for Claude, its side folder. Nothing else of its folder. */
+export function findTranscript(agent: AgentKind, home: string, cwd: string, sessionId: string, own?: string): LocalTranscriptFile[] {
   if (!/^[A-Za-z0-9._-]+$/.test(sessionId)) return [];
   if (agent === "claude") {
-    const projects = join(home, ".claude", "projects");
-    let dir = claudeProjectDir(home, cwd);
+    const projects = join(agentDir(agent, home, own), "projects");
+    let dir = claudeProjectDir(home, cwd, own);
     if (!existsSync(join(dir, `${sessionId}.jsonl`))) {
       // The harness may have named the folder from another spelling of the path (a symlink).
       const hit = existsSync(projects) ? readdirSync(projects).find((d) => existsSync(join(projects, d, `${sessionId}.jsonl`))) : undefined;
@@ -394,7 +422,7 @@ export function findTranscript(agent: AgentKind, home: string, cwd: string, sess
     return out;
   }
   if (agent === "codex") {
-    const sessions = join(home, ".codex", "sessions");
+    const sessions = join(agentDir(agent, home, own), "sessions");
     if (!existsSync(sessions)) return [];
     return walk(sessions)
       .filter((p) => p.endsWith(`-${sessionId}.jsonl`))
@@ -410,8 +438,8 @@ export function findTranscript(agent: AgentKind, home: string, cwd: string, sess
  * wrote under the given one, so the local Claude resumed the file from before the move and never read the Cloud
  * copy. A folder that already holds this session wins; else the real path of cwd.
  */
-export function claudeRestoreDir(home: string, cwd: string, sessionFile?: string): string {
-  const projects = join(home, ".claude", "projects");
+export function claudeRestoreDir(home: string, cwd: string, sessionFile?: string, own?: string): string {
+  const projects = join(agentDir("claude", home, own), "projects");
   if (sessionFile && existsSync(projects)) {
     const hit = readdirSync(projects).find((d) => existsSync(join(projects, d, sessionFile)));
     if (hit) return join(projects, hit);
@@ -422,13 +450,13 @@ export function claudeRestoreDir(home: string, cwd: string, sessionFile?: string
   } catch {
     // A folder that is not here yet keeps its given spelling.
   }
-  return claudeProjectDir(home, real);
+  return claudeProjectDir(home, real, own);
 }
 
 /** Where a transcript file belongs for a session that runs in `cwd` under `home`. */
-export function transcriptDest(agent: AgentKind, home: string, cwd: string, rel: string, sessionFile?: string): string {
+export function transcriptDest(agent: AgentKind, home: string, cwd: string, rel: string, sessionFile?: string, own?: string): string {
   if (isAbsolute(rel) || rel.split("/").some((p) => p === ".." || p === "")) throw new MoveError("git_failed", `bad transcript path ${rel}`);
-  return agent === "codex" ? join(home, ".codex", "sessions", rel) : join(claudeRestoreDir(home, cwd, sessionFile), rel);
+  return agent === "codex" ? join(agentDir(agent, home, own), "sessions", rel) : join(claudeRestoreDir(home, cwd, sessionFile, own), rel);
 }
 
 export async function uploadTranscript(io: BlobIO, files: LocalTranscriptFile[]): Promise<MoveTranscriptFile[]> {
@@ -437,12 +465,12 @@ export async function uploadTranscript(io: BlobIO, files: LocalTranscriptFile[])
 }
 
 /** Write the transcript where the harness will look. A different file already there is kept as `.before-cloud-copy`. */
-export async function restoreTranscript(io: BlobIO, agent: AgentKind, home: string, cwd: string, files: MoveTranscriptFile[]): Promise<string[]> {
+export async function restoreTranscript(io: BlobIO, agent: AgentKind, home: string, cwd: string, files: MoveTranscriptFile[], own?: string): Promise<string[]> {
   const written: string[] = [];
   // Every file of a Claude session goes in one project folder: the one its .jsonl belongs in.
   const sessionFile = files.find((f) => f.kind === "session")?.rel;
   for (const f of files) {
-    const dest = transcriptDest(agent, home, cwd, f.rel, sessionFile);
+    const dest = transcriptDest(agent, home, cwd, f.rel, sessionFile, own);
     const parent = dirname(dest);
     mkdirSync(parent, { recursive: true });
     // Each restore owns its partial download. Keep it on the destination filesystem for the final rename.

@@ -408,7 +408,13 @@ fn run_inner(config: &Config, look: Option<&Look>) -> Result<Report, String> {
                     }
                 }
                 Slot::Cache(index) => {
-                    if !config.clean_caches {
+                    // Old transcripts and machines have switches of their own (`off`).
+                    let own_switch = cache_report.items.get(index).is_some_and(|item| {
+                        let family = item.family.as_str();
+                        crate::transcripts::FAMILIES.contains(&family)
+                            || crate::vm_images::MACHINES.contains(&family)
+                    });
+                    if !config.clean_caches && !own_switch {
                         continue;
                     }
                     caches::apply(&cache_options, &mut cache_report, index);
@@ -440,8 +446,8 @@ fn run_inner(config: &Config, look: Option<&Look>) -> Result<Report, String> {
         }
     }
     let families = summarize(&worktrees, &cache_report, &cache_options, config);
-    let freed = worktrees.freed + cache_report.freed;
-    let reclaimable = worktrees.reclaimable + cache_report.reclaimable;
+    let freed = worktrees.freed.saturating_add(cache_report.freed);
+    let reclaimable = worktrees.reclaimable.saturating_add(cache_report.reclaimable);
     Ok(Report {
         disk: look.usage.into(),
         budget: plan,

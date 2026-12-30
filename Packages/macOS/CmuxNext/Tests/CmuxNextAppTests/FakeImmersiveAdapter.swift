@@ -42,7 +42,7 @@ final class FakeImmersiveAdapter: ImmersiveOnboardingAppAdapter {
         return classicResult
     }
 
-    func existingBrowserEntry(_ tabID: String) -> BrowserEntry? { nil }
+    func existingBrowserTab(_ tabID: String) -> (any BrowserTab)? { nil }
     func localBrowserTabIDs() -> [String] { [] }
     func browserTabCurrentURL(_ tab: TabModel) -> String { "" }
     func isStandInPane(_ paneID: PaneID) -> Bool { false }

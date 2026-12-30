@@ -16,6 +16,11 @@ use super::store::{state_delete, state_upsert};
 
 /// `sidebar.*`, `extra.state.sidebar` and the sidebar change resources.
 pub const CAPABILITY: &str = "sidebar-doc-v1";
+/// A machine section's list may hold other machines' loose workspaces
+/// (`takes_workspace` in cmux-layout-reducer), so `sidebar.move` puts a remote
+/// workspace among this machine's rows. A daemon without it refuses the move
+/// with `cross_machine`.
+pub const MIXED_MACHINES_CAPABILITY: &str = "sidebar-doc-mixed-machines-v1";
 /// The section patch field that preserves an explicit Remove Remote Group
 /// choice when false `host_group` values are omitted on the wire.
 pub const HOST_GROUP_OPTOUT_CAPABILITY: &str = "sidebar-host-group-opt-out-v1";
@@ -114,6 +119,23 @@ pub(crate) fn with_doc<T>(
     connection: &Connection,
     read: impl FnOnce(&Doc) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
+    let mut read = Some(read);
+    let mut out = None;
+    with_doc_dyn(connection, &mut |doc| {
+        let Some(read) = read.take() else {
+            anyhow::bail!("sidebar_doc_store with_doc ran twice");
+        };
+        out = Some(read(doc)?);
+        Ok(())
+    })?;
+    out.ok_or_else(|| anyhow::anyhow!("sidebar_doc_store with_doc did not run"))
+}
+
+#[inline(never)]
+fn with_doc_dyn(
+    connection: &Connection,
+    read: &mut dyn FnMut(&Doc) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
     let key = cache_key(connection)?;
     {
         let slot = lock();
@@ -190,6 +212,23 @@ pub(crate) fn with_doc_mut<T>(
     connection: &Connection,
     work: impl FnOnce(&mut Doc) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
+    let mut work = Some(work);
+    let mut out = None;
+    with_doc_mut_dyn(connection, &mut |doc| {
+        let Some(work) = work.take() else {
+            anyhow::bail!("sidebar_doc_store with_doc_mut ran twice");
+        };
+        out = Some(work(doc)?);
+        Ok(())
+    })?;
+    out.ok_or_else(|| anyhow::anyhow!("sidebar_doc_store with_doc_mut did not run"))
+}
+
+#[inline(never)]
+fn with_doc_mut_dyn(
+    connection: &Connection,
+    work: &mut dyn FnMut(&mut Doc) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
     let key = cache_key(connection)?;
     let (nested, cached) = {
         let mut slot = lock();

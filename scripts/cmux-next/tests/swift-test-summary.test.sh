@@ -136,6 +136,30 @@ run green 0
 [[ "$status" == 0 ]] || fail "a green run exited $status" "$out"
 [[ "$out" != *"::error"* ]] || fail "a green run printed an error" "$out"
 
+[[ "$summary" != *"did not run"* ]] || fail "a run whose every suite ran says one did not" "$summary"
+
+# A suite its own trait skipped ran nothing, though Swift Testing counts it as passed: the notice and the step
+# summary name and count it, and the run stays green (a display the host lacks is no red).
+cat > "$TMP/notrun.out" <<'EOF'
+◇ Test run started.
+➜ Suite WindowFrameTests skipped: "needs a display (cmux-ci run --display)"
+➜ Test aFrame() skipped: "needs a display (cmux-ci run --display)"
+➜ Suite "Live service" skipped.
+➜ Test aCall() skipped.
+◇ Suite RowTests started.
+◇ Test aRow() started.
+✔ Test aRow() passed after 0.001 seconds.
+✔ Suite RowTests passed after 0.001 seconds.
+✔ Test run with 3 tests in 3 suites passed after 0.002 seconds.
+EOF
+run notrun 0
+[[ "$status" == 0 ]] || fail "a run with skipped suites exited $status" "$out"
+grep -q '^::notice title=cmux-next swift suites not run::2 Swift suites did not run (1 needs a display): WindowFrameTests; "Live service"$' \
+  < <(printf '%s\n' "$out") || fail "no notice names the suites that did not run" "$out"
+[[ "$summary" == *"### 2 Swift suites did not run (1 needs a display)"* ]] || fail "the step summary does not count the suites that did not run" "$summary"
+[[ "$summary" == *'- `WindowFrameTests`: needs a display (cmux-ci run --display)'* ]] || fail "the step summary does not say why a suite did not run" "$summary"
+[[ "$summary" != *RowTests* ]] || fail "the step summary names a suite that ran" "$summary"
+
 # A red run with its summary: keeps the exit status, names each red test once
 # with its first issue's location, in one ::error line and the step summary.
 cat > "$TMP/red.out" <<'EOF'

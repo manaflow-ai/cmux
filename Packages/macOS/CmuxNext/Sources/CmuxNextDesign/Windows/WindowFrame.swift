@@ -181,7 +181,7 @@ public nonisolated struct WindowFrame: Sendable {
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
             guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bytesPerRow: width * 4, space: Self.deviceRGBColorSpace,
                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
             context.interpolationQuality = .low
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
@@ -196,6 +196,7 @@ public nonisolated struct WindowFrame: Sendable {
 
     /// The share of pixels outside `excluded` (or only those `within` it) whose color differs by more than a small step.
     /// A channel step that counts a pixel changed: 24 missed a background in another dark color (13 apart).
+    private nonisolated static let deviceRGBColorSpace = CGColorSpaceCreateDeviceRGB()
     static let channelStep = 8
 
     func difference(from b: WindowFrame, excluding excluded: CGRect? = nil, within: CGRect? = nil) -> Double {
@@ -271,7 +272,7 @@ public nonisolated struct WindowFrame: Sendable {
         let data = Data(pixels) as CFData
         guard let provider = CGDataProvider(data: data) else { return nil }
         return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
-                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                       space: Self.deviceRGBColorSpace, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 
@@ -289,7 +290,7 @@ public nonisolated struct WindowFrame: Sendable {
         let cell = Double(first.width + gap) * factor
         guard let context = CGContext(data: nil, width: Int((Double(full) * factor).rounded(.up)), height: max(1, Int((Double(first.height) * factor).rounded(.up))),
                                       bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                                      space: Self.deviceRGBColorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return }
         context.interpolationQuality = .medium
         for (index, frame) in frames.enumerated() {

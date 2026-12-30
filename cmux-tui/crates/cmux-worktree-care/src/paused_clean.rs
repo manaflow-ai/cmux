@@ -56,7 +56,9 @@ impl Default for Options {
 }
 
 fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -109,13 +111,13 @@ fn measure(path: &Path, walk: &mut Walk) -> (u64, u64) {
     let mut stack = vec![path.to_path_buf()];
     while let Some(p) = stack.pop() {
         let Ok(meta) = std::fs::symlink_metadata(&p) else { continue };
-        walk.entries += 1;
+        walk.entries = walk.entries.saturating_add(1);
         if walk.entries > walk.max {
             walk.stopped = true;
             break;
         }
         if let Some(ms) = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()) {
-            newest = newest.max(ms.as_millis() as u64);
+            newest = newest.max(u64::try_from(ms.as_millis()).unwrap_or(u64::MAX));
         }
         if meta.is_dir() {
             if let Ok(rd) = std::fs::read_dir(&p) {
@@ -170,7 +172,7 @@ fn build_output_candidates(root: &Path, walk: &mut Walk) -> (Vec<String>, u64) {
     while let Some((dir, rel)) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         for e in rd.flatten() {
-            walk.entries += 1;
+            walk.entries = walk.entries.saturating_add(1);
             if walk.entries > walk.max {
                 walk.stopped = true;
                 return (found, other_bytes);
@@ -245,7 +247,7 @@ pub fn plan(root: &Path, options: &Options) -> Plan {
             }
         }
     };
-    let deadline = Instant::now() + crate::inventory::DATA_WALK;
+    let deadline = crate::inventory_fs::deadline_after(crate::inventory::DATA_WALK);
     for c in &candidates {
         let (bytes, _) = measure(&root.join(c), &mut walk);
         checkout_bytes = checkout_bytes.saturating_add(bytes);

@@ -1,4 +1,5 @@
-public import Foundation
+public import CmuxNextCompat
+public import Foundation; public import CmuxNextWakeups
 
 /// A person's new WebKit tab starts its first navigation in the key's own turn.
 ///

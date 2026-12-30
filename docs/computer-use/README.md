@@ -108,14 +108,20 @@ DEV build, the daemon's own worker everywhere else (each answered by
 `{"type":"session","id","result"|"error"}`).
 
 - Stop: the engine marks the session stopped (`crate::stop`). Its running call
-  ends at its next checkpoint (between batch steps, between paced keys, between
-  settle captures) and every later call returns the tool error
+  ends at its next checkpoint (between two typed characters, two movements of a
+  drag, batch steps or settle captures, and in a wait), with no key or button
+  left down, and every later call returns the tool error
   `stopped_by_person` with this text, which the agent sees as is: "The person
   stopped this agent's Computer Use from the cmux menu bar. Do not retry or work
   around it; tell the person what you were doing and ask whether to continue."
   The cursor shows a red Stopped chip, then hides. The agent's terminal or chat
   keeps running; other agents are unaffected. The stop lives in memory (a
   restarted worker forgets it).
+- Stop for every agent (Stop Computer Use, turning Computer Use off,
+  `revoke_sessions`): every running call ends at the same checkpoints, listed
+  agent or not, and all grants end. No agent stays stopped by it: a later call
+  needs a new approval. On Linux and Windows a text or a drag already being
+  sent is finished first.
 - Resume (the verified app only): the session's calls run again.
 - Show Cursor: rings the agent's cursor where it is, or where it last was
   (the Rust worker shows its kite there for 4 s).

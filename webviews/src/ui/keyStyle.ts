@@ -134,13 +134,27 @@ function parseStroke(text: string): Stroke | null {
   return parsed;
 }
 
-const modMask = (mods: readonly KeyMod[]) => mods.reduce((mask, mod) => mask | (MOD_BITS[mod] ?? 0), 0);
+function modMask(mods: readonly KeyMod[]): number {
+  let mask = 0;
+  for (let i = 0; i < mods.length; i += 1) mask |= MOD_BITS[mods[i]!] ?? 0;
+  return mask;
+}
 const isLetter = (char: string) => char.toLowerCase() !== char.toUpperCase();
 /// One printable ASCII character: what a binding can name.
-const isAsciiChar = (char: string) => /^[\x21-\x7e]$/.test(char);
+function isAsciiChar(char: string): boolean {
+  if (char.length !== 1) return false;
+  const code = char.charCodeAt(0);
+  return code >= 0x21 && code <= 0x7e;
+}
 
 function namedKey(event: KeyEvent): string | undefined {
   return NAMED_BY_DOM[event.key.toLowerCase()] ?? NAMED_BY_DOM[event.code.toLowerCase()];
+}
+
+function digitFromCode(code: string): string | undefined {
+  if (code.length !== 6 || !code.startsWith("Digit")) return undefined;
+  const ch = code.charCodeAt(5);
+  return ch >= 48 && ch <= 57 ? code[5] : undefined;
 }
 
 function followLayoutMatches(stroke: Stroke, event: KeyEvent, mods: number): boolean {
@@ -148,7 +162,7 @@ function followLayoutMatches(stroke: Stroke, event: KeyEvent, mods: number): boo
     // The character the layout types (today's behavior).
     if (event.key === stroke.key) return true;
     // A digit-row key also counts as its digit (AZERTY's & key is 1).
-    const digit = /^Digit(\d)$/.exec(event.code)?.[1];
+    const digit = digitFromCode(event.code);
     if (digit !== undefined && digit === stroke.key) return true;
     // A dead key, or one that types a non-ASCII character, counts as its US position (QWERTZ's ü is [).
     if ((event.key === "Dead" || !isAsciiChar(event.key)) && QWERTY_BY_CODE.get(event.code) === stroke.key) return true;
@@ -208,26 +222,44 @@ export type ListKeys = {
   reset(): void;
 };
 
+const EMPTY_ROWS: readonly Row[] = [];
+
 export function createListKeys(style: KeyStyle, layout: ShortcutLayout): ListKeys {
-  const rows = STYLES[style] ?? [];
-  let pending: readonly Row[] = [];
+  const rows = STYLES[style] ?? EMPTY_ROWS;
+  const inTextRows: Row[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (row.inText === true) inTextRows.push(row);
+  }
+  let pending: readonly Row[] = EMPTY_ROWS;
   return {
     feed(event, inText) {
-      const live = inText ? rows.filter((row) => row.inText === true) : rows;
+      const live = inText ? inTextRows : rows;
       const started = pending;
-      pending = [];
+      pending = EMPTY_ROWS;
       // The second key of a sequence; any other key drops the first and is read on its own.
-      const second = started.find((row) => live.includes(row) && strokeMatches(layout, row.keys[1]!, event));
-      if (second) return second.command;
-      const single = live.find((row) => row.keys.length === 1 && strokeMatches(layout, row.keys[0]!, event));
-      if (single) return single.command;
-      const firsts = live.filter((row) => row.keys.length === 2 && strokeMatches(layout, row.keys[0]!, event));
-      if (firsts.length === 0) return "pass";
+      for (let i = 0; i < started.length; i += 1) {
+        const row = started[i]!;
+        if ((!inText || row.inText === true) && strokeMatches(layout, row.keys[1]!, event)) return row.command;
+      }
+      for (let i = 0; i < live.length; i += 1) {
+        const row = live[i]!;
+        if (row.keys.length === 1 && strokeMatches(layout, row.keys[0]!, event)) return row.command;
+      }
+      let firsts: Row[] | undefined;
+      for (let i = 0; i < live.length; i += 1) {
+        const row = live[i]!;
+        if (row.keys.length === 2 && strokeMatches(layout, row.keys[0]!, event)) {
+          if (!firsts) firsts = [row];
+          else firsts.push(row);
+        }
+      }
+      if (!firsts) return "pass";
       pending = firsts;
       return "pending";
     },
     reset() {
-      pending = [];
+      pending = EMPTY_ROWS;
     },
   };
 }
@@ -259,31 +291,55 @@ export const DEFAULT_KEY_STYLE_SETTINGS: KeyStyleSettings = { keyStyle: "standar
 /// Reads both from a flat map by dotted key (the host's `display` event, chatDisplay.ts); a value
 /// this page does not know keeps the default.
 export function readKeyStyleSettings(values: unknown): KeyStyleSettings {
-  const raw = (values && typeof values === "object" ? values : {}) as Record<string, unknown>;
+  if (!values || typeof values !== "object") return DEFAULT_KEY_STYLE_SETTINGS;
+  const raw = values as Record<string, unknown>;
   const style = raw[KEY_STYLE_KEY];
   const layout = raw[SHORTCUT_LAYOUT_KEY];
-  return {
-    keyStyle: KEY_STYLES.includes(style as KeyStyle) ? (style as KeyStyle) : DEFAULT_KEY_STYLE_SETTINGS.keyStyle,
-    shortcutLayout: SHORTCUT_LAYOUTS.includes(layout as ShortcutLayout)
-      ? (layout as ShortcutLayout)
-      : DEFAULT_KEY_STYLE_SETTINGS.shortcutLayout,
-  };
+  const keyStyle: KeyStyle =
+    style === "standard" || style === "vim" || style === "emacs" ? style : DEFAULT_KEY_STYLE_SETTINGS.keyStyle;
+  const shortcutLayout: ShortcutLayout =
+    layout === "followLayout" || layout === "qwertyPositions" ? layout : DEFAULT_KEY_STYLE_SETTINGS.shortcutLayout;
+  if (
+    keyStyle === DEFAULT_KEY_STYLE_SETTINGS.keyStyle &&
+    shortcutLayout === DEFAULT_KEY_STYLE_SETTINGS.shortcutLayout
+  ) {
+    return DEFAULT_KEY_STYLE_SETTINGS;
+  }
+  return { keyStyle, shortcutLayout };
 }
 
 let current = DEFAULT_KEY_STYLE_SETTINGS;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 
 /// The host's values (the `display` event's map): every list on the page follows at once.
 export function configureKeyStyle(values: unknown): void {
   const next = readKeyStyleSettings(values);
   if (next.keyStyle === current.keyStyle && next.shortcutLayout === current.shortcutLayout) return;
   current = next;
-  for (const listener of listeners) listener();
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
 }
 
 export function subscribeKeyStyle(listener: () => void): () => void {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 export function keyStyleSnapshot(): KeyStyleSettings {

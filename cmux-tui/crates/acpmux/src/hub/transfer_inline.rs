@@ -13,6 +13,7 @@
 
 use super::PageSource;
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 use futures::future::BoxFuture;
 use std::collections::HashMap;
 
@@ -36,7 +37,7 @@ impl Hub {
             .flatten()
             .filter_map(|f| Some((f["path"].as_str()?, f["size"].as_u64()?)))
             .collect();
-        files.sort_by_key(|(_, size)| *size);
+        files.sort_by_key_erased(|(_, size)| *size);
         let (mut left, mut pages) = (budget, Vec::new());
         for (path, size) in files {
             if size > left {

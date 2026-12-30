@@ -23,9 +23,11 @@ use cmux_json::JsonSet as _;
 mod background;
 pub(crate) mod broker_cache;
 mod catalog;
+mod end_work;
 mod message_phases;
 mod provider;
 pub use background::{END_WAKES, OUTPUT_TAIL, TERMINATE};
+pub use end_work::{END_TERMINALS, END_TURNS};
 mod usage_limits;
 #[cfg(all(test, acpmux_tests_rest))]
 mod usage_limits_tests;
@@ -51,6 +53,7 @@ pub struct Translator {
     inner: cmux_codex_acp::Translator,
     broker_cache: Option<String>,
     background: Mutex<background::Background>,
+    end_work: Mutex<end_work::EndWork>,
     catalog: Mutex<catalog::Catalog>,
     message_phases: Mutex<message_phases::MessagePhases>,
     provider: Mutex<provider::ProviderPin>,
@@ -236,6 +239,21 @@ impl Translator {
         self.background.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn end_work(&self) -> std::sync::MutexGuard<'_, end_work::EndWork> {
+        self.end_work.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `out` as it is sent: every line for the app-server passes here last.
+    fn noted(&self, out: Vec<Out>) -> Vec<Out> {
+        let mut end_work = self.end_work();
+        for item in &out {
+            if let Out::Server(line) = item {
+                end_work.sending(line);
+            }
+        }
+        out
+    }
+
     /// The first lines for the app-server.
     pub fn start(&self) -> Vec<Out> {
         let start = self.inner.start();
@@ -262,7 +280,8 @@ impl Translator {
                 }
             }
         }
-        self.provider().outgoing(out)
+        let out = self.provider().outgoing(out);
+        self.noted(out)
     }
 
     /// One message from the hub.
@@ -306,6 +325,10 @@ impl Translator {
         msg: &Value,
         #[cfg(unix)] read: impl FnOnce() -> anyhow::Result<Option<AccessFile>>,
     ) -> Vec<Out> {
+        // Ending the chat's work waits for no sign-in, as a cancellation does.
+        if let Some(out) = self.end_work().request(msg) {
+            return out;
+        }
         #[cfg(unix)]
         {
             let mut auth = self.auth.lock().unwrap_or_else(|e| e.into_inner());
@@ -386,10 +409,17 @@ impl Translator {
 
     /// One line from the app-server.
     pub fn from_server(&self, raw: &Value) -> Vec<Out> {
-        if let Some(out) = self.provider().answer(raw) {
+        let answered = self.provider().answer(raw);
+        if let Some(out) = answered {
+            return self.noted(out);
+        }
+        let answered = self.end_work().response(raw);
+        if let Some(out) = answered {
             return out;
         }
-        let out = self.translate_server_line(raw);
+        let ending = self.end_work().observe(raw);
+        let mut out = self.translate_server_line(raw);
+        out.extend(ending);
         self.outgoing(out)
     }
 
@@ -648,6 +678,7 @@ pub(crate) fn translator_with_broker_cache(
         }),
         broker_cache,
         background: Mutex::default(),
+        end_work: Mutex::default(),
         catalog: Mutex::default(),
         message_phases: Mutex::default(),
         provider: Mutex::default(),
@@ -702,63 +733,7 @@ pub fn tap_kind(raw: &Value) -> Option<String> {
     }
 }
 
-/// The copy of an app-server line the session log keeps: [`redact`]ed, and a resumed or read
-/// thread's history (`result.thread.turns`) left out as its count (`turnsOmitted`). A
-/// `thread/resume` answer holds the whole thread, up to 1.6 MB a line, and the same history is
-/// logged as the resume's replayed updates: a long Codex chat's log grew by it on every resume,
-/// and every read back over the log's raw lines walked those bytes.
-pub fn logged(raw: &Value) -> Value {
-    let turns = raw.pointer("/result/thread/turns").and_then(Value::as_array).map_or(0, Vec::len);
-    if turns == 0 {
-        return redact(raw);
-    }
-    let mut stub = raw.clone();
-    if let Some(thread) = stub.pointer_mut("/result/thread").and_then(Value::as_object_mut) {
-        thread.remove("turns");
-        thread.insert("turnsOmitted".into(), Value::from(turns));
-    }
-    redact(&stub)
-}
-
-/// Redact credentials before a Codex wire value reaches the session log or
-/// viewer. The original value is still sent to Codex; only the tap copy is
-/// scrubbed. This covers both JSON field spellings and JWT-shaped strings.
-pub fn redact(raw: &Value) -> Value {
-    match raw {
-        Value::Object(object) => Value::Object(
-            object
-                .iter()
-                .map(|(key, value)| {
-                    let lower = key.to_ascii_lowercase();
-                    let secret = matches!(
-                        lower.as_str(),
-                        "accesstoken"
-                            | "refreshtoken"
-                            | "idtoken"
-                            | "authorization"
-                            | "apikey"
-                            | "api_key"
-                            | "clientsecret"
-                            | "client_secret"
-                    );
-                    (
-                        key.clone(),
-                        if secret { Value::String("[REDACTED]".into()) } else { redact(value) },
-                    )
-                })
-                .collect(),
-        ),
-        Value::Array(values) => Value::Array(values.iter().map(redact).collect()),
-        Value::String(value)
-            if value.starts_with("eyJ")
-                && value.split('.').all(|part| !part.is_empty())
-                && value.matches('.').count() == 2 =>
-        {
-            Value::String("[REDACTED]".into())
-        }
-        other => other.clone(),
-    }
-}
+pub use acpmux_store::codex_logged::{logged, redact};
 
 /// The session-log kind of a line written to the app-server.
 pub const STDIN_KIND: &str = "codex.stdin";

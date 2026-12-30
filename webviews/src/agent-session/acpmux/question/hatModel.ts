@@ -40,15 +40,21 @@ import { hasPreviews, isPending, recommendedLabel, type AgentQuestion } from "./
 /// The rulebook's tags for an ask only a person can answer, plus a check-in (a yes-or-no "still
 /// want this?"). A question's header chip that names one counts as its tag.
 export type HatTag = "taste" | "irreversible" | "outward" | "physical" | "check-in" | "for you";
-const TAGS: readonly HatTag[] = ["taste", "irreversible", "outward", "physical", "check-in", "for you"];
+const TAG_SET: ReadonlySet<string> = new Set<HatTag>([
+  "taste",
+  "irreversible",
+  "outward",
+  "physical",
+  "check-in",
+  "for you",
+]);
+const BRACKET_TRIM_RE = /^\[|\]$/g;
+const CHECK_IN_RE = /^check\s+in$/;
 
 export const hatTag = (text: string | undefined): HatTag | undefined => {
-  const word = text
-    ?.trim()
-    .toLowerCase()
-    .replace(/^\[|\]$/g, "")
-    .replace(/^check\s+in$/, "check-in");
-  return TAGS.find((tag) => tag === word);
+  if (!text) return undefined;
+  const word = text.trim().toLowerCase().replace(BRACKET_TRIM_RE, "").replace(CHECK_IN_RE, "check-in");
+  return TAG_SET.has(word) ? (word as HatTag) : undefined;
 };
 
 /// One answer the hat draws as a button. `key` names the pane's own words for an answer the
@@ -109,11 +115,12 @@ function ownQuestion(permission: AcpmuxPermission | undefined, onCard = false): 
   // the hat has nowhere to point it before then.
   const answers = onCard ? [] : oneClickAnswers(question);
   if (!onCard && answers.length === 0) return undefined;
+  const tag = hatTag(first.header);
   return {
     id: permission.permissionId,
     source: "own",
     sessionId: question.source.session,
-    ...(hatTag(first.header) ? { tag: hatTag(first.header) } : {}),
+    ...(tag ? { tag } : {}),
     prompt: first.prompt,
     ...(more > 0 ? { detail: question.items[1]!.prompt } : {}),
     answers: onCard ? [] : answers,
@@ -159,12 +166,13 @@ export function messagesNextStep(rows: readonly AcpmuxRow[]): AcpmuxRow | undefi
 function nextStepQuestion(row: AcpmuxRow | undefined, owner: string): HatQuestion | undefined {
   const ask = row?.nextStep?.ask;
   if (!row || !ask) return undefined;
+  const tag = hatTag(ask.tag);
   return {
     id: `next:${row.id}`,
     sessionId: owner,
     answerKey: askKey(row),
     source: "nextStep",
-    ...(hatTag(ask.tag) ? { tag: hatTag(ask.tag) } : {}),
+    ...(tag ? { tag } : {}),
     prompt: ask.question,
     ...(ask.detail ? { detail: ask.detail } : {}),
     answers: ask.options.map((option) => ({
@@ -196,13 +204,33 @@ function childQuestions(
       const session = index.get(id);
       return Boolean(session?.startedBy || session?.spawnedBy);
     };
-    const theirs = asks.filter((ask) => started(ask.sessionId));
-    const asking = needsYouItems({ sessions, asks: theirs }).filter((item) => started(item.sessionId));
+    const theirs: WatchedAsk[] = [];
+    for (let i = 0; i < asks.length; i += 1) {
+      const ask = asks[i]!;
+      if (started(ask.sessionId)) theirs.push(ask);
+    }
+    const rawAsking = needsYouItems({ sessions, asks: theirs });
+    const asking: NeedsYouItem[] = [];
+    for (let i = 0; i < rawAsking.length; i += 1) {
+      const item = rawAsking[i]!;
+      if (started(item.sessionId)) asking.push(item);
+    }
     items = pillAsks(asking, sessions, sessionId);
   } else {
-    const started = sessions.filter((session) => session.startedBy || session.spawnedBy);
-    const ids = new Set(started.map((session) => session.sessionId));
-    const theirs = asks.filter((ask) => ids.has(ask.sessionId));
+    const started: AcpmuxSessionEntry[] = [];
+    const ids = new Set<string>();
+    for (let i = 0; i < sessions.length; i += 1) {
+      const session = sessions[i]!;
+      if (session.startedBy || session.spawnedBy) {
+        started.push(session);
+        ids.add(session.sessionId);
+      }
+    }
+    const theirs: WatchedAsk[] = [];
+    for (let i = 0; i < asks.length; i += 1) {
+      const ask = asks[i]!;
+      if (ids.has(ask.sessionId)) theirs.push(ask);
+    }
     items = pillAsks(needsYouItems({ sessions: started, asks: theirs }), sessions, sessionId);
   }
   const out: HatQuestion[] = [];
@@ -271,19 +299,31 @@ export function hatQuestions(input: HatQuestionInput): HatQuestion[] {
   // (subagents asking side by side), oldest first, so each can be stepped to and answered.
   const own = ownQuestion(input.permission, true);
   if (own) out.push(own);
-  const seen = new Set(own ? [own.id] : []);
-  for (const queued of input.queued ?? []) {
-    const more = seen.has(queued.permissionId) ? undefined : ownQuestion(queued);
-    if (more) out.push(more);
-    seen.add(queued.permissionId);
-  }
-  if (input.sessionId)
-    for (const watched of input.asks) {
-      if (watched.sessionId !== input.sessionId || seen.has(watched.permission.permissionId)) continue;
-      const more = ownQuestion(watched.permission);
-      if (more) out.push(more);
-      seen.add(watched.permission.permissionId);
+  const queuedList = input.queued;
+  const hasQueued = Boolean(queuedList && queuedList.length > 0);
+  const hasWatched = Boolean(input.sessionId && input.asks.length > 0);
+  if (hasQueued || hasWatched) {
+    const seen = new Set<string>();
+    if (own) seen.add(own.id);
+    if (queuedList) {
+      for (let i = 0; i < queuedList.length; i += 1) {
+        const queued = queuedList[i]!;
+        if (seen.has(queued.permissionId)) continue;
+        seen.add(queued.permissionId);
+        const more = ownQuestion(queued);
+        if (more) out.push(more);
+      }
     }
+    if (input.sessionId) {
+      for (let i = 0; i < input.asks.length; i += 1) {
+        const watched = input.asks[i]!;
+        if (watched.sessionId !== input.sessionId || seen.has(watched.permission.permissionId)) continue;
+        seen.add(watched.permission.permissionId);
+        const more = ownQuestion(watched.permission);
+        if (more) out.push(more);
+      }
+    }
+  }
   // In Transcript view, a turn's wrap-up or tagged ask already draws as a NextStepCard in the
   // transcript (and pins above the composer in PendingAsks once another turn follows), so the hat
   // never draws a duplicate band for it. Only Messages view, which draws no NextStepCard, reads a
@@ -319,29 +359,36 @@ export function keepShown(
 /// Whether two lists draw the same: the pane keeps the older list while this holds, so a streamed
 /// chunk (which shapes the rows anew) never redraws the hat.
 export function sameHatQuestions(a: readonly HatQuestion[], b: readonly HatQuestion[]): boolean {
-  return (
-    a.length === b.length &&
-    a.every((question, index) => {
-      const other = b[index]!;
-      return (
-        question.id === other.id &&
-        question.prompt === other.prompt &&
-        question.detail === other.detail &&
-        question.tag === other.tag &&
-        question.who === other.who &&
-        question.about === other.about &&
-        question.question?.id === other.question?.id &&
-        question.typed === other.typed &&
-        question.onCard === other.onCard &&
-        question.permission === other.permission &&
-        question.answers.length === other.answers.length &&
-        question.answers.every(
-          (answer, at) =>
-            answer.id === other.answers[at]!.id &&
-            answer.label === other.answers[at]!.label &&
-            answer.recommended === other.answers[at]!.recommended,
-        )
-      );
-    })
-  );
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const question = a[i]!;
+    const other = b[i]!;
+    if (
+      question.id !== other.id ||
+      question.prompt !== other.prompt ||
+      question.detail !== other.detail ||
+      question.tag !== other.tag ||
+      question.who !== other.who ||
+      question.about !== other.about ||
+      question.question?.id !== other.question?.id ||
+      question.typed !== other.typed ||
+      question.onCard !== other.onCard ||
+      question.permission !== other.permission ||
+      question.answers.length !== other.answers.length
+    ) {
+      return false;
+    }
+    for (let at = 0; at < question.answers.length; at += 1) {
+      const answer = question.answers[at]!;
+      const otherAnswer = other.answers[at]!;
+      if (
+        answer.id !== otherAnswer.id ||
+        answer.label !== otherAnswer.label ||
+        answer.recommended !== otherAnswer.recommended
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
 }

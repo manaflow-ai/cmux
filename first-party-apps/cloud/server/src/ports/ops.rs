@@ -2,17 +2,21 @@
 //! `cloud.browser.open`.
 
 use super::listener::Listener;
-use super::{Edge, Forward, MAX_LISTENERS};
+use super::question::{PORT_WAIT, Question};
+use super::{Edge, Forward, MAX_LISTENERS, TunnelError};
 use crate::api::{CloudError, ControlPlane, Origin, args, codes};
 use crate::link::Carrier;
 use crate::link::LinkSupervisor;
 use crate::ops::Server;
 use crate::proxy;
 use serde_json::{Map, Value, json};
+use std::sync::Arc;
 
 pub const PORT_LIMIT: &str = "cmux.cloud.port_limit";
 pub const PROXY_REFUSED: &str = "cmux.cloud.proxy_refused";
 pub const LISTEN_FAILED: &str = "cmux.cloud.listen_failed";
+/// The machine answered that it does not carry streams to this port.
+pub const PORT_REFUSED: &str = "cmux.cloud.port_refused";
 
 pub(crate) const LIST: &str = "cloud.port.list";
 pub(crate) const FORWARD: &str = "cloud.port.forward";
@@ -44,7 +48,11 @@ fn scheme_arg(map: &Map<String, Value>) -> Result<&str, CloudError> {
     }
 }
 
+/// `down` also while its listener is open, when the machine refused the last connection: an address
+/// that takes no bytes is not `up`. A port nothing listens on yet stays `up`, with that reason.
 fn record(machine: &str, port: u16, forward: &Forward) -> Value {
+    let trouble = forward.trouble.get();
+    let refused = trouble.as_ref().is_some_and(|why| !why.is_the_port_itself());
     json!({
         "machine": machine,
         "port": port,
@@ -53,8 +61,8 @@ fn record(machine: &str, port: u16, forward: &Forward) -> Value {
         "scheme": &forward.scheme,
         "url": format!("{}://127.0.0.1:{}/", forward.scheme, forward.local_port),
         "generation": forward.generation,
-        "state": if forward.down.is_some() { "down" } else { "up" },
-        "reason": forward.down,
+        "state": if forward.down.is_some() || refused { "down" } else { "up" },
+        "reason": forward.down.clone().or_else(|| trouble.map(|why| why.to_string())),
     })
 }
 
@@ -87,9 +95,11 @@ pub(crate) fn run<C: ControlPlane>(
             let scheme = scheme_arg(map)?;
             let carrier = link(server, &machine, origin, key)?;
             let vm_kind = crate::link::ops::vm_kind(server, &machine, &carrier)?;
+            let in_loop = server.attach().park_link_waits;
             let (edge, links) = server.edge_parts();
             let at = (machine.clone(), port);
-            let forward = ensure(edge, links, &carrier, Slot::Forward(&at), port, scheme)?;
+            let slot = Slot::Forward(&at);
+            let forward = ensure(edge, links, &carrier, slot, port, scheme, in_loop)?;
             let mut answer = record(&machine, port, forward);
             answer["vm_kind"] = json!(vm_kind);
             Ok(answer)
@@ -130,7 +140,8 @@ enum Slot<'a> {
 }
 
 /// The live forward or route in `slot` for `carrier`: the one that exists
-/// when it is up on this link generation, else a new listener.
+/// when it is up on this link generation, else a new listener. `in_loop`: the machine's answer is
+/// not waited for here (crate::ports::question).
 fn ensure<'e>(
     edge: &'e mut Edge,
     links: &LinkSupervisor,
@@ -138,13 +149,39 @@ fn ensure<'e>(
     slot: Slot<'_>,
     port: u16,
     scheme: &str,
+    in_loop: bool,
 ) -> Result<&'e Forward, CloudError> {
     edge.reconcile(links);
+    let known = edge.port_answer.take().filter(|a| a.generation == carrier.generation);
     let current = match &slot {
         Slot::Forward(at) => edge.forwards.get(*at),
         Slot::Proxy(machine) => edge.proxies.get(*machine),
     };
     let live = current.is_some_and(|f| f.down.is_none() && f.generation == carrier.generation);
+    let trouble = current.filter(|_| live).map(|f| f.trouble.clone()).unwrap_or_default();
+    // A new forward, or one whose last connection failed: the machine says now whether it carries it.
+    if matches!(slot, Slot::Forward(_)) && (!live || trouble.get().is_some()) {
+        let question =
+            Question { tunnel: Arc::clone(&edge.tunnel), carrier: carrier.clone(), port };
+        let answer = match known {
+            Some(answer) => answer,
+            None if in_loop => {
+                edge.port_question = Some(question);
+                return Err(CloudError::new(PORT_WAIT, "the machine is asked on a worker"));
+            }
+            None => question.ask(),
+        };
+        trouble.set(answer.trouble.clone());
+        if let Some(why) = answer.trouble.filter(|why| !why.is_the_port_itself()) {
+            return Err(CloudError {
+                retryable: why == TunnelError::Silent,
+                ..CloudError::new(
+                    PORT_REFUSED,
+                    format!("port {port} of machine {} was not forwarded: {why}", carrier.target),
+                )
+            });
+        }
+    }
     if !live {
         if edge.listeners() >= MAX_LISTENERS {
             return Err(CloudError::new(
@@ -166,9 +203,9 @@ fn ensure<'e>(
             }
         };
         let handler = match &slot {
-            Slot::Forward(_) => edge.forward_handler(carrier, "localhost", port),
+            Slot::Forward(_) => edge.forward_handler(carrier, "localhost", port, trouble.clone()),
             Slot::Proxy(_) => proxy::handler(
-                std::sync::Arc::clone(&edge.tunnel),
+                Arc::clone(&edge.tunnel),
                 carrier.clone(),
                 proxy_credential.clone().expect("proxy slots have a credential"),
             ),
@@ -182,6 +219,7 @@ fn ensure<'e>(
             scheme: scheme.to_owned(),
             generation: carrier.generation,
             down: None,
+            trouble,
             proxy_credential,
         };
         // Replacing a record drops (and closes) a down listener, if any.
@@ -224,7 +262,7 @@ fn browser_open<C: ControlPlane>(
     let carrier = link(server, &machine, origin, key)?;
     let incarnation = server.incarnation();
     let (edge, links) = server.edge_parts();
-    let route = ensure(edge, links, &carrier, Slot::Proxy(&machine), port, "http")?;
+    let route = ensure(edge, links, &carrier, Slot::Proxy(&machine), port, "http", false)?;
     let password = route
         .proxy_credential
         .as_deref()

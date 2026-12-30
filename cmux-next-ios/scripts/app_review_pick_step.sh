@@ -13,6 +13,8 @@ set +e
 set -uo pipefail
 family="$1"
 picker="${PICKER:-$(dirname "$0")/app_review_pick_simulator.py}"
+# Best-effort reap of orphaned `cmux review gate *` simulators left by dead/prior runs.
+python3 -I "$picker" --reap-stale >/dev/null 2>&1 || true
 udid="$(python3 -I "$picker" --family "$family" --print-udid)"
 code=$?
 if [ "$code" -eq 0 ]; then

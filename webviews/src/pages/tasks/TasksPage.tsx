@@ -169,12 +169,24 @@ function NewTaskField({ store, strings, request }: { store: TasksStore; strings:
         aria-label={strings.t("create.placeholder")}
         onChange={(event) => setTitle(event.target.value)}
         onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
+          if (
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey ||
+            event.shiftKey
+          ) {
+            return;
+          }
           if (event.key === "Enter") {
             event.preventDefault();
             if (unsentKey) store.retry(unsentKey);
             else if (!busy) setSent(store.createTask(title));
           } else if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
             if (unsentKey) store.discard(unsentKey);
             setSent(undefined);
             setTitle("");
@@ -296,10 +308,14 @@ interface LayoutProps {
 }
 
 function labelsOf(labels: ReadonlyMap<string, Label>, task: Task): Label[] {
-  return (task.labels ?? []).flatMap((id) => {
-    const label = labels.get(id);
-    return label ? [label] : [];
-  });
+  const ids = task.labels;
+  if (!ids || ids.length === 0) return [];
+  const out: Label[] = [];
+  for (let i = 0; i < ids.length; i += 1) {
+    const label = labels.get(ids[i]!);
+    if (label) out.push(label);
+  }
+  return out;
 }
 
 const NO_LABELS: readonly Label[] = Object.freeze([]);
@@ -310,17 +326,31 @@ const rowLabels = new WeakMap<Task, readonly Label[]>();
  * boundary) redraws only when a label it wears changes, not on every label event. Costs the row's
  * own few labels; the cache is keyed by the task object and lets go of it with the task. */
 function labelsFor(labels: ReadonlyMap<string, Label>, task: Task): readonly Label[] {
+  if (!task.labels || task.labels.length === 0) return NO_LABELS;
   const next = labelsOf(labels, task);
   if (!next.length) return NO_LABELS;
   const kept = rowLabels.get(task);
-  if (kept && kept.length === next.length && kept.every((label, index) => label === next[index])) return kept;
+  if (kept && kept.length === next.length) {
+    let same = true;
+    for (let i = 0; i < kept.length; i += 1) {
+      if (kept[i] !== next[i]) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return kept;
+  }
   rowLabels.set(task, next);
   return next;
 }
 
 /** The workflow's few statuses, not the tasks. */
 function statusOf(statuses: readonly Status[], task: Task): Status | undefined {
-  return statuses.find((status) => status.id === task.status);
+  for (let i = 0; i < statuses.length; i += 1) {
+    const status = statuses[i]!;
+    if (status.id === task.status) return status;
+  }
+  return undefined;
 }
 
 /** Right-click on a task: its status choices, then the Assignee choices. */
@@ -799,6 +829,12 @@ function BoardLayout({ store, state, strings }: LayoutProps) {
   const sessions = useMemo(() => sessionsByTask(state.mirror.sessions), [state.mirror.sessions]);
   const { shared, marks, menu } = useRows({ store, state, strings });
   const [target, setTarget] = useState<string | null>(null);
+  useEffect(() => {
+    if (target === null) return;
+    const clear = () => setTarget(null);
+    window.addEventListener("blur", clear);
+    return () => window.removeEventListener("blur", clear);
+  }, [target]);
   const onDrop = (status: string) => (event: DragEvent) => {
     event.preventDefault();
     setTarget(null);
@@ -807,7 +843,7 @@ function BoardLayout({ store, state, strings }: LayoutProps) {
   };
   return (
     <MenuSourceContext value={menu}>
-      <div className="tasks-board">
+      <div className="tasks-board" onDragEnd={() => setTarget(null)}>
         {groups.map(({ status, tasks }) => (
           <section
             key={status.id}

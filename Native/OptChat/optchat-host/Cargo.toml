@@ -5,6 +5,7 @@ edition = "2021"
 description = "OptChat I/O for the MacBook and Mac mini placements: SQLite store, single-writer lock, compactor runner"
 license = "GPL-3.0-or-later"
 publish = false
+autotests = false
 # In the OptChat workspace (optchat-chief's Cargo.lock).
 workspace = "../optchat-chief"
 
@@ -23,3 +24,12 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 
 [dev-dependencies]
 tempfile = "3"
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+# Self-reexecs current_exe() with OPTCHAT_LOCK_CHILD_DIR and calls process::exit / fork.
+[[test]]
+name = "lock"
+path = "tests/lock.rs"

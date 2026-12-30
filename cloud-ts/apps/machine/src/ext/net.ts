@@ -6,7 +6,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { lookup } from "node:dns/promises";
 import { connect, createServer, isIP, type Socket } from "node:net";
-import { homedir, userInfo } from "node:os";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Ext } from "@cloud-ts/protocol";
 import {
@@ -159,7 +159,9 @@ async function authorize(api: MachineApi, b: SshAuthorize): Promise<SshAuthorize
   kept.push(`expiry-time="${expiryTime(expiresAt)}" ${key} ${MARK}${expiresAt}`);
   writeFileSync(s.keysFile, `${kept.join("\n")}\n`, { mode: 0o600 });
   chmodSync(s.keysFile, 0o600);
-  return { user: userInfo().username, port: s.port, hostKey: s.hostKey, expiresAt, mode: s.mode };
+  // The user this process runs as, the only one a private sshd can let in. Not `userInfo().username`: Bun answers $USER
+  // there, which a service or a CI step may carry over from the user that started it.
+  return { user: (await run(["id", "-un"])).trim(), port: s.port, hostKey: s.hostKey, expiresAt, mode: s.mode };
 }
 
 // ---------- tunnels ----------

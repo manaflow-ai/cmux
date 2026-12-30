@@ -15,7 +15,7 @@
 
 #[path = "engine_offer/change_harness.rs"]
 mod change_harness;
-mod common;
+use crate::common;
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
@@ -1455,18 +1455,17 @@ fn the_summary_picker_reads_one_catalog_and_only_probes_an_explicit_agent() {
         }}});
         std::fs::write(dir.join("models.json"), config.to_string()).unwrap();
         std::fs::write(home.path().join("allowed"), "").unwrap();
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
             .args([
                 "--exact",
-                "the_summary_picker_reads_one_catalog_and_only_probes_an_explicit_agent",
+                "engine_offer::the_summary_picker_reads_one_catalog_and_only_probes_an_explicit_agent",
                 "--nocapture",
             ])
             .env("TEST_PI_PICKER_DIR", home.path())
             .env("HOME", home.path())
-            .env_remove("PI_CODING_AGENT_DIR")
-            .status()
-            .unwrap();
-        assert!(status.success());
+            .env_remove("PI_CODING_AGENT_DIR");
+        common::runs_one_test(&mut child);
         return;
     }
     let dir = tempfile::tempdir().unwrap();

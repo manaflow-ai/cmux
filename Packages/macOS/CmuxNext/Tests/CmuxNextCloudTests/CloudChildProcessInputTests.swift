@@ -1,3 +1,4 @@
+@testable import CmuxNextProcessEnvironment
 import Foundation
 import Testing
 @testable import CmuxNextCloud

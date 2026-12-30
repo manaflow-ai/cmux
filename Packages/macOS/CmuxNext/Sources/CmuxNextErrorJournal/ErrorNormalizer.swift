@@ -1,3 +1,4 @@
+import CmuxNextErrorCapture
 import Foundation
 
 /// Turns a message into its template: the stable text that names the same problem
@@ -38,21 +39,23 @@ public struct ErrorNormalizer {
 
     /// Returns the template of `message`.
     public func template(_ message: String) -> String {
+        var copy = message
+        if let fast = copy.withUTF8({ bytes -> String? in
+            guard ErrorRedactorFastPath.isASCII(bytes) else { return nil }
+            return ErrorNormalizerFastPath.templateASCII(message, bytes: bytes, maxBytes: maxBytes)
+        }) {
+            return fast
+        }
+        return templateSlowPath(message)
+    }
+
+    /// Reference `NSRegularExpression` pipeline for non-ASCII inputs (and parity testing).
+    func templateSlowPath(_ message: String) -> String {
         var text = message
         for (rule, replacement) in Self.rules {
             text = rule.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text),
                                                  withTemplate: replacement)
         }
         return text.trimmingCharacters(in: .whitespaces).utf8Prefix(maxBytes)
-    }
-}
-
-extension String {
-    /// The longest prefix of at most `bytes` UTF-8 bytes that ends on a character boundary.
-    func utf8Prefix(_ bytes: Int) -> String {
-        guard utf8.count > bytes else { return self }
-        var end = utf8.index(utf8.startIndex, offsetBy: bytes)
-        while end > utf8.startIndex, String.Index(end, within: self) == nil { end = utf8.index(before: end) }
-        return String(self[..<(String.Index(end, within: self) ?? startIndex)]) + "…"
     }
 }

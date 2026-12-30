@@ -14,8 +14,8 @@ use cmux_sync::presence::Status;
 
 use crate::identity::{self, PrincipalKind};
 use crate::model::{Principal, Space, SpaceKind, Team, Thread, ThreadState};
-use crate::permission::{Capability, Grants};
-use crate::picker::{grants_for, has_rights, score};
+use crate::permission::{Grants, TeamViewer};
+use crate::picker::{PreparedQuery, cmp_ci, has_rights, viewer_owner};
 use crate::presence::Participant;
 use crate::refs::{RefKey, RefKind, RefSource};
 
@@ -127,13 +127,14 @@ fn teams_of<'a>(viewer: &Principal, cx: &NavContext<'a>) -> Vec<&'a Team> {
     cx.teams.iter().filter(|t| t.id == viewer.team_id || t.members.contains(&viewer.id)).collect()
 }
 
-fn readable<'a>(viewer: &Principal, team: &Team, cx: &NavContext<'a>) -> Vec<(&'a Space, Grants)> {
-    cx.spaces
-        .iter()
-        .filter(|s| s.team_id == team.id)
-        .map(|s| (s, grants_for(viewer, team, s, cx.principals)))
-        .filter(|(_, g)| g.has(Capability::Read))
-        .collect()
+fn readable<'a>(
+    viewer: &Principal,
+    owner: Option<&Principal>,
+    team: &Team,
+    cx: &NavContext<'a>,
+) -> Vec<(&'a Space, Grants)> {
+    let tv = TeamViewer::new(viewer, owner, team);
+    cx.spaces.iter().filter_map(|s| tv.grants_if_readable(&team.id, s).map(|g| (s, g))).collect()
 }
 
 /// Per space id: the viewer's unread count and open threads, from one pass over the threads.
@@ -157,30 +158,51 @@ pub fn navigator(viewer: &Principal, cx: &NavContext<'_>) -> Option<Navigator> {
     }
     let teams = teams_of(viewer, cx);
     let current = teams.iter().find(|t| t.id == cx.current_team_id).copied()?;
+    let owner = viewer_owner(viewer, cx.principals);
     let counts = thread_counts(cx);
     let count = |s: &Space| counts.get(s.id.as_str()).copied().unwrap_or_default();
+
+    // Single pass over `cx.spaces` for all member teams' unread counts and the current team's
+    // readable spaces, avoiding O(teams * spaces * principals).
+    let team_viewers: HashMap<&str, TeamViewer<'_>> =
+        teams.iter().map(|&t| (t.id.as_str(), TeamViewer::new(viewer, owner, t))).collect();
+    let mut team_unread: HashMap<&str, u32> = HashMap::with_capacity(teams.len());
+    let mut current_readable: Vec<(&Space, Grants)> = Vec::new();
+    for s in cx.spaces {
+        let Some(tv) = team_viewers.get(s.team_id.as_str()) else { continue };
+        let Some(g) = tv.grants_if_readable(&s.team_id, s) else { continue };
+        let slot = team_unread.entry(s.team_id.as_str()).or_default();
+        *slot = slot.saturating_add(count(s).0);
+        if s.team_id == current.id {
+            current_readable.push((s, g));
+        }
+    }
     let team_rows = teams
         .iter()
         .map(|t| TeamRow {
             id: t.id.clone(),
             name: t.name.clone(),
             current: t.id == current.id,
-            unread: readable(viewer, t, cx).iter().map(|(s, _)| count(s).0).sum(),
+            unread: team_unread.get(t.id.as_str()).copied().unwrap_or(0),
         })
         .collect();
 
     let position: HashMap<&str, usize> =
         current.spaces.iter().enumerate().rev().map(|(i, id)| (id.as_str(), i)).collect();
-    let mut spaces: Vec<((usize, String), &Space, Grants)> = readable(viewer, current, cx)
+    let mut spaces: Vec<(usize, &Space, Grants)> = current_readable
         .into_iter()
         .map(|(s, g)| {
             let order = position.get(s.id.as_str()).copied().unwrap_or(usize::MAX);
-            ((order, s.title.to_lowercase()), s, g)
+            (order, s, g)
         })
         .collect();
-    spaces.sort_by(|(ka, a, _), (kb, b, _)| (ka, &a.id).cmp(&(kb, &b.id)));
+    spaces.sort_by(|(oa, a, _), (ob, b, _)| {
+        oa.cmp(ob).then_with(|| cmp_ci(&a.title, &b.title)).then_with(|| a.id.cmp(&b.id))
+    });
     let bridged: HashSet<&str> =
         cx.principals.iter().filter(|p| p.via.is_some()).map(|p| p.id.as_str()).collect();
+    let mut people_top: Vec<&Participant> = Vec::with_capacity(LIVE_PREVIEW);
+    let mut agents_top: Vec<&Participant> = Vec::with_capacity(LIVE_PREVIEW);
     let space_rows = spaces
         .into_iter()
         .map(|(_, s, grants)| {
@@ -192,25 +214,45 @@ pub fn navigator(viewer: &Principal, cx: &NavContext<'_>) -> Option<Navigator> {
                 Some(m) => m.contains(id),
                 None => s.is_member(id),
             };
-            let (mut people, mut agents) = (Vec::new(), Vec::new());
+            people_top.clear();
+            agents_top.clear();
+            let mut people_live: u32 = 0;
+            let mut agents_live: u32 = 0;
             for h in live {
-                if !is_member(&h.principal_id) || bridged.contains(h.principal_id.as_str()) {
+                if !is_member(&h.principal_id)
+                    || (!bridged.is_empty() && bridged.contains(h.principal_id.as_str()))
+                {
                     continue;
                 }
-                let row = LiveRow {
+                match h.kind {
+                    PrincipalKind::Person => {
+                        people_live = people_live.saturating_add(1);
+                        insert_top_participant(&mut people_top, h, LIVE_PREVIEW);
+                    }
+                    PrincipalKind::Agent => {
+                        agents_live = agents_live.saturating_add(1);
+                        insert_top_participant(&mut agents_top, h, LIVE_PREVIEW);
+                    }
+                }
+            }
+            let people = people_top
+                .iter()
+                .map(|h| LiveRow {
                     principal_id: h.principal_id.clone(),
                     name: h.name.clone(),
                     status: h.status,
                     working: h.working,
-                };
-                match h.kind {
-                    PrincipalKind::Person => people.push(row),
-                    PrincipalKind::Agent => agents.push(row),
-                }
-            }
-            let (people_live, agents_live) = (people.len() as u32, agents.len() as u32);
-            first_by_name(&mut people, LIVE_PREVIEW);
-            first_by_name(&mut agents, LIVE_PREVIEW);
+                })
+                .collect();
+            let agents = agents_top
+                .iter()
+                .map(|h| LiveRow {
+                    principal_id: h.principal_id.clone(),
+                    name: h.name.clone(),
+                    status: h.status,
+                    working: h.working,
+                })
+                .collect();
             let (unread, open) = count(s);
             SpaceRow {
                 id: s.id.clone(),
@@ -229,119 +271,213 @@ pub fn navigator(viewer: &Principal, cx: &NavContext<'_>) -> Option<Navigator> {
     Some(Navigator { teams: team_rows, spaces: space_rows })
 }
 
-/// Keep the first `n` live rows by lowercased name, then id, in that order; each key built once,
-/// and only the kept rows sorted.
-fn first_by_name(rows: &mut Vec<LiveRow>, n: usize) {
-    let mut keyed: Vec<(String, LiveRow)> =
-        rows.drain(..).map(|r| (r.name.to_lowercase(), r)).collect();
-    let by = |(ka, a): &(String, LiveRow), (kb, b): &(String, LiveRow)| {
-        (ka, &a.principal_id).cmp(&(kb, &b.principal_id))
-    };
-    if keyed.len() > n {
-        keyed.select_nth_unstable_by(n, by);
-        keyed.truncate(n);
+#[inline]
+fn cmp_participant(a: &Participant, b: &Participant) -> std::cmp::Ordering {
+    cmp_ci(&a.name, &b.name).then_with(|| a.principal_id.cmp(&b.principal_id))
+}
+
+#[inline]
+fn insert_top_participant<'a>(top: &mut Vec<&'a Participant>, cand: &'a Participant, limit: usize) {
+    if limit == 0 {
+        return;
     }
-    keyed.sort_by(by);
-    rows.extend(keyed.into_iter().map(|(_, r)| r));
+    if top.len() == limit
+        && let Some(&worst) = top.last()
+        && cmp_participant(cand, worst) != std::cmp::Ordering::Less
+    {
+        return;
+    }
+    let pos = top.partition_point(|&existing| {
+        cmp_participant(existing, cand) != std::cmp::Ordering::Greater
+    });
+    if top.len() == limit {
+        top.pop();
+    }
+    top.insert(pos, cand);
 }
 
 /// Search the current team for `query`: people, agents, threads, RFDs, sessions and spaces, each
 /// through the viewer's read permission; best match first, at most [`SEARCH_LIMIT`].
+#[inline]
+fn trimmed_plain_ref_id(id: &str) -> Option<&str> {
+    let trimmed = id.trim();
+    (!trimmed.is_empty() && !trimmed.chars().any(char::is_control)).then_some(trimmed)
+}
+
+enum RawHitDetail<'a> {
+    None,
+    AgentOwner(Option<&'a str>),
+    SpaceTitle(&'a str),
+    RfdKey(&'a RefKey),
+}
+
+struct RawHit<'a> {
+    score: u8,
+    kind: HitKind,
+    label: &'a str,
+    id: &'a str,
+    detail: RawHitDetail<'a>,
+}
+
+#[inline]
+fn cmp_raw_hit(a: &RawHit<'_>, b: &RawHit<'_>) -> std::cmp::Ordering {
+    (a.score, a.kind)
+        .cmp(&(b.score, b.kind))
+        .then_with(|| cmp_ci(a.label, b.label))
+        .then_with(|| a.id.cmp(b.id))
+}
+
 pub fn search(viewer: &Principal, query: &str, cx: &NavContext<'_>) -> Vec<Hit> {
-    if !has_rights(viewer) || query.trim().trim_start_matches('@').is_empty() {
+    let pq = PreparedQuery::new(query);
+    if !has_rights(viewer) || pq.is_empty() {
         return Vec::new();
     }
     let Some(team) = teams_of(viewer, cx).into_iter().find(|t| t.id == cx.current_team_id) else {
         return Vec::new();
     };
-    let spaces = readable(viewer, team, cx);
+    let owner = viewer_owner(viewer, cx.principals);
+    let spaces = readable(viewer, owner, team, cx);
     let by_space: HashMap<&str, &Space> = spaces.iter().map(|(s, _)| (s.id.as_str(), *s)).collect();
     let space_of = |id: &str| by_space.get(id).copied();
-    let by_id: BTreeMap<&str, &Principal> =
-        cx.principals.iter().map(|p| (p.id.as_str(), p)).collect();
-    let mut hits: Vec<(u8, Hit)> = Vec::new();
+    let mut raw_hits: Vec<RawHit<'_>> = Vec::with_capacity(SEARCH_LIMIT.saturating_mul(2));
 
     for p in cx.principals {
         if p.team_id != team.id || p.via.is_some() || identity::validate(p).is_err() {
             continue;
         }
-        let Some(sc) = score(query, &[&p.handle, &p.display_name]) else { continue };
+        let Some(sc) = pq.score_fields(&[&p.handle, &p.display_name]) else { continue };
         let (kind, detail) = match p.kind {
-            PrincipalKind::Person => (HitKind::Person, None),
-            PrincipalKind::Agent => (
-                HitKind::Agent,
-                p.owner_person_id.as_deref().map(|o| {
-                    by_id.get(o).map_or_else(|| o.to_owned(), |op| op.display_name.clone())
-                }),
-            ),
+            PrincipalKind::Person => (HitKind::Person, RawHitDetail::None),
+            PrincipalKind::Agent => {
+                (HitKind::Agent, RawHitDetail::AgentOwner(p.owner_person_id.as_deref()))
+            }
         };
-        hits.push((
-            sc,
-            Hit { kind, label: p.display_name.clone(), id: p.id.clone(), open: None, detail },
-        ));
+        raw_hits.push(RawHit { score: sc, kind, label: &p.display_name, id: &p.id, detail });
     }
     for t in cx.threads {
         let Some(s) = space_of(&t.space_id) else { continue };
-        let Some(sc) = score(query, &[&t.subject]) else { continue };
-        let Ok(key) = RefKey::new(RefKind::Thread, RefSource::Cmux, &t.id) else { continue };
-        hits.push((
-            sc,
-            Hit {
-                kind: HitKind::Thread,
-                label: t.subject.clone(),
-                id: key.id.clone(),
-                open: Some(key),
-                detail: Some(s.title.clone()),
-            },
-        ));
+        let Some(sc) = pq.score_fields(&[&t.subject]) else { continue };
+        let Some(id) = trimmed_plain_ref_id(&t.id) else { continue };
+        raw_hits.push(RawHit {
+            score: sc,
+            kind: HitKind::Thread,
+            label: &t.subject,
+            id,
+            detail: RawHitDetail::SpaceTitle(&s.title),
+        });
     }
+    let mut rfd_label = String::with_capacity(16);
     for (key, title) in cx.rfds.iter().filter(|(k, _)| k.kind == RefKind::Rfd) {
-        let label = format!("RFD {}", key.id);
-        let Some(sc) = score(query, &[title, &label, &key.id]) else { continue };
-        hits.push((
-            sc,
-            Hit {
-                kind: HitKind::Rfd,
-                label: title.clone(),
-                id: key.id.clone(),
-                open: Some(key.clone()),
-                detail: Some(label),
-            },
-        ));
+        rfd_label.clear();
+        rfd_label.push_str("RFD ");
+        rfd_label.push_str(&key.id);
+        let Some(sc) = pq.score_fields(&[title, &rfd_label, &key.id]) else { continue };
+        raw_hits.push(RawHit {
+            score: sc,
+            kind: HitKind::Rfd,
+            label: title,
+            id: &key.id,
+            detail: RawHitDetail::RfdKey(key),
+        });
     }
     for e in cx.sessions {
         let Some(s) = space_of(&e.space_id) else { continue };
-        let Some(sc) = score(query, &[&e.title, &e.id]) else { continue };
-        let Ok(key) = RefKey::new(RefKind::Session, RefSource::Cmux, &e.id) else { continue };
-        hits.push((
-            sc,
-            Hit {
-                kind: HitKind::Session,
-                label: e.title.clone(),
-                id: key.id.clone(),
-                open: Some(key),
-                detail: Some(s.title.clone()),
-            },
-        ));
+        let Some(sc) = pq.score_fields(&[&e.title, &e.id]) else { continue };
+        let Some(id) = trimmed_plain_ref_id(&e.id) else { continue };
+        raw_hits.push(RawHit {
+            score: sc,
+            kind: HitKind::Session,
+            label: &e.title,
+            id,
+            detail: RawHitDetail::SpaceTitle(&s.title),
+        });
     }
     for (s, _) in &spaces {
-        let Some(sc) = score(query, &[&s.title]) else { continue };
-        let Ok(key) = RefKey::new(RefKind::Space, RefSource::Cmux, &s.id) else { continue };
-        hits.push((
-            sc,
-            Hit {
-                kind: HitKind::Space,
-                label: s.title.clone(),
-                id: key.id.clone(),
-                open: Some(key),
-                detail: None,
-            },
-        ));
+        let Some(sc) = pq.score_fields(&[&s.title]) else { continue };
+        let Some(id) = trimmed_plain_ref_id(&s.id) else { continue };
+        raw_hits.push(RawHit {
+            score: sc,
+            kind: HitKind::Space,
+            label: &s.title,
+            id,
+            detail: RawHitDetail::None,
+        });
     }
 
-    let mut keyed: Vec<((u8, HitKind, String), Hit)> =
-        hits.into_iter().map(|(sc, h)| ((sc, h.kind, h.label.to_lowercase()), h)).collect();
-    keyed.sort_by(|(ka, a), (kb, b)| (ka, &a.id).cmp(&(kb, &b.id)));
-    keyed.truncate(SEARCH_LIMIT);
-    keyed.into_iter().map(|(_, h)| h).collect()
+    if raw_hits.len() > SEARCH_LIMIT {
+        raw_hits.select_nth_unstable_by(SEARCH_LIMIT, cmp_raw_hit);
+        raw_hits.truncate(SEARCH_LIMIT);
+    }
+    raw_hits.sort_by(cmp_raw_hit);
+
+    let mut by_id: Option<HashMap<&str, &Principal>> = None;
+    raw_hits
+        .into_iter()
+        .map(|r| match r.detail {
+            RawHitDetail::None => match r.kind {
+                HitKind::Space => {
+                    let key = RefKey {
+                        kind: RefKind::Space,
+                        source: RefSource::Cmux,
+                        id: r.id.to_owned(),
+                    };
+                    Hit {
+                        kind: HitKind::Space,
+                        label: r.label.to_owned(),
+                        id: key.id.clone(),
+                        open: Some(key),
+                        detail: None,
+                    }
+                }
+                _ => Hit {
+                    kind: r.kind,
+                    label: r.label.to_owned(),
+                    id: r.id.to_owned(),
+                    open: None,
+                    detail: None,
+                },
+            },
+            RawHitDetail::AgentOwner(owner_id) => {
+                let detail = owner_id.map(|o| {
+                    let map = by_id.get_or_insert_with(|| {
+                        cx.principals.iter().map(|p| (p.id.as_str(), p)).collect()
+                    });
+                    map.get(o).map_or_else(|| o.to_owned(), |op| op.display_name.clone())
+                });
+                Hit {
+                    kind: HitKind::Agent,
+                    label: r.label.to_owned(),
+                    id: r.id.to_owned(),
+                    open: None,
+                    detail,
+                }
+            }
+            RawHitDetail::SpaceTitle(title) => {
+                let ref_kind = match r.kind {
+                    HitKind::Thread => RefKind::Thread,
+                    _ => RefKind::Session,
+                };
+                let key = RefKey { kind: ref_kind, source: RefSource::Cmux, id: r.id.to_owned() };
+                Hit {
+                    kind: r.kind,
+                    label: r.label.to_owned(),
+                    id: key.id.clone(),
+                    open: Some(key),
+                    detail: Some(title.to_owned()),
+                }
+            }
+            RawHitDetail::RfdKey(key) => {
+                let mut detail = String::with_capacity(4 + key.id.len());
+                detail.push_str("RFD ");
+                detail.push_str(&key.id);
+                Hit {
+                    kind: HitKind::Rfd,
+                    label: r.label.to_owned(),
+                    id: key.id.clone(),
+                    open: Some(key.clone()),
+                    detail: Some(detail),
+                }
+            }
+        })
+        .collect()
 }

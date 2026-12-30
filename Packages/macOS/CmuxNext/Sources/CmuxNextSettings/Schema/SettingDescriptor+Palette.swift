@@ -34,13 +34,28 @@ public nonisolated struct SettingOption: Hashable, Sendable {
     /// pair, a path) is kept after the config row.
     public static func themeOptions(current: String?, names: [String], defaultLabel: String,
                                     strip: (String) -> [ThemeRGB]) -> [SettingOption] {
-        let curated = ActionArgument.curatedThemes.filter(names.contains)
-        let listed = curated + names.filter { !curated.contains($0) }
-        var options = [SettingOption(value: nil, title: defaultLabel, isCurrent: current == nil)]
-        if let current, !listed.contains(current) {
+        let nameSet = Set(names)
+        var curated: [String] = []
+        var curatedSet = Set<String>()
+        for theme in ActionArgument.curatedThemes where nameSet.contains(theme) {
+            curated.append(theme)
+            curatedSet.insert(theme)
+        }
+        var listed: [String] = []
+        listed.reserveCapacity(curated.count + names.count)
+        listed.append(contentsOf: curated)
+        for name in names where !curatedSet.contains(name) {
+            listed.append(name)
+        }
+        var options: [SettingOption] = []
+        options.reserveCapacity(listed.count + 2)
+        options.append(SettingOption(value: nil, title: defaultLabel, isCurrent: current == nil))
+        if let current, !nameSet.contains(current) {
             options.append(SettingOption(value: .string(current), title: current, swatches: strip(current), isCurrent: true))
         }
-        options += listed.map { SettingOption(value: .string($0), title: $0, swatches: strip($0), isCurrent: current == $0) }
+        for name in listed {
+            options.append(SettingOption(value: .string(name), title: name, swatches: strip(name), isCurrent: current == name))
+        }
         return options
     }
 }
@@ -100,15 +115,22 @@ extension SettingDescriptor {
             return options
         case .color:
             let selected = current?.stringValue.flatMap { ThemeRGB(cssHex: $0) }
-            var options = [SettingOption(value: nil, title: defaultLabel ?? SettingsText.text("settings.default.theme", "Theme"),
-                                         isCurrent: selected == nil)]
+            let selectedHex = selected.map(Self.hex)
+            var options: [SettingOption] = []
+            options.reserveCapacity(themeColors.count + 2)
+            options.append(SettingOption(value: nil, title: defaultLabel ?? SettingsText.text("settings.default.theme", "Theme"),
+                                         isCurrent: selected == nil))
             var seen = Set<String>()
-            for color in themeColors where seen.insert(Self.hex(color)).inserted {
-                options.append(SettingOption(value: .string(Self.hex(color)), title: Self.hex(color), swatches: [color],
-                                             isCurrent: selected.map(Self.hex) == Self.hex(color)))
+            seen.reserveCapacity(themeColors.count)
+            for color in themeColors {
+                let hex = Self.hex(color)
+                if seen.insert(hex).inserted {
+                    options.append(SettingOption(value: .string(hex), title: hex, swatches: [color],
+                                                 isCurrent: selectedHex == hex))
+                }
             }
-            if let selected, !seen.contains(Self.hex(selected)) {
-                let text = current?.stringValue ?? Self.hex(selected)
+            if let selected, let selectedHex, !seen.contains(selectedHex) {
+                let text = current?.stringValue ?? selectedHex
                 options.append(SettingOption(value: .string(text), title: text, swatches: [selected], isCurrent: true))
             }
             return options
@@ -149,11 +171,16 @@ extension SettingDescriptor {
 
     /// The stored values that are choices, first occurrence only, in the stored order.
     private static func storedChoices(_ choices: [SettingChoice], _ value: JSONValue?) -> [String] {
+        guard case .array(let items)? = value, !items.isEmpty else { return [] }
+        var valid = Set<String>()
+        valid.reserveCapacity(choices.count)
+        for choice in choices { valid.insert(choice.value) }
         var stored: [String] = []
-        if case .array(let items)? = value {
-            for case .string(let item) in items where choices.contains(where: { $0.value == item }) && !stored.contains(item) {
-                stored.append(item)
-            }
+        var seen = Set<String>()
+        stored.reserveCapacity(min(items.count, choices.count))
+        seen.reserveCapacity(min(items.count, choices.count))
+        for case .string(let item) in items where valid.contains(item) && seen.insert(item).inserted {
+            stored.append(item)
         }
         return stored
     }
@@ -162,7 +189,14 @@ extension SettingDescriptor {
     /// (the Settings page's `orderedChoiceValues`, `WorkspaceRowElements.completeOrder`).
     static func effectiveOrder(_ choices: [SettingChoice], _ value: JSONValue?) -> [String] {
         let stored = storedChoices(choices, value)
-        return stored + choices.map(\.value).filter { !stored.contains($0) }
+        guard !stored.isEmpty else { return choices.map(\.value) }
+        let storedSet = Set(stored)
+        var result = stored
+        result.reserveCapacity(choices.count)
+        for choice in choices where !storedSet.contains(choice.value) {
+            result.append(choice.value)
+        }
+        return result
     }
 
     /// A list of what shows (`choiceSet`, `tabs.toolbarButtons`): one row per choice, checked while
@@ -171,18 +205,53 @@ extension SettingDescriptor {
     /// its stored order first, adds a choice at the end and removes one in place.
     private func pickedListOptions(_ choices: [SettingChoice], current: JSONValue?, ordered: Bool) -> [SettingOption] {
         let stored = Self.storedChoices(choices, current)
-        let rows = ordered
-            ? stored.compactMap { item in choices.first { $0.value == item } } + choices.filter { !stored.contains($0.value) }
-            : choices
-        return [unsetOption(current: current)].compactMap { $0 } + rows.map { (choice: SettingChoice) -> SettingOption in
-            let isOn = stored.contains(choice.value)
-            let next: [String] = if ordered {
-                isOn ? stored.filter { $0 != choice.value } : stored + [choice.value]
-            } else {
-                choices.map(\.value).filter { $0 == choice.value ? !isOn : stored.contains($0) }
+        let storedSet = Set(stored)
+        let rows: [SettingChoice]
+        if ordered {
+            var byValue: [String: SettingChoice] = [:]
+            byValue.reserveCapacity(choices.count)
+            for choice in choices where byValue[choice.value] == nil {
+                byValue[choice.value] = choice
             }
-            return SettingOption(value: .array(next.map(JSONValue.string)), title: choice.title, isCurrent: isOn)
+            var orderedRows: [SettingChoice] = []
+            orderedRows.reserveCapacity(choices.count)
+            for item in stored {
+                if let choice = byValue[item] { orderedRows.append(choice) }
+            }
+            for choice in choices where !storedSet.contains(choice.value) {
+                orderedRows.append(choice)
+            }
+            rows = orderedRows
+        } else {
+            rows = choices
         }
+        var options: [SettingOption] = []
+        options.reserveCapacity(rows.count + 1)
+        if let unset = unsetOption(current: current) { options.append(unset) }
+        for choice in rows {
+            let isOn = storedSet.contains(choice.value)
+            let next: [JSONValue]
+            if ordered {
+                if isOn {
+                    next = stored.compactMap { $0 == choice.value ? nil : JSONValue.string($0) }
+                } else {
+                    var list: [JSONValue] = []
+                    list.reserveCapacity(stored.count + 1)
+                    for item in stored { list.append(.string(item)) }
+                    list.append(.string(choice.value))
+                    next = list
+                }
+            } else {
+                var list: [JSONValue] = []
+                list.reserveCapacity(choices.count)
+                for c in choices where (c.value == choice.value ? !isOn : storedSet.contains(c.value)) {
+                    list.append(.string(c.value))
+                }
+                next = list
+            }
+            options.append(SettingOption(value: .array(next), title: choice.title, isCurrent: isOn))
+        }
+        return options
     }
 
     /// A full order (`sidebar.workspaceRow.secondLineOrder`): every choice once, in the order that
@@ -249,11 +318,36 @@ extension SettingDescriptor {
         return values.sorted()
     }
 
+    private static let upperHexDigits: [UInt8] = [
+        0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
+        0x38, 0x39, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46,
+    ]
+
     /// `#RRGGBB` (or `#RRGGBBAA` for a translucent color), as cmux-next.json stores it.
     static func hex(_ color: ThemeRGB) -> String {
-        let byte = { (value: Double) in Int((value * 255).rounded()) }
-        let rgb = String(format: "#%02X%02X%02X", byte(color.red), byte(color.green), byte(color.blue))
-        return color.alpha < 1 ? rgb + String(format: "%02X", byte(color.alpha)) : rgb
+        let r = Int((color.red * 255).rounded())
+        let g = Int((color.green * 255).rounded())
+        let b = Int((color.blue * 255).rounded())
+        let hasAlpha = color.alpha < 1
+        let a = hasAlpha ? Int((color.alpha * 255).rounded()) : 255
+        guard r >= 0 && r <= 255 && g >= 0 && g <= 255 && b >= 0 && b <= 255 && a >= 0 && a <= 255 else {
+            let rgb = String(format: "#%02X%02X%02X", r, g, b)
+            return hasAlpha ? rgb + String(format: "%02X", a) : rgb
+        }
+        let table = upperHexDigits
+        var buf = [UInt8](repeating: 0, count: hasAlpha ? 9 : 7)
+        buf[0] = 0x23 // '#'
+        buf[1] = table[r >> 4]
+        buf[2] = table[r & 0x0F]
+        buf[3] = table[g >> 4]
+        buf[4] = table[g & 0x0F]
+        buf[5] = table[b >> 4]
+        buf[6] = table[b & 0x0F]
+        if hasAlpha {
+            buf[7] = table[a >> 4]
+            buf[8] = table[a & 0x0F]
+        }
+        return String(decoding: buf, as: UTF8.self)
     }
 
     static func format(_ value: Double, _ unit: SettingNumber.Unit) -> String {

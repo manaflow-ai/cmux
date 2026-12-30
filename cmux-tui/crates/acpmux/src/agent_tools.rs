@@ -70,15 +70,16 @@ pub mod prompt_sources;
 mod skill_files;
 pub mod skill_index;
 
+use crate::session_manifest as sm;
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-
-use serde_json::{Map, Value, json};
 
 pub mod claude_plugin_dirs;
 mod cmux_mcp;
 mod codex_aliases;
 mod family_trim;
+pub(crate) mod plugin_folder;
 pub mod project_mcp;
 #[cfg(unix)]
 pub mod shared_servers;
@@ -360,7 +361,6 @@ pub const PLUGIN_NAME: &str = "cmux";
 
 pub(crate) use skill_files::AGENTS_SKILL_MD;
 pub use skill_files::RICH_OUTPUT_DECK_HTML;
-use skill_files::SKILL_FILES;
 
 /// The skills that are only about one MCP server's tools, and that server. A session without
 /// the server gets no listing for the skill: each listing is in every turn's prompt, and a
@@ -877,9 +877,9 @@ pub(crate) fn persons_cmux_entry_under(
                 entry = ?record.entry,
                 "codex mcp get cmux: the session manifest's answer"
             );
-            return Asked { entry: record.entry(), record: Some(record) };
+            return Asked { entry: sm::codex_record_entry(&record), record: Some(record) };
         }
-        crate::session_manifest::count_codex_ask();
+        sm::count_codex_ask();
         let (entry, took) = crate::codex_cmux_entry::resolve(
             std::path::Path::new(&program),
             &args,
@@ -892,7 +892,7 @@ pub(crate) fn persons_cmux_entry_under(
             entry = ?entry,
             "codex mcp get cmux"
         );
-        let record = key.and_then(|key| crate::session_manifest::CodexRecord::of(key, &entry));
+        let record = key.and_then(|key| sm::codex_record_of(key, &entry));
         Asked { entry, record }
     };
     match launch.answer {
@@ -1510,9 +1510,8 @@ impl AgentTools {
         let mut rows: Vec<_> =
             self.servers.iter().map(|s| row(format!("mcp:{}", s.name), &s.name, toggles)).collect();
         if claude && self.plugin_dir.is_some() {
-            let skills = SKILL_FILES
-                .iter()
-                .filter_map(|(p, _)| p.strip_suffix("/SKILL.md"))
+            let skills = skill_files::all_paths()
+                .filter_map(|p| p.strip_suffix("/SKILL.md"))
                 .filter(|n| self.lists_skill(n));
             rows.extend(skills.map(|n| row(format!("skill:{PLUGIN_NAME}:{n}"), n, false)));
         }
@@ -1533,7 +1532,7 @@ impl AgentTools {
     /// in or out as the full folder has it. A folder that cannot be written keeps the full one.
     pub fn fit_skills(mut self) -> Self {
         let Some(dir) = &self.plugin_dir else { return self };
-        if SKILL_FILES.iter().all(|(p, _)| self.lists_skill(skill_of(p))) {
+        if skill_files::all_paths().all(|p| self.lists_skill(skill_of(p))) {
             return self;
         }
         let Some(state_dir) = dir.parent() else { return self };
@@ -1782,57 +1781,19 @@ fn user_plugin(state_dir: &Path) -> Option<PathBuf> {
 }
 
 /// The plugin folder for the compiled-in skills, written once per content
-/// hash (to a temporary folder, then renamed, so a reader never sees half).
+/// hash (`plugin_folder`).
 /// `keep` picks the skills by name ([`AgentTools::fit_skills`] drops skills whose server is off).
 fn materialize(state_dir: &Path, keep: impl Fn(&str) -> bool) -> anyhow::Result<PathBuf> {
-    let skill_files: Vec<(&str, String)> = SKILL_FILES
-        .iter()
-        .filter(|(p, _)| keep(skill_of(p)))
-        .map(|(p, packed)| (*p, packed.inflate()))
-        .collect();
-    let mut all = Vec::new();
-    for (path, text) in &skill_files {
-        all.extend_from_slice(path.as_bytes());
-        all.push(0);
-        all.extend_from_slice(text.as_bytes());
-        all.push(0);
-    }
-    let hash = crate::sha256::sha256_hex(&all);
-    let dir = state_dir.join(&hash[..16]);
-    if dir.join(".claude-plugin/plugin.json").is_file() {
-        return Ok(dir);
-    }
-    // Written through the folder this daemon holds (`home_fs`): a home replaced after the check
-    // never gets the plugin.
-    crate::config::refuse_lost_home(state_dir)?;
-    crate::home_fs::create_dir_all(state_dir, 0o777)?;
-    let tmp = state_dir.join(format!(".tmp-{}", uuid::Uuid::now_v7()));
+    let skill_files = skill_files::inflate_kept(|p| keep(skill_of(p)));
     let manifest = json!({
         "name": PLUGIN_NAME,
         "description": "cmux browser and computer use skills for agents cmux starts",
         "version": env!("CARGO_PKG_VERSION"),
     });
-    let mut files = vec![(".claude-plugin/plugin.json".to_owned(), manifest.to_string())];
-    files.extend(skill_files.into_iter().map(|(p, t)| (format!("skills/{p}"), t)));
-    for (path, text) in files {
-        let file = tmp.join(path);
-        if let Some(parent) = file.parent() {
-            crate::home_fs::create_dir_all(parent, 0o777)?;
-        }
-        crate::home_fs::write_synced(&file, text.as_bytes())?;
-    }
-    match crate::home_fs::rename(&tmp, &dir) {
-        Ok(()) => Ok(dir),
-        // Another spawn wrote the same content first.
-        Err(_) if dir.join(".claude-plugin/plugin.json").is_file() => {
-            let _ = crate::home_fs::remove_dir_all(&tmp);
-            Ok(dir)
-        }
-        Err(e) => {
-            let _ = crate::home_fs::remove_dir_all(&tmp);
-            Err(e.into())
-        }
-    }
+    let mut files =
+        vec![(".claude-plugin/plugin.json".to_owned(), manifest.to_string().into_bytes())];
+    files.extend(skill_files.into_iter().map(|(p, t)| (format!("skills/{p}"), t.into_bytes())));
+    plugin_folder::install(state_dir, "", &files)
 }
 
 /// `words` as single-quoted shell words.

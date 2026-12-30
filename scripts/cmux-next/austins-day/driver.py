@@ -138,6 +138,9 @@ def rpc(method, params=None, timeout=30):
         return {"error": str(error)}
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
 def sh(argv, timeout=30):
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
@@ -146,6 +149,14 @@ def sh(argv, timeout=30):
         return "timeout", "", ""
     except OSError as error:
         return "oserror", "", str(error)
+
+
+_ORIG_SH = sh
+
+
+def _lsof_is_system():
+    which = shutil.which("lsof")
+    return which is not None and os.path.realpath(which) in ("/usr/bin/lsof", "/bin/lsof", "/usr/sbin/lsof", "/sbin/lsof")
 
 
 # ---- the app, its daemon, its acpmux --------------------------------------------------------
@@ -273,6 +284,11 @@ def swap_used_mb():
 
 
 def loadavg():
+    if sh is _ORIG_SH and subprocess.run is _ORIG_SUBPROCESS_RUN and hasattr(os, "getloadavg"):
+        try:
+            return round(float(os.getloadavg()[0]), 2)
+        except OSError:
+            pass
     found = re.findall(r"[0-9.]+", sysctl("vm.loadavg"))
     return float(found[0]) if found else None
 
@@ -294,6 +310,12 @@ def footprints(pids):
 
 def open_fds(pid):
     """Open file descriptors of `pid` (`lsof -p`, one line per fd after the header); None when unknown."""
+    if sys.platform == "linux" and sh is _ORIG_SH and subprocess.run is _ORIG_SUBPROCESS_RUN and _lsof_is_system():
+        try:
+            with os.scandir(f"/proc/{int(pid)}/fd") as it:
+                return sum(1 for _ in it)
+        except (OSError, ValueError):
+            return None
     rc, out, _ = sh(["lsof", "-n", "-P", "-p", str(pid)], timeout=30)
     if rc not in (0, 1) or not out:
         return None

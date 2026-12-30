@@ -1,4 +1,4 @@
-public import CmuxNextBrowserCore
+public import CmuxNextBrowserCore; public import CmuxNextWakeups
 public import Foundation
 
 /// A cmux page's generated file, as its tab's ``CEFTab/pageResources`` answers it. The shim adds

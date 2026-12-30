@@ -46,8 +46,8 @@ nonisolated enum AcpmuxStatusClient {
     /// The peers of the daemon's `_acpmux/status`. It waits for the answer as long as a loaded
     /// daemon takes (#28083), up to `deadline` (the caller's share of ``AcpmuxHost/lookupDeadline``),
     /// then ``AgentPaneDeadlineExceeded``; the caller's cancel ends the wait sooner (a picker that closed).
-    @concurrent static func chatPeers(socketPath: String, deadline: Duration) async throws -> [AgentChatPeer] {
-        AgentChatPeer.read(try await call(socketPath: socketPath, method: "_acpmux/status", deadline: deadline))
+    @concurrent static func chatPeers(socketPath: String, pool: AcpmuxStatusPool? = nil, deadline: Duration) async throws -> [AgentChatPeer] {
+        AgentChatPeer.read(try await rawStatus(socketPath: socketPath, pool: pool, deadline: deadline))
     }
 
     /// `_acpmux/chat_open`: the daemon's open plan for one device-wide chat
@@ -132,13 +132,13 @@ nonisolated enum AcpmuxStatusClient {
     /// `_acpmux/resolve` for one exact mux session id. Resolve reads the local
     /// daemon's cached peer rows, so a closed chat remains addressable while its
     /// peer is offline; unlike `_acpmux/info`, it never forwards to that peer.
-    @concurrent static func sessionSummary(socketPath: String, sessionId: String,
+    @concurrent static func sessionSummary(socketPath: String, sessionId: String, pool: AcpmuxStatusPool? = nil,
                                            deadline: Duration = AcpmuxEnvironment.answerDeadline) async throws -> sending [String: Any]? {
         let result: [String: Any]
         do {
             result = try await call(socketPath: socketPath, method: "_acpmux/resolve",
                                     params: ["exactSessionId": true, "sessionId": sessionId],
-                                    deadline: deadline, detailed: true)
+                                    pool: pool, deadline: deadline, detailed: true)
         } catch let error as AcpmuxRPCError where error.code == -32002 {
             return nil
         } catch let error as AcpmuxRPCError where shouldFallbackExactResolve(error) {
@@ -147,7 +147,7 @@ nonisolated enum AcpmuxStatusClient {
             // query by the complete mux id and retain only an exact match.
             do {
                 let fallback = try await call(socketPath: socketPath, method: "_acpmux/resolve",
-                                              params: ["query": sessionId], deadline: deadline, detailed: true)
+                                              params: ["query": sessionId], pool: pool, deadline: deadline, detailed: true)
                 return sessionSummary(sessionId, in: fallback)
             } catch let fallbackError as AcpmuxRPCError where shouldTreatLegacyResolveFailureAsMissing(fallbackError) {
                 return nil
@@ -244,9 +244,9 @@ nonisolated enum AcpmuxStatusClient {
     /// The folder of the daemon's exact `sessionId` summary, nil when the
     /// daemon has no such session or names no folder. The agent pane's commits
     /// and pushes run here, never in a folder the page names.
-    @concurrent static func sessionFolder(socketPath: String, sessionId: String,
+    @concurrent static func sessionFolder(socketPath: String, sessionId: String, pool: AcpmuxStatusPool? = nil,
                                           deadline: Duration = .seconds(5)) async throws -> AgentPaneSessionFolder? {
-        guard let result = try await sessionSummary(socketPath: socketPath, sessionId: sessionId, deadline: deadline) else { return nil }
+        guard let result = try await sessionSummary(socketPath: socketPath, sessionId: sessionId, pool: pool, deadline: deadline) else { return nil }
         return AgentPaneSessionFolder(sessionId: sessionId, info: result)
     }
 

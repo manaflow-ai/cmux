@@ -14,6 +14,7 @@ import {
 } from "../cloudPlans";
 import type { CloudEnvVar, CloudOptionsState } from "./types";
 import { environmentForStart } from "../cloudEnvironmentChoice";
+import { intl } from "../../../ui/intl";
 
 /// The ladder's short names on the chip and rows (sizes, never translated).
 const SIZE_SHORT: Record<CloudSize, string> = { sm: "S", md: "M", lg: "L", xl: "XL", "2xl": "2XL" };
@@ -91,12 +92,18 @@ export function cloudOptionsFace(
   teams: readonly CloudTeamRow[],
   snapshotName?: string,
 ): string | undefined {
-  const team = value.team ? teams.find((row) => row.id === value.team && !row.active) : undefined;
-  const parts = [
-    ...(team ? [team.name] : []),
-    ...(isCloudSize(value.size) ? [cloudSizeShort(value.size)] : []),
-    ...(value.snapshot && snapshotName ? [snapshotName] : []),
-  ];
+  const parts: string[] = [];
+  if (value.team) {
+    for (let i = 0; i < teams.length; i += 1) {
+      const row = teams[i]!;
+      if (row.id === value.team && !row.active) {
+        parts.push(row.name);
+        break;
+      }
+    }
+  }
+  if (isCloudSize(value.size)) parts.push(cloudSizeShort(value.size));
+  if (value.snapshot && snapshotName) parts.push(snapshotName);
   return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 
@@ -107,19 +114,28 @@ export type CloudSnapshotRow = { id: string; name: string; createdAt?: string };
 export function cloudSnapshotsFromReply(reply: unknown): CloudSnapshotRow[] {
   const listed = Array.isArray(reply) ? reply : (reply as { snapshots?: unknown } | null | undefined)?.snapshots;
   if (!Array.isArray(listed)) return [];
-  const rows = listed.flatMap((entry) => {
-    const raw = (entry ?? {}) as { id?: unknown; name?: unknown; createdAt?: unknown; created_at?: unknown };
-    if (typeof raw.id !== "string" || !raw.id) return [];
-    const name = typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : raw.id;
+  const rows: CloudSnapshotRow[] = [];
+  for (let i = 0; i < listed.length; i += 1) {
+    const raw = listed[i] as
+      | { id?: unknown; name?: unknown; createdAt?: unknown; created_at?: unknown }
+      | null
+      | undefined;
+    if (!raw || typeof raw.id !== "string" || !raw.id) continue;
+    const trimmedName = typeof raw.name === "string" ? raw.name.trim() : "";
+    const name = trimmedName || raw.id;
     const at =
       typeof raw.createdAt === "string"
         ? raw.createdAt
         : typeof raw.created_at === "string"
           ? raw.created_at
           : undefined;
-    return [{ id: raw.id, name, ...(at ? { createdAt: at } : {}) }];
-  });
-  return rows.sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+    rows.push(at ? { id: raw.id, name, createdAt: at } : { id: raw.id, name });
+  }
+  if (rows.length > 1) {
+    const collator = intl.Collator();
+    rows.sort((a, b) => collator.compare(b.createdAt ?? "", a.createdAt ?? ""));
+  }
+  return rows;
 }
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -169,9 +185,14 @@ export function cloudOptionsForSend(
   envVars?: CloudEnvVar[];
   mcpServers?: string[];
 } {
-  const activeTeam = teams.find((row) => row.active)?.id;
+  let activeTeam: string | undefined;
+  let listed = teams.length === 0;
+  for (let i = 0; i < teams.length; i += 1) {
+    const row = teams[i]!;
+    if (activeTeam === undefined && row.active) activeTeam = row.id;
+    if (!listed && row.id === value.team) listed = true;
+  }
   // A team the account no longer lists (a project's remembered pick, chatCloudOptions.ts) goes as none: the active team.
-  const listed = teams.length === 0 || teams.some((row) => row.id === value.team);
   const team = value.team && value.team !== activeTeam && listed ? value.team : undefined;
   const size = allowedSize(value.size, plan);
   const environment = environmentForStart(value.environment);

@@ -4,6 +4,7 @@ public import CmuxNextHome
 public import CmuxNextHomeModel
 public import Foundation
 public import Observation
+import CmuxNextCompat
 
 /// Pins kept on this Mac per account (`cmux.home.pins.<account>` in the
 /// app's defaults), for the conversations the local owner's `home-inbox` does
@@ -19,14 +20,14 @@ public final class HomePinStore {
     }
 
     func pins(account: String) -> HomePins {
-        guard let data = defaults.data(forKey: Self.key(account)), let pins = try? JSONDecoder().decode(HomePins.self, from: data) else {
+        guard let data = defaults.data(forKey: Self.key(account)), let pins = try? JSONCoders.decode(HomePins.self, from: data) else {
             return HomePins()
         }
         return pins
     }
 
     func save(_ pins: HomePins, account: String) {
-        guard let data = try? JSONEncoder().encode(pins) else { return }
+        guard let data = try? JSONCoders.encode(pins) else { return }
         defaults.set(data, forKey: Self.key(account))
     }
 
@@ -38,12 +39,12 @@ public final class HomePinStore {
     /// beside the pins until the proxy forwards it.
     func unreadMarks(account: String) -> Set<ConversationID> {
         guard let data = defaults.data(forKey: Self.marksKey(account)),
-              let marks = try? JSONDecoder().decode(Set<ConversationID>.self, from: data) else { return [] }
+              let marks = try? JSONCoders.decode(Set<ConversationID>.self, from: data) else { return [] }
         return marks
     }
 
     func save(unreadMarks: Set<ConversationID>, account: String) {
-        guard let data = try? JSONEncoder().encode(unreadMarks) else { return }
+        guard let data = try? JSONCoders.encode(unreadMarks) else { return }
         defaults.set(data, forKey: Self.marksKey(account))
     }
 
@@ -55,12 +56,12 @@ public final class HomePinStore {
     /// Show Hidden Conversations lists them all again.
     func hidden(account: String) -> [ConversationID: Seq] {
         guard let data = defaults.data(forKey: Self.hiddenKey(account)),
-              let hidden = try? JSONDecoder().decode([ConversationID: Seq].self, from: data) else { return [:] }
+              let hidden = try? JSONCoders.decode([ConversationID: Seq].self, from: data) else { return [:] }
         return hidden
     }
 
     func save(hidden: [ConversationID: Seq], account: String) {
-        guard let data = try? JSONEncoder().encode(hidden) else { return }
+        guard let data = try? JSONCoders.encode(hidden) else { return }
         defaults.set(data, forKey: Self.hiddenKey(account))
     }
 
@@ -75,7 +76,7 @@ public final class HomePinStore {
 /// unread, pins, marks, mute and order from the owners' rows; conversations no
 /// owner lists keep this Mac's pins and marks.
 @Observable @MainActor
-public final class HomeSidebarSource {
+public final class HomeSidebarSource: HomeUnreadConversationsProviding {
     @ObservationIgnored private let store: HomePinStore
     @ObservationIgnored private let inboxes: [HomeInboxSource]
     @ObservationIgnored private let account: @MainActor () -> String
@@ -111,6 +112,8 @@ public final class HomeSidebarSource {
     @ObservationIgnored public var debugTeam: [HomeContact] = []
     #endif
 
+    @ObservationIgnored private let inboxKeys: [String]
+
     public init(store: HomePinStore, inboxes: [HomeInboxSource] = [], account: @escaping @MainActor () -> String,
          rows: @escaping @MainActor () -> [InboxRow],
          me: @escaping @MainActor () -> ParticipantID?, contacts: @escaping @MainActor () -> [HomeContact],
@@ -121,6 +124,7 @@ public final class HomeSidebarSource {
          chiefNames: @escaping @MainActor () -> [ConversationID: String] = { [:] }) {
         self.store = store
         self.inboxes = inboxes
+        self.inboxKeys = inboxes.map(HomeSidebarLaunchSnapshot.key)
         self.account = account
         self.rows = rows
         self.me = me
@@ -139,7 +143,7 @@ public final class HomeSidebarSource {
     /// (`HomeSidebarLaunchCache`). `archivedChiefs` is the directory's.
     public func launchSnapshot(archivedChiefs: Set<String>) -> HomeSidebarLaunchSnapshot {
         var replies: [String: HomeInboxRequest.Response] = [:]
-        for inbox in inboxes { if let reply = inbox.reply { replies[HomeSidebarLaunchSnapshot.key(inbox)] = reply } }
+        for (inbox, key) in zip(inboxes, inboxKeys) { if let reply = inbox.reply { replies[key] = reply } }
         return HomeSidebarLaunchSnapshot(account: account(), replies: replies, chiefAvatars: chiefAvatars(),
                                          chiefHarnesses: chiefHarnesses(), archivedChiefs: archivedChiefs, roster: chiefRoster())
     }
@@ -246,6 +250,8 @@ public final class HomeSidebarSource {
 
     /// The conversations the list dots, unfiltered by the search (``HomeSidebarModel/unreadConversations``), from the
     /// same rows, pins and marks as ``model(now:)`` but with none of its display work (the Dock badge reads it at launch).
+    public var unreadConversationRawIDs: [String] { unreadConversations.map(\.rawValue) }
+
     public var unreadConversations: [ConversationID] {
         let listed = listed().filter(shows)
         let replies = inboxes.compactMap(\.reply)

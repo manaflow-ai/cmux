@@ -850,7 +850,7 @@ PY
     # The dev server runs the head's own code (its Vite config and dev-server plugins) on this Mac.
     # A branch of the repo needs push access; a fork's head is anyone's code, so it needs --fork
     # after reading it.
-    if [[ -z "$fork" ]] && ! git -C "$repo" ls-remote --heads "$remote" | awk '{print $1}' | grep -qx "$head"; then
+    if [[ -z "$fork" ]] && ! git -C "$repo" ls-remote --heads "$remote" | awk -v head="$head" '$1 == head { n++ } END { exit !n }'; then
       echo "#$pr's head $head is not on a branch of $remote (a fork?): its dev server would run its code here." >&2
       echo "Read its webviews/ changes, then run \`web-overlay.sh follow $pr --fork\`." >&2
       exit 1

@@ -60,6 +60,7 @@
 
 use super::*;
 use cmux_json::JsonSet as _;
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::{BTreeSet, HashSet, VecDeque};
 
 #[path = "agent_pair_progress.rs"]
@@ -878,7 +879,7 @@ impl Hub {
         // Sorted once a pair, after all its holds are in, not once a hold.
         for key in touched {
             if let Some(paused) = state.pairs.get_mut(&key).and_then(|p| p.paused.as_mut()) {
-                paused.held.make_contiguous().sort_by_key(|h| h.order);
+                paused.held.make_contiguous().sort_by_key_erased(|h| h.order);
             }
         }
         state.restored_drains.extend(drains);

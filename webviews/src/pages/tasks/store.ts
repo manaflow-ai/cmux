@@ -5,6 +5,8 @@
 // Nothing polls. While the owner is unreachable the page retries the snapshot on a backoff (200 ms
 // doubling to 10 s) only while the document is visible; the retry stops once the owner answers, the
 // page hides, or the store stops.
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { isPageError, type PageClient } from "../shared/pageClient";
 import { userMessage } from "../shared/userMessage";
 import { subscribePageStreams } from "../shared/pageStreams";
@@ -110,6 +112,7 @@ export class TasksStore {
   private running = false;
   private unsubscribe?: () => void;
   private unpage?: () => void;
+  private stopVisibility?: () => void;
   /** Events that arrived before the snapshot they follow. */
   private early: TaskEventLike[] | null = null;
   private reading = false;
@@ -169,7 +172,7 @@ export class TasksStore {
   }
 
   private async begin(client: PageClient, lifetime: number): Promise<void> {
-    if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onVisibility);
+    this.stopVisibility = subscribePageVisibilityWake(this.onVisibility);
     try {
       const unpage = await subscribePageStreams(client, {
         onConnection: (connected) => {
@@ -224,16 +227,14 @@ export class TasksStore {
     this.reading = false;
     this.subscribing = false;
     this.cancelRetry();
-    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onVisibility);
+    this.stopVisibility?.();
     this.unsubscribe?.();
-    this.unsubscribe = undefined;
     this.unpage?.();
-    this.unpage = undefined;
+    this.stopVisibility = this.unsubscribe = this.unpage = undefined;
   }
 
   private visible(): boolean {
-    if (this.options.visible) return this.options.visible();
-    return typeof document === "undefined" || document.visibilityState !== "hidden";
+    return this.options.visible ? this.options.visible() : !isPageHidden();
   }
 
   /** Reads the snapshot; events that came meanwhile apply on top of it. */
@@ -415,10 +416,14 @@ export class TasksStore {
       if (lifetime !== this.lifetime) return;
       const settle = Number(reply.seq);
       // Its echo may already be in: the intent leaves now; else when the mirror reaches `settle`.
-      const pending = this.snapshot.pending.flatMap((candidate) => {
-        if (candidate.key !== intent.key) return [candidate];
-        return settle <= this.snapshot.mirror.seq ? [] : [{ ...candidate, settle }];
-      });
+      const currentPending = this.snapshot.pending;
+      const pending: Intent[] = [];
+      const mirrorSeq = this.snapshot.mirror.seq;
+      for (let i = 0; i < currentPending.length; i += 1) {
+        const candidate = currentPending[i]!;
+        if (candidate.key !== intent.key) pending.push(candidate);
+        else if (settle > mirrorSeq) pending.push({ ...candidate, settle });
+      }
       this.recompute({ pending });
       if (resync) void this.read();
     } catch (error) {
@@ -429,10 +434,13 @@ export class TasksStore {
         // or they retry or discard it. A gesture refusal says why; a broken link or a timeout reads
         // the snapshot again, which settles a change that did commit.
         const done = this.echoed.has(intent.key) || committedIn(this.snapshot.mirror, intent.kind);
-        const pending = this.snapshot.pending.flatMap((candidate) => {
-          if (candidate.key !== intent.key) return [candidate];
-          return done ? [] : [{ ...candidate, unsent: true as const }];
-        });
+        const currentPending = this.snapshot.pending;
+        const pending: Intent[] = [];
+        for (let i = 0; i < currentPending.length; i += 1) {
+          const candidate = currentPending[i]!;
+          if (candidate.key !== intent.key) pending.push(candidate);
+          else if (!done) pending.push({ ...candidate, unsent: true as const });
+        }
         const lost = unreachable(error);
         this.recompute({
           pending,

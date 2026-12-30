@@ -121,15 +121,7 @@ pub const MAX_FORMER_NAME: usize = 160;
 /// The most role addresses one heartbeat row lists.
 pub const MAX_ROLES: usize = 16;
 
-/// A role address a session claimed: `goal:SLUG`, `area:NAME` or `topic:NAME`. The hub sends a
-/// message for the address to the session with the latest claim.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RoleClaim {
-    pub address: String,
-    /// Ms since the epoch.
-    pub claimed_at: u64,
-}
+pub use acpmux_store::mesh::RoleClaim;
 
 /// Whether `address` is a role address: `^(goal|area|topic):[A-Za-z0-9._-]{1,128}$`.
 pub fn valid_role(address: &str) -> bool {
@@ -200,7 +192,9 @@ pub fn heartbeat_tags(tags: &Value) -> Option<std::collections::BTreeMap<String,
         .take(MAX_TAGS)
         .map(|(k, v)| (k.clone(), v.to_owned()))
         .collect();
-    while !out.is_empty() && serde_json::to_vec(&out).map_or(0, |j| j.len()) > MAX_TAGS_BYTES {
+    while !out.is_empty()
+        && crate::hub::page_bytes::serialized_bytes(&out).unwrap_or(0) > MAX_TAGS_BYTES
+    {
         out.pop_last();
     }
     (!out.is_empty()).then_some(out)

@@ -416,41 +416,51 @@ pub(crate) fn read_components(components: &Components, scheme: &str) -> Option<P
     {
         return None;
     }
-    let host = components.lower_host().filter(|h| !h.is_empty())?;
+    let host = components.lower_host_cow().filter(|h| !h.is_empty())?;
     let segments = components.segments();
     let query = components.query_items().unwrap_or_default();
     let target = target(&host, &segments, &query, components.fragment.as_deref())?;
     let mut ignored: Vec<String> = Vec::new();
     let mut machine = None;
-    let machine_items: Vec<&QueryItem> = query.iter().filter(|q| q.name == MACHINE_KEY).collect();
-    if !machine_items.is_empty() {
+    let mut machine_item_count = 0usize;
+    let mut machine_val_count = 0usize;
+    let mut first_machine_val: Option<&String> = None;
+    for q in query.iter().filter(|q| q.name == MACHINE_KEY) {
+        machine_item_count += 1;
+        if let Some(val) = q.value.as_ref() {
+            if first_machine_val.is_none() {
+                first_machine_val = Some(val);
+            }
+            machine_val_count += 1;
+        }
+    }
+    if machine_item_count > 0 {
         // `?machine` with no value names no machine; an agent link still says it carried the name.
-        let machines: Vec<&String> =
-            machine_items.iter().filter_map(|q| q.value.as_ref()).collect();
         if target.is_agent() {
-            match (machines.as_slice(), machine_items.len()) {
-                ([only], 1) if is_resource_id(only, "machine_") => machine = Some((*only).clone()),
+            match (first_machine_val, machine_val_count, machine_item_count) {
+                (Some(only), 1, 1) if is_resource_id(only, "machine_") => {
+                    machine = Some(only.clone());
+                }
                 _ => ignored.push(MACHINE_KEY.to_owned()),
             }
-        } else if let Some(first) = machines.first() {
+        } else if let Some(first) = first_machine_val {
             if !is_resource_id(first, "machine_") {
                 return None;
             }
-            machine = Some((*first).clone());
+            machine = Some(first.clone());
         }
     }
     let mut link = DeepLink { machine, ..DeepLink::new(target.clone()) };
     if target.is_agent() {
         // A hint cmux cannot use is dropped and named; a repeated one has no single value.
         let mut hint = |name: &str, fits: fn(&str) -> bool| -> Option<String> {
-            let items: Vec<&QueryItem> = query.iter().filter(|q| q.name == name).collect();
-            match items.as_slice() {
-                [] => None,
-                [only] if only.value.as_deref().is_some_and(fits) => only.value.clone(),
-                _ => {
-                    ignored.push(name.to_owned());
-                    None
-                }
+            let mut matches = query.iter().filter(|q| q.name == name);
+            let only = matches.next()?;
+            if matches.next().is_none() && only.value.as_deref().is_some_and(fits) {
+                only.value.clone()
+            } else {
+                ignored.push(name.to_owned());
+                None
             }
         };
         link.host_hint = hint(HOST_HINT_KEY, is_hint);
@@ -460,8 +470,10 @@ pub(crate) fn read_components(components: &Components, scheme: &str) -> Option<P
     let known = parameters(&target);
     ignored
         .extend(query.iter().filter(|q| !known.contains(&q.name.as_str())).map(|q| q.name.clone()));
-    let mut seen = std::collections::HashSet::new();
-    ignored.retain(|name| seen.insert(name.clone()));
+    if ignored.len() > 1 {
+        let mut seen = std::collections::HashSet::with_capacity(ignored.len());
+        ignored.retain(|name| seen.insert(name.clone()));
+    }
     Some(Parsed { link, ignored })
 }
 
@@ -559,15 +571,24 @@ fn legacy(workspace: String, segments: &[String], query: &[QueryItem]) -> Option
         _ => return None,
     };
     let child = uuid(child)?;
-    match kind.to_lowercase().as_str() {
-        "pane" => Some(Target::LegacyPane { workspace, pane: child }),
-        "surface" | "panel" => Some(Target::LegacySurface {
+    let kind_is = |target: &str| {
+        if kind.is_ascii() {
+            kind.eq_ignore_ascii_case(target)
+        } else {
+            kind.to_lowercase() == target
+        }
+    };
+    if kind_is("pane") {
+        Some(Target::LegacyPane { workspace, pane: child })
+    } else if kind_is("surface") || kind_is("panel") {
+        Some(Target::LegacySurface {
             workspace,
             surface: child,
             fallback_workspace,
             fallback_surface,
-        }),
-        _ => None,
+        })
+    } else {
+        None
     }
 }
 
@@ -582,15 +603,18 @@ fn stable_id(name: &str, query: &[QueryItem]) -> Option<Option<String>> {
 pub fn cloud_session(text: &str) -> Option<DeepLink> {
     let trimmed = text.trim();
     if let Some(key) = trimmed.strip_prefix("cloud:") {
-        let parts: Vec<&str> = key.split('/').collect();
-        let [team, machine, session] = parts.as_slice() else { return None };
+        let (team, rest) = key.split_once('/')?;
+        let (machine, session) = rest.split_once('/')?;
+        if session.contains('/') {
+            return None;
+        }
         if !(is_team_id(team) && is_cloud_vm(machine) && is_cloud_session_id(session)) {
             return None;
         }
         return Some(DeepLink::new(Target::CloudSession {
-            team: (*team).to_owned(),
-            machine: (*machine).to_owned(),
-            session: (*session).to_owned(),
+            team: team.to_owned(),
+            machine: machine.to_owned(),
+            session: session.to_owned(),
             kind: CloudSessionKind::Chat,
         }));
     }
@@ -618,13 +642,13 @@ pub fn agent_tabs(
     tabs.extend(
         running
             .iter()
-            .filter(|t| known_harness(t.harness.as_deref()).as_deref() == Some(harness))
+            .filter(|t| known_harness_static(t.harness.as_deref()) == Some(harness))
             .map(|t| t.tab.clone()),
     );
     tabs.extend(
         running
             .iter()
-            .filter(|t| known_harness(t.harness.as_deref()).is_none())
+            .filter(|t| known_harness_static(t.harness.as_deref()).is_none())
             .map(|t| t.tab.clone()),
     );
     tabs
@@ -641,11 +665,22 @@ pub struct AgentCandidate {
 /// The harnesses a terminal's reported agent can name.
 pub const KNOWN_HARNESSES: [&str; 5] = ["claude", "codex", "opencode", "gemini", "muse"];
 
+fn known_harness_static(agent: Option<&str>) -> Option<&'static str> {
+    let agent = agent?;
+    if agent.is_ascii() {
+        if agent.eq_ignore_ascii_case("claude-code") {
+            return Some("claude");
+        }
+        return KNOWN_HARNESSES.iter().copied().find(|&h| agent.eq_ignore_ascii_case(h));
+    }
+    let lowered = agent.to_lowercase();
+    if lowered == "claude-code" {
+        return Some("claude");
+    }
+    KNOWN_HARNESSES.iter().copied().find(|&h| h == lowered.as_str())
+}
+
 /// The harness a reported agent names (`claude-code` is `claude`), nil for none we know.
 pub fn known_harness(agent: Option<&str>) -> Option<String> {
-    let agent = agent?.to_lowercase();
-    if agent == "claude-code" {
-        return Some("claude".to_owned());
-    }
-    KNOWN_HARNESSES.contains(&agent.as_str()).then_some(agent)
+    known_harness_static(agent).map(str::to_owned)
 }

@@ -10,7 +10,8 @@
 //!
 //! Linux only: it finds libtailscale's end of the socketpair in `/proc/self/fd`.
 
-#![cfg(target_os = "linux")]
+#[path = "../../cmux-unix-socket/src/one_test.rs"]
+mod one_test;
 
 use std::collections::HashSet;
 use std::io::{ErrorKind, Read, Write};
@@ -20,7 +21,7 @@ use std::process::Command;
 
 use cmux_tailnet::{Node, NodeConfig};
 
-const NAME: &str = "accept_keeps_the_fd_of_a_record_read_in_parts";
+const NAME: &str = "accept_partial_record::accept_keeps_the_fd_of_a_record_read_in_parts";
 const RECORD: usize = 64;
 
 /// The sockets this process holds: (fd, `socket:[inode]`).
@@ -96,12 +97,11 @@ fn accept_keeps_the_fd_of_a_record_read_in_parts() {
     // tsnet reads its environment when the process starts, so this test reruns alone in a
     // process where tsnet uploads no logs.
     if std::env::var_os("TS_NO_LOGS_NO_SUPPORT").is_none() {
-        let status = Command::new(std::env::current_exe().unwrap())
-            .args([NAME, "--exact", "--test-threads=1", "--nocapture"])
-            .env("TS_NO_LOGS_NO_SUPPORT", "true")
-            .status()
-            .unwrap();
-        assert!(status.success(), "{NAME} failed in its own process: {status}");
+        one_test::runs_one_test(
+            Command::new(std::env::current_exe().unwrap())
+                .args([NAME, "--exact", "--test-threads=1", "--nocapture"])
+                .env("TS_NO_LOGS_NO_SUPPORT", "true"),
+        );
         return;
     }
 

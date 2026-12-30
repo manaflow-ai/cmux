@@ -23,7 +23,7 @@
   margin-block-start: calc((var(--acpmux-harness-status-first-line) - var(--grid-cards-control)) / 2);
 }
 
-.acpmux-harness-status__head > :first-child {
+.acpmux-harness-status__head > :where(div, span):first-child {
   margin-right: auto;
 }
 

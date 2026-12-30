@@ -32,10 +32,11 @@ nonisolated struct ExtensionManifestFacts: Equatable, Sendable {
         let permissions = (object["permissions"] as? [Any])?.compactMap { $0 as? String } ?? []
         let hosts = (object["host_permissions"] as? [Any])?.compactMap { $0 as? String } ?? []
         let scripts = (object["content_scripts"] as? [[String: Any]] ?? []).flatMap { ($0["matches"] as? [String]) ?? [] }
+        var seen = Set<String>()
         var patterns: [String] = []
-        for pattern in hosts + permissions.filter(Self.isHostPattern) + scripts where !patterns.contains(pattern) {
-            patterns.append(pattern)
-        }
+        for pattern in hosts where seen.insert(pattern).inserted { patterns.append(pattern) }
+        for pattern in permissions where Self.isHostPattern(pattern) && seen.insert(pattern).inserted { patterns.append(pattern) }
+        for pattern in scripts where seen.insert(pattern).inserted { patterns.append(pattern) }
         hostPatterns = patterns
         activeTab = permissions.contains("activeTab")
         sidePanel = ((object["side_panel"] as? [String: Any])?["default_path"] as? String).map { !$0.isEmpty } ?? false
@@ -111,6 +112,25 @@ nonisolated enum ExtensionSiteAccess: Equatable, Sendable {
     /// A pattern for every web site: `<all_urls>`, or any scheme of `*` with any path.
     static func isAllSites(_ pattern: String) -> Bool {
         if pattern == "<all_urls>" { return true }
+        let fast: Bool? = pattern.utf8.withContiguousStorageIfAvailable { buf -> Bool? in
+            guard BrowserUTF8FastPaths.isPureASCII(buf) else { return nil }
+            let sep = BrowserUTF8FastPaths.indexOfSchemeSeparator(buf)
+            guard sep >= 0 else { return false }
+            let schemeOK = (sep == 1 && buf[0] == 0x2A)
+                || BrowserUTF8FastPaths.equalsLowerASCII(buf, start: 0, end: sep, "http")
+                || BrowserUTF8FastPaths.equalsLowerASCII(buf, start: 0, end: sep, "https")
+            guard schemeOK else { return false }
+            let hostStart = sep + 3
+            var hostEnd = buf.count
+            for i in hostStart..<buf.count where buf[i] == 0x2F { hostEnd = i; break }
+            if hostEnd > hostStart && buf[hostEnd - 1] != 0x5D {
+                for i in stride(from: hostEnd - 1, through: hostStart, by: -1) where buf[i] == 0x3A {
+                    hostEnd = i; break
+                }
+            }
+            return hostEnd - hostStart == 1 && buf[hostStart] == 0x2A
+        } ?? nil
+        if let fast { return fast }
         guard case let (scheme, host)? = parts(pattern) else { return false }
         return host == "*" && ["*", "http", "https"].contains(scheme)
     }
@@ -118,9 +138,52 @@ nonisolated enum ExtensionSiteAccess: Equatable, Sendable {
     /// Whether match pattern `pattern` covers `url`'s site (Chrome's `URLPattern`, by scheme and
     /// host; the path does not change the site's access).
     static func pattern(_ pattern: String, matches url: URL) -> Bool {
-        guard let urlScheme = url.scheme?.lowercased(), ["http", "https"].contains(urlScheme),
-              let urlHost = url.host?.lowercased() else { return false }
+        guard let rawScheme = url.scheme,
+              BrowserUTF8FastPaths.equalsLowerASCII(rawScheme, "http")
+              || BrowserUTF8FastPaths.equalsLowerASCII(rawScheme, "https"),
+              let rawHost = url.host else { return false }
         if pattern == "<all_urls>" { return true }
+        let fast: Bool? = pattern.utf8.withContiguousStorageIfAvailable { pBuf -> Bool? in
+            guard BrowserUTF8FastPaths.isPureASCII(pBuf) else { return nil }
+            return rawScheme.utf8.withContiguousStorageIfAvailable { sBuf -> Bool? in
+                guard BrowserUTF8FastPaths.isPureASCII(sBuf) else { return nil }
+                return rawHost.utf8.withContiguousStorageIfAvailable { hBuf -> Bool? in
+                    guard BrowserUTF8FastPaths.isPureASCII(hBuf) else { return nil }
+                    let sep = BrowserUTF8FastPaths.indexOfSchemeSeparator(pBuf)
+                    guard sep >= 0 else { return false }
+                    let schemeMatches = (sep == 1 && pBuf[0] == 0x2A)
+                        || BrowserUTF8FastPaths.equalsCI(pBuf, 0, sep, sBuf, 0, sBuf.count)
+                    guard schemeMatches else { return false }
+                    let hostStart = sep + 3
+                    var hostEnd = pBuf.count
+                    for i in hostStart..<pBuf.count where pBuf[i] == 0x2F { hostEnd = i; break }
+                    if hostEnd > hostStart && pBuf[hostEnd - 1] != 0x5D {
+                        for i in stride(from: hostEnd - 1, through: hostStart, by: -1) where pBuf[i] == 0x3A {
+                            hostEnd = i; break
+                        }
+                    }
+                    let hostLen = hostEnd - hostStart
+                    if hostLen == 1 && pBuf[hostStart] == 0x2A { return true }
+                    let hLen = hBuf.count
+                    if hostLen >= 2 && pBuf[hostStart] == 0x2A && pBuf[hostStart + 1] == 0x2E {
+                        let baseStart = hostStart + 2
+                        let baseLen = hostEnd - baseStart
+                        if hLen == baseLen {
+                            return BrowserUTF8FastPaths.equalsCI(hBuf, 0, hLen, pBuf, baseStart, hostEnd)
+                        }
+                        if hLen > baseLen && hBuf[hLen - baseLen - 1] == 0x2E {
+                            return BrowserUTF8FastPaths.equalsCI(hBuf, hLen - baseLen, hLen, pBuf, baseStart, hostEnd)
+                        }
+                        return false
+                    }
+                    return BrowserUTF8FastPaths.equalsCI(hBuf, 0, hLen, pBuf, hostStart, hostEnd)
+                } ?? nil
+            } ?? nil
+        } ?? nil
+        if let fast { return fast }
+
+        let urlScheme = rawScheme.lowercased()
+        let urlHost = rawHost.lowercased()
         guard case let (scheme, host)? = parts(pattern) else { return false }
         guard scheme == "*" || scheme == urlScheme else { return false }
         if host == "*" { return true }

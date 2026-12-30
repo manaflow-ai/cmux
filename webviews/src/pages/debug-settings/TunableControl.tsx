@@ -55,6 +55,17 @@ function NumberField({
     if (Number.isFinite(typed) && draft.trim() !== "") onChange(unit === "fraction" ? typed / 100 : typed);
   };
   const keys = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    ) {
+      return;
+    }
     if (event.key === "Enter") {
       commit();
       event.currentTarget.select();

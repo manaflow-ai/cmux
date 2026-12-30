@@ -52,6 +52,23 @@ export function lineCount(text: string | undefined): number {
   return count;
 }
 
+/// One Shell card's zero-based line offset for a clipped tail. The cut can land in the
+/// middle of a line, so only newlines in the hidden prefix advance it. A replacement,
+/// truncation or completed escape sequence can change earlier text: verify before reusing.
+export function createHiddenLineCounter() {
+  let previous = "";
+  let count = 0;
+  return (prefix: string) => {
+    if (prefix.slice(0, previous.length) !== previous) {
+      previous = "";
+      count = 0;
+    }
+    for (let at = prefix.indexOf("\n", previous.length); at >= 0; at = prefix.indexOf("\n", at + 1)) count++;
+    previous = prefix;
+    return count;
+  };
+}
+
 /// A running output can receive thousands of chunks. Keep the visible tail bounded and retain
 /// finished chunks by identity so an appended line re-renders only the last chunk. Copy and Find
 /// still use the full source string held by their parent.

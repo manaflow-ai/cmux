@@ -210,7 +210,7 @@ import Testing
         fixture.card.onDrag = { phase, _ in
             switch phase {
             case let .began(zone): began.append(zone)
-            case .moved: break
+            case .moved, .cancelled: break
             case .ended: ended += 1
             }
         }

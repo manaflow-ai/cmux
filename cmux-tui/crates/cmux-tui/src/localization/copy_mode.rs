@@ -16,7 +16,9 @@ pub(crate) struct CopyModeMessages {
     pub no_previous_search: &'static str,
 }
 
-pub(super) const ENGLISH: CopyModeMessages = CopyModeMessages {
+#[rustfmt::skip]
+pub(super) fn english() -> CopyModeMessages {
+    cmux_embed::packed_struct!(CopyModeMessages {
     mode_copy: "COPY",
     mode_visual: "VISUAL",
     mode_visual_line: "V-LINE",
@@ -28,9 +30,12 @@ pub(super) const ENGLISH: CopyModeMessages = CopyModeMessages {
     nothing_selected: "Nothing selected",
     no_match: "No match",
     no_previous_search: "No previous search",
-};
+})
+}
 
-pub(super) const JAPANESE: CopyModeMessages = CopyModeMessages {
+#[rustfmt::skip]
+pub(super) fn japanese() -> CopyModeMessages {
+    cmux_embed::packed_struct!(CopyModeMessages {
     mode_copy: "コピー",
     mode_visual: "ビジュアル",
     mode_visual_line: "行選択",
@@ -42,4 +47,5 @@ pub(super) const JAPANESE: CopyModeMessages = CopyModeMessages {
     nothing_selected: "選択範囲がありません",
     no_match: "一致なし",
     no_previous_search: "前回の検索がありません",
-};
+})
+}

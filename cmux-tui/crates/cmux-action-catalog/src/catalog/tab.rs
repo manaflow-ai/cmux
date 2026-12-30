@@ -197,7 +197,8 @@ pub static ACTIONS: &[Action] = &[
         category: "tab",
         symbol: "macwindow",
         surfaces: PALETTE,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), ..SurfacePlan::DEFAULT },
+        // Not in the pane's right-click menu (#76346 cut it down); Screen Sharing's picker lists this Mac's windows too.
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         // `app` (a name, bundle id or window title) or `window` (a CGWindowID from `cmux app-pane list`) names
         // the window, `window` first; neither, from the palette, shows This Mac's windows to pick one.
         // `device`: another of your Macs (Screen Sharing), named with `window`; none is this Mac.
@@ -471,7 +472,7 @@ pub static ACTIONS: &[Action] = &[
         group: GROUP,
         title: t("ActionCatalog", "action.hints.show", "Click by Hint"),
         keywords: &["hint", "vimium", "keyboard", "click", "jump", "label"],
-        default_chord: Some(Chord { first: Shortcut { key: "j", modifiers: CMD }, second: Shortcut { key: "f", modifiers: 0 } }),
+        default_chord: Some(&Chord { first: Shortcut { key: "j", modifiers: CMD }, second: Shortcut { key: "f", modifiers: 0 } }),
         category: "window",
         symbol: "character.cursor.ibeam",
         surfaces: PALETTE | KEYBOARD,
@@ -895,7 +896,7 @@ pub static ACTIONS: &[Action] = &[
         category: "tab",
         symbol: "arrow.uturn.backward",
         surfaces: PALETTE | KEYBOARD | MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("tabStrip", "create", 1).label(t("SettingsActions", "menu.tabStrip.reopenClosedTab", "Reopen Closed Tab"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("tabStrip", "create", 1).label(&t("SettingsActions", "menu.tabStrip.reopenClosedTab", "Reopen Closed Tab"))], ..SurfacePlan::DEFAULT },
         targets: &["tab"],
         cli_name: "tab reopen-last-closed",
         main_menu: Some("file"),

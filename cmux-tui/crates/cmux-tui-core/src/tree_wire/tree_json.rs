@@ -351,7 +351,7 @@ pub(crate) fn workspaces_json_at(
         let mut row = workspace_json(state, workspace, *index, &short_ids, notifications);
         // Before it is measured: a page of smaller rows holds more of them.
         shape.apply(&mut row);
-        let size = serde_json::to_vec(&row).map_or(0, |line| line.len()) + 1;
+        let size = crate::json_bytes::json_bytes(&row) + 1;
         if !rows.is_empty() && bytes + size > budget {
             break;
         }
@@ -493,7 +493,7 @@ pub(crate) fn slim_digest(workspace: &Value) -> u64 {
         for field in fields.iter().filter(|field| **field != children) {
             if let Some(value) = object.get(*field) {
                 field.hash(hasher);
-                value.to_string().hash(hasher);
+                crate::workspace_delta::hash_json_value(value, hasher);
             }
         }
         let items = object.get(children).and_then(Value::as_array).map_or(&[][..], Vec::as_slice);

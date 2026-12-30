@@ -6,6 +6,7 @@
 // or stops answering fails its jobs (the file then goes as a file) and is replaced, never handing
 // them to the page.
 import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
+import { registerHiddenCacheTrimmer } from "../conversation/hiddenStringCache";
 import { prepareImage, thumbnailOf, type PreparedImage, type Thumb } from "./imageWork";
 
 /// The worker's file, beside the bundled page.
@@ -269,13 +270,46 @@ export function decoded(url: string): Promise<void> {
 /// instead of decoding the image again. The newest few are kept.
 const thumbs = new Map<string, Thumb>();
 const KEPT_THUMBS = 64;
+export const MAX_THUMB_CHARS = 4_000_000;
+export const HIDDEN_THUMB_MAX_ENTRIES = 8;
+export const HIDDEN_THUMB_MAX_CHARS = 512_000;
+let thumbChars = 0;
 
 export function keepThumb(id: string, thumb: Thumb) {
-  thumbs.delete(id);
+  const prev = thumbs.get(id);
+  if (prev !== undefined) {
+    thumbs.delete(id);
+    thumbChars = Math.max(0, thumbChars - prev.url.length);
+  }
   thumbs.set(id, thumb);
-  if (thumbs.size > KEPT_THUMBS) thumbs.delete(thumbs.keys().next().value!);
+  thumbChars += thumb.url.length;
+  while (thumbs.size > 1 && (thumbs.size > KEPT_THUMBS || thumbChars > MAX_THUMB_CHARS)) {
+    const oldest = thumbs.entries().next().value;
+    if (oldest === undefined) break;
+    thumbs.delete(oldest[0]);
+    thumbChars = Math.max(0, thumbChars - oldest[1].url.length);
+  }
 }
 
+export function trimThumbsForHidden(maxEntries = HIDDEN_THUMB_MAX_ENTRIES, maxChars = HIDDEN_THUMB_MAX_CHARS): number {
+  let evicted = 0;
+  while (thumbs.size > 0 && (thumbs.size > maxEntries || thumbChars > maxChars)) {
+    const oldest = thumbs.entries().next().value;
+    if (oldest === undefined) break;
+    thumbs.delete(oldest[0]);
+    thumbChars = Math.max(0, thumbChars - oldest[1].url.length);
+    evicted += 1;
+  }
+  return evicted;
+}
+
+registerHiddenCacheTrimmer(() => trimThumbsForHidden());
+
 export function keptThumb(id: string): Thumb | undefined {
-  return thumbs.get(id);
+  const hit = thumbs.get(id);
+  if (hit) {
+    thumbs.delete(id);
+    thumbs.set(id, hit);
+  }
+  return hit;
 }

@@ -37,10 +37,13 @@ function storage(): Storage | undefined {
 
 /// A folder a chat can start in that is a project: absolute, not `/`, `/Users`, a home folder, or a
 /// private agent-home folder (sessionList isAgentHome).
+const NON_PROJECT_ROOT_RE = /^\/(?:(?:Users|home)(?:\/[^/]+)?)?\/?$/;
+const AGENT_HOME_RE = /\/Library\/Application Support\/cmux\/agent-home(?:\/|$)/;
+
 export function isStartableProject(folder: string | undefined): folder is string {
   if (!folder?.startsWith("/")) return false;
-  if (/^\/(?:(?:Users|home)(?:\/[^/]+)?)?\/?$/.test(folder)) return false;
-  return !/\/Library\/Application Support\/cmux\/agent-home(?:\/|$)/.test(folder);
+  if (NON_PROJECT_ROOT_RE.test(folder)) return false;
+  return !AGENT_HOME_RE.test(folder);
 }
 
 /// The person started a chat in `folder` from a composer: it becomes the default project. Anything
@@ -55,10 +58,14 @@ export function rememberStartedProject(
   // A start that settles after a newer pick or start (another page, while this one's chat was starting)
   // leaves that newer default as it is.
   if (sentAt !== undefined && rememberedAt() > sentAt) return;
-  const started = folder.replace(/\/+$/, "");
+  const started = folder.replace(TRAILING_SLASH_RE, "");
   try {
-    storage()?.setItem(KEY, started);
-    storage()?.setItem(AT_KEY, String(Date.now()));
+    const store = storage();
+    if (store) {
+      if (store.getItem(KEY) !== started) store.setItem(KEY, started);
+      const now = String(Date.now());
+      if (store.getItem(AT_KEY) !== now) store.setItem(AT_KEY, now);
+    }
   } catch {
     // A full or blocked store: the app's copy still names it on the next page.
   }
@@ -82,10 +89,16 @@ export function rememberedStartedProject(): string | undefined {
 /// copy the host no longer lists (a removed worktree) gives way to the app's, never to a blank folder
 /// chip (cmux#51272). Each trimmed of a trailing `/`, once.
 export function startedProjectChoices(fromApp: string | undefined): string[] {
-  const choices = [rememberedStartedProject(), fromApp]
-    .filter((folder): folder is string => isStartableProject(folder) && !isTemporaryFolder(folder))
-    .map((folder) => folder.replace(/(.)\/+$/, "$1"));
-  return [...new Set(choices)];
+  const out: string[] = [];
+  const first = rememberedStartedProject();
+  if (isStartableProject(first) && !isTemporaryFolder(first)) {
+    out.push(first.replace(KEEP_ROOT_TRAILING_SLASH_RE, "$1"));
+  }
+  if (isStartableProject(fromApp) && !isTemporaryFolder(fromApp)) {
+    const second = fromApp.replace(KEEP_ROOT_TRAILING_SLASH_RE, "$1");
+    if (out.length === 0 || out[0] !== second) out.push(second);
+  }
+  return out;
 }
 
 // The folder the person last started a Cloud chat in (a folder of this Mac, which the start copies onto the
@@ -96,9 +109,12 @@ export function startedProjectChoices(fromApp: string | undefined): string[] {
 // `cloudStarted`, the New Tab context's `cloudStartedProject`), as `started`: a page's own storage ends with
 // the launch, so a relaunch fell back to This Mac's folder.
 const CLOUD_KEY = "cmux.acpmux.newTab.cloudPick.v1";
+const TRAILING_SLASH_RE = /\/+$/;
+const KEEP_ROOT_TRAILING_SLASH_RE = /(.)\/+$/;
+const CLOUD_GITHUB_PICK_RE = /^github:[^/\s]+\/[^/\s]+$/;
 
 export function isCloudPick(folder: string | undefined): folder is string {
-  return /^github:[^/\s]+\/[^/\s]+$/.test(folder ?? "") || (isStartableProject(folder) && !isTemporaryFolder(folder));
+  return CLOUD_GITHUB_PICK_RE.test(folder ?? "") || (isStartableProject(folder) && !isTemporaryFolder(folder));
 }
 
 /// The app's copy as the last New Tab context named it, for a composer with no context of its own.
@@ -110,9 +126,10 @@ export function rememberCloudPick(
   post?: (method: string, params: Record<string, unknown>) => Promise<unknown>,
 ): void {
   if (!isCloudPick(folder)) return;
-  const picked = folder.replace(/(.)\/+$/, "$1");
+  const picked = folder.replace(KEEP_ROOT_TRAILING_SLASH_RE, "$1");
   try {
-    storage()?.setItem(CLOUD_KEY, picked);
+    const store = storage();
+    if (store && store.getItem(CLOUD_KEY) !== picked) store.setItem(CLOUD_KEY, picked);
   } catch {
     // A full or blocked store: the app's copy still names it on the next page.
   }
@@ -134,7 +151,10 @@ export function cloudPickChoices(fromApp?: string): string[] {
   } catch {
     run = undefined;
   }
-  return [...new Set([run, appCloudPick].filter((folder): folder is string => isCloudPick(folder)))];
+  const out: string[] = [];
+  if (isCloudPick(run)) out.push(run);
+  if (isCloudPick(appCloudPick) && (out.length === 0 || out[0] !== appCloudPick)) out.push(appCloudPick);
+  return out;
 }
 
 let appCloudPickAsked = false;

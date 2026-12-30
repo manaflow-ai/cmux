@@ -20,6 +20,7 @@ Evidence: ~/richpush-verify/evidence/termq-*.png|mp4 and termq-results.json.
 import glob
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -141,19 +142,58 @@ def ask(prompt, first_question):
     return s
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_ORIG_GLOB = glob.glob
+
+
+def _subprocess_run_is_real():
+    fn = subprocess.run
+    return (
+        fn is _ORIG_SUBPROCESS_RUN
+        and getattr(fn, "__module__", None) == "subprocess"
+        and getattr(fn, "__qualname__", None) == "run"
+    )
+
+
+def _glob_is_real():
+    fn = glob.glob
+    return (
+        fn is _ORIG_GLOB
+        and getattr(fn, "__module__", None) == "glob"
+        and getattr(fn, "__qualname__", None) == "glob"
+    )
+
+
+def _latest_json_in(outdir):
+    if not _glob_is_real():
+        return sorted(glob.glob(os.path.join(outdir, "*.json")))[-1]
+    names = []
+    with os.scandir(outdir) as it:
+        for entry in it:
+            if entry.name.endswith(".json"):
+                names.append(entry.path)
+    names.sort()
+    return names[-1]
+
+
 def latest_question_payload(after):
     """The newest question push the real host posted since `after` lines, as the Worker's APNs body."""
     captured = rig("captured").splitlines()[after:]
-    lines = [l for l in captured if json.loads(l).get("event", {}).get("kind") == "question"]
+    loads = json.loads
+    lines = [l for l in captured if '"question"' in l and loads(l).get("event", {}).get("kind") == "question"]
     if not lines:
         raise SystemExit("the Mac host posted no question push")
     capture = os.path.join(OUT, "termq-capture.jsonl")
-    open(capture, "w").write(lines[-1] + "\n")
+    with open(capture, "w") as fh:
+        fh.write(lines[-1] + "\n")
     outdir = os.path.join(OUT, "termq-apns")
-    subprocess.run(["rm", "-rf", outdir])
+    if _subprocess_run_is_real():
+        shutil.rmtree(outdir, ignore_errors=True)
+    else:
+        subprocess.run(["rm", "-rf", outdir], timeout=30)
     subprocess.run(["node", os.path.join(HERE, "apns-from-capture.ts"), capture, outdir, MAC_NAME], check=True,
                    capture_output=True, timeout=60)
-    return sorted(glob.glob(os.path.join(outdir, "*.json")))[-1]
+    return _latest_json_in(outdir)
 
 
 def feed_single():

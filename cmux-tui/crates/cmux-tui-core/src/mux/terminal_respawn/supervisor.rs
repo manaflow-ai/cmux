@@ -15,6 +15,7 @@
 //! wait abandons the attempt, and the receipt stays a respawnable host
 //! loss for the next owner's start sweep ([`Mux::respawn_lost_terminals_at_start`]).
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::VecDeque;
 
 use super::*;
@@ -253,7 +254,7 @@ impl Mux {
         let visible = self.with_state(|state| {
             state.workspaces.get(state.active_workspace).map(|workspace| workspace.key.clone())
         });
-        terminals.sort_by_key(|terminal| Some(&terminal.workspace_key) != visible.as_ref());
+        terminals.sort_by_key_erased(|terminal| Some(&terminal.workspace_key) != visible.as_ref());
         let lost = terminals
             .into_iter()
             .filter(|terminal| {

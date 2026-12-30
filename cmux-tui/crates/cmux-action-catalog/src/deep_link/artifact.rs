@@ -9,7 +9,7 @@
 //! only from this Mac's own store, and a link names nothing else (any other parameter is ignored).
 
 use super::url::Components;
-use super::web::{AGENT_WEB_HOSTS, CHIEF_SCHEME, is_build_scheme};
+use super::web::{AGENT_WEB_HOSTS, CHIEF_SCHEME, is_build_scheme_ignore_case};
 
 /// The web page an artifact link points to; `artifact_web_link` adds `?id=`.
 pub const ARTIFACT_WEB_PAGE: &str = "https://cmux.com/deeplink/artifact";
@@ -45,12 +45,14 @@ pub fn artifact_link(url: &str, link_scheme: &str) -> Option<String> {
     if c.user.is_some() || c.password.is_some() || c.has_port || c.fragment.is_some() {
         return None;
     }
-    let scheme = c.lower_scheme()?;
-    if scheme == "https" {
+    let scheme = c.scheme.as_deref()?;
+    if scheme.eq_ignore_ascii_case("https") {
         return artifact_web_id(&c);
     }
-    if !(scheme == CHIEF_SCHEME || scheme == link_scheme.to_lowercase() || is_build_scheme(&scheme))
-        || c.lower_host().as_deref() != Some("artifact")
+    if !(c.scheme_eq_lower(CHIEF_SCHEME)
+        || c.scheme_eq_lower(link_scheme)
+        || is_build_scheme_ignore_case(scheme))
+        || !c.host_eq_lower("artifact")
     {
         return None;
     }
@@ -63,8 +65,7 @@ pub fn artifact_link(url: &str, link_scheme: &str) -> Option<String> {
 
 /// The `?id=` of the artifact page on cmux.com.
 fn artifact_web_id(c: &Components) -> Option<String> {
-    let host = c.lower_host()?;
-    if !AGENT_WEB_HOSTS.contains(&host.as_str()) {
+    if !AGENT_WEB_HOSTS.iter().any(|allowed| c.host_eq_lower(allowed)) {
         return None;
     }
     let segments = c.segments();
@@ -80,8 +81,11 @@ fn artifact_web_id(c: &Components) -> Option<String> {
 
 fn query_id(c: &Components) -> Option<String> {
     let query = c.query_items().unwrap_or_default();
-    let ids: Vec<_> = query.iter().filter(|q| q.name == "id").collect();
-    let [only] = ids.as_slice() else { return None };
-    let id = only.value.clone()?;
-    is_artifact_id(&id).then_some(id)
+    let mut matches = query.iter().filter(|q| q.name == "id");
+    let only = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    let id = only.value.as_deref()?;
+    is_artifact_id(id).then(|| id.to_owned())
 }

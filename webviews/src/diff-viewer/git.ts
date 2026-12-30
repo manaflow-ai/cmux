@@ -22,22 +22,34 @@ export const DIFF_GIT_OPS = {
   pullRequest: "cmux.diff.git.pullRequest",
 } as const;
 
+const REQUIRED_DIFF_GIT_OPS: readonly string[] = [
+  DIFF_GIT_OPS.status,
+  DIFF_GIT_OPS.diff,
+  DIFF_GIT_OPS.commit,
+  DIFF_GIT_OPS.push,
+  DIFF_GIT_OPS.stage,
+  DIFF_GIT_OPS.unstage,
+];
+const EMPTY_PATHS: ReadonlySet<string> = new Set();
+const NOOP = () => {};
+
 /** The viewer's git, when the host lists every op it needs; undefined otherwise. */
 export function diffGitSource(page: PageClient | null, ops: readonly string[] | undefined): ChangesSource | undefined {
-  const required = Object.entries(DIFF_GIT_OPS)
-    .filter(([name]) => name !== "pullRequest")
-    .map(([, op]) => op);
-  if (!page || !required.every((op) => ops?.includes(op))) return undefined;
+  if (!page || !ops) return undefined;
+  for (let i = 0; i < REQUIRED_DIFF_GIT_OPS.length; i += 1) {
+    if (!ops.includes(REQUIRED_DIFF_GIT_OPS[i]!)) return undefined;
+  }
   installGitStrings();
   const call = (op: string, params: Record<string, unknown> = {}) => page.call<unknown>(op, params);
-  return {
+  const source: ChangesSource = {
     diff: (scope) => call(DIFF_GIT_OPS.diff, { scope }),
     status: () => call(DIFF_GIT_OPS.status),
     commit: (params) => call(DIFF_GIT_OPS.commit, params),
     push: (params) => call(DIFF_GIT_OPS.push, params),
     stage: (paths, unstage) => call(unstage ? DIFF_GIT_OPS.unstage : DIFF_GIT_OPS.stage, { paths }),
-    ...(ops?.includes(DIFF_GIT_OPS.pullRequest) ? { pullRequest: () => call(DIFF_GIT_OPS.pullRequest) } : {}),
   };
+  if (ops.includes(DIFF_GIT_OPS.pullRequest)) source.pullRequest = () => call(DIFF_GIT_OPS.pullRequest);
+  return source;
 }
 
 /// A file header's Stage (Unstaged, Uncommitted: the branch against HEAD, and Branch, as the
@@ -62,7 +74,7 @@ export function useDiffStageAction(
       .then((value) => {
         if (current) setWorkTree({ generation, paths: changedPaths(value) });
       })
-      .catch(() => {});
+      .catch(NOOP);
     return () => {
       current = false;
     };
@@ -71,22 +83,28 @@ export function useDiffStageAction(
   if (!stage || !shown) return undefined;
   if (!unstage && shown.kind !== "unstaged" && shown.kind !== "branch") return undefined;
   const paths = workTree?.generation === generation ? workTree.paths : undefined;
-  return {
+  const action: { label: string; run: (path: string) => void; offers?: (path: string) => boolean } = {
     label: translate(unstage ? "changes.unstageFile" : "changes.stageFile"),
     run: (path) =>
       void stage([path], unstage).then(
         () => latest.current.staged(),
         () => latest.current.failed(translate("changes.stageFailed")),
       ),
-    ...(committedToo ? { offers: (path: string) => paths?.has(path) === true } : {}),
   };
+  if (committedToo) action.offers = (path: string) => paths?.has(path) === true;
+  return action;
 }
 
 /// The paths a `git.diff` read names.
 function changedPaths(value: unknown): ReadonlySet<string> {
   const files = (value as { files?: unknown } | null)?.files;
-  if (!Array.isArray(files)) return new Set();
-  return new Set(files.flatMap((file) => (typeof file?.path === "string" ? [file.path] : [])));
+  if (!Array.isArray(files) || files.length === 0) return EMPTY_PATHS;
+  const paths = new Set<string>();
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i] as { path?: unknown } | null | undefined;
+    if (typeof file?.path === "string") paths.add(file.path);
+  }
+  return paths.size > 0 ? paths : EMPTY_PATHS;
 }
 
 /// The reused components read the agent pane's string tables; the viewer's table carries their

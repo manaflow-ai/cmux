@@ -22,6 +22,7 @@
 //! release (no `CMUX_TUI_DISTRIBUTION_VERSION` stamp). Debug builds take a
 //! test DSN from `CMUX_TUI_TEST_SENTRY_DSN`, which also stands in for the stamp.
 
+use crate::block_on::BlockOnErased as _;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -490,7 +491,7 @@ fn send_all(log: &Path, dsn: &Dsn, home: Option<&str>) -> Result<usize, String> 
         .build()
         .map_err(|error| format!("http client: {error}"))?;
     forward_new(log, &state_path(log), MAX_PER_START, home, |body| {
-        runtime.block_on(async {
+        runtime.block_on_erased(async {
             let response = client
                 .post(&dsn.endpoint)
                 .header("Content-Type", "application/x-sentry-envelope")

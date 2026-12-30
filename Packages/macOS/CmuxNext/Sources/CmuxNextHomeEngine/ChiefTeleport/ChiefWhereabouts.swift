@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// Where a Chief went, as its home's `state/moved.json` says (``ChiefLocation``), with the hosted
 /// Chief's agent id when it went to cmux Cloud (`cloud:<api>/<agent id>`), so Home can open that
@@ -31,7 +32,7 @@ public nonisolated struct ChiefWhereabouts: Equatable, Sendable {
 
     /// The whereabouts a whole `moved.json` names; no file, or one that is not the engine's marker, is This Mac.
     public init(movedJSON: Data?) {
-        guard let movedJSON, let marker = try? JSONDecoder().decode(Marker.self, from: movedJSON) else {
+        guard let movedJSON, let marker = try? JSONCoders.decode(Marker.self, from: movedJSON) else {
             self = .thisMac
             return
         }
@@ -40,7 +41,7 @@ public nonisolated struct ChiefWhereabouts: Equatable, Sendable {
 
     /// When the move that wrote `movedJSON` ended (its `at`); nil when it has none that parses.
     static func date(movedJSON: Data?) -> Date? {
-        guard let movedJSON, let marker = try? JSONDecoder().decode(Marker.self, from: movedJSON) else { return nil }
+        guard let movedJSON, let marker = try? JSONCoders.decode(Marker.self, from: movedJSON) else { return nil }
         return marker.at.flatMap { Date(chiefRFC3339: $0) }
     }
 

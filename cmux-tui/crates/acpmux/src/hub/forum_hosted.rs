@@ -200,7 +200,7 @@ impl HostedForum {
         &self,
         call: impl Future<Output = Result<R, ForumError>>,
     ) -> Result<R, RpcError> {
-        match tokio::time::timeout(CALL_TIMEOUT, call).await {
+        match crate::timeout(CALL_TIMEOUT, call).await {
             Ok(Ok(r)) => Ok(r),
             Ok(Err(e)) => Err(self.refusal(&e)),
             Err(_) => Err(RpcError::internal(format!(

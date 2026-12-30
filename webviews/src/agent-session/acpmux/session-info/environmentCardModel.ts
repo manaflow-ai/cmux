@@ -1,6 +1,7 @@
 // The Environment card's reads (EnvironmentCard.tsx): the chat folder's branch from the host's
 // `git.status`, and whether the pane's right gutter has room for the card beside the column.
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { worktreeOf } from "../header/worktreePillModel";
 
 /// The card's width and its gap to the pane's edge and to the column (environmentCard.css).
@@ -28,10 +29,40 @@ export function environmentCardFits(paneWidth: number, column: number, fullWidth
   return gutter >= ENVIRONMENT_CARD_WIDTH + 2 * ENVIRONMENT_CARD_GAP;
 }
 
+const widthListeners = new Set<() => void>();
+let widthWindow: Window | null = null;
+let stopWidthVisibility: (() => void) | null = null;
+let widthPending = false;
+const notifyWidth = () => {
+  widthPending = false;
+  for (const listener of widthListeners) listener();
+};
+const onWidthResize = () => {
+  if (widthWindow && isPageHidden(widthWindow.document)) {
+    widthPending = true;
+    return;
+  }
+  notifyWidth();
+};
 const subscribeWidth = (listener: () => void) => {
-  if (typeof window === "undefined") return () => undefined;
-  window.addEventListener("resize", listener);
-  return () => window.removeEventListener("resize", listener);
+  widthListeners.add(listener);
+  if (!widthWindow && typeof window !== "undefined") {
+    widthWindow = window;
+    widthWindow.addEventListener("resize", onWidthResize, { passive: true });
+    stopWidthVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && widthPending) notifyWidth();
+    }, widthWindow.document);
+  }
+  return () => {
+    widthListeners.delete(listener);
+    if (widthListeners.size === 0 && widthWindow) {
+      widthWindow.removeEventListener("resize", onWidthResize);
+      stopWidthVisibility?.();
+      stopWidthVisibility = null;
+      widthPending = false;
+      widthWindow = null;
+    }
+  };
 };
 const paneWidth = () => (typeof window === "undefined" ? 0 : window.innerWidth);
 

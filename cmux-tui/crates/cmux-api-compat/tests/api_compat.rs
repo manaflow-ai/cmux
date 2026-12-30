@@ -651,4 +651,295 @@ mod api_compat {
             assert_eq!(&*compat.translate("m", 1, 0, b"{}").unwrap(), b"{}");
         }
     }
+
+    mod optimization_parity {
+        use cmux_api_compat::version::ApiDate;
+        use cmux_api_compat::{Change, Compat, Conversion, Direction, MessageChange, Schema};
+        use serde_json::{Map, Value, json};
+
+        fn fnv1a_64(bytes: &[u8]) -> u64 {
+            let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+            for &b in bytes {
+                h ^= u64::from(b);
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+            h
+        }
+
+        fn canonical_hash(v: &Value) -> u64 {
+            fnv1a_64(&serde_json::to_vec(v).unwrap())
+        }
+
+        fn build_schema(changes: Vec<Change>) -> Compat {
+            let mut schema = Schema::new("parity", 0);
+            for c in changes {
+                schema.push("", vec![MessageChange { message: "m".into(), change: c }]);
+            }
+            Compat::new(schema).unwrap()
+        }
+
+        fn assert_matches_reference(compat: &Compat, inputs: &[&[u8]]) {
+            let top = compat.current();
+            for (from, to) in [(0, top), (top, 0)] {
+                let program = compat.program("m", from, to).unwrap();
+                for &raw in inputs {
+                    let mut expected: Value = serde_json::from_slice(raw).unwrap();
+                    program.apply_reference(&mut expected);
+                    let out = program.rewrite(raw).unwrap();
+                    let got: Value = serde_json::from_slice(&out).unwrap();
+                    assert_eq!(
+                        canonical_hash(&got),
+                        canonical_hash(&expected),
+                        "FNV-1a mismatch (from={from}, to={to}) on {}",
+                        String::from_utf8_lossy(raw)
+                    );
+                    assert_eq!(got, expected);
+                }
+            }
+        }
+
+        #[test]
+        fn api_compat_parity_swar_value_and_string_boundaries() {
+            let compat = build_schema(vec![
+                Change::Rename { path: "/target".into(), to: "renamed".into() },
+                Change::Add { path: "/added".into(), default: json!("ok") },
+                Change::Remove { path: "/drop_me".into(), default: json!(0) },
+            ]);
+            let mut cases: Vec<Vec<u8>> = Vec::new();
+            // Exercise quotes, backslashes, braces, and UTF-8 at every alignment mod 8.
+            for pad in 0..16usize {
+                let prefix = "x".repeat(pad);
+                let doc = json!({
+                    "skip_obj": {
+                        "p": prefix,
+                        "esc_quote": format!("{prefix}\\\"not_end}}\"{prefix}"),
+                        "esc_bs_then_end": format!("{prefix}\\\\"),
+                        "braces_in_str": format!("{prefix}{{[[}}]}}{prefix}"),
+                        "nested": [{"a": [1, 2, {"k": format!("{prefix}\\\"\\\\\"}}")}]}],
+                        "utf8": format!("{prefix}日本語🚀{prefix}"),
+                    },
+                    "drop_me": {"deep": [format!("{prefix}\\\""), {"z": "}"}]},
+                    "target": format!("{prefix}val"),
+                    "日本語キー": 42,
+                    "after": [true, false, null, -0, 1234567890123456789i64],
+                });
+                cases.push(serde_json::to_vec(&doc).unwrap());
+                cases.push(serde_json::to_vec_pretty(&doc).unwrap());
+            }
+            // Escaped key that matches after unescaping, plus trailing newline framing.
+            cases.push(
+                br#"{"tar\u0067et":1,"skip":{"a":"\"}"}}
+"#
+                .to_vec(),
+            );
+            let slices: Vec<&[u8]> = cases.iter().map(Vec::as_slice).collect();
+            assert_matches_reference(&compat, &slices);
+
+            // Invalid UTF-8 inside an unescaped key must still report Malformed.
+            let bad_utf8: &[u8] = &[b'{', b'"', 0xff, 0xfe, b'"', b':', b'1', b'}'];
+            assert!(compat.translate("m", 0, compat.current(), bad_utf8).is_err());
+        }
+
+        #[test]
+        fn api_compat_parity_move_oscillations_and_partial_slow() {
+            // Test oscillation lengths 1..=8 for both depth-1 (`from.len()==1`) and
+            // depth-2 (`from.len()==2`) moves, interleaved with commuting Add/Remove/Rename.
+            let docs = [
+                json!({"a": 1, "keep": [1, 2, {"x": "}"}]}),
+                json!({"b": {"c": 2}, "keep": "v"}),
+                json!({"a": 1, "b": {"c": 2}, "keep": true}),
+                json!({"a": 1, "b": 99, "keep": null}),
+                json!({"keep": "neither"}),
+                json!({"p": {"a": 1}, "q": {"b": 2}, "keep": 7}),
+                json!({"p": {"a": 1}, "q": 5, "keep": 7}),
+                json!([1, 2, 3]),
+                json!(null),
+                json!(42),
+            ];
+            let raw_docs: Vec<Vec<u8>> =
+                docs.iter().map(|d| serde_json::to_vec(d).unwrap()).collect();
+            let slices: Vec<&[u8]> = raw_docs.iter().map(Vec::as_slice).collect();
+
+            for count in 1..=8usize {
+                let mut changes_d1 = Vec::new();
+                let mut changes_d2 = Vec::new();
+                for step in 0..count {
+                    if step % 2 == 0 {
+                        changes_d1.push(Change::Move { from: "/a".into(), path: "/b/c".into() });
+                        changes_d2.push(Change::Move { from: "/p/a".into(), path: "/q/b".into() });
+                    } else {
+                        changes_d1.push(Change::Move { from: "/b/c".into(), path: "/a".into() });
+                        changes_d2.push(Change::Move { from: "/q/b".into(), path: "/p/a".into() });
+                    }
+                    changes_d1
+                        .push(Change::Add { path: format!("/f{step}"), default: json!(step) });
+                    changes_d1
+                        .push(Change::Remove { path: format!("/f{step}"), default: json!(step) });
+                }
+                assert_matches_reference(&build_schema(changes_d1), &slices);
+                assert_matches_reference(&build_schema(changes_d2), &slices);
+            }
+
+            // Rename + default targeting keys that PartialSlow also moves.
+            let tricky = build_schema(vec![
+                Change::Rename { path: "/old_a".into(), to: "a".into() },
+                Change::Add { path: "/a".into(), default: json!("def_a") },
+                Change::Move { from: "/a".into(), path: "/loc/a".into() },
+            ]);
+            let tricky_inputs: &[&[u8]] = &[
+                br#"{"old_a":"from_old","other":1}"#,
+                br#"{"other":2}"#,
+                br#"{"a":"dropped_by_rename","old_a":"winner","loc":{"k":1}}"#,
+                br#"{"loc":123,"old_a":"blocked"}"#,
+            ];
+            assert_matches_reference(&tricky, tricky_inputs);
+        }
+
+        #[test]
+        fn api_compat_parity_leaf_conv_fusion_and_scalar_edge_cases() {
+            // MapValue chains: cyclic, collapsing to identity, escaped input, floats/ints/bools.
+            let map_chain = build_schema(vec![
+                Change::RenameValue { path: "/v".into(), from: json!("blue"), to: json!("azure") },
+                Change::RenameValue { path: "/v".into(), from: json!("azure"), to: json!("cyan") },
+                Change::RenameValue { path: "/v".into(), from: json!("cyan"), to: json!("blue") },
+                Change::RenameValue { path: "/n".into(), from: json!(1), to: json!(2) },
+                Change::RenameValue { path: "/n".into(), from: json!(1.0), to: json!(3.5) },
+                Change::RenameValue { path: "/b".into(), from: json!(true), to: json!(false) },
+                Change::RenameValue { path: "/u".into(), from: json!(null), to: json!("none") },
+            ]);
+            let map_inputs: &[&[u8]] = &[
+                br#"{"v":"blue","n":1,"b":true,"u":null}"#,
+                br#"{"v":"azure","n":1.0,"b":false,"u":"x"}"#,
+                br#"{"v":"\u0062lue","n":1.00,"b":1,"u":0}"#,
+                br#"{"v":"cyan","n":-0,"b":"true","u":[]}"#,
+                br#"{"v":"other","n":1e0,"b":null,"u":{}}"#,
+            ];
+            assert_matches_reference(&map_chain, map_inputs);
+
+            // Oscillating NumberToString / StringToNumber, BoolToNumber / NumberToBool,
+            // and cancelling Wrap / Unwrap + Nest / Unnest.
+            let conv_chain = build_schema(vec![
+                Change::Retype {
+                    path: "/a".into(),
+                    up: Conversion::NumberToString,
+                    down: Conversion::StringToNumber,
+                },
+                Change::Retype {
+                    path: "/a".into(),
+                    up: Conversion::StringToNumber,
+                    down: Conversion::NumberToString,
+                },
+                Change::Retype {
+                    path: "/a".into(),
+                    up: Conversion::NumberToString,
+                    down: Conversion::StringToNumber,
+                },
+                Change::Retype {
+                    path: "/b".into(),
+                    up: Conversion::BoolToNumber,
+                    down: Conversion::NumberToBool,
+                },
+                Change::Retype {
+                    path: "/b".into(),
+                    up: Conversion::NumberToBool,
+                    down: Conversion::BoolToNumber,
+                },
+                Change::Retype {
+                    path: "/w".into(),
+                    up: Conversion::Wrap,
+                    down: Conversion::Unwrap,
+                },
+                Change::Retype {
+                    path: "/w".into(),
+                    up: Conversion::Unwrap,
+                    down: Conversion::Wrap,
+                },
+                Change::Retype {
+                    path: "/k".into(),
+                    up: Conversion::Nest { key: "inner".into() },
+                    down: Conversion::Unnest { key: "inner".into() },
+                },
+                Change::Retype {
+                    path: "/k".into(),
+                    up: Conversion::Unnest { key: "inner".into() },
+                    down: Conversion::Nest { key: "inner".into() },
+                },
+            ]);
+            let conv_inputs: &[&[u8]] = &[
+                br#"{"a":0,"b":true,"w":1,"k":"v"}"#,
+                br#"{"a":-0,"b":false,"w":[1,2],"k":{"inner":9}}"#,
+                br#"{"a":1.0,"b":0,"w":[],"k":{}}"#,
+                br#"{"a":"42","b":7,"w":null,"k":null}"#,
+                br#"{"a":"-7","b":-0.0,"w":"s","k":[]}"#,
+                br#"{"a":"01","b":0.5,"w":true,"k":3}"#,
+                br#"{"a":"1e2","b":"0","w":false,"k":"a"}"#,
+                br#"{"a":"12345678901234567890","b":null,"w":0,"k":0}"#,
+                br#"{"a":"not_a_num","b":[],"w":{},"k":true}"#,
+                br#"{"a":"\u0034\u0032","b":{},"w":9,"k":8}"#,
+                br#"{"a":null,"b":"1","w":1,"k":1}"#,
+            ];
+            assert_matches_reference(&conv_chain, conv_inputs);
+        }
+
+        #[test]
+        fn api_compat_parity_overflow_defaults_and_wide_table() {
+            // 80 defaults (exceeds 64-bit inline bitmask) + 12 removals (exceeds linear lookup).
+            let mut changes = Vec::new();
+            for i in 0..80usize {
+                changes.push(Change::Add { path: format!("/def_{i:02}"), default: json!(i) });
+            }
+            for i in 0..12usize {
+                changes.push(Change::Remove { path: format!("/rm_{i:02}"), default: json!(i) });
+            }
+            let compat = build_schema(changes);
+            let mut obj = Map::new();
+            obj.insert("def_00".into(), json!("present"));
+            obj.insert("def_63".into(), json!("edge_lo"));
+            obj.insert("def_64".into(), json!("edge_hi"));
+            obj.insert("def_79".into(), json!("last"));
+            obj.insert("rm_05".into(), json!("gone"));
+            obj.insert("keep".into(), json!([1, 2, 3]));
+            let bytes = serde_json::to_vec(&Value::Object(obj)).unwrap();
+            assert_matches_reference(&compat, &[bytes.as_slice(), b"{}"]);
+        }
+
+        #[test]
+        fn api_compat_parity_version_dates_and_broadcast() {
+            // Leap year and calendar boundary checks for fast ApiDate::parse.
+            for good in ["0000-01-01", "2000-02-29", "2024-02-29", "2026-12-31", "9999-12-31"] {
+                assert_eq!(ApiDate::parse(good).unwrap().to_string(), good);
+            }
+            for bad in [
+                "1900-02-29",
+                "2100-02-29",
+                "2026-02-29",
+                "2026-04-31",
+                "2026-00-01",
+                "2026-13-01",
+                "2026-01-00",
+                "2026-01-32",
+                "2026-1-01",
+                "2026-01-1",
+                "2026:01:01",
+                "202a-01-01",
+                "2026-0a-01",
+                "2026-01-0a",
+            ] {
+                assert!(ApiDate::parse(bad).is_err(), "{bad} should fail");
+            }
+
+            // Broadcast cache parity across repeated peers, shared chains, and out-of-range rev.
+            let compat = build_schema(vec![
+                Change::Rename { path: "/a".into(), to: "b".into() },
+                Change::Fill { path: "/c".into(), default: json!(1), direction: Direction::Up },
+            ]);
+            let mut b = compat.broadcast("m", 2, br#"{"b":9}"#);
+            assert_eq!(&*b.for_peer(2).unwrap(), br#"{"b":9}"#);
+            assert_eq!(&*b.for_peer(1).unwrap(), br#"{"b":9}"#);
+            assert_eq!(&*b.for_peer(0).unwrap(), br#"{"a":9}"#);
+            assert_eq!(&*b.for_peer(0).unwrap(), br#"{"a":9}"#);
+            assert_eq!(b.translations(), 1);
+            assert!(b.for_peer(99).is_err());
+        }
+    }
 }

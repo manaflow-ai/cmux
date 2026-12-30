@@ -63,11 +63,15 @@ const YES_NO =
 const MAX_LABEL = 80;
 const MAX_OPTIONS = 4;
 
-const plainLabel = (text: string) =>
-  text
-    .replace(/^(?:\*\*|__)(.+)(?:\*\*|__)$/, "$1")
-    .replace(/^`(.+)`$/, "$1")
-    .trim();
+const BOLD_WRAP_RE = /^(?:\*\*|__)(.+)(?:\*\*|__)$/;
+const CODE_WRAP_RE = /^`(.+)`$/;
+const QUOTE_START_RE = /^\s{0,3}>/;
+const INLINE_CODE_RE = /`[^`]*`/g;
+const QUESTION_MARK_RE = /\?/g;
+const TRAILING_WS_RE = /\s+$/;
+const QUOTE_STRIP_RE = /^\s{0,3}> ?/;
+
+const plainLabel = (text: string) => text.replace(BOLD_WRAP_RE, "$1").replace(CODE_WRAP_RE, "$1").trim();
 
 /// The tagged ask at the end of `text`, or undefined when there is none or it is not clear enough
 /// to draw: exactly one tagged line that asks a question (a question mark outside code), not in a
@@ -86,11 +90,13 @@ export function nextStepAsk(text: string | undefined): NextStepAsk | undefined {
       fenced = !fenced;
       continue;
     }
-    if (fenced || !line.includes("?") || !line.includes("[") || /^\s{0,3}>/.test(line)) continue;
+    if (fenced || !line.includes("?") || !line.includes("[") || QUOTE_START_RE.test(line)) continue;
     const match = TAGGED.exec(line);
     if (!match) continue;
     const rawBody = match[2]!;
-    const body = rawBody.includes("`") ? rawBody.replace(/`[^`]*`/g, (code) => code.replace(/\?/g, "\u0000")) : rawBody;
+    const body = rawBody.includes("`")
+      ? rawBody.replace(INLINE_CODE_RE, (code) => code.replace(QUESTION_MARK_RE, "\u0000"))
+      : rawBody;
     if (!body.includes("?")) continue;
     found.push({ at, tag: match[1]!.toLowerCase(), body: rawBody });
   }
@@ -123,9 +129,13 @@ export function nextStepAsk(text: string | undefined): NextStepAsk | undefined {
   let options: NextStepOption[];
   let last = at;
   if (items.length) {
-    if (items.length < 2 || items.length > MAX_OPTIONS || items.some((item) => !item || item.length > MAX_LABEL))
-      return undefined;
-    options = items.map((label) => ({ label }));
+    if (items.length < 2 || items.length > MAX_OPTIONS) return undefined;
+    options = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const label = items[i]!;
+      if (!label || label.length > MAX_LABEL) return undefined;
+      options.push({ label });
+    }
     last = stop - 1;
   } else if (YES_NO.test(asked)) {
     // Claude desktop's pair (Leo's reference): Yes, and Not now. The reply goes to the agent in
@@ -136,10 +146,19 @@ export function nextStepAsk(text: string | undefined): NextStepAsk | undefined {
     ];
   } else return undefined;
   // One blank line stays where the ask's lines were between two paragraphs.
-  const after = lines.slice(last + 1);
-  if (at > 0 && lines[at - 1]!.trim() === "" && after[0]?.trim() === "") after.shift();
-  const rest = [...lines.slice(0, at), ...after].join("\n").replace(/\s+$/, "");
-  return { tag, question, ...(detail && { detail }), options, rest };
+  let afterStart = last + 1;
+  if (at > 0 && lines[at - 1]!.trim() === "" && afterStart < lines.length && lines[afterStart]!.trim() === "") {
+    afterStart += 1;
+  }
+  let joined = "";
+  for (let i = 0; i < at; i += 1) joined = i === 0 ? lines[i]! : `${joined}\n${lines[i]!}`;
+  for (let i = afterStart; i < lines.length; i += 1) {
+    joined = i === afterStart && at === 0 ? lines[i]! : `${joined}\n${lines[i]!}`;
+  }
+  const rest = joined.replace(TRAILING_WS_RE, "");
+  const ask: NextStepAsk = { tag, question, options, rest };
+  if (detail) ask.detail = detail;
+  return ask;
 }
 
 /// The decision id an answer carries at its end, as Leo's decision list writes its buttons
@@ -170,12 +189,21 @@ export function decisionIds(text: string): string[] {
 /// A reply's words without the quote it opens with, whatever that quote is: a typed answer that
 /// quotes another asking of the same question (the agent reworded it, or asked it again in a later
 /// turn) is still an answer.
+const QUOTE_PREFIX_RE = /^[^\S\n]{0,3}>/;
+
 function unquoted(reply: string): string {
-  if (!/^\s{0,3}>/.test(reply)) return reply;
-  const lines = reply.split("\n");
-  let end = 0;
-  while (end < lines.length && /^\s{0,3}>/.test(lines[end]!)) end += 1;
-  return lines.slice(end).join("\n").trim();
+  if (!QUOTE_PREFIX_RE.test(reply)) return reply;
+  let pos = 0;
+  const len = reply.length;
+  while (pos < len) {
+    const nl = reply.indexOf("\n", pos);
+    const lineEnd = nl < 0 ? len : nl;
+    const line = reply.slice(pos, lineEnd);
+    if (!QUOTE_PREFIX_RE.test(line)) return pos === 0 ? reply : reply.slice(pos).trim();
+    if (nl < 0) return "";
+    pos = nl + 1;
+  }
+  return "";
 }
 
 /// A reply's words for `question`: without its quote of the ask (`answerOf`), else without any
@@ -203,7 +231,9 @@ export function pickedAnswer(ask: NextStepAsk, reply: string): string | undefine
 export function chosenAnswer(ask: NextStepAsk, reply: string): string {
   const picked = pickedAnswer(ask, reply);
   if (picked) return picked;
-  const first = replyTo(ask.question, reply).trim().split("\n")[0]!.trim();
+  const trimmed = replyTo(ask.question, reply).trim();
+  const nl = trimmed.indexOf("\n");
+  const first = (nl === -1 ? trimmed : trimmed.slice(0, nl)).trim();
   return first.length > 120 ? `${first.slice(0, 119)}…` : first;
 }
 
@@ -226,18 +256,31 @@ export function answerPrompt(question: string, answer: string, asker?: string): 
 /// A prompt's reply without its quote of `question` (`answerPrompt`): the words the person gave,
 /// whoever the quote names as asking. A prompt that quotes nothing, or something else, is itself.
 export function answerOf(question: string, reply: string): string {
-  if (!question || !/^\s{0,3}>/.test(reply)) return reply;
-  const lines = reply.split("\n");
-  let end = 0;
-  while (end < lines.length && /^\s{0,3}>/.test(lines[end]!)) end += 1;
-  const quoted = lines
-    .slice(0, end)
-    .map((line) => line.replace(/^\s{0,3}> ?/, ""))
-    .join("\n")
-    .trim();
+  if (!question || !QUOTE_PREFIX_RE.test(reply)) return reply;
+  let pos = 0;
+  const len = reply.length;
+  let quoted = "";
+  let quoteLines = 0;
+  let bodyStart = len;
+  while (pos < len) {
+    const nl = reply.indexOf("\n", pos);
+    const lineEnd = nl < 0 ? len : nl;
+    const line = reply.slice(pos, lineEnd);
+    if (!QUOTE_PREFIX_RE.test(line)) {
+      bodyStart = pos;
+      break;
+    }
+    const stripped = line.replace(QUOTE_STRIP_RE, "");
+    quoted = quoteLines === 0 ? stripped : `${quoted}\n${stripped}`;
+    quoteLines += 1;
+    if (nl < 0) break;
+    pos = nl + 1;
+  }
+  if (quoteLines === 0) return reply;
+  quoted = quoted.trim();
   const asked = question.trim();
   if (quoted !== asked && !quoted.endsWith(`: ${asked}`)) return reply;
-  return lines.slice(end).join("\n").trim();
+  return bodyStart >= len ? "" : reply.slice(bodyStart).trim();
 }
 
 /// What a one-line preview of a prompt shows when the prompt answers an ask (`answerPrompt`: the
@@ -248,16 +291,25 @@ export function answerOf(question: string, reply: string): string {
 /// that does not open with a quote, or quotes with no answer under it: that previews as itself.
 /// The full bubble keeps the whole text (it renders the quote as a blockquote, PromptText.tsx).
 export function answerPreview(text: string): { answer: string; question: string } | undefined {
-  if (!/^\s{0,3}>/.test(text)) return undefined;
-  const lines = text.split("\n");
-  let end = 0;
-  while (end < lines.length && /^\s{0,3}>/.test(lines[end]!)) end += 1;
-  const answer = lines.slice(end).join("\n").trim();
-  const question = lines
-    .slice(0, end)
-    .map((line) => line.replace(/^\s{0,3}> ?/, "").trim())
-    .filter(Boolean)
-    .join(" ");
+  if (!QUOTE_PREFIX_RE.test(text)) return undefined;
+  let pos = 0;
+  const len = text.length;
+  let question = "";
+  let bodyStart = len;
+  while (pos < len) {
+    const nl = text.indexOf("\n", pos);
+    const lineEnd = nl < 0 ? len : nl;
+    const line = text.slice(pos, lineEnd);
+    if (!QUOTE_PREFIX_RE.test(line)) {
+      bodyStart = pos;
+      break;
+    }
+    const part = line.replace(QUOTE_STRIP_RE, "").trim();
+    if (part) question = question ? `${question} ${part}` : part;
+    if (nl < 0) break;
+    pos = nl + 1;
+  }
+  const answer = bodyStart >= len ? "" : text.slice(bodyStart).trim();
   return answer && question ? { answer, question } : undefined;
 }
 

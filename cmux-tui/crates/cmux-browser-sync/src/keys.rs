@@ -89,32 +89,49 @@ impl RecoveryKey {
     }
     /// The text shown once: 64 hex digits in groups of 8, dash separated.
     pub fn display(&self) -> Zeroizing<String> {
-        let groups: Vec<String> = self
-            .0
-            .chunks(4)
-            .map(|group| group.iter().map(|byte| format!("{byte:02x}")).collect())
-            .collect();
-        Zeroizing::new(groups.join("-"))
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut stack = Zeroizing::new([b'-'; 71]);
+        for (src_chunk, dst_group) in self.0.chunks_exact(4).zip(stack.chunks_mut(9)) {
+            for (&byte, pair) in src_chunk.iter().zip(dst_group.chunks_exact_mut(2)) {
+                if let [hi, lo] = pair {
+                    *hi = HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0');
+                    *lo = HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0');
+                }
+            }
+        }
+        Zeroizing::new(String::from_utf8(stack.to_vec()).unwrap_or_default())
     }
     /// Reads what the person typed back: hex digits, any dashes or spaces, any case.
     pub fn parse(text: &str) -> anyhow::Result<Self> {
-        let digits: Zeroizing<String> = Zeroizing::new(
-            text.chars().filter(|c| !matches!(c, '-' | ' ')).collect::<String>().to_lowercase(),
-        );
-        ensure!(digits.len() == 64, "a recovery key is 64 hex digits");
-        let nibbles: Zeroizing<Vec<u8>> = Zeroizing::new(
-            digits
-                .chars()
-                .map(|c| c.to_digit(16).and_then(|d| u8::try_from(d).ok()))
-                .collect::<Option<Vec<u8>>>()
-                .ok_or_else(|| anyhow!("a recovery key is hex digits"))?,
-        );
         let mut bytes = Zeroizing::new([0u8; 32]);
-        for (byte, pair) in bytes.iter_mut().zip(nibbles.chunks_exact(2)) {
-            if let [high, low] = pair {
-                *byte = (high << 4) | low;
+        let mut count: usize = 0;
+        let mut invalid = false;
+        for &b in text.as_bytes() {
+            if matches!(b, b'-' | b' ') {
+                continue;
             }
+            let nibble = match b {
+                b'0'..=b'9' => Some(b.wrapping_sub(b'0')),
+                b'a'..=b'f' => Some(b.wrapping_sub(b'a').wrapping_add(10)),
+                b'A'..=b'F' => Some(b.wrapping_sub(b'A').wrapping_add(10)),
+                _ => {
+                    invalid = true;
+                    None
+                }
+            };
+            if let Some(nib) = nibble
+                && let Some(slot) = bytes.get_mut(count >> 1)
+            {
+                if count & 1 == 0 {
+                    *slot = nib << 4;
+                } else {
+                    *slot |= nib;
+                }
+            }
+            count = count.saturating_add(1);
         }
+        ensure!(count == 64, "a recovery key is 64 hex digits");
+        ensure!(!invalid, "a recovery key is hex digits");
         Ok(Self(bytes))
     }
 }
@@ -157,16 +174,16 @@ fn derive(secret: &[u8], salt: &[u8], info: &[&[u8]]) -> anyhow::Result<Zeroizin
     Ok(out)
 }
 
-pub(crate) fn seal(
+pub(crate) fn seal_owned(
     key: &[u8; 32],
     aad: &[u8],
-    plaintext: &[u8],
+    mut buffer: Vec<u8>,
 ) -> anyhow::Result<([u8; 12], Vec<u8>)> {
     let nonce_bytes = random::<12>()?;
     let key = LessSafeKey::new(
         UnboundKey::new(&CHACHA20_POLY1305, key).map_err(|_| anyhow!("aead key"))?,
     );
-    let mut buffer = plaintext.to_vec();
+    buffer.reserve(CHACHA20_POLY1305.tag_len());
     key.seal_in_place_append_tag(
         Nonce::assume_unique_for_key(nonce_bytes),
         Aad::from(aad),
@@ -176,21 +193,33 @@ pub(crate) fn seal(
     Ok((nonce_bytes, buffer))
 }
 
-pub(crate) fn open(
+pub(crate) fn seal(
+    key: &[u8; 32],
+    aad: &[u8],
+    plaintext: &[u8],
+) -> anyhow::Result<([u8; 12], Vec<u8>)> {
+    let mut buffer =
+        Vec::with_capacity(plaintext.len().saturating_add(CHACHA20_POLY1305.tag_len()));
+    buffer.extend_from_slice(plaintext);
+    seal_owned(key, aad, buffer)
+}
+
+pub(crate) fn open_owned(
     key: &[u8; 32],
     aad: &[u8],
     nonce: &[u8],
-    ciphertext: &[u8],
+    mut buffer: Vec<u8>,
 ) -> anyhow::Result<Vec<u8>> {
     let nonce: [u8; 12] = nonce.try_into().map_err(|_| anyhow!("bad nonce"))?;
     let key = LessSafeKey::new(
         UnboundKey::new(&CHACHA20_POLY1305, key).map_err(|_| anyhow!("aead key"))?,
     );
-    let mut buffer = ciphertext.to_vec();
-    let plain = key
+    let plain_len = key
         .open_in_place(Nonce::assume_unique_for_key(nonce), Aad::from(aad), &mut buffer)
-        .map_err(|_| anyhow!("does not open: wrong key, or the data was changed"))?;
-    Ok(plain.to_vec())
+        .map_err(|_| anyhow!("does not open: wrong key, or the data was changed"))?
+        .len();
+    buffer.truncate(plain_len);
+    Ok(buffer)
 }
 
 pub(crate) fn b64(bytes: &[u8]) -> String {
@@ -201,13 +230,59 @@ pub(crate) fn unb64(text: &str) -> anyhow::Result<Vec<u8>> {
     B64.decode(text).context("bad base64")
 }
 
+pub(crate) fn unb64_nonce(text: &str) -> anyhow::Result<[u8; 12]> {
+    if text.len() > 24 {
+        let decoded = unb64(text)?;
+        return decoded.try_into().map_err(|_| anyhow!("bad nonce"));
+    }
+    let mut scratch = [0u8; 18];
+    let n = B64.decode_slice(text.as_bytes(), &mut scratch).map_err(|_| anyhow!("bad base64"))?;
+    scratch.get(..n).unwrap_or_default().try_into().map_err(|_| anyhow!("bad nonce"))
+}
+
+pub(crate) fn push_u32_bytes(out: &mut Vec<u8>, mut n: u32) {
+    if n == 0 {
+        out.push(b'0');
+        return;
+    }
+    let mut digits = [0u8; 10];
+    let mut idx = digits.len();
+    while n > 0 {
+        idx = idx.saturating_sub(1);
+        if let Some(slot) = digits.get_mut(idx) {
+            *slot = b'0'.wrapping_add(u8::try_from(n % 10).unwrap_or(0));
+        }
+        n /= 10;
+    }
+    if let Some(slice) = digits.get(idx..) {
+        out.extend_from_slice(slice);
+    }
+}
+
 fn aad(label: &str, recipient: &Recipient, profile: &str, version: u32) -> Vec<u8> {
-    let who = match recipient {
-        Recipient::Device { device } => format!("device:{device}"),
-        Recipient::Recovery => "recovery".to_owned(),
-        Recipient::Escrow => "escrow".to_owned(),
+    let extra_who = match recipient {
+        Recipient::Device { device } => 7usize.saturating_add(device.len()),
+        Recipient::Recovery => 8,
+        Recipient::Escrow => 6,
     };
-    format!("{label}\n{who}\n{profile}\n{version}").into_bytes()
+    let mut out = Vec::with_capacity(
+        label.len().saturating_add(extra_who).saturating_add(profile.len()).saturating_add(16),
+    );
+    out.extend_from_slice(label.as_bytes());
+    out.push(b'\n');
+    match recipient {
+        Recipient::Device { device } => {
+            out.extend_from_slice(b"device:");
+            out.extend_from_slice(device.as_bytes());
+        }
+        Recipient::Recovery => out.extend_from_slice(b"recovery"),
+        Recipient::Escrow => out.extend_from_slice(b"escrow"),
+    }
+    out.push(b'\n');
+    out.extend_from_slice(profile.as_bytes());
+    out.push(b'\n');
+    push_u32_bytes(&mut out, version);
+    out
 }
 
 fn wrap_to_public(
@@ -221,7 +296,10 @@ fn wrap_to_public(
     let ephemeral_public = PublicKey::from(&ephemeral).to_bytes();
     let shared = ephemeral.diffie_hellman(&PublicKey::from(*public));
     ensure!(shared.was_contributory(), "the recipient key is not a usable X25519 key");
-    let salt = [ephemeral_public.as_slice(), public.as_slice()].concat();
+    let mut salt = [0u8; 64];
+    let (s_lo, s_hi) = salt.split_at_mut(32);
+    s_lo.copy_from_slice(&ephemeral_public);
+    s_hi.copy_from_slice(public);
     let aad = aad(WRAP_LABEL, &recipient, profile, version);
     let wrap_key = derive(shared.as_bytes(), &salt, &[&aad])?;
     let (nonce, ciphertext) = seal(&wrap_key, &aad, key.bytes())?;
@@ -269,10 +347,13 @@ pub fn unwrap_for_device(wrapped: &WrappedKey, device: &DeviceKey) -> anyhow::Re
         .try_into()
         .map_err(|_| anyhow!("bad ephemeral key"))?;
     let shared = device.secret.diffie_hellman(&PublicKey::from(ephemeral));
-    let salt = [ephemeral.as_slice(), device.public().as_slice()].concat();
+    let mut salt = [0u8; 64];
+    let (s_lo, s_hi) = salt.split_at_mut(32);
+    s_lo.copy_from_slice(&ephemeral);
+    s_hi.copy_from_slice(&device.public());
     let aad = aad(WRAP_LABEL, &wrapped.recipient, &wrapped.profile, wrapped.key_version);
     let wrap_key = derive(shared.as_bytes(), &salt, &[&aad])?;
-    to_key(open(&wrap_key, &aad, &unb64(&wrapped.nonce)?, &unb64(&wrapped.ciphertext)?)?)
+    to_key(open_owned(&wrap_key, &aad, &unb64_nonce(&wrapped.nonce)?, unb64(&wrapped.ciphertext)?)?)
 }
 
 /// Wraps `key` to the recovery key.
@@ -304,7 +385,7 @@ pub fn unwrap_with_recovery(
     ensure!(wrapped.recipient == Recipient::Recovery, "this wrap is not the recovery wrap");
     let aad = aad(RECOVERY_LABEL, &wrapped.recipient, &wrapped.profile, wrapped.key_version);
     let wrap_key = derive(recovery.0.as_slice(), RECOVERY_LABEL.as_bytes(), &[&aad])?;
-    to_key(open(&wrap_key, &aad, &unb64(&wrapped.nonce)?, &unb64(&wrapped.ciphertext)?)?)
+    to_key(open_owned(&wrap_key, &aad, &unb64_nonce(&wrapped.nonce)?, unb64(&wrapped.ciphertext)?)?)
 }
 
 /// Every wrap of one profile key version.
@@ -326,7 +407,7 @@ impl Keyring {
         recovery: &RecoveryKey,
         escrow: &EscrowPolicy,
     ) -> anyhow::Result<Self> {
-        let mut wraps = Vec::with_capacity(devices.len() + 2);
+        let mut wraps = Vec::with_capacity(devices.len().saturating_add(2));
         for (device, public) in devices {
             wraps.push(wrap_to_device(key, profile, version, device, public)?);
         }
@@ -346,8 +427,9 @@ impl Keyring {
         new_public: &[u8; 32],
     ) -> anyhow::Result<()> {
         let key = self.open_for_device(approver)?;
-        self.wraps
-            .retain(|wrap| wrap.recipient != Recipient::Device { device: new_device.to_owned() });
+        self.wraps.retain(
+            |wrap| !matches!(&wrap.recipient, Recipient::Device { device } if device == new_device),
+        );
         self.wraps.push(wrap_to_device(
             &key,
             &self.profile,
@@ -361,14 +443,16 @@ impl Keyring {
     /// Removes a device's wrap. The caller rotates the key (a new version) so the removed device cannot read what
     /// is written next.
     pub fn remove_device(&mut self, device: &str) {
-        self.wraps.retain(|wrap| wrap.recipient != Recipient::Device { device: device.to_owned() });
+        self.wraps.retain(
+            |wrap| !matches!(&wrap.recipient, Recipient::Device { device: id } if id == device),
+        );
     }
 
     pub fn open_for_device(&self, device: &DeviceKey) -> anyhow::Result<ProfileKey> {
         let wrap = self
             .wraps
             .iter()
-            .find(|wrap| wrap.recipient == Recipient::Device { device: device.id.clone() })
+            .find(|wrap| matches!(&wrap.recipient, Recipient::Device { device: id } if *id == device.id))
             .ok_or_else(|| anyhow!("device {} holds no wrap of this profile key", device.id))?;
         ensure!(
             wrap.profile == self.profile && wrap.key_version == self.key_version,
@@ -388,5 +472,32 @@ impl Keyring {
 
     pub fn has_escrow(&self) -> bool {
         self.wraps.iter().any(|wrap| wrap.recipient == Recipient::Escrow)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recovery_key_display_and_parse_round_trip_and_validate() {
+        let key = RecoveryKey(Zeroizing::new([
+            0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54,
+            0x32, 0x10, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb,
+            0xcc, 0xdd, 0xee, 0xff,
+        ]));
+        let shown = key.display();
+        assert_eq!(
+            shown.as_str(),
+            "01234567-89abcdef-fedcba98-76543210-00112233-44556677-8899aabb-ccddeeff"
+        );
+        let upper = shown.to_uppercase().replace('-', "  ");
+        let parsed = RecoveryKey::parse(&upper).expect("parse uppercase with spaces");
+        assert_eq!(*parsed.0, *key.0);
+
+        let err_len = RecoveryKey::parse("0123").err().expect("short key must fail");
+        assert!(err_len.to_string().contains("64 hex digits"));
+        let err_hex = RecoveryKey::parse(&"z".repeat(64)).err().expect("non-hex must fail");
+        assert!(err_hex.to_string().contains("hex digits"));
     }
 }

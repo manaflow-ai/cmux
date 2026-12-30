@@ -17,9 +17,9 @@ use std::net::TcpStream;
 use std::time::Duration;
 
 use super::Mux;
-use super::page_files::RequestHead;
 use crate::conversation_store::attachments::MAX_CHUNK_BYTES;
 use crate::conversation_store::attachments::links::{Link, valid_token};
+use cmux_tui_stores::page_files::RequestHead;
 
 /// The path prefix of download links.
 pub(super) const PREFIX: &str = "/attachments/";
@@ -264,23 +264,28 @@ fn content_disposition(mime: &str, link: &Link) -> String {
         cmux_conversation::attachment_class(mime),
         Some(cmux_conversation::AttachmentClass::Image)
     ) || link.piece != crate::conversation_store::attachments::Piece::Original;
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let kind = if inline { "inline" } else { "attachment" };
     let name = link.name.as_deref().unwrap_or("attachment");
-    let ascii: String = name
-        .chars()
-        .map(|c| if (' '..='~').contains(&c) && c != '"' && c != '\\' { c } else { '_' })
-        .collect();
-    let encoded: String = name
-        .bytes()
-        .map(|b| {
-            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
-                (b as char).to_string()
-            } else {
-                format!("%{b:02X}")
-            }
-        })
-        .collect();
-    format!("{kind}; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
+    let mut out = String::with_capacity(
+        kind.len().saturating_add(name.len().saturating_mul(2)).saturating_add(32),
+    );
+    out.push_str(kind);
+    out.push_str("; filename=\"");
+    for c in name.chars() {
+        out.push(if (' '..='~').contains(&c) && c != '"' && c != '\\' { c } else { '_' });
+    }
+    out.push_str("\"; filename*=UTF-8''");
+    for b in name.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(b));
+        } else {
+            out.push('%');
+            out.push(char::from(HEX.get(usize::from(b >> 4)).copied().unwrap_or(b'0')));
+            out.push(char::from(HEX.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0')));
+        }
+    }
+    out
 }
 
 fn plain(status: u16, reason: &str) -> Vec<u8> {

@@ -13,6 +13,7 @@
 //! everything would "fit as it is" and the rows would say nothing. The real machine's shape is
 //! written beside it.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
 
@@ -404,7 +405,7 @@ impl Table {
         let runs = self.classes.get(&(repo.to_owned(), class.to_owned()));
         if let Some(runs) = runs.filter(|r| !r.is_empty()) {
             let mut walls: Vec<f64> = runs.iter().map(|r| r.wall_s).collect();
-            walls.sort_by(f64::total_cmp);
+            walls.sort_by_erased(f64::total_cmp);
             let wall = walls.get(walls.len() / 2).copied().unwrap_or_default();
             let peak = runs
                 .iter()

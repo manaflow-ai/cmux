@@ -29,8 +29,8 @@ pub fn list_time(time: f64, now: f64, utc_offset: f64) -> ListTime {
     if time <= DISTANT_PAST {
         return ListTime::None;
     }
-    let day = |t: f64| ((t + utc_offset) / 86_400.0).floor() as i64;
-    match day(now) - day(time) {
+    let day = |t: f64| crate::ops::f64_to_i64_saturating(((t + utc_offset) / 86_400.0).floor());
+    match day(now).saturating_sub(day(time)) {
         0 => ListTime::Time,
         1 => ListTime::Yesterday,
         2..=6 => ListTime::Weekday,
@@ -80,7 +80,7 @@ pub enum Preview {
 }
 
 fn one_line(text: &str) -> String {
-    text.replace('\n', " ")
+    if !text.as_bytes().contains(&b'\n') { text.to_owned() } else { text.replace('\n', " ") }
 }
 
 /// `InboxRow.homePreview(me:)`.
@@ -170,9 +170,56 @@ pub fn indicator(status: GlanceStatus) -> Indicator {
 
 /// `HomeAgentGlance.shortlist`: indices of the `limit` most urgent agents, stable.
 pub fn shortlist(statuses: &[GlanceStatus], limit: usize) -> Vec<usize> {
-    let mut order: Vec<(GlanceStatus, usize)> =
-        statuses.iter().copied().enumerate().map(|(i, status)| (status, i)).collect();
-    order.sort();
-    order.truncate(limit);
-    order.into_iter().map(|(_, i)| i).collect()
+    let total = limit.min(statuses.len());
+    if total == 0 {
+        return Vec::new();
+    }
+    let (mut c0, mut c1, mut c2, mut c3, mut c4) = (0usize, 0usize, 0usize, 0usize, 0usize);
+    for &status in statuses {
+        match status {
+            GlanceStatus::NeedsYou => c0 = c0.saturating_add(1),
+            GlanceStatus::Failed => c1 = c1.saturating_add(1),
+            GlanceStatus::Done => c2 = c2.saturating_add(1),
+            GlanceStatus::Idle => c3 = c3.saturating_add(1),
+            GlanceStatus::Working => c4 = c4.saturating_add(1),
+        }
+    }
+    let mut rem = total;
+    let mut take0 = c0.min(rem);
+    rem = rem.saturating_sub(take0);
+    let mut take1 = c1.min(rem);
+    rem = rem.saturating_sub(take1);
+    let mut take2 = c2.min(rem);
+    rem = rem.saturating_sub(take2);
+    let mut take3 = c3.min(rem);
+    rem = rem.saturating_sub(take3);
+    let mut take4 = c4.min(rem);
+    let mut off0 = 0usize;
+    let mut off1 = take0;
+    let mut off2 = off1.saturating_add(take1);
+    let mut off3 = off2.saturating_add(take2);
+    let mut off4 = off3.saturating_add(take3);
+    let mut out = vec![0usize; total];
+    let mut left = total;
+    for (i, &status) in statuses.iter().enumerate() {
+        let (take, off) = match status {
+            GlanceStatus::NeedsYou => (&mut take0, &mut off0),
+            GlanceStatus::Failed => (&mut take1, &mut off1),
+            GlanceStatus::Done => (&mut take2, &mut off2),
+            GlanceStatus::Idle => (&mut take3, &mut off3),
+            GlanceStatus::Working => (&mut take4, &mut off4),
+        };
+        if *take > 0 {
+            if let Some(slot) = out.get_mut(*off) {
+                *slot = i;
+            }
+            *off = off.saturating_add(1);
+            *take = take.saturating_sub(1);
+            left = left.saturating_sub(1);
+            if left == 0 {
+                break;
+            }
+        }
+    }
+    out
 }

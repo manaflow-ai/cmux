@@ -28,10 +28,14 @@ import { focusRoute } from "../../../ui/focusRoute";
 import { keyedIconProps } from "../../../ui/DialogButton";
 import { watchPress } from "../../../ui/pressRelease";
 import { useScrimClose } from "../../../ui/scrimClose";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { belowTabRowStyle, useTabRow } from "../header/tabRow";
 import { useT } from "../i18n";
 import { Check, Close, Minus, Plus, SaveTray } from "./icons";
 import { activeElementToRestore } from "./imageViewerModel";
+
+const UID_STRIP_RE = /[^a-zA-Z0-9_-]/g;
+const GESTURE_EVENTS = ["gesturestart", "gesturechange", "gestureend"] as const;
 
 export function DiagramViewer({
   svg,
@@ -48,7 +52,7 @@ export function DiagramViewer({
 }) {
   const t = useT();
   const below = belowTabRowStyle(useTabRow());
-  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const uid = useId().replace(UID_STRIP_RE, "");
   const [view, setView] = useState<DiagramView>(DIAGRAM_FIT);
   const viewRef = useRef(view);
   useEffect(() => {
@@ -83,6 +87,14 @@ export function DiagramViewer({
     };
   }, []);
 
+  // Switching diagrams resets zoom/pan and ends any active pan drag so the new diagram opens fitted.
+  useEffect(() => {
+    stopPress.current?.();
+    stopPress.current = undefined;
+    drag.current = undefined;
+    setView(DIAGRAM_FIT);
+  }, [svg]);
+
   useLayoutEffect(() => {
     const host = canvasElement;
     if (!host) return;
@@ -106,7 +118,9 @@ export function DiagramViewer({
   useEffect(() => {
     const element = stageElement;
     if (!element) return;
+    const doc = element.ownerDocument;
     let pinchFrom: DiagramView | undefined;
+    let attached = false;
     const onGesture = (event: Event) => {
       event.preventDefault();
       const gesture = event as Event & { scale?: number; clientX?: number; clientY?: number };
@@ -117,7 +131,6 @@ export function DiagramViewer({
         setView(zoomDiagramAbout(from, from.scale * gesture.scale, point));
       } else if (event.type === "gestureend") pinchFrom = undefined;
     };
-    for (const type of ["gesturestart", "gesturechange", "gestureend"]) element.addEventListener(type, onGesture);
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
       if (event.ctrlKey || event.metaKey) {
@@ -130,10 +143,27 @@ export function DiagramViewer({
             : { ...current, x: current.x - event.deltaX, y: current.y - event.deltaY },
         );
     };
-    element.addEventListener("wheel", onWheel, { passive: false });
-    return () => {
+    const attach = () => {
+      if (attached) return;
+      attached = true;
+      for (const type of GESTURE_EVENTS) element.addEventListener(type, onGesture);
+      element.addEventListener("wheel", onWheel, { passive: false });
+    };
+    const detach = () => {
+      pinchFrom = undefined;
+      if (!attached) return;
+      attached = false;
       element.removeEventListener("wheel", onWheel);
-      for (const type of ["gesturestart", "gesturechange", "gestureend"]) element.removeEventListener(type, onGesture);
+      for (const type of GESTURE_EVENTS) element.removeEventListener(type, onGesture);
+    };
+    if (!isPageHidden(doc)) attach();
+    const unsubscribe = onPageVisibilityChange((hidden) => {
+      if (hidden) detach();
+      else attach();
+    }, doc);
+    return () => {
+      unsubscribe();
+      detach();
     };
   }, [stageElement]);
 
@@ -142,9 +172,10 @@ export function DiagramViewer({
   const resetZoom = () => setView(DIAGRAM_FIT);
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const key = event.key;
-    if (key === " " && !(event.target as Element).closest?.("button")) onClose();
+    if (key === " " && !event.shiftKey && !(event.target as Element).closest?.("button")) onClose();
     else if (key === "+" || key === "=") zoomBy(DIAGRAM_STEP);
     else if (key === "-") zoomBy(1 / DIAGRAM_STEP);
     else if (key === "0") resetZoom();

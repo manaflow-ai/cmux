@@ -1,4 +1,4 @@
-public import CmuxNextCompat
+public import CmuxNextCompat; public import CmuxNextWakeups
 import Foundation
 
 /// The spare Chromium window and the page made ahead in it (`CEFSpareWindow`), for the warmup that

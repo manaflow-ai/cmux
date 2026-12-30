@@ -53,8 +53,9 @@ import os
     public nonisolated static let retryDelays: [Duration] = [.seconds(5), .seconds(15), .seconds(60), .seconds(300)]
 
     public convenience init(identity: MacInstallIdentity, apiBaseURL: URL, environment: @escaping @MainActor () -> AcpmuxEnvironment?) {
+        let personSession = AcpmuxPersonSession()
         self.init(origin: HomeCloudLease.origin(apiBaseURL),
-                  call: { params in await Self.send(environment(), params) },
+                  call: { params in await Self.send(environment(), params, session: personSession) },
                   tokens: { team in
                       // An install token acts only in the team it was minted for: the install's
                       // own for its personal team, else one minted for this team.
@@ -295,8 +296,9 @@ import os
     }
 
     /// `_acpmux/github_app_lease` on a checked connection; the daemon's reply.
-    private static func send(_ environment: AcpmuxEnvironment?, _ params: [String: Any]) async -> [String: Any]? {
-        guard let environment, let line = await AcpmuxPersonLine.open(environment) else { return nil }
+    private static func send(_ environment: AcpmuxEnvironment?, _ params: [String: Any],
+                             session: AcpmuxPersonSession) async -> [String: Any]? {
+        guard let environment, let line = await session.open(environment) else { return nil }
         return await send(on: line, params)
     }
 

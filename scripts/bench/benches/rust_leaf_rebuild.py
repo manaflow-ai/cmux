@@ -15,6 +15,8 @@ from benchlib.bench import Bench, BenchError, Context
 
 SCHEMA = "rust-leaf-rebuild/v2"
 PHASES = ("target-cold", "resident", "one-edit")
+_TEST_OK_RE = re.compile(r"test (.+) \.\.\. ok")
+_TEST_SUMMARY_RE = re.compile(r"^test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored;")
 
 
 def git(root: Path, *args: str) -> str:
@@ -23,20 +25,30 @@ def git(root: Path, *args: str) -> str:
 
 def parse_test_log(log: Path, expected: int) -> tuple[list[str], int]:
     names, artifacts, summaries = [], 0, []
-    for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
-        match = re.fullmatch(r"test (.+) \.\.\. ok", line)
-        if match:
-            names.append(match[1])
-        match = re.match(r"^test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored;", line)
-        if match:
-            summaries.append(tuple(map(int, match.groups())))
-        if line.startswith('{'):
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(event, dict) and event.get("reason") == "compiler-artifact" and event.get("fresh") is False:
-                artifacts += 1
+    loads = json.loads
+    test_ok_fullmatch = _TEST_OK_RE.fullmatch
+    summary_match = _TEST_SUMMARY_RE.match
+    with open(log, "r", encoding="utf-8", errors="replace") as fh:
+        for raw_line in fh:
+            line = raw_line.rstrip("\r\n")
+            if line.startswith("{"):
+                if '"compiler-artifact"' not in line and "\\u" not in line:
+                    continue
+                try:
+                    event = loads(line)
+                except ValueError:
+                    continue
+                if isinstance(event, dict) and event.get("reason") == "compiler-artifact" and event.get("fresh") is False:
+                    artifacts += 1
+            elif line.startswith("test "):
+                if line.endswith(" ... ok"):
+                    match = test_ok_fullmatch(line)
+                    if match:
+                        names.append(match[1])
+                elif line.startswith("test result: ok."):
+                    match = summary_match(line)
+                    if match:
+                        summaries.append(tuple(map(int, match.groups())))
     if summaries != [(expected, 0, 0)] or len(names) != expected or len(set(names)) != expected:
         raise BenchError(f"rust-leaf-rebuild: expected {expected} distinct passing tests in {log}")
     return sorted(names), artifacts

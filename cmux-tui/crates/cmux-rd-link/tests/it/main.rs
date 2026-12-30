@@ -1,7 +1,16 @@
 //! Consolidated integration test harness for `cmux-rd-link`.
 
+#[cfg(all(feature = "net", unix))]
+#[path = "../support/fake_turn.rs"]
+mod fake_turn;
+#[path = "../support/stun.rs"]
+mod stun;
+
 #[path = "../connect_fast.rs"]
 mod connect_fast;
+#[cfg(all(feature = "net", unix))]
+#[path = "../dlink_turn.rs"]
+mod dlink_turn;
 #[path = "../endpoint.rs"]
 mod endpoint;
 #[path = "../fast_path.rs"]
@@ -10,10 +19,20 @@ mod fast_path;
 mod full_drop;
 #[path = "../late_peer.rs"]
 mod late_peer;
+#[path = "../link.rs"]
+mod link;
+#[cfg(feature = "net")]
+#[path = "../net.rs"]
+mod net;
 #[path = "../path_timing.rs"]
 mod path_timing;
 #[path = "../resume.rs"]
 mod resume;
+#[cfg(all(feature = "net", unix))]
+#[path = "../turn.rs"]
+mod turn;
+#[path = "../turn_client.rs"]
+mod turn_client;
 
 #[test]
 fn every_test_file_in_tests_is_registered() {

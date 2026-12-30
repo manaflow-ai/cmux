@@ -6,8 +6,7 @@
 //! Sharing third: the Screen Sharing phrases were keywords only. They are its built-in aliases now, and a row's own
 //! alias ranks it like the user's `palette.aliases`.
 
-#[path = "support/catalog.rs"]
-mod catalog;
+use crate::support_catalog as catalog;
 
 use catalog::{ranked, ranked_rows};
 

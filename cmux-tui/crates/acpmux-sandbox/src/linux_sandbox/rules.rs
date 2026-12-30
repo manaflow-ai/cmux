@@ -40,8 +40,8 @@ struct WriteRule {
 
 #[derive(Debug)]
 enum Filter {
-    Subpath(PathBuf),
-    Literal(PathBuf),
+    Subpath(String),
+    Literal(String),
     Regex(Regex),
 }
 
@@ -59,7 +59,7 @@ impl WritePolicy {
         while !reader.0.is_empty() {
             let start = reader.0;
             let node = reader.expr(0)?;
-            let text = start.get(..start.len() - reader.0.len()).unwrap_or("");
+            let text = start.get(..start.len().saturating_sub(reader.0.len())).unwrap_or("");
             let items = node.list()?;
             match items {
                 [Expr::Atom("version"), Expr::Atom("1")]
@@ -83,7 +83,7 @@ impl WritePolicy {
                                 for f in filters {
                                     match f {
                                         Filter::Subpath(p) | Filter::Literal(p) => {
-                                            out.reads.push(p);
+                                            out.reads.push(PathBuf::from(p));
                                         }
                                         Filter::Regex(_) => return Err(ParseError(text.into())),
                                     }
@@ -109,8 +109,8 @@ impl WritePolicy {
         let text = canonical_text(path).map_err(|e| Denied { rule: e.0 })?;
         for rule in self.writes.iter().rev() {
             if rule.filters.iter().any(|f| match f {
-                Filter::Subpath(p) => path.starts_with(p),
-                Filter::Literal(p) => path == p,
+                Filter::Subpath(p) => subpath_matches(text, p),
+                Filter::Literal(p) => text == p,
                 Filter::Regex(r) => r.is_match(text),
             }) {
                 return if rule.allow { Ok(()) } else { Err(Denied { rule: rule.text.clone() }) };
@@ -173,13 +173,48 @@ fn skipped(op: &str, filters: &[Expr<'_>], allow: bool) -> bool {
         })
 }
 
+#[inline]
+fn subpath_matches(path: &str, prefix: &str) -> bool {
+    if prefix == "/" {
+        return true;
+    }
+    let pb = path.as_bytes();
+    let rb = prefix.as_bytes();
+    pb.len() >= rb.len()
+        && pb.starts_with(rb)
+        && (pb.len() == rb.len() || pb.get(rb.len()) == Some(&b'/'))
+}
+
+#[inline]
+fn is_canonical_bytes(bytes: &[u8]) -> bool {
+    if bytes.first() != Some(&b'/') {
+        return false;
+    }
+    if bytes.len() == 1 {
+        return true;
+    }
+    let mut seg_start = 1usize;
+    let mut i = 1usize;
+    while i < bytes.len() {
+        let Some(&b) = bytes.get(i) else { break };
+        if matches!(b, 0 | b'\n' | b'\r') {
+            return false;
+        }
+        if b == b'/' {
+            let seg = bytes.get(seg_start..i).unwrap_or(&[]);
+            if seg.is_empty() || seg == b"." || seg == b".." {
+                return false;
+            }
+            seg_start = i.saturating_add(1);
+        }
+        i = i.saturating_add(1);
+    }
+    let tail = bytes.get(seg_start..).unwrap_or(&[]);
+    !tail.is_empty() && tail != b"." && tail != b".."
+}
+
 fn canonical_text(path: &Path) -> Result<&str, ParseError> {
-    let valid = path.to_str().filter(|s| {
-        s.starts_with('/')
-            && !s.contains(['\0', '\n', '\r'])
-            && (*s == "/"
-                || s.get(1..).unwrap_or("").split('/').all(|p| !matches!(p, "" | "." | "..")))
-    });
+    let valid = path.to_str().filter(|s| is_canonical_bytes(s.as_bytes()));
     valid.ok_or_else(|| {
         ParseError("path must be canonical absolute UTF-8 without NUL/newlines".into())
     })
@@ -213,16 +248,17 @@ fn path_value(expr: &Expr<'_>, params: &Params) -> Result<String, ParseError> {
 fn filter(expr: &Expr<'_>, params: &Params) -> Result<Filter, ParseError> {
     match expr.list()? {
         [Expr::Atom(kind @ ("subpath" | "literal")), value] => {
-            let p = PathBuf::from(path_value(value, params)?);
-            canonical_text(&p)?;
-            Ok(if *kind == "subpath" { Filter::Subpath(p) } else { Filter::Literal(p) })
+            let s = path_value(value, params)?;
+            canonical_text(Path::new(&s))?;
+            Ok(if *kind == "subpath" { Filter::Subpath(s) } else { Filter::Literal(s) })
         }
         [Expr::Atom("regex"), Expr::Raw(s)] => Ok(Filter::Regex(profile_regex(s)?)),
         _ => Err(ParseError("unsupported file predicate".into())),
     }
 }
 
-/// Accept only the regular-expression syntax used here, plus explicit '^'.
+/// Accept only the regular-expression syntax used here, plus explicit '^'. Of bracket expressions
+/// that is `[^/]` (any character within one path component), alone or with `*`, and no other.
 /// The loop stops when the finite regex input is exhausted or syntax is refused.
 fn profile_regex(s: &str) -> Result<Regex, ParseError> {
     let bad = || ParseError(format!("unsupported regex {s:?}"));
@@ -233,6 +269,15 @@ fn profile_regex(s: &str) -> Result<Regex, ParseError> {
             if chars.next() != Some('.') {
                 return Err(bad());
             }
+            previous = None;
+            continue;
+        }
+        if c == '[' {
+            let rest = chars.as_str().strip_prefix("^/]").ok_or_else(bad)?;
+            if rest.starts_with(['+', '?']) {
+                return Err(bad());
+            }
+            chars = rest.chars();
             previous = None;
             continue;
         }
@@ -296,7 +341,7 @@ impl<'a> Reader<'a> {
                     self.0 = self.0.get(1..).unwrap_or("");
                     return Ok(Expr::List(children));
                 }
-                children.push(self.expr(depth + 1)?);
+                children.push(self.expr(depth.saturating_add(1))?);
             }
         }
         let raw = self.0.starts_with("#\"");

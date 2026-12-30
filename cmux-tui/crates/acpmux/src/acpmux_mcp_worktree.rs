@@ -31,7 +31,7 @@ pub(super) fn tool() -> Value {
 
 async fn chat_cwd(daemon: &Arc<Client>, session: &str) -> Option<PathBuf> {
     let ask = daemon.request(method::MUX_INFO, json!({"sessionId": session, "waitLogs": false}));
-    let info = tokio::time::timeout(INFO_BOUND, ask).await.ok()?.ok()?;
+    let info = crate::timeout(INFO_BOUND, ask).await.ok()?.ok()?;
     info.get("cwd").and_then(Value::as_str).map(PathBuf::from).filter(|p| p.is_dir())
 }
 

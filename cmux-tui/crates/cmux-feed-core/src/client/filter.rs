@@ -4,11 +4,13 @@
 //! Swift `range(of:options: [.caseInsensitive, .diacriticInsensitive])`
 //! did.
 
+use std::cell::RefCell;
+
 use icu_normalizer::DecomposingNormalizerBorrowed;
 use icu_normalizer::properties::CanonicalCombiningClassMapBorrowed;
 use serde::Deserialize;
 
-use super::item::FeedItem;
+use super::item::{FeedItem, Poster};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -39,17 +41,26 @@ pub struct Filter {
     pub query: Option<String>,
 }
 
+thread_local! {
+    static FOLD_SCRATCH: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
 /// A filter with its query folded once.
 pub struct Matcher {
     filter: Filter,
     terms: Vec<String>,
+    /// True when any folded term contains ASCII space (e.g. a non-whitespace Unicode
+    /// character whose NFKD decomposition includes U+0020), so a term could match
+    /// across the space separating two item fields.
+    has_space_term: bool,
 }
 
 impl Matcher {
     pub fn new(filter: Filter) -> Self {
-        let terms =
+        let terms: Vec<String> =
             filter.query.as_deref().unwrap_or_default().split_whitespace().map(fold).collect();
-        Self { filter, terms }
+        let has_space_term = terms.iter().any(|term| term.contains(' '));
+        Self { filter, terms, has_space_term }
     }
 
     pub fn is_everything(&self) -> bool {
@@ -74,14 +85,53 @@ impl Matcher {
         if self.terms.is_empty() {
             return true;
         }
-        let searchable = fold(&format!(
-            "{} {} {} {}",
-            item.title,
-            item.body,
-            item.poster.display_label(),
-            item.context_str("url").unwrap_or_default()
-        ));
-        self.terms.iter().all(|term| searchable.contains(term.as_str()))
+        FOLD_SCRATCH.with(|cell| {
+            let mut scratch = cell.borrow_mut();
+            let url = item.context_str("url").unwrap_or_default();
+            // Space has canonical combining class 0, so it is an NFKD boundary. When no
+            // folded term contains a space, a term matches the joined fields iff it matches
+            // one field; fold the short header fields first to skip folding up to 4 KiB of
+            // body whenever the header already satisfies every term.
+            if !self.has_space_term && self.terms.len() <= 64 {
+                scratch.clear();
+                fold_into(&item.title, &mut scratch);
+                scratch.push(' ');
+                fold_poster_display_label_into(&item.poster, &mut scratch);
+                if !url.is_empty() {
+                    scratch.push(' ');
+                    fold_into(url, &mut scratch);
+                }
+                let mut unmatched = 0u64;
+                for (index, term) in self.terms.iter().enumerate() {
+                    if !scratch.contains(term.as_str()) {
+                        unmatched |= 1u64 << index;
+                    }
+                }
+                if unmatched == 0 {
+                    return true;
+                }
+                if item.body.is_empty() {
+                    return false;
+                }
+                scratch.clear();
+                fold_into(&item.body, &mut scratch);
+                for (index, term) in self.terms.iter().enumerate() {
+                    if (unmatched & (1u64 << index)) != 0 && !scratch.contains(term.as_str()) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            scratch.clear();
+            fold_into(&item.title, &mut scratch);
+            scratch.push(' ');
+            fold_into(&item.body, &mut scratch);
+            scratch.push(' ');
+            fold_poster_display_label_into(&item.poster, &mut scratch);
+            scratch.push(' ');
+            fold_into(url, &mut scratch);
+            self.terms.iter().all(|term| scratch.contains(term.as_str()))
+        })
     }
 }
 
@@ -98,7 +148,28 @@ const COMBINING_CLASS: CanonicalCombiningClassMapBorrowed<'static> =
 /// The folded form of `text`: NFKD, combining marks dropped, lowercased
 /// (the history search's fold, cmux-history `fold`).
 pub fn fold(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
     let mut out = String::with_capacity(text.len());
+    fold_non_ascii_into(text, &mut out);
+    out
+}
+
+fn fold_into(text: &str, out: &mut String) {
+    if text.is_ascii() {
+        let start = out.len();
+        out.push_str(text);
+        if let Some(added) = out.get_mut(start..) {
+            added.make_ascii_lowercase();
+        }
+    } else {
+        fold_non_ascii_into(text, out);
+    }
+}
+
+fn fold_non_ascii_into(text: &str, out: &mut String) {
+    out.reserve(text.len());
     for ch in NFKD.normalize_iter(text.chars()) {
         if COMBINING_CLASS.get_u8(ch) != 0 {
             continue;
@@ -114,5 +185,17 @@ pub fn fold(text: &str) -> String {
             }
         }
     }
-    out
+}
+
+fn fold_poster_display_label_into(poster: &Poster, out: &mut String) {
+    match poster.harness.as_deref().filter(|harness| !harness.is_empty()) {
+        None => fold_into(&poster.label, out),
+        Some(harness) if poster.label.is_empty() => fold_into(harness, out),
+        Some(harness) => {
+            fold_into(harness, out);
+            // U+00B7 MIDDLE DOT is invariant under NFKD, CCC 0, and lowercase.
+            out.push_str(" · ");
+            fold_into(&poster.label, out);
+        }
+    }
 }

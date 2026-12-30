@@ -196,7 +196,7 @@ const ARGS_KEPT: usize = 8;
 /// `omitted: {reason: "too_large", argvTrimmed, bytes}`. False when even the cut census does
 /// not fit: the caller refuses and points to `acpmux ps --json`, which has no reply limit.
 pub(crate) fn fit_census(census: &mut Value, budget: usize) -> bool {
-    let size = |v: &Value| serde_json::to_string(v).map_or(usize::MAX, |t| t.len());
+    let size = crate::hub::page_bytes::json_bytes;
     let before = size(census);
     if before <= budget {
         return true;

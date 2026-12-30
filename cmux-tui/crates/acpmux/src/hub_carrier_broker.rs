@@ -537,7 +537,7 @@ async fn read_first_line<R: AsyncRead + Unpin>(client: &mut R) -> Option<Vec<u8>
             }
         }
     };
-    tokio::time::timeout(FIRST_LINE_WAIT, read).await.ok().flatten()
+    crate::timeout(FIRST_LINE_WAIT, read).await.ok().flatten()
 }
 
 #[cfg(unix)]
@@ -603,12 +603,12 @@ where
     };
     // And the whole stream is bounded: a broker side that never ends (no answer, no close) would
     // otherwise keep the slot for good, so past STREAM_MAX_HOLD the stream is cut either way.
-    let _ = tokio::time::timeout(STREAM_MAX_HOLD, async move {
+    let _ = crate::timeout(STREAM_MAX_HOLD, async move {
         tokio::pin!(up);
         tokio::pin!(down);
         tokio::select! {
             () = &mut down => {
-                let _ = tokio::time::timeout(ANSWERED_GRACE, &mut up).await;
+                let _ = crate::timeout(ANSWERED_GRACE, &mut up).await;
             }
             () = &mut up => {
                 down.await;

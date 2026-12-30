@@ -59,7 +59,7 @@ enum UiGalleryCatalog {
     static func entries(themes: URL) -> [UiGalleryEntry] {
         var out: [UiGalleryEntry] = []
         for group in groups() {
-            let listing = UiShellShooter.list(host: group.product, scenes: group.make(themes))
+            let listing = autoreleasepool { UiShellShooter.list(host: group.product, scenes: group.make(themes)) }
             for scene in listing.scenes {
                 let variants: [String?] = scene.variants.isEmpty ? [nil] : scene.variants.map(Optional.some)
                 for variant in variants {

@@ -1,5 +1,4 @@
 @testable import CmuxNextAgentIntegrations
-import CmuxNextPages
 import CmuxNextSettings
 import Foundation
 import Testing

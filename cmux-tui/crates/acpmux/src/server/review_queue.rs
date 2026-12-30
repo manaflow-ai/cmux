@@ -97,7 +97,7 @@ async fn queue(
         let peers = hub.connected_peers();
         let ask = json!({LOCAL_ONLY: true, "limit": limit});
         let replies = futures::future::join_all(peers.iter().map(|peer| {
-            tokio::time::timeout_at(deadline, peer.request(method::MUX_REVIEW_QUEUE, ask.clone()))
+            crate::timeout_at(deadline, peer.request(method::MUX_REVIEW_QUEUE, ask.clone()))
         }))
         .await;
         for (peer, reply) in peers.iter().zip(replies) {
@@ -216,8 +216,7 @@ async fn verdict(
             }
             refused(false);
         });
-        delivered =
-            tokio::time::timeout(ACCEPT_WAIT, rx).await.ok().and_then(Result::ok) == Some(true);
+        delivered = crate::timeout(ACCEPT_WAIT, rx).await.ok().and_then(Result::ok) == Some(true);
     }
     Ok(json!({"recorded": true, "sessionId": sid, "prUrl": url, "entry": entry,
               "commentDelivered": delivered}))

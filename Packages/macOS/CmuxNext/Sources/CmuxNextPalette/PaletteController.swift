@@ -36,6 +36,11 @@ public final class PaletteController {
     /// of guessing it from the active window, which the palette's own
     /// `relativeTo:` and the key window can both disagree with.
     public var onVisibilityChange: ((Bool, NSWindow?) -> Void)?
+    var parentResolver = PaletteParentResolver()
+    public var defaultParentWindow: (@MainActor () -> NSWindow?)? {
+        get { parentResolver.defaultParent }
+        set { parentResolver.defaultParent = newValue ?? { nil } }
+    }
     /// Work waiting for the palette's first open (``onFirstShow(_:)``); empty after it.
     private var firstShowWork: [@MainActor () -> Void] = []
     /// Work for each open (``onShows(_:)``).
@@ -58,7 +63,7 @@ public final class PaletteController {
     /// (the App's cmux.json writer) to enable it.
     public private(set) lazy var shortcutRecorder = PaletteShortcutRecorder(registry: registry, model: model)
     private var panel: PalettePanel?
-    private weak var parentWindow: NSWindow?
+    weak var parentWindow: NSWindow?
     /// The view the palette centers on instead of its whole window (a chat's own pane, so a split opening beside it
     /// leaves the palette over that chat, not over the divider); nil centers on the window.
     private weak var anchorView: NSView?
@@ -74,13 +79,13 @@ public final class PaletteController {
         frecencyPersistence: (any FrecencyPersisting)? = UserDefaultsFrecencyPersistence(),
         usage: (any PaletteUsageStore)? = nil
     ) {
-        self.registry = registry
-        self.sources = sources
+        self.registry = registry; self.sources = sources
         self.model = PaletteModel(usage: usage ?? LocalPaletteUsageStore(persistence: frecencyPersistence))
         // What an open's first frame does not show (the command page's workspaces and tabs)
         // loads once that frame is committed.
         model.afterFrame = { work in scheduleAfterFrameCommit(work) }
         model.onDismiss = { [weak self] in self?.hide() }
+        model.onHighlightTarget = { [weak self] in self?.sources.onHighlightTarget?($0, self?.parentWindow) }
         // A command that refuses shows why on its row instead of beeping,
         // and the palette comes back on the same page.
         model.performer = { [registry] handler in registry.reportingRefusal(handler) }
@@ -296,15 +301,7 @@ public final class PaletteController {
         openStarted = nil
         modelReady = nil
         let createdPanel = panel == nil
-        // The document window, never a Chromium page window over it (a child
-        // window): hiding gives the keys back to the window, not the page.
-        // `NSApplication.shared`: `NSApp` is nil in package-test processes.
-        let app = NSApplication.shared
-        var parent = topWindow(window ?? app.keyWindow.flatMap { $0 is PalettePanel ? nil : $0 })
-        // A window off every screen (the render window of a page an agent drives in the background, whose page
-        // window took the keys) is no anchor: clamped to the screen, the palette sat in its bottom-left corner.
-        if let anchor = parent, !isOnAScreen(anchor) { parent = nil }
-        if parent == nil { parent = topWindow(app.mainWindow).flatMap { isOnAScreen($0) ? $0 : nil } }
+        let parent = parentResolver.resolve(relativeTo: window)
         let panel = self.panel ?? makePanel()
         let panelDone = ContinuousClock.now
         presentationGeneration += 1
@@ -594,17 +591,4 @@ public struct PaletteOpenTiming: Sendable {
     public var total: Duration { model + panel + present + commit }
     /// Key-down to the committed first frame: ``input`` plus ``total``.
     public var keyToFrame: Duration { input + total }
-}
-
-/// `window`'s top ancestor (a Chromium page window's document window).
-@MainActor private func topWindow(_ window: NSWindow?) -> NSWindow? {
-    var top = window
-    while let owner = top?.parent { top = owner }
-    return top
-}
-
-/// Whether `window` overlaps a screen (true with no screens: nothing to check against).
-@MainActor private func isOnAScreen(_ window: NSWindow) -> Bool {
-    let screens = NSScreen.screens
-    return screens.isEmpty || screens.contains { $0.frame.intersects(window.frame) }
 }

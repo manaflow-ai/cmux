@@ -57,9 +57,27 @@ export function DiscreteNumberEditor({ row, value, disabled, labelId }: EditorPr
   const stored = typeof value === "number" ? value : null;
   const hasUnsetDefault = row.default === null && row.default_label !== null;
   const current = stored ?? (typeof row.default === "number" ? row.default : null);
-  const basePresets = config.presets.filter((n) => n >= range.min && n <= range.max);
-  const fixed = [stored, typeof row.default === "number" ? row.default : null].filter((n): n is number => n !== null);
-  const options = [...new Set([...basePresets, ...fixed])].sort((a, b) => a - b);
+  const options: number[] = [];
+  for (let i = 0; i < config.presets.length; i += 1) {
+    const n = config.presets[i]!;
+    if (n >= range.min && n <= range.max) options.push(n);
+  }
+  const insertValue = (v: number) => {
+    let lo = 0;
+    let hi = options.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      const cur = options[mid]!;
+      if (cur === v) return;
+      if (cur < v) lo = mid + 1;
+      else hi = mid;
+    }
+    options.push(v);
+    for (let i = options.length - 1; i > lo; i -= 1) options[i] = options[i - 1]!;
+    options[lo] = v;
+  };
+  if (stored !== null) insertValue(stored);
+  if (typeof row.default === "number") insertValue(row.default);
   const selectValue = customPicked ? CUSTOM : current === null ? "" : String(current);
 
   return (

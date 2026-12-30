@@ -1,13 +1,14 @@
 //! The session list's order (`hub/session_pages.rs`), which the CLI keeps when it joins pages
 //! (`client.rs`), and what paging reads of a row.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::Value;
 
 /// Sorts session summaries newest first, ties by `sessionId` ascending, then by `peer` (this
 /// daemon's own first): a chat here and its copy on a peer keep one order. The summaries are
 /// snapshots, so the order is total while sorting.
 pub(crate) fn sort_session_summaries(list: &mut [Value]) {
-    list.sort_by(|a, b| {
+    list.sort_by_erased(|a, b| {
         b.updated_ms()
             .cmp(&a.updated_ms())
             .then_with(|| a.session_id().cmp(b.session_id()))

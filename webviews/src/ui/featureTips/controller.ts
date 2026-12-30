@@ -1,3 +1,5 @@
+import { subscribePageVisibilityWake } from "../pageVisibilityWake";
+import { isPageHidden } from "../visibleInterval";
 // The feature tip scheduler of one page (leo-workspace design/feature-tips.md): it watches the
 // person's input and the page's state, asks policy.ts whether a tip may show, and keeps the records.
 //
@@ -65,7 +67,7 @@ export function pageOverlayOpen(doc: Document): boolean {
 }
 
 export function pageFocused(doc: Document): boolean {
-  return doc.visibilityState !== "hidden" && doc.hasFocus();
+  return !isPageHidden(doc) && doc.hasFocus();
 }
 
 /** Whether the control is drawn where the person can see it. */
@@ -219,13 +221,15 @@ export function createTipController(options: TipControllerOptions): TipControlle
     arm();
   };
 
+  let stopVisibility: (() => void) | undefined;
+
   function listen() {
     if (listening) return;
     listening = true;
     for (const type of ["keydown", "pointerdown", "wheel"])
       doc.addEventListener(type, onInput, { capture: true, passive: true });
     doc.addEventListener("click", onClick, { capture: true });
-    doc.addEventListener("visibilitychange", onWake);
+    stopVisibility = subscribePageVisibilityWake(onWake, doc);
     doc.defaultView?.addEventListener("focus", onWake);
   }
 
@@ -234,7 +238,8 @@ export function createTipController(options: TipControllerOptions): TipControlle
     listening = false;
     for (const type of ["keydown", "pointerdown", "wheel"]) doc.removeEventListener(type, onInput, { capture: true });
     doc.removeEventListener("click", onClick, { capture: true });
-    doc.removeEventListener("visibilitychange", onWake);
+    stopVisibility?.();
+    stopVisibility = undefined;
     doc.defaultView?.removeEventListener("focus", onWake);
     disarm();
   }

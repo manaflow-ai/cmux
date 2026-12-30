@@ -8,7 +8,7 @@
 /// from a folder's history or an automation's run mode never is. Sandboxed is a one-off run, never
 /// a place, so it leaves what is kept as it was. Auto (autoWhereModel.ts) is kept as itself: the next
 /// new chat is Auto too, and its Send asks where.
-import type { RunLocation } from "./runLocationDefault";
+import { runLocationPeer, type RunLocation } from "./runLocationDefault";
 
 export type PickedPlace = { kind: "local" } | { kind: "cloud" } | { kind: "auto" } | { kind: "machine"; peer: string };
 
@@ -27,14 +27,26 @@ function pageStore(): PlaceStore | undefined {
   }
 }
 
+const placeCache = new WeakMap<PlaceStore, { raw: string | null; place: PickedPlace | undefined }>();
+
+function parsePlace(value: unknown): PickedPlace | undefined {
+  if (!value || typeof value !== "object" || !("kind" in value)) return undefined;
+  if (value.kind === "local" || value.kind === "cloud" || value.kind === "auto") return { kind: value.kind };
+  if (value.kind === "machine" && "peer" in value && typeof value.peer === "string" && value.peer)
+    return { kind: "machine", peer: value.peer };
+  return undefined;
+}
+
 /// The place last picked, or undefined (none yet, no storage, or a value this build can't read).
 export function lastNewChatPlace(store: PlaceStore | undefined = pageStore()): PickedPlace | undefined {
+  if (!store) return undefined;
   try {
-    const value: unknown = JSON.parse(store?.getItem(KEY) ?? "null");
-    if (!value || typeof value !== "object" || !("kind" in value)) return undefined;
-    if (value.kind === "local" || value.kind === "cloud" || value.kind === "auto") return { kind: value.kind };
-    if (value.kind === "machine" && "peer" in value && typeof value.peer === "string" && value.peer)
-      return { kind: "machine", peer: value.peer };
+    const raw = store.getItem(KEY);
+    const cached = placeCache.get(store);
+    if (cached && cached.raw === raw) return cached.place ? { ...cached.place } : undefined;
+    const place = parsePlace(raw ? JSON.parse(raw) : null);
+    placeCache.set(store, { raw, place });
+    return place ? { ...place } : undefined;
   } catch {
     // A value written by hand or by another build: as if nothing was picked.
   }
@@ -42,8 +54,11 @@ export function lastNewChatPlace(store: PlaceStore | undefined = pageStore()): P
 }
 
 export function rememberNewChatPlace(place: PickedPlace, store: PlaceStore | undefined = pageStore()): void {
+  if (!store) return;
   try {
-    store?.setItem(KEY, JSON.stringify(place));
+    const raw = JSON.stringify(place);
+    if (store.getItem(KEY) !== raw) store.setItem(KEY, raw);
+    placeCache.set(store, { raw, place: parsePlace(place) });
   } catch {
     // A full or refused store: the pick still holds on this page, only not on the next.
   }
@@ -90,7 +105,9 @@ export function pickedStartMachine(
   peerConnected?: Readonly<Record<string, boolean>>,
   defaultMachine?: string | null,
 ): string | undefined {
-  const effective = place ?? defaultMachinePlace(defaultMachine, peers);
+  const folderPeer = runLocationPeer(runDefault);
+  const effective =
+    place ?? (folderPeer ? { kind: "machine" as const, peer: folderPeer } : defaultMachinePlace(defaultMachine, peers));
   if (effective?.kind !== "machine" || runDefault === "cloud") return undefined;
   if (
     !peers?.includes(effective.peer) ||

@@ -1,4 +1,5 @@
-public import AppKit
+public import CmuxNextCompat
+public import AppKit; public import CmuxNextWakeups
 public import Foundation
 public import Observation
 

@@ -145,8 +145,8 @@ class BenchCoverageMapTest(unittest.TestCase):
                         rf"\b(?:struct|class|enum|actor) +{re.escape(name)}\b", (ROOT / path).read_text(encoding="utf-8"))}
         gone = sorted(listed - set(found) - pending - declared)
         self.assertFalse(gone, "the map's Swift table lists suites that no Tests/ folder defines")
-        for path in first_cells(body, 1):
-            self.assertTrue((ROOT / path).is_file(), f"the Swift table names {path}, which does not exist")
+        moved = [path for path in first_cells(body, 1) if not (ROOT / path).is_file()]
+        self.assertFalse(moved, "the Swift table names files that do not exist (moved?)")
 
     def test_every_rust_bench_has_a_row(self):
         listed = set(first_cells(self.section("Rust benches")))

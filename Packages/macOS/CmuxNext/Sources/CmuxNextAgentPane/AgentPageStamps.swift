@@ -1,4 +1,3 @@
-import CmuxNextControl
 public import CmuxNextSettings
 import Foundation
 

@@ -17,7 +17,6 @@
 
 #![cfg_attr(not(unix), allow(dead_code))]
 
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use crate::self_command::SelfCommand;
@@ -127,44 +126,11 @@ pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// The commit time a binary's `acpmux-commit-time=<secs>;` stamp names, read from its bytes as
-/// the host install script's `acpmux_ct` reads it; None without one.
-pub(crate) fn embedded_commit_time(bytes: &[u8]) -> Option<u64> {
-    const KEY: &[u8] = b"acpmux-commit-time=";
-    let mut from = 0;
-    while let Some(i) = memchr::memmem::find(bytes.get(from..)?, KEY) {
-        let start = from.saturating_add(i).saturating_add(KEY.len());
-        let rest = bytes.get(start..)?;
-        let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
-        if digits > 0 && rest.get(digits) == Some(&b';') {
-            return std::str::from_utf8(rest.get(..digits)?).ok()?.parse().ok();
-        }
-        from = start;
-    }
-    None
-}
+pub(crate) use cmux_host::commit_stamp::embedded as embedded_commit_time;
 
-/// [`embedded_commit_time`] of the file at `path`, read in chunks (a stamp split across two
-/// chunks is still found); None when it cannot be read or carries none.
+/// The commit time the binary at `path` carries; None when it cannot be read or carries none.
 pub(crate) fn commit_time_of(path: &Path) -> Option<u64> {
-    const CHUNK: usize = 1 << 20;
-    // Longer than any stamp: `acpmux-commit-time=` and a u64 and `;`.
-    const OVERLAP: usize = 64;
-    let mut file = std::fs::File::open(path).ok()?;
-    let mut buf = vec![0u8; CHUNK + OVERLAP];
-    let mut kept = 0;
-    loop {
-        let n = file.read(&mut buf[kept..]).ok()?;
-        if n == 0 {
-            return embedded_commit_time(&buf[..kept]);
-        }
-        let filled = kept + n;
-        if let Some(t) = embedded_commit_time(&buf[..filled]) {
-            return Some(t);
-        }
-        kept = filled.min(OVERLAP);
-        buf.copy_within(filled - kept..filled, 0);
-    }
+    cmux_host::commit_stamp::of_file(path).ok().flatten()
 }
 
 /// Whether the daemon that answered a restart (`status.exe`, `status.build`, the commit time of

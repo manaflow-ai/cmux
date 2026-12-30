@@ -2,7 +2,6 @@
 //! machine owner's grant (`vmk: "owner"`) reaches an allowlisted Unix socket
 //! (the Cloud desktop, `/run/cmux-rd/desktop.sock`). Keys are generated per
 //! test.
-#![cfg(unix)]
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

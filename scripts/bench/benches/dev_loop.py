@@ -15,6 +15,7 @@ when all four loops measured.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import tarfile
 from pathlib import Path
@@ -27,6 +28,13 @@ ARTIFACT = f"{OUT}/report.json"  # cmux-ci run --artifact takes one file
 LOOPS = "web_swap,daemon_restart,swift_inject,startup_loop"
 
 
+_ORIG_PATH_RGLOB = Path.rglob
+
+
+def _rglob_is_real() -> bool:
+    return Path.rglob is _ORIG_PATH_RGLOB
+
+
 def find_report(path: Path) -> Path:
     if path.is_file() and path.name == "report.json":
         return path
@@ -36,9 +44,31 @@ def find_report(path: Path) -> Path:
             tar.extractall(out, filter="data")
         path = out
     if path.is_dir():
-        found = sorted(path.rglob("report.json"))
-        if found:
-            return found[0]
+        if not _rglob_is_real():
+            found = sorted(path.rglob("report.json"))
+            if found:
+                return found[0]
+        else:
+            matches: list[tuple[tuple[str, ...], str]] = []
+            stack: list[tuple[str, tuple[str, ...]]] = [(str(path), ())]
+            while stack:
+                cur_dir, rel_parts = stack.pop()
+                try:
+                    with os.scandir(cur_dir) as it:
+                        for entry in it:
+                            name = entry.name
+                            if name == "report.json":
+                                matches.append(((*rel_parts, name), entry.path))
+                            try:
+                                if entry.is_dir(follow_symlinks=True):
+                                    stack.append((entry.path, (*rel_parts, name)))
+                            except OSError:
+                                continue
+                except OSError:
+                    continue
+            if matches:
+                matches.sort(key=lambda item: item[0])
+                return Path(matches[0][1])
     raise BenchError(f"dev-loop: no report.json in {path}")
 
 

@@ -79,9 +79,24 @@ public final class TabStripModel {
     /// store reports it): it joins ``departures``, so its strip drops it at once and keeps it for no leaving pane.
     /// A tab that comes into the list is no departure: one that moved away and came back before a sync loses its mark.
     public func take(_ items: [TabItem], movedAway: (TabID) -> Bool) {
-        let had = Set(tabs.map(\.id)), kept = Set(items.map(\.id))
-        departures.subtract(kept.subtracting(had))
-        for id in had.subtracting(kept) where movedAway(id) { departures.insert(id) }
+        if tabs.isEmpty && departures.isEmpty {
+            tabs = items
+            return
+        }
+        var kept = Set<TabID>()
+        kept.reserveCapacity(items.count)
+        for item in items { kept.insert(item.id) }
+        if !departures.isEmpty {
+            var had = Set<TabID>()
+            had.reserveCapacity(tabs.count)
+            for tab in tabs { had.insert(tab.id) }
+            for id in kept where !had.contains(id) {
+                departures.remove(id)
+            }
+        }
+        for tab in tabs where !kept.contains(tab.id) && !departures.contains(tab.id) && movedAway(tab.id) {
+            departures.insert(tab.id)
+        }
         tabs = items
     }
 
@@ -143,7 +158,24 @@ public final class TabStripModel {
     }
 
     static func pinnedFirst(_ tabs: [TabItem]) -> [TabItem] {
-        tabs.filter(\.isPinned) + tabs.filter { !$0.isPinned }
+        var sawUnpinned = false
+        var alreadyOrdered = true
+        for tab in tabs {
+            if tab.isPinned {
+                if sawUnpinned {
+                    alreadyOrdered = false
+                    break
+                }
+            } else {
+                sawUnpinned = true
+            }
+        }
+        if alreadyOrdered { return tabs }
+        var result: [TabItem] = []
+        result.reserveCapacity(tabs.count)
+        for tab in tabs where tab.isPinned { result.append(tab) }
+        for tab in tabs where !tab.isPinned { result.append(tab) }
+        return result
     }
 
     /// The selection after `closed` left this strip: the close rule's pick when it was the selected tab
@@ -166,13 +198,27 @@ public final class TabStripModel {
     /// The members of a collapsed group, which the strip does not show: a closed selected tab's successor
     /// skips them while a shown tab survives (close-focus.md).
     public var hiddenTabs: Set<String> {
-        let collapsed = Set(groups.filter(\.isCollapsed).map(\.id))
-        return collapsed.isEmpty ? [] : Set(tabs.filter { $0.groupID.map(collapsed.contains) ?? false }.map(\.id.rawValue))
+        guard groups.contains(where: \.isCollapsed) else { return [] }
+        var collapsed = Set<TabGroupID>()
+        for group in groups where group.isCollapsed { collapsed.insert(group.id) }
+        var hidden = Set<String>()
+        for tab in tabs {
+            if let gid = tab.groupID, collapsed.contains(gid) {
+                hidden.insert(tab.id.rawValue)
+            }
+        }
+        return hidden
     }
 
     /// Each grouped tab's group, by tab id (the close rule's group step reads it).
     public var tabGroups: [String: String] {
-        Dictionary(tabs.compactMap { tab in tab.groupID.map { (tab.id.rawValue, $0.rawValue) } }, uniquingKeysWith: { first, _ in first })
+        var result: [String: String] = [:]
+        for tab in tabs {
+            if let gid = tab.groupID, result[tab.id.rawValue] == nil {
+                result[tab.id.rawValue] = gid.rawValue
+            }
+        }
+        return result
     }
 
     /// The tab to select as tab group `group` closes: nil when the selected tab is not one of its members

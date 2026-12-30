@@ -11,6 +11,7 @@ import { Plugin, PluginKey, type EditorState } from "@milkdown/kit/prose/state";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
 import { isPointerSelecting, pointerChanged } from "./pointerSelect";
+import { isHeadingIdSync } from "./commonmarkSync";
 import { blocksAround, changedBlocks, decorateAll, mergeRanges, redecorate } from "./redecorate";
 
 /** The callouts folded, the decorations, and the selection they reveal the syntax around. */
@@ -41,25 +42,29 @@ const CALLOUT_ALIASES: Record<string, string> = {
 
 /** Image files an embed `![[…]]` draws as an image. */
 const IMAGE_EMBED = /\.(png|jpe?g|gif|svg|webp|avif|bmp)$/i;
+const FILE_EXT_RE = /\.[a-z0-9]+$/i;
+const ANCHOR_STRIP_RE = /[^\p{L}\p{N}\s-]/gu;
+const ANCHOR_WS_RE = /\s/g;
+const IMAGE_SIZE_RE = /^\s*(\d+)(?:\s*x\s*(\d+))?\s*$/;
+const CALLOUT_HEAD_RE = /^\[!([\w-]+)\]([+-]?)[ \t]*([^\n]*)/;
+const BLOCK_MATH_RE = /^\$\$([\s\S]+?)\$\$$/;
 
 /** The link a wikilink target opens: `note` is `note.md`, a heading is a GitHub-style anchor. */
 export function wikilinkHref(target: string): string {
-  const [rawPath = "", heading] = target.split("#", 2);
-  const path = rawPath.trim();
-  const file = path && !/\.[a-z0-9]+$/i.test(path) ? `${path}.md` : path;
+  const hash = target.indexOf("#");
+  const path = (hash >= 0 ? target.slice(0, hash) : target).trim();
+  const heading = hash >= 0 ? target.slice(hash + 1) : "";
+  const file = path && !FILE_EXT_RE.test(path) ? `${path}.md` : path;
   const anchor = heading
-    ? `#${heading
-        .trim()
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}\s-]/gu, "")
-        .replace(/\s/g, "-")}`
+    ? `#${heading.trim().toLowerCase().replace(ANCHOR_STRIP_RE, "").replace(ANCHOR_WS_RE, "-")}`
     : "";
   return `${encodeURI(file)}${anchor}`;
 }
 
 /** Widths from an Obsidian size suffix: `300` or `300x200`. */
 export function imageSize(suffix: string | undefined): { width?: number; height?: number } {
-  const match = /^\s*(\d+)(?:\s*x\s*(\d+))?\s*$/.exec(suffix ?? "");
+  if (!suffix) return {};
+  const match = IMAGE_SIZE_RE.exec(suffix);
   if (!match) return {};
   return { width: Number(match[1]), height: match[2] ? Number(match[2]) : undefined };
 }
@@ -110,11 +115,19 @@ interface Piece {
   start: number;
 }
 
+function hasCodeMark(node: ProseNode): boolean {
+  const marks = node.marks;
+  for (let i = 0; i < marks.length; i += 1) {
+    if (marks[i]!.type.spec.code) return true;
+  }
+  return false;
+}
+
 /** A textblock's text, index for index with document positions. */
 function blockText(node: ProseNode, pos: number): Piece {
   let text = "";
   node.forEach((child) => {
-    if (child.isText && !child.marks.some((mark) => mark.type.spec.code)) text += child.text;
+    if (child.isText && !hasCodeMark(child)) text += child.text;
     // A line break (a hardbreak node, also for a soft break in the file) is a newline.
     else if (child.type.name === "hardbreak" || child.type.name === "hard_break") text += "\n";
     else text += "￼".repeat(child.nodeSize);
@@ -147,20 +160,21 @@ function decorate(
   view: () => EditorView | null,
   rangeFrom = 0,
   rangeTo = state.doc.content.size,
+  scope: ProseNode = state.doc,
 ): Decoration[] {
   const decorations: Decoration[] = [];
   const hide = (from: number, to: number) =>
     decorations.push(Decoration.inline(from, to, { class: "md-syntax-hidden" }));
   const syntax = (from: number, to: number) => decorations.push(Decoration.inline(from, to, { class: "md-syntax" }));
 
-  state.doc.nodesBetween(rangeFrom, rangeTo, (node, pos, parent) => {
+  scope.nodesBetween(rangeFrom, rangeTo, (node, pos, parent) => {
     if (node.type.spec.code) return false;
 
     // Callouts: a quote whose first paragraph starts with `[!type]`.
     if (node.type.name === "blockquote") {
       const first = node.firstChild;
       const firstText = first?.isTextblock ? blockText(first, pos + 1).text : "";
-      const match = /^\[!([\w-]+)\]([+-]?)[ \t]*([^\n]*)/.exec(firstText);
+      const match = CALLOUT_HEAD_RE.exec(firstText);
       if (match && first) {
         const written = match[1]!.toLowerCase();
         const type = CALLOUT_ALIASES[written] ?? written;
@@ -240,7 +254,7 @@ function decorate(
     const { text, start } = blockText(node, pos);
 
     // A `$$ … $$` paragraph is display math.
-    const block = node.type.name === "paragraph" ? /^\$\$([\s\S]+?)\$\$$/.exec(text.trim()) : null;
+    const block = node.type.name === "paragraph" && text.includes("$$") ? BLOCK_MATH_RE.exec(text.trim()) : null;
     if (block && parent?.type.name !== "table_cell") {
       if (!touches(state, pos, pos + node.nodeSize)) {
         decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: "md-math-source-hidden" }));
@@ -251,86 +265,94 @@ function decorate(
       return false;
     }
 
-    for (const match of text.matchAll(PATTERNS.comment)) {
-      const from = start + match.index!;
-      decorations.push(Decoration.inline(from, from + match[0].length, { class: "md-comment" }));
-    }
-
-    for (const match of text.matchAll(PATTERNS.highlight)) {
-      const from = start + match.index!;
-      const to = from + match[0].length;
-      decorations.push(Decoration.inline(from + 2, to - 2, { class: "md-highlight" }));
-      if (touches(state, from, to)) {
-        syntax(from, from + 2);
-        syntax(to - 2, to);
-      } else {
-        hide(from, from + 2);
-        hide(to - 2, to);
+    if (text.includes("%%")) {
+      for (const match of text.matchAll(PATTERNS.comment)) {
+        const from = start + match.index!;
+        decorations.push(Decoration.inline(from, from + match[0].length, { class: "md-comment" }));
       }
     }
 
-    for (const match of text.matchAll(PATTERNS.tag)) {
-      const from = start + match.index! + match[1]!.length;
-      decorations.push(Decoration.inline(from, from + match[2]!.length, { class: "md-tag" }));
+    if (text.includes("==")) {
+      for (const match of text.matchAll(PATTERNS.highlight)) {
+        const from = start + match.index!;
+        const to = from + match[0].length;
+        decorations.push(Decoration.inline(from + 2, to - 2, { class: "md-highlight" }));
+        if (touches(state, from, to)) {
+          syntax(from, from + 2);
+          syntax(to - 2, to);
+        } else {
+          hide(from, from + 2);
+          hide(to - 2, to);
+        }
+      }
     }
 
-    for (const match of text.matchAll(PATTERNS.wikilink)) {
-      const from = start + match.index!;
-      const to = from + match[0].length;
-      const embed = match[1] === "!";
-      const target = match[2]!.trim();
-      const alias = match[3];
-      const open = from + match[1]!.length + 2;
-      const labelFrom = alias !== undefined ? open + match[2]!.length + 1 : open;
-      const labelTo = to - 2;
-      const revealed = touches(state, from, to);
-      if (embed && IMAGE_EMBED.test(target) && !revealed) {
-        const size = imageSize(alias);
-        hide(from, to);
+    if (text.includes("#")) {
+      for (const match of text.matchAll(PATTERNS.tag)) {
+        const from = start + match.index! + match[1]!.length;
+        decorations.push(Decoration.inline(from, from + match[2]!.length, { class: "md-tag" }));
+      }
+    }
+
+    if (text.includes("[["))
+      for (const match of text.matchAll(PATTERNS.wikilink)) {
+        const from = start + match.index!;
+        const to = from + match[0].length;
+        const embed = match[1] === "!";
+        const target = match[2]!.trim();
+        const alias = match[3];
+        const open = from + match[1]!.length + 2;
+        const labelFrom = alias !== undefined ? open + match[2]!.length + 1 : open;
+        const labelTo = to - 2;
+        const revealed = touches(state, from, to);
+        if (embed && IMAGE_EMBED.test(target) && !revealed) {
+          const size = imageSize(alias);
+          hide(from, to);
+          decorations.push(
+            Decoration.widget(
+              from,
+              () => {
+                const image = document.createElement("img");
+                image.className = "md-embed-image";
+                image.src = host.imageURL(target);
+                image.alt = target;
+                if (size.width) image.width = size.width;
+                if (size.height) image.height = size.height;
+                return image;
+              },
+              { side: -1, key: `embed:${target}:${alias ?? ""}` },
+            ),
+          );
+          continue;
+        }
         decorations.push(
-          Decoration.widget(
-            from,
-            () => {
-              const image = document.createElement("img");
-              image.className = "md-embed-image";
-              image.src = host.imageURL(target);
-              image.alt = target;
-              if (size.width) image.width = size.width;
-              if (size.height) image.height = size.height;
-              return image;
-            },
-            { side: -1, key: `embed:${target}:${alias ?? ""}` },
-          ),
+          Decoration.inline(revealed ? open : labelFrom, revealed ? labelTo : labelTo, {
+            class: `md-wikilink${embed ? " md-embed" : ""}`,
+            "data-href": wikilinkHref(target),
+          }),
         );
-        continue;
+        if (revealed) {
+          syntax(from, open);
+          syntax(labelTo, to);
+        } else {
+          hide(from, labelFrom);
+          hide(labelTo, to);
+        }
       }
-      decorations.push(
-        Decoration.inline(revealed ? open : labelFrom, revealed ? labelTo : labelTo, {
-          class: `md-wikilink${embed ? " md-embed" : ""}`,
-          "data-href": wikilinkHref(target),
-        }),
-      );
-      if (revealed) {
-        syntax(from, open);
-        syntax(labelTo, to);
-      } else {
-        hide(from, labelFrom);
-        hide(labelTo, to);
-      }
-    }
 
-    for (const match of text.matchAll(PATTERNS.math)) {
-      const from = start + match.index!;
-      const to = from + match[0].length;
-      if (touches(state, from, to)) continue;
-      const tex = match[1]!;
-      if (!katex) {
-        loadKaTeX(() => refresh(view()));
-        continue;
+    if (text.includes("$"))
+      for (const match of text.matchAll(PATTERNS.math)) {
+        const from = start + match.index!;
+        const to = from + match[0].length;
+        if (touches(state, from, to)) continue;
+        const tex = match[1]!;
+        if (!katex) {
+          loadKaTeX(() => refresh(view()));
+          continue;
+        }
+        hide(from, to);
+        decorations.push(Decoration.widget(from, () => typeset(tex, false), { side: -1, key: `mi:${tex}` }));
       }
-      hide(from, to);
-      decorations.push(Decoration.widget(from, () => typeset(tex, false), { side: -1, key: `mi:${tex}` }));
-    }
     return false;
   });
   return decorations;
@@ -353,15 +375,30 @@ export function obsidianSyntaxPlugin(host: ObsidianHost) {
     return new Plugin<ObsidianState>({
       key,
       state: {
-        init: (_config, state) => ({
-          folded: new Set(),
-          decorations: decorateAll(state.doc, (from, to) => decorate(state, new Set(), host, view, from, to)),
-          revealed: { from: state.selection.from, to: state.selection.to },
-        }),
+        init: (_config, state) => {
+          const folded = new Set<number>();
+          return {
+            folded,
+            decorations: decorateAll(state.doc, (from, to, scope) =>
+              decorate(state, folded, host, view, from, to, scope),
+            ),
+            revealed: { from: state.selection.from, to: state.selection.to },
+          };
+        },
         apply(tr, previous, old, state) {
-          let folded = previous.folded;
-          if (tr.docChanged) folded = new Set([...folded].map((pos) => tr.mapping.map(pos)));
           const toggle = tr.getMeta(FOLD_META) as number | undefined;
+          const selFrom = state.selection.from;
+          const selTo = state.selection.to;
+          const sameRevealed = previous.revealed.from === selFrom && previous.revealed.to === selTo;
+          if (isHeadingIdSync(tr) && toggle === undefined && !tr.getMeta(key) && !pointerChanged(tr) && sameRevealed) {
+            return previous;
+          }
+          let folded = previous.folded;
+          if (tr.docChanged && folded.size > 0) {
+            const mapped = new Set<number>();
+            for (const pos of folded) mapped.add(tr.mapping.map(pos));
+            folded = mapped;
+          }
           if (toggle !== undefined) {
             folded = new Set(folded);
             if (folded.has(toggle)) folded.delete(toggle);
@@ -378,12 +415,14 @@ export function obsidianSyntaxPlugin(host: ObsidianHost) {
             old.doc === state.doc
           )
             return previous;
-          const revealed = { from: state.selection.from, to: state.selection.to };
+          const revealed = sameRevealed ? previous.revealed : { from: selFrom, to: selTo };
           if (tr.getMeta(key) || old.doc !== tr.before)
             return {
               folded,
               revealed,
-              decorations: decorateAll(state.doc, (from, to) => decorate(state, folded, host, view, from, to)),
+              decorations: decorateAll(state.doc, (from, to, scope) =>
+                decorate(state, folded, host, view, from, to, scope),
+              ),
             };
           // A change redraws the blocks it touched, the blocks around the selection the last
           // decorations revealed and around the one they reveal now, and a callout folded or opened.
@@ -391,11 +430,11 @@ export function obsidianSyntaxPlugin(host: ObsidianHost) {
           const ranges = [
             ...changedBlocks(tr),
             blocksAround(doc, tr.mapping.map(previous.revealed.from, -1), tr.mapping.map(previous.revealed.to, 1)),
-            blocksAround(doc, revealed.from, revealed.to),
+            blocksAround(doc, selFrom, selTo),
           ];
           if (toggle !== undefined) ranges.push(blocksAround(doc, toggle, toggle + 1));
-          const decorations = redecorate(previous.decorations, tr, mergeRanges(ranges), (from, to) =>
-            decorate(state, folded, host, view, from, to),
+          const decorations = redecorate(previous.decorations, tr, mergeRanges(ranges), (from, to, scope) =>
+            decorate(state, folded, host, view, from, to, scope),
           );
           return { folded, revealed, decorations };
         },

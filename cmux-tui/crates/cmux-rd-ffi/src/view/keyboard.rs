@@ -100,37 +100,71 @@ const PAIRS: &[(u16, u16)] = &[
     (0x4A, 0x7F), (0x48, 0x80), (0x49, 0x81),
 ];
 
-/// Index = key code, value = HID usage id (0 = none). 0x80 entries.
-pub fn hid_table() -> [u16; 0x80] {
+#[allow(
+    clippy::indexing_slicing,
+    reason = "const table construction bounded by PAIRS.len() and 0x80"
+)]
+const HID_TABLE: [u16; 0x80] = {
     let mut table = [0u16; 0x80];
-    for &(code, id) in PAIRS {
-        table[usize::from(code)] = id;
+    let mut i = 0;
+    while i < PAIRS.len() {
+        let (code, id) = PAIRS[i];
+        table[code as usize] = id;
+        i += 1;
     }
     table
+};
+
+/// Reverse lookup from low 8-bit HID usage id to first matching key code
+/// (`u16::MAX` when unmapped), built at compile time from `HID_TABLE`.
+#[allow(
+    clippy::indexing_slicing,
+    reason = "const table construction bounded by HID_TABLE.len() and 0x100"
+)]
+const REV_HID_TABLE: [u16; 0x100] = {
+    let mut rev = [u16::MAX; 0x100];
+    let mut i = 0;
+    while i < HID_TABLE.len() {
+        let id = HID_TABLE[i] as usize;
+        if id < rev.len() && rev[id] == u16::MAX {
+            rev[id] = i as u16;
+        }
+        i += 1;
+    }
+    rev
+};
+
+/// Index = key code, value = HID usage id (0 = none). 0x80 entries.
+#[inline]
+pub fn hid_table() -> [u16; 0x80] {
+    HID_TABLE
 }
 
 /// The full usage (`page << 16 | id`) of a key code; None for keys with no
 /// HID usage (fn) or unknown codes.
+#[inline]
 pub fn usage(key_code: u16) -> Option<u32> {
-    let table = hid_table();
-    let id = *table.get(usize::from(key_code))?;
+    let id = *HID_TABLE.get(usize::from(key_code))?;
     (id != 0).then(|| KEYBOARD_PAGE << 16 | u32::from(id))
 }
 
 /// The key code of a usage on the keyboard page (the first in the table).
+#[inline]
 pub fn key_code(usage: u32) -> Option<u16> {
     if usage >> 16 != KEYBOARD_PAGE {
         return None;
     }
-    let id = (usage & 0xFFFF) as u16;
-    hid_table().iter().position(|&v| v == id).map(|i| i as u16)
+    let id = (usage & 0xFFFF) as usize;
+    let code = *REV_HID_TABLE.get(id)?;
+    (code != u16::MAX).then_some(code)
 }
 
 /// Modifier keys (HID 0xE0...0xE7) and Caps Lock.
 pub const MODIFIER_KEY_CODES: [u16; 9] = [0x36, 0x37, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E];
 
+#[inline]
 pub fn is_modifier(key_code: u16) -> bool {
-    MODIFIER_KEY_CODES.contains(&key_code)
+    matches!(key_code, 0x36..=0x3E)
 }
 
 /// How a key event leaves the viewer (`remoteDesktop.keyboard.mode`).
@@ -283,26 +317,37 @@ pub const MAX_TEXT_BYTES: usize = 256;
 /// boundaries (Swift `Character`s; a cluster is approximated by a base scalar
 /// with its following combining and joining scalars).
 pub fn text_events(text: &str) -> Vec<InputEvent> {
-    let mut events = Vec::new();
-    let mut chunk = String::new();
-    for cluster in clusters(text) {
-        if chunk.len() + cluster.len() > MAX_TEXT_BYTES && !chunk.is_empty() {
-            events.push(InputEvent::Text { text: std::mem::take(&mut chunk) });
+    if text.is_empty() {
+        return Vec::new();
+    }
+    if text.len() <= MAX_TEXT_BYTES {
+        return vec![InputEvent::Text { text: text.to_owned() }];
+    }
+    let mut events = Vec::with_capacity(text.len().div_ceil(MAX_TEXT_BYTES));
+    if text.is_ascii() {
+        // ASCII clusters are single bytes except `\r\n` pairs.
+        let bytes = text.as_bytes();
+        let mut start = 0usize;
+        while start < bytes.len() {
+            let mut end = (start + MAX_TEXT_BYTES).min(bytes.len());
+            if end < bytes.len()
+                && bytes.get(end - 1) == Some(&b'\r')
+                && bytes.get(end) == Some(&b'\n')
+            {
+                end -= 1;
+            }
+            if let Some(slice) = text.get(start..end) {
+                events.push(InputEvent::Text { text: slice.to_owned() });
+            }
+            start = end;
         }
-        chunk.push_str(cluster);
+        return events;
     }
-    if !chunk.is_empty() {
-        events.push(InputEvent::Text { text: chunk });
-    }
-    events
-}
-
-/// Extended-grapheme-ish clusters: a scalar plus every following scalar that
-/// extends it (combining marks, variation selectors, ZWJ and what it joins,
-/// emoji modifiers, regional indicator pairs, CR LF).
-fn clusters(text: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut start = 0;
+    // Extended-grapheme-ish clusters: a scalar plus every following scalar that
+    // extends it (combining marks, variation selectors, ZWJ and what it joins,
+    // emoji modifiers, regional indicator pairs, CR LF).
+    let mut chunk_start = 0usize;
+    let mut cluster_start = 0usize;
     let mut prev: Option<char> = None;
     let mut ri_run = 0usize;
     for (i, c) in text.char_indices() {
@@ -312,22 +357,35 @@ fn clusters(text: &str) -> Vec<&str> {
                 || (p == '\r' && c == '\n')
                 || (is_regional(p) && is_regional(c) && ri_run % 2 == 1);
             if !joins {
-                out.push(&text[start..i]);
-                start = i;
+                if cluster_start > chunk_start && i - chunk_start > MAX_TEXT_BYTES {
+                    if let Some(slice) = text.get(chunk_start..cluster_start) {
+                        events.push(InputEvent::Text { text: slice.to_owned() });
+                    }
+                    chunk_start = cluster_start;
+                }
+                cluster_start = i;
                 ri_run = 0;
             }
         }
         if is_regional(c) {
-            ri_run += 1
+            ri_run += 1;
         } else {
-            ri_run = 0
+            ri_run = 0;
         }
         prev = Some(c);
     }
-    if start < text.len() {
-        out.push(&text[start..]);
+    if cluster_start > chunk_start && text.len() - chunk_start > MAX_TEXT_BYTES {
+        if let Some(slice) = text.get(chunk_start..cluster_start) {
+            events.push(InputEvent::Text { text: slice.to_owned() });
+        }
+        chunk_start = cluster_start;
     }
-    out
+    if chunk_start < text.len()
+        && let Some(slice) = text.get(chunk_start..)
+    {
+        events.push(InputEvent::Text { text: slice.to_owned() });
+    }
+    events
 }
 
 fn is_regional(c: char) -> bool {

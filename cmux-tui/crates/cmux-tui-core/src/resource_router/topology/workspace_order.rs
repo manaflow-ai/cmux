@@ -9,6 +9,7 @@
 
 use super::*;
 use cmux_json::JsonSet as _;
+use cmux_tui_util::sort::SliceSortErased as _;
 
 pub(super) fn list_workspaces(
     mux: &Arc<Mux>,
@@ -56,7 +57,7 @@ pub(super) fn list_workspaces(
             .enumerate()
             .map(|(rank, id)| (id.as_str(), rank))
             .collect::<HashMap<_, _>>();
-        workspaces.sort_by_key(|workspace| {
+        workspaces.sort_by_key_erased(|workspace| {
             workspace["id"].as_str().and_then(|id| rank.get(id).copied()).unwrap_or(usize::MAX)
         });
     }
@@ -64,7 +65,7 @@ pub(super) fn list_workspaces(
         workspace.set("sidebar_position", json!(position));
     }
     if session_order {
-        workspaces.sort_by_key(|workspace| workspace["index"].as_u64());
+        workspaces.sort_by_key_erased(|workspace| workspace["index"].as_u64());
     }
     if let Some(pinned) = pinned {
         workspaces.retain(|workspace| workspace["pinned"].as_bool().unwrap_or(false) == pinned);

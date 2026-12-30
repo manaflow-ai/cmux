@@ -1,4 +1,5 @@
-import CmuxNextDaemon
+import CmuxNextCompat
+import CmuxNextDaemon; import CmuxNextDaemonService
 import Foundation
 
 /// The layout templates of this Mac, in one JSON file of this build's support folder
@@ -70,20 +71,15 @@ actor LayoutTemplateRepository {
     /// The file's templates, read once; an unreadable or missing file reads as none.
     private func loaded() -> [LayoutTemplate] {
         if let templates { return templates }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
         let read = fileURL.flatMap { try? Data(contentsOf: $0) }
-            .flatMap { try? decoder.decode(Document.self, from: $0) }?.templates ?? []
+            .flatMap { try? JSONCoders.decodeISO8601(Document.self, from: $0) }?.templates ?? []
         templates = read
         return read
     }
 
     private func write(_ list: [LayoutTemplate]) throws {
         if let fileURL {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            encoder.dateEncodingStrategy = .iso8601
-            let data = try encoder.encode(Document(templates: list))
+            let data = try JSONCoders.encodeISO8601PrettySorted(Document(templates: list))
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: fileURL, options: .atomic)
         }

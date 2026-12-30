@@ -123,9 +123,13 @@ def hex_ip(h, v6):
     return str(addr.ipv4_mapped) if addr.ipv4_mapped else str(addr)
 
 
+_LSOF_REMOTE_RE = re.compile(r"^\[?([^\]]+?)\]?:(\d+)$")
+
+
 def parse_lsof(text):
     """`lsof -nP -iTCP -sTCP:ESTABLISHED -F pcn` output: [(pid, command, remote_ip, remote_port)]."""
     rows, pid, cmd = [], None, None
+    match_remote = _LSOF_REMOTE_RE.match
     for line in text.splitlines():
         if not line:
             continue
@@ -136,7 +140,7 @@ def parse_lsof(text):
             cmd = v
         elif k == "n" and "->" in v:
             remote = v.split("->", 1)[1]
-            m = re.match(r"^\[?([^\]]+?)\]?:(\d+)$", remote)
+            m = match_remote(remote)
             if m:
                 rows.append((pid, cmd, m.group(1), int(m.group(2))))
     return rows
@@ -247,51 +251,83 @@ def summarize(procs, sockets, hub):
 
 # ---------- reading this machine ----------
 
-def read_procs_linux():
+def read_procs_linux(proc="/proc"):
     procs = []
-    for d in os.listdir("/proc"):
-        if not d.isdigit():
-            continue
-        try:
-            with open(f"/proc/{d}/cmdline", "rb") as f:
-                argv = [a.decode(errors="replace") for a in f.read().split(b"\0") if a]
-            with open(f"/proc/{d}/stat") as f:
-                ppid = int(f.read().rsplit(")", 1)[1].split()[1])
-        except OSError:
-            continue
-        if argv:
-            procs.append({"pid": int(d), "ppid": ppid, "argv": argv})
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                d = entry.name
+                if not d.isdigit():
+                    continue
+                try:
+                    cfd = os.open(f"{proc}/{d}/cmdline", os.O_RDONLY)
+                    try:
+                        raw_cmd = os.read(cfd, 65536)
+                    finally:
+                        os.close(cfd)
+                except OSError:
+                    continue
+                if not raw_cmd:
+                    continue
+                argv = [a.decode("utf-8", "replace") for a in raw_cmd.split(b"\0") if a]
+                if not argv:
+                    continue
+                try:
+                    sfd = os.open(f"{proc}/{d}/stat", os.O_RDONLY)
+                    try:
+                        raw_stat = os.read(sfd, 4096)
+                    finally:
+                        os.close(sfd)
+                except OSError:
+                    continue
+                rparen = raw_stat.rfind(b")")
+                if rparen < 0:
+                    continue
+                fields = raw_stat[rparen + 2:].split()
+                if len(fields) < 2:
+                    continue
+                try:
+                    ppid = int(fields[1])
+                except ValueError:
+                    continue
+                procs.append({"pid": int(d), "ppid": ppid, "argv": argv})
+    except OSError:
+        return []
     return procs
 
 
-def read_sockets_linux(pids):
+def read_sockets_linux(pids, proc="/proc"):
     inodes = {}
     for name, v6 in (("tcp", False), ("tcp6", True)):
         try:
-            with open(f"/proc/net/{name}") as f:
+            with open(f"{proc}/net/{name}") as f:
                 inodes.update(parse_proc_net(f.read(), v6))
         except OSError:
             pass
+    if not inodes:
+        return []
     out = []
+    readlink = os.readlink
+    inodes_get = inodes.get
     for pid in pids:
         try:
-            fds = os.listdir(f"/proc/{pid}/fd")
+            with os.scandir(f"{proc}/{pid}/fd") as it:
+                for entry in it:
+                    try:
+                        t = readlink(entry.path)
+                    except OSError:
+                        continue
+                    if t.startswith("socket:["):
+                        r = inodes_get(t[8:-1])
+                        if r:
+                            out.append((pid, r[0], r[1]))
         except OSError:
             continue
-        for fd in fds:
-            try:
-                t = os.readlink(f"/proc/{pid}/fd/{fd}")
-            except OSError:
-                continue
-            if t.startswith("socket:["):
-                r = inodes.get(t[8:-1])
-                if r:
-                    out.append((pid, r[0], r[1]))
     return out
 
 
 def read_procs_ps():
-    txt = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout
+    txt = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True, timeout=15).stdout
     procs = []
     for line in txt.splitlines():
         f = line.split(None, 2)
@@ -308,7 +344,7 @@ def snapshot(hub):
         procs = read_procs_ps()
         lsof = shutil.which("lsof") or "/usr/sbin/lsof"
         txt = subprocess.run([lsof, "-nP", "-iTCP", "-sTCP:ESTABLISHED", "-F", "pcn"],
-                             capture_output=True, text=True).stdout
+                             capture_output=True, text=True, timeout=15).stdout
         sockets = [(pid, ip, port) for pid, _cmd, ip, port in parse_lsof(txt)]
     s = summarize(procs, sockets, hub)
     s["atMs"] = int(time.time() * 1000)

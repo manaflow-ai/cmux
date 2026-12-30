@@ -8,11 +8,14 @@ export class DiffLabelCatalog {
   private readonly tables: StringTable;
   private readonly pending = new Map<string, Promise<void>>();
   private readonly loaded = new Set(["en"]);
+  private readonly stringsCache = new Map<string, Strings>();
 
   constructor(private readonly loaders: DiffLocaleLoaders) {
     // Retain the complete locale list for the shared document languagechange handler.
-    this.tables = Object.fromEntries(Object.keys(loaders).map((locale) => [locale, {}]));
-    this.tables.en = english;
+    const tables: StringTable = {};
+    for (const locale of Object.keys(loaders)) tables[locale] = {};
+    tables.en = english;
+    this.tables = tables;
   }
 
   load(language: string): Promise<void> {
@@ -24,6 +27,7 @@ export class DiffLabelCatalog {
     const promise = loader().then(
       ({ default: table }) => {
         this.tables[language] = table;
+        this.stringsCache.delete(language);
         this.loaded.add(language);
         this.pending.delete(language);
       },
@@ -44,6 +48,11 @@ export class DiffLabelCatalog {
 
   strings(language: string): Strings {
     if (!this.loaded.has(language)) throw new Error(`Diff locale must load before rendering: ${language}`);
-    return createStrings(this.tables, [language]);
+    let cached = this.stringsCache.get(language);
+    if (!cached) {
+      cached = createStrings(this.tables, [language]);
+      this.stringsCache.set(language, cached);
+    }
+    return cached;
   }
 }

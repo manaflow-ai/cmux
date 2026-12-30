@@ -1,8 +1,9 @@
 public import CmuxNextDaemon
-import CmuxNextWakeups
+public import CmuxNextWakeups
 import CryptoKit
 public import Foundation
 public import Observation
+import CmuxNextCompat
 
 /// The Mac app's side of Chief hands (docs/chief-hands.md, bead cx-om025): what views observe,
 /// fed by the hands engine (``HandsEngine``, cmux-tui `cmux cloud hands`), and the two keys
@@ -115,7 +116,7 @@ public final class HandsService {
 
     private func handle(_ event: String, _ object: [String: Any]) {
         func decode<T: Decodable>(_ value: Any?, as: T.Type) -> T? {
-            value.flatMap { try? JSONSerialization.data(withJSONObject: $0, options: .fragmentsAllowed) }.flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+            value.flatMap { JSONCoders.jsonData(foundation: $0) }.flatMap { try? JSONCoders.decode(T.self, from: $0) }
         }
         switch event {
         case "token":

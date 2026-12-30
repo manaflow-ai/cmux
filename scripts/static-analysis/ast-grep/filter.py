@@ -9,21 +9,39 @@ Usage: python3 -I filter.py REPORT_TXT REPORT_JSON < matches.jsonl   (prints the
 """
 import collections
 import json
+import os
 import re
 import sys
 
 COMMENT = re.compile(r"^\s*(//|/\*|\*|#\[|@)")
 lines_of = {}
+_escape_cache = {}
+
+
+def _read_lines_raw_fd(path):
+    """Read and split file lines using raw POSIX open/read/close (3 syscalls/file instead of 6)."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        chunks = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        data = chunks[0] if len(chunks) == 1 else b"".join(chunks)
+        return data.decode("utf-8", errors="replace").split("\n")
+    finally:
+        os.close(fd)
 
 
 def escaped(path, line, escape):
-    if path not in lines_of:
+    lines = lines_of.get(path)
+    if lines is None:
         try:
-            with open(path, encoding="utf-8", errors="replace") as f:
-                lines_of[path] = f.read().split("\n")
+            lines = _read_lines_raw_fd(path)
         except OSError:
-            lines_of[path] = []
-    lines = lines_of[path]
+            lines = []
+        lines_of[path] = lines
     if line < len(lines) and escape.search(lines[line]):
         return True
     j = line - 1
@@ -34,29 +52,43 @@ def escaped(path, line, escape):
     return False
 
 
-kept = []
-for raw in sys.stdin:
-    if not raw.strip():
-        continue
-    m = json.loads(raw)
-    escape = (m.get("metadata") or {}).get("escape")
-    line = m["range"]["start"]["line"]
-    if escape and escaped(m["file"], line, re.compile(escape)):
-        continue
-    kept.append(m)
-kept.sort(key=lambda m: (m["ruleId"], m["file"], m["range"]["start"]["line"]))
-with open(sys.argv[2], "w", encoding="utf-8") as f:
-    json.dump(kept, f, indent=1)
-counts = collections.Counter(m["ruleId"] for m in kept)
-with open(sys.argv[1], "w", encoding="utf-8") as f:
-    f.write(f"ast-grep findings: {len(kept)}\n\n== by rule\n")
-    for rule, n in sorted(counts.items(), key=lambda kv: -kv[1]):
-        f.write(f"{n:6d} {rule}\n")
+def main(argv=None, stdin=None):
+    argv = sys.argv if argv is None else argv
+    stdin = sys.stdin if stdin is None else stdin
+    kept = []
+    escape_cache = _escape_cache
+    for raw in stdin:
+        if not raw or raw.isspace():
+            continue
+        m = json.loads(raw)
+        meta = m.get("metadata")
+        escape = meta.get("escape") if meta else None
+        if escape:
+            rx = escape_cache.get(escape)
+            if rx is None:
+                rx = re.compile(escape)
+                escape_cache[escape] = rx
+            if escaped(m["file"], m["range"]["start"]["line"], rx):
+                continue
+        kept.append(m)
+    kept.sort(key=lambda m: (m["ruleId"], m["file"], m["range"]["start"]["line"]))
+    with open(argv[2], "w", encoding="utf-8") as f:
+        json.dump(kept, f, indent=1)
+    counts = collections.Counter(m["ruleId"] for m in kept)
+    out = [f"ast-grep findings: {len(kept)}\n\n== by rule\n"]
+    out.extend(f"{n:6d} {rule}\n" for rule, n in sorted(counts.items(), key=lambda kv: -kv[1]))
     current = None
     for m in kept:
-        if m["ruleId"] != current:
-            current = m["ruleId"]
-            f.write(f"\n== {current}: {m['message']}\n   note: {m.get('note') or ''}\n")
+        rule_id = m["ruleId"]
+        if rule_id != current:
+            current = rule_id
+            out.append(f"\n== {current}: {m['message']}\n   note: {m.get('note') or ''}\n")
         first = m["lines"].split("\n", 1)[0].strip()
-        f.write(f"{m['file']}:{m['range']['start']['line'] + 1}: {first[:160]}\n")
-print(len(kept))
+        out.append(f"{m['file']}:{m['range']['start']['line'] + 1}: {first[:160]}\n")
+    with open(argv[1], "w", encoding="utf-8") as f:
+        f.write("".join(out))
+    print(len(kept))
+
+
+if __name__ == "__main__":
+    main()

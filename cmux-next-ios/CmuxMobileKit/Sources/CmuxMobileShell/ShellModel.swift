@@ -328,10 +328,14 @@ final class ShellModel {
         // `CMUX_MOBILE_MOCK_FORK_FAIL=<words>`: the next Fork Conversation is refused in those words.
         // The environment, not a launch argument: the arguments' defaults domain parses a value as
         // a property list, so an apostrophe in a refusal arrived as "cant\ copy\ it" (2026-12-05).
+        // The same words refuse a message that switches the chat to another agent.
         mock.failNextFork = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_FORK_FAIL"]
         // Mock mode, as the live coordinator does: a chat of a workspace still being created is
         // starting; once made, it is rebuilt as a new session, which then gets the task.
         if mockMode {
+            mock.onSwitched = { [weak store] tab, start, workspace in
+                store?.updateTab(tab.id, in: workspace.id) { $0.harness = start.harness }
+            }
             let base = AgentSessionDirectory.shared.makeSource
             AgentSessionDirectory.shared.makeSource = { [weak store] summary in
                 if let store, store.pendingWorkspaceIDs.contains(where: { store.workspace(id: $0)?.tabStubs.contains { $0.id == summary.id } == true }) {
@@ -414,6 +418,14 @@ final class ShellModel {
                 return team
             }
         }
+        // `-cmux-mobile-mock-one-mac`: the team has the one online Mac (the composer's device picker).
+        if CommandLine.arguments.contains("-cmux-mobile-mock-one-mac") {
+            store.teams = store.teams.map { team in
+                var team = team
+                team.macs = team.macs.filter { $0.id != "mbp" }
+                return team
+            }
+        }
         // `-cmux-mobile-mock-macs-offline YES`: every Mac of every team is offline (Workspaces'
         // "Your Macs are offline"); `-cmux-mobile-mock-no-workspaces YES`: no row is kept, so the
         // list has nothing to show (WorkspacesOfflineOnceUITests).
@@ -451,6 +463,27 @@ final class ShellModel {
         let draftsFolder = mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id)
         #endif
         creator = WorkspaceCreator(store: store, backend: offlineCreation, taskDrafts: TaskDraftStore(directory: draftsFolder))
+        #if DEBUG
+        // `-cmux-mobile-mock-picked-mac-drops SECONDS`: the Mac picked in the composer goes to sleep
+        // that long after the pick (DevicePickerUITests).
+        if mockMode, let seconds = UserDefaults.standard.string(forKey: "cmux-mobile-mock-picked-mac-drops").flatMap(Double.init) {
+            // task-owner: one mock launch's own drop.
+            Task { @MainActor [creator, store] in
+                _ = await ObservationWait({ creator.taskDraft.macPicked }, budget: .seconds(120)).value
+                guard let picked = creator.taskDraft.macID else { return }
+                try? await Task.sleep(for: .seconds(seconds))
+                store.teams = store.teams.map { team in
+                    var team = team
+                    team.macs = team.macs.map { mac in
+                        var mac = mac
+                        if mac.id == picked { mac.isOnline = false; mac.offlineReason = .sleep }
+                        return mac
+                    }
+                    return team
+                }
+            }
+        }
+        #endif
         // A new chat's folder chip lists what the inline composer's does (recent folders, Browse Folders…).
         creator.installChatFolderChoices()
         #if DEBUG

@@ -1,0 +1,17 @@
+public import CmuxNextCompat
+public import CmuxNextWakeups
+
+public typealias BrowserTabID = CmuxNextCompat.BrowserTabID
+public typealias BrowserProfileID = CmuxNextCompat.BrowserProfileID
+public typealias BrowserPaneID = CmuxNextCompat.BrowserPaneID
+public typealias BrowserContentVisibility = CmuxNextWakeups.BrowserContentVisibility
+public typealias BrowserContentVisibilityReporting = CmuxNextWakeups.BrowserContentVisibilityReporting
+public typealias BrowserLifecycleTrace = CmuxNextWakeups.BrowserLifecycleTrace
+public typealias BrowserChromeWebContent = CmuxNextWakeups.BrowserChromeWebContent
+public typealias BrowserChromeWebPage = CmuxNextWakeups.BrowserChromeWebPage
+public typealias PageChromiumResponse = CmuxNextWakeups.PageChromiumResponse
+public typealias PageOffscreenParking = CmuxNextWakeups.PageOffscreenParking
+public typealias PastedImagePNG = CmuxNextWakeups.PastedImagePNG
+public typealias PastedImagePNGHold = CmuxNextWakeups.PastedImagePNGHold
+public typealias ChromiumPasteAndMatchStyleHost = CmuxNextWakeups.ChromiumPasteAndMatchStyleHost
+package typealias BrowserLinkRulesFFI = CmuxNextWakeups.BrowserLinkRulesFFI

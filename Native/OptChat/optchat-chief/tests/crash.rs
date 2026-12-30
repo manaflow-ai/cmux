@@ -3,7 +3,7 @@
 //! in a child, and a fresh brain on the same home must log every message
 //! exactly once, lose none, and fold a turn's steps exactly once.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -19,7 +19,13 @@ const CRASH_DIR: &str = "OPTCHAT_CRASH_DIR";
 /// Returns whether it aborted and the home it used.
 fn crash_child(name: &str, point: &str, dir: &Path) -> (bool, PathBuf) {
     let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", name, "--nocapture", "--test-threads", "1"])
+        .args([
+            "--exact",
+            &format!("crash::{name}"),
+            "--nocapture",
+            "--test-threads",
+            "1",
+        ])
         .env(CRASH_DIR, dir)
         .env(FAULT_ENV, point)
         .output()

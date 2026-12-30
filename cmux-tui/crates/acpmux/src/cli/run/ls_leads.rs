@@ -6,6 +6,7 @@
 //! own machine, so the two match on (peer, id). The app's New Tab derives the same
 //! (webviews `acpmux/leads.ts`).
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::HashMap;
 
 use serde_json::{Value, json};
@@ -56,7 +57,7 @@ pub(super) fn leaders(rows: &[Value]) -> Vec<Value> {
         }
         out.push((below.len(), lead));
     }
-    out.sort_by(|(a, x), (b, y)| b.cmp(a).then_with(|| name(x).cmp(name(y))));
+    out.sort_by_erased(|(a, x), (b, y)| b.cmp(a).then_with(|| name(x).cmp(name(y))));
     out.into_iter().map(|(_, lead)| lead).collect()
 }
 

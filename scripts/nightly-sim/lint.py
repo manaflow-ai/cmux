@@ -34,6 +34,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import os
 import posixpath
 import re
 import subprocess
@@ -129,6 +130,10 @@ def before_self_hosted_checkout(job: dict):
 
 
 
+_EMPTY_FALLBACK_RE = re.compile(r"\|\|\s*['\"]{2}")
+_QUOTED_VALUE_RE = re.compile(r"['\"]([^'\"]+)['\"]")
+
+
 def _sparse_cover(step: dict):
     """What a root checkout step puts in the workspace: None for the whole tree, else (patterns, cone)."""
     w = step.get("with") or {}
@@ -139,9 +144,9 @@ def _sparse_cover(step: dict):
         # A runtime expression can select a sparse list or the empty string (a full checkout). Treating
         # the expression itself as a pattern makes every later script look absent. Keep literal path
         # alternatives when there is no full-checkout branch. An unknown expression is safest as full.
-        if re.search(r"\|\|\s*['\"]{2}", raw):
+        if _EMPTY_FALLBACK_RE.search(raw):
             return None
-        paths = [value for value in re.findall(r"['\"]([^'\"]+)['\"]", raw)
+        paths = [value for value in _QUOTED_VALUE_RE.findall(raw)
                  if "/" in value or value.startswith(".")]
         if not paths:
             return None
@@ -249,7 +254,8 @@ def _widen(cover, dirs):
     return (pats + extra, cone)
 
 
-def _laid_paths(step: dict, root: Path | None) -> list[str]:
+def _laid_paths(step: dict, root: Path | None,
+                _list_cache: dict[Path, list[str]] | None = None) -> list[str]:
     """Workspace paths a non-checkout step puts in place after a sparse checkout.
 
     actions/download-artifact with a repo-relative `path:` lays that directory (RFD 0284's "Lay ci-stable
@@ -264,11 +270,21 @@ def _laid_paths(step: dict, root: Path | None) -> list[str]:
         return []
     out: list[str] = []
     if root is not None:
-        for listed in _PREFETCH_LIST.findall(step.get("run") or ""):
-            f = root / listed.removeprefix("./")
-            if f.is_file():
-                out += [ln.strip() for ln in f.read_text().splitlines()
-                        if ln.strip() and not ln.strip().startswith(("#", "!"))]
+        run_txt = step.get("run") or ""
+        if "prefetch-sparse-checkout.sh" in run_txt:
+            for listed in _PREFETCH_LIST.findall(run_txt):
+                f = root / listed.removeprefix("./")
+                if _list_cache is not None and f in _list_cache:
+                    out.extend(_list_cache[f])
+                else:
+                    lines = (
+                        [ln.strip() for ln in f.read_text().splitlines()
+                         if ln.strip() and not ln.strip().startswith(("#", "!"))]
+                        if f.is_file() else []
+                    )
+                    if _list_cache is not None:
+                        _list_cache[f] = lines
+                    out.extend(lines)
     return out
 
 
@@ -278,6 +294,7 @@ def not_checked_out(job: dict, root: Path | None = None):
     unconditional one replaces every alternative. Before any root checkout nothing is judged here
     (script-before-checkout reads that)."""
     alts: list = []  # each: (cover, checkout step name)
+    list_cache: dict[Path, list[str]] = {}
     for i, step in enumerate(s for s in job.get("steps") or [] if isinstance(s, dict)):
         if _root_checkout(step):
             new = (_sparse_cover(step) if step.get("uses") else None, step.get("name") or f"step {i}")
@@ -285,7 +302,7 @@ def not_checked_out(job: dict, root: Path | None = None):
             continue
         if not alts:
             continue
-        laid = _laid_paths(step, root)
+        laid = _laid_paths(step, root, _list_cache=list_cache)
         if laid:
             alts = [(_widen(cover, laid), who) for cover, who in alts]
         for path, _code, guarded in sim.scripts_invoked(step.get("run") or ""):
@@ -429,8 +446,19 @@ def sibling_findings(root: Path, skip: Path, live=None) -> list[dict]:
     nightly.yml only, so a script only nightly-sign.yml or nightly-next-*.yml starts could vanish unseen."""
     out = []
     workflows = root / ".github" / "workflows"
-    for f in sorted(p for p in workflows.glob("nightly*") if p.suffix in (".yml", ".yaml")):
-        if f.resolve() == skip.resolve():
+    if not workflows.is_dir():
+        return out
+    skip_resolved = skip.resolve()
+    wf_names: list[str] = []
+    with os.scandir(workflows) as it:
+        for entry in it:
+            n = entry.name
+            if n.startswith("nightly") and n.endswith((".yml", ".yaml")):
+                wf_names.append(n)
+    wf_names.sort()
+    for fname in wf_names:
+        f = workflows / fname
+        if f.resolve() == skip_resolved:
             continue
         try:
             w = sim.load_yaml(f)
@@ -443,9 +471,10 @@ def sibling_findings(root: Path, skip: Path, live=None) -> list[dict]:
         for name, job in w["jobs"].items():
             if not isinstance(job, dict):
                 continue
+            inherited = _inherit_run_defaults(w, job)
             for i, step in enumerate(job.get("steps") or []):
                 if isinstance(step, dict):
-                    for msg in missing_scripts(_inherit_run_defaults(w, job), step, i, root):
+                    for msg in missing_scripts(inherited, step, i, root):
                         out.append({"rule": "script-missing", "job": f"{f.name}:{name}", "message": msg})
         for job, msg in action_missing(w, root):
             out.append({"rule": "action-missing", "job": f"{f.name}:{job}", "message": msg})

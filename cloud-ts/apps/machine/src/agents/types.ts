@@ -8,6 +8,7 @@ import type {
   SessionOptions,
   SessionResume,
 } from "@cloud-ts/protocol";
+import type { LoadWatch } from "../ext/move-load.ts";
 
 export type Emit = (ev: ChatEvent) => void;
 
@@ -53,7 +54,7 @@ export type StartOpts = {
    * `skipUserTurns` user turns of the replay are dropped (the thread's log already has them)
    * and the rest is emitted as chat events. Same code path as `resume` (AcpSession.revive).
    */
-  load?: { agentSessionId: string; skipUserTurns?: number };
+  load?: { agentSessionId: string; skipUserTurns?: number; watch?: LoadWatch };
   config?: Record<string, string>;
   /**
    * Bring back a session this machine held and lost (it restarted): ACP session/resume or

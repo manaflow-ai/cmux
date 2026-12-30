@@ -28,9 +28,11 @@ struct SidebarStatesPlaygroundRenderer {
     /// A fixed clock for the hover card's ages, so every column's card says the same.
     static let now = Date(timeIntervalSinceReferenceDate: 815_000_000)
 
-    /// Every state's cell at `column` in `appearance`.
+    /// Each requested state's cell at `column` in `appearance`.
     func cells(_ column: SidebarStatesPlaygroundColumn,
-               _ appearance: SidebarStatesPlaygroundAppearance) -> [SidebarStatesPlaygroundState: SidebarStatesPlaygroundCell] {
+               _ appearance: SidebarStatesPlaygroundAppearance,
+               states: [SidebarStatesPlaygroundState] = SidebarStatesPlaygroundState.allCases) -> [SidebarStatesPlaygroundState: SidebarStatesPlaygroundCell] {
+        autoreleasepool {
         let saved = design.sidebarSections
         design.sidebarSections.density = column.density
         design.sidebarSections.textSize = column.textSize
@@ -48,9 +50,12 @@ struct SidebarStatesPlaygroundRenderer {
         window.ignoresMouseEvents = true
         window.alphaValue = 0 // drawn into a bitmap only; never seen
         window.appearance = appearance.appearance
+        CATransaction.begin()
         defer {
             window.orderOut(nil)
+            window.contentView = nil
             window.close()
+            CATransaction.commit()
         }
         let root = NSView(frame: NSRect(x: 0, y: 0, width: width, height: height))
         root.wantsLayer = true
@@ -89,9 +94,9 @@ struct SidebarStatesPlaygroundRenderer {
         let pixels = shot.flatMap(SidebarStatesPlaygroundPixels.init)
         let guides = Self.guides(list, root: root)
         // Drawn in its own window: a glass panel in the sidebar's window leaves the sidebar blank in the shot.
-        let card = cardShot(appearance, background: background)
+        let card = states.contains(.pinnedHoverCard) ? cardShot(appearance, background: background) : nil
         var cells: [SidebarStatesPlaygroundState: SidebarStatesPlaygroundCell] = [:]
-        for state in SidebarStatesPlaygroundState.allCases {
+        for state in states {
             let view = Self.view(fixture.ref(for: state), in: list)
             cells[state] = cell(state, view: view, root: root, shot: shot, pixels: pixels, scale: scale, guides: guides, list: list,
                                 card: state == .pinnedHoverCard ? card : nil, background: background)
@@ -99,6 +104,7 @@ struct SidebarStatesPlaygroundRenderer {
         if list.inlineRename.isActive { list.inlineRename.end(commit: false) }
         list.setHovered(nil)
         return cells
+        }
     }
 
     /// Draws every view under `root` as laid out (no layout pass, so the hover set after the list's layout stays), then
@@ -131,6 +137,23 @@ struct SidebarStatesPlaygroundRenderer {
         return rep.cgImage
     }
 
+    /// Copies `rect` out of `image` into a standalone image so returned cells do not retain the full offscreen shot.
+    static func cropCopy(_ image: CGImage, to rect: CGRect) -> CGImage? {
+        guard let cropped = image.cropping(to: rect) else { return nil }
+        let width = cropped.width, height = cropped.height
+        guard width > 0, height > 0 else { return nil }
+        let colorSpace = cropped.colorSpace ?? CGColorSpaceCreateDeviceRGB()
+        let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: cropped.bitsPerComponent,
+                            bytesPerRow: 0, space: colorSpace, bitmapInfo: cropped.bitmapInfo.rawValue)
+            ?? CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                         space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        guard let ctx else { return cropped }
+        ctx.interpolationQuality = .none
+        ctx.setBlendMode(.copy)
+        ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return ctx.makeImage()
+    }
+
     /// The real row view that draws `ref`, if the list drew it.
     private static func view(_ ref: SidebarStatesPlaygroundFixture.Ref, in list: SidebarListView) -> NSView? {
         switch ref {
@@ -154,6 +177,7 @@ struct SidebarStatesPlaygroundRenderer {
     /// (the glass's fitting size, as the panel sizes it) and its tab rows' heights, in points.
     private func cardShot(_ appearance: SidebarStatesPlaygroundAppearance,
                           background: CGColor) -> (image: CGImage?, size: CGSize, tabRows: [CGFloat])? {
+        autoreleasepool {
         let workspace = SidebarStatesPlaygroundFixture.pinnedRow
         let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
         let card = WorkspaceHoverCardView()
@@ -167,9 +191,12 @@ struct SidebarStatesPlaygroundRenderer {
         window.ignoresMouseEvents = true
         window.alphaValue = 0 // drawn into a bitmap only; never seen
         window.appearance = appearance.appearance
+        CATransaction.begin()
         defer {
             window.orderOut(nil)
+            window.contentView = nil
             window.close()
+            CATransaction.commit()
         }
         let root = NSView(frame: room)
         root.wantsLayer = true
@@ -208,7 +235,8 @@ struct SidebarStatesPlaygroundRenderer {
         let pixels = CGRect(x: frame.minX * scale, y: (root.bounds.height - frame.maxY) * scale, width: frame.width * scale,
                             height: frame.height * scale).integral
         let rows = card.tabList.rowViews.filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.frame.height)
-        return (shot.cropping(to: pixels), frame.size, rows)
+        return (Self.cropCopy(shot, to: pixels), frame.size, rows)
+        }
     }
 
     /// The pinned row's cell: the row's pixels, and its card beside them as the panel places it (against the sidebar's
@@ -262,7 +290,7 @@ struct SidebarStatesPlaygroundRenderer {
             bar.frame = local(rect)
             return bar
         }
-        var image = shot?.cropping(to: pixelBox), size = box.size
+        var image = shot.flatMap { Self.cropCopy($0, to: pixelBox) }, size = box.size
         if let card {
             (image, size) = composeCard(row: image, rowBox: box.size, card: card, scale: scale, background: background)
         }

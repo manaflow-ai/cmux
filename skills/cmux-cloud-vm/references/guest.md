@@ -27,7 +27,7 @@ upstream credential management stay on the Mac; do not copy those tokens into a 
 
 | Where you are | What you address | Spelling |
 |---|---|---|
-| Mac | a machine | `cmux cloud <verb> --target machine:vm-…` app actions |
+| Mac | a chat on a machine | `cmux chat move SESSION_ID --on cloud` |
 | Mac | the Mac's own session | the resource grammar (`cmux workspace list`, `cmux pane current split --right`) |
 | inside a machine | this machine's session | the same resource grammar; `current` is the session's active workspace, pane and terminal; `$CMUX_TUI_TERMINAL_ID` is the caller's |
 | inside a machine | the owner's machines | `cmux self peers`, or `cmux vm ls` where supported |
@@ -35,7 +35,7 @@ upstream credential management stay on the Mac; do not copy those tokens into a 
 
 The Mac's `cmux vm <verb> <machine> …` family and the guest's peer verbs
 (`vm exec`, `vm terminal …`, `vm push`, `vm agent` toward another machine) were
-removed. Open a terminal on the other machine instead.
+removed.
 
 ## Drive this machine's session
 
@@ -90,13 +90,12 @@ cmux tab tab_… focus
 Moving, renaming, swapping and changing split ratios preserve running terminal
 processes. A terminal with several views should be moved by its tab ID. `layout
 apply` is for new or empty workspaces; use the commands above to change an occupied
-workspace without restarting its agents. Machine resource resizing is the app's
-`cmux cloud resize-machine` action on the Mac.
+workspace without restarting its agents.
 
 ## The machine's desktop: computer use
 
 A desktop machine runs a VNC desktop on `DISPLAY=:1` (openbox, the tint2 dock,
-Chrome, Thunar, Ghostty) that the person can watch with `cmux cloud open-desktop`.
+Chrome, Thunar, Ghostty).
 Every shell of the `cmux` user is already pointed at it (`/etc/cmux/desktop-env.sh`:
 `DISPLAY`, the session bus and the accessibility bus), so these work as is:
 

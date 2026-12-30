@@ -22,6 +22,7 @@
 // `prefers-reduced-motion` also still it in CSS, as they change.
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { cx } from "../cx";
+import { isPageHidden, onPageVisibilityChange } from "../visibleInterval";
 import { type MotionMode, motionMode } from "./motionMode";
 import "./motion.css";
 
@@ -51,7 +52,7 @@ export function DepthLayer({ look = "parallax", surface, className }: DepthLayer
     if (!element || look === "still") return;
     const doc = element.ownerDocument;
     const sync = () => {
-      if (doc.visibilityState === "hidden") {
+      if (isPageHidden(doc)) {
         element.dataset.paused = "";
         return;
       }
@@ -59,27 +60,64 @@ export function DepthLayer({ look = "parallax", surface, className }: DepthLayer
       setMode(motionMode(doc));
     };
     sync();
-    doc.addEventListener("visibilitychange", sync);
-    return () => doc.removeEventListener("visibilitychange", sync);
+    return onPageVisibilityChange(sync, doc);
   }, [look]);
 
-  // Lean toward the pointer, on its events only.
+  // Lean toward the pointer, on its events only. Coalesced to at most one rAF read+write per
+  // frame so 120-1000Hz pointer sweeps avoid sub-frame layout thrash and redundant style writes
+  // while measuring a fresh target rect on each queued frame (tracking shifts without resize).
   useEffect(() => {
     const element = layer.current;
     const target = surface?.current ?? element?.parentElement;
     if (!element || !target || (look !== "parallax" && look !== "drift-parallax")) return;
     if (mode !== "full") return;
-    const lean = (event: PointerEvent) => {
+    const view = element.ownerDocument.defaultView;
+    const framed =
+      typeof view?.requestAnimationFrame === "function" && typeof view?.cancelAnimationFrame === "function";
+    let raf = 0;
+    let pendingX = 0;
+    let pendingY = 0;
+    let hasPending = false;
+    let lastX = "";
+    let lastY = "";
+
+    const writeProp = (name: string, next: string, prev: string): string => {
+      if (next === prev) return prev;
+      element.style.setProperty(name, next);
+      return next;
+    };
+    const apply = (clientX: number, clientY: number) => {
       const box = target.getBoundingClientRect();
       if (box.width <= 0 || box.height <= 0) return;
-      const x = ((event.clientX - box.left) / box.width) * 2 - 1;
-      const y = ((event.clientY - box.top) / box.height) * 2 - 1;
-      element.style.setProperty("--ui-depth-x", Math.max(-1, Math.min(1, x)).toFixed(3));
-      element.style.setProperty("--ui-depth-y", Math.max(-1, Math.min(1, y)).toFixed(3));
+      const x = ((clientX - box.left) / box.width) * 2 - 1;
+      const y = ((clientY - box.top) / box.height) * 2 - 1;
+      lastX = writeProp("--ui-depth-x", Math.max(-1, Math.min(1, x)).toFixed(3), lastX);
+      lastY = writeProp("--ui-depth-y", Math.max(-1, Math.min(1, y)).toFixed(3), lastY);
+    };
+    const flush = () => {
+      raf = 0;
+      if (!hasPending) return;
+      hasPending = false;
+      apply(pendingX, pendingY);
+    };
+    const lean = (event: PointerEvent) => {
+      if (!framed) {
+        apply(event.clientX, event.clientY);
+        return;
+      }
+      pendingX = event.clientX;
+      pendingY = event.clientY;
+      hasPending = true;
+      if (!raf) raf = view.requestAnimationFrame(flush);
     };
     const rest = () => {
-      element.style.setProperty("--ui-depth-x", "0");
-      element.style.setProperty("--ui-depth-y", "0");
+      hasPending = false;
+      if (raf && framed) {
+        view.cancelAnimationFrame(raf);
+        raf = 0;
+      }
+      lastX = writeProp("--ui-depth-x", "0", lastX);
+      lastY = writeProp("--ui-depth-y", "0", lastY);
     };
     target.addEventListener("pointermove", lean, { passive: true });
     target.addEventListener("pointerleave", rest, { passive: true });

@@ -10,8 +10,8 @@
 //! - off: the flight recorder's write (below), then one load of a `OnceLock` (never
 //!   initialised when [`init`] found no variable);
 //! - on: a `clock_gettime_nsec_np` read of the clock (a commpage read on macOS,
-//!   no kernel entry), the thread id (`pthread_threadid_np`, read from the thread
-//!   itself), and a push into a fixed ring of plain records (atomic slots; the
+//!   no kernel entry), the cached thread id (`pthread_threadid_np`, read once per
+//!   thread), and a push into a fixed ring of plain records (atomic slots; the
 //!   terminal id is copied as at most 32 bytes). A full ring drops the record and
 //!   counts it (`{"dropped":N}` in the file).
 //!
@@ -59,10 +59,69 @@ const IDLE_BEFORE_SLEEP: Duration = Duration::from_secs(1);
 const HIGH_WATER: usize = RING_SLOTS / 2;
 /// The longest terminal id a record keeps (a 16-byte id in lowercase hex).
 const TERMINAL_BYTES: usize = 32;
+const TERMINAL_BYTES_U8: u8 = 32;
 /// How many terminals with a recent traced key press [`hop_on_traced`] remembers.
 const TRACED_SLOTS: usize = 16;
 /// How long after a traced key press its terminal's busy-path hops are recorded.
 const TRACED_WINDOW_NS: u64 = 10_000_000_000;
+
+/// Returns `true` iff `b` is kept verbatim in JSON-safe hop names and terminal ids (`[0-9A-Za-z._-]`).
+#[inline]
+pub(crate) const fn is_json_safe_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')
+}
+
+/// Formats `value` in base-10 into the tail of `buf` and returns the formatted UTF-8 slice.
+#[inline]
+pub(crate) fn fmt_u64_stack(mut value: u64, buf: &mut [u8; 20]) -> &str {
+    let mut pos = buf.len();
+    loop {
+        pos = pos.saturating_sub(1);
+        let digit = u8::try_from(value % 10).unwrap_or(0).wrapping_add(b'0');
+        if let Some(slot) = buf.get_mut(pos) {
+            *slot = digit;
+        }
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    let slice = buf.get(pos..).unwrap_or(b"0");
+    std::str::from_utf8(slice).unwrap_or("0")
+}
+
+/// Appends JSON-safe bytes from `text` (`[0-9A-Za-z._-]`) to `out` without allocating.
+#[inline]
+fn push_json_safe_bytes(out: &mut Vec<u8>, text: &str) {
+    let bytes = text.as_bytes();
+    if bytes.iter().all(|&b| is_json_safe_byte(b)) {
+        out.extend_from_slice(bytes);
+        return;
+    }
+    for &b in bytes {
+        if is_json_safe_byte(b) {
+            out.push(b);
+        }
+    }
+}
+
+/// Appends one JSONL trace record directly into `out`, clearing `out` first.
+fn format_record_line(out: &mut Vec<u8>, record: &Record, pid_mid: &[u8]) {
+    let mut num = [0u8; 20];
+    out.clear();
+    out.extend_from_slice(br#"{"hop":""#);
+    push_json_safe_bytes(out, record.name);
+    out.extend_from_slice(br#"","flow":"#);
+    out.extend_from_slice(fmt_u64_stack(record.flow, &mut num).as_bytes());
+    out.extend_from_slice(br#","terminal":""#);
+    let terminal = record.terminal.get(..usize::from(record.terminal_len)).unwrap_or_default();
+    push_json_safe_bytes(out, std::str::from_utf8(terminal).unwrap_or(""));
+    out.extend_from_slice(pid_mid);
+    out.extend_from_slice(fmt_u64_stack(record.tid, &mut num).as_bytes());
+    out.extend_from_slice(br#","t_ns":"#);
+    out.extend_from_slice(fmt_u64_stack(record.t_ns, &mut num).as_bytes());
+    out.extend_from_slice(b"}\n");
+}
 
 /// A terminal with a recent traced key press: the hash of its id and when its window ends (0: empty).
 struct TracedSlot {
@@ -127,18 +186,19 @@ impl Ring {
         loop {
             let Some(slot) = self.slots.get(position & (RING_SLOTS - 1)) else { return false };
             let sequence = slot.sequence.load(Ordering::Acquire);
-            let difference = sequence as isize - position as isize;
+            let difference = sequence.wrapping_sub(position) as isize;
             if difference == 0 {
+                let next = position.wrapping_add(1);
                 match self.tail.compare_exchange_weak(
                     position,
-                    position + 1,
+                    next,
                     Ordering::Relaxed,
                     Ordering::Relaxed,
                 ) {
                     Ok(_) => {
                         // SAFETY: this producer owns the slot until it publishes it below.
                         unsafe { (*slot.record.get()).write(record) };
-                        slot.sequence.store(position + 1, Ordering::Release);
+                        slot.sequence.store(next, Ordering::Release);
                         return true;
                     }
                     Err(current) => position = current,
@@ -155,13 +215,14 @@ impl Ring {
     fn pop(&self) -> Option<Record> {
         let position = self.head.load(Ordering::Relaxed);
         let slot = self.slots.get(position & (RING_SLOTS - 1))?;
-        if slot.sequence.load(Ordering::Acquire) != position + 1 {
+        let next = position.wrapping_add(1);
+        if slot.sequence.load(Ordering::Acquire) != next {
             return None;
         }
         // SAFETY: the producer published this slot (its sequence is position + 1).
         let record = unsafe { (*slot.record.get()).assume_init_read() };
-        slot.sequence.store(position + RING_SLOTS, Ordering::Release);
-        self.head.store(position + 1, Ordering::Relaxed);
+        slot.sequence.store(position.wrapping_add(RING_SLOTS), Ordering::Release);
+        self.head.store(next, Ordering::Relaxed);
         Some(record)
     }
 
@@ -232,35 +293,32 @@ fn sink() -> Option<&'static Sink> {
 fn write_records(file: std::fs::File, sink: &Shared) {
     let mut out = std::io::BufWriter::new(file);
     let mut reported = 0;
-    let pid = std::process::id();
+    let pid_mid = format!("\",\"pid\":{},\"tid\":", std::process::id());
+    let pid_mid = pid_mid.as_bytes();
+    let mut line = Vec::with_capacity(192);
     let mut idle_since = std::time::Instant::now();
     loop {
-        let mut count = 0;
+        let mut count = 0usize;
         while let Some(record) = sink.ring.pop() {
-            let terminal =
-                record.terminal.get(..usize::from(record.terminal_len)).unwrap_or_default();
-            let _ = writeln!(
-                out,
-                "{{\"hop\":\"{}\",\"flow\":{},\"terminal\":\"{}\",\"pid\":{},\"tid\":{},\"t_ns\":{}}}",
-                json_safe(record.name),
-                record.flow,
-                json_safe(std::str::from_utf8(terminal).unwrap_or("")),
-                pid,
-                record.tid,
-                record.t_ns
-            );
-            count += 1;
+            format_record_line(&mut line, &record, pid_mid);
+            let _ = out.write_all(&line);
+            count = count.saturating_add(1);
         }
         let dropped = sink.dropped.load(Ordering::Relaxed);
         if dropped != reported {
-            let _ = writeln!(out, "{{\"dropped\":{dropped}}}");
+            let mut num = [0u8; 20];
+            line.clear();
+            line.extend_from_slice(br#"{"dropped":"#);
+            line.extend_from_slice(fmt_u64_stack(dropped, &mut num).as_bytes());
+            line.extend_from_slice(b"}\n");
+            let _ = out.write_all(&line);
             reported = dropped;
         }
         let _ = out.flush();
         if count > 0 {
             let mut written =
                 sink.written.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            *written += count;
+            *written = written.saturating_add(count);
             sink.written_changed.notify_all();
         }
         sink.drains.fetch_add(1, Ordering::Relaxed);
@@ -289,8 +347,11 @@ fn write_records(file: std::fs::File, sink: &Shared) {
 
 /// Hop names and hex ids only ever hold `[0-9a-z._-]`; anything else is
 /// dropped rather than escaped, so a line is always valid JSON.
+#[cfg(test)]
 fn json_safe(text: &str) -> String {
-    text.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')).collect()
+    let mut out = Vec::with_capacity(text.len());
+    push_json_safe_bytes(&mut out, text);
+    String::from_utf8(out).unwrap_or_default()
 }
 
 /// Whether flow marks are recorded in this process (after [`init`]).
@@ -305,7 +366,7 @@ pub fn enabled() -> bool {
 pub fn hop(name: &'static str, flow: u64, terminal: &str) {
     let now = now_ns();
     let bytes = terminal.as_bytes();
-    flight::record(
+    let tid = flight::record(
         name,
         flow,
         bytes.get(..bytes.len().min(TERMINAL_BYTES)).unwrap_or_default(),
@@ -315,7 +376,7 @@ pub fn hop(name: &'static str, flow: u64, terminal: &str) {
     if flow != 0 && !terminal.is_empty() {
         note_traced(terminal_key(terminal), now);
     }
-    record_hop(sink, name, flow, terminal, now);
+    record_hop(sink, name, flow, terminal, tid, now);
 }
 
 /// [`hop`] (flow 0) for a busy path that every terminal takes (each output transition, each attach broadcast): it
@@ -334,7 +395,7 @@ pub fn hop_on_traced(name: &'static str, terminal: &str) {
             && slot.until_ns.load(Ordering::Relaxed) > *now.get_or_insert_with(now_ns)
     });
     if traced {
-        record_hop(sink, name, 0, terminal, now.unwrap_or_else(now_ns));
+        record_hop(sink, name, 0, terminal, flight::cached_thread_id(), now.unwrap_or_else(now_ns));
     }
 }
 
@@ -360,15 +421,15 @@ fn terminal_key(terminal: &str) -> u64 {
     }) | 1
 }
 
-fn record_hop(sink: &Sink, name: &'static str, flow: u64, terminal: &str, t_ns: u64) {
+fn record_hop(sink: &Sink, name: &'static str, flow: u64, terminal: &str, tid: u64, t_ns: u64) {
     let bytes = terminal.as_bytes();
     let len = bytes.len().min(TERMINAL_BYTES);
     let mut record = Record {
         name,
         flow,
         terminal: [0; TERMINAL_BYTES],
-        terminal_len: len as u8,
-        tid: thread_id(),
+        terminal_len: u8::try_from(len).unwrap_or(TERMINAL_BYTES_U8),
+        tid,
         t_ns,
     };
     if let (Some(into), Some(from)) = (record.terminal.get_mut(..len), bytes.get(..len)) {
@@ -381,33 +442,23 @@ fn record_hop(sink: &Sink, name: &'static str, flow: u64, terminal: &str, t_ns: 
 /// host): hex-encoded into the record, no allocation.
 pub fn hop_id(name: &'static str, flow: u64, terminal: &[u8; 16]) {
     let t_ns = now_ns();
-    let mut hex = [0; TERMINAL_BYTES];
-    for (pair, byte) in hex.chunks_exact_mut(2).zip(terminal) {
+    let mut hex = [0u8; TERMINAL_BYTES];
+    for (pair, &byte) in hex.chunks_exact_mut(2).zip(terminal) {
         if let [high, low] = pair {
             *high = hex_digit(byte >> 4);
             *low = hex_digit(byte & 0x0f);
         }
     }
-    flight::record(name, flow, &hex, t_ns);
+    let tid = flight::record(name, flow, &hex, t_ns);
     let Some(sink) = sink() else { return };
-    push(
-        sink,
-        Record {
-            name,
-            flow,
-            terminal: hex,
-            terminal_len: TERMINAL_BYTES as u8,
-            tid: thread_id(),
-            t_ns,
-        },
-    );
+    push(sink, Record { name, flow, terminal: hex, terminal_len: TERMINAL_BYTES_U8, tid, t_ns });
 }
 
-const HEX: &[u8; 16] = b"0123456789abcdef";
-
 /// The lowercase hex digit of the low four bits of `nibble`.
-fn hex_digit(nibble: u8) -> u8 {
-    HEX.get(usize::from(nibble & 0x0f)).copied().unwrap_or(b'0')
+#[inline]
+const fn hex_digit(nibble: u8) -> u8 {
+    let d = nibble & 0x0f;
+    if d < 10 { b'0'.wrapping_add(d) } else { b'a'.wrapping_add(d.wrapping_sub(10)) }
 }
 
 fn push(sink: &Sink, record: Record) {
@@ -452,12 +503,12 @@ pub fn flush() -> bool {
 
 /// Lowercase hex of a terminal's 16-byte id (the daemon's `TerminalId::to_hex`).
 pub fn hex(id: &[u8]) -> String {
-    let mut out = String::with_capacity(id.len() * 2);
-    for byte in id {
-        out.push(char::from(hex_digit(byte >> 4)));
-        out.push(char::from(hex_digit(byte & 0x0f)));
+    let mut out = Vec::with_capacity(id.len().saturating_mul(2));
+    for &byte in id {
+        out.push(hex_digit(byte >> 4));
+        out.push(hex_digit(byte & 0x0f));
     }
-    out
+    String::from_utf8(out).unwrap_or_default()
 }
 
 #[cfg(target_os = "macos")]

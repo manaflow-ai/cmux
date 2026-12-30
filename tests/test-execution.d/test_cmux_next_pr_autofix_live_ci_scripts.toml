@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_cmux_next_pr_autofix_live_ci_scripts.py"
+lane = "linux-guard"

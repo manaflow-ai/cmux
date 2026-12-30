@@ -1,4 +1,5 @@
-public import Foundation
+public import CmuxNextCompat
+public import Foundation; public import CmuxNextWakeups
 
 /// The Passwords page's saved sign-ins (plans/cmux-next/passwords.md 1.4): the fork's password
 /// core (API 18: `cmux_password_list`, `_remove`, `_exception_remove`, `_set_username`,

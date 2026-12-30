@@ -105,7 +105,7 @@ fn pending_listings() -> std::sync::MutexGuard<'static, Listings> {
 pub(super) async fn tell_listed(pages: &mut dyn PageSource, transfer_id: &str) {
     let wait = pending_listings().get(transfer_id).cloned();
     let Some(mut wait) = wait else { return };
-    let ms = tokio::time::timeout(MOVED_LISTED_WAIT, wait.wait_for(Option::is_some))
+    let ms = crate::timeout(MOVED_LISTED_WAIT, wait.wait_for(Option::is_some))
         .await
         .ok()
         .and_then(|r| r.ok().and_then(|ms| *ms));
@@ -585,7 +585,7 @@ impl Hub {
         let id = body.get("listed").and_then(Value::as_str).unwrap_or("");
         let wait = pending_listings().get(id).cloned();
         let Some(mut wait) = wait else { return Ok(json!({"listed": Value::Null})) };
-        let ms = tokio::time::timeout(MOVED_LISTED_WAIT, wait.wait_for(Option::is_some))
+        let ms = crate::timeout(MOVED_LISTED_WAIT, wait.wait_for(Option::is_some))
             .await
             .ok()
             .and_then(|r| r.ok().and_then(|ms| *ms));

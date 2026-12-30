@@ -7,12 +7,46 @@ struct JWTClaims {
     let values: [String: Any]
 
     init?(token: String) {
-        let parts = token.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 3 else { return nil }
-        var base64 = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
-        guard let data = Data(base64Encoded: base64),
-              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        let scanner = CodeRouterUTF8Scanner()
+        let codec = CodeRouterCodecScanner()
+        enum PayloadDecode { case decoded(Data), invalid, needsScalarSplit }
+        let step: PayloadDecode = scanner.withUTF8Bytes(token) { buf in
+            let count = buf.count
+            var dot1 = -1, dot2 = -1
+            var orAll: UInt8 = 0
+            for i in 0..<count {
+                let b = buf[i]
+                orAll |= b
+                if b == 0x2E {
+                    if dot1 < 0 { dot1 = i }
+                    else if dot2 < 0 { dot2 = i }
+                    else { return (orAll & 0x80) != 0 ? .needsScalarSplit : .invalid }
+                }
+            }
+            guard dot1 >= 0, dot2 >= 0 else { return .invalid }
+            if (orAll & 0x80) != 0,
+               (dot1 + 1 < count && buf[dot1 + 1] >= 0x80) || (dot2 + 1 < count && buf[dot2 + 1] >= 0x80) {
+                return .needsScalarSplit
+            }
+            guard let data = codec.decodeBase64URL(buf, start: dot1 + 1, end: dot2) else { return .invalid }
+            return .decoded(data)
+        }
+        let data: Data
+        switch step {
+        case .decoded(let decoded):
+            data = decoded
+        case .invalid:
+            return nil
+        case .needsScalarSplit:
+            let parts = token.split(separator: ".", omittingEmptySubsequences: false)
+            guard parts.count == 3 else { return nil }
+            let middle = String(parts[1])
+            guard let decoded = scanner.withUTF8Bytes(middle, { codec.decodeBase64URL($0, start: 0, end: $0.count) }) else {
+                return nil
+            }
+            data = decoded
+        }
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
         values = object
     }
 

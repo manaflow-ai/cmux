@@ -29,6 +29,7 @@
 //! branch each turn ended on, else the one its session started on
 //! (`stats/branches.rs`).
 
+use cmux_tui_util::sort::SliceSortErased as _;
 mod attention;
 mod branches;
 
@@ -662,7 +663,7 @@ impl Fold {
     fn finish(mut self) -> StatsSummary {
         // Ends sort before starts at the same instant: back-to-back turns
         // are not parallel.
-        self.edges.sort_by_key(|&(at, delta)| (at, delta));
+        self.edges.sort_by_key_erased(|&(at, delta)| (at, delta));
         let mut live: i64 = 0;
         let mut busy_since = 0;
         for (at, delta) in &self.edges {
@@ -681,7 +682,8 @@ impl Fold {
         let today = self.local_day(self.options.until);
         self.summary.streak = streak(&self.turn_days, today);
         let mut harnesses: Vec<HarnessStats> = self.harnesses.into_values().collect();
-        harnesses.sort_by(|a, b| b.working_ms.cmp(&a.working_ms).then(b.turns.cmp(&a.turns)));
+        harnesses
+            .sort_by_erased(|a, b| b.working_ms.cmp(&a.working_ms).then(b.turns.cmp(&a.turns)));
         self.summary.harnesses = harnesses;
         self.summary.branches = self.branches.finish();
         self.summary.days = self.days.into_values().collect();

@@ -12,7 +12,7 @@ import UniformTypeIdentifiers
 /// `HomeStore` prepares and sends them through the mock owner.
 nonisolated enum HomeFixtureMedia {
     /// A generated photo, a two-second video and a one-page PDF in a fresh temporary folder.
-    static func make() async throws -> [URL] {
+    @concurrent static func make() async throws -> [URL] {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-home-fixture-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let photo = dir.appendingPathComponent("Harbor at dusk.png")
@@ -26,7 +26,7 @@ nonisolated enum HomeFixtureMedia {
 
     /// The Chief's media message of 2026-11-16 (msg 36844) and my wide picture: a 1760 x 880 PNG, two 1280 x 720
     /// MP4s and a 2256 x 454 PNG, in a fresh temporary folder.
-    static func chiefMedia() async throws -> (shot: URL, videos: [URL], wide: URL) {
+    @concurrent static func chiefMedia() async throws -> (shot: URL, videos: [URL], wide: URL) {
         let dir = FileManager.default.temporaryDirectory.appending(path: "cmux-home-media-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.checked.createDirectory(at: dir, withIntermediateDirectories: true)
         let shot = dir.appending(path: "compare-exit-frames.png", directoryHint: .notDirectory)
@@ -42,7 +42,7 @@ nonisolated enum HomeFixtureMedia {
     /// A file's SHA-256 (hex) and byte count, read off the main actor.
     @concurrent static func digest(_ url: URL) async -> (String, Int)? {
         guard let data = try? Data(blockingContentsOf: url) else { return nil }
-        return (SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(), data.count)
+        return (HexEncoding.lowercase(SHA256.hash(data: data)), data.count)
     }
 
     static func writePNG(width: Int, height: Int, to url: URL, hue: CGFloat) throws {
@@ -64,8 +64,10 @@ nonisolated enum HomeFixtureMedia {
         return bytes as Data
     }
 
+    fileprivate nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
     private static func photo(width: Int, height: Int, hue: CGFloat) throws -> CGImage {
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let space = srgbSpace,
               let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw CocoaError(.fileWriteUnknown) }
         let colors = [CGColor(srgbRed: 0.95, green: 0.55 + hue, blue: 0.3, alpha: 1), CGColor(srgbRed: 0.2, green: 0.25, blue: 0.5, alpha: 1)]
@@ -158,7 +160,7 @@ nonisolated final class VideoJob: @unchecked Sendable {
         guard let buffer else { return nil }
         CVPixelBufferLockBaseAddress(buffer, [])
         defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let space = HomeFixtureMedia.srgbSpace,
               let ctx = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height, bitsPerComponent: 8,
                                   bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: space,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)

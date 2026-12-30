@@ -1,0 +1,24 @@
+# A change to a script a step calls runs the step, or the pull request that breaks it is green.
+# A cargo step builds under scripts/ci/cargo-mem-env.sh and names it as an input. No step ran the test for that, so two
+# steps landed without the inputs (#89065, #89231).
+[step.cargo-step-inputs]
+job = "linux"
+land_gate = true
+timeout = 90
+title = "CI steps list what they call"
+about = "a change to a script a step calls runs it; each cargo step in ci/steps.d sources the memory cap, turns incremental builds off, restores the warm target, and lists those scripts as inputs"
+inputs = [
+  "ci/steps.toml",
+  "ci/steps.d/**",
+  "scripts/ci/ci_steps.py",
+  "scripts/ci/new_red_only.sh",
+  "tests/test_ci_rust_steps_warm_cache.py",
+  "tests/test_ci_steps_list_their_scripts.py",
+]
+# A land gate fails only on a red the base lacks (tests/test_new_red_only.py).
+run = '''
+status=0
+scripts/ci/new_red_only.sh "cargo step inputs" -- python3 tests/test_ci_rust_steps_warm_cache.py || status=1
+scripts/ci/new_red_only.sh "steps list their scripts" -- python3 tests/test_ci_steps_list_their_scripts.py || status=1
+exit "$status"
+'''

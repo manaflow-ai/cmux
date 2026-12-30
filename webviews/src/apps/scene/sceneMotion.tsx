@@ -5,8 +5,11 @@
 // last props, until it has left. CSS draws every movement (scene.css) behind the motion gate:
 // WebTheme's `data-cmux-motion` off draws the end state at once; reduced (Reduce Motion, calm
 // motion) turns each movement into a crossfade.
+import { prefersReducedMotion } from "../../ui/mediaQuery";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { createContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { MOTION_MS } from "../../motion/scale.generated";
+import { motionToken } from "../../ui/motion/motionTokens";
 import { sceneMotionEnv, sceneTransitionKind, sceneTransitionLeaveMs, type SceneMotionEnv } from "./motionProps";
 import type { SceneNode, SceneStore } from "./store";
 
@@ -16,7 +19,7 @@ export const SCENE_LEAVE_MS = MOTION_MS.quick;
 /** The leave's length now: `--cmux-motion-quick` as the page computes it (ui.animationSpeed scales it). */
 function leaveMs(): number {
   try {
-    const value = getComputedStyle(document.documentElement).getPropertyValue("--cmux-motion-quick").trim();
+    const value = motionToken(document.documentElement, "--cmux-motion-quick", document);
     const number = Number.parseFloat(value);
     if (!Number.isFinite(number) || number < 0) return SCENE_LEAVE_MS;
     return value.endsWith("ms") ? number : value.endsWith("s") ? number * 1000 : number;
@@ -34,7 +37,7 @@ function leavingSetMs(store: SceneStore, leaving: ReadonlyMap<string, number>): 
   for (const id of leaving.keys()) {
     const transition = store.getDeparted(id)?.props.transition;
     if (transition === undefined || typeof transition === "string") continue;
-    env ??= sceneMotionEnv(document);
+    if (env === undefined) env = sceneMotionEnv(document);
     ms = Math.max(ms, sceneTransitionLeaveMs(transition, env, document) ?? 0);
   }
   return ms;
@@ -48,11 +51,7 @@ export function sceneMotion(): SceneMotion {
   const root = document.documentElement.dataset;
   if (root.cmuxMotion === "off" || root.agentMotion === "off") return "off";
   if (root.cmuxMotion === "reduced" || root.agentMotion === "reduced") return "reduced";
-  try {
-    if (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true) return "reduced";
-  } catch {
-    // No media queries: full motion.
-  }
+  if (prefersReducedMotion()) return "reduced";
   return "full";
 }
 
@@ -89,6 +88,7 @@ export type SceneChild = { id: string; leaving: boolean };
 
 type Seen = { ids: readonly string[]; leaving: ReadonlyMap<string, number> };
 const NONE_LEAVING: ReadonlyMap<string, number> = new Map();
+const NOOP = () => {};
 
 /**
  * The children to draw: the node's own, plus each child a render just removed that has a
@@ -101,14 +101,28 @@ export function useSceneChildren(store: SceneStore, ids: readonly string[]): Sce
   const [seen, setSeen] = useState<Seen>(() => ({ ids, leaving: NONE_LEAVING }));
   let current = seen;
   if (seen.ids !== ids) {
-    const live = new Set(ids);
-    const leaving = new Map([...seen.leaving].filter(([id]) => !live.has(id)));
-    if (sceneMotion() !== "off") {
-      seen.ids.forEach((id, index) => {
-        if (!live.has(id) && store.getDeparted(id)) leaving.set(id, index);
-      });
+    const live = new Set<string>();
+    for (let i = 0; i < ids.length; i += 1) live.add(ids[i]!);
+    let leaving: Map<string, number> | undefined;
+    if (seen.leaving.size > 0) {
+      for (const [id, at] of seen.leaving) {
+        if (!live.has(id)) {
+          if (!leaving) leaving = new Map();
+          leaving.set(id, at);
+        }
+      }
     }
-    current = { ids, leaving: leaving.size ? leaving : NONE_LEAVING };
+    if (sceneMotion() !== "off") {
+      const prevIds = seen.ids;
+      for (let index = 0; index < prevIds.length; index += 1) {
+        const id = prevIds[index]!;
+        if (!live.has(id) && store.getDeparted(id)) {
+          if (!leaving) leaving = new Map();
+          leaving.set(id, index);
+        }
+      }
+    }
+    current = { ids, leaving: leaving ?? NONE_LEAVING };
     setSeen(current);
   }
 
@@ -118,36 +132,119 @@ export function useSceneChildren(store: SceneStore, ids: readonly string[]): Sce
   const leavingNow = current.leaving;
   useEffect(() => {
     if (!leavingNow.size) return undefined;
-    const timer = setTimeout(
-      () => {
-        for (const id of leavingNow.keys()) store.forgetDeparted(id);
-        setSeen((previous) => {
-          const leaving = new Map([...previous.leaving].filter(([id]) => !leavingNow.has(id)));
-          return { ...previous, leaving: leaving.size ? leaving : NONE_LEAVING };
-        });
-      },
-      leavingSetMs(store, leavingNow),
-    );
-    return () => clearTimeout(timer);
+    const totalMs = leavingSetMs(store, leavingNow);
+    const start = Date.now();
+    let done = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe = NOOP;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      timer = undefined;
+      unsubscribe();
+      for (const id of leavingNow.keys()) store.forgetDeparted(id);
+      setSeen((previous) => {
+        let leaving: Map<string, number> | undefined;
+        for (const [id, at] of previous.leaving) {
+          if (leavingNow.has(id)) continue;
+          if (!leaving) leaving = new Map();
+          leaving.set(id, at);
+        }
+        return { ...previous, leaving: leaving ?? NONE_LEAVING };
+      });
+    };
+    const arm = (now = Date.now()) => {
+      if (done || timer !== undefined || isPageHidden()) return;
+      const remaining = Math.max(0, totalMs - Math.max(0, now - start));
+      if (remaining === 0) {
+        finish();
+        return;
+      }
+      // timeout: forget departed scene nodes once leave animation completes (hibernates while hidden)
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (!done && !isPageHidden()) finish();
+      }, remaining);
+    };
+    arm(start);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (hidden) {
+          if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+          return;
+        }
+        arm();
+      });
+    }
+    return () => {
+      done = true;
+      unsubscribe();
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
   }, [leavingNow, store]);
 
   // One array per change of the children or the leaving set, so a windowed LazyVStack (which draws again per
   // scroll step) does no pass over all its children per step.
   return useMemo(() => {
-    const out: SceneChild[] = ids.map((id) => ({ id, leaving: false }));
-    if (!leavingNow.size) return out;
-    for (const [id, at] of [...leavingNow].sort((a, b) => a[1] - b[1])) {
+    const out: SceneChild[] = [];
+    for (let i = 0; i < ids.length; i += 1) out.push({ id: ids[i]!, leaving: false });
+    if (leavingNow.size === 0) return out;
+    if (leavingNow.size === 1) {
+      const [id, at] = leavingNow.entries().next().value!;
+      out.splice(Math.min(at, out.length), 0, { id, leaving: true });
+      return out;
+    }
+    const ordered: Array<[string, number]> = [];
+    for (const entry of leavingNow) ordered.push(entry);
+    ordered.sort((a, b) => a[1] - b[1]);
+    for (let i = 0; i < ordered.length; i += 1) {
+      const [id, at] = ordered[i]!;
       out.splice(Math.min(at, out.length), 0, { id, leaving: true });
     }
     return out;
   }, [ids, leavingNow]);
 }
 
+type GraphemeSegmenter = { segment(input: string): Iterable<{ segment: string }> };
+let cachedGraphemeSegmenter: GraphemeSegmenter | null | undefined;
+
+function getGraphemeSegmenter(): GraphemeSegmenter | null {
+  if (cachedGraphemeSegmenter !== undefined) return cachedGraphemeSegmenter;
+  const Segmenter = (globalThis as { Intl?: typeof Intl }).Intl?.Segmenter;
+  cachedGraphemeSegmenter =
+    typeof Segmenter === "function" ? new Segmenter(undefined, { granularity: "grapheme" }) : null;
+  return cachedGraphemeSegmenter;
+}
+
 /** `text`'s user-perceived characters (an emoji or accented letter stays whole). */
 function graphemes(text: string): string[] {
-  const Segmenter = (globalThis as { Intl?: typeof Intl }).Intl?.Segmenter;
-  if (typeof Segmenter === "function") {
-    return Array.from(new Segmenter(undefined, { granularity: "grapheme" }).segment(text), (part) => part.segment);
+  const len = text.length;
+  if (len === 0) return [];
+  // Printable ASCII (0x20..0x7E) always breaks between every code unit per UAX #29 (excludes CR/LF).
+  let ascii = true;
+  for (let i = 0; i < len; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c < 0x20 || c > 0x7e) {
+      ascii = false;
+      break;
+    }
+  }
+  if (ascii) {
+    const out: string[] = [];
+    for (let i = 0; i < len; i += 1) out.push(text[i]!);
+    return out;
+  }
+  const segmenter = getGraphemeSegmenter();
+  if (segmenter) {
+    const out: string[] = [];
+    for (const part of segmenter.segment(text)) out.push(part.segment);
+    return out;
   }
   return Array.from(text);
 }
@@ -177,12 +274,12 @@ export function SceneTextContent({ text, transition }: { text: string; transitio
   }
   const direction = changed && numberOf(text) < numberOf(before ?? "") ? "down" : "up";
   const chars = graphemes(text);
-  const old = graphemes(before ?? "");
+  const old = changed ? graphemes(before) : undefined;
   return (
     <>
       {chars.map((char, index) => {
         const fromEnd = chars.length - 1 - index;
-        const rolled = changed && old[old.length - 1 - fromEnd] !== char;
+        const rolled = old !== undefined && old[old.length - 1 - fromEnd] !== char;
         return (
           <span key={`${fromEnd}:${char}`} className="cmux-app-scene-digit" data-roll={rolled ? direction : undefined}>
             {char}
@@ -193,7 +290,9 @@ export function SceneTextContent({ text, transition }: { text: string; transitio
   );
 }
 
+const NON_NUMBER_RE = /[^\d.-]/g;
+
 function numberOf(text: string): number {
-  const value = Number.parseFloat(text.replace(/[^\d.-]/g, ""));
+  const value = Number.parseFloat(text.replace(NON_NUMBER_RE, ""));
   return Number.isFinite(value) ? value : 0;
 }

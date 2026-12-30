@@ -139,7 +139,7 @@ class TokenPools(unittest.TestCase):
             return code, body, {"x-ratelimit-remaining": left}
         return call, sent
 
-    def pass_with(self, answers, runs=(), pools="ghs_pool1 ghs_pool2"):
+    def pass_with(self, answers, runs=(), pools="ghs_pool1 ghs_pool2", tip=HEAD, protected=False):
         import io
         from contextlib import redirect_stdout
         from unittest import mock
@@ -149,6 +149,8 @@ class TokenPools(unittest.TestCase):
             code, body, headers = call(method, url, token)
             if method == "GET" and "status=in_progress" in url and code == 200:
                 body = {"workflow_runs": list(runs)}
+            if method == "GET" and "/branches/" in url and code == 200:
+                body = {"name": BRANCH, "commit": {"sha": tip}, "protected": protected}
             return code, body, headers
         env = {"GH_TOKENS": pools, "GH_TOKEN": "ghs_github", "GH_REPO": REPO, "PR_HEAD_REF": BRANCH,
                "PR_HEAD_SHA": HEAD, "GITHUB_STEP_SUMMARY": ""}
@@ -160,10 +162,25 @@ class TokenPools(unittest.TestCase):
     def test_a_pass_spends_the_pool_first_and_never_github_token(self):
         sent, out = self.pass_with({}, runs=[run(id=5)])
         self.assertEqual({token for token, _, _ in sent}, {"ghs_pool1"})
-        self.assertEqual(len([s for s in sent if s[1] == "GET"]), len(c.LISTED))
+        self.assertEqual(len([s for s in sent if s[1] == "GET"]), len(c.LISTED) + 1)
         self.assertEqual(len(c.LISTED), 4)  # was 5: `requested` listed on every push
         self.assertIn(("ghs_pool1", "POST", f"{REPO}/actions/runs/5/cancel"), sent)
         self.assertIn("app-spend-pool: github-token", out)
+
+    def test_delayed_event_cannot_cancel_the_new_branch_tip(self):
+        for tip, protected in [(OLD, False), (HEAD, True), ("", False), (HEAD, None)]:
+            sent, _ = self.pass_with({}, runs=[run()], tip=tip, protected=protected)
+            self.assertFalse(any(method == "POST" for _, method, _ in sent))
+            self.assertEqual(sent[-1][2], f"{REPO}/branches/lane%2Fx")
+
+    def test_no_candidates_no_extra_read(self):
+        sent, _ = self.pass_with({}, runs=[run(head_sha=HEAD)])
+        self.assertEqual(len(sent), len(c.LISTED))
+
+    def test_unreadable_tip_keeps_every_candidate(self):
+        sent, _ = self.pass_with({"ghs_pool1": [(200, "4000")] * len(c.LISTED) + [(404, "4000")]},
+                                 runs=[run(), run(id=2)])
+        self.assertFalse(any(method == "POST" for _, method, _ in sent))
 
     def test_a_spent_pool_moves_to_the_next_pool(self):
         sent, _ = self.pass_with({"ghs_pool1": [(403, "0")]})
@@ -183,9 +200,59 @@ class TokenPools(unittest.TestCase):
         self.assertIn("held:", out)
 
     def test_a_pool_without_the_permission_passes_its_cancel_to_the_next(self):
-        sent, _ = self.pass_with({"ghs_pool1": [(200, "4000")] * 4 + [(403, "3990")]}, runs=[run(id=5)])
+        sent, _ = self.pass_with({"ghs_pool1": [(200, "4000")] * 5 + [(403, "3990")]}, runs=[run(id=5)])
         posts = [t for t, m, _ in sent if m == "POST"]
         self.assertEqual(posts, ["ghs_pool1", "ghs_pool2"])
+
+    def test_call_uses_keepalive_pool(self):
+        from unittest import mock
+        with mock.patch.object(c._HTTP_POOL, "request", return_value=(200, b'{"ok": 1}', {"x-ratelimit-remaining": "99"})) as pool_req:
+            code, body, headers = c.call("GET", "https://api.github.com/rate_limit", "tok")
+        self.assertEqual((code, body), (200, {"ok": 1}))
+        self.assertEqual(headers["x-ratelimit-remaining"], "99")
+        pool_req.assert_called_once()
+
+    def test_lists_remaining_statuses_and_cancels_remaining_candidates_in_parallel(self):
+        import io
+        import threading
+        from contextlib import redirect_stdout
+        from unittest import mock
+
+        list_barrier = threading.Barrier(len(c.LISTED) - 1, timeout=5.0)
+        cancel_barrier = threading.Barrier(2, timeout=5.0)
+        calls_lock = threading.Lock()
+        post_tokens: list[tuple[str, str]] = []
+
+        def fake_call(method, url, token):
+            if method == "GET" and "/actions/runs?" in url:
+                if f"status={c.LISTED[0]}" not in url:
+                    list_barrier.wait()
+                if "status=in_progress" in url:
+                    return 200, {"workflow_runs": [run(id=10), run(id=11), run(id=12)]}, {"x-ratelimit-remaining": "4000"}
+                return 200, {"workflow_runs": []}, {"x-ratelimit-remaining": "4000"}
+            if method == "GET" and "/branches/" in url:
+                return 200, {"name": BRANCH, "commit": {"sha": HEAD}, "protected": False}, {"x-ratelimit-remaining": "4000"}
+            if method == "POST" and url.endswith("/cancel"):
+                with calls_lock:
+                    post_tokens.append((token, url.rsplit("/", 2)[-2]))
+                if token == "ghs_pool1":
+                    return 403, {"message": "Resource not accessible by integration"}, {"x-ratelimit-remaining": "3990"}
+                if "/runs/10/" not in url:
+                    cancel_barrier.wait()
+                return 202, None, {"x-ratelimit-remaining": "3990"}
+            return 200, {"resources": {"core": {"limit": 1000, "used": 1, "remaining": 999, "reset": 0}}}, {}
+
+        env = {"GH_TOKENS": "ghs_pool1 ghs_pool2", "GH_TOKEN": "ghs_github", "GH_REPO": REPO,
+               "PR_HEAD_REF": BRANCH, "PR_HEAD_SHA": HEAD, "GITHUB_STEP_SUMMARY": ""}
+        out = io.StringIO()
+        with mock.patch.dict("os.environ", env), mock.patch.object(c, "call", fake_call), redirect_stdout(out):
+            c.main([])
+        self.assertIn("3 cancelled", out.getvalue())
+        # pool-1's 403 on run 10 is memoized so runs 11 and 12 skip straight to pool-2 without extra 403s.
+        pool1_posts = [rid for tok, rid in post_tokens if tok == "ghs_pool1"]
+        pool2_posts = sorted(rid for tok, rid in post_tokens if tok == "ghs_pool2")
+        self.assertEqual(pool1_posts, ["10"])
+        self.assertEqual(pool2_posts, ["10", "11", "12"])
 
     def test_the_workflow_hands_the_pool_tokens_and_github_token_last(self):
         doc = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)

@@ -23,6 +23,8 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject
 import { PREVIEW_LINES } from "./blockPartsModel";
 import { useT } from "../i18n";
 import { intl } from "../../../ui/intl";
+import { observeElementsResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// Lines mounted and dropped together: one box of them.
 export const WINDOW_CHUNK = PREVIEW_LINES;
@@ -221,24 +223,58 @@ export function useLineWindow(
       pin.current = { from: start, to: Math.min(shown.total, end) };
       if (!was || was.from !== pin.current.from || was.to !== pin.current.to) measure();
     };
-    measure();
-    scroller.addEventListener("scroll", measure, { passive: true });
-    doc.addEventListener("selectionchange", onSelection);
     const view = doc.defaultView;
+    let frame = 0;
+    let pendingMeasure = false;
+    const scheduleMeasure = () => {
+      if (isPageHidden(doc)) {
+        pendingMeasure = true;
+        return;
+      }
+      if (frame) return;
+      if (view?.requestAnimationFrame) {
+        frame = view.requestAnimationFrame(() => {
+          frame = 0;
+          measure();
+        });
+      } else {
+        measure();
+      }
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (frame) {
+          view?.cancelAnimationFrame?.(frame);
+          frame = 0;
+          pendingMeasure = true;
+        }
+      } else if (pendingMeasure) {
+        pendingMeasure = false;
+        scheduleMeasure();
+      }
+    }, doc);
+    measure();
+    scroller.addEventListener("scroll", scheduleMeasure, { passive: true });
+    doc.addEventListener("selectionchange", onSelection);
     // The box, for a width change, and the lines' parent, whose height changes when the same lines
     // take other rows (Wrap lines, the mono font loading) while the box keeps its height.
-    const resize = view?.ResizeObserver ? new view.ResizeObserver(measure) : undefined;
-    resize?.observe(scroller);
+    const targets: Element[] = [scroller];
     const lines = topNode.current?.parentElement;
-    if (lines && lines !== scroller) resize?.observe(lines);
+    if (lines && lines !== scroller) targets.push(lines);
+    const stopResize = observeElementsResize(targets, scheduleMeasure);
     return () => {
+      stopVisibility();
+      if (frame) {
+        view?.cancelAnimationFrame?.(frame);
+        frame = 0;
+      }
       // Off (Find opened the block whole, its command ran again): the next time it windows, it
       // measures what it then draws first.
       setRange((last) => (last.armed ? { ...last, armed: false } : last));
       scroller.removeAttribute(LINE_WINDOW_ATTRIBUTE);
-      scroller.removeEventListener("scroll", measure);
+      scroller.removeEventListener("scroll", scheduleMeasure);
       doc.removeEventListener("selectionchange", onSelection);
-      resize?.disconnect();
+      stopResize();
     };
   }, [box, on, measure]);
 
@@ -247,19 +283,20 @@ export function useLineWindow(
     if (!on || !scroller) return;
     // The region and its list, named with the count, put back as they were when the window goes.
     const host = topNode.current?.parentElement;
-    const restore = [
-      // A call's output holds its lines itself: the box is then the list, named the same.
-      ...exposeAttributes(scroller, {
-        role: host === scroller ? "list" : "region",
-        tabindex: scroller.getAttribute("tabindex") ?? "0",
-        "aria-label": t("block.linesLabel", {
-          label: name,
-          n: lines,
-          count: intl.NumberFormat(scroller.ownerDocument.documentElement.lang || undefined).format(lines),
-        }),
+    // A call's output holds its lines itself: the box is then the list, named the same.
+    const restore = exposeAttributes(scroller, {
+      role: host === scroller ? "list" : "region",
+      tabindex: scroller.getAttribute("tabindex") ?? "0",
+      "aria-label": t("block.linesLabel", {
+        label: name,
+        n: lines,
+        count: intl.NumberFormat(scroller.ownerDocument.documentElement.lang || undefined).format(lines),
       }),
-      ...(host && host !== scroller ? exposeAttributes(host, { role: "list" }) : []),
-    ];
+    });
+    if (host && host !== scroller) {
+      const hostRestore = exposeAttributes(host, { role: "list" });
+      for (let i = 0; i < hostRestore.length; i += 1) restore.push(hostRestore[i]!);
+    }
     return () => {
       for (const put of restore) put();
     };

@@ -1,50 +1,19 @@
 public import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
-import CmuxNextHomeModel
+public import CmuxNextHomeModel
 
-/// One account the Chief can act through (cmux issue 34263): Gmail or Google Calendar.
-public struct HomeChiefConnection: Equatable, Sendable {
-    public enum Provider: String, CaseIterable, Sendable {
-        case gmail
-        case googleCalendar = "google_calendar"
-    }
+public typealias ChiefOnboardingSetup = CmuxNextHomeModel.ChiefOnboardingSetup
+public typealias ChiefHarnessSetup = CmuxNextHomeModel.ChiefHarnessSetup
+public typealias ChiefSignInStart = CmuxNextHomeModel.ChiefSignInStart
+public typealias HomeChiefConnection = CmuxNextHomeModel.HomeChiefConnection
 
-    public enum State: Equatable, Sendable {
-        case signedOut
-        case unavailable
-        case notConnected
-        case pending
-        case connected(account: String)
-        case needsReauth
-    }
-
-    public var provider: Provider
-    public var state: State
-    /// The person made this connection, so Disconnect may revoke it.
-    public var canDisconnect: Bool
-    /// A Connect or Disconnect of it is running.
-    public var working: Bool
-
-    public init(provider: Provider, state: State, canDisconnect: Bool, working: Bool) {
-        self.provider = provider
-        self.state = state
-        self.canDisconnect = canDisconnect
-        self.working = working
-    }
-
-    public var title: String { view?.title ?? "" }
-
+public extension HomeChiefConnection {
+    var title: String { view?.title ?? "" }
     /// The trailing status words.
-    public var status: String { view?.status ?? "" }
-
+    var status: String { view?.status ?? "" }
     /// The gesture the row's link runs, or nil when it shows none.
-    public var action: Action? { view?.action }
-
-    public enum Action: String, Equatable, Sendable, Decodable {
-        case connect, reconnect, disconnect
-    }
-
+    var action: Action? { view?.action }
     /// Rust's `chief_settings.connectionsView` for this row alone.
     private var view: ChiefConnectionsView.Row? { ChiefConnectionsView.read([self], failed: false)?.rows.first }
 }
@@ -114,22 +83,7 @@ nonisolated struct ChiefConnectionsView: Decodable, Equatable {
 /// follows the app's connection model while it is open.
 @MainActor
 public final class HomeChiefConnectionsSection: NSStackView {
-    public struct Source {
-        /// The rows, read under observation so a finished connect shows at once.
-        public var rows: @MainActor @Sendable () -> (rows: [HomeChiefConnection], failed: Bool)
-        /// Reads the account's connections again (the card opened).
-        public var refresh: @MainActor () -> Void
-        /// Connect (`connect` true) or disconnect `provider`.
-        public var act: @MainActor (_ provider: HomeChiefConnection.Provider, _ connect: Bool) -> Void
-
-        public init(rows: @escaping @MainActor @Sendable () -> (rows: [HomeChiefConnection], failed: Bool),
-                    refresh: @escaping @MainActor () -> Void,
-                    act: @escaping @MainActor (HomeChiefConnection.Provider, Bool) -> Void) {
-            self.rows = rows
-            self.refresh = refresh
-            self.act = act
-        }
-    }
+    public typealias Source = HomeChiefConnectionsSource
 
     /// Set by the app; nil keeps the section hidden.
     public var source: Source? {
@@ -138,6 +92,10 @@ public final class HomeChiefConnectionsSection: NSStackView {
 
     var onResize: () -> Void = {}
     private(set) var shown: [HomeChiefConnection] = []
+    private var appliedSnapshot: Snapshot?
+    private var appliedView: ChiefConnectionsView?
+    private(set) var rulesReadCount = 0
+    private(set) var rowWriteCount = 0
     private var isOpen = false
     private var watch: Task<Void, Never>?
     private var rowViews: [HomeChiefConnection.Provider: (row: NSView, status: ThemedLabel, link: HomeChiefQuietActionButton)] = [:]
@@ -229,8 +187,17 @@ public final class HomeChiefConnectionsSection: NSStackView {
     }
 
     func show(_ snapshot: Snapshot) {
+        if let appliedSnapshot, appliedSnapshot == snapshot, let cached = appliedView,
+           group.isHidden == cached.groupHidden,
+           failure.isHidden == !cached.failureShown,
+           (source == nil || isHidden == cached.hidden) {
+            return
+        }
         shown = snapshot.rows
+        rulesReadCount += 1
         guard let view = ChiefConnectionsView.read(snapshot.rows, failed: snapshot.failed) else { return }
+        appliedSnapshot = snapshot
+        appliedView = view
         var resized = false
         for row in view.rows {
             guard let provider = HomeChiefConnection.Provider(rawValue: row.provider), let views = rowViews[provider] else { continue }
@@ -238,23 +205,31 @@ public final class HomeChiefConnectionsSection: NSStackView {
             if views.row.isHidden == row.offered {
                 views.row.isHidden = !row.offered
                 resized = true
+                rowWriteCount += 1
             }
-            views.status.stringValue = row.status
-            views.status.isHidden = row.status.isEmpty
-            views.status.toolTip = row.status
+            if views.status.stringValue != row.status { views.status.stringValue = row.status; rowWriteCount += 1 }
+            let statusHidden = row.status.isEmpty
+            if views.status.isHidden != statusHidden { views.status.isHidden = statusHidden; rowWriteCount += 1 }
+            if views.status.toolTip != row.status { views.status.toolTip = row.status }
             if let title = row.actionTitle {
-                views.link.actionTitle = title
-                views.link.isDestructive = row.action == .disconnect
-                views.link.isHidden = false
-            } else {
+                if views.link.actionTitle != title { views.link.actionTitle = title; rowWriteCount += 1 }
+                let destructive = row.action == .disconnect
+                if views.link.isDestructive != destructive { views.link.isDestructive = destructive; rowWriteCount += 1 }
+                if views.link.isHidden { views.link.isHidden = false; rowWriteCount += 1 }
+            } else if !views.link.isHidden {
                 views.link.isHidden = true
+                rowWriteCount += 1
             }
         }
-        if failure.isHidden == view.failureShown { resized = true }
-        failure.isHidden = !view.failureShown
-        failure.superview?.isHidden = !view.failureShown
+        let failureHidden = !view.failureShown
+        if failure.isHidden != failureHidden {
+            failure.isHidden = failureHidden
+            resized = true
+            rowWriteCount += 1
+        }
+        if failure.superview?.isHidden != failureHidden { failure.superview?.isHidden = failureHidden }
         // Nothing to connect and nothing failed: no Connections section at all.
-        group.isHidden = view.groupHidden
+        if group.isHidden != view.groupHidden { group.isHidden = view.groupHidden; rowWriteCount += 1 }
         if isHidden != view.hidden, source != nil {
             isHidden = view.hidden
             resized = true

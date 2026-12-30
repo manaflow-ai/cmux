@@ -18,6 +18,7 @@
 //! `GITHUB_TOKEN`, else none (a public repository reads without one). Every verb but `read` and
 //! `run`'s command prints one JSON line on stdout.
 
+use crate::block_on::BlockOnErased as _;
 use std::path::Path;
 
 use anyhow::{Context as _, bail};
@@ -44,7 +45,7 @@ pub(super) fn run(verb: &str, args: &[String]) -> i32 {
         Ok(runtime) => runtime,
         Err(e) => return finish(Err(e.into())),
     };
-    finish(runtime.block_on(async {
+    finish(runtime.block_on_erased(async {
         match verb {
             "read" => read(args).await,
             "ls" => ls(args).await,

@@ -553,6 +553,11 @@ impl Counting {
     }
 }
 
+impl acpmux::store::StoreOps for Counting {
+    fn handoff_dir(&self) -> Option<PathBuf> {
+        self.inner.handoff_dir()
+    }
+}
 impl acpmux::store::Store for Counting {
     fn list(&self) -> anyhow::Result<Vec<acpmux::store::SessionMeta>> {
         self.inner.list()
@@ -622,9 +627,6 @@ impl acpmux::store::Store for Counting {
     }
     fn session_dir(&self, id: &str) -> Option<PathBuf> {
         self.inner.session_dir(id)
-    }
-    fn handoff_dir(&self) -> Option<PathBuf> {
-        self.inner.handoff_dir()
     }
     fn peer_cache_dir(&self) -> Option<PathBuf> {
         self.inner.peer_cache_dir()

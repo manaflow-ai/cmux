@@ -242,6 +242,12 @@ impl Leases {
         self.freed.notify_all();
     }
 
+    /// Ends every lease (the person took Computer Use from all agents).
+    pub fn release_all(&self) {
+        self.map().clear();
+        self.freed.notify_all();
+    }
+
     /// Ends `session`'s lease on `window`, if it holds it. Whether it did.
     pub fn release(&self, window: &str, session: &str) -> bool {
         let mut map = self.map();

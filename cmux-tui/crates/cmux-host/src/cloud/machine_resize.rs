@@ -56,15 +56,30 @@ pub const MAX_DISK_GIB: u64 = 256;
 
 /// A ladder size by its name or the letters a person says (`S`, `M`, `L`, `XL`, `small`...).
 pub fn size_named(name: &str) -> Option<Size> {
-    let lower = name.trim().to_ascii_lowercase();
-    let canonical = match lower.as_str() {
-        "s" | "small" | "sm" => "sm",
-        "m" | "medium" | "md" => "md",
-        "l" | "large" | "lg" => "lg",
-        "lgx" | "l+" => "lgx",
-        "xl" | "x-large" => "xl",
-        "2xl" | "xxl" => "2xl",
-        _ => return None,
+    let trimmed = name.trim();
+    let canonical = if trimmed.eq_ignore_ascii_case("s")
+        || trimmed.eq_ignore_ascii_case("small")
+        || trimmed.eq_ignore_ascii_case("sm")
+    {
+        "sm"
+    } else if trimmed.eq_ignore_ascii_case("m")
+        || trimmed.eq_ignore_ascii_case("medium")
+        || trimmed.eq_ignore_ascii_case("md")
+    {
+        "md"
+    } else if trimmed.eq_ignore_ascii_case("l")
+        || trimmed.eq_ignore_ascii_case("large")
+        || trimmed.eq_ignore_ascii_case("lg")
+    {
+        "lg"
+    } else if trimmed.eq_ignore_ascii_case("lgx") || trimmed.eq_ignore_ascii_case("l+") {
+        "lgx"
+    } else if trimmed.eq_ignore_ascii_case("xl") || trimmed.eq_ignore_ascii_case("x-large") {
+        "xl"
+    } else if trimmed.eq_ignore_ascii_case("2xl") || trimmed.eq_ignore_ascii_case("xxl") {
+        "2xl"
+    } else {
+        return None;
     };
     LADDER.iter().copied().find(|s| s.name == canonical)
 }
@@ -125,15 +140,80 @@ pub struct ResizeIntent {
 
 /// Build the same intent for the same machine, epoch and ask. Usage is excluded because a retry
 /// may observe a different reading while it is still the same requested move.
+struct StackSha256 {
+    hasher: Sha256,
+    buf: [u8; 256],
+    len: usize,
+}
+
+impl StackSha256 {
+    fn new() -> Self {
+        Self { hasher: Sha256::new(), buf: [0u8; 256], len: 0 }
+    }
+
+    fn push(&mut self, bytes: &[u8]) {
+        if self.len + bytes.len() > self.buf.len() {
+            if let Some(filled) = self.buf.get(..self.len) {
+                self.hasher.update(filled);
+            }
+            self.len = 0;
+            if bytes.len() >= self.buf.len() {
+                self.hasher.update(bytes);
+                return;
+            }
+        }
+        if let Some(dst) = self.buf.get_mut(self.len..self.len + bytes.len()) {
+            dst.copy_from_slice(bytes);
+            self.len += bytes.len();
+        }
+    }
+
+    fn finish(mut self) -> [u8; 32] {
+        if let Some(filled) = self.buf.get(..self.len) {
+            self.hasher.update(filled);
+        }
+        self.hasher.finalize().into()
+    }
+}
+
+impl std::fmt::Write for StackSha256 {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        self.push(s.as_bytes());
+        Ok(())
+    }
+}
+
 pub fn intent_for(ask: &ResizeAsk, machine: &str, from_epoch: u64) -> ResizeIntent {
-    let fingerprint = format!(
+    use std::fmt::Write as _;
+    let mut hasher = StackSha256::new();
+    let _ = write!(
+        hasher,
         "machine={machine}\0epoch={from_epoch}\0size={:?}\0vcpu={:?}\0mem={:?}\0disk={:?}\0apply={:?}\0for={}",
         ask.size, ask.vcpu, ask.mem_gib, ask.disk_gib, ask.apply, ask.why
     );
-    ResizeIntent {
-        key: format!("machine-resize-{from_epoch}-{:x}", Sha256::digest(fingerprint.as_bytes())),
-        from_epoch,
+    let digest = hasher.finish();
+    let hex = crate::hex_lower_32(&digest);
+    let mut epoch_buf = [0u8; 20];
+    let mut pos = epoch_buf.len();
+    let mut v = from_epoch;
+    loop {
+        pos -= 1;
+        if let Some(slot) = epoch_buf.get_mut(pos) {
+            *slot = b'0' + (v % 10) as u8;
+        }
+        v /= 10;
+        if v == 0 {
+            break;
+        }
     }
+    let epoch_str = epoch_buf.get(pos..).and_then(|b| std::str::from_utf8(b).ok()).unwrap_or("0");
+    let hex_str = std::str::from_utf8(&hex).unwrap_or_default();
+    let mut key = String::with_capacity("machine-resize-".len() + epoch_str.len() + 1 + 64);
+    key.push_str("machine-resize-");
+    key.push_str(epoch_str);
+    key.push('-');
+    key.push_str(hex_str);
+    ResizeIntent { key, from_epoch }
 }
 
 fn int_in(value: &Value, name: &str, lo: u64, hi: u64) -> Result<Option<u64>, String> {

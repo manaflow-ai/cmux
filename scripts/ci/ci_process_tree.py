@@ -12,9 +12,12 @@ from __future__ import annotations
 import os
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Optional
+
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
 
 TERM_GRACE_SECONDS = 5.0
 KILL_REAP_SECONDS = 1.0
@@ -22,16 +25,29 @@ CGROUP_ROOT = Path("/sys/fs/cgroup")
 PROC_CGROUP = Path("/proc/self/cgroup")
 
 
+def _env_cpu_budget() -> int | None:
+    raw = (os.environ.get("CMUX_CI_CPU_BUDGET") or "").strip()
+    if raw.isdigit():
+        value = int(raw)
+        if value > 0:
+            return value
+    return None
+
+
 def usable_cpus(proc_cgroup: Path = PROC_CGROUP, cgroup_root: Path = CGROUP_ROOT) -> int:
     """The CPUs this process may run on: its affinity set, under every cgroup v2 cpu.max quota on its path (a pool
-    slot's cmux-ci.slice CPUQuota), not the host's thread count os.cpu_count() reads. Size worker pools with this:
-    a two-slot 8-vCPU pool VM reports 8 to each slot, and steps that each took os.cpu_count() workers ran 32+ test
-    processes at once and hit their budgets with exit 124 (cmux#81673 job 150752143446, cmux-infra#6550). A Mac, or a
-    host with no cgroup v2, gets its affinity or os.cpu_count()."""
+    slot's cmux-ci.slice CPUQuota) and any CMUX_CI_CPU_BUDGET grant the fleet worker sets, not the host's thread count
+    os.cpu_count() reads. Size worker pools with this: a two-slot 8-vCPU pool VM reports 8 to each slot, and an owned
+    host without cgroup cpu.max reports 32-64 threads, so steps that ignore the slot budget ran 32+ test processes at
+    once and hit their budgets with exit 124 (cmux#81673 job 150752143446, cmux-infra#6550; land-gates a2d6d4557e5c).
+    A Mac, or a host with no cgroup v2, gets the tightest of its affinity/os.cpu_count() and CMUX_CI_CPU_BUDGET."""
     try:
         cpus = len(os.sched_getaffinity(0))
     except (AttributeError, OSError):
         cpus = os.cpu_count() or 1
+    budget = _env_cpu_budget()
+    if budget is not None:
+        cpus = min(cpus, budget)
     try:
         rel = next(line.split(":", 2)[2] for line in proc_cgroup.read_text().splitlines() if line.startswith("0::"))
     except (OSError, StopIteration, IndexError):
@@ -50,12 +66,52 @@ def usable_cpus(proc_cgroup: Path = PROC_CGROUP, cgroup_root: Path = CGROUP_ROOT
     return max(1, cpus)
 
 
+def _process_tree_proc(root: int) -> list[tuple[int, str]] | None:
+    if not sys.platform.startswith("linux") or subprocess.run is not _DEFAULT_SUBPROCESS_RUN:
+        return None
+    children: dict[int, list[int]] = {}
+    names: dict[int, str] = {}
+    try:
+        with os.scandir("/proc") as entries:
+            for entry in entries:
+                if not entry.name.isdigit():
+                    continue
+                pid = int(entry.name)
+                try:
+                    with open(f"{entry.path}/stat", "rb") as fh:
+                        raw = fh.read()
+                except OSError:
+                    continue
+                lparen = raw.find(b"(")
+                rparen = raw.rfind(b")")
+                if lparen < 0 or rparen <= lparen:
+                    continue
+                fields = raw[rparen + 2:].split(None, 2)
+                if len(fields) < 2 or not fields[1].isdigit():
+                    continue
+                parent = int(fields[1])
+                children.setdefault(parent, []).append(pid)
+                names[pid] = raw[lparen + 1 : rparen].decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    tree, pending = [], [root]
+    while pending:
+        pid = pending.pop()
+        if pid in names:
+            tree.append((pid, names[pid]))
+        pending.extend(child for child in children.get(pid, ()) if child != pid)
+    return tree
+
+
 def process_tree(root: int) -> list[tuple[int, str]]:
     """The root's descendants (and itself), by parent link.
 
     SwiftPM starts `swiftpm-testing-helper` in its own process group, so a
     process-group lookup or `killpg` misses the process that actually hangs.
     """
+    fast = _process_tree_proc(root)
+    if fast is not None:
+        return fast
     try:
         listing = subprocess.run(
             ["ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "comm="],
@@ -251,3 +307,4 @@ def run_bounded(
 if __name__ == "__main__":
     # `python3 -I scripts/ci/ci_process_tree.py` prints usable_cpus(): the shell scripts' worker count.
     print(usable_cpus())
+

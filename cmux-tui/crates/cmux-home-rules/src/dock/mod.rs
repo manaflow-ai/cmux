@@ -5,6 +5,8 @@
 //! The app keeps the I/O; each op reads the state it sends.
 
 pub mod action_plan;
+mod bytes;
+pub use bytes::call_bytes;
 pub mod chief_move;
 pub mod chief_sidebar;
 pub mod chief_tab_key;
@@ -71,275 +73,275 @@ pub const OPS: &[Op] = &[
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct HomeReq {
+pub(super) struct HomeReq {
     #[serde(default)]
-    workspace: Option<Workspace>,
+    pub(super) workspace: Option<Workspace>,
     #[serde(default)]
-    capabilities: home_dock::Capabilities,
+    pub(super) capabilities: home_dock::Capabilities,
     #[serde(default)]
-    fresh: bool,
+    pub(super) fresh: bool,
     #[serde(default)]
-    dock_takes_tabs: bool,
+    pub(super) dock_takes_tabs: bool,
     #[serde(default)]
-    checked: bool,
+    pub(super) checked: bool,
     #[serde(default)]
-    checked_ever: bool,
+    pub(super) checked_ever: bool,
     #[serde(default)]
-    home: String,
+    pub(super) home: String,
     #[serde(default)]
-    classic: bool,
+    pub(super) classic: bool,
     #[serde(default)]
-    ready: bool,
+    pub(super) ready: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct TabReq {
-    tab: Tab,
+pub(super) struct TabReq {
+    pub(super) tab: Tab,
     #[serde(default)]
-    home: String,
+    pub(super) home: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ScreenReq {
-    screen: Screen,
+pub(super) struct ScreenReq {
+    pub(super) screen: Screen,
     #[serde(default)]
-    home: String,
+    pub(super) home: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct KeepsReq {
-    id: String,
-    workspace: Workspace,
+pub(super) struct KeepsReq {
+    pub(super) id: String,
+    pub(super) workspace: Workspace,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct LinkReq {
+pub(super) struct LinkReq {
     #[serde(default)]
-    scheme: Option<String>,
+    pub(super) scheme: Option<String>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct PageTabReply<'a> {
-    tab: &'a Tab,
-    pane: &'a Pane,
+pub(super) struct PageTabReply<'a> {
+    pub(super) tab: &'a Tab,
+    pub(super) pane: &'a Pane,
     #[serde(rename = "screenResourceID")]
-    screen_resource_id: Option<&'a String>,
-    docked: bool,
+    pub(super) screen_resource_id: Option<&'a String>,
+    pub(super) docked: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ActionPlanReq {
-    front: action_plan::Front,
+pub(super) struct ActionPlanReq {
+    pub(super) front: action_plan::Front,
     #[serde(default)]
-    chiefs: Vec<action_plan::Chief>,
+    pub(super) chiefs: Vec<action_plan::Chief>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ShapeReq {
-    shape: String,
+pub(super) struct ShapeReq {
+    pub(super) shape: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct OwnerReq {
-    owner: String,
+pub(super) struct OwnerReq {
+    pub(super) owner: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct OwnersReq {
-    owners: Vec<String>,
+pub(super) struct OwnersReq {
+    pub(super) owners: Vec<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct LoadReq {
-    schema: String,
-    file_schema: String,
-    account: String,
-    file_account: String,
+pub(super) struct LoadReq {
+    pub(super) schema: String,
+    pub(super) file_schema: String,
+    pub(super) account: String,
+    pub(super) file_account: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SaveStepReq {
+pub(super) struct SaveStepReq {
     #[serde(default)]
-    state: launch_cache::SaveState,
-    event: launch_cache::SaveEvent,
+    pub(super) state: launch_cache::SaveState,
+    pub(super) event: launch_cache::SaveEvent,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct MigrationRunReq {
+pub(super) struct MigrationRunReq {
     #[serde(default)]
-    cloud: Option<String>,
+    pub(super) cloud: Option<String>,
     #[serde(default)]
-    rows: Vec<pins::PinRow>,
+    pub(super) rows: Vec<pins::PinRow>,
     #[serde(default)]
-    kept: Vec<String>,
+    pub(super) kept: Vec<String>,
     #[serde(default)]
-    sending: BTreeSet<String>,
+    pub(super) sending: BTreeSet<String>,
     #[serde(default)]
-    refused: BTreeSet<String>,
+    pub(super) refused: BTreeSet<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct MigrationAdoptedReq {
-    ids: Vec<String>,
+pub(super) struct MigrationAdoptedReq {
+    pub(super) ids: Vec<String>,
     #[serde(default)]
-    accepted: Vec<String>,
+    pub(super) accepted: Vec<String>,
     #[serde(default)]
-    sending: BTreeSet<String>,
+    pub(super) sending: BTreeSet<String>,
     #[serde(default)]
-    refused: BTreeSet<String>,
+    pub(super) refused: BTreeSet<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct PinDropReq {
+pub(super) struct PinDropReq {
     #[serde(default)]
-    pins: pins::Pins,
-    gone: Vec<String>,
+    pub(super) pins: pins::Pins,
+    pub(super) gone: Vec<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ShowsReq {
-    rows: Vec<pins::SeqRow>,
+pub(super) struct ShowsReq {
+    pub(super) rows: Vec<pins::SeqRow>,
     #[serde(default)]
-    hidden: BTreeMap<String, u64>,
+    pub(super) hidden: BTreeMap<String, u64>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct HideReq {
-    id: String,
+pub(super) struct HideReq {
+    pub(super) id: String,
     #[serde(default)]
-    rows: Vec<pins::SeqRow>,
+    pub(super) rows: Vec<pins::SeqRow>,
     #[serde(default)]
-    hidden: BTreeMap<String, u64>,
+    pub(super) hidden: BTreeMap<String, u64>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct OwnerOfReq {
-    id: String,
+pub(super) struct OwnerOfReq {
+    pub(super) id: String,
     #[serde(default)]
-    inboxes: Vec<Option<Vec<String>>>,
+    pub(super) inboxes: Vec<Option<Vec<String>>>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct PlaceReq {
+pub(super) struct PlaceReq {
     #[serde(default)]
-    pinned: Vec<String>,
-    id: String,
-    index: i64,
-    base: u64,
+    pub(super) pinned: Vec<String>,
+    pub(super) id: String,
+    pub(super) index: i64,
+    pub(super) base: u64,
     #[serde(default)]
-    inboxes: Vec<Option<Vec<String>>>,
+    pub(super) inboxes: Vec<Option<Vec<String>>>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct MarkReq {
-    on: bool,
-    id: String,
+pub(super) struct MarkReq {
+    pub(super) on: bool,
+    pub(super) id: String,
     #[serde(default)]
-    marks: BTreeSet<String>,
+    pub(super) marks: BTreeSet<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct TargetsReq {
-    local_home: String,
+pub(super) struct TargetsReq {
+    pub(super) local_home: String,
     #[serde(default)]
-    hosts: Vec<chief_move::Host>,
-    cloud: chief_move::Cloud,
+    pub(super) hosts: Vec<chief_move::Host>,
+    pub(super) cloud: chief_move::Cloud,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct MovePlanReq {
-    to: String,
-    kind: chief_move::Kind,
-    source_home: String,
+pub(super) struct MovePlanReq {
+    pub(super) to: String,
+    pub(super) kind: chief_move::Kind,
+    pub(super) source_home: String,
     #[serde(default)]
-    target_home: String,
+    pub(super) target_home: String,
     #[serde(default)]
-    token_file: Option<String>,
+    pub(super) token_file: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct RollbackReq {
-    source_home: String,
+pub(super) struct RollbackReq {
+    pub(super) source_home: String,
     #[serde(default)]
-    token_file: Option<String>,
+    pub(super) token_file: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct TargetHomeReq {
-    home: String,
-    user_home: String,
+pub(super) struct TargetHomeReq {
+    pub(super) home: String,
+    pub(super) user_home: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct DmKeyReq {
-    chief: String,
+pub(super) struct DmKeyReq {
+    pub(super) chief: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct DmRequestReq {
-    me: Value,
-    chief: String,
-    name: String,
+pub(super) struct DmRequestReq {
+    pub(super) me: Value,
+    pub(super) chief: String,
+    pub(super) name: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct DmRecordsReq {
-    listed: Value,
+pub(super) struct DmRecordsReq {
+    pub(super) listed: Value,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct DmMissingReq {
-    all: Value,
+pub(super) struct DmMissingReq {
+    pub(super) all: Value,
     #[serde(default)]
-    listed: Vec<String>,
+    pub(super) listed: Vec<String>,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
-struct MenuRemovalsReq {
-    is_app: bool,
-    is_chief: bool,
-    is_tile: bool,
+pub(super) struct MenuRemovalsReq {
+    pub(super) is_app: bool,
+    pub(super) is_chief: bool,
+    pub(super) is_tile: bool,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
-struct ChiefUnreadReq {
-    chief: Option<String>,
-    unread: Vec<String>,
+pub(super) struct ChiefUnreadReq {
+    pub(super) chief: Option<String>,
+    pub(super) unread: Vec<String>,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
-struct HomeDotReq {
-    home_unread: i64,
+pub(super) struct HomeDotReq {
+    pub(super) home_unread: i64,
 }
 
 /// Runs the dock op `name` on `request`.

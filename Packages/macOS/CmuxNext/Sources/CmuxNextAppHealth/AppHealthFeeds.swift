@@ -1,8 +1,6 @@
 import AppKit
-import CmuxNextCompat
-public import CmuxNextControl
-public import CmuxNextDaemon
-public import CmuxNextPages
+public import CmuxNextCompat
+public import CmuxNextPageContract
 public import CmuxNextWakeups
 import Darwin
 public import Foundation
@@ -14,10 +12,10 @@ public import Foundation
 ///
 /// - pages and their Chromium renderers: `AppHealthPageFeed`;
 /// - the session daemon (`sessionDaemon`): each `server ensure` of the launcher
-///   (`DaemonHealthSink`) and, once, the size of its registry on disk. Its only
+///   (`AppHealthDaemonSignal`) and, once, the size of its registry on disk. Its only
 ///   "repair" is `holdReplace`, which ``AppHealth/holdsReplace`` exposes to the launcher's replace path;
 /// - the session daemon connection (`acpmux`, "Connection to the session service"): connected or not,
-///   answering its heartbeat and its requests or not (`DaemonHealthSink`: the first
+///   answering its heartbeat and its requests or not (`AppHealthDaemonSignal`: the first
 ///   timed-out request shows it at once). Repairs: Retry Now, then a reconnect with a fresh drop budget;
 ///   never a kill. A connection that is up and answering also tells `sessionDaemon` its owner is ready;
 /// - the page host (`pageHost`): page loads and the daemon's page listener (asked for when a page
@@ -26,7 +24,7 @@ public import Foundation
 public final class AppHealthFeeds {
     /// The app's health (the Rust model's host), which every feed writes to.
     public let health: AppHealth
-    private let daemon: any DaemonHealthTarget
+    private let daemon: any AppHealthDaemonTarget
     private let stateDirectory: URL?
     private let work: BackgroundWork
     /// App health's page and renderer feed; the App hands it to the page host every page view is made with.
@@ -37,13 +35,14 @@ public final class AppHealthFeeds {
     /// - Parameters:
     ///   - stateDirectory: The session daemon's state directory, whose registry size is read once.
     ///   - work: The app's blocking-work lanes (the size read runs on `.files`).
-    public init(daemon: any DaemonHealthTarget, stateDirectory: URL?, work: BackgroundWork) {
+    public init(daemon: any AppHealthDaemonTarget, stateDirectory: URL?, work: BackgroundWork,
+                allPages: @escaping @MainActor () -> [any PageHealthTarget] = { [] }) {
         let health = AppHealth()
         self.health = health
         self.daemon = daemon
         self.stateDirectory = stateDirectory
         self.work = work
-        pageFeed = AppHealthPageFeed(health: health)
+        pageFeed = AppHealthPageFeed(health: health, allPages: allPages)
     }
 
     /// Before the daemon starts (its first ensure is a health fact). The debug socket's `debug.health`
@@ -72,7 +71,7 @@ public final class AppHealthFeeds {
         health.register(AppHealth.pageHostID, kind: .pageHost, label: AppHealthStrings.pageHost)
         // The service's facts (its launcher's ensures, its requests, its page listener). A request that
         // timed out says "not answering" at once (no wait for the heartbeat's misses).
-        daemon.health.bind { [health] signal in Self.note(signal, health: health) }
+        daemon.bindHealthSignals { [health] signal in Self.note(signal, health: health) }
         health.setRepair(.pageHost) { [weak daemon] _ in await Self.restartPageHost(daemon) }
 
         #if DEBUG
@@ -83,7 +82,7 @@ public final class AppHealthFeeds {
         #endif
     }
 
-    nonisolated static func note(_ signal: DaemonHealthSink.Signal, health: AppHealth) {
+    nonisolated static func note(_ signal: AppHealthDaemonSignal, health: AppHealth) {
         switch signal {
         case .started: health.noteDaemonStarted()
         case .ready(let pid): health.noteDaemonReady(pid: pid)
@@ -100,46 +99,45 @@ public final class AppHealthFeeds {
         }
     }
 
-    static func repairConnection(_ daemon: (any DaemonHealthTarget)?, _ action: AppHealth.Repair) async -> Bool {
+    static func repairConnection(_ daemon: (any AppHealthDaemonTarget)?, _ action: AppHealth.Repair) async -> Bool {
         guard let daemon else { return false }
         switch action {
         case .reconnect: daemon.retryRecoveryNow()
         case .restartConnection:
             // A connected daemon that stopped answering keeps its socket through a wake: drop it, so
             // the connection's own reconnect opens a fresh one (the daemon process is never touched).
-            // Only when it answered nothing for ``DaemonHealthSink/answerSilence``: a drop fails every
+            // Only when it answered nothing for `hasRecentDaemonAnswer()`: a drop fails every
             // request in flight ("closed by client"), and a busy daemon that still answers others is
             // not gone (cmux#73990: 5 drops in 3.5 h on Nightly, each failing a Cloud start or a move).
             // Then this step is a Retry Now, and the ladder's next step asks again.
-            guard !daemon.health.answered() else {
+            guard !daemon.hasRecentDaemonAnswer() else {
                 daemon.retryRecoveryNow()
                 return true
             }
-            if let connection = daemon.connection { await connection.dropTransport() }
+            _ = await daemon.dropDaemonTransport()
             daemon.reconnectNow()
         default: return false
         }
         return true
     }
 
-    static func restartPageHost(_ daemon: (any DaemonHealthTarget)?) async -> Bool {
+    static func restartPageHost(_ daemon: (any AppHealthDaemonTarget)?) async -> Bool {
         guard let daemon else { return false }
         return await daemon.ensurePageListenerReady()
     }
 
     #if DEBUG
     /// Debug: drops the daemon connection for real; the service's own reconnect follows.
-    static func dropConnection(_ daemon: (any DaemonHealthTarget)?, fault: String) async -> Bool {
-        guard fault == "hang", let daemon, let connection = daemon.connection else { return false }
-        await connection.dropTransport()
+    static func dropConnection(_ daemon: (any AppHealthDaemonTarget)?, fault: String) async -> Bool {
+        guard fault == "hang", let daemon, await daemon.dropDaemonTransport() else { return false }
         daemon.reconnectNow()
         return true
     }
 
     /// Debug: deletes the daemon's page listener credential file (`<socket>.websocket.json`).
-    static func removeListenerFile(_ daemon: (any DaemonHealthTarget)?, fault: String) async -> Bool {
-        guard fault == "hang", let daemon, let endpoint = try? await daemon.endpoint() else { return false }
-        let path = endpoint.socketPath + ".websocket.json"
+    static func removeListenerFile(_ daemon: (any AppHealthDaemonTarget)?, fault: String) async -> Bool {
+        guard fault == "hang", let daemon, let socketPath = await daemon.daemonSocketPath() else { return false }
+        let path = socketPath + ".websocket.json"
         // task-owner: one file delete off the main actor; ends with it.
         return await Task.detached(priority: .utility) { (try? FileManager.checked.removeItem(atPath: path)) != nil }.value
     }
@@ -159,14 +157,14 @@ enum AppHealthConnectionFeed {
         case down
     }
 
-    static func follow(_ daemon: any DaemonHealthTarget, health: AppHealth) -> Task<Void, Never> {
+    static func follow(_ daemon: any AppHealthDaemonTarget, health: AppHealth) -> Task<Void, Never> {
         let links = ObservationStream { [weak daemon] () -> Link in
             guard let daemon else { return .starting }
-            if case .connected = daemon.store.connectionState {
-                return daemon.isDaemonNotAnswering ? .down : .up(pid: daemon.store.identity?.pid)
+            if daemon.isDaemonConnected {
+                return daemon.isDaemonNotAnswering ? .down : .up(pid: daemon.daemonIdentityPID)
             }
             // Before the first connection of this launch the daemon is still starting.
-            return daemon.store.connects > 0 ? .down : .starting
+            return daemon.daemonConnectCount > 0 ? .down : .starting
         }
         // task-owner: AppHealthFeeds (`connectionFeed`), for the app's life; event driven (Observation).
         return Task {
@@ -223,10 +221,10 @@ nonisolated struct AppHealthRegistrySize {
 final class AppHealthStoppedOwner {
     private var pid: Int32?
 
-    func inject(_ fault: String, daemon: (any DaemonHealthTarget)?) -> Bool {
+    func inject(_ fault: String, daemon: (any AppHealthDaemonTarget)?) -> Bool {
         switch fault {
         case "hang":
-            guard let owner = daemon?.store.identity?.pid, owner > 0, Darwin.kill(owner, SIGSTOP) == 0 else { return false }
+            guard let owner = daemon?.daemonIdentityPID, owner > 0, Darwin.kill(owner, SIGSTOP) == 0 else { return false }
             pid = owner
             return true
         case "resume":

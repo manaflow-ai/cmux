@@ -5,7 +5,7 @@
 //! grokbot"). Routing stays off by default (Leo, 2026-11-01: "optional ofc
 //! we don't wanna change defaults or whatnot yet").
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -36,6 +36,7 @@ fn none_offered(_: &str) -> Vec<String> {
 
 #[test]
 fn tasks_are_classified_by_kind() {
+    let _env = crate::env_guard::lock();
     assert_eq!(
         classify("Title: Fix CI\nFix the failing cargo test in acpmux and open a PR"),
         Some(TaskKind::Code)
@@ -62,6 +63,7 @@ fn tasks_are_classified_by_kind() {
 
 #[test]
 fn each_kind_picks_its_harness() {
+    let _env = crate::env_guard::lock();
     let fam = families();
     // A Claude Chief: code goes to codex, writing stays on claude (no
     // route), review crosses to the other family.
@@ -195,10 +197,10 @@ fn sub_harnesses(h: &Harness) -> Vec<String> {
 /// One test, so the settings file the env names is not shared across threads.
 #[test]
 fn a_spawn_routes_each_task_only_when_routing_is_on() {
+    let mut _env = crate::env_guard::lock();
     let config = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(config.path(), "{}").unwrap();
-    // SAFETY: the only test in this binary that reads the settings file.
-    unsafe { std::env::set_var("CMUX_NEXT_CONFIG_FILE", config.path()) };
+    _env.set("CMUX_NEXT_CONFIG_FILE", config.path());
     let dir = tempfile::tempdir().unwrap();
     let engine_file = dir.path().join("engine.json");
 

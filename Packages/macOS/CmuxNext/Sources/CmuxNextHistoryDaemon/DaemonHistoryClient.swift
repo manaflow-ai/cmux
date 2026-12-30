@@ -1,7 +1,7 @@
+public import CmuxNextCompat
 public import CmuxNextDaemon
 public import CmuxNextHistory
 public import Foundation
-public import CmuxNextWakeups
 
 /// The daemon history module (`history-v1`; plans/cmux-next/react-pages.md 2.2-2.3): the owner of
 /// page visits, the hidden-history document and the merged read model. The app reports each visit
@@ -156,6 +156,6 @@ public struct DaemonHistoryClient: Sendable {
     /// Decodes a relay reply on the global executor: a history page or a profile's visit summaries
     /// can hold thousands of rows, so the decode never runs on the main actor.
     @concurrent public static func decode<T: Decodable & Sendable>(_ type: T.Type, from value: JSONValue) async throws -> T {
-        try JSONDecoder().decode(T.self, from: JSONEncoder().encode(value))
+        try value.decode(T.self)
     }
 }

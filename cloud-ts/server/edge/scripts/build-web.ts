@@ -8,10 +8,11 @@ export const EDGE_DIR = resolve(import.meta.dir, "..");
 export const WEB_ENTRY = resolve(EDGE_DIR, "../../apps/web/index.html");
 export const WEB_OUT = resolve(EDGE_DIR, "dist/web");
 
-export async function buildWeb(o: { minify?: boolean } = {}) {
-  rmSync(WEB_OUT, { recursive: true, force: true });
-  mkdirSync(WEB_OUT, { recursive: true });
-  const r = await Bun.build({ entrypoints: [WEB_ENTRY], outdir: WEB_OUT, minify: o.minify ?? true, target: "browser", publicPath: "/" });
+export async function buildWeb(o: { minify?: boolean; out?: string } = {}) {
+  const out = o.out ?? WEB_OUT;
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(out, { recursive: true });
+  const r = await Bun.build({ entrypoints: [WEB_ENTRY], outdir: out, minify: o.minify ?? true, target: "browser", publicPath: "/" });
   if (!r.success) throw new Error(`web build failed:\n${r.logs.join("\n")}`);
   return r.outputs.map((f) => ({ path: f.path, bytes: f.size }));
 }

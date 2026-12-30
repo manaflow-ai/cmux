@@ -1,5 +1,5 @@
 import AppKit
-import CmuxNextBrowser
+import CmuxNextBrowserCore
 import Darwin
 import Foundation
 import WebKit

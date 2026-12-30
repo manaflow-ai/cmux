@@ -3,19 +3,23 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { Dialog } from "../../../ui/Dialog";
+import { Tooltip } from "../../../ui/Tooltip";
 import { watchPress } from "../../../ui/pressRelease";
+import { isPageHidden } from "../../../ui/visibleInterval";
 
 import { belowTabRowStyle, useTabRow } from "../header/tabRow";
 import { useT } from "../i18n";
 import { postNative } from "../native";
 import type { ChatImage } from "./chatImages";
 import { copyImage } from "./clipboard";
+import { COPIED_MS } from "./copyButtonModel";
 import { Check, ChevronLeft, ChevronRight, Close, Copy, Folder, Globe } from "./icons";
 import { MIN_SCALE, type View, FIT, activeElementToRestore, zoomAbout, dataUrl } from "./imageViewerModel";
 import { keyedIconProps } from "../../../ui/DialogButton";
@@ -34,6 +38,28 @@ async function imageAction(method: "image.reveal" | "image.openInPane", image: C
   );
 }
 
+function runCopyImage(src: string): Promise<boolean> {
+  try {
+    return Promise.resolve(copyImage(src)).then(
+      () => true,
+      () => false,
+    );
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+
+function runImageAction(method: "image.reveal" | "image.openInPane", image: ChatImage): Promise<boolean> {
+  try {
+    return Promise.resolve(imageAction(method, image)).then(
+      () => true,
+      () => false,
+    );
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+
 export function ImageViewer({
   images,
   index,
@@ -47,7 +73,9 @@ export function ImageViewer({
 }) {
   const t = useT();
   const below = belowTabRowStyle(useTabRow());
-  const image = images[index];
+  const count = images.length;
+  const clampedIndex = count > 0 ? Math.min(Math.max(0, index), count - 1) : -1;
+  const image = clampedIndex >= 0 ? images[clampedIndex] : undefined;
   const [view, setView] = useState<View>(FIT);
   // The view a pinch started from, read by the gesture listener (registered once).
   const viewRef = useRef(view);
@@ -74,8 +102,18 @@ export function ImageViewer({
   // viewer). Its `pressed` also keeps the second click of the double click that opened the viewer
   // from zooming the image that just opened (#27955).
   const scrim = useScrimClose(onClose, view.scale === MIN_SCALE);
-  const count = images.length;
   const restoreFocus = useRef<HTMLElement | null>(activeElementToRestore());
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const onCloseRef = useRef(onClose);
+  const onIndexRef = useRef(onIndex);
+  useLayoutEffect(() => {
+    onCloseRef.current = onClose;
+    onIndexRef.current = onIndex;
+  });
+  useEffect(() => {
+    if (count === 0) onCloseRef.current();
+    else if (clampedIndex !== index) onIndexRef.current(clampedIndex);
+  }, [count, clampedIndex, index]);
 
   useEffect(() => {
     const target = restoreFocus.current;
@@ -89,19 +127,37 @@ export function ImageViewer({
     };
   }, []);
 
-  const shownSrc = useRef(image?.src);
+  const mounted = useRef(true);
+  const copyGeneration = useRef(0);
+  const actionGeneration = useRef(0);
   useEffect(() => {
-    shownSrc.current = image?.src;
+    copyGeneration.current += 1;
+    actionGeneration.current += 1;
+    clearTimeout(copyTimer.current);
+    copyTimer.current = undefined;
+    stopPress.current?.();
+    stopPress.current = undefined;
+    drag.current = undefined;
     setView(FIT);
     setCopied(undefined);
     setFailed(undefined);
-  }, [image?.src]);
+  }, [clampedIndex, image?.src]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      copyGeneration.current += 1;
+      actionGeneration.current += 1;
+      clearTimeout(copyTimer.current);
+      copyTimer.current = undefined;
+    };
+  }, []);
 
   const step = useCallback(
     (by: number) => {
-      if (count > 1) onIndex((index + by + count) % count);
+      if (count > 1) onIndex((clampedIndex + by + count) % count);
     },
-    [count, index, onIndex],
+    [count, clampedIndex, onIndex],
   );
 
   const center = () => {
@@ -121,6 +177,10 @@ export function ImageViewer({
     if (!element) return;
     let pinchFrom: View | undefined;
     const onGesture = (event: Event) => {
+      if (isPageHidden(element.ownerDocument)) {
+        pinchFrom = undefined;
+        return;
+      }
       event.preventDefault();
       const gesture = event as Event & { scale?: number; clientX?: number; clientY?: number };
       if (event.type === "gesturestart") pinchFrom = viewRef.current;
@@ -132,6 +192,7 @@ export function ImageViewer({
     };
     for (const type of ["gesturestart", "gesturechange", "gestureend"]) element.addEventListener(type, onGesture);
     const onWheel = (event: WheelEvent) => {
+      if (isPageHidden(element.ownerDocument)) return;
       event.preventDefault();
       if (event.ctrlKey || event.metaKey) {
         const point = fromCenter(event.clientX, event.clientY);
@@ -151,12 +212,13 @@ export function ImageViewer({
   }, [stageElement]);
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const key = event.key;
     // Space closes, as Quick Look does; on a bar button it presses that button instead.
-    if (key === " " && !(event.target as Element).closest?.("button")) onClose();
-    else if (key === "ArrowLeft") step(-1);
-    else if (key === "ArrowRight") step(1);
+    if (key === " " && !event.shiftKey && !(event.target as Element).closest?.("button")) onClose();
+    else if (key === "ArrowLeft" && !event.shiftKey) step(-1);
+    else if (key === "ArrowRight" && !event.shiftKey) step(1);
     else if (key === "+" || key === "=") setView((current) => zoomAbout(current, current.scale * STEP, { x: 0, y: 0 }));
     else if (key === "-") setView((current) => zoomAbout(current, current.scale / STEP, { x: 0, y: 0 }));
     else if (key === "0") setView(FIT);
@@ -166,7 +228,7 @@ export function ImageViewer({
   };
 
   const onPointerDown = (event: ReactPointerEvent) => {
-    if (view.scale === MIN_SCALE || event.button !== 0) return;
+    if (view.scale === MIN_SCALE || event.button !== 0 || isPageHidden(event.currentTarget.ownerDocument)) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
     // The pan ends on its release, also one the page never hears (over another window, or after the
@@ -177,6 +239,11 @@ export function ImageViewer({
   const onPointerMove = (event: ReactPointerEvent) => {
     const from = drag.current;
     if (!from || from.id !== event.pointerId) return;
+    if (isPageHidden(event.currentTarget.ownerDocument)) {
+      stopPress.current?.();
+      endDrag();
+      return;
+    }
     drag.current = { ...from, x: event.clientX, y: event.clientY };
     setView((current) => ({
       ...current,
@@ -195,12 +262,14 @@ export function ImageViewer({
   const actionLabel = (method: "image.reveal" | "image.openInPane") =>
     failed === method ? t("image.actionFailed") : t(method === "image.reveal" ? "image.reveal" : "image.openInTab");
   const act = (method: "image.reveal" | "image.openInPane") => {
-    // The result belongs to the image it acted on; the viewer may have moved on by then.
+    // The result belongs to the latest request on this image; a newer action or image switch wins.
     const acted = image;
-    void imageAction(method, acted).then(
-      () => shownSrc.current === acted.src && setFailed(undefined),
-      () => shownSrc.current === acted.src && setFailed(method),
-    );
+    const id = ++actionGeneration.current;
+    setFailed((current) => (current === method ? undefined : current));
+    void runImageAction(method, acted).then((ok) => {
+      if (!mounted.current || actionGeneration.current !== id) return;
+      setFailed(ok ? undefined : method);
+    });
   };
   // A browser tab never opens an SVG copy (the host refuses: it could run script).
   const opensInTab = !/^data:image\/svg\+xml/i.test(image.src);
@@ -228,26 +297,36 @@ export function ImageViewer({
         <div className="acpmux-image-viewer-bar ui-glass" data-glass-level="popover">
           <span className="acpmux-image-viewer-title">{image.alt}</span>
           {count > 1 && (
-            <span className="acpmux-image-viewer-count">{t("image.position", { index: index + 1, count })}</span>
+            <span className="acpmux-image-viewer-count">{t("image.position", { index: clampedIndex + 1, count })}</span>
           )}
-          <button
-            type="button"
-            className="acpmux-image-viewer-action"
-            aria-label={copyLabel}
-            onClick={() => {
-              // The result belongs to the image copied; the viewer may have moved on by then.
-              const copiedSrc = image.src;
-              const show = (result: "copied" | "failed") => {
-                if (shownSrc.current === copiedSrc) setCopied(result);
-              };
-              void copyImage(copiedSrc).then(
-                () => show("copied"),
-                () => show("failed"),
-              );
-            }}
-          >
-            {copied === "copied" ? <Check /> : <Copy />}
-          </button>
+          <Tooltip label={copyLabel}>
+            <button
+              type="button"
+              className="acpmux-image-viewer-action"
+              aria-label={copyLabel}
+              onClick={() => {
+                // The result belongs to the latest copy request on this image; a newer copy or switch wins.
+                const copiedSrc = image.src;
+                const id = ++copyGeneration.current;
+                void runCopyImage(copiedSrc).then((ok) => {
+                  if (!mounted.current || copyGeneration.current !== id) return;
+                  clearTimeout(copyTimer.current);
+                  copyTimer.current = undefined;
+                  setCopied(ok ? "copied" : "failed");
+                  if (ok) {
+                    const handle = setTimeout(() => {
+                      if (copyTimer.current !== handle) return;
+                      copyTimer.current = undefined;
+                      if (mounted.current) setCopied(undefined);
+                    }, COPIED_MS);
+                    copyTimer.current = handle;
+                  }
+                });
+              }}
+            >
+              {copied === "copied" ? <Check /> : <Copy />}
+            </button>
+          </Tooltip>
           <button
             type="button"
             className="acpmux-image-viewer-action"

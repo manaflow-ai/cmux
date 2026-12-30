@@ -66,7 +66,7 @@ pub enum Service {
 struct PeerLink {
     view: PeerView,
     socket: Arc<UdpSocket>,
-    home_relay: Arc<RwLock<Option<String>>>,
+    home_relay: Arc<RwLock<Option<Arc<str>>>>,
     task: JoinHandle<()>,
 }
 
@@ -263,7 +263,8 @@ impl WeftNode {
         let started = Instant::now();
         let mut stream = self.connect(target).await?;
         let connect = started.elapsed();
-        let payload: Vec<u8> = (0..size).map(|index| (index % 251) as u8).collect();
+        let payload: Vec<u8> =
+            (0..size).map(|index| u8::try_from(index % 251).unwrap_or(0)).collect();
         let mut buffer = vec![0u8; size];
         let mut rounds = Vec::with_capacity(count);
         for _ in 0..count {
@@ -518,23 +519,21 @@ impl Shared {
     /// Make the mesh match `netmap`: peers added, removed and re-keyed,
     /// home relays and the inbound filter updated. The caller holds `apply`.
     fn apply_netmap_locked(self: &Arc<Self>, netmap: Netmap) {
-        let filter: HashMap<[u8; 32], Vec<PortRange>> = netmap
-            .inbound
-            .iter()
-            .filter_map(|allow| {
-                crate::b64::decode_key(&allow.node_key).map(|key| (key, allow.ports.clone()))
-            })
-            .collect();
+        let mut filter = HashMap::with_capacity(netmap.inbound.len());
+        for allow in &netmap.inbound {
+            if let Some(key) = crate::b64::decode_key(&allow.node_key) {
+                filter.insert(key, allow.ports.clone());
+            }
+        }
         write(&self.filter, filter);
         self.pool.set_ticket(netmap.relay_ticket.clone());
 
-        let wanted: HashMap<[u8; 32], PeerView> = netmap
-            .peers
-            .iter()
-            .filter_map(|peer| {
-                crate::b64::decode_key(&peer.node_key).map(|key| (key, peer.clone()))
-            })
-            .collect();
+        let mut wanted = HashMap::with_capacity(netmap.peers.len());
+        for peer in &netmap.peers {
+            if let Some(key) = crate::b64::decode_key(&peer.node_key) {
+                wanted.insert(key, peer.clone());
+            }
+        }
         let Some(mesh) = self.mesh() else {
             write(&self.netmap, netmap);
             return;
@@ -568,7 +567,7 @@ impl Shared {
         }
         for (key, view) in wanted {
             if let Some(link) = peers.get_mut(&key) {
-                write(&link.home_relay, view.home_relay.clone());
+                write(&link.home_relay, view.home_relay.as_deref().map(Arc::<str>::from));
                 link.view = view;
                 continue;
             }
@@ -595,7 +594,7 @@ impl Shared {
         std_socket.set_nonblocking(true)?;
         let socket = Arc::new(UdpSocket::from_std(std_socket)?);
         let shim = socket.local_addr()?;
-        let home_relay = Arc::new(RwLock::new(view.home_relay.clone()));
+        let home_relay = Arc::new(RwLock::new(view.home_relay.as_deref().map(Arc::<str>::from)));
         let peer = WgPeer {
             public_key: key,
             preshared_key: None,
@@ -621,8 +620,10 @@ impl Shared {
             // Datagrams the mesh sends to this peer go out over its relay.
             while let Ok((count, _)) = reader.recv_from(&mut buffer).await {
                 let url = read(&relay).clone();
-                if let Some(url) = url {
-                    pool.send(&url, &key, &buffer[..count]);
+                if let Some(url) = url
+                    && let Some(datagram) = buffer.get(..count)
+                {
+                    pool.send(&url, &key, datagram);
                 }
             }
         });
@@ -691,9 +692,10 @@ async fn follow_netmap(shared: Arc<Shared>) {
                     shared.apply_netmap(empty).await;
                     return;
                 }
-                failures += 1;
+                failures = failures.saturating_add(1);
                 // Bounded, cancellable backoff between failed polls.
-                let delay = Duration::from_millis(250 * u64::from(failures.min(20)));
+                let delay =
+                    Duration::from_millis(250u64.saturating_mul(u64::from(failures.min(20))));
                 tokio::time::sleep(delay).await;
             }
         }
@@ -742,7 +744,8 @@ async fn echo(mut stream: WgStream) {
         match stream.read(&mut buffer).await {
             Ok(0) | Err(_) => break,
             Ok(count) => {
-                if stream.write_all(&buffer[..count]).await.is_err() {
+                let Some(slice) = buffer.get(..count) else { break };
+                if stream.write_all(slice).await.is_err() {
                     break;
                 }
             }

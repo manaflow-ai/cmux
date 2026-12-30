@@ -979,7 +979,7 @@ impl Hub {
             // Bounded: a host whose link stopped reading never takes the terminate; it is then
             // ended by its nonce below (review 31 of #23322).
             let grace = super::shutdown::SHUTDOWN_GRACE;
-            if tokio::time::timeout(grace * 2, started.terminate(grace)).await.is_err() {
+            if crate::timeout(grace * 2, started.terminate(grace)).await.is_err() {
                 tracing::warn!(session = %session.id, "its full-access agent did not end in time; its host is ended");
             }
         }

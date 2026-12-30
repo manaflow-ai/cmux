@@ -71,6 +71,7 @@ export function UsageRow({
       {fraction !== null && (
         <div
           className="h-1.5 overflow-hidden rounded-sm bg-input"
+          /* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- styled meter bar */
           role="meter"
           aria-label={title}
           aria-valuemin={0}
@@ -120,6 +121,21 @@ function MemberRows({
   tierOf(bar: AccountUsageBar): string;
 }) {
   const keys = useMemo(() => members.map((member) => member.id), [members]);
+  const monthlyBarsByMember = useMemo(() => {
+    const map = new Map<string, AccountUsageBar[]>();
+    for (let i = 0; i < memberBars.length; i += 1) {
+      const bar = memberBars[i]!;
+      if (bar.window_hours !== undefined) continue;
+      const id = bar.member!.id;
+      let list = map.get(id);
+      if (!list) {
+        list = [];
+        map.set(id, list);
+      }
+      list.push(bar);
+    }
+    return map;
+  }, [memberBars]);
   // The first row has no space above it: a kind of its own, so its height stands for no other row.
   const {
     items: windowRows,
@@ -133,6 +149,15 @@ function MemberRows({
     <div ref={listRef} style={{ paddingBottom: padBottom }} onFocus={onFocus} onBlur={onBlur}>
       {windowRows.map(({ index, key, gap }) => {
         const member = members[index]!;
+        const bars = monthlyBarsByMember.get(member.id);
+        let summary = "";
+        if (bars) {
+          for (let i = 0; i < bars.length; i += 1) {
+            const bar = bars[i]!;
+            if (i > 0) summary += " · ";
+            summary += `${tierOf(bar)} ${percentOf(bar)}`;
+          }
+        }
         return (
           <Fragment key={key}>
             {windowGap(gap)}
@@ -143,12 +168,7 @@ function MemberRows({
               data-billing-member={member.id}
             >
               <span className="row-help m-0 min-w-0 truncate">{member.name}</span>
-              <span className="row-help m-0 tabular-nums">
-                {memberBars
-                  .filter((bar) => bar.member!.id === member.id && bar.window_hours === undefined)
-                  .map((bar) => `${tierOf(bar)} ${percentOf(bar)}`)
-                  .join(" · ")}
-              </span>
+              <span className="row-help m-0 tabular-nums">{summary}</span>
             </div>
           </Fragment>
         );
@@ -162,11 +182,19 @@ function creditBalance(usage: AccountUsage): { balance: number; canBuy: boolean;
   const said = usage.credits;
   if (!Array.isArray(said))
     return { balance: said.balance, canBuy: said.can_buy !== false, expiresAt: said.expires_at ?? null };
-  const expiries = said.flatMap((wallet) => (wallet.balance > 0 && wallet.expires_at ? [wallet.expires_at] : []));
+  let balance = 0;
+  let earliest = Infinity;
+  for (let i = 0; i < said.length; i += 1) {
+    const wallet = said[i]!;
+    balance += wallet.balance;
+    if (wallet.balance > 0 && wallet.expires_at && wallet.expires_at < earliest) {
+      earliest = wallet.expires_at;
+    }
+  }
   return {
-    balance: said.reduce((sum, wallet) => sum + wallet.balance, 0),
+    balance,
     canBuy: true,
-    expiresAt: expiries.length > 0 ? Math.min(...expiries) : null,
+    expiresAt: earliest === Infinity ? null : earliest,
   };
 }
 
@@ -245,11 +273,21 @@ export function BillingExtraMinutes({ usage }: { usage: AccountUsage }) {
 export function BillingUsageDetails({ usage }: { usage: AccountUsage }) {
   const { p, percentOf, tierOf, row } = useModelWords();
   const bars = ownBars(usage);
-  const memberBars = usage.bars.filter((bar) => isModelBar(bar) && bar.member);
-  const members = [...new Map(memberBars.map((bar) => [bar.member!.id, bar.member!])).values()];
-  const pooled = usage.plan.per_seat
-    ? usage.bars.filter((bar) => bar.kind === "machine_minutes" && bar.scope === "team")
-    : [];
+  const memberBars: AccountUsageBar[] = [];
+  const memberMap = new Map<string, Member>();
+  const pooled: AccountUsageBar[] = [];
+  const perSeat = usage.plan.per_seat;
+  for (let i = 0; i < usage.bars.length; i += 1) {
+    const bar = usage.bars[i]!;
+    if (isModelBar(bar) && bar.member) {
+      memberBars.push(bar);
+      memberMap.set(bar.member.id, bar.member);
+    }
+    if (perSeat && bar.kind === "machine_minutes" && bar.scope === "team") {
+      pooled.push(bar);
+    }
+  }
+  const members = Array.from(memberMap.values());
   return (
     <>
       {bars.length > 1 && bars.map((bar) => row(bar, undefined, true))}

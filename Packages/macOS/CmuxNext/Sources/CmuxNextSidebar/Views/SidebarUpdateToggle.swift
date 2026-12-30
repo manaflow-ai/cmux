@@ -21,7 +21,13 @@ final class SidebarUpdateToggle: NSView {
     /// The switch's knob (hidden for the checkbox).
     private let knob = CALayer()
     private var knobShadowSize: CGSize?
-    private let mark = DecorativeImageView() // the checkbox's AXValue says it
+    private struct LabelHeightKey: Equatable {
+        let text: String
+        let font: NSFont
+    }
+    private var cachedLabelHeight: (key: LabelHeightKey, height: CGFloat)?
+    private var cachedMarkSide: CGFloat?
+    let mark = DecorativeImageView() // the checkbox's AXValue says it
     /// The label (internal for the alignment test).
     let label = ChromeLabel(labelWithString: "")
     /// The look this control draws (tests set it; nil follows `sidebar.updateCard.automaticControl`).
@@ -130,9 +136,16 @@ final class SidebarUpdateToggle: NSView {
 
     override func layout() {
         super.layout()
-        let side = Self.boxSize, b = bounds
-        label.font = Self.font
-        let th = ceil(label.intrinsicContentSize.height)
+        let side = Self.boxSize, b = bounds, font = Self.font
+        if label.font != font { label.font = font }
+        let heightKey = LabelHeightKey(text: label.stringValue, font: font)
+        let th: CGFloat
+        if let cached = cachedLabelHeight, cached.key == heightKey {
+            th = cached.height
+        } else {
+            th = ceil(label.intrinsicContentSize.height)
+            cachedLabelHeight = (heightKey, th)
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         switch look {
@@ -169,7 +182,11 @@ final class SidebarUpdateToggle: NSView {
             if knob.shadowPath != nil { knob.shadowPath = nil }
             knobShadowSize = nil
             let inset = side * 0.18
-            mark.image = NSImage.icon(.stateSelected, size: side - 2 * inset)
+            let markSide = side - 2 * inset
+            if cachedMarkSide != markSide || mark.image == nil {
+                mark.image = NSImage.icon(.stateSelected, size: markSide)
+                cachedMarkSide = markSide
+            }
             mark.frame = boxFrame.insetBy(dx: inset, dy: inset)
             let x = boxFrame.maxX + Metrics.space2
             label.frame = NSRect(x: x, y: (b.height - th) / 2, width: max(0, b.width - x), height: th)

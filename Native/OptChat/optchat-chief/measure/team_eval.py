@@ -278,13 +278,28 @@ class LiveMeter:
         self.models = set()
 
     def usd(self):
+        offsets = self.offsets
         for root in self.roots:
-            for dirpath, _, files in os.walk(root):
-                if "projects" not in dirpath.split(os.sep):
+            root_in_projects = "projects" in root.split(os.sep)
+            stack = [(root, root_in_projects)]
+            while stack:
+                dirpath, in_projects = stack.pop()
+                try:
+                    with os.scandir(dirpath) as it:
+                        for entry in it:
+                            try:
+                                if entry.is_dir(follow_symlinks=False):
+                                    stack.append((entry.path, in_projects or entry.name == "projects"))
+                                elif in_projects and entry.name.endswith(".jsonl"):
+                                    path = entry.path
+                                    off = offsets.get(path, 0)
+                                    if off and entry.stat(follow_symlinks=True).st_size <= off:
+                                        continue
+                                    self._read(path)
+                            except OSError:
+                                continue
+                except OSError:
                     continue
-                for f in files:
-                    if f.endswith(".jsonl"):
-                        self._read(os.path.join(dirpath, f))
         return sum(self.by_id.values())
 
     def tokens(self):
@@ -293,15 +308,24 @@ class LiveMeter:
         return sum_tokens(self.tokens_by_id.values())
 
     def _read(self, path):
+        off = self.offsets.get(path, 0)
         try:
             with open(path, "rb") as fh:
-                fh.seek(self.offsets.get(path, 0))
+                if off:
+                    fh.seek(off)
                 chunk = fh.read()
         except OSError:
             return
-        whole = chunk[: chunk.rfind(b"\n") + 1]
-        self.offsets[path] = self.offsets.get(path, 0) + len(whole)
+        nl = chunk.rfind(b"\n")
+        if nl < 0:
+            return
+        whole = chunk[: nl + 1]
+        self.offsets[path] = off + len(whole)
+        if b'"usage"' not in whole or b'"assistant"' not in whole:
+            return
         for line in whole.splitlines():
+            if b'"usage"' not in line or b'"assistant"' not in line:
+                continue
             try:
                 e = json.loads(line)
             except ValueError:
@@ -733,12 +757,24 @@ def acpmux_ratelimit(acpmux_home):
     stdout] ...`, in order, per session."""
     out = []
     root = os.path.join(acpmux_home, "sessions")
-    for sid in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+    try:
+        with os.scandir(root) as it:
+            sids = sorted(e.name for e in it)
+    except OSError:
+        return out
+    for sid in sids:
         events = os.path.join(root, sid, "events")
+        try:
+            with os.scandir(events) as it:
+                names = sorted(e.name for e in it)
+        except OSError:
+            continue
         lines = []
-        for name in sorted(os.listdir(events)) if os.path.isdir(events) else []:
+        for name in names:
             with open(os.path.join(events, name), errors="replace") as fh:
                 for raw in fh:
+                    if '"stderr"' not in raw:
+                        continue
                     try:
                         e = json.loads(raw)
                     except ValueError:
@@ -754,12 +790,14 @@ def leak_hits(texts, task):
     its PR number or its merge sha (short or long)."""
     # The PR number as a whole number (a millisecond time or byte count holding
     # its digits is no hit); the sha from its start (the full sha matches too).
-    needles = [(str(task["reference_pr"]), rf"(?<!\d){task['reference_pr']}(?!\d)"),
-               (task["reference"][:9], rf"(?<![0-9a-f]){task['reference'][:9]}")]
+    pr_str = str(task["reference_pr"])
+    sha_str = task["reference"][:9]
+    needles = [(pr_str, re.compile(rf"(?<!\d){re.escape(pr_str)}(?!\d)")),
+               (sha_str, re.compile(rf"(?<![0-9a-f]){re.escape(sha_str)}"))]
     hits = []
     for where, text in texts:
         for n, pattern in needles:
-            if re.search(pattern, text):
+            if n in text and pattern.search(text):
                 hits.append({"where": where, "needle": n})
     return hits
 
@@ -804,10 +842,57 @@ def final_diff(dest, base_commit):
     return subprocess.run(["git", "-C", dest, "diff", "--cached", base_commit], capture_output=True, text=True).stdout
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _linux_lock_holders(path):
+    try:
+        target = os.stat(path)
+    except OSError:
+        return []
+    target_key = (target.st_dev, target.st_ino)
+    target_real = os.path.realpath(path)
+    target_base = os.path.basename(target_real)
+    holders = set()
+    try:
+        proc_it = os.scandir("/proc")
+    except OSError:
+        return None
+    with proc_it as it:
+        for entry in it:
+            name = entry.name
+            if not name.isdigit():
+                continue
+            fd_dir = f"/proc/{name}/fd"
+            try:
+                with os.scandir(fd_dir) as fds:
+                    for fd in fds:
+                        try:
+                            link = os.readlink(fd.path)
+                        except OSError:
+                            continue
+                        if link != target_real and not (link.startswith("/") and target_base in link):
+                            continue
+                        try:
+                            st = os.stat(fd.path)
+                        except OSError:
+                            continue
+                        if (st.st_dev, st.st_ino) == target_key:
+                            holders.add(int(name))
+                            break
+            except OSError:
+                continue
+    return sorted(holders)
+
+
 def lock_holders(path):
     """PIDs that hold `path` open (lsof), [] when none or no file."""
     if not os.path.exists(path):
         return []
+    if sys.platform.startswith("linux") and subprocess.run is _ORIG_SUBPROCESS_RUN:
+        fast = _linux_lock_holders(path)
+        if fast is not None:
+            return fast
     r = subprocess.run(["/usr/sbin/lsof", "-t", path], capture_output=True, text=True, timeout=20)
     return sorted({int(x) for x in r.stdout.split() if x.isdigit()})
 

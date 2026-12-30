@@ -26,11 +26,13 @@ extension CGImage {
     /// This image redrawn at `width` x `height` pixels, or itself when it
     /// already has that size; nil when either side is not positive or no
     /// bitmap context can be made.
+    private nonisolated static let screenshotDeviceRGBColorSpace = CGColorSpaceCreateDeviceRGB()
+
     public nonisolated func resampled(width newWidth: Int, height newHeight: Int) -> CGImage? {
         guard newWidth > 0, newHeight > 0 else { return nil }
         if width == newWidth, height == newHeight { return self }
         guard let context = CGContext(data: nil, width: newWidth, height: newHeight, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: colorSpace ?? CGColorSpaceCreateDeviceRGB(),
+                                      space: colorSpace ?? Self.screenshotDeviceRGBColorSpace,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         context.interpolationQuality = .high
         context.draw(self, in: CGRect(x: 0, y: 0, width: newWidth, height: newHeight))
@@ -44,7 +46,7 @@ extension CGImage {
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
             guard let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8,
-                                          bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bytesPerRow: side * 4, space: Self.screenshotDeviceRGBColorSpace,
                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
             context.draw(self, in: CGRect(x: 0, y: 0, width: side, height: side))
             return true

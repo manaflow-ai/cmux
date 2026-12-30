@@ -1,6 +1,5 @@
 public import CmuxNextActions
 public import CmuxNextAgentPane
-public import CmuxNextBridge
 public import CmuxNextDaemon
 import CmuxNextDaemonService
 public import CmuxNextLayout
@@ -11,7 +10,7 @@ import Foundation
 /// concrete bridge; the spawn value only depends on its read-only projection.
 @MainActor
 public protocol WorkspaceSpawnSidebar: AnyObject {
-    var sections: [SidebarRowSection] { get }
+    var sections: [CmuxNextSidebar.SidebarSection] { get }
 }
 
 /// What a new workspace's first terminal starts with. The keyboard, menu,
@@ -125,7 +124,7 @@ public struct WorkspaceSpawn: Sendable {
         if let window { rule.expect(key, in: window, relation: relation) }
         let placed = placement(setting: setting)
         if window != nil, relation != .none, let machine, let current = placed.row?.current {
-            rows?.openGroups(forNewWorkspaceOn: machine, from: SidebarWorkspaceID(current))
+            rows?.openGroups(forNewWorkspaceOn: machine, from: CmuxNextSidebar.WorkspaceID(current))
         }
         return placed
     }

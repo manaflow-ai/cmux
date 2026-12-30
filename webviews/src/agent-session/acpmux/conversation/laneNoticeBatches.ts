@@ -50,9 +50,18 @@ const inboxLaneNotice = (notice: InboxNotice): LaneNotice => {
       count: thread.count,
     };
   });
+  let preview = "";
+  const seenPreview = new Set<string>();
+  for (let i = 0; i < threads.length; i += 1) {
+    const sender = threads[i]!.sender;
+    if (!sender || seenPreview.has(sender)) continue;
+    seenPreview.add(sender);
+    if (preview) preview += ", ";
+    preview += sender;
+  }
   return {
     kind: "inbox",
-    preview: [...new Set(threads.map((thread) => thread.sender).filter(Boolean))].join(", "),
+    preview,
     body: inboxText(notice),
     threads,
   };

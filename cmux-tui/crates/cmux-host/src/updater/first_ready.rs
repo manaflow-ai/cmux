@@ -88,8 +88,47 @@ pub enum First {
     /// `current` now links the channel's build (this commit): the process starts
     /// over on it before anything reports.
     Flipped(String),
-    /// Ready on the image's build (why): the normal updater takes the channel's later.
+    /// Ready on the image's build by the channel's own rules: nothing failed.
+    Kept(Kept),
+    /// Ready on the image's build because the step stopped (why): the normal
+    /// updater takes the channel's later.
     OnImage(String),
+}
+
+/// Why the channel leaves this machine on the image's build. The normal updater's
+/// check names the same three ([`Outcome`]), so both report the same thing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Kept {
+    Older,
+    RolledBack,
+    /// The staged rollout does not cover this machine yet (its line).
+    Staged(String),
+}
+
+impl First {
+    /// The step's end as the updater reports it; None when the step was not taken.
+    pub(super) fn outcome(&self) -> Option<Outcome> {
+        Some(match self {
+            First::NotFirst(_) => return None,
+            First::Current(commit) => Outcome::Current(commit.clone()),
+            First::Flipped(commit) => Outcome::Updating(commit.clone()),
+            First::Kept(Kept::Older) => Outcome::Older,
+            First::Kept(Kept::RolledBack) => Outcome::RolledBackBefore,
+            First::Kept(Kept::Staged(why)) => Outcome::Staged(why.clone()),
+            First::OnImage(why) => Outcome::Failed(why.clone()),
+        })
+    }
+}
+
+impl Kept {
+    /// The observation's reason code ([`super::look::FirstReady::reason`]).
+    fn code(&self) -> &'static str {
+        match self {
+            Kept::Older => "older",
+            Kept::RolledBack => "rolled-back",
+            Kept::Staged(_) => "rollout",
+        }
+    }
 }
 
 /// Why this machine does not take the step, if it does not.
@@ -201,13 +240,9 @@ fn restore_step<C>(
             observation.image_behind = Some(false);
             return First::Current(payload.commit);
         }
-        Ok(Decision::Older) => {
-            return First::OnImage("the channel's build is older than this one".to_owned());
-        }
-        Ok(Decision::RolledBack) => {
-            return First::OnImage("the channel's build was rolled back here".to_owned());
-        }
-        Ok(Decision::Staged(why)) => return First::OnImage(why),
+        Ok(Decision::Older) => return First::Kept(Kept::Older),
+        Ok(Decision::RolledBack) => return First::Kept(Kept::RolledBack),
+        Ok(Decision::Staged(why)) => return First::Kept(Kept::Staged(why)),
         Err(e) => return First::OnImage(e),
     }
     let mut read = Read { payload: Some(payload), io, last_look, commit: None };
@@ -275,12 +310,7 @@ pub(super) fn before_ready(
     let started = Instant::now();
     let mut observation = observation_at_start(paths);
     let first = step(paths, target, deadline, deadline, io, &mut observation);
-    let outcome = match &first {
-        First::NotFirst(_) => return first,
-        First::Current(commit) => Outcome::Current(commit.clone()),
-        First::Flipped(commit) => Outcome::Updating(commit.clone()),
-        First::OnImage(why) => Outcome::Failed(why.clone()),
-    };
+    let Some(outcome) = first.outcome() else { return first };
     role::save_outcome(paths, &outcome, "before the first ready: ");
     record_first_ready(paths, started, observation, &first);
     first
@@ -318,9 +348,11 @@ fn record_first_ready(
         _ => "on_image",
     }
     .to_owned();
-    if let First::OnImage(why) = first {
-        observation.reason = Some(super::look::failed_step(why).to_owned());
-    }
+    observation.reason = match first {
+        First::Kept(kept) => Some(kept.code().to_owned()),
+        First::OnImage(why) => Some(super::look::failed_step(why).to_owned()),
+        _ => None,
+    };
     observation.update_ms =
         observation.image_behind.map(|behind| if behind { observation.check_ms } else { 0 });
     let mut state = load_state(paths);
@@ -372,13 +404,9 @@ fn step(
             observation.image_behind = Some(false);
             return First::Current(payload.commit);
         }
-        Ok(Decision::Older) => {
-            return First::OnImage("the channel's build is older than this one".to_owned());
-        }
-        Ok(Decision::RolledBack) => {
-            return First::OnImage("the channel's build was rolled back here".to_owned());
-        }
-        Ok(Decision::Staged(why)) => return First::OnImage(why),
+        Ok(Decision::Older) => return First::Kept(Kept::Older),
+        Ok(Decision::RolledBack) => return First::Kept(Kept::RolledBack),
+        Ok(Decision::Staged(why)) => return First::Kept(Kept::Staged(why)),
         Err(e) => return First::OnImage(e),
     };
     if let Err(e) = role::stage_with(paths, &plan, |bin, file| io.download(bin, file)) {

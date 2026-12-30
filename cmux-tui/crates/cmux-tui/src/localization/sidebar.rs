@@ -193,7 +193,8 @@ impl SidebarMessages {
     }
 }
 
-pub(super) const ENGLISH: SidebarMessages = SidebarMessages {
+#[rustfmt::skip]
+pub(super) fn english() -> SidebarMessages { cmux_embed::packed_struct!(SidebarMessages {
     machines: "machines",
     workspaces: "workspaces",
     panes: "panes",
@@ -321,9 +322,10 @@ pub(super) const ENGLISH: SidebarMessages = SidebarMessages {
     machine_replacement_target_missing: "Machine replacement target is missing",
     managed_ssh_requires_unix: "Managed SSH machine connections require Unix",
     machine_usage_readout: "{usd} / {days}d",
-};
+}) }
 
-pub(super) const JAPANESE: SidebarMessages = SidebarMessages {
+#[rustfmt::skip]
+pub(super) fn japanese() -> SidebarMessages { cmux_embed::packed_struct!(SidebarMessages {
     machines: "マシン",
     workspaces: "ワークスペース",
     panes: "ペイン",
@@ -451,4 +453,4 @@ pub(super) const JAPANESE: SidebarMessages = SidebarMessages {
     machine_replacement_target_missing: "マシン切り替え先が見つかりません",
     managed_ssh_requires_unix: "管理 SSH マシン接続には Unix が必要です",
     machine_usage_readout: "{usd} / {days}日",
-};
+}) }

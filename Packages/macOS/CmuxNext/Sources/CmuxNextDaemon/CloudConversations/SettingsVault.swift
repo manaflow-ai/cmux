@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// Settings > Environment (RFD 0222 (c)1, hq#37585): the person's vault through the local daemon's
 /// `vault-env` op. This only adds the platform origin and install bearer (``VaultEnvRequest``) and
@@ -78,10 +79,10 @@ public final class SettingsVault {
 
 private enum SettingsVaultCodec {
     static func decode(_ request: Data) -> JSONValue? {
-        try? JSONDecoder().decode(JSONValue.self, from: request)
+        try? JSONCoders.decode(JSONValue.self, from: request)
     }
 
     static func encode(_ object: [String: JSONValue]) -> Data {
-        (try? JSONEncoder().encode(JSONValue.object(object))) ?? Data("{}".utf8)
+        (try? JSONCoders.encode(JSONValue.object(object))) ?? Data("{}".utf8)
     }
 }

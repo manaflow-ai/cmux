@@ -150,7 +150,8 @@ fn read_owned(state_dir: &Path) -> Option<Registration> {
     if !metadata.is_file() || metadata.uid() != effective_uid() || metadata.mode() & 0o022 != 0 {
         return None;
     }
-    let mut text = Vec::new();
+    let cap = (metadata.len().min(MAX_FILE_BYTES) as usize).saturating_add(1);
+    let mut text = Vec::with_capacity(cap);
     file.take(MAX_FILE_BYTES).read_to_end(&mut text).ok()?;
     parse(&text)
 }

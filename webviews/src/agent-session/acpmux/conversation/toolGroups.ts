@@ -114,19 +114,219 @@ export function toolGroupKind(tool: Tool): ToolGroupKind | undefined {
 /// `forumLook` is the `forum-call-card` arm (forumCall.experiment.ts): off, the default, keeps an
 /// `agent-forum` shell call a shell row. ToolRows passes the arm it follows live, so a Settings switch
 /// regroups at once.
+type MessageFileState = {
+  files: Map<string, string>;
+  endedAt: Map<string, number | undefined>;
+  mutationEndedAt: number;
+  mutationUnsettled: boolean;
+};
+
+function noteMutation(state: MessageFileState, tool: Tool, endedAt: number | undefined): void {
+  const ended = tool.background
+    ? tool.background.state === "completed" || tool.background.state === "failed" || tool.background.state === "stopped"
+    : tool.status === "completed" || tool.status === "failed";
+  if (
+    !ended ||
+    endedAt === undefined ||
+    !Number.isFinite(endedAt) ||
+    (tool.startedAt !== undefined && (!Number.isFinite(tool.startedAt) || tool.startedAt > endedAt))
+  )
+    state.mutationUnsettled = true;
+  else state.mutationEndedAt = Math.max(state.mutationEndedAt, endedAt);
+}
+
+function isOrderedWriter(state: MessageFileState, tool: Tool, endedAt: number | undefined): boolean {
+  return (
+    !state.mutationUnsettled &&
+    tool.startedAt !== undefined &&
+    Number.isFinite(tool.startedAt) &&
+    tool.startedAt >= state.mutationEndedAt &&
+    endedAt !== undefined &&
+    tool.startedAt <= endedAt
+  );
+}
+
+function trackMessageFiles(
+  state: MessageFileState,
+  tool: Tool | undefined,
+  mcpChecked: boolean,
+  named: ReturnType<typeof mcpCall>,
+): void {
+  if (!tool) return;
+  // A parsed MCP action must itself be observational: a generic ACP read/search/fetch kind
+  // cannot make write_file or read_and_write safe. Explicit mutation kinds still invalidate.
+  // Observational status or missing timestamps cannot replace a producer or block a later one.
+  const parsedMcp = !tool.command && (mcpChecked ? named : mcpCall(tool));
+  const observationalKind = tool.kind === "read" || tool.kind === "search" || tool.kind === "fetch";
+  const observational = parsedMcp
+    ? mcpIsObservational(parsedMcp) && (!tool.kind || observationalKind)
+    : observationalKind;
+  if (!tool.command && !tool.diffs?.length && !tool.background && observational) return;
+  const endedAt = tool.background ? tool.background.endedAt : tool.endedAt;
+  // A file tool (Claude Code's Write) that wrote a whole message file: a later
+  // `acpmux send ... < path` renders its words (Leo 2026-10-26: "Either show it direct
+  // without or you just render it").
+  const written = writtenFile(tool);
+  if (written && endedAt !== undefined && Number.isFinite(endedAt)) {
+    const ordered = isOrderedWriter(state, tool, endedAt);
+    noteMutation(state, tool, endedAt);
+    state.files.clear();
+    state.endedAt.clear();
+    if (ordered) {
+      state.files.set(written.path, written.text);
+      state.endedAt.set(written.path, endedAt);
+    }
+    return;
+  }
+  // A failed or still-running writer did not produce a durable body. Clear the bounded
+  // producer set so a later send cannot display stale content from an earlier call.
+  if (
+    !tool.command ||
+    tool.status !== "completed" ||
+    (tool.exitCode !== undefined && tool.exitCode !== 0) ||
+    (tool.background && tool.background.state !== "completed")
+  ) {
+    noteMutation(state, tool, endedAt);
+    state.files.clear();
+    state.endedAt.clear();
+    return;
+  }
+  // A background call's foreground row can finish before the actual shell. Use the
+  // background completion timestamp for provenance; without it, ordering against a later
+  // send is unknown and the body must remain unresolved.
+  if (endedAt === undefined || !Number.isFinite(endedAt)) {
+    noteMutation(state, tool, endedAt);
+    state.files.clear();
+    state.endedAt.clear();
+    return;
+  }
+  const changes = recordedMessageBodyChangesForTool(tool);
+  const ordered = isOrderedWriter(state, tool, endedAt);
+  if (changes.length) noteMutation(state, tool, endedAt);
+  for (let i = 0; i < changes.length; i += 1) {
+    const change = changes[i]!;
+    if ("reset" in change) {
+      state.files.clear();
+      state.endedAt.clear();
+      continue;
+    }
+    if (change.text === undefined) {
+      state.files.delete(change.path);
+      state.endedAt.delete(change.path);
+    } else {
+      // A newly accepted producer supersedes every previous path spelling. We cannot resolve
+      // aliases without filesystem access, so clear all candidates before recording it.
+      state.files.clear();
+      state.endedAt.clear();
+      if (!ordered) continue;
+      state.files.set(change.path, change.text);
+      state.endedAt.set(change.path, endedAt);
+      while (state.files.size > 64) state.files.delete(state.files.keys().next().value!);
+    }
+  }
+}
+
+type KeptToolGroups = {
+  forumLook: ForumCallLook;
+  length: number;
+  items: readonly AcpmuxActivity[];
+  tools: readonly (Tool | undefined)[];
+  texts: readonly string[];
+  statuses: readonly (string | undefined)[];
+  outputs: readonly (string | undefined)[];
+  commands: readonly (string | undefined)[];
+  inputs: readonly (string | undefined)[];
+  titles: readonly (string | undefined)[];
+  exitCodes: readonly (number | undefined)[];
+  groups: ToolGroup[];
+};
+const toolGroupsCache = new WeakMap<readonly AcpmuxActivity[], KeptToolGroups>();
+
+function sameToolGroupInputs(
+  items: readonly AcpmuxActivity[],
+  forumLook: ForumCallLook,
+  kept: KeptToolGroups,
+): boolean {
+  if (kept.forumLook !== forumLook || kept.length !== items.length) return false;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (item !== kept.items[i] || item.text !== kept.texts[i]) return false;
+    const tool = item.tool;
+    if (tool !== kept.tools[i]) return false;
+    if (
+      tool !== undefined &&
+      (tool.status !== kept.statuses[i] ||
+        tool.output !== kept.outputs[i] ||
+        tool.command !== kept.commands[i] ||
+        tool.inputSummary !== kept.inputs[i] ||
+        tool.title !== kept.titles[i] ||
+        tool.exitCode !== kept.exitCodes[i])
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function toolGroups(
   items: readonly AcpmuxActivity[],
   forumLook: ForumCallLook = experimentArm(forumCallLook),
 ): ToolGroup[] {
+  const kept = toolGroupsCache.get(items);
+  if (kept && sameToolGroupInputs(items, forumLook, kept)) return kept.groups;
+  const result = computeToolGroups(items, forumLook);
+  const n = items.length;
+  const snapItems: AcpmuxActivity[] = [];
+  const snapTools: (Tool | undefined)[] = [];
+  const snapTexts: string[] = [];
+  const snapStatuses: (string | undefined)[] = [];
+  const snapOutputs: (string | undefined)[] = [];
+  const snapCommands: (string | undefined)[] = [];
+  const snapInputs: (string | undefined)[] = [];
+  const snapTitles: (string | undefined)[] = [];
+  const snapExitCodes: (number | undefined)[] = [];
+  for (let i = 0; i < n; i += 1) {
+    const item = items[i]!;
+    const tool = item.tool;
+    snapItems.push(item);
+    snapTools.push(tool);
+    snapTexts.push(item.text);
+    snapStatuses.push(tool?.status);
+    snapOutputs.push(tool?.output);
+    snapCommands.push(tool?.command);
+    snapInputs.push(tool?.inputSummary);
+    snapTitles.push(tool?.title);
+    snapExitCodes.push(tool?.exitCode);
+  }
+  toolGroupsCache.set(items, {
+    forumLook,
+    length: n,
+    items: snapItems,
+    tools: snapTools,
+    texts: snapTexts,
+    statuses: snapStatuses,
+    outputs: snapOutputs,
+    commands: snapCommands,
+    inputs: snapInputs,
+    titles: snapTitles,
+    exitCodes: snapExitCodes,
+    groups: result,
+  });
+  return result;
+}
+
+function computeToolGroups(items: readonly AcpmuxActivity[], forumLook: ForumCallLook): ToolGroup[] {
   const groups: ToolGroup[] = [];
   // One turn's bounded, transcript-recorded message files. A later Bash `acpmux send - <file>`
   // may use a body written by an earlier Bash call; no host filesystem read is allowed here.
-  const messageFiles = new Map<string, string>();
-  const messageFileEndedAt = new Map<string, number | undefined>();
-  // Earlier calls may finish after a later writer. Keep one completion horizon for all possible
-  // aliases, and leave provenance unknown while any preceding mutation has no proven end.
-  let mutationEndedAt = -Infinity;
-  let mutationUnsettled = false;
+  const fileState: MessageFileState = {
+    files: new Map<string, string>(),
+    endedAt: new Map<string, number | undefined>(),
+    mutationEndedAt: -Infinity,
+    mutationUnsettled: false,
+  };
+  const messageFiles = fileState.files;
+  const messageFileEndedAt = fileState.endedAt;
   let run: { kind: ToolGroupKind; items: AcpmuxActivity[]; lead: number } | undefined;
   let mcp: { key: string; items: AcpmuxActivity[] } | undefined;
   let subsessionGroup:
@@ -186,8 +386,15 @@ export function toolGroups(
     let send = tool && !dispatch ? acpmuxSendCalls(tool, messageFiles) : undefined;
     if (send && messageFiles.size) {
       const startsAt = tool?.startedAt;
-      const ordered =
-        startsAt !== undefined && [...messageFileEndedAt.values()].every((end) => end !== undefined && end <= startsAt);
+      let ordered = startsAt !== undefined;
+      if (ordered) {
+        for (const end of messageFileEndedAt.values()) {
+          if (end === undefined || end > startsAt!) {
+            ordered = false;
+            break;
+          }
+        }
+      }
       if (!ordered) {
         messageFiles.clear();
         messageFileEndedAt.clear();
@@ -196,7 +403,8 @@ export function toolGroups(
     }
     if (!send && tool && !dispatch && !whoElse) send = acpmuxMcpSends(tool);
     const message = tool && !dispatch && !whoElse && !send ? agentMessage(tool) : undefined;
-    const named = tool && !dispatch && !whoElse && !send && !message ? mcpCall(tool) : undefined;
+    const mcpChecked = Boolean(tool && !dispatch && !whoElse && !send && !message);
+    const named = mcpChecked ? mcpCall(tool!) : undefined;
     const subsession = named && subsessionCall(tool!, named);
     // A forum post, reply or search draws as its card; the server's other tools keep their rows. An
     // `agent-forum` shell command does too, in the experiment's look.
@@ -212,101 +420,6 @@ export function toolGroups(
     // A cmux script is its own row even beside another: each says what it did (cmuxExec.ts).
     // So is a described call, as Claude Code desktop draws each with its own words (mcpDescription).
     const key = call && (isCmuxExec(call) || mcpDescription(call) ? `${mcpKey(call)}\u0000${tool!.id}` : mcpKey(call));
-    const rememberMessageFiles = () => {
-      if (!tool) return;
-      // A parsed MCP action must itself be observational: a generic ACP read/search/fetch kind
-      // cannot make write_file or read_and_write safe. Explicit mutation kinds still invalidate.
-      // Observational status or missing timestamps cannot replace a producer or block a later one.
-      const parsedMcp = !tool.command && mcpCall(tool);
-      const observationalKind = tool.kind === "read" || tool.kind === "search" || tool.kind === "fetch";
-      const observational = parsedMcp
-        ? mcpIsObservational(parsedMcp) && (!tool.kind || observationalKind)
-        : observationalKind;
-      if (!tool.command && !tool.diffs?.length && !tool.background && observational) return;
-      const endedAt = tool.background ? tool.background.endedAt : tool.endedAt;
-      const rememberMutation = () => {
-        const ended = tool.background
-          ? tool.background.state === "completed" ||
-            tool.background.state === "failed" ||
-            tool.background.state === "stopped"
-          : tool.status === "completed" || tool.status === "failed";
-        if (
-          !ended ||
-          endedAt === undefined ||
-          !Number.isFinite(endedAt) ||
-          (tool.startedAt !== undefined && (!Number.isFinite(tool.startedAt) || tool.startedAt > endedAt))
-        )
-          mutationUnsettled = true;
-        else mutationEndedAt = Math.max(mutationEndedAt, endedAt);
-      };
-      const orderedWriter = () =>
-        !mutationUnsettled &&
-        tool.startedAt !== undefined &&
-        Number.isFinite(tool.startedAt) &&
-        tool.startedAt >= mutationEndedAt &&
-        endedAt !== undefined &&
-        tool.startedAt <= endedAt;
-      // A file tool (Claude Code's Write) that wrote a whole message file: a later
-      // `acpmux send ... < path` renders its words (Leo 2026-10-26: "Either show it direct
-      // without or you just render it").
-      const written = writtenFile(tool);
-      if (written && endedAt !== undefined && Number.isFinite(endedAt)) {
-        const ordered = orderedWriter();
-        rememberMutation();
-        messageFiles.clear();
-        messageFileEndedAt.clear();
-        if (ordered) {
-          messageFiles.set(written.path, written.text);
-          messageFileEndedAt.set(written.path, endedAt);
-        }
-        return;
-      }
-      // A failed or still-running writer did not produce a durable body. Clear the bounded
-      // producer set so a later send cannot display stale content from an earlier call.
-      if (
-        !tool.command ||
-        tool.status !== "completed" ||
-        (tool.exitCode !== undefined && tool.exitCode !== 0) ||
-        (tool.background && tool.background.state !== "completed")
-      ) {
-        rememberMutation();
-        messageFiles.clear();
-        messageFileEndedAt.clear();
-        return;
-      }
-      // A background call's foreground row can finish before the actual shell. Use the
-      // background completion timestamp for provenance; without it, ordering against a later
-      // send is unknown and the body must remain unresolved.
-      if (endedAt === undefined || !Number.isFinite(endedAt)) {
-        rememberMutation();
-        messageFiles.clear();
-        messageFileEndedAt.clear();
-        return;
-      }
-      const changes = recordedMessageBodyChangesForTool(tool);
-      const ordered = orderedWriter();
-      if (changes.length) rememberMutation();
-      for (const change of changes) {
-        if ("reset" in change) {
-          messageFiles.clear();
-          messageFileEndedAt.clear();
-          continue;
-        }
-        if (change.text === undefined) {
-          messageFiles.delete(change.path);
-          messageFileEndedAt.delete(change.path);
-        } else {
-          // A newly accepted producer supersedes every previous path spelling. We cannot resolve
-          // aliases without filesystem access, so clear all candidates before recording it.
-          messageFiles.clear();
-          messageFileEndedAt.clear();
-          if (!ordered) continue;
-          messageFiles.set(change.path, change.text);
-          messageFileEndedAt.set(change.path, endedAt);
-          while (messageFiles.size > 64) messageFiles.delete(messageFiles.keys().next().value!);
-        }
-      }
-    };
     if (subsession?.tool === "start") {
       if (subsessionGroup) {
         subsessionGroup.items.push(item);
@@ -316,12 +429,12 @@ export function toolGroups(
         flushLead();
         subsessionGroup = { items: [item], calls: [subsession] };
       }
-      rememberMessageFiles();
+      trackMessageFiles(fileState, tool, mcpChecked, named);
       continue;
     }
     if (key && mcp?.key === key) {
       mcp.items.push(item);
-      rememberMessageFiles();
+      trackMessageFiles(fileState, tool, mcpChecked, named);
       continue;
     }
     // A dispatch keeps its own card even when it ran as a shell (`acpmux dispatch` in a Shell call).
@@ -332,14 +445,14 @@ export function toolGroups(
     if (kind && run?.kind === kind) {
       run.items.push(...held, item);
       held = [];
-      rememberMessageFiles();
+      trackMessageFiles(fileState, tool, mcpChecked, named);
       continue;
     }
     close(true);
     if (kind && kind !== "edits") {
       run = { kind, items: [...lead, item], lead: lead.length };
       lead = [];
-      rememberMessageFiles();
+      trackMessageFiles(fileState, tool, mcpChecked, named);
       continue;
     }
     flushLead();
@@ -354,7 +467,7 @@ export function toolGroups(
     else if (key) mcp = { key, items: [item] };
     else if (kind) run = { kind, items: [item], lead: 0 };
     else groups.push({ type: "item", item });
-    rememberMessageFiles();
+    trackMessageFiles(fileState, tool, mcpChecked, named);
   }
   close();
   flushLead();
@@ -577,7 +690,11 @@ export function toolDuration(t: Translate, tool: Tool): string | undefined {
 
 /// The last path component, for "Edited App.tsx".
 export function fileName(path: string): string {
-  return path.split("/").filter(Boolean).pop() ?? path;
+  let end = path.length;
+  while (end > 0 && path.charCodeAt(end - 1) === 47) end -= 1;
+  if (end === 0) return path;
+  const slash = path.lastIndexOf("/", end - 1);
+  return slash < 0 && end === path.length ? path : path.slice(slash + 1, end);
 }
 
 /// A folded run's entries in stretches: a coordination card (a message, a sub-session started,

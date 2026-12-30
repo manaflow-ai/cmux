@@ -25,6 +25,8 @@
 //! - `focused` on anything but the one element with keyboard focus (AppKit
 //!   reports every cell of a focused table focused).
 
+use std::fmt::Write as _;
+
 use crate::desktop::{Element, Rect};
 
 /// The most characters of a name shown.
@@ -168,16 +170,21 @@ const COMMON_ACTIONS: &[&str] = &[
     "scroll_down_by_page",
 ];
 
+fn is_shown_action(action: &str) -> bool {
+    !PLAIN_ACTIONS.contains(&action) && !COMMON_ACTIONS.contains(&action)
+}
+
+fn has_shown_actions(e: &Element, in_menu_bar: bool) -> bool {
+    !(in_menu_bar || e.role == super::ids::MENU_BAR) && e.actions.iter().any(|a| is_shown_action(a))
+}
+
 /// The actions a line shows: secondary, not common, and none for the menu
 /// bar's menus and items (clicking one lists or runs it).
 fn shown_actions(e: &Element, in_menu_bar: bool) -> Vec<String> {
     if in_menu_bar || e.role == super::ids::MENU_BAR {
         return Vec::new();
     }
-    secondary_actions(&e.actions)
-        .into_iter()
-        .filter(|a| !COMMON_ACTIONS.contains(&a.as_str()))
-        .collect()
+    e.actions.iter().filter(|a| is_shown_action(a)).cloned().collect()
 }
 
 /// A table or list item: AppKit gives each of them its table's focus, and an
@@ -283,9 +290,47 @@ fn narrow(clip: Option<Rect>, frame: Option<Rect>) -> Option<Rect> {
     Some(Rect { x, y, width: (r - x).max(0.0), height: (b - y).max(0.0) })
 }
 
+fn write_quoted_char(out: &mut String, c: char) {
+    match c {
+        '"' => out.push_str("\\\""),
+        '\\' => out.push_str("\\\\"),
+        '\n' => out.push_str("\\n"),
+        '\r' => {}
+        '\t' => out.push(' '),
+        c if c.is_control() => {}
+        // Direction marks and zero-width characters (Calculator's "\u{200e}0").
+        '\u{200b}'..='\u{200f}'
+        | '\u{202a}'..='\u{202e}'
+        | '\u{2066}'..='\u{2069}'
+        | '\u{feff}' => {}
+        c => out.push(c),
+    }
+}
+
+fn write_quoted_str(out: &mut String, text: &str) {
+    out.push('"');
+    for c in text.chars() {
+        write_quoted_char(out, c);
+    }
+    out.push('"');
+}
+
+fn write_quoted_clipped(out: &mut String, text: &str, max: usize) {
+    if text.len() <= max || text.chars().count() <= max {
+        write_quoted_str(out, text);
+        return;
+    }
+    out.push('"');
+    for c in text.chars().take(max.saturating_sub(1)) {
+        write_quoted_char(out, c);
+    }
+    out.push('\u{2026}');
+    out.push('"');
+}
+
 /// At most `max` characters, with an ellipsis when cut.
 pub fn clip(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
+    if text.len() <= max || text.chars().count() <= max {
         return text.to_string();
     }
     let mut s: String = text.chars().take(max.saturating_sub(1)).collect();
@@ -296,45 +341,51 @@ pub fn clip(text: &str, max: usize) -> String {
 /// A quoted string on one line.
 pub fn quote(text: &str) -> String {
     let mut s = String::with_capacity(text.len() + 2);
-    s.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => s.push_str("\\\""),
-            '\\' => s.push_str("\\\\"),
-            '\n' => s.push_str("\\n"),
-            '\r' => {}
-            '\t' => s.push(' '),
-            c if c.is_control() => {}
-            // Direction marks and zero-width characters (Calculator's "\u{200e}0").
-            '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2066}'..='\u{2069}'
-            | '\u{feff}' => {}
-            c => s.push(c),
+    write_quoted_str(&mut s, text);
+    s
+}
+
+fn write_value_text(out: &mut String, role: &str, value: &str, max: usize) {
+    if is_toggle(role) {
+        match value.trim() {
+            "1" | "true" => {
+                out.push_str("on");
+                return;
+            }
+            "0" | "false" => {
+                out.push_str("off");
+                return;
+            }
+            "2" => {
+                out.push_str("mixed");
+                return;
+            }
+            _ => {}
         }
     }
-    s.push('"');
-    s
+    if value.len() <= max {
+        write_quoted_str(out, value);
+        return;
+    }
+    let n = value.chars().count();
+    if n <= max {
+        write_quoted_str(out, value);
+    } else {
+        out.push('"');
+        for c in value.chars().take(max) {
+            write_quoted_char(out, c);
+        }
+        out.push('"');
+        let _ = write!(out, "\u{2026} (+{} chars)", n - max);
+    }
 }
 
 /// A value as a line shows it: on/off for toggles, else quoted and cut at
 /// `max` characters with how many more there are.
 pub fn value_text(role: &str, value: &str, max: usize) -> String {
-    if is_toggle(role) {
-        match value.trim() {
-            "1" | "true" => return "on".into(),
-            "0" | "false" => return "off".into(),
-            "2" => return "mixed".into(),
-            _ => {}
-        }
-    }
-    let n = value.chars().count();
-    if n <= max {
-        quote(value)
-    } else {
-        let head: String = value.chars().take(max).collect();
-        format!("{}\u{2026} (+{} chars)", quote(&head), n - max)
-    }
+    let mut s = String::with_capacity(value.len().min(max) + 16);
+    write_value_text(&mut s, role, value, max);
+    s
 }
 
 /// Whether an identifier says something (not AppKit's generated `_NS:12`).
@@ -358,8 +409,8 @@ fn folds(
     if focus {
         return false;
     }
-    let actions = shown_actions(e, in_menu_bar);
-    let bare = e.name.trim().is_empty() && e.value.trim().is_empty() && actions.is_empty();
+    let has_actions = has_shown_actions(e, in_menu_bar);
+    let bare = e.name.trim().is_empty() && e.value.trim().is_empty() && !has_actions;
     // A cell that is its row's only child and says nothing its row does not
     // (Settings' sidebar, Notes' list): the row stands for it.
     if let Some(p) = parent
@@ -369,9 +420,13 @@ fn folds(
         && e.name.trim().is_empty()
         && e.value.trim().is_empty()
         && (!e.selected || p.selected)
-        && actions.iter().all(|a| shown_actions(p, in_menu_bar).contains(a))
     {
-        return true;
+        let actions_subset = !has_actions
+            || (!(in_menu_bar || p.role == super::ids::MENU_BAR)
+                && e.actions.iter().filter(|a| is_shown_action(a)).all(|a| p.actions.contains(a)));
+        if actions_subset {
+            return true;
+        }
     }
     // A row that only holds one cell (Finder's sidebar): the cell stands for it.
     if bare
@@ -393,7 +448,7 @@ fn folds(
         return true;
     }
     // A label inside a control that says what the control is named.
-    if is_static_text(&e.role) && e.children.is_empty() && actions.is_empty() {
+    if is_static_text(&e.role) && e.children.is_empty() && !has_actions {
         let text = if e.name.trim().is_empty() { e.value.trim() } else { e.name.trim() };
         return text.is_empty() || text == parent_label.trim();
     }
@@ -402,7 +457,7 @@ fn folds(
     // row's icon).
     e.role == "image"
         && e.children.is_empty()
-        && actions.is_empty()
+        && !has_actions
         && (bare
             || parent.is_some_and(|p| {
                 is_control(&p.role)
@@ -423,7 +478,7 @@ pub fn build(root: &Element, truncated: bool, opts: &Options) -> Outline {
 }
 
 /// What the walk carries down to a node.
-#[derive(Clone, Default)]
+#[derive(Clone, Copy, Default)]
 struct Place<'a> {
     tree_depth: usize,
     depth: usize,
@@ -432,7 +487,7 @@ struct Place<'a> {
     owner: Option<usize>,
     tree_parent: Option<u32>,
     parent_el: Option<&'a Element>,
-    parent_label: String,
+    parent_label: &'a str,
     in_menu_bar: bool,
     /// What its scroll areas show, in its frames' units; None outside a
     /// scroll area and inside a menu (a menu can reach past its window).
@@ -509,13 +564,8 @@ impl Walk<'_> {
         let focus = self.has_focus(e);
         // A menu inside the menu bar is the item's own list: shown as the item's children.
         let fold = at.tree_depth > 0
-            && (folds(e, at.parent_el, &at.parent_label, focus, at.in_menu_bar)
+            && (folds(e, at.parent_el, at.parent_label, focus, at.in_menu_bar)
                 || (at.in_menu_bar && e.role == "menu" && e.name.is_empty()));
-        let label = if e.name.trim().is_empty() && is_static_text(&e.role) {
-            e.value.trim().to_string()
-        } else {
-            e.name.trim().to_string()
-        };
         let clip = match e.role.as_str() {
             "scroll_area" => narrow(at.clip, e.frame),
             "menu" => None,
@@ -527,10 +577,15 @@ impl Walk<'_> {
             parent_el: Some(e),
             in_menu_bar: menu_bar,
             clip,
-            ..at.clone()
+            ..*at
         };
         let mut line_at = None;
         if !fold {
+            let label = if e.name.trim().is_empty() && is_static_text(&e.role) {
+                e.value.trim()
+            } else {
+                e.name.trim()
+            };
             let id = own_id.unwrap_or(0);
             let value = if is_static_text(&e.role) && e.name.trim().is_empty() {
                 String::new()
@@ -543,7 +598,7 @@ impl Walk<'_> {
                 parent: at.parent,
                 tree_parent: at.tree_parent,
                 role: e.role.clone(),
-                label: label.clone(),
+                label: label.to_string(),
                 value,
                 identifier: if shows_identifier(&e.identifier) {
                     e.identifier.clone()
@@ -599,6 +654,97 @@ impl Walk<'_> {
     }
 }
 
+fn write_role(out: &mut String, role: &str) {
+    if !role.contains('_') {
+        out.push_str(role);
+        return;
+    }
+    for ch in role.chars() {
+        out.push(if ch == '_' { ' ' } else { ch });
+    }
+}
+
+fn write_out_of_view(out: &mut String, n: &[usize; 4]) -> bool {
+    let mut first = true;
+    for (side, &count) in ["above", "below", "left", "right"].iter().zip(n) {
+        if count == 0 {
+            continue;
+        }
+        if first {
+            out.push_str("out of view: ");
+            first = false;
+        } else {
+            out.push_str(", ");
+        }
+        let _ = write!(out, "{count} {side}");
+    }
+    !first
+}
+
+fn write_line_text_with(out: &mut String, l: &Line, opts: &Options, value: Option<&str>) {
+    write_role(out, &l.role);
+    if !l.label.is_empty() {
+        out.push(' ');
+        write_quoted_clipped(out, &l.label, NAME_MAX);
+    }
+    if let Some(v) = value {
+        out.push_str(" = ");
+        out.push_str(v);
+    } else if !l.value.is_empty() {
+        out.push_str(" = ");
+        write_value_text(out, &l.role, &l.value, opts.value_max);
+    }
+    if !l.identifier.is_empty() {
+        out.push_str(" id=");
+        out.push_str(&l.identifier);
+    }
+    if !l.shortcut.is_empty() {
+        out.push(' ');
+        out.push_str(&l.shortcut);
+    }
+    if l.checked {
+        out.push_str(" checked");
+    }
+    if l.selected {
+        out.push_str(" selected");
+    }
+    if l.focused {
+        out.push_str(" focused");
+    }
+    if l.disabled {
+        out.push_str(" disabled");
+    }
+    if !l.actions.is_empty() {
+        out.push_str(" actions: ");
+        for (i, a) in l.actions.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            out.push_str(a);
+        }
+    }
+    if l.out_of_view != [0; 4] {
+        out.push_str(" (");
+        write_out_of_view(out, &l.out_of_view);
+        out.push(')');
+    }
+    if l.role == super::ids::MENU_BAR && !opts.menus {
+        out.push_str(" (click a menu's id to list its items)");
+    }
+    if opts.frames
+        && let Some(f) = l.frame
+    {
+        let _ = write!(
+            out,
+            " @{},{} {}x{}",
+            f.x.round(),
+            f.y.round(),
+            f.width.round(),
+            f.height.round()
+        );
+    }
+}
+
 /// One line's text, without its id and indentation.
 pub fn line_text(l: &Line, opts: &Options) -> String {
     line_text_with(l, opts, None)
@@ -606,78 +752,26 @@ pub fn line_text(l: &Line, opts: &Options) -> String {
 
 /// [`line_text`] with the value shown as `value` (a diff's cut around a change).
 pub fn line_text_with(l: &Line, opts: &Options, value: Option<String>) -> String {
-    let mut s = l.role.replace('_', " ");
-    if !l.label.is_empty() {
-        s.push(' ');
-        s.push_str(&quote(&clip(&l.label, NAME_MAX)));
-    }
-    if let Some(v) = value {
-        s.push_str(" = ");
-        s.push_str(&v);
-    } else if !l.value.is_empty() {
-        s.push_str(" = ");
-        s.push_str(&value_text(&l.role, &l.value, opts.value_max));
-    }
-    if !l.identifier.is_empty() {
-        s.push_str(" id=");
-        s.push_str(&l.identifier);
-    }
-    if !l.shortcut.is_empty() {
-        s.push(' ');
-        s.push_str(&l.shortcut);
-    }
-    if l.checked {
-        s.push_str(" checked");
-    }
-    if l.selected {
-        s.push_str(" selected");
-    }
-    if l.focused {
-        s.push_str(" focused");
-    }
-    if l.disabled {
-        s.push_str(" disabled");
-    }
-    if !l.actions.is_empty() {
-        s.push_str(" actions: ");
-        s.push_str(&l.actions.join(", "));
-    }
-    if let Some(v) = out_of_view_text(&l.out_of_view) {
-        s.push_str(" (");
-        s.push_str(&v);
-        s.push(')');
-    }
-    if l.role == super::ids::MENU_BAR && !opts.menus {
-        s.push_str(" (click a menu's id to list its items)");
-    }
-    if opts.frames
-        && let Some(f) = l.frame
-    {
-        s.push_str(&format!(
-            " @{},{} {}x{}",
-            f.x.round(),
-            f.y.round(),
-            f.width.round(),
-            f.height.round()
-        ));
-    }
+    let mut s = String::with_capacity(l.role.len() + l.label.len().min(NAME_MAX) + 24);
+    write_line_text_with(&mut s, l, opts, value.as_deref());
     s
 }
 
 /// `out of view: 3 above, 176 below`, or None when everything shows.
 pub fn out_of_view_text(n: &[usize; 4]) -> Option<String> {
-    let parts: Vec<String> = ["above", "below", "left", "right"]
-        .iter()
-        .zip(n)
-        .filter(|(_, n)| **n > 0)
-        .map(|(side, n)| format!("{n} {side}"))
-        .collect();
-    (!parts.is_empty()).then(|| format!("out of view: {}", parts.join(", ")))
+    if *n == [0; 4] {
+        return None;
+    }
+    let mut out = String::with_capacity(32);
+    write_out_of_view(&mut out, n).then_some(out)
 }
 
 /// `[12] button "Save"`.
 pub fn line(l: &Line, opts: &Options) -> String {
-    format!("[{}] {}", l.id, line_text(l, opts))
+    let mut s = String::with_capacity(l.role.len() + l.label.len().min(NAME_MAX) + 32);
+    let _ = write!(s, "[{}] ", l.id);
+    write_line_text_with(&mut s, l, opts, None);
+    s
 }
 
 /// The items under `parent` (a menu bar item, or a menu an action opened),
@@ -691,7 +785,7 @@ pub fn build_items(parent: &Element, opts: &Options) -> Outline {
         tree_parent: id,
         parent: id,
         parent_el: Some(parent),
-        parent_label: parent.name.trim().to_string(),
+        parent_label: parent.name.trim(),
         in_menu_bar: true,
         ..Place::default()
     };
@@ -704,7 +798,7 @@ pub fn build_items(parent: &Element, opts: &Options) -> Outline {
 
 /// The lines, indented, one per row.
 pub fn render_lines(o: &Outline, opts: &Options) -> String {
-    let mut s = String::new();
+    let mut s = String::with_capacity(o.lines.len().saturating_mul(48));
     for (i, l) in o.lines.iter().enumerate() {
         if i > 0 {
             s.push('\n');
@@ -712,7 +806,8 @@ pub fn render_lines(o: &Outline, opts: &Options) -> String {
         for _ in 0..l.depth {
             s.push_str("  ");
         }
-        s.push_str(&line(l, opts));
+        let _ = write!(s, "[{}] ", l.id);
+        write_line_text_with(&mut s, l, opts, None);
     }
     s
 }
@@ -740,8 +835,13 @@ pub fn focus_line(o: &Outline) -> String {
 
 /// `text field "To"`.
 pub fn short(l: &Line) -> String {
-    let role = l.role.replace('_', " ");
-    if l.label.is_empty() { role } else { format!("{role} {}", quote(&clip(&l.label, 60))) }
+    let mut out = String::with_capacity(l.role.len() + l.label.len().min(60) + 4);
+    write_role(&mut out, &l.role);
+    if !l.label.is_empty() {
+        out.push(' ');
+        write_quoted_clipped(&mut out, &l.label, 60);
+    }
+    out
 }
 
 /// A menu item's shortcut as press_key takes it, from AXMenuItemCmdChar and
@@ -751,39 +851,47 @@ pub fn short(l: &Line) -> String {
 pub fn menu_shortcut(cmd_char: &str, modifiers: i64) -> String {
     let mut chars = cmd_char.chars();
     let (Some(c), None) = (chars.next(), chars.next()) else { return String::new() };
-    let key = match c {
-        '\r' | '\u{3}' => "Return".to_string(),
-        '\t' => "Tab".to_string(),
-        ' ' => "Space".to_string(),
-        '\u{1b}' => "Escape".to_string(),
-        '\u{8}' | '\u{7f}' => "Backspace".to_string(),
-        '\u{F728}' => "Delete".to_string(),
-        '\u{F700}' => "Up".to_string(),
-        '\u{F701}' => "Down".to_string(),
-        '\u{F702}' => "Left".to_string(),
-        '\u{F703}' => "Right".to_string(),
-        '\u{F729}' => "Home".to_string(),
-        '\u{F72B}' => "End".to_string(),
-        '\u{F72C}' => "PageUp".to_string(),
-        '\u{F72D}' => "PageDown".to_string(),
-        '+' => "plus".to_string(),
-        c if ('\u{F704}'..='\u{F71B}').contains(&c) => format!("F{}", c as u32 - 0xF704 + 1),
-        c if c.is_ascii_graphic() => c.to_ascii_lowercase().to_string(),
-        _ => return String::new(),
+    let named = match c {
+        '\r' | '\u{3}' => Some("Return"),
+        '\t' => Some("Tab"),
+        ' ' => Some("Space"),
+        '\u{1b}' => Some("Escape"),
+        '\u{8}' | '\u{7f}' => Some("Backspace"),
+        '\u{F728}' => Some("Delete"),
+        '\u{F700}' => Some("Up"),
+        '\u{F701}' => Some("Down"),
+        '\u{F702}' => Some("Left"),
+        '\u{F703}' => Some("Right"),
+        '\u{F729}' => Some("Home"),
+        '\u{F72B}' => Some("End"),
+        '\u{F72C}' => Some("PageUp"),
+        '\u{F72D}' => Some("PageDown"),
+        '+' => Some("plus"),
+        _ => None,
     };
-    let mut parts: Vec<&str> = Vec::new();
+    let is_fn = ('\u{F704}'..='\u{F71B}').contains(&c);
+    if named.is_none() && !is_fn && !c.is_ascii_graphic() {
+        return String::new();
+    }
+    let mut out = String::with_capacity(28);
     if modifiers & 8 == 0 {
-        parts.push("cmd");
+        out.push_str("cmd+");
     }
     if modifiers & 4 != 0 {
-        parts.push("ctrl");
+        out.push_str("ctrl+");
     }
     if modifiers & 2 != 0 {
-        parts.push("alt");
+        out.push_str("alt+");
     }
     if modifiers & 1 != 0 {
-        parts.push("shift");
+        out.push_str("shift+");
     }
-    parts.push(&key);
-    parts.join("+")
+    if let Some(name) = named {
+        out.push_str(name);
+    } else if is_fn {
+        let _ = write!(out, "F{}", c as u32 - 0xF704 + 1);
+    } else {
+        out.push(c.to_ascii_lowercase());
+    }
+    out
 }

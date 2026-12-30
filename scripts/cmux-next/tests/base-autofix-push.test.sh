@@ -700,6 +700,40 @@ for input in "$ir" cmux-tui/spec/sdk-schema.json cmux-next-ios/rust/crates/cmux-
   [[ "$(remote_show "$phone")" == stale ]] || fail "the phone contract was written from a stale $input"
 done
 
+# The cargo repairs' files wait only for their own inputs, not for any commit under cmux-tui (run 51859240125).
+setup_cargo_file() { # <path>
+  setup
+  (cd "$tmp/lane" && git pull -q --ff-only origin feat && mkdir -p "$(dirname "$1")" && echo stale > "$1" && git add -A \
+    && git commit -q -m "lane: $1" && git push -q origin feat)
+  (cd "$tmp/bot" && git fetch --no-recurse-submodules -q origin feat && git reset -q --hard FETCH_HEAD)
+  base="$(git -C "$tmp/bot" rev-parse HEAD)"
+  (cd "$tmp/bot" && echo repaired > "$1" && git commit -q -am "chore(next): base autofix at ${base:0:12}")
+}
+while read -r made input; do
+  setup_cargo_file "$made"
+  lane_push cmux-tui/crates/cmux-tui-core/src/lib.rs '// not an input of this file'
+  run > "$tmp/out" 2>&1 || fail "$made did not land past an unrelated cmux-tui commit: $(cat "$tmp/out")"
+  [[ "$(remote_show "$made")" == repaired ]] || fail "$made was held by a cmux-tui commit outside its inputs"
+  setup_cargo_file "$made"
+  lane_push "$input" changed
+  if run > "$tmp/out" 2>&1; then fail "$made landed after its input $input changed"; fi
+  [[ "$(remote_show "$made")" == stale ]] || fail "$made was written from a stale $input"
+done <<'FILES'
+cmux-tui/spec/fixtures/cli-action-requests.json plans/cmux-next/action-surfaces.json
+cmux-tui/spec/fixtures/cli-action-requests.json cmux-tui/crates/cmux-tui/src/cli/args.rs
+cmux-tui/spec/fixtures/cli-action-requests.json cmux-tui/crates/cmux-tui/src/cli.rs
+cmux-tui/spec/fixtures/cli-action-requests.json cmux-tui/crates/cmux-tui-core/src/resource/selector.rs
+cmux-tui/spec/fixtures/cli-action-requests.json cmux-tui/crates/cmux-config/src/language.rs
+cmux-tui/spec/fixtures/cli-action-requests.json cmux-tui/crates/cmux-apps/src/cli.rs
+cmux-tui/spec/fixtures/cli-action-requests.json cmux-tui/Cargo.lock
+cmux-tui/crates/acpmux/spec/acpmux-abi.surface.json cmux-tui/crates/acpmux/src/protocol/mod.rs
+cmux-tui/crates/acpmux/spec/acpmux-abi.surface.json cmux-tui/crates/cmux-wallpaper-signature/src/lib.rs
+cmux-tui/spec/wire/acpmux.json cmux-tui/crates/acpmux-core/src/hub.rs
+cmux-tui/spec/wire/acpmux.json cmux-tui/Cargo.toml
+cmux-tui/spec/wire/acpmux.json cmux-tui/crates/acpmux/src/protocol/mod.rs
+cmux-tui/spec/wire/relay-frame.json cmux-tui/crates/cmux-transport/src/lib.rs
+FILES
+
 # A held Cargo lock is made again on the moved tip, never left stale there: #67155 moved cmux-rd-host and left
 # cmux-tui/Cargo.lock stale; run 46267761313 fixed it, every base push in the next half hour moved a manifest,
 # the lock was held, and swift_parity --locked on the tip's stale lock refused the whole repair. The fake

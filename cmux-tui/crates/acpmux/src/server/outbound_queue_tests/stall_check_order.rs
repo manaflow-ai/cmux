@@ -64,7 +64,7 @@ async fn records_ahead_of_the_answer(in_order: Option<bool>) -> usize {
     )
     .await
     .unwrap();
-    let first = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap();
+    let first = crate::timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap();
     assert!(first.contains("\"id\":0"), "{first}");
     let conn = conn_named(&name).await;
 
@@ -90,7 +90,7 @@ async fn records_ahead_of_the_answer(in_order: Option<bool>) -> usize {
 
     let mut ahead = 0;
     loop {
-        let line = tokio::time::timeout(Duration::from_secs(30), rx.recv())
+        let line = crate::timeout(Duration::from_secs(30), rx.recv())
             .await
             .expect("the records and the answer keep coming")
             .expect("the connection stays open");

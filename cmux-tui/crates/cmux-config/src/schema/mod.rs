@@ -24,7 +24,7 @@ use serde_json::value::RawValue;
 
 pub use accepts::{Accepted, accepts, aliased, effective_value, is_hex_color, is_search_template};
 pub use aliases::{choice_alias, choice_aliases};
-pub use app_id::MANIFEST_SCHEMA as APP_MANIFEST_SCHEMA;
+pub use app_id::manifest_schema as app_manifest_schema;
 pub use backdrop::normalize_backdrop;
 pub use backdrop::{
     RECENTS_CAP, is_location as is_backdrop_location, is_memory as is_backdrop_memory,
@@ -386,8 +386,15 @@ impl RowsHash {
 
     fn finish(mut self) -> String {
         use sha2::Digest;
+        const HEX: &[u8; 16] = b"0123456789abcdef";
         self.0.update(b"]");
-        self.0.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+        let digest = self.0.finalize();
+        let mut out = String::with_capacity(digest.len().saturating_mul(2));
+        for &byte in &digest {
+            out.push(char::from(HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0')));
+            out.push(char::from(HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0')));
+        }
+        out
     }
 }
 
@@ -397,8 +404,18 @@ impl Schema {
         static SCHEMA: OnceLock<Schema> = OnceLock::new();
         SCHEMA.get_or_init(|| {
             let parsed = Schema::parse_embedded(EMBEDDED.inflate());
-            // crash-allow: the schema is compiled in; the behavior tests parse it on every run.
-            let schema = parsed.expect("the embedded settings schema parses");
+            let schema = parsed.unwrap_or_else(|error| {
+                eprintln!("cmux-config: embedded settings schema failed to parse: {error}");
+                Schema {
+                    version: 0,
+                    schema_hash: String::new(),
+                    sections: Vec::new(),
+                    rows: Vec::new(),
+                    by_key: HashMap::new(),
+                    by_path: HashMap::new(),
+                    build_defaults: std::collections::BTreeMap::new(),
+                }
+            });
             // The build's defaults the app named (`CMUX_NEXT_SETTINGS_BUILD_DEFAULTS`, build_defaults.rs).
             let defaults = std::env::var(BUILD_DEFAULTS_ENV).ok();
             schema.with_build_defaults(&build_defaults_from(defaults.as_deref()))
@@ -490,12 +507,12 @@ impl Schema {
 
     /// The row with dotted key `key`.
     pub fn row(&self, key: &str) -> Option<&Row> {
-        self.by_key.get(key).map(|index| &self.rows[*index])
+        self.by_key.get(key).and_then(|&index| self.rows.get(index))
     }
 
     /// The row at key path `path`.
     pub fn row_at(&self, path: &[String]) -> Option<&Row> {
-        self.by_path.get(path).map(|index| &self.rows[*index])
+        self.by_path.get(path).and_then(|&index| self.rows.get(index))
     }
 
     /// Rows of one section, in schema order (every row for `None`).

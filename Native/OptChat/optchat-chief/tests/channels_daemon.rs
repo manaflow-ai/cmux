@@ -18,7 +18,7 @@
 //! Run: `CMUX_TUI_BIN=<cmux-tui target>/debug/cmux-tui cargo test --test
 //! channels_daemon -- --ignored`.
 
-mod common;
+use crate::common;
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;

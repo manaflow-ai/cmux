@@ -424,9 +424,39 @@ impl StderrTail {
 
     /// True when the tail so far holds `words`, compared case-insensitively.
     fn said(&self, words: &str) -> bool {
-        let bytes: Vec<u8> =
-            self.bytes.lock().unwrap_or_else(PoisonError::into_inner).iter().copied().collect();
-        String::from_utf8_lossy(&bytes).to_ascii_lowercase().contains(&words.to_ascii_lowercase())
+        let bytes = self.bytes.lock().unwrap_or_else(PoisonError::into_inner);
+        if words.is_ascii() {
+            let mut stack_needle = [0u8; 64];
+            let heap_needle;
+            let needle: &[u8] = if let Some(slot) = stack_needle.get_mut(..words.len()) {
+                for (dst, src) in slot.iter_mut().zip(words.bytes()) {
+                    *dst = src.to_ascii_lowercase();
+                }
+                slot
+            } else {
+                heap_needle = words.bytes().map(|b| b.to_ascii_lowercase()).collect::<Vec<u8>>();
+                &heap_needle
+            };
+            let (front, back) = bytes.as_slices();
+            if super::contains_ascii_icase(front, needle)
+                || super::contains_ascii_icase(back, needle)
+            {
+                return true;
+            }
+            let overlap = needle.len().saturating_sub(1);
+            if overlap == 0 || front.is_empty() || back.is_empty() {
+                return false;
+            }
+            let front_tail = front.get(front.len().saturating_sub(overlap)..).unwrap_or(front);
+            let back_head = back.get(..back.len().min(overlap)).unwrap_or(back);
+            let mut seam = Vec::with_capacity(front_tail.len() + back_head.len());
+            seam.extend_from_slice(front_tail);
+            seam.extend_from_slice(back_head);
+            return super::contains_ascii_icase(&seam, needle);
+        }
+        let copied: Vec<u8> = bytes.iter().copied().collect();
+        drop(bytes);
+        String::from_utf8_lossy(&copied).to_ascii_lowercase().contains(&words.to_ascii_lowercase())
     }
 
     fn keep(&self, read: &[u8]) {
@@ -440,7 +470,7 @@ impl StderrTail {
     /// passed: `None` when ssh said nothing.
     async fn settled(&self) -> Option<String> {
         let mut done = self.done.subscribe();
-        let _ = tokio::time::timeout(STDERR_SETTLE, done.wait_for(|done| *done)).await;
+        let _ = crate::timeout(STDERR_SETTLE, done.wait_for(|done| *done)).await;
         let bytes: Vec<u8> =
             self.bytes.lock().unwrap_or_else(PoisonError::into_inner).iter().copied().collect();
         let line = one_line(&String::from_utf8_lossy(&bytes));
@@ -528,7 +558,7 @@ impl SshProcessLink {
         let child = child.as_mut()?;
         let status = match child.try_wait() {
             Ok(Some(status)) => status,
-            Ok(None) => tokio::time::timeout(STDERR_SETTLE, child.wait()).await.ok()?.ok()?,
+            Ok(None) => crate::timeout(STDERR_SETTLE, child.wait()).await.ok()?.ok()?,
             Err(_) => return None,
         };
         exit_words(status)
@@ -602,10 +632,8 @@ impl FrameLink for SshProcessLink {
     async fn close(&self) -> Result<(), LinkError> {
         let _ = self.inner.close().await;
         if let Some(mut child) = self.child.lock().await.take() {
-            let exited = matches!(
-                tokio::time::timeout(SSH_GRACEFUL_CLOSE_TIMEOUT, child.wait()).await,
-                Ok(Ok(_))
-            );
+            let exited =
+                matches!(crate::timeout(SSH_GRACEFUL_CLOSE_TIMEOUT, child.wait()).await, Ok(Ok(_)));
             if !exited {
                 let _ = child.kill().await;
                 let _ = child.wait().await;

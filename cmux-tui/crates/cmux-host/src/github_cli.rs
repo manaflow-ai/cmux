@@ -825,8 +825,7 @@ fn url_arg_ok(arg: &str) -> bool {
 /// a host (a port, a dot that is not a `./..` path step, brackets), or any
 /// mention of `.ghe.com`, the tenancy hosts gh also sends GH_TOKEN to.
 fn other_host_repo(arg: &str) -> bool {
-    let lower = arg.to_ascii_lowercase();
-    if lower.contains(".ghe.com") || lower.contains("ghe.com:") {
+    if crate::mentions_ghe_host(arg) {
         return true;
     }
     if arg.contains("://") {
@@ -934,7 +933,7 @@ fn gh_api_reads(args: &[String]) -> bool {
         let field = (arg.starts_with("-f") || arg.starts_with("-F"))
             || ["--field", "--raw-field", "--input"]
                 .iter()
-                .any(|f| arg == f || arg.starts_with(&format!("{f}=")));
+                .any(|f| arg == f || arg.strip_prefix(f).is_some_and(|r| r.starts_with('=')));
         if field {
             return false;
         }

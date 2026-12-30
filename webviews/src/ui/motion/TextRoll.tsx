@@ -21,8 +21,10 @@
 import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { entranceAllowed } from "../../agent-session/shared/pageReveal";
 import { experimentArm } from "../../experiments/experiment";
+import { isPageHidden, onPageVisibilityChange } from "../visibleInterval";
 import { onAnimationDone } from "./animationDone";
 import { motionMode } from "./motionMode";
+import { motionToken, motionTokens } from "./motionTokens";
 import { textRollLook } from "./textRoll.experiment";
 import "./motion.css";
 
@@ -46,7 +48,8 @@ function applyLook(doc: Document): void {
 
 /// How a change on `node` may move now.
 function textRollMode(node: HTMLElement): TextRollMode {
-  if (typeof node.animate !== "function" || !entranceAllowed(node.ownerDocument)) return "none";
+  const doc = node.ownerDocument;
+  if (isPageHidden(doc) || typeof node.animate !== "function" || !entranceAllowed(doc)) return "none";
   const mode = motionMode(node.ownerDocument, node);
   if (mode === "none") return "none";
   // Inside the transcript only a label in view moves (transcript-animation-rules.md rule 1).
@@ -127,7 +130,8 @@ export function TextRoll({
     const from = widthFrom.current;
     widthFrom.current = undefined;
     const node = cell.current;
-    if (from === undefined || !node || typeof node.animate !== "function") return undefined;
+    const doc = node?.ownerDocument;
+    if (from === undefined || !node || isPageHidden(doc) || typeof node.animate !== "function") return undefined;
     // The new words' own width, not their span's: both spans fill one grid cell, which the leaving
     // words still hold wide. A range over the text measures the words alone.
     const incoming = node.querySelector<HTMLElement>(`:scope > .${TEXT_ROLL}__in`);
@@ -137,13 +141,32 @@ export function TextRoll({
     const words = range.getBoundingClientRect?.().width;
     const to = words ? Math.ceil(words) : incoming.scrollWidth;
     if (Math.abs(to - from) < 1) return undefined;
-    const style = node.ownerDocument.defaultView?.getComputedStyle(node);
-    const duration = msOf(style?.getPropertyValue("--ui-text-roll-ms") ?? "") ?? 180;
+    const [durationRaw, easingRaw] = motionTokens(node, ["--ui-text-roll-ms", "--ui-text-roll-ease"], doc);
+    const duration = msOf(durationRaw) ?? 180;
     if (duration <= 0) return undefined;
-    const easing = style?.getPropertyValue("--ui-text-roll-ease").trim() || "ease-out";
+    const easing = easingRaw || "ease-out";
     const width = node.animate([{ width: `${from}px` }, { width: `${to}px` }], { duration, easing });
     width.id = TEXT_ROLL_WIDTH;
-    return () => width.cancel();
+    let stopVisibility: (() => void) | undefined;
+    const clearVisibility = () => {
+      stopVisibility?.();
+      stopVisibility = undefined;
+    };
+    if (typeof doc?.addEventListener === "function") {
+      stopVisibility = onPageVisibilityChange((hidden) => {
+        if (!hidden) return;
+        clearVisibility();
+        width.cancel();
+      }, doc);
+    }
+    width.onfinish = clearVisibility;
+    width.oncancel = clearVisibility;
+    return () => {
+      clearVisibility();
+      width.onfinish = null;
+      width.oncancel = null;
+      width.cancel();
+    };
   }, [n]);
   // A roll whose animations never started lands at once: a cell under `display: none` (a folded
   // tray), or one whose styles set no roll. A page without motion.css's styles (no roll clock on the
@@ -151,8 +174,8 @@ export function TextRoll({
   useLayoutEffect(() => {
     const node = cell.current;
     if (!node || shown.entering === undefined || typeof node.getAnimations !== "function") return;
-    const clock = node.ownerDocument.defaultView?.getComputedStyle(node).getPropertyValue("--ui-text-roll-ms");
-    if (!clock?.trim()) return;
+    const clock = motionToken(node, "--ui-text-roll-ms", node.ownerDocument);
+    if (!clock) return;
     if (node.getAnimations({ subtree: true }).some((animation) => animation.id !== TEXT_ROLL_WIDTH)) return;
     setState((now) => (now.n === n ? { ...now, previous: undefined, entering: undefined } : now));
   }, [n]);
@@ -160,6 +183,20 @@ export function TextRoll({
     setState((now) => (now.n !== n ? now : { ...now, [part]: undefined }));
   const named = (part: string) => (name ? `${TEXT_ROLL}__${part} ${name}__${part}` : `${TEXT_ROLL}__${part}`);
   const rolling = shown.entering !== undefined;
+  const activeRoll = rolling || shown.previous !== undefined;
+  useLayoutEffect(() => {
+    if (!activeRoll) return undefined;
+    const doc = cell.current?.ownerDocument;
+    if (!doc || typeof doc.addEventListener !== "function") return undefined;
+    if (isPageHidden(doc)) {
+      setState((now) => (now.n === n ? { turn: now.turn, n: now.n } : now));
+      return undefined;
+    }
+    return onPageVisibilityChange((hidden) => {
+      if (!hidden) return;
+      setState((now) => (now.n === n ? { turn: now.turn, n: now.n } : now));
+    }, doc);
+  }, [activeRoll, n]);
   return (
     <span
       ref={cell}

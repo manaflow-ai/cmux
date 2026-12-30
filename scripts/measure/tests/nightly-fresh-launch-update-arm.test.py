@@ -145,6 +145,25 @@ class SettleLoad(unittest.TestCase):
     def test_a_load_that_stays_high_ends_the_wait_at_its_bound(self):
         self.assertEqual(self.settle([60.0]), {"waited_s": M.SETTLE_MAX_S, "load1": 60.0, "settled": False})
 
+    def test_zero_budget_samples_load_once_without_sleeping(self):
+        slept = []
+        got = M.settle_load(max_s=0.0, load1=lambda: 19.23, clock=lambda: 100.0, sleep=slept.append)
+        self.assertEqual(got, {"waited_s": 0.0, "load1": 19.23, "settled": False})
+        self.assertEqual(slept, [])
+        idle = M.settle_load(max_s=0.0, load1=lambda: 2.5, clock=lambda: 100.0, sleep=slept.append)
+        self.assertEqual(idle, {"waited_s": 0.0, "load1": 2.5, "settled": True})
+        self.assertEqual(slept, [])
+
+    def test_settle_max_seconds_skips_wait_on_shared_ci_steps(self):
+        for cls in ("", "exclusive", "isolated", "EXCLUSIVE"):
+            self.assertEqual(M.settle_max_seconds(cls), M.SETTLE_MAX_S)
+        for cls in ("light", "heavy", "shared"):
+            self.assertEqual(M.settle_max_seconds(cls), 0.0)
+        with mock.patch.dict(os.environ, {"CMUX_CI_STEP_CLASS": "light"}):
+            self.assertEqual(M.settle_max_seconds(), 0.0)
+        with mock.patch.dict(os.environ, {"CMUX_CI_STEP_CLASS": "exclusive"}):
+            self.assertEqual(M.settle_max_seconds(), M.SETTLE_MAX_S)
+
 
 class Rusage(unittest.TestCase):
     """The update arm's launch row carries the app's proc_pid_rusage counters at Home (the proxy NOW row reads
@@ -202,6 +221,16 @@ class PageWait(unittest.TestCase):
     def test_a_reveal_deadline_ends_it_too(self):
         self.assertTrue(M.page_shown({"reveal.home.by_deadline": 4000.0}))
         self.assertFalse(M.page_shown({"first_window_frame_committed": 624.6, "reveal.home": 700.0}))
+
+    def test_agent_pane_paint_marks_end_the_page_wait(self):
+        self.assertTrue(M.page_shown({"agent_pane.newtab_painted": 1762.6}))
+        self.assertTrue(M.page_shown({"agent_pane.painted": 1500.0}))
+        os.write(self.write, b"chat_page.painted 1585.3\nagent_pane.newtab_painted 1762.6\n")
+        os.close(self.write)
+        started = __import__("time").monotonic()
+        M.wait_for_page(self.smoke(), self.Alive(), self.read, self.marks, timeout=5)
+        self.assertLess(__import__("time").monotonic() - started, 2.0)
+        self.assertIn("agent_pane.newtab_painted", self.smoke().read_marks(self.marks))
 
     def test_gives_up_at_its_timeout_without_a_page(self):
         os.write(self.write, b"reveal.pane 883.3\n")

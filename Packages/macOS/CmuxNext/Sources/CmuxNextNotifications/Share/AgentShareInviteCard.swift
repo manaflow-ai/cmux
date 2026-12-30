@@ -1,6 +1,6 @@
 package import AppKit
 import CmuxNextCompat
-package import CmuxNextDaemonService
+package import CmuxNextDaemon
 import CmuxNextDesign
 import Observation
 
@@ -19,7 +19,7 @@ package final class AgentShareInviteCard: NSView, NSTextFieldDelegate {
     static let listHeight: CGFloat = 4 * AgentShareInviteRowView.height
 
     package var onClose: (() -> Void)?
-    let model: AgentShareInviteSheetModel
+    let model: any AgentShareInviteSheetModeling
     /// The header's x (the App's `actionClose` icon).
     private let closeImage: NSImage
     let field = ThemedTextField(string: "")
@@ -33,13 +33,15 @@ package final class AgentShareInviteCard: NSView, NSTextFieldDelegate {
     let linkLabel = ThemedLabel(labelWithString: "")
     let copyButton: CmuxDialogButtonView
     let linkRow = NSStackView()
-    private var shownRows: [AgentShareInviteSheetModel.Row] = []
+    private var shownRows: [AgentShareInviteRow] = []
     private var shownRemoving: Set<String> = []
+    internal private(set) var statusWriteCount = 0
+    internal private(set) var linkStateWriteCount = 0
     /// Bumped each time the card joins or leaves a window: a change callback from an older chain
     /// ends there, so one chain follows the model while the card shows and none after it closes.
     private var generation = 0
 
-    package init(model: AgentShareInviteSheetModel, closeImage: NSImage) {
+    package init(model: any AgentShareInviteSheetModeling, closeImage: NSImage) {
         self.model = model
         self.closeImage = closeImage
         inviteButton = CmuxDialogButtonView(standalone: CmuxDialogButton(id: "invite", title: model.inviteTitle, role: .default),
@@ -121,22 +123,35 @@ package final class AgentShareInviteCard: NSView, NSTextFieldDelegate {
     /// the status line and the rows (rebuilt only when they or a running Remove changed).
     func update() {
         if field.stringValue != model.account { field.stringValue = model.account }
-        rolePopup.itemArray.first { $0.representedObject as? String == "drive" }?.isHidden =
-            model.account.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hideDrive = model.account.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if let driveItem = rolePopup.itemArray.first(where: { $0.representedObject as? String == "drive" }), driveItem.isHidden != hideDrive {
+            driveItem.isHidden = hideDrive
+        }
         if let item = rolePopup.itemArray.first(where: { $0.representedObject as? String == model.role }), rolePopup.selectedItem !== item {
             rolePopup.select(item)
         }
-        inviteButton.isEnabled = model.canInvite
-        status.stringValue = model.status ?? model.roleDetail
-        status.ink = model.status == nil ? .secondary : .danger
-        let link = model.inviteLink
-        if linkLabel.stringValue != (link ?? "") { linkLabel.stringValue = link ?? "" }
-        linkRow.alphaValue = link == nil ? 0 : 1
-        // The row stays laid out with no link (the card keeps its size), so VoiceOver must skip it too.
-        for view in [linkRow, linkLabel, copyButton] as [NSView] where view.isAccessibilityHidden() != (link == nil) {
-            view.setAccessibilityHidden(link == nil)
+        if inviteButton.isEnabled != model.canInvite { inviteButton.isEnabled = model.canInvite }
+        let nextStatus = model.status ?? model.roleDetail
+        let nextInk: ThemeInk = model.status == nil ? .secondary : .danger
+        if status.stringValue != nextStatus || status.ink != nextInk {
+            if status.stringValue != nextStatus { status.stringValue = nextStatus }
+            if status.ink != nextInk { status.ink = nextInk }
+            statusWriteCount += 1
         }
-        copyButton.isEnabled = link != nil
+        let link = model.inviteLink
+        let linkText = link ?? ""
+        let targetAlpha: CGFloat = link == nil ? 0 : 1
+        let hasLink = link != nil
+        if linkLabel.stringValue != linkText || linkRow.alphaValue != targetAlpha || copyButton.isEnabled != hasLink {
+            if linkLabel.stringValue != linkText { linkLabel.stringValue = linkText }
+            if linkRow.alphaValue != targetAlpha { linkRow.alphaValue = targetAlpha }
+            if copyButton.isEnabled != hasLink { copyButton.isEnabled = hasLink }
+            linkStateWriteCount += 1
+        }
+        // The row stays laid out with no link (the card keeps its size), so VoiceOver must skip it too.
+        for view in [linkRow, linkLabel, copyButton] as [NSView] where view.isAccessibilityHidden() != !hasLink {
+            view.setAccessibilityHidden(!hasLink)
+        }
         let copyTitle = model.copied ? model.copiedTitle : model.copyLinkTitle
         if copyButton.button.title != copyTitle { copyButton.retitle(copyTitle) }
         let rows = model.rows
@@ -148,7 +163,8 @@ package final class AgentShareInviteCard: NSView, NSTextFieldDelegate {
             rowStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        empty.isHidden = !rows.isEmpty
+        let hideEmpty = !rows.isEmpty
+        if empty.isHidden != hideEmpty { empty.isHidden = hideEmpty }
         let sheet = self.model
         for row in rows {
             let view = AgentShareInviteRowView(account: row.account, detail: sheet.rowDetail(row), removeTitle: sheet.removeTitle,
@@ -253,7 +269,7 @@ package final class AgentShareInviteCard: NSView, NSTextFieldDelegate {
         stack.addArrangedSubview(status)
         status.widthAnchor.constraint(equalToConstant: inner).isActive = true
         // Two lines of room always, so a refusal never pushes the list down.
-        status.heightAnchor.constraint(equalToConstant: ceil(NSLayoutManager().defaultLineHeight(for: Typography.caption)) * 2).isActive = true
+        status.heightAnchor.constraint(equalToConstant: ceil(Typography.defaultLineHeight(for: Typography.caption)) * 2).isActive = true
 
         stack.addArrangedSubview(linkView(width: inner))
 

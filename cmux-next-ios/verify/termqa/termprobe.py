@@ -35,17 +35,40 @@ def pct(values, p):
 
 def echo(udid, bundle, since=0.0, out=None):
     path = os.path.join(container(udid, bundle), "Documents/termprobe/echo.jsonl")
-    rows = [json.loads(line) for line in open(path)] if os.path.exists(path) else []
-    ms = [r["ms"] for r in rows if r["t"] >= since]
+    samples = []
+    ms = []
+    try:
+        with open(path) as f:
+            for line in f:
+                r = json.loads(line)
+                if r["t"] >= since:
+                    ms.append(r["ms"])
+                    if out:
+                        samples.append(r)
+    except FileNotFoundError:
+        pass
     summary = {"n": len(ms), "p50": pct(ms, 0.5), "p95": pct(ms, 0.95), "p99": pct(ms, 0.99), "max": max(ms) if ms else None}
     if out:
-        json.dump({"summary": summary, "samples": [r for r in rows if r["t"] >= since]}, open(out, "w"), indent=1)
+        with open(out, "w") as f:
+            json.dump({"summary": summary, "samples": samples}, f, indent=1)
     return summary
+
+
+def _txt_mtimes(docs):
+    out = {}
+    try:
+        with os.scandir(docs) as it:
+            for ent in it:
+                if ent.name.endswith(".txt"):
+                    out[ent.path] = ent.stat().st_mtime
+    except FileNotFoundError:
+        pass
+    return out
 
 
 def export(udid, bundle, outdir):
     docs = os.path.join(container(udid, bundle), "Documents/termprobe")
-    before = {f: os.path.getmtime(f) for f in glob.glob(os.path.join(docs, "*.txt"))}
+    before = _txt_mtimes(docs)
     # Arm the waiter for the app's reply first: the app answers within milliseconds.
     waiter = subprocess.Popen(["xcrun", "simctl", "spawn", udid, "notifyutil", "-1", "dev.cmux.mobile.termprobe.exported"],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -57,33 +80,48 @@ def export(udid, bundle, outdir):
         waiter.kill()
     os.makedirs(outdir, exist_ok=True)
     copied = []
-    for f in glob.glob(os.path.join(docs, "*.txt")):
-        if os.path.getmtime(f) != before.get(f):
+    for f, mtime in _txt_mtimes(docs).items():
+        if mtime != before.get(f):
             shutil.copy(f, outdir)
             copied.append(os.path.basename(f))
     return copied
 
 
 ROW = re.compile(r"#(\d{7}) (.*) crc=([0-9a-f]{8})$")
+_TOTAL_RE = re.compile(r"TOTAL (\d+) ([0-9a-f]{8})")
 
 
 def crc(path):
-    ids, bad, total, rows = [], [], None, []
-    for line in open(path, errors="replace"):
-        line = line.rstrip("\n")
-        m = ROW.search(line)
-        if m:
-            text = line[m.start():m.start(3) - 5]
-            ids.append(int(m.group(1)))
-            rows.append(line[m.start():])
-            if "%08x" % (binascii.crc32(text.encode()) & 0xFFFFFFFF) != m.group(3):
-                bad.append(int(m.group(1)))
-        t = re.search(r"TOTAL (\d+) ([0-9a-f]{8})", line)
-        if t:
-            total = (int(t.group(1)), t.group(2))
-    dup = len(ids) - len(set(ids))
-    lost = sorted(set(range(1, max(ids) + 1)) - set(ids)) if ids else []
-    ordered = ids == sorted(ids)
+    ids, bad, total = [], [], None
+    crc32 = binascii.crc32
+    row_search = ROW.search
+    ids_append = ids.append
+    bad_append = bad.append
+    with open(path, errors="replace") as f:
+        for line in f:
+            line = line.rstrip("\n")
+            m = row_search(line)
+            if m:
+                rid = int(m.group(1))
+                ids_append(rid)
+                text = line[m.start():m.start(3) - 5]
+                if f"{crc32(text.encode()) & 0xFFFFFFFF:08x}" != m.group(3):
+                    bad_append(rid)
+            elif "TOTAL " in line:
+                t = _TOTAL_RE.search(line)
+                if t:
+                    total = (int(t.group(1)), t.group(2))
+    if ids:
+        seen = set(ids)
+        dup = len(ids) - len(seen)
+        max_id = max(seen)
+        if len(seen) == max_id and min(seen) >= 1:
+            lost = []
+        else:
+            lost = [i for i in range(1, max_id + 1) if i not in seen]
+        ordered = ids == sorted(ids)
+    else:
+        dup, lost, ordered = 0, [], True
     return {"rows": len(ids), "first": ids[0] if ids else None, "last": ids[-1] if ids else None,
             "lost": len(lost), "lost_ids": lost[:20], "duplicated": dup, "in_order": ordered,
             "crc_bad": len(bad), "crc_bad_ids": bad[:20], "total": total}

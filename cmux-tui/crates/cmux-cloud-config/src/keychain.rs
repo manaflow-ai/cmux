@@ -38,7 +38,7 @@ impl Item {
 
 /// Whole seconds of `deadline`, rounded up and at least 1, as a person reads it.
 pub fn seconds(deadline: Duration) -> u64 {
-    let whole = deadline.as_secs() + u64::from(deadline.subsec_nanos() > 0);
+    let whole = deadline.as_secs().saturating_add(u64::from(deadline.subsec_nanos() > 0));
     whole.max(1)
 }
 

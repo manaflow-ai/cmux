@@ -1,4 +1,4 @@
-import AppKit
+import AppKit; import CmuxNextCompat
 import CmuxNextAgentCursor
 import CmuxNextAgentCursorVisibility
 import CmuxNextDaemon
@@ -22,7 +22,7 @@ enum DebugAgentCursor {
         return .object(["cursors": cursors(services), "targets": .array(targets.map { target in
             let snapshot = builder.snapshot(forTarget: target)
             let result = AgentCursorVisibilityResolver.resolve(target: target, in: snapshot)
-            let json = (try? JSONEncoder().encode(snapshot)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            let json = (try? JSONCoders.encode(snapshot)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
             return .object([
                 "target": .string(target),
                 "visibility": encode(result),

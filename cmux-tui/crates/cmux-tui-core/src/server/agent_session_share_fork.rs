@@ -18,6 +18,7 @@
 //! The work runs off the host socket's task; its refusal comes back to the socket as
 //! [`relay::Out::Room`].
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::io::Read as _;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -241,7 +242,7 @@ pub(super) fn bundle(
         .into_iter()
         .filter(|record| seq(record).is_some_and(|s| through.is_none_or(|through| s <= through)))
         .collect();
-    records.sort_by_key(|record| seq(record).unwrap_or(0));
+    records.sort_by_key_erased(|record| seq(record).unwrap_or(0));
     records.dedup_by_key(|record| seq(record));
     let through_seq = records.last().and_then(seq).or(through).unwrap_or(0);
     let turn = records
@@ -270,7 +271,7 @@ pub(super) fn bundle(
         }
         body.set("repo", out);
     }
-    let size = serde_json::to_vec(&body).map_or(usize::MAX, |bytes| bytes.len());
+    let size = crate::json_bytes::json_bytes(&body);
     if size > MAX_BUNDLE {
         return Err("share.too_large");
     }

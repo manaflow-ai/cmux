@@ -2,19 +2,22 @@
 
 use std::collections::BTreeMap;
 
+#[cfg(any(test, feature = "protocol-ir"))]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use super::session_changes::*;
 
+#[cfg(any(test, feature = "protocol-ir"))]
 use super::require_all;
 
 /// `acp.session.fork`: a completed-turn, live, or before-prompt fork.
 /// Before-prompt requests require requestId and omit both throughSeq and live.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(deny_unknown_fields)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(deny_unknown_fields))]
 pub struct ForkParams {
     pub session_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -61,7 +64,8 @@ pub struct ForkParams {
 /// session arrives as the peer daemon's own summary plus `peer`, with
 /// `status` `unreachable` while the peer is gone; a peer on an older
 /// acpmux may lack newer fields, so nullable ones are optional here.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSummary {
     pub session_id: String,
@@ -74,24 +78,24 @@ pub struct SessionSummary {
     /// --handle`), absent otherwise (a derived handle is no name a person chose; show `name`).
     /// Its former names and handles are `formerNames` ("Mango (fka claude-sr2-coord-old)").
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub display_name: Option<String>,
     /// The icon it set (`session_icon.rs`), drawn like a harness `iconSpec`; absent draws the
     /// harness mark.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub icon: Option<crate::session_icon::SessionIcon>,
     /// Someone gave `name` (at the start, a fork's or a rename), not the daemon's `HARNESS-N`
     /// default. Absent otherwise, from a session named before it was kept, and from a peer on an
     /// older acpmux.
     // Listed even when false, so every row lists the same keys (`hub/mesh_book.rs` `ROW_KEYS`).
     #[serde(default)]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub name_given: bool,
     /// The names it had before its renames, oldest first: each still names it where no session
     /// has it as its current name. Absent when it was never renamed, and from an older acpmux.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub former_names: Vec<String>,
     pub harness: String,
     pub family: Option<String>,
@@ -102,44 +106,44 @@ pub struct SessionSummary {
     pub status: String,
     /// Effective liveness: `stopping` while a Stop waits for its turn to end, `stuck` after three classified harness failures, else `status`.
     #[serde(default)]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub state: String,
     #[serde(default)]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub stuck_reason: Option<crate::session_liveness::StuckReason>,
     /// Unix milliseconds when the third failure established stuck. Omitted for peers.
     #[serde(default)]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub stuck_since: Option<u64>,
     /// Last classified error, redacted and bounded. Omitted for peers.
     #[serde(default)]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub stuck_error: Option<String>,
     /// A live repeated-tool episode (`hub/loop_detector.rs`), if this turn is looping.
     /// Additive so older clients and peers can omit it.
     #[serde(default)]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub loop_episode: Option<LoopEpisodeSummary>,
     /// Unix milliseconds when its harness first refused a command because the harness's own
     /// sandbox did not start (`hub/harness_sandbox.rs`). Omitted for peers.
     #[serde(default)]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub harness_sandbox_failed: Option<u64>,
     /// Whether its harness refuses commands now for that reason; a completed command or a new
     /// harness process ends it (`hub/harness_sandbox.rs`). Omitted for peers.
     #[serde(default)]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub harness_sandbox_failing: bool,
     /// The refused operation, redacted and bounded; cleared on recovery.
     #[serde(default)]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub harness_sandbox_error: Option<String>,
     pub agent_session_id: Option<String>,
     /// The chat's earlier native ids, oldest first (`SessionMeta::retired_agent_session_ids`):
     /// a Codex chat's earlier roots, which its older records still name, so a client folding
     /// them never reads one as a subagent. Absent when none, and from a peer on an older acpmux.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub retired_agent_session_ids: Vec<String>,
     pub created_at: u64,
     pub updated_at: u64,
@@ -150,7 +154,7 @@ pub struct SessionSummary {
     /// again only when this passes the value it read at. An upper bound after a hard stop.
     /// Absent from a peer on an older acpmux.
     #[serde(default)]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub transcript_seq: u64,
     pub event_count: u64,
     pub turn_count: u64,
@@ -163,7 +167,7 @@ pub struct SessionSummary {
     /// as the summary was built) and from a peer on an older acpmux: a client then falls back to
     /// the family, never reads absence as false.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub forks_any_turn: Option<bool>,
     /// The session whose agent started this one, kept only while that parent
     /// is listed and is a root itself: one level, for lists that fold one level.
@@ -174,34 +178,34 @@ pub struct SessionSummary {
     /// session a person or the app started. Not the fork parent (`parentId`). Absent
     /// from a peer on an older acpmux.
     #[serde(default)]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub parent: Option<String>,
     /// The root of its lineage tree: the first ancestor no agent started; its own
     /// id for a root. Absent from a peer on an older acpmux.
     #[serde(default)]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub root: String,
     /// The parent's tool call that started it, when acpmux could tell.
     #[serde(default)]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub spawn_tool_call_id: Option<String>,
     /// Who created it (`hub/created_by.rs`): `{kind: "person"|"agent"|"script", workspace?,
     /// session?}`, decided by the daemon from the connection, never from a request value.
     /// Null for a fork, a moved-in session and one saved before it existed; absent from a
     /// peer on an older acpmux.
     #[serde(default)]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub created_by: Option<crate::store::CreatedBy>,
     /// A one-shot session purged when the connection that made it closes (`acpmux run
     /// --ephemeral`, `acpmux exec`, a probe; `server/ephemeral.rs`). Background work: a client
     /// never draws it as a sidebar row of its own (`lane.requiresOpen`). Absent when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub ephemeral: bool,
     /// The pull request URLs its `gh pr create` calls printed, oldest first;
     /// absent from a peer on an older acpmux.
     #[serde(default)]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub pull_requests: Vec<String>,
     /// Its taint letters, sorted (RFD 0179 idea 11, `hub/taint.rs`): `A` it ran an admin merge
     /// (`gh pr merge --admin`), `O` it overrode a guard (`GUARD_OVERRIDE=`, `LAND_JUDGE_OVERRIDE=`),
@@ -209,7 +213,7 @@ pub struct SessionSummary {
     /// about it says it ran something unusual; empty, and absent from a peer on an older acpmux,
     /// when it did none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub taint: String,
     /// The session whose agent started this one with its `start_session`
     /// tool (`hub/subsessions.rs`); null for a session a person or client
@@ -228,7 +232,7 @@ pub struct SessionSummary {
     /// `harness`, `generated` and `adopted` are real chat titles. Older peers
     /// may omit this field.
     #[serde(default)]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub title_source: Option<String>,
     pub last_prompt: Option<String>,
     pub preview: Option<String>,
@@ -237,33 +241,33 @@ pub struct SessionSummary {
     /// The plan the person last approved in this chat (`hub/plan_build.rs`), which the pane keeps
     /// in sight while the agent builds it. Absent until one, and from a peer on an older acpmux.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub approved_plan: Option<crate::store::ApprovedPlan>,
     pub queued: u64,
     /// Its composer holds typed text not sent yet (`composerDraft`, non-blank): an app update
     /// that installs when idle (`updates.installWhenIdle`) waits for it. Absent otherwise, and from
     /// a peer on an older acpmux.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub has_draft: bool,
     /// A person pinned it (`_acpmux/pin`), on any of their replicas (`hub/synced.rs`). Absent
     /// otherwise, and from a peer on an older acpmux.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub pinned: bool,
     /// Work runs below it with no turn open: a background subagent, a harness background process,
     /// or a sub-session at work (what keeps the idle pass from ending it, `hub/idle.rs`). An app
     /// update that installs when idle waits for it. Absent otherwise, and from a peer on an older
     /// acpmux.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub working_below: bool,
     /// What the chat costs its machine now, versioned (`v`): `resident` (a harness runs),
     /// `busy` (a turn runs), `hibernatedAt`, and the idle `policy` with this chat's
     /// period (`hub/residency.rs`, `acpmux_list_types::residency`). A cap counts every resident
     /// chat. Absent from a peer on an older acpmux: unknown, not idle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub residency: Option<Value>,
     /// A turn failed: the prompts behind it wait for a client to resume them.
     pub queue_paused: bool,
@@ -271,33 +275,33 @@ pub struct SessionSummary {
     /// (`hub/protected_hold.rs`). `session resume` names it and NOW says why the queue does not
     /// drain. Absent otherwise, and from a peer on an older acpmux.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub person_hold: Option<PersonHold>,
     /// The account's rate limit holds every turn of this chat until this time (Unix ms): what
     /// comes in queues and goes in as one turn at the reset (`hub/rate_hold.rs`). `acpmux ls` shows
     /// "rate-limited until HH:MMZ". Absent otherwise, and from a peer on an older acpmux.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub rate_limited_until: Option<u64>,
     /// Since when (Unix ms) this chat is parked on the rate limit: six turns in a row failed on
     /// it, or Stop came while the limit had it, so it starts nothing by itself until `acpmux
     /// retry` or the person's own prompt (`hub/rate_hold.rs`). Absent otherwise, and from a peer
     /// on an older acpmux.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub rate_limit_parked: Option<u64>,
     /// A sub-session whose queued prompt waits for a free run slot of its parent: the parent
     /// runs as many sub-sessions as its `maxRunning` allows (`hub/subsession_runs.rs`). Absent
     /// otherwise, and from a peer on an older acpmux.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub waits_for_slot: bool,
     /// Its agent is being started (a start, a wake or a mode change holds the session's spawn
     /// lease, as `stop --if-idle` reads it): a daemon restart now ends that start, so an update
     /// waits on it as on a turn. Always sent, so a row without it is from an older acpmux,
     /// which an update reads by its row's age instead.
     #[serde(default)]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub starting: bool,
     /// It holds its owner's launch credential (`agent_credentials.rs`) while its agent is
     /// hibernated, so the credential is in this daemon's memory and nowhere else: a daemon restart
@@ -306,7 +310,7 @@ pub struct SessionSummary {
     /// before it restarts this daemon. Says only that one is held, never its name or value. Absent
     /// otherwise, and from an older acpmux.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub credential_only_here: bool,
     /// Being moved to another daemon; it takes no prompt meanwhile.
     pub moving: bool,
@@ -314,7 +318,7 @@ pub struct SessionSummary {
     /// `{host?, sessionId, cwd?, branch?, commit?}`. It never runs here again. Absent otherwise,
     /// and from a peer on an older acpmux.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub moved_to: Option<Value>,
     /// The family of a conversation another app runs that this chat only shows; null otherwise.
     pub watching: Option<String>,
@@ -337,7 +341,7 @@ pub struct SessionSummary {
     pub waiting_prompt: Option<String>,
     /// Since when it waits on the person (`lane`); null while it does not.
     pub input_since: Option<u64>,
-    #[schemars(with = "Option<String>")]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(with = "Option<String>"))]
     pub current_mode_id: Value,
     pub model: Option<String>,
     /// The harness's current reasoning effort, when it reports one.
@@ -348,12 +352,12 @@ pub struct SessionSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending_effort: Option<String>,
     pub policy: Option<String>,
-    #[schemars(with = "Enforcement")]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(with = "Enforcement"))]
     pub enforcement: Value,
     /// The session has its own permission rules.
     pub rules: bool,
     /// Tags that have not expired.
-    #[schemars(with = "BTreeMap<String, String>")]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(with = "BTreeMap<String, String>"))]
     pub tags: Value,
     pub state_seq: u64,
     pub unread: bool,
@@ -368,7 +372,7 @@ pub struct SessionSummary {
     /// `turns` that ended unseen. A client opening the chat then draws "New since you looked" at
     /// `since`, also when its attach answers before its list read.
     pub last_return: Option<crate::store::LastReturn>,
-    #[schemars(with = "Option<LastTurn>")]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(with = "Option<LastTurn>"))]
     pub last_turn: Option<Value>,
     /// The automatic retry of its failed last turn that waits (`hub/auto_resume.rs`); null
     /// when none waits.
@@ -378,12 +382,12 @@ pub struct SessionSummary {
     /// starting or runs (`hub/auto_resume.rs`). `_acpmux/wait` answers for that turn once it is
     /// settled. Absent otherwise, and from a peer on an older acpmux.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub retry_deciding: bool,
     /// It waits for capacity and goes on by itself (`hub/capacity_wait.rs`). Absent otherwise,
     /// and from a peer on an older acpmux.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub capacity_wait: Option<CapacityWait>,
     /// Attached clients.
     pub attached: u64,
@@ -418,7 +422,7 @@ pub struct SessionSummary {
     /// Incremental wall-time and token attribution for the chat. This is seeded by a detail or
     /// attach read and omitted from census rows until then (`hub/time_breakdown.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub time_breakdown: Option<crate::time_breakdown::TimeBreakdown>,
     /// The composer footer's status dot and quiet metadata, decided from this row's own fields
     /// (`protocol/composer_status.rs`); set on the row after it is built, and again by this
@@ -427,14 +431,15 @@ pub struct SessionSummary {
     /// fact, and without the facts that repeat its own fields (`composer_status::census`).
     /// Absent from an older acpmux.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub composer_status: Option<super::composer_status::ComposerStatus>,
 }
 
 /// The bounded diagnosis shown beside a looping chat. The daemon emits one event when this
 /// becomes active and another when progress clears it; the summary lets a newly attached client
 /// render the current state without replaying the transcript.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LoopEpisodeSummary {
     pub episode_id: u64,
@@ -452,9 +457,10 @@ pub struct LoopEpisodeSummary {
 /// A value that could not be read is null, never 0: a count is null while
 /// the reads have not covered the whole last day (a first read cut short
 /// before it, a backlog not read yet, a file that could not be read).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(transform = require_all)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = require_all))]
 pub struct UsageStats {
     /// The executable its harness runs, by file name (`claude`, `claude-sr2`,
     /// `codex-acp`); `harness` is the profile. Null when this daemon did not
@@ -514,7 +520,8 @@ pub struct UsageStats {
 }
 
 /// Whether a harness's autocompact is capped (`UsageStats.autocompact`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Autocompact {
     /// A flag, env or setting caps it.
@@ -529,18 +536,20 @@ pub enum Autocompact {
 /// A durable lifecycle fact supplied by an explicit producer. This contract
 /// is intentionally optional and opaque to the session sidebar until a
 /// producer wires it to a real controller receipt.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(transform = require_all)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = require_all))]
 pub struct LifecycleReceipt {
     pub id: String,
-    #[schemars(range(min = 1))]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(range(min = 1)))]
     pub sequence: u64,
     pub state: String,
     pub source: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Indicator {
     Input,
@@ -551,9 +560,10 @@ pub enum Indicator {
 }
 
 /// One row of a chat's tool list (`store::ToolRow`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(transform = require_all)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = require_all))]
 pub struct ToolSummary {
     /// `mcp:<server>`, `skill:<name>` or `plugin:<name>`, unique in the chat.
     pub id: String,
@@ -581,15 +591,17 @@ impl From<&crate::store::ToolRow> for ToolSummary {
 }
 
 /// One MCP server a harness loaded (`SessionSummary::mcp_servers`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[schemars(transform = require_all)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = require_all))]
 pub struct McpServerSummary {
     pub name: String,
     pub status: McpServerStatus,
 }
 
 /// `failed` also for one that waits on a sign-in (Claude Code `needs-auth`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum McpServerStatus {
     Connected,
@@ -620,8 +632,9 @@ impl McpServerSummary {
 }
 
 /// The session's lane (cx-v9k2f), decided once by the daemon (`views::lane`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[schemars(transform = require_all)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = require_all))]
 pub struct Lane {
     pub state: LaneState,
     /// Unix ms the state began; null when the daemon does not know.
@@ -642,7 +655,8 @@ pub struct Lane {
     pub stalled_since: Option<u64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LaneState {
     Working,
@@ -652,14 +666,16 @@ pub enum LaneState {
     Idle,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MessageRole {
     Agent,
     User,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 pub struct LastMessage {
     pub role: MessageRole,
     pub text: String,
@@ -667,18 +683,20 @@ pub struct LastMessage {
 
 /// What a daemon start holds for a person (`SessionSummary::person_hold`): the chat's folder and
 /// why an agent does not start there unasked.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(transform = require_all)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = require_all))]
 pub struct PersonHold {
     pub folder: String,
     pub reason: String,
 }
 
 /// The running turn.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(transform = require_all)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = require_all))]
 pub struct TurnSummary {
     pub started_at: u64,
     pub client: String,
@@ -696,14 +714,15 @@ pub struct TurnSummary {
     pub stalled_since: Option<u64>,
     /// What it sleeps on (RFD 0179 idea 12): its oldest tool call in flight; null while none is.
     #[serde(default)]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub wchan: Option<Wchan>,
 }
 
 /// A running turn's oldest tool call in flight (`TurnSummary::wchan`, `hub/activity.rs`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(transform = require_all)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = require_all))]
 pub struct Wchan {
     pub tool_call_id: String,
     /// Its title, masked (`secret_scan`) and cut; null while untitled.
@@ -715,9 +734,10 @@ pub struct Wchan {
 }
 
 /// A prompt waiting for the running turn to end.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(transform = require_all)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = require_all))]
 pub struct QueuedPromptSummary {
     pub prompt_id: String,
     pub turn_id: String,
@@ -738,7 +758,7 @@ pub struct QueuedPromptSummary {
     /// person's next turn completes or the queue is resumed. False otherwise; absent from a peer
     /// on an older acpmux.
     #[serde(default)]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub held_by_stop: bool,
     /// The images it sends, in its order; `_acpmux/attachment` reads each by its id.
     #[serde(default)]
@@ -757,7 +777,7 @@ pub struct QueuedPromptSummary {
     /// `result` when it named none; null for the person's own prompt and from a peer on an older
     /// acpmux.
     #[serde(default)]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub class: Option<crate::prompt_class::PromptClass>,
     /// The teammate who queued it in a shared chat (`_meta.provenance` `person_message`,
     /// `author.rs`), null for the owner's and for an agent's message: an app shows it under their
@@ -769,14 +789,14 @@ pub struct QueuedPromptSummary {
     /// subagent's resume, not as the person's prompt. Null for any other prompt, and once edited
     /// (an edit drops the provenance).
     #[serde(default)]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub subagent_retry: Option<QueuedSubagentRetry>,
     /// Its `_meta.provenance` when it names a sender that is no agent's to act on: another agent's
     /// message the person edited (`editedBy`, still that agent's words to read) or a prompt no
     /// proof attributes (`unverified`). An app draws its card from it while `fromAgent` is null.
     /// Null otherwise. Display only, never authority.
     #[serde(default)]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub provenance: Option<serde_json::Value>,
     /// acpmux's inbox notice of other agents' messages (`_meta.provenance` `inbox_notice`,
     /// `hub/inbox.rs`): that provenance, `{kind, noticeId, threads}`, so an app draws it as the
@@ -784,7 +804,7 @@ pub struct QueuedPromptSummary {
     /// its `queued` record (a chat reopened on a recent page). Null for any other prompt, and
     /// once edited (an edit drops the provenance).
     #[serde(default)]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub inbox_notice: Option<Value>,
     /// Who put it in the queue, from its provenance alone (`hub/queue_origin.rs`): `person` (the
     /// composer's steer rows), `agent` (another agent's message or acpmux's notice of such), or
@@ -792,14 +812,15 @@ pub struct QueuedPromptSummary {
     /// continuation), which an app draws apart from the person's rows with none of their actions.
     /// Absent from an older acpmux.
     #[serde(default)]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub origin: Option<QueueOrigin>,
 }
 
 /// The subagent a queued resume asks the agent to resume (`QueuedPromptSummary.subagentRetry`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(transform = require_all)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = require_all))]
 pub struct QueuedSubagentRetry {
     /// The Agent tool's id for it, which the agent resumes it by.
     pub agent_id: String,
@@ -810,9 +831,10 @@ pub struct QueuedSubagentRetry {
 }
 
 /// The person who queued a prompt in a shared chat.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(transform = require_all_but_avatar)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = require_all_but_avatar))]
 pub struct QueuedAuthor {
     /// `tailnet:<login>`, `user_…` or `guest:<share>.<guest>`.
     pub id: String,
@@ -824,6 +846,7 @@ pub struct QueuedAuthor {
 }
 
 /// [`require_all`], but a [`QueuedAuthor`]'s `avatar` may be left out.
+#[cfg(any(test, feature = "protocol-ir"))]
 fn require_all_but_avatar(schema: &mut schemars::Schema) {
     require_all(schema);
     if let Some(Value::Array(required)) =
@@ -834,9 +857,10 @@ fn require_all_but_avatar(schema: &mut schemars::Schema) {
 }
 
 /// An image a queued prompt sends.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(transform = require_all_but_source)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = require_all_but_source))]
 pub struct QueuedImage {
     /// The SHA-256 of its bytes (64 lowercase hex digits): `_acpmux/attachment {sessionId, id}`
     /// reads it, and `_acpmux/queue_edit` `update` `images` keeps it.
@@ -846,12 +870,13 @@ pub struct QueuedImage {
     pub name: Option<String>,
     /// The app it came from (`{name, bundleId?, site?}`), as the prompt's display metadata named it. Absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub source: Option<Value>,
 }
 
 /// ``require_all`` for ``QueuedImage``, except `source`: it is left off the wire when the prompt
 /// named none, as for every image queued before acpmux kept it.
+#[cfg(any(test, feature = "protocol-ir"))]
 fn require_all_but_source(schema: &mut schemars::Schema) {
     require_all(schema);
     if let Some(Value::Array(required)) =
@@ -862,8 +887,9 @@ fn require_all_but_source(schema: &mut schemars::Schema) {
 }
 
 /// What limits the session's agent as far as acpmux can tell.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[schemars(transform = require_all)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = require_all))]
 pub struct Enforcement {
     /// The acpmux permission policy (the session's own, else the daemon
     /// default), or `unknown`.
@@ -876,7 +902,8 @@ pub struct Enforcement {
 
 /// The outcome of the session's last turn. Keys the turn result lacked
 /// are absent.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LastTurn {
     pub turn_id: Option<String>,
@@ -908,7 +935,8 @@ pub struct LastTurn {
 }
 
 /// The facts of a typed failure (`errorKind`); only the keys that apply are present.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ErrorDetails {
     /// The folder whose disk is full or low.
@@ -945,25 +973,26 @@ pub struct ErrorDetails {
 /// client draws it as one calm state ("Waiting for capacity, about 40 s"; in a list "paused for
 /// capacity, resumes ~22:41"), never as a failed turn, and keeps `error` for a details
 /// disclosure.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CapacityWait {
     /// `capacity` or `rate_limit`.
     pub reason: RetryReason,
     /// When it goes on (epoch ms); absent while the continuation is still being decided.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub resumes_at: Option<u64>,
     /// The cut turn the wait continues, when there is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub turn_id: Option<String>,
     /// Since when it waits (epoch ms): the cut turn's end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub since: Option<u64>,
     /// The harness's raw error, cut to 600 characters, for a details disclosure only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub error: Option<String>,
 }

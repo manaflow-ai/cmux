@@ -13,6 +13,8 @@ base64.workspace = true
 bytes.workspace = true
 cmux-build-space.workspace = true
 cmux-cloud-client.workspace = true
+# Only which addresses are development or staging; no HTTP fetch needed here.
+cmux-cloud-environment = { path = "../cmux-cloud-environment", default-features = false }
 cmux-cloud-machine.workspace = true
 reqwest = { workspace = true, features = ["stream"] }
 rustls.workspace = true

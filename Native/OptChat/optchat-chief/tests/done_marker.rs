@@ -3,7 +3,7 @@
 //! every message of a thread as a reply, so a threaded marker gave the
 //! person's message a reply that opened to nothing (cmux#23810).
 
-mod common;
+use crate::common;
 
 use cmux_conversation::{Op, Part, PartRef, WorkStatus};
 use common::*;

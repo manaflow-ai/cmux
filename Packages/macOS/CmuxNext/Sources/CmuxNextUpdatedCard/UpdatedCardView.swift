@@ -1,9 +1,7 @@
 import AppKit
 import CmuxNextDesign
 import CmuxNextDesignTokens
-import CmuxNextSidebar
-import CmuxNextUpdater
-import CmuxNextWakeups
+import CmuxNextCompat
 
 /// The card's own view: the title on one line and the change line wrapped in full, drawn with TextKit so each
 /// line's capitals and baseline sit exactly where the page's trimmed boxes put them. Flipped.
@@ -11,7 +9,7 @@ import CmuxNextWakeups
 final class UpdatedCardView: NSView {
     /// The last layout: the slot asks on every sidebar layout (each frame of a divider drag), and a width,
     /// words or type size it has seen is not laid out again.
-    private var measured: (key: MeasureKey, layout: Layout)?
+    private var measured: (key: UpdatedCardRenderCache.MeasureKey, layout: Layout)?
     /// Ends the " · Copied" note on the title (the page's 1.5 s).
     private let copiedUntil = DemandTimer(owner: "sidebar.updated-card.copied")
     private var copied = false
@@ -19,7 +17,8 @@ final class UpdatedCardView: NSView {
     var onDrag: ((SidebarCardDrag) -> Void)?
     var place = SidebarCardPlace(anchor: .bottom, above: 0, below: 0)
     private var press: (start: NSPoint, dragging: Bool)?
-    private let rimTop = CALayer(), rimBottom = CALayer()
+    let rimTop = CALayer(), rimBottom = CALayer()
+    let renderCache = UpdatedCardRenderCache()
 
     var text: UpdatedCardText? {
         didSet { if text != oldValue { changed() } }
@@ -40,7 +39,7 @@ final class UpdatedCardView: NSView {
         wantsLayer = true
         layer?.masksToBounds = false
         layer?.cornerCurve = .continuous
-        [rimTop, rimBottom].forEach { $0.cornerCurve = .continuous; layer?.addSublayer($0) }
+        renderCache.attachRimMasks(top: rimTop, bottom: rimBottom, to: layer)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
     }
@@ -62,6 +61,7 @@ final class UpdatedCardView: NSView {
 
     private func changed() {
         measured = nil
+        renderCache.invalidateDraw()
         setAccessibilityLabel(text.map { "\($0.headline). \(($0.area.map { "\($0) " } ?? "") + $0.line)" })
         setAccessibilityHelp(text?.copyVersion)
         needsLayout = true
@@ -94,12 +94,12 @@ final class UpdatedCardView: NSView {
         let fonts = Self.fonts
         let words = copied ? "\(text.headline) · \(text.copied)" : text.headline
         return NSAttributedString(string: words, attributes: [.font: fonts.title, .foregroundColor: Palette.textPrimary,
-                                                               .paragraphStyle: Self.style(fonts.titleLine, wraps: false)])
+                                                               .paragraphStyle: cachedStyle(fonts.titleLine, wraps: false)])
     }
 
     private func noteString(_ text: UpdatedCardText) -> NSAttributedString {
         let fonts = Self.fonts
-        let style = Self.style(fonts.noteLine, wraps: true)
+        let style = cachedStyle(fonts.noteLine, wraps: true)
         let out = NSMutableAttributedString()
         if let area = text.area {
             out.append(NSAttributedString(string: area + " ", attributes: [.font: fonts.area, .foregroundColor: Palette.textPrimary, .paragraphStyle: style]))
@@ -108,13 +108,32 @@ final class UpdatedCardView: NSView {
         return out
     }
 
-    private static func style(_ line: CGFloat, wraps: Bool) -> NSParagraphStyle {
+    private struct StyleKey: Hashable {
+        let line: CGFloat
+        let wraps: Bool
+    }
+
+    private struct BaselineKey: Hashable {
+        let font: NSFont
+        let line: CGFloat
+    }
+
+    private static let maxCachedMetrics = 32
+    private var cachedStyles: [StyleKey: NSParagraphStyle] = [:]
+    private var cachedBaselines: [BaselineKey: CGFloat] = [:]
+
+    func cachedStyle(_ line: CGFloat, wraps: Bool) -> NSParagraphStyle {
+        let key = StyleKey(line: line, wraps: wraps)
+        if let cached = cachedStyles[key] { return cached }
         let style = NSMutableParagraphStyle()
         style.minimumLineHeight = line
         style.maximumLineHeight = line
         // `overflow-wrap: anywhere`: a word longer than the line breaks inside it rather than overflowing.
         style.lineBreakMode = wraps ? .byWordWrapping : .byClipping
-        return style
+        let immutable = (style.copy() as? NSParagraphStyle) ?? style
+        if cachedStyles.count >= Self.maxCachedMetrics { cachedStyles.removeAll(keepingCapacity: true) }
+        cachedStyles[key] = immutable
+        return immutable
     }
 
     // MARK: Layout
@@ -132,15 +151,6 @@ final class UpdatedCardView: NSView {
         var height: CGFloat = 0
     }
 
-    private struct MeasureKey: Equatable {
-        var width: CGFloat
-        var title: String
-        var note: String
-        var loading: Bool
-        /// Every spacing and type size the layout is measured in.
-        var scale: [CGFloat]
-    }
-
     /// The card's height `width` wide.
     func fittingHeight(width: CGFloat) -> CGFloat { layout(width: width).height }
 
@@ -156,9 +166,9 @@ final class UpdatedCardView: NSView {
     func layout(width: CGFloat) -> Layout {
         guard let text else { return Layout() }
         let m = Self.metrics, fonts = Self.fonts
-        let key = MeasureKey(width: width, title: copied ? "\(text.headline)·" : text.headline,
-                             note: (text.area ?? "") + "\u{1}" + text.line, loading: loading,
-                             scale: [Self.scale, m.titleSize, m.noteSize, m.closeSide, m.gap])
+        let key = UpdatedCardRenderCache.MeasureKey(width: width, headline: text.headline, copied: copied, area: text.area, line: text.line,
+                             loading: loading, uiScale: Self.scale, titleSize: m.titleSize, noteSize: m.noteSize,
+                             closeSide: m.closeSide, gap: m.gap)
         if let measured, measured.key == key { return measured.layout }
         var l = Layout()
         let side = Self.side, inner = max(0, width - 2 * side)
@@ -178,15 +188,20 @@ final class UpdatedCardView: NSView {
         l.noteBaselines = lines.map { $0 + shift }
         l.noteOrigin = CGPoint(x: side, y: shift)
         // The title's line box top: its baseline less the line box's ascent above the baseline.
-        l.titleOrigin = CGPoint(x: side, y: l.titleBaseline - Self.baselineInLine(fonts.title, line: fonts.titleLine))
+        l.titleOrigin = CGPoint(x: side, y: l.titleBaseline - cachedBaselineInLine(fonts.title, line: fonts.titleLine))
         measured = (key, l)
         return l
     }
 
     /// The baseline's distance from the top of a line box `line` tall in `font`, as TextKit sets it.
-    private static func baselineInLine(_ font: NSFont, line: CGFloat) -> CGFloat {
-        let s = NSAttributedString(string: "X", attributes: [.font: font, .paragraphStyle: style(line, wraps: false)])
-        return baselines(s, width: 10_000).first ?? font.ascender
+    func cachedBaselineInLine(_ font: NSFont, line: CGFloat) -> CGFloat {
+        let key = BaselineKey(font: font, line: line)
+        if let cached = cachedBaselines[key] { return cached }
+        let s = NSAttributedString(string: "X", attributes: [.font: font, .paragraphStyle: cachedStyle(line, wraps: false)])
+        let result = Self.baselines(s, width: 10_000).first ?? font.ascender
+        if cachedBaselines.count >= Self.maxCachedMetrics { cachedBaselines.removeAll(keepingCapacity: true) }
+        cachedBaselines[key] = result
+        return result
     }
 
     private static func descent(_ fonts: Fonts) -> CGFloat { -fonts.note.descender }
@@ -228,44 +243,37 @@ final class UpdatedCardView: NSView {
         CATransaction.setDisableActions(true)
         let material = UpdatedCardMaterial(appearance: effectiveAppearance)
         let radius = LayoutGrid.composerRadius * Self.scale
-        let hair = 1 / max(window?.backingScaleFactor ?? 2, 1)
+        let hair = 1 / max(window?.backingScaleFactor ?? WindowlessScale.current ?? 2, 1)
         // The fill is the view's own layer: a sublayer would cover the words ``draw(_:)`` paints into it.
         layer?.cornerRadius = radius
         layer?.backgroundColor = material.fill.cgColor
         layer?.borderWidth = material.edge == nil ? 0 : hair
         layer?.borderColor = material.edge?.cgColor
         // The top-lit rim inside the edge: one hairline of light at the top, a fainter one at the bottom.
-        for (rim, color, top) in [(rimTop, material.rimTop, true), (rimBottom, material.rimBottom, false)] {
+        let rimFrame = bounds.insetBy(dx: hair, dy: hair)
+        let rimRadius = max(0, radius - hair)
+        let rimBounds = NSRect(origin: .zero, size: rimFrame.size)
+        renderCache.updateRimMasksIfNeeded(bounds: rimBounds, radius: rimRadius, hair: hair,
+                                           visible: material.rimTop != nil || material.rimBottom != nil)
+        for (rim, color) in [(rimTop, material.rimTop), (rimBottom, material.rimBottom)] {
             rim.isHidden = color == nil
-            rim.frame = bounds.insetBy(dx: hair, dy: hair)
-            rim.cornerRadius = max(0, radius - hair)
-            rim.borderWidth = 0
-            rim.shadowOpacity = 0
-            rim.backgroundColor = nil
-            rim.mask = Self.rimMask(rim.bounds, radius: rim.cornerRadius, hair: hair, top: top)
+            if rim.frame != rimFrame { rim.frame = rimFrame }
+            if rim.cornerRadius != rimRadius { rim.cornerRadius = rimRadius }
             rim.backgroundColor = color?.cgColor
         }
         CATransaction.commit()
     }
 
-    /// A hairline band along the rounded top (or bottom) edge of `bounds`: the rim's light.
-    private static func rimMask(_ bounds: NSRect, radius: CGFloat, hair: CGFloat, top: Bool) -> CALayer {
-        let mask = CAShapeLayer()
-        let outer = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
-        let inner = CGPath(roundedRect: bounds.offsetBy(dx: 0, dy: top ? hair : -hair), cornerWidth: radius,
-                           cornerHeight: radius, transform: nil)
-        let path = CGMutablePath()
-        path.addPath(outer)
-        path.addPath(inner)
-        mask.path = path
-        mask.fillRule = .evenOdd
-        mask.frame = bounds
-        return mask
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        renderCache.invalidateRimMasks()
+        needsLayout = true
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         measured = nil
+        renderCache.invalidateDraw()
         needsLayout = true
         needsDisplay = true
     }
@@ -273,24 +281,40 @@ final class UpdatedCardView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let text else { return }
         let l = layout(width: bounds.width), fonts = Self.fonts
+        let cacheKey = UpdatedCardRenderCache.DrawKey(
+            text: text, copied: copied, loading: loading,
+            titleSize: fonts.title.pointSize, noteSize: fonts.note.pointSize, noteWidth: l.noteWidth
+        )
+        let (title, usesReusableNote) = renderCache.resolveTitleAndNote(
+            key: cacheKey, loading: loading, noteWidth: l.noteWidth,
+            makeTitle: { titleString(text) }, makeNote: { noteString(text) }
+        )
         // The title: one line, clipped short of the x.
         NSGraphicsContext.saveGraphicsState()
         NSRect(x: l.titleOrigin.x, y: 0, width: l.titleWidth, height: bounds.height).clip()
-        titleString(text).draw(with: NSRect(x: l.titleOrigin.x, y: l.titleOrigin.y, width: 10_000, height: fonts.titleLine),
-                               options: [.usesLineFragmentOrigin])
+        title.draw(with: NSRect(x: l.titleOrigin.x, y: l.titleOrigin.y, width: 10_000, height: fonts.titleLine),
+                   options: [.usesLineFragmentOrigin])
         NSGraphicsContext.restoreGraphicsState()
         if loading {
             // Three still dots on the note's baseline, 0.24 em wide, 0.2 em apart, in the note's ink at 55%.
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return }
             let d = fonts.note.pointSize * 0.24, gap = fonts.note.pointSize * 0.2
-            Self.noteInk.withAlphaComponent(0.88 * 0.55).setFill()
+            ctx.setFillColor(Self.noteInk.withAlphaComponent(0.88 * 0.55).cgColor)
             let baseline = l.noteBaselines.last ?? 0
             for i in 0..<3 {
-                NSBezierPath(ovalIn: NSRect(x: l.noteOrigin.x + CGFloat(i) * (d + gap), y: baseline - d, width: d, height: d)).fill()
+                ctx.fillEllipse(in: NSRect(x: l.noteOrigin.x + CGFloat(i) * (d + gap), y: baseline - d, width: d, height: d))
             }
             return
         }
-        let (storage, manager, container) = Self.textKit(noteString(text), width: l.noteWidth)
-        withExtendedLifetime(storage) { manager.drawGlyphs(forGlyphRange: manager.glyphRange(for: container), at: l.noteOrigin) }
+        if usesReusableNote {
+            renderCache.noteManager.drawGlyphs(
+                forGlyphRange: renderCache.noteManager.glyphRange(for: renderCache.noteContainer),
+                at: l.noteOrigin
+            )
+        } else {
+            let (storage, manager, container) = Self.textKit(noteString(text), width: l.noteWidth)
+            withExtendedLifetime(storage) { manager.drawGlyphs(forGlyphRange: manager.glyphRange(for: container), at: l.noteOrigin) }
+        }
     }
 
     // MARK: Click to copy, drag to move

@@ -244,34 +244,28 @@ nonisolated extension BrowserProtectedMedia {
     }
 }
 
-extension BrowserProtectedMedia {
+extension BrowserProtectedMedia.Notice {
     /// The note a tab shows once it moved to WebKit for its protected media. One line at the toast's message width
     /// (``CmuxToastTunables/messageWidth``) at the Default text size: no settings path in it, which wrapped mid-path
     /// (T5 review). The learned note's button opens Settings at the learned sites row instead.
-    public enum Notice: Equatable, Sendable {
-        /// A site rule or an unlearned failure moved the tab.
-        case reopened
-        /// The failure's host was added to `browser.learnedWebKitSites`.
-        case learned
+    public var text: String {
 
-        public var text: String {
-            switch self {
-            case .reopened:
-                String(localized: "browser.protectedMedia.reopenedInWebKit", defaultValue: "Opened in WebKit, where this site’s media plays.",
-                       bundle: .localizedModule)
-            case .learned:
-                String(localized: "browser.protectedMedia.learnedInWebKit", defaultValue: "This site now opens in WebKit, where its media plays.",
-                       bundle: .localizedModule)
-            }
+        switch self {
+        case .reopened:
+            String(localized: "browser.protectedMedia.reopenedInWebKit", defaultValue: "Opened in WebKit, where this site’s media plays.",
+                   bundle: .localizedModule)
+        case .learned:
+            String(localized: "browser.protectedMedia.learnedInWebKit", defaultValue: "This site now opens in WebKit, where its media plays.",
+                   bundle: .localizedModule)
         }
+    }
 
-        /// The button that opens Settings at `browser.learnedWebKitSites`, where the person removes the site; nil for
-        /// a note with nothing to undo there.
-        public var settingsTitle: String? {
-            switch self {
-            case .reopened: nil
-            case .learned: String(localized: "browser.protectedMedia.learnedSettings", defaultValue: "Settings", bundle: .localizedModule)
-            }
+    /// The button that opens Settings at `browser.learnedWebKitSites`, where the person removes the site; nil for
+    /// a note with nothing to undo there.
+    public var settingsTitle: String? {
+        switch self {
+        case .reopened: nil
+        case .learned: String(localized: "browser.protectedMedia.learnedSettings", defaultValue: "Settings", bundle: .localizedModule)
         }
     }
 }

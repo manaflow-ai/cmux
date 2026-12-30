@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// When this app last opened a Chromium tab: one small JSON file in the
 /// Chromium storage root (`<Application Support>/<bundle id>/Chromium`),
@@ -25,17 +26,13 @@ nonisolated public struct ChromiumUseRecord: Sendable {
     /// does not parse).
     public func lastTabOpened() -> Date? {
         guard let data = try? Data(contentsOf: url) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return (try? decoder.decode(Payload.self, from: data))?.lastTabOpened
+        return (try? JSONCoders.decodeISO8601(Payload.self, from: data))?.lastTabOpened
     }
 
     /// Records a Chromium tab open at `date`; false when it could not.
     @discardableResult
     public func recordTabOpened(at date: Date) -> Bool {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        guard let data = try? encoder.encode(Payload(lastTabOpened: date)) else { return false }
+        guard let data = try? JSONCoders.encodeISO8601(Payload(lastTabOpened: date)) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)

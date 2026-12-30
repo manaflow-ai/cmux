@@ -10,6 +10,8 @@ type Tool = NonNullable<AcpmuxActivity["tool"]>;
 
 const COMPUTER_USE_SERVER = /^cmux[-_]computer[-_]use$/i;
 const COMPUTER_USE_TOOL = /^cua?_/i;
+const ACTION_SEP_RE = /[_.\-\s]+/;
+const TRAILING_COLON_RE = /:\s*$/;
 
 /// Acting tools outrank passive inspection calls (screenshots, UI trees, window lists) when
 /// picking the headline step of a multi-step Computer Use script.
@@ -54,13 +56,13 @@ function normalizeAction(raw: string): string {
 }
 
 function spokenAction(normalized: string): string {
-  return (
-    normalized
-      .split(/[_.\-\s]+/)
-      .filter(Boolean)
-      .map((word) => (word === "ui" ? "UI" : word))
-      .join(" ") || normalized
-  );
+  const parts = normalized.split(ACTION_SEP_RE);
+  const words: string[] = [];
+  for (const word of parts) {
+    if (!word) continue;
+    words.push(word === "ui" ? "UI" : word);
+  }
+  return words.join(" ") || normalized;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -127,7 +129,7 @@ function formatLine(
   const server = t("mention.computerUse");
   if (!action) {
     return running
-      ? t("tools.mcp.using", { server, tool: "" }).replace(/:\s*$/, "")
+      ? t("tools.mcp.using", { server, tool: "" }).replace(TRAILING_COLON_RE, "")
       : t("tools.mcp.usedServer", { server });
   }
   const spoken = spokenAction(action);
@@ -156,20 +158,21 @@ export function computerUseTitle(
     const answer = !running ? view.answer : undefined;
     if (answer) {
       const complete = !answer.truncated && answer.callLog.length >= answer.calls;
-      const cuEntries = answer.callLog.filter((entry) => COMPUTER_USE_TOOL.test(entry.name));
-      if (cuEntries.length > 0) {
-        const counts = new Map<string, { action: string; count: number; ok: number }>();
-        for (const entry of cuEntries) {
-          const action = normalizeAction(entry.name);
-          let step = counts.get(action);
-          if (!step) {
-            step = { action, count: 0, ok: 0 };
-            counts.set(action, step);
-          }
-          step.count += 1;
-          if (entry.ok) step.ok += 1;
+      const counts = new Map<string, { action: string; count: number; ok: number }>();
+      for (const entry of answer.callLog) {
+        if (!COMPUTER_USE_TOOL.test(entry.name)) continue;
+        const action = normalizeAction(entry.name);
+        let step = counts.get(action);
+        if (!step) {
+          step = { action, count: 0, ok: 0 };
+          counts.set(action, step);
         }
-        const steps = [...counts.values()].map(({ action, count, ok }) => ({ action, count: ok || count }));
+        step.count += 1;
+        if (entry.ok) step.ok += 1;
+      }
+      if (counts.size > 0) {
+        const steps: Step[] = [];
+        for (const { action, count, ok } of counts.values()) steps.push({ action, count: ok || count });
         const picked = pickMainStep(steps);
         if (picked) {
           return formatLine(
@@ -182,22 +185,29 @@ export function computerUseTitle(
           );
         }
       }
-      const scriptSteps = view.scriptCalls
-        .filter((name) => COMPUTER_USE_TOOL.test(name))
-        .map((name) => ({ action: normalizeAction(name), count: 1 }));
+      const scriptSteps: Step[] = [];
+      for (const name of view.scriptCalls) {
+        if (COMPUTER_USE_TOOL.test(name)) scriptSteps.push({ action: normalizeAction(name), count: 1 });
+      }
       const picked = pickMainStep(scriptSteps);
       if (picked) {
         return formatLine(t, false, picked.main.action, target, 1, Math.max(answer.calls - 1, picked.others));
       }
     }
-    const scriptSteps = view.scriptCalls
-      .filter((name) => COMPUTER_USE_TOOL.test(name))
-      .map((name) => ({ action: normalizeAction(name), count: 1 }));
+    const scriptSteps: Step[] = [];
+    for (const name of view.scriptCalls) {
+      if (COMPUTER_USE_TOOL.test(name)) scriptSteps.push({ action: normalizeAction(name), count: 1 });
+    }
     const picked = pickMainStep(scriptSteps);
     return formatLine(t, running, picked?.main.action, target, 1, picked?.others ?? 0);
   }
 
-  const targets = new Set(calls.map((call) => argTarget(call.args, names)));
-  const target = targets.size === 1 ? [...targets][0] : undefined;
-  return formatLine(t, running, normalizeAction(first.tool), target, calls.length, 0);
+  let sharedTarget = argTarget(first.args, names);
+  for (let i = 1; i < calls.length; i += 1) {
+    if (argTarget(calls[i]!.args, names) !== sharedTarget) {
+      sharedTarget = undefined;
+      break;
+    }
+  }
+  return formatLine(t, running, normalizeAction(first.tool), sharedTarget, calls.length, 0);
 }

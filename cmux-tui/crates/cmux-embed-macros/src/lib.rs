@@ -1,13 +1,17 @@
-//! `packed_str!` for cmux-embed: reads the file an `include_str!` names,
-//! compresses it with zstd at compile time, and expands to a
-//! `cmux_embed::PackedStr` holding the compressed bytes. Use it through
-//! `cmux_embed::packed_str!`, which documents it.
+//! Compile-time embed macros for `cmux-embed`:
+//! - `packed_str!`: compresses an `include_str!` file with zstd-19 at compile
+//!   time into a `cmux_embed::PackedStr`.
+//! - `minified_json_str!`: strips insignificant RFC 8259 JSON whitespace from
+//!   an `include_str!` file at compile time into a plain `&'static str`.
 //!
-//! The argument stays an `include_str!` call, which the expansion keeps in an
-//! unnamed constant: rustc then records the file as a dependency (an edit of
-//! it rebuilds the crate), and scripts/ci/check_cmux_tui_tree_inputs.py still
-//! sees the embed. Nothing uses that constant, so its text is not in the
-//! binary.
+//! Both macros keep the original `include_str!` call inside an unnamed
+//! constant: rustc then records the file as a rebuild dependency, and
+//! `scripts/ci/check_cmux_tui_tree_inputs.py` still discovers the embed.
+//! Nothing reads that constant, so its raw bytes are omitted from the binary.
+
+mod json;
+mod packed_files;
+mod packed_struct;
 
 use std::path::PathBuf;
 
@@ -17,18 +21,56 @@ use proc_macro::{Delimiter, Group, Literal, Punct, Spacing, Span, TokenStream, T
 /// build pays well under a second for them, and inflating does not get slower.
 const LEVEL: i32 = 19;
 
-/// `packed_str!(include_str!("path"))`, or
+/// `packed_str!(include_str!("path"))`,
+/// `packed_str!` over `concat("a", "b", ...)`, or
 /// `packed_str!(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/path")))`.
 #[proc_macro]
 pub fn packed_str(input: TokenStream) -> TokenStream {
-    match expand(input) {
+    match expand_packed(input) {
         Ok(tokens) => tokens,
         Err(message) => error(&message),
     }
 }
 
-fn expand(input: TokenStream) -> Result<TokenStream, String> {
-    let path = embedded_path(input.clone())?;
+/// `minified_json_str!(include_str!("path"))` (same path forms as
+/// `packed_str!`): validates the file as RFC 8259 JSON, strips insignificant
+/// structural whitespace at compile time, and expands to a plain `&'static str`.
+///
+/// Use this when callers borrow slices directly from the static text across
+/// processes (sharing clean read-only binary pages without heap inflation) or
+/// when the public API exposes `&'static str`.
+#[proc_macro]
+pub fn minified_json_str(input: TokenStream) -> TokenStream {
+    match expand_minified_json(input) {
+        Ok(tokens) => tokens,
+        Err(message) => error(&message),
+    }
+}
+
+/// `packed_struct!({ ... })`: compresses every string literal (normal, raw,
+/// `concat!(...)`, and `include_str` calls) inside a struct initializer into
+/// one zstd-19 string pool decoded lazily via `cmux_embed::StrCursor`.
+#[proc_macro]
+pub fn packed_struct(input: TokenStream) -> TokenStream {
+    match packed_struct::expand_packed_struct(input) {
+        Ok(tokens) => tokens,
+        Err(message) => error(&message),
+    }
+}
+
+/// `packed_files!([("key", include_str_call), ...])`: compresses a table of embedded
+/// UTF-8 files into one solid zstd-19 `cmux_embed::PackedFiles` bundle sorted by
+/// extension/path for cross-file dictionary sharing while preserving entry order.
+#[proc_macro]
+pub fn packed_files(input: TokenStream) -> TokenStream {
+    match packed_files::expand_packed_files(input) {
+        Ok(tokens) => tokens,
+        Err(message) => error(&message),
+    }
+}
+
+fn expand_packed(input: TokenStream) -> Result<TokenStream, String> {
+    let path = embedded_path(input.clone(), "packed_str!")?;
     let text = std::fs::read_to_string(&path)
         .map_err(|error| format!("packed_str!: cannot read {}: {error}", path.display()))?;
     let packed = zstd::bulk::compress(text.as_bytes(), LEVEL)
@@ -54,11 +96,29 @@ fn expand(input: TokenStream) -> Result<TokenStream, String> {
     Ok(TokenStream::from(TokenTree::Group(Group::new(Delimiter::Brace, body))))
 }
 
+fn expand_minified_json(input: TokenStream) -> Result<TokenStream, String> {
+    let path = embedded_path(input.clone(), "minified_json_str!")?;
+    let text = std::fs::read_to_string(&path)
+        .map_err(|error| format!("minified_json_str!: cannot read {}: {error}", path.display()))?;
+    let minified = json::minify_json(&text).map_err(|error| {
+        format!("minified_json_str!: invalid JSON in {}: {error}", path.display())
+    })?;
+
+    let mut body = TokenStream::new();
+    body.extend(tokens("const _: &str ="));
+    body.extend(input);
+    body.extend(tokens(";"));
+    body.extend([TokenTree::Literal(Literal::string(&minified))]);
+    Ok(TokenStream::from(TokenTree::Group(Group::new(Delimiter::Brace, body))))
+}
+
 /// The file the `include_str!` argument names, resolved as rustc resolves it.
-fn embedded_path(input: TokenStream) -> Result<PathBuf, String> {
+fn embedded_path(input: TokenStream, macro_name: &str) -> Result<PathBuf, String> {
     // Not the macro call itself: check_cmux_tui_tree_inputs.py would read that as an embed.
-    const USAGE: &str = "packed_str! takes one include_str call: of a plain \"path\" literal, or of \
-        concat(env(\"CARGO_MANIFEST_DIR\"), \"/path\")";
+    let usage = format!(
+        "{macro_name} takes one include_str call: of a plain \"path\" literal, of \
+         concat(\"a\", \"b\", ...), or of concat(env(\"CARGO_MANIFEST_DIR\"), \"/path\")"
+    );
     let mut trees = input.into_iter();
     let (
         Some(TokenTree::Ident(name)),
@@ -67,70 +127,121 @@ fn embedded_path(input: TokenStream) -> Result<PathBuf, String> {
         None,
     ) = (trees.next(), trees.next(), trees.next(), trees.next())
     else {
-        return Err(USAGE.to_owned());
+        return Err(usage);
     };
     if name.to_string() != "include_str"
         || bang.as_char() != '!'
         || args.delimiter() != Delimiter::Parenthesis
     {
-        return Err(USAGE.to_owned());
+        return Err(usage);
     }
     let args: Vec<TokenTree> = args.stream().into_iter().collect();
     match args.as_slice() {
         // Relative to the file the macro is called in, as include_str! reads it.
-        [TokenTree::Literal(literal)] => {
-            let relative = string_literal(literal)?;
-            let file = literal
-                .span()
-                .local_file()
-                .or_else(|| Span::call_site().local_file())
-                .ok_or("packed_str!: the calling source file is unknown")?;
-            let dir = file.parent().map(PathBuf::from).unwrap_or_default();
-            Ok(dir.join(relative))
+        [single] => {
+            let literal = extract_literal(single, macro_name)?;
+            let relative = string_literal(&literal, macro_name)?;
+            resolve_relative_path(&literal, &relative, macro_name)
         }
         [TokenTree::Ident(concat), TokenTree::Punct(bang), TokenTree::Group(parts)]
             if concat.to_string() == "concat" && bang.as_char() == '!' =>
         {
             let parts: Vec<TokenTree> = parts.stream().into_iter().collect();
-            let [
+            if let [
                 TokenTree::Ident(env),
                 TokenTree::Punct(env_bang),
                 TokenTree::Group(var),
                 TokenTree::Punct(comma),
-                TokenTree::Literal(rest),
+                rest_tree,
             ] = parts.as_slice()
-            else {
-                return Err(USAGE.to_owned());
-            };
-            let var: Vec<TokenTree> = var.stream().into_iter().collect();
-            let [TokenTree::Literal(var)] = var.as_slice() else {
-                return Err(USAGE.to_owned());
-            };
-            if env.to_string() != "env"
-                || env_bang.as_char() != '!'
-                || comma.as_char() != ','
-                || string_literal(var)? != "CARGO_MANIFEST_DIR"
+                && env.to_string() == "env"
+                && env_bang.as_char() == '!'
+                && comma.as_char() == ','
             {
-                return Err(USAGE.to_owned());
+                let var: Vec<TokenTree> = var.stream().into_iter().collect();
+                let [var_tree] = var.as_slice() else {
+                    return Err(usage);
+                };
+                let var_lit = extract_literal(var_tree, macro_name)?;
+                if string_literal(&var_lit, macro_name)? != "CARGO_MANIFEST_DIR" {
+                    return Err(usage);
+                }
+                let rest_lit = extract_literal(rest_tree, macro_name)?;
+                let manifest_dir = std::env::var("CARGO_MANIFEST_DIR")
+                    .map_err(|_| format!("{macro_name}: CARGO_MANIFEST_DIR is not set"))?;
+                return Ok(PathBuf::from(format!(
+                    "{manifest_dir}{}",
+                    string_literal(&rest_lit, macro_name)?
+                )));
             }
-            let manifest_dir = std::env::var("CARGO_MANIFEST_DIR")
-                .map_err(|_| "packed_str!: CARGO_MANIFEST_DIR is not set".to_owned())?;
-            Ok(PathBuf::from(format!("{manifest_dir}{}", string_literal(rest)?)))
+            // Plain `concat!("a", "b", ...)` (including metavariable literals from `macro_rules!`).
+            let mut joined = String::new();
+            let mut anchor: Option<Literal> = None;
+            let mut expect_lit = true;
+            for tree in &parts {
+                if expect_lit {
+                    let lit = extract_literal(tree, macro_name)?;
+                    joined.push_str(&string_literal(&lit, macro_name)?);
+                    if anchor.is_none() {
+                        anchor = Some(lit);
+                    }
+                    expect_lit = false;
+                } else if let TokenTree::Punct(p) = tree
+                    && p.as_char() == ','
+                {
+                    expect_lit = true;
+                } else {
+                    return Err(usage);
+                }
+            }
+            let Some(anchor) = anchor else {
+                return Err(usage);
+            };
+            resolve_relative_path(&anchor, &joined, macro_name)
         }
-        _ => Err(USAGE.to_owned()),
+        _ => Err(usage),
+    }
+}
+
+fn resolve_relative_path(
+    anchor: &Literal,
+    relative: &str,
+    macro_name: &str,
+) -> Result<PathBuf, String> {
+    let file = anchor
+        .span()
+        .local_file()
+        .or_else(|| Span::call_site().local_file())
+        .ok_or_else(|| format!("{macro_name}: the calling source file is unknown"))?;
+    let dir = file.parent().map(PathBuf::from).unwrap_or_default();
+    Ok(dir.join(relative))
+}
+
+/// Unwraps `Delimiter::None` invisible groups emitted by `macro_rules!` for `:literal` captures.
+fn extract_literal(tree: &TokenTree, macro_name: &str) -> Result<Literal, String> {
+    match tree {
+        TokenTree::Literal(lit) => Ok(lit.clone()),
+        TokenTree::Group(group) if group.delimiter() == Delimiter::None => {
+            let inner: Vec<TokenTree> = group.stream().into_iter().collect();
+            match inner.as_slice() {
+                [single] => extract_literal(single, macro_name),
+                _ => Err(format!("{macro_name}: expected a plain string literal")),
+            }
+        }
+        _ => Err(format!("{macro_name}: expected a plain string literal")),
     }
 }
 
 /// A plain `"..."` literal's text. Escapes and raw strings are refused rather
 /// than half-parsed: an embed path needs neither.
-fn string_literal(literal: &Literal) -> Result<String, String> {
+fn string_literal(literal: &Literal, macro_name: &str) -> Result<String, String> {
     let source = literal.to_string();
     source
         .strip_prefix('"')
         .and_then(|rest| rest.strip_suffix('"'))
         .filter(|text| !text.contains('\\'))
         .map(str::to_owned)
-        .ok_or_else(|| format!("packed_str!: expected a plain string literal, found {source}"))
+        .ok_or_else(|| format!("{macro_name}: expected a plain string literal, found {source}"))
 }
 
 fn tokens(source: &str) -> TokenStream {

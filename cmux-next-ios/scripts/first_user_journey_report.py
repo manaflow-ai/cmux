@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import re
 import shutil
 import sys
@@ -49,36 +50,70 @@ def scrub(text: str, limit: int = 200) -> str:
 
 def read_events(logs: list[Path]) -> list[dict]:
     events: list[dict] = []
+    needle = b"FUJ {"
     for log in logs:
-        if not log.is_file():
+        try:
+            with open(log, "rb") as fh:
+                raw = fh.read()
+        except OSError:
             continue
-        for line in log.read_text(errors="replace").splitlines():
+        pos = raw.find(needle)
+        if pos < 0:
+            continue
+        n = len(raw)
+        while pos >= 0:
+            line_start = raw.rfind(b"\n", 0, pos) + 1
+            line_end = raw.find(b"\n", pos)
+            if line_end < 0:
+                line_end = n
+            raw_line = raw[line_start:line_end]
+            if raw_line.endswith(b"\r"):
+                raw_line = raw_line[:-1]
+            line = raw_line.decode("utf-8", errors="replace")
             match = LINE.search(line)
-            if not match:
-                continue
-            try:
-                events.append(json.loads(match.group(1)))
-            except json.JSONDecodeError:
-                continue
+            if match:
+                try:
+                    events.append(json.loads(match.group(1)))
+                except json.JSONDecodeError:
+                    pass
+            pos = raw.find(needle, line_end + 1)
     return events
 
 
 def attachment_index(root: Path | None) -> dict[str, Path]:
     """Attachment name (as the test gave it) -> exported file."""
     index: dict[str, Path] = {}
-    if root is None or not root.is_dir():
+    if root is None:
         return index
-    for manifest in root.rglob("manifest.json"):
+    manifests: list[Path] = []
+    stack = [str(root)]
+    while stack:
+        cur = stack.pop()
         try:
-            data = json.loads(manifest.read_text())
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.name == "manifest.json" and entry.is_file(follow_symlinks=True):
+                            manifests.append(Path(entry.path))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    for manifest in manifests:
+        try:
+            with open(manifest, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
         except (OSError, json.JSONDecodeError):
             continue
+        parent = manifest.parent
         for test in data if isinstance(data, list) else []:
             for item in test.get("attachments", []):
                 exported = item.get("exportedFileName")
                 human = item.get("suggestedHumanReadableName") or ""
                 if exported:
-                    index[human] = manifest.parent / exported
+                    index[human] = parent / exported
     return index
 
 

@@ -1,5 +1,6 @@
 #if DEBUG
 import CmuxNextBrowserImport
+import CmuxNextCompat
 import Foundation
 import CmuxNextBrowser
 
@@ -96,11 +97,12 @@ final class SamplePasswordStore: PasswordStore {
         let rows = savedPasswords[profile] ?? []
         var csv = "name,url,username,password\n"
         for row in rows { csv += "\(row.site),\(row.url),\(row.username),\(secrets[row.id] ?? "")\n" }
-        guard FileManager.default.createFile(atPath: url.path, contents: Data(csv.utf8), attributes: [.posixPermissions: 0o600]) else {
-            throw PasswordStoreError.failed("could not write \(url.lastPathComponent)")
-        }
+        try await Self.writeCSV(Data(csv.utf8), to: url)
         writes.append("export")
         return rows.count
+    }
+    @concurrent private nonisolated static func writeCSV(_ data: Data, to url: URL) async throws {
+        guard FileManager.checked.createFile(atPath: url.path, contents: data, attributes: [.posixPermissions: 0o600]) else { throw PasswordStoreError.failed("could not write \(url.lastPathComponent)") }
     }
 
     func counts(profile: String) async -> PasswordCounts {

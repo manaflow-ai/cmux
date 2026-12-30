@@ -26,7 +26,7 @@ impl TerminalPredictionEngine {
     /// switches and concealment, with nothing of its own in flight.
     pub(super) fn observed_full_screen_output(&mut self, bytes: &[u8], now: Duration) -> bool {
         let expired = self.expire_full_screen(now);
-        let drew = !self.full_screen.glyphs().is_empty();
+        let drew = self.full_screen.has_glyphs();
         let scanner_before = self.scanner.clone();
         let skim = self.scanner.skim(bytes);
         if skim.alternate_screen.is_some() {
@@ -80,6 +80,6 @@ impl TerminalPredictionEngine {
                 self.close_untracked_window();
             }
         }
-        expired || drew || reconciled.withdrew_displayed || !self.full_screen.glyphs().is_empty()
+        expired || drew || reconciled.withdrew_displayed || self.full_screen.has_glyphs()
     }
 }

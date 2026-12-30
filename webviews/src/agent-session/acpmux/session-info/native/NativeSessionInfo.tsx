@@ -6,11 +6,13 @@
 // into rows. The person's choices the page's sections kept in their own state (a fold, Show more, a
 // Reconnect under way) are kept here, since the App's rows have none.
 import type { SessionInfoCloudControl } from "../../hybrid/SessionInfoCloud";
+import { sameJson } from "../../../../sameJson";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { OpenBackgroundTasks } from "../../backgroundTasks/openBackgroundTasks";
 import { usePaneLanguage, useT } from "../../i18n";
 import { useConnectionQuietKeys, useConnectionQuiet } from "../../../../ui/lasting";
 import type { AcpmuxRow } from "../../model";
+import { callNative } from "../../callNative";
 import { postNative } from "../../native";
 import { screenSharingKind, useScreenSharing } from "../screenSharing";
 import { opensProcessTerminal } from "../../processTerminal";
@@ -72,11 +74,18 @@ import { useLiveSummary } from "../../liveSummary";
 import { useMachineCard, useMachineName } from "../../useMachineCard";
 import { refreshCloudMachines, useCloudMachines } from "../../cloudMachines";
 import { useMachineRefresh } from "../../environmentPickerModel";
-import { SESSION_INFO_MACHINE_MOVES } from "../environmentSectionModel";
-import { useHeaderState } from "../../header/headerState";
+import { SESSION_INFO_MACHINE_MOVES, sessionInfoMachineSource } from "../environmentSectionModel";
+import { setHeaderState, useHeaderState } from "../../header/headerState";
 import { offloadReasonsOf } from "../../environments";
 import { machineChipActions } from "../../machine/machineChipActions";
-import { machineWhere } from "../../machine/machineChipModel";
+import {
+  STATE_WORDS,
+  machineChipState,
+  machineWhere,
+  reconcilePendingMachineMove,
+  syntheticMovingPlace,
+  type PendingMachineMove,
+} from "../../machine/machineChipModel";
 import { machineMenuEntries, offloadsOf, sessionMachineMoves } from "../../machine/sessionMachineMoves";
 import { releaseFlagOn } from "../../../../experiments/releaseFlags";
 
@@ -160,7 +169,7 @@ export type NativeSessionInfoProps = {
 
 /// Sends the model when it changes, coalesced to a frame; withdraws it when the chat's panel goes.
 function usePostSessionInfo(info: NativeSessionInfoModel, actions: NativeInfoActions, onRevealed?: () => void) {
-  const sent = useRef<string>(undefined);
+  const sent = useRef<typeof info>(undefined);
   const mounted = useRef(false);
   const posted = useRef(0);
   const reveal = useRef(info.reveal);
@@ -181,9 +190,8 @@ function usePostSessionInfo(info: NativeSessionInfoModel, actions: NativeInfoAct
   }, [actions, info.sections]);
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
-      const text = JSON.stringify(info);
-      if (text === sent.current) return;
-      sent.current = text;
+      if (sent.current !== undefined && sameJson(info, sent.current)) return;
+      sent.current = info;
       const request = ++posted.current;
       void postNative("pane.sessionInfo", { info })
         .then(() => {
@@ -221,12 +229,12 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   const { shown, onShowUsage } = props;
   // A usage update reaches the panel without the pane (liveSummary.ts).
   const summary = useLiveSummary(props.summary);
+  const source = useMemo(() => sessionInfoMachineSource(summary), [summary]);
+  const machineNow = chatMachine(source, props.machineName, props.peerKinds, props.place);
   // A Cloud v2 chat's machine has no screen route in the app: no View screen row (cloudV2.ts).
   const screenSharing = useScreenSharing(
     summary?.sessionId,
-    isCloudV2Chat(summary)
-      ? undefined
-      : screenSharingKind(chatMachine(summary, props.machineName, props.peerKinds, props.place)),
+    isCloudV2Chat(summary) ? undefined : screenSharingKind(machineNow),
   );
   const imessage = useIMessage(shown);
   const imessageStatus = imessage?.data.status;
@@ -245,11 +253,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
       ? compactingUsage(summary?.usage, summary?.usageStats, summary?.contextBreakdown)
       : props.usage;
   const environmentEditor = useSyncExternalStore(subscribeCloudEnvironment, cloudEnvironmentRequest);
-  const cloudSession =
-    props.cloudRepositoryAvailable &&
-    chatMachine(summary, props.machineName, props.peerKinds, props.place).kind === "cloud"
-      ? summary?.sessionId
-      : undefined;
+  const cloudSession = props.cloudRepositoryAvailable && machineNow.kind === "cloud" ? summary?.sessionId : undefined;
   const cloud = useCloudRepositories(cloudSession, shown);
   const activeStops = useMemo(
     () => [
@@ -339,15 +343,14 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   );
   const { reconnecting, reconnect } = useMcpReconnect(onReconnectMcp);
   // A Cloud chat's machine card, the composer chip's own (useMachineCard), drawn as native rows (environment.ts).
-  const machineNow = chatMachine(summary, props.machineName, props.peerKinds, props.place);
   // A Cloud v2 chat's machine is the bridge's word (cloudV2.ts `cloudV2Machine`): its size and whether it is awake.
   // The account's machine list names it ("machine-3") and says its own state: a thread idles while its machine pauses.
   // Read again while the panel shows a v2 chat.
   const listedMachines = useCloudMachines();
-  useMachineRefresh(shown && isCloudV2Chat(summary), refreshCloudMachines);
+  useMachineRefresh(shown && isCloudV2Chat(source), refreshCloudMachines);
   const v2Machine = useMemo(
-    () => cloudV2Machine(summary, t, machineNow.name ?? "", listedMachines),
-    [summary, t, machineNow.name, listedMachines],
+    () => cloudV2Machine(source, t, machineNow.name ?? "", listedMachines),
+    [source, t, machineNow.name, listedMachines],
   );
   const cardComputer = useMemo(
     () =>
@@ -364,49 +367,127 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   const machineCard = useMachineCard(cardComputer, cardComputer !== undefined);
   // The machine row's menu: the composer chip's (MachineChip.tsx), from the same `pane.tabState` state and actions.
   const header = useHeaderState();
-  // Cloud v2 (cloudV2Place.ts): the row's place and move are the bridge's.
+  const isBridgeChat = isCloudV2Chat(summary);
+  // Cloud v2 (cloudV2Place.ts): shared remote guard ensures non-bridge remote/Cloud/SSH chats keep header.place.
   const v2Place = useCloudV2Place(
     header.place,
     summary?.sessionId,
     useAutoCloudLab(),
-    isCloudV2Chat(summary) ? { onBridge: true, moved: summary?.cloudV2?.moved } : undefined,
+    isBridgeChat
+      ? { onBridge: true, moved: summary?.cloudV2?.moved }
+      : machineNow.kind !== "local"
+        ? { onBridge: false, remote: true }
+        : undefined,
   );
   const machineHookName = useMachineName(machineNow.kind, machineNow.name).name;
   const machineTitle = v2Machine?.name || machineHookName;
   const sessionForMenu = summary?.sessionId;
+  const [pendingMove, setPendingMove] = useState<PendingMachineMove | undefined>();
+  const [moveError, setMoveError] = useState<{ session: string; message: string } | undefined>();
+  // Refresh machine move targets and Cloud machines whenever the native Session Info panel opens.
+  useEffect(() => {
+    if (!shown || !sessionForMenu || !SESSION_INFO_MACHINE_MOVES) return;
+    let cancelled = false;
+    void refreshCloudMachines();
+    void callNative("pane.tabState", { refresh: true }).then(
+      (state) => {
+        if (!cancelled) setHeaderState(state);
+      },
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [shown, sessionForMenu]);
+  const sessionPlace =
+    v2Place && (!v2Place.move?.session || v2Place.move.session === sessionForMenu) ? v2Place : undefined;
+  const currentMachineWhere = { kind: machineNow.kind, ...(machineNow.name ? { name: machineNow.name } : {}) };
+  const activePending = reconcilePendingMachineMove(pendingMove, sessionForMenu, currentMachineWhere, sessionPlace);
+  useEffect(() => {
+    if (pendingMove !== activePending) setPendingMove(activePending);
+  }, [pendingMove, activePending]);
+  const effectivePlace =
+    sessionForMenu && activePending && sessionPlace?.move?.state !== "moving"
+      ? syntheticMovingPlace(
+          sessionPlace,
+          sessionForMenu,
+          activePending.direction,
+          activePending.startedMs,
+          currentMachineWhere,
+        )
+      : sessionPlace;
+  const machineState = machineChipState(effectivePlace);
+  const machineWorking = effectivePlace?.move?.state === "moving" || effectivePlace?.status?.phase === "moving";
+  const machineStateKey = STATE_WORDS[machineState];
+  const machineStateWord = machineStateKey ? t(machineStateKey) : undefined;
   const machineMenu = useMemo(() => {
-    // The row offers no move for now (environmentSectionModel.ts `SESSION_INFO_MACHINE_MOVES`).
     if (!sessionForMenu || !SESSION_INFO_MACHINE_MOVES) return undefined;
-    const place = v2Place && (!v2Place.move?.session || v2Place.move.session === sessionForMenu) ? v2Place : undefined;
     const offloads = offloadsOf(header.moves);
     const cloud = props.cloud;
     // A refused move, Cancel or Retry is said in the pane, as the web row's (MachineRowMenu.tsx), never dropped.
     const say = cloud?.say ? (text: string) => cloud.say?.(text) : undefined;
-    const moves = sessionMachineMoves(sessionForMenu, say);
-    const where = machineWhere(place, { kind: machineNow.kind, ...(machineNow.name ? { name: machineNow.name } : {}) });
+    const moves = sessionMachineMoves(sessionForMenu, say, callNative, {
+      onStart: (direction) => {
+        setMoveError(undefined);
+        setPendingMove({
+          session: sessionForMenu,
+          direction,
+          startedMs: Date.now(),
+          fromKind: machineNow.kind,
+          fromName: machineNow.name,
+          sawHostMoving: false,
+        });
+      },
+      onSettled: () => setPendingMove((current) => (current?.session === sessionForMenu ? undefined : current)),
+      onError: (message) => setMoveError({ session: sessionForMenu, message }),
+    });
+    const where = machineWhere(effectivePlace, {
+      kind: machineNow.kind,
+      ...(machineNow.name ? { name: machineNow.name } : {}),
+    });
     return machineMenuEntries(
       {
         onCloud: where.kind === "cloud",
-        place,
+        where,
+        ...(machineTitle ? { shownName: machineTitle } : {}),
+        place: effectivePlace,
         offloads,
         offloadReasons: offloadReasonsOf(offloads, header.moveReasons),
+        targets: header.moveTargets,
+        cloudMachines: listedMachines,
         actions: machineChipActions(sessionForMenu, moves.move, moves.moveTo, say),
         ...(props.machineName ? { localName: props.machineName } : {}),
+        ...(moveError?.session === sessionForMenu ? { moveError: moveError.message } : {}),
         ...(cloud?.modes?.length
-          ? { choices: { modes: cloud.modes, pin: cloud.view.pin, blocked: cloud.blocked, setPin: cloud.setPin } }
+          ? {
+              choices: {
+                modes: cloud.modes,
+                pin: cloud.view.pin,
+                blocked: cloud.blocked,
+                setPin: (pin) => {
+                  setMoveError(undefined);
+                  cloud.setPin(pin);
+                },
+                ...(say ? { say } : {}),
+              },
+            }
           : {}),
       },
       t,
     );
   }, [
     sessionForMenu,
-    v2Place,
+    effectivePlace,
     header.moves,
     header.moveReasons,
+    header.moveTargets,
+    listedMachines,
     props.cloud,
     machineNow.kind,
     machineNow.name,
+    machineTitle,
     props.machineName,
+    moveError,
     t,
   ]);
   const actions = new NativeInfoActions();
@@ -426,6 +507,8 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
           cloud: props.cloud,
           ...(machineMenu ? { machineMenu } : {}),
           ...(machineTitle ? { machineTitle } : {}),
+          ...(machineWorking ? { machineWorking: true } : {}),
+          ...(machineStateWord ? { machineStateWord } : {}),
           ...(v2Machine?.id ? { machineHelp: v2Machine.id } : {}),
           ...(machineCard.model
             ? { machineCard: { model: machineCard.model, ...(machineCard.wake ? { wake: machineCard.wake } : {}) } }
@@ -665,9 +748,10 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
 }
 
 function omitRecordKey<T>(record: Readonly<Record<string, T>>, key: string): Record<string, T> {
+  if (!Object.hasOwn(record, key)) return record as Record<string, T>;
   const next: Record<string, T> = {};
-  for (const [entryKey, value] of Object.entries(record)) {
-    if (entryKey !== key) next[entryKey] = value;
+  for (const entryKey in record) {
+    if (Object.hasOwn(record, entryKey) && entryKey !== key) next[entryKey] = record[entryKey]!;
   }
   return next;
 }

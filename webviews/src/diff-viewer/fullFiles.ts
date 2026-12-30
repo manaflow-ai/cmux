@@ -5,7 +5,7 @@
 // still match the host's), and the unchanged lines between them can expand. The option off parses
 // the patch alone again.
 import { processFile } from "@pierre/diffs";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import type { DiffTransport } from "../diff/transport";
 import type { DiffItem } from "../diff-stream";
 import { fileContentsAvailable, loadFileContents, type ActiveDiffSession, type FileContents } from "./session";
@@ -244,7 +244,9 @@ export function useFullFiles({
   // earlier effect started.
   const pump = useRef<() => void>(() => {});
   const latest = useRef({ enabled, sessionKey, read });
-  latest.current = { enabled, sessionKey, read };
+  useLayoutEffect(() => {
+    latest.current = { enabled, sessionKey, read };
+  });
   useEffect(() => {
     if (asked.current.session !== sessionKey) {
       asked.current = { session: sessionKey, ids: new Set() };
@@ -260,12 +262,18 @@ export function useFullFiles({
       asked.current.ids.clear();
       return;
     }
-    const queue = items.filter(
-      (item) => !item.collapsed && !asked.current.ids.has(item.id) && fullFileRequest(item.fileDiff) != null,
-    );
+    const queue: DiffItem[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      if (!item.collapsed && !asked.current.ids.has(item.id) && fullFileRequest(item.fileDiff) != null) {
+        queue.push(item);
+      }
+    }
+    let queueHead = 0;
     const next = () => {
-      while (running.current < CONCURRENT_READS && queue.length > 0) {
-        const item = queue.shift()!;
+      while (running.current < CONCURRENT_READS && queueHead < queue.length) {
+        const item = queue[queueHead]!;
+        queueHead += 1;
         const request = fullFileRequest(item.fileDiff);
         if (request == null || asked.current.ids.has(item.id)) continue;
         asked.current.ids.add(item.id);

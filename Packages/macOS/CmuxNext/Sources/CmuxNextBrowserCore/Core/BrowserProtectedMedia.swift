@@ -52,3 +52,14 @@ public nonisolated struct BrowserProtectedMedia: Sendable, Hashable {
     }
 
 }
+
+extension BrowserProtectedMedia {
+    /// The note a tab shows once it moved to WebKit for its protected media.
+    /// Localized copy (`text`, `settingsTitle`) lives in `CmuxNextBrowser`.
+    public nonisolated enum Notice: Equatable, Sendable {
+        /// A site rule or an unlearned failure moved the tab.
+        case reopened
+        /// The failure's host was added to `browser.learnedWebKitSites`.
+        case learned
+    }
+}

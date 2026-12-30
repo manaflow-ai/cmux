@@ -4,6 +4,7 @@ import CmuxNextAgentPane
 import CmuxNextDesign
 import CmuxNextPages
 @testable import CmuxNextSettings
+import CmuxNextTestSupport
 import Foundation
 import Testing
 @testable import CmuxNextApp
@@ -158,8 +159,7 @@ import Testing
             second += 1
             // No CGEventSource: making a HID-state source can deadlock inside SkyLight on a mini with no
             // console session. The fields the check reads are set by hand below.
-            let cgEvent = try #require(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp,
-                                               mouseCursorPosition: .zero, mouseButton: .left))
+            let cgEvent = try #require(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: .zero, mouseButton: .left)?.withoutHeldKeys())
             cgEvent.setIntegerValueField(.eventSourceUnixProcessID, value: pid)
             cgEvent.setIntegerValueField(.eventSourceStateID, value: Int64(CGEventSourceStateID.hidSystemState.rawValue))
             cgEvent.timestamp = second * 1_000_000_000

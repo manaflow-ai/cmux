@@ -66,9 +66,9 @@ public final class AgentPageTerminations {
     var now: () -> Date = Date.init
     /// Runs `body` after the current main-loop turn: the end of a burst of page ends.
     var afterTurn: (@escaping @MainActor () -> Void) -> Void = { body in Task { @MainActor in body() } }
-    /// Takes the crash marker of an ended group (its JSON, start date and serial); the default
-    /// writes it under `~/Library/Logs/cmux-next` off the main thread, and nothing in a test process.
-    var writeMarker: (_ json: Data, _ date: Date, _ serial: Int) -> Void = AgentPageTerminations.writeToLogs
+    /// Test hook overriding the crash marker writer; when nil, production encodes and writes under
+    /// `~/Library/Logs/cmux-next` off the main thread (``writeToLogs(_:date:serial:)``).
+    var writeMarker: ((_ json: Data, _ date: Date, _ serial: Int) -> Void)?
 
     /// Events whose pages wait for a Reload.
     private(set) var events: [Event] = []
@@ -141,7 +141,12 @@ public final class AgentPageTerminations {
         for event in ended where !event.pages.isEmpty {
             let sessions = event.pages.map { $0.session ?? "none" }.joined(separator: ",")
             terminationLogger.error("agent pages ended together reason=\(event.reason.rawValue, privacy: .public) pid=\(event.pid) pages=\(event.pages.count) sessions=\(sessions, privacy: .public) event=\(event.serial); one Reload reloads those that show the notice")
-            writeMarker(Self.marker(event), event.date, event.serial)
+            let payload = Self.markerPayload(event)
+            if let writeMarker {
+                writeMarker(payload.encoded(), event.date, event.serial)
+            } else {
+                Self.writeToLogs(payload, date: event.date, serial: event.serial)
+            }
         }
     }
 
@@ -168,41 +173,61 @@ public final class AgentPageTerminations {
         view.model.sessionId.map { "chat:\($0)" } ?? "new-tab"
     }
 
-    /// The crash marker of `event`: no typed text, URL or title, as the Chromium renderer marker.
-    static func marker(_ event: Event, bundleID: String? = Bundle.main.bundleIdentifier) -> Data {
+    private nonisolated struct MarkerPageEntry: Encodable, Sendable {
+        let page: String
+        let engine: String
+        let session: String?
+    }
+
+    private nonisolated struct MarkerPayload: Encodable, Sendable {
+        let kind = "webkit"
+        let process_type = "web-content"
+        let host = "agent-page"
+        let date: String
+        let reason: String
+        let pages_ended: Int
+        let pages: [MarkerPageEntry]
+        let bundle_id: String
+        let version: String
+        let pid: Int?
+
+        func encoded() -> Data {
+            (try? JSONCoders.encodePrettySorted(self)) ?? Data("{}".utf8)
+        }
+    }
+
+    private static func markerPayload(_ event: Event, bundleID: String? = Bundle.main.bundleIdentifier) -> MarkerPayload {
         let info = Bundle.main.infoDictionary ?? [:]
         let version = [info["CFBundleShortVersionString"] as? String, info["CFBundleVersion"] as? String]
             .compactMap { $0 }.joined(separator: " ")
-        var object: [String: Any] = [
-            "kind": "webkit",
-            "process_type": "web-content",
-            "host": "agent-page",
-            "date": event.date.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: true).timeZone(separator: .omitted)),
-            "reason": event.reason.rawValue,
-            "pages_ended": event.pages.count,
-            "pages": event.pages.map { page -> [String: String] in
-                var entry = ["page": page.page, "engine": page.engine]
-                if let session = page.session { entry["session"] = session }
-                return entry
-            },
-            "bundle_id": bundleID ?? "unknown",
-            "version": version.isEmpty ? "unknown" : version,
-        ]
-        if event.pid != 0 { object["pid"] = Int(event.pid) }
-        return (try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])) ?? Data("{}".utf8)
+        return MarkerPayload(
+            date: event.date.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: true).timeZone(separator: .omitted)),
+            reason: event.reason.rawValue,
+            pages_ended: event.pages.count,
+            pages: event.pages.map { MarkerPageEntry(page: $0.page, engine: $0.engine, session: $0.session) },
+            bundle_id: bundleID ?? "unknown",
+            version: version.isEmpty ? "unknown" : version,
+            pid: event.pid != 0 ? Int(event.pid) : nil
+        )
     }
 
-    /// Writes a marker as `<bundle>-webkit-agent-page-<time>-<serial>.json` in
+    /// The crash marker of `event`: no typed text, URL or title, as the Chromium renderer marker.
+    static func marker(_ event: Event, bundleID: String? = Bundle.main.bundleIdentifier) -> Data {
+        markerPayload(event, bundleID: bundleID).encoded()
+    }
+
+    /// Encodes and writes a marker as `<bundle>-webkit-agent-page-<time>-<serial>.json` in
     /// `~/Library/Logs/cmux-next` (beside the Chromium renderer markers), off the main thread;
     /// nothing in a test process. The serial keeps two processes that ended in the same
     /// millisecond apart; a sibling that joins its event later rewrites that event's file.
-    nonisolated static func writeToLogs(_ json: Data, date: Date, serial: Int) {
+    private nonisolated static func writeToLogs(_ payload: MarkerPayload, date: Date, serial: Int) {
         guard !TestProcess.isCurrent else { return }
         let bundle = String((Bundle.main.bundleIdentifier ?? "unknown").map { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" ? $0 : "_" })
         let parts = Calendar(identifier: .gregorian).dateComponents(in: .current, from: date)
         let stamp = String(format: "%04d%02d%02d-%02d%02d%02d-%03d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0,
                            parts.hour ?? 0, parts.minute ?? 0, parts.second ?? 0, (parts.nanosecond ?? 0) / 1_000_000)
         Task.detached(priority: .utility) {
+            let json = payload.encoded()
             let directory = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Logs/cmux-next", directoryHint: .isDirectory)
             do {
                 try FileManager.checked.createDirectory(at: directory, withIntermediateDirectories: true)

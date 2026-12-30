@@ -6,8 +6,10 @@
 // a moment later earns "kept" instead of "moved" (Leo, 2026-10-26: "wait idk if that control b thing
 // worked"). One short line above the composer, in the pane's notice slot (NoticeSlot.tsx), leaves
 // on the next key or click, after a few seconds, with a newer request, or when the chat changes.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import type { StringKey } from "../i18n";
+import { useSessionScopedState } from "../useSessionScopedState";
 
 export type BackgroundNotice = "moved" | "kept" | "nothing" | "refused" | "timedOut" | "disconnected";
 
@@ -44,9 +46,22 @@ export function backgroundNotice(outcome: { answer: unknown } | { error: unknown
   return error?.code === "native.timed_out" ? "timedOut" : "refused";
 }
 
-/// A key that clears the notice: a new press, not a held key's repeat or a modifier alone.
+const NON_CLEARING_KEYS = new Set([
+  "Control",
+  "Meta",
+  "Alt",
+  "AltGraph",
+  "Shift",
+  "CapsLock",
+  "Fn",
+  "Dead",
+  "Process",
+  "Unidentified",
+]);
+
+/// A key that clears the notice: a new press, not a held key's repeat, IME composition, or a modifier/dead key alone.
 function clearsNotice(event: KeyboardEvent): boolean {
-  return !event.repeat && !["Control", "Meta", "Alt", "Shift"].includes(event.key);
+  return !event.repeat && !event.isComposing && event.keyCode !== 229 && !NON_CLEARING_KEYS.has(event.key);
 }
 
 /// The chat's Ctrl-B notice, and `track` to show the one a request earns (`undefined`: no
@@ -57,7 +72,7 @@ export function useBackgroundNotice(sessionId: string | undefined): {
   notice: BackgroundNotice | undefined;
   track(request: Promise<unknown> | undefined, stillForeground?: () => boolean): void;
 } {
-  const [notice, setNotice] = useState<BackgroundNotice | undefined>();
+  const [notice, setNotice] = useSessionScopedState<BackgroundNotice | undefined>(sessionId, undefined);
   const generation = useRef(0);
   const session = useRef(sessionId);
   // The pending move check: one at a time, cleared by a newer request, another chat or unmount.
@@ -70,7 +85,6 @@ export function useBackgroundNotice(sessionId: string | undefined): {
     session.current = sessionId;
     generation.current += 1;
     stopCheck();
-    setNotice(undefined);
   }, [sessionId, stopCheck]);
   useEffect(() => stopCheck, [stopCheck]);
   const track = useCallback(
@@ -95,7 +109,7 @@ export function useBackgroundNotice(sessionId: string | undefined): {
         (error: unknown) => settle({ error }),
       );
     },
-    [stopCheck],
+    [setNotice, stopCheck],
   );
   useEffect(() => {
     if (!notice) return;
@@ -103,15 +117,45 @@ export function useBackgroundNotice(sessionId: string | undefined): {
     const onKey = (event: KeyboardEvent) => {
       if (clearsNotice(event)) clear();
     };
-    const timer = setTimeout(clear, BACKGROUND_NOTICE_MS);
+    const deadline = Date.now() + BACKGROUND_NOTICE_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const arm = () => {
+      if (isPageHidden()) {
+        clearTimer();
+        return;
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        clearTimer();
+        clear();
+        return;
+      }
+      clearTimer();
+      timer = setTimeout(() => {
+        timer = undefined;
+        clear();
+      }, remaining);
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) clearTimer();
+      else arm();
+    });
+    arm();
     // ui-allow: the notice leaves on the person's next key or click anywhere in the chat; no src/ui widget watches the page's input.
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("pointerdown", clear, true);
     return () => {
-      clearTimeout(timer);
+      clearTimer();
+      stopVisibility();
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("pointerdown", clear, true);
     };
-  }, [notice]);
+  }, [notice, setNotice]);
   return { notice, track };
 }

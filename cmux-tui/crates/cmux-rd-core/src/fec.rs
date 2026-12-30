@@ -616,6 +616,61 @@ pub fn reconstruct(shards: &mut [Option<Vec<u8>>], k: usize) -> Result<(), FecEr
     Ok(())
 }
 
+/// Computes `m = parity_out.len()` interleaved parity shards directly into
+/// caller-owned zeroed output buffers, avoiding intermediate parity `Vec` allocations.
+pub(crate) fn encode_blocks_into(
+    data: &[&[u8]],
+    parity_out: &mut [&mut [u8]],
+    blocks: usize,
+) -> Result<(), FecError> {
+    let k = data.len();
+    let m = parity_out.len();
+    let blocks = blocks.max(1);
+    if k == 0 || blocks > k {
+        return Err(FecError::BlockSize);
+    }
+    let Some(&first) = data.first() else {
+        return Err(FecError::BlockSize);
+    };
+    let len = first.len();
+    if data.iter().any(|d| d.len() != len) || parity_out.iter().any(|p| p.len() != len) {
+        return Err(FecError::ShardLength);
+    }
+    if m == 0 {
+        return Ok(());
+    }
+    for block in 0..blocks {
+        let block_k = if block < k { (k - 1 - block) / blocks + 1 } else { 0 };
+        let block_m = if block < m { (m - 1 - block) / blocks + 1 } else { 0 };
+        if block_k == 0 || block_k + block_m > MAX_SHARDS {
+            return Err(FecError::BlockSize);
+        }
+        if block_m == 0 || len == 0 {
+            continue;
+        }
+        if block_m <= 16 {
+            for (j, d_idx) in (block..k).step_by(blocks).enumerate() {
+                let Some(&shard) = data.get(d_idx) else { continue };
+                for (i, p_idx) in (block..m).step_by(blocks).enumerate() {
+                    if let Some(out) = parity_out.get_mut(p_idx) {
+                        gf_mul_add(out, shard, cauchy(i, j, block_m));
+                    }
+                }
+            }
+        } else {
+            for (i, p_idx) in (block..m).step_by(blocks).enumerate() {
+                let Some(out) = parity_out.get_mut(p_idx) else { continue };
+                for (j, d_idx) in (block..k).step_by(blocks).enumerate() {
+                    if let Some(&shard) = data.get(d_idx) {
+                        gf_mul_add(out, shard, cauchy(i, j, block_m));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Computes `m` parity shards for equally long data shards split into `blocks`
 /// interleaved blocks; parity shard `p` covers block `p % blocks`. One block is
 /// [`encode`]. Every block needs at most [`MAX_SHARDS`] shards.

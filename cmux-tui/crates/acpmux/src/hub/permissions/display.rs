@@ -128,6 +128,22 @@ struct Spoken {
 const SPOKEN: &[Spoken] =
     &[Spoken { tool: "mcp__optchat__tell", action: "message", target: "id", text: "message" }];
 
+/// Whether a permission `request` names a tool whose display line depends on live orchestrator
+/// tags (`SPOKEN`). Non-spoken `permission_auto` records are immutable once logged and may be
+/// cached in [`crate::hub::page_replies::PageReplies`].
+pub(crate) fn request_has_spoken_display(request: &Value) -> bool {
+    let Some(call) = request.get("toolCall") else { return false };
+    let Some(tool) = call
+        .pointer("/_meta/claude/tool")
+        .or_else(|| call.pointer("/_meta/claudeCode/toolName"))
+        .or_else(|| call.get("title"))
+        .and_then(Value::as_str)
+    else {
+        return false;
+    };
+    SPOKEN.iter().any(|s| s.tool == tool)
+}
+
 /// What a tool call or an ask carries of the agent's own: its input, output and content, and the
 /// ask's options. Whatever is inside them (a display-shaped field included) is the agent's data,
 /// shown and approved as it is.

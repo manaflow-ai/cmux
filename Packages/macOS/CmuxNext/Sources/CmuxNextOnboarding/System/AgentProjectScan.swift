@@ -76,14 +76,19 @@ public nonisolated struct AgentProjectScan: Sendable {
                 byFolder[path] = AgentProject(folder: folder, sessions: 0, lastActive: fileSystem.modified(path), apps: [])
             }
         }
-        return byFolder.values
-            .filter(keeps)
-            .map { var p = $0; p.apps.sort(); return p }
-            .sorted {
-                if ($0.sessions > 0) != ($1.sessions > 0) { return $0.sessions > 0 }
-                return Self.score($0, now: now) == Self.score($1, now: now) ? $0.folder.path < $1.folder.path
-                    : Self.score($0, now: now) > Self.score($1, now: now)
-            }
+        let homePath = home.standardizedFileURL.path
+        let agentPrefixes = [claude, codex, pi, opencode, cmuxAgentHome].map { $0.standardizedFileURL.path + "/" }
+        var scored: [(project: AgentProject, hasSessions: Bool, score: Double)] = []
+        scored.reserveCapacity(byFolder.count)
+        for var project in byFolder.values where keeps(folder: project.folder, homePath: homePath, agentPrefixes: agentPrefixes) {
+            if project.apps.count > 1 { project.apps.sort() }
+            scored.append((project, project.sessions > 0, Self.score(project, now: now)))
+        }
+        scored.sort {
+            if $0.hasSessions != $1.hasSessions { return $0.hasSessions }
+            return $0.score == $1.score ? $0.project.folder.path < $1.project.folder.path : $0.score > $1.score
+        }
+        return scored.map(\.project)
     }
 
     /// Finds git repositories below the user's Projects-style roots, at
@@ -94,8 +99,10 @@ public nonisolated struct AgentProjectScan: Sendable {
         var found: [URL] = []
         var seen = Set<String>()
         var queue: [(URL, Int)] = roots.map { ($0.standardizedFileURL, 0) }
-        while !queue.isEmpty, found.count < 200 {
-            let (directory, depth) = queue.removeFirst()
+        var head = 0
+        while head < queue.count, found.count < 200 {
+            let (directory, depth) = queue[head]
+            head += 1
             // `~/Projects` and `~/projects` are one folder on a disk that ignores case.
             guard seen.insert(directory.path.lowercased()).inserted, isLookable(directory),
                   fileSystem.isDirectory(directory.path) else { continue }
@@ -144,15 +151,28 @@ public nonisolated struct AgentProjectScan: Sendable {
     /// False for the home folder, temporary folders, an agent's own folders
     /// (cmux's agent-home ones too) and folders that are gone; privacy-protected folders are kept unlooked-at.
     func keeps(folder: URL) -> Bool {
-        let path = folder.standardizedFileURL.path
         let homePath = home.standardizedFileURL.path
+        let agentPrefixes = [claude, codex, pi, opencode, cmuxAgentHome].map { $0.standardizedFileURL.path + "/" }
+        return keeps(folder: folder, homePath: homePath, agentPrefixes: agentPrefixes)
+    }
+
+    private static let tempRoots = ["/tmp", "/private/tmp", "/private/var/folders", "/var/folders"]
+
+    func keeps(folder: URL, homePath: String, agentPrefixes: [String]) -> Bool {
+        let path = folder.standardizedFileURL.path
         guard path != "/", path != homePath, path.hasPrefix("/") else { return false }
-        let inHome = path.hasPrefix(homePath + "/")
-        for temporary in ["/tmp", "/private/tmp", "/private/var/folders", "/var/folders"]
-        where !inHome && (path == temporary || path.hasPrefix(temporary + "/")) {
-            return false
+        let inHome = path.utf8.count > homePath.utf8.count
+            && path.hasPrefix(homePath)
+            && path.utf8[path.utf8.index(path.utf8.startIndex, offsetBy: homePath.utf8.count)] == 0x2F
+        if !inHome {
+            for temporary in Self.tempRoots {
+                if path == temporary || (path.utf8.count > temporary.utf8.count && path.hasPrefix(temporary)
+                    && path.utf8[path.utf8.index(path.utf8.startIndex, offsetBy: temporary.utf8.count)] == 0x2F) {
+                    return false
+                }
+            }
         }
-        for agentHome in [claude, codex, pi, opencode, cmuxAgentHome] where path.hasPrefix(agentHome.standardizedFileURL.path + "/") {
+        for prefix in agentPrefixes where path.hasPrefix(prefix) {
             return false
         }
         if protectedFolder(of: folder) != nil { return true }
@@ -190,52 +210,6 @@ public nonisolated struct AgentProjectScan: Sendable {
 
     static func modified(_ file: URL) -> Date {
         (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-    }
-
-    /// The cwd from the start of a session file (its first 64 KB).
-    static func recordedCwd(_ app: AgentApp, _ file: URL) -> String? {
-        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: 64 * 1024) else { return nil }
-        if app == .opencode {
-            let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            return nonEmpty(object?["directory"])
-        }
-        for line in data.split(separator: UInt8(ascii: "\n")) {
-            guard let object = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any] else {
-                // A first record longer than the read (Codex puts its
-                // instructions in `session_meta`) is cut off; its cwd may
-                // still be in the part that was read.
-                if let cwd = cwdField(in: line) { return cwd }
-                continue
-            }
-            let cwd: Any? = switch app {
-            case .codex: object["type"] as? String == "session_meta" ? (object["payload"] as? [String: Any])?["cwd"] : nil
-            default: object["cwd"]
-            }
-            if let cwd = nonEmpty(cwd) { return cwd }
-        }
-        return nil
-    }
-
-    /// The first `"cwd":"..."` string in a record that does not parse.
-    static func cwdField(in line: Data.SubSequence) -> String? {
-        let text = String(decoding: line, as: UTF8.self)
-        guard let key = text.range(of: #""cwd":""#) ?? text.range(of: #""cwd": ""#) else { return nil }
-        var literal = "\""
-        var escaped = false
-        for character in text[key.upperBound...] {
-            literal.append(character)
-            if escaped { escaped = false } else if character == "\\" { escaped = true } else if character == "\"" { break }
-        }
-        guard literal.count > 2, literal.hasSuffix("\""),
-              let value = try? JSONSerialization.jsonObject(with: Data(literal.utf8), options: .fragmentsAllowed) as? String else { return nil }
-        return nonEmpty(value)
-    }
-
-    private static func nonEmpty(_ value: Any?) -> String? {
-        guard let string = value as? String, !string.isEmpty else { return nil }
-        return string
     }
 }
 
@@ -279,17 +253,21 @@ public struct RecentProjectScan: Sendable {
     /// Returns recent projects, merging agent sessions, explicit cwd hints and
     /// bounded git repositories under the common development roots.
     public nonisolated func run(hints: [String] = [], now: Date = Date()) -> [AgentProject] {
+        let homePath = projects.home.standardizedFileURL.path
+        let agentPrefixes = [projects.claude, projects.codex, projects.pi, projects.opencode, projects.cmuxAgentHome]
+            .map { $0.standardizedFileURL.path + "/" }
         var byPath = Dictionary(uniqueKeysWithValues: projects.run(now: now).map { ($0.id, $0) })
 
         for hint in hints {
-            guard let folder = normalizedFolder(hint), projects.keeps(folder: folder) else { continue }
+            guard let folder = normalizedFolder(hint),
+                  projects.keeps(folder: folder, homePath: homePath, agentPrefixes: agentPrefixes) else { continue }
             let id = folder.path
             if byPath[id] == nil {
                 byPath[id] = AgentProject(folder: folder, sessions: 0, lastActive: now, apps: [])
             }
         }
 
-        for folder in gitRepositories() where projects.keeps(folder: folder) {
+        for folder in gitRepositories() where projects.keeps(folder: folder, homePath: homePath, agentPrefixes: agentPrefixes) {
             let id = folder.path
             let modified = projects.fileSystem.modified(folder.path)
             if var existing = byPath[id] {
@@ -300,11 +278,11 @@ public struct RecentProjectScan: Sendable {
             }
         }
 
-        return byPath.values.sorted {
-            let lhs = AgentProjectScan.score($0, now: now)
-            let rhs = AgentProjectScan.score($1, now: now)
-            return lhs == rhs ? $0.folder.path < $1.folder.path : lhs > rhs
-        }.prefix(maxProjects).map { $0 }
+        var scored = byPath.values.map { (project: $0, score: AgentProjectScan.score($0, now: now)) }
+        scored.sort {
+            $0.score == $1.score ? $0.project.folder.path < $1.project.folder.path : $0.score > $1.score
+        }
+        return scored.prefix(maxProjects).map(\.project)
     }
 
     /// Path candidates matching an explicit prefix or substring. The full
@@ -354,10 +332,11 @@ public struct RecentProjectScan: Sendable {
         // or through a symlink. Hints may name such a folder, but repository
         // discovery does not need to walk it and must not raise a privacy prompt.
         var queue = roots.prefix(maxEntriesPerDirectory)
-            .map { $0.standardizedFileURL }
-            .map { ($0, 0) }
-        while !queue.isEmpty {
-            let (directory, depth) = queue.removeFirst()
+            .map { ($0.standardizedFileURL, 0) }
+        var head = 0
+        while head < queue.count {
+            let (directory, depth) = queue[head]
+            head += 1
             guard projects.isLookable(directory), fileSystem.isDirectory(directory.path) else { continue }
             if fileSystem.exists(directory.appending(path: ".git").path) {
                 found.append(directory)

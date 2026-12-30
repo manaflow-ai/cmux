@@ -1,5 +1,6 @@
 //! Bounded subprocess diagnostics that are safe to surface inside the TUI.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::io::{self, Read};
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
@@ -36,7 +37,7 @@ impl BoundedDiagnosticBuffer {
             .collect::<Vec<_>>();
         redactions.sort();
         redactions.dedup();
-        redactions.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+        redactions.sort_by_key_erased(|secret| std::cmp::Reverse(secret.len()));
         Self {
             max_bytes,
             state: Mutex::new(DiagnosticState { redactions, ..DiagnosticState::default() }),
@@ -58,7 +59,7 @@ impl BoundedDiagnosticBuffer {
             return;
         }
         state.redactions.push(secret.to_vec());
-        state.redactions.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+        state.redactions.sort_by_key_erased(|secret| std::cmp::Reverse(secret.len()));
     }
 
     #[cfg(any(not(unix), test))]

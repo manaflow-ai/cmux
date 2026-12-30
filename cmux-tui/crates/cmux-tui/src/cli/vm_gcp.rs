@@ -13,6 +13,7 @@
 //! `cmux cloud team-keys` takes them. The flags only the app's create or the VM API's takes are
 //! refused with `--provider gcp`: neither of those makes a GCE machine.
 
+use crate::block_on::BlockOnErased as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -188,8 +189,13 @@ pub(super) fn run(
         .enable_all()
         .build()
         .map_err(|e| local("cloud.unreachable", e.to_string()))?;
-    let answer =
-        runtime.block_on(call::<FleetCreateOp>(&http, &base, params(command), Some(key), None))?;
+    let answer = runtime.block_on_erased(call::<FleetCreateOp>(
+        &http,
+        &base,
+        params(command),
+        Some(key),
+        None,
+    ))?;
     let replayed = matches!(answer, cmux_cloud_client::ops::Answer::Value { replayed: true, .. });
     let mut value = answer.into_result()?;
     if replayed && let Some(object) = value.as_object_mut() {

@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { LocalDriver } from "../../control/src/drivers/local.ts";
 import { driverHandler } from "../../control/src/drivers/remote.ts";
@@ -25,18 +26,40 @@ export type EdgeStackOpts = {
 export type DriverCall = { method: string; args: unknown[] };
 export type EdgeStack = { url: string; port: number; driver: MachineDriver; calls: DriverCall[]; stop(): Promise<void> };
 
-async function freePort(): Promise<number> {
-  const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") });
-  const port = s.port!;
-  await s.stop(true);
-  return port;
+/**
+ * A port nothing listens on, from below the range the system takes ports from by itself (32768 on Linux, 49152 on
+ * macOS): one from there can go to any connection or server started before the simulator, which takes seconds to
+ * come up, listens on it.
+ */
+export async function freePort(): Promise<number> {
+  for (;;) {
+    const port = 15_000 + Math.floor(Math.random() * 17_000);
+    try {
+      await Bun.serve({ port, hostname: "127.0.0.1", fetch: () => new Response("") }).stop(true);
+      return port;
+    } catch {
+      // Taken: another one.
+    }
+  }
 }
 
-let webBuild: Promise<unknown> | null = null;
+let webBuild: Promise<string> | null = null;
+/**
+ * The web app for this process's stacks, in a folder of its own: the simulator reloads the Worker, and with it drops its
+ * memory and connections, when a file of its assets changes. Test files run side by side, and each one's build into the
+ * one `dist/web` did that to the others' stacks.
+ */
+const ownWeb = () =>
+  (webBuild ??= (async () => {
+    const out = mkdtempSync(join(tmpdir(), "cloud-ts-edge-web-"));
+    process.on("exit", () => rmSync(out, { recursive: true, force: true }));
+    await buildWeb({ out });
+    return out;
+  })());
 
 export async function startEdge(o: EdgeStackOpts): Promise<EdgeStack> {
   mkdirSync(o.dataDir, { recursive: true });
-  if (!o.webBuilt || !existsSync(WEB_OUT)) await (webBuild ??= buildWeb());
+  const web = o.webBuilt && existsSync(WEB_OUT) ? WEB_OUT : await ownWeb();
 
   const local = new LocalDriver(join(o.dataDir, "machines"));
   const driver: MachineDriver = !o.machineEnv
@@ -68,6 +91,7 @@ export async function startEdge(o: EdgeStackOpts): Promise<EdgeStack> {
     `--port=${port}`,
     `--inspector-port=${await freePort()}`,
     `--persist-to=${join(o.dataDir, "state")}`,
+    `--assets=${web}`,
     "--show-interactive-dev-session=false",
     `--log-level=${o.quiet ? "error" : "log"}`,
     ...(o.watch ? [] : ["--live-reload=false"]),

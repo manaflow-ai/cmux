@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 
 /// Owns the native save panel for one agent pane: the inspector's log and side panel documents.
 @MainActor
@@ -27,7 +28,7 @@ final class AgentPaneSavePanel {
             response = panel.runModal()
         }
         guard response == .OK, let url = panel.url else { return false }
-        try Data(save.text.utf8).write(to: url, options: .atomic)
+        let data = Data(save.text.utf8); try await Task.detached(priority: .userInitiated) { try data.blockingWrite(to: url, options: .atomic) }.value
         return true
     }
 }

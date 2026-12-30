@@ -90,10 +90,11 @@ pub(crate) fn helper_argv(systemd_run: &str) -> Vec<OsString> {
 /// says "Failed to start transient scope unit" (`ssh_carry::outcome` reads it as not taken).
 pub(crate) fn low_weight(program: &std::ffi::OsStr) -> (OsString, Vec<OsString>) {
     #[cfg(all(target_os = "linux", not(test)))]
-    if let Some(mut argv) = linux::helper_prefix() {
-        let first = argv.remove(0);
-        argv.push(program.to_owned());
-        return (first, argv);
+    if let Some(argv) = linux::helper_prefix() {
+        let mut argv = argv.into_iter();
+        if let Some(first) = argv.next() {
+            return (first, argv.chain(std::iter::once(program.to_owned())).collect());
+        }
     }
     (program.to_owned(), Vec::new())
 }

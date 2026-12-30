@@ -233,19 +233,19 @@ impl PaletteOsc {
                     let mode = if *invalid {
                         None
                     } else {
-                        match &bytes[..usize::from(*len)] {
-                            b"4" => Some(PaletteOscMode::SetIndex),
-                            b"104" => Some(PaletteOscMode::Reset),
-                            b"21" => Some(PaletteOscMode::Kitty),
+                        match bytes.get(..usize::from(*len)) {
+                            Some(b"4") => Some(PaletteOscMode::SetIndex),
+                            Some(b"104") => Some(PaletteOscMode::Reset),
+                            Some(b"21") => Some(PaletteOscMode::Kitty),
                             _ => None,
                         }
                     };
                     *self = mode
                         .map(|mode| Self::Palette(Box::new(PaletteCommand::new(mode))))
                         .unwrap_or(Self::Ignore);
-                } else if usize::from(*len) < bytes.len() {
-                    bytes[usize::from(*len)] = byte;
-                    *len += 1;
+                } else if let Some(slot) = bytes.get_mut(usize::from(*len)) {
+                    *slot = byte;
+                    *len = len.saturating_add(1);
                 } else {
                     *invalid = true;
                 }
@@ -258,7 +258,7 @@ impl PaletteOsc {
     pub(super) fn commit(self, active: &mut [bool; 256]) -> bool {
         match self {
             Self::Operation { bytes, len, invalid: false }
-                if &bytes[..usize::from(len)] == b"104" =>
+                if bytes.get(..usize::from(len)) == Some(&b"104"[..]) =>
             {
                 active.fill(false);
                 true
@@ -280,12 +280,12 @@ impl PaletteCommand {
             self.token_len = 0;
             return;
         }
-        self.captured += 1;
+        self.captured = self.captured.saturating_add(1);
         if byte == b';' {
             self.finish_token();
-        } else {
-            self.token[self.token_len] = byte;
-            self.token_len += 1;
+        } else if let Some(slot) = self.token.get_mut(self.token_len) {
+            *slot = byte;
+            self.token_len = self.token_len.saturating_add(1);
         }
     }
 
@@ -294,7 +294,7 @@ impl PaletteCommand {
             self.token_len = 0;
             return;
         }
-        let token = &self.token[..self.token_len];
+        let token = self.token.get(..self.token_len).unwrap_or_default();
         if matches!(self.mode, PaletteOscMode::Kitty) && self.kitty_request_count >= 526 {
             self.stopped = true;
             self.overflowed = true;
@@ -319,8 +319,10 @@ impl PaletteCommand {
                     let valid = std::str::from_utf8(token).ok().and_then(parse_color).is_some();
                     if valid {
                         self.color_changed = true;
-                        if let PaletteTarget::Palette(index) = target {
-                            self.pending[index as usize] = 1;
+                        if let PaletteTarget::Palette(index) = target
+                            && let Some(slot) = self.pending.get_mut(usize::from(index))
+                        {
+                            *slot = 1;
                         }
                     } else {
                         self.stopped = true;
@@ -333,12 +335,14 @@ impl PaletteCommand {
                     match Self::parse_target(token) {
                         PaletteTarget::Palette(index) => {
                             self.color_changed = true;
-                            self.pending[index as usize] = 2;
-                            self.request_count += 1;
+                            if let Some(slot) = self.pending.get_mut(usize::from(index)) {
+                                *slot = 2;
+                            }
+                            self.request_count = self.request_count.saturating_add(1);
                         }
                         PaletteTarget::Special => {
                             self.color_changed = true;
-                            self.request_count += 1;
+                            self.request_count = self.request_count.saturating_add(1);
                         }
                         PaletteTarget::Invalid => {}
                     }
@@ -346,12 +350,12 @@ impl PaletteCommand {
                 PaletteOscMode::Reset
             }
             PaletteOscMode::Kitty => {
-                let separator = token.iter().position(|byte| *byte == b'=').unwrap_or(token.len());
-                let key = &token[..separator];
-                let value = token.get(separator + 1..).unwrap_or_default();
+                let separator = memchr::memchr(b'=', token).unwrap_or(token.len());
+                let key = token.get(..separator).unwrap_or_default();
+                let value = token.get(separator.saturating_add(1)..).unwrap_or_default();
                 let key = std::str::from_utf8(key).unwrap_or_default();
-                let index =
-                    parse_protocol_decimal(key.as_bytes(), u8::MAX.into()).map(|value| value as u8);
+                let index = parse_protocol_decimal(key.as_bytes(), u8::MAX.into())
+                    .and_then(|value| u8::try_from(value).ok());
                 let recognized = index.is_some()
                     || matches!(
                         key,
@@ -369,16 +373,18 @@ impl PaletteCommand {
                         && (value.is_empty() || *value == "?" || parse_color(value).is_some())
                 });
                 if let Some(value) = accepted {
-                    self.kitty_request_count += 1;
+                    self.kitty_request_count = self.kitty_request_count.saturating_add(1);
                     self.color_changed |= value != "?";
                     if value.is_empty()
                         && let Some(index) = index
+                        && let Some(slot) = self.pending.get_mut(usize::from(index))
                     {
-                        self.pending[index as usize] = 2;
+                        *slot = 2;
                     } else if value != "?"
                         && let Some(index) = index
+                        && let Some(slot) = self.pending.get_mut(usize::from(index))
                     {
-                        self.pending[index as usize] = 1;
+                        *slot = 1;
                     }
                 }
                 PaletteOscMode::Kitty
@@ -394,7 +400,7 @@ impl PaletteCommand {
             return PaletteTarget::Invalid;
         };
         match value {
-            0..=255 => PaletteTarget::Palette(value as u8),
+            0..=255 => u8::try_from(value).map_or(PaletteTarget::Invalid, PaletteTarget::Palette),
             256..=260 => PaletteTarget::Special,
             _ => PaletteTarget::Invalid,
         }

@@ -41,7 +41,8 @@ export type QueueItem = {
 /// that does not say).
 export type QueueReply = { items: QueueItem[]; peersOmitted: string[]; now: number; total: number };
 
-const KINDS: readonly QueueKind[] = ["approval", "plan", "question", "pr"];
+const KIND_SET: ReadonlySet<string> = new Set<QueueKind>(["approval", "plan", "question", "pr"]);
+const OLDER_DAEMON_RE = /method not found|unknown method/i;
 const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
 const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
 const record = (value: unknown) =>
@@ -69,19 +70,52 @@ const ROW_READS: Record<Exclude<keyof QueueItem, "score" | "impact">, true> = {
   question: true,
   prUrl: true,
 };
+const ROW_READ_KEYS = Object.keys(ROW_READS) as (keyof typeof ROW_READS)[];
+
+function sameValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) if (!sameValue(a[i], b[i])) return false;
+    return true;
+  }
+  if (Array.isArray(b)) return false;
+  const ao = a as Record<string, unknown>;
+  const bo = b as Record<string, unknown>;
+  let aCount = 0;
+  for (const k in ao) {
+    if (!Object.hasOwn(ao, k) || ao[k] === undefined) continue;
+    aCount += 1;
+    if (!Object.hasOwn(bo, k) || !sameValue(ao[k], bo[k])) return false;
+  }
+  let bCount = 0;
+  for (const k in bo) if (Object.hasOwn(bo, k) && bo[k] !== undefined) bCount += 1;
+  return aCount === bCount;
+}
+
 // Left out: `score`, the sort key acpmux works out from the item's age at each read
 // (review_queue.rs `score`), and `impact`, its weight; the read has already sorted by them.
-const read = (item: QueueItem) =>
-  JSON.stringify(Object.keys(ROW_READS).map((key) => item[key as keyof typeof ROW_READS]));
+function sameRowReads(a: QueueItem, b: QueueItem): boolean {
+  for (let i = 0; i < ROW_READ_KEYS.length; i += 1) {
+    const k = ROW_READ_KEYS[i]!;
+    if (!sameValue(a[k], b[k])) return false;
+  }
+  return true;
+}
 
 /// A new read's items, each one the previous read's object when nothing its row reads changed, so a
 /// read that changes one item draws that row alone (acpmux sends every item on each read).
 export function keptItems(previous: readonly QueueItem[], next: readonly QueueItem[]): QueueItem[] {
-  const byId = new Map(previous.map((item) => [item.id, item]));
-  return next.map((item) => {
+  const byId = new Map<string, QueueItem>();
+  for (let i = 0; i < previous.length; i += 1) byId.set(previous[i]!.id, previous[i]!);
+  const out: QueueItem[] = [];
+  for (let i = 0; i < next.length; i += 1) {
+    const item = next[i]!;
     const old = byId.get(item.id);
-    return old && read(old) === read(item) ? old : item;
-  });
+    out.push(old && sameRowReads(old, item) ? old : item);
+  }
+  return out;
 }
 
 /// Reads acpmux's answer; an item missing what it needs to be shown is dropped, never drawn half.
@@ -93,22 +127,18 @@ export function readQueue(value: unknown, fallbackNow = Date.now()): QueueReply 
     const item = readItem(raw, now);
     if (item) items.push(item);
   }
-  const peersOmitted = (Array.isArray(body?.peersOmitted) ? body.peersOmitted : []).flatMap((peer) => {
-    const name = text(peer) ?? text(record(peer)?.name);
-    return name ? [name] : [];
-  });
+  const peersOmitted: string[] = [];
+  if (Array.isArray(body?.peersOmitted)) {
+    for (const peer of body.peersOmitted) {
+      const name = text(peer) ?? text(record(peer)?.name);
+      if (name) peersOmitted.push(name);
+    }
+  }
   const total = Math.max(num(body?.total) ?? 0, items.length);
-  return { items: sortQueue(rowIds(items)), peersOmitted, now, total };
-}
-
-/// A row's id for the page. acpmux names a pull request `pr:{url}` in every chat and on every
-/// machine that has it, and two machines can each have an ask `acpmux:p1`: a pull request's row
-/// and another machine's row are told apart by machine and chat. The same item always gets the
-/// same id, however many others share acpmux's, so a draft or an answer never moves to another row.
-function rowIds(items: QueueItem[]): QueueItem[] {
-  return items.map((item) =>
-    item.kind === "pr" || item.host ? { ...item, id: `${item.id}@${item.host ?? ""}/${item.sessionId}` } : item,
-  );
+  for (const item of items) {
+    if (item.kind === "pr" || item.host) item.id = `${item.id}@${item.host ?? ""}/${item.sessionId}`;
+  }
+  return { items: sortQueue(items), peersOmitted, now, total };
 }
 
 function readItem(raw: unknown, now: number): QueueItem | undefined {
@@ -116,20 +146,28 @@ function readItem(raw: unknown, now: number): QueueItem | undefined {
   const id = text(item?.id);
   const kind = item?.kind as QueueKind;
   const sessionId = text(item?.sessionId);
-  if (!item || !id || !KINDS.includes(kind) || (!sessionId && kind !== "pr")) return undefined;
+  if (!item || !id || typeof kind !== "string" || !KIND_SET.has(kind) || (!sessionId && kind !== "pr"))
+    return undefined;
   const at = num(item.at) ?? now - (num(item.ageMs) ?? 0);
-  const options = (Array.isArray(item.options) ? item.options : []).flatMap((option) => {
-    const value = record(option);
-    const optionId = text(value?.optionId);
-    if (!optionId) return [];
-    const kindText = text(value?.kind);
-    return [{ optionId, name: text(value?.name) ?? optionId, ...(kindText ? { kind: kindText } : {}) }];
-  });
-  const optional = (key: string) => {
-    const value = text(item[key]);
-    return value ? { [key]: value } : {};
-  };
-  return {
+  const options: QueueOption[] = [];
+  if (Array.isArray(item.options)) {
+    for (const option of item.options) {
+      const value = record(option);
+      const optionId = text(value?.optionId);
+      if (!optionId) continue;
+      const parsed: QueueOption = { optionId, name: text(value?.name) ?? optionId };
+      const kindText = text(value?.kind);
+      if (kindText) parsed.kind = kindText;
+      options.push(parsed);
+    }
+  }
+  const impactReasons: string[] = [];
+  if (Array.isArray(item.impactReasons)) {
+    for (const reason of item.impactReasons) {
+      if (typeof reason === "string" && reason.length > 0) impactReasons.push(reason);
+    }
+  }
+  const out: QueueItem = {
     id,
     kind,
     sessionId: sessionId ?? "",
@@ -137,21 +175,28 @@ function readItem(raw: unknown, now: number): QueueItem | undefined {
     ask: text(item.ask) ?? "",
     at,
     impact: num(item.impact) ?? 0,
-    impactReasons: (Array.isArray(item.impactReasons) ? item.impactReasons : []).filter(
-      (reason): reason is string => typeof reason === "string" && reason.length > 0,
-    ),
+    impactReasons,
     score: num(item.score) ?? 0,
     options,
-    ...optional("host"),
-    ...optional("harness"),
-    ...optional("vendor"),
-    ...optional("workspaceId"),
-    ...optional("detail"),
-    ...optional("permissionId"),
-    ...optional("turnId"),
-    ...optional("prUrl"),
-    ...(item.question !== undefined && item.question !== null ? { question: item.question } : {}),
   };
+  const host = text(item.host);
+  if (host) out.host = host;
+  const harness = text(item.harness);
+  if (harness) out.harness = harness;
+  const vendor = text(item.vendor);
+  if (vendor) out.vendor = vendor;
+  const workspaceId = text(item.workspaceId);
+  if (workspaceId) out.workspaceId = workspaceId;
+  const detail = text(item.detail);
+  if (detail) out.detail = detail;
+  const permissionId = text(item.permissionId);
+  if (permissionId) out.permissionId = permissionId;
+  const turnId = text(item.turnId);
+  if (turnId) out.turnId = turnId;
+  const prUrl = text(item.prUrl);
+  if (prUrl) out.prUrl = prUrl;
+  if (item.question !== undefined && item.question !== null) out.question = item.question;
+  return out;
 }
 
 /// Highest score first; equal scores, the one asked first; then by id, so the order never shuffles.
@@ -214,31 +259,40 @@ export function queueAnswers(item: QueueItem): NeedsYouAnswer[] {
     const question = itemQuestion(item);
     return question ? questionAnswers(question) : [];
   }
-  const allow = item.options.find((option) => option.kind === "allow_once");
-  const deny = item.options.find((option) => option.kind === "reject_once");
-  return [
-    ...(allow ? [{ id: allow.optionId, label: allow.name, tone: "allow" as const }] : []),
-    ...(deny ? [{ id: deny.optionId, label: deny.name, tone: "deny" as const }] : []),
-  ];
+  let allow: QueueItem["options"][number] | undefined;
+  let deny: QueueItem["options"][number] | undefined;
+  for (let i = 0; i < item.options.length; i += 1) {
+    const option = item.options[i]!;
+    if (allow === undefined && option.kind === "allow_once") allow = option;
+    else if (deny === undefined && option.kind === "reject_once") deny = option;
+    if (allow !== undefined && deny !== undefined) break;
+  }
+  const answers: NeedsYouAnswer[] = [];
+  if (allow) answers.push({ id: allow.optionId, label: allow.name, tone: "allow" });
+  if (deny) answers.push({ id: deny.optionId, label: deny.name, tone: "deny" });
+  return answers;
 }
 
 /// The item as Needs you's shape, so its answer goes through Needs you's own path
 /// (needsYou/useNeedsYou.ts `answerParams` and `answerAnotherChat`), never a copy of it.
 export function needsYouItem(item: QueueItem): NeedsYouItem {
   const question = item.kind === "question" ? itemQuestion(item) : undefined;
-  return {
+  const who: NeedsYouItem["who"] = { name: item.title, chief: item.harness === "chief" };
+  if (item.harness) who.harness = item.harness;
+  const out: NeedsYouItem = {
     id: item.id,
     kind: item.kind === "question" ? "decision" : "approval",
     sessionId: item.sessionId,
     ask: item.ask,
-    ...(item.detail ? { detail: item.detail } : {}),
-    who: { name: item.title, ...(item.harness ? { harness: item.harness } : {}), chief: item.harness === "chief" },
+    who,
     at: item.at,
     answers: queueAnswers(item),
-    ...(item.permissionId ? { permissionId: item.permissionId } : {}),
-    ...(item.turnId ? { turnId: item.turnId } : {}),
-    ...(question ? { question } : {}),
   };
+  if (item.detail) out.detail = item.detail;
+  if (item.permissionId) out.permissionId = item.permissionId;
+  if (item.turnId) out.turnId = item.turnId;
+  if (question) out.question = question;
+  return out;
 }
 
 /// Why an item ranks where it does, from acpmux's `impactReasons` (`name` or `name:value`). Only the
@@ -251,24 +305,30 @@ export type QueueReason =
   | { kind: "age" };
 
 export function queueReasons(item: QueueItem): QueueReason[] {
-  return item.impactReasons.flatMap((reason): QueueReason[] => {
-    const [name, value] = reason.split(":", 2);
-    const n = value === undefined ? NaN : Number(value);
+  const out: QueueReason[] = [];
+  for (const reason of item.impactReasons) {
+    const colon = reason.indexOf(":");
+    const name = colon === -1 ? reason : reason.slice(0, colon);
+    const n = colon === -1 ? NaN : Number(reason.slice(colon + 1));
     switch (name) {
       case "blocksTurn":
-        return [{ kind: "blocksTurn" }];
+        out.push({ kind: "blocksTurn" });
+        break;
       case "queuedPrompts":
-        return Number.isFinite(n) && n > 0 ? [{ kind: "queuedPrompts", n }] : [];
+        if (Number.isFinite(n) && n > 0) out.push({ kind: "queuedPrompts", n });
+        break;
       case "costUsd":
-        return Number.isFinite(n) && n > 0 ? [{ kind: "costUsd", usd: n }] : [];
+        if (Number.isFinite(n) && n > 0) out.push({ kind: "costUsd", usd: n });
+        break;
       case "subsessions":
-        return Number.isFinite(n) && n > 0 ? [{ kind: "subsessions", n }] : [];
+        if (Number.isFinite(n) && n > 0) out.push({ kind: "subsessions", n });
+        break;
       case "age":
-        return [{ kind: "age" }];
-      default:
-        return [];
+        out.push({ kind: "age" });
+        break;
     }
-  });
+  }
+  return out;
 }
 
 /// The review verdict a pull request item sends (`_acpmux/review_verdict`): acpmux records it
@@ -280,12 +340,14 @@ export function verdictParams(
   comment?: string,
 ): Record<string, unknown> | undefined {
   if (item.kind !== "pr" || !item.prUrl || !item.sessionId || item.host) return undefined;
-  return {
+  const params: Record<string, unknown> = {
     prUrl: item.prUrl,
     sessionId: item.sessionId,
     verdict: verdict === "accept" ? "accepted" : "changes",
-    ...(comment?.trim() ? { comment: comment.trim() } : {}),
   };
+  const trimmed = comment?.trim();
+  if (trimmed) params.comment = trimmed;
+  return params;
 }
 
 /// Whether acpmux (or the host relaying to it) does not know the method yet: an older daemon.
@@ -293,7 +355,7 @@ export function isOlderDaemon(error: unknown): boolean {
   const code = record(error)?.code;
   if (code === -32601 || code === "-32601" || code === "transport.method_refused") return true;
   const message = error instanceof Error ? error.message : text(record(error)?.message);
-  return typeof message === "string" && /method not found|unknown method/i.test(message);
+  return typeof message === "string" && OLDER_DAEMON_RE.test(message);
 }
 
 /// The audit trail's entries, oldest first, page after page (`next` is the cursor of the page

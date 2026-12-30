@@ -40,7 +40,7 @@ export function observeRootAttributes(
     doc.defaultView?.MutationObserver ?? (typeof MutationObserver === "function" ? MutationObserver : undefined);
   if (!Observer) return () => {};
 
-  const watched = [...new Set(attributes)];
+  const watched = attributes.length === 1 ? attributes : [...new Set(attributes)];
   let state = watchers.get(doc);
   let created = false;
   if (state && state.root !== root) {
@@ -51,9 +51,22 @@ export function observeRootAttributes(
   if (!state) {
     const listeners = new Map<string, Set<() => void>>();
     const observer = new Observer((records) => {
+      if (records.length === 1) {
+        const name = records[0]!.attributeName;
+        if (!name) return;
+        const subscribers = listeners.get(name);
+        if (!subscribers || subscribers.size === 0) return;
+        if (subscribers.size === 1) {
+          subscribers.values().next().value!();
+          return;
+        }
+        const snapshot = Array.from(subscribers);
+        for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+        return;
+      }
       const pending = new Set<() => void>();
-      for (const record of records) {
-        const name = record.attributeName;
+      for (let i = 0; i < records.length; i += 1) {
+        const name = records[i]!.attributeName;
         if (!name) continue;
         const subscribers = listeners.get(name);
         if (subscribers) for (const fn of subscribers) pending.add(fn);

@@ -104,7 +104,13 @@ impl GitSource {
 
     /// Identity of the module source: `host/path`, lower-cased, without `.git`.
     pub fn key(&self) -> String {
-        format!("{}/{}", self.host, self.path.to_ascii_lowercase())
+        let mut out = String::with_capacity(self.host.len() + 1 + self.path.len());
+        out.push_str(&self.host);
+        out.push('/');
+        for byte in self.path.bytes() {
+            out.push(byte.to_ascii_lowercase() as char);
+        }
+        out
     }
 
     /// `https://host/path` as the user typed the path (never credentials).
@@ -140,38 +146,58 @@ fn build(transport: Transport, host: &str, path: &str) -> Result<GitSource, Refu
     Ok(GitSource { transport, host: normalize_host(host)?, path: normalize_path(path)? })
 }
 
-/// Lower-cases a host and checks it is a public DNS name.
-fn normalize_host(host: &str) -> Result<String, Refusal> {
-    let lower = host.to_ascii_lowercase();
+fn ends_with_dot_suffix_ignore_ascii_case(host: &str, suffix: &str) -> bool {
+    if host.eq_ignore_ascii_case(suffix) {
+        return true;
+    }
+    let Some(prefix_len) = host.len().checked_sub(suffix.len() + 1) else {
+        return false;
+    };
+    host.as_bytes().get(prefix_len) == Some(&b'.')
+        && host.get(prefix_len + 1..).is_some_and(|tail| tail.eq_ignore_ascii_case(suffix))
+}
+
+fn validate_host(host: &str) -> Result<(), Refusal> {
     let bad = |why: &str| Refusal::new("source.host", format!("{host:?}: {why}"));
-    if lower.is_empty() || lower.len() > 253 {
+    if host.is_empty() || host.len() > 253 {
         return Err(bad("empty or too long"));
     }
-    if lower.contains(':') || lower.starts_with('[') {
+    if host.contains(':') || host.starts_with('[') {
         return Err(bad("ports and IPv6 literals are not accepted"));
     }
-    if !lower.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.') {
+    if !host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.') {
         return Err(bad("only letters, digits, hyphens and dots"));
     }
-    let labels: Vec<&str> = lower.split('.').collect();
-    if labels.len() < 2 {
+    let mut label_count = 0usize;
+    let mut last_label = "";
+    for label in host.split('.') {
+        label_count += 1;
+        last_label = label;
+    }
+    if label_count < 2 {
         return Err(bad("a single-label host is a local name"));
     }
-    for label in &labels {
+    for label in host.split('.') {
         if label.is_empty() || label.len() > 63 || label.starts_with('-') || label.ends_with('-') {
             return Err(bad("an empty or malformed label"));
         }
     }
-    if labels.last().is_some_and(|l| l.bytes().all(|b| b.is_ascii_digit())) {
+    if last_label.bytes().all(|b| b.is_ascii_digit()) {
         return Err(Refusal::new(
             "source.ip",
             format!("{host:?} is an IP address, not a host name"),
         ));
     }
-    if NON_PUBLIC_SUFFIXES.iter().any(|s| lower == *s || lower.ends_with(&format!(".{s}"))) {
+    if NON_PUBLIC_SUFFIXES.iter().any(|s| ends_with_dot_suffix_ignore_ascii_case(host, s)) {
         return Err(Refusal::new("source.private", format!("{host:?} is a local or private name")));
     }
-    Ok(lower)
+    Ok(())
+}
+
+/// Lower-cases a host and checks it is a public DNS name.
+fn normalize_host(host: &str) -> Result<String, Refusal> {
+    validate_host(host)?;
+    Ok(host.to_ascii_lowercase())
 }
 
 /// Checks `owner/repo[/...]`, drops one trailing `/` and one `.git`.
@@ -179,11 +205,14 @@ fn normalize_path(path: &str) -> Result<String, Refusal> {
     let bad = |why: &str| Refusal::new("source.path", format!("{path:?}: {why}"));
     let trimmed = path.strip_suffix('/').unwrap_or(path);
     let trimmed = trimmed.strip_suffix(".git").unwrap_or(trimmed);
-    let segments: Vec<&str> = trimmed.split('/').collect();
-    if segments.len() < 2 || segments.len() > MAX_PATH_SEGMENTS {
+    let mut count = 0usize;
+    for _ in trimmed.split('/') {
+        count += 1;
+    }
+    if !(2..=MAX_PATH_SEGMENTS).contains(&count) {
         return Err(bad("an owner and a repository, at most 8 segments"));
     }
-    for segment in &segments {
+    for segment in trimmed.split('/') {
         if segment.is_empty() || segment.contains("..") {
             return Err(bad("an empty or dot segment"));
         }
@@ -200,7 +229,7 @@ fn normalize_path(path: &str) -> Result<String, Refusal> {
 /// Whether a host name may be contacted from a module: a public DNS name with
 /// a dot, not an IP literal and not a local, private or test name.
 pub fn is_public_host(host: &str) -> bool {
-    normalize_host(host).is_ok()
+    validate_host(host).is_ok()
 }
 
 /// What a module is pinned to. A tag is resolved to a commit at review time

@@ -1,4 +1,4 @@
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
 
 use crate::config::Action;
 
@@ -92,12 +92,14 @@ const FOREIGN_VIEWPORT_HINT_CAPACITY: usize = 64;
 /// The English update notice strings, for tests that check both languages.
 #[cfg(test)]
 pub(crate) fn update_notice_english() -> &'static UpdateNoticeMessages {
-    &update_notice::ENGLISH
+    static EN: std::sync::OnceLock<UpdateNoticeMessages> = std::sync::OnceLock::new();
+    EN.get_or_init(update_notice::english)
 }
 
 #[cfg(test)]
 pub(crate) fn update_notice_japanese() -> &'static UpdateNoticeMessages {
-    &update_notice::JAPANESE
+    static JA: std::sync::OnceLock<UpdateNoticeMessages> = std::sync::OnceLock::new();
+    JA.get_or_init(update_notice::japanese)
 }
 
 /// `cmux attach --help`, naming the program the way it was run.
@@ -202,91 +204,91 @@ impl Catalog {
     }
 }
 
-static ENGLISH: Catalog = Catalog {
+static ENGLISH: LazyLock<Catalog> = LazyLock::new(|| Catalog {
     japanese: false,
-    automation: automation::ENGLISH,
-    billing: billing::ENGLISH,
-    auth_token: auth_token::ENGLISH,
-    auth_handoff: auth_handoff::ENGLISH,
-    live_code: live_code::ENGLISH,
-    sandbox_run: sandbox_run::ENGLISH,
-    update_notice: update_notice::ENGLISH,
-    welcome: welcome::ENGLISH,
-    app_control: app_control::ENGLISH,
-    agent_wrapper: agent_wrapper::ENGLISH,
-    agents_doctor: agents_doctor::ENGLISH,
-    host_share: host_share::ENGLISH,
-    startup: startup::ENGLISH,
-    terminal_input: terminal_input::ENGLISH,
-    local_server: local_server::ENGLISH,
-    skew: skew::ENGLISH,
-    pairing: pairing::ENGLISH,
-    pane_cli: pane_cli::ENGLISH,
-    foreign_viewport: foreign_viewport::ENGLISH,
-    graphics: graphics::ENGLISH,
-    terminal: terminal::ENGLISH,
-    session: session::ENGLISH,
-    session_reset: session_reset::ENGLISH,
-    machine_agent: machine_agent::ENGLISH,
-    menu: menu::ENGLISH,
-    shortcuts: shortcuts::ENGLISH,
-    copy_mode: copy_mode::ENGLISH,
-    browser: browser::ENGLISH,
-    layout: layout::ENGLISH,
-    runtime: runtime::ENGLISH,
-    remote_client: remote_client::ENGLISH,
-    remote: remote::ENGLISH,
-    config: config::ENGLISH,
-    attach: attach::ENGLISH,
-    attention: attention::ENGLISH,
-    notification_banners: notification_banners::ENGLISH,
-    feedback: feedback::ENGLISH,
-    cli_connection: cli_connection::ENGLISH,
-    sidebar: sidebar::ENGLISH,
-};
+    automation: automation::english(),
+    billing: billing::english(),
+    auth_token: auth_token::english(),
+    auth_handoff: auth_handoff::english(),
+    live_code: live_code::english(),
+    sandbox_run: sandbox_run::english(),
+    update_notice: update_notice::english(),
+    welcome: welcome::english(),
+    app_control: app_control::english(),
+    agent_wrapper: agent_wrapper::english(),
+    agents_doctor: agents_doctor::english(),
+    host_share: host_share::english(),
+    startup: startup::english(),
+    terminal_input: terminal_input::english(),
+    local_server: local_server::english(),
+    skew: skew::english(),
+    pairing: pairing::english(),
+    pane_cli: pane_cli::english(),
+    foreign_viewport: foreign_viewport::english(),
+    graphics: graphics::english(),
+    terminal: terminal::english(),
+    session: session::english(),
+    session_reset: session_reset::english(),
+    machine_agent: machine_agent::english(),
+    menu: menu::english(),
+    shortcuts: shortcuts::english(),
+    copy_mode: copy_mode::english(),
+    browser: browser::english(),
+    layout: layout::english(),
+    runtime: runtime::english(),
+    remote_client: remote_client::english(),
+    remote: remote::english(),
+    config: config::english(),
+    attach: attach::english(),
+    attention: attention::english(),
+    notification_banners: notification_banners::english(),
+    feedback: feedback::english(),
+    cli_connection: cli_connection::english(),
+    sidebar: sidebar::english(),
+});
 
-static JAPANESE: Catalog = Catalog {
+static JAPANESE: LazyLock<Catalog> = LazyLock::new(|| Catalog {
     japanese: true,
-    automation: automation::JAPANESE,
-    billing: billing::JAPANESE,
-    auth_token: auth_token::JAPANESE,
-    auth_handoff: auth_handoff::JAPANESE,
-    live_code: live_code::JAPANESE,
-    sandbox_run: sandbox_run::JAPANESE,
-    update_notice: update_notice::JAPANESE,
-    welcome: welcome::JAPANESE,
-    app_control: app_control::JAPANESE,
-    agent_wrapper: agent_wrapper::JAPANESE,
-    agents_doctor: agents_doctor::JAPANESE,
-    host_share: host_share::JAPANESE,
-    startup: startup::JAPANESE,
-    terminal_input: terminal_input::JAPANESE,
-    local_server: local_server::JAPANESE,
-    skew: skew::JAPANESE,
-    pairing: pairing::JAPANESE,
-    pane_cli: pane_cli::JAPANESE,
-    foreign_viewport: foreign_viewport::JAPANESE,
-    graphics: graphics::JAPANESE,
-    terminal: terminal::JAPANESE,
-    session: session::JAPANESE,
-    session_reset: session_reset::JAPANESE,
-    machine_agent: machine_agent::JAPANESE,
-    menu: menu::JAPANESE,
-    shortcuts: shortcuts::JAPANESE,
-    copy_mode: copy_mode::JAPANESE,
-    browser: browser::JAPANESE,
-    layout: layout::JAPANESE,
-    runtime: runtime::JAPANESE,
-    remote_client: remote_client::JAPANESE,
-    remote: remote::JAPANESE,
-    config: config::JAPANESE,
-    attach: attach::JAPANESE,
-    attention: attention::JAPANESE,
-    notification_banners: notification_banners::JAPANESE,
-    feedback: feedback::JAPANESE,
-    cli_connection: cli_connection::JAPANESE,
-    sidebar: sidebar::JAPANESE,
-};
+    automation: automation::japanese(),
+    billing: billing::japanese(),
+    auth_token: auth_token::japanese(),
+    auth_handoff: auth_handoff::japanese(),
+    live_code: live_code::japanese(),
+    sandbox_run: sandbox_run::japanese(),
+    update_notice: update_notice::japanese(),
+    welcome: welcome::japanese(),
+    app_control: app_control::japanese(),
+    agent_wrapper: agent_wrapper::japanese(),
+    agents_doctor: agents_doctor::japanese(),
+    host_share: host_share::japanese(),
+    startup: startup::japanese(),
+    terminal_input: terminal_input::japanese(),
+    local_server: local_server::japanese(),
+    skew: skew::japanese(),
+    pairing: pairing::japanese(),
+    pane_cli: pane_cli::japanese(),
+    foreign_viewport: foreign_viewport::japanese(),
+    graphics: graphics::japanese(),
+    terminal: terminal::japanese(),
+    session: session::japanese(),
+    session_reset: session_reset::japanese(),
+    machine_agent: machine_agent::japanese(),
+    menu: menu::japanese(),
+    shortcuts: shortcuts::japanese(),
+    copy_mode: copy_mode::japanese(),
+    browser: browser::japanese(),
+    layout: layout::japanese(),
+    runtime: runtime::japanese(),
+    remote_client: remote_client::japanese(),
+    remote: remote::japanese(),
+    config: config::japanese(),
+    attach: attach::japanese(),
+    attention: attention::japanese(),
+    notification_banners: notification_banners::japanese(),
+    feedback: feedback::japanese(),
+    cli_connection: cli_connection::japanese(),
+    sidebar: sidebar::japanese(),
+});
 
 pub(crate) fn catalog() -> &'static Catalog {
     static CATALOG: OnceLock<&'static Catalog> = OnceLock::new();

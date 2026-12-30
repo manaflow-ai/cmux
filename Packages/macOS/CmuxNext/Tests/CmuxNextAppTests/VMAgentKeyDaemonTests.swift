@@ -1,3 +1,4 @@
+import CmuxNextTestSupport
 @testable import CmuxNextApp
 @testable import CmuxNextCloud
 import CmuxNextControl

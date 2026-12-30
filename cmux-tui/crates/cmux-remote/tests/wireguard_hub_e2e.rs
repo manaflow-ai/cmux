@@ -2,7 +2,6 @@
 //! reaches a daemon through it, and the hub enforces its client token and
 //! ruleset.
 // The hub listens on a Unix socket (crate::wireguard_hub is unix only).
-#![cfg(unix)]
 
 use std::net::SocketAddr;
 use std::sync::Arc;

@@ -4,6 +4,7 @@
 //! `agents.chats.archiveInactive`). `--json` rows carry `archivedAt` (null for an archive whose
 //! tag holds no time, as an older client's `1`) and `archivedBy` (`auto` or `person`).
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::Value;
 
 /// The tag an archived chat carries (`hub/inactive_archive.rs` `ARCHIVED_TAG`).
@@ -64,7 +65,7 @@ pub(super) fn rows(rows: Vec<Value>) -> Vec<Value> {
             (at, row)
         })
         .collect();
-    out.sort_by(|(a, x), (b, y)| b.cmp(a).then_with(|| name(x).cmp(name(y))));
+    out.sort_by_erased(|(a, x), (b, y)| b.cmp(a).then_with(|| name(x).cmp(name(y))));
     out.into_iter().map(|(_, row)| row).collect()
 }
 

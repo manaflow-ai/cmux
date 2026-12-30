@@ -1,6 +1,7 @@
 //! The updater's read of what a restart would cut: the attached carrier sessions and their
 //! bounded reads, the child output reader, and the busy list built from them.
 
+use super::super::install_wait;
 use super::*;
 
 /// What a restart would cut: the attached carrier sessions ([`carrier_busy`],
@@ -11,6 +12,22 @@ pub(super) fn busy_sessions(paths: &Paths) -> Result<Vec<String>, String> {
     let mut busy = unread_bounded(acpmux_busy_sessions())?;
     busy.extend(carrier);
     Ok(busy)
+}
+
+/// [`install_wait::wait_for_answers`] on this machine's sessions, for `update install`.
+pub(super) fn wait_for_answers() {
+    let began = Instant::now();
+    install_wait::wait_for_answers(
+        acpmux_busy_sessions,
+        || {
+            let more = began.elapsed() < install_wait::WAIT_FOR_ANSWERS;
+            if more {
+                std::thread::sleep(install_wait::LOOK_EVERY);
+            }
+            more
+        },
+        log,
+    );
 }
 
 /// The unread hold between looks ([`super::super::unread`]): one hold for the

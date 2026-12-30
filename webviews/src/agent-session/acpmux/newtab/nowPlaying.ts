@@ -23,8 +23,21 @@ export type NowPlayingTrack = {
   labels: { play: string; pause: string; previous: string; next: string };
 };
 
+const EMPTY_LABELS: Partial<NowPlayingTrack["labels"]> = {};
 let track: NowPlayingTrack | null = null;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  if (listeners.size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  if (listenersSnapshot === null) listenersSnapshot = Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 function finite(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
@@ -40,10 +53,10 @@ export function setNowPlaying(value: unknown): void {
   if (!raw || typeof raw !== "object" || typeof raw.title !== "string" || !raw.title) {
     track = null;
   } else {
-    const labels = (raw.labels ?? {}) as Partial<NowPlayingTrack["labels"]>;
+    const labels = (raw.labels ?? EMPTY_LABELS) as Partial<NowPlayingTrack["labels"]>;
     const position = finite(raw.position);
     const duration = finite(raw.duration);
-    track = {
+    const next: NowPlayingTrack = {
       title: raw.title,
       artist: typeof raw.artist === "string" ? raw.artist : "",
       playing: raw.playing === true,
@@ -57,13 +70,17 @@ export function setNowPlaying(value: unknown): void {
         previous: text(labels.previous, "Previous"),
         next: text(labels.next, "Next"),
       },
-      ...(typeof raw.artwork === "string" && raw.artwork.startsWith("data:image/") ? { artwork: raw.artwork } : {}),
-      ...(typeof raw.source === "string" && raw.source.trim() ? { source: raw.source.trim().slice(0, 64) } : {}),
-      ...(position !== undefined ? { position } : {}),
-      ...(duration !== undefined && duration > 0 ? { duration } : {}),
     };
+    if (typeof raw.artwork === "string" && raw.artwork.startsWith("data:image/")) next.artwork = raw.artwork;
+    if (typeof raw.source === "string") {
+      const trimmed = raw.source.trim();
+      if (trimmed) next.source = trimmed.slice(0, 64);
+    }
+    if (position !== undefined) next.position = position;
+    if (duration !== undefined && duration > 0) next.duration = duration;
+    track = next;
   }
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 export function nowPlaying(): NowPlayingTrack | null {
@@ -72,7 +89,10 @@ export function nowPlaying(): NowPlayingTrack | null {
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 export function useNowPlaying(): NowPlayingTrack | null {

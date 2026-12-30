@@ -13,6 +13,14 @@ const EDGE = 5;
 let insetTop = 0;
 const sources = new Map<string, number>();
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  listenersSnapshot ??= Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 /// The height, in CSS pixels, that `source` (the tab row, the find bar) covers at the page's top; 0
 /// when it covers nothing. Popups keep below the deepest one.
@@ -20,10 +28,11 @@ export function setPopupInsetTop(height: number, source = "tabRow"): void {
   const value = Number.isFinite(height) && height > 0 ? height : 0;
   if (value) sources.set(source, value);
   else sources.delete(source);
-  const next = Math.max(0, ...sources.values());
+  let next = 0;
+  for (const h of sources.values()) if (h > next) next = h;
   if (next === insetTop) return;
   insetTop = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 const read = () => insetTop;
@@ -40,7 +49,10 @@ export function popupInsetOf(source: string): number {
 }
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 };
 
 /// Base UI's `collisionPadding` for a portaled popup: its default on every edge, past the inset at the top.

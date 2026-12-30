@@ -3,7 +3,10 @@
 // by side. The page URL's hash says which: `#/conversation/<id>[/...]` is the conversation (and
 // what is open in it), anything else (`#/`, no hash) the list. A row opens its conversation by
 // setting the hash; Back, Escape and Cmd-[ return to `#/` (backToList). Above the width both panes show as before.
-import { useEffect, useState, useSyncExternalStore, type RefObject } from "react";
+import { observeElementResizeBatch } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
+import { useLayoutEffect, useState, useSyncExternalStore, type RefObject } from "react";
+import { flushSync } from "react-dom";
 
 /** Below this page width (px, the page's own box, not the window) one pane shows at a time. */
 export const NARROW_PAGE = 720;
@@ -11,6 +14,7 @@ export const NARROW_PAGE = 720;
 export type Pane = "list" | "conversation";
 
 const CONVERSATION = /^#\/conversation\/[A-Za-z0-9_]+(?:\/|$)/;
+const HASH_CONVERSATION_RE = /^#\/conversation\/([A-Za-z0-9_]+)\/?$/;
 /** New Chief and Edit Chief draw a page where the conversation is (routes.ts). */
 const CHIEF_PAGE = /^#\/(?:new\/chief|chief\/[A-Za-z0-9_-]+\/edit)\/?$/;
 
@@ -23,7 +27,7 @@ export const conversationHash = (id: string) => `#/conversation/${id}`;
 
 /** The id of a conversation the hash names, if any. */
 export function hashConversation(hash: string): string | undefined {
-  return /^#\/conversation\/([A-Za-z0-9_]+)\/?$/.exec(hash)?.[1];
+  return HASH_CONVERSATION_RE.exec(hash)?.[1];
 }
 
 /** The history entry's mark: the entry before it is this page's list (`#/`), so Back may go
@@ -72,17 +76,54 @@ export function useHashPane(): Pane {
 }
 
 /** Whether the element is narrower than NARROW_PAGE (its own width, through a ResizeObserver);
- * undefined until the first measurement, so a first render is not taken for a pane change. */
+ * measured synchronously in `useLayoutEffect` before first paint when laid out (undefined while
+ * unmeasured, and 0-width hidden deliveries are ignored so parking a wide tab never flashes narrow). */
 export function useNarrow(element: RefObject<HTMLElement | null>): boolean | undefined {
   const [narrow, setNarrow] = useState<boolean | undefined>(undefined);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = element.current;
-    if (!node || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry) setNarrow(entry.contentRect.width < NARROW_PAGE);
+    if (!node) return;
+    const doc = node.ownerDocument;
+    let lastNarrow: boolean | undefined;
+    let pendingSync = false;
+    if (isPageHidden(doc)) {
+      pendingSync = true;
+    } else {
+      const initial = node.clientWidth;
+      if (initial > 0) {
+        lastNarrow = initial < NARROW_PAGE;
+        setNarrow(lastNarrow);
+      }
+    }
+    const stopResize = observeElementResizeBatch(node, ([entry]) => {
+      if (isPageHidden(doc)) {
+        pendingSync = true;
+        return;
+      }
+      pendingSync = false;
+      const width = entry ? entry.contentRect.width : node.clientWidth;
+      if (width <= 0) return;
+      const next = width < NARROW_PAGE;
+      if (next === lastNarrow) return;
+      lastNarrow = next;
+      return () => {
+        flushSync(() => setNarrow(next));
+      };
     });
-    observer.observe(node);
-    return () => observer.disconnect();
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pendingSync) return;
+      pendingSync = false;
+      const width = node.clientWidth;
+      if (width <= 0) return;
+      const next = width < NARROW_PAGE;
+      if (next === lastNarrow) return;
+      lastNarrow = next;
+      setNarrow(next);
+    }, doc);
+    return () => {
+      stopVisibility();
+      stopResize();
+    };
   }, [element]);
   return narrow;
 }

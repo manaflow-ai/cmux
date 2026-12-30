@@ -34,10 +34,14 @@ export type TraceRequest = (method: string, params: Record<string, unknown>) => 
 /** One action in flight: its trace id and when it began (ms since 1970, the daemon's clock). */
 export type TraceAction = { traceId: string; name: string; startMs: number; args?: Record<string, unknown> };
 
+const HEX_BYTES = Array.from({ length: 256 }, (_, b) => b.toString(16).padStart(2, "0"));
+
 const hex = (bytes: number) => {
   const out = new Uint8Array(bytes);
   crypto.getRandomValues(out);
-  return Array.from(out, (b) => b.toString(16).padStart(2, "0")).join("");
+  let text = "";
+  for (let i = 0; i < out.length; i += 1) text += HEX_BYTES[out[i]!]!;
+  return text;
 };
 
 /** `00-<trace id>-<span id>-01`, the W3C traceparent acpmux reads its trace id from. */
@@ -75,7 +79,9 @@ type SendTrace = TraceAction & { promptId: string; firstToken: boolean };
 export class ActionTrace {
   private status: Status = "unknown";
   private request: TraceRequest | undefined;
-  private held: TraceSpan[] = [];
+  private held: (TraceSpan | undefined)[] = [];
+  private heldHead = 0;
+  private heldCount = 0;
   private flushing = false;
   private lastEnterMs: number | undefined;
   private sends = new Map<string, SendTrace>();
@@ -106,7 +112,7 @@ export class ActionTrace {
   /** The client's request: the status question and the spans go on its socket. */
   connect(request: TraceRequest): void {
     this.request = request;
-    if (this.status === "off" && this.held.length === 0) return;
+    if (this.status === "off" && this.heldCount === 0) return;
     if (this.status === "unknown") this.ask();
     else if (this.status === "on") this.flush();
   }
@@ -140,7 +146,9 @@ export class ActionTrace {
   /** A new action from `startMs` (now when unset): its trace id for every request it makes. */
   begin(name: string, startMs = epochNowMs(), args?: Record<string, unknown>): TraceAction | undefined {
     if (!this.active) return undefined;
-    return { traceId: hex(16), name, startMs, ...(args ? { args } : {}) };
+    const action: TraceAction = { traceId: hex(16), name, startMs };
+    if (args) action.args = args;
+    return action;
   }
 
   /** A step of `action` from its start to `endMs` (now when unset), against `floorUs`. */
@@ -152,14 +160,15 @@ export class ActionTrace {
     fromMs = action?.startMs,
   ): void {
     if (!action || fromMs === undefined || !this.active) return;
-    this.record({
+    const span: TraceSpan = {
       name: `${action.name}.${step}`,
       ts_us: Math.round(fromMs * 1000),
       dur_us: Math.max(0, Math.round((endMs - fromMs) * 1000)),
       trace_id: action.traceId,
-      ...(floorUs !== undefined ? { floor_us: floorUs } : {}),
-      ...(action.args ? { args: action.args } : {}),
-    });
+    };
+    if (floorUs !== undefined) span.floor_us = floorUs;
+    if (action.args) span.args = action.args;
+    this.record(span);
   }
 
   /** A step of `action` that ends when the next frame paints. */
@@ -229,7 +238,7 @@ export class ActionTrace {
 
   /** A chat is selected; the newest selection is the one that paints. */
   beginSwitch(sessionId: string, from?: string): TraceAction | undefined {
-    const action = this.begin("chat_switch", epochNowMs(), { chat: sessionId, ...(from ? { from } : {}) });
+    const action = this.begin("chat_switch", epochNowMs(), from ? { chat: sessionId, from } : { chat: sessionId });
     this.switching = action;
     return action;
   }
@@ -252,15 +261,18 @@ export class ActionTrace {
   /** A launch mark of this page (`acpmuxPerf.markLaunch`): a span from the page's origin. */
   pageMark(stage: string, atMs: number, floorUs?: number): void {
     if (!this.active || typeof performance === "undefined" || !Number.isFinite(performance.timeOrigin)) return;
-    this.pageAction ??= { traceId: hex(16), name: "page_open", startMs: performance.timeOrigin };
+    if (this.pageAction === undefined) {
+      this.pageAction = { traceId: hex(16), name: "page_open", startMs: performance.timeOrigin };
+    }
     this.step(this.pageAction, `origin_to_${stage}`, floorUs, atMs);
   }
   private pageAction: TraceAction | undefined;
 
   private record(span: TraceSpan): void {
     if (this.status === "off") return;
-    this.held.push(span);
-    if (this.held.length > HELD_SPANS) this.held.shift();
+    this.held[this.heldHead] = span;
+    this.heldHead = (this.heldHead + 1) % HELD_SPANS;
+    if (this.heldCount < HELD_SPANS) this.heldCount += 1;
     if (this.status === "on") this.flush();
     else if (this.status === "unknown") this.ask();
   }
@@ -281,8 +293,24 @@ export class ActionTrace {
     );
   }
 
+  private drainHeld(): TraceSpan[] {
+    if (this.heldCount === 0) return [];
+    const out: TraceSpan[] = [];
+    const start = (this.heldHead - this.heldCount + HELD_SPANS) % HELD_SPANS;
+    for (let i = 0; i < this.heldCount; i += 1) {
+      const idx = (start + i) % HELD_SPANS;
+      out.push(this.held[idx]!);
+      this.held[idx] = undefined;
+    }
+    this.heldHead = 0;
+    this.heldCount = 0;
+    return out;
+  }
+
   private dropAll(): void {
-    this.held = [];
+    this.held.length = 0;
+    this.heldHead = 0;
+    this.heldCount = 0;
     this.sends.clear();
     this.latestSend = undefined;
     this.switching = undefined;
@@ -290,12 +318,11 @@ export class ActionTrace {
 
   // One request per task's worth of spans: a burst of steps goes together.
   private flush(): void {
-    if (this.flushing || !this.request || this.held.length === 0) return;
+    if (this.flushing || !this.request || this.heldCount === 0) return;
     this.flushing = true;
     queueMicrotask(() => {
       this.flushing = false;
-      const spans = this.held;
-      this.held = [];
+      const spans = this.drainHeld();
       if (!spans.length || !this.request) return;
       void this.request("_acpmux/trace/spans", { process: "webview", pid: this.pid, spans }).catch(() => {});
     });

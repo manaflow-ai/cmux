@@ -12,6 +12,7 @@
 // selection starts and ends on stay mounted, however it was made (a drag, Shift-click, Shift and the
 // arrows), so a scroll keeps both of its ends; no other line a press once touched stays mounted.
 import { observeElementsResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import {
   memo,
   useCallback,
@@ -23,6 +24,8 @@ import {
   type ReactNode,
 } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Range as VirtualRange } from "@tanstack/react-virtual";
+import { insertSortedUnique } from "../../ui/virtualRange";
+import { flushSync } from "react-dom";
 import { watchPress } from "../../ui/pressRelease";
 
 /** A line's height before the first one is measured (caption text, 14 px lines). */
@@ -83,23 +86,29 @@ export function DiffLines({ lines, tone }: { lines: readonly string[]; tone: (li
   // box between the lines and the pane resizes, never on a scroll.
   const [scrollMargin, setScrollMargin] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
-  const measureMargin = useCallback(() => {
+  const readMetrics = useCallback(() => {
     const scroller = findViewport();
     const start = body.current;
-    if (!scroller || !start || scroller === start) return;
+    if (!scroller || !start || scroller === start) return undefined;
     const padding = parseFloat(start.ownerDocument.defaultView?.getComputedStyle(start).paddingTop ?? "") || 0;
-    const next =
+    const margin =
       start.getBoundingClientRect().top -
       scroller.getBoundingClientRect().top +
       scroller.scrollTop -
       scroller.clientTop +
       start.clientTop +
       padding;
-    setScrollMargin((previous) => (previous === next ? previous : next));
-    setViewportHeight(scroller.clientHeight);
+    return { margin, height: scroller.clientHeight };
   }, [findViewport]);
   useLayoutEffect(() => {
-    measureMargin();
+    const initial = readMetrics();
+    let lastMargin = initial?.margin ?? 0;
+    let lastHeight = initial?.height ?? 0;
+    if (initial) {
+      setScrollMargin((previous) => (previous === initial.margin ? previous : initial.margin));
+      if (initial.height > 0)
+        setViewportHeight((previous) => (previous === initial.height ? previous : initial.height));
+    }
     const scroller = findViewport();
     if (!scroller) return;
     const targets: Element[] = [];
@@ -107,8 +116,48 @@ export function DiffLines({ lines, tone }: { lines: readonly string[]; tone: (li
       targets.push(node);
       if (node === scroller) break;
     }
-    return observeElementsResize(targets, measureMargin);
-  }, [findViewport, measureMargin]);
+    const doc = scroller.ownerDocument;
+    let active = true;
+    let pending = isPageHidden(doc);
+    let observing = false;
+    const stopResize = observeElementsResize(targets, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      const next = readMetrics();
+      if (!next || next.height <= 0) return;
+      if (next.margin === lastMargin && next.height === lastHeight) return;
+      lastMargin = next.margin;
+      lastHeight = next.height;
+      const apply = () => {
+        if (!active) return;
+        setScrollMargin((previous) => (previous === next.margin ? previous : next.margin));
+        setViewportHeight((previous) => (previous === next.height ? previous : next.height));
+      };
+      return observing ? () => flushSync(apply) : apply;
+    });
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pending || !active) return;
+      pending = false;
+      const next = readMetrics();
+      if (!next || next.height <= 0) return;
+      if (next.margin === lastMargin && next.height === lastHeight) return;
+      lastMargin = next.margin;
+      lastHeight = next.height;
+      flushSync(() => {
+        setScrollMargin((previous) => (previous === next.margin ? previous : next.margin));
+        setViewportHeight((previous) => (previous === next.height ? previous : next.height));
+      });
+    }, doc);
+    return () => {
+      active = false;
+      stopVisibility();
+      stopResize();
+    };
+  }, [findViewport, readMetrics]);
 
   // The lines a selection starts and ends on stay mounted: removing one would move that end of the
   // selection. A caret is a selection too (a Shift-click extends from it), so a click that puts one
@@ -121,10 +170,12 @@ export function DiffLines({ lines, tone }: { lines: readonly string[]; tone: (li
   const repin = useCallback(() => {
     const root = body.current;
     const selection = root?.ownerDocument.getSelection();
-    const ends = [pressed.current];
-    if (selection && selection.rangeCount > 0)
-      ends.push(lineOf(root!, selection.anchorNode), lineOf(root!, selection.focusNode));
-    const next = ends.filter((at, index) => at >= 0 && ends.indexOf(at) === index).sort((a, b) => a - b);
+    const next: number[] = [];
+    insertSortedUnique(next, pressed.current);
+    if (selection && selection.rangeCount > 0) {
+      insertSortedUnique(next, lineOf(root!, selection.anchorNode));
+      insertSortedUnique(next, lineOf(root!, selection.focusNode));
+    }
     setPinned((previous) => (sameLines(previous, next) ? previous : next));
   }, []);
   // A press may end outside the lines (a drag out of them), or where the document never hears its
@@ -167,11 +218,8 @@ export function DiffLines({ lines, tone }: { lines: readonly string[]; tone: (li
     overscan: Math.max(MIN_OVERSCAN, Math.ceil(viewportHeight / (lineHeight.current || LINE_ESTIMATE))),
     rangeExtractor: (range: VirtualRange) => {
       const indexes = defaultRangeExtractor(range);
-      for (const at of pinned)
-        if (at < lines.length && !indexes.includes(at)) {
-          indexes.push(at);
-          indexes.sort((a, b) => a - b);
-        }
+      const max = lines.length - 1;
+      for (let i = 0; i < pinned.length; i += 1) insertSortedUnique(indexes, pinned[i]!, max);
       return indexes;
     },
   });

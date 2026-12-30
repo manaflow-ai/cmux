@@ -78,21 +78,23 @@ extension AgentPaneImageCopies {
         panel.isExtensionHidden = false
         panel.begin { response in
             guard response == .OK, allowed(), let destination = panel.url else { return }
-            do {
-                let files = FileManager.default
-                if files.fileExists(atPath: destination.path) {
-                    _ = try files.replaceItemAt(destination, withItemAt: try stagedCopy(of: file, beside: destination))
-                } else {
-                    try files.copyItem(at: file, to: destination)
+            Task.detached(priority: .userInitiated) {
+                do {
+                    let files = FileManager.default
+                    if files.fileExists(atPath: destination.path) {
+                        _ = try files.replaceItemAt(destination, withItemAt: try Self.stagedCopy(of: file, beside: destination))
+                    } else {
+                        try files.copyItem(at: file, to: destination)
+                    }
+                } catch {
+                    await MainActor.run { NSSound.beep() }
                 }
-            } catch {
-                NSSound.beep()
             }
         }
     }
 
     /// A copy of `file` in `destination`'s folder, for an atomic replace.
-    private static func stagedCopy(of file: URL, beside destination: URL) throws -> URL {
+    private nonisolated static func stagedCopy(of file: URL, beside destination: URL) throws -> URL {
         let staged = destination.deletingLastPathComponent()
             .appendingPathComponent(".\(destination.lastPathComponent).\(UUID().uuidString).part")
         try FileManager.default.copyItem(at: file, to: staged)

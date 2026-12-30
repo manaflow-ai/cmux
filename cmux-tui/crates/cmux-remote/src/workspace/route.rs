@@ -86,7 +86,7 @@ impl RouteManager {
             .cloned()
             .ok_or_else(|| RpcError::new("unknown-route", format!("unknown route {}", id.0)))?;
         let addresses = resolve_allowed(&route.host, route.port, route.policy).await?;
-        let stream = tokio::time::timeout(DIAL_TIMEOUT, TcpStream::connect(addresses.as_slice()))
+        let stream = crate::timeout(DIAL_TIMEOUT, TcpStream::connect(addresses.as_slice()))
             .await
             .map_err(|_| RpcError::new("route-unavailable", "connection timed out"))?
             .map_err(|error| RpcError::new("route-unavailable", error.to_string()))?;
@@ -117,7 +117,7 @@ async fn resolve_allowed(
     port: u16,
     policy: RoutePolicy,
 ) -> Result<Vec<SocketAddr>, RpcError> {
-    let resolved = tokio::time::timeout(RESOLVE_TIMEOUT, tokio::net::lookup_host((host, port)))
+    let resolved = crate::timeout(RESOLVE_TIMEOUT, tokio::net::lookup_host((host, port)))
         .await
         .map_err(|_| RpcError::new("route-resolution-failed", "DNS resolution timed out"))?
         .map_err(|error| RpcError::new("route-resolution-failed", error.to_string()))?;

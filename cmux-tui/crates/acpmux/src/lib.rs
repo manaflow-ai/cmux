@@ -53,6 +53,7 @@ pub fn manifest_path(suffix: &'static str) -> &'static str {
 
 pub mod abi_compat;
 pub mod abi_hello;
+pub(crate) mod block_on;
 pub(crate) mod fast_mutex;
 pub use acpmux_sandbox::accept_errors;
 pub mod account_lifecycle;
@@ -333,6 +334,7 @@ pub mod harness_icon_set;
 pub mod harness_install;
 pub mod harness_limits;
 pub(crate) mod harness_magic_keys;
+pub(crate) mod harness_memory;
 #[path = "cli/harness_secret.rs"]
 pub mod harness_secret;
 pub(crate) mod harness_secret_ref;
@@ -464,6 +466,7 @@ pub mod native;
 pub mod no_panic;
 pub mod notice_read;
 pub mod offer_mcp;
+pub(crate) mod ollama;
 pub mod oom_rank;
 pub mod opaque_agent_id;
 pub(crate) mod opencode_ask;
@@ -556,7 +559,7 @@ mod route_probe;
 pub mod route_shadow;
 pub mod routes;
 pub mod rows;
-pub mod rpc;
+pub use acpmux_rpc::rpc;
 // `acpmux run-ask`: run an accepted forum `run` ask here or through the scheduler.
 /// A long-lived child hands over to the build an update installed (RFD 0224).
 #[cfg(unix)]
@@ -693,7 +696,7 @@ pub mod vault;
 mod warm_shell;
 pub mod web_modes;
 pub mod web_tailnet;
-pub mod wire_size;
+pub use acpmux_rpc::wire_size;
 pub mod wireguard;
 pub(crate) mod wireguard_config;
 pub(crate) mod worker_term;
@@ -712,3 +715,5 @@ pub mod model_catalog;
 /// The per-host model-name hot patch (`$ACPMUX_HOME/model-aliases.json`), read by
 /// `model_catalog::canonical_model`.
 pub mod model_hot_patch;
+
+pub(crate) use cmux_deadline::{timeout, timeout_at};

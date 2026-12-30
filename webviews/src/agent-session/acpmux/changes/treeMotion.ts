@@ -201,7 +201,11 @@ function descendantOpacity(arm: ArmMotion, q: number, index: number, durationMs:
 
 /** Sample times from `now` until every folder's motion has ended (about 120 Hz, at most 48). */
 export function sampleTimes(folders: readonly FolderMotion[], now: number): number[] {
-  const end = Math.max(now, ...folders.map((folder) => folder.start + folder.duration));
+  let end = now;
+  for (let i = 0; i < folders.length; i += 1) {
+    const finish = folders[i]!.start + folders[i]!.duration;
+    if (finish > end) end = finish;
+  }
   const span = end - now;
   if (span <= 0) return [now];
   const count = Math.min(48, Math.max(2, Math.ceil(span / 8.33)));

@@ -39,11 +39,13 @@ import AppKit
 
     /// Draws `image` into an RGBA bitmap and scans its alpha. Bitmap row 0
     /// is the image's top, so rows are already top-left coordinates.
+    private nonisolated static let deviceRGBSpace = CGColorSpaceCreateDeviceRGB()
+
     private func measure(_ image: NSImage) -> CGRect? {
         let width = Int((image.size.width * scale).rounded(.up)), height = Int((image.size.height * scale).rounded(.up))
         guard width > 0, height > 0,
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                                      space: Self.deviceRGBSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return nil }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)

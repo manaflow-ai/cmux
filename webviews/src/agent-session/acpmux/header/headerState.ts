@@ -55,7 +55,7 @@ export interface HeaderMoveTarget {
   readonly id: string;
   readonly label: string;
   readonly status?: string;
-  readonly kind: "local" | "cloud";
+  readonly kind: "local" | "cloud" | "ssh";
   /// Why a move there would refuse now: the row is greyed with it.
   readonly reason?: string;
 }
@@ -115,12 +115,34 @@ export interface HeaderState {
   readonly version: number;
 }
 
+/// Maximum pull request URLs retained in `stateSince` (LRU) so long-lived sessions stay bounded.
+export const MAX_PR_STATE_SINCE = 512;
+
 /// When the App first reported each pull request's current state (epoch ms), so a state the chat
 /// set itself (a close) can tell an older read from a newer one.
 const stateSince = new Map<string, { state: string; at: number }>();
 
+function rememberPullRequestState(url: string, state: string, at: number): void {
+  stateSince.delete(url);
+  stateSince.set(url, { state, at });
+  while (stateSince.size > MAX_PR_STATE_SINCE) {
+    const oldest = stateSince.keys().next().value;
+    if (oldest === undefined) break;
+    stateSince.delete(oldest);
+  }
+}
+
 /// When the App first reported pull request `url` in the state it has now.
-export const pullRequestStateSince = (url: string): number | undefined => stateSince.get(url)?.at;
+export function pullRequestStateSince(url: string): number | undefined {
+  const entry = stateSince.get(url);
+  if (!entry) return undefined;
+  stateSince.delete(url);
+  stateSince.set(url, entry);
+  return entry.at;
+}
+
+/// Tests only: current `stateSince` cache size.
+export const pullRequestStateSinceSizeForTests = (): number => stateSince.size;
 
 const INITIAL: HeaderState = {
   pinned: false,
@@ -176,13 +198,27 @@ function savedLook(): Partial<HeaderLook> {
     return {};
   }
 }
-let lastLook = "";
+let lastLook: HeaderLook | undefined;
+let lastLookText: string | undefined;
+
+function sameLook(a: HeaderLook, b: HeaderState): boolean {
+  return (
+    a.sessionInfo === b.sessionInfo &&
+    a.headerControls === b.headerControls &&
+    a.headerMotion === b.headerMotion &&
+    a.headerIcons === b.headerIcons &&
+    a.topRightLayout === b.topRightLayout
+  );
+}
+
 function saveLook(state: HeaderState): void {
-  const look = JSON.stringify(lookOf(state));
-  if (look === lastLook) return;
-  lastLook = look;
+  if (!lastLook || !sameLook(lastLook, state) || lastLookText === undefined) {
+    lastLook = lookOf(state);
+    lastLookText = JSON.stringify(lastLook);
+  }
   try {
-    storage()?.setItem(LOOK_KEY, look);
+    const store = storage();
+    if (store && store.getItem(LOOK_KEY) !== lastLookText) store.setItem(LOOK_KEY, lastLookText);
   } catch {}
 }
 // One header a pane view (paneViewStore.ts); the page itself is the null view.
@@ -195,6 +231,8 @@ export function resetHeaderStateForTests(): void {
   stateSince.clear();
   pagePlaced.clear();
   appPlaces.clear();
+  lastLook = undefined;
+  lastLookText = undefined;
 }
 
 /// The `moveReasons` object: each non-empty string reason by action id.
@@ -280,7 +318,7 @@ export function setHeaderState(value: unknown, view: string | null = null): void
       ? raw.moveTargets.flatMap((target: unknown): HeaderMoveTarget[] => {
           const row = (target ?? {}) as Record<string, unknown>;
           if (typeof row.id !== "string" || !row.id || typeof row.label !== "string") return [];
-          const kind = row.kind === "local" ? "local" : "cloud";
+          const kind = row.kind === "local" ? "local" : row.kind === "ssh" ? "ssh" : "cloud";
           // Only this Mac's row may come without a name: the page names it.
           if (!row.label && kind !== "local") return [];
           return [
@@ -311,7 +349,7 @@ export function setHeaderState(value: unknown, view: string | null = null): void
   // The App's own reply or push (version 1 and up) is what the next page load starts from.
   if (version > 0) saveLook(next);
   const pr = next.pullRequest;
-  if (pr && stateSince.get(pr.url)?.state !== pr.state) stateSince.set(pr.url, { state: pr.state, at: Date.now() });
+  if (pr && stateSince.get(pr.url)?.state !== pr.state) rememberPullRequestState(pr.url, pr.state, Date.now());
   store.set(next, view);
 }
 

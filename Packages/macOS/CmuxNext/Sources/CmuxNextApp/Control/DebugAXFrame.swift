@@ -15,7 +15,7 @@ import CmuxNextSettings
 /// "right" | "full" with optional `screen` (index or "last"). `window`
 /// selects a cmux window id. `order`: "position_size" (default, Rectangle)
 /// or "size_position".
-enum DebugAXFrame {
+nonisolated enum DebugAXFrame {
     struct Target: Sendable {
         var frame: CGRect
         var windowID: String
@@ -25,7 +25,7 @@ enum DebugAXFrame {
         var report: [String: JSONValue] = [:]
     }
 
-    static func run(_ params: [String: JSONValue], services: AppServices) async -> JSONValue {
+    @concurrent static func run(_ params: [String: JSONValue], services: AppServices) async -> JSONValue {
         guard let (target, frames) = await MainActor.run(body: { plan(params, services: services) }) else {
             return .object(["error": .string("no window or no frames")])
         }

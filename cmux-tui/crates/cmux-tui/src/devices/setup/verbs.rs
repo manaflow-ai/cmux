@@ -115,7 +115,7 @@ pub(super) fn http_get(url: &str) -> Result<Vec<u8>, String> {
         .user_agent(concat!("cmux-tui/", env!("CARGO_PKG_VERSION"), " device-setup"))
         .build()
         .map_err(|error| format!("http client: {error}"))?;
-    runtime.block_on(async {
+    crate::block_on::run(&runtime, async {
         let response = client.get(url).send().await.map_err(|error| error.to_string())?;
         if !response.status().is_success() {
             return Err(format!("HTTP {}", response.status()));

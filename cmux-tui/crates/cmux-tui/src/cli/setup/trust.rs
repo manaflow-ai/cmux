@@ -15,6 +15,7 @@
 //! it there, as the pane's Undo does, so every worktree of the repository
 //! asks again. `written` names the folder whose record changed.
 
+use crate::block_on::BlockOnErased as _;
 use std::path::{Path, PathBuf};
 
 use acpmux::trust::{self, Level, Paths};
@@ -179,7 +180,7 @@ fn write(paths: &Paths, folder: &str, level: Level) -> Result<&'static str, Refu
         .enable_all()
         .build()
         .map_err(|error| Refusal::Failed(format!("cmux: setup trust: {error}")))?;
-    let through_daemon = runtime.block_on(async {
+    let through_daemon = runtime.block_on_erased(async {
         let client = acpmux::deliver::connect().await.ok()?;
         Some(client.request(acpmux::rpc::method::ACP_TRUST_SET, params).await)
     });

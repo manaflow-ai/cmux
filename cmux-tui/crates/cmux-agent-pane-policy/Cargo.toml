@@ -11,31 +11,44 @@ description = "What a cmux host lets the agent pane page send to acpmux: the met
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [features]
-default = []
+default = ["policy"]
+# Full agent-pane frame/origin/gesture policy engine. Callers that only need
+# pure-std `build_identity` disable default features to skip `regex`, `serde`,
+# `serde_json`, `sha2`, `unicode-*`, and `cmux-unix-socket`.
+policy = [
+    "dep:cmux-unix-socket",
+    "dep:regex",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:sha2",
+    "dep:unicode-normalization",
+    "dep:unicode-segmentation",
+]
 # Compress embedded `policy.json` with zstd via `cmux-embed` (-48.4 KiB per binary).
 # Enabled by workspaces that already link `cmux-embed` (`cmux-tui`, `cmux-app-ffi`);
 # kept off by default so `optchat-chief` and `cmux-rd-host` do not pull `zstd-sys`.
-packed = ["dep:cmux-embed"]
+packed = ["policy", "dep:cmux-embed"]
 
 [dependencies]
 cmux-embed = { path = "../cmux-embed", optional = true }
 # The longest socket path every platform binds (environment.rs).
 # A literal path, as every app FFI crate names an in-tree crate: check-app-ffi-pin.sh follows only `path =`.
-cmux-unix-socket = { path = "../cmux-unix-socket" }
-serde.workspace = true
-serde_json.workspace = true
-regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
+cmux-unix-socket = { path = "../cmux-unix-socket", optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"], optional = true }
 # The digest a gesture ticket binds a question's answers by (src/canonical.rs).
-sha2.workspace = true
-unicode-normalization.workspace = true
+sha2 = { workspace = true, optional = true }
+unicode-normalization = { workspace = true, optional = true }
 # Swift's String.count and prefix(n) count grapheme clusters (src/page_request.rs).
-unicode-segmentation.workspace = true
+unicode-segmentation = { workspace = true, optional = true }
 
 [[test]]
 name = "it"
 path = "tests/it/main.rs"
+required-features = ["policy"]
 
-[[test]]
-name = "ffi"
-path = "tests/ffi.rs"

@@ -1247,20 +1247,12 @@ fn retiring_surface_state_releases_its_failed_input_lane() {
 fn terminal_input_failure_statuses_use_the_selected_locale() {
     const CHILD_ENV: &str = "CMUX_TERMINAL_INPUT_FAILURE_LOCALE_CHILD";
     if std::env::var_os(CHILD_ENV).is_none() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .arg("app::tests::terminal_input_failure_statuses_use_the_selected_locale")
+        cmux_unix_socket::runs_one_test(std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("app::tests::projection_actions::terminal_input_failure_statuses_use_the_selected_locale")
             .arg("--exact")
             .arg("--nocapture")
             .env(CHILD_ENV, "1")
-            .env("LC_ALL", "ja_JP.UTF-8")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "Japanese terminal input failure child failed:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
+            .env("LC_ALL", "ja_JP.UTF-8"));
         return;
     }
 

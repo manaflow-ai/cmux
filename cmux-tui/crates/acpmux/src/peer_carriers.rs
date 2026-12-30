@@ -815,7 +815,7 @@ impl Peer {
     }
 
     /// Open the peer's WebSocket over `ssh -W`, reading its tokens over ssh as needed.
-    async fn open_ssh(
+    pub(in crate::peer) async fn open_ssh(
         &self,
         mut ssh_tokens: Option<(tokens::Tokens, bool)>,
     ) -> Result<Opened, DialError> {
@@ -831,6 +831,8 @@ impl Peer {
             let mut early = if ssh_tokens.is_none()
                 && self.read_tokens.get().is_none()
                 && !self.linked_once.load(Ordering::SeqCst)
+                && !self.is_forward_refused()
+                && !repointed
             {
                 Some(self.open_tunnel().await?)
             } else {
@@ -843,12 +845,20 @@ impl Peer {
             let ((token, peer_token), kept) = match read {
                 Ok(tokens) => tokens,
                 Err(error) => {
+                    self.set_forward_refused(false);
                     self.end_tunnel().await;
                     return Err(error.into());
                 }
             };
-            // A read that waited for the remote's peer token (`TOKEN_REREADS`) outlasted the
-            // remote's upgrade deadline (5 s, `server::WS_HANDSHAKE_TIMEOUT`): a new tunnel.
+            if self.known_remote_daemon_down(kept, &peer_token) {
+                self.end_tunnel().await;
+                self.set_forward_refused(true);
+                return Err(DialError::new(
+                    Some(crate::protocol::peer_state::DialFail::Refused),
+                    ssh_errors::FORWARD_REFUSED.to_owned(),
+                ));
+            }
+            // A read that waited past `server::WS_HANDSHAKE_TIMEOUT` needs a new tunnel.
             if early.is_some() && reading.elapsed() > EARLY_TUNNEL_FOR {
                 early = None;
                 self.end_tunnel().await;
@@ -896,6 +906,7 @@ impl Peer {
             .await;
             let error = match upgraded {
                 Ok(ws) => {
+                    self.set_forward_refused(false);
                     return Ok(Opened {
                         ws: OpenedWs::Boxed(Box::new(ws)),
                         heard,
@@ -936,10 +947,11 @@ impl Peer {
                 {
                     tracing::info!(peer = %self.name, from = remote_port, to = %moved,
                         "the machine's daemon listens on another port; dialing it");
-                    ssh_tokens = Some(((token, peer_token), kept));
+                    ssh_tokens = self.repoint_tokens(token, peer_token, kept);
                     continue;
                 }
             }
+            self.set_forward_refused(reason == Some(ssh_errors::FORWARD_REFUSED));
             // A WebSocket timeout can be specific to one remote daemon. OpenSSH's
             // transport keepalives retire a dead master without ending healthy siblings.
             self.note_ssh_failure(reason);
@@ -979,26 +991,6 @@ impl Peer {
         if prev != Some(principal) {
             self.wake_probes();
         }
-    }
-
-    /// The `initialize` a probe sends on its own connection: only to learn whether the daemon
-    /// takes it as the peer principal (`dualPrincipal`). It says it only observes, so it keeps
-    /// no daemon running (`daemon/unused_exit.rs`).
-    fn probe_hello(&self) -> (i64, String) {
-        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
-        let mut mux = serde_json::Map::new();
-        mux.insert("observer".to_owned(), serde_json::json!(true));
-        mux.insert(
-            crate::caller_stats::PEER_MACHINE_FIELD.to_owned(),
-            serde_json::json!(crate::pairing::machine_name()),
-        );
-        crate::abi_hello::stamp(&mut mux);
-        let hello = serde_json::json!({"protocolVersion": 1, "clientCapabilities": {},
-            "clientInfo": {"name": super::CLIENT_NAME, "version": crate::hub::VERSION},
-            "_meta": {"acpmux": mux}});
-        let line =
-            crate::rpc::Message::request(id, crate::rpc::method::INITIALIZE, hello).to_line();
-        (id, line.trim_end_matches('\n').to_owned())
     }
 
     /// Keep every path of this peer that does not carry the link open and measured: once per

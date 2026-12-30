@@ -124,6 +124,9 @@ pub struct Supervisor {
     /// The child's exit was seen and it is not reaped yet.
     exited: bool,
     on_death: Option<OnDeath>,
+    /// Last health snapshot written to disk, so steady-state idle ticks do not
+    /// rewrite and double-fsync an identical `health.json`.
+    last_health: Option<Health>,
 }
 
 /// Called once per death, after it is logged.
@@ -132,7 +135,7 @@ type OnDeath = Box<dyn FnMut(&Death) + Send>;
 impl Supervisor {
     pub fn new(spec: Spec) -> Self {
         let files = Files::new(&spec.state_dir, &spec.name, spec.budget_per_day);
-        Self { spec, files, child: None, exited: false, on_death: None }
+        Self { spec, files, child: None, exited: false, on_death: None, last_health: None }
     }
 
     pub fn files(&self) -> &Files {
@@ -184,40 +187,52 @@ impl Supervisor {
         let (mut owner, mut unready) = self.ensure_started()?;
         let mut stall = Stall::default();
         let clock = Instant::now();
+        let mut cached_budget: Option<BudgetState> = None;
         loop {
             if let Some(cause) = unready.take().filter(|_| !self.wait_exit(Duration::ZERO)) {
                 let state = self.files.budget.record(cause)?;
                 if state.exceeded() {
-                    return Ok(self.hold(&owner));
+                    return Ok(self.hold_with_budget(&owner, state));
                 }
                 (owner, unready) = self.restart(&owner, owner.liveness())?;
                 stall = Stall::default();
+                cached_budget = None;
                 continue;
             }
-            self.write_health(Some(&owner), "running", None);
+            let pre_budget = cached_budget.take().unwrap_or_else(|| self.files.budget.state());
+            self.write_health_with_budget(Some(&owner), "running", None, pre_budget);
             let exited = self.wait_exit(self.spec.look_every);
             let liveness = if exited { Liveness::Dead } else { owner.liveness() };
             if liveness == Liveness::Alive {
                 stall.look(self.spec.probe.progress(), clock.elapsed());
             }
             let intent = self.files.intent.meant(owner.epoch);
+            let budget = self.files.budget.state();
             let decision = decide::decide(decide::Facts {
                 liveness,
                 stall: &stall,
                 bound: self.spec.longest_hold,
                 now: clock.elapsed(),
                 intent: intent.as_ref().map(|i| i.reason.as_str()),
-                budget_exceeded: self.files.budget.state().exceeded(),
+                budget_exceeded: budget.exceeded(),
             });
             match decision {
-                Decision::Keep => {}
+                Decision::Keep => {
+                    cached_budget = Some(budget);
+                }
                 Decision::StayStopped(why) => {
                     self.reap();
-                    self.files.budget.record(StopCause::Intentional(why.clone()))?;
-                    self.write_health(Some(&owner), "stopped", Some(why.clone()));
+                    let stopped_budget =
+                        self.files.budget.record(StopCause::Intentional(why.clone()))?;
+                    self.write_health_with_budget(
+                        Some(&owner),
+                        "stopped",
+                        Some(why.clone()),
+                        stopped_budget,
+                    );
                     return Ok(Ended::Stopped(why));
                 }
-                Decision::Hold => return Ok(self.hold(&owner)),
+                Decision::Hold => return Ok(self.hold_with_budget(&owner, budget)),
                 Decision::Restart(cause) => {
                     let state = self.files.budget.record(cause.clone())?;
                     if liveness == Liveness::Dead {
@@ -225,21 +240,22 @@ impl Supervisor {
                         self.died(&owner, cause);
                     }
                     if state.exceeded() {
-                        return Ok(self.hold(&owner));
+                        return Ok(self.hold_with_budget(&owner, state));
                     }
                     (owner, unready) = self.restart(&owner, liveness)?;
                     stall = Stall::default();
+                    cached_budget = None;
                 }
             }
         }
     }
 
-    fn hold(&mut self, owner: &OwnerRecord) -> Ended {
-        let causes = match self.files.budget.state() {
-            BudgetState::Exceeded { causes, .. } => causes,
+    fn hold_with_budget(&mut self, owner: &OwnerRecord, budget: BudgetState) -> Ended {
+        let causes = match &budget {
+            BudgetState::Exceeded { causes, .. } => causes.clone(),
             BudgetState::Within { .. } => Vec::new(),
         };
-        self.write_health(Some(owner), "restart-budget-exceeded", None);
+        self.write_health_with_budget(Some(owner), "restart-budget-exceeded", None, budget);
         Ended::BudgetExceeded(causes)
     }
 
@@ -403,22 +419,44 @@ impl Supervisor {
         }
     }
 
-    fn write_health(&self, owner: Option<&OwnerRecord>, state: &str, reason: Option<String>) {
+    fn write_health(&mut self, owner: Option<&OwnerRecord>, state: &str, reason: Option<String>) {
+        let budget = self.files.budget.state();
+        self.write_health_with_budget(owner, state, reason, budget);
+    }
+
+    fn write_health_with_budget(
+        &mut self,
+        owner: Option<&OwnerRecord>,
+        state: &str,
+        reason: Option<String>,
+        budget: BudgetState,
+    ) {
+        if let Some(prev) = &self.last_health
+            && prev.state == state
+            && prev.reason == reason
+            && prev.owner.as_ref() == owner
+            && prev.budget == budget
+            && self.files.health.exists()
+        {
+            return;
+        }
         let health = Health {
             name: self.spec.name.clone(),
             state: state.to_owned(),
             owner: owner.cloned(),
-            budget: self.files.budget.state(),
+            budget,
             reason,
         };
-        if let Ok(bytes) = serde_json::to_vec(&health) {
-            let _ = record::write_atomic(&self.files.health, &bytes);
+        if let Ok(bytes) = serde_json::to_vec(&health)
+            && record::write_atomic(&self.files.health, &bytes).is_ok()
+        {
+            self.last_health = Some(health);
         }
     }
 }
 
 /// The health a supervisor last wrote for `name` in `dir`.
 pub fn read_health(dir: &Path, name: &str) -> Option<Health> {
-    let files = Files::new(dir, name, 0);
-    serde_json::from_slice(&std::fs::read(files.health).ok()?).ok()
+    let path = dir.join(format!("{name}.health.json"));
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }

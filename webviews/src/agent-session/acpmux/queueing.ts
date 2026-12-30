@@ -11,6 +11,7 @@
 // agent pages' store is not persistent, so a choice kept only there was lost at every restart, as
 // the composer's look once was. Until the host's value comes, the launch's copy holds.
 import { useSyncExternalStore } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import {
   changeChatDisplay,
   notePickedElsewhere,
@@ -33,6 +34,25 @@ function stored(): boolean {
 /// The page's copy, for a page whose storage is blocked.
 let on = stored();
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
+}
 
 /** Whether a prompt sent mid-turn can wait in the queue: the host's value once it came, else this launch's. */
 export function queueingOn(): boolean {
@@ -45,32 +65,76 @@ export function setQueueing(next: boolean) {
   if (next === queueingOn()) return;
   on = next;
   try {
-    if (next) globalThis.localStorage?.removeItem(STORAGE_KEY);
-    else globalThis.localStorage?.setItem(STORAGE_KEY, "off");
+    const store = globalThis.localStorage;
+    if (store) {
+      if (next) {
+        if (store.getItem(STORAGE_KEY) !== null) store.removeItem(STORAGE_KEY);
+      } else if (store.getItem(STORAGE_KEY) !== "off") store.setItem(STORAGE_KEY, "off");
+    }
   } catch {
     // A blocked store keeps the choice for this page only.
   }
   // On is the default: the file keeps only an off.
   changeChatDisplay(QUEUEING_KEY, next ? null : false);
-  for (const listener of listeners) listener();
+  notifyListeners();
+}
+
+// One shared storage listener across all mounted subscribers so cross-tab changes read storage once.
+function onStorage(event: StorageEvent) {
+  if (event.key !== STORAGE_KEY && event.key !== null) return;
+  on = stored();
+  // Another page's pick is the newest: it stands over the host's last value until the host's push.
+  if (event.key === STORAGE_KEY) notePickedElsewhere(QUEUEING_KEY, on ? null : false);
+  notifyListeners();
+}
+
+let storageAttached = false;
+let stopStorageVisibility: (() => void) | undefined;
+
+function attachStorage() {
+  if (storageAttached) return;
+  storageAttached = true;
+  globalThis.addEventListener?.("storage", onStorage);
+}
+
+function detachStorage() {
+  if (!storageAttached) return;
+  storageAttached = false;
+  globalThis.removeEventListener?.("storage", onStorage);
+}
+
+function startStorageWatch() {
+  if (stopStorageVisibility) return;
+  if (!isPageHidden()) attachStorage();
+  stopStorageVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      detachStorage();
+      return;
+    }
+    attachStorage();
+    const next = stored();
+    if (next !== on) {
+      on = next;
+      notifyListeners();
+    }
+  });
+}
+
+function stopStorageWatch() {
+  stopStorageVisibility?.();
+  stopStorageVisibility = undefined;
+  detachStorage();
 }
 
 function subscribe(listener: () => void) {
+  if (listeners.size === 0) startStorageWatch();
   listeners.add(listener);
-  // Another page (another chat's tab) changed it in this launch.
-  const changed = (event: StorageEvent) => {
-    if (event.key !== STORAGE_KEY && event.key !== null) return;
-    on = stored();
-    // Another page's pick is the newest: it stands over the host's last value until the host's push.
-    if (event.key === STORAGE_KEY) notePickedElsewhere(QUEUEING_KEY, on ? null : false);
-    listener();
-  };
-  globalThis.addEventListener?.("storage", changed);
+  listenersSnapshot = null;
   // The host's value came or changed.
   const unfollow = subscribeChatDisplay(listener);
   return () => {
-    listeners.delete(listener);
-    globalThis.removeEventListener?.("storage", changed);
+    if (listeners.delete(listener)) listenersSnapshot = null;
+    if (listeners.size === 0) stopStorageWatch();
     unfollow();
   };
 }

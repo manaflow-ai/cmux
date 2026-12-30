@@ -31,7 +31,7 @@ fn focus_pane(pane: &str, source: Source) -> FocusEvent {
 fn returning_to_the_tab_restores_its_address_bar() {
     let mut memory = OmnibarFocusMemory::new();
     assert!(!memory.note(&select("b", Source::Keyboard), &bar("a"), &page("b")));
-    assert_eq!(memory.tabs(), ["a".to_owned()]);
+    assert_eq!(memory.tabs(), &["a".to_owned()]);
     assert!(memory.note(&select("a", Source::Mouse), &page("b"), &page("a")));
     assert!(memory.tabs().is_empty(), "once");
     // Its address-bar request is the return, once: a later identical request
@@ -92,6 +92,6 @@ fn the_memory_is_bounded_oldest_first() {
         memory.note(&select("x", Source::Keyboard), &bar(&format!("t{i}")), &page("x"));
     }
     assert_eq!(memory.tabs().len(), LIMIT);
-    assert_eq!(memory.tabs().first().map(String::as_str), Some("t1"));
-    assert_eq!(memory.tabs().last().map(String::as_str), Some(format!("t{LIMIT}").as_str()));
+    assert_eq!(memory.tabs().front().map(String::as_str), Some("t1"));
+    assert_eq!(memory.tabs().back().map(String::as_str), Some(format!("t{LIMIT}").as_str()));
 }

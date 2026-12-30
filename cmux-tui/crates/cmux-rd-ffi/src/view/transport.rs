@@ -330,19 +330,30 @@ impl StreamSplitter {
                 let take = (self.remaining as usize).min(data.len() - index);
                 index += take;
                 self.remaining -= take as u32;
+            } else if self.header.is_empty()
+                && let Some(hdr) = data.get(index..index + STREAM_PREFIX_LEN)
+                && let Ok([kind, l0, l1, l2, l3]) = <[u8; STREAM_PREFIX_LEN]>::try_from(hdr)
+            {
+                self.kind = kind;
+                self.remaining = u32::from_le_bytes([l0, l1, l2, l3]);
+                index += STREAM_PREFIX_LEN;
+                self.in_payload = true;
             } else {
-                self.header.push(data[index]);
-                index += 1;
+                let need = STREAM_PREFIX_LEN.saturating_sub(self.header.len());
+                let take = need.min(data.len().saturating_sub(index));
+                if let Some(chunk) = data.get(index..index + take) {
+                    self.header.extend_from_slice(chunk);
+                }
+                index += take;
                 if self.header.len() < STREAM_PREFIX_LEN {
                     continue;
                 }
-                self.kind = self.header[0];
-                self.remaining = u32::from_le_bytes([
-                    self.header[1],
-                    self.header[2],
-                    self.header[3],
-                    self.header[4],
-                ]);
+                if let Ok([kind, l0, l1, l2, l3]) =
+                    <[u8; STREAM_PREFIX_LEN]>::try_from(self.header.as_slice())
+                {
+                    self.kind = kind;
+                    self.remaining = u32::from_le_bytes([l0, l1, l2, l3]);
+                }
                 self.header.clear();
                 self.in_payload = true;
             }

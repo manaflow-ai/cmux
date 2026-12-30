@@ -182,7 +182,7 @@ where
         // Each loser but the last has its own attempt timeout; this bounds the last one too.
         let grace = policy.attempt_timeout;
         runtime.spawn(async move {
-            let _ = tokio::time::timeout(grace, async {
+            let _ = crate::timeout(grace, async {
                 while let Some(lost) = losers.next().await {
                     standby.put(key.clone(), Family::of(&lost.target), (lost.target, lost.value));
                 }

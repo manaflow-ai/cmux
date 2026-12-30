@@ -14,7 +14,7 @@ import { Markdown } from "./Markdown";
 import { menuPartRef } from "./menuParts";
 import { watchOutputViewport } from "./outputViewport";
 import { OutputMore } from "./toolOutput";
-import { useOutput } from "./toolOutputModel";
+import { useOutput, useRevealFlag } from "./toolOutputModel";
 import type { ToolResult } from "./toolResult";
 import { wholeBlocksAfter } from "./markdownCut";
 
@@ -41,7 +41,7 @@ function MonoOutput({
   const sideways = useRef<HTMLPreElement>(null);
   useSidewaysEdge(sideways);
   // Cut to its box, it mounts only the lines in the box's view (lineWindow.ts).
-  const lines = useMemo(() => text.split("\n").length, [text]);
+  const lines = useMemo(() => countTextLines(text), [text]);
   const lineWindow = useLineWindow(sideways, lines, preview === "cut", t("handoff.tool_output"), lineCount(text));
   const ref = useCallback(
     (node: HTMLPreElement | null) => {
@@ -90,12 +90,7 @@ export const ToolOutput = memo(function ToolOutput({
   const bodyId = `${id ?? generated}:body`;
   const raw = useOutput(result.text, reveal);
   const shaped = useMemo(() => outputWraps(raw.text), [raw.text]);
-  const [rawShown, setRawShown] = useState(false);
-  const [revealed, setRevealed] = useState(reveal);
-  if (revealed !== reveal) {
-    setRevealed(reveal);
-    if (reveal > 0) setRawShown(false);
-  }
+  const [rawShown, setRawShown] = useRevealFlag(reveal, false, false);
   const [overflows, setOverflows] = useState(false);
   const preview = usePreview(lineCount(raw.text), reveal, overflows);
   const markdown = result.lang === "markdown";
@@ -158,3 +153,14 @@ export const ToolOutput = memo(function ToolOutput({
     </div>
   );
 });
+
+function countTextLines(text: string): number {
+  let count = 1;
+  let pos = 0;
+  while (true) {
+    const nl = text.indexOf("\n", pos);
+    if (nl === -1) return count;
+    count += 1;
+    pos = nl + 1;
+  }
+}

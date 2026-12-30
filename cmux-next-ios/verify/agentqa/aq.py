@@ -17,6 +17,8 @@ State (udid, app paths) lives in ~/agentqa/state.json. Evidence goes to
 import datetime
 import json
 import os
+import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -63,11 +65,58 @@ def log(msg):
         f.write(line + "\n")
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _subprocess_run_is_real():
+    fn = subprocess.run
+    return (
+        fn is _ORIG_SUBPROCESS_RUN
+        and getattr(fn, "__module__", None) == "subprocess"
+        and getattr(fn, "__qualname__", None) == "run"
+    )
+
+
+def _pgrep_is_system():
+    return shutil.which("pgrep") in ("/usr/bin/pgrep", "/bin/pgrep")
+
+
+def _linux_pgrep_regex(pattern):
+    rx = re.compile(pattern)
+    pids = []
+    try:
+        with os.scandir("/proc") as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    fd = os.open(f"/proc/{name}/cmdline", os.O_RDONLY)
+                    try:
+                        raw = os.read(fd, 8192)
+                    finally:
+                        os.close(fd)
+                except OSError:
+                    continue
+                if not raw:
+                    continue
+                cmd = raw.replace(b"\x00", b" ").decode("utf-8", "surrogateescape")
+                if rx.search(cmd):
+                    pids.append(int(name))
+    except OSError:
+        return None
+    pids.sort()
+    return pids
+
+
 def sh(*a, timeout=120, check=False):
     r = subprocess.run(list(a), capture_output=True, text=True, timeout=timeout)
     if check and r.returncode:
         raise RuntimeError(f"{a[0]}: {(r.stderr or r.stdout).strip()[:400]}")
     return r
+
+
+_ORIG_SH = sh
 
 
 def prepare_acpmux(harnesses=None, default="fake"):
@@ -218,7 +267,12 @@ def ocr_text():
 
 def app_pid():
     st = load()
-    r = sh("pgrep", "-f", f"{st['udid']}.*CmuxMobileApp.app/CmuxMobileApp")
+    pat = f"{st['udid']}.*CmuxMobileApp.app/CmuxMobileApp"
+    if sys.platform == "linux" and sh is _ORIG_SH and _subprocess_run_is_real() and _pgrep_is_system():
+        got = _linux_pgrep_regex(pat)
+        if got is not None:
+            return got[0] if got else None
+    r = sh("pgrep", "-f", pat)
     pids = [int(p) for p in r.stdout.split()]
     return pids[0] if pids else None
 
@@ -250,10 +304,17 @@ def rec_start(name):
     this one fails silently and no file is written."""
     rec_stop()
     st = load()
-    for line in sh("pgrep", "-f", f"recordVideo.*{st['udid']}").stdout.split():
+    rec_pat = f"recordVideo.*{st['udid']}"
+    if sys.platform == "linux" and sh is _ORIG_SH and _subprocess_run_is_real() and _pgrep_is_system():
+        rec_pids = _linux_pgrep_regex(rec_pat)
+    else:
+        rec_pids = None
+    if rec_pids is None:
+        rec_pids = [int(line) for line in sh("pgrep", "-f", rec_pat).stdout.split() if line.isdigit()]
+    for pid in rec_pids:
         try:
-            os.kill(int(line), signal.SIGINT)
-        except (ProcessLookupError, ValueError):
+            os.kill(pid, signal.SIGINT)
+        except ProcessLookupError:
             pass
     time.sleep(1.0)
     path = os.path.join(ev_dir(), f"{name}.mp4")

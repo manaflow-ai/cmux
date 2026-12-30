@@ -137,6 +137,10 @@ output_areas() {
       cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/*) echo iosffi ;;
       # Undeclared jobs recorded as runs-always (base-autofix.sh 6, job_inputs.py fix).
       scripts/ci/job-inputs-always.json) echo jobinputs ;;
+      # The cargo repairs' files (base-autofix.sh --cli-requests, --acpmux-ir), before cmux-tui/*, whose area every commit
+      # under cmux-tui moves: run 51859240125 dropped a remade CLI fixture for commits that touch none of its inputs.
+      cmux-tui/spec/fixtures/cli-action-requests.json) echo clirequests ;;
+      cmux-tui/crates/acpmux/spec/*.json | cmux-tui/spec/wire/*.json) echo acpmuxir ;;
       cmux-tui/* | Native/OptChat/*) echo fmt ;;
       # The probe's answers are per key (base-autofix-repair.sh OBJC_PROBE_ANSWERS): only a tip that wrote the table
       # itself holds it, and the round on that tip records the answers again.

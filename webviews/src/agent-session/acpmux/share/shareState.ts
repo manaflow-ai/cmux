@@ -162,9 +162,22 @@ export type ShareCall = (op: string, params?: Record<string, unknown>) => Promis
 
 export const nativeShareCall: ShareCall = (op, params = {}) => postNative("share.op", { op, ...params });
 
+/** Cap on in-memory viewer links retained per session in LRU order. */
+export const MAX_MADE_LINKS = 128;
+
 /** A link's secret is answered only by its create (the daemon keeps its hash), so the page keeps
  * the viewer link it made for each chat while it lives; after a reload Copy link makes a new one. */
 const madeLinks = new Map<string, { shareId: string; url: string }>();
+
+function rememberMadeLink(sessionId: string, entry: { shareId: string; url: string }): void {
+  madeLinks.delete(sessionId);
+  madeLinks.set(sessionId, entry);
+  while (madeLinks.size > MAX_MADE_LINKS) {
+    const oldest = madeLinks.keys().next().value;
+    if (oldest === undefined) break;
+    madeLinks.delete(oldest);
+  }
+}
 
 /** Forgets the kept links (tests). */
 export function forgetShareLinks(): void {
@@ -192,7 +205,11 @@ export function shareClient(sessionId: string, host: ShareCall = nativeShareCall
     /** The viewer link Copy link hands out: the one this page made while it is live, else a new one. */
     async viewerLink(view: ShareView): Promise<string> {
       const kept = madeLinks.get(sessionId);
-      if (kept && view.links.some((share) => share.shareId === kept.shareId)) return kept.url;
+      if (kept && view.links.some((share) => share.shareId === kept.shareId)) {
+        madeLinks.delete(sessionId);
+        madeLinks.set(sessionId, kept);
+        return kept.url;
+      }
       const made = (await call("link", { role: "view" })) as { shareId?: string; url?: string | null } | undefined;
       if (!made?.shareId || !made.url) {
         // A share with no room has no link to hand out: end it, so each try does not leave one
@@ -200,7 +217,7 @@ export function shareClient(sessionId: string, host: ShareCall = nativeShareCall
         if (made?.shareId) await call("revoke", { shareId: made.shareId }).catch(() => undefined);
         throw new Error("share.no_room");
       }
-      madeLinks.set(sessionId, { shareId: made.shareId, url: made.url });
+      rememberMadeLink(sessionId, { shareId: made.shareId, url: made.url });
       return made.url;
     },
     /** Restricted: every viewer link ends, and its guests leave at once (the daemon's revoke). The
@@ -234,12 +251,16 @@ export function normalAccount(text: string): string {
 /** What Invite does with `account`: someone already with access keeps one row, so the same role
  * again only says so (`already`) and another role changes theirs (`role`; the daemon refuses a
  * second invite with another role, `share.invited`); anyone else is invited. */
+const HANDLE_RE = /^@[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export function inviteStep(
   view: ShareView,
   account: string,
   role: ShareRole,
 ): { kind: "invite" } | { kind: "already" | "role"; account: string } {
-  const known = view.people.find((person) => person.account === normalAccount(account));
+  const target = normalAccount(account);
+  const known = view.people.find((person) => person.account === target);
   if (!known) return { kind: "invite" };
   return { kind: known.role === role ? "already" : "role", account: known.account };
 }
@@ -247,5 +268,5 @@ export function inviteStep(
 /** Whether `text` reads as an account the daemon takes: an email address or a cmux `@handle`. */
 export function isAccount(text: string): boolean {
   const value = text.trim();
-  return /^@[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(value) || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+  return HANDLE_RE.test(value) || EMAIL_RE.test(value);
 }

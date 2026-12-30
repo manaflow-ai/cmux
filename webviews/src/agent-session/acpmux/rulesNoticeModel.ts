@@ -13,9 +13,11 @@ export type ForumRule = {
 /// The rules in a `_acpmux/forum/rules` reply; malformed rows are left out.
 export function forumRules(reply: unknown): ForumRule[] {
   const rows = (reply as { rules?: unknown } | null)?.rules;
-  if (!Array.isArray(rows)) return [];
-  return rows.flatMap((row): ForumRule[] => {
-    if (!row || typeof row !== "object") return [];
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  const out: ForumRule[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (!row || typeof row !== "object") continue;
     const r = row as Record<string, unknown>;
     const author = r.author as Record<string, unknown> | null | undefined;
     if (
@@ -25,18 +27,25 @@ export function forumRules(reply: unknown): ForumRule[] {
       !author ||
       typeof author !== "object"
     )
-      return [];
-    const who =
-      author.kind === "person" && typeof author.account === "string"
-        ? { kind: "person" as const, account: author.account }
-        : author.kind === "agent" && typeof author.name === "string"
-          ? { kind: "agent" as const, sessionId: String(author.sessionId ?? ""), name: author.name }
-          : undefined;
-    if (!who) return [];
-    const acks = (Array.isArray(r.acks) ? r.acks : []).flatMap((ack): ForumRule["acks"] => {
-      const a = ack as Record<string, unknown> | null;
-      return a && typeof a.sessionId === "string" ? [{ sessionId: a.sessionId, at: Number(a.at ?? 0) }] : [];
-    });
-    return [{ id: r.id, key: r.key, body: r.body, author: who, created: Number(r.created ?? 0), acks }];
-  });
+      continue;
+    let who: ForumRule["author"] | undefined;
+    if (author.kind === "person" && typeof author.account === "string") {
+      who = { kind: "person", account: author.account };
+    } else if (author.kind === "agent" && typeof author.name === "string") {
+      who = { kind: "agent", sessionId: String(author.sessionId ?? ""), name: author.name };
+    }
+    if (!who) continue;
+    const rawAcks = Array.isArray(r.acks) ? r.acks : undefined;
+    const acks: ForumRule["acks"] = [];
+    if (rawAcks) {
+      for (let j = 0; j < rawAcks.length; j += 1) {
+        const a = rawAcks[j] as Record<string, unknown> | null;
+        if (a && typeof a.sessionId === "string") {
+          acks.push({ sessionId: a.sessionId, at: Number(a.at ?? 0) });
+        }
+      }
+    }
+    out.push({ id: r.id, key: r.key, body: r.body, author: who, created: Number(r.created ?? 0), acks });
+  }
+  return out;
 }

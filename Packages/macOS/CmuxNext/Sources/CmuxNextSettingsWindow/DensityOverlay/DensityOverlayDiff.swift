@@ -51,10 +51,12 @@ public nonisolated struct DensityOverlayDiff: Equatable, Sendable {
     public var fraction: Double { total == 0 ? 0 : Double(differing) / Double(total) }
 
     /// `image` drawn on opaque white into a `width` x `height` RGBA buffer, its top left at `offset` (pixels, y down).
+    private static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
     private static func pixels(_ image: CGImage, width: Int, height: Int, offset: CGPoint) -> [UInt8]? {
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
         let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
-            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+            guard let space = Self.srgbSpace,
                   let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
                                           bytesPerRow: width * 4, space: space,
                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }

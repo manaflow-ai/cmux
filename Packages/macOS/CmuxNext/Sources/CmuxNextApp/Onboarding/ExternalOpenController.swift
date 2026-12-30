@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextAgentActivity
-import CmuxNextAgentPane
+import CmuxNextAgentLanes; import CmuxNextAgentPane
 import CmuxNextDaemonService
 import CmuxNextOnboarding
 import CmuxNextSettings
@@ -270,7 +270,7 @@ final class CmuxServicesProvider: NSObject {
         if let names = pasteboard.propertyList(forType: NSPasteboard.PasteboardType("NSFilenamesPboardType")) as? [String], !names.isEmpty {
             return names
         }
-        return (pasteboard.string(forType: .string) ?? "").split(whereSeparator: \.isNewline).map(String.init).filter { $0.hasPrefix("/") }
+        return AgentPaneDroppedPaths.absolutePaths(in: pasteboard.string(forType: .string) ?? "")
     }
 }
 

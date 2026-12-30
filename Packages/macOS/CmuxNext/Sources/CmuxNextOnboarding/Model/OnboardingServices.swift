@@ -1,4 +1,4 @@
-import CmuxNextAgentIntegrations
+import CmuxNextAgentIntegrations; public import CmuxNextPageContract
 import AppKit
 public import CmuxNextBrowserImport
 public import CmuxNextDaemon

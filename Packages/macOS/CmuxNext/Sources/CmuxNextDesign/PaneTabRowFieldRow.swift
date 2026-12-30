@@ -98,7 +98,8 @@ public final class PaneTabRowFieldRow {
         let room = max(0, take == nil ? frame.width : min(frame.width, pane.bounds.width - frame.minX - end))
         let inset = min(lead, max(0, room - 1))
         note(strip, followsField: take != nil)
-        strip.frame = NSRect(x: frame.minX + inset, y: frame.minY, width: max(0, room - inset), height: frame.height)
+        let stripFrame = NSRect(x: frame.minX + inset, y: frame.minY, width: max(0, room - inset), height: frame.height)
+        if strip.frame != stripFrame { strip.frame = stripFrame }
     }
 
     /// `strip` changed what a field beside or under it copies (the tabs' top, the selection fill of a window that is

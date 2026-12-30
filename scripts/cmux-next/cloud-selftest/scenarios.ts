@@ -402,6 +402,25 @@ export const SCENARIOS: Scenario[] = [
     finally: deleteVm,
   },
   {
+    name: "automation.exit_code",
+    summary: "an automation's run ends as its command did: `exit 0` succeeded, `exit 3` failed with 3, whatever the machine's ~/.bash_logout does",
+    covers: ["automation exit codes"],
+    tags: ["automation", "machine", "autocloud"],
+    actors: [OWNER],
+    needs: ["machine"],
+    steps: [
+      s("owner", "machine.create", {}, { ok: true, json: { machine_id: { $exists: true } } }, { save: { vm: "machine_id" } }),
+      s("owner", "machine.get", { machine: "${vm}" }, { json: { status: "running" }, within_ms: 300_000, every_ms: 3_000 }, { label: "owner: machine running" }),
+      // A login shell reads ~/.bash_logout at `exit`, and under `set -e` a failing line there (Ubuntu's own file has one
+      // without a terminal) replaced the command's code with 1. The first step makes that file, so no image hides the case.
+      s("owner", "automation.create", { machine: "${vm}", name: "exit-0", commands: ["echo false > ~/.bash_logout", "set -e; exit 0"] }, { ok: true }, { save: { exit0: "id" } }),
+      s("owner", "automation.run", { automation: "${exit0}" }, { json: { state: "succeeded" } }, { label: "owner: `set -e; exit 0` counts as succeeded" }),
+      s("owner", "automation.create", { machine: "${vm}", name: "exit-3", commands: ["set -e; exit 3"] }, { ok: true }, { save: { exit3: "id" } }),
+      s("owner", "automation.run", { automation: "${exit3}" }, { json: { state: "failed", error: { code: "machine.exit", message: { $re: "^step 0: exit 3:" } } } }, { label: "owner: `exit 3` counts as failed, with its own code" }),
+    ],
+    finally: [s("owner", "automation.delete", { automation: "${exit0}" }), s("owner", "automation.delete", { automation: "${exit3}" }), ...deleteVm],
+  },
+  {
     name: "cli.usage_errors",
     summary: "the multiplayer verbs refuse bad usage with their stable codes before any call (no account needed)",
     covers: ["stable error codes"],

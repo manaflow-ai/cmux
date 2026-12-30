@@ -28,7 +28,21 @@ public final class SendFeedbackView: NSView {
     var draft = FeedbackDraft()
     private(set) var isSubmitting = false
     private(set) var didSend = false
+    struct PaintState: Equatable {
+        let isEmailHighlighted: Bool
+        let overLimit: Bool
+        let increaseContrast: Bool
+        let cornerRadius: CGFloat
+        let primary: CGColor
+        let secondary: CGColor
+        let tertiary: CGColor
+        let danger: CGColor
+        let focusRing: CGColor
+        let caret: CGColor
+    }
+
     private(set) var isEmailHighlighted = false
+    var appliedPaintState: PaintState?
     /// The red line's text, nil while it is hidden.
     var problemText: String?
     /// The send in flight (tests await it).
@@ -251,7 +265,8 @@ public final class SendFeedbackView: NSView {
     /// Command-Return sends (or closes Done) from any field in the composer, including Reply to and Message.
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if flags == .command, [36, 76].contains(event.keyCode) {
+        if flags == .command, [36, 76].contains(event.keyCode),
+           (window?.firstResponder as? NSTextView)?.hasMarkedText() != true {
             if didSend { closePressed() } else { submit() }
             return true
         }
@@ -260,7 +275,8 @@ public final class SendFeedbackView: NSView {
 
     /// Return presses Done once sent, and Send while a button has the keyboard.
     public override func keyDown(with event: NSEvent) {
-        if [36, 76].contains(event.keyCode), window?.firstResponder is NSButton {
+        let plain = event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+        if plain, [36, 76].contains(event.keyCode), window?.firstResponder is NSButton {
             if didSend { closePressed() } else { submit() }
         } else {
             super.keyDown(with: event)

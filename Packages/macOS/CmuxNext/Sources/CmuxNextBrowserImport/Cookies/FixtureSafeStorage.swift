@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// Test launches with a fixture home: passwords from a JSON file
 /// (`{"Chrome Safe Storage": "fixture-password"}`), so no real Keychain item
@@ -15,7 +16,7 @@ public struct FixtureSafeStorage: SafeStorageKeyProviding {
         guard let home = environment[ImportEnvironment.fixtureHomeKey], !home.isEmpty,
               let path = environment[Self.environmentKey], !path.isEmpty,
               let data = fileManager.contents(atPath: path),
-              let passwords = try? JSONDecoder().decode([String: String].self, from: data) else { return nil }
+              let passwords = try? JSONCoders.decode([String: String].self, from: data) else { return nil }
         self.passwords = passwords
     }
 

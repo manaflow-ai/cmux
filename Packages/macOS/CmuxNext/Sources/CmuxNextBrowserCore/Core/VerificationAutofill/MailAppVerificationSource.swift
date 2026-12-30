@@ -132,7 +132,57 @@ public nonisolated struct MailAppVerificationSource: VerificationEmailSource {
     /// nil otherwise. Only the topmost header counts: the receiving server adds it, a sender
     /// can add others below it.
     package static func authenticated(headers: String, fromDomain: String) -> Bool? {
-        guard let results = topAuthenticationResults(headers)?.lowercased(), !fromDomain.isEmpty else { return nil }
+        guard !fromDomain.isEmpty else { return nil }
+        let unfolded: String?
+        if let fast = topAuthenticationResultsFast(headers) {
+            unfolded = fast
+        } else {
+            unfolded = topAuthenticationResultsSlowPath(headers)
+        }
+        guard let rawResults = unfolded else { return nil }
+        let results = rawResults.lowercased()
+
+        func aligned(_ clause: Substring, key: String) -> Bool {
+            guard let range = clause.range(of: key) else { return false }
+            let domain = clause[range.upperBound...].prefix { !$0.isWhitespace && $0 != ";" }
+            if domain == fromDomain { return true }
+            if fromDomain.count > domain.count + 1,
+               fromDomain.hasSuffix(domain),
+               fromDomain[fromDomain.index(fromDomain.endIndex, offsetBy: -(domain.count + 1))] == "." {
+                return true
+            }
+            if domain.count > fromDomain.count + 1,
+               domain.hasSuffix(fromDomain),
+               domain[domain.index(domain.endIndex, offsetBy: -(fromDomain.count + 1))] == "." {
+                return true
+            }
+            return false
+        }
+
+        var dkimFailAligned = false
+        var dmarcPassAligned = false
+        var dkimPassAligned = false
+        for rawClause in results.split(separator: ";") {
+            let clause = trimWhitespace(rawClause)
+            if clause.hasPrefix("dmarc=fail") { return false }
+            if !dkimFailAligned && clause.hasPrefix("dkim=fail") && aligned(clause, key: "header.d=") {
+                dkimFailAligned = true
+            }
+            if !dmarcPassAligned && clause.hasPrefix("dmarc=pass") && aligned(clause, key: "header.from=") {
+                dmarcPassAligned = true
+            }
+            if !dkimPassAligned && clause.hasPrefix("dkim=pass") && aligned(clause, key: "header.d=") {
+                dkimPassAligned = true
+            }
+        }
+        if dkimFailAligned { return false }
+        if dmarcPassAligned || dkimPassAligned { return true }
+        return nil
+    }
+
+    /// Reference implementation kept for parity tests and benchmarking.
+    package static func authenticatedSlowPath(headers: String, fromDomain: String) -> Bool? {
+        guard let results = topAuthenticationResultsSlowPath(headers)?.lowercased(), !fromDomain.isEmpty else { return nil }
         let clauses = results.split(separator: ";").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         func aligned(_ clause: String, key: String) -> Bool {
             guard let range = clause.range(of: "\(key)=") else { return false }
@@ -147,8 +197,119 @@ public nonisolated struct MailAppVerificationSource: VerificationEmailSource {
         return nil
     }
 
+    private static let authResultsPrefix: [UInt8] = Array("authentication-results:".utf8)
+
+    /// Single-pass UTF-8 scanner that extracts the first `Authentication-Results:` header and its
+    /// folded continuation lines, stopping immediately once the header ends without splitting or
+    /// lowercasing the rest of the header block. Returns `.some(value)` on fast-path completion or
+    /// `nil` to signal fallback on Unicode newlines/whitespace.
+    private static func topAuthenticationResultsFast(_ headers: String) -> String?? {
+        let utf8 = headers.utf8
+        let endIdx = utf8.endIndex
+        var cursor = utf8.startIndex
+        var value: String?
+
+        while cursor <= endIdx {
+            let lineStart = cursor
+            var lineEnd = cursor
+            while lineEnd < endIdx {
+                let b = utf8[lineEnd]
+                if b == 0x0A || b == 0x0D || b == 0x0B || b == 0x0C { break }
+                if b == 0xC2 {
+                    let next = utf8.index(after: lineEnd)
+                    if next < endIdx && utf8[next] == 0x85 { return nil }
+                } else if b == 0xE2 {
+                    let n1 = utf8.index(after: lineEnd)
+                    if n1 < endIdx && utf8[n1] == 0x80 {
+                        let n2 = utf8.index(after: n1)
+                        if n2 < endIdx && (utf8[n2] == 0xA8 || utf8[n2] == 0xA9) { return nil }
+                    }
+                }
+                utf8.formIndex(after: &lineEnd)
+            }
+
+            if let current = value {
+                guard lineStart < lineEnd else { break }
+                let first = utf8[lineStart]
+                guard first == 0x20 || first == 0x09 else { break }
+                guard let trimmed = trimASCIIHorizontalSpace(headers, start: lineStart, end: lineEnd) else { return nil }
+                value = current + " " + trimmed
+            } else if hasAuthResultsPrefix(utf8, lineStart: lineStart, lineEnd: lineEnd) {
+                let valueStart = utf8.index(lineStart, offsetBy: authResultsPrefix.count)
+                guard let trimmed = trimASCIIHorizontalSpace(headers, start: valueStart, end: lineEnd) else { return nil }
+                value = String(trimmed)
+            }
+
+            guard lineEnd < endIdx else { break }
+            cursor = utf8.index(after: lineEnd)
+        }
+        return .some(value)
+    }
+
+    private static func hasAuthResultsPrefix(
+        _ utf8: String.UTF8View,
+        lineStart: String.UTF8View.Index,
+        lineEnd: String.UTF8View.Index
+    ) -> Bool {
+        var idx = lineStart
+        for expected in authResultsPrefix {
+            guard idx < lineEnd else { return false }
+            let b = utf8[idx]
+            let lower = (b >= 0x41 && b <= 0x5A) ? (b | 0x20) : b
+            if lower != expected { return false }
+            utf8.formIndex(after: &idx)
+        }
+        return true
+    }
+
+    private static func trimASCIIHorizontalSpace(
+        _ text: String,
+        start: String.UTF8View.Index,
+        end: String.UTF8View.Index
+    ) -> Substring? {
+        let utf8 = text.utf8
+        var s = start
+        var e = end
+        while s < e {
+            let b = utf8[s]
+            if b == 0x20 || b == 0x09 {
+                utf8.formIndex(after: &s)
+            } else if b >= 0x80 {
+                if let scalar = text[s..<e].unicodeScalars.first, CharacterSet.whitespaces.contains(scalar) { return nil }
+                break
+            } else {
+                break
+            }
+        }
+        while e > s {
+            let prev = utf8.index(before: e)
+            let b = utf8[prev]
+            if b == 0x20 || b == 0x09 {
+                e = prev
+            } else if b >= 0x80 {
+                if let scalar = text[s..<e].unicodeScalars.last, CharacterSet.whitespaces.contains(scalar) { return nil }
+                break
+            } else {
+                break
+            }
+        }
+        return text[s..<e]
+    }
+
+    private static func trimWhitespace(_ s: Substring) -> Substring {
+        var start = s.startIndex
+        var end = s.endIndex
+        while start < end && s[start].isWhitespace { s.formIndex(after: &start) }
+        while end > start {
+            let prev = s.index(before: end)
+            if !s[prev].isWhitespace { break }
+            end = prev
+        }
+        return s[start..<end]
+    }
+
     /// The first `Authentication-Results` header with its continuation lines unfolded.
-    private static func topAuthenticationResults(_ headers: String) -> String? {
+    private static func topAuthenticationResultsSlowPath(_ headers: String) -> String? {
         var value: String?
         for line in headers.components(separatedBy: .newlines) {
             if let current = value {

@@ -203,6 +203,12 @@ public nonisolated struct AgentPaneSpareSlot<Spare> {
         return spares.remove(at: index)
     }
 
+    /// Takes the oldest spare matching `serving`, else prefers `ready` spares over unready ones (fitting `predicate` first).
+    public mutating func takeReady(serving: ((Spare) -> Bool)?, ready: (Spare) -> Bool, preferring predicate: (Spare) -> Bool) -> Spare? {
+        if let serving { return take(serving: serving, preferring: predicate) }
+        return spares.contains(where: ready) ? take(serving: ready, preferring: predicate) : take(preferring: predicate)
+    }
+
     /// Every spare, out of the queue (memory pressure, the last window closing).
     public mutating func dropAll() -> [Spare] {
         defer {

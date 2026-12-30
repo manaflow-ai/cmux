@@ -343,17 +343,20 @@ def _collect_manifest_downloads(
             is_intel = target == INTEL_TARGET
             if is_intel != want_intel:
                 continue
-            relay = entry.get("chatmux-relay")
-            if not isinstance(relay, dict):
-                continue
-            name = relay.get("name", "")
-            sha = relay.get("sha256", "")
-            if not isinstance(name, str) or not name.startswith("chatmux-relay-") or Path(name).name != name or not _is_hex64(sha):
-                raise RuntimeError(f"malformed chatmux-relay manifest entry for {target}")
-            dest = dest_dir / name
-            if not overwrite and dest.is_file():
-                continue
-            items.append((f"{prefix}/{commit}/{name}", dest, sha))
+            # overwrite: COMMIT's own published prefix is the base, so its cmux-tui comes from here too. Another run of
+            # the same commit may have put a different build under cmux-tui/ (each prefix is write-once on its own).
+            for kind in ("chatmux-relay", "cmux-tui") if overwrite else ("chatmux-relay",):
+                item = entry.get(kind)
+                if not isinstance(item, dict):
+                    continue
+                name = item.get("name", "")
+                sha = item.get("sha256", "")
+                if not isinstance(name, str) or not name.startswith(f"{kind}-") or Path(name).name != name or not _is_hex64(sha):
+                    raise RuntimeError(f"malformed chatmux-relay manifest entry for {target}")
+                dest = dest_dir / name
+                if not overwrite and dest.is_file():
+                    continue
+                items.append((f"{prefix}/{commit}/{name}", dest, sha))
         return items
 
     bins = manifest.get("binaries") or {}

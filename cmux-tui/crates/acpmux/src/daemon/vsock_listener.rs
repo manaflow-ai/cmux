@@ -119,14 +119,11 @@ where
     };
     let writer = async move {
         while let Some(line) = out_rx.recv().await {
-            if !matches!(
-                tokio::time::timeout(write_t, wr.write_all(line.as_bytes())).await,
-                Ok(Ok(()))
-            ) {
+            if !matches!(crate::timeout(write_t, wr.write_all(line.as_bytes())).await, Ok(Ok(()))) {
                 return;
             }
         }
-        let _ = tokio::time::timeout(drain_t, wr.shutdown()).await;
+        let _ = crate::timeout(drain_t, wr.shutdown()).await;
     };
     let mut reader = Some(Box::pin(reader));
     let server = crate::server::serve_connection(hub, in_rx, out_tx);
@@ -142,13 +139,13 @@ where
             }
             () = &mut server => {
                 drop(reader.take());
-                let _ = tokio::time::timeout(drain_t, &mut writer).await;
+                let _ = crate::timeout(drain_t, &mut writer).await;
                 return;
             }
             () = &mut writer => {
                 // Drop `reader` (closing `in_tx`) so `serve_connection` exits and runs cleanup.
                 drop(reader.take());
-                let _ = tokio::time::timeout(drain_t, &mut server).await;
+                let _ = crate::timeout(drain_t, &mut server).await;
                 return;
             }
         }

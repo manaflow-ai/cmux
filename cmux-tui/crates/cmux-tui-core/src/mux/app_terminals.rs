@@ -52,11 +52,7 @@ impl FirstView {
 
 /// A backend terminal the session host created.
 #[cfg(unix)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct BackendTerminal {
-    pub surface: SurfaceId,
-    pub terminal_id: TerminalPublicId,
-}
+pub(crate) use cmux_tui_apps::BackendTerminal;
 
 impl Mux {
     /// Creates the catalog-owned, zero-view terminal of an app's
@@ -99,7 +95,7 @@ impl Mux {
             return Err(error);
         }
         self.app_terminals.lock().unwrap().insert(id);
-        Ok(BackendTerminal { surface: id, terminal_id })
+        Ok(BackendTerminal { surface: id, terminal_id: terminal_id.as_str().to_string() })
     }
 
     /// True when `surface` is an app backend terminal that has no durable

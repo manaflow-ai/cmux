@@ -73,6 +73,7 @@ pub(super) fn signed_out_error(
     let agent = match family {
         f if f.starts_with("claude") => "Claude Code".to_owned(),
         "codex" => "Codex".to_owned(),
+        "antigravity" => "Antigravity".to_owned(),
         _ => harness.to_owned(),
     };
     let how = login.map(|l| format!(" (`{l}` there)")).unwrap_or_default();
@@ -168,6 +169,129 @@ fn look(
     (Seen { fresh, claude_cli, claude_account, health_signed_in }, family, login)
 }
 
+/// A configured, enabled, signed-in account route on this machine that can serve a moved chat's
+/// harness family even when the harness's built-in CLI login is signed out or unused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::hub) struct TargetAccountRoute {
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+}
+
+fn normalize_family(family: &str) -> &str {
+    if family.starts_with("claude") { "claude" } else { family }
+}
+
+fn is_builtin_route_id(id: &str) -> bool {
+    id == crate::routes::CODEX_LOGIN_ROUTE_ID || id == "claude-login" || id == "antigravity-login"
+}
+
+fn antigravity_signed_in_at(store: &Path) -> bool {
+    let token_files = [
+        store.join("antigravity-acp/acp_token.json"),
+        store.join("antigravity-cli/antigravity-oauth-token"),
+    ];
+    token_files
+        .iter()
+        .any(|path| std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() > 0))
+        || crate::agent_login::antigravity_keychain::present(store)
+}
+
+fn route_is_ready(route: &crate::routes::Route, family: &str, state: &Path, now_secs: u64) -> bool {
+    use crate::routes::RouteKind;
+    if route.file.disabled || is_builtin_route_id(&route.id) || !route.serves(family) {
+        return false;
+    }
+    match route.file.kind {
+        RouteKind::DirectSubscription => {
+            let Some(home) = route.file.account_home.as_deref() else { return false };
+            let path = Path::new(home);
+            match family {
+                "claude" => crate::agent_login::account::claude_login(Some(path)).signed_in,
+                "codex" => crate::agent_login::account::codex_login(path).signed_in,
+                "antigravity" => antigravity_signed_in_at(path),
+                _ => false,
+            }
+        }
+        RouteKind::ChatgptPlan => {
+            crate::chatgpt::store::metadata(state, &route.id).is_some_and(|meta| meta.signed_in())
+        }
+        RouteKind::ClaudeToken => {
+            route.file.secret.is_some()
+                && route.file.claude_token_expires_at.is_none_or(|exp| now_secs < exp)
+        }
+        RouteKind::DirectApiKey => route.file.secret.is_some(),
+        RouteKind::GrokPlan | RouteKind::CopilotPlan | RouteKind::KimiPlan => {
+            crate::subscriptions::Provider::for_kind(route.file.kind)
+                .is_some_and(|provider| provider.signed_in(state, &route.id))
+        }
+        // fleet-only-ok: exhaustive match on existing RouteKind enum variants in acpmux
+        RouteKind::Subrouter
+        | RouteKind::Cliproxyapi
+        | RouteKind::CustomAnthropic
+        | RouteKind::CustomOpenai => true,
+    }
+}
+
+/// Finds an enabled, signed-in non-builtin route on this machine that can run `family` (e.g., an
+/// isolated `~/.cmux/accounts/*` subscription login, API key, or managed plan route). Checks the
+/// family/global default binding first, then falls back to any other ready route serving `family`.
+/// Reads only local route files and login presence metadata (never copies or resolves secrets).
+pub(in crate::hub) fn signed_in_route_for_family(
+    dir: Option<&Path>,
+    state: &Path,
+    family: &str,
+    now_secs: u64,
+) -> Option<TargetAccountRoute> {
+    let family = normalize_family(family);
+    if family.is_empty() {
+        return None;
+    }
+    let (routes, _) = crate::routes::load(dir);
+    if routes.is_empty() {
+        return None;
+    }
+    let bindings = crate::routes::bindings(state);
+    if let Some((bound_id, _)) = crate::routes::bound_route(&bindings, "", None, family)
+        && let Some(route) = routes.iter().find(|r| r.id == bound_id)
+        && route_is_ready(route, family, state, now_secs)
+    {
+        return Some(TargetAccountRoute {
+            id: route.id.clone(),
+            name: route.name(),
+            is_default: true,
+        });
+    }
+    routes.iter().find(|route| route_is_ready(route, family, state, now_secs)).map(|route| {
+        TargetAccountRoute { id: route.id.clone(), name: route.name(), is_default: false }
+    })
+}
+
+/// Whether `own_login_here` should skip its local sign-in check on a Cloud VM.
+///
+/// Managed/team Cloud VMs (and tests modeling one) run chats on the team model plane.
+/// Personal Cloud V3 owner VMs (`vm-kind == "owner"`, no `/srv/team`) run on the VM's own
+/// sign-in whenever no Cloud model plane backs the harness: Antigravity never uses the Cloud
+/// model plane, and Claude/Codex only skip local login checks when a model plane is configured.
+pub(super) fn skip_own_login_on_cloud(
+    cloud_vm_for_test: bool,
+    is_cloud_vm: bool,
+    owner_vm: bool,
+    family: &str,
+    has_model_plane: bool,
+) -> bool {
+    if cloud_vm_for_test {
+        return true;
+    }
+    if !is_cloud_vm {
+        return false;
+    }
+    if !owner_vm {
+        return true;
+    }
+    normalize_family(family) != "antigravity" && has_model_plane
+}
+
 impl Hub {
     /// This machine is a cmux Cloud VM, the one place a moved chat may take its owner's login.
     pub(super) fn cloud_target(&self) -> bool {
@@ -179,27 +303,50 @@ impl Hub {
     }
 
     /// Refuses a chat landing on `harness` here when this machine is positively not signed in to
-    /// it ([`signed_out_why`]). A cmux Cloud VM starts chats on its own managed route and is
-    /// never asked; with agent launches off nothing is read and nothing refused.
+    /// it ([`signed_out_why`]) and has no signed-in configured route for its family
+    /// ([`signed_in_route_for_family`]). Managed/team Cloud VMs and owner Cloud VMs backed by a
+    /// Cloud model plane are never asked; with agent launches off nothing is read and nothing
+    /// refused.
     pub(super) async fn own_login_here(&self, harness: &str) -> Result<(), RpcError> {
-        if self.cloud_target() || crate::launch_policy::agent_launch_disabled() {
+        if crate::launch_policy::agent_launch_disabled() {
             return Ok(());
         }
-        let (profile, notes) = {
+        let (profile, notes, dir, state, cfg_family) = {
             let cfg = self.config.read().await;
             let notes = cfg.profile_meta.get(harness).and_then(|m| m.auth.clone());
-            (cfg.harnesses.get(harness).cloned(), notes)
+            let (dir, state) = crate::routes::places(&cfg);
+            let cfg_family = cfg.family(harness);
+            (cfg.harnesses.get(harness).cloned(), notes, dir, state, cfg_family)
         };
         // A harness not configured here is `received_harness`'s refusal, not this one.
         let Some(profile) = profile else { return Ok(()) };
+        let family_hint =
+            cfg_family.unwrap_or_else(|| crate::config::name_agent(harness).to_owned());
+        #[cfg(test)]
+        let cloud_test = self.cloud_vm_for_test.load(std::sync::atomic::Ordering::Relaxed);
+        #[cfg(not(test))]
+        let cloud_test = false;
+        let is_cloud = crate::cloud_host::is_cloud_vm();
+        let owner_vm = is_cloud && crate::hub::vm_host::cmux_vm_at(&self.vm_marker_root());
+        let has_model_plane = owner_vm && !crate::cloud_model_plane::image_plane().is_empty();
+        if skip_own_login_on_cloud(cloud_test, is_cloud, owner_vm, &family_hint, has_model_plane) {
+            return Ok(());
+        }
         let health_signed_in =
             self.health.rows().iter().any(|r| r.id == harness && r.auth == Auth::SignedIn);
         let id = harness.to_owned();
+        let now_secs = crate::store::now_ms() / 1000;
         let looked = tokio::task::spawn_blocking(move || {
-            look(&id, &profile, notes.as_ref(), health_signed_in)
+            let (seen, family, login) = look(&id, &profile, notes.as_ref(), health_signed_in);
+            let eff_family = if !family.is_empty() { family } else { family_hint };
+            let route = signed_in_route_for_family(dir.as_deref(), &state, &eff_family, now_secs);
+            (seen, eff_family, login, route)
         })
         .await;
-        let Ok((seen, family, login)) = looked else { return Ok(()) };
+        let Ok((seen, family, login, route)) = looked else { return Ok(()) };
+        if route.is_some() {
+            return Ok(());
+        }
         match signed_out_why(&seen) {
             None => Ok(()),
             Some(detail) => Err(signed_out_error(

@@ -9,7 +9,6 @@ import class CmuxNextDaemon.DaemonLaunchTimings
 import Darwin
 import os
 import CmuxNextCompat
-import struct CmuxNextControl.LaunchMarkSink
 import struct CmuxNextControl.LaunchTimesRecorder
 
 /// `debug.timings`: main-thread spans of the paths the stall bench measures

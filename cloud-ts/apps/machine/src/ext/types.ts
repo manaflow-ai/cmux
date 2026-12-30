@@ -8,6 +8,8 @@ export type MachineApi = {
   home: string; // the machine user's home
   chatsDir: string; // ~/chats
   send(m: FromMachine): void;
+  /** Only on a link that is open and answered now; else false, and the message is dropped, never kept for the next link. */
+  sendNow(m: FromMachine): boolean;
   /** Binary frame to the control plane's feature `ns`; false (and dropped) while the link is down. */
   sendBin(ns: string, payload: Uint8Array): boolean;
   /** Answer an Ext request (`id` set) with `${type}.result`; pass `{ error }` to fail it. */

@@ -71,6 +71,11 @@ fn archive_after_now() -> Option<std::time::Duration> {
     }
 }
 
+/// Whether `session` is archived now.
+pub(super) fn is_archived(session: &Session) -> bool {
+    session.read_meta(|m| has_tag(m, ARCHIVED_TAG, now_ms()))
+}
+
 /// Whether `meta` carries tag `key`, not past its expiry at `now`.
 fn has_tag(meta: &SessionMeta, key: &str, now: u64) -> bool {
     meta.tags.get(key).is_some_and(|tag| tag.expires_at.is_none_or(|at| at > now))

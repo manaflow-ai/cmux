@@ -121,6 +121,8 @@ class Envs {
   private logChars = new Map<string, number>();
   private refills = new Map<string, Promise<void>>();
   private setups = new Map<string, Promise<void>>();
+  /** machineId -> the snapshot it booted from, until its first thread is prepared. */
+  private bootedFrom = new Map<string, string>();
   /**
    * Environment git tokens live in memory only (or AES-256-GCM sealed when CLOUD_TS_SEAL_KEY is set).
    * They are NEVER written to plain SQLite (`env_environments.json` always stores `gitToken: null`).
@@ -557,9 +559,14 @@ class Envs {
       if (!cur || !snap) return null;
       const size = req.size ?? cur.size;
       const spare = this.claimSpare(cur, snap.id, size, teamId);
-      if (spare) return { machineId: spare };
+      if (spare) {
+        this.bootedFrom.set(spare, snap.id);
+        return { machineId: spare };
+      }
       try {
-        return { machineId: (await this.bootFromSnapshot(cur, snap.id, { size, teamId, kind: "" })).id };
+        const { id } = await this.bootFromSnapshot(cur, snap.id, { size, teamId, kind: "" });
+        this.bootedFrom.set(id, snap.id);
+        return { machineId: id };
       } catch {
         // The snapshot will not boot. If it is still the current one, drop it and rebuild; if a
         // build replaced it meanwhile, try the new one.
@@ -589,6 +596,10 @@ class Envs {
       return { env: Object.keys(env).length ? env : undefined };
     }
     const fromSnapshot = machine.environmentId === e.id;
+    // A build can replace the snapshot while the machine boots from it. The environment is then current, the machine is not.
+    const booted = this.bootedFrom.get(machine.id);
+    this.bootedFrom.delete(machine.id);
+    const replaced = booted !== undefined && booted !== e.snapshot?.id;
     const repo: ResolvedRepo = { ...e.repo, ref: req.repo?.ref ?? e.repo.ref };
     const cred = await gitCredential(ctx, { url: repo.url, teamId: thread.teamId ?? null, userId: thread.createdBy ?? null, sessionId: thread.sessionId }, token);
     const noteId = `env-${thread.id}`;
@@ -597,7 +608,7 @@ class Envs {
     let res: RepoEnsureResult;
     try {
       // From a current snapshot nothing is fetched: the start stays fast. A stale one is updated.
-      res = await ensureOnMachine(ctx, machine.id, repo, { cred, update: fromSnapshot && (!!this.staleness(e) || e.fetchOnStart) });
+      res = await ensureOnMachine(ctx, machine.id, repo, { cred, update: fromSnapshot && (replaced || !!this.staleness(e) || e.fetchOnStart) });
       if (!fromSnapshot) await this.setupOnce(e, hash, machine.id, res.cwd, env);
     } catch (err) {
       note(ctx, thread.id, noteId, title, "failed", (err as Error).message);

@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import collections
 import json
+import os
 import statistics
 import sys
 from pathlib import Path
@@ -65,51 +66,121 @@ WORST = {
 }
 
 
+_MARK_BYTES = MARK.encode("ascii")
+_SKIP_MEDIA_EXTS = frozenset({".png", ".jpg", ".mp4", ".mov", ".zip", ".xcresult"})
+
+
+def _parse_manifest_names(manifests: list[Path]) -> dict[Path, str]:
+    names: dict[Path, str] = {}
+    for manifest in manifests:
+        try:
+            with open(manifest, "r", encoding="utf-8", errors="replace") as fh:
+                tests = json.load(fh)
+        except (OSError, json.JSONDecodeError):
+            continue
+        parent = manifest.parent
+        for test in tests if isinstance(tests, list) else []:
+            for attachment in test.get("attachments", []) if isinstance(test, dict) else []:
+                file, name = attachment.get("exportedFileName"), attachment.get("suggestedHumanReadableName")
+                if isinstance(file, str) and isinstance(name, str):
+                    names[parent / file] = name
+    return names
+
+
+def _walk_files_and_manifests(folder: Path) -> tuple[list[tuple[Path, str, int]], list[Path]]:
+    files: list[tuple[Path, str, int]] = []
+    manifests: list[Path] = []
+    stack = [str(folder)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=True):
+                            name = entry.name
+                            p = Path(entry.path)
+                            if name == "manifest.json":
+                                manifests.append(p)
+                            _, ext = os.path.splitext(name)
+                            if ext not in _SKIP_MEDIA_EXTS:
+                                size = entry.stat(follow_symlinks=True).st_size
+                                if size <= 200_000_000:
+                                    files.append((p, name, size))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    files.sort(key=lambda item: item[0])
+    manifests.sort()
+    return files, manifests
+
+
 def exported_names(folder: Path) -> dict[Path, str]:
     """The attachment each exported file is, where the export names files by id.
 
     `xcresulttool export attachments` writes `<id>.<ext>` files and a `manifest.json` that gives
     each one's name (`chief-bench-history_0_<id>.json`); older exports named the files themselves.
     """
-    names: dict[Path, str] = {}
-    for manifest in folder.rglob("manifest.json"):
+    manifests: list[Path] = []
+    stack = [str(folder)]
+    while stack:
+        cur = stack.pop()
         try:
-            tests = json.loads(manifest.read_text(errors="replace"))
-        except (OSError, json.JSONDecodeError):
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.name == "manifest.json" and entry.is_file(follow_symlinks=True):
+                            manifests.append(Path(entry.path))
+                    except OSError:
+                        continue
+        except OSError:
             continue
-        for test in tests if isinstance(tests, list) else []:
-            for attachment in test.get("attachments", []) if isinstance(test, dict) else []:
-                file, name = attachment.get("exportedFileName"), attachment.get("suggestedHumanReadableName")
-                if isinstance(file, str) and isinstance(name, str):
-                    names[manifest.parent / file] = name
-    return names
+    manifests.sort()
+    return _parse_manifest_names(manifests)
 
 
 def results_in(path: Path) -> list[dict]:
     """Every scenario result under `path`."""
     found: list[dict] = []
-    files = [path] if path.is_file() else sorted(p for p in path.rglob("*") if p.is_file())
-    names = {} if path.is_file() else exported_names(path)
-    for file in files:
-        name = names.get(file, file.name)
-        if file.suffix in {".png", ".jpg", ".mp4", ".mov", ".zip", ".xcresult"} or file.stat().st_size > 200_000_000:
-            continue
+    if path.is_file():
+        _, ext = os.path.splitext(path.name)
         try:
-            text = file.read_text(errors="replace")
+            size = path.stat().st_size
+        except OSError:
+            return []
+        entries = [] if (ext in _SKIP_MEDIA_EXTS or size > 200_000_000) else [(path, path.name, size)]
+        names: dict[Path, str] = {}
+    else:
+        entries, manifests = _walk_files_and_manifests(path)
+        names = _parse_manifest_names(manifests)
+    mark_len = len(MARK)
+    for file, fname, _ in entries:
+        name = names.get(file, fname)
+        try:
+            with open(file, "rb") as fh:
+                raw = fh.read()
         except OSError:
             continue
-        if MARK in text:
-            for line in text.splitlines():
+        if _MARK_BYTES in raw:
+            for raw_line in raw.splitlines():
+                if _MARK_BYTES not in raw_line:
+                    continue
+                line = raw_line.decode("utf-8", errors="replace")
                 at = line.find(MARK)
                 if at < 0:
                     continue
                 try:
-                    found.append(json.loads(line[at + len(MARK):]))
+                    found.append(json.loads(line[at + mark_len:]))
                 except json.JSONDecodeError:
                     continue
         elif "chief-bench-" in name and "trace" not in name and "stacks" not in name:
             try:
-                value = json.loads(text)
+                value = json.loads(raw.decode("utf-8", errors="replace"))
             except json.JSONDecodeError:
                 continue
             if isinstance(value, dict) and "phases" in value:
@@ -366,7 +437,13 @@ def stacks(folder: Path, top: int = 25, only: str | None = None) -> str:
     """Per phase, where the main thread's busy samples were (folded stacks: `a;b;c count`)."""
     lines: list[str] = []
     named = {file: name for file, name in exported_names(folder).items() if name.startswith("chief-bench-stacks-")}
-    named.update({file: file.name for file in folder.glob("chief-bench-stacks-*.txt")})
+    try:
+        with os.scandir(folder) as it:
+            for entry in it:
+                if entry.name.startswith("chief-bench-stacks-") and entry.name.endswith(".txt"):
+                    named[Path(entry.path)] = entry.name
+    except OSError:
+        pass
     for file, name in sorted(named.items(), key=lambda item: item[1]):
         # `chief-bench-stacks-<scenario>-<phase>`, then the export's `_0_<id>` and the extension.
         phase = Path(name).stem[len("chief-bench-stacks-"):].split("_0_")[0]

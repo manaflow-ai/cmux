@@ -519,7 +519,7 @@ pub async fn connect(record: HostRecord, resume_after: u64) -> Result<Connect> {
             if budget.is_zero() {
                 return Err(anyhow::Error::new(HelloUnanswered(budget)));
             }
-            tokio::time::timeout(budget, connect_inner(record, resume_after))
+            crate::timeout(budget, connect_inner(record, resume_after))
                 .await
                 .map_err(|_| anyhow::Error::new(HelloUnanswered(budget)))?
         }

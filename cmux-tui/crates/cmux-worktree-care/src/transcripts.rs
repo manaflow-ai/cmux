@@ -2,6 +2,9 @@
 //! unique data, so one goes only when all of these hold, each checked again
 //! right before:
 //!
+//! - the person turned it on (`worktrees.cleanOldTranscripts`, off by default,
+//!   or `care.families.<name>: true`); otherwise the family is switched off and
+//!   its folder is not even read;
 //! - it is older than the family's age ([`DEFAULT_DAYS`], or
 //!   `CMUX_CARE_TRANSCRIPT_DAYS`), the same at every disk pressure;
 //! - no running session is its owner (the Claude Code registry names the
@@ -28,6 +31,9 @@ use crate::store::Store;
 
 /// The default age, in days, past which a transcript may go.
 pub const DEFAULT_DAYS: u64 = 90;
+/// The transcript families. They lie in other programs' folders and hold the
+/// person's own chats, so a caller leaves them off unless the person asked.
+pub const FAMILIES: [&str; 2] = ["claude-transcripts", "codex-transcripts"];
 /// How deep below the root transcripts lie (codex: `YYYY/MM/DD/file`; claude:
 /// `project/session/subagents/file`).
 const DEPTH: usize = 5;
@@ -70,7 +76,7 @@ pub fn days() -> u64 {
 
 /// A transcript family over `root`, gone after `days`.
 pub fn family(name: &'static str, root: PathBuf, days: u64) -> Family {
-    let hours = Some(days.max(1) * 24);
+    let hours = Some(days.max(1).saturating_mul(24));
     Family {
         name,
         root,
@@ -87,7 +93,7 @@ fn modified_ms(meta: &std::fs::Metadata) -> Option<u64> {
 }
 
 fn age_ms(family: &Family) -> u64 {
-    family.idle_hours[0].unwrap_or(DEFAULT_DAYS * 24) * 60 * 60 * 1000
+    family.idle_hours[0].unwrap_or(DEFAULT_DAYS * 24).saturating_mul(60 * 60 * 1000)
 }
 
 /// Whether `path`, below `root`, may be a transcript at all.
@@ -114,14 +120,14 @@ pub(crate) fn entries(index: usize, family: &Family, now_ms: u64, found: &mut Ve
     'walk: while let Some((dir, depth)) = stack.pop() {
         let Ok(read) = std::fs::read_dir(&dir) else { continue };
         for child in read.flatten() {
-            seen += 1;
+            seen = seen.saturating_add(1);
             if seen > WALK_LIMIT {
                 break 'walk;
             }
             let Ok(ft) = child.file_type() else { continue };
             if ft.is_dir() {
-                if depth + 1 < DEPTH && child.file_name() != "memory" {
-                    stack.push((child.path(), depth + 1));
+                if depth.saturating_add(1) < DEPTH && child.file_name() != "memory" {
+                    stack.push((child.path(), depth.saturating_add(1)));
                 }
                 continue;
             }
@@ -168,7 +174,7 @@ pub(crate) fn summary_keep(family: &Family, path: &Path) -> Option<Verdict> {
 /// Bytes of the root's recent transcripts (the old ones are entries of their own).
 pub(crate) fn recent_bytes(family: &Family, now_ms: u64) -> Option<u64> {
     let cutoff = now_ms.saturating_sub(age_ms(family));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = crate::inventory_fs::deadline_after(Duration::from_secs(5));
     let mut total = 0u64;
     let mut stack = vec![(family.root.clone(), 0usize)];
     while let Some((dir, depth)) = stack.pop() {
@@ -179,13 +185,13 @@ pub(crate) fn recent_bytes(family: &Family, now_ms: u64) -> Option<u64> {
         for child in read.flatten() {
             let Ok(ft) = child.file_type() else { continue };
             if ft.is_dir() {
-                if depth + 1 < DEPTH {
-                    stack.push((child.path(), depth + 1));
+                if depth.saturating_add(1) < DEPTH {
+                    stack.push((child.path(), depth.saturating_add(1)));
                 }
             } else if ft.is_file() {
                 let Ok(meta) = child.metadata() else { continue };
                 if modified_ms(&meta).is_some_and(|ms| ms >= cutoff) {
-                    total += meta.len();
+                    total = total.saturating_add(meta.len());
                 }
             }
         }

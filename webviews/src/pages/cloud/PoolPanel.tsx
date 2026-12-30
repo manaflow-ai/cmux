@@ -1,7 +1,7 @@
 // The plan's hours and the monthly spend limit past them (RFD 0081; pool.ts). Shown in the account panel only when
 // the default-off switch is on and `cloud.plan.get` sends a `pool`. The backend decides the warning and whether
 // machines may run; the panel words them and saves the limit through the host's confirmation.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Strings } from "../shared/i18n";
 import { intl } from "../../ui/intl";
 import { PLANS_URL } from "./ops";
@@ -27,6 +27,14 @@ export function PoolPanel({
 }) {
   const { t, language } = strings;
   const [draft, setDraft] = useState<string | undefined>(undefined);
+  const mounted = useRef(true);
+  const inFlight = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const hours = intl.NumberFormat(language, { maximumFractionDigits: 0 });
   const status = poolState(pool);
   const buysOverage = planBuysOverage(planId);
@@ -39,8 +47,19 @@ export function PoolPanel({
   const changed = draft !== undefined && parsed !== null && parsed !== pool.spend_limit_usd;
   const buys = parsed !== null && parsed > 0 ? hoursFor(parsed, pool) : 0;
   const save = () => {
-    if (parsed === null || !changed) return;
-    void store.setSpendLimit(parsed).then(() => setDraft(undefined));
+    if (saving || inFlight.current || parsed === null || !changed) return;
+    inFlight.current = true;
+    const submitted = draft;
+    Promise.resolve(store.setSpendLimit(parsed))
+      .then(
+        (ok) => {
+          if (mounted.current && ok) setDraft((current) => (current === submitted ? undefined : current));
+        },
+        () => {},
+      )
+      .finally(() => {
+        inFlight.current = false;
+      });
   };
   return (
     <section className="cloud-pool" data-state={status} aria-label={t(L.poolTitle)}>
@@ -100,7 +119,21 @@ export function PoolPanel({
                 value={shown}
                 disabled={saving}
                 onChange={(event) => setDraft(event.target.value)}
-                onKeyDown={(event) => event.key === "Enter" && save()}
+                onKeyDown={(event) => {
+                  if (
+                    event.key !== "Enter" ||
+                    event.defaultPrevented ||
+                    event.nativeEvent.isComposing ||
+                    event.keyCode === 229 ||
+                    event.metaKey ||
+                    event.ctrlKey ||
+                    event.altKey ||
+                    event.shiftKey
+                  )
+                    return;
+                  event.preventDefault();
+                  save();
+                }}
               />
               <button
                 type="button"

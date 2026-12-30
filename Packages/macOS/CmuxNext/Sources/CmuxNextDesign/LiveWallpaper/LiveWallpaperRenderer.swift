@@ -115,6 +115,8 @@ nonisolated final class LiveWallpaperRenderer: @unchecked Sendable {
     /// One frame of `uniform` drawn off screen at `width` x `height` pixels and read back: a
     /// wallpaper's still (its picker thumbnail, the light field's picture). Never on the main
     /// thread's time: the GPU's completion resumes it.
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
     @concurrent
     static func still(_ uniform: [Float], scene: LiveWallpaperSceneInputs?, pipeline: LiveWallpaperPipeline, width: Int, height: Int) async -> CGImage? {
         guard width > 0, height > 0, let gpu = LiveWallpaperGPU.shared else { return nil }
@@ -145,7 +147,7 @@ nonisolated final class LiveWallpaperRenderer: @unchecked Sendable {
         }
         guard drawn else { return nil }
         let data = Data(bytes: target.buffer.contents(), count: bytesPerRow * height)
-        guard let provider = CGDataProvider(data: data as CFData), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        guard let provider = CGDataProvider(data: data as CFData), let space = Self.srgbSpace else { return nil }
         // BGRA in memory, premultiplied, sRGB-encoded by the program's epilogue.
         let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
         return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bytesPerRow,

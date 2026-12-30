@@ -9,6 +9,7 @@ import React, {
 } from "react";
 import { holdFlag } from "./heldFlag";
 import { KeyHint } from "../../ui/KeyHint";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useUnsettledHeight } from "./conversation/unsettledHeights";
 import { PASTE_FILE_CHARS } from "./pastedText";
 import { escapeDefinitions, insertReplyQuote } from "./quoteReply";
@@ -22,6 +23,7 @@ import { isImeKeyEvent } from "../../pages/shared/imeKeys";
 import { activeFormats, applyFormat, type MarkdownFormat } from "./markdownFormat";
 import "./markdownField.css";
 import { followScrollEdges } from "./summary/scrollEdges";
+import { clearEchoes, consumeEcho, createEchoRing, pushEcho, type EchoRing } from "./markdownFieldModel";
 import {
   inlineAttachmentNode,
   inlineIds,
@@ -114,7 +116,7 @@ import {
 import * as proseView from "@milkdown/kit/prose/view";
 import type { RemarkParser } from "@milkdown/kit/transformer";
 import { $prose } from "@milkdown/kit/utils";
-import { FADE_BAND_PX } from "./markdownFieldModel";
+import { FADE_BAND_PX, readDomSelection } from "./markdownFieldModel";
 import { blockwiseMarkdown } from "./blockwiseMarkdown";
 import { plainDocAgentText } from "./composer/plainDocAgentText";
 import { draftFoot } from "./draftFoot.experiment";
@@ -371,10 +373,21 @@ function sameMarkdownFieldAttributes(
   right: MarkdownFieldProps["attributes"],
 ): boolean {
   if (left === right) return true;
-  const leftKeys = Object.keys(left ?? {});
-  const rightKeys = Object.keys(right ?? {});
-  if (leftKeys.length !== rightKeys.length) return false;
-  return leftKeys.every((key) => left?.[key] === right?.[key]);
+  let leftCount = 0;
+  if (left) {
+    for (const key in left) {
+      if (!Object.hasOwn(left, key)) continue;
+      leftCount += 1;
+      if (!right || !Object.hasOwn(right, key) || left[key] !== right[key]) return false;
+    }
+  }
+  let rightCount = 0;
+  if (right) {
+    for (const key in right) {
+      if (Object.hasOwn(right, key)) rightCount += 1;
+    }
+  }
+  return leftCount === rightCount;
 }
 
 function sameMarkdownFieldProps(previous: MarkdownFieldProps, next: MarkdownFieldProps): boolean {
@@ -693,11 +706,6 @@ function hasDraftContent(doc: ProseNode): boolean {
 /** The caret's offset inside the first paragraph, else past its end. */
 /// Brings a selection the browser changed on its own (not yet told by a selectionchange) into the
 /// editor's state, as ProseMirror's DOM observer would at that event. Its observer is not public API.
-function readDomSelection(view: EditorView) {
-  const observer = (view as unknown as { domObserver?: { forceFlush?(): void; flush?(): void } }).domObserver;
-  observer?.forceFlush?.();
-  observer?.flush?.();
-}
 
 function inlineTextLength(block: ProseNode, to: number, leafTextLength: number | undefined): number {
   let length = 0;
@@ -1030,7 +1038,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
   const literalNow = useRef(literal);
   // The paste event whose edits are one undo step now (`beginPasteStep`).
   /// The markdown this field reported through `onChange` that the `value` has not come back as yet.
-  const echoes = useRef<string[]>([]);
+  const echoes = useRef<EchoRing | null>(null);
   const pasteStep = useRef<PasteStep>({ event: undefined, timer: undefined });
   // Set when a chip's node went out for its replacement (`removeInline` with `caret`: Edit in Prompt,
   // Keep as .txt): the next insert joins that undo step, so undo restores the chip.
@@ -1199,10 +1207,15 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
     const dom = view.current?.dom;
     if (!dom) return;
     // Each write is a mutation WebKit lays out again, even of the same value; this runs every render.
-    for (const [name, attribute] of Object.entries(attrs.current ?? {}))
+    const current = attrs.current;
+    if (!current) return;
+    for (const name in current) {
+      if (!Object.hasOwn(current, name)) continue;
+      const attribute = current[name];
       if (attribute === undefined) {
         if (dom.hasAttribute(name)) dom.removeAttribute(name);
       } else if (dom.getAttribute(name) !== attribute) dom.setAttribute(name, attribute);
+    }
   };
   // Written only on change: each write is an attribute mutation, and this runs every edit. A draft of
   // blank lines (Shift+Enter in an empty prompt) is not empty: the placeholder stayed on the first
@@ -1379,12 +1392,59 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
       let returnKeyDown = false;
       let wholeNow = false;
       // A paste that ends the draft shows the field's whole end, bottom inset too: WebKit's caret reveal stops short, leaving the last line under the bottom fade (markdownField.css). Every paste path ends here.
+      let pastedEndFrame = 0;
+      let stopPastedEndVisibility: (() => void) | undefined;
+      const cancelPastedEnd = () => {
+        if (pastedEndFrame) {
+          cancelAnimationFrame(pastedEndFrame);
+          pastedEndFrame = 0;
+        }
+        stopPastedEndVisibility?.();
+        stopPastedEndVisibility = undefined;
+      };
+      const schedulePastedEnd = () => {
+        cancelPastedEnd();
+        if (disposed) return;
+        const doc = root.ownerDocument;
+        const waitForVisible = () => {
+          stopPastedEndVisibility?.();
+          stopPastedEndVisibility = onPageVisibilityChange((hidden) => {
+            if (hidden) return;
+            stopPastedEndVisibility?.();
+            stopPastedEndVisibility = undefined;
+            const currentView = view.current;
+            if (currentView && Selection.atEnd(currentView.state.doc).to !== currentView.state.selection.to) return;
+            schedulePastedEnd();
+          }, doc);
+        };
+        if (isPageHidden(doc)) {
+          waitForVisible();
+          return;
+        }
+        stopPastedEndVisibility = onPageVisibilityChange((hidden) => {
+          if (!hidden) return;
+          if (pastedEndFrame) {
+            cancelAnimationFrame(pastedEndFrame);
+            pastedEndFrame = 0;
+          }
+          waitForVisible();
+        }, doc);
+        pastedEndFrame = requestAnimationFrame(() => {
+          pastedEndFrame = 0;
+          stopPastedEndVisibility?.();
+          stopPastedEndVisibility = undefined;
+          if (disposed) return;
+          if (isPageHidden(doc)) {
+            waitForVisible();
+            return;
+          }
+          const field = root.parentElement;
+          if (field) field.scrollTop = field.scrollHeight;
+        });
+      };
       const showPastedEnd = (state: EditorState) => {
         if (Selection.atEnd(state.doc).to !== state.selection.to) return;
-        requestAnimationFrame(() => {
-          const field = root.parentElement;
-          if (!disposed && field) field.scrollTop = field.scrollHeight;
-        });
+        schedulePastedEnd();
       };
       // A paste read as Markdown (`richPasteMarkdown`) goes in as the blocks typing it would make; an end paragraph joins the text around the caret. False if the editor is not made or the Markdown does not parse: the paste goes in as plain lines.
       const insertMarkdown = (editorView: EditorView, markdown: string) => {
@@ -1457,15 +1517,14 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                   latest.current.onKeyDown?.(event);
                   if (event.defaultPrevented) return true;
                   // Select-all must stay reliable in literal New Tab input: ProseMirror's keymap can be bypassed while the field switches from rich to plain mode, so handle it here too.
-                  const macPlatform = /Mac|iPhone|iPad|iPod/.test(globalThis.navigator?.platform ?? "");
-                  const modA = event.metaKey || (event.ctrlKey && !macPlatform);
                   if (
                     plainInputNow.current &&
-                    event.key.toLowerCase() === "a" &&
-                    modA &&
+                    (event.metaKey || event.ctrlKey) &&
                     !event.altKey &&
                     !event.shiftKey &&
-                    !event.isComposing
+                    !event.isComposing &&
+                    (event.key === "a" || event.key === "A") &&
+                    (event.metaKey || !/Mac|iPhone|iPad|iPod/.test(globalThis.navigator?.platform ?? ""))
                   ) {
                     event.preventDefault();
                     selectAll(_view.state, _view.dispatch);
@@ -1767,8 +1826,8 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                 // A value applied from outside comes back unchanged: not a user edit.
                 if (markdown === known.current) return;
                 known.current = markdown;
-                echoes.current.push(markdown);
-                if (echoes.current.length > 64) echoes.current.shift();
+                if (!echoes.current) echoes.current = createEchoRing();
+                pushEcho(echoes.current, markdown);
                 if (!touched.current) {
                   touched.current = true;
                   latest.current.onFirstInput?.();
@@ -1983,6 +2042,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
         });
       return () => {
         disposed = true;
+        cancelPastedEnd();
         // A quote taken while the editor was being made goes back to the owner, not with the field.
         const unplaced = pendingQuotes.current.splice(0);
         if (unplaced.length) latest.current.onUnplacedQuotes?.(unplaced);
@@ -1999,16 +2059,14 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
   // A value from outside (a send cleared it, the menu wrote a command) replaces the document.
   useLayoutEffect(() => {
     if (value === known.current) {
-      echoes.current.length = 0;
+      if (echoes.current) clearEchoes(echoes.current);
       return;
     }
     // An earlier edit's render arriving after a later one (a paste's text, then its chip in the same task): the value is that edit's echo, not an outside write; writing it back would remove the chip.
-    const echoed = echoes.current.indexOf(value);
-    if (echoed >= 0) {
-      echoes.current.splice(0, echoed + 1);
+    if (echoes.current && consumeEcho(echoes.current, value)) {
       return;
     }
-    echoes.current.length = 0;
+    if (echoes.current) clearEchoes(echoes.current);
     // Before the editor exists the value becomes its default content.
     known.current = value;
     if (editor.current) return setDocument(value);

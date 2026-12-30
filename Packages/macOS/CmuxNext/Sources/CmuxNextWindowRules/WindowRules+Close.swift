@@ -1,5 +1,3 @@
-public import CmuxNextDaemon
-
 /// What a close asks first and whether it earns an undo toast (cmux-window-rules `close`).
 extension WindowRules {
     /// Whether a close earns the undo toast.
@@ -71,16 +69,12 @@ extension WindowRules {
 }
 
 extension WindowRules.ClosingTab {
-    @MainActor public init(_ tab: TabModel, page: Bool = false, newTabPage: Bool = false, unsentDraft: Bool = false,
-                    agentAtWork: Bool, statusWorking: Bool = false) {
-        kind = switch tab.kind {
-        case .pty: "pty"
-        case .browser: "browser"
-        default: "other"
-        }
-        dead = tab.dead
-        url = tab.url
-        agent = tab.agent?.agent
+    public nonisolated init(kind: String, dead: Bool, url: String?, agent: String?, page: Bool = false,
+                            newTabPage: Bool = false, unsentDraft: Bool = false, agentAtWork: Bool, statusWorking: Bool = false) {
+        self.kind = kind
+        self.dead = dead
+        self.url = url
+        self.agent = agent
         self.page = page
         self.newTabPage = newTabPage
         self.unsentDraft = unsentDraft
@@ -90,32 +84,28 @@ extension WindowRules.ClosingTab {
 }
 
 extension WindowRules.Reads {
-    /// Whether the close's question is known before the daemon's read: an agent at work in a closing terminal (with
-    /// `warnAgent`; `agents` lists them whatever the setting says), or a read terminal known to run a program in front
-    /// (`close::runs_known_program`). Such a close keeps its tabs in place through the read and the question, and they
-    /// leave only on Close (a tab that left, then came back with the question, read as closed). A shell at its prompt
-    /// or without integration is not known: only the read can tell, so that close still takes its tabs out in the
-    /// key's turn (SL-3, #31875).
-    /// The rule is Rust's (cmux-window-rules `close::known_to_ask`); nil from the FFI is not known, as a shell at its
-    /// prompt: the read still asks.
-    @MainActor public func knownToAsk(_ tabs: [TabModel], _ warnings: WindowRules.Warnings) -> Bool {
-        struct Facts: Encodable { var reads: WindowRules.Reads; var tabs: [ProgramFacts]; var warnTab, warnAgent: Bool }
-        struct Reply: Decodable { var ask: Bool }
-        let facts = Facts(reads: self, tabs: tabs.map(ProgramFacts.init), warnTab: warnings.warnTab, warnAgent: warnings.warnAgent)
-        return WindowRules().call("window_close_known_to_ask", facts, as: Reply.self)?.ask ?? false
-    }
     /// What `close::runs_known_program` reads of a terminal: its shell's running command (OSC 133 C: quiet as
     /// `commandSinceMs`, interactive as `inUseSinceMs`: htop and vim are `in_use`) and prompt, its agent (hooks; `done`
     /// at its session's end) and OSC 7501 `programStatus`.
-    struct ProgramFacts: Encodable {
-        var commandSinceMs, inUseSinceMs, promptSinceMs: UInt64?
-        var agentDone: Bool?
-        var programStatus: Bool
+    public nonisolated struct ProgramFacts: Encodable, Sendable {
+        public var commandSinceMs, inUseSinceMs, promptSinceMs: UInt64?
+        public var agentDone: Bool?
+        public var programStatus: Bool
 
-        @MainActor init(_ tab: TabModel) {
-            (commandSinceMs, inUseSinceMs, promptSinceMs) = (tab.commandSinceMs, tab.inUseSinceMs, tab.promptSinceMs)
-            agentDone = tab.agent.map { $0.state == .done }
-            programStatus = !tab.programStatus.isEmpty
+        public init(commandSinceMs: UInt64?, inUseSinceMs: UInt64?, promptSinceMs: UInt64?, agentDone: Bool?, programStatus: Bool) {
+            self.commandSinceMs = commandSinceMs
+            self.inUseSinceMs = inUseSinceMs
+            self.promptSinceMs = promptSinceMs
+            self.agentDone = agentDone
+            self.programStatus = programStatus
         }
+    }
+
+    /// Whether the close's question is known before the daemon's read from terminal program facts.
+    public func knownToAsk(facts tabs: [ProgramFacts], _ warnings: WindowRules.Warnings) -> Bool {
+        struct Facts: Encodable { var reads: WindowRules.Reads; var tabs: [ProgramFacts]; var warnTab, warnAgent: Bool }
+        struct Reply: Decodable { var ask: Bool }
+        let facts = Facts(reads: self, tabs: tabs, warnTab: warnings.warnTab, warnAgent: warnings.warnAgent)
+        return WindowRules().call("window_close_known_to_ask", facts, as: Reply.self)?.ask ?? false
     }
 }

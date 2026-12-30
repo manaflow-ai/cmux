@@ -4,7 +4,7 @@
 //! `chief engine set --subagent-routing auto|off --subagent-harness H`
 //! sets both in engine.json, which wins over cmux.json.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -70,6 +70,7 @@ fn flags(words: &[&str]) -> optchat_chief::cli::Flags {
 
 #[test]
 fn engine_routing_wins_over_cmux_json_and_defaults_off() {
+    let _env = crate::env_guard::lock();
     let auto = EngineChoice {
         subagent_routing: Some("auto".into()),
         ..EngineChoice::default()
@@ -89,6 +90,7 @@ fn engine_routing_wins_over_cmux_json_and_defaults_off() {
 
 #[test]
 fn engine_set_takes_subagent_routing_and_harness() {
+    let _env = crate::env_guard::lock();
     let choice = apply_flags(
         EngineChoice::default(),
         &flags(&[
@@ -138,10 +140,10 @@ fn engine_set_takes_subagent_routing_and_harness() {
 /// One test, so the settings file the env names is not shared across threads.
 #[test]
 fn spawn_routing_follows_engine_json_and_takes_a_model() {
+    let mut _env = crate::env_guard::lock();
     let config = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(config.path(), "{}").unwrap();
-    // SAFETY: the only test in this binary that reads the settings file.
-    unsafe { std::env::set_var("CMUX_NEXT_CONFIG_FILE", config.path()) };
+    _env.set("CMUX_NEXT_CONFIG_FILE", config.path());
     let engine_dir = tempfile::tempdir().unwrap();
     let engine_file = engine_dir.path().join("engine.json");
 

@@ -40,11 +40,18 @@ export const GROUP_HOVER_SENDERS = 4;
 /// A message whole as it reads in the hover: the broker's label out, each line's Markdown marks out,
 /// blank lines dropped, lines kept as lines (the card cuts it near twelve lines).
 function wholeText(text: string): string {
-  return withoutRelayLabelOfMessage(text)
-    .split("\n")
-    .map((line) => plainLine(line).trimEnd())
-    .filter((line) => line.trim())
-    .join("\n");
+  const clean = withoutRelayLabelOfMessage(text);
+  let out = "";
+  let start = 0;
+  while (true) {
+    const nl = clean.indexOf("\n", start);
+    const end = nl < 0 ? clean.length : nl;
+    const line = plainLine(clean.slice(start, end)).trimEnd();
+    if (line.trim()) out = out ? `${out}\n${line}` : line;
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  return out;
 }
 
 function SenderWho({ message, unverified }: { message: IncomingMessage; unverified: boolean }) {
@@ -120,12 +127,17 @@ function Threads({ list }: { list: GroupHoverList }) {
 /// A message's first lines as they read, for two lines in the hover: each line's Markdown marks out
 /// (messagePreview), the broker's label out, joined.
 function hoverText(text: string): string {
-  return withoutRelayLabelOfMessage(text)
-    .split("\n")
-    .filter((line) => line.trim())
-    .slice(0, 3)
-    .map((line) => messagePreview(line))
-    .join(" ");
+  const clean = withoutRelayLabelOfMessage(text);
+  const parts: string[] = [];
+  let start = 0;
+  while (start <= clean.length && parts.length < 3) {
+    const nl = clean.indexOf("\n", start);
+    const line = nl === -1 ? clean.slice(start) : clean.slice(start, nl);
+    if (line.trim()) parts.push(messagePreview(line));
+    if (nl === -1) break;
+    start = nl + 1;
+  }
+  return parts.join(" ");
 }
 
 export function MessageGroupHover({ list }: { list: GroupHoverList }) {

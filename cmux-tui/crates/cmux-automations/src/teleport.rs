@@ -7,7 +7,7 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value};
 
 use crate::automation::{Automation, AutomationSpec, Body, Handoff};
 use crate::catch_up::CatchUp;
@@ -51,8 +51,18 @@ const DESTINATION_RULE: &str = "--to takes \"cloud\", \"home\", \"ssh:<host>[:<d
 /// (`destinationError` in `brain-teleport.ts`), plus `cloud`.
 pub fn parse_destination(text: &str) -> Result<Destination, String> {
     let bad = || Err(DESTINATION_RULE.to_string());
-    if text.chars().count() > 256 || text.chars().any(|c| (c as u32) < 0x20 || c as u32 == 0x7f) {
-        return bad();
+    if text.is_ascii() {
+        if text.len() > 256 || text.bytes().any(|b| b < 0x20 || b == 0x7f) {
+            return bad();
+        }
+    } else {
+        let mut count = 0usize;
+        for c in text.chars() {
+            count += 1;
+            if count > 256 || (c as u32) < 0x20 || c as u32 == 0x7f {
+                return bad();
+            }
+        }
     }
     match text {
         "cloud" => return Ok(Destination::Cloud),
@@ -136,7 +146,11 @@ pub struct ImportSpec {
 fn named_zone(trigger: &Trigger, local_zone: &str) -> Value {
     match trigger {
         Trigger::Cron { expr, tz } if Zone::parse(tz) == Ok(Zone::Local) => {
-            json!({"type": "cron", "expr": expr, "tz": local_zone})
+            let mut map = Map::with_capacity(3);
+            map.insert("type".to_owned(), Value::String("cron".to_owned()));
+            map.insert("expr".to_owned(), Value::String(expr.clone()));
+            map.insert("tz".to_owned(), Value::String(local_zone.to_owned()));
+            Value::Object(map)
         }
         other => serde_json::to_value(other).unwrap_or(Value::Null),
     }
@@ -196,10 +210,8 @@ impl ImportSpec {
                     };
                     schedules.push(Trigger::Cron { expr, tz });
                 }
-                _ => schedules.push(
-                    serde_json::from_value::<Trigger>(t.clone())
-                        .map_err(|e| format!("trigger {t}: {e}"))?,
-                ),
+                _ => schedules
+                    .push(Trigger::deserialize(t).map_err(|e| format!("trigger {t}: {e}"))?),
             }
         }
         let trigger = match schedules.len() {

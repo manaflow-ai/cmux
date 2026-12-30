@@ -10,10 +10,20 @@ import type { AttachmentView } from "../composerSettings";
 
 /// The paths of the originals a prompt's images kept (an image the composer converted sends its
 /// original file after it).
+const EMPTY_ORIGINALS: ReadonlySet<string> = new Set();
+
 export function imageOriginals(row: Pick<AcpmuxRow, "retryAttachments">): ReadonlySet<string> {
-  return new Set(
-    row.retryAttachments?.flatMap((file) => (file.kind === "image" && file.originalPath ? [file.originalPath] : [])),
-  );
+  const files = row.retryAttachments;
+  if (!files || files.length === 0) return EMPTY_ORIGINALS;
+  let set: Set<string> | undefined;
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i]!;
+    if (file.kind === "image" && file.originalPath) {
+      if (!set) set = new Set();
+      set.add(file.originalPath);
+    }
+  }
+  return set ?? EMPTY_ORIGINALS;
 }
 
 /// Whether a prompt gives its bubble nothing to read: blank text, and every recorded part an
@@ -28,12 +38,17 @@ export function attachmentOnly(parts: readonly PromptContentPart[] | undefined, 
 /// `attachmentOnly` of a row's text and recorded parts as UserBubble.tsx reads them (less its
 /// images' retained originals).
 export function attachmentOnlyPrompt(row: Pick<AcpmuxRow, "text" | "inlineParts" | "retryAttachments">): boolean {
-  if (!row.inlineParts?.length || row.text?.trim()) return false;
+  const inlineParts = row.inlineParts;
+  if (!inlineParts || inlineParts.length === 0 || row.text?.trim()) return false;
   const originals = imageOriginals(row);
-  return attachmentOnly(
-    row.inlineParts.filter((part) => !isImageOriginal(part, originals)),
-    row.text,
-  );
+  let hasPart = false;
+  for (let i = 0; i < inlineParts.length; i += 1) {
+    const part = inlineParts[i]!;
+    if (isImageOriginal(part, originals)) continue;
+    if (readsAsText(part)) return false;
+    hasPart = true;
+  }
+  return hasPart;
 }
 
 /// The parts a recorded prompt's bubble draws in their order in the pane's attachment view
@@ -70,14 +85,19 @@ export function bubbleLayout(
   if (!inline) return undefined;
   // A video attached twice is one tile (sentVideos.ts `withoutRepeatedVideos`).
   const sentVideos = sentVideosOf(row);
-  if (view === "strip")
+  if (view === "strip") {
+    const nonMedia: PromptContentPart[] = [];
+    const media: Exclude<PromptContentPart, { kind: "text" }>[] = [];
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i]!;
+      if (isStripMedia(part)) media.push(part);
+      else nonMedia.push(part);
+    }
     return {
-      parts: withoutRepeatedVideos(
-        parts.filter((part) => !isStripMedia(part)),
-        sentVideos,
-      ),
-      band: withoutRepeatedVideos(parts.filter(isStripMedia), sentVideos),
+      parts: withoutRepeatedVideos(nonMedia, sentVideos),
+      band: withoutRepeatedVideos(media, sentVideos),
     };
+  }
   return { parts: withoutRepeatedVideos(inlineOrder(parts, inline), sentVideos), band: [] };
 }
 
@@ -88,8 +108,13 @@ export function inlineOrder(
   parts: readonly PromptContentPart[],
   inline: readonly PromptContentPart[],
 ): PromptContentPart[] {
-  const unplaced = parts.filter((part) => isStripMedia(part) && !inline.includes(part));
-  return unplaced.length ? [...inline, ...unplaced] : [...inline];
+  const inlineSet = inline.length > 0 ? new Set(inline) : undefined;
+  const out = inline.slice();
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    if (isStripMedia(part) && !inlineSet?.has(part)) out.push(part);
+  }
+  return out;
 }
 
 /// The attachments an attachment-only prompt draws in its strip (UserBubble.tsx `stripMedia`), in
@@ -98,8 +123,13 @@ export function inlineOrder(
 export function stripAttachments(
   row: Pick<AcpmuxRow, "text" | "images" | "inlineParts" | "retryAttachments">,
 ): Exclude<PromptContentPart, { kind: "text" }>[] {
+  const inlineParts = withoutFileNotes(withoutVideoFrames(row)).inlineParts;
+  if (!inlineParts || inlineParts.length === 0) return [];
   const originals = imageOriginals(row);
-  return (withoutFileNotes(withoutVideoFrames(row)).inlineParts ?? [])
-    .filter((part) => !isImageOriginal(part, originals))
-    .filter(isStripMedia);
+  const out: Exclude<PromptContentPart, { kind: "text" }>[] = [];
+  for (let i = 0; i < inlineParts.length; i += 1) {
+    const part = inlineParts[i]!;
+    if (!isImageOriginal(part, originals) && isStripMedia(part)) out.push(part);
+  }
+  return out;
 }

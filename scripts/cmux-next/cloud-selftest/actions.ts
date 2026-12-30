@@ -594,6 +594,36 @@ export const ACTIONS: Record<string, ActionDef> = {
     summary: "the team's metered usage this month: awake vCPU and memory seconds, paused disk, its price (cloud.usage.current)",
     api: (_a, _ctx, actor) => actor.read("cloud.usage.current", {}),
   },
+  // ---- automations: a schedule's commands on one of the team's machines (automation.*, run.get) ----
+  "automation.create": {
+    lane: "base",
+    summary: "an automation that runs commands on a machine, one step each, started by hand only: {machine, name, commands} (automation.create)",
+    api: async (a, ctx, actor) => {
+      const steps = (a.commands as string[]).map((command) => ({ type: "machine", machine: a.machine, command, timeout_seconds: 60 }));
+      return actor.op("automation.create", { name: `selftest ${ctx.run} ${a.name}`, triggers: [{ type: "manual" }], body: { type: "steps", steps } }, key(ctx, `automation-${a.name}`));
+    },
+  },
+  "automation.run": {
+    lane: "base",
+    summary: "run an automation and wait for the run's end, whichever way it ends: its state and error (automation.run, run.get)",
+    api: async (a, ctx, actor) => {
+      const started = await actor.op("automation.run", { automation: a.automation }, key(ctx, "automation-run"));
+      if (!started.ok) return started;
+      const budget = Number(a.timeout_ms ?? 180_000);
+      const until = Date.now() + budget;
+      for (;;) {
+        const r = await actor.read("run.get", { run: started.json.id });
+        if (!r.ok || !["queued", "running", "sleeping", "waiting"].includes(r.json?.state)) return r;
+        if (Date.now() >= until) return fail("automation.run_timeout", `still ${r.json.state} after ${budget} ms`, r.json, "api");
+        await new Promise((done) => setTimeout(done, 2_000));
+      }
+    },
+  },
+  "automation.delete": {
+    lane: "base",
+    summary: "delete an automation by exact id (automation.delete)",
+    api: (a, ctx, actor) => actor.op("automation.delete", { automation: a.automation }, key(ctx, "automation-delete")),
+  },
   // ---- machine lifecycle knobs AutoCloud leans on ----
   "machine.keep": {
     lane: "base",

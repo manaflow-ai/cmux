@@ -851,9 +851,14 @@ impl WorkspaceRegistry {
 }
 
 fn agent_id(terminal_id: &TerminalPublicId) -> anyhow::Result<AgentPublicId> {
-    let digest = Sha256::digest(format!("cmux.protocol/2/agent/{terminal_id}").as_bytes());
-    let payload = digest[..16].iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-    AgentPublicId::parse(format!("agent_{payload}")).map_err(Into::into)
+    let mut hasher = Sha256::new();
+    hasher.update(b"cmux.protocol/2/agent/");
+    hasher.update(terminal_id.as_str().as_bytes());
+    let digest = hasher.finalize();
+    let mut id = String::with_capacity("agent_".len().saturating_add(32));
+    id.push_str("agent_");
+    crate::workspace_delta::push_hex_lower(&mut id, digest.get(..16).unwrap_or(&digest));
+    AgentPublicId::parse(id).map_err(Into::into)
 }
 
 fn decode_terminal_defaults(stored: StoredTerminalDefaults) -> anyhow::Result<DefaultColors> {

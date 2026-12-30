@@ -7,19 +7,27 @@ export type TextRect = { top: number; bottom: number; left: number; right: numbe
  *  next to the words it marks. */
 export const MAX_FROM_ANCHOR = 24;
 
-/** Every line of text under `root`, as client rects (text nodes only: an element's own box is not text). */
-export function textLines(root: Element): DOMRect[] {
+function collectTextLines(root: Element, out: DOMRect[]): void {
   const doc = root.ownerDocument;
   const walker = doc.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT: no global in a bare runtime */);
   const probe = doc.createRange();
-  const out: DOMRect[] = [];
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (!node.nodeValue?.trim()) continue;
     // The overlay's own numbers and editor are not the words' text.
     if (node.parentElement?.closest('[class*="cv-annotation"]')) continue;
     probe.selectNodeContents(node);
-    for (const rect of Array.from(probe.getClientRects())) if (rect.width > 0 && rect.height > 0) out.push(rect);
+    const rects = probe.getClientRects();
+    for (let i = 0; i < rects.length; i += 1) {
+      const rect = rects[i]!;
+      if (rect.width > 0 && rect.height > 0) out.push(rect);
+    }
   }
+}
+
+/** Every line of text under `root`, as client rects (text nodes only: an element's own box is not text). */
+export function textLines(root: Element): DOMRect[] {
+  const out: DOMRect[] = [];
+  collectTextLines(root, out);
   return out;
 }
 
@@ -35,15 +43,22 @@ export function textNear(range: Range, scroller: Element, rows?: string): DOMRec
     unit = node;
   }
   if (!unit) return [];
+  const out: DOMRect[] = [];
   const before = unit.previousElementSibling;
-  return [...(before ? textLines(before) : []), ...textLines(unit)];
+  if (before) collectTextLines(before, out);
+  collectTextLines(unit, out);
+  return out;
 }
 
 /** Whether text lies under `slot` (the editor's one-line slot): layout only, read as the editor opens. */
 export function coversText(lines: readonly TextRect[], slot: TextRect): boolean {
-  return lines.some(
-    (rect) => rect.left < slot.right && rect.right > slot.left && rect.top < slot.bottom && rect.bottom > slot.top,
-  );
+  for (let i = 0; i < lines.length; i += 1) {
+    const rect = lines[i]!;
+    if (rect.left < slot.right && rect.right > slot.left && rect.top < slot.bottom && rect.bottom > slot.top) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Where a marker for `selection` (the words' client rects) goes, `end` being the x its words end at and
@@ -57,28 +72,56 @@ export function markerSpot(
   end: number,
   limit: number,
 ): { x: number; y: number } {
-  const lineTop = Math.min(...selection.map((rect) => rect.top));
-  const own = selection.find((rect) => rect.top === lineTop) ?? selection[0];
+  let lineTop = Infinity;
+  let own = selection[0];
+  for (let i = 0; i < selection.length; i += 1) {
+    const rect = selection[i]!;
+    if (rect.top < lineTop) {
+      lineTop = rect.top;
+      own = rect;
+    }
+  }
   const home = { x: end, y: lineTop - HALF };
   // Text of the line above (a wrapped line or the paragraph before) under the marker's box.
-  const above = lines.filter(
-    (rect) =>
+  let hasAbove = false;
+  let maxAboveBottom = -Infinity;
+  for (let i = 0; i < lines.length; i += 1) {
+    const rect = lines[i]!;
+    if (
       rect.top < lineTop - 4 &&
       rect.bottom > lineTop - 2 * HALF + 1 &&
       rect.left < end + HALF &&
-      rect.right > end - HALF,
-  );
-  if (!above.length) return home;
+      rect.right > end - HALF
+    ) {
+      hasAbove = true;
+      if (rect.bottom > maxAboveBottom) maxAboveBottom = rect.bottom;
+    }
+  }
+  if (!hasAbove) return home;
   // Beside the words, on their own line, when that line has no more text after them.
-  const sameLine = lines.filter((rect) => Math.abs(rect.top - own.top) < 4 && rect.bottom > own.top);
-  const ownRight = Math.max(end, ...sameLine.map((rect) => rect.right));
+  let ownRight = end;
+  for (let i = 0; i < lines.length; i += 1) {
+    const rect = lines[i]!;
+    if (Math.abs(rect.top - own.top) < 4 && rect.bottom > own.top && rect.right > ownRight) {
+      ownRight = rect.right;
+    }
+  }
   const beside = ownRight + 2 + HALF;
-  const clear = !lines.some(
-    (rect) =>
-      Math.abs(rect.top - own.top) < 4 && rect.left < beside + HALF && rect.right > beside - HALF && rect.right > end,
-  );
+  let clear = true;
+  for (let i = 0; i < lines.length; i += 1) {
+    const rect = lines[i]!;
+    if (
+      Math.abs(rect.top - own.top) < 4 &&
+      rect.left < beside + HALF &&
+      rect.right > beside - HALF &&
+      rect.right > end
+    ) {
+      clear = false;
+      break;
+    }
+  }
   if (clear && beside - end <= MAX_FROM_ANCHOR && beside <= limit) return { x: beside, y: (own.top + own.bottom) / 2 };
   // Dropped into the words' line box: its top meets the line above's bottom, at most one half-marker down.
-  const drop = Math.min(HALF, Math.max(...above.map((rect) => rect.bottom)) - (lineTop - 2 * HALF));
+  const drop = Math.min(HALF, maxAboveBottom - (lineTop - 2 * HALF));
   return { x: end, y: home.y + drop };
 }

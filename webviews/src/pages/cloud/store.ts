@@ -5,6 +5,7 @@
 import { isPageError, type PageClient, pageError } from "../shared/pageClient";
 import { subscribePageStreams } from "../shared/pageStreams";
 import { userMessage } from "../shared/userMessage";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { AccountReader } from "./account";
 import { SPEND_LIMIT_SET, spendLimitRefusal } from "./pool";
 import { connectionFailure } from "./connectionFailure";
@@ -549,8 +550,8 @@ export class CloudStore {
   }
 
   /** Re-reads the plan after a failure (storefront asks on its own, useAutoRetry). */
-  retryPlan(): Promise<void> {
-    return this.account.readPlan(this.session);
+  async retryPlan(): Promise<void> {
+    await this.account.readPlan(this.session);
   }
 
   setView(view: CloudView): void {
@@ -833,8 +834,8 @@ export class CloudStore {
    * Monthly spend limit past the pool (RFD 0081, pool.ts): a money change, so a native action the
    * host confirms, then the plan re-reads. Team admin only; others are told so.
    */
-  async setSpendLimit(usd: number): Promise<void> {
-    if (!this.canChange() || this.state.spendLimit?.saving) return;
+  async setSpendLimit(usd: number): Promise<boolean> {
+    if (!this.canChange() || this.state.spendLimit?.saving) return false;
     const session = this.session;
     this.set({ spendLimit: { saving: true } });
     try {
@@ -843,15 +844,17 @@ export class CloudStore {
         action: SPEND_LIMIT_SET,
         args: { spend_limit_usd: usd },
       });
-      if (session !== this.session) return;
+      if (session !== this.session) return false;
       this.set({ spendLimit: undefined });
-      if (result?.confirmed !== false) await this.account.readPlan(session);
+      if (result?.confirmed === false) return false;
+      return await this.account.readPlan(session);
     } catch (error) {
-      if (session !== this.session) return;
+      if (session !== this.session) return false;
       const refusal = spendLimitRefusal(error);
       if (isUnsupported(error) || refusal === "off") {
         this.set({ spendLimit: undefined });
-        return this.markUnavailable(SPEND_LIMIT_SET);
+        this.markUnavailable(SPEND_LIMIT_SET);
+        return false;
       }
       this.set({
         spendLimit: {
@@ -863,6 +866,7 @@ export class CloudStore {
               : { error: message(error) }),
         },
       });
+      return false;
     }
   }
 
@@ -1200,7 +1204,10 @@ export class CloudStore {
     // Events of one projection change share a revision, so only an older one is stale; one at the
     // mirror's own revision is re-applied, describing the same state.
     if (event.revision < this.state.revision) {
-      if (patch.connection) this.set(patch);
+      if (patch.connection) {
+        this.set(patch);
+        this.detail.retryInterrupted();
+      }
       return;
     }
     const target = event.type === "removed" ? event.id : event.machine.id;
@@ -1236,7 +1243,7 @@ export class CloudStore {
     }
     do {
       this.capPlanDirty = false;
-      this.capPlanRead = this.account.readPlan(this.session);
+      this.capPlanRead = this.account.readPlan(this.session).then(() => undefined);
       await this.capPlanRead;
       this.capPlanRead = undefined;
     } while (this.capPlanDirty);
@@ -1309,6 +1316,8 @@ export class CloudStore {
       },
       later,
     );
+    // A fresh list or the first event after a drop confirms the surviving selection.
+    if (patch.connection === "connected") this.detail.retryInterrupted();
     this.openIfRunning();
     this.createIfRoom();
     if (!later) this.keepList();
@@ -1629,19 +1638,39 @@ function capMarksChanged(machines: readonly CloudMachine[], next: CloudMachine):
  * Runs `run` once, at the next animation frame or after 50 ms, whichever is first: a hidden page
  * gets no frames (WebKit) yet its events must settle. Returns its cancel.
  */
-function nextFrameOrSoon(run: () => void): () => void {
+export function nextFrameOrSoon(run: () => void): () => void {
   let done = false;
-  const frame = globalThis.requestAnimationFrame?.(() => fire());
-  const timer = setTimeout(() => fire(), 50);
+  let frame: number | undefined;
+  let stopVisibility: (() => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const doc = typeof document === "undefined" ? undefined : document;
+  const hidden = isPageHidden(doc);
   const cancel = () => {
     done = true;
-    if (frame !== undefined) globalThis.cancelAnimationFrame?.(frame);
-    clearTimeout(timer);
+    if (frame !== undefined) {
+      globalThis.cancelAnimationFrame?.(frame);
+      frame = undefined;
+    }
+    stopVisibility?.();
+    stopVisibility = undefined;
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
   };
   function fire(): void {
     if (done) return;
     cancel();
     run();
   }
+  if (!hidden && typeof globalThis.requestAnimationFrame === "function") {
+    frame = globalThis.requestAnimationFrame(() => fire());
+    if (doc && typeof doc.addEventListener === "function") {
+      stopVisibility = onPageVisibilityChange((isHidden) => {
+        if (isHidden) fire();
+      }, doc);
+    }
+  }
+  timer = setTimeout(() => fire(), hidden || frame === undefined ? 0 : 50);
   return cancel;
 }

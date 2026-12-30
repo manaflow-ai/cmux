@@ -9,6 +9,7 @@ import CmuxNextPages
 @testable import CmuxNextServer
 @testable import CmuxNextSettings
 import CmuxNextSettingsWindow
+import CmuxNextTestSupport
 import Foundation
 import Testing
 @testable import CmuxNextApp
@@ -1134,8 +1135,7 @@ import Testing
         let event = { (pid: Int64, state: CGEventSourceStateID) throws -> NSEvent in
             // No event source: making one (CGEventSource) can hang inside SkyLight on a headless Mac. The
             // fields are what the check reads, set as a poster could set them.
-            let cgEvent = try #require(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp,
-                                               mouseCursorPosition: .zero, mouseButton: .left))
+            let cgEvent = try #require(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: .zero, mouseButton: .left)?.withoutHeldKeys())
             cgEvent.setIntegerValueField(.eventSourceUnixProcessID, value: pid)
             cgEvent.setIntegerValueField(.eventSourceStateID, value: Int64(state.rawValue))
             return try #require(NSEvent(cgEvent: cgEvent))
@@ -1457,8 +1457,7 @@ import Testing
         let click = { (pid: Int64) throws -> NSEvent in
             second += 1
             // No event source (making one can hang inside SkyLight on a headless Mac); the fields are set below.
-            let cgEvent = try #require(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp,
-                                               mouseCursorPosition: .zero, mouseButton: .left))
+            let cgEvent = try #require(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: .zero, mouseButton: .left)?.withoutHeldKeys())
             cgEvent.setIntegerValueField(.eventSourceUnixProcessID, value: pid)
             cgEvent.setIntegerValueField(.eventSourceStateID, value: Int64(CGEventSourceStateID.hidSystemState.rawValue))
             cgEvent.timestamp = second * 1_000_000_000

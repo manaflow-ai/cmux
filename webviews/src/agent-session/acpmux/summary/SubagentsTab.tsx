@@ -84,17 +84,23 @@ export function SubagentsTab({
   onOpenSession?: (sessionId: string) => void;
 }) {
   const t = useT();
-  const newest = [...agents].sort((a, b) => b.startedAt - a.startedAt);
-  const active = newest.filter((agent) => {
+  const active: Subagent[] = [];
+  const done: Subagent[] = [];
+  const newest = agents.length > 1 ? [...agents].sort((a, b) => b.startedAt - a.startedAt) : agents;
+  for (let i = 0; i < newest.length; i += 1) {
+    const agent = newest[i]!;
     const status = subagentStatus(agent, waiting);
-    return status === "running" || status === "waiting";
-  });
-  const done = newest.filter((agent) => !active.includes(agent));
-  const liveSessions = sessions.filter((child) => {
+    if (status === "running" || status === "waiting") active.push(agent);
+    else done.push(agent);
+  }
+  const liveSessions: StartedSession[] = [];
+  const endedSessions: StartedSession[] = [];
+  for (let i = 0; i < sessions.length; i += 1) {
+    const child = sessions[i]!;
     const status = sessionStatus(child);
-    return status === "running" || status === "waiting";
-  });
-  const endedSessions = sessions.filter((child) => !liveSessions.includes(child));
+    if (status === "running" || status === "waiting") liveSessions.push(child);
+    else endedSessions.push(child);
+  }
   const activeCount = active.length + liveSessions.length;
   const doneCount = done.length + endedSessions.length;
   return (

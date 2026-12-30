@@ -15,6 +15,7 @@
 //! A coordinator session reads it to decide which messages wake it (block, question) and which
 //! wait for its next turn's inbox digest (result, fyi).
 
+#[cfg(any(test, feature = "protocol-ir"))]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -22,7 +23,8 @@ use serde_json::{Value, json};
 use crate::rpc::RpcError;
 
 /// What another agent's message asks of the session it goes to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PromptClass {
     /// The sender cannot go on until the receiver acts.

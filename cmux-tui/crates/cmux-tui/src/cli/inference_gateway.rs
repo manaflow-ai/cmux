@@ -441,7 +441,7 @@ fn run(options: Options) -> i32 {
             return 1;
         }
     };
-    let code = runtime.block_on(async move {
+    let code = crate::block_on::run(&runtime, async move {
         // main.rs's handler takes SIGTERM, SIGINT and SIGHUP for the whole process, so the gateway must look for
         // them itself; one that did not waited out systemd's 90 s stop timeout and lost its calls to the SIGKILL.
         let (asked, stop) = watch::channel(false);

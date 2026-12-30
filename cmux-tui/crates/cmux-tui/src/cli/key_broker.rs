@@ -426,7 +426,7 @@ impl Live {
         if let Some(body) = body {
             request = request.json(body);
         }
-        self.runtime.block_on(async {
+        crate::block_on::run(&self.runtime, async {
             // The error names the URL, never the bearer.
             let response =
                 request.send().await.map_err(|e| format!("{url}: {}", e.without_url()))?;

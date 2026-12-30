@@ -79,6 +79,16 @@ const STEPS_MAX = 120;
 const GLYPH_SIZE_MAX = 16;
 
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+const glyphDocKeys = new WeakMap<object, string>();
+function glyphDocumentKey(document: unknown): string {
+  if (document === null || typeof document !== "object") return JSON.stringify(document) ?? "";
+  let cached = glyphDocKeys.get(document);
+  if (cached === undefined) {
+    cached = JSON.stringify(document) ?? "";
+    glyphDocKeys.set(document, cached);
+  }
+  return cached;
+}
 
 /** The look from the host's display map; a value out of the setting's range keeps its default. */
 export function resolveThinkingLook(values: Record<string, unknown> | undefined): ThinkingLook {
@@ -99,7 +109,7 @@ export function resolveThinkingLook(values: Record<string, unknown> | undefined)
     // "glyph" with no document to play keeps the arrow.
     jumpButton: jump === "dots" ? "dots" : jump === "glyph" && glyph ? "glyph" : "arrow",
     glyph,
-    glyphKey: glyph ? JSON.stringify(document) : "",
+    glyphKey: glyph ? glyphDocumentKey(document) : "",
     glyphSize: finite(glyphSize) && glyphSize > 0 && glyphSize <= GLYPH_SIZE_MAX ? glyphSize : 0,
   };
 }
@@ -115,6 +125,7 @@ const same = (a: ThinkingLook, b: ThinkingLook) =>
 
 let current = DEFAULT_THINKING_LOOK;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 
 /** Writes the look on `root`: nothing at all for a default, so today's page is unchanged. */
 export function applyThinkingLook(root: HTMLElement, look: ThinkingLook): void {
@@ -148,12 +159,22 @@ export function configureThinkingLook(values: Record<string, unknown> | undefine
   if (target) applyThinkingLook(target, next);
   if (same(next, current)) return;
   current = next;
-  for (const listener of listeners) listener();
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    const snap: (() => void)[] = [];
+    for (const listener of listeners) snap.push(listener);
+    listenersSnapshot = snap;
+  }
+  const snap = listenersSnapshot;
+  for (let i = 0; i < snap.length; i += 1) snap[i]!();
 }
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 };
 const snapshot = () => current;
 

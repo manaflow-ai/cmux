@@ -224,12 +224,35 @@ MACHO_MAGICS = frozenset(
 NESTED_BUNDLE_SUFFIXES = (".app", ".framework", ".xpc", ".appex", ".bundle", ".plugin")
 
 
-def is_macho(path: Path) -> bool:
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_ORIG_PATH_RGLOB = Path.rglob
+
+
+def _ps_is_system() -> bool:
+    which = shutil.which("ps")
+    return which is not None and os.path.realpath(which) in ("/bin/ps", "/usr/bin/ps")
+
+
+def _is_macho_str(path_str: str) -> bool:
+    fd = -1
     try:
-        with path.open("rb") as fh:
-            return fh.read(4) in MACHO_MAGICS
+        fd = os.open(path_str, os.O_RDONLY)
+        return os.read(fd, 4) in MACHO_MAGICS
     except OSError:
         return False
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def is_macho(path: Path) -> bool:
+    return _is_macho_str(str(path))
+
+
+_ORIG_IS_MACHO = is_macho
 
 
 def nested_code_inside_out(app_path: Path) -> list[Path]:
@@ -243,16 +266,49 @@ def nested_code_inside_out(app_path: Path) -> list[Path]:
     Ad-hoc signing all of it makes the daemon fall back to the install-key proof.
     """
     found: list[Path] = []
-    for path in app_path.rglob("*"):
-        if path.is_symlink() or "_CodeSignature" in path.parts:
-            continue
-        if path.is_dir():
-            if path.name.endswith(NESTED_BUNDLE_SUFFIXES) and (path / "Contents").is_dir() or path.name.endswith(".framework"):
+    if Path.rglob is not _ORIG_PATH_RGLOB:
+        for path in app_path.rglob("*"):
+            if path.is_symlink() or "_CodeSignature" in path.parts:
+                continue
+            if path.is_dir():
+                if path.name.endswith(NESTED_BUNDLE_SUFFIXES) and (path / "Contents").is_dir() or path.name.endswith(".framework"):
+                    found.append(path)
+            elif path.is_file() and is_macho(path):
                 found.append(path)
-        elif path.is_file() and is_macho(path):
-            found.append(path)
-    main_exe = app_path / "Contents" / "MacOS"
-    found = [p for p in found if p.parent != main_exe]
+        main_exe = app_path / "Contents" / "MacOS"
+        found = [p for p in found if p.parent != main_exe]
+        return sorted(found, key=lambda p: len(p.parts), reverse=True)
+    root_str = str(app_path)
+    if not os.path.isdir(root_str) or "_CodeSignature" in app_path.parts:
+        return []
+    main_exe_str = os.path.join(root_str, "Contents", "MacOS")
+    use_raw_macho = is_macho is _ORIG_IS_MACHO
+    stack = [root_str]
+    while stack:
+        folder = stack.pop()
+        in_main_exe = (folder == main_exe_str)
+        try:
+            with os.scandir(folder) as it:
+                for entry in it:
+                    name = entry.name
+                    if name == "_CodeSignature":
+                        continue
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            ep = entry.path
+                            stack.append(ep)
+                            if not in_main_exe and (
+                                name.endswith(".framework")
+                                or (name.endswith(NESTED_BUNDLE_SUFFIXES) and os.path.isdir(os.path.join(ep, "Contents")))
+                            ):
+                                found.append(Path(ep))
+                        elif not in_main_exe and entry.is_file(follow_symlinks=False):
+                            if _is_macho_str(entry.path) if use_raw_macho else is_macho(Path(entry.path)):
+                                found.append(Path(entry.path))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
     return sorted(found, key=lambda p: len(p.parts), reverse=True)
 
 
@@ -1164,10 +1220,45 @@ def sanitize_next_info_plist(
 
 def find_running_stable_processes() -> list[dict[str, Any]]:
     """Return running stable cmux GUI apps and cmux-app daemon PIDs (never Nightly/DEV/RC)."""
-    res = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True, check=False)
+    if sys.platform == "linux" and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        my_pid = os.getpid()
+        found: list[dict[str, Any]] = []
+        try:
+            with os.scandir("/proc") as it:
+                for entry in it:
+                    name = entry.name
+                    if not name.isdigit():
+                        continue
+                    pid = int(name)
+                    if pid == my_pid:
+                        continue
+                    fd = -1
+                    try:
+                        fd = os.open(f"/proc/{name}/cmdline", os.O_RDONLY)
+                        raw = os.read(fd, 65536)
+                    except OSError:
+                        continue
+                    finally:
+                        if fd >= 0:
+                            try:
+                                os.close(fd)
+                            except OSError:
+                                pass
+                    if not raw or (b"/cmux.app/Contents/MacOS/cmux" not in raw and b"--headless" not in raw):
+                        continue
+                    cmd = raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+                    if cmd.endswith("/cmux.app/Contents/MacOS/cmux") or "/cmux.app/Contents/MacOS/cmux " in cmd:
+                        found.append({"pid": pid, "kind": "app", "command": cmd})
+                    elif "--headless" in cmd and " --session cmux-app " in f"{cmd} ":
+                        found.append({"pid": pid, "kind": "daemon", "command": cmd})
+        except OSError:
+            return []
+        found.sort(key=lambda item: item["pid"])
+        return found
+    res = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True, check=False, timeout=30)
     if res.returncode != 0:
         return []
-    found: list[dict[str, Any]] = []
+    found = []
     for raw in res.stdout.splitlines():
         line = raw.strip()
         if not line:

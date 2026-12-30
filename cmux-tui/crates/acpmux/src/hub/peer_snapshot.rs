@@ -653,12 +653,9 @@ fn session_events() -> usize {
 
 struct Kept {
     head: Head,
-    /// Its records once read (`Store::load`); None while they are only on disk.
-    records: Option<BTreeMap<u64, Value>>,
-    /// Its records' lines as its last write encoded them (`disk::encode_with`): only records
-    /// that came or changed since are serialized again. Never more than `records` holds, and
-    /// dropped with them, so not charged apart.
-    lines: disk::Lines,
+    /// Its records once read (`Store::load`), held as pre-encoded compact JSONL lines; None while
+    /// they are only on disk.
+    records: Option<BTreeMap<u64, disk::StoredRecord>>,
     /// Bytes of `records`, and of its file on disk (0: none).
     memory: u64,
     disk: u64,
@@ -699,7 +696,6 @@ impl Kept {
         Self {
             head,
             records: None,
-            lines: disk::Lines::new(),
             memory,
             disk,
             own,
@@ -1353,18 +1349,16 @@ impl Store {
         let Some(held) = c.records.as_mut() else { return };
         for r in records {
             let Some(seq) = seq_of(&r) else { continue };
+            let rec = disk::StoredRecord::from_value(&r);
             // One the copy holds as it is already came before (a page again): a write told it,
             // or will.
-            let same = held.get(&seq) == Some(&r);
+            let same = held.get(&seq) == Some(&rec);
             if crate::hub::open_delivery::of_a_prompt(&r) && !same {
                 c.fresh.insert(seq);
             }
-            if !same {
-                c.lines.remove(&seq);
-            }
-            let bytes = record_bytes(&r);
-            if let Some(old) = held.insert(seq, r) {
-                let old_bytes = record_bytes(&old);
+            let bytes = rec.byte_len();
+            if let Some(old) = held.insert(seq, rec) {
+                let old_bytes = old.byte_len();
                 c.memory -= old_bytes;
                 *memory -= old_bytes;
             }
@@ -1406,8 +1400,7 @@ impl Store {
         let mut opener_changed = false;
         while held.len() > events || c.memory > SESSION_BYTES {
             let Some((seq, old)) = held.pop_first() else { break };
-            c.lines.remove(&seq);
-            let old_bytes = record_bytes(&old);
+            let old_bytes = old.byte_len();
             c.memory -= old_bytes;
             *memory -= old_bytes;
             c.head.first_seq = c.head.first_seq.max(seq.saturating_add(1));
@@ -1421,8 +1414,8 @@ impl Store {
             }
             // Keep only the latest evicted prompt, not steers. This preserves the opener
             // when a long live turn pushes its own prompt out of the bounded record run.
-            if starts_turn(&old) {
-                c.head.turn_opener = Some(old);
+            if old.starts_turn {
+                c.head.turn_opener = Some(old.to_value());
                 opener_changed = true;
             }
             cut = true;
@@ -1442,7 +1435,6 @@ impl Store {
                 if let Some(c) = self.copies.get_mut(&*key) {
                     crate::gauges::peer_notices().snapshot_unloads.fetch_add(1, Ordering::Relaxed);
                     c.records = None;
-                    c.lines = disk::Lines::new();
                     self.memory -= std::mem::take(&mut c.memory);
                 }
                 self.sync_copy(&key);
@@ -1528,7 +1520,7 @@ impl Store {
         };
         match read {
             Ok(Some((mut head, records))) => {
-                let bytes: u64 = records.values().map(record_bytes).sum();
+                let bytes: u64 = records.values().map(disk::StoredRecord::byte_len).sum();
                 // What it covers holds every record it has, whatever an earlier run wrote.
                 let (lo, hi) =
                     (records.keys().next().copied(), records.keys().next_back().copied());
@@ -1540,7 +1532,6 @@ impl Store {
                 if let Some(c) = self.copies.get_mut(key) {
                     c.head = head;
                     c.records = Some(records);
-                    c.lines = disk::Lines::new();
                     c.memory = bytes;
                 }
                 self.sync_copy(key);
@@ -1815,7 +1806,7 @@ impl Store {
         }
         let Some(c) = self.copies.get_mut(key) else { return Ok(()) };
         let Some(records) = &c.records else { return Ok(()) };
-        let bytes = disk::encode_with(&c.head, records, &mut c.lines);
+        let bytes = disk::encode(&c.head, records);
         let (hash, last) = (disk::content_hash(&c.head, &bytes), (c.written, c.disk));
         // Its head line as `encode` wrote it, not serialized again; an empty one did not serialize.
         let head = match bytes.iter().position(|b| *b == b'\n') {
@@ -1881,7 +1872,13 @@ impl Store {
         let records: Vec<Value> = c
             .records
             .as_ref()
-            .map(|held| c.fresh.iter().filter_map(|s| held.get(s)).cloned().collect())
+            .map(|held| {
+                c.fresh
+                    .iter()
+                    .filter_map(|s| held.get(s))
+                    .map(disk::StoredRecord::to_value)
+                    .collect()
+            })
             .unwrap_or_default();
         let link = c.fresh_link.unwrap_or_default();
         let since = c.head.since;

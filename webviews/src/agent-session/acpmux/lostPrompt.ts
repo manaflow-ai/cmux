@@ -5,6 +5,7 @@
 // Leo, 2026-10-21: "why does it say it's not responding?"
 
 import type { ComposerAttachment } from "./attachments";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 /// How long a sender waits for the pane's next connection: until it comes. An acpmux restart for an app
 /// update can outlast any fixed wait, and the journal resends on that connection whenever it arrives, so
@@ -15,6 +16,7 @@ export const LOST_PROMPT_CONNECT_MS = Number.POSITIVE_INFINITY;
 /// `PromptResendNotice` from the host's outbox, never a deadline on a progressing send (Leo, 2026-11-24:
 /// "10s timeout for messages being sendsble is a shame. if it's making good progress, it shiukd be allowed to keep going?").
 export const LOST_PROMPT_SHOW_MS = 30_000;
+const NOOP = () => {};
 
 /// What the host's prompt outbox (Swift `AgentPanePromptRelay`, `_cmux/prompt_resend`) says of a resent
 /// prompt: `sent` on the wire, `accepted` by acpmux, `retrying` (acpmux busy or restarted; goes again in
@@ -35,31 +37,26 @@ export function promptResendNotice(params: unknown): PromptResendNotice | undefi
   if (!p || typeof p.sessionId !== "string" || typeof p.promptId !== "string") return undefined;
   const state = p.state;
   if (state !== "sent" && state !== "accepted" && state !== "retrying" && state !== "refused") return undefined;
-  const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
-  const retryInMs =
-    typeof p.retryInMs === "number" && Number.isFinite(p.retryInMs) ? Math.max(0, p.retryInMs) : undefined;
-  const code = text(p.code);
-  const reason = text(p.reason);
-  const message = text(p.message);
-  return {
+  const notice: PromptResendNotice = {
     sessionId: p.sessionId,
     promptId: p.promptId,
     state,
     attempt: typeof p.attempt === "number" ? p.attempt : 0,
-    ...(retryInMs !== undefined ? { retryInMs } : {}),
-    ...(code ? { code } : {}),
-    ...(reason ? { reason } : {}),
-    ...(message ? { message } : {}),
   };
+  if (typeof p.retryInMs === "number" && Number.isFinite(p.retryInMs)) notice.retryInMs = Math.max(0, p.retryInMs);
+  if (typeof p.code === "string" && p.code) notice.code = p.code;
+  if (typeof p.reason === "string" && p.reason) notice.reason = p.reason;
+  if (typeof p.message === "string" && p.message) notice.message = p.message;
+  return notice;
 }
 
 /// acpmux's refusal of a resent prompt as the error its "Not sent" row shows.
 export function resendRefusalError(notice: PromptResendNotice): Error & { code?: string; reason?: string } {
   // l10n-allow: the wire error's last-resort text; the notice carries its own
-  return Object.assign(new Error(notice.message ?? "acpmux refused this message."), {
-    ...(notice.code ? { code: notice.code } : {}),
-    ...(notice.reason ? { reason: notice.reason } : {}),
-  });
+  const error: Error & { code?: string; reason?: string } = new Error(notice.message ?? "acpmux refused this message.");
+  if (notice.code) error.code = notice.code;
+  if (notice.reason) error.reason = notice.reason;
+  return error;
 }
 
 /// What `AcpmuxDirectClient.send` adds to the error of a prompt lost with its connection.
@@ -90,14 +87,51 @@ export function clientWaiter<Client>() {
     next(previous: Client, timeoutMs: number = Number.POSITIVE_INFINITY): Promise<Client | undefined> {
       if (current !== undefined && current !== previous) return Promise.resolve(current);
       return new Promise((resolve) => {
+        let finished = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let unsubscribe = NOOP;
         const done = (client: Client | undefined) => {
-          if (timer !== undefined) clearTimeout(timer);
+          if (finished) return;
+          finished = true;
+          if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+          unsubscribe();
           waiting.delete(done);
           resolve(client);
         };
-        // No timer for an endless wait: a timer given `Infinity` fires at once.
-        const timer = Number.isFinite(timeoutMs) ? setTimeout(() => done(undefined), timeoutMs) : undefined;
         waiting.add(done);
+        // No timer for an endless wait: a timer given `Infinity` fires at once.
+        if (Number.isFinite(timeoutMs)) {
+          const start = Date.now();
+          const arm = (now = Date.now()) => {
+            if (finished || timer !== undefined || isPageHidden()) return;
+            const remaining = Math.max(0, timeoutMs - Math.max(0, now - start));
+            if (remaining === 0) {
+              done(undefined);
+              return;
+            }
+            // timeout: bound clientWaiter.next wait to finite timeoutMs (hibernates while hidden)
+            timer = setTimeout(() => {
+              timer = undefined;
+              if (!finished && !isPageHidden()) done(undefined);
+            }, remaining);
+          };
+          arm(start);
+          if (!finished) {
+            unsubscribe = onPageVisibilityChange((hidden) => {
+              if (hidden) {
+                if (timer !== undefined) {
+                  clearTimeout(timer);
+                  timer = undefined;
+                }
+                return;
+              }
+              arm();
+            });
+          }
+        }
       });
     },
   };
@@ -224,24 +258,27 @@ export async function keepLostPrompt<Client extends LostRowHolder>(
 export function lostPromptSlot() {
   const keyOf = (sessionId: string, text: string, attachmentIds: readonly string[]) =>
     JSON.stringify([sessionId, text, attachmentIds]);
-  const kept = new Map<string, string>();
+  const kept = new Map<string, { sessionId: string; promptId: string }>();
   /// Ids the host resent after all, even after the wait gave up: never kept again, since acpmux would
   /// answer a new prompt under one as a duplicate.
   const retired = new Set<string>();
   return {
     keep(sessionId: string, promptId: string, text: string, attachmentIds: readonly string[]): void {
       if (retired.has(promptId)) return;
-      kept.set(keyOf(sessionId, text, attachmentIds), promptId);
+      kept.set(keyOf(sessionId, text, attachmentIds), { sessionId, promptId });
     },
     /// The host resent `promptId` after all: a later identical prompt is new.
     forget(promptId: string): void {
       retired.add(promptId);
-      for (const [key, id] of kept) if (id === promptId) kept.delete(key);
+      for (const [key, entry] of kept) if (entry.promptId === promptId) kept.delete(key);
     },
     /// Forgets each kept prompt `shows` finds in its chat (history read before the pane heard of the
     /// connection), and names them.
     forgetShown(shows: (sessionId: string, promptId: string) => boolean): string[] {
-      const shown = [...kept].filter(([key, id]) => shows(JSON.parse(key)[0], id)).map(([, id]) => id);
+      const shown: string[] = [];
+      for (const entry of kept.values()) {
+        if (shows(entry.sessionId, entry.promptId)) shown.push(entry.promptId);
+      }
       for (const id of shown) this.forget(id);
       return shown;
     },
@@ -254,7 +291,7 @@ export function lostPromptSlot() {
       text: string,
       attachmentIds: readonly string[],
     ): { promptId: string | undefined; commit: () => void } {
-      const promptId = kept.get(keyOf(sessionId, text, attachmentIds));
+      const promptId = kept.get(keyOf(sessionId, text, attachmentIds))?.promptId;
       let done = false;
       return {
         promptId,
@@ -270,9 +307,9 @@ export function lostPromptSlot() {
       const taken = kept.get(key);
       if (taken !== undefined) {
         kept.delete(key);
-        return taken;
+        return taken.promptId;
       }
-      for (const other of kept.keys()) if (JSON.parse(other)[0] === sessionId) kept.delete(other);
+      for (const [other, entry] of kept) if (entry.sessionId === sessionId) kept.delete(other);
       return undefined;
     },
   };

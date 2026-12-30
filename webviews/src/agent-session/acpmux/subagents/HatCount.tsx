@@ -43,17 +43,20 @@ function Roll({ text }: { text: string }) {
 }
 
 export function HatCount({ text, value, motion }: { text: string; value: number; motion: HatCountMotion }) {
+  if (motion === "roll") return <Roll text={text} />;
+  if (motion === "instant") return <span className="acpmux-hat-count__text">{text}</span>;
+  return <SwapCount text={text} value={value} motion={motion} />;
+}
+
+function SwapCount({ text, value, motion }: { text: string; value: number; motion: "slide" | "fade" }) {
   // The number before this one, while it leaves (slide, fade): dropped when its animation ends. The
   // last number drawn is state, so a change is seen once per commit (React's "previous prop" step).
   const [shown, setShown] = useState({ text, value });
   const [leaving, setLeaving] = useState<{ text: string; dir: "up" | "down"; key: number }>();
   if (shown.text !== text) {
     setShown({ text, value });
-    if (motion === "slide" || motion === "fade")
-      setLeaving({ text: shown.text, dir: value >= shown.value ? "up" : "down", key: (leaving?.key ?? 0) + 1 });
+    setLeaving({ text: shown.text, dir: value >= shown.value ? "up" : "down", key: (leaving?.key ?? 0) + 1 });
   }
-  if (motion === "roll") return <Roll text={text} />;
-  if (motion === "instant") return <span className="acpmux-hat-count__text">{text}</span>;
   return (
     <span className="acpmux-hat-count__swap" data-motion={motion} data-dir={leaving?.dir}>
       {leaving && (

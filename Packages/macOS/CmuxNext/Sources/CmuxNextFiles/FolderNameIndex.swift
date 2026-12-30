@@ -26,7 +26,7 @@ public struct FolderNameIndex: Sendable {
         /// Whether the item is a directory (a folder or a package).
         public let isDirectory: Bool
         /// The item's name (the last component of ``relativePath``).
-        public var name: String { (relativePath as NSString).lastPathComponent }
+        public var name: String { FilePathFastScanner().lastPathComponent(of: relativePath) }
     }
 
     /// The folder the index covers.
@@ -59,6 +59,10 @@ public struct FolderNameIndex: Sendable {
             throw FileBrowserError.missing(root)
         }
         var builder = Builder()
+        let scanner = FilePathFastScanner()
+        guard let nameOffset = MemoryLayout<FTSENT>.offset(of: \.fts_name) else {
+            throw FileBrowserError.unreadable(root, EINVAL)
+        }
         let truncated = try rootPath.withCString { cPath -> Bool in
             let argv = UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>.allocate(capacity: 2)
             defer { argv.deallocate() }
@@ -76,16 +80,29 @@ public struct FolderNameIndex: Sendable {
                 let info = Int32(entry.pointee.fts_info)
                 if entry.pointee.fts_level == 0 { continue }
                 if info == FTS_DP { continue }
-                let full = String(cString: entry.pointee.fts_path)
-                let name = (full as NSString).lastPathComponent
+                let nameLen = Int(entry.pointee.fts_namelen)
+                let namePtr = UnsafeRawPointer(entry).advanced(by: nameOffset).assumingMemoryBound(to: UInt8.self)
                 let isDir = info == FTS_D || info == FTS_DC || info == FTS_DOT
-                if !includeHidden, name.hasPrefix(".") {
+                if !includeHidden, nameLen > 0, namePtr[0] == 0x2E {
                     if isDir { fts_set(stream, entry, FTS_SKIP) }
                     continue
                 }
                 if builder.count >= entryLimit { return true }
-                builder.add(relative: String(full.utf8.dropFirst(prefixLength)) ?? name, name: name, isDirectory: isDir)
-                if isDir, FileOpenKind.packageExtensions.contains((name as NSString).pathExtension.lowercased()) {
+                let nameBuf = UnsafeBufferPointer(start: namePtr, count: nameLen)
+                let pathLen = Int(entry.pointee.fts_pathlen)
+                let relative: String
+                if let pathRaw = entry.pointee.fts_path, pathLen > prefixLength {
+                    let pathPtr = UnsafeRawPointer(pathRaw).assumingMemoryBound(to: UInt8.self)
+                    relative = String(
+                        decoding: UnsafeBufferPointer(start: pathPtr.advanced(by: prefixLength), count: pathLen &- prefixLength),
+                        as: UTF8.self
+                    )
+                } else {
+                    relative = String(decoding: nameBuf, as: UTF8.self)
+                }
+                builder.add(relative: relative, nameBytes: nameBuf, isDirectory: isDir, scanner: scanner)
+                if isDir, let extRange = scanner.extensionRange(in: nameBuf),
+                   scanner.isPackageExtension(in: nameBuf, range: extRange) {
                     fts_set(stream, entry, FTS_SKIP)
                 }
             }
@@ -116,30 +133,10 @@ public struct FolderNameIndex: Sendable {
         // Four rank buckets, each capped at `limit`: a common query stops collecting the worse
         // buckets early instead of sorting every match.
         var buckets: [[Int]] = [[], [], [], []]
-        var lastItem = -1
-        folded.withUnsafeBufferPointer { hay in
-            needle.withUnsafeBufferPointer { pin in
-                guard let base = hay.baseAddress, let pinBase = pin.baseAddress else { return }
-                var offset = 0
-                while offset + needle.count <= hay.count {
-                    guard let found = memmem(base + offset, hay.count - offset, pinBase, needle.count) else { break }
-                    let at = base.distance(to: UnsafePointer(found.assumingMemoryBound(to: UInt8.self)))
-                    let item = itemIndex(containing: at)
-                    if item != lastItem {
-                        lastItem = item
-                        let start = Int(starts[item]), end = Int(starts[item + 1]) - 1
-                        let rank: Int
-                        if at == start { rank = at + needle.count == end ? 0 : 1 }
-                        else { rank = Self.isWordStart(base, at, start) ? 2 : 3 }
-                        if buckets[rank].count < limit { buckets[rank].append(item) }
-                        if buckets[0].count >= limit { break }
-                        // Move to the next name: one item counts once.
-                        offset = end + 1
-                    } else {
-                        offset = at + 1
-                    }
-                }
-            }
+        if needle.contains(0) {
+            searchGeneral(needle: needle, limit: limit, buckets: &buckets)
+        } else {
+            searchSentinelFree(needle: needle, limit: limit, buckets: &buckets)
         }
         var hits: [Hit] = []
         hits.reserveCapacity(limit)
@@ -157,19 +154,123 @@ public struct FolderNameIndex: Sendable {
         return hits
     }
 
-    /// The item whose folded name holds byte `offset` (binary search over ``starts``).
-    private func itemIndex(containing offset: Int) -> Int {
-        var low = 0, high = starts.count - 2
+    /// Fast search when `needle` contains no NUL byte: classifies rank directly from the
+    /// NUL-delimited buffer before locating `itemIndex`, skips binary search for already-full
+    /// buckets, uses galloping search over monotonic `starts`, and switches to `[0]+needle+[0]`
+    /// SIMD scanning once only exact matches can still enter `buckets[0]`.
+    private func searchSentinelFree(needle: [UInt8], limit: Int, buckets: inout [[Int]]) {
+        let needleLen = needle.count
+        var lastItem = -1
+        folded.withUnsafeBufferPointer { hay in
+            needle.withUnsafeBufferPointer { pin in
+                guard let base = hay.baseAddress, let pinBase = pin.baseAddress else { return }
+                let hayCount = hay.count
+                var offset = 0
+                var exactOnly = false
+                while offset &+ needleLen <= hayCount {
+                    if exactOnly {
+                        var exactPin = [UInt8]()
+                        exactPin.reserveCapacity(needleLen &+ 2)
+                        exactPin.append(0)
+                        exactPin.append(contentsOf: needle)
+                        exactPin.append(0)
+                        let exactLen = exactPin.count
+                        exactPin.withUnsafeBufferPointer { ep in
+                            guard let epBase = ep.baseAddress else { return }
+                            var scan = offset &- 1
+                            while scan &+ exactLen <= hayCount {
+                                guard let found = memmem(base.advanced(by: scan), hayCount &- scan, epBase, exactLen) else { break }
+                                let nulAt = base.distance(to: UnsafePointer(found.assumingMemoryBound(to: UInt8.self)))
+                                let item = itemIndexGalloping(containing: nulAt &+ 1, startingFrom: lastItem &+ 1)
+                                lastItem = item
+                                buckets[0].append(item)
+                                if buckets[0].count >= limit { return }
+                                scan = nulAt &+ needleLen &+ 1
+                            }
+                        }
+                        return
+                    }
+                    guard let found = memmem(base.advanced(by: offset), hayCount &- offset, pinBase, needleLen) else { break }
+                    let at = base.distance(to: UnsafePointer(found.assumingMemoryBound(to: UInt8.self)))
+                    let atStart = at == 0 || base[at &- 1] == 0
+                    let atEnd = base[at &+ needleLen] == 0
+                    let rank: Int
+                    if atStart {
+                        rank = atEnd ? 0 : 1
+                    } else {
+                        rank = Self.isWordStartByte(base[at &- 1]) ? 2 : 3
+                    }
+                    if buckets[rank].count < limit {
+                        let item = itemIndexGalloping(containing: at, startingFrom: lastItem &+ 1)
+                        lastItem = item
+                        buckets[rank].append(item)
+                        if buckets[0].count >= limit { break }
+                        offset = Int(starts[item &+ 1])
+                        if buckets[1].count >= limit && buckets[2].count >= limit && buckets[3].count >= limit {
+                            exactOnly = true
+                        }
+                    } else if atEnd {
+                        offset = at &+ needleLen &+ 1
+                    } else {
+                        let after = at &+ needleLen
+                        guard let nextNul = memchr(base.advanced(by: after), 0, hayCount &- after) else { break }
+                        offset = base.distance(to: UnsafePointer(nextNul.assumingMemoryBound(to: UInt8.self))) &+ 1
+                    }
+                }
+            }
+        }
+    }
+
+    private func searchGeneral(needle: [UInt8], limit: Int, buckets: inout [[Int]]) {
+        var lastItem = -1
+        folded.withUnsafeBufferPointer { hay in
+            needle.withUnsafeBufferPointer { pin in
+                guard let base = hay.baseAddress, let pinBase = pin.baseAddress else { return }
+                var offset = 0
+                while offset + needle.count <= hay.count {
+                    guard let found = memmem(base + offset, hay.count - offset, pinBase, needle.count) else { break }
+                    let at = base.distance(to: UnsafePointer(found.assumingMemoryBound(to: UInt8.self)))
+                    let item = itemIndexGalloping(containing: at, startingFrom: max(0, lastItem))
+                    if item != lastItem {
+                        lastItem = item
+                        let start = Int(starts[item]), end = Int(starts[item + 1]) - 1
+                        let rank: Int
+                        if at == start { rank = at + needle.count == end ? 0 : 1 }
+                        else { rank = Self.isWordStartByte(base[at - 1]) ? 2 : 3 }
+                        if buckets[rank].count < limit { buckets[rank].append(item) }
+                        if buckets[0].count >= limit { break }
+                        offset = end + 1
+                    } else {
+                        offset = at + 1
+                    }
+                }
+            }
+        }
+    }
+
+    /// Monotonic galloping search over ``starts`` from `startHint`.
+    private func itemIndexGalloping(containing offset: Int, startingFrom startHint: Int) -> Int {
+        let maxIndex = starts.count &- 2
+        var low = min(max(0, startHint), maxIndex)
+        if low < maxIndex && Int(starts[low &+ 1]) > offset {
+            if Int(starts[low]) <= offset { return low }
+            low = 0
+        }
+        var step = 1
+        var high = low
+        while high < maxIndex && Int(starts[high &+ 1]) <= offset {
+            low = high &+ 1
+            high = min(maxIndex, low &+ step)
+            step <<= 1
+        }
         while low < high {
-            let mid = (low + high + 1) / 2
-            if Int(starts[mid]) <= offset { low = mid } else { high = mid - 1 }
+            let mid = (low &+ high &+ 1) >> 1
+            if Int(starts[mid]) <= offset { low = mid } else { high = mid &- 1 }
         }
         return low
     }
 
-    private static func isWordStart(_ base: UnsafePointer<UInt8>, _ at: Int, _ start: Int) -> Bool {
-        guard at > start else { return true }
-        let before = base[at - 1]
+    private static func isWordStartByte(_ before: UInt8) -> Bool {
         let isAlnum = (before >= 0x30 && before <= 0x39) || (before >= 0x61 && before <= 0x7A) || before >= 0x80
         return !isAlnum
     }
@@ -177,10 +278,21 @@ public struct FolderNameIndex: Sendable {
     /// Folded UTF-8 bytes: ASCII lowercased in place, anything else through Foundation's case and
     /// accent folding (the same as ``FileNameMatcher``).
     static func fold(_ text: String) -> [UInt8] {
-        var bytes = Array(text.utf8)
-        if bytes.allSatisfy({ $0 < 0x80 }) {
-            for i in bytes.indices where bytes[i] >= 0x41 && bytes[i] <= 0x5A { bytes[i] |= 0x20 }
-            return bytes
+        let scanner = FilePathFastScanner()
+        if let ascii = text.utf8.withContiguousStorageIfAvailable({ bytes -> [UInt8]? in
+            guard scanner.isASCII(bytes) else { return nil }
+            let count = bytes.count
+            if count == 0 { return [] }
+            guard let base = bytes.baseAddress else { return [] }
+            return [UInt8](unsafeUninitializedCapacity: count) { dst, initializedCount in
+                for i in 0..<count {
+                    let b = base[i]
+                    dst[i] = (b >= 0x41 && b <= 0x5A) ? (b | 0x20) : b
+                }
+                initializedCount = count
+            }
+        }) ?? nil {
+            return ascii
         }
         return Array(text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).precomposedStringWithCanonicalMapping.utf8)
     }
@@ -193,13 +305,25 @@ public struct FolderNameIndex: Sendable {
         var starts: [UInt32] = []
         var count: Int { paths.count }
 
-        mutating func add(relative: String, name: String, isDirectory: Bool) {
+        mutating func add(relative: String, nameBytes: UnsafeBufferPointer<UInt8>, isDirectory: Bool, scanner: FilePathFastScanner) {
             paths.append(relative)
             directories.append(isDirectory)
             starts.append(UInt32(folded.count))
-            // File system names come decomposed (HFS+ NFD); compose before folding.
-            folded.append(contentsOf: FolderNameIndex.fold(name.precomposedStringWithCanonicalMapping))
-            folded.append(0)
+            if scanner.isASCII(nameBytes), let base = nameBytes.baseAddress {
+                let len = nameBytes.count
+                let startCount = folded.count
+                folded.reserveCapacity(startCount &+ len &+ 1)
+                for i in 0..<len {
+                    let b = base[i]
+                    folded.append((b >= 0x41 && b <= 0x5A) ? (b | 0x20) : b)
+                }
+                folded.append(0)
+            } else {
+                // File system names come decomposed (HFS+ NFD); compose before folding.
+                let name = String(decoding: nameBytes, as: UTF8.self)
+                folded.append(contentsOf: FolderNameIndex.fold(name.precomposedStringWithCanonicalMapping))
+                folded.append(0)
+            }
         }
     }
 }

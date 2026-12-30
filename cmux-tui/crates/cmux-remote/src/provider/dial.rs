@@ -171,7 +171,7 @@ async fn bounded_unless_last<T>(last: bool, connect: impl Future<Output = T>) ->
     if last {
         Ok(connect.await)
     } else {
-        tokio::time::timeout(PER_ADDRESS_CONNECT_TIMEOUT, connect).await.map_err(|_| ())
+        crate::timeout(PER_ADDRESS_CONNECT_TIMEOUT, connect).await.map_err(|_| ())
     }
 }
 

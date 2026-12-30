@@ -403,7 +403,7 @@ mod sessions {
             .enable_all()
             .build()
             .map_err(|error| error.to_string())?;
-        let answer = runtime.block_on(async {
+        let answer = crate::block_on::run(&runtime, async {
             let client = acpmux::deliver::connect()
                 .await
                 .map_err(|error| format!("no agent engine running: {error:#}"))?;
@@ -505,7 +505,13 @@ impl Daemon {
         }
         writeln!(self.reader.get_mut(), "{request}")
             .and_then(|()| self.reader.get_mut().flush())
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| {
+            if super::wire::refused_at_connect(&mut self.reader, &error) {
+                super::resolve::REFUSED.to_owned()
+            } else {
+                error.to_string()
+            }
+        })?;
         let mut line = String::new();
         loop {
             line.clear();
@@ -515,6 +521,9 @@ impl Daemon {
                 Err(error) => return Err(error.to_string()),
             }
             let Ok(response) = serde_json::from_str::<Value>(&line) else { continue };
+            if super::resolve::is_refusal(&response) {
+                return Err(super::resolve::REFUSED.to_owned());
+            }
             if response.get("event").is_some() || response.get("id") != Some(&json!(id)) {
                 continue;
             }
@@ -619,7 +628,7 @@ fn failure_message(failure: super::resolve::Failure) -> String {
             error.get("message").and_then(Value::as_str).unwrap_or("request failed").to_owned()
         }
         Failure::Transport(message) => message,
-        Failure::Refused => "the daemon refused the connection".to_owned(),
+        Failure::Refused => super::resolve::REFUSED.to_owned(),
         Failure::AppAction { action, .. } => format!("{action} needs the cmux app"),
     }
 }

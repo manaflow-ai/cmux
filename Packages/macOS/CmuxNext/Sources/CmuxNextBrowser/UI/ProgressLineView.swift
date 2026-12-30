@@ -3,10 +3,33 @@ import CmuxNextDesign
 
 /// Thin gray load progress line under the toolbar.
 final class ProgressLineView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ThemeKey: Equatable {
+        let color: ColorKey
+        let scale: CGFloat
+    }
+
     private let bar = CALayer()
     private var progress: Double = 0
     private var visible = false
     private var observation: ObservationLoop?
+    private var appliedThemeKey: ThemeKey?
+    var onLayoutBar: (@MainActor () -> Void)?
+    var onUpdateColor: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -68,14 +91,25 @@ final class ProgressLineView: NSView {
 
     override func layout() {
         super.layout()
+        let nextFrame = CGRect(x: 0, y: 0, width: bounds.width * progress, height: bounds.height)
+        guard bar.frame != nextFrame else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layoutBar()
+        bar.frame = nextFrame
         CATransaction.commit()
+        onLayoutBar?()
     }
 
     private func layoutBar() {
-        bar.frame = CGRect(x: 0, y: 0, width: bounds.width * progress, height: bounds.height)
+        let nextFrame = CGRect(x: 0, y: 0, width: bounds.width * progress, height: bounds.height)
+        guard bar.frame != nextFrame else { return }
+        bar.frame = nextFrame
+        onLayoutBar?()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateColor()
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -84,8 +118,14 @@ final class ProgressLineView: NSView {
     }
 
     private func updateColor() {
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
-            bar.backgroundColor = Palette.focusRing.withAlphaComponent(0.8).cgColor
+            let color = Palette.focusRing.withAlphaComponent(0.8)
+            let key = ColorKey(color).map { ThemeKey(color: $0, scale: scale) }
+            if let key, appliedThemeKey == key { return }
+            bar.backgroundColor = color.cgColor
+            appliedThemeKey = key
+            onUpdateColor?()
         }
     }
 }

@@ -217,7 +217,9 @@ impl Peer {
                     continue;
                 }
             };
-            running.retain(|_, task| !task.is_finished());
+            if !running.is_empty() {
+                running.retain(|_, task| !task.is_finished());
+            }
             match envelope {
                 Envelope::Ok { id, value } => {
                     let pending_sub = self.pending_subs.lock().await.remove(&id);
@@ -231,7 +233,7 @@ impl Peer {
                 Envelope::Err { id, .. } => {
                     self.pending_subs.lock().await.remove(&id);
                     let body = envelope
-                        .error_body()
+                        .into_error_body()
                         .unwrap_or_else(|| ErrorBody::new(error::INTERNAL, ""));
                     self.resolve(id, Err(body)).await;
                 }
@@ -264,9 +266,9 @@ impl Peer {
                             self.send(&Envelope::Ok { id, value: json!({ "sub": sub }) }).await;
                             let peer = self.clone();
                             let task = tokio::spawn(async move {
-                                let mut seq = 0;
+                                let mut seq = 0u64;
                                 while let Some(EventItem { data, gap }) = events.recv().await {
-                                    seq += 1;
+                                    seq = seq.saturating_add(1);
                                     if !peer.send(&Envelope::Ev { sub, seq, data, gap }).await {
                                         return;
                                     }

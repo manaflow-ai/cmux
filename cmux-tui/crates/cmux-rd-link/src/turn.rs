@@ -314,32 +314,53 @@ impl TurnClient {
         true
     }
 
-    /// One payload for `peer` through the relay: a ChannelData message once
-    /// the channel is bound, a Send indication before. `None` before the
-    /// allocation exists, after it ended, or when the payload is too large.
-    pub fn send(&mut self, peer: SocketAddr, payload: &[u8], now_us: u64) -> Option<Vec<u8>> {
+    /// Encodes one payload for `peer` into `out` (clearing `out` first):
+    /// ChannelData once bound (zero heap allocations when `out` has capacity),
+    /// or a Send indication before. Returns `false` if not allocated or too large.
+    pub(crate) fn send_into(
+        &mut self,
+        peer: SocketAddr,
+        payload: &[u8],
+        now_us: u64,
+        out: &mut Vec<u8>,
+    ) -> bool {
+        out.clear();
         if !matches!(self.state, State::Allocated { .. }) || payload.len() > MAX_DATA {
-            return None;
+            return false;
         }
         if !self.channels.contains_key(&peer) {
             self.add_peer(peer, now_us);
         }
         if let Some(channel) = self.channels.get(&peer).filter(|c| c.bound) {
-            let length = u16::try_from(payload.len()).ok()?;
-            let mut packet = Vec::with_capacity(4 + payload.len());
-            packet.extend_from_slice(&channel.number.to_be_bytes());
-            packet.extend_from_slice(&length.to_be_bytes());
-            packet.extend_from_slice(payload);
-            return Some(packet);
+            let Ok(length) = u16::try_from(payload.len()) else { return false };
+            out.reserve(payload.len().saturating_add(4));
+            out.extend_from_slice(&channel.number.to_be_bytes());
+            out.extend_from_slice(&length.to_be_bytes());
+            out.extend_from_slice(payload);
+            return true;
         }
         if !self.permissions.contains_key(&peer.ip()) {
-            return None;
+            return false;
         }
         let tx = self.next_tx();
         let mut message = Builder::new(SEND_INDICATION, tx);
         message.address(ATTR_XOR_PEER_ADDRESS, peer);
         message.attribute(ATTR_DATA, payload);
-        message.finish(None)
+        match message.finish(None) {
+            Some(packet) => {
+                out.extend_from_slice(&packet);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// One payload for `peer` through the relay: a ChannelData message once
+    /// the channel is bound, a Send indication before. `None` before the
+    /// allocation exists, after it ended, or when the payload is too large.
+    pub fn send(&mut self, peer: SocketAddr, payload: &[u8], now_us: u64) -> Option<Vec<u8>> {
+        let mut out = Vec::with_capacity(payload.len().saturating_add(4));
+        self.send_into(peer, payload, now_us, &mut out).then_some(out)
     }
 
     /// Ends the allocation (a Refresh with lifetime 0, sent once).
@@ -509,23 +530,27 @@ impl TurnClient {
             }
         }
         if matches!(self.state, State::Allocated { .. }) {
-            let permissions: Vec<IpAddr> = self
-                .permissions
-                .iter()
-                .filter(|(_, p)| !p.in_flight && p.due_us <= now_us)
-                .map(|(ip, _)| *ip)
-                .collect();
-            for ip in permissions {
-                self.request(Purpose::Permission(ip), 0, now_us);
+            if self.permissions.values().any(|p| !p.in_flight && p.due_us <= now_us) {
+                let permissions: Vec<IpAddr> = self
+                    .permissions
+                    .iter()
+                    .filter(|(_, p)| !p.in_flight && p.due_us <= now_us)
+                    .map(|(ip, _)| *ip)
+                    .collect();
+                for ip in permissions {
+                    self.request(Purpose::Permission(ip), 0, now_us);
+                }
             }
-            let channels: Vec<(SocketAddr, u16)> = self
-                .channels
-                .iter()
-                .filter(|(_, c)| !c.in_flight && c.due_us <= now_us)
-                .map(|(peer, c)| (*peer, c.number))
-                .collect();
-            for (peer, number) in channels {
-                self.request(Purpose::Bind { peer, number }, 0, now_us);
+            if self.channels.values().any(|c| !c.in_flight && c.due_us <= now_us) {
+                let channels: Vec<(SocketAddr, u16)> = self
+                    .channels
+                    .iter()
+                    .filter(|(_, c)| !c.in_flight && c.due_us <= now_us)
+                    .map(|(peer, c)| (*peer, c.number))
+                    .collect();
+                for (peer, number) in channels {
+                    self.request(Purpose::Bind { peer, number }, 0, now_us);
+                }
             }
         }
         std::mem::take(&mut self.outbox)
@@ -756,8 +781,10 @@ impl Builder {
     }
 
     fn address(&mut self, kind: u16, addr: SocketAddr) {
-        let value = encode_address(addr, self.tx());
-        self.attribute(kind, &value);
+        let (buf, len) = encode_address(addr, self.tx());
+        if let Some(slice) = buf.get(..len) {
+            self.attribute(kind, slice);
+        }
     }
 
     fn set_length(&mut self, extra: usize) -> bool {
@@ -877,18 +904,30 @@ impl<'a> Message<'a> {
     }
 }
 
-fn encode_address(addr: SocketAddr, tx: &[u8]) -> Vec<u8> {
+fn encode_address(addr: SocketAddr, tx: &[u8]) -> ([u8; 20], usize) {
     let [c0, c1, ..] = MAGIC_COOKIE;
-    let port = addr.port() ^ u16::from_be_bytes([c0, c1]);
+    let [p0, p1] = (addr.port() ^ u16::from_be_bytes([c0, c1])).to_be_bytes();
     let mask = MAGIC_COOKIE.iter().chain(tx.iter());
-    let (family, octets): (u8, Vec<u8>) = match addr.ip() {
-        IpAddr::V4(ip) => (FAMILY_V4, ip.octets().iter().zip(mask).map(|(a, m)| a ^ m).collect()),
-        IpAddr::V6(ip) => (FAMILY_V6, ip.octets().iter().zip(mask).map(|(a, m)| a ^ m).collect()),
-    };
-    let mut value = vec![0, family];
-    value.extend_from_slice(&port.to_be_bytes());
-    value.extend_from_slice(&octets);
-    value
+    match addr.ip() {
+        IpAddr::V4(ip) => {
+            let mut out = [0, FAMILY_V4, p0, p1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            if let Some(dst) = out.get_mut(4..8) {
+                for (slot, (a, m)) in dst.iter_mut().zip(ip.octets().iter().zip(mask)) {
+                    *slot = a ^ m;
+                }
+            }
+            (out, 8)
+        }
+        IpAddr::V6(ip) => {
+            let mut out = [0, FAMILY_V6, p0, p1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            if let Some(dst) = out.get_mut(4..20) {
+                for (slot, (a, m)) in dst.iter_mut().zip(ip.octets().iter().zip(mask)) {
+                    *slot = a ^ m;
+                }
+            }
+            (out, 20)
+        }
+    }
 }
 
 fn decode_address(value: &[u8], tx: &TransactionId) -> Option<SocketAddr> {

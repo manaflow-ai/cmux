@@ -61,14 +61,23 @@ impl std::error::Error for HubError {}
 
 /// The string a device signs: `"<METHOD>\n<path+query>\n<ts>\n<hex sha256 of body or empty>"`.
 pub fn signing_string(method: &str, target: &str, ts: u64, body: Option<&[u8]>) -> String {
-    let digest = body
-        .map(|b| crate::hex(ring::digest::digest(&ring::digest::SHA256, b).as_ref()))
-        .unwrap_or_default();
-    format!("{method}\n{target}\n{ts}\n{digest}")
+    use std::fmt::Write as _;
+    let extra = if body.is_some() { 64 } else { 0 };
+    let mut out = String::with_capacity(
+        method.len().saturating_add(target.len()).saturating_add(24).saturating_add(extra),
+    );
+    let _ = write!(out, "{method}\n{target}\n{ts}\n");
+    if let Some(b) = body {
+        let digest = ring::digest::digest(&ring::digest::SHA256, b);
+        crate::push_hex(&mut out, digest.as_ref());
+    }
+    out
 }
 
 pub fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// How the hub client renews the account session when it is about to end.
@@ -222,7 +231,8 @@ impl Hub {
         let session =
             answer["session"].as_str().ok_or("no session in the hub's answer")?.to_owned();
         let user = answer["userId"].as_str().ok_or("no userId in the hub's answer")?.to_owned();
-        let expires = answer["expiresAt"].as_u64().unwrap_or(now_ms() + 30 * 60 * 1000);
+        let expires =
+            answer["expiresAt"].as_u64().unwrap_or_else(|| now_ms().saturating_add(30 * 60 * 1000));
         *self.user_id.lock().unwrap_or_else(|e| e.into_inner()) = Some(user.clone());
         *self.session.lock().unwrap_or_else(|e| e.into_inner()) = Some((session, expires));
         Ok(user)
@@ -259,7 +269,8 @@ impl Hub {
         };
         let session =
             answer["session"].as_str().ok_or("no session in the hub's answer")?.to_owned();
-        let expires = answer["expiresAt"].as_u64().unwrap_or(now_ms() + 30 * 60 * 1000);
+        let expires =
+            answer["expiresAt"].as_u64().unwrap_or_else(|| now_ms().saturating_add(30 * 60 * 1000));
         Ok((session, expires))
     }
 
@@ -267,7 +278,7 @@ impl Hub {
     pub fn session(&self) -> Res<String> {
         let mut slot = self.session.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((token, expires)) = slot.as_ref()
-            && *expires > now_ms() + RENEW_BEFORE_MS
+            && *expires > now_ms().saturating_add(RENEW_BEFORE_MS)
         {
             return Ok(token.clone());
         }

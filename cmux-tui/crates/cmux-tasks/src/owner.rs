@@ -70,13 +70,21 @@ fn env_var(name: &str) -> Option<String> {
 pub fn person_from(env: impl Fn(&str) -> Option<String>) -> Principal {
     let person =
         env("CMUX_TASKS_USER").filter(|u| is_valid_id(u, prefix::USER)).unwrap_or_else(|| {
-            let name: String = env("USER")
-                .unwrap_or_else(|| "me".to_owned())
-                .to_ascii_lowercase()
-                .chars()
-                .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-                .collect();
-            format!("{}{}", prefix::USER, if name.is_empty() { "me".to_owned() } else { name })
+            let raw = env("USER");
+            let src = raw.as_deref().unwrap_or("me");
+            let mut out =
+                String::with_capacity(prefix::USER.len().saturating_add(src.len().max(2)));
+            out.push_str(prefix::USER);
+            let start_len = out.len();
+            for b in src.bytes() {
+                if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' {
+                    out.push(char::from(b.to_ascii_lowercase()));
+                }
+            }
+            if out.len() == start_len {
+                out.push_str("me");
+            }
+            out
         });
     Principal::user(person)
 }
@@ -111,16 +119,21 @@ pub fn local_actor() -> Principal {
 
 /// Mint a time-ordered public id: `<prefix><ms base36><8 random base36>`.
 pub fn mint(prefix: &str) -> String {
-    const ALPHABET: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    const ALPHABET: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
     let mut ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64);
-    let mut time = Vec::new();
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    // u64::MAX in base36 is 13 digits; write in reverse into a stack buffer.
+    let mut time_buf = [b'0'; 13];
+    let mut time_start = time_buf.len();
     while ms > 0 {
-        time.push(ALPHABET[(ms % 36) as usize]);
+        let digit = (ms % 36) as usize;
         ms /= 36;
+        time_start = time_start.saturating_sub(1);
+        if let Some(slot) = time_buf.get_mut(time_start) {
+            *slot = ALPHABET.get(digit).copied().unwrap_or(b'0');
+        }
     }
-    time.reverse();
     let mut random = [0u8; 8];
     if getrandom::fill(&mut random).is_err() {
         // Never all zeros: two mints in one millisecond would derive the
@@ -128,8 +141,22 @@ pub fn mint(prefix: &str) -> String {
         // nanoseconds keep each mint distinct.
         random = fallback_random();
     }
-    let tail: String = random.iter().map(|b| ALPHABET[usize::from(*b) % 36] as char).collect();
-    format!("{prefix}{}{tail}", String::from_utf8_lossy(&time))
+    let mut tail_buf = [b'0'; 8];
+    for (slot, &b) in tail_buf.iter_mut().zip(&random) {
+        *slot = ALPHABET.get(usize::from(b) % 36).copied().unwrap_or(b'0');
+    }
+    let time_slice = time_buf.get(time_start..).unwrap_or_default();
+    let mut out = String::with_capacity(
+        prefix.len().saturating_add(time_slice.len()).saturating_add(tail_buf.len()),
+    );
+    out.push_str(prefix);
+    if let Ok(s) = std::str::from_utf8(time_slice) {
+        out.push_str(s);
+    }
+    if let Ok(s) = std::str::from_utf8(&tail_buf) {
+        out.push_str(s);
+    }
+    out
 }
 
 /// Eight bytes unique per call in this process (and, through the pid and
@@ -139,7 +166,7 @@ fn fallback_random() -> [u8; 8] {
     let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.subsec_nanos() as u64);
+        .map_or(0, |d| u64::from(d.subsec_nanos()));
     // splitmix64 of the three, so neighbors differ in every digit.
     let mut x =
         n.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (u64::from(std::process::id()) << 32) ^ nanos;

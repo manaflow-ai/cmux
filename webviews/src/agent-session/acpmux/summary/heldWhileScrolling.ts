@@ -12,7 +12,8 @@
 // only re-arms the one settle timer; the flag notifies its readers twice per gesture (on and off),
 // never per event, so a scroll renders nothing more than before. The timer stops when the scroll
 // settles (`HOLD_SETTLE_MS` without a reader scroll) or when the page clears it (`releaseReaderScroll`).
-import { useRef, useSyncExternalStore } from "react";
+import { useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { ScrollPacing } from "../pacing";
 
 /// How long after the reader's last scroll the card takes what changed: the pane's own measure of a
@@ -33,7 +34,9 @@ const browserClock: Clock = {
 export class ReaderScroll {
   private scrolling = false;
   private settle: unknown;
+  private stopVisibility: (() => void) | undefined;
   private readonly listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
 
   constructor(
     private readonly clock: Clock = browserClock,
@@ -42,15 +45,27 @@ export class ReaderScroll {
 
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   };
 
   readonly read = () => this.scrolling;
 
   /// A scroll the reader made (wheel, trackpad, keys, scrollbar drag).
   scrolled(): void {
+    if (isPageHidden()) {
+      this.release();
+      return;
+    }
     if (this.settle !== undefined) this.clock.clearTimer(this.settle);
     this.settle = this.clock.setTimer(this.release, this.settleMs);
+    if (!this.stopVisibility) {
+      this.stopVisibility = onPageVisibilityChange((hidden) => {
+        if (hidden) this.release();
+      });
+    }
     if (this.scrolling) return;
     this.scrolling = true;
     this.notify();
@@ -60,13 +75,29 @@ export class ReaderScroll {
   readonly release = () => {
     if (this.settle !== undefined) this.clock.clearTimer(this.settle);
     this.settle = undefined;
+    this.stopVisibility?.();
+    this.stopVisibility = undefined;
     if (!this.scrolling) return;
     this.scrolling = false;
     this.notify();
   };
 
   private notify() {
-    for (const listener of this.listeners) listener();
+    const size = this.listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    let snapshot = this.listenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...this.listeners];
+      this.listenersSnapshot = snapshot;
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (this.listeners.has(listener)) listener();
+    }
   }
 }
 
@@ -77,9 +108,30 @@ export const releaseReaderScroll = () => readerScroll.release();
 
 /// `value` as it stood when the reader started scrolling, until the scroll settles; `value` itself
 /// otherwise. A change of `key` (another chat) takes the new value at once.
+class HeldScrollValue<T> {
+  value: T;
+  key: unknown;
+
+  constructor(value: T, key: unknown) {
+    this.value = value;
+    this.key = key;
+  }
+
+  commit(value: T, key: unknown, scrolling: boolean): void {
+    if (!scrolling || !Object.is(this.key, key)) {
+      this.value = value;
+      this.key = key;
+    }
+  }
+}
+
+const NOT_SCROLLING = () => false;
+
 export function useHeldWhileScrolling<T>(value: T, key: unknown, flag: ReaderScroll = readerScroll): T {
-  const scrolling = useSyncExternalStore(flag.subscribe, flag.read, () => false);
-  const held = useRef<{ value: T; key: unknown }>({ value, key });
-  if (!scrolling || held.current.key !== key) held.current = { value, key };
-  return held.current.value;
+  const scrolling = useSyncExternalStore(flag.subscribe, flag.read, NOT_SCROLLING);
+  const [held] = useState(() => new HeldScrollValue(value, key));
+  useLayoutEffect(() => {
+    held.commit(value, key, scrolling);
+  }, [held, value, key, scrolling]);
+  return !scrolling || !Object.is(held.key, key) ? value : held.value;
 }

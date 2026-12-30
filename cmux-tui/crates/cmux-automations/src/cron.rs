@@ -39,12 +39,22 @@ impl CronExpr {
             "@yearly" | "@annually" => "0 0 1 1 *",
             other => other,
         };
-        let fields: Vec<&str> = expanded.split_whitespace().collect();
-        let &[minute, hour, day, month, weekday] = fields.as_slice() else {
-            return Err(format!(
-                "cron \"{text}\" needs 5 fields (minute hour day month weekday), not {}",
-                fields.len()
-            ));
+        let mut fields = expanded.split_whitespace();
+        let (minute, hour, day, month, weekday) = match (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        ) {
+            (Some(m), Some(h), Some(d), Some(mo), Some(w), None) => (m, h, d, mo, w),
+            (f1, f2, f3, f4, f5, f6) => {
+                let count = [f1, f2, f3, f4, f5, f6].into_iter().flatten().count() + fields.count();
+                return Err(format!(
+                    "cron \"{text}\" needs 5 fields (minute hour day month weekday), not {count}"
+                ));
+            }
         };
         let minutes = field(minute, 0, 59, &[], "minute")?;
         let hours = field(hour, 0, 23, &[], "hour")?;
@@ -84,38 +94,64 @@ impl CronExpr {
     /// fall-back hour fires at its first occurrence only.
     pub fn next_after(&self, t: i64, zone: Zone) -> Option<i64> {
         let start = zone.civil(t);
-        for offset in 0..SEARCH_DAYS {
-            // Day arithmetic through the C library, which carries overflow.
-            let noon =
-                zone.timestamp(start.year, start.month as i64, start.day as i64 + offset, 12, 0);
-            let day = zone.civil(noon);
-            if self.months & (1 << day.month) == 0 || !self.day_matches(day.day, day.weekday) {
+        let mut year = start.year;
+        let mut month = start.month;
+        let mut day = start.day;
+        let mut weekday = start.weekday;
+        let mut offset = 0i64;
+        while offset < SEARCH_DAYS {
+            let dim = crate::clock::days_in_month(year, month);
+            if self.months & (1 << month) == 0 {
+                let skip = i64::from(dim - day + 1);
+                offset += skip;
+                weekday = ((i64::from(weekday) + skip) % 7) as u32;
+                day = 1;
+                month += 1;
+                if month > 12 {
+                    month = 1;
+                    year += 1;
+                }
                 continue;
             }
-            let first_hour = if offset == 0 { start.hour.saturating_sub(1) } else { 0 };
-            for hour in first_hour..24 {
-                if self.hours & (1 << hour) == 0 {
-                    continue;
-                }
-                let (y, m, d) = (day.year, day.month as i64, day.day as i64);
-                if offset == 0 && zone.timestamp(y, m, d, hour as i64, 59) <= t {
-                    continue;
-                }
-                let first_minute = if offset == 0 && hour == start.hour { start.minute } else { 0 };
-                for minute in first_minute..60u32 {
-                    if self.minutes & (1 << minute) == 0 {
+            if self.day_matches(day, weekday) {
+                let first_hour = if offset == 0 { start.hour.saturating_sub(1) } else { 0 };
+                let mut h_mask = self.hours & (!0u32 << first_hour);
+                while h_mask != 0 {
+                    let hour = h_mask.trailing_zeros();
+                    h_mask &= h_mask - 1;
+                    if hour >= 24 {
+                        break;
+                    }
+                    let (m_i, d_i, h_i) = (i64::from(month), i64::from(day), i64::from(hour));
+                    if offset == 0 && zone.timestamp(year, m_i, d_i, h_i, 59) <= t {
                         continue;
                     }
-                    let fire = zone.timestamp(
-                        day.year,
-                        day.month as i64,
-                        day.day as i64,
-                        hour as i64,
-                        minute as i64,
-                    );
-                    if fire > t {
-                        return Some(fire);
+                    let first_minute =
+                        if offset == 0 && hour == start.hour { start.minute } else { 0 };
+                    let mut m_mask = self.minutes & (!0u64 << first_minute);
+                    while m_mask != 0 {
+                        let minute = m_mask.trailing_zeros();
+                        m_mask &= m_mask - 1;
+                        if minute >= 60 {
+                            break;
+                        }
+                        let fire = zone.timestamp(year, m_i, d_i, h_i, i64::from(minute));
+                        if fire > t {
+                            return Some(fire);
+                        }
                     }
+                }
+            }
+            offset += 1;
+            weekday = if weekday == 6 { 0 } else { weekday + 1 };
+            if day < dim {
+                day += 1;
+            } else {
+                day = 1;
+                month += 1;
+                if month > 12 {
+                    month = 1;
+                    year += 1;
                 }
             }
         }
@@ -164,10 +200,9 @@ fn value(text: &str, names: &[&str], base: u32) -> Result<u32, String> {
     if let Ok(v) = text.parse::<u32>() {
         return Ok(v);
     }
-    let lower = text.to_ascii_lowercase();
     names
         .iter()
-        .position(|n| *n == lower)
+        .position(|n| text.eq_ignore_ascii_case(n))
         .map(|i| i as u32 + base)
         .ok_or_else(|| format!("cron value \"{text}\" is not a number or a name"))
 }

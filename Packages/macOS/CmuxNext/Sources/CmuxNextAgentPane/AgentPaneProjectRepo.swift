@@ -180,8 +180,53 @@ nonisolated struct AgentPaneProjectRepoReader: Sendable {
         return name.isEmpty ? nil : name
     }
 
+    private static let coreSectionUTF8: [UInt8] = Array("[core]".utf8)
+    private static let bareTrueUTF8: [UInt8] = Array("bare=true".utf8)
+    private static let originSectionUTF8: [UInt8] = Array("[remote\"origin\"]".utf8)
+
+    @inline(__always)
+    private static func asciiMatchesIgnoring(_ base: UnsafePointer<UInt8>, _ start: Int, _ end: Int,
+                                             skipTab: Bool, expected: [UInt8]) -> Bool {
+        var m = 0
+        let targetCount = expected.count
+        for i in start..<end {
+            let b = base[i]
+            if b == 0x20 || (skipTab && b == 0x09) { continue }
+            if m == targetCount { return false }
+            let low = (b >= 0x41 && b <= 0x5A) ? (b &+ 32) : b
+            if low != expected[m] { return false }
+            m += 1
+        }
+        return m == targetCount
+    }
+
     /// Whether a Git config says `bare = true` in its `[core]` section.
     static func isBare(_ config: String) -> Bool {
+        var config = config
+        let fast: Bool? = config.withUTF8 { bytes -> Bool? in
+            guard let base = bytes.baseAddress else { return false }
+            let n = bytes.count
+            for k in 0..<n where base[k] >= 0x80 { return nil }
+            var inCore = false
+            var i = 0
+            while i < n {
+                while i < n && (base[i] >= 0x0A && base[i] <= 0x0D) { i += 1 }
+                if i >= n { break }
+                let lineStart = i
+                while i < n && (base[i] < 0x0A || base[i] > 0x0D) { i += 1 }
+                var s = lineStart, e = i
+                while s < e && (base[s] == 0x20 || base[s] == 0x09) { s += 1 }
+                while e > s && (base[e - 1] == 0x20 || base[e - 1] == 0x09) { e -= 1 }
+                if s == e { continue }
+                if base[s] == 0x5B { // '['
+                    inCore = asciiMatchesIgnoring(base, s, e, skipTab: false, expected: coreSectionUTF8)
+                    continue
+                }
+                if inCore && asciiMatchesIgnoring(base, s, e, skipTab: true, expected: bareTrueUTF8) { return true }
+            }
+            return false
+        }
+        if let fast { return fast }
         var inCore = false
         for raw in config.split(whereSeparator: \.isNewline) {
             let line = raw.trimmingCharacters(in: .whitespaces).lowercased()
@@ -196,6 +241,41 @@ nonisolated struct AgentPaneProjectRepoReader: Sendable {
 
     /// The `url` of `[remote "origin"]` in a Git config.
     static func origin(_ config: String) -> String? {
+        var config = config
+        let fast: String?? = config.withUTF8 { bytes -> String?? in
+            guard let base = bytes.baseAddress else { return .some(nil) }
+            let n = bytes.count
+            for k in 0..<n where base[k] >= 0x80 { return nil }
+            var inOrigin = false
+            var i = 0
+            while i < n {
+                while i < n && (base[i] >= 0x0A && base[i] <= 0x0D) { i += 1 }
+                if i >= n { break }
+                let lineStart = i
+                while i < n && (base[i] < 0x0A || base[i] > 0x0D) { i += 1 }
+                var s = lineStart, e = i
+                while s < e && (base[s] == 0x20 || base[s] == 0x09) { s += 1 }
+                while e > s && (base[e - 1] == 0x20 || base[e - 1] == 0x09) { e -= 1 }
+                if s == e { continue }
+                if base[s] == 0x5B { // '['
+                    inOrigin = asciiMatchesIgnoring(base, s, e, skipTab: false, expected: originSectionUTF8)
+                    continue
+                }
+                guard inOrigin else { continue }
+                var eq = s
+                while eq < e && base[eq] != 0x3D { eq += 1 }
+                if eq == e { continue }
+                var ke = eq
+                while ke > s && (base[ke - 1] == 0x20 || base[ke - 1] == 0x09) { ke -= 1 }
+                guard ke - s == 3,
+                      (base[s] | 0x20) == 0x75, (base[s + 1] | 0x20) == 0x72, (base[s + 2] | 0x20) == 0x6C else { continue }
+                var vs = eq + 1
+                while vs < e && (base[vs] == 0x20 || base[vs] == 0x09) { vs += 1 }
+                return .some(String(decoding: UnsafeBufferPointer(start: base + vs, count: e - vs), as: UTF8.self))
+            }
+            return .some(nil)
+        }
+        if let fast { return fast }
         var inOrigin = false
         for raw in config.split(whereSeparator: \.isNewline) {
             let line = raw.trimmingCharacters(in: .whitespaces)

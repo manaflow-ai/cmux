@@ -1,5 +1,6 @@
 [package]
 name = "cmux-link"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -20,14 +21,6 @@ default = ["full"]
 stamp = ["dep:serde", "dep:serde_json"]
 full = ["stamp", "dep:base64", "dep:ring", "dep:sha2"]
 
-[[test]]
-name = "key_holder_processes"
-required-features = ["full"]
-
-[[test]]
-name = "receiver_root"
-required-features = ["full"]
-
 [dependencies]
 cmux-process.workspace = true
 serde = { workspace = true, optional = true }
@@ -44,3 +37,12 @@ cmux-unix-socket.workspace = true
 
 [dev-dependencies]
 cmux-unix-socket = { workspace = true, features = ["test-support"] }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[[test]]
+name = "receiver_root"
+path = "tests/receiver_root.rs"
+required-features = ["full"]

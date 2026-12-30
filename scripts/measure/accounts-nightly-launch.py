@@ -37,18 +37,26 @@ DOWNLOAD_TRIES = 4  # one 600 s try lost a 253 MB DMG at 166 MB on a slow runner
 
 
 def download(url, dest, tries=DOWNLOAD_TRIES, attempt=None):
-    """Fetch URL into DEST, resuming the partial file on each later try (curl -C -), so a slow link finishes
-    instead of starting over; only the last try's failure is raised."""
+    """Fetch URL into DEST (reusing the host NIGHTLY DMG cache for versioned DMGs), resuming the partial file
+    on each later try (curl -C -); only the last try's failure is raised."""
     attempt = attempt or (lambda argv: run(argv, timeout=620))
-    for left in range(tries - 1, -1, -1):
-        try:
-            attempt(["curl", "-fsSL", "-C", "-", "--max-time", "600", "-o", str(dest), url])
-            return
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-            if not left:
-                raise
-            print(f"download: {Path(dest).name} has {Path(dest).stat().st_size if Path(dest).exists() else 0}"
-                  f" bytes, resuming ({left} tries left)", file=sys.stderr)
+
+    def _fetch(fetch_url, target):
+        for left in range(tries - 1, -1, -1):
+            try:
+                attempt(["curl", "-fsSL", "-C", "-", "--max-time", "600", "-o", str(target), fetch_url])
+                return
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                if not left:
+                    raise
+                print(f"download: {Path(target).name} has {Path(target).stat().st_size if Path(target).exists() else 0}"
+                      f" bytes, resuming ({left} tries left)", file=sys.stderr)
+
+    helper = Path(__file__).resolve().parent / "nightly_dmg_cache.py"
+    if helper.is_file():
+        module("nightly_dmg_cache", helper).download_cached_dmg(url, Path(dest), fetch=_fetch, log_prefix="accounts-nightly")
+        return
+    _fetch(url, Path(dest))
 
 
 def pick_feed(xml, requested_build="", requested_url=""):
@@ -81,13 +89,32 @@ def probe_command(app, pid, socket, evidence, cu_host=None, phase=None):
                 ["--cu-host", cu_host] if cu_host else []) + (["--phase", phase] if phase else [])
 
 
-def launch_app(app, values, env, cli_env):
-    """Open APP with VALUES in its environment and return (the open -W helper, the app's own pid) once its private
-    socket names this exact bundle, within 90 seconds."""
+def launch_values(socket: str, state: Path, config: Path, credentials: Path | None = None) -> dict[str, str]:
+    """Private-instance launch env; CMUX_DISABLE_AUTO_UPDATE keeps Sparkle from updating/quitting mid-probe."""
+    values = {"CMUX_NEXT_SOCKET_PATH": socket, "CMUX_NEXT_STATE_ROOT": str(state),
+              "CMUX_NEXT_CONFIG_FILE": str(config), "CMUX_NEXT_ALLOW_SECOND_INSTANCE": "1",
+              "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_DISABLE_AUTO_UPDATE": "1",
+              "CMUX_DEV_AUTH_PROFILE": "agent"}
+    if credentials is not None:
+        values["CMUX_AUTH_CREDENTIALS_FILE"] = str(credentials)
+    return values
+
+
+SELF_UPDATE_OFF_ARGS = ("-SUEnableAutomaticChecks", "NO", "-SUAutomaticallyUpdate", "NO")
+
+
+def launch_command(app, values):
+    """`/usr/bin/open` command for the private NIGHTLY instance with Sparkle/auto-update suppressed."""
     command = ["/usr/bin/open", "-W", "-g", "-n"]
     for key, value in values.items():
         command += ["--env", f"{key}={value}"]
-    command += [str(app), "--args", "--cloud-backend", "prod"]
+    return command + [str(app), "--args", "--cloud-backend", "prod", *SELF_UPDATE_OFF_ARGS]
+
+
+def launch_app(app, values, env, cli_env):
+    """Open APP with VALUES in its environment and return (the open -W helper, the app's own pid) once its private
+    socket names this exact bundle, within 90 seconds."""
+    command = launch_command(app, values)
     launcher = subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     cli = str(app / "Contents/Resources/bin/cmux")
     deadline = time.monotonic() + 90
@@ -104,6 +131,30 @@ def launch_app(app, values, env, cli_env):
             return launcher, identity["pid"]
         time.sleep(1)
     return launcher, None
+
+
+def detach_mount(mount: Path, attempts: int = 5, base_delay: float = 0.5, runner=subprocess.run, sleeper=time.sleep) -> bool:
+    """Detach a mounted DMG with backoff and a final -force fallback.
+
+    macOS Spotlight/MDS or fseventsd can transiently hold a freshly mounted DMG
+    busy right after ``ditto`` finishes, causing ``hdiutil detach`` to exit 16
+    (Resource busy) even though our process has already closed every handle.
+    """
+    last_rc = 0
+    for idx in range(attempts):
+        cmd = ["hdiutil", "detach", str(mount)]
+        if idx == attempts - 1:
+            cmd = ["hdiutil", "detach", "-force", str(mount)]
+        try:
+            proc = runner(cmd, capture_output=True, timeout=30)
+            last_rc = proc.returncode
+        except (OSError, subprocess.TimeoutExpired):
+            last_rc = 1
+        if last_rc == 0:
+            return True
+        if idx + 1 < attempts:
+            sleeper(base_delay * (2 ** idx))
+    return False
 
 
 def main():
@@ -144,7 +195,8 @@ def main():
             raise RuntimeError("expected exactly one app in the NIGHTLY DMG")
         app = (work / "cmux NIGHTLY.app").resolve()
         run(["ditto", str(apps[0]), str(app)], timeout=300)
-        run(["hdiutil", "detach", str(mount)], stdout=subprocess.DEVNULL)
+        if not detach_mount(mount):
+            raise RuntimeError(f"hdiutil detach failed for {mount}")
         mounted = False
         (work / "nightly.dmg").unlink()
         with (app / "Contents/Info.plist").open("rb") as handle:
@@ -172,11 +224,7 @@ def main():
         config.write_text("{}\n")
         env = module("app_launch_env", ROOT / "scripts/cmux-next/app_launch_env.py").launch_env(os.environ)
         env = {k: v for k, v in env.items() if not k.startswith(("CMUX_UITEST_", "CMUX_DOGFOOD_", "CMUX_GITHUB_TEST_", "CMUX_AUTH_"))}
-        values = {"CMUX_NEXT_SOCKET_PATH": socket, "CMUX_NEXT_STATE_ROOT": str(state),
-                  "CMUX_NEXT_CONFIG_FILE": str(config), "CMUX_NEXT_ALLOW_SECOND_INSTANCE": "1",
-                  "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_DEV_AUTH_PROFILE": "agent"}
-        if not sign_in_flow:
-            values["CMUX_AUTH_CREDENTIALS_FILE"] = str(credentials)
+        values = launch_values(socket, state, config, None if sign_in_flow else credentials)
         cli_env = {**env, **values, "CMUX_SOCKET_PATH": socket}
         launcher, owned_pid = launch_app(app, values, env, cli_env)
         if owned_pid is None:
@@ -244,8 +292,7 @@ def main():
                     launcher.terminate()  # Only our open -W helper; retain app files when app exit is unknown.
         if mounted:
             try:
-                detached = subprocess.run(["hdiutil", "detach", str(work / "mount")], capture_output=True, timeout=30)
-                mounted = detached.returncode != 0
+                mounted = not detach_mount(work / "mount")
                 cleanup_ok &= not mounted
             except (OSError, subprocess.TimeoutExpired):
                 cleanup_ok = False

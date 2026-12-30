@@ -8,9 +8,8 @@
 //! - A report that says it landed or fixed something without the range and
 //!   the proof gets the host's proof follow-up, and no Chief turn.
 //! - A silent subagent is continued by rule before the Chief hears of it.
-#![allow(dead_code)]
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

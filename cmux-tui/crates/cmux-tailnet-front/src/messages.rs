@@ -9,8 +9,10 @@
 //!   of failing the whole stream.
 //!
 //! The tests below hold an old reader's shape and a newer writer's shape and check both ways.
+use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::de::{self, IgnoredAny, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::placement::{Applied, Placement};
 
@@ -26,35 +28,186 @@ fn version() -> u32 {
 }
 
 /// One placement update, as JSON: `{"kind":"moved","v":1,"workspace":"alpha","placement":{...}}`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PlacementMessage {
     /// A workspace now runs at `placement` (first placement, or a full replace).
-    Set {
-        #[serde(default = "version")]
-        v: u32,
-        workspace: String,
-        placement: Placement,
-    },
+    Set { v: u32, workspace: String, placement: Placement },
     /// A workspace moved to `placement`. Open connections keep their old target; new ones go to
     /// the new one. With `from_generation`, the move applies only over that generation.
     Moved {
-        #[serde(default = "version")]
         v: u32,
         workspace: String,
         placement: Placement,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         from_generation: Option<u64>,
     },
     /// A workspace has no placement any more (stopped or deleted).
-    Removed {
-        #[serde(default = "version")]
-        v: u32,
-        workspace: String,
-    },
+    Removed { v: u32, workspace: String },
     /// A kind this build does not know (a newer writer's). Ignored.
-    #[serde(other)]
     Unknown,
+}
+
+impl<'de> Deserialize<'de> for PlacementMessage {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum KindTag {
+            Set,
+            Moved,
+            Removed,
+            Unknown,
+        }
+
+        impl<'de> Deserialize<'de> for KindTag {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                struct KindVisitor;
+
+                impl Visitor<'_> for KindVisitor {
+                    type Value = KindTag;
+
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        f.write_str("a placement message kind string")
+                    }
+
+                    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                        Ok(match v {
+                            "set" => KindTag::Set,
+                            "moved" => KindTag::Moved,
+                            "removed" => KindTag::Removed,
+                            _ => KindTag::Unknown,
+                        })
+                    }
+                }
+
+                deserializer.deserialize_str(KindVisitor)
+            }
+        }
+
+        enum Field {
+            Kind,
+            V,
+            Workspace,
+            Placement,
+            FromGeneration,
+            Ignore,
+        }
+
+        impl<'de> Deserialize<'de> for Field {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                struct FieldVisitor;
+
+                impl Visitor<'_> for FieldVisitor {
+                    type Value = Field;
+
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        f.write_str("a placement message field name")
+                    }
+
+                    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                        Ok(match v {
+                            "kind" => Field::Kind,
+                            "v" => Field::V,
+                            "workspace" => Field::Workspace,
+                            "placement" => Field::Placement,
+                            "from_generation" => Field::FromGeneration,
+                            _ => Field::Ignore,
+                        })
+                    }
+                }
+
+                deserializer.deserialize_identifier(FieldVisitor)
+            }
+        }
+
+        struct MessageVisitor;
+
+        impl<'de> Visitor<'de> for MessageVisitor {
+            type Value = PlacementMessage;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a PlacementMessage JSON object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut kind: Option<KindTag> = None;
+                let mut v: Option<u32> = None;
+                let mut workspace: Option<String> = None;
+                let mut placement: Option<Placement> = None;
+                let mut from_generation: Option<Option<u64>> = None;
+
+                while let Some(field) = map.next_key::<Field>()? {
+                    if kind == Some(KindTag::Unknown) {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                        continue;
+                    }
+                    match field {
+                        Field::Kind => {
+                            if kind.is_some() {
+                                return Err(de::Error::duplicate_field("kind"));
+                            }
+                            kind = Some(map.next_value::<KindTag>()?);
+                        }
+                        Field::V => {
+                            if v.is_some() {
+                                return Err(de::Error::duplicate_field("v"));
+                            }
+                            v = Some(map.next_value::<u32>()?);
+                        }
+                        Field::Workspace => {
+                            if workspace.is_some() {
+                                return Err(de::Error::duplicate_field("workspace"));
+                            }
+                            workspace = Some(map.next_value::<String>()?);
+                        }
+                        Field::Placement => {
+                            if placement.is_some() {
+                                return Err(de::Error::duplicate_field("placement"));
+                            }
+                            placement = Some(map.next_value::<Placement>()?);
+                        }
+                        Field::FromGeneration => {
+                            if from_generation.is_some() {
+                                return Err(de::Error::duplicate_field("from_generation"));
+                            }
+                            from_generation = Some(map.next_value::<Option<u64>>()?);
+                        }
+                        Field::Ignore => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+
+                let Some(kind) = kind else {
+                    return Err(de::Error::missing_field("kind"));
+                };
+                match kind {
+                    KindTag::Set => Ok(PlacementMessage::Set {
+                        v: v.unwrap_or_else(version),
+                        workspace: workspace
+                            .ok_or_else(|| de::Error::missing_field("workspace"))?,
+                        placement: placement
+                            .ok_or_else(|| de::Error::missing_field("placement"))?,
+                    }),
+                    KindTag::Moved => Ok(PlacementMessage::Moved {
+                        v: v.unwrap_or_else(version),
+                        workspace: workspace
+                            .ok_or_else(|| de::Error::missing_field("workspace"))?,
+                        placement: placement
+                            .ok_or_else(|| de::Error::missing_field("placement"))?,
+                        from_generation: from_generation.flatten(),
+                    }),
+                    KindTag::Removed => Ok(PlacementMessage::Removed {
+                        v: v.unwrap_or_else(version),
+                        workspace: workspace
+                            .ok_or_else(|| de::Error::missing_field("workspace"))?,
+                    }),
+                    KindTag::Unknown => Ok(PlacementMessage::Unknown),
+                }
+            }
+        }
+
+        deserializer.deserialize_map(MessageVisitor)
+    }
 }
 
 impl PlacementMessage {

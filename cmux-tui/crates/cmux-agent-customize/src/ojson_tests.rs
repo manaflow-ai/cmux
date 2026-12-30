@@ -37,3 +37,15 @@ fn set_keeps_position_and_remove_drops() {
     let mut holder = Json::parse(r#"{"s":"text"}"#).unwrap();
     assert!(holder.object_at("s").is_none(), "a string member is never replaced");
 }
+
+#[test]
+fn write_json_str_matches_serde_json_for_all_control_chars_and_utf8() {
+    let mut sample = String::new();
+    for b in 0u8..=0x7f {
+        sample.push(b as char);
+    }
+    sample.push_str("héllo 日本語 🚀 \"quoted\" \\backslash\\");
+    let mut out = String::new();
+    write_json_str(&mut out, &sample);
+    assert_eq!(out, serde_json::to_string(&sample).unwrap());
+}

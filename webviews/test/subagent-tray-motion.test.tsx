@@ -533,8 +533,69 @@ describe("subagent tray motion edges", () => {
     await act(async () => root.unmount());
     expect(reduceListeners.size).toBe(page);
   });
-});
 
+  test("consecutive exits keep the next leaving row in place instead of swapping behind its neighbor", async () => {
+    const finishes: Array<() => void> = [];
+    proto.animate = () => {
+      const anim: { cancel(): void; onfinish: (() => void) | null } = {
+        cancel() {},
+        onfinish: null,
+      };
+      finishes.push(() => anim.onfinish?.());
+      return anim;
+    };
+    const shown = { current: "chat-a" as string | undefined };
+    const { root } = mount();
+    const alpha = item("Alpha");
+    const bravo = item("Bravo");
+    const charlie = item("Charlie");
+    const knownNames = ["Alpha", "Bravo", "Charlie"];
+    const rowOrder = () =>
+      [...host.querySelectorAll<HTMLElement>(".acpmux-running-tray li")].map((li) => {
+        const raw = li.textContent ?? "";
+        const name = knownNames.find((n) => raw.includes(n)) ?? raw.trim();
+        return { name, leaving: li.hasAttribute("data-leaving") };
+      });
+
+    await draw(root, shown, [alpha, bravo, charlie], false);
+    const initial = rowOrder().map((r) => r.name);
+    expect(initial.length).toBe(3);
+    const byName = new Map([
+      ["Alpha", alpha],
+      ["Bravo", bravo],
+      ["Charlie", charlie],
+    ]);
+    const [first, second, third] = initial;
+
+    // Remove the first row: it stays at index 0 while folding out.
+    finishes.length = 0;
+    await draw(root, shown, [byName.get(second!)!, byName.get(third!)!], false);
+    expect(rowOrder()).toEqual([
+      { name: first!, leaving: true },
+      { name: second!, leaving: false },
+      { name: third!, leaving: false },
+    ]);
+
+    // Finish the first row's fold so gone() unmounts it.
+    await act(async () => {
+      for (const finish of finishes.splice(0)) finish();
+    });
+    expect(rowOrder()).toEqual([
+      { name: second!, leaving: false },
+      { name: third!, leaving: false },
+    ]);
+
+    // Now remove the second row: it must stay at index 0 ahead of the third row, never swapping behind it.
+    await draw(root, shown, [byName.get(third!)!], false);
+    expect(rowOrder()).toEqual([
+      { name: second!, leaving: true },
+      { name: third!, leaving: false },
+    ]);
+
+    await act(async () => root.unmount());
+    motion(false);
+  });
+});
 afterAll(async () => {
   await teardownDom(saved, { scope });
 });

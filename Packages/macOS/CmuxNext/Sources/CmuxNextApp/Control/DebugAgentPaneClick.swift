@@ -57,12 +57,12 @@ enum DebugAgentPaneClick {
             // The click's instant: the release, which fires the page's click, not the press's DevTools round trip before it.
             let pressed = await view.debugPress(x: x, y: y, beforeRelease: willDeliver)
             let page = (try? await view.callPageScript(report)) as? String
-            let pageObject = page.flatMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any] }
+            let pageValue = if let page { await JSONValue.parseOffMain(page) } else { nil as JSONValue? }
             return .object([
                 "pane": .string(pane), "clicked": .bool(pressed), "tag": (found["tag"] as? String).map(JSONValue.string) ?? .null,
                 "x": .number(x), "y": .number(y), "delivered": .string("devtools"),
                 "gesture_available": .bool(view.model.transport.gestures.debugState.available),
-                "page_events": .array(((pageObject?["events"] as? [String]) ?? []).map(JSONValue.string)),
+                "page_events": .array((pageValue?["events"]?.arrayValue?.compactMap(\.stringValue) ?? []).map(JSONValue.string)),
             ])
         }
         guard let webView = view.debugPageWebView, let window = webView.window else {
@@ -107,17 +107,17 @@ enum DebugAgentPaneClick {
             delivered = "view"
         }
         let page = (try? await view.callPageScript(report)) as? String
-        let pageObject = page.flatMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any] }
+        let pageValue = if let page { await JSONValue.parseOffMain(page) } else { nil as JSONValue? }
         return .object([
             "pane": .string(pane), "clicked": .bool(true), "tag": (found["tag"] as? String).map(JSONValue.string) ?? .null,
             "window_x": .number(Double(point.x)), "window_y": .number(Double(point.y)), "delivered": .string(delivered),
             "gesture_available": .bool(view.model.transport.gestures.debugState.available),
             "hit": hit.map { .string(String(describing: type(of: $0))) } ?? .null,
             "hit_in_page": .bool(hit?.isDescendant(of: webView) == true),
-            "page_events": .array(((pageObject?["events"] as? [String]) ?? []).map(JSONValue.string)),
-            "page_buttons": .array(((pageObject?["buttons"] as? [String]) ?? []).map(JSONValue.string)),
-            "page_visibility": (pageObject?["visibility"] as? String).map(JSONValue.string) ?? .null,
-            "page_focus": (pageObject?["focus"] as? Bool).map(JSONValue.bool) ?? .null,
+            "page_events": .array((pageValue?["events"]?.arrayValue?.compactMap(\.stringValue) ?? []).map(JSONValue.string)),
+            "page_buttons": .array((pageValue?["buttons"]?.arrayValue?.compactMap(\.stringValue) ?? []).map(JSONValue.string)),
+            "page_visibility": (pageValue?["visibility"]?.stringValue).map(JSONValue.string) ?? .null,
+            "page_focus": (pageValue?["focus"]?.boolValue).map(JSONValue.bool) ?? .null,
         ])
     }
 

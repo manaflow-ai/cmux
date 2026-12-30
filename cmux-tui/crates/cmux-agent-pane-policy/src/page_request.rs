@@ -291,7 +291,8 @@ fn decode(method: &str, p: &Params) -> Option<Option<Value>> {
                         "maxMovePx": px,
                         "element": p.text("element").unwrap_or("other"),
                         // Swift `Int(min(shifts, 1_000_000))`: toward zero.
-                        "shifts": shifts.min(1_000_000.0).trunc() as i64,
+                        "shifts": crate::canonical::f64_trunc_to_i64(shifts.min(1_000_000.0))
+                            .unwrap_or(1_000_000),
                     }),
                 )),
                 _ => None,
@@ -444,7 +445,8 @@ fn decode(method: &str, p: &Params) -> Option<Option<Value>> {
         "cloud.preview.open" => {
             let port = p.get("port").filter(|v| v.is_number()).and_then(Value::as_f64);
             port.filter(|v| p.only(&["port"]) && v.fract() == 0.0 && (1.0..=65535.0).contains(v))
-                .map(|v| case("openCloudPreview", json!({"port": v as i64})))
+                .and_then(crate::canonical::f64_trunc_to_i64)
+                .map(|v| case("openCloudPreview", json!({"port": v})))
         }
         "editors.list" => bare("editorsList"),
         "quick.dismiss" => bare("quickDismiss"),

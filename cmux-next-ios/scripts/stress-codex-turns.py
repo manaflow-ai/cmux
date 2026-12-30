@@ -4,7 +4,7 @@
 The turns are the Rust mock Codex (`cmux-mock-codex`) run through acpmux's Codex bridge and
 wrapped as acpmux journals them; the mock crate's `acpmux_records` test writes them:
 
-    CMUX_MOCK_CODEX_WRITE_TURNS=/tmp/turns.json cargo test -p cmux-mock-codex --test acpmux_records
+    CMUX_MOCK_CODEX_WRITE_TURNS=/tmp/turns.json cargo test -p cmux-mock-codex --test it_bridge -- acpmux_records::
     cmux-next-ios/scripts/stress-codex-turns.py /tmp/turns.json
 
 The phone's stress peer (`StressCodexMac`) replays them over acpmux's protocol. The file is a

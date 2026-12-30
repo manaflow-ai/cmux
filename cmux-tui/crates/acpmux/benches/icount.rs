@@ -11,6 +11,8 @@
 //! - `chat_frame`: the chat pane's client core (`acpmux-client`, as `AcpmuxChatRowsHost`
 //!   drives it) taking v2 chat delta frames (a settled row and an open row's text each) to
 //!   its changes, after the chat's window.
+//! - `chat_frame_unknown_op`: the same frames, each led by an op of a kind the client does not
+//!   know, as a daemon one release ahead sends them: the cost of passing over it.
 //! - `jsonrpc_round`: one JSON-RPC `session/update` (an agent's text chunk, ~2 KB) parsed and
 //!   serialized again.
 //! - `session_list`: a whole `session/list` with tools of 25 live idle chats in a git checkout
@@ -37,11 +39,12 @@ use std::process::{Command, ExitCode};
 use acpmux_client::Client;
 use acpmux_client::chat::ChatSubRequest;
 use acpmux_client::wire::{
-    ChatOp, ChatWindow, Frame, FrameKind, HelloReply, Limits, QueueHead, RawJson,
+    ChatDelta, ChatOp, ChatWindow, Frame, FrameKind, HelloReply, Limits, QueueHead, RawJson,
 };
 use serde_json::{Value, json};
 
-const CASES: [&str; 4] = ["mcp_connect", "chat_frame", "jsonrpc_round", "session_list"];
+const CASES: [&str; 5] =
+    ["mcp_connect", "chat_frame", "chat_frame_unknown_op", "jsonrpc_round", "session_list"];
 
 /// Repeats of each case in the measured run: enough that one run's fixed costs vanish.
 const MCP_CONNECTS: usize = 20;
@@ -64,8 +67,8 @@ fn run_case(name: &str) -> Result<usize, String> {
         "mcp_connect" => Ok(icount_measured(&mut || {
             (0..MCP_CONNECTS).map(|_| acpmux::icount::mcp_connect()).sum()
         })),
-        "chat_frame" => {
-            let (mut client, frames) = chat_setup();
+        "chat_frame" | "chat_frame_unknown_op" => {
+            let (mut client, frames) = chat_setup(name == "chat_frame_unknown_op");
             Ok(icount_measured(&mut || chat_frames(&mut client, &frames)))
         }
         "jsonrpc_round" => {
@@ -91,8 +94,8 @@ fn row(id: u64) -> RawJson {
 }
 
 /// A ready client subscribed to chat `c1` with its first window (rows 1..=100) taken, and the
-/// encoded delta frames the measured run feeds it.
-fn chat_setup() -> (Client<Value>, Vec<Vec<u8>>) {
+/// encoded delta frames the measured run feeds it, each led by an unknown op when `unknown_op`.
+fn chat_setup(unknown_op: bool) -> (Client<Value>, Vec<Vec<u8>>) {
     let mut client = Client::<Value>::connected_v2();
     let hello = Frame::json(FrameKind::Hello, &HelloReply::new("d", Limits::default()))
         .expect("hello")
@@ -132,21 +135,23 @@ fn chat_setup() -> (Client<Value>, Vec<Vec<u8>>) {
         .map(|step| {
             let seq = 101 + step;
             let ops = vec![
-                // Keep an unknown sequenced op in the replay: clients must advance past it
-                // while retaining the known row and text changes.
-                json!({"op":"future", "seq": seq - 1}),
-                serde_json::to_value(ChatOp::Text {
-                    seq: seq - 1,
-                    row_id: seq,
-                    text: text.clone(),
-                })
-                .expect("text op json"),
-                serde_json::to_value(ChatOp::Row { seq, row: row(seq), body_len: None })
-                    .expect("row op json"),
+                ChatOp::Text { seq: seq - 1, row_id: seq, text: text.clone() },
+                ChatOp::Row { seq, row: row(seq), body_len: None },
             ];
+            if !unknown_op {
+                return Frame::json(
+                    FrameKind::Delta,
+                    &ChatDelta { sid: "c".into(), replay: None, ops },
+                )
+                .expect("delta")
+                .encode();
+            }
+            let mut with_unknown = vec![json!({"op":"future", "seq": seq - 1})];
+            with_unknown
+                .extend(ops.iter().map(|op| serde_json::to_value(op).expect("chat op json")));
             Frame::new(
                 FrameKind::Delta,
-                serde_json::to_vec(&json!({"sid":"c", "ops": ops})).expect("delta json"),
+                serde_json::to_vec(&json!({"sid":"c", "ops": with_unknown})).expect("delta json"),
             )
             .expect("delta")
             .encode()

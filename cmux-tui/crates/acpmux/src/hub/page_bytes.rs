@@ -1,76 +1,30 @@
 //! What a record adds to a page's JSON, counted without writing it (`paging.rs`).
 
 use crate::store::EventRecord;
-use serde_json::Value;
+use acpmux_rpc::json_bytes::u64_decimal_len;
+pub(crate) use acpmux_rpc::json_bytes::{ByteCounter, json_bytes, serialized_bytes, string_bytes};
 
-pub(super) struct ByteCounter(pub(super) usize);
-
-impl std::io::Write for ByteCounter {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0 = self.0.saturating_add(buf.len());
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
+/// Fixed literal bytes of `{"seq":,"at":,"dir":,"kind":,"msg":}` (without values).
+const ENVELOPE_FIXED_BYTES: usize = 36;
+/// Fixed literal bytes of `,"hostSeq":` when `host_seq` is `Some(_)`.
+const HOST_SEQ_KEY_BYTES: usize = 11;
 
 /// About what a record adds to a page's JSON: the record as written, escapes and all, plus the
-/// `sessionId` the page adds. Its envelope goes through a zero-allocation counting writer, its
+/// `sessionId` the page adds. Computes the envelope length directly in O(1) arithmetic and its
 /// `msg` through [`json_bytes`]: written out only to be counted, a page's records were most of
 /// its read after the log's own parse (2026-12-18: a long Codex chat read back whole, 578 of
 /// 3,206 samples in this count's escaping).
 pub(super) fn record_bytes(rec: &EventRecord) -> usize {
-    let envelope = EventRecord {
-        seq: rec.seq,
-        at: rec.at,
-        dir: rec.dir.clone(),
-        kind: rec.kind.clone(),
-        msg: Value::Null,
-        host_seq: rec.host_seq,
-    };
-    let mut counter = ByteCounter(0);
-    let len = if serde_json::to_writer(&mut counter, &envelope).is_ok() { counter.0 } else { 0 };
-    // `null` stands where the `msg` goes.
-    len.saturating_sub(4).saturating_add(json_bytes(&rec.msg)).saturating_add(120)
-}
-
-/// The bytes of `value` as `serde_json` writes it compactly, counted without writing it.
-fn json_bytes(value: &Value) -> usize {
-    match value {
-        Value::Null => 4,
-        Value::Bool(true) => 4,
-        Value::Bool(false) => 5,
-        Value::Number(n) => {
-            let mut counter = ByteCounter(0);
-            if serde_json::to_writer(&mut counter, n).is_ok() { counter.0 } else { 0 }
-        }
-        Value::String(s) => string_bytes(s),
-        Value::Array(items) => {
-            let inner = items.iter().fold(0usize, |sum, item| sum.saturating_add(json_bytes(item)));
-            items.len().saturating_sub(1).saturating_add(2).saturating_add(inner)
-        }
-        Value::Object(map) => {
-            let inner = map.iter().fold(0usize, |sum, (k, v)| {
-                sum.saturating_add(string_bytes(k)).saturating_add(1).saturating_add(json_bytes(v))
-            });
-            map.len().saturating_sub(1).saturating_add(2).saturating_add(inner)
-        }
-    }
-}
-
-/// A JSON string's bytes as `serde_json` escapes it: `"` and `\` and the short control escapes
-/// (`\b \f \n \r \t`) take two bytes, every other control byte six (`\u00XX`), the rest one.
-fn string_bytes(s: &str) -> usize {
-    let extra = s.as_bytes().iter().fold(0usize, |sum, &b| {
-        sum.saturating_add(match b {
-            b'"' | b'\\' | 0x08 | 0x0c | b'\n' | b'\r' | b'\t' => 1,
-            0..=0x1f => 5,
-            _ => 0,
-        })
-    });
-    s.len().saturating_add(2).saturating_add(extra)
+    let host_seq_bytes =
+        rec.host_seq.map_or(0, |h| HOST_SEQ_KEY_BYTES.saturating_add(u64_decimal_len(h)));
+    ENVELOPE_FIXED_BYTES
+        .saturating_add(u64_decimal_len(rec.seq))
+        .saturating_add(u64_decimal_len(rec.at))
+        .saturating_add(string_bytes(&rec.dir))
+        .saturating_add(string_bytes(&rec.kind))
+        .saturating_add(json_bytes(&rec.msg))
+        .saturating_add(host_seq_bytes)
+        .saturating_add(120)
 }
 
 #[cfg(all(test, acpmux_tests_hub))]
@@ -102,7 +56,10 @@ mod tests {
             assert_eq!(record_bytes(&rec), serde_json::to_string(&rec).unwrap().len() + 120);
         }
         for value in [json!(null), json!(""), json!([]), json!({}), json!(text), msg.clone()] {
-            assert_eq!(json_bytes(&value), serde_json::to_string(&value).unwrap().len(), "{value}");
+            let expected = serde_json::to_string(&value).map_or(0, |s| s.len());
+            assert_eq!(json_bytes(&value), expected, "{value}");
+            assert_eq!(serialized_bytes(&value).ok(), Some(expected), "{value}");
         }
+        assert_eq!(string_bytes(text), serde_json::to_string(text).map_or(0, |s| s.len()));
     }
 }

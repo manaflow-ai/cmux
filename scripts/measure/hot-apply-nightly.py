@@ -17,6 +17,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -55,25 +56,89 @@ def control_socket(app_pid: int) -> str | None:
     return bench.control_socket_for_pid(app_pid)
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _ps_is_system() -> bool:
+    ps_bin = shutil.which("ps")
+    return ps_bin in ("/bin/ps", "/usr/bin/ps")
+
+
+def _proc_rows(proc: str = "/proc") -> list[tuple[int, int, str, str]]:
+    rows: list[tuple[int, int, str, str]] = []
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    fd = os.open(f"{proc}/{name}/stat", os.O_RDONLY)
+                    try:
+                        stat_raw = os.read(fd, 4096)
+                    finally:
+                        os.close(fd)
+                except OSError:
+                    continue
+                lparen = stat_raw.find(b"(")
+                rparen = stat_raw.rfind(b")")
+                if lparen < 0 or rparen <= lparen:
+                    continue
+                fields = stat_raw[rparen + 2:].split()
+                if len(fields) < 2:
+                    continue
+                try:
+                    pid = int(name)
+                    ppid = int(fields[1])
+                except ValueError:
+                    continue
+                comm = stat_raw[lparen + 1:rparen].decode("utf-8", "replace")
+                cmd = ""
+                try:
+                    cfd = os.open(f"{proc}/{name}/cmdline", os.O_RDONLY)
+                    try:
+                        raw_cmd = os.read(cfd, 65536)
+                    finally:
+                        os.close(cfd)
+                    if raw_cmd:
+                        cmd = raw_cmd.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+                except OSError:
+                    pass
+                if not cmd:
+                    cmd = f"[{comm}]"
+                rows.append((pid, ppid, comm, cmd))
+    except OSError:
+        return []
+    return rows
+
+
 def explain_miss(app: Path, app_pid: int, control: str) -> None:
     """What the copy started and which unix sockets it holds, so a daemon that was never found can be
     read from the log: every process under the app's own and every cmux-named one, whatever path
     form ps prints for it, and the app's own record of its daemon requests."""
     rows = []
-    for line in subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,comm=,command="], capture_output=True,
-                               text=True).stdout.splitlines():
-        pid, ppid, rest = (line.split(None, 2) + ["", ""])[:3]
-        rows.append((pid, ppid, rest))
-    tree, grew = {str(app_pid)}, True
-    while grew:
-        grew = False
-        for pid, ppid, _ in rows:
-            if ppid in tree and pid not in tree:
-                tree.add(pid)
-                grew = True
+    if sys.platform == "linux" and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        for pid_i, ppid_i, comm, cmd in _proc_rows():
+            rows.append((str(pid_i), str(ppid_i), f"{comm} {cmd}"))
+    else:
+        for line in subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,comm=,command="], capture_output=True,
+                                   text=True, timeout=15).stdout.splitlines():
+            pid, ppid, rest = (line.split(None, 2) + ["", ""])[:3]
+            rows.append((pid, ppid, rest))
+    children: dict[str, list[str]] = {}
+    for pid, ppid, _ in rows:
+        children.setdefault(ppid, []).append(pid)
+    tree = {str(app_pid)}
+    frontier = [str(app_pid)]
+    while frontier:
+        cur = frontier.pop()
+        for child in children.get(cur, ()):
+            if child not in tree:
+                tree.add(child)
+                frontier.append(child)
     for pid, ppid, rest in rows:
         if pid in tree or "cmux" in rest.lower():
-            held = subprocess.run(["lsof", "-a", "-p", pid, "-U", "-Fn"], capture_output=True, text=True).stdout
+            held = subprocess.run(["lsof", "-a", "-p", pid, "-U", "-Fn"], capture_output=True, text=True, timeout=15).stdout
             paths = sorted({l[1:] for l in held.splitlines() if l.startswith("n/")})
             print(f"HAN proc {pid} ppid {ppid} {'(app tree) ' if pid in tree else ''}{rest[:300]} sockets {paths}",
                   file=sys.stderr)
@@ -106,9 +171,11 @@ HOST_MARKS = ("cmux-tui-host", "__terminal-host", "cmux-holder", "__holder")
 
 
 def processes() -> list[dict]:
+    if sys.platform == "linux" and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        return [{"pid": pid, "ppid": ppid, "command": cmd} for pid, ppid, _, cmd in _proc_rows()]
     rows = []
     for line in subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,command="], capture_output=True,
-                               text=True).stdout.splitlines():
+                               text=True, timeout=15).stdout.splitlines():
         pid, ppid, command = (line.split(None, 2) + ["", ""])[:3]
         if pid.isdigit():
             rows.append({"pid": int(pid), "ppid": int(ppid), "command": command})

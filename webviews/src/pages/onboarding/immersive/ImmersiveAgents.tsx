@@ -1,4 +1,5 @@
 import { useEffect, useMemo, type MouseEvent } from "react";
+import { intl } from "../../../ui/intl";
 import type { Strings } from "../../shared/i18n";
 import type { PageClient } from "../../shared/pageClient";
 import { AgentsStep } from "../AgentsStep";
@@ -57,35 +58,35 @@ function statusRank(row: AgentRow): number {
 }
 
 function curateAgents(agents: AgentRow[]): AgentRow[] {
-  const allIds = new Set(agents.map((a) => a.id.toLowerCase()));
+  const allIds = new Set<string>();
+  for (let i = 0; i < agents.length; i += 1) allIds.add(agents[i]!.id.toLowerCase());
   const seen = new Set<string>();
-  const filtered = agents.filter((agent) => {
+  const ranked: { row: AgentRow; ready: number; prio: number }[] = [];
+  for (let i = 0; i < agents.length; i += 1) {
+    const agent = agents[i]!;
     const id = agent.id.toLowerCase();
-    if (HIDDEN_AGENT_IDS.has(id)) return false;
-    if (id.endsWith("-acp") || id.endsWith("-app-server") || id.endsWith("-v2")) return false;
+    if (HIDDEN_AGENT_IDS.has(id)) continue;
+    if (id.endsWith("-acp") || id.endsWith("-app-server") || id.endsWith("-v2")) continue;
     const dash = id.indexOf("-");
-    if (dash > 0 && allIds.has(id.slice(0, dash))) return false;
-    if (seen.has(id)) return false;
+    if (dash > 0 && allIds.has(id.slice(0, dash))) continue;
+    if (seen.has(id)) continue;
     seen.add(id);
-    return true;
-  });
-
-  return filtered
-    .map((agent) => ({
-      ...agent,
-      name: AGENT_DISPLAY_NAMES[agent.id.toLowerCase()] ?? agent.name,
-    }))
-    .sort((a, b) => {
-      // 1. Ready / Connected first, then Installed, then Available to install
-      const aReady = statusRank(a);
-      const bReady = statusRank(b);
-      if (aReady !== bReady) return aReady - bReady;
-      // 2. Priority agents (Claude Code, Codex, ...)
-      const aPrio = AGENT_PRIORITY[a.id.toLowerCase()] ?? 50;
-      const bPrio = AGENT_PRIORITY[b.id.toLowerCase()] ?? 50;
-      if (aPrio !== bPrio) return aPrio - bPrio;
-      return a.name.localeCompare(b.name);
-    });
+    const displayName = Object.prototype.hasOwnProperty.call(AGENT_DISPLAY_NAMES, id)
+      ? AGENT_DISPLAY_NAMES[id]!
+      : agent.name;
+    const row = displayName === agent.name ? agent : { ...agent, name: displayName };
+    const prio = Object.prototype.hasOwnProperty.call(AGENT_PRIORITY, id) ? AGENT_PRIORITY[id]! : 50;
+    ranked.push({ row, ready: statusRank(row), prio });
+  }
+  if (ranked.length > 1) {
+    const collator = intl.Collator();
+    // 1. Ready / Connected first, then Installed, then Available to install
+    // 2. Priority agents (Claude Code, Codex, ...)
+    ranked.sort((a, b) => a.ready - b.ready || a.prio - b.prio || collator.compare(a.row.name, b.row.name));
+  }
+  const out: AgentRow[] = [];
+  for (let i = 0; i < ranked.length; i += 1) out.push(ranked[i]!.row);
+  return out;
 }
 
 // A live web reload can still be paired with the previous native payload.

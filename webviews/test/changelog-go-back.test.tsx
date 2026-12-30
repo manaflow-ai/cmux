@@ -153,3 +153,92 @@ test("other builds list inherits composer scroller attributes and full-row click
   expect(olderRow.disabled).toBe(true);
   await act(async () => root.unmount());
 });
+
+test("failed builds load shows failure instead of caching empty, and reopening retries cleanly", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { GoBack } = await import("../src/pages/changelog/GoBack");
+  let attempts = 0;
+  const loadedBuilds = [
+    {
+      build: "90",
+      version: "1.0.0-nightly.90",
+      date: "2026-11-10",
+      installed: false,
+      kept: true,
+      switchable: true,
+      pulled: false,
+      titles: ["Previous kept build"],
+    },
+  ];
+  const actions = {
+    openChangelog: () => undefined,
+    goBack: () => Promise.resolve(null),
+    builds: () => {
+      attempts += 1;
+      if (attempts === 1) return Promise.reject(new Error("offline"));
+      return Promise.resolve(loadedBuilds);
+    },
+  };
+  const root = createRoot(host);
+  await act(async () => root.render(<GoBack goBack={goBack} strings={strings} actions={actions} />));
+
+  const toggle = () => host.querySelector<HTMLButtonElement>(".wn-goback-more")!;
+  // First open fails: failure item is rendered, not a stuck empty list.
+  await act(async () => toggle().click());
+  await act(async () => {});
+  expect(attempts).toBe(1);
+  expect(host.querySelector(".wn-goback-failure")?.textContent).toBe("updates.goBack.failed");
+
+  // Closing and reopening retries actions.builds() and renders the loaded row.
+  await act(async () => toggle().click());
+  await act(async () => toggle().click());
+  await act(async () => {});
+  expect(attempts).toBe(2);
+  expect(host.querySelectorAll(".wn-goback-build").length).toBe(1);
+  expect(host.querySelector(".wn-goback-failure")).toBeNull();
+  await act(async () => root.unmount());
+});
+
+test("synchronous throw in goBack recovers buttons and GoBackHeaderLink deduplicates in-flight clicks", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { GoBack, GoBackHeaderLink } = await import("../src/pages/changelog/GoBack");
+  let calls = 0;
+  let resolveHeader!: (value: string | null) => void;
+  const syncThrowActions = {
+    openChangelog: () => undefined,
+    goBack: () => {
+      throw new Error("sync boom");
+    },
+  };
+  const root = createRoot(host);
+  await act(async () => root.render(<GoBack goBack={goBack} strings={strings} actions={syncThrowActions} />));
+  const entry = () => host.querySelector<HTMLButtonElement>(".wn-goback-entry")!;
+  await act(async () => entry().click());
+  await act(async () => {});
+  expect(entry().disabled).toBe(false);
+  expect(host.querySelector(".wn-goback-failure")?.textContent).toBe("updates.goBack.failed");
+
+  const headerActions = {
+    openChangelog: () => undefined,
+    goBack: () => {
+      calls += 1;
+      return new Promise<string | null>((resolve) => {
+        resolveHeader = resolve;
+      });
+    },
+  };
+  await act(async () => root.render(<GoBackHeaderLink goBack={goBack} strings={strings} actions={headerActions} />));
+  const link = () => host.querySelector<HTMLButtonElement>(".wn-goback-headlink")!;
+  await act(async () => {
+    link().click();
+    link().click();
+  });
+  expect(calls).toBe(1);
+  expect(link().disabled).toBe(true);
+  await act(async () => {
+    resolveHeader(null);
+    await Promise.resolve();
+  });
+  expect(link().disabled).toBe(false);
+  await act(async () => root.unmount());
+});

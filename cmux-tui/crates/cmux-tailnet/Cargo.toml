@@ -1,5 +1,6 @@
 [package]
 name = "cmux-tailnet"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
@@ -32,9 +33,6 @@ reqwest = { version = "0.13", default-features = false, features = ["blocking", 
 libc = { version = "0.2", optional = true }
 
 [[test]]
-name = "accept_partial_record"
-required-features = ["node"]
-
-[[test]]
-name = "close_on_exec"
+name = "it"
+path = "tests/it/main.rs"
 required-features = ["node"]

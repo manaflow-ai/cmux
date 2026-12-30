@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 const WIDTH: usize = 6;
 const BASE: u64 = 36;
-const SPACE: u64 = BASE.pow(WIDTH as u32);
+const SPACE: u64 = BASE.pow(6);
 
 /// Stable six-character per-session IDs derived from the numeric object
 /// IDs. Collisions in the six-character space probe forward until a free
@@ -11,18 +11,23 @@ pub fn assign_short_ids(ids: impl IntoIterator<Item = u64>) -> HashMap<u64, Stri
     let mut ids = ids.into_iter().collect::<Vec<_>>();
     ids.sort_unstable();
     ids.dedup();
-    let mut out = HashMap::new();
-    let mut used = HashSet::new();
+    let mut out = HashMap::with_capacity(ids.len());
+    if ids.last().is_none_or(|&max| max < SPACE) {
+        for id in ids {
+            out.insert(id, encode_base36(id));
+        }
+        return out;
+    }
+    let mut used = HashSet::with_capacity(ids.len());
     for id in ids {
         let mut n = id % SPACE;
-        loop {
-            let candidate = encode_base36(n);
-            if used.insert(candidate.clone()) {
-                out.insert(id, candidate);
-                break;
+        while !used.insert(n) {
+            n = n.saturating_add(1);
+            if n == SPACE {
+                n = 0;
             }
-            n = (n + 1) % SPACE;
         }
+        out.insert(id, encode_base36(n));
     }
     out
 }
@@ -35,14 +40,16 @@ pub fn short_id_without_set(id: u64) -> Option<String> {
     (id < SPACE).then(|| encode_base36(id))
 }
 
+const BASE36_DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+
 fn encode_base36(mut n: u64) -> String {
     let mut chars = [b'0'; WIDTH];
     for slot in chars.iter_mut().rev() {
-        let digit = (n % BASE) as u8;
-        *slot = if digit < 10 { b'0' + digit } else { b'a' + digit - 10 };
+        let idx = usize::try_from(n % BASE).unwrap_or(0);
+        *slot = BASE36_DIGITS.get(idx).copied().unwrap_or(b'0');
         n /= BASE;
     }
-    String::from_utf8(chars.to_vec()).expect("base36 output is ascii")
+    std::str::from_utf8(&chars).unwrap_or_default().to_owned()
 }
 
 #[cfg(test)]

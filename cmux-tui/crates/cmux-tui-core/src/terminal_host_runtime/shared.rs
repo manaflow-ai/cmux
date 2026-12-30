@@ -17,7 +17,7 @@ pub(crate) mod host_start;
 pub(crate) mod host_state;
 pub(crate) mod metric_commits;
 pub(crate) mod program_status_codec;
-pub(crate) mod pty_replies;
+pub(crate) use cmux_tui_runtime::terminal_host_shared::pty_replies;
 pub(crate) mod record_mirror;
 pub(crate) mod records;
 pub(crate) mod renderer_grant;

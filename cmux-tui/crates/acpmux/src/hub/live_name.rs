@@ -67,7 +67,7 @@ impl Hub {
                                 }
                             }
                         };
-                        if tokio::time::timeout(TURN_WAIT, ended).await == Ok(false) {
+                        if crate::timeout(TURN_WAIT, ended).await == Ok(false) {
                             return;
                         }
                     }

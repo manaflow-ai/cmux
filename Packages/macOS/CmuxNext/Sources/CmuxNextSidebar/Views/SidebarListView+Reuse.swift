@@ -40,10 +40,7 @@ extension SidebarListViewComponents {
         // passing it through RowMotion.run's stop set; leaving its additive spring active would
         // keep the hidden row in the next layout's motion probe and on a later dequeue.
         SidebarDragSpring.stop([view])
-        if view.key == hoveredKey {
-            hoveredKey = nil
-            view.clearHoverImmediately()
-        }
+        if view.key == hoveredKey { clearHovered(view) }
     }
     /// A close owns only the lifetime it started in; a calm reload can already have reused its view.
     func finishLeaving(_ view: SidebarRowView, generation: Int) {

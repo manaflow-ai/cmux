@@ -7,7 +7,8 @@
 //!   and parents never cycle (`nesting`);
 //! - the workspaces of one tree (a top-level group and everything under
 //!   it) are of one machine, and a machine section holds only its machine's
-//!   workspaces and groups (`cross_machine`);
+//!   groups, and other machines' workspaces only loose and only while it is
+//!   not a remote group ([`takes_workspace`], `cross_machine`);
 //! - an app section holds no items (`provider_owned`).
 //!
 //! [`touched`] checks only what an op list can have broken: the rows it
@@ -18,6 +19,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::doc::Doc;
+use super::machine_rows::takes_workspace;
 use super::model::*;
 use super::order_key;
 use super::reduce::{Changes, validate_section_numbers, validate_span, validate_title};
@@ -38,8 +40,10 @@ pub(crate) fn touched(
                     }
                 }
                 Some(section) => {
-                    let kind_changed = old.as_ref().is_none_or(|old| old.kind != section.kind);
-                    if kind_changed && doc.section_item_count(id) > 0 {
+                    let takes_changed = old.as_ref().is_none_or(|old| {
+                        old.kind != section.kind || old.host_group != section.host_group
+                    });
+                    if takes_changed && doc.section_item_count(id) > 0 {
                         for item in doc.section_items(id) {
                             check_item(doc, item)?;
                         }
@@ -169,9 +173,7 @@ fn check_item(doc: &Doc, item: &Item) -> Result<(), Refusal> {
         if doc.ref_count(reference) > 1 {
             return Err(Refusal::DuplicateRef);
         }
-        if let Some(machine) = section.kind.machine()
-            && machine != reference.session_id
-        {
+        if !takes_workspace(section, item.parent.as_deref(), &reference.session_id) {
             return Err(Refusal::CrossMachine);
         }
     }
@@ -264,7 +266,7 @@ pub fn fit_title(title: &str) -> String {
 /// row cannot refuse every later op: titles are cut, numbers out of range
 /// are cleared, bad order keys are respread, and rows that cannot be kept
 /// (a duplicate id or ref, an unknown section, an item in an app section, a
-/// workspace in another machine's section) are dropped. A dropped
+/// workspace where [`takes_workspace`] refuses it) are dropped. A dropped
 /// workspace is unplaced, and adoption puts it back into its machine
 /// section. Returns whether anything changed.
 pub fn repair(doc: &mut Doc) -> bool {
@@ -315,6 +317,7 @@ pub fn repair(doc: &mut Doc) -> bool {
     }
     let kinds: HashMap<String, SectionKind> =
         sections.iter().map(|s| (s.id.clone(), s.kind.clone())).collect();
+    let by_id: HashMap<&str, &Section> = sections.iter().map(|s| (s.id.as_str(), s)).collect();
     let mut refs: HashSet<(String, String)> = HashSet::new();
     items.retain(|item| {
         let Some(kind) = kinds.get(&item.section) else { return false };
@@ -323,8 +326,9 @@ pub fn repair(doc: &mut Doc) -> bool {
         }
         match item.body.workspace() {
             Some(reference) => {
-                kind.machine().is_none_or(|machine| machine == reference.session_id)
-                    && refs.insert((reference.session_id.clone(), reference.workspace_id.clone()))
+                by_id.get(item.section.as_str()).is_some_and(|section| {
+                    takes_workspace(section, item.parent.as_deref(), &reference.session_id)
+                }) && refs.insert((reference.session_id.clone(), reference.workspace_id.clone()))
             }
             None => true,
         }
@@ -386,14 +390,23 @@ pub fn repair(doc: &mut Doc) -> bool {
             item.parent = None;
         }
     }
-    let mut lists: HashMap<(String, Option<String>), Vec<usize>> = HashMap::new();
+    let mut lists: HashMap<(&str, Option<&str>), Vec<usize>> = HashMap::new();
     for (index, item) in items.iter().enumerate() {
-        lists.entry((item.section.clone(), item.parent.clone())).or_default().push(index);
+        lists.entry((item.section.as_str(), item.parent.as_deref())).or_default().push(index);
     }
-    for indexes in lists.values() {
-        if indexes.iter().any(|&index| !order_key::is_valid(&items[index].order)) {
-            for (&index, key) in indexes.iter().zip(order_key::spread(indexes.len())) {
-                items[index].order = key;
+    let mut bad_lists: Vec<Vec<usize>> = Vec::new();
+    for indexes in lists.into_values() {
+        if indexes
+            .iter()
+            .any(|&index| items.get(index).is_some_and(|i| !order_key::is_valid(&i.order)))
+        {
+            bad_lists.push(indexes);
+        }
+    }
+    for indexes in bad_lists {
+        for (&index, key) in indexes.iter().zip(order_key::spread(indexes.len())) {
+            if let Some(item) = items.get_mut(index) {
+                item.order = key;
             }
         }
     }
@@ -411,15 +424,18 @@ fn lift_deep_or_cyclic_groups(items: &mut [Item]) {
             .filter(|item| item.body.is_group())
             .map(|item| (item.id.as_str(), item.parent.as_deref()))
             .collect();
-        let mut lift: Vec<String> = Vec::new();
-        let mut cycle: Option<String> = None;
-        for item in items.iter().filter(|item| item.body.is_group()) {
+        let mut lift: Vec<usize> = Vec::new();
+        let mut cycle: Option<usize> = None;
+        for (idx, item) in items.iter().enumerate() {
+            if !item.body.is_group() {
+                continue;
+            }
             let mut seen: HashSet<&str> = HashSet::from([item.id.as_str()]);
             let mut level = 1;
             let mut current = item.parent.as_deref();
             while let Some(parent) = current {
                 if !seen.insert(parent) {
-                    cycle.get_or_insert_with(|| item.id.clone());
+                    cycle.get_or_insert(idx);
                     break;
                 }
                 level += 1;
@@ -428,19 +444,21 @@ fn lift_deep_or_cyclic_groups(items: &mut [Item]) {
             // The first group past the limit; its subtree comes along and
             // is checked again on the next pass.
             if level == MAX_GROUP_DEPTH + 1 {
-                lift.push(item.id.clone());
+                lift.push(idx);
             }
         }
         // A cycle first, alone: lifting one member breaks it.
-        let lift = match cycle {
-            Some(id) => vec![id],
-            None => lift,
-        };
+        if let Some(idx) = cycle {
+            if let Some(item) = items.get_mut(idx) {
+                item.parent = None;
+            }
+            continue;
+        }
         if lift.is_empty() {
             return;
         }
-        for item in items.iter_mut() {
-            if lift.contains(&item.id) {
+        for idx in lift {
+            if let Some(item) = items.get_mut(idx) {
                 item.parent = None;
             }
         }

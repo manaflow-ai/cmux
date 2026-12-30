@@ -1,4 +1,5 @@
 public import CmuxEgress
+import CmuxNextCompat
 public import Foundation
 
 /// ``VoiceRoomEventSource`` from the room's WebSocket, joined as an observer, so this Mac's
@@ -43,7 +44,7 @@ public struct VoiceRoomWebSocketEvents: VoiceRoomEventSource {
         case .data(let data): data
         @unknown default: nil
         }
-        guard let data, let event = try? JSONDecoder().decode(Event.self, from: data) else { return nil }
+        guard let data, let event = try? JSONCoders.decode(Event.self, from: data) else { return nil }
         guard ["welcome", "state", "paused"].contains(event.t) else { return nil }
         return event.paused
     }

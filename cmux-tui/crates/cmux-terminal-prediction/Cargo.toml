@@ -14,23 +14,8 @@ workspace = true
 [dependencies]
 # Each echo's latency goes into the felt-latency histogram (`felt.snapshot`).
 cmux-felt.workspace = true
+memchr.workspace = true
 
 [[test]]
 name = "it"
 path = "tests/it/main.rs"
-
-[[test]]
-name = "prediction_break_delete"
-path = "tests/prediction_break_delete.rs"
-
-[[test]]
-name = "prediction_break_engine"
-path = "tests/prediction_break_engine.rs"
-
-[[test]]
-name = "prediction_break_render_race"
-path = "tests/prediction_break_render_race.rs"
-
-[[test]]
-name = "simulation"
-path = "tests/simulation.rs"

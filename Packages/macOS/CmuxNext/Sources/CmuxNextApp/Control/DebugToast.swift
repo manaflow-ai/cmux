@@ -93,10 +93,9 @@ enum DebugToast {
 
     private static func showStopAll(_ answer: JSONValue, in window: NSWindow?) -> JSONValue {
         guard let window else { return .object(["error": .string("no window")]) }
-        // JSONSerialization raises (not throws) on a top level that is not an object.
         guard case .object = answer else { return .object(["error": .string("stop_all is not an object")]) }
         do {
-            let data = try JSONSerialization.data(withJSONObject: answer.foundationObject)
+            let data = Data(answer.compactText.utf8)
             let toast = try CmuxToast.stopAll(decoding: data, duration: CmuxToast.untilClosed)
             CmuxToastCenter.shared.show(toast, in: window)
             return .bool(true)

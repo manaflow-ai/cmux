@@ -1,11 +1,15 @@
 public import CMUXAuthCore
-public import CmuxNextCloud
+import CmuxNextCompat
 public import Foundation
 
 /// "Pair Another Machine…" over the cmux cloud: `server.pair.invite` (origin user) through the API Worker as the
 /// signed-in user, and the invite's watch socket, which the bundled `cmux` opens in Rust (`cmux cloud pair-invite-watch`).
 /// The socket pushes every change; nothing polls. Preview and approve are Add Server's own.
 extension PairInviteService {
+    /// A long-running `cmux` call answering in lines: arguments, stdin, environment (nil: the app's), each stdout line.
+    public typealias CloudWatchLines = @Sendable (_ arguments: [String], _ stdin: Data, _ environment: [String: String]?,
+                                                  _ line: @escaping @Sendable (Data) -> Void) async -> Void
+
     /// The refusal texts the invite shows (the App's refusal catalog).
     public nonisolated struct CloudTexts: Sendable {
         /// The Worker refused to mint: its message in a sentence.
@@ -34,7 +38,7 @@ extension PairInviteService {
     public static func cloud(team: @escaping @MainActor @Sendable () async throws -> String?,
                              call: @escaping @MainActor @Sendable (_ path: String, _ body: [String: Any]) async throws -> Any?,
                              texts: CloudTexts, apiBaseURL: URL, buildSpace: CMUXBuildSpaceState,
-                             lines: @escaping CloudCLICall.Lines) -> PairInviteService {
+                             lines: @escaping CloudWatchLines) -> PairInviteService {
         PairInviteService(
             mint: { @MainActor in
                 do {
@@ -94,7 +98,7 @@ extension PairInviteService {
 
     /// One child for one invite: each frame line yielded, then why the socket closed (``closed(_:invite:now:)``), from
     /// the child's `{"closed": CODE}` line or, when it printed none, its exit.
-    nonisolated static func watch(_ lines: CloudCLICall.Lines, stdin: Data, environment: [String: String], invite: PairInvite,
+    nonisolated static func watch(_ lines: CloudWatchLines, stdin: Data, environment: [String: String], invite: PairInvite,
                                   into continuation: AsyncStream<PairInviteFrame>.Continuation) async {
         await lines(["cloud", "pair-invite-watch"], stdin, environment) { line in
             if let close = closeCode(line) {

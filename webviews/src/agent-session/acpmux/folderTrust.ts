@@ -5,6 +5,8 @@
 // record; level "unknown" clears it, so each agent's own level answers again (Undo). Until
 // the folder reads as trusted, acpmux refuses the pane's prompts there (`trust_gate.rs`).
 
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
+
 export type TrustLevel = "trusted" | "untrusted" | "unknown";
 export type HarnessTrust = { claude?: TrustLevel; codex?: TrustLevel };
 /// `decided`: acpmux holds the user's own answer for the folder (an older acpmux and the mock
@@ -41,30 +43,41 @@ export type TrustSource = {
   set(cwd: string, level: TrustLevel): Promise<unknown>;
 };
 
-const LEVELS: readonly TrustLevel[] = ["trusted", "untrusted", "unknown"];
+const TRUST_RANK: Record<TrustLevel, number> = { untrusted: 0, unknown: 1, trusted: 2 };
+const NOOP = () => {};
+
+function isTrustLevel(value: unknown): value is TrustLevel {
+  return value === "trusted" || value === "untrusted" || value === "unknown";
+}
 
 /// A reply in the shape above, or undefined for anything else.
 export function readTrust(value: unknown): FolderTrust | undefined {
   const reply = value as Partial<FolderTrust> | null;
-  if (!reply || typeof reply.cwd !== "string" || !LEVELS.includes(reply.level as TrustLevel)) return undefined;
-  const harnesses: HarnessTrust = {};
-  for (const harness of ["claude", "codex"] as const) {
-    const level = (reply.harnesses as Record<string, unknown> | undefined)?.[harness];
-    if (LEVELS.includes(level as TrustLevel)) harnesses[harness] = level as TrustLevel;
+  if (!reply || typeof reply.cwd !== "string" || !isTrustLevel(reply.level)) return undefined;
+  const trust: FolderTrust = { cwd: reply.cwd, level: reply.level };
+  const rawHarnesses = reply.harnesses as Record<string, unknown> | undefined;
+  if (rawHarnesses) {
+    let harnesses: HarnessTrust | undefined;
+    const claude = rawHarnesses.claude;
+    if (isTrustLevel(claude)) {
+      harnesses = { claude };
+    }
+    const codex = rawHarnesses.codex;
+    if (isTrustLevel(codex)) {
+      if (harnesses === undefined) harnesses = { codex };
+      else harnesses.codex = codex;
+    }
+    if (harnesses !== undefined) trust.harnesses = harnesses;
   }
+  if (typeof reply.decided === "boolean") trust.decided = reply.decided;
+  if (typeof reply.auto === "string" && reply.auto) trust.auto = reply.auto;
+  if (typeof reply.via === "string" && reply.via) trust.via = reply.via;
+  if (typeof reply.family === "string" && reply.family) trust.family = reply.family;
   const repo = reply.repo as Partial<TrustRepo> | null | undefined;
-  return {
-    cwd: reply.cwd,
-    level: reply.level as TrustLevel,
-    ...(Object.keys(harnesses).length > 0 ? { harnesses } : {}),
-    ...(typeof reply.decided === "boolean" ? { decided: reply.decided } : {}),
-    ...(typeof reply.auto === "string" && reply.auto ? { auto: reply.auto } : {}),
-    ...(typeof reply.via === "string" && reply.via ? { via: reply.via } : {}),
-    ...(typeof reply.family === "string" && reply.family ? { family: reply.family } : {}),
-    ...(repo && typeof repo.root === "string" && repo.root
-      ? { repo: { root: repo.root, worktree: repo.worktree === true } }
-      : {}),
-  };
+  if (repo && typeof repo.root === "string" && repo.root) {
+    trust.repo = { root: repo.root, worktree: repo.worktree === true };
+  }
+  return trust;
 }
 
 /// Where the page keeps the last answer read per folder (useFolderTrustAsk.ts `knownTrust`): a JSON list of
@@ -91,7 +104,11 @@ export function keptAnswerDrawsCard(text: string | null | undefined, cwd: string
     if ((typeof key === "string" && key ? key : trust.cwd) !== cwd) continue;
     if (trust.level !== "trusted") return true;
     // No answer of the person's: each agent's own level answers (`sessionTrust`), and the boot frame knows no agent.
-    return trust.decided === false && Object.values(trust.harnesses ?? {}).some((level) => level !== "trusted");
+    if (trust.decided !== false || !trust.harnesses) return false;
+    return (
+      (trust.harnesses.claude !== undefined && trust.harnesses.claude !== "trusted") ||
+      (trust.harnesses.codex !== undefined && trust.harnesses.codex !== "trusted")
+    );
   }
   return false;
 }
@@ -110,8 +127,7 @@ export function sessionTrust(trust: FolderTrust, family?: string): TrustLevel {
 
 /// The stricter of two levels: untrusted over unknown over trusted.
 export function stricterTrust(left: TrustLevel, right: TrustLevel): TrustLevel {
-  const rank: Record<TrustLevel, number> = { untrusted: 0, unknown: 1, trusted: 2 };
-  return rank[left] <= rank[right] ? left : right;
+  return TRUST_RANK[left] <= TRUST_RANK[right] ? left : right;
 }
 
 /// How long the pane waits on a folder's trust before leaving it unasked.
@@ -124,16 +140,59 @@ export async function readFolderTrust(
   cwd: string,
   timeoutMs = TRUST_READ_TIMEOUT_MS,
 ): Promise<FolderTrust | undefined> {
-  let timer: number | undefined;
+  const setTimer = (fn: () => void, ms: number): ReturnType<typeof setTimeout> =>
+    (typeof window !== "undefined" ? window.setTimeout(fn, ms) : setTimeout(fn, ms)) as ReturnType<typeof setTimeout>;
+  const clearTimer = (id: ReturnType<typeof setTimeout>): void => {
+    if (typeof window !== "undefined") window.clearTimeout(id as unknown as number);
+    else clearTimeout(id);
+  };
+  const start = Date.now();
+  let done = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let unsubscribe = NOOP;
   const late = new Promise<undefined>((resolve) => {
-    timer = window.setTimeout(resolve, timeoutMs);
+    const finish = () => {
+      if (done) return;
+      done = true;
+      timer = undefined;
+      unsubscribe();
+      resolve(undefined);
+    };
+    const arm = (now = Date.now()) => {
+      if (done || timer !== undefined || isPageHidden()) return;
+      const remaining = Math.max(0, timeoutMs - Math.max(0, now - start));
+      if (remaining === 0) {
+        finish();
+        return;
+      }
+      // timeout: bound folder trust read wait to timeoutMs (hibernates while hidden)
+      timer = setTimer(finish, remaining);
+    };
+    arm(start);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (hidden) {
+          if (timer !== undefined) {
+            clearTimer(timer);
+            timer = undefined;
+          }
+          return;
+        }
+        arm();
+      });
+    }
   });
   try {
     return readTrust(await Promise.race([source.get(cwd), late]));
   } catch {
     return undefined;
   } finally {
-    clearTimeout(timer);
+    done = true;
+    unsubscribe();
+    if (timer !== undefined) {
+      clearTimer(timer);
+      timer = undefined;
+    }
   }
 }
 

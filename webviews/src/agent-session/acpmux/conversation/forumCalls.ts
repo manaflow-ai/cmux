@@ -60,14 +60,81 @@ const SERVER = /^cmux[-_]forum$/i;
 const TOOLS: Record<string, "post" | "reply" | "search"> = { post: "post", reply: "reply", search: "search" };
 const DOTTED = /^cmux[-_]forum[.:](post|reply|search)\b/i;
 const MAX_HITS = 10;
+const RESULT_KEYS = ["structuredContent", "result", "content", "text", "output"] as const;
+const ERROR_KEYS = ["content", "text", "error", "message"] as const;
+const WS_RE = /\s/;
+
+type KeptForumCall = Pick<Tool, "title" | "inputSummary" | "status" | "output"> & {
+  named: McpCall | undefined;
+  call: ForumCall | undefined;
+};
+const forumCallCache = new WeakMap<Tool, KeptForumCall>();
+
+function isForumServer(server: string): boolean {
+  if (server.length !== 10) return false;
+  if (server === "cmux-forum" || server === "cmux_forum") return true;
+  return SERVER.test(server);
+}
+
+function firstNonWs(text: string): number {
+  let i = 0;
+  const len = text.length;
+  while (i < len) {
+    const c = text.charCodeAt(i);
+    if (c === 32 || c === 9 || c === 10 || c === 13 || c === 11 || c === 12) i += 1;
+    else if (c >= 160 && WS_RE.test(text[i]!)) i += 1;
+    else break;
+  }
+  return i;
+}
+
+function hasDottedForumPrefix(title: string): boolean {
+  const i = firstNonWs(title);
+  if (title.length - i < 15) return false;
+  return (
+    (title.charCodeAt(i) | 32) === 99 /* c */ &&
+    (title.charCodeAt(i + 1) | 32) === 109 /* m */ &&
+    (title.charCodeAt(i + 2) | 32) === 117 /* u */ &&
+    (title.charCodeAt(i + 3) | 32) === 120 /* x */
+  );
+}
 
 /// The forum call `tool` made, or nil for any other call. `named` is its parsed MCP name, when it
 /// has one (mcpCalls.ts `mcpCall`).
 export function forumCall(tool: Tool, named: McpCall | undefined): ForumCall | undefined {
+  // Fast non-forum reject before WeakMap lookup: 99%+ of calls are not cmux-forum.
+  if (named) {
+    if (!isForumServer(named.server)) return undefined;
+  } else if (!hasDottedForumPrefix(tool.title)) {
+    return undefined;
+  }
+  const kept = forumCallCache.get(tool);
+  if (
+    kept &&
+    kept.named === named &&
+    kept.title === tool.title &&
+    kept.inputSummary === tool.inputSummary &&
+    kept.status === tool.status &&
+    kept.output === tool.output
+  ) {
+    return kept.call;
+  }
+  const call = readForumCall(tool, named);
+  forumCallCache.set(tool, {
+    named,
+    title: tool.title,
+    inputSummary: tool.inputSummary,
+    status: tool.status,
+    output: tool.output,
+    call,
+  });
+  return call;
+}
+
+function readForumCall(tool: Tool, named: McpCall | undefined): ForumCall | undefined {
   let which: "post" | "reply" | "search" | undefined;
   let args: unknown;
   if (named) {
-    if (!SERVER.test(named.server)) return undefined;
     which = TOOLS[named.tool.toLowerCase()];
     args = named.args;
   } else {
@@ -92,7 +159,13 @@ export function forumCall(tool: Tool, named: McpCall | undefined): ForumCall | u
     hits: [],
   };
   if (which === "search") {
-    call.hits = (Array.isArray(result?.hits) ? result.hits : []).filter(isRecord).slice(0, MAX_HITS).map(threadOf);
+    const rawHits = result?.hits;
+    if (Array.isArray(rawHits)) {
+      for (let i = 0; i < rawHits.length && call.hits.length < MAX_HITS; i += 1) {
+        const hit = rawHits[i];
+        if (isRecord(hit)) call.hits.push(threadOf(hit));
+      }
+    }
   } else {
     const fromResult = isRecord(result?.thread) ? threadOf(result.thread) : undefined;
     call.thread = fromResult ?? {
@@ -110,14 +183,16 @@ export function forumCall(tool: Tool, named: McpCall | undefined): ForumCall | u
 function findResult(value: unknown, which: ForumTool, depth: number): Record<string, unknown> | undefined {
   if (depth > 4 || value === undefined || value === null) return undefined;
   if (typeof value === "string") {
-    const trimmed = value.trim();
-    return trimmed.startsWith("{") || trimmed.startsWith("[")
-      ? findResult(parseJSON(trimmed), which, depth + 1)
-      : undefined;
+    const i = firstNonWs(value);
+    if (i >= value.length) return undefined;
+    const c = value.charCodeAt(i);
+    if (c !== 123 /* { */ && c !== 91 /* [ */) return undefined;
+    const parsed = parseJSON(value);
+    return parsed !== value ? findResult(parsed, which, depth + 1) : undefined;
   }
   if (Array.isArray(value)) {
-    for (const entry of value) {
-      const found = findResult(entry, which, depth + 1);
+    for (let i = 0; i < value.length; i += 1) {
+      const found = findResult(value[i], which, depth + 1);
       if (found) return found;
     }
     return undefined;
@@ -125,9 +200,13 @@ function findResult(value: unknown, which: ForumTool, depth: number): Record<str
   if (!isRecord(value)) return undefined;
   if (value.isError === true) return undefined;
   if (value.forum === which) return value;
-  for (const key of ["structuredContent", "result", "content", "text", "output"]) {
-    const found = findResult(value[key], which, depth + 1);
-    if (found) return found;
+  for (let i = 0; i < RESULT_KEYS.length; i += 1) {
+    const key = RESULT_KEYS[i]!;
+    const child = value[key];
+    if (child !== undefined) {
+      const found = findResult(child, which, depth + 1);
+      if (found) return found;
+    }
   }
   return undefined;
 }
@@ -149,25 +228,41 @@ function threadOf(raw: Record<string, unknown>): ForumThreadRef {
 /// The first line of a failed call's text: the server's own message ("The hosted forum is not set
 /// up on this machine ...").
 function errorLine(output: string | undefined): string | undefined {
-  const texts: string[] = [];
+  let foundText: string | undefined;
   const collect = (value: unknown, depth: number) => {
-    if (depth > 4 || texts.length) return;
+    if (depth > 4 || foundText !== undefined) return;
     if (typeof value === "string") {
       const parsed = parseJSON(value);
-      if (parsed !== value) return collect(parsed, depth + 1);
-      if (value.trim()) texts.push(value.trim());
+      if (parsed !== value) {
+        collect(parsed, depth + 1);
+        return;
+      }
+      const trimmed = value.trim();
+      if (trimmed) foundText = trimmed;
       return;
     }
-    if (Array.isArray(value)) return value.forEach((entry) => collect(entry, depth + 1));
-    if (isRecord(value)) for (const key of ["content", "text", "error", "message"]) collect(value[key], depth + 1);
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length && foundText === undefined; i += 1) collect(value[i], depth + 1);
+      return;
+    }
+    if (isRecord(value)) {
+      for (let i = 0; i < ERROR_KEYS.length && foundText === undefined; i += 1) {
+        const child = value[ERROR_KEYS[i]!];
+        if (child !== undefined) collect(child, depth + 1);
+      }
+    }
   };
   collect(output, 0);
-  const line = texts[0]?.split("\n")[0]?.trim();
+  if (!foundText) return undefined;
+  const nl = foundText.indexOf("\n");
+  const line = (nl < 0 ? foundText : foundText.slice(0, nl)).trim();
   return line ? line.slice(0, 200) : undefined;
 }
 
 function str(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed || undefined;
 }
 
 function num(value: unknown): number | undefined {
@@ -180,6 +275,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function parseJSON(text: string | undefined): unknown {
   if (!text) return undefined;
+  const i = firstNonWs(text);
+  if (i >= text.length) return text;
+  const c = text.charCodeAt(i);
+  if (
+    c !== 123 /* { */ &&
+    c !== 91 /* [ */ &&
+    c !== 34 /* " */ &&
+    c !== 45 /* - */ &&
+    (c < 48 || c > 57) &&
+    c !== 116 /* t */ &&
+    c !== 102 /* f */ &&
+    c !== 110 /* n */
+  ) {
+    return text;
+  }
   try {
     return JSON.parse(text);
   } catch {

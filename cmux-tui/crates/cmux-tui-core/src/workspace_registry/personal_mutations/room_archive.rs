@@ -8,6 +8,7 @@
 //! and its old place in the room order, and moves the pins and group of
 //! each reopened workspace from its closed key to its new key.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use rusqlite::types::{Value as SqlValue, ValueRef};
 use rusqlite::{Connection, ToSql, Transaction, params};
 use serde_json::{Value, json};
@@ -164,7 +165,7 @@ pub(crate) fn snapshot_room(connection: &Connection, room: &str) -> anyhow::Resu
 /// Put `ids` into `order` at their recorded indexes (ascending, clamped).
 pub(super) fn reinsert(mut order: Vec<String>, ids: &[(String, Option<u64>)]) -> Vec<String> {
     let mut placed = ids.to_vec();
-    placed.sort_by_key(|(_, index)| index.unwrap_or(u64::MAX));
+    placed.sort_by_key_erased(|(_, index)| index.unwrap_or(u64::MAX));
     for (id, index) in placed {
         order.retain(|candidate| candidate != &id);
         let at = index.and_then(|index| usize::try_from(index).ok()).unwrap_or(order.len());

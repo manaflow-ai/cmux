@@ -862,3 +862,211 @@ fn codex_fast_uses_the_value_the_session_offers() {
         ]
     );
 }
+
+#[test]
+fn install_presets_skips_unchanged_presets_and_writes_only_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let seen = requests.clone();
+    let unchanged_sha = optchat_chief::audit::sha256(b"same-seed");
+    std::thread::spawn(move || {
+        while let Ok((stream, _)) = listener.accept() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut writer = stream;
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                let req: Value = serde_json::from_str(&line).unwrap();
+                line.clear();
+                seen.lock().unwrap().push(req.clone());
+                let id = req["id"].clone();
+                let result = match req["method"].as_str().unwrap_or("") {
+                    "initialize" => json!({"protocolVersion": 1}),
+                    "_acpmux/watch" => json!({"sessions": []}),
+                    "_acpmux/presets" if req["params"].get("set").is_none() => json!({
+                        "presets": [
+                            {
+                                "name": "optchat-keep",
+                                "harness": "claude-sr",
+                                "error": null,
+                                "description": "optchat-chief: an isolated Claude Code configuration",
+                                "env": {"K": "V"},
+                                "args": ["--tools", ""],
+                                "systemPromptSha256": unchanged_sha,
+                            },
+                            {
+                                "name": "optchat-change",
+                                "harness": "claude-sr",
+                                "error": null,
+                                "description": "optchat-chief: an isolated Claude Code configuration",
+                                "env": {"K": "OLD"},
+                                "args": [],
+                                "systemPromptSha256": null,
+                            },
+                        ]
+                    }),
+                    "_acpmux/presets" => json!({"ok": true}),
+                    _ => json!({}),
+                };
+                let reply = json!({"jsonrpc": "2.0", "id": id, "result": result});
+                let _ = writeln!(writer, "{reply}");
+            }
+        }
+    });
+    let keep = Preset {
+        name: "optchat-keep".into(),
+        harness: "claude-sr".into(),
+        env: std::collections::BTreeMap::from([("K".into(), "V".into())]),
+        args: vec!["--tools".into(), "".into()],
+        system_prompt: Some("same-seed".into()),
+    };
+    let change = Preset {
+        name: "optchat-change".into(),
+        harness: "claude-sr".into(),
+        env: std::collections::BTreeMap::from([("K".into(), "NEW".into())]),
+        args: vec![],
+        system_prompt: None,
+    };
+    let acpmux = Acpmux::new(socket, Some(keep), vec![change]);
+    connect(&acpmux);
+
+    assert_eq!(acpmux.preset_installed("optchat-keep"), Some(true));
+    assert!(acpmux.preset_args("optchat-keep"));
+    assert!(acpmux.system_prompt("optchat-keep"));
+    assert_eq!(acpmux.preset_installed("optchat-change"), Some(true));
+
+    // Identical set_system_prompt call skips writing; changed text writes once.
+    assert_eq!(
+        acpmux.set_system_prompt("optchat-keep", "same-seed"),
+        Ok(())
+    );
+    assert_eq!(
+        acpmux.set_system_prompt("optchat-keep", "updated-seed"),
+        Ok(())
+    );
+
+    let reqs = requests.lock().unwrap();
+    let preset_reqs: Vec<&Value> = reqs
+        .iter()
+        .filter(|r| r["method"] == "_acpmux/presets")
+        .collect();
+    assert_eq!(
+        preset_reqs.len(),
+        3,
+        "1 list read + 1 changed preset write + 1 updated prompt write: {preset_reqs:?}"
+    );
+    assert!(preset_reqs[0]["params"].get("set").is_none());
+    assert_eq!(preset_reqs[1]["params"]["name"], "optchat-change");
+    assert_eq!(preset_reqs[2]["params"]["name"], "optchat-keep");
+    assert_eq!(
+        preset_reqs[2]["params"]["set"]["systemPrompt"],
+        "updated-seed"
+    );
+}
+
+#[test]
+fn watch_uses_slim_fields_on_cold_start_and_follows_cursor_on_reconnect() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let seen = requests.clone();
+    std::thread::spawn(move || {
+        for conn_idx in 0..2 {
+            let Ok((stream, _)) = listener.accept() else {
+                break;
+            };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut writer = stream;
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                let req: Value = serde_json::from_str(&line).unwrap();
+                line.clear();
+                seen.lock().unwrap().push(req.clone());
+                let id = req["id"].clone();
+                let method = req["method"].as_str().unwrap_or("");
+                let result = match method {
+                    "initialize" => json!({
+                        "protocolVersion": 1,
+                        "_meta": {"acpmux": {"capabilities": ["session-list-filters-v1", "session-list-follow-v1"]}}
+                    }),
+                    "_acpmux/watch" if conn_idx == 0 => json!({
+                        "sessions": [{"sessionId": "s-1", "name": "one", "status": "idle"}],
+                        "nextCursor": "c1",
+                        "listEpoch": "ep-1",
+                        "listSeq": 10
+                    }),
+                    "_acpmux/sessions" => json!({
+                        "sessions": [{"sessionId": "s-2", "name": "two", "status": "idle"}]
+                    }),
+                    "_acpmux/watch" => json!({
+                        "follow": true,
+                        "sessions": [{"sessionId": "s-3", "name": "three", "status": "running"}],
+                        "gone": [{"sessionId": "s-1"}],
+                        "listEpoch": "ep-1",
+                        "listSeq": 12,
+                        "more": false
+                    }),
+                    _ => json!({}),
+                };
+                let reply = json!({"jsonrpc": "2.0", "id": id, "result": result});
+                let _ = writeln!(writer, "{reply}");
+                if conn_idx == 0 && method == "_acpmux/sessions" {
+                    // Drop the first connection after the initial list completes so Acpmux reconnects.
+                    break;
+                }
+            }
+        }
+    });
+
+    let acpmux = Acpmux::joining(socket);
+    let (up_tx, up_rx) = std::sync::mpsc::channel();
+    acpmux.spawn_link(
+        Arc::new(move |ev| {
+            if let AgentEvent::Up(list) = ev {
+                let _ = up_tx.send(list);
+            }
+        }),
+        Arc::new(|_| {}),
+    );
+    let first = up_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("first connect");
+    let mut first_ids: Vec<_> = first.iter().map(|s| s.session_id.as_str()).collect();
+    first_ids.sort();
+    assert_eq!(first_ids, ["s-1", "s-2"]);
+
+    let second = up_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("reconnect follow");
+    let mut second_ids: Vec<_> = second.iter().map(|s| s.session_id.as_str()).collect();
+    second_ids.sort();
+    assert_eq!(second_ids, ["s-2", "s-3"]);
+
+    let reqs = requests.lock().unwrap();
+    let watches: Vec<&Value> = reqs
+        .iter()
+        .filter(|r| r["method"] == "_acpmux/watch")
+        .collect();
+    let pages: Vec<&Value> = reqs
+        .iter()
+        .filter(|r| r["method"] == "_acpmux/sessions")
+        .collect();
+    assert_eq!(watches.len(), 2);
+    assert!(
+        watches[0]["params"]["fields"].is_array(),
+        "cold watch projects fields"
+    );
+    assert_eq!(
+        pages.len(),
+        1,
+        "reconnect follow must not call _acpmux/sessions"
+    );
+    assert!(
+        pages[0]["params"]["fields"].is_array(),
+        "cold page projects fields"
+    );
+    assert_eq!(watches[1]["params"]["afterSeq"], 10);
+    assert_eq!(watches[1]["params"]["listEpoch"], "ep-1");
+}

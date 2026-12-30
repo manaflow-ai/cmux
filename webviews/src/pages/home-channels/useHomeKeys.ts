@@ -3,9 +3,10 @@
 // palette, then the editor, then the sheet, then clears the current message, then (narrow page)
 // goes back to the list; Cmd-[ goes back to the list. Outside a text field
 // (the keys of an issue list): j/k move the current message, r replies to it, t opens its thread,
-// c copies its link, e resolves or reopens the thread. The listener is attached once; it calls
-// the latest actions through an Effect Event, so no ref is written during render.
+// c copies its link, e resolves or reopens the thread. The listener is attached once and hibernated
+// while the page is hidden; it calls the latest actions through an Effect Event, so no ref is written during render.
 import { useEffect, useEffectEvent } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 export interface HomeKeyActions {
   openPalette(): void;
@@ -24,19 +25,20 @@ export interface HomeKeyActions {
 
 const editable = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
-  (target.isContentEditable || target.closest("input, textarea, select, [contenteditable='true']") !== null);
+  (target.isContentEditable ||
+    target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])") !== null);
 
 export function useHomeKeys(actions: HomeKeyActions): void {
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.isComposing) return;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     // A popup (menu, popover, picker, the palette) owns its own Escape and arrows; so does the
     // Chief editor page (its Back and Cancel leave it, never a stray Escape over typed text).
     if (event.target instanceof Element && event.target.closest(".ui-popup, .lg-palette, .lg-form, .chief-editor"))
       return;
     const key = event.key.toLowerCase();
     const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
-    if (key === "k" && event.metaKey && !event.shiftKey && !event.altKey) actions.openPalette();
-    else if (event.altKey && !event.metaKey && (key === "arrowup" || key === "arrowdown"))
+    if (key === "k" && event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) actions.openPalette();
+    else if (event.altKey && !event.metaKey && !event.ctrlKey && (key === "arrowup" || key === "arrowdown"))
       actions.move(key === "arrowdown" ? 1 : -1, event.shiftKey);
     else if (
       key === "[" &&
@@ -47,7 +49,7 @@ export function useHomeKeys(actions: HomeKeyActions): void {
       actions.back(editable(event.target))
     ) {
       // handled
-    } else if (key === "escape" && actions.escape(editable(event.target))) {
+    } else if (plain && key === "escape" && actions.escape(editable(event.target))) {
       // handled
     } else if (plain && !editable(event.target) && (key === "j" || key === "k")) actions.step(key === "j" ? 1 : -1);
     else if (plain && !editable(event.target) && key === "r") actions.reply();
@@ -59,7 +61,25 @@ export function useHomeKeys(actions: HomeKeyActions): void {
   });
   useEffect(() => {
     const listener = (event: KeyboardEvent) => onKeyDown(event);
-    window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      attached = true;
+      window.addEventListener("keydown", listener);
+    };
+    const detach = () => {
+      if (!attached) return;
+      attached = false;
+      window.removeEventListener("keydown", listener);
+    };
+    if (!isPageHidden()) attach();
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) detach();
+      else attach();
+    });
+    return () => {
+      stopVisibility();
+      detach();
+    };
   }, []);
 }

@@ -285,34 +285,78 @@ extension SendFeedbackView {
 
     func applyColors() {
         performWithTheme {
-            titleLabel.textColor = Palette.textPrimary
-            successTitle.textColor = Palette.textPrimary
-            successBody.textColor = Palette.textSecondary
-            emailCaption.textColor = Palette.textTertiary
-            replyFocusRing.isHidden = !isEmailHighlighted
-            replyFocusRing.layer?.borderColor = Palette.focusRing.cgColor
-            replyFocusRing.layer?.borderWidth = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 2 : 1.5
-            replyFocusRing.layer?.cornerRadius = Metrics.buttonCornerRadius
-            replyFocusRing.layer?.cornerCurve = .continuous
-            counterLabel.textColor = draft.message.count > settings.maxMessageLength ? Palette.danger : Palette.textSecondary
-            problemLabel.textColor = Palette.danger
-            messageView.textColor = Palette.textPrimary
-            messageView.insertionPointColor = Palette.caret
-            messageView.placeholderColor = Palette.textTertiary
+            let primary = Palette.textPrimary
+            let secondary = Palette.textSecondary
+            let tertiary = Palette.textTertiary
+            let danger = Palette.danger
+            let focusRing = Palette.focusRing
+            let caret = Palette.caret
+            let overLimit = draft.message.count > settings.maxMessageLength
+            let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+            let radius = Metrics.buttonCornerRadius
+            let state = PaintState(
+                isEmailHighlighted: isEmailHighlighted,
+                overLimit: overLimit,
+                increaseContrast: increaseContrast,
+                cornerRadius: radius,
+                primary: primary.cgColor,
+                secondary: secondary.cgColor,
+                tertiary: tertiary.cgColor,
+                danger: danger.cgColor,
+                focusRing: focusRing.cgColor,
+                caret: caret.cgColor
+            )
+            if appliedPaintState != state {
+                titleLabel.textColor = primary
+                successTitle.textColor = primary
+                successBody.textColor = secondary
+                emailCaption.textColor = tertiary
+                if replyFocusRing.isHidden != !isEmailHighlighted { replyFocusRing.isHidden = !isEmailHighlighted }
+                if let ringLayer = replyFocusRing.layer {
+                    if ringLayer.borderColor != state.focusRing { ringLayer.borderColor = state.focusRing }
+                    let borderWidth: CGFloat = increaseContrast ? 2 : 1.5
+                    if ringLayer.borderWidth != borderWidth { ringLayer.borderWidth = borderWidth }
+                    if ringLayer.cornerRadius != radius { ringLayer.cornerRadius = radius }
+                    if ringLayer.cornerCurve != .continuous { ringLayer.cornerCurve = .continuous }
+                }
+                counterLabel.textColor = overLimit ? danger : secondary
+                problemLabel.textColor = danger
+                messageView.textColor = primary
+                messageView.insertionPointColor = caret
+                messageView.placeholderColor = tertiary
+                appliedPaintState = state
+            }
             emailField.applyThemeColors()
             foundersButton.applyColors()
             closeButton.applyColors()
             attachButton.applyColors()
-            for divider in [headerDivider, replyDivider, footerDivider] { divider.applyColors() }
-            for row in attachmentList.arrangedSubviews {
-                row.layer?.backgroundColor = Palette.hoverFill.cgColor
-                row.layer?.borderWidth = 1 / max(window?.backingScaleFactor ?? 2, 1)
-                row.layer?.borderColor = Palette.separator.cgColor
-                let labels = row.subviews.compactMap { $0 as? ChromeLabel }
-                labels.first?.textColor = Palette.textPrimary
-                if labels.count > 1 { labels.last?.textColor = Palette.textTertiary }
-                for case let button as NSButton in row.subviews { button.contentTintColor = Palette.textSecondary }
-                for case let image as NSImageView in row.subviews { image.contentTintColor = Palette.textSecondary }
+            headerDivider.applyColors()
+            replyDivider.applyColors()
+            footerDivider.applyColors()
+            let rows = attachmentList.arrangedSubviews
+            guard !rows.isEmpty else { return }
+            let rowFill = Palette.hoverFill.cgColor
+            let rowBorderWidth = 1 / max(window?.backingScaleFactor ?? 2, 1)
+            let rowBorderColor = Palette.separator.cgColor
+            for row in rows {
+                if let rowLayer = row.layer {
+                    if rowLayer.backgroundColor != rowFill { rowLayer.backgroundColor = rowFill }
+                    if rowLayer.borderWidth != rowBorderWidth { rowLayer.borderWidth = rowBorderWidth }
+                    if rowLayer.borderColor != rowBorderColor { rowLayer.borderColor = rowBorderColor }
+                }
+                var firstLabel: ChromeLabel?
+                var lastLabel: ChromeLabel?
+                for subview in row.subviews {
+                    if let label = subview as? ChromeLabel {
+                        if firstLabel == nil { firstLabel = label } else { lastLabel = label }
+                    } else if let button = subview as? NSButton {
+                        if button.contentTintColor != secondary { button.contentTintColor = secondary }
+                    } else if let image = subview as? NSImageView {
+                        if image.contentTintColor != secondary { image.contentTintColor = secondary }
+                    }
+                }
+                if let firstLabel, firstLabel.textColor != primary { firstLabel.textColor = primary }
+                if let lastLabel, lastLabel.textColor != tertiary { lastLabel.textColor = tertiary }
             }
         }
     }

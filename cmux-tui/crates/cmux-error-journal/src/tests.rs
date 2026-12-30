@@ -975,3 +975,91 @@ fn the_pure_ops_answer() {
     assert!(ErrorJournals::serves("error_journal_open"));
     assert!(!ErrorJournals::serves("tab_discard_plan"));
 }
+
+#[test]
+fn optimized_text_entry_query_and_fingerprint_preserve_exact_semantics() {
+    use crate::entry::{Entry, Level, parse_stored_line, stored_line, stored_lines};
+    use crate::fingerprint::fingerprint;
+    use crate::query::{Order, Query, report_text};
+    use crate::text::{
+        after_first_line_break, format_iso8601_ms, is_swift_alphanumeric, is_swift_whitespace,
+        split_lines, utf8_prefix,
+    };
+    use std::collections::BTreeMap;
+
+    // ASCII whitespace & alphanumeric parity against Unicode GeneralCategory.
+    for code in 0u8..=127u8 {
+        let ch = char::from(code);
+        assert_eq!(is_swift_whitespace(ch), ch == ' ' || ch == '\t', "ws {code}");
+        assert_eq!(is_swift_alphanumeric(ch), ch.is_ascii_alphanumeric(), "alnum {code}");
+    }
+    assert!(is_swift_whitespace('\u{00a0}'));
+    assert!(!is_swift_whitespace('\n'));
+
+    // utf8_prefix respects CRLF grapheme boundary and multi-byte UTF-8.
+    assert_eq!(utf8_prefix("ab\r\ncd", 3), "ab…");
+    assert_eq!(utf8_prefix("ab\r\ncd", 4), "ab\r\n…");
+    assert_eq!(utf8_prefix("abcdef", 3), "abc…");
+    assert_eq!(utf8_prefix("café!", 4), "caf…");
+
+    // split_lines & after_first_line_break treat CRLF as non-separator.
+    assert_eq!(split_lines("a\r\nb\nc\n\nd", true), vec!["a\r\nb", "c", "d"]);
+    assert_eq!(split_lines("a\r\nb\nc\n\nd", false), vec!["a\r\nb", "c", "", "d"]);
+    assert_eq!(after_first_line_break("a\r\nb\nc"), Some(5));
+    assert_eq!(after_first_line_break("a\r\nb"), None);
+
+    // ISO8601 formatting across normal, epoch, and pre-1970 dates.
+    assert_eq!(format_iso8601_ms(0), "1970-01-01T00:00:00Z");
+    assert_eq!(format_iso8601_ms(1_767_024_000_000), "2025-12-29T16:00:00Z");
+    assert_eq!(format_iso8601_ms(-1_000), "1969-12-31T23:59:59Z");
+
+    // Fingerprint matches streaming FNV-1a 64.
+    assert_eq!(fingerprint("app", "boom", Some("main.rs:1")).len(), 16);
+    assert_eq!(fingerprint("app", "boom", None), fingerprint("app", "boom", Some("")));
+
+    // stored_lines / parse_stored_line round-trip & Query::select top-K stability.
+    let mut entries = Vec::new();
+    for i in 0..20i64 {
+        let mut ctx = BTreeMap::new();
+        if i % 2 == 0 {
+            ctx.insert("k".into(), format!("v{i}"));
+        }
+        entries.push(Entry {
+            count: u64::try_from((i % 5) + 1).unwrap_or(1),
+            context: ctx,
+            first_ms: 1_000 + i,
+            fingerprint: fingerprint("page:home", &format!("err {i}"), Some("f.rs:9")),
+            top_frame: if i % 3 == 0 { Some("f.rs:9".into()) } else { None },
+            last_ms: 10_000 + (i / 2) * 1_000,
+            level: if i % 4 == 0 { Level::Fault } else { Level::Error },
+            sample: format!("Sample ERROR {i}"),
+            source: if i % 2 == 0 { "page:home".into() } else { "app".into() },
+            template: format!("err {i}"),
+        });
+    }
+    let refs: Vec<&Entry> = entries.iter().collect();
+    let encoded = stored_lines(&refs, "digest-1");
+    let expected: String =
+        refs.iter().map(|e| format!("{}\n", stored_line(e, "digest-1"))).collect();
+    assert_eq!(encoded, expected);
+    for (line, orig) in encoded.lines().zip(&entries) {
+        let (parsed, digest) = parse_stored_line(line).expect("parses stored line");
+        assert_eq!(&parsed, orig);
+        assert_eq!(digest.as_deref(), Some("digest-1"));
+    }
+
+    let q = Query {
+        since: Some(12.0),
+        sources: vec!["page".into()],
+        minimum_level: Level::Error,
+        text: Some("error".into()),
+        order: Order::Count,
+        limit: 3,
+    };
+    let selected = q.select(entries.iter());
+    assert_eq!(selected.len(), 3);
+    assert!(selected.iter().all(|e| q.matches(e)));
+    let report = report_text(&["Header 1".into()], &selected);
+    assert!(report.starts_with("Header 1\n\n"));
+    assert!(report.ends_with('\n'));
+}

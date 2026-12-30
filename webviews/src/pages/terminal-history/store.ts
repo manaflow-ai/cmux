@@ -40,10 +40,13 @@ export class TerminalHistoryStore {
     hasNewer: false,
   };
   private readonly listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private completeThrough?: number;
   private searchThrough?: number;
   private generation = 0;
   private pageGeneration = 0;
+  private jumpGeneration = 0;
+  private jumping = false;
   private findGeneration = 0;
   private findAbort?: AbortController;
 
@@ -57,12 +60,22 @@ export class TerminalHistoryStore {
   getSnapshot = (): HistorySnapshot => this.snapshot;
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   };
 
   private set(patch: Partial<HistorySnapshot>): void {
     this.snapshot = { ...this.snapshot, ...patch };
-    this.listeners.forEach((listener) => listener());
+    if (this.listeners.size === 0) return;
+    if (this.listeners.size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    if (this.listenersSnapshot === null) this.listenersSnapshot = Array.from(this.listeners);
+    const snapshot = this.listenersSnapshot;
+    for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
   }
 
   async load(): Promise<void> {
@@ -72,6 +85,8 @@ export class TerminalHistoryStore {
     }
     const generation = ++this.generation;
     const pageGeneration = ++this.pageGeneration;
+    this.jumpGeneration += 1;
+    this.jumping = false;
     this.set({ loading: true, loadingOlder: false, error: undefined });
     try {
       let before: number | undefined;
@@ -80,10 +95,9 @@ export class TerminalHistoryStore {
       // A page can be empty when a large folded record occupies the whole slice. Walk
       // those cursors without making the reader parse the transcript prefix.
       for (let attempt = 0; attempt < 128; attempt += 1) {
-        page = await this.provider.call<TranscriptPage>(TERMINAL_HISTORY_PAGE, {
-          key: this.key,
-          ...(before === undefined ? {} : { before, completeThrough: through }),
-        });
+        const params: Record<string, unknown> =
+          before === undefined ? { key: this.key } : { key: this.key, before, completeThrough: through };
+        page = await this.provider.call<TranscriptPage>(TERMINAL_HISTORY_PAGE, params);
         through = page.completeThrough ?? through;
         if (page.turns.length > 0 || page.rawRanges?.length || page.before === null || page.before === undefined) break;
         before = page.before;
@@ -105,7 +119,14 @@ export class TerminalHistoryStore {
   }
 
   async loadOlder(): Promise<void> {
-    if (!this.provider || this.snapshot.before === null || this.snapshot.loadingOlder) return;
+    if (
+      !this.provider ||
+      this.snapshot.loading ||
+      this.jumping ||
+      this.snapshot.before === null ||
+      this.snapshot.loadingOlder
+    )
+      return;
     const before = this.snapshot.before;
     const pageGeneration = this.pageGeneration;
     this.set({ loadingOlder: true });
@@ -121,15 +142,20 @@ export class TerminalHistoryStore {
           completeThrough: through,
         });
         through = page.completeThrough ?? through;
-        olderTurns.push(...withPageEnd(page));
+        const pageTurns = withPageEnd(page);
+        for (let i = 0; i < pageTurns.length; i += 1) olderTurns.push(pageTurns[i]!);
         cursor = page.before;
         if (olderTurns.length) break;
       }
       if (!page) return;
       if (this.pageGeneration !== pageGeneration || this.snapshot.before !== before) return;
       this.completeThrough = through;
-      const merged = [...olderTurns, ...this.snapshot.turns];
-      const turns = merged.slice(0, TerminalHistoryStore.MAX_VISIBLE_TURNS);
+      const cap = TerminalHistoryStore.MAX_VISIBLE_TURNS;
+      const existing = this.snapshot.turns;
+      const total = olderTurns.length + existing.length;
+      const turns: TranscriptTurn[] = [];
+      for (let i = 0; i < olderTurns.length && turns.length < cap; i += 1) turns.push(olderTurns[i]!);
+      for (let i = 0; i < existing.length && turns.length < cap; i += 1) turns.push(existing[i]!);
       this.set({
         turns,
         before: cursor,
@@ -137,7 +163,7 @@ export class TerminalHistoryStore {
         // A result jump can leave a newer page behind the current cursor. Keep that
         // affordance while walking farther toward day one, even when the visible cap
         // does not evict any rows on this request.
-        hasNewer: this.snapshot.hasNewer || merged.length > turns.length,
+        hasNewer: this.snapshot.hasNewer || total > turns.length,
       });
     } catch (error) {
       if (this.pageGeneration === pageGeneration && this.snapshot.before === before)
@@ -150,6 +176,8 @@ export class TerminalHistoryStore {
     const controller = new AbortController();
     this.findAbort = controller;
     const generation = ++this.findGeneration;
+    this.jumpGeneration += 1;
+    this.jumping = false;
     this.searchThrough = undefined;
     this.set({ query, hits: [], searchBefore: null, searchComplete: true, searching: false });
     if (!this.provider || !query.trim()) return;
@@ -180,7 +208,7 @@ export class TerminalHistoryStore {
         );
         if (generation !== this.findGeneration || signal.aborted) return;
         this.searchThrough = result.completeThrough ?? this.searchThrough;
-        hits.push(...result.hits);
+        for (let i = 0; i < result.hits.length; i += 1) hits.push(result.hits[i]!);
         const next = result.before ?? null;
         const done = next === null || next === before;
         if (result.hits.length || done)
@@ -210,11 +238,24 @@ export class TerminalHistoryStore {
 
   async jumpToHit(hit: TranscriptHit): Promise<{ pageEnd: number; turn: number } | undefined> {
     if (!this.provider) return;
+    const jumpGeneration = ++this.jumpGeneration;
     const turnNumber = hitTurn(hit);
     const through = hit.role === "raw" ? (hit.completeThrough ?? this.searchThrough) : this.searchThrough;
-    const current = this.snapshot.turns.find((turn) => turn.pageEnd === hit.pageEnd && turn.turnIndex === turnNumber);
-    if (current) return { pageEnd: hit.pageEnd, turn: turnNumber };
+    let current: TranscriptTurn | undefined;
+    const existingTurns = this.snapshot.turns;
+    for (let i = 0; i < existingTurns.length; i += 1) {
+      const candidate = existingTurns[i]!;
+      if (candidate.pageEnd === hit.pageEnd && candidate.turnIndex === turnNumber) {
+        current = candidate;
+        break;
+      }
+    }
+    if (current) {
+      this.jumping = false;
+      return { pageEnd: hit.pageEnd, turn: turnNumber };
+    }
     const pageGeneration = ++this.pageGeneration;
+    this.jumping = true;
     this.set({ loading: false, loadingOlder: false });
     try {
       const page = await this.provider.call<TranscriptPage>(TERMINAL_HISTORY_PAGE, {
@@ -222,13 +263,16 @@ export class TerminalHistoryStore {
         before: hit.pageEnd,
         completeThrough: through,
       });
-      if (pageGeneration !== this.pageGeneration) return undefined;
+      if (jumpGeneration !== this.jumpGeneration || pageGeneration !== this.pageGeneration) return undefined;
       this.completeThrough = page.completeThrough ?? through;
-      this.set({ turns: withPageEnd(page), before: page.before, hasNewer: true });
+      this.set({ turns: withPageEnd(page), before: page.before, loadingOlder: false, hasNewer: true });
       return { pageEnd: hit.pageEnd, turn: turnNumber };
     } catch (error) {
-      if (pageGeneration === this.pageGeneration) this.set({ error: userMessage(error) });
+      if (jumpGeneration === this.jumpGeneration && pageGeneration === this.pageGeneration)
+        this.set({ error: userMessage(error) });
       return undefined;
+    } finally {
+      if (jumpGeneration === this.jumpGeneration && pageGeneration === this.pageGeneration) this.jumping = false;
     }
   }
 
@@ -250,11 +294,19 @@ export class TerminalHistoryStore {
         role,
         offset,
       });
-      const rowIndex = this.snapshot.turns.findIndex((item) => item.pageEnd === pageEnd && item.turnIndex === rpcTurn);
+      let rowIndex = -1;
+      const snapshotTurns = this.snapshot.turns;
+      for (let i = 0; i < snapshotTurns.length; i += 1) {
+        const item = snapshotTurns[i]!;
+        if (item.pageEnd === pageEnd && item.turnIndex === rpcTurn) {
+          rowIndex = i;
+          break;
+        }
+      }
       const latest = rowIndex < 0 ? undefined : this.snapshot.turns[rowIndex];
       const currentOffset = role === "user" ? latest?.promptMore : latest?.answerMore;
       if (!latest || currentOffset !== offset) return;
-      const turns = [...this.snapshot.turns];
+      const turns = this.snapshot.turns.slice();
       const next = { ...latest };
       if (role === "user") {
         next.prompt += result.text;
@@ -272,21 +324,44 @@ export class TerminalHistoryStore {
 }
 
 function withPageEnd(page: TranscriptPage): TranscriptTurn[] {
-  const turns = page.turns.map((turn, turnIndex) =>
-    page.pageEnd === undefined ? { ...turn, turnIndex } : { ...turn, pageEnd: page.pageEnd, turnIndex },
-  );
-  if (page.pageEnd === undefined || !page.rawRanges?.length) return turns;
-  const raw = page.rawRanges.map((range) => ({
-    prompt: "",
-    answer: "",
-    tools: [],
-    pageEnd: page.pageEnd!,
-    turnIndex: -1 - range.start,
-    raw: { ...range, pageEnd: page.pageEnd!, completeThrough: page.completeThrough },
-  }));
-  return [
-    ...raw.filter((row) => row.raw.position === "before"),
-    ...turns,
-    ...raw.filter((row) => row.raw.position === "after"),
-  ];
+  const pageEnd = page.pageEnd;
+  const rawRanges = pageEnd === undefined ? undefined : page.rawRanges;
+  const hasRaw = rawRanges !== undefined && rawRanges.length > 0;
+  const out: TranscriptTurn[] = [];
+  if (hasRaw) {
+    for (let i = 0; i < rawRanges.length; i += 1) {
+      const range = rawRanges[i]!;
+      if (range.position === "before") {
+        out.push({
+          prompt: "",
+          answer: "",
+          tools: [],
+          pageEnd: pageEnd!,
+          turnIndex: -1 - range.start,
+          raw: { ...range, pageEnd: pageEnd!, completeThrough: page.completeThrough },
+        });
+      }
+    }
+  }
+  const sourceTurns = page.turns;
+  for (let turnIndex = 0; turnIndex < sourceTurns.length; turnIndex += 1) {
+    const turn = sourceTurns[turnIndex]!;
+    out.push(pageEnd === undefined ? { ...turn, turnIndex } : { ...turn, pageEnd, turnIndex });
+  }
+  if (hasRaw) {
+    for (let i = 0; i < rawRanges.length; i += 1) {
+      const range = rawRanges[i]!;
+      if (range.position === "after") {
+        out.push({
+          prompt: "",
+          answer: "",
+          tools: [],
+          pageEnd: pageEnd!,
+          turnIndex: -1 - range.start,
+          raw: { ...range, pageEnd: pageEnd!, completeThrough: page.completeThrough },
+        });
+      }
+    }
+  }
+  return out;
 }

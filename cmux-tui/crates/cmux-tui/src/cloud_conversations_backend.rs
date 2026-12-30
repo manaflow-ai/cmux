@@ -9,6 +9,7 @@
 //! but Authorization, cx-dgsp); errors never include it. The legacy
 //! `bearer.<token>` subprotocol is retired: a 401 on the upgrade is final.
 
+use crate::block_on::BlockOnErased as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -211,7 +212,7 @@ impl CloudBackend for RemoteCloudBackend {
             }
             request
         };
-        self.runtime.block_on(reconnecting(REQUEST_TIMEOUT, |left| {
+        self.runtime.block_on_erased(reconnecting(REQUEST_TIMEOUT, |left| {
             json_attempt(request().timeout(left), reply_too_large)
         }))
     }
@@ -243,7 +244,7 @@ impl CloudBackend for RemoteCloudBackend {
             }
             request
         };
-        self.runtime.block_on(reconnecting(REQUEST_TIMEOUT, |left| {
+        self.runtime.block_on_erased(reconnecting(REQUEST_TIMEOUT, |left| {
             json_attempt(request().timeout(left), |_| "platform reply exceeds the limit".into())
         }))
     }
@@ -265,7 +266,7 @@ impl CloudBackend for RemoteCloudBackend {
             }
             request
         };
-        self.runtime.block_on(reconnecting(REQUEST_TIMEOUT, |left| {
+        self.runtime.block_on_erased(reconnecting(REQUEST_TIMEOUT, |left| {
             json_attempt(request().timeout(left), reply_too_large)
         }))
     }
@@ -280,7 +281,7 @@ impl CloudBackend for RemoteCloudBackend {
     }
 
     fn attachment_part_url(&self, url: &str, number: u64) -> Result<HttpReply, TransportError> {
-        self.runtime.block_on(async {
+        self.runtime.block_on_erased(async {
             let response = self
                 .files
                 .post(url)
@@ -311,7 +312,7 @@ impl CloudBackend for RemoteCloudBackend {
         for (name, value) in headers {
             request = request.header(name.as_str(), value.as_str());
         }
-        self.runtime.block_on(async move {
+        self.runtime.block_on_erased(async move {
             let response = match body {
                 PutBody::Bytes(bytes) => request.timeout(UPLOAD_TIMEOUT).body(bytes).send().await,
                 PutBody::File { file, len } => {
@@ -362,7 +363,7 @@ impl CloudBackend for RemoteCloudBackend {
             .get(url)
             .timeout(RANGE_TIMEOUT)
             .header(reqwest::header::RANGE, format!("bytes={offset}-{last}"));
-        self.runtime.block_on(async move {
+        self.runtime.block_on_erased(async move {
             let response = request.send().await.map_err(|error| transport(&error))?;
             let status = response.status().as_u16();
             let header = |name: reqwest::header::HeaderName| {
@@ -441,7 +442,7 @@ impl RemoteCloudBackend {
         {
             request.headers_mut().insert(CLIENT_VERSION_HEADER, version);
         }
-        let handshake = self.runtime.block_on(async move {
+        let handshake = self.runtime.block_on_erased(async move {
             tokio::time::timeout(
                 HANDSHAKE_TIMEOUT,
                 cmux_egress::ws::connect_async(request, "cmux_tui::cloud_conversations_backend"),
@@ -542,7 +543,7 @@ impl CloudWire for RemoteWire {
     fn send(&mut self, text: &str) -> Result<(), TransportError> {
         let stream = &mut self.stream;
         let message = Message::Text(text.to_string().into());
-        self.handle.block_on(async move {
+        self.handle.block_on_erased(async move {
             match tokio::time::timeout(SEND_TIMEOUT, stream.send(message)).await {
                 Ok(Ok(())) => Ok(()),
                 Ok(Err(error)) => Err(TransportError(error.to_string())),
@@ -559,7 +560,7 @@ impl CloudWire for RemoteWire {
     fn recv(&mut self, timeout: Duration) -> WireRecv {
         let stream = &mut self.stream;
         let wake = self.wake.clone();
-        self.handle.block_on(async move {
+        self.handle.block_on_erased(async move {
             // `next` is cancel safe: a frame half read stays buffered.
             let next = tokio::select! {
                 next = tokio::time::timeout(timeout, stream.next()) => match next {

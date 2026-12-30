@@ -69,13 +69,6 @@ PUSH_ONLY_PATTERNS: dict[str, tuple[str, frozenset[str], str]] = {
         "the replay's rows move with each web publish on the base; pull requests "
         "run it only for the replay's own inputs",
     ),
-    # relay_deploy_plan.py: journey-staging gates the deploy, so a journey fix on the base retries it (#59812).
-    "cloudflare-relay.yml": (
-        "paths",
-        frozenset({"scripts/cmux-next/cloud-journey*"}),
-        "journey-staging gates the relay deploy; a push that fixes the journey retries the deploy "
-        "(#59812), which a pull request has nothing to deploy for",
-    ),
     "cmux-next.yml": (
         "paths",
         frozenset({
@@ -160,6 +153,15 @@ PULL_REQUEST_ONLY_PATTERNS: dict[str, tuple[str, frozenset[str], str]] = {
             "plans/cmux-next/spec-proposals/visuals/README.md", "plans/cmux-next/status-notices/README.md",
         }),
         "a pull request of plan docs no Swift target names starts no run (tests/test_ci_docs_only_prs.py)",
+    ),
+    "cmux-vm.yml": (
+        "paths",
+        frozenset({
+            "scripts/cmux-next/cloud-journey-ci.sh", "scripts/cmux-next/cloud-journey-proof-record.sh",
+            "scripts/cmux-next/cloud-journey.ts",
+        }),
+        "the push deploys production, and the Cloud journey's own scripts change nothing the Worker serves; a pull "
+        "request that edits them still runs the workflow's checks",
     ),
 }
 

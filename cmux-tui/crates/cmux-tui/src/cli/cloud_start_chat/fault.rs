@@ -31,6 +31,7 @@
 //! `elapsed_ms` and `timeout_ms`; the turn's record adds `turn_ms`, `timeout_ms` and, when it did not finish,
 //! `stopped_in` (`relay connect`, `relay events`, `ssh resume`, `ssh events`; [`turn_step`]).
 
+use crate::block_on::BlockOnErased as _;
 use serde_json::{Value, json};
 
 use std::time::{Duration, Instant};
@@ -462,10 +463,10 @@ pub(super) fn start(
         );
     };
     let turn_began = runner.now();
-    let drilled = runtime.block_on(run_drill(&plan, events.as_mut(), caps, deadline));
+    let drilled = runtime.block_on_erased(run_drill(&plan, events.as_mut(), caps, deadline));
     let took = runner.now().saturating_duration_since(turn_began);
     // The session's streams end with the routes, inside the runtime.
-    runtime.block_on(async move { drop(events) });
+    runtime.block_on_erased(async move { drop(events) });
     match drilled {
         Ok(mut record) => {
             with_turn(&mut record, &plan, took, true, request.timeout);

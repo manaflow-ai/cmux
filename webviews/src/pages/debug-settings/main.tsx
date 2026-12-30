@@ -6,7 +6,7 @@ import "../shared/desktop";
 import "../shared/transientMaterial";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
-import { createStrings } from "../shared/i18n";
+import { renderLocalized } from "../shared/localizedRoot";
 import { subscribePageStreams } from "../shared/pageStreams";
 import { focusSearchField } from "../shared/searchField";
 import { UiProvider, languageDirection } from "../../ui/UiProvider";
@@ -35,13 +35,15 @@ export function mountDebugSettingsPage(
       },
     });
   }
-  const strings = createStrings(table);
-  document.documentElement.lang = strings.language;
-  document.title = strings.t("debugSettings.title");
-  createRoot(root).render(
-    <UiProvider container={root} dir={languageDirection(strings.language)}>
-      <DebugSettingsPage store={store} strings={strings} />
-    </UiProvider>,
+  renderLocalized(
+    createRoot(root),
+    table,
+    (strings) => (
+      <UiProvider container={root} dir={languageDirection(strings.language)}>
+        <DebugSettingsPage store={store} strings={strings} />
+      </UiProvider>
+    ),
+    (strings) => strings.t("debugSettings.title"),
   );
   return store;
 }

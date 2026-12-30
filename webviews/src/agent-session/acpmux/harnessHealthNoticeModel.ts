@@ -1,11 +1,22 @@
 import { createContext, useContext } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
+
+const EMPTY_SKIPPED: Record<string, string> = Object.freeze({});
+let cachedSkipped: { raw: string | null; parsed: Record<string, string> } | undefined;
 
 export function skipped(): Record<string, string> {
   try {
-    const value: unknown = JSON.parse(globalThis.localStorage?.getItem(SKIPPED) ?? "{}");
-    return value && typeof value === "object" ? (value as Record<string, string>) : {};
+    const raw = globalThis.localStorage?.getItem(SKIPPED) ?? null;
+    if (cachedSkipped && cachedSkipped.raw === raw) return cachedSkipped.parsed;
+    const value: unknown = raw ? JSON.parse(raw) : EMPTY_SKIPPED;
+    const parsed =
+      value && typeof value === "object" && !Array.isArray(value)
+        ? Object.freeze(value as Record<string, string>)
+        : EMPTY_SKIPPED;
+    cachedSkipped = { raw, parsed };
+    return parsed;
   } catch {
-    return {};
+    return EMPTY_SKIPPED;
   }
 }
 
@@ -69,7 +80,10 @@ export function skip(id: string, version: string): boolean {
   let stored = false;
   try {
     if (globalThis.localStorage) {
-      globalThis.localStorage.setItem(SKIPPED, JSON.stringify({ ...skipped(), [id]: version }));
+      const next = Object.freeze({ ...skipped(), [id]: version });
+      const raw = JSON.stringify(next);
+      if (globalThis.localStorage.getItem(SKIPPED) !== raw) globalThis.localStorage.setItem(SKIPPED, raw);
+      cachedSkipped = { raw, parsed: next };
       stored = true;
     }
   } catch {
@@ -101,6 +115,57 @@ export const useUpdateOffer = () => useContext(UpdateOfferContext);
 
 /// A completed installer and daemon discovery can race. Repeat only the read,
 /// never the install, and stop when a replacement setup owns the page.
+function sleepVisible(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const nowAt = Date.now();
+    const dueAt = nowAt + ms;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+
+    const finish = () => {
+      if (done) return;
+      done = true;
+      stopVisibility();
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      resolve();
+    };
+
+    const arm = (delay: number) => {
+      if (done || timer !== undefined) return;
+      // timeout: retry post-install harness health discovery while page is visible
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (done || isPageHidden()) return;
+        const remaining = dueAt - Date.now();
+        if (remaining > 0) {
+          arm(remaining);
+          return;
+        }
+        finish();
+      }, delay);
+    };
+
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (done) return;
+      if (hidden) {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        return;
+      }
+      const remaining = dueAt - Date.now();
+      if (remaining > 0) arm(remaining);
+      else finish();
+    });
+
+    if (!isPageHidden()) arm(ms);
+  });
+}
+
 export async function discoverAfterInstall(
   read: () => Promise<HarnessHealth | undefined>,
   alive: () => boolean,
@@ -108,7 +173,7 @@ export async function discoverAfterInstall(
 ): Promise<HarnessHealth | undefined> {
   let row = await read();
   for (let attempt = 0; attempt < 2 && alive() && (!row || row.verdict === "missing"); attempt++) {
-    await new Promise((resolve) => setTimeout(resolve, interval));
+    await sleepVisible(interval);
     if (!alive()) return undefined;
     row = await read();
   }

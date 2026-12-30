@@ -86,7 +86,7 @@ IMPORT_BASELINE = frozenset((
     "CmuxNextResources", "CmuxNextSettingsWindow",
     "CmuxNextTerminal")))
 TARGET = re.compile(r'^\s*\.(target|testTarget|executableTarget)\(\s*$')
-IMPORT = re.compile(r"^\s*(@\w+(\([^)]*\))?\s+)*((public|package|internal|private|fileprivate)\s+)?import\s+(\w+)")
+IMPORT = re.compile(r"^\s*(@\w+(\([^)]*\))?\s+)*((public|package|internal|private|fileprivate)\s+)?import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?(\w+)")
 
 OPEN = re.compile(r"^(\s*)dependencies: \[\s*" + re.escape(MARKER) + r"\s*$")
 NAME = re.compile(r'^\s*name: "([^"]+)",\s*$')
@@ -476,7 +476,7 @@ def manifest_targets(text: str, _code: str | None = None,
 
 
 # Prefilter regex: omitting leading \b lets CPython SRE use fast C literal search for b"import" (superset, exact check follows).
-_RAW_IMPORT_MOD_B = re.compile(rb"import[\t\x0b\x0c\r ]+([A-Za-z0-9_]+)")
+_RAW_IMPORT_MOD_B = re.compile(rb"import[\t\x0b\x0c\r ]+(?:(?:typealias|struct|class|enum|protocol|let|var|func)[\t\x0b\x0c\r ]+)?([A-Za-z0-9_]+)")
 _SCAN_INTERESTING_B: dict[str, tuple[frozenset[bytes], frozenset[str]]] = {}
 
 
@@ -557,14 +557,18 @@ def _scan_targets_imports(
     _SCAN_INTERESTING_B = interesting
     workers = min(os.cpu_count() or 1, 16)
     try:
-        if (len(items) >= 128 and workers >= 2 and sys.platform.startswith("linux")
+        if (len(items) >= 128 and workers >= 2 and sys.platform != "win32"
                 and threading.active_count() == 1
                 and getattr(sys.modules.get(__name__), "_scan_import_chunk", None) is _scan_import_chunk):
             import multiprocessing
-            from concurrent.futures import ProcessPoolExecutor
-            chunks = [items[i:i + 64] for i in range(0, len(items), 64)]
-            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
-                return {hit for group in pool.map(_scan_import_chunk, chunks) for hit in group}
+            chunk_size = max(64, (len(items) + workers * 4 - 1) // (workers * 4))
+            chunks = [items[i:i + chunk_size] for i in range(0, len(items), chunk_size)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    return {hit for group in pool.map(_scan_import_chunk, chunks) for hit in group}
+            except (OSError, ValueError):
+                pass
         return set(_scan_import_chunk(items))
     finally:
         _SCAN_INTERESTING_B = {}

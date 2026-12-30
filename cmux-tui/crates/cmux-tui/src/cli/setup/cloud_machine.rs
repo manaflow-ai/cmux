@@ -158,13 +158,18 @@ pub(super) fn run(global: &GlobalArgs, args: &[String]) -> Result<Outcome, Refus
 /// The check `cmux setup status` reports, by the same rules as the run: a
 /// machine cmux shows (setup's own or another) is `ok`; a creation on its
 /// way, or a list cmux has not loaded, is `needs_user` (`wait`); no machine
-/// is `needs_setup`. It writes nothing.
+/// is `not_applicable`. It writes nothing.
+///
+/// The app has no handler for the create this task sends, so status must not send anyone to it:
+/// with no machine, or signed out, there is nothing to set up. When the app can make one again,
+/// report `needs_setup` here and put the task back in `setup.rs`'s TASKS and HELP.
 pub(super) fn status(global: &GlobalArgs) -> Value {
     if !applies(global) {
         return json!({"task": TASK, "state": "not_applicable"});
     }
     let listing = match signed_in(global).and_then(|()| read(global, "cloud.machines")) {
         Ok(listing) => listing,
+        Err(action) if action["kind"] == "sign_in" => return not_offered(),
         Err(action) => {
             return json!({"task": TASK, "state": "needs_user", "user_action": action,
                           "fix": RERUN});
@@ -186,11 +191,14 @@ pub(super) fn status(global: &GlobalArgs) -> Value {
             json!({"task": TASK, "state": state, "machine": row, "user_action": action,
                    "fix": fix, "note": paused_note(&row), "inferred": inferred.then_some(true)})
         }
-        // The run sends the create (again, with its key): there is no machine yet.
-        Step::Ask { key, .. } => json!({"task": TASK, "state": "needs_setup", "fix": RERUN,
-            "note": key.map(|_| "A create setup sent earlier has no answer and cmux shows \
-                nothing new; the run sends that same create again")}),
+        // No machine yet, and the create would be refused.
+        Step::Ask { .. } => not_offered(),
     }
+}
+
+fn not_offered() -> Value {
+    json!({"task": TASK, "state": "not_applicable",
+           "note": "this version of cmux can't make a Cloud machine from setup"})
 }
 
 /// `--forget`: drops what setup keeps (after its machine was killed, or

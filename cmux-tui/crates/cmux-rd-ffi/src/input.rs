@@ -9,7 +9,6 @@
 use cmux_rd_core::input::InputSender;
 use cmux_rd_proto::{
     DatagramHeader, DatagramKind, DecodeError, HEADER_LEN, InputEvent, STREAM_DATAGRAM,
-    encode_stream_frame,
 };
 
 use crate::receiver::{Carrier, ReceiverError};
@@ -86,8 +85,9 @@ impl InputChannel {
         } else {
             return None;
         };
-        let mut datagram = Vec::with_capacity(HEADER_LEN + 64);
-        DatagramHeader {
+        let payload = packet.encode();
+        let datagram_len = HEADER_LEN + payload.len();
+        let header = DatagramHeader {
             flags: 0,
             kind: DatagramKind::Input,
             stream: 0,
@@ -96,15 +96,21 @@ impl InputChannel {
             count: 0,
             fec_count: 0,
             transport_seq: 0,
-        }
-        .encode_into(&mut datagram);
-        datagram.extend_from_slice(&packet.encode());
+        };
         Some(match self.carrier {
-            Carrier::Datagram => datagram,
+            Carrier::Datagram => {
+                let mut datagram = Vec::with_capacity(datagram_len);
+                header.encode_into(&mut datagram);
+                datagram.extend_from_slice(&payload);
+                datagram
+            }
             Carrier::Stream => {
-                let mut out = Vec::with_capacity(datagram.len() + 5);
                 // An input datagram is far below the stream frame limit.
-                let _ = encode_stream_frame(STREAM_DATAGRAM, &datagram, &mut out);
+                let mut out = Vec::with_capacity(5 + datagram_len);
+                out.push(STREAM_DATAGRAM);
+                out.extend_from_slice(&(datagram_len as u32).to_le_bytes());
+                header.encode_into(&mut out);
+                out.extend_from_slice(&payload);
                 out
             }
         })

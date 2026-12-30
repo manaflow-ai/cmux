@@ -2,7 +2,7 @@
 //! package has no test of these readers; each case below is the Swift code's branch it names).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-mod common;
+use crate::common;
 
 use cmux_browser_import::time::UNIX_TO_REFERENCE;
 use cmux_browser_import::{

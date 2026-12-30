@@ -1386,7 +1386,7 @@ pub(super) fn type_text(
         let mut sent = 0usize;
         for chunk in &chunks {
             match super::activation::post_unprimed(route, |p| input::type_text(p, chunk)) {
-                Some(res) => res?,
+                Some(res) => res.map_err(|e| e.after(sent))?,
                 None => {
                     return Err(DesktopError::Unsupported(roles::partial_typing_refusal(
                         sent,

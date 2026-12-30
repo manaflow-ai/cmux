@@ -64,10 +64,12 @@ extension SidebarUpdatedCardHost {
 
     /// The picture kept the card's clear corners: a capture that filled them (an engine that drew an opaque
     /// backing) would draw a box behind the glass, so it is not kept.
+    private nonisolated static let cornerCheckRGBSpace = CGColorSpaceCreateDeviceRGB()
+
     static func keepsClearCorners(_ image: CGImage) -> Bool {
         guard image.width > 0, image.height > 0,
               let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                      space: cornerCheckRGBSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
               let corner = image.cropping(to: CGRect(x: 0, y: 0, width: 1, height: 1)) else { return false }
         context.draw(corner, in: CGRect(x: 0, y: 0, width: 1, height: 1))
         guard let data = context.data else { return false }

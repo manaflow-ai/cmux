@@ -38,9 +38,11 @@ import argparse
 import concurrent.futures
 import hashlib
 import importlib.util
+import math
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -50,6 +52,10 @@ import urllib.parse
 import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import run_bounded  # noqa: E402
+import deadline_http  # noqa: E402
+import resident_release_helpers as resident  # noqa: E402
+
+_LOG_POOL = deadline_http.ConnectionPool(max_per_host=4)
 
 spec = importlib.util.spec_from_file_location("artifact_download", Path(__file__).with_name("download-run-artifact.py"))
 download = importlib.util.module_from_spec(spec)
@@ -63,13 +69,14 @@ SCHEMA = "ghostty-cli-helper-reuse-v1"
 INPUT_FILES = ("scripts/build-ghostty-cli-helper.sh", "scripts/ghostty-zig-version.sh")
 TRUSTED_BRANCHES = {"main", "nightly-next"}
 TRUSTED_EVENTS = {"push", "workflow_dispatch", "schedule"}
+TRUSTED_WORKFLOW_PATH = ".github/workflows/nightly.yml"
 MAX_CANDIDATES = 15
 FIND_BATCH_SIZE = 4
 SHA = re.compile(r"[0-9a-f]{40}")
 CPU = {0x0100000C: "arm64", 0x01000007: "x86_64"}
 
 
-def git_tree_ids(sha: str) -> dict[str, tuple[str, str]] | None:
+def git_tree_ids(sha: str, *, allow_fetch: bool = True) -> dict[str, tuple[str, str]] | None:
     """{path: (type, object id)} of the helper's inputs at sha from the local clone, or None.
 
     The object ids are the ones the contents API returns (a gitlink's commit,
@@ -85,7 +92,7 @@ def git_tree_ids(sha: str) -> dict[str, tuple[str, str]] | None:
 
     try:
         listed = ls_tree()
-        if listed.returncode != 0:
+        if listed.returncode != 0 and allow_fetch:
             # --depth=1 only in a checkout that is already shallow (tests/test_ci_no_shallow_dev_fetch.py).
             shallow = run_bounded(["git", "rev-parse", "--is-shallow-repository"],
                                      capture_output=True, text=True, timeout=30).stdout.strip() == "true"
@@ -107,27 +114,71 @@ def git_tree_ids(sha: str) -> dict[str, tuple[str, str]] | None:
     return ids
 
 
+def local_input_key(sha: str, *, allow_fetch: bool = True) -> str | None:
+    """Compute the ghostty-cli-helper-reuse-v1 input digest from local git only, or None."""
+    ids = git_tree_ids(sha, allow_fetch=allow_fetch)
+    if ids is None:
+        return None
+    ghostty = ids.get("ghostty")
+    if not ghostty or ghostty[0] != "commit" or not SHA.fullmatch(ghostty[1]):
+        raise SystemExit(f"ghostty is not a submodule at {sha}")
+    lines = [SCHEMA, f"ghostty={ghostty[1]}"]
+    for path in INPUT_FILES:
+        blob = ids.get(path)
+        if not blob or blob[0] != "blob" or not SHA.fullmatch(blob[1]):
+            raise SystemExit(f"{path} is missing at {sha}")
+        lines.append(f"{path}={blob[1]}")
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()
+
+
+def resolve_resident(
+    build_sha: str,
+    out: Path,
+    archs: set[str],
+    *,
+    env: dict[str, str] | None = None,
+    roots: list[Path] | None = None,
+    required_format: str | None = "unstripped",
+) -> tuple[str, resident.ResolveResult]:
+    """Check the local toolchain-baked resident slot before touching GitHub."""
+    search_roots = resident.resident_roots(env=env) if roots is None else [Path(r) for r in roots]
+    if not any((r / resident.GHOSTTY_SCHEMA).is_dir() for r in search_roots):
+        return "", resident.ResolveResult(hit=False, reason="absent")
+    try:
+        key = local_input_key(build_sha, allow_fetch=False)
+    except SystemExit:
+        return "", resident.ResolveResult(hit=False, reason="no_local_git")
+    if not key:
+        return "", resident.ResolveResult(hit=False, reason="no_local_git")
+    res = resident.resolve_ghostty_helper(
+        key,
+        out / "ghostty",
+        expected_archs=archs,
+        roots=roots,
+        required_format=required_format,
+        env=env,
+    )
+    return key, res
+
+
 def input_key(repo: str, sha: str, token: str) -> str:
     """Hash of everything the helper's bytes depend on at commit sha."""
-    ids = git_tree_ids(sha)
-    if ids is not None:
-        ghostty = ids.get("ghostty")
-        if not ghostty or ghostty[0] != "commit" or not SHA.fullmatch(ghostty[1]):
-            raise SystemExit(f"ghostty is not a submodule at {sha}")
-        lines = [SCHEMA, f"ghostty={ghostty[1]}"]
-        for path in INPUT_FILES:
-            blob = ids.get(path)
-            if not blob or blob[0] != "blob" or not SHA.fullmatch(blob[1]):
-                raise SystemExit(f"{path} is missing at {sha}")
-            lines.append(f"{path}={blob[1]}")
-        return hashlib.sha256("\n".join(lines).encode()).hexdigest()
+    local_key = local_input_key(sha)
+    if local_key is not None:
+        return local_key
     quote = urllib.parse.quote
-    ghostty = download.api_json(f"/repos/{repo}/contents/ghostty?ref={sha}", token)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1 + len(INPUT_FILES)) as pool:
+        ghostty_fut = pool.submit(download.api_json, f"/repos/{repo}/contents/ghostty?ref={sha}", token)
+        blob_futs = [
+            (path, pool.submit(download.api_json, f"/repos/{repo}/contents/{quote(path)}?ref={sha}", token))
+            for path in INPUT_FILES
+        ]
+        ghostty = ghostty_fut.result()
+        blobs = [(path, fut.result()) for path, fut in blob_futs]
     if ghostty.get("type") != "submodule" or not SHA.fullmatch(ghostty.get("sha", "")):
         raise SystemExit(f"ghostty is not a submodule at {sha}")
     lines = [SCHEMA, f"ghostty={ghostty['sha']}"]
-    for path in INPUT_FILES:
-        blob = download.api_json(f"/repos/{repo}/contents/{quote(path)}?ref={sha}", token)
+    for path, blob in blobs:
         if blob.get("type") != "file" or not SHA.fullmatch(blob.get("sha", "")):
             raise SystemExit(f"{path} is missing at {sha}")
         lines.append(f"{path}={blob['sha']}")
@@ -135,7 +186,9 @@ def input_key(repo: str, sha: str, token: str) -> str:
 
 
 def macho_archs(path: Path) -> set[str]:
-    data = path.read_bytes()
+    # Fat header needs at most 8 + 20 * 4 = 88 bytes; thin Mach-O header needs 8 bytes.
+    with path.open("rb") as fh:
+        data = fh.read(4096)
     if len(data) < 8:
         return set()
     if data[:4] == b"\xca\xfe\xba\xbe":
@@ -172,8 +225,8 @@ def job_log(repo: str, job_id: int, token: str) -> str:
         except urllib.error.HTTPError as error:
             if error.code in (301, 302, 303, 307, 308) and error.headers.get("Location"):
                 try:
-                    with urllib.request.urlopen(error.headers["Location"], timeout=60) as resp:
-                        return resp.read().decode("utf-8", "replace")
+                    _, raw, _ = _LOG_POOL.request(error.headers["Location"], 60, follow_redirects=True, raise_errors=True)
+                    return raw.decode("utf-8", "replace")
                 except urllib.error.HTTPError as missing:
                     if missing.code == 404:  # a live job's log is not a blob yet
                         return ""
@@ -187,7 +240,7 @@ def job_log(repo: str, job_id: int, token: str) -> str:
 
 
 def trusted_run(run: dict, repo: str) -> bool:
-    return (run.get("path") == ".github/workflows/nightly.yml" and run.get("event") in TRUSTED_EVENTS and
+    return (run.get("path") == TRUSTED_WORKFLOW_PATH and run.get("event") in TRUSTED_EVENTS and
             run.get("head_branch") in TRUSTED_BRANCHES and
             run.get("repository", {}).get("full_name") == repo and
             run.get("head_repository", {}).get("full_name") == repo)
@@ -232,15 +285,32 @@ def candidates(repo: str, token: str) -> list[dict]:
 
 
 def _load_trusted_run_jobs(repo: str, run_id: int, token: str) -> list[dict] | None:
-    run = download.api_json(f"/repos/{repo}/actions/runs/{run_id}", token)
-    if not trusted_run(run, repo):
-        return None
-    jobs = []
-    for page in range(1, 4):
-        listed = download.api_json(f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&page={page}", token)
-        jobs += listed.get("jobs", [])
-        if len(jobs) >= listed.get("total_count", 0):
-            break
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        run_fut = pool.submit(download.api_json, f"/repos/{repo}/actions/runs/{run_id}", token)
+        jobs1_fut = pool.submit(download.api_json, f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&page=1", token)
+        run = run_fut.result()
+        if not trusted_run(run, repo):
+            return None
+        first = jobs1_fut.result()
+    jobs = list(first.get("jobs", []))
+    total = int(first.get("total_count", 0) or 0)
+    if len(jobs) < total:
+        last_page = min(3, math.ceil(total / 100))
+        pages = list(range(2, last_page + 1))
+        if len(pages) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(pages)) as pool:
+                rest = list(pool.map(
+                    lambda p: download.api_json(f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&page={p}", token),
+                    pages,
+                ))
+        else:
+            rest = [
+                download.api_json(f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&page={pages[0]}", token)
+            ] if pages else []
+        for listed in rest:
+            jobs += listed.get("jobs", [])
+            if len(jobs) >= listed.get("total_count", total):
+                break
     return jobs
 
 
@@ -253,10 +323,13 @@ def _artifact_run_id(artifact: dict) -> int | None:
 
 def find(repo: str, build_sha: str, token: str, accept) -> tuple[str, dict | None, str]:
     """The newest trusted helper with this build's inputs that accept() takes."""
-    key = input_key(repo, build_sha, token)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        key_fut = pool.submit(input_key, repo, build_sha, token)
+        cand_fut = pool.submit(candidates, repo, token)
+        key = key_fut.result()
+        items = cand_fut.result()
     keys = {build_sha: key}
     run_jobs: dict[int, list[dict] | None] = {}
-    items = candidates(repo, token)
     batch_size = max(1, FIND_BATCH_SIZE)
     for start in range(0, len(items), batch_size):
         batch = items[start:start + batch_size]
@@ -316,7 +389,7 @@ def fetch(artifact: dict, token: str, out: Path, archs: set[str]) -> bool:
             print(f"artifact {artifact.get('id')} has architectures {sorted(found)}, not {sorted(archs)}; skipping")
             return False
         out.mkdir(parents=True, exist_ok=True)
-        (out / "ghostty").write_bytes(helper.read_bytes())
+        shutil.copyfile(helper, out / "ghostty")
         (out / "ghostty").chmod(0o755)
         return True
 
@@ -338,14 +411,47 @@ def main() -> None:
     parser.add_argument("--build-sha", required=True)
     parser.add_argument("--archs", required=True, help="space-separated: arm64, or arm64 x86_64")
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--resident-only", action="store_true",
+                        help="Check only the local resident release-helper slot (no GitHub API calls)")
+    parser.add_argument("--resident-format", default="unstripped",
+                        help="Required resident helper format (unstripped, stripped, or any)")
     args = parser.parse_args()
-    repo = os.environ["GITHUB_REPOSITORY"]
-    tokens = lookup_tokens(os.environ)
     if not SHA.fullmatch(args.build_sha):
         raise SystemExit("invalid build sha")
     archs = set(args.archs.split())
     if archs not in ({"arm64"}, {"arm64", "x86_64"}):
         raise SystemExit(f"unsupported architectures: {args.archs}")
+    req_fmt = None if args.resident_format == "any" else args.resident_format
+    resident_key, resident_res = resolve_resident(
+        args.build_sha, args.out, archs, env=os.environ, required_format=req_fmt
+    )
+    if resident_res.hit:
+        outputs = {
+            "hit": "true",
+            "key": resident_key,
+            "source_run": "",
+            "source_build_sha": args.build_sha,
+            "source": "resident",
+        }
+        print(
+            f"helper input key {resident_key}: reusing verified resident helper "
+            f"({resident_res.root}, sha256={resident_res.binary_sha256})"
+        )
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            for name, value in outputs.items():
+                output.write(f"{name}={value}\n")
+        return
+    if resident_res.reason not in ("absent", "no_local_git"):
+        print(f"resident helper rejected ({resident_res.reason}); falling back")
+    if args.resident_only:
+        outputs = {"hit": "false", "key": resident_key, "source_run": "", "source_build_sha": "", "source": "miss"}
+        print(f"helper input key {resident_key}: no verified resident helper ({resident_res.reason})")
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            for name, value in outputs.items():
+                output.write(f"{name}={value}\n")
+        return
+    repo = os.environ["GITHUB_REPOSITORY"]
+    tokens = lookup_tokens(os.environ)
     key, artifact, sha = "", None, ""
     for number, token in enumerate(tokens, 1):
         # Each token gets its own wait bound: the shared deadline is of one token's refusals.

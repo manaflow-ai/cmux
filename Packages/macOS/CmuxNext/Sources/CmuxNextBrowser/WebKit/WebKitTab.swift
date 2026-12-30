@@ -1,7 +1,7 @@
-public import AppKit
-import CmuxNextCompat
+public import AppKit; public import CmuxNextBrowserCore
+public import CmuxNextCompat
 import CmuxNextDesign
-import CmuxNextWakeups
+public import CmuxNextWakeups
 public import Foundation
 public import Observation
 public import WebKit
@@ -15,11 +15,9 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
     public let profileID: BrowserProfileID
     public let engineKind: BrowserEngineKind = .webkit
     public let presentation: BrowserPresentation = .inView
-
     public var state: BrowserTabState { machine.state }; public var loadProgress: Double { machine.loadProgress }
     public private(set) var favicon: NSImage?
     public private(set) var pendingPrompts: [BrowserPrompt] = []
-
     @ObservationIgnored public weak var delegate: (any BrowserTabDelegate)?
     @ObservationIgnored public weak var keyRouter: (any BrowserKeyRouting)?
 

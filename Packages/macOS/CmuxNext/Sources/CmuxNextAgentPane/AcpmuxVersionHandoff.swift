@@ -31,7 +31,12 @@ nonisolated enum AcpmuxVersionHandoff {
     /// acpmux) can each run a daemon from one replaced bundle, and with a key per build alone the
     /// first handoff barred the second, whose chats stayed refused until a relaunch (cosmic-gray,
     /// 2026-10-25).
-    private static let handedOff = Mutex<Set<String>>([])
+    private struct ProcessState: Sendable {
+        var keys: Set<String> = []
+        let builds = AcpmuxBundledBuildCache()
+    }
+
+    private static let handedOff = Mutex(ProcessState())
 
     /// `acpmux 0.1.0 (<build>)` -> `<build>`.
     static func build(fromVersion version: String) -> String? {
@@ -114,9 +119,16 @@ nonisolated enum AcpmuxVersionHandoff {
     #endif
 
     /// The bundled acpmux's build (`<executable> --version`).
+    @concurrent static func cachedBundledBuild(of executable: URL, probe: @escaping @Sendable () async -> String?) async -> String? {
+        let cache = handedOff.withLock { $0.builds }
+        return await cache.resolve(executable, probe: probe)
+    }
+
     static func bundledBuild(_ environment: AcpmuxEnvironment) async -> String? {
-        guard let outcome = try? await AsyncProcess().run(ProcessRequest(environment.executable, ["--version"])) else { return nil }
-        return build(fromVersion: outcome.text)
+        await cachedBundledBuild(of: environment.executable) {
+            guard let outcome = try? await AsyncProcess().run(ProcessRequest(environment.executable, ["--version"])) else { return nil }
+            return build(fromVersion: outcome.text)
+        }
     }
 
     /// Hands the daemon described by `status` off when it runs another build or
@@ -145,8 +157,8 @@ nonisolated enum AcpmuxVersionHandoff {
         // that finds the key used finds the mark too (``AcpmuxDaemonSummary/current(_:daemons:)``). The
         // line says restarting until the lookup that starts the bundled one settles
         // (AgentPaneHost.findOrStart), or until this handoff fails.
-        let inserted = handedOff.withLock { keys in
-            let inserted = keys.insert(key).inserted
+        let inserted = handedOff.withLock { state in
+            let inserted = state.keys.insert(key).inserted
             if inserted { daemons.mark(home: environment.home, restarting: true) }
             return inserted
         }
@@ -156,8 +168,8 @@ nonisolated enum AcpmuxVersionHandoff {
         }
         guard daemons.claimAutomaticStop(home: environment.home, pid: pid, why: "runs build \(status.build ?? "?")") else {
             // Not handed off: the socket's one handoff stays for a lookup once the window has room.
-            handedOff.withLock { keys in
-                keys.remove(key)
+            handedOff.withLock { state in
+                state.keys.remove(key)
                 daemons.mark(home: environment.home, restarting: false)
             }
             return false
@@ -178,8 +190,8 @@ nonisolated enum AcpmuxVersionHandoff {
             // A request that never reached the daemon used nothing up: the socket's one handoff
             // stays for the next lookup. Kept used, it left the replaced daemon running for the
             // whole launch, and every chat's person proof with it ("Unverified sender", 2026-11-10).
-            handedOff.withLock { keys in
-                keys.remove(key)
+            handedOff.withLock { state in
+                state.keys.remove(key)
                 daemons.mark(home: environment.home, restarting: false)
             }
             return false
@@ -266,7 +278,7 @@ nonisolated enum AcpmuxVersionHandoff {
               restarts(status, bundled: bundled, replaced: isReplaced, policyDiffers: policy, outlivedLogin: outlived),
               let pid = status.pid else { return (isReplaced, false) }
         let key = handOffKey(environment, bundled: bundled, pid: pid)
-        return (isReplaced, !handedOff.withLock { $0.contains(key) })
+        return (isReplaced, !handedOff.withLock { $0.keys.contains(key) })
     }
 
     /// The once-per-socket key of a handoff (``handedOff``), per launch policy too: a handoff to

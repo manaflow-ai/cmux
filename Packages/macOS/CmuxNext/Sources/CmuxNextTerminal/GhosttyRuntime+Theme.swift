@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextDesign
 import GhosttyNextKit
 
@@ -109,7 +110,7 @@ extension GhosttyRuntime {
     }
 
     static func phoneTerminalThemeLines(of config: ghostty_config_t) -> [String] {
-        func hex(_ color: GhosttyThemeColors.RGB) -> String { String(format: "#%02x%02x%02x", color.r, color.g, color.b) }
+        func hex(_ color: GhosttyThemeColors.RGB) -> String { "#" + HexEncoding.lowercase([color.r, color.g, color.b]) }
         guard let background = color(config, "background"), let foreground = color(config, "foreground") else { return [] }
         var lines = ["background = \(hex(background))", "foreground = \(hex(foreground))"]
         var palette = ghostty_config_palette_s()

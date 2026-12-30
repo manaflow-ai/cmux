@@ -17,8 +17,9 @@
 // `none` (the right-click menu alone) and `row` (a Reply button on every message's action row,
 // kept to show why the chip won).
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, memo } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { useT } from "../i18n";
 import { Quote } from "./icons";
 import {
@@ -56,7 +57,11 @@ export function RowReplyButton({ text }: { text: string }) {
 /// The chip over the selection's end. Mounted once per pane (App.tsx), on the document's body.
 /// Calls `place` whenever the transcript under `root` or one of its rows changes size, rows the
 /// transcript mounts later included; the returned function stops watching.
-function watchTranscriptRows(view: Window & typeof globalThis, root: Element, place: () => void): () => void {
+function watchTranscriptRows(
+  view: Window & typeof globalThis,
+  root: Element,
+  place: () => (() => void) | void,
+): () => void {
   const stops = new Map<Element, () => void>();
   const watchRows = () => {
     const current = new Set<Element>([root, ...Array.from(root.querySelectorAll("[data-row-id]"))]);
@@ -87,7 +92,11 @@ function SelectionReplyChipView({ doc = document }: { doc?: Document }) {
   const enabled = current === "chip" || current === "icon";
   const [target, setTarget] = useState<SelectionReplyTarget>();
   const shown = useRef(false);
-  shown.current = target !== undefined;
+  const latestTarget = useRef<SelectionReplyTarget | undefined>(undefined);
+  useLayoutEffect(() => {
+    shown.current = target !== undefined;
+    latestTarget.current = target;
+  });
   const chip = useRef<HTMLButtonElement>(null);
   // Undefined while the chip is measured; null where no spot takes it (it hides).
   const [placed, setPlaced] = useState<SelectionReplyPlace | null>();
@@ -98,40 +107,84 @@ function SelectionReplyChipView({ doc = document }: { doc?: Document }) {
       return;
     }
     const view = doc.defaultView;
+    let scrollFrame = 0;
+    let pendingScroll = false;
+    let pendingSelection = false;
+    const refreshTarget = () => {
+      setTarget((previous) => {
+        const next = selectionReplyTarget(doc);
+        return previous && next && sameReplyTarget(previous, next) ? previous : next;
+      });
+    };
     // A selection's end shows the chip: the pointer let go, or a Shift-arrow key came up.
-    const ended = () => setTarget(selectionReplyTarget(doc));
+    const ended = () => {
+      if (isPageHidden(doc)) {
+        pendingSelection = true;
+        return;
+      }
+      setTarget(selectionReplyTarget(doc));
+    };
     const keyUp = (event: KeyboardEvent) => {
       if (event.shiftKey || event.key === "Shift" || ((event.metaKey || event.ctrlKey) && event.key === "a")) ended();
     };
     // While shown, a collapsed or changed selection hides it now; it never shows mid-drag.
     const changed = () => {
       if (!shown.current) return;
+      if (isPageHidden(doc)) {
+        pendingSelection = true;
+        return;
+      }
       const next = selectionReplyTarget(doc);
       if (!next) setTarget(undefined);
     };
-    let scrollFrame = 0;
     const syncScroll = () => {
       scrollFrame = 0;
       if (!shown.current) return;
-      setTarget((previous) => {
-        const next = selectionReplyTarget(doc);
-        return previous && next && sameReplyTarget(previous, next) ? previous : next;
-      });
+      if (isPageHidden(doc)) {
+        pendingScroll = true;
+        return;
+      }
+      refreshTarget();
     };
     const scrolled = () => {
-      if (!shown.current || scrollFrame) return;
+      if (!shown.current) return;
+      if (isPageHidden(doc)) {
+        pendingScroll = true;
+        return;
+      }
+      if (scrollFrame) return;
       if (view?.requestAnimationFrame) {
         scrollFrame = view.requestAnimationFrame(syncScroll);
       } else {
         syncScroll();
       }
     };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (scrollFrame && view?.cancelAnimationFrame) {
+          view.cancelAnimationFrame(scrollFrame);
+          scrollFrame = 0;
+          pendingScroll = true;
+        }
+      } else if (pendingSelection || pendingScroll) {
+        const shouldRefreshSelection = pendingSelection;
+        const shouldRefreshScroll = pendingScroll;
+        pendingSelection = false;
+        pendingScroll = false;
+        if (shouldRefreshSelection) {
+          refreshTarget();
+        } else if (shouldRefreshScroll) {
+          scrolled();
+        }
+      }
+    }, doc);
     doc.addEventListener("pointerup", ended);
     doc.addEventListener("keyup", keyUp);
     doc.addEventListener("selectionchange", changed);
     view?.addEventListener("scroll", scrolled, { capture: true, passive: true });
-    view?.addEventListener("resize", scrolled);
+    view?.addEventListener("resize", scrolled, { passive: true });
     return () => {
+      stopVisibility();
       if (scrollFrame && view?.cancelAnimationFrame) view.cancelAnimationFrame(scrollFrame);
       doc.removeEventListener("pointerup", ended);
       doc.removeEventListener("keyup", keyUp);
@@ -149,19 +202,66 @@ function SelectionReplyChipView({ doc = document }: { doc?: Document }) {
   // rows the transcript mounts later are watched as they come. Nothing is observed while no chip
   // shows; the chip itself is on the body, outside what is observed.
   const showing = target !== undefined;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled || !showing) return;
     const view = doc.defaultView as (Window & typeof globalThis) | null;
     const selection = doc.getSelection();
     const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
     const root = transcriptRoot(doc, range?.endContainer ?? null);
     if (!view?.ResizeObserver || !root) return;
-    const place = () =>
-      setTarget((previous) => {
-        const next = selectionReplyTarget(doc);
-        return previous && next && sameReplyTarget(previous, next) ? previous : next;
-      });
-    return watchTranscriptRows(view, root, place);
+    let observing = false;
+    let pendingHidden = false;
+    const initialRootRect = root.getBoundingClientRect();
+    let sawVisibleRoot =
+      initialRootRect.width > 0 || initialRootRect.height > 0 || root.clientWidth > 0 || root.clientHeight > 0;
+    const readTarget = (): SelectionReplyTarget | undefined | null => {
+      if (isPageHidden(doc)) {
+        pendingHidden = true;
+        return null;
+      }
+      const rootRect = root.getBoundingClientRect();
+      const hasRootSize = rootRect.width > 0 || rootRect.height > 0 || root.clientWidth > 0 || root.clientHeight > 0;
+      if (hasRootSize) {
+        sawVisibleRoot = true;
+      } else if (sawVisibleRoot) {
+        // Ignore hidden-tab 0x0 collapse so the floating Reply chip survives tab switches while selected.
+        pendingHidden = true;
+        return null;
+      }
+      return selectionReplyTarget(doc);
+    };
+    const commitTarget = (next: SelectionReplyTarget | undefined, sync: boolean) => {
+      const apply = () =>
+        setTarget((previous) => (previous && next && sameReplyTarget(previous, next) ? previous : next));
+      if (sync) {
+        // row-motion-ok: pre-paint ResizeObserver floating Reply chip placement in Phase 2 (overlay on body, not row self-motion)
+        flushSync(apply);
+      } else {
+        apply();
+      }
+    };
+    const place = (): (() => void) | void => {
+      const next = readTarget();
+      if (next === null) return;
+      const prev = latestTarget.current;
+      if (prev && next && sameReplyTarget(prev, next)) return;
+      if (prev === undefined && next === undefined) return;
+      const useSync = observing;
+      return () => commitTarget(next, useSync);
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pendingHidden) {
+        pendingHidden = false;
+        const next = readTarget();
+        if (next !== null) commitTarget(next, false);
+      }
+    }, doc);
+    const stopWatch = watchTranscriptRows(view, root, place);
+    observing = true;
+    return () => {
+      stopVisibility();
+      stopWatch();
+    };
   }, [doc, enabled, showing]);
 
   // Where no transcript text is under it (selectionReplyPlace), read once per shown selection.

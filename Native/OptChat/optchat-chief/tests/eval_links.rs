@@ -263,7 +263,7 @@ fn a_github_link_already_written_and_other_github_pages_stay() {
     }
 }
 
-mod common;
+use crate::common;
 
 /// The posted reply goes through the pass: a turn that writes a bare workspace id and a bare path
 /// of a file that exists posts both as links (the path on a Mac host only).

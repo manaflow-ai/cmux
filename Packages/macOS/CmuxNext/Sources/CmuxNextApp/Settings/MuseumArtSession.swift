@@ -68,10 +68,10 @@ final class MuseumArtSession {
 
     /// `name` as a visible file name: no path separators, control characters or leading dots,
     /// and at most 200 bytes so the extension and a " 2" suffix still fit the 255-byte limit.
-    static func fileName(_ name: String) -> String {
-        var safe = String(name.map { "/:\\".contains($0) || $0.isNewline ? "-" : $0 })
-        safe = safe.filter { !$0.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) } }
-        while safe.hasPrefix(".") || safe.hasPrefix(" ") { safe.removeFirst() }
+    nonisolated static func fileName(_ name: String) -> String {
+        var safe = String(name.map { "/:\\".contains($0) || $0.isNewline ? "-" : $0 }
+            .filter { !$0.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) } }
+            .drop(while: { $0 == "." || $0 == " " }))
         while safe.utf8.count > 200 { safe.removeLast() }
         return safe
     }

@@ -9,7 +9,9 @@
 // transform, and the tests and styles that read rows as the list's children keep working. Names wrap,
 // so rows differ in height: each drawn row is measured, and a row never drawn takes the smallest
 // height measured for its kind.
+import { flushSync } from "react-dom";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 /** One item of the column: a model row or a group heading. `key` is the row's `data-flip`. */
@@ -35,11 +37,12 @@ const EMPTY: Sizes = new Map();
 function offsetsOf(items: readonly WindowItem[], sizes: Sizes): number[] {
   const row = sizes.get(ROW_TYPICAL) ?? ROW_GUESS;
   const group = sizes.get(GROUP_TYPICAL) ?? GROUP_GUESS;
-  const offsets = Array.from<number>({ length: items.length + 1 });
-  offsets[0] = 0;
-  for (let at = 0; at < items.length; at++) {
+  const offsets: number[] = [0];
+  let acc = 0;
+  for (let at = 0; at < items.length; at += 1) {
     const item = items[at]!;
-    offsets[at + 1] = offsets[at]! + (sizes.get(item.key) ?? (item.group ? group : row));
+    acc += sizes.get(item.key) ?? (item.group ? group : row);
+    offsets.push(acc);
   }
   return offsets;
 }
@@ -82,16 +85,52 @@ function shownOf(items: readonly WindowItem[], offsets: readonly number[], view:
     first = itemAt(offsets, view.top - view.margin - over);
     last = itemAt(offsets, view.top - view.margin + stepOf(view.height) + view.height + over);
   }
-  const extra = new Set([headingOf(items, first)]);
-  if (focus >= 0 && focus < items.length && (focus < first || focus > last)) {
-    extra.add(headingOf(items, focus));
-    extra.add(focus);
+  const shown: number[] = [];
+  const firstHead = headingOf(items, first);
+  const focusOut = focus >= 0 && focus < items.length && (focus < first || focus > last);
+  const focusHead = focusOut ? headingOf(items, focus) : -1;
+  // At most 3 distinct indices before `first`: collect & sort inline without Set/filter/sort/concat.
+  let b0 = -1;
+  let b1 = -1;
+  let b2 = -1;
+  const addBefore = (idx: number) => {
+    if (idx < 0 || idx >= first || idx === b0 || idx === b1 || idx === b2) return;
+    if (b0 < 0) b0 = idx;
+    else if (b1 < 0) b1 = idx;
+    else b2 = idx;
+  };
+  addBefore(firstHead);
+  if (focusOut) {
+    addBefore(focusHead);
+    addBefore(focus);
   }
-  const before = [...extra].filter((index) => index >= 0 && index < first).sort((a, b) => a - b);
-  const after = [...extra].filter((index) => index > last).sort((a, b) => a - b);
-  const shown = [...before];
-  for (let index = first; index <= last; index++) shown.push(index);
-  return shown.concat(after);
+  if (b1 >= 0 && b0 > b1) {
+    const tmp = b0;
+    b0 = b1;
+    b1 = tmp;
+  }
+  if (b2 >= 0) {
+    if (b1 > b2) {
+      const tmp = b1;
+      b1 = b2;
+      b2 = tmp;
+    }
+    if (b0 > b1) {
+      const tmp = b0;
+      b0 = b1;
+      b1 = tmp;
+    }
+  }
+  if (b0 >= 0) shown.push(b0);
+  if (b1 >= 0) shown.push(b1);
+  if (b2 >= 0) shown.push(b2);
+  for (let index = first; index <= last; index += 1) shown.push(index);
+  // `focusHead <= focus` always holds, so appending both preserves strict ascending order.
+  if (focusOut) {
+    if (focusHead > last) shown.push(focusHead);
+    if (focus > last && focus !== focusHead) shown.push(focus);
+  }
+  return shown;
 }
 
 /// The drawn items' heights merged into `sizes` (none: measured afresh), and the first drawn item. `next`
@@ -104,7 +143,7 @@ function measureDrawn(list: HTMLElement, sizes: Sizes | undefined) {
     if (!next) next = new Map(base);
     next.set(key, height);
   };
-  for (const child of Array.from(list.children)) {
+  for (const child of list.children) {
     const element = child as HTMLElement;
     const key = element.dataset?.flip;
     if (key === undefined) continue;
@@ -174,7 +213,15 @@ export function ModelRowWindow({
   // Scrolling moves the drawn items a step at a time; a resize measures again.
   useLayoutEffect(() => {
     if (!list) return;
+    const doc = list.ownerDocument;
+    let pendingScroll = false;
+    let pendingResize = false;
     const scrolled = () => {
+      if (isPageHidden(doc)) {
+        pendingScroll = true;
+        return;
+      }
+      pendingScroll = false;
       const previous = viewRef.current;
       const top = previous ? quantized(list.scrollTop, previous.height) : 0;
       if (!previous || top === previous.top) return;
@@ -183,19 +230,43 @@ export function ModelRowWindow({
       setView(viewRef.current);
     };
     list.addEventListener("scroll", scrolled, { passive: true });
-    const resized = () => {
+    let observing = false;
+    const prepareResize = (): (() => void) | undefined => {
+      if (isPageHidden(doc)) {
+        pendingResize = true;
+        return;
+      }
+      pendingResize = false;
+      if (list.clientHeight <= 0 && list.clientWidth <= 0) return;
       const previous = viewRef.current;
       const height = list.clientHeight || previous?.height || 0;
       const width = list.clientWidth;
       if (!previous || (height === previous.height && width === previous.width)) return;
-      viewRef.current = { ...previous, height, width };
-      ownCommit.current = true;
-      setView(viewRef.current);
+      const next = { ...previous, height, width };
+      const commit = () => {
+        viewRef.current = next;
+        ownCommit.current = true;
+        setView(next);
+      };
+      return observing ? () => flushSync(commit) : commit;
     };
-    const stopResize = observeElementResize(list, resized);
+    const stopResize = observeElementResize(list, prepareResize);
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      if (pendingResize) {
+        pendingResize = false;
+        prepareResize()?.();
+      }
+      if (pendingScroll) {
+        pendingScroll = false;
+        scrolled();
+      }
+    }, doc);
     return () => {
       list.removeEventListener("scroll", scrolled);
       stopResize();
+      stopVisibility();
     };
   }, [list]);
 

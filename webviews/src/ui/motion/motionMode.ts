@@ -17,7 +17,11 @@ export function motionMode(
   const root = doc?.documentElement;
   const view = doc?.defaultView;
   if (!doc || !root || !view) return "none";
-  if (doc.visibilityState === "hidden") return "none";
+  if (
+    doc.visibilityState === "hidden" ||
+    (typeof root.hasAttribute === "function" && root.hasAttribute("data-cmux-page-hidden"))
+  )
+    return "none";
   if (root.dataset.agentMotion === "off" || root.dataset.cmuxMotion === "off") return "none";
   // A chat that missed its frame budget moves nothing of its own until its frames are healthy again.
   if (node?.closest('[data-chat-motion="minimal"]')) return "none";

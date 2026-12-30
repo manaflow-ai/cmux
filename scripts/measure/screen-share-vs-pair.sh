@@ -103,6 +103,8 @@
 #   gh workflow run screen-share-ultra-presented.yml --ref feat-cmux-next -f host_worker=HOST -f viewer_worker=VIEWER
 # Exit: 0 measured, 1 the run failed, 2 bad arguments, 3 the partner is unreachable or the tools did not build.
 set -uo pipefail
+# shellcheck source=scripts/measure/nightly-dmg-cache.sh
+source "$(cd "$(dirname "$0")" && pwd)/nightly-dmg-cache.sh"
 cd "$(git rev-parse --show-toplevel)"
 mode="" partner="" partner_ip="" loss=0 profile= source=screen fps_trials=3 trials=10 inputs=key samples=30 host=commit role=host peer_token="" hold_s=3600 host_ip_kind=lan queue_depth="" max_refresh=0 max_fps=60 scene="" stats_ms="" marker_log=0 vt_power="" ultra_guard="" ultra_min_qp="" ultra_max_qp="" ultra_speed="" ultra_quality="" timing_log=0 vdisplay_hz="" suffix_vd="" app_mode="" app_build=""
 for arg in "$@"; do
@@ -265,11 +267,11 @@ side_up() {
   fi
   [[ "$dmg" == https://* ]] || { echo "SSVP app FAIL rig: no NIGHTLY DMG in the feed"; return 1; }
   mkdir -p "$mnt"
-  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/app.dmg" "$dmg" \
+  measure_download_nightly_dmg "$dmg" "$work/app.dmg" "cmux-measure/1" "SSVP" \
     && hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/app.dmg" >/dev/null \
     && ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/nightly-app/cmux NIGHTLY.app"
   local got=$?
-  hdiutil detach "$mnt" >/dev/null 2>&1
+  measure_detach_dmg "$mnt"
   [[ "$got" == 0 ]] || { echo "SSVP app FAIL rig: could not copy the NIGHTLY out of $dmg"; return 1; }
   side_name="ssvp-$who"
   "$side_sh" make "$side_name" --from "$work/nightly-app/cmux NIGHTLY.app" --label "cmux ssvp $who" --neutral-shell \
@@ -459,7 +461,7 @@ if [[ -n "$peer_token" && "$source" == screen ]]; then
   fi
 fi
 if [[ -n "$peer_token" ]]; then
-  # The viewer half starts with its step: wait for its server up to 30 min (it may queue behind the host's).
+  # The viewer half starts with its step: wait for its server up to CMUX_SSVP_PEER_WAIT_S (default 600 s, matching peer-serve's first-contact bound).
   # partner-ip= may name several of the viewer's addresses; every round tries each, and the first that answers
   # with the viewer's hostname is partner_ip from here on (--peer-lan-ip, viewer_ip).
   # The step's own sockets to the LAN get EHOSTUNREACH where macOS Local Network privacy denies this step's
@@ -467,12 +469,16 @@ if [[ -n "$peer_token" ]]; then
   # the same host's launcher-held rig reached the LAN). With the rig up, every /run and /done goes through its
   # peer_relay child on 127.0.0.1, which dials the viewer with the launcher's Local Network grant. The rig holds
   # one relay at a time, so with several candidates each try points it at that candidate first.
-  relay_to="" url="" got=""
+  relay_to="" url="" got="" relay_localnet=""
   peer_relay_for() {  # $1 the viewer's peer-serve URL: point the rig's relay at it; sets url, or returns 1
     if [[ "$relay_to" == "$1" ]]; then return 0; fi
     relay=$(python3 -I "$vs" rig-call --root "$rig_root" "{\"cmd\": \"peer_relay\", \"to\": \"$1\"}" 2>&1)
     echo "SSVP relay $1 ${relay:0:300}" >>"$work/probe.txt"
     relay_port=$(printf '%s' "$relay" | python3 -I -c 'import json, sys; r = json.load(sys.stdin); print(r["port"] if r.get("ok") else "")' 2>/dev/null)
+    relay_localnet=$(printf '%s' "$relay" | python3 -I -c 'import json, sys; r = json.load(sys.stdin); ln = r.get("localnet") or {}; print(ln.get("localnet", "") if isinstance(ln, dict) else "")' 2>/dev/null)
+    if [[ "$relay_localnet" == "denied" ]]; then
+      echo "SSVP localnet denied on $self (via $1): ${relay:0:300}" | tee -a "$work/probe.txt"
+    fi
     relay_to=""
     [[ "$relay_port" =~ ^[0-9]+$ ]] || return 1
     relay_to="$1" url="http://127.0.0.1:$relay_port"
@@ -498,8 +504,14 @@ PY
     echo "SSVP route $ip $(route -n get "$ip" 2>&1 | awk '/gateway|interface/ {printf "%s ", $0}' | tr -s ' ')" \
       | tee -a "$work/probe.txt"
   done
+  # Match peer-serve's 600 s first-contact timeout (CMUX_PEER_FIRST_CONTACT_S) instead of burning 30 min
+  # dialing a viewer that already exited 3 while this half sat queued; enforce a wall-clock SECONDS deadline
+  # so slow 45 s connect timeouts cannot stretch the wait past peer_wait_s.
+  peer_wait_s="${CMUX_SSVP_PEER_WAIT_S:-600}"
+  [[ "$peer_wait_s" =~ ^[1-9][0-9]*$ ]] || peer_wait_s=600
+  peer_deadline=$((SECONDS + peer_wait_s))
   unreach=0 found="" last_got=()
-  for _ in $(seq 1 360); do
+  while true; do
     round_unreach=1 relayed=0
     for i in "${!partner_ips[@]}"; do
       ip="${partner_ips[$i]}"
@@ -513,14 +525,19 @@ PY
       got=$(peer_try "$url")
       last_got[$i]="$got"
       if [[ "$got" == "$partner_short"* ]]; then found="$ip"; break 2; fi
-      [[ "$got" == *"Errno 65"* ]] || round_unreach=0
+      # Direct urllib prints "[Errno 65] No route to host"; peer-relay 502 may carry repr(e) "OSError(65, ...)" or "No route to host".
+      [[ "$got" == *"Errno 65"* || "$got" == *"OSError(65,"* || "$got" == *"No route to host"* ]] || round_unreach=0
     done
     if [[ -n "$rig_pid" && "$relayed" == 0 ]]; then
       echo "SSVP no peer relay from the rig" | tee -a "$work/probe.txt"; pack; exit 3
     fi
     # EHOSTUNREACH a minute running on every candidate is not a viewer still queued: the dial itself is refused.
+    # If the rig's own localnet probe already reported macOS Local Network denial, bail after 2 rounds (~10s).
     if [[ "$round_unreach" == 1 ]]; then unreach=$((unreach + 1)); else unreach=0; fi
-    [[ "$unreach" -ge 12 ]] && break
+    unreach_limit=12
+    [[ "$relay_localnet" == "denied" ]] && unreach_limit=2
+    [[ "$unreach" -ge "$unreach_limit" ]] && break
+    (( SECONDS >= peer_deadline )) && break
     sleep 5
   done
   for i in "${!partner_ips[@]}"; do
@@ -594,10 +611,10 @@ if [[ "$host" == nightly ]]; then
       | grep -oE 'url="https://[^"]+-macos-arm64-[0-9]+\.dmg"' | head -1 | cut -d'"' -f2)"
     [[ "$dmg" == https://* ]] || { echo "SSVP no NIGHTLY installed and no DMG in the feed" | tee -a "$work/probe.txt"; pack; exit 3; }
     mnt="$work/mnt" app="$work/app/cmux NIGHTLY.app"; mkdir -p "$mnt" "$work/app"
-    curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" \
+    measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" "cmux-measure/1" "SSVP" \
       && hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null \
       && ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$app"
-    hdiutil detach "$mnt" >/dev/null 2>&1
+    measure_detach_dmg "$mnt"
     helper_app="$app/Contents/Library/cmux NIGHTLY Helper.app"
     helper="$(helper_exe "$helper_app")" \
       || { echo "SSVP no Screen Sharing helper in $app ($dmg)" | tee -a "$work/probe.txt"; pack; exit 3; }
@@ -656,7 +673,13 @@ for kind in ${inputs//,/ }; do
     --out "$work/run-$kind.jsonl" 2>&1 | tee -a "$work/run.log"
   leg=${PIPESTATUS[0]}
   cat "$work/run-$kind.jsonl" >>"$work/run.jsonl" 2>/dev/null
-  [[ "$leg" == 0 ]] || rc=$leg
+  if [[ "$leg" != 0 ]]; then
+    rc=$leg
+    if grep -q '"localnet": "denied"' "$work/run-$kind.jsonl" 2>/dev/null; then
+      echo "SSVP stopping remaining legs after $kind: macOS Local Network privacy denied" | tee -a "$work/run.log"
+      break
+    fi
+  fi
 done
 viewer_done  # the viewer half ends now, not at its hold (through the relay, so before the rig quits)
 rig_quit

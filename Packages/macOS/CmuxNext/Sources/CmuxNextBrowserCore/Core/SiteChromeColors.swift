@@ -1,6 +1,6 @@
 public import Foundation
 public import Observation
-package import CmuxNextCompat
+public import CmuxNextCompat
 
 /// Persisted website top chrome colors (`0xAARRGGBB`) per origin and appearance (`dark` / `light`)
 /// per browser profile. Mirrors ``SiteZoomLevels``: O(1) in-memory lookups on the main thread,
@@ -142,13 +142,11 @@ public final class SiteChromeColors {
 private actor SiteChromeColorsFile {
     func read(_ file: URL) -> [String: UInt32] {
         guard let data = try? Data(blockingContentsOf: file) else { return [:] }
-        return (try? JSONDecoder().decode([String: UInt32].self, from: data)) ?? [:]
+        return (try? JSONCoders.decode([String: UInt32].self, from: data)) ?? [:]
     }
 
     func write(_ table: [String: UInt32], to file: URL) {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(table) else { return }
+        guard let data = try? JSONCoders.encodeSorted(table) else { return }
         try? FileManager.checked.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.blockingWrite(to: file, options: .atomic)
     }

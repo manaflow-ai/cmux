@@ -3,7 +3,9 @@
 //! `HomeGroupCreation`, `HomeTeamInviteRun`, `HomeComposerCheck`, `HomeTeamSeatImpact` and
 //! `HomeClipboardLog` keep the I/O and the words; the rules are here.
 
+mod bytes;
 pub mod clipboard;
+pub use bytes::call_bytes;
 pub mod directory;
 pub mod directory_flow;
 pub mod draft;
@@ -87,14 +89,14 @@ pub const OPS: &[Op] = &[
     op("mcpConnect.step", Derived),
 ];
 
-const SUGGESTION_LIMIT: usize = 8;
-const CHIEF_LIMIT: usize = 3;
+pub(super) const SUGGESTION_LIMIT: usize = 8;
+pub(super) const CHIEF_LIMIT: usize = 3;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct AddressRequest {
-    text: String,
-    calling_code: Option<String>,
+pub(super) struct AddressRequest {
+    pub(super) text: String,
+    pub(super) calling_code: Option<String>,
 }
 
 /// Runs `compose.NAME`.
@@ -341,7 +343,7 @@ fn call_more(name: &str, request: &Value) -> Result<Value, OpError> {
             reply(&group::removal_naming(&r.book, &r.text, r.conversation.as_deref().unwrap_or("")))
         }
         "group.muteGate" => {
-            let r: group::GateRequest = parse(request)?;
+            let r: group::MuteRequest = parse(request)?;
             reply(&group::mute_gate(&r.book, &r.conversation, r.can_mute))
         }
         "group.createSetsReplies" => {

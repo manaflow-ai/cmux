@@ -1,5 +1,4 @@
 @testable import CmuxNextUpdater
-import CmuxNextPages
 import CmuxNextSettings
 import Foundation
 import Testing

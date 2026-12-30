@@ -25,13 +25,14 @@ pub(super) async fn read(
     // Every byte the listing writes, its closing `]}` reserved up front.
     let mut written = (OPEN.len() as u64).saturating_add(CLOSE.len() as u64);
     if written > limit {
-        return Err(Direct::Done(Answer::too_large(limit)));
+        return Err(Direct::done(Answer::too_large(limit)));
     }
     let mut file =
         std::io::BufWriter::with_capacity(64 * 1024, private_spool().map_err(storage_error)?);
     file.write_all(OPEN).map_err(storage_error)?;
     let mut cursor = String::new();
     let mut has_entries = false;
+    let mut entry_buf = Vec::with_capacity(256);
     loop {
         let page = fs(client, grant, "dir", path, &[cursor.clone()], None).await?;
         let entries = page.get("entries").and_then(Value::as_array).ok_or(Direct::Fallback)?;
@@ -49,18 +50,19 @@ pub(super) async fn read(
             return Err(Direct::Fallback);
         }
         for entry in entries {
-            let bytes = serde_json::to_vec(entry)
+            entry_buf.clear();
+            serde_json::to_writer(&mut entry_buf, entry)
                 .map_err(|error| storage_error(std::io::Error::other(error)))?;
             let comma = u64::from(has_entries);
-            written = written.saturating_add(comma).saturating_add(bytes.len() as u64);
+            written = written.saturating_add(comma).saturating_add(entry_buf.len() as u64);
             if written > limit {
                 // Refused while listing: no later page is fetched or spooled.
-                return Err(Direct::Done(Answer::too_large(limit)));
+                return Err(Direct::done(Answer::too_large(limit)));
             }
             if has_entries {
                 file.write_all(b",").map_err(storage_error)?;
             }
-            file.write_all(&bytes).map_err(storage_error)?;
+            file.write_all(&entry_buf).map_err(storage_error)?;
             has_entries = true;
         }
         match next {

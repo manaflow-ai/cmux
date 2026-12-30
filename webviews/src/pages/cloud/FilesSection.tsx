@@ -5,9 +5,12 @@
 // is running until its `file.transfer.changed` event; a busy refusal shows a message with Retry
 // (retry-prompt-ok: it runs the push or pull again, which opens the host's file panel again). A
 // machine whose daemon has no file ops yet (`fs-v1`) shows "Not available yet" for that machine.
+import { flushSync } from "react-dom";
 import { observeElementsResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
+import { insertSortedUnique } from "../../ui/virtualRange";
 import { useStableHandlers } from "../../agent-session/acpmux/stableHandlers";
 import { formatBytes, plainKeys, type SectionProps } from "./sectionParts";
 import { joinPath } from "./files";
@@ -212,21 +215,33 @@ function FileRows({
   // between the list and the body resizes (a machine's sections loading above it), never on a scroll.
   const [scrollMargin, setScrollMargin] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
-  const measureMargin = useCallback(() => {
+  const lastMetricsRef = useRef({ margin: 0, height: 0 });
+  const readMetrics = useCallback(() => {
     const scroller = findViewport();
     const start = list.current;
-    if (!scroller || !start || scroller === start) return;
-    const next =
+    if (!scroller || !start || scroller === start || scroller.clientHeight <= 0) return undefined;
+    const margin =
       start.getBoundingClientRect().top -
       scroller.getBoundingClientRect().top +
       scroller.scrollTop -
       scroller.clientTop;
-    setScrollMargin((previous) => (previous === next ? previous : next));
-    setViewportHeight(scroller.clientHeight);
+    return { margin, height: scroller.clientHeight };
   }, [findViewport]);
   useLayoutEffect(() => {
-    measureMargin();
     const scroller = findViewport();
+    const doc = scroller?.ownerDocument ?? list.current?.ownerDocument;
+    let active = true;
+    let pending = isPageHidden(doc);
+    const applyMetrics = (next: { margin: number; height: number }) => {
+      if (!active) return;
+      lastMetricsRef.current = next;
+      setScrollMargin((previous) => (previous === next.margin ? previous : next.margin));
+      setViewportHeight((previous) => (previous === next.height ? previous : next.height));
+    };
+    if (!pending) {
+      const initial = readMetrics();
+      if (initial) applyMetrics(initial);
+    }
     if (!scroller) return;
     const targets: Element[] = [];
     for (let node: HTMLElement | null = list.current; node; node = node.parentElement) {
@@ -236,8 +251,35 @@ function FileRows({
         targets.push(sibling);
       if (node === scroller) break;
     }
-    return observeElementsResize(targets, measureMargin);
-  }, [findViewport, measureMargin]);
+    let observing = false;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        const next = readMetrics();
+        if (next && (next.margin !== lastMetricsRef.current.margin || next.height !== lastMetricsRef.current.height)) {
+          applyMetrics(next);
+        }
+      }
+    }, doc);
+    const stop = observeElementsResize(targets, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      const next = readMetrics();
+      if (!next) return;
+      if (next.margin === lastMetricsRef.current.margin && next.height === lastMetricsRef.current.height) return;
+      const commit = () => applyMetrics(next);
+      return observing ? () => flushSync(commit) : commit;
+    });
+    observing = true;
+    return () => {
+      active = false;
+      stopVisibility();
+      stop();
+    };
+  }, [findViewport, readMetrics]);
 
   const pathOf = useCallback((entry: FsEntry) => entry.path ?? joinPath(folder, entry.name ?? ""), [folder]);
   // An entry's place by its path, built once per listing: focus finds its row without a scan.
@@ -262,11 +304,15 @@ function FileRows({
     // in list order, and into the list at its first or last entry.
     rangeExtractor: (range: Range) => {
       const indexes = defaultRangeExtractor(range);
-      const kept = [0, entries.length - 1];
-      if (focusedIndex >= 0) kept.push(focusedIndex - 1, focusedIndex, focusedIndex + 1);
-      for (const index of kept)
-        if (index >= 0 && index < entries.length && !indexes.includes(index)) indexes.push(index);
-      return indexes.sort((a, b) => a - b);
+      const max = entries.length - 1;
+      insertSortedUnique(indexes, 0, max);
+      insertSortedUnique(indexes, max, max);
+      if (focusedIndex >= 0) {
+        insertSortedUnique(indexes, focusedIndex - 1, max);
+        insertSortedUnique(indexes, focusedIndex, max);
+        insertSortedUnique(indexes, focusedIndex + 1, max);
+      }
+      return indexes;
     },
   });
   // A row's place (`data-index`, which TanStack measures it by, and `aria-posinset`/`aria-setsize`,

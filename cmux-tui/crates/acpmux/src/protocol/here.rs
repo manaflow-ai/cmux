@@ -2,14 +2,17 @@
 //! person on one device, and `_acpmux/here`, every person and agent present now, with the agents
 //! in a turn on this daemon folded in. In memory only, never in a log or an export.
 
+#[cfg(any(test, feature = "protocol-ir"))]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::presence::AuthorMeta;
+#[cfg(any(test, feature = "protocol-ir"))]
 use super::require_all;
 
 /// The kind of device a heartbeat comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum HereDeviceKind {
     Mac,
@@ -24,7 +27,8 @@ pub enum HereDeviceKind {
 }
 
 /// What the person on a device is doing, as its client sees it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum HereActivity {
     /// The app is in front; `idleMs` says how long since the last input.
@@ -38,9 +42,10 @@ pub enum HereActivity {
 /// `_acpmux/here/beat`: send about every 10 s while the app runs (a beat lives 30 s) and once
 /// with `leave` when it quits. At most 64 devices are held; `seq` grows per device, so a beat
 /// that arrives late or twice changes nothing.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(deny_unknown_fields)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(deny_unknown_fields))]
 pub struct HereBeatParams {
     /// The device's stable id, one line of at most 128 bytes.
     pub device: String,
@@ -61,18 +66,20 @@ pub struct HereBeatParams {
     pub meta: Option<AuthorMeta>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(transform = require_all)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = require_all))]
 pub struct HereBeatDone {
     /// Whether the beat changed what `_acpmux/here` answers.
     pub changed: bool,
 }
 
 /// `_acpmux/here`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(deny_unknown_fields)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(deny_unknown_fields))]
 pub struct HereParams {
     /// Only who shows this chat or workspace; agents match by session id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -82,7 +89,8 @@ pub struct HereParams {
     pub include_sync: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum HereKind {
     Person,
@@ -90,7 +98,8 @@ pub enum HereKind {
 }
 
 /// Best first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum HereStatus {
     Active,
@@ -98,9 +107,10 @@ pub enum HereStatus {
     Away,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(transform = require_all)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = require_all))]
 pub struct HereDevice {
     pub device: String,
     pub device_kind: HereDeviceKind,
@@ -111,9 +121,10 @@ pub struct HereDevice {
 }
 
 /// One person or agent, across their devices.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(transform = require_all)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = require_all))]
 pub struct HereMember {
     /// `owner` for this machine's person, an author id for another, the session id for an agent.
     pub id: String,
@@ -126,7 +137,8 @@ pub struct HereMember {
     pub devices: Vec<HereDevice>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HereResult {
     /// Active first, then idle, then away; people before agents; then by name.
@@ -141,7 +153,8 @@ pub struct HereResult {
 }
 
 /// The sync state the status icon draws, most urgent first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum HereSyncState {
     /// No peer is connected and some have edits they have not acknowledged: they queue and merge on reconnect.
@@ -155,9 +168,10 @@ pub enum HereSyncState {
 }
 
 /// `HereResult::summary`: the one sync state, the edits it counts, and who else is here.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(transform = require_all)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = require_all))]
 pub struct HereSummary {
     pub sync: HereSyncState,
     /// Offline: the most edits any peer is missing. Syncing: the most any connected peer is missing. Else 0.
@@ -198,9 +212,10 @@ impl HereSummary {
 }
 
 /// A peer's last acknowledged chat-state vector, separate from its current connectivity.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(transform = require_all)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = require_all))]
 pub struct HereSyncPeer {
     pub peer: String,
     pub connected: bool,

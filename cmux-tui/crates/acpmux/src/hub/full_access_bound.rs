@@ -25,6 +25,9 @@
 
 use super::*;
 
+#[path = "shared_work_end.rs"]
+mod shared_work_end;
+
 /// The form in which an agent runs in full access (`runs_full_access`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FullAccessForm {
@@ -826,12 +829,7 @@ impl Hub {
             self.idle_unless_closed(session);
         }
         if let Some(child) = child {
-            // Bounded: a host whose link stopped reading never answers the terminate; it is then
-            // ended by its nonce below (review 27 of #23322).
-            let grace = super::shutdown::SHUTDOWN_GRACE;
-            if tokio::time::timeout(grace * 2, child.terminate(grace)).await.is_err() {
-                tracing::warn!(session = %session.id, "its full-access agent did not end in time; its host is ended");
-            }
+            self.end_agent_and_shared_work(session, &child).await;
             // What waited on it is answered now: a reader that stopped reads no exit for it
             // (review 65 of #23322).
             child.fail_pending().await;

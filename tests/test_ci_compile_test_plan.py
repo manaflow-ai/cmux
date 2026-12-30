@@ -248,7 +248,7 @@ class CompileTestsPhaseTests(unittest.TestCase):
         (repo / "scripts" / "cmux-next").mkdir(parents=True)
         (repo / "vendor" / "not-a-submodule").mkdir(parents=True)
         bin_dir.mkdir()
-        for name in ("package-test-lane.sh", "swift-test-debug-info.sh", "swiftpm-binary-module-guard.sh"):
+        for name in ("package-test-lane.sh", "swift-test-debug-info.sh", "swiftpm-binary-module-guard.sh", "github-egress-direct.sh", "github-egress-run.sh"):
             (repo / "scripts" / "ci" / name).write_bytes((ROOT / "scripts" / "ci" / name).read_bytes())
         stale = ROOT / "scripts" / "cmux-next" / "stale-pcm-retry-needed.sh"
         (repo / "scripts" / "cmux-next" / stale.name).write_bytes(stale.read_bytes())
@@ -277,12 +277,16 @@ class CompileTestsPhaseTests(unittest.TestCase):
         self.seen = self.tmp / "seen"
 
     def lane(self, plan: str, bad: str = "", refused: str = "", broken: str = "",
-             extra: tuple[str, ...] = (), base: str | None = None) -> subprocess.CompletedProcess:
+             extra: tuple[str, ...] = (), base: str | None = None,
+             env_extra: dict[str, str] | None = None) -> subprocess.CompletedProcess:
         self.seen.write_text("")
         env = {key: value for key, value in os.environ.items() if not key.startswith("GITHUB_")}
-        env.update(PATH=f"{self.bin}:{env['PATH']}", DEVELOPER_DIR=str(self.dev), RUNNER_TEMP=str(self.tmp),
+        env.pop("GIT_CONFIG_GLOBAL", None)
+        env.update(HOME=str(self.tmp), PATH=f"{self.bin}:{env['PATH']}", DEVELOPER_DIR=str(self.dev), RUNNER_TEMP=str(self.tmp),
                    FAKE_SEEN=str(self.seen), FAKE_PLAN=plan, FAKE_BAD=bad, FAKE_REFUSED=refused,
                    FAKE_BROKEN_SETUP=broken)
+        if env_extra:
+            env.update(env_extra)
         return subprocess.run(["bash", "scripts/ci/package-test-lane.sh", "compile-tests", base or self.base, *extra],
                               cwd=self.repo, env=env, capture_output=True, text=True, timeout=120)
 
@@ -369,8 +373,10 @@ class CompileTestsPhaseTests(unittest.TestCase):
     def test_a_later_setup_failure_keeps_an_earlier_target_failure_red(self) -> None:
         # Beta's submodule setup fails after Alpha's BadTests did not compile:
         # the run ends early, but the failure marker must already be out.
+        # With CMUX_COMPILE_TESTS_JOBS=1, packages run sequentially so Beta's submodule setup
+        # fails after Alpha's BadTests already emitted its failure marker.
         done = self.lane("Packages/macOS/Alpha BadTests;Packages/macOS/Beta", bad="BadTests",
-                         broken="Packages/macOS/Beta")
+                         broken="Packages/macOS/Beta", env_extra={"CMUX_COMPILE_TESTS_JOBS": "1"})
         self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn(MARKER, done.stdout, done.stdout + done.stderr)
 

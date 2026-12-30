@@ -268,7 +268,7 @@ impl Client {
         // and past the client bound the call ends with that error (`client_deadline.rs`): one that
         // accepts and never answers held 515 `ls` clients on cmux16.
         let bound = crate::client_deadline::bound();
-        let init = match tokio::time::timeout(
+        let init = match crate::timeout(
             bound,
             crate::slow_notice::noted(
                 "the connection's hello",
@@ -384,6 +384,14 @@ impl Client {
     pub fn daemon_lists(&self, feature: &str) -> bool {
         self.daemon_features.lock_or_recover().iter().any(|f| f == feature)
             || self.daemon_capabilities.lock_or_recover().iter().any(|f| f == feature)
+    }
+
+    /// Whether the daemon explicitly advertised `surface` in `_meta.acpmux.v2Surfaces` at
+    /// initialize (`Some(true/false)`), or `None` when the field was absent.
+    pub fn v2_surface_advertised(&self, surface: &str) -> Option<bool> {
+        let guard = self.init_reply.lock_or_recover();
+        let surfaces = guard.as_ref()?.pointer("/_meta/acpmux/v2Surfaces")?.as_array()?;
+        Some(surfaces.iter().any(|v| v.as_str() == Some(surface)))
     }
 
     /// The error for a connection that ended: says why, as far as the pid
@@ -551,7 +559,7 @@ impl Client {
         let reply = match crate::client_deadline::armed() {
             Some(crate::client_deadline::Kind::Read) => {
                 let bound = crate::client_deadline::bound();
-                match tokio::time::timeout(bound, rx).await {
+                match crate::timeout(bound, rx).await {
                     Ok(reply) => reply,
                     Err(_) => {
                         return Err(crate::client_deadline::not_answering(

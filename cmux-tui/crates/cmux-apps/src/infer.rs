@@ -108,19 +108,35 @@ pub fn infer(fs: &dyn Fs, proc_root: &Path, port: u16) -> Result<Inferred, Infer
 
 /// The inodes of sockets in `table` (`/proc/net/tcp` or `tcp6` text) listening on `port`.
 pub fn listening_inodes(table: &str, port: u16) -> Vec<u64> {
-    table
-        .lines()
-        .skip(1)
-        .filter_map(|line| {
-            let fields: Vec<&str> = line.split_whitespace().collect();
-            let local = fields.get(1)?;
-            let (_, hex_port) = local.rsplit_once(':')?;
-            if u16::from_str_radix(hex_port, 16).ok()? != port || *fields.get(3)? != LISTEN {
-                return None;
-            }
-            fields.get(9)?.parse().ok().filter(|inode| *inode != 0)
-        })
-        .collect()
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let port_hex = [
+        HEX.get(usize::from((port >> 12) & 0xf)).copied().unwrap_or(b'0'),
+        HEX.get(usize::from((port >> 8) & 0xf)).copied().unwrap_or(b'0'),
+        HEX.get(usize::from((port >> 4) & 0xf)).copied().unwrap_or(b'0'),
+        HEX.get(usize::from(port & 0xf)).copied().unwrap_or(b'0'),
+    ];
+    let mut out = Vec::new();
+    for line in table.lines().skip(1) {
+        let mut cols = line.split_whitespace();
+        let Some(local) = cols.nth(1) else { continue };
+        let Some(state) = cols.nth(1) else { continue };
+        if state != LISTEN {
+            continue;
+        }
+        let Some((_, hex_port)) = local.rsplit_once(':') else { continue };
+        let port_matches = if hex_port.len() == 4 {
+            hex_port.as_bytes().eq_ignore_ascii_case(&port_hex)
+        } else {
+            u16::from_str_radix(hex_port, 16).ok() == Some(port)
+        };
+        if !port_matches {
+            continue;
+        }
+        if let Some(inode) = cols.nth(5).and_then(|f| f.parse::<u64>().ok()).filter(|&n| n != 0) {
+            out.push(inode);
+        }
+    }
+    out
 }
 
 /// The parent pid from `/proc/<pid>/stat` (the field after the `)` that ends the name).
@@ -133,11 +149,80 @@ fn parent(fs: &dyn Fs, proc_root: &Path, pid: u32) -> Option<u32> {
 
 /// `argv` quoted for `sh -c`, plain words left bare.
 pub fn shell_join(argv: &[String]) -> String {
-    argv.iter().map(|arg| shell_quote(arg)).collect::<Vec<_>>().join(" ")
+    if argv.is_empty() {
+        return String::new();
+    }
+    let cap: usize = argv.iter().map(|a| a.len().saturating_add(3)).sum();
+    let mut out = String::with_capacity(cap);
+    for (idx, arg) in argv.iter().enumerate() {
+        if idx > 0 {
+            out.push(' ');
+        }
+        write_shell_quoted(&mut out, arg);
+    }
+    out
 }
 
-fn shell_quote(arg: &str) -> String {
-    let plain = !arg.is_empty()
-        && arg.bytes().all(|b| b.is_ascii_alphanumeric() || b"_@%+=:,./-".contains(&b));
-    if plain { arg.to_owned() } else { format!("'{}'", arg.replace('\'', r"'\''")) }
+#[inline]
+fn is_plain_shell_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric()
+        || matches!(b, b'_' | b'@' | b'%' | b'+' | b'=' | b':' | b',' | b'.' | b'/' | b'-')
+}
+
+fn write_shell_quoted(out: &mut String, arg: &str) {
+    if !arg.is_empty() && arg.bytes().all(is_plain_shell_byte) {
+        out.push_str(arg);
+        return;
+    }
+    out.push('\'');
+    let mut rest = arg;
+    while let Some((before, after)) = rest.split_once('\'') {
+        out.push_str(before);
+        out.push_str(r"'\''");
+        rest = after;
+    }
+    out.push_str(rest);
+    out.push('\'');
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn listening_inodes_handles_case_short_hex_ipv6_and_zero_inode() {
+        let table = concat!(
+            "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+",
+            "   0: 0100007F:0bb8 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 11111 1
+",
+            "   1: 00000000000000000000000001000000:0BB8 00000000000000000000000000000000:0000 0A 00:00 00:00 0 1000 0 22222 1
+",
+            "   2: 0100007F:BB8 00000000:0000 0A 00:00 00:00 0 1000 0 33333 1
+",
+            "   3: 0100007F:0BB8 00000000:0000 01 00:00 00:00 0 1000 0 44444 1
+",
+            "   4: 0100007F:0BB8 00000000:0000 0A 00:00 00:00 0 1000 0 0 1
+",
+        );
+        assert_eq!(listening_inodes(table, 3000), vec![11111, 22222, 33333]);
+    }
+
+    #[test]
+    fn shell_join_quotes_special_empty_and_single_quotes() {
+        let argv: Vec<String> = vec![
+            "node".into(),
+            "server.js".into(),
+            "".into(),
+            "hello world".into(),
+            "a'b'c".into(),
+            "--flag=1:2/3@4%5+6,7.8-9_0".into(),
+        ];
+        let expected = format!(
+            "node server.js {q}{q} {q}hello world{q} {q}a{q}\\{q}{q}b{q}\\{q}{q}c{q} --flag=1:2/3@4%5+6,7.8-9_0",
+            q = "'"
+        );
+        assert_eq!(shell_join(&argv), expected);
+        assert_eq!(shell_join(&[]), "");
+    }
 }

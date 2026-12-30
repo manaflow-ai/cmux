@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextActions
+import CmuxNextTestSupport
 import Foundation
 import Testing
 @testable import CmuxNextAgentPane
@@ -274,10 +275,10 @@ struct AgentPaneComputerUseStateTests {
     static func submitEvent(source: Int64, key: CGKeyCode? = 36, repeats: Bool = false) throws -> NSEvent {
         let cgEvent: CGEvent
         if let key {
-            cgEvent = try #require(CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true))
+            cgEvent = try #require(CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true)?.withoutHeldKeys())
             if repeats { cgEvent.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
         } else {
-            cgEvent = try #require(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: .zero, mouseButton: .left))
+            cgEvent = try #require(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: .zero, mouseButton: .left)?.withoutHeldKeys())
         }
         cgEvent.setIntegerValueField(.eventSourceUnixProcessID, value: source)
         return try #require(NSEvent(cgEvent: cgEvent))

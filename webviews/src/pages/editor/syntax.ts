@@ -14,6 +14,8 @@ import { syntaxThemeNames } from "./settings";
 
 export const LIGHT_THEME = "cmux-editor-light";
 export const DARK_THEME = "cmux-editor-dark";
+const EMPTY_CUSTOM: Parameters<typeof createLanguageDetector>[0]["custom"] = [];
+const EMPTY_OVERRIDES = {};
 
 type Loader = () => Promise<{ default: unknown }>;
 
@@ -79,13 +81,13 @@ export class SyntaxEngine {
     private readonly dependencies: SyntaxDependencies,
     private themes: Promise<ThemeRegistrationAny[]>,
   ) {
-    this.detector = this.makeDetector([], {});
+    this.detector = this.makeDetector(EMPTY_CUSTOM, EMPTY_OVERRIDES);
   }
 
   private isBundled = (id: string) => Object.prototype.hasOwnProperty.call(this.dependencies.bundledLanguages, id);
 
   private makeDetector(custom: Parameters<typeof createLanguageDetector>[0]["custom"], overrides: object) {
-    const user = new Set(this.userGrammars.keys());
+    const user = this.userGrammars;
     return createLanguageDetector({
       isLoadable: (id) => user.has(id) || this.isBundled(id),
       extensionMap: this.dependencies.extensionMap,
@@ -97,16 +99,18 @@ export class SyntaxEngine {
   /** Installs the user languages folder (replacing the previous one). */
   installLanguages(pack: unknown): void {
     const parsed = parseDiffLanguagePack(pack);
-    const warnings = [...parsed.warnings];
-    const internal = new Map(
-      parsed.languages.map((language) => [
-        language.id.toLowerCase(),
-        `cmux-user-${language.id.toLowerCase()}-${language.fingerprint}`,
-      ]),
-    );
+    const warnings = parsed.warnings.slice();
+    const internal = new Map<string, string>();
+    const lowerIds: string[] = [];
+    for (let i = 0; i < parsed.languages.length; i += 1) {
+      const language = parsed.languages[i]!;
+      const lower = language.id.toLowerCase();
+      lowerIds.push(lower);
+      internal.set(lower, `cmux-user-${lower}-${language.fingerprint}`);
+    }
     const grammars = new Map<string, { grammar: CustomGrammar; embedded: string[] }>();
-    const custom = parsed.languages.map((language) => {
-      const id = internal.get(language.id.toLowerCase())!;
+    const custom = parsed.languages.map((language, index) => {
+      const id = internal.get(lowerIds[index]!)!;
       const embedded: string[] = [];
       for (const name of language.embeddedLanguages) {
         const resolved = internal.get(name.toLowerCase()) ?? (this.isBundled(name) ? name : null);
@@ -138,7 +142,9 @@ export class SyntaxEngine {
   }
 
   private start(): Promise<HighlighterCore> {
-    this.highlighter ??= this.themes.then((themes) => this.dependencies.createHighlighter(themes));
+    if (!this.highlighter) {
+      this.highlighter = this.themes.then((themes) => this.dependencies.createHighlighter(themes));
+    }
     return this.highlighter;
   }
 

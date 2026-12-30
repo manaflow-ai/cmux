@@ -100,9 +100,11 @@ public nonisolated struct HomeChiefPictureCrop: Hashable, Sendable {
         return try Self.png(square, pixels: 480)
     }
 
+    private static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+
     private static func png(_ square: CGImage, pixels: Int) throws -> ChiefAvatarPicture {
         guard let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                      space: Self.srgbSpace,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { throw CocoaError(.fileWriteUnknown) }
         context.interpolationQuality = .high

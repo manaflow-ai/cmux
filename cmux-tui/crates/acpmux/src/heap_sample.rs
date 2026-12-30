@@ -14,6 +14,7 @@
 //! average, the interval drawn from [1, 2*rate)), so a stack's estimate is unbiased for small
 //! blocks and exact for blocks at or above the rate.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::alloc::{GlobalAlloc, Layout};
 use std::cell::Cell;
 use std::sync::Mutex;
@@ -429,9 +430,9 @@ pub fn report(top: usize) -> Value {
             "offsets": offsets,
         })
     };
-    rows.sort_by_key(|b| std::cmp::Reverse(b.1));
+    rows.sort_by_key_erased(|b| std::cmp::Reverse(b.1));
     let by_live: Vec<Value> = rows.iter().filter(|r| r.1 > 0).take(top).map(&row).collect();
-    rows.sort_by_key(|b| std::cmp::Reverse(b.3));
+    rows.sort_by_key_erased(|b| std::cmp::Reverse(b.3));
     let by_total: Vec<Value> = rows.iter().take(top.min(20)).map(&row).collect();
     json!({
         "on": ON.load(Ordering::Relaxed),
@@ -543,7 +544,7 @@ fn mappings(n: usize) -> Value {
         }
     }
     flush(&mut head, &mut rss, &mut anon);
-    rows.sort_by_key(|r| std::cmp::Reverse(r.0));
+    rows.sort_by_key_erased(|r| std::cmp::Reverse(r.0));
     let top: Vec<Value> = rows
         .iter()
         .take(n)

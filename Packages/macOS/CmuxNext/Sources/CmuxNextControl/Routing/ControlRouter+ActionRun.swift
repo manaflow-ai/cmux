@@ -1,4 +1,5 @@
 import CmuxNextActions
+import CmuxNextCompat
 import CmuxNextSettings
 import Foundation
 import os
@@ -218,7 +219,7 @@ extension ControlRouter {
         // wait) answers while the run keeps settling, and the key stays
         // pending until settlement records the final reply for a retry.
         let settling = Task { [self] () -> ControlIdempotencyCache.Outcome in
-            let settled = await settle(run, scope: scope, action: action.id, method: call.method, deadline: settleDeadline, replyBy: { call.movedDeadline })
+            let settled = await settle(run, scope: scope, action: action.id, call: call, deadline: settleDeadline)
             // Settled: every result task already finished with the work that awaited it.
             let value = await Self.resultValue(of: run.results)
             let result = settled.map { snapshot -> JSONValue in
@@ -275,13 +276,14 @@ extension ControlRouter {
     }
 
     /// Waits for the run's work, then for a snapshot that reflects it.
-    /// Returns that snapshot or the first failure.
-    func settle(_ run: ControlActionRun, scope: ControlCommandScope, action: String, method: String,
-                        deadline: ContinuousClock.Instant, replyBy: @Sendable () -> ContinuousClock.Instant) async -> Result<ControlSnapshot, ControlError> {
+    /// Returns that snapshot or the first failure. The wait counts by the clock `call` counts by.
+    func settle(_ run: ControlActionRun, scope: ControlCommandScope, action: String, call: ControlCall,
+                deadline: ContinuousClock.Instant) async -> Result<ControlSnapshot, ControlError> {
         defer { scope.close() }
+        let method = call.method
         let failure: ActionWorkFailure?
         do {
-            failure = try await ControlDeadline.shared.run(method: method, deadline: deadline) {
+            failure = try await ControlDeadline.shared.run(method: method, deadline: deadline, countingFrom: call.engineStartMark.clock.mark) {
                 let tracked = await scope.stage("work") { await Self.firstFailure(of: run.work) }
                 await scope.stage("daemon") { await Self.awaitIdle(scope) }
                 return tracked
@@ -294,12 +296,12 @@ extension ControlRouter {
         // No daemon command: the work queue's frame already published the
         // app-local change (selection, focus, settings).
         let barriers = scope.snapshotBarriers()
-        guard !barriers.isEmpty else { return .success(await snapshots.showing(scope.created, after: snapshots.current, replyBy: replyBy())) }
+        guard !barriers.isEmpty else { return .success(await snapshots.showing(scope.created, after: snapshots.current, replyBy: call.movedDeadline)) }
         guard let snapshot = await snapshots.snapshot(reflecting: Self.sequenceBarrier(barriers, in: snapshots.current.topology),
                                                       deadline: deadline) else {
             return .failure(Self.stillRunning(method, action: action))
         }
-        return .success(await snapshots.showing(scope.created, after: snapshot, replyBy: replyBy()))
+        return .success(await snapshots.showing(scope.created, after: snapshot, replyBy: call.movedDeadline))
     }
 
     /// The scope's per-machine barriers as snapshot sequences: the local

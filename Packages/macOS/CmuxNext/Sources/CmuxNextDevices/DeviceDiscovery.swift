@@ -1,4 +1,5 @@
 import Foundation
+import CmuxNextCompat
 
 /// What Your Devices can truly say while it lists nothing, as Rust decides (`cloud_identity_device_discovery`,
 /// cmux-cloud-config `device_list::discovery`). The hub is `ready` once this device registers, before the
@@ -51,8 +52,8 @@ public enum DeviceDiscovery: Sendable, Equatable {
         struct Reply: Decodable { var state: String, reason: Reason?, detail: String? }
         let request = Request(status: status, statusDetail: statusDetail, listed: listed, listError: listError,
                               connection: connection, connectionDetail: connectionDetail, shown: shown)
-        guard let data = try? JSONEncoder().encode(request), let answer = AppRules.call("cloud_identity_device_discovery", data),
-              let reply = try? JSONDecoder().decode(Reply.self, from: answer) else {
+        guard let data = try? JSONCoders.encode(request), let answer = AppRules.call("cloud_identity_device_discovery", data),
+              let reply = try? JSONCoders.decode(Reply.self, from: answer) else {
             return shown > 0 ? .list : .finding
         }
         switch reply.state {

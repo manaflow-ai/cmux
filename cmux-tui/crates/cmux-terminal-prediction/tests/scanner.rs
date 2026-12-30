@@ -4,7 +4,7 @@ use cmux_terminal_prediction::OutputSignal::{
     AlternateScreen, ClearAtCursor, Concealed, CursorLeft, CursorLeftBy, Disruptive, Ignorable,
     Printable,
 };
-use cmux_terminal_prediction::{OutputSignal, TerminalOutputScanner};
+use cmux_terminal_prediction::{OutputSignal, OutputSkim, TerminalOutputScanner};
 
 fn scan_chunks(chunks: &[&str]) -> Vec<OutputSignal> {
     let mut scanner = TerminalOutputScanner::new();
@@ -326,4 +326,128 @@ fn a_c0_control_inside_a_control_sequence_runs_and_the_sequence_goes_on() {
     assert_eq!(scan("\x1b[3\x7f2m"), [Ignorable]);
     assert_eq!(scan("\x1b[8\x18m"), [Disruptive, Printable(b'm')]);
     assert_eq!(scan("\x1b[8\x1b[0m"), [Ignorable]);
+}
+
+#[test]
+fn fast_scan_and_skim_match_byte_by_byte_across_all_chunk_splits() {
+    // Exercises 0/1/2/multi-digit SGRs, colour operands with 8/28, colon subparameters,
+    // long OSC/DCS/APC/sixel/kitty payloads across SWAR 8-byte boundaries, C1 aborts,
+    // private mode lists (>16 overflow), XTPUSHSGR (>10 stack overflow), detours,
+    // DECSTR, and embedded C0/DEL/ESC bytes inside CSI.
+    let mut corpus: Vec<u8> = Vec::new();
+    corpus
+        .extend_from_slice(b"\x1b[m\x1b[0m\x1b[00m\x1b[8msecret\x1b[28mvisible\x1b[08mhid\x1b[0m");
+    corpus.extend_from_slice(
+        b"\x1b[32mCompiling\x1b[0m \x1b[38;5;8mgray\x1b[48;2;8;28;0mrgb\x1b[38:5:8mcolon\x1b[?8mpriv",
+    );
+    corpus.extend_from_slice(
+        b"\x1b]0;a very long osc window title spanning multiple 8-byte SWAR words 0123456789abcdef\x07",
+    );
+    corpus.extend_from_slice(b"\x1b]52;c;YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo=\x1b\\");
+    corpus.extend_from_slice(b"\x1b]0;aborted-by-can-in-long-payload-0123456789\x18after");
+    corpus.extend_from_slice(b"\x1b]0;aborted-by-sub-in-long-payload-0123456789\x1aafter");
+    corpus.extend_from_slice(b"\x1b_Ga=T,f=32,s=1,v=1;AAAAAAAAAAAAAAAAAAAA\x1b\\");
+    corpus.extend_from_slice(b"\x1bP0;1q#0;2;0;0;0~-!16~-0123456789abcdef\x9c");
+    corpus.extend_from_slice(
+        b"\x1bPplain-dcs-payload-with-bel-\x07-and-more-bytes-0123456789\x85rest",
+    );
+    corpus.extend_from_slice(b"\x1b[?1049halt\x1b[?1049lpri\x1b[?47;1048h\x1b[?47;1048l");
+    corpus.extend_from_slice(
+        b"\x1b[8m\x1b[?1048;1048;1048;1048;1048;1048;1048;1048;1048;1048;1048;1048;1048;1048;1048;1048;1049h\x1b[0m\x1b[?1049l",
+    );
+    // Overflow XTPUSHSGR stack (>10 entries) and pop them all.
+    corpus.extend_from_slice(b"\x1b[8m");
+    for _ in 0..12 {
+        corpus.extend_from_slice(b"\x1b[#{\x1b[0m");
+    }
+    for _ in 0..12 {
+        corpus.extend_from_slice(b"\x1b[#}");
+    }
+    // Detour save/restore and DECSTR soft reset + embedded C0/DEL/ESC inside CSI.
+    corpus.extend_from_slice(b"\x1b[8m\x1b[sdetour-text-0123456789\x1b[0m\x1b[u\x1b[!p");
+    corpus.extend_from_slice(
+        b"\x1b[8\x07m\x1b[3\x7f2m\x1b[8\x18m\x1b[8\x1b[0m\x1b[12D\x1b[1K\x1b[0K\x1b[P",
+    );
+    corpus.extend_from_slice(b"\x1b[?1#{\x1b[0m\x1b[?1#}");
+    corpus.extend_from_slice(b"trailing printable ascii run 0123456789abcdefghijklmnopqrstuvwxyz");
+
+    // Reference: feed byte-by-byte via `next()`.
+    let mut ref_scanner = TerminalOutputScanner::new();
+    let ref_signals: Vec<OutputSignal> =
+        corpus.iter().filter_map(|&byte| ref_scanner.next(byte)).collect();
+    let ref_concealed = ref_scanner.is_concealed();
+
+    let mut ref_skim = OutputSkim::default();
+    for &sig in &ref_signals {
+        match sig {
+            Ignorable | Concealed(_) => {}
+            AlternateScreen(entered) => {
+                ref_skim.alternate_screen = Some(entered);
+                ref_skim.touched_the_screen = true;
+            }
+            _ => ref_skim.touched_the_screen = true,
+        }
+    }
+
+    for chunk_size in [1, 2, 3, 4, 5, 7, 8, 13, 31, 64, corpus.len()] {
+        let mut s = TerminalOutputScanner::new();
+        let mut got = Vec::new();
+        for chunk in corpus.chunks(chunk_size) {
+            got.extend(s.scan(chunk));
+        }
+        assert_eq!(got, ref_signals, "scan mismatch for chunk_size={chunk_size}");
+        assert_eq!(
+            s.is_concealed(),
+            ref_concealed,
+            "scan conceal mismatch for chunk_size={chunk_size}"
+        );
+
+        let mut sk = TerminalOutputScanner::new();
+        let mut combined = OutputSkim::default();
+        for chunk in corpus.chunks(chunk_size) {
+            let part = sk.skim(chunk);
+            combined.touched_the_screen |= part.touched_the_screen;
+            if part.alternate_screen.is_some() {
+                combined.alternate_screen = part.alternate_screen;
+            }
+        }
+        assert_eq!(combined, ref_skim, "skim mismatch for chunk_size={chunk_size}");
+        assert_eq!(
+            sk.is_concealed(),
+            ref_concealed,
+            "skim conceal mismatch for chunk_size={chunk_size}"
+        );
+    }
+}
+
+#[test]
+fn eval_sgr_slice_matches_byte_by_byte_for_every_two_byte_csi_and_offsets() {
+    let mut cases: Vec<Vec<u8>> = vec![b"\x1b[m".to_vec()];
+    for a in 0x20u8..=0x3Fu8 {
+        cases.push(vec![0x1B, b'[', a, b'm']);
+        for b in [b'0', b'2', b'3', b'8', b';', b':', b'?', b'9'] {
+            cases.push(vec![0x1B, b'[', a, b, b'm']);
+        }
+    }
+    for initial_concealed in [false, true] {
+        for seq in &cases {
+            let mut fast = TerminalOutputScanner::new();
+            let mut slow = TerminalOutputScanner::new();
+            if initial_concealed {
+                fast.scan(b"\x1b[8m");
+                slow.scan(b"\x1b[8m");
+            }
+            let fast_out = fast.scan(seq);
+            let slow_out: Vec<_> = seq.iter().filter_map(|&b| slow.next(b)).collect();
+            assert_eq!(
+                fast_out, slow_out,
+                "SGR signal mismatch for {seq:?} (initial_concealed={initial_concealed})"
+            );
+            assert_eq!(
+                fast.is_concealed(),
+                slow.is_concealed(),
+                "SGR conceal state mismatch for {seq:?} (initial_concealed={initial_concealed})"
+            );
+        }
+    }
 }

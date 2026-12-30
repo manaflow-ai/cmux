@@ -8,7 +8,7 @@
 // opens the consent sheet as a warning (acpmux/InferenceConsentDialog.tsx `warn`: what is shared and with whom,
 // what they get for it) and changes nothing until "Turn off and share data"; turning it back on is immediate. In a
 // team whose admin has not allowed sharing, a member's switch stays on and says why; an admin has the team's.
-import { useId, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import "../paneStrings";
 import { useT } from "../../../agent-session/acpmux/i18n";
@@ -122,24 +122,35 @@ export function IncludedModelsView({
   const t = useT();
   const sharedId = useId();
   const teamId = useId();
-  const offer = [...(tiers.offer ?? [])].sort((left, right) => left.rank - right.rank);
   const r = tiers.retention;
-  if (offer.length === 0 && !r?.available) return null;
+  const rawOffer = tiers.offer;
   // One row per provider (e.g. "Particle" covering all of Particle's models) rather than one row per model.
-  const providers: { id: string; name: string; tier: "zdr" | "retained" }[] = [];
-  const seenProviders = new Map<string, number>();
-  for (const entry of offer) {
-    const key = entry.provider.toLowerCase();
-    const rowTier: "zdr" | "retained" =
-      r?.available && r.active && r.models.some((model) => model.id === entry.model) ? "retained" : entry.tier;
-    const existing = seenProviders.get(key);
-    if (existing === undefined) {
-      seenProviders.set(key, providers.length);
-      providers.push({ id: key, name: entry.provider, tier: rowTier });
-    } else if (rowTier === "retained") {
-      providers[existing] = { ...providers[existing]!, tier: "retained" };
+  const providers = useMemo(() => {
+    if (!rawOffer || rawOffer.length === 0) return [];
+    const offer = rawOffer.length > 1 ? rawOffer.slice().sort((left, right) => left.rank - right.rank) : rawOffer;
+    let retainedModels: Set<string> | undefined;
+    if (r?.available && r.active && r.models.length > 0) {
+      retainedModels = new Set<string>();
+      for (let i = 0; i < r.models.length; i += 1) retainedModels.add(r.models[i]!.id);
     }
-  }
+    const list: { id: string; name: string; tier: "zdr" | "retained" }[] = [];
+    const seenProviders = new Map<string, number>();
+    for (let i = 0; i < offer.length; i += 1) {
+      const entry = offer[i]!;
+      const key = entry.provider.toLowerCase();
+      const rowTier: "zdr" | "retained" =
+        entry.model !== undefined && retainedModels?.has(entry.model) ? "retained" : entry.tier;
+      const existing = seenProviders.get(key);
+      if (existing === undefined) {
+        seenProviders.set(key, list.length);
+        list.push({ id: key, name: entry.provider, tier: rowTier });
+      } else if (rowTier === "retained" && list[existing]!.tier !== "retained") {
+        list[existing] = { ...list[existing]!, tier: "retained" };
+      }
+    }
+    return list;
+  }, [rawOffer, r]);
+  if (providers.length === 0 && !r?.available) return null;
   const tier = tiers.tier ?? tiers.default?.tier ?? "zdr";
   const times =
     r && typeof r.retained_multiplier === "number" && r.retained_multiplier > 1

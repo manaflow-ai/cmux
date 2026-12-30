@@ -10,8 +10,6 @@ use std::sync::mpsc::{
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
-use base64::Engine;
-use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::http::HeaderValue;
@@ -20,7 +18,12 @@ use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Error as WsError, Message, WebSocket, client};
 
 mod locks;
+mod wire;
 use locks::{close_inner, frame_sessions, frame_state_error, pending_calls};
+use wire::{
+    canonical_base64_decoded_len, encode_cdp_request, png_dimensions, push_u64_ascii,
+    write_json_f64, write_json_str,
+};
 /// Maximum number of pending events in each bounded CDP event queue.
 ///
 /// Downstream queue implementations use the same limit so moving an event
@@ -120,7 +123,9 @@ impl FrameEpoch {
         if self.current() >= expected {
             return true;
         }
-        let deadline = Instant::now() + timeout;
+        let Some(deadline) = Instant::now().checked_add(timeout) else {
+            return false;
+        };
         let mut guard = self.wait_lock.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             if self.current() >= expected {
@@ -252,36 +257,6 @@ pub struct CdpKeyEvent<'a> {
     pub text: Option<&'a str>,
 }
 
-fn key_event_params(event: CdpKeyEvent<'_>) -> Value {
-    let mut params = json!({
-        "type": event.event_type,
-        "key": event.key,
-        "modifiers": event.modifiers,
-    });
-    if !event.code.is_empty() {
-        params.set("code", json!(event.code));
-    }
-    if event.windows_virtual_key_code != 0 {
-        params.set("windowsVirtualKeyCode", json!(event.windows_virtual_key_code));
-        params.set("nativeVirtualKeyCode", json!(event.windows_virtual_key_code));
-    }
-    if let Some(text) = event.text {
-        params.set("text", json!(text));
-        params.set("unmodifiedText", json!(text));
-    }
-    params
-}
-
-fn wheel_event_params(x: f64, y: f64, delta_x: f64, delta_y: f64) -> Value {
-    json!({
-        "type": "mouseWheel",
-        "x": x,
-        "y": y,
-        "deltaX": delta_x,
-        "deltaY": delta_y,
-    })
-}
-
 fn cdp_debug() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("CMUX_MUX_CDP_DEBUG").is_some())
@@ -388,7 +363,7 @@ impl EventQueue {
         if let Some(index) =
             state.events.iter().position(|queued| same_replaceable(&queued.event, &event))
         {
-            let previous_bytes = state.events[index].retained_bytes;
+            let previous_bytes = state.events.get(index).map_or(0, |queued| queued.retained_bytes);
             let retained_bytes = state
                 .retained_bytes
                 .checked_sub(previous_bytes)
@@ -397,8 +372,14 @@ impl EventQueue {
             if retained_bytes > CDP_EVENT_QUEUE_MAX_BYTES {
                 return Err(());
             }
-            state.events.remove(index);
-            state.events.push_back(QueuedEvent { event, retained_bytes: event_bytes });
+            if index.saturating_add(1) == state.events.len()
+                && let Some(slot) = state.events.back_mut()
+            {
+                *slot = QueuedEvent { event, retained_bytes: event_bytes };
+            } else {
+                state.events.remove(index);
+                state.events.push_back(QueuedEvent { event, retained_bytes: event_bytes });
+            }
             state.retained_bytes = retained_bytes;
         } else {
             let retained_bytes = state.retained_bytes.checked_add(event_bytes).ok_or(())?;
@@ -666,6 +647,21 @@ impl CdpClient {
         frame_barrier: Option<Arc<FrameEpoch>>,
         deadline: Option<Instant>,
     ) -> anyhow::Result<Value> {
+        self.call_with_params(method, session_id, frame_barrier, deadline, 64, |buf| {
+            serde_json::to_writer(buf, &params)?;
+            Ok(())
+        })
+    }
+
+    fn call_with_params(
+        &self,
+        method: &str,
+        session_id: Option<&str>,
+        frame_barrier: Option<Arc<FrameEpoch>>,
+        deadline: Option<Instant>,
+        params_hint: usize,
+        write_params: impl FnOnce(&mut Vec<u8>) -> anyhow::Result<()>,
+    ) -> anyhow::Result<Value> {
         let timeout = match deadline {
             Some(deadline) => {
                 let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
@@ -682,16 +678,14 @@ impl CdpClient {
         let (tx, rx) = channel();
         pending_calls(&self.inner).insert(id, PendingCall { response: tx, frame_barrier });
 
-        let mut msg = json!({
-            "id": id,
-            "method": method,
-            "params": null,
-        });
-        msg.set("params", params);
-        if let Some(session_id) = session_id {
-            msg.set("sessionId", json!(session_id));
-        }
-        if let Err(e) = self.send_value(&msg) {
+        let text = match encode_cdp_request(id, method, session_id, params_hint, write_params) {
+            Ok(text) => text,
+            Err(e) => {
+                pending_calls(&self.inner).remove(&id);
+                return Err(e);
+            }
+        };
+        if let Err(e) = self.send_text(text) {
             pending_calls(&self.inner).remove(&id);
             return Err(e);
         }
@@ -824,7 +818,7 @@ impl CdpClient {
                 Err(error)
                     if error.is::<MainFrameSnapshotInvalidated>() && remaining_attempts > 1 =>
                 {
-                    remaining_attempts -= 1;
+                    remaining_attempts = remaining_attempts.saturating_sub(1);
                 }
                 Err(error) => return Err(error),
             }
@@ -1024,7 +1018,7 @@ impl CdpClient {
             self.chrome_wall_time_upper_bound(
                 session_id,
                 &frame_id,
-                Some(Instant::now() + SCREENCAST_CLOCK_RECOVERY_BUDGET),
+                Instant::now().checked_add(SCREENCAST_CLOCK_RECOVERY_BUDGET),
             )
             .ok()
             .map(ScreencastBarrier::Timestamp)
@@ -1196,25 +1190,26 @@ impl CdpClient {
             "fromSurface": true,
             "captureBeyondViewport": false,
         });
-        let result = match deadline {
+        let mut result = match deadline {
             Some(deadline) => {
                 self.call_before("Page.captureScreenshot", params, Some(session_id), deadline)?
             }
             None => self.call("Page.captureScreenshot", params, Some(session_id))?,
         };
         self.require_main_frame_loader(session_id, frame_id, loader_id, deadline)?;
-        let data_b64 = result
-            .get("data")
-            .and_then(Value::as_str)
-            .ok_or_else(|| anyhow::anyhow!("Page.captureScreenshot response missing data"))?;
-        let decoded_len = canonical_base64_decoded_len(data_b64)
+        let Some(Value::String(data_b64)) =
+            result.as_object_mut().and_then(|object| object.remove("data"))
+        else {
+            anyhow::bail!("Page.captureScreenshot response missing data");
+        };
+        let decoded_len = canonical_base64_decoded_len(&data_b64)
             .ok_or_else(|| anyhow::anyhow!("Page.captureScreenshot returned invalid base64"))?;
         if data_b64.len() > MAX_ENCODED_FRAME_BYTES || decoded_len > MAX_DECODED_FRAME_BYTES {
             anyhow::bail!("Page.captureScreenshot returned an oversized frame");
         }
-        let (css_width, css_height) = png_dimensions(data_b64)
+        let (css_width, css_height) = png_dimensions(&data_b64)
             .ok_or_else(|| anyhow::anyhow!("Page.captureScreenshot returned an invalid PNG"))?;
-        Ok(CapturedFrame { data_b64: data_b64.to_string(), css_width, css_height })
+        Ok(CapturedFrame { data_b64, css_width, css_height })
     }
 
     fn require_main_frame_loader(
@@ -1224,12 +1219,17 @@ impl CdpClient {
         expected_loader_id: &str,
         deadline: Option<Instant>,
     ) -> anyhow::Result<()> {
-        let result = match deadline {
-            Some(deadline) => {
-                self.call_before("Page.getFrameTree", json!({}), Some(session_id), deadline)?
-            }
-            None => self.call("Page.getFrameTree", json!({}), Some(session_id))?,
-        };
+        let result = self.call_with_params(
+            "Page.getFrameTree",
+            Some(session_id),
+            None,
+            deadline,
+            2,
+            |buf| {
+                buf.extend_from_slice(b"{}");
+                Ok(())
+            },
+        )?;
         let frame = result
             .get("frameTree")
             .and_then(|tree| tree.get("frame"))
@@ -1246,7 +1246,19 @@ impl CdpClient {
     }
 
     pub fn navigate(&self, session_id: &str, url: &str) -> anyhow::Result<NavigationResult> {
-        let result = self.call("Page.navigate", json!({ "url": url }), Some(session_id))?;
+        let result = self.call_with_params(
+            "Page.navigate",
+            Some(session_id),
+            None,
+            None,
+            16usize.saturating_add(url.len()),
+            |buf| {
+                buf.extend_from_slice(b"{\"url\":");
+                write_json_str(buf, url)?;
+                buf.push(b'}');
+                Ok(())
+            },
+        )?;
         let error_text = result
             .get("errorText")
             .and_then(|value| value.as_str())
@@ -1262,16 +1274,30 @@ impl CdpClient {
     }
 
     pub fn stop_loading(&self, session_id: &str) -> anyhow::Result<()> {
-        self.call("Page.stopLoading", json!({}), Some(session_id)).map(|_| ())
+        self.call_with_params("Page.stopLoading", Some(session_id), None, None, 2, |buf| {
+            buf.extend_from_slice(b"{}");
+            Ok(())
+        })
+        .map(|_| ())
     }
 
     pub fn navigation_history(&self, session_id: &str) -> anyhow::Result<NavigationHistory> {
-        let result = self.call("Page.getNavigationHistory", json!({}), Some(session_id))?;
+        let result = self.call_with_params(
+            "Page.getNavigationHistory",
+            Some(session_id),
+            None,
+            None,
+            2,
+            |buf| {
+                buf.extend_from_slice(b"{}");
+                Ok(())
+            },
+        )?;
         let current_index = result
             .get("currentIndex")
             .and_then(|v| v.as_u64())
-            .ok_or_else(|| anyhow::anyhow!("Page.getNavigationHistory missing currentIndex"))?
-            as usize;
+            .and_then(|v| usize::try_from(v).ok())
+            .ok_or_else(|| anyhow::anyhow!("Page.getNavigationHistory missing currentIndex"))?;
         let entries = result
             .get("entries")
             .and_then(|v| v.as_array())
@@ -1302,14 +1328,41 @@ impl CdpClient {
     }
 
     pub fn activate_target(&self, target_id: &str, session_id: &str) -> anyhow::Result<()> {
-        self.call("Target.activateTarget", json!({ "targetId": target_id }), None)?;
-        let _ = self.call("Page.bringToFront", json!({}), Some(session_id));
+        self.call_with_params(
+            "Target.activateTarget",
+            None,
+            None,
+            None,
+            20usize.saturating_add(target_id.len()),
+            |buf| {
+                buf.extend_from_slice(b"{\"targetId\":");
+                write_json_str(buf, target_id)?;
+                buf.push(b'}');
+                Ok(())
+            },
+        )?;
+        let _ =
+            self.call_with_params("Page.bringToFront", Some(session_id), None, None, 2, |buf| {
+                buf.extend_from_slice(b"{}");
+                Ok(())
+            });
         Ok(())
     }
 
     pub fn handle_javascript_dialog(&self, session_id: &str, accept: bool) -> anyhow::Result<()> {
-        self.call("Page.handleJavaScriptDialog", json!({ "accept": accept }), Some(session_id))
-            .map(|_| ())
+        let payload: &[u8] = if accept { b"{\"accept\":true}" } else { b"{\"accept\":false}" };
+        self.call_with_params(
+            "Page.handleJavaScriptDialog",
+            Some(session_id),
+            None,
+            None,
+            payload.len(),
+            |buf| {
+                buf.extend_from_slice(payload);
+                Ok(())
+            },
+        )
+        .map(|_| ())
     }
 
     /// [`Self::handle_javascript_dialog`] without waiting for the answer: an
@@ -1320,13 +1373,18 @@ impl CdpClient {
         accept: bool,
     ) -> anyhow::Result<()> {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
-        let msg = json!({
-            "id": id,
-            "method": "Page.handleJavaScriptDialog",
-            "params": { "accept": accept },
-            "sessionId": session_id,
-        });
-        self.send_value(&msg)
+        let payload: &[u8] = if accept { b"{\"accept\":true}" } else { b"{\"accept\":false}" };
+        let text = encode_cdp_request(
+            id,
+            "Page.handleJavaScriptDialog",
+            Some(session_id),
+            payload.len(),
+            |buf| {
+                buf.extend_from_slice(payload);
+                Ok(())
+            },
+        )?;
+        self.send_text(text)
     }
 
     pub fn set_device_metrics(
@@ -1335,15 +1393,22 @@ impl CdpClient {
         width: u32,
         height: u32,
     ) -> anyhow::Result<()> {
-        self.call(
+        let width = width.max(1);
+        let height = height.max(1);
+        self.call_with_params(
             "Emulation.setDeviceMetricsOverride",
-            json!({
-                "width": width.max(1),
-                "height": height.max(1),
-                "deviceScaleFactor": 1,
-                "mobile": false,
-            }),
             Some(session_id),
+            None,
+            None,
+            72,
+            |buf| {
+                buf.extend_from_slice(b"{\"deviceScaleFactor\":1,\"height\":");
+                push_u64_ascii(buf, u64::from(height));
+                buf.extend_from_slice(b",\"mobile\":false,\"width\":");
+                push_u64_ascii(buf, u64::from(width));
+                buf.push(b'}');
+                Ok(())
+            },
         )
         .map(|_| ())
     }
@@ -1357,18 +1422,28 @@ impl CdpClient {
         button: Option<&str>,
         click_count: Option<u32>,
     ) -> anyhow::Result<()> {
-        let mut params = json!({
-            "type": event_type,
-            "x": x,
-            "y": y,
-        });
-        if let Some(button) = button {
-            params.set("button", json!(button));
-        }
-        if let Some(click_count) = click_count {
-            params.set("clickCount", json!(click_count));
-        }
-        self.call("Input.dispatchMouseEvent", params, Some(session_id)).map(|_| ())
+        self.call_with_params("Input.dispatchMouseEvent", Some(session_id), None, None, 96, |buf| {
+            buf.push(b'{');
+            if let Some(button) = button {
+                buf.extend_from_slice(b"\"button\":");
+                write_json_str(buf, button)?;
+                buf.push(b',');
+            }
+            if let Some(click_count) = click_count {
+                buf.extend_from_slice(b"\"clickCount\":");
+                push_u64_ascii(buf, u64::from(click_count));
+                buf.push(b',');
+            }
+            buf.extend_from_slice(b"\"type\":");
+            write_json_str(buf, event_type)?;
+            buf.extend_from_slice(b",\"x\":");
+            write_json_f64(buf, x)?;
+            buf.extend_from_slice(b",\"y\":");
+            write_json_f64(buf, y)?;
+            buf.push(b'}');
+            Ok(())
+        })
+        .map(|_| ())
     }
 
     pub fn dispatch_wheel(
@@ -1379,11 +1454,18 @@ impl CdpClient {
         delta_x: f64,
         delta_y: f64,
     ) -> anyhow::Result<()> {
-        self.call(
-            "Input.dispatchMouseEvent",
-            wheel_event_params(x, y, delta_x, delta_y),
-            Some(session_id),
-        )
+        self.call_with_params("Input.dispatchMouseEvent", Some(session_id), None, None, 96, |buf| {
+            buf.extend_from_slice(b"{\"deltaX\":");
+            write_json_f64(buf, delta_x)?;
+            buf.extend_from_slice(b",\"deltaY\":");
+            write_json_f64(buf, delta_y)?;
+            buf.extend_from_slice(b",\"type\":\"mouseWheel\",\"x\":");
+            write_json_f64(buf, x)?;
+            buf.extend_from_slice(b",\"y\":");
+            write_json_f64(buf, y)?;
+            buf.push(b'}');
+            Ok(())
+        })
         .map(|_| ())
     }
 
@@ -1392,11 +1474,56 @@ impl CdpClient {
         session_id: &str,
         event: CdpKeyEvent<'_>,
     ) -> anyhow::Result<()> {
-        self.call("Input.dispatchKeyEvent", key_event_params(event), Some(session_id)).map(|_| ())
+        self.call_with_params("Input.dispatchKeyEvent", Some(session_id), None, None, 128, |buf| {
+            buf.push(b'{');
+            if !event.code.is_empty() {
+                buf.extend_from_slice(b"\"code\":");
+                write_json_str(buf, event.code)?;
+                buf.push(b',');
+            }
+            buf.extend_from_slice(b"\"key\":");
+            write_json_str(buf, event.key)?;
+            buf.extend_from_slice(b",\"modifiers\":");
+            push_u64_ascii(buf, u64::from(event.modifiers));
+            if event.windows_virtual_key_code != 0 {
+                buf.extend_from_slice(b",\"nativeVirtualKeyCode\":");
+                push_u64_ascii(buf, u64::from(event.windows_virtual_key_code));
+            }
+            if let Some(text) = event.text {
+                buf.extend_from_slice(b",\"text\":");
+                write_json_str(buf, text)?;
+            }
+            buf.extend_from_slice(b",\"type\":");
+            write_json_str(buf, event.event_type)?;
+            if let Some(text) = event.text {
+                buf.extend_from_slice(b",\"unmodifiedText\":");
+                write_json_str(buf, text)?;
+            }
+            if event.windows_virtual_key_code != 0 {
+                buf.extend_from_slice(b",\"windowsVirtualKeyCode\":");
+                push_u64_ascii(buf, u64::from(event.windows_virtual_key_code));
+            }
+            buf.push(b'}');
+            Ok(())
+        })
+        .map(|_| ())
     }
 
     pub fn insert_text(&self, session_id: &str, text: &str) -> anyhow::Result<()> {
-        self.call("Input.insertText", json!({ "text": text }), Some(session_id)).map(|_| ())
+        self.call_with_params(
+            "Input.insertText",
+            Some(session_id),
+            None,
+            None,
+            16usize.saturating_add(text.len()),
+            |buf| {
+                buf.extend_from_slice(b"{\"text\":");
+                write_json_str(buf, text)?;
+                buf.push(b'}');
+                Ok(())
+            },
+        )
+        .map(|_| ())
     }
 
     fn send_value(&self, value: &Value) -> anyhow::Result<()> {
@@ -1404,6 +1531,13 @@ impl CdpClient {
             anyhow::bail!("CDP connection is closed");
         }
         let text = serde_json::to_string(value)?;
+        self.send_text(text)
+    }
+
+    fn send_text(&self, text: String) -> anyhow::Result<()> {
+        if self.inner.closed.load(Ordering::Acquire) {
+            anyhow::bail!("CDP connection is closed");
+        }
         if cdp_debug() {
             eprintln!("cdp-> {text}");
         }
@@ -1572,15 +1706,16 @@ fn drain_outbound<W: OutboundWriter>(
 
 fn handle_text(inner: &Arc<Inner>, text: &str) {
     if cdp_debug() {
-        eprintln!("cdp<- {}", &text[..text.len().min(300)]);
+        let preview = text.get(..text.floor_char_boundary(300)).unwrap_or(text);
+        eprintln!("cdp<- {preview}");
     }
-    let Ok(value) = serde_json::from_str::<Value>(text) else { return };
-    if let Some(id) = value.get("id").and_then(|v| v.as_u64()) {
+    let Ok(Value::Object(mut root)) = serde_json::from_str::<Value>(text) else { return };
+    if let Some(id) = root.get("id").and_then(Value::as_u64) {
         if let Some(pending) = pending_calls(inner).remove(&id) {
-            let response = if let Some(error) = value.get("error") {
+            let response = if let Some(error) = root.get("error") {
                 Err(error.to_string())
             } else {
-                Ok(value.get("result").cloned().unwrap_or(Value::Null))
+                Ok(root.remove("result").unwrap_or(Value::Null))
             };
             if response.is_ok()
                 && let Some(frame_barrier) = pending.frame_barrier
@@ -1592,16 +1727,19 @@ fn handle_text(inner: &Arc<Inner>, text: &str) {
         return;
     }
 
-    let Some(method) = value.get("method").and_then(|v| v.as_str()) else { return };
-    let params = value.get("params").unwrap_or(&Value::Null);
-    let session_id = value.get("sessionId").and_then(|v| v.as_str()).map(str::to_string);
-    match method {
+    let Some(Value::String(method)) = root.remove("method") else { return };
+    let mut params = root.remove("params").unwrap_or(Value::Null);
+    let session_id = match root.remove("sessionId") {
+        Some(Value::String(session_id)) => Some(session_id),
+        _ => None,
+    };
+    match method.as_str() {
         "Page.screencastFrame" => {
-            if let Some(target_session) = session_id.as_deref() {
-                let Some(ack_id) = params.get("sessionId").and_then(|value| value.as_u64()) else {
+            if let Some(target_session) = session_id {
+                let Some(ack_id) = params.get("sessionId").and_then(Value::as_u64) else {
                     return;
                 };
-                ack_screencast_frame(inner, target_session, ack_id, |message| {
+                ack_screencast_frame(inner, &target_session, ack_id, |message| {
                     eprintln!("{message}");
                 });
                 let Some(sessions) = frame_sessions(inner) else { return };
@@ -1610,7 +1748,7 @@ fn handle_text(inner: &Arc<Inner>, text: &str) {
                     navigation_epoch,
                     screencast_barrier,
                     suppressed_timestampless_epoch,
-                ) = sessions.get(target_session).map_or((0, 0, None, None), |frame_session| {
+                ) = sessions.get(&target_session).map_or((0, 0, None, None), |frame_session| {
                     (
                         frame_session.epoch.current(),
                         frame_session.epoch.latest_navigation(),
@@ -1638,7 +1776,7 @@ fn handle_text(inner: &Arc<Inner>, text: &str) {
                         return;
                     }
                     let Some(mut frame_sessions) = frame_sessions(inner) else { return };
-                    let Some(frame_session) = frame_sessions.get_mut(target_session) else {
+                    let Some(frame_session) = frame_sessions.get_mut(&target_session) else {
                         return;
                     };
                     let now = Instant::now();
@@ -1674,13 +1812,15 @@ fn handle_text(inner: &Arc<Inner>, text: &str) {
                         Some(TimestamplessCaptureThrottle {
                             frame_epoch,
                             navigation_epoch,
-                            retry_at: now + TIMESTAMPLESS_CAPTURE_INTERVAL,
+                            retry_at: now
+                                .checked_add(TIMESTAMPLESS_CAPTURE_INTERVAL)
+                                .unwrap_or(now),
                         });
                     drop(frame_sessions);
                     dispatch_event(
                         inner,
                         CdpEvent::ScreencastFrameCaptureRequested {
-                            session_id: target_session.to_string(),
+                            session_id: target_session,
                             frame_id,
                             loader_id,
                             request_id,
@@ -1690,12 +1830,13 @@ fn handle_text(inner: &Arc<Inner>, text: &str) {
                     );
                     return;
                 }
-                let Some(frame) = screencast_frame(params, target_session, frame_epoch) else {
+                let Some(frame) = screencast_frame_owned(&mut params, target_session, frame_epoch)
+                else {
                     return;
                 };
                 if capture_timestamp.is_some()
-                    && let Some(mut frame_sessions) = frame_sessions(inner)
-                    && let Some(frame_session) = frame_sessions.get_mut(target_session)
+                    && let Some(mut sessions) = frame_sessions(inner)
+                    && let Some(frame_session) = sessions.get_mut(&frame.session_id)
                     && frame_session.epoch.current() == frame_epoch
                 {
                     // A timestamped post-barrier frame can reopen bounded
@@ -1709,28 +1850,21 @@ fn handle_text(inner: &Arc<Inner>, text: &str) {
             }
         }
         "Target.targetCreated" => {
-            if let Some(created) = target_created(params) {
+            if let Some(created) = target_created(&mut params) {
                 dispatch_event(inner, CdpEvent::TargetCreated(created));
             }
         }
         "Target.targetInfoChanged" => {
-            if let Some(info) = target_info(params, session_id.as_deref()) {
+            if let Some(info) = target_info(&mut params, session_id) {
                 dispatch_event(inner, CdpEvent::TargetInfoChanged(info));
             }
         }
         "Page.frameNavigated" if session_id.is_some() => {
             let Some(session_id) = session_id else { return };
             if let Some((frame_epoch, restored_document)) =
-                main_frame_navigation_epoch(inner, params, &session_id)
+                main_frame_navigation_epoch(inner, &params, &session_id)
             {
-                dispatch_event(
-                    inner,
-                    CdpEvent::FrameNavigated {
-                        params: params.clone(),
-                        session_id: session_id.clone(),
-                        frame_epoch,
-                    },
-                );
+                dispatch_event(inner, CdpEvent::FrameNavigated { params, session_id, frame_epoch });
                 if let Some(restored_document) = restored_document {
                     dispatch_event(inner, restored_document);
                 }
@@ -1738,23 +1872,18 @@ fn handle_text(inner: &Arc<Inner>, text: &str) {
         }
         "Page.lifecycleEvent" if session_id.is_some() => {
             let Some(session_id) = session_id else { return };
-            if let Some(event) = main_frame_document_paint(inner, params, &session_id) {
+            if let Some(event) = main_frame_document_paint(inner, &params, &session_id) {
                 dispatch_event(inner, event);
             }
         }
         "Page.navigatedWithinDocument" if session_id.is_some() => {
             let Some(session_id) = session_id else { return };
-            if let Some(event) =
-                main_frame_same_document_navigation(inner, params.clone(), session_id)
-            {
+            if let Some(event) = main_frame_same_document_navigation(inner, params, session_id) {
                 dispatch_event(inner, event);
             }
         }
         _ => {
-            dispatch_event(
-                inner,
-                CdpEvent::Other { method: method.to_string(), params: params.clone(), session_id },
-            );
+            dispatch_event(inner, CdpEvent::Other { method, params, session_id });
         }
     }
 }
@@ -1872,13 +2001,16 @@ fn ack_screencast_frame(
     report: impl FnOnce(&str),
 ) {
     let id = inner.next_id.fetch_add(1, Ordering::Relaxed);
-    let msg = json!({
-        "id": id,
-        "method": "Page.screencastFrameAck",
-        "sessionId": target_session,
-        "params": { "sessionId": frame_session },
-    });
-    let Ok(text) = serde_json::to_string(&msg) else { return };
+    let Ok(text) =
+        encode_cdp_request(id, "Page.screencastFrameAck", Some(target_session), 32, |buf| {
+            buf.extend_from_slice(b"{\"sessionId\":");
+            serde_json::to_writer(&mut *buf, &frame_session)?;
+            buf.push(b'}');
+            Ok(())
+        })
+    else {
+        return;
+    };
     if reserve_outbound_bytes(inner, text.len()).is_err() {
         // Keep queue and protocol details out of stderr. The close event
         // carries the stable recovery message to callers.
@@ -1896,32 +2028,42 @@ fn ack_screencast_frame(
     }
 }
 
-fn screencast_frame(params: &Value, session_id: &str, frame_epoch: u64) -> Option<ScreencastFrame> {
-    let supplied = params.get("data")?.as_str()?;
-    if supplied.len() > MAX_ENCODED_FRAME_BYTES {
+fn screencast_frame_owned(
+    params: &mut Value,
+    session_id: String,
+    frame_epoch: u64,
+) -> Option<ScreencastFrame> {
+    let obj = params.as_object_mut()?;
+    let ack_id = obj.get("sessionId")?.as_u64()?;
+    let (css_width, css_height) = {
+        let metadata = obj.get("metadata").unwrap_or(&Value::Null);
+        let css_width = metadata
+            .get("deviceWidth")
+            .and_then(Value::as_u64)
+            .or_else(|| metadata.get("width").and_then(Value::as_u64))
+            .and_then(|width| u32::try_from(width).ok())
+            .unwrap_or(0);
+        let css_height = metadata
+            .get("deviceHeight")
+            .and_then(Value::as_u64)
+            .or_else(|| metadata.get("height").and_then(Value::as_u64))
+            .and_then(|height| u32::try_from(height).ok())
+            .unwrap_or(0);
+        (css_width, css_height)
+    };
+    let Some(Value::String(data_b64)) = obj.remove("data") else {
+        return None;
+    };
+    if data_b64.len() > MAX_ENCODED_FRAME_BYTES {
         return None;
     }
-    if canonical_base64_decoded_len(supplied)? > MAX_DECODED_FRAME_BYTES {
+    if canonical_base64_decoded_len(&data_b64)? > MAX_DECODED_FRAME_BYTES {
         return None;
     }
-    let ack_id = params.get("sessionId")?.as_u64()?;
-    let metadata = params.get("metadata").unwrap_or(&Value::Null);
-    let css_width = metadata
-        .get("deviceWidth")
-        .and_then(|v| v.as_u64())
-        .or_else(|| metadata.get("width").and_then(|v| v.as_u64()))
-        .and_then(|width| u32::try_from(width).ok())
-        .unwrap_or(0);
-    let css_height = metadata
-        .get("deviceHeight")
-        .and_then(|v| v.as_u64())
-        .or_else(|| metadata.get("height").and_then(|v| v.as_u64()))
-        .and_then(|height| u32::try_from(height).ok())
-        .unwrap_or(0);
-    let (image_width, image_height) = png_dimensions(supplied).unwrap_or((css_width, css_height));
+    let (image_width, image_height) = png_dimensions(&data_b64).unwrap_or((css_width, css_height));
     Some(ScreencastFrame {
-        session_id: session_id.to_string(),
-        data_b64: supplied.to_string(),
+        session_id,
+        data_b64,
         css_width,
         css_height,
         image_width,
@@ -1931,65 +2073,29 @@ fn screencast_frame(params: &Value, session_id: &str, frame_epoch: u64) -> Optio
     })
 }
 
-fn png_dimensions(data_b64: &str) -> Option<(u32, u32)> {
-    const PNG_HEADER_BYTES: usize = 24;
-    const PNG_HEADER_BASE64_BYTES: usize = 32;
-    const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
-
-    let encoded_header = data_b64.get(..PNG_HEADER_BASE64_BYTES)?;
-    let mut header = [0_u8; PNG_HEADER_BYTES];
-    let decoded =
-        base64::engine::general_purpose::STANDARD.decode_slice(encoded_header, &mut header).ok()?;
-    if decoded != PNG_HEADER_BYTES
-        || &header[..8] != PNG_SIGNATURE
-        || header[8..12] != [0, 0, 0, 13]
-        || &header[12..16] != b"IHDR"
-    {
-        return None;
+fn take_opt_string(obj: &mut serde_json::Map<String, Value>, key: &str) -> Option<String> {
+    match obj.remove(key) {
+        Some(Value::String(value)) => Some(value),
+        _ => None,
     }
-    let width = u32::from_be_bytes(header[16..20].try_into().ok()?);
-    let height = u32::from_be_bytes(header[20..24].try_into().ok()?);
-    (width > 0 && height > 0).then_some((width, height))
 }
 
-/// The decoded length of canonical padded standard base64, or `None`. It
-/// decodes through a stack buffer, so a frame is checked without a copy.
-fn canonical_base64_decoded_len(input: &str) -> Option<usize> {
-    // A multiple of 4, so only the last chunk may end in padding.
-    const CHUNK: usize = 4 * 256;
-    let mut buffer = [0_u8; CHUNK / 4 * 3];
-    let mut chunks = input.as_bytes().chunks(CHUNK).peekable();
-    let mut len = 0_usize;
-    while let Some(chunk) = chunks.next() {
-        if chunks.peek().is_some() && chunk.last() == Some(&b'=') {
-            return None;
-        }
-        len = len.checked_add(
-            base64::engine::general_purpose::STANDARD.decode_slice(chunk, &mut buffer).ok()?,
-        )?;
-    }
-    Some(len)
+fn target_info(params: &mut Value, session_id: Option<String>) -> Option<TargetInfo> {
+    let info = params.as_object_mut()?.get_mut("targetInfo")?.as_object_mut()?;
+    let target_id = take_opt_string(info, "targetId")?;
+    let title = take_opt_string(info, "title").unwrap_or_default();
+    let url = take_opt_string(info, "url").unwrap_or_default();
+    Some(TargetInfo { session_id, target_id, title, url })
 }
 
-fn target_info(params: &Value, session_id: Option<&str>) -> Option<TargetInfo> {
-    let info = params.get("targetInfo")?;
-    Some(TargetInfo {
-        session_id: session_id.map(str::to_string),
-        target_id: info.get("targetId")?.as_str()?.to_string(),
-        title: info.get("title").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
-        url: info.get("url").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
-    })
-}
-
-fn target_created(params: &Value) -> Option<TargetCreated> {
-    let info = params.get("targetInfo")?;
-    Some(TargetCreated {
-        target_id: info.get("targetId")?.as_str()?.to_string(),
-        opener_id: info.get("openerId").and_then(|v| v.as_str()).map(str::to_string),
-        target_type: info.get("type").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
-        title: info.get("title").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
-        url: info.get("url").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
-    })
+fn target_created(params: &mut Value) -> Option<TargetCreated> {
+    let info = params.as_object_mut()?.get_mut("targetInfo")?.as_object_mut()?;
+    let target_id = take_opt_string(info, "targetId")?;
+    let opener_id = take_opt_string(info, "openerId");
+    let target_type = take_opt_string(info, "type").unwrap_or_default();
+    let title = take_opt_string(info, "title").unwrap_or_default();
+    let url = take_opt_string(info, "url").unwrap_or_default();
+    Some(TargetCreated { target_id, opener_id, target_type, title, url })
 }
 
 struct WsEndpoint {
@@ -2051,7 +2157,9 @@ fn read_http_response_with_limits(
     max_bytes: usize,
     timeout: Duration,
 ) -> anyhow::Result<String> {
-    let deadline = Instant::now() + timeout;
+    let deadline = Instant::now()
+        .checked_add(timeout)
+        .ok_or_else(|| anyhow::anyhow!("CDP discovery timeout overflow"))?;
     let mut bytes = Vec::new();
     let mut buf = [0u8; 1024];
     loop {
@@ -2069,7 +2177,9 @@ fn read_http_response_with_limits(
                 if new_len > max_bytes {
                     anyhow::bail!("CDP discovery response exceeds size limit");
                 }
-                bytes.extend_from_slice(&buf[..n]);
+                if let Some(chunk) = buf.get(..n) {
+                    bytes.extend_from_slice(chunk);
+                }
                 if complete_http_response(&bytes, max_bytes)? {
                     break;
                 }
@@ -2098,7 +2208,7 @@ fn complete_http_response(bytes: &[u8], max_bytes: usize) -> anyhow::Result<bool
     let Some(header_end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") else {
         return Ok(false);
     };
-    let headers = String::from_utf8_lossy(&bytes[..header_end]);
+    let headers = String::from_utf8_lossy(bytes.get(..header_end).unwrap_or_default());
     let Some(content_len) = headers.lines().find_map(|line| {
         let (name, value) = line.split_once(':')?;
         name.eq_ignore_ascii_case("content-length").then(|| value.trim().parse::<usize>().ok())?

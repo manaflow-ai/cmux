@@ -1,3 +1,4 @@
+import { isPageHidden } from "../ui/visibleInterval";
 // Where an annotation's text is, on any surface: character offsets over a root element's text nodes,
 // skipping the surface's chrome (`skip`), so the same offsets find the same words after the root
 // draws again or the page reloads. A surface names its root (a reply row, a markdown document, a
@@ -8,11 +9,9 @@ const elementOf = (node: Node | null): Element | null =>
 
 export { elementOf as annotationElementOf };
 
-/** `root`'s text nodes in order, without those inside an element `skip` matches (inside `root`). */
-export function annotationTextNodes(root: Element, skip: string): Text[] {
+function createAnnotationTextWalker(root: Element, skip: string): TreeWalker {
   const doc = root.ownerDocument;
-  const out: Text[] = [];
-  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+  return doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode: (node) => {
       const parent = node.parentElement;
       const skipped = parent && parent !== root && skip ? parent.closest(skip) : null;
@@ -20,6 +19,12 @@ export function annotationTextNodes(root: Element, skip: string): Text[] {
       return NodeFilter.FILTER_ACCEPT;
     },
   });
+}
+
+/** `root`'s text nodes in order, without those inside an element `skip` matches (inside `root`). */
+export function annotationTextNodes(root: Element, skip: string): Text[] {
+  const out: Text[] = [];
+  const walker = createAnnotationTextWalker(root, skip);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) out.push(node as Text);
   return out;
 }
@@ -31,7 +36,9 @@ export function annotationOffset(root: Element, skip: string, container: Node, o
   point.setStart(container, offset);
   point.collapse(true);
   let total = 0;
-  for (const node of annotationTextNodes(root, skip)) {
+  const walker = createAnnotationTextWalker(root, skip);
+  for (let raw = walker.nextNode(); raw; raw = walker.nextNode()) {
+    const node = raw as Text;
     if (node === container) return total + Math.min(offset, node.length);
     // A text node that starts before the point (and does not hold it) lies wholly before it.
     if (point.comparePoint(node, 0) >= 0) break;
@@ -46,7 +53,9 @@ export function annotationRange(root: Element, skip: string, start: number, end:
   const range = doc.createRange();
   let total = 0;
   let started = false;
-  for (const node of annotationTextNodes(root, skip)) {
+  const walker = createAnnotationTextWalker(root, skip);
+  for (let raw = walker.nextNode(); raw; raw = walker.nextNode()) {
+    const node = raw as Text;
     const next = total + node.length;
     if (!started && start < next) {
       range.setStart(node, start - total);
@@ -63,23 +72,47 @@ export function annotationRange(root: Element, skip: string, start: number, end:
 
 /** `root`'s text, as the offsets count it. */
 export function annotationText(root: Element, skip: string): string {
-  return annotationTextNodes(root, skip)
-    .map((node) => node.data)
-    .join("");
+  let out = "";
+  const walker = createAnnotationTextWalker(root, skip);
+  for (let raw = walker.nextNode(); raw; raw = walker.nextNode()) out += (raw as Text).data;
+  return out;
 }
 
 /** The boxes of a range's characters that have a size. */
 export function visibleRects(range: Range): DOMRect[] {
-  const rects = Array.from(range.getClientRects?.() ?? []).filter((rect) => rect.width > 0 && rect.height > 0);
+  const container = range.commonAncestorContainer;
+  const doc = container
+    ? container.nodeType === 9
+      ? (container as Document)
+      : container.ownerDocument
+    : typeof document === "undefined"
+      ? undefined
+      : document;
+  if (isPageHidden(doc)) return [];
+  const list = range.getClientRects?.();
+  const rects: DOMRect[] = [];
+  if (list) {
+    for (let i = 0; i < list.length; i += 1) {
+      const rect = list[i]!;
+      if (rect.width > 0 && rect.height > 0) rects.push(rect);
+    }
+  }
   if (rects.length) return rects;
   const box = range.getBoundingClientRect?.();
   return box && box.width > 0 && box.height > 0 ? [box] : [];
 }
 
 export function unionOf(rects: readonly DOMRect[]): DOMRect {
-  const left = Math.min(...rects.map((rect) => rect.left));
-  const top = Math.min(...rects.map((rect) => rect.top));
-  const right = Math.max(...rects.map((rect) => rect.right));
-  const bottom = Math.max(...rects.map((rect) => rect.bottom));
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (let i = 0; i < rects.length; i += 1) {
+    const rect = rects[i]!;
+    if (rect.left < left) left = rect.left;
+    if (rect.top < top) top = rect.top;
+    if (rect.right > right) right = rect.right;
+    if (rect.bottom > bottom) bottom = rect.bottom;
+  }
   return new DOMRect(left, top, right - left, bottom - top);
 }

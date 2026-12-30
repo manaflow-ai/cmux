@@ -30,6 +30,19 @@ pub enum Reader {
     Agent,
 }
 
+fn ends_with_alnum_ignore_ascii_case(key: &str, suffix: &str) -> bool {
+    let mut iter = key.bytes().rev().filter(u8::is_ascii_alphanumeric);
+    for expected in suffix.bytes().rev() {
+        let Some(actual) = iter.next() else {
+            return false;
+        };
+        if !actual.eq_ignore_ascii_case(&expected) {
+            return false;
+        }
+    }
+    true
+}
+
 /// A member name whose value is a credential.
 pub fn credential_key(key: &str) -> bool {
     const NAMES: &[&str] = &[
@@ -44,9 +57,13 @@ pub fn credential_key(key: &str) -> bool {
         "credential",
         "credentials",
     ];
-    let plain: String =
-        key.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect();
-    NAMES.iter().any(|name| plain.ends_with(name))
+    let Some(last) = key.bytes().rev().find(u8::is_ascii_alphanumeric) else {
+        return false;
+    };
+    if !matches!(last.to_ascii_lowercase(), b'd' | b'e' | b'n' | b'y' | b't' | b'l' | b's') {
+        return false;
+    }
+    NAMES.iter().any(|name| ends_with_alnum_ignore_ascii_case(key, name))
 }
 
 /// A URL that carries a user, a password, a query or a fragment: any of
@@ -75,7 +92,7 @@ pub fn sensitive_url(text: &str, bare: bool) -> bool {
 /// member named like a credential.
 pub fn sensitive_value(value: &Value, url_setting: bool) -> bool {
     match value {
-        Value::String(text) => sensitive_url(text, url_setting) || !tokens(text).is_empty(),
+        Value::String(text) => sensitive_url(text, url_setting) || first_token(text).is_some(),
         Value::Array(values) => values.iter().any(|value| sensitive_value(value, false)),
         Value::Object(members) => {
             members.iter().any(|(key, value)| credential_key(key) || sensitive_value(value, false))
@@ -84,35 +101,111 @@ pub fn sensitive_value(value: &Value, url_setting: bool) -> bool {
     }
 }
 
-/// Tokens by their well-known prefix in one line: `(start, end, what)`.
-/// Deliberately narrow, because a profile save stops on one.
-pub fn tokens(line: &str) -> Vec<(usize, usize, &'static str)> {
-    const PREFIXES: &[(&str, usize, &str)] = &[
-        ("sk-", 24, "an API key"),
-        ("ghp_", 30, "a GitHub token"),
-        ("gho_", 30, "a GitHub token"),
-        ("ghs_", 30, "a GitHub token"),
-        ("github_pat_", 30, "a GitHub token"),
-        ("xoxb-", 20, "a chat token"),
-        ("xoxp-", 20, "a chat token"),
-        ("AKIA", 16, "a cloud access key"),
-    ];
-    let mut found: Vec<(usize, usize, &'static str)> = Vec::new();
-    for (prefix, least, what) in PREFIXES {
+const TOKEN_PREFIXES: &[(&str, usize, &str)] = &[
+    ("sk-", 24, "an API key"),
+    ("ghp_", 30, "a GitHub token"),
+    ("gho_", 30, "a GitHub token"),
+    ("ghs_", 30, "a GitHub token"),
+    ("github_pat_", 30, "a GitHub token"),
+    ("xoxb-", 20, "a chat token"),
+    ("xoxp-", 20, "a chat token"),
+    ("AKIA", 16, "a cloud access key"),
+];
+
+/// Shortest possible matched token length across [`TOKEN_PREFIXES`] (`"AKIA"` + 16).
+const MIN_TOKEN_LEN: usize = 20;
+
+fn token_run(body: &str) -> usize {
+    body.bytes().take_while(|&b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-').count()
+}
+
+fn first_token(line: &str) -> Option<&'static str> {
+    if line.len() < MIN_TOKEN_LEN {
+        return None;
+    }
+    let mut best: Option<(usize, &'static str)> = None;
+    for &(prefix, least, what) in TOKEN_PREFIXES {
+        if line.len() < prefix.len() + least {
+            continue;
+        }
         for (start, _) in line.match_indices(prefix) {
-            let before = line.get(..start).unwrap_or_default();
-            if before.chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric()) {
+            if best.is_some_and(|(best_start, _)| start >= best_start) {
+                break;
+            }
+            if line
+                .as_bytes()
+                .get(..start)
+                .and_then(|b| b.last())
+                .is_some_and(u8::is_ascii_alphanumeric)
+            {
                 continue;
             }
             let body = line.get(start + prefix.len()..).unwrap_or_default();
-            let run: usize = body
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-                .map(char::len_utf8)
-                .sum();
+            if token_run(body) >= least {
+                best = Some((start, what));
+                break;
+            }
+        }
+    }
+    best.map(|(_, what)| what)
+}
+
+fn collect_token_ranges(line: &str, out: &mut Vec<(usize, usize)>) {
+    if line.len() < MIN_TOKEN_LEN {
+        return;
+    }
+    let base = out.len();
+    for &(prefix, least, _) in TOKEN_PREFIXES {
+        if line.len() < prefix.len() + least {
+            continue;
+        }
+        for (start, _) in line.match_indices(prefix) {
+            if line
+                .as_bytes()
+                .get(..start)
+                .and_then(|b| b.last())
+                .is_some_and(u8::is_ascii_alphanumeric)
+            {
+                continue;
+            }
+            let body = line.get(start + prefix.len()..).unwrap_or_default();
+            let run = token_run(body);
+            let end = start + prefix.len() + run;
+            let inside = out
+                .get(base..)
+                .is_some_and(|added| added.iter().any(|(from, to)| start >= *from && start < *to));
+            if run >= least && !inside {
+                out.push((start, end));
+            }
+        }
+    }
+}
+
+/// Tokens by their well-known prefix in one line: `(start, end, what)`.
+/// Deliberately narrow, because a profile save stops on one.
+pub fn tokens(line: &str) -> Vec<(usize, usize, &'static str)> {
+    if line.len() < MIN_TOKEN_LEN {
+        return Vec::new();
+    }
+    let mut found: Vec<(usize, usize, &'static str)> = Vec::new();
+    for &(prefix, least, what) in TOKEN_PREFIXES {
+        if line.len() < prefix.len() + least {
+            continue;
+        }
+        for (start, _) in line.match_indices(prefix) {
+            if line
+                .as_bytes()
+                .get(..start)
+                .and_then(|b| b.last())
+                .is_some_and(u8::is_ascii_alphanumeric)
+            {
+                continue;
+            }
+            let body = line.get(start + prefix.len()..).unwrap_or_default();
+            let run = token_run(body);
             let end = start + prefix.len() + run;
             let inside = found.iter().any(|(from, to, _)| start >= *from && start < *to);
-            if run >= *least && !inside {
+            if run >= least && !inside {
                 found.push((start, end, what));
             }
         }
@@ -125,16 +218,19 @@ pub fn tokens(line: &str) -> Vec<(usize, usize, &'static str)> {
 /// line 1-based.
 pub fn find_secret(text: &str) -> Option<(u32, &'static str)> {
     let mut carry = Carry::default();
+    let mut scratch = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let number = index as u32 + 1;
-        let named = !named_values(line, &mut carry).is_empty();
+        scratch.clear();
+        collect_named_values(line, &mut carry, &mut scratch);
+        let named = !scratch.is_empty();
         if line.contains("-----BEGIN ") && line.contains("PRIVATE KEY") {
             return Some((number, "a private key"));
         }
-        if let Some((_, _, what)) = tokens(line).first() {
+        if let Some(what) = first_token(line) {
             return Some((number, what));
         }
-        if !userinfo(line).is_empty() {
+        if has_userinfo(line) {
             return Some((number, "a user and password in a URL"));
         }
         if named {
@@ -144,9 +240,31 @@ pub fn find_secret(text: &str) -> Option<(u32, &'static str)> {
     None
 }
 
+fn has_userinfo(line: &str) -> bool {
+    if !line.contains('@') {
+        return false;
+    }
+    for (at, _) in line.match_indices("://") {
+        let start = at + 3;
+        let rest = line.get(start..).unwrap_or_default();
+        let run: usize = rest
+            .chars()
+            .take_while(|c| !c.is_whitespace() && !"/?#\"'`<>()[]{}\\,;".contains(*c))
+            .map(char::len_utf8)
+            .sum();
+        let authority = rest.get(..run).unwrap_or_default();
+        if authority.rfind('@').is_some_and(|sign| sign > 0) {
+            return true;
+        }
+    }
+    false
+}
+
 /// The `user:password` of each URL in a line, as byte ranges.
-fn userinfo(line: &str) -> Vec<(usize, usize)> {
-    let mut found = Vec::new();
+fn collect_userinfo(line: &str, out: &mut Vec<(usize, usize)>) {
+    if !line.contains('@') {
+        return;
+    }
     for (at, _) in line.match_indices("://") {
         let start = at + 3;
         let rest = line.get(start..).unwrap_or_default();
@@ -159,10 +277,9 @@ fn userinfo(line: &str) -> Vec<(usize, usize)> {
         if let Some(sign) = authority.rfind('@')
             && sign > 0
         {
-            found.push((start, start + sign));
+            out.push((start, start + sign));
         }
     }
-    found
 }
 
 /// JavaScript's three quotes.
@@ -221,8 +338,7 @@ struct Carry {
 /// Every quote is tried as the start of a value, by what stands before it,
 /// so no other quote on the line (the apostrophe in a comment's "don't")
 /// can hide one. That may mask a little prose; it never shows a value.
-fn named_values(line: &str, carry: &mut Carry) -> Vec<(usize, usize)> {
-    let mut found = Vec::new();
+fn collect_named_values(line: &str, carry: &mut Carry, found: &mut Vec<(usize, usize)>) {
     // One string's text from `start`: its range, and where reading goes on.
     // `None` when a template literal runs past the line.
     let mut take = |start: usize, quote: char, carry: &mut Carry| {
@@ -238,7 +354,7 @@ fn named_values(line: &str, carry: &mut Carry) -> Vec<(usize, usize)> {
     if carry.open {
         match take(0, '`', carry) {
             Some(after) => from = after,
-            None => return found,
+            None => return,
         }
     } else if carry.awaited && !trimmed.is_empty() && !trimmed.starts_with("//") {
         carry.awaited = false;
@@ -246,7 +362,7 @@ fn named_values(line: &str, carry: &mut Carry) -> Vec<(usize, usize)> {
             let start = line.len() - line.trim_start().len() + quote.len_utf8();
             match take(start, quote, carry) {
                 Some(after) => from = after,
-                None => return found,
+                None => return,
             }
         }
     }
@@ -259,22 +375,20 @@ fn named_values(line: &str, carry: &mut Carry) -> Vec<(usize, usize)> {
         }
         match take(at + c.len_utf8(), c, carry) {
             Some(after) => from = after,
-            None => return found,
+            None => return,
         }
     }
     // A name and its `:` or `=` at the end of this line, with no value yet.
     if trimmed.ends_with([':', '=']) {
         carry.awaited = name_before(line).is_some_and(credential_key);
     }
-    found
 }
 
-/// One line with each range replaced by the mark.
-fn mask(line: &str, mut ranges: Vec<(usize, usize)>) -> String {
+/// Appends one line with each range replaced by the mark directly into `out`.
+fn mask_into(out: &mut String, line: &str, ranges: &mut [(usize, usize)]) {
     ranges.sort_unstable();
-    let mut out = String::with_capacity(line.len());
     let mut at = 0;
-    for (start, end) in ranges {
+    for &(start, end) in ranges.iter() {
         if start < at {
             continue;
         }
@@ -283,7 +397,6 @@ fn mask(line: &str, mut ranges: Vec<(usize, usize)>) -> String {
         at = end;
     }
     out.push_str(line.get(at..).unwrap_or_default());
-    out
 }
 
 /// Any text with its credentials replaced by the mark. Line by line, so a
@@ -292,6 +405,7 @@ pub fn text(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut in_key = false;
     let mut carry = Carry::default();
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
     for line in input.split_inclusive('\n') {
         let (body, ending) = match line.strip_suffix('\n') {
             Some(body) => (body, "\n"),
@@ -305,13 +419,14 @@ pub fn text(input: &str) -> String {
             out.push_str(ending);
             continue;
         }
-        let mut ranges = named_values(body, &mut carry);
-        ranges.extend(userinfo(body));
-        ranges.extend(tokens(body).into_iter().map(|(start, end, _)| (start, end)));
+        ranges.clear();
+        collect_named_values(body, &mut carry, &mut ranges);
+        collect_userinfo(body, &mut ranges);
+        collect_token_ranges(body, &mut ranges);
         if ranges.is_empty() {
             out.push_str(body);
         } else {
-            out.push_str(&mask(body, ranges));
+            mask_into(&mut out, body, &mut ranges);
         }
         out.push_str(ending);
     }

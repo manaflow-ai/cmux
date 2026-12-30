@@ -283,7 +283,7 @@ extension AgentPaneView {
 
     /// The page lit the opener of the menu `popupID` names (`messageMenu.ts`); it goes dark now.
     private func reportMessageMenuClosed(_ popupID: String?) {
-        guard let popupID, let data = try? JSONEncoder().encode(popupID) else { return }
+        guard let popupID, let data = try? JSONCoders.encode(popupID) else { return }
         let id = String(decoding: data, as: UTF8.self)
         evaluateScript("window.dispatchEvent(new CustomEvent('cmux-message-menu-closed', {detail: \(id)}))")
     }
@@ -365,9 +365,8 @@ extension AgentPaneView {
 
     /// Retry, Edit and Resend, Open Image and a path's Open: the page's own actions, with the menu choice as the gesture.
     private func runMessageAction(_ name: String, _ params: [String: String]) {
-        guard let data = try? JSONSerialization.data(withJSONObject: params) else { return }
         AgentPanePersonInput.record(model.transport.gestures, sources: eventSources)
-        evaluateScript("window.cmuxAcpmuxActions?.['\(name)']?.(\(String(decoding: data, as: UTF8.self)));")
+        evaluateScript("window.cmuxAcpmuxActions?.['\(name)']?.(\(JSONCoders.jsonObjectString(params, escapeLineSeparators: true)));")
     }
 
     /// Open Link: outside the pane, on the rule a click on the link follows.

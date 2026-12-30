@@ -125,7 +125,66 @@ impl AdapterKind {
     }
 
     pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.id() == id)
+        match id {
+            "claude-code" => Some(Self::ClaudeCode),
+            "codex" => Some(Self::Codex),
+            "opencode" => Some(Self::OpenCode),
+            "pi" => Some(Self::Pi),
+            "gemini" => Some(Self::Gemini),
+            "cursor-agent" => Some(Self::CursorAgent),
+            "amp" => Some(Self::Amp),
+            "qwen-code" => Some(Self::QwenCode),
+            "copilot-cli" => Some(Self::CopilotCli),
+            "grok" => Some(Self::Grok),
+            "grok-cli" => Some(Self::GrokCli),
+            "kimi-cli" => Some(Self::KimiCli),
+            "kimi-code" => Some(Self::KimiCode),
+            "goose" => Some(Self::Goose),
+            "droid" => Some(Self::Droid),
+            "cline" => Some(Self::Cline),
+            "roo-code" => Some(Self::RooCode),
+            "kilo-code" => Some(Self::KiloCode),
+            "kilo" => Some(Self::Kilo),
+            "crush" => Some(Self::Crush),
+            "auggie" => Some(Self::Auggie),
+            "continue" => Some(Self::Continue),
+            "openhands" => Some(Self::OpenHands),
+            "muse" => Some(Self::Muse),
+            "antigravity" => Some(Self::Antigravity),
+            _ => None,
+        }
+    }
+
+    /// Rank of `format!("{}:", self.id())` in byte lexicographic order (`'-'` = 45 < `':'` = 58),
+    /// enabling zero-allocation `OrderKey` comparisons without `format!("{}:{}")`.
+    pub(crate) const fn colon_order(self) -> u8 {
+        match self {
+            Self::Amp => 0,
+            Self::Antigravity => 1,
+            Self::Auggie => 2,
+            Self::ClaudeCode => 3,
+            Self::Cline => 4,
+            Self::Codex => 5,
+            Self::Continue => 6,
+            Self::CopilotCli => 7,
+            Self::Crush => 8,
+            Self::CursorAgent => 9,
+            Self::Droid => 10,
+            Self::Gemini => 11,
+            Self::Goose => 12,
+            Self::GrokCli => 13,
+            Self::Grok => 14,
+            Self::KiloCode => 15,
+            Self::Kilo => 16,
+            Self::KimiCli => 17,
+            Self::KimiCode => 18,
+            Self::Muse => 19,
+            Self::OpenCode => 20,
+            Self::OpenHands => 21,
+            Self::Pi => 22,
+            Self::QwenCode => 23,
+            Self::RooCode => 24,
+        }
     }
 }
 
@@ -186,5 +245,25 @@ pub struct ChatEntry {
 impl ChatEntry {
     pub fn key(&self) -> ChatKey {
         ChatKey { harness: self.harness, session_id: self.session_id.clone() }
+    }
+}
+
+#[cfg(test)]
+mod colon_order_tests {
+    use super::AdapterKind;
+
+    #[test]
+    fn colon_order_matches_formatted_harness_prefix() {
+        for a in AdapterKind::ALL {
+            for b in AdapterKind::ALL {
+                assert_eq!(
+                    a.colon_order().cmp(&b.colon_order()),
+                    format!("{}:", a.id()).cmp(&format!("{}:", b.id())),
+                    "colon_order mismatch for {} vs {}",
+                    a.id(),
+                    b.id()
+                );
+            }
+        }
     }
 }

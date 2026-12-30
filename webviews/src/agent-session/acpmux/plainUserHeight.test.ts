@@ -89,18 +89,22 @@ test("Markdown-looking, multiline, attachment and Chief paths retain their parse
       prompt(text, { retryAttachments: [{ id: "file", name: "note.txt", mimeType: "text/plain", size: 12 }] as never }),
     ];
     for (const row of plainText) expect(tookPlainPath(row, 720)).toBe(false);
-    const rows = [
-      prompt("> quoted passage"),
+    // All Markdown-looking prompts still take the Markdown estimator path (`tookPlainPath === false`),
+    // while constructs outside fastMarkdownBlocks fall back to marked.lexer directly.
+    const fastMarkdownRows = [
       prompt("---"),
       prompt("----"),
       prompt("--- ---"),
       prompt("1. ordered item"),
       prompt("**bold** and `code`"),
       prompt("First paragraph\n\nSecond paragraph"),
-      prompt("A &amp; B"),
       prompt("A [link](https://example.com)"),
     ];
-    for (const row of rows) {
+    for (const row of fastMarkdownRows) {
+      expect(tookPlainPath(row, 720)).toBe(false);
+    }
+    const markedFallbackRows = [prompt("> quoted passage"), prompt("A &amp; B")];
+    for (const row of markedFallbackRows) {
       lexer.mockClear();
       expect(tookPlainPath(row, 720)).toBe(false);
       expect(lexer).toHaveBeenCalled();

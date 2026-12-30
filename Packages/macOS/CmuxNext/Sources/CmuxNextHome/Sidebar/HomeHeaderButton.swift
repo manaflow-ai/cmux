@@ -9,6 +9,38 @@ import QuartzCore
 /// A `glass` button sits on a glass circle its host lays under it (Messages' filter): its glyph
 /// is the theme's primary text, as Messages' white glyph on its glass.
 final class HomeHeaderButton: ClickableButton {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        @MainActor
+        init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct SymbolSpecKey: Hashable {
+        let name: String
+        let size: CGFloat
+    }
+
+    struct CentredSpec {
+        let symbol: NSImage
+        let shift: CGPoint?
+        let canvas: NSSize
+    }
+
+    private static let specCacheLimit = 4
     private let symbol: String
     /// The glyph while `isOn` (a toggle's filled glyph); nil for a plain button.
     private let onSymbol: String?
@@ -43,6 +75,10 @@ final class HomeHeaderButton: ClickableButton {
     /// The tint the glyph image was built for (`renderSymbol`): the theme's secondary text, the
     /// lit glyph while on.
     private(set) var glyphTint: NSColor?
+    private var appliedTintKey: ColorKey?
+    private var cachedCentredSpecs: [SymbolSpecKey: CentredSpec] = [:]
+    var resolveCentredSpec: @MainActor (String, CGFloat) -> CentredSpec? = HomeHeaderButton.makeCentredSpec
+    var onRenderSymbol: (@MainActor () -> Void)?
 
     init(symbol: String, onSymbol: String? = nil, label: String, identifier: String, glass: Bool = false) {
         self.symbol = symbol
@@ -92,26 +128,49 @@ final class HomeHeaderButton: ClickableButton {
         let size = fixedGlyphSize ?? max(10, (bounds.height).rounded() / 2)
         let name = isOn ? (onSymbol ?? symbol) : symbol
         let tint = performWithTheme { isOn ? Palette.litGlyph : glass ? Palette.textPrimary : Palette.textSecondary }
-        guard image == nil || size != glyphSize || name != glyphName || tint != glyphTint else { return }
+        let tintKey = ColorKey(tint, in: effectiveAppearance)
+        let tintUnchanged = if let tintKey, let appliedTintKey {
+            tintKey == appliedTintKey
+        } else if tintKey == nil, appliedTintKey == nil {
+            tint == glyphTint
+        } else {
+            false
+        }
+        guard image == nil || size != glyphSize || name != glyphName || !tintUnchanged else { return }
         glyphSize = size
         glyphName = name
         glyphTint = tint
-        image = Self.centredSymbol(name, size: size)
+        appliedTintKey = tintKey
+        image = cachedCentredImage(name: name, size: size)
         contentTintColor = tint
         needsDisplay = true
+        onRenderSymbol?()
     }
 
-    /// Symbol `name` at `size` with what it draws centred in its canvas, as a template (the tint
-    /// still applies). SF Symbols centre their layout box, not their ink: compose's pencil tip
-    /// lifts its box, so its square sat 1.75 pt below the other header glyphs. A new image
-    /// per call (only when the size, glyph or tint changes), so the button always redraws
-    /// (https://github.com/manaflow-ai/cmux/pull/24199).
-    static func centredSymbol(_ name: String, size: CGFloat) -> NSImage? {
+    private func cachedCentredImage(name: String, size: CGFloat) -> NSImage? {
+        let key = SymbolSpecKey(name: name, size: size)
+        let spec: CentredSpec?
+        if let cached = cachedCentredSpecs[key] {
+            spec = cached
+        } else {
+            let computed = resolveCentredSpec(name, size)
+            if let computed {
+                if cachedCentredSpecs.count >= Self.specCacheLimit {
+                    cachedCentredSpecs.removeAll(keepingCapacity: true)
+                }
+                cachedCentredSpecs[key] = computed
+            }
+            spec = computed
+        }
+        return spec.map(Self.wrapCentredImage)
+    }
+
+    static func makeCentredSpec(_ name: String, size: CGFloat) -> CentredSpec? {
         guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: size, weight: .regular)) else { return nil }
         var proposed = CGRect(origin: .zero, size: symbol.size)
         guard let bitmap = symbol.cgImage(forProposedRect: &proposed, context: nil, hints: nil), let ink = inkBounds(bitmap) else {
-            return symbol
+            return CentredSpec(symbol: symbol, shift: nil, canvas: symbol.size)
         }
         let scale = CGFloat(bitmap.width) / max(1, symbol.size.width)
         // How far the ink's centre is from the canvas's, in points (x right, y down from the top).
@@ -119,7 +178,14 @@ final class HomeHeaderButton: ClickableButton {
         let dy = (symbol.size.height / 2 - ink.midY / scale).snapped(scale: scale)
         // A canvas grown on both sides by the shift, so the moved ink is never clipped.
         let canvas = NSSize(width: symbol.size.width + 2 * abs(dx), height: symbol.size.height + 2 * abs(dy))
-        let result = NSImage(size: canvas, flipped: true) { _ in
+        return CentredSpec(symbol: symbol, shift: CGPoint(x: dx, y: dy), canvas: canvas)
+    }
+
+    private static func wrapCentredImage(_ spec: CentredSpec) -> NSImage {
+        let symbol = spec.symbol
+        let dx = spec.shift?.x ?? 0
+        let dy = spec.shift?.y ?? 0
+        let result = NSImage(size: spec.canvas, flipped: true) { _ in
             symbol.draw(in: NSRect(x: abs(dx) + dx, y: abs(dy) + dy, width: symbol.size.width, height: symbol.size.height),
                         from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             return true
@@ -128,13 +194,24 @@ final class HomeHeaderButton: ClickableButton {
         return result
     }
 
+    /// Symbol `name` at `size` with what it draws centred in its canvas, as a template (the tint
+    /// still applies). SF Symbols centre their layout box, not their ink: compose's pencil tip
+    /// lifts its box, so its square sat 1.75 pt below the other header glyphs. A new image
+    /// per call (only when the size, glyph or tint changes), so the button always redraws
+    /// (https://github.com/manaflow-ai/cmux/pull/24199).
+    static func centredSymbol(_ name: String, size: CGFloat) -> NSImage? {
+        makeCentredSpec(name, size: size).map(wrapCentredImage)
+    }
+
+    private nonisolated static let deviceGraySpace = CGColorSpaceCreateDeviceGray()
+
     /// The pixel rect (origin top-left) of `image`'s visible pixels, nil when it draws nothing.
     static func inkBounds(_ image: CGImage) -> CGRect? {
         let width = image.width, height = image.height
         var pixels = [UInt8](repeating: 0, count: width * height)
         let drawn: Bool = pixels.withUnsafeMutableBytes { buffer in
             guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                          bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                                          bytesPerRow: width, space: deviceGraySpace,
                                           bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
             // The glyph's ink over white: a drawn pixel is a dark one.
             context.setFillColor(gray: 1, alpha: 1)

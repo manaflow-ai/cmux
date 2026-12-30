@@ -43,7 +43,6 @@ const MAX_CAUSE = 300;
 /// A JSON result longer than this is not parsed.
 const MAX_JSON = 64_000;
 
-const EXIT_LINE = /^Exit code (-?\d+)[ \t]*(?:\r?\n|$)/;
 /// Claude Code: `PreToolUse:Bash hook error: <reason>`; also `Hook PreToolUse:Bash denied …: <reason>`.
 const HOOK = /^(?:(\w+)(?::[\w.-]+)? hook error|hook (\w+)(?::[\w.-]+)? (?:denied|blocked)[^:\n]*)\s*:\s*/i;
 /// The person declined the call: Claude Code's refusal text or its permission denial, which is the
@@ -53,25 +52,35 @@ const DENIED =
   /^(?:the user doesn't want to proceed with this tool use|the tool use was rejected|permission to use \S+ (?:has been|was) denied|(?:the )?user (?:rejected|declined|denied|refused)\b)/i;
 /// What the person told the agent when they declined (Claude Code: "… the user said:\n<words>").
 const DENIED_SAID = /the user said:\s*([\s\S]+)$/i;
-/// The harness's own timeout line, the result's first or last line (never one in the middle of a log).
-const TIMED_OUT = /^(?:command )?timed out after \S/i;
-const TOOL_USE_ERROR = /<tool_use_error>([\s\S]*?)<\/tool_use_error>/;
-/// A line that names the failure, in a shell's output: the last one is the cause.
-const ERROR_LINE =
-  /\b(?:error|errors|fatal|failed|failure|exception|panic(?:ked)?|denied|not found|no such|cannot|can't|couldn't|could not|unable|refused|invalid|missing|timed out)\b/i;
-/// An errno code that starts a line (`ENOENT: …`), in capitals only: "Expected: 3" is not one.
-const ERRNO_LINE = /^E[A-Z]{3,}\b/;
-/// A summary that reports none ("Found 0 errors", "0 failed") names no failure.
-const NONE_LINE = /\b(?:0|no) (?:errors?|failed|failures?|warnings?)\b/i;
-const namesError = (line: string) => (ERROR_LINE.test(line) || ERRNO_LINE.test(line.trim())) && !NONE_LINE.test(line);
 
 /// A line with words in any script (`\w` is ASCII only: "访问被拒绝" has none).
 const WORDS = /[\p{L}\p{N}]/u;
+const WS_CHAR_RE = /\s/;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
-const ERROR_LEAD_RE = /^(?:error|err|fatal)\s*:\s*/i;
+function isWsAt(text: string, index: number): boolean {
+  const c = text.charCodeAt(index);
+  if (c <= 32) return c === 32 || c === 9 || c === 10 || c === 13 || c === 11 || c === 12;
+  if (c < 160) return false;
+  return WS_CHAR_RE.test(text[index]!);
+}
+
+function isWordChar(c: number): boolean {
+  return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c === 95;
+}
+
+function matchLowerAt(text: string, pos: number, end: number, word: string): boolean {
+  const wlen = word.length;
+  if (pos + wlen > end) return false;
+  for (let i = 0; i < wlen; i += 1) {
+    const c = text.charCodeAt(pos + i);
+    const lo = c >= 65 && c <= 90 ? c + 32 : c;
+    if (lo !== word.charCodeAt(i)) return false;
+  }
+  return true;
+}
 
 function hasWordInSpan(text: string, start: number, end: number): boolean {
   for (let i = start; i < end; i += 1) {
@@ -96,6 +105,27 @@ export function drawnTerminalLine(part: string): string {
   return part.trim();
 }
 
+function stripErrorLead(line: string): string {
+  const len = line.length;
+  if (len < 4) return line;
+  const c0 = line.charCodeAt(0);
+  const lo = c0 >= 65 && c0 <= 90 ? c0 + 32 : c0;
+  let after = -1;
+  if (lo === 101) {
+    if (matchLowerAt(line, 0, len, "error")) after = 5;
+    else if (matchLowerAt(line, 0, len, "err")) after = 3;
+  } else if (lo === 102) {
+    if (matchLowerAt(line, 0, len, "fatal")) after = 5;
+  }
+  if (after < 0) return line;
+  let i = after;
+  while (i < len && isWsAt(line, i)) i += 1;
+  if (i >= len || line.charCodeAt(i) !== 58) return line;
+  i += 1;
+  while (i < len && isWsAt(line, i)) i += 1;
+  return line.slice(i);
+}
+
 /// One line: the first line of `text` that has words, as a terminal draws it, trimmed, without an
 /// "Error:" lead, cut to MAX_CAUSE.
 function oneLine(text: string | undefined): string | undefined {
@@ -117,7 +147,7 @@ function oneLine(text: string | undefined): string | undefined {
     start = nl + 1;
   }
   if (!line) return undefined;
-  const bare = line.replace(ERROR_LEAD_RE, "").trim() || line;
+  const bare = stripErrorLead(line).trim() || line;
   if (bare.length <= MAX_CAUSE) return bare;
   // A cut never splits a surrogate pair (an emoji).
   let end = MAX_CAUSE - 1;
@@ -150,6 +180,15 @@ function lastWordLine(text: string): string | undefined {
   }
   return undefined;
 }
+
+/// A line that names the failure, in a shell's output: the last one is the cause.
+const ERROR_LINE =
+  /\b(?:error|errors|fatal|failed|failure|exception|panic(?:ked)?|denied|not found|no such|cannot|can't|couldn't|could not|unable|refused|invalid|missing|timed out)\b/i;
+/// An errno code that starts a line (`ENOENT: …`), in capitals only: "Expected: 3" is not one.
+const ERRNO_LINE = /^E[A-Z]{3,}\b/;
+/// A summary that reports none ("Found 0 errors", "0 failed") names no failure.
+const NONE_LINE = /\b(?:0|no) (?:errors?|failed|failures?|warnings?)\b/i;
+const namesError = (line: string) => (ERROR_LINE.test(line) || ERRNO_LINE.test(line.trim())) && !NONE_LINE.test(line);
 
 /// A shell's cause: its last line that names an error, else (`fallback`) its last line with words.
 function shellCauseFromText(text: string, lastLine: string | undefined, fallback: boolean): string | undefined {
@@ -196,7 +235,11 @@ function nestedCause(value: unknown): string | undefined {
 }
 
 function parseJson(text: string): unknown {
-  if (text.length > MAX_JSON || !/^\s*\{/.test(text)) return undefined;
+  if (text.length > MAX_JSON) return undefined;
+  let i = 0;
+  const len = text.length;
+  while (i < len && isWsAt(text, i)) i += 1;
+  if (i >= len || text.charCodeAt(i) !== 123) return undefined;
   try {
     return JSON.parse(text);
   } catch {
@@ -204,16 +247,145 @@ function parseJson(text: string): unknown {
   }
 }
 
+/// Matches /^\s*```[\w-]*\n([\s\S]*?)\n```\s*$/ without full-string regex backtracking.
+function unwrapOuterFence(text: string): string {
+  const len = text.length;
+  let start = 0;
+  while (start < len && isWsAt(text, start)) start += 1;
+  if (start + 7 > len || !text.startsWith("```", start)) return text;
+  let i = start + 3;
+  while (i < len) {
+    const c = text.charCodeAt(i);
+    if (c === 10) break;
+    if (!isWordChar(c) && c !== 45) return text;
+    i += 1;
+  }
+  if (i >= len || text.charCodeAt(i) !== 10) return text;
+  const bodyStart = i + 1;
+  let end = len;
+  while (end > bodyStart && isWsAt(text, end - 1)) end -= 1;
+  if (end - 4 < bodyStart) return text;
+  if (
+    text.charCodeAt(end - 4) !== 10 ||
+    text.charCodeAt(end - 3) !== 96 ||
+    text.charCodeAt(end - 2) !== 96 ||
+    text.charCodeAt(end - 1) !== 96
+  ) {
+    return text;
+  }
+  return text.slice(bodyStart, end - 4);
+}
+
+/// Strips leading blank lines matching /^(?:[ \t]*\n)+/.
+function stripLeadingBlankLines(text: string): string {
+  const len = text.length;
+  let pos = 0;
+  while (pos < len) {
+    let i = pos;
+    while (i < len) {
+      const c = text.charCodeAt(i);
+      if (c !== 32 && c !== 9) break;
+      i += 1;
+    }
+    if (i < len && text.charCodeAt(i) === 10) {
+      pos = i + 1;
+    } else {
+      break;
+    }
+  }
+  return pos === 0 ? text : text.slice(pos);
+}
+
 /// A result's text as its opened call draws it: no fence around it and no colour codes. A call
 /// that is not a shell also loses the context a host injects into it (`<system-reminder>`), as
 /// ToolRow.tsx's output does.
 function drawn(raw: string, shell: boolean): string {
   // A lone carriage return (a progress bar's redraw) stays, as in the Shell block of a call that worked.
-  let text = stripAnsi(raw).replace(/\r\n/g, "\n");
+  let text = stripAnsi(raw);
+  if (text.includes("\r\n")) text = text.replace(/\r\n/g, "\n");
   // Claude Code's ACP results may put a tool's text in a fence.
-  const fenced = /^\s*```[\w-]*\n([\s\S]*?)\n```\s*$/.exec(text);
-  if (fenced) text = fenced[1]!;
-  return (shell ? text : cleanText(text)).replace(/^(?:[ \t]*\n)+/, "");
+  text = unwrapOuterFence(text);
+  const cleaned = shell ? text : cleanText(text);
+  return stripLeadingBlankLines(cleaned);
+}
+
+/// Matches /^Exit code (-?\d+)[ \t]*(?:\r?\n|$)/ without regex.
+function matchExitLine(full: string): { code: number; end: number } | undefined {
+  if (!full.startsWith("Exit code ")) return undefined;
+  const len = full.length;
+  let i = 10;
+  if (i < len && full.charCodeAt(i) === 45) i += 1;
+  const digitStart = i;
+  while (i < len) {
+    const c = full.charCodeAt(i);
+    if (c < 48 || c > 57) break;
+    i += 1;
+  }
+  if (i === digitStart) return undefined;
+  const code = Number(full.slice(10, i));
+  while (i < len) {
+    const c = full.charCodeAt(i);
+    if (c !== 32 && c !== 9) break;
+    i += 1;
+  }
+  if (i === len) return { code, end: i };
+  if (full.charCodeAt(i) === 10) return { code, end: i + 1 };
+  if (full.charCodeAt(i) === 13 && i + 1 < len && full.charCodeAt(i + 1) === 10) return { code, end: i + 2 };
+  return undefined;
+}
+
+/// Matches /^(?:command )?timed out after \S/i on a trimmed line.
+function isTimedOutLine(line: string): boolean {
+  const len = line.length;
+  let i = 0;
+  while (i < len && isWsAt(line, i)) i += 1;
+  if (i >= len) return false;
+  const c0 = line.charCodeAt(i);
+  if (c0 === 99 || c0 === 67) {
+    if (!matchLowerAt(line, i, len, "command ")) return false;
+    i += 8;
+  }
+  if (!matchLowerAt(line, i, len, "timed out after ")) return false;
+  i += 16;
+  return i < len && !isWsAt(line, i);
+}
+
+function stripHookPrefix(text: string): string {
+  let out = text;
+  if (out.charCodeAt(0) === 91) {
+    const rb = out.indexOf("]");
+    if (rb > 0) {
+      const nl = out.indexOf("\n");
+      if (nl < 0 || rb < nl) {
+        let j = rb + 1;
+        while (j < out.length && isWsAt(out, j)) j += 1;
+        if (j < out.length && out.charCodeAt(j) === 58) {
+          j += 1;
+          while (j < out.length && isWsAt(out, j)) j += 1;
+          out = out.slice(j);
+        }
+      }
+    }
+  }
+  if (matchLowerAt(out, 0, out.length, "blocked")) {
+    let j = 7;
+    while (j < out.length && isWsAt(out, j)) j += 1;
+    if (j < out.length && out.charCodeAt(j) === 58) {
+      j += 1;
+      while (j < out.length && isWsAt(out, j)) j += 1;
+      out = out.slice(j);
+    }
+  }
+  return out;
+}
+
+function extractToolUseError(text: string): string | undefined {
+  const open = text.indexOf("<tool_use_error>");
+  if (open < 0) return undefined;
+  const contentStart = open + 16;
+  const close = text.indexOf("</tool_use_error>", contentStart);
+  if (close < 0) return undefined;
+  return text.slice(contentStart, close);
 }
 
 /// Whether a row draws `tool` as failed: by its status or a nonzero exit (toolGroups.ts isFailed),
@@ -221,47 +393,77 @@ function drawn(raw: string, shell: boolean): string {
 /// exit code is how it ended there, which its background mark says.
 export const rowFailed = (tool: Tool) => (tool.background ? tool.status === "failed" : isFailed(tool));
 
+type KeptFailure = Pick<Tool, "background" | "status" | "exitCode" | "kind" | "command" | "output"> & {
+  failure: ToolFailure | undefined;
+};
+const failureCache = new WeakMap<Tool, KeptFailure>();
+
 /// Why `tool` failed, or undefined when it did not.
 export function toolFailure(tool: Tool): ToolFailure | undefined {
+  const kept = failureCache.get(tool);
+  if (
+    kept &&
+    kept.background === tool.background &&
+    kept.status === tool.status &&
+    kept.exitCode === tool.exitCode &&
+    kept.kind === tool.kind &&
+    kept.command === tool.command &&
+    kept.output === tool.output
+  ) {
+    return kept.failure;
+  }
+  const failure = computeToolFailure(tool);
+  failureCache.set(tool, {
+    background: tool.background,
+    status: tool.status,
+    exitCode: tool.exitCode,
+    kind: tool.kind,
+    command: tool.command,
+    output: tool.output,
+    failure,
+  });
+  return failure;
+}
+
+function computeToolFailure(tool: Tool): ToolFailure | undefined {
   if (!rowFailed(tool)) return undefined;
   const shell = tool.kind === "execute" && Boolean(tool.command);
   const full = drawn(tool.output ?? "", shell);
   let exitCode = tool.exitCode;
   // Claude Code's first line: the Shell block says the exit code itself, so it draws the output
   // without that line. A call with its own exit code (Codex) keeps a first line that differs.
-  const header = EXIT_LINE.exec(full);
-  const exit = header && (exitCode === undefined || exitCode === Number(header[1])) ? header : null;
-  if (exit) exitCode ??= Number(exit[1]);
-  const body = exit ? full.slice(exit[0].length) : full;
+  const header = matchExitLine(full);
+  const exit = header && (exitCode === undefined || exitCode === header.code) ? header : undefined;
+  if (exit) exitCode ??= exit.code;
+  const body = exit ? full.slice(exit.end) : full;
   const output = exit ? body : undefined;
   // A JSON result is read whole while small; a long result is read at its ends only, where its
   // cause is.
   const json = body.length <= MAX_JSON ? parseJson(body) : undefined;
   // The tail starts on a whole line, never half a line (or half a character).
-  const tail = () => body.slice(-TAIL_CHARS).replace(/^[^\n]*\n/, "");
-  const text = (body.length > HEAD_CHARS + TAIL_CHARS ? `${body.slice(0, HEAD_CHARS)}\n${tail()}` : body).trim();
+  let text: string;
+  if (body.length > HEAD_CHARS + TAIL_CHARS) {
+    const tailStart = body.length - TAIL_CHARS;
+    const nl = body.indexOf("\n", tailStart);
+    const tailStr = nl >= 0 ? body.slice(nl + 1) : body.slice(tailStart);
+    text = `${body.slice(0, HEAD_CHARS)}\n${tailStr}`.trim();
+  } else {
+    text = body.trim();
+  }
 
   // A refusal or a hook's block is the whole result of a call that never ran, so it carries no exit
   // code; a command that ran and printed the same words ("payment declined") is read as its exit.
   const ran = exitCode !== undefined;
   if (!ran && isRecord(json) && json.status === "declined") return { kind: "denied", exitCode, output, detail: full };
-  const hook = ran ? null : HOOK.exec(text);
+  const hook = !ran && text.length >= 10 && text.includes(":") ? HOOK.exec(text) : null;
   if (hook) {
     // Claude Code names the hook's command in brackets before its words: `[~/hooks/guard.sh]: Blocked: …`.
-    const reason = text
-      .slice(hook[0].length)
-      .replace(/^\[[^\]\n]*\]\s*:\s*/, "")
-      .replace(/^blocked\s*:\s*/i, "");
+    const reason = stripHookPrefix(text.slice(hook[0].length));
     // The row says "blocked by hook" and nothing under it; opened, the call shows the hook's words
     // as its output, without the harness's "PreToolUse:Bash hook error:" envelope (Leo,
     // 2026-10-31: "WHY IS THERE PRETOOLUSE").
     // `text` starts as the trimmed body does, so the match's length cuts the whole body too.
-    const said = body
-      .trimStart()
-      .slice(hook[0].length)
-      .replace(/^\[[^\]\n]*\]\s*:\s*/, "")
-      .replace(/^blocked\s*:\s*/i, "")
-      .trim();
+    const said = stripHookPrefix(body.trimStart().slice(hook[0].length)).trim();
     return {
       kind: "hook",
       hook: hook[1] ?? hook[2],
@@ -271,18 +473,23 @@ export function toolFailure(tool: Tool): ToolFailure | undefined {
       detail: full,
     };
   }
-  if (!ran && DENIED.test(text))
-    return { kind: "denied", cause: oneLine(DENIED_SAID.exec(text)?.[1]), exitCode, output, detail: full };
+  if (!ran && text.length >= 10) {
+    const c0 = text.charCodeAt(0);
+    const lo = c0 >= 65 && c0 <= 90 ? c0 + 32 : c0;
+    if ((lo === 116 || lo === 112 || lo === 117) && DENIED.test(text)) {
+      return { kind: "denied", cause: oneLine(DENIED_SAID.exec(text)?.[1]), exitCode, output, detail: full };
+    }
+  }
 
   const firstLine = firstWordLine(text);
   const lastLine = firstLine === undefined ? undefined : lastWordLine(text);
   // "timed out" says it all; the row's time (on hover) says how long it ran.
   const timedOut =
-    (firstLine !== undefined && TIMED_OUT.test(firstLine.trim())) ||
-    (lastLine !== undefined && lastLine !== firstLine && TIMED_OUT.test(lastLine.trim()));
+    (firstLine !== undefined && isTimedOutLine(firstLine)) ||
+    (lastLine !== undefined && lastLine !== firstLine && isTimedOutLine(lastLine));
   if (timedOut || exitCode === 124) return { kind: "timeout", exitCode, output, detail: full };
 
-  const tagged = TOOL_USE_ERROR.exec(text)?.[1];
+  const tagged = extractToolUseError(text);
   const said = json === undefined ? undefined : nestedCause(json);
   const cause = tagged
     ? oneLine(tagged)

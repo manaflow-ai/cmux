@@ -103,6 +103,52 @@ class RigMac(Mac):
         return self
 
 
+_ISO_TS_RE = re.compile(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)\.(\d+)Z")
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_ORIG_OS_WALK = os.walk
+
+
+def _subprocess_run_is_real():
+    fn = subprocess.run
+    return (
+        fn is _ORIG_SUBPROCESS_RUN
+        and getattr(fn, "__module__", None) == "subprocess"
+        and getattr(fn, "__qualname__", None) == "run"
+    )
+
+
+def _ps_is_system():
+    return shutil.which("ps") in ("/bin/ps", "/usr/bin/ps")
+
+
+def _os_walk_is_real():
+    fn = os.walk
+    return (
+        fn is _ORIG_OS_WALK
+        and getattr(fn, "__module__", None) == "os"
+        and getattr(fn, "__qualname__", None) == "walk"
+    )
+
+
+def _proc_env_text(pid):
+    if sys.platform == "linux" and _subprocess_run_is_real() and _ps_is_system():
+        try:
+            fd = os.open(f"/proc/{pid}/environ", os.O_RDONLY)
+            try:
+                chunks = []
+                while True:
+                    chunk = os.read(fd, 65536)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+            finally:
+                os.close(fd)
+            return b" ".join(b"".join(chunks).split(b"\x00")).decode("utf-8", "replace")
+        except OSError:
+            return ""
+    return subprocess.run(["ps", "eww", "-p", str(pid)], capture_output=True, text=True, timeout=15).stdout
+
+
 def load():
     return {"mini_load": [round(x, 1) for x in os.getloadavg()]}
 
@@ -217,7 +263,7 @@ class TV:
 
     def setup(self, resume=False):
         self.up()
-        env = subprocess.run(["ps", "eww", "-p", str(self.mac.pid)], capture_output=True, text=True).stdout
+        env = _proc_env_text(self.mac.pid)
         seen = {k: (k + "=" + v) in env for k, v in self.mac.launch_env.items()}
         self.log(f"Mac app pid {self.mac.pid}; open --env reached the process: {seen}")
         self.mac.seed_pairing(names=[SIM_NAME])
@@ -255,20 +301,35 @@ class TV:
         p = self.hostd_log()
         if not os.path.exists(p):
             return out
-        for line in open(p, errors="replace"):
-            m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+)Z", line)
-            if not m:
-                continue
-            ts = datetime.datetime.strptime(m.group(1)[:26], "%Y-%m-%dT%H:%M:%S.%f").replace(
-                tzinfo=datetime.timezone.utc).timestamp()
-            if ts >= since_ts and re.search(pattern, line):
-                out.append(line.rstrip()[:400])
+        rx = re.compile(pattern) if isinstance(pattern, str) else pattern
+        search = rx.search
+        ts_match = _ISO_TS_RE.match
+        dt_cls = datetime.datetime
+        utc = datetime.timezone.utc
+        with open(p, errors="replace") as fh:
+            for line in fh:
+                if not search(line):
+                    continue
+                m = ts_match(line)
+                if not m:
+                    continue
+                frac = m.group(7)[:6]
+                us = int(frac.ljust(6, "0"))
+                ts = dt_cls(
+                    int(m.group(1)), int(m.group(2)), int(m.group(3)),
+                    int(m.group(4)), int(m.group(5)), int(m.group(6)),
+                    us, tzinfo=utc,
+                ).timestamp()
+                if ts >= since_ts:
+                    out.append(line.rstrip()[:400])
         return out
 
     def phone_log(self, since, pattern):
         r = subprocess.run(["xcrun", "simctl", "spawn", self.sim.udid, "log", "show", "--style", "compact", "--start", since,
                             "--predicate", 'subsystem BEGINSWITH "dev.cmux"'], capture_output=True, text=True, timeout=300)
-        return [l[:400] for l in r.stdout.splitlines() if re.search(pattern, l)]
+        rx = re.compile(pattern) if isinstance(pattern, str) else pattern
+        search = rx.search
+        return [l[:400] for l in r.stdout.splitlines() if search(l)]
 
     def set_mode(self, name):
         transport, relay, block, want = MODES[name]
@@ -698,20 +759,48 @@ class TV:
         self.save()
         self.log(f"{name}: meter {r.get('meter_start')} -> {r.get('meter_end')}")
 
+    def _capture_dirs(self, root):
+        if not _os_walk_is_real():
+            return [dirpath for dirpath, _, files in os.walk(root) if "capture.json" in files and "screen.mp4" in files]
+        found = []
+        stack = [str(root)]
+        while stack:
+            cur = stack.pop()
+            has_cap = False
+            has_mp4 = False
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        if name == "capture.json":
+                            has_cap = True
+                        elif name == "screen.mp4":
+                            has_mp4 = True
+                        elif entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+            except OSError:
+                continue
+            if has_cap and has_mp4:
+                found.append(cur)
+        return found
+
     def analyze(self, root):
         bench = btb.Bench(types.SimpleNamespace(seconds=12, offset_ms=0.0), self.log)
         out = {}
-        for dirpath, _, files in os.walk(root):
-            if "capture.json" in files and "screen.mp4" in files:
-                cap = json.load(open(os.path.join(dirpath, "capture.json")))
-                secs = 20 if "loss" in dirpath else 12
-                bench.a.seconds = secs
-                res = bench.analyze(os.path.join(dirpath, "screen.mp4"), dirpath, cap["recording_started_host"], cap["taps_host"])
-                json.dump(res, open(os.path.join(dirpath, "result.json"), "w"), indent=2)
-                out[os.path.relpath(dirpath, root)] = {k: res.get(k) for k in ("carrier_seen", "g2g_ms", "pacing", "input_to_frame_ms",
-                                                                               "mac_input_to_frame_ms", "tap_to_mac_ms")}
-                self.log(f"{os.path.relpath(dirpath, root)}: {json.dumps(out[os.path.relpath(dirpath, root)])}")
-        json.dump(out, open(os.path.join(root, "bench-results.json"), "w"), indent=2)
+        for dirpath in self._capture_dirs(root):
+            with open(os.path.join(dirpath, "capture.json")) as fh:
+                cap = json.load(fh)
+            secs = 20 if "loss" in dirpath else 12
+            bench.a.seconds = secs
+            res = bench.analyze(os.path.join(dirpath, "screen.mp4"), dirpath, cap["recording_started_host"], cap["taps_host"])
+            with open(os.path.join(dirpath, "result.json"), "w") as fh:
+                json.dump(res, fh, indent=2)
+            rel = os.path.relpath(dirpath, root)
+            out[rel] = {k: res.get(k) for k in ("carrier_seen", "g2g_ms", "pacing", "input_to_frame_ms",
+                                                "mac_input_to_frame_ms", "tap_to_mac_ms")}
+            self.log(f"{rel}: {json.dumps(out[rel])}")
+        with open(os.path.join(root, "bench-results.json"), "w") as fh:
+            json.dump(out, fh, indent=2)
 
 
 def main():

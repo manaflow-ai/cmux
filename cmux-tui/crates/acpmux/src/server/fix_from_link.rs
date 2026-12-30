@@ -229,7 +229,7 @@ async fn gh_api(endpoint: &str, cwd: Option<&str>) -> Result<Value, RpcError> {
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
     }
-    let output = tokio::time::timeout(std::time::Duration::from_secs(30), command.output())
+    let output = crate::timeout(std::time::Duration::from_secs(30), command.output())
         .await
         .map_err(|_| RpcError::new(-32000, "gh api timed out"))?
         .map_err(|e| RpcError::internal(format!("cannot run gh: {e}")))?;

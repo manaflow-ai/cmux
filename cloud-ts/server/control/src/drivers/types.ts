@@ -34,6 +34,9 @@ export type DriverCapabilities = {
   pausesIdle?: boolean;
 };
 
+/** Where a provider has a machine, and why it failed. */
+export type ProviderState = { readonly state: string; readonly error?: { readonly code: string; readonly message: string } };
+
 /**
  * A machine provider. The control plane owns machine state; a driver only turns provider
  * calls into "a machine agent will dial in". Every method is idempotent on the provider id.
@@ -53,6 +56,12 @@ export interface MachineDriver {
   snapshot(providerId: string, owner?: MachineOwner): Promise<{ snapshotId: string }>;
   deleteSnapshot?(snapshotId: string): Promise<void>;
   resize?(providerId: string, size: MachineSize, owner?: MachineOwner): Promise<void>;
+  /**
+   * Where the provider has the machine now ("running", "paused", "failed", "gone", ...), without waking it. Undefined
+   * when that could not be read. "gone" only for a machine that no longer exists: it is deleted here too. Asked for a
+   * machine whose wake or pause a restart of the control plane interrupted.
+   */
+  state?(providerId: string): Promise<ProviderState | undefined>;
   exec?(providerId: string, cmd: string[], owner?: MachineOwner): Promise<{ code: number | null; stdout: string; stderr: string }>;
   destroy(providerId: string, owner?: MachineOwner): Promise<void>;
   shutdown?(): void;

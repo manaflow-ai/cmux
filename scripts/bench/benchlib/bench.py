@@ -40,6 +40,20 @@ from .net import open_url
 REPO_ROOT = Path(__file__).resolve().parents[3]
 NIGHTLY_FEED = os.environ.get("CMUX_BENCH_NIGHTLY_FEED", "https://files-next.cmux.com/nightly-next/appcast-arm64.xml")
 JOB_ID = re.compile(r"\b([0-9a-f]{24})\b")
+_SPARKLE_VERSION_RES = (
+    re.compile(r"<sparkle:shortVersionString>([^<]+)<"),
+    re.compile(r'sparkle:shortVersionString="([^"]+)"'),
+    re.compile(r"<sparkle:version>([^<]+)<"),
+    re.compile(r'sparkle:version="([^"]+)"'),
+)
+_SOURCE_COMMIT_RE = re.compile(r"<cmux:sourceCommit[^>]*>([0-9a-f]{40})<")
+_ITEM_URL_RE = re.compile(r'url="([^"]+)"')
+_SHA_SPEC_RE = re.compile(r"[0-9a-f]{7,40}")
+_BASE_TIP_RE = re.compile(r"([0-9a-f]{40})")
+_HOST_LOG_RES = (
+    (re.compile(r"macOS[ -](\d+(?:\.\d+)*)", re.M), "os"),
+    (re.compile(r"(Apple M\d[\w ]*?)(?:\s{2}|,|$)", re.M), "chip"),
+)
 
 
 class BenchError(RuntimeError):
@@ -94,14 +108,13 @@ def resolve_nightly(feed: str = NIGHTLY_FEED) -> dict[str, Any]:
     item = xml.split("<item>", 1)[1] if "<item>" in xml else xml
     item = item.split("</item>", 1)[0]
     version = None
-    for pat in (r"<sparkle:shortVersionString>([^<]+)<", r'sparkle:shortVersionString="([^"]+)"',
-                r"<sparkle:version>([^<]+)<", r'sparkle:version="([^"]+)"'):
-        m = re.search(pat, item)
+    for rx in _SPARKLE_VERSION_RES:
+        m = rx.search(item)
         if m:
             version = m.group(1).strip()
             break
-    sha = re.search(r"<cmux:sourceCommit[^>]*>([0-9a-f]{40})<", item)
-    url = re.search(r'url="([^"]+)"', item)
+    sha = _SOURCE_COMMIT_RE.search(item)
+    url = _ITEM_URL_RE.search(item)
     return {"channel": "nightly", "version": version, "sha": sha.group(1) if sha else None,
             "url": url.group(1) if url else None}
 
@@ -117,7 +130,7 @@ def parse_build(spec: str | None) -> dict[str, Any]:
     if spec.startswith("release:"):
         return {"channel": "release", "version": spec.split(":", 1)[1], "sha": None}
     sha = spec.split(":", 1)[1] if spec.startswith("sha:") else spec
-    if not re.fullmatch(r"[0-9a-f]{7,40}", sha):
+    if not _SHA_SPEC_RE.fullmatch(sha):
         raise BenchError(f"--build {spec!r}: expected nightly, DEV, local, release:VERSION or a commit sha")
     if len(sha) < 40:
         full = subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "--verify", "-q", f"{sha}^{{commit}}"],
@@ -133,7 +146,7 @@ def base_tip() -> str:
     reviewed scripts as they are on the base)."""
     out = subprocess.run(["git", "ls-remote", "https://github.com/manaflow-ai/cmux.git", "refs/heads/feat-cmux-next"],
                          text=True, capture_output=True, timeout=60)
-    m = re.match(r"([0-9a-f]{40})", out.stdout)
+    m = _BASE_TIP_RE.match(out.stdout)
     if not m:
         raise BenchError(f"cannot read the feat-cmux-next tip: {out.stderr.strip()}")
     return m.group(1)
@@ -279,10 +292,13 @@ class Context:
                     result.artifact_path = out
         if result.worker:
             self.host.update({"name": result.worker, "role": "fleet"})
-        for pat, key in ((r"macOS[ -](\d+(?:\.\d+)*)", "os"), (r"(Apple M\d[\w ]*?)(?:\s{2}|,|$)", "chip")):
-            m = re.search(pat, result.log, re.M)
-            if m and not self.host.get(key):
-                self.host[key] = (f"macOS {m.group(1)}" if key == "os" else m.group(1).strip())
+        if not self.host.get("os") or not self.host.get("chip"):
+            log_text = result.log
+            for rx, key in _HOST_LOG_RES:
+                if not self.host.get(key):
+                    m = rx.search(log_text)
+                    if m:
+                        self.host[key] = (f"macOS {m.group(1)}" if key == "os" else m.group(1).strip())
         if code != 0:
             self.notes.append(f"fleet step {job_id or '?'} exited {code}; log {log_path}")
         return result

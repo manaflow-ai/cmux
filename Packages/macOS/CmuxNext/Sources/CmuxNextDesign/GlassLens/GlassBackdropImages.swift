@@ -79,13 +79,15 @@ public final class GlassBackdropImages {
 
     /// `image` scaled down to at most `maxPixelSize` on its longest side and encoded as a JPEG
     /// data URL; nil when it cannot be drawn or encoded. Runs off the main actor.
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
     nonisolated static func jpegDataURL(_ image: CGImage, maxPixelSize: Int) -> String? {
         let longest = max(image.width, image.height)
         guard longest > 0 else { return nil }
         let scale = min(1, Double(maxPixelSize) / Double(longest))
         let width = max(Int((Double(image.width) * scale).rounded()), 1)
         let height = max(Int((Double(image.height) * scale).rounded()), 1)
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let space = Self.srgbSpace,
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
         context.interpolationQuality = .high

@@ -12,7 +12,8 @@ nonisolated struct ChromiumPageHostWire {
 
         /// Nil unless `event` is a `Runtime.bindingCalled` message.
         init?(event: String) {
-            guard let message = ChromiumPageHostWire.object(event), message["method"] as? String == "Runtime.bindingCalled",
+            guard DevToolsMessageHead(json: event).method == "Runtime.bindingCalled",
+                  let message = ChromiumPageHostWire.object(event), message["method"] as? String == "Runtime.bindingCalled",
                   let params = message["params"] as? [String: Any],
                   let name = params["name"] as? String, let payload = params["payload"] as? String,
                   let context = params["executionContextId"] as? Int
@@ -108,11 +109,56 @@ nonisolated struct ChromiumPageHostWire {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
-    /// A JavaScript string literal (JSON is a subset of JavaScript).
+    @inline(__always)
+    private static func hexNibble(_ v: UInt8) -> UInt8 {
+        v < 10 ? (0x30 &+ v) : (0x57 &+ v)
+    }
+
+    /// A JavaScript string literal (JSON is a subset of JavaScript), byte-compatible with
+    /// `JSONSerialization.data(withJSONObject: [value])` without ObjC array/data bridging.
     static func jsonString(_ value: String) -> String {
-        guard let data = try? JSONSerialization.data(withJSONObject: [value]),
-              let array = String(data: data, encoding: .utf8) else { return "\"\"" }
-        return String(array.dropFirst().dropLast())
+        var copy = value
+        return copy.withUTF8 { buf in
+            let count = buf.count
+            var extra = 0
+            for b in buf {
+                if b == 0x22 || b == 0x5C || b == 0x2F || b == 0x08 || b == 0x0C || b == 0x0A || b == 0x0D || b == 0x09 {
+                    extra += 1
+                } else if b < 0x20 {
+                    extra += 5
+                }
+            }
+            let total = count + extra + 2
+            return String(unsafeUninitializedCapacity: total) { dst in
+                dst[0] = 0x22 // '"'
+                var w = 1
+                if extra == 0 {
+                    for i in 0..<count { dst[w] = buf[i]; w += 1 }
+                } else {
+                    for i in 0..<count {
+                        let b = buf[i]
+                        switch b {
+                        case 0x22: dst[w] = 0x5C; dst[w + 1] = 0x22; w += 2
+                        case 0x5C: dst[w] = 0x5C; dst[w + 1] = 0x5C; w += 2
+                        case 0x2F: dst[w] = 0x5C; dst[w + 1] = 0x2F; w += 2
+                        case 0x08: dst[w] = 0x5C; dst[w + 1] = 0x62; w += 2
+                        case 0x0C: dst[w] = 0x5C; dst[w + 1] = 0x66; w += 2
+                        case 0x0A: dst[w] = 0x5C; dst[w + 1] = 0x6E; w += 2
+                        case 0x0D: dst[w] = 0x5C; dst[w + 1] = 0x72; w += 2
+                        case 0x09: dst[w] = 0x5C; dst[w + 1] = 0x74; w += 2
+                        case 0x00..<0x20:
+                            dst[w] = 0x5C; dst[w + 1] = 0x75; dst[w + 2] = 0x30; dst[w + 3] = 0x30
+                            dst[w + 4] = hexNibble(b >> 4); dst[w + 5] = hexNibble(b & 0x0F)
+                            w += 6
+                        default:
+                            dst[w] = b; w += 1
+                        }
+                    }
+                }
+                dst[w] = 0x22
+                return w + 1
+            }
+        }
     }
 
     /// The reply call: the reply as JSON (`null` for none); a reply that is not JSON becomes the

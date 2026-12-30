@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { FloatingState } from "./floatingState";
 import type { ComposerAttachment } from "./attachments";
 
@@ -38,16 +39,27 @@ export function floatingStatus(waiting: boolean, running: boolean): FloatingStat
 /// The floating chat's keys while it holds a chat: ⌘J folds it to the compact bar and back, ⌘⇧I
 /// includes the focused tab. They are the panel's own, like Return and Escape. ⌘⇧P is not one: it
 /// is the app's command palette in every web view (Lawrence 2026-10-19), so the app takes it before
-/// the page; Keep on Top is the header's pin button.
+/// the page; Keep on Top is the header's pin button. Hibernates while the page is hidden.
 export function useFloatingKeys(floating: QuickFloating | undefined) {
   const latest = useRef(floating);
-  latest.current = floating;
+  useLayoutEffect(() => {
+    latest.current = floating;
+  });
   const holding = floating?.state.holding === true;
   useEffect(() => {
     if (!holding) return;
     const onKey = (event: KeyboardEvent) => {
       const current = latest.current;
-      if (!current || event.isComposing || !event.metaKey || event.altKey || event.ctrlKey) return;
+      if (
+        !current ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        !event.metaKey ||
+        event.altKey ||
+        event.ctrlKey
+      )
+        return;
       const key = event.key.toLowerCase();
       if (key === "j" && !event.shiftKey) current.setCollapsed(!current.state.collapsed);
       else if (key === "i" && event.shiftKey && !current.state.collapsed) current.includeContext();
@@ -55,8 +67,26 @@ export function useFloatingKeys(floating: QuickFloating | undefined) {
       event.preventDefault();
       event.stopPropagation();
     };
-    // ui-allow: the floating panel's own window keys (⌘J, ⌘⇧I), wherever focus is in its page, like an app menu key.
-    document.addEventListener("keydown", onKey, true);
-    return () => document.removeEventListener("keydown", onKey, true);
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      attached = true;
+      // ui-allow: the floating panel's own window keys (⌘J, ⌘⇧I), wherever focus is in its page, like an app menu key.
+      document.addEventListener("keydown", onKey, true);
+    };
+    const detach = () => {
+      if (!attached) return;
+      attached = false;
+      document.removeEventListener("keydown", onKey, true);
+    };
+    if (!isPageHidden()) attach();
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) detach();
+      else attach();
+    });
+    return () => {
+      stopVisibility();
+      detach();
+    };
   }, [holding]);
 }

@@ -133,6 +133,7 @@ fn scan_dir_linux_matches_portable_on_nested_tree() {
     let timed_out = AtomicBool::new(false);
     let ctx = WalkCtx {
         wanted: &wanted,
+        wanted_names: wanted.keys().filter_map(|p| p.file_name()).collect(),
         max_wanted_depth: 1,
         device: device(&root),
         deadline: Instant::now() + Duration::from_secs(30),

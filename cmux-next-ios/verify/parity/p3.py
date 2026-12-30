@@ -15,7 +15,9 @@ from journey import Fail, check
 
 def acp(method, params, timeout=60):
     """One acpmux call on the rig Mac's own socket (the Mac side, never the phone's lane)."""
-    tag = pq.rsh(f"cd {pq.RBASE} && python3 -c 'import sys; sys.path[:0]=[\"e2e\",\".\"]; import rmac; print(rmac.mac().tag)'").stdout.strip()
+    tag = pq.local_rig_tag() if pq.can_local_rsh() else pq.rsh(
+        f"cd {pq.RBASE} && python3 -c 'import sys; sys.path[:0]=[\"e2e\",\".\"]; import rmac; print(rmac.mac().tag)'"
+    ).stdout.strip()
     sock = f"~/.acpmux/tags/{tag}/acpmux.sock"
     r = pq.rsh(f"python3 {pq.RBASE}/acpcall.py {sock} {shlex.quote(method)} {shlex.quote(json.dumps(params))}", timeout=timeout)
     out = (r.stdout or "").strip().splitlines()
@@ -215,7 +217,9 @@ def flow_queue():
 
 def _tabs():
     import pq_tabs as t
-    t.TAG = pq.rsh(f"cd {pq.RBASE} && python3 -c 'import sys; sys.path[:0]=[\"e2e\",\".\"]; import rmac; print(rmac.mac().tag)'").stdout.strip()
+    t.TAG = pq.local_rig_tag() if pq.can_local_rsh() else pq.rsh(
+        f"cd {pq.RBASE} && python3 -c 'import sys; sys.path[:0]=[\"e2e\",\".\"]; import rmac; print(rmac.mac().tag)'"
+    ).stdout.strip()
     return t
 
 

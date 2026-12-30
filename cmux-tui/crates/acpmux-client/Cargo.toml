@@ -26,3 +26,5 @@ libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"
+# The upgrade answer time limit runs on a paused clock.
+tokio = { version = "1.52", features = ["test-util"] }

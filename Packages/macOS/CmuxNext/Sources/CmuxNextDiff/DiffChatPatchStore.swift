@@ -29,7 +29,7 @@ public nonisolated final class DiffChatPatchStore: Sendable {
 
     /// Whether `id` is a saved copy's id (a UUID, never a path).
     public static func isID(_ id: String) -> Bool {
-        UUID(uuidString: id) != nil
+        DiffPathValidator().isUUID(id)
     }
 
     /// Saves `patch` as `id` after every earlier write (``save(_:as:)``), not waiting for it.
@@ -66,7 +66,7 @@ public nonisolated final class DiffChatPatchStore: Sendable {
         let saved = Saved(text: patch.text, file: patch.file, title: patch.title)
         do {
             try FileManager.checked.createDirectory(at: folder, withIntermediateDirectories: true)
-            try JSONEncoder().encode(saved).blockingWrite(to: url(id), options: [.atomic])
+            try JSONCoders.encode(saved).blockingWrite(to: url(id), options: [.atomic])
             return true
         } catch {
             return false
@@ -76,7 +76,7 @@ public nonisolated final class DiffChatPatchStore: Sendable {
     /// The patch saved as `id`; nil when it is gone or unreadable.
     @concurrent public func load(_ id: String) async -> DiffChatPatch? {
         guard Self.isID(id), let data = try? Data(blockingContentsOf: url(id)),
-              let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return nil }
+              let saved = try? JSONCoders.decode(Saved.self, from: data) else { return nil }
         return DiffChatPatch(text: saved.text, file: saved.file, title: saved.title)
     }
 

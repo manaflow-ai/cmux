@@ -26,6 +26,7 @@
 //! Every line it prints starts `STRESS`.
 
 use super::*;
+use crate::block_on::BlockOnErased as _;
 use crate::config::{Config, StoreMode};
 use crate::hub::Hub;
 use crate::rpc::Message;
@@ -287,7 +288,7 @@ fn costs(bytes: u64) -> Costs {
     let log_mb = log_bytes as f64 / (1 << 20) as f64;
     let runtime =
         tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-    let mut costs = runtime.block_on(async {
+    let mut costs = runtime.block_on_erased(async {
         // Restart: the store opened again and the daemon's hub over it, its restore included.
         let (anon_before, file_before) = rss_split();
         let (read, wall) = (process_read(), Instant::now());
@@ -319,7 +320,8 @@ fn costs(bytes: u64) -> Costs {
         let (anon_open, file_open) = rss_split();
         let loaded_anon = (anon_open - anon_before).max(0.0);
         let loaded_file = (file_open - file_before).max(0.0);
-        watchers.push((tx, rx));
+        // The first watcher stops reading: its output fills and stays full.
+        let (stalled_tx, mut stalled_rx) = (tx, rx);
         for _ in 1..WATCHERS {
             let (tx, mut rx) = connect(&hub).await;
             reply(&mut rx, 1).await;
@@ -327,8 +329,6 @@ fn costs(bytes: u64) -> Costs {
             reply(&mut rx, 2).await;
             watchers.push((tx, rx));
         }
-        // The first watcher stops reading: its output fills and stays full.
-        let (stalled_tx, mut stalled_rx) = watchers.remove(0);
         let mut readers = Vec::new();
         for (tx, mut rx) in watchers {
             readers.push(tokio::spawn(async move {
@@ -461,7 +461,7 @@ fn costs(bytes: u64) -> Costs {
     // hold the event journal): whether the start read repeats on every start or is paid once.
     let runtime =
         tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-    runtime.block_on(async {
+    runtime.block_on_erased(async {
         let read = process_read();
         let cfg = config();
         match crate::store::open(&cfg.store, home.path()) {

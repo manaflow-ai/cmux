@@ -100,11 +100,12 @@ public final class MacScreenStore {
             ?? URL(filePath: NSTemporaryDirectory())
         let bundle = bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 } ?? "com.cmuxterm.app.next"
         let service = "\(bundle).mac-screen"
-        return MacScreenStore(file: support.appending(path: bundle).appending(path: "mac-screen.json"), removeLinkPairings: {
-            _ = loginKeychain.withoutUI {
-                SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service] as CFDictionary)
-            }
-        })
+        return MacScreenStore(file: support.appending(path: bundle).appending(path: "mac-screen.json"),
+                              removeLinkPairings: { Self.deleteLinkPairings(service, loginKeychain) })
+    }
+
+    private nonisolated static func deleteLinkPairings(_ service: String, _ loginKeychain: LoginKeychain) {
+        _ = loginKeychain.withoutUI { SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service] as CFDictionary) }
     }
 
     /// Reads the file off the main thread, once; later calls wait for the
@@ -116,7 +117,7 @@ public final class MacScreenStore {
             loadTask = Task { [weak self] in
                 let stored = await Task.detached { () -> File? in
                     guard let data = try? Data(contentsOf: file) else { return nil }
-                    return try? JSONDecoder().decode(File.self, from: data)
+                    return try? JSONCoders.decode(File.self, from: data)
                 }.value
                 guard let self else { return }
                 if let stored {
@@ -194,7 +195,7 @@ public final class MacScreenStore {
         let contents = File(hubDeviceName: hubDeviceName, deviceNames: deviceNames, hasSharedBefore: hasSharedBefore,
                             hasViewedBefore: hasViewedBefore, sharingTurnedOff: sharingTurnedOff,
                             linkPairingsRemoved: linkPairingsRemoved)
-        guard let data = try? JSONEncoder().encode(contents) else { return }
+        guard let data = try? JSONCoders.encode(contents) else { return }
         let file = file, previous = saveTask
         saveTask = Task.detached {
             await previous?.value

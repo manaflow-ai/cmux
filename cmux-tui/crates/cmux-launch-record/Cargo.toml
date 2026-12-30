@@ -1,5 +1,6 @@
 [package]
 name = "cmux-launch-record"
+autotests = false
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.91"
@@ -11,8 +12,12 @@ description = "Bounded launch record reader and atomic writer for cmux startup"
 [dependencies]
 
 [dev-dependencies]
-proptest = "1"
+proptest = { version = "1", default-features = false, features = ["std"] }
 
 [[bench]]
 name = "read"
 harness = false
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

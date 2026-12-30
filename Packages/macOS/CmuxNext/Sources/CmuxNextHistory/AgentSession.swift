@@ -63,8 +63,26 @@ public nonisolated enum AgentResume {
     /// A single shell word: plain when it has only safe characters, else
     /// single-quoted with embedded quotes escaped.
     public static func shellQuoted(_ word: String) -> String {
-        let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.:@/+=")
-        if !word.isEmpty, word.unicodeScalars.allSatisfy(safe.contains) { return word }
+        if !word.isEmpty {
+            let isSafe = word.utf8.withContiguousStorageIfAvailable { buf -> Bool in
+                for b in buf {
+                    let isAlphaNum = (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A)
+                    if isAlphaNum { continue }
+                    switch b {
+                    case 0x2D, 0x5F, 0x2E, 0x3A, 0x40, 0x2F, 0x2B, 0x3D:
+                        continue
+                    default:
+                        return false
+                    }
+                }
+                return true
+            } ?? word.utf8.allSatisfy { b in
+                (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A)
+                    || b == 0x2D || b == 0x5F || b == 0x2E || b == 0x3A
+                    || b == 0x40 || b == 0x2F || b == 0x2B || b == 0x3D
+            }
+            if isSafe { return word }
+        }
         return "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 }

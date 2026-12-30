@@ -100,7 +100,7 @@ fn received_stops_at_one_frame_until_change_is_taken() {
     bytes.extend_from_slice(&second);
     assert_eq!(client.received(&bytes), first.len());
     assert_eq!(client.changes.len(), 1);
-    assert_eq!(client.changes.front().map(|queued| queued.bytes), Some(first.len() as u64));
+    assert_eq!(client.changes.front().map(|queued| queued.credit.bytes), Some(first.len() as u64));
     assert!(matches!(client.next_change(), Some(Change::Window(_))));
     assert_eq!(client.received(&bytes[first.len()..]), second.len());
     assert!(matches!(client.next_change(), Some(Change::Window(_))));

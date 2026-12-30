@@ -9,8 +9,6 @@
 //! second over a 5 s idle window, and the time from asking for a tab to its
 //! page's first request (the first tab cold; later tabs warm in a shared
 //! host). Each tab has a connected viewer, as an open remote tab does.
-#![cfg(target_os = "macos")]
-
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -26,9 +24,7 @@ use serde_json::{Value, json};
 const SECRET: &str = "7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a";
 const IDLE_WINDOW_S: u32 = 5;
 
-#[path = "common/bundle.rs"]
-mod common_bundle;
-use common_bundle::bundle;
+use crate::common_bundle::bundle;
 
 type Hits = Arc<(Mutex<Vec<(String, Instant)>>, Condvar)>;
 

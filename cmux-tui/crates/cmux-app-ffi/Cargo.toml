@@ -22,7 +22,7 @@ crate-type = ["staticlib"]
 
 [dependencies]
 # The signed envelope, hybrid ed25519 + ML-DSA-87 (src/updater/web_updates.rs `open_envelope`).
-cmux-signed-envelope = { path = "../cmux-signed-envelope" }
+cmux-signed-envelope = { path = "../cmux-signed-envelope", default-features = false }
 # The no-I/O agent list client (src/ffi.rs); the app owns the socket.
 acpmux-client = { path = "../acpmux-client" }
 cmux-rd-ffi = { path = "../cmux-rd-ffi" }
@@ -95,7 +95,7 @@ serde_json = "1"
 # A staged update's Info.plist and its frameworks' pages (src/updater/staged_prewarm.rs).
 plist = { version = "1", default-features = false }
 # The Sparkle appcast's XML (src/updater/appcast.rs); the version plist already locks.
-quick-xml = "0.41"
+quick-xml = "0.42"
 # A web update's tree and archive digests (src/updater/web_updates.rs).
 sha2 = "0.10"
 # A web update pointer's staged rollout: the one bucket every channel reader uses (hq RFD 0224;

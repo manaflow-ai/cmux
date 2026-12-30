@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useLayoutEffect } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import type { SubsessionLimits } from "../model";
 import { clampRunning, MAX_RUNNING } from "../subsessionLimits";
 import { nextSubagentLimitAsk, type SubagentLimitAsk } from "./native/limit";
 
 /// How long a refused change says so.
 const REFUSAL_MS = 4_000;
+const NOOP = () => {};
 
 export type SubagentLimitController = {
   /// The effective value to display, including the latest optimistic request.
@@ -39,10 +41,75 @@ export function useSubagentLimitController({
   const [refused, setRefused] = useState<{ chat?: string; at: number }>();
   const [inFlightCount, setInFlightCount] = useState(0);
   const inFlight = useRef(0);
+  const mounted = useRef(true);
+  const chatGeneration = useRef(0);
+  const requestSeq = useRef(0);
+  const latestSuccessSeq = useRef(0);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      chatGeneration.current += 1;
+      inFlight.current = 0;
+      askedRef.current = undefined;
+    };
+  }, []);
+  useEffect(() => {
+    chatGeneration.current += 1;
+    inFlight.current = 0;
+    requestSeq.current = 0;
+    latestSuccessSeq.current = 0;
+    askedRef.current = undefined;
+    setAsked(undefined);
+    setInFlightCount(0);
+    setRefused(undefined);
+  }, [chatId]);
   useEffect(() => {
     if (!refused) return;
-    const timer = setTimeout(() => setRefused(undefined), REFUSAL_MS);
-    return () => clearTimeout(timer);
+    const start = Date.now();
+    const dueAt = start + REFUSAL_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    let unsubscribe = NOOP;
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const fire = () => {
+      if (done) return;
+      done = true;
+      clear();
+      unsubscribe();
+      setRefused(undefined);
+    };
+    const arm = (now: number) => {
+      if (done || timer !== undefined) return;
+      const left = dueAt - now;
+      if (left <= 0) {
+        fire();
+        return;
+      }
+      // timeout: clear subagent-limit refusal notice; hibernates while hidden.
+      timer = setTimeout(() => {
+        timer = undefined;
+        fire();
+      }, left);
+    };
+    if (!isPageHidden()) arm(start);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return () => {
+      done = true;
+      clear();
+      unsubscribe();
+    };
   }, [refused]);
 
   const current = limits?.maxRunning ?? MAX_RUNNING.min;
@@ -50,10 +117,14 @@ export function useSubagentLimitController({
   const pendingMax = standing ? asked?.value : undefined;
   const max = pendingMax ?? current;
   const latestMax = useRef(max);
-  latestMax.current = max;
+  useLayoutEffect(() => {
+    latestMax.current = max;
+  }, [max]);
   const set = (value: number | null, from?: number) => {
     if (!onSet || !limits) return;
     const chat = chatId;
+    const gen = chatGeneration.current;
+    const seq = ++requestSeq.current;
     setRefused(undefined);
     if (value !== null) {
       const next = nextSubagentLimitAsk(askedRef.current, chat, current, value);
@@ -62,36 +133,41 @@ export function useSubagentLimitController({
     }
     inFlight.current += 1;
     setInFlightCount(inFlight.current);
-    const answered = () => {
+    const answered = (ok: boolean) => {
+      if (!mounted.current || chatGeneration.current !== gen) return;
       inFlight.current = Math.max(0, inFlight.current - 1);
       setInFlightCount(inFlight.current);
       if (inFlight.current === 0) {
         askedRef.current = undefined;
         setAsked(undefined);
       }
+      if (ok) {
+        if (seq > latestSuccessSeq.current) latestSuccessSeq.current = seq;
+      } else if (seq > latestSuccessSeq.current && seq === requestSeq.current) {
+        setRefused({ chat, at: Date.now() });
+      }
     };
     Promise.resolve()
       .then(() => onSet(value, from))
-      .then(answered, () => {
-        answered();
-        setRefused({ chat, at: Date.now() });
-      });
+      .then(
+        () => answered(true),
+        () => answered(false),
+      );
   };
-  return {
+  const controller: SubagentLimitController = {
     max,
-    ...(pendingMax !== undefined ? { pendingMax } : {}),
-    ...(refused !== undefined && refused.chat === chatId
-      ? { state: "failed" as const }
-      : inFlightCount > 0
-        ? { state: "pending" as const }
-        : {}),
     set,
     step: (by) => {
       const from = latestMax.current;
       const value = clampRunning(from + by);
+      if (value === from) return;
       latestMax.current = value;
       set(value, from);
     },
     reset: () => set(null),
   };
+  if (pendingMax !== undefined) controller.pendingMax = pendingMax;
+  if (refused !== undefined && refused.chat === chatId) controller.state = "failed";
+  else if (inFlightCount > 0) controller.state = "pending";
+  return controller;
 }

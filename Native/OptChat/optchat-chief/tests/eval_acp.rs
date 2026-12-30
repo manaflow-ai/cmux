@@ -14,7 +14,7 @@
 //! - the steer goes over the wire with `steerNow` (acpmux hub `steer_turn`; acpmux_wire.rs
 //!   `a_steer_sent_now_carries_steer_now_over_the_wire`).
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

@@ -21,6 +21,7 @@
 //! machine's replica and journal and answers the hub's ACP file methods from them (M20, behind
 //! the same flag: `hub/paused_fs.rs`). The exec path's barrier is `Hub::wake_paused_machine`.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 pub mod browse;
 pub mod classify;
 pub mod diff;
@@ -159,7 +160,7 @@ impl WriteJournal {
         let state = store.load(machine)?;
         let mut entries: Vec<Entry> =
             state.entries.into_iter().filter(|e| e.seq > state.cleared_through).collect();
-        entries.sort_by_key(|e| e.seq);
+        entries.sort_by_key_erased(|e| e.seq);
         // The same entry twice is harmless; two different entries under one number are not.
         if let Some(w) =
             entries.windows(2).find(|w| matches!(w, [a, b] if a.seq == b.seq && a != b))

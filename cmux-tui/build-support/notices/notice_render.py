@@ -9,6 +9,7 @@ import argparse
 import collections
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 
@@ -117,12 +118,23 @@ def write_files(crates: list[Crate], root: Path) -> None:
         foreign = sorted(p.name for p in root.iterdir() if not (p.is_dir() and CRATE_DIR.match(p.name)))
         if foreign:
             raise NoticeError(f"--files-out {root} holds entries that are not <crate>-<version>/ directories ({', '.join(foreign[:5])}); refusing to clean it")
-        for path in sorted(root.rglob("*"), reverse=True):
-            rel = path.relative_to(root).as_posix()
-            if path.is_file() and rel not in wanted:
-                path.unlink()
-            elif path.is_dir() and not any(path.iterdir()):
-                path.rmdir()
+        dirs_to_check: list[str] = []
+        stack = [(str(root), "")]
+        while stack:
+            current, rel_prefix = stack.pop()
+            with os.scandir(current) as it:
+                for entry in it:
+                    rel = f"{rel_prefix}/{entry.name}" if rel_prefix else entry.name
+                    if entry.is_dir(follow_symlinks=False):
+                        dirs_to_check.append(entry.path)
+                        stack.append((entry.path, rel))
+                    elif entry.is_file(follow_symlinks=True) and rel not in wanted:
+                        os.unlink(entry.path)
+        for d in reversed(dirs_to_check):
+            try:
+                os.rmdir(d)
+            except OSError:
+                pass
     for rel, data in sorted(wanted.items()):
         dest = root / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -130,6 +142,26 @@ def write_files(crates: list[Crate], root: Path) -> None:
 
 
 def tree_digest(root: Path) -> dict[str, str]:
-    return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(root.rglob("*")) if p.is_file()}
+    entries: list[tuple[str, str]] = []
+    stack = [(str(root), "")]
+    while stack:
+        current, rel_prefix = stack.pop()
+        with os.scandir(current) as it:
+            for entry in it:
+                rel = f"{rel_prefix}/{entry.name}" if rel_prefix else entry.name
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append((entry.path, rel))
+                elif entry.is_file(follow_symlinks=True):
+                    entries.append((rel, entry.path))
+    entries.sort(key=lambda item: item[0])
+    out: dict[str, str] = {}
+    has_fd = hasattr(hashlib, "file_digest")
+    for rel, path in entries:
+        with open(path, "rb") as handle:
+            if has_fd:
+                out[rel] = hashlib.file_digest(handle, "sha256").hexdigest()
+            else:
+                out[rel] = hashlib.sha256(handle.read()).hexdigest()
+    return out
 
 

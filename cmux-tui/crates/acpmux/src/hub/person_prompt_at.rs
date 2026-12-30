@@ -12,10 +12,30 @@
 
 use super::*;
 
+#[path = "turn_ends.rs"]
+mod turn_ends;
+
+/// What the Cloud activity report says of this daemon's chats, kept in memory.
+pub(crate) struct CloudReport {
+    /// When a person last prompted a chat here, Unix ms, 0 for never.
+    person_prompts: tokio::sync::watch::Sender<u64>,
+    /// How this daemon's turns ended (`turn_ends.rs`).
+    turn_ends: StdMutex<turn_ends::TurnEnds>,
+}
+
+impl CloudReport {
+    pub(super) fn new(now: u64) -> Self {
+        Self {
+            person_prompts: tokio::sync::watch::channel(0).0,
+            turn_ends: StdMutex::new(turn_ends::TurnEnds::new(now)),
+        }
+    }
+}
+
 impl Hub {
     /// A person's prompt reached this daemon at `at_ms`. Never moves the time backwards.
     pub(crate) fn person_prompted(&self, at_ms: u64) {
-        self.person_prompts.send_if_modified(|last| {
+        self.cloud_report.person_prompts.send_if_modified(|last| {
             if at_ms > *last {
                 *last = at_ms;
                 true
@@ -27,12 +47,12 @@ impl Hub {
 
     /// When a person last prompted a chat here (Unix ms), if one did since this daemon started.
     pub fn last_person_prompt_at(&self) -> Option<u64> {
-        Some(*self.person_prompts.borrow()).filter(|at| *at > 0)
+        Some(*self.cloud_report.person_prompts.borrow()).filter(|at| *at > 0)
     }
 
     /// Changes each time [`Self::person_prompted`] moves the time.
     pub(crate) fn subscribe_person_prompts(&self) -> tokio::sync::watch::Receiver<u64> {
-        self.person_prompts.subscribe()
+        self.cloud_report.person_prompts.subscribe()
     }
 }
 

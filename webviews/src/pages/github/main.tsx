@@ -6,8 +6,11 @@
 import "../shared/desktop";
 import "../shared/transientMaterial";
 import { createRoot } from "react-dom/client";
+import { observeRootAttributes } from "../../ui/rootAttributeObserver";
+import { PAGE_HIDDEN_ATTRIBUTE } from "../../ui/spinnerClock";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { createPageClient, type PageClient } from "../shared/pageClient";
-import { createStrings } from "../shared/i18n";
+import { renderLocalized } from "../shared/localizedRoot";
 import { holdFirstPaint } from "../shared/paintGate";
 import table from "./generated/strings.json";
 import { IssuesStore } from "./issuesStore";
@@ -20,9 +23,12 @@ import "./styles.css";
 export function mountGitHubPage(root: HTMLElement, client: PageClient | null = defaultClient()): GitHubStore {
   const store = new GitHubStore(client);
   const issues = new IssuesStore(client);
-  const strings = createStrings(table);
-  document.title = strings.t("github.page.title");
-  createRoot(root).render(<GitHubRoot store={store} issues={issues} strings={strings} />);
+  renderLocalized(
+    createRoot(root),
+    table,
+    (strings) => <GitHubRoot store={store} issues={issues} strings={strings} />,
+    (strings) => strings.t("github.page.title"),
+  );
   // The first frame shown is the pull request the cache has, not "Loading…".
   void holdFirstPaint(Promise.all([store.route(location.hash), issues.route(location.hash)]));
   window.addEventListener("hashchange", () => {
@@ -30,11 +36,13 @@ export function mountGitHubPage(root: HTMLElement, client: PageClient | null = d
     void issues.route(location.hash);
   });
   // Coming back to the tab asks again: a push or a review may have landed meanwhile.
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState !== "visible") return;
+  const wake = () => {
+    if (isPageHidden(document)) return;
     void store.ask();
     void issues.ask();
-  });
+  };
+  document.addEventListener("visibilitychange", wake);
+  observeRootAttributes(document, [PAGE_HIDDEN_ATTRIBUTE], wake);
   return store;
 }
 

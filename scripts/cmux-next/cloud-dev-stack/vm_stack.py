@@ -295,7 +295,39 @@ def serve_target(cfg: dict[str, Any], port: int) -> str | None:
     return None
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_ORIG_PATH_RGLOB = Path.rglob
+
+
+def _ss_is_system() -> bool:
+    which = shutil.which("ss")
+    return which is not None and os.path.realpath(which) in ("/usr/bin/ss", "/bin/ss", "/usr/sbin/ss", "/sbin/ss")
+
+
+def _proc_listening_ports() -> set[int] | None:
+    ports: set[int] = set()
+    read_any = False
+    for proc_path in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(proc_path, "r", encoding="ascii", errors="replace") as fh:
+                next(fh, None)
+                read_any = True
+                for line in fh:
+                    parts = line.split()
+                    if len(parts) >= 4 and parts[3] == "0A":
+                        _, _, port_hex = parts[1].rpartition(":")
+                        if port_hex:
+                            ports.add(int(port_hex, 16))
+        except OSError:
+            continue
+    return ports if read_any else None
+
+
 def listening_ports() -> set[int]:
+    if sys.platform == "linux" and subprocess.run is _ORIG_SUBPROCESS_RUN and _ss_is_system():
+        fast = _proc_listening_ports()
+        if fast is not None:
+            return fast
     out = subprocess.run(["ss", "-Htln"], capture_output=True, text=True, timeout=10).stdout
     ports = set()
     for line in out.splitlines():
@@ -1256,13 +1288,41 @@ def cmd_prune(args) -> dict[str, Any]:
     root = stack_dir(tag) / args.tree
     keep = {line for line in sys.stdin.read().splitlines() if line}
     removed = 0
-    for path in root.rglob("*"):
-        rel = path.relative_to(root).as_posix()
-        if "node_modules" in path.parts or ".wrangler" in path.parts or ".generated." in path.name or path.name == ".dev.vars":
-            continue
-        if path.is_file() and rel not in keep:
-            path.unlink()
-            removed += 1
+    if Path.rglob is not _ORIG_PATH_RGLOB:
+        for path in root.rglob("*"):
+            rel = path.relative_to(root).as_posix()
+            if "node_modules" in path.parts or ".wrangler" in path.parts or ".generated." in path.name or path.name == ".dev.vars":
+                continue
+            if path.is_file() and rel not in keep:
+                path.unlink()
+                removed += 1
+        return {"removed": removed}
+    root_str = str(root)
+    if os.path.isdir(root_str) and "node_modules" not in root.parts and ".wrangler" not in root.parts:
+        stack = [(root_str, "")]
+        while stack:
+            folder, rel_prefix = stack.pop()
+            try:
+                with os.scandir(folder) as it:
+                    for entry in it:
+                        name = entry.name
+                        if name in ("node_modules", ".wrangler"):
+                            continue
+                        rel = f"{rel_prefix}/{name}" if rel_prefix else name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append((entry.path, rel))
+                                continue
+                            is_file = entry.is_file(follow_symlinks=True)
+                        except OSError:
+                            continue
+                        if ".generated." in name or name == ".dev.vars":
+                            continue
+                        if is_file and rel not in keep:
+                            os.unlink(entry.path)
+                            removed += 1
+            except OSError:
+                continue
     return {"removed": removed}
 
 

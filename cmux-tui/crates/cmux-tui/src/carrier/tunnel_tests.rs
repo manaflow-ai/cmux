@@ -197,6 +197,8 @@ fn quick() -> TunnelTiming {
         retry_floor: Duration::from_millis(5),
         retry_ceiling: Duration::from_millis(20),
         max_failures: 4,
+        check_every: Duration::from_secs(3600),
+        answer_within: Duration::from_secs(10),
     }
 }
 
@@ -384,6 +386,65 @@ async fn a_hub_that_ends_by_itself_restarts_after_a_fresh_read() {
     let reads = rig.vm.requests("/signed/tunnel").len();
     assert!((1..=2).contains(&reads), "a fresh read before the restart, no loop: {reads}");
     assert_eq!(rig.platform.requests("/attach").len(), 2, "no re-attach for a crash");
+    handle.stop().await;
+}
+
+/// The first hub holds the socket and never answers, as a stopped process does; the next one
+/// answers every greeting and counts it.
+struct FrozenFirst(Arc<Hubs>, Arc<std::sync::atomic::AtomicUsize>);
+
+#[async_trait]
+impl HubLauncher for FrozenFirst {
+    async fn launch(
+        &self,
+        config: Zeroizing<String>,
+        socket: &Path,
+    ) -> Result<Box<dyn RunningHub>, String> {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let _ = std::fs::remove_file(socket);
+        let listener = tokio::net::UnixListener::bind(socket).map_err(|e| e.to_string())?;
+        let first = self.0.configs.lock().unwrap().is_empty();
+        let answered = Arc::clone(&self.1);
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                if first {
+                    held.push(stream);
+                    continue;
+                }
+                let mut greeting = [0; 3];
+                stream.read_exact(&mut greeting).await.unwrap();
+                assert_eq!(greeting, [5, 1, 0]);
+                stream.write_all(&[5, 0]).await.unwrap();
+                answered.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        FakeLauncher(Arc::clone(&self.0)).launch(config, socket).await
+    }
+}
+
+/// #86948: a hub that lives on without answering is ended and replaced; one that answers stays.
+#[tokio::test]
+async fn a_hub_that_stops_answering_is_replaced_and_one_that_answers_stays() {
+    let mut timing = quick();
+    timing.check_every = Duration::from_millis(5);
+    timing.answer_within = Duration::from_millis(200);
+    let mut rig = rig("frozen", timing).await;
+    rig.platform.answer("/attach", vec![mesh_only(), enrolled(&rig.wg_public, "gw.example:51820")]);
+    rig.vm.answer("/signed/tunnel", vec![tunnel_read("gw.example")]);
+    let answered = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut plan = rig.plan.take().unwrap();
+    plan.launcher = Arc::new(FrozenFirst(Arc::clone(&rig.hubs), Arc::clone(&answered)));
+    let handle = start(plan).unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while answered.load(std::sync::atomic::Ordering::SeqCst) < 5 {
+        assert!(tokio::time::Instant::now() < deadline, "a hub that answers in time");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(rig.hubs.configs.lock().unwrap().len(), 2, "one replacement, no more");
+    assert_eq!(*rig.hubs.stopped.lock().unwrap(), 1, "the silent hub was ended");
+    assert_eq!(rig.platform.requests("/attach").len(), 2, "no re-attach for a silent hub");
     handle.stop().await;
 }
 

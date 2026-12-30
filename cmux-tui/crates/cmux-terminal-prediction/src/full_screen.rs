@@ -26,6 +26,7 @@
 //! landing elsewhere, which expires or mismatches them.
 
 use crate::glyph::{PredictedGlyph, Standing};
+use crate::scanner::count_printable_ascii;
 use std::time::Duration;
 
 /// A key sent, waiting for the application to print it.
@@ -75,10 +76,13 @@ enum Parse {
     Utf8(u8),
 }
 
+const STRING_LIMIT: usize = 64;
+
 #[derive(Clone, Debug)]
 pub(crate) struct FullScreenEcho {
     parse: Parse,
-    params: Vec<u8>,
+    params: [u8; STRING_LIMIT],
+    params_len: u8,
     row: i32,
     column: i32,
     saved: (i32, i32),
@@ -96,13 +100,63 @@ impl Default for FullScreenEcho {
     }
 }
 
-const STRING_LIMIT: usize = 64;
+#[inline]
+const fn is_active_csi_final(byte: u8) -> bool {
+    matches!(
+        byte,
+        b'h' | b'l'
+            | b'A'
+            | b'B'
+            | b'e'
+            | b'C'
+            | b'a'
+            | b'D'
+            | b'E'
+            | b'F'
+            | b'G'
+            | b'`'
+            | b'H'
+            | b'f'
+            | b'd'
+            | b's'
+            | b'u'
+            | b'r'
+    )
+}
+
+#[inline]
+fn parse_csi_i32(bytes: &[u8]) -> i32 {
+    if bytes.is_empty() {
+        return 0;
+    }
+    if bytes.len() <= 9 && bytes.iter().all(u8::is_ascii_digit) {
+        let mut value: i32 = 0;
+        for &byte in bytes {
+            value = value.wrapping_mul(10).wrapping_add(i32::from(byte.wrapping_sub(b'0')));
+        }
+        return value;
+    }
+    std::str::from_utf8(bytes).ok().and_then(|s| s.parse::<i32>().ok()).unwrap_or(0)
+}
+
+#[inline]
+fn strip_private_prefix(params: &[u8]) -> &[u8] {
+    let mut skip = 0usize;
+    for &byte in params {
+        if !matches!(byte, b'?' | b'>' | b'<' | b'=') {
+            break;
+        }
+        skip = skip.saturating_add(1);
+    }
+    params.get(skip..).unwrap_or_default()
+}
 
 impl FullScreenEcho {
     pub(crate) fn new() -> Self {
         Self {
             parse: Parse::Ground,
-            params: Vec::new(),
+            params: [0; STRING_LIMIT],
+            params_len: 0,
             row: 0,
             column: 0,
             saved: (0, 0),
@@ -110,6 +164,20 @@ impl FullScreenEcho {
             pending: std::collections::VecDeque::new(),
             held: Vec::new(),
             streak: 0,
+        }
+    }
+
+    #[inline]
+    fn push_params_slice(&mut self, bytes: &[u8]) {
+        let current = usize::from(self.params_len);
+        let room = STRING_LIMIT.saturating_sub(current);
+        let take = bytes.len().min(room);
+        if take > 0
+            && let (Some(dst), Some(src)) =
+                (self.params.get_mut(current..current.saturating_add(take)), bytes.get(..take))
+        {
+            dst.copy_from_slice(src);
+            self.params_len = u8::try_from(current.saturating_add(take)).unwrap_or(self.params_len);
         }
     }
 
@@ -127,7 +195,7 @@ impl FullScreenEcho {
         // cursor: one left elsewhere (typed before the screen was placed)
         // says nothing about this row.
         let column = match self.pending.back() {
-            Some(last) if last.row == self.row => last.column + 1,
+            Some(last) if last.row == self.row => last.column.wrapping_add(1),
             _ => self.column,
         };
         let display = display && self.is_armed();
@@ -162,16 +230,34 @@ impl FullScreenEcho {
         drew
     }
 
+    /// Zero-allocation equivalent of `!self.glyphs().is_empty()`.
+    pub(crate) fn has_glyphs(&self) -> bool {
+        if self.pending.is_empty() && self.held.is_empty() {
+            return false;
+        }
+        let mut any_pending = false;
+        for pending in self.pending.iter().filter(|p| p.is_displayed) {
+            if pending.row != self.row {
+                return false;
+            }
+            any_pending = true;
+        }
+        any_pending || self.held.iter().any(|held| held.row == self.row)
+    }
+
     /// Glyphs at offsets from the live cursor. Nothing when the cursor is not
     /// on the row the predictions are on: the application parked it elsewhere
     /// and the overlay, which anchors on the cursor, cannot place them.
     pub(crate) fn glyphs(&self) -> Vec<PredictedGlyph> {
-        let mut drawn = Vec::new();
+        if self.pending.is_empty() && self.held.is_empty() {
+            return Vec::new();
+        }
+        let mut drawn = Vec::with_capacity(self.held.len().saturating_add(self.pending.len()));
         for held in &self.held {
             if held.row == self.row {
                 drawn.push(PredictedGlyph {
                     character: held.character,
-                    offset: held.column - self.column,
+                    offset: held.column.wrapping_sub(self.column),
                     standing: Standing::Confirmed,
                 });
             }
@@ -182,7 +268,7 @@ impl FullScreenEcho {
             }
             drawn.push(PredictedGlyph {
                 character: pending.character,
-                offset: pending.column - self.column,
+                offset: pending.column.wrapping_sub(self.column),
                 standing: Standing::Speculative,
             });
         }
@@ -193,6 +279,9 @@ impl FullScreenEcho {
     /// printed them: it does not echo, or echoes somewhere else), and held
     /// confirmations older than `hold`. Answers whether a drawn glyph went.
     pub(crate) fn expire(&mut self, now: Duration, lifetime: Duration, hold: Duration) -> bool {
+        if self.pending.is_empty() && self.held.is_empty() {
+            return false;
+        }
         let mut changed = false;
         if self.pending.iter().any(|p| now >= p.typed_at + lifetime) {
             // An echo that never came means echo is off or lands elsewhere.
@@ -220,12 +309,102 @@ impl FullScreenEcho {
         [pending, held].into_iter().flatten().min()
     }
 
+    #[inline]
+    fn row_has_pending(&self) -> bool {
+        !self.pending.is_empty() && self.pending.iter().any(|p| p.row == self.row)
+    }
+
     /// Follows the cursor through `bytes` and settles each prediction whose
     /// cell the application printed.
     pub(crate) fn observe(&mut self, bytes: &[u8], now: Duration) -> Reconciled {
         let mut result = Reconciled::default();
-        for &byte in bytes {
-            self.step(byte, now, &mut result);
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            match self.parse {
+                Parse::Ground => {
+                    if !self.row_has_pending() {
+                        let run = count_printable_ascii(rest);
+                        if run > 0 {
+                            self.column =
+                                self.column.wrapping_add(i32::try_from(run).unwrap_or(i32::MAX));
+                            rest = rest.get(run..).unwrap_or_default();
+                            continue;
+                        }
+                    }
+                    if rest.get(..2) == Some(&[0x1B, b'[']) {
+                        let after_csi = rest.get(2..).unwrap_or_default();
+                        let mut pos = 0usize;
+                        let mut final_byte = None;
+                        for &byte in after_csi {
+                            if (0x40..=0x7E).contains(&byte) {
+                                final_byte = Some(byte);
+                                break;
+                            }
+                            pos = pos.saturating_add(1);
+                        }
+                        if let Some(final_byte) = final_byte {
+                            let param_bytes = after_csi.get(..pos).unwrap_or_default();
+                            rest = after_csi.get(pos.saturating_add(1)..).unwrap_or_default();
+                            if is_active_csi_final(final_byte) {
+                                let capped = param_bytes
+                                    .get(..param_bytes.len().min(STRING_LIMIT))
+                                    .unwrap_or_default();
+                                self.csi_params(capped, final_byte, &mut result);
+                            }
+                            continue;
+                        }
+                        self.params_len = 0;
+                        self.push_params_slice(after_csi);
+                        self.parse = Parse::Csi;
+                        break;
+                    }
+                    let Some((&byte, after)) = rest.split_first() else { break };
+                    rest = after;
+                    self.ground(byte, now, &mut result);
+                }
+                Parse::Csi => {
+                    let mut pos = 0usize;
+                    let mut final_byte = None;
+                    for &byte in rest {
+                        if (0x40..=0x7E).contains(&byte) {
+                            final_byte = Some(byte);
+                            break;
+                        }
+                        pos = pos.saturating_add(1);
+                    }
+                    let Some(final_byte) = final_byte else {
+                        self.push_params_slice(rest);
+                        break;
+                    };
+                    self.parse = Parse::Ground;
+                    let param_bytes = rest.get(..pos).unwrap_or_default();
+                    rest = rest.get(pos.saturating_add(1)..).unwrap_or_default();
+                    if is_active_csi_final(final_byte) {
+                        if self.params_len == 0 {
+                            let capped = param_bytes
+                                .get(..param_bytes.len().min(STRING_LIMIT))
+                                .unwrap_or_default();
+                            self.csi_params(capped, final_byte, &mut result);
+                        } else {
+                            self.push_params_slice(param_bytes);
+                            self.csi(final_byte, &mut result);
+                        }
+                    }
+                }
+                Parse::Text => match memchr::memchr2(0x07, 0x1B, rest) {
+                    Some(pos) => {
+                        let hit = rest.get(pos).copied().unwrap_or(0x07);
+                        self.parse = if hit == 0x07 { Parse::Ground } else { Parse::TextEscape };
+                        rest = rest.get(pos.saturating_add(1)..).unwrap_or_default();
+                    }
+                    None => break,
+                },
+                _ => {
+                    let Some((&byte, after)) = rest.split_first() else { break };
+                    rest = after;
+                    self.step(byte, now, &mut result);
+                }
+            }
         }
         // A TUI prints nothing for a typed space: the cell is already blank,
         // so it only parks the cursor past it. The oldest keys, while they
@@ -253,7 +432,7 @@ impl FullScreenEcho {
                 }
                 self.code_point = (self.code_point << 6) | u32::from(byte & 0x3F);
                 if left > 1 {
-                    self.parse = Parse::Utf8(left - 1);
+                    self.parse = Parse::Utf8(left.saturating_sub(1));
                 } else {
                     self.parse = Parse::Ground;
                     self.print_wide(self.code_point, now, result);
@@ -265,8 +444,9 @@ impl FullScreenEcho {
                 if (0x40..=0x7E).contains(&byte) {
                     self.parse = Parse::Ground;
                     self.csi(byte, result);
-                } else if self.params.len() < STRING_LIMIT {
-                    self.params.push(byte);
+                } else if let Some(slot) = self.params.get_mut(usize::from(self.params_len)) {
+                    *slot = byte;
+                    self.params_len = self.params_len.saturating_add(1);
                 }
             }
             Parse::Text => match byte {
@@ -280,12 +460,13 @@ impl FullScreenEcho {
         }
     }
 
+    #[inline]
     fn ground(&mut self, byte: u8, now: Duration, result: &mut Reconciled) {
         match byte {
             0x1B => self.parse = Parse::Escape,
             b'\r' => self.column = 0,
-            b'\n' | 0x0B | 0x0C => self.row += 1,
-            0x08 => self.column = (self.column - 1).max(0),
+            b'\n' | 0x0B | 0x0C => self.row = self.row.wrapping_add(1),
+            0x08 => self.column = self.column.wrapping_sub(1).max(0),
             b'\t' => self.column = (self.column / 8 + 1) * 8,
             0x20..=0x7E => self.print(byte, now, result),
             0xC0..=0xDF => {
@@ -308,7 +489,7 @@ impl FullScreenEcho {
         self.parse = Parse::Ground;
         match byte {
             b'[' => {
-                self.params.clear();
+                self.params_len = 0;
                 self.parse = Parse::Csi;
             }
             b']' | b'P' | b'_' | b'^' | b'X' => self.parse = Parse::Text,
@@ -317,12 +498,12 @@ impl FullScreenEcho {
             }
             b'7' => self.saved = (self.row, self.column),
             b'8' => (self.row, self.column) = self.saved,
-            b'D' => self.row += 1,
+            b'D' => self.row = self.row.wrapping_add(1),
             b'E' => {
-                self.row += 1;
+                self.row = self.row.wrapping_add(1);
                 self.column = 0;
             }
-            b'M' => self.row -= 1,
+            b'M' => self.row = self.row.wrapping_sub(1),
             b'c' => {
                 self.row = 0;
                 self.column = 0;
@@ -334,53 +515,71 @@ impl FullScreenEcho {
     }
 
     fn csi(&mut self, final_byte: u8, result: &mut Reconciled) {
-        let private = self.params.first().is_some_and(|b| matches!(b, b'?' | b'>' | b'<' | b'='));
-        let text = String::from_utf8_lossy(&self.params).into_owned();
-        let numbers: Vec<i32> = text
-            .trim_start_matches(['?', '>', '<', '='])
-            .split([';', ':'])
-            .map(|n| n.parse().unwrap_or(0))
-            .collect();
-        let n = |i: usize| numbers.get(i).copied().unwrap_or(0).max(1);
+        let len = usize::from(self.params_len);
+        let copy = self.params;
+        let params = copy.get(..len).unwrap_or_default();
+        self.csi_params(params, final_byte, result);
+    }
+
+    #[inline]
+    fn csi_params(&mut self, params: &[u8], final_byte: u8, result: &mut Reconciled) {
+        let private = params.first().is_some_and(|b| matches!(b, b'?' | b'>' | b'<' | b'='));
         if private {
-            if matches!(final_byte, b'h' | b'l')
-                && numbers.iter().any(|&mode| matches!(mode, 47 | 1047 | 1049))
-            {
-                result.switched = Some(final_byte == b'h');
-                self.switch_screen(result);
+            if matches!(final_byte, b'h' | b'l') {
+                let body = strip_private_prefix(params);
+                if body
+                    .split(|&b| b == b';' || b == b':')
+                    .any(|tok| matches!(parse_csi_i32(tok), 47 | 1047 | 1049))
+                {
+                    result.switched = Some(final_byte == b'h');
+                    self.switch_screen(result);
+                }
             }
             return;
         }
         // Only intermediates-free sequences move the cursor as below.
-        if self.params.iter().any(|b| (0x20..=0x2F).contains(b)) {
+        if params.iter().any(|b| (0x20..=0x2F).contains(b)) {
             return;
         }
         match final_byte {
-            b'A' => self.row -= n(0),
-            b'B' | b'e' => self.row += n(0),
-            b'C' | b'a' => self.column += n(0),
-            b'D' => self.column = (self.column - n(0)).max(0),
-            b'E' => {
-                self.row += n(0);
-                self.column = 0;
+            b's' => {
+                self.saved = (self.row, self.column);
+                return;
             }
-            b'F' => {
-                self.row -= n(0);
-                self.column = 0;
+            b'u' => {
+                (self.row, self.column) = self.saved;
+                return;
             }
-            b'G' | b'`' => self.column = n(0) - 1,
-            b'H' | b'f' => {
-                self.row = n(0) - 1;
-                self.column = n(1) - 1;
-            }
-            b'd' => self.row = n(0) - 1,
-            b's' => self.saved = (self.row, self.column),
-            b'u' => (self.row, self.column) = self.saved,
             // Setting the scroll region homes the cursor.
             b'r' => {
                 self.row = 0;
                 self.column = 0;
+                return;
             }
+            _ => {}
+        }
+        let mut parts = params.split(|&b| b == b';' || b == b':');
+        let n0 = parts.next().map_or(0, parse_csi_i32).max(1);
+        match final_byte {
+            b'A' => self.row = self.row.wrapping_sub(n0),
+            b'B' | b'e' => self.row = self.row.wrapping_add(n0),
+            b'C' | b'a' => self.column = self.column.wrapping_add(n0),
+            b'D' => self.column = self.column.wrapping_sub(n0).max(0),
+            b'E' => {
+                self.row = self.row.wrapping_add(n0);
+                self.column = 0;
+            }
+            b'F' => {
+                self.row = self.row.wrapping_sub(n0);
+                self.column = 0;
+            }
+            b'G' | b'`' => self.column = n0.wrapping_sub(1),
+            b'H' | b'f' => {
+                let n1 = parts.next().map_or(0, parse_csi_i32).max(1);
+                self.row = n0.wrapping_sub(1);
+                self.column = n1.wrapping_sub(1);
+            }
+            b'd' => self.row = n0.wrapping_sub(1),
             _ => {}
         }
     }
@@ -398,12 +597,13 @@ impl FullScreenEcho {
         // Not ASCII, so never what was predicted: a visible character here
         // contradicts a prediction in this cell.
         self.settle(None, now, result);
-        self.column += width;
+        self.column = self.column.wrapping_add(width);
     }
 
+    #[inline]
     fn print(&mut self, byte: u8, now: Duration, result: &mut Reconciled) {
         self.settle(Some(byte), now, result);
-        self.column += 1;
+        self.column = self.column.wrapping_add(1);
     }
 
     /// The application printed `character` (`None`: something not ASCII) at
@@ -421,17 +621,18 @@ impl FullScreenEcho {
             // Keys typed before it are done too. A space was never printed
             // (see `observe`); any other key drawn but not printed in its
             // cell went somewhere else, which is a mismatch.
-            let older: Vec<Pending> = self.pending.drain(..index).collect();
-            self.pending.pop_front();
             let (row, column) = (pending.row, pending.column);
-            for earlier in &older {
-                if earlier.character == b' ' && earlier.row == row && earlier.column < column {
-                    result.confirmed.push(now.saturating_sub(earlier.typed_at));
-                } else if earlier.is_displayed {
-                    self.mismatch(result);
-                    return;
+            for _ in 0..index {
+                if let Some(earlier) = self.pending.pop_front() {
+                    if earlier.character == b' ' && earlier.row == row && earlier.column < column {
+                        result.confirmed.push(now.saturating_sub(earlier.typed_at));
+                    } else if earlier.is_displayed {
+                        self.mismatch(result);
+                        return;
+                    }
                 }
             }
+            self.pending.pop_front();
             self.streak = self.streak.saturating_add(1);
             result.confirmed.push(now.saturating_sub(pending.typed_at));
             if pending.is_displayed {

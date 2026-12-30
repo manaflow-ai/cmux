@@ -140,6 +140,7 @@ impl Hub {
                 // slot look again (`subsession_runs.rs`). What waits on a setting with no timer
                 // reads it again (the desktop bridge while off, `desktop_bridge.rs`).
                 if let Some(hub) = hub.upgrade() {
+                    hub.bump_read_profile_epoch();
                     hub.subsession_runs.wake();
                     hub.settings_changes.send_modify(|seq| *seq = seq.wrapping_add(1));
                 }

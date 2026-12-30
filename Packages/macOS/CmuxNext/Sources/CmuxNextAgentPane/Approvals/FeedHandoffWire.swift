@@ -1,4 +1,5 @@
 import CmuxNextDaemon
+import CmuxNextCompat
 import CryptoKit
 import Foundation
 
@@ -15,7 +16,7 @@ extension FeedHandoffDriver {
             return local
         }
         let digest = SHA256.hash(data: Data("\(install)\n\(local)".utf8))
-        return "fi_" + digest.map { String(format: "%02x", $0) }.joined().prefix(20)
+        return "fi_" + HexEncoding.lowercase(digest.prefix(10))
     }
 
     /// `feed.adopt {item}` for a frozen local item: the full cloud item,

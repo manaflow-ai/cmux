@@ -317,8 +317,23 @@ test("SessionStore never clobbers another bridge process's threadId update on di
 
   // Bridge B's threadId for cv2_b must survive on disk and be visible to Bridge A.
   expect(storeA.get("cv2_b")?.threadId).toBe("th_b");
-  expect(storeA.byChat("chat-b", "cv2_other")?.record.threadId).toBe("th_b");
+  expect(storeA.started("cv2_other", "chat-b")?.record.threadId).toBe("th_b");
+  expect(storeA.started("cv2_a", "chat-b")?.record.threadId).toBe("th_a");
   const storeC = new SessionStore(path);
   expect(storeC.get("cv2_a")?.threadId).toBe("th_a");
   expect(storeC.get("cv2_b")?.threadId).toBe("th_b");
+});
+
+test("a draft whose exact session was bound to a missing thread does not create a replacement", async () => {
+  const state = `${dir}/missing-thread`;
+  const b = bridge({ CMUX_CLOUD_V2_STATE: state });
+  await init(b);
+  const { sessionId } = await b.peer.request<{ sessionId: string }>("session/new", { cwd: "/tmp", mcpServers: [] });
+  const store = new SessionStore(`${state}/sessions.json`);
+  store.put(sessionId, { ...store.get(sessionId)!, threadId: "th_missing" });
+  const threads = app.control.listThreads().length;
+  await expect(prompt(b, sessionId, "two")).rejects.toBeInstanceOf(RpcError);
+  expect(app.control.listThreads()).toHaveLength(threads);
+  expect(store.get(sessionId)?.threadId).toBe("th_missing");
+  b.stop();
 });

@@ -1,7 +1,7 @@
 import CmuxNextCloud
 import CmuxNextControl
 import CmuxNextSettings
-import Foundation
+import CmuxNextCompat; import Foundation
 
 // `vm.agent_key.create`: what `cmux vm token create` sends from inside cmux. The app holds
 // the Stack session, so the CLI never sees it: the app asks the cmux VM API (vm.cmux.dev,
@@ -47,9 +47,9 @@ extension AppControl {
         let (access, team) = (issuer.accessToken, issuer.teamID)
         let daemon = CloudDaemon.owner(baseURL: baseURL, credential: { access }, teamID: { team }, machineIO: issuer.machineIO, run: run)
         var (data, failure) = (Data(), String?.none) // returns only after the awaiting do (swiftlang/swift#92698)
-        do { data = try await daemon.daemon("vm.agent_key_create", ["body_json": String(decoding: try JSONEncoder().encode(body), as: UTF8.self)], timeout: .seconds(24)) }
+        do { data = try await daemon.daemon("vm.agent_key_create", ["body_json": String(decoding: try JSONCoders.encode(body), as: UTF8.self)], timeout: .seconds(24)) }
         catch { failure = "cloud.vm.agent_key_create: \(error)" }
-        guard failure == nil, let reply = try? JSONDecoder().decode(Reply.self, from: data) else {
+        guard failure == nil, let reply = try? JSONCoders.decode(Reply.self, from: data) else {
             return (0, Data(), failure ?? "cloud.vm.agent_key_create answered no {status, body}")
         }
         return (reply.status, Data(reply.body.utf8), nil)
@@ -111,9 +111,9 @@ extension AppControl {
         struct Reply: Decodable { var result: JSONValue?; var refusal: VMAgentKeyRefusal? }
         let request = Request(status: status, body: String(decoding: body, as: UTF8.self), baseUrl: baseURL.absoluteString, teamId: teamID)
         // A VM API answer is small; 64 KiB fits one without a retry.
-        guard let data = try? JSONEncoder().encode(request),
+        guard let data = try? JSONCoders.encode(request),
               let replyData = CloudStartCore().callData("cloud_vm_agent_key_answer", data, startingCapacity: 1 << 16),
-              let reply = try? JSONDecoder().decode(Reply.self, from: replyData)
+              let reply = try? JSONCoders.decode(Reply.self, from: replyData)
         else { throw vmRulesUnavailable }
         if let result = reply.result { return result }
         throw reply.refusal.map(vmAgentKeyError) ?? vmRulesUnavailable

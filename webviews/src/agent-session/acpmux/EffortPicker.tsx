@@ -6,6 +6,7 @@ import { useT } from "./i18n";
 import { registerPicker, ChatViewParked } from "./pickerOpeners";
 import { OnNewTab } from "./newTabComposer";
 import { Menu, MenuButton, MenuGroup, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSeparator } from "../../ui/Menu";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { ReasoningSliderStyle } from "./composerSettings";
 
 /// A switch section in the reasoning menu: Claude Code's Fast Mode (On/Off) or Codex's Service
@@ -68,8 +69,16 @@ export function EffortPicker({
   const [open, setOpen] = useState(false);
   // The agent's implicit level is represented by the chip, not a second "Default" row. Keep the
   // real levels in the menu so the first arrow lands on an actionable choice.
-  const visibleEfforts = efforts.filter((choice) => !isDefaultChoice(choice));
-  const selectedVisible = visibleEfforts.find((choice) => choice.id === current);
+  const visibleEfforts: Choice[] = [];
+  let selectedVisible: Choice | undefined;
+  let recommended: Choice | undefined;
+  for (let i = 0; i < efforts.length; i += 1) {
+    const choice = efforts[i]!;
+    if (isDefaultChoice(choice)) continue;
+    visibleEfforts.push(choice);
+    if (!selectedVisible && choice.id === current) selectedVisible = choice;
+    if (!recommended && choice.recommended) recommended = choice;
+  }
   const level =
     ultracode && ultracode.current === ultracode.on
       ? ultracode.title
@@ -77,7 +86,6 @@ export function EffortPicker({
   // One level is nothing to slide between: the list shows it as a single checked row.
   const sliding = slider && visibleEfforts.length > 1;
   const sliderStyle = requestedSliderStyle;
-  const recommended = visibleEfforts.find((choice) => choice.recommended);
   // The level the thumb shows: the picked one, else (the agent's own default) the recommended one.
   const shown = selectedVisible ?? recommended ?? visibleEfforts[0];
   // Automation opens the menu by its label as a click does (see pickerOpeners.ts).
@@ -89,16 +97,42 @@ export function EffortPicker({
   // reasoning row on the next frame, after the popup is mounted and positioned, so ArrowDown starts
   // from the visible choice for both a click and automation opening by label.
   useEffect(() => {
-    if (!open || sliding) return;
-    const frame = requestAnimationFrame(() => {
-      const reasoningGroup = document.querySelector<HTMLElement>('.acpmux-effort-menu [role="group"]');
+    if (!open || sliding || parked) return;
+    const doc = typeof document === "undefined" ? undefined : document;
+    let frame: number | undefined;
+    let done = false;
+    const focusSelected = () => {
+      frame = undefined;
+      if (done) return;
+      done = true;
+      const reasoningGroup = doc?.querySelector<HTMLElement>('.acpmux-effort-menu [role="group"]');
       const selectedReasoning =
         reasoningGroup?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]') ??
         reasoningGroup?.querySelector<HTMLElement>('[role="menuitemradio"]');
       selectedReasoning?.focus({ preventScroll: true });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [open, sliding]);
+    };
+    const arm = () => {
+      if (done || frame !== undefined || isPageHidden(doc)) return;
+      frame = requestAnimationFrame(focusSelected);
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (done) return;
+      if (hidden) {
+        if (frame !== undefined) {
+          cancelAnimationFrame(frame);
+          frame = undefined;
+        }
+      } else {
+        arm();
+      }
+    }, doc);
+    arm();
+    return () => {
+      done = true;
+      stopVisibility();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }, [open, sliding, parked]);
   const levelRow = (choice: Choice) =>
     row(defaulted && choice.id === selectedVisible?.id ? { ...choice, hint: t("picker.default") } : choice);
   // One line per row, as a native menu: the label, a hint, and a short note (Ultracode) in secondary

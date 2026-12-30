@@ -32,9 +32,12 @@ ${PIERRE_BLOCK_CSS}`;
 
 /// Pierre's options for an edit placed in its file (numbered) and for a bare fragment; `wrap` wraps
 /// long lines (a hanging indent, `PIERRE_BLOCK_CSS`) instead of scrolling them sideways.
+const DIFF_THEME = { dark: AGENT_DIFF_THEME, light: AGENT_DIFF_THEME_LIGHT } as const;
+const THEME_ATTRS: readonly string[] = ["data-theme"];
+
 function diffOptions(numbered: boolean, themeType: "light" | "dark", wrap: boolean) {
   return {
-    theme: { dark: AGENT_DIFF_THEME, light: AGENT_DIFF_THEME_LIGHT },
+    theme: DIFF_THEME,
     themeType,
     diffStyle: "unified" as const,
     diffIndicators: "bars" as const,
@@ -57,7 +60,7 @@ export function EditDiffHunks({ file, patches, wrap }: { file: TurnFile; patches
   registerAgentDiffTheme();
   // The pane's theme can switch while the card is open; syntax colors follow it.
   const [themeType, setThemeType] = useState(paneThemeType);
-  useEffect(() => observeRootAttributes(document, ["data-theme"], () => setThemeType(paneThemeType())), []);
+  useEffect(() => observeRootAttributes(document, THEME_ATTRS, () => setThemeType(paneThemeType())), []);
   const options = useMemo(
     () => ({ numbered: diffOptions(true, themeType, wrap), fragment: diffOptions(false, themeType, wrap) }),
     [themeType, wrap],
@@ -65,19 +68,22 @@ export function EditDiffHunks({ file, patches, wrap }: { file: TurnFile; patches
   // A tool call's update (its status, say) rebuilds the file; compared by text, an unchanged
   // edit keeps its parsed diff and does not paint again.
   const patchText = patches.join("\0");
-  const highlighted = isHighlighted(getFiletypeFromFileName(file.displayPath));
-  const language = highlighted ? getFiletypeFromFileName(file.displayPath) : "text";
+  const detectedType = getFiletypeFromFileName(file.displayPath);
+  const highlighted = isHighlighted(detectedType);
+  const language = highlighted ? detectedType : "text";
   const workerPool = paneHighlightPool("none", language);
-  const diffs = useMemo(
-    () =>
-      patchText.split("\0").map((patch) => {
-        // Keyed by its patch text and language, so a card built again (scrolled back into view) draws its
-        // highlight from the pool's cache, not plain lines until the worker answers (codeCacheKey.ts).
-        const parsed = { ...getSingularPatch(patch), cacheKey: `diff:${codeCacheKey(patch, language)}` };
-        return highlighted ? parsed : setLanguageOverride(parsed, "text");
-      }),
-    [patchText, highlighted, language],
-  );
+  const diffs = useMemo(() => {
+    const rawPatches = patchText.split("\0");
+    const out: ReturnType<typeof setLanguageOverride>[] = [];
+    for (let i = 0; i < rawPatches.length; i += 1) {
+      const patch = rawPatches[i]!;
+      // Keyed by its patch text and language, so a card built again (scrolled back into view) draws its
+      // highlight from the pool's cache, not plain lines until the worker answers (codeCacheKey.ts).
+      const parsed = { ...getSingularPatch(patch), cacheKey: `diff:${codeCacheKey(patch, language)}` };
+      out.push(highlighted ? parsed : setLanguageOverride(parsed, "text"));
+    }
+    return out;
+  }, [patchText, highlighted, language]);
   return file.edits.map((edit, index) =>
     edit.hunks.length ? (
       <WorkerPoolContext.Provider key={edit.toolId + index} value={workerPool}>

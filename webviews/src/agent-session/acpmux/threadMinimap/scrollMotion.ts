@@ -2,7 +2,10 @@
 // smooth scroll cannot take a curve), the landing highlight on a prompt's bubble, and the Reduce
 // Motion check both use. One scroll runs per scroller; the reader's own wheel, touch, pointer or key
 // ends it where it is.
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { bezierAt, type CubicBezier } from "../../../ui/cubicBezier";
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { motionToken } from "../../../ui/motion/motionTokens";
 import { HIGHLIGHT_EASING, HIGHLIGHT_MS } from "./model";
 import { railOwnsWheel } from "./railWheel";
@@ -34,9 +37,9 @@ const activeWheelRides = new WeakMap<HTMLElement, ActiveWheelRide>();
 type ScrollerHeightState = {
   height: number;
   ends: Set<() => void>;
+  stop: () => void;
 };
 
-const heightObservers = new WeakMap<object, ResizeObserver>();
 const observedHeights = new WeakMap<Element, ScrollerHeightState>();
 
 function isDomElement(node: HTMLElement): boolean {
@@ -45,48 +48,39 @@ function isDomElement(node: HTMLElement): boolean {
   return typeof Element_ === "function" && node instanceof Element_;
 }
 
-function observerFor(view: Window & typeof globalThis): ResizeObserver | undefined {
-  if (typeof view.ResizeObserver !== "function") return undefined;
-  let observer = heightObservers.get(view);
-  if (observer) return observer;
-  observer = new view.ResizeObserver((entries) => {
-    for (const entry of entries) {
-      const state = observedHeights.get(entry.target);
-      if (!state) continue;
-      const box = entry.borderBoxSize?.[0];
-      const nextHeight = box ? box.blockSize : entry.contentRect.height;
-      state.height = nextHeight;
-      const ride = activeWheelRides.get(entry.target as HTMLElement);
-      if (ride) ride.scroll.max = undefined;
-      if (nextHeight <= 0 && state.ends.size > 0) {
-        for (const end of Array.from(state.ends)) end();
-      }
-    }
-  });
-  heightObservers.set(view, observer);
-  return observer;
-}
-
 function trackScrollerHeight(
   node: HTMLElement,
   onCollapse: () => void,
 ): { state: ScrollerHeightState; release(): void } | undefined {
   if (!isDomElement(node)) return undefined;
   const view = node.ownerDocument?.defaultView as (Window & typeof globalThis) | null;
-  if (!view) return undefined;
-  const observer = observerFor(view);
-  if (!observer) return undefined;
+  if (!view || typeof view.ResizeObserver !== "function") return undefined;
   let state = observedHeights.get(node);
   if (!state) {
-    state = { height: node.clientHeight, ends: new Set() };
-    observedHeights.set(node, state);
-    observer.observe(node);
+    const created: ScrollerHeightState = { height: node.clientHeight, ends: new Set(), stop: () => {} };
+    observedHeights.set(node, created);
+    created.stop = observeElementResize(node, (entry) => {
+      if (!entry) return;
+      const box = entry.borderBoxSize?.[0];
+      const nextHeight = box ? box.blockSize : entry.contentRect.height;
+      created.height = nextHeight;
+      const ride = activeWheelRides.get(node);
+      if (ride) ride.scroll.max = undefined;
+      if (nextHeight <= 0 && created.ends.size > 0) {
+        for (const end of Array.from(created.ends)) end();
+      }
+    });
+    state = created;
   }
   state.ends.add(onCollapse);
   return {
     state,
     release: () => {
       state.ends.delete(onCollapse);
+      if (state.ends.size === 0 && observedHeights.get(node) === state) {
+        observedHeights.delete(node);
+        state.stop();
+      }
     },
   };
 }
@@ -119,7 +113,7 @@ export const MAX_FRAME_STEP_MS = 1000 / 30;
 /// Reduce Motion: the system's, or the app's (its motion tokens are 0 when Reduce Motion is on or
 /// ui.animationSpeed is off; AgentPaneTheme.motion).
 export function reducedMotion(): boolean {
-  if (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return true;
+  if (prefersReducedMotion()) return true;
   try {
     const root = document.documentElement;
     if (!root) return false;
@@ -312,15 +306,13 @@ function runScroll(
   let frame = 0;
   let active = true;
   let unsubscribeIntent: (() => void) | undefined;
+  let stopVisibility: (() => void) | undefined;
   let heightTrack: { state: ScrollerHeightState; release(): void } | undefined;
-  const hidden = () => {
-    if (doc.hidden) end();
-  };
   const cleanup = () => {
     active = false;
     cancelAnimationFrame(frame);
     for (const name of inputs) owner.removeEventListener(name, end, wheel);
-    if (wheel) doc.removeEventListener("visibilitychange", hidden);
+    stopVisibility?.();
     heightTrack?.release();
     unsubscribeIntent?.();
     if (running.get(node) === end) running.delete(node);
@@ -358,7 +350,8 @@ function runScroll(
   const step = (now: number) => {
     if (
       wheel &&
-      (doc.hidden || (heightTrack ? !node.isConnected || heightTrack.state.height <= 0 : node.clientHeight === 0))
+      (isPageHidden(doc) ||
+        (heightTrack ? !node.isConnected || heightTrack.state.height <= 0 : node.clientHeight === 0))
     ) {
       end();
       return;
@@ -380,7 +373,9 @@ function runScroll(
   };
   for (const name of inputs) owner.addEventListener(name, end, { capture: wheel, passive: true });
   if (wheel) {
-    doc.addEventListener("visibilitychange", hidden);
+    stopVisibility = onPageVisibilityChange((isHidden) => {
+      if (isHidden) end();
+    }, doc);
     activeWheelRides.set(node, wheelHandle);
   }
   running.set(node, end);

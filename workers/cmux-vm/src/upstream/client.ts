@@ -46,6 +46,8 @@ export class UpstreamError extends Data.TaggedError("UpstreamError")<{
   readonly status: number | null;
   /** A bounded, internal classification of a provider response. Never contains provider text. */
   readonly kind?: "capacity_overloaded";
+  /** The provider's own `code` of a failed delete (live-http.ts failureCode): one of its fixed words, never text or an id. */
+  readonly code?: string;
   /**
    * A create the provider create queue refused (limits/create-admission.ts): its estimated wait for a slot and how many
    * creates are ahead of it, for the 503 to carry ("starting, N ahead"). Counts only.

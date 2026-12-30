@@ -479,7 +479,7 @@ pub(super) fn acpmux_request(
                 CallFailure::local(FailureKind::NotRun, "acpmux.unavailable", error.to_string())
             },
         )?;
-        let result = runtime.block_on(async {
+        let result = crate::block_on::run(&runtime, async {
             let client = acpmux::deliver::connect().await.map_err(|error| {
                 RequestError::Transport { message: error.to_string(), sent: false }
             })?;

@@ -1,4 +1,6 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useInsertionEffect, useRef } from "react";
+import { getMediaQuery, REDUCED_MOTION_QUERY } from "../../../ui/mediaQuery";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { entranceAllowed } from "../../shared/pageReveal";
 import { cssTimeMs, FOLD_DROP_MS, foldMotion } from "../conversation/fold";
 
@@ -21,7 +23,17 @@ export function motionAllowed(node: Element): boolean {
 function animationMs(node: HTMLElement): number {
   const style = node.ownerDocument.defaultView?.getComputedStyle(node);
   if (!style || !style.animationName || style.animationName === "none") return 0;
-  return Math.max(0, ...style.animationDuration.split(",").map((part) => cssTimeMs(part) ?? 0));
+  const raw = style.animationDuration;
+  let longest = 0;
+  let start = 0;
+  while (start <= raw.length) {
+    const comma = raw.indexOf(",", start);
+    const ms = cssTimeMs(comma === -1 ? raw.slice(start) : raw.slice(start, comma)) ?? 0;
+    if (ms > longest) longest = ms;
+    if (comma === -1) break;
+    start = comma + 1;
+  }
+  return longest;
 }
 
 /// The copies still playing (each lives one exit, the settle, or until settled), so a card that
@@ -47,11 +59,14 @@ export function playTrayExit(card: HTMLElement): void {
   if (rect.height <= 0 || box.height <= 0) return;
   settleTrayExit(host);
   const ghost = card.cloneNode(true) as HTMLElement;
-  for (const node of [ghost, ...ghost.querySelectorAll<HTMLElement>("[id], [tabindex], [aria-controls]")]) {
+  const stripAttrs = (node: HTMLElement) => {
     node.removeAttribute("id");
     node.removeAttribute("tabindex");
     node.removeAttribute("aria-controls");
-  }
+  };
+  stripAttrs(ghost);
+  const flagged = ghost.querySelectorAll<HTMLElement>("[id], [tabindex], [aria-controls]");
+  for (let i = 0; i < flagged.length; i += 1) stripAttrs(flagged[i]!);
   // A card still entering leaves from where it is drawn, not from its end: the copy takes its drawn
   // opacity and transform, over its laid-out box (its offsets, which no transform moves), so the
   // transform is applied once.
@@ -113,15 +128,20 @@ export function playTrayExit(card: HTMLElement): void {
   card.after(ghost);
   // A clone keeps no scroll offsets: the copy's scrolled parts (the list, a command's output) are put
   // back where the card had them, before the frame paints. Only the scrolled ones, a handful.
-  const scrolled = [card, ...card.querySelectorAll<HTMLElement>("*")];
-  const copied = [ghost, ...ghost.querySelectorAll<HTMLElement>("*")];
-  scrolled.forEach((node, index) => {
-    if (node.scrollTop === 0 && node.scrollLeft === 0) return;
-    const copy = copied[index];
-    if (!copy) return;
+  if (card.scrollTop !== 0 || card.scrollLeft !== 0) {
+    ghost.scrollTop = card.scrollTop;
+    ghost.scrollLeft = card.scrollLeft;
+  }
+  const cardNodes = card.querySelectorAll<HTMLElement>("*");
+  const ghostNodes = ghost.querySelectorAll<HTMLElement>("*");
+  for (let i = 0; i < cardNodes.length; i += 1) {
+    const node = cardNodes[i]!;
+    if (node.scrollTop === 0 && node.scrollLeft === 0) continue;
+    const copy = ghostNodes[i];
+    if (!copy) continue;
     copy.scrollTop = node.scrollTop;
     copy.scrollLeft = node.scrollLeft;
-  });
+  }
   // A tray that only moved within this host (another placement mounts it in the same commit) did not
   // leave: its copy goes before the frame paints. Only this host counts: another chat's tray, shown
   // or hidden, never cancels this exit.
@@ -133,8 +153,11 @@ export function playTrayExit(card: HTMLElement): void {
     ghost.remove();
     return;
   }
+  let cancelFirstFrames: (() => void) | undefined;
   const done = () => {
     clearTimeout(timer);
+    cancelFirstFrames?.();
+    cancelFirstFrames = undefined;
     ghost.removeEventListener("animationend", ended);
     ghost.removeEventListener("animationcancel", ended);
     ghost.remove();
@@ -148,7 +171,7 @@ export function playTrayExit(card: HTMLElement): void {
   let timer = setTimeout(done, ms + 50);
   leaving.set(ghost, { host, done });
   // A restart on the first frames (below) moves the end: the fallback moves with it.
-  startOnFirstFrames(ghost, view, ms, () => {
+  cancelFirstFrames = startOnFirstFrames(ghost, view, ms, () => {
     clearTimeout(timer);
     timer = setTimeout(done, ms + 50);
   });
@@ -173,8 +196,9 @@ function startOnFirstFrames(
   view: Window | null | undefined,
   ms: number,
   restarted: () => void,
-): void {
-  if (!view?.requestAnimationFrame || typeof ghost.getAnimations !== "function") return;
+): (() => void) | undefined {
+  const doc = ghost.ownerDocument;
+  if (!view?.requestAnimationFrame || typeof ghost.getAnimations !== "function" || isPageHidden(doc)) return undefined;
   /// Holds the copy's clock to `to` ms where it has run past that.
   const hold = (to: number) => {
     let moved = false;
@@ -187,14 +211,46 @@ function startOnFirstFrames(
     if (moved) restarted();
   };
   /// How far the copy's fold has played, in ms (0 while it is still pending).
-  const played = () =>
-    Math.max(0, ...ghost.getAnimations().map((animation) => Number(animation.currentTime ?? 0) || 0));
+  const played = () => {
+    let max = 0;
+    const animations = ghost.getAnimations();
+    for (let i = 0; i < animations.length; i += 1) {
+      const t = Number(animations[i]!.currentTime ?? 0) || 0;
+      if (t > max) max = t;
+    }
+    return max;
+  };
   let last: number | undefined;
   /// The clock of the last frame the page painted (0 before the first: the copy at its full height).
   let painted = 0;
   let restarts = 0;
+  let frameId: number | undefined;
+  let stopped = false;
+  const cancelFrame = () => {
+    if (frameId !== undefined) {
+      view.cancelAnimationFrame?.(frameId);
+      frameId = undefined;
+    }
+  };
+  let stopVisibility: (() => void) | undefined;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    cancelFrame();
+    stopVisibility?.();
+    stopVisibility = undefined;
+  };
+  if (doc && typeof doc.addEventListener === "function") {
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) stop();
+    }, doc);
+  }
   const step = (now: number) => {
-    if (!leaving.has(ghost)) return;
+    frameId = undefined;
+    if (stopped || !leaving.has(ghost) || isPageHidden(doc)) {
+      stop();
+      return;
+    }
     if (last === undefined) hold(painted + FRAME_MS);
     else if (now - last >= FOLD_DROP_MS) {
       hold(painted + FRAME_MS);
@@ -202,9 +258,11 @@ function startOnFirstFrames(
     }
     last = now;
     painted = played();
-    if (restarts < RESTARTS && painted < ms / 2) view.requestAnimationFrame(step);
+    if (restarts < RESTARTS && painted < ms / 2) frameId = view.requestAnimationFrame(step);
+    else stop();
   };
-  view.requestAnimationFrame(step);
+  frameId = view.requestAnimationFrame(step);
+  return stop;
 }
 
 /// The most restarts after the first frame (`startOnFirstFrames`).
@@ -212,7 +270,7 @@ const RESTARTS = 2;
 
 /// Calls `reduced` when the system's Reduce Motion turns on; returns the stop (none without matchMedia).
 function watchReducedMotion(node: Element, reduced: () => void): () => void {
-  const query = node.ownerDocument.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)");
+  const query = getMediaQuery(REDUCED_MOTION_QUERY, node.ownerDocument.defaultView);
   if (!query || typeof query.addEventListener !== "function") return () => {};
   const changed = (event: MediaQueryListEvent) => {
     if (event.matches) reduced();
@@ -251,9 +309,11 @@ export function useTrayMotion(
   // Read at attach and detach, so a change of either never makes a new ref (which would detach and
   // reattach the card, playing its exit while it stays).
   const entersRef = useRef(enters);
-  entersRef.current = enters;
   const exitsRef = useRef(exits);
-  exitsRef.current = exits;
+  useInsertionEffect(() => {
+    entersRef.current = enters;
+    exitsRef.current = exits;
+  }, [enters, exits]);
   return useCallback(
     (node: HTMLElement | null) => {
       if (!node || !shown) return undefined;
@@ -297,7 +357,8 @@ export function useTrayMotion(
 
 /// Whether two texts differ only in their numbers ("9 subagents · 13 commands", "10 subagents · 14
 /// commands"): the tray header's counts ticking over.
+const DIGITS_RE = /\d+/g;
+
 export function sameWords(a: string, b: string): boolean {
-  const words = (text: string) => text.replace(/\d+/g, "#");
-  return words(a) === words(b);
+  return a.replace(DIGITS_RE, "#") === b.replace(DIGITS_RE, "#");
 }

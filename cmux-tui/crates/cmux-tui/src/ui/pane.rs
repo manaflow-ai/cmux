@@ -6,12 +6,14 @@
 //! pane's border is highlighted — this is also where flashing
 //! notifications will hook in later.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use cmux_tui_core::{AgentStatus, BrowserStatus, Rect, ShownProgramStatus, SurfaceKind};
 use ghostty_vt::{ProgramStatusState, RenderState};
 use ratatui::Frame;
+use ratatui::buffer::Cell;
 use ratatui::style::{Color, Modifier, Style};
 use unicode_width::UnicodeWidthStr;
 
@@ -44,13 +46,15 @@ fn border_style(app: &App, focused: bool) -> Style {
 /// The OSC 7501 mark after a tab's title: a working program's progress
 /// (`40%`, or `⋯` without one), `!` while it waits on the user, `✗` after it
 /// failed. A finished program shows nothing; its notification marks the tab.
-fn program_status_mark(status: ShownProgramStatus) -> Option<String> {
+fn program_status_mark(status: ShownProgramStatus) -> Option<Cow<'static, str>> {
     match status.state {
-        ProgramStatusState::Working => {
-            Some(status.progress.map_or_else(|| "⋯".to_owned(), |progress| format!("{progress}%")))
-        }
-        ProgramStatusState::Blocked => Some("!".to_owned()),
-        ProgramStatusState::Error => Some("✗".to_owned()),
+        ProgramStatusState::Working => Some(
+            status
+                .progress
+                .map_or(Cow::Borrowed("⋯"), |progress| Cow::Owned(format!("{progress}%"))),
+        ),
+        ProgramStatusState::Blocked => Some(Cow::Borrowed("!")),
+        ProgramStatusState::Error => Some(Cow::Borrowed("✗")),
         _ => None,
     }
 }
@@ -121,11 +125,22 @@ pub struct DrawCursors {
 pub fn draw_all(app: &mut App, frame: &mut Frame) -> DrawCursors {
     let active_pane = app.tree.active_screen().map(|screen| screen.active_pane);
     let panes_accept_focus = app.focus == FocusTarget::Pane;
-    let visible_surfaces: HashSet<_> = app.pane_areas.iter().map(|area| area.surface).collect();
-    app.rendered_terminal_bounds.retain(|surface, _| visible_surfaces.contains(surface));
-    app.rendered_kitty_graphics.retain(|surface, _| visible_surfaces.contains(surface));
-    app.rendered_terminal_pointer_semantics.retain(|surface, _| visible_surfaces.contains(surface));
-    app.rendered_pane_content_generations.retain(|surface, _| visible_surfaces.contains(surface));
+    if app.pane_areas.len() <= 16 {
+        let areas = &app.pane_areas;
+        app.rendered_terminal_bounds.retain(|s, _| areas.iter().any(|a| a.surface == *s));
+        app.rendered_kitty_graphics.retain(|s, _| areas.iter().any(|a| a.surface == *s));
+        app.rendered_terminal_pointer_semantics
+            .retain(|s, _| areas.iter().any(|a| a.surface == *s));
+        app.rendered_pane_content_generations.retain(|s, _| areas.iter().any(|a| a.surface == *s));
+    } else {
+        let visible_surfaces: HashSet<_> = app.pane_areas.iter().map(|area| area.surface).collect();
+        app.rendered_terminal_bounds.retain(|surface, _| visible_surfaces.contains(surface));
+        app.rendered_kitty_graphics.retain(|surface, _| visible_surfaces.contains(surface));
+        app.rendered_terminal_pointer_semantics
+            .retain(|surface, _| visible_surfaces.contains(surface));
+        app.rendered_pane_content_generations
+            .retain(|surface, _| visible_surfaces.contains(surface));
+    }
     let mut input_cursor = None;
     let mut terminal_cursor = None;
     let floating_start = (!app.docks.floating_panes.is_empty())
@@ -137,7 +152,7 @@ pub fn draw_all(app: &mut App, frame: &mut Frame) -> DrawCursors {
     // the entire vector on every frame. The copy also ends the borrow before
     // the drawing helpers mutate the app's render hit maps.
     for index in 0..app.pane_areas.len() {
-        let area = app.pane_areas[index];
+        let Some(&area) = app.pane_areas.get(index) else { break };
         if Some(index) == floating_start {
             // Floating docks draw over the stage: the stage's hits under
             // them must not win the first-match lookup.
@@ -258,8 +273,12 @@ fn tab_scroll_for_active(
         return scroll;
     }
 
-    let mut range_width: u64 =
-        widths[scroll..=active_tab].iter().map(|width| u64::from(*width)).sum();
+    let mut range_width: u64 = widths
+        .get(scroll..=active_tab)
+        .unwrap_or_default()
+        .iter()
+        .map(|width| u64::from(*width))
+        .sum();
     while scroll < active_tab {
         let left_arrow = if scroll > 0 { arrow_width } else { 0 };
         let available = inner_width
@@ -267,8 +286,9 @@ fn tab_scroll_for_active(
         if range_width <= u64::from(available) {
             break;
         }
-        range_width -= u64::from(widths[scroll]);
-        scroll += 1;
+        range_width =
+            range_width.saturating_sub(u64::from(widths.get(scroll).copied().unwrap_or(0)));
+        scroll = scroll.saturating_add(1);
     }
     scroll
 }
@@ -278,7 +298,7 @@ fn draw_tab_bar(app: &mut App, frame: &mut Frame, area: &PaneArea, focused: bool
     // A docked workspace's panes draw beside the active screen's.
     let Some(pane) = app.tree.pane(area.pane) else { return };
     let tab_cfg = app.config.tabs.clone();
-    let tabs: Vec<(String, Option<String>, Option<AgentStatus>)> = pane
+    let tabs: Vec<(String, Option<Cow<'static, str>>, Option<AgentStatus>)> = pane
         .tabs
         .iter()
         .enumerate()
@@ -295,7 +315,7 @@ fn draw_tab_bar(app: &mut App, frame: &mut Frame, area: &PaneArea, focused: bool
             // that waits on the user.
             let mark = t.program_status.and_then(program_status_mark);
             let mark = if t.attention.is_some() && mark.as_deref() != Some("!") {
-                Some(mark.map_or_else(|| "!".to_owned(), |mark| format!("{mark} !")))
+                Some(mark.map_or(Cow::Borrowed("!"), |mark| Cow::Owned(format!("{mark} !"))))
             } else {
                 mark
             };
@@ -446,27 +466,29 @@ fn draw_tab_bar(app: &mut App, frame: &mut Frame, area: &PaneArea, focused: bool
     }
     let mut overflow = false;
     for (i, label) in labels.iter().enumerate().skip(scroll) {
-        let w = widths[i];
+        let Some(&w) = widths.get(i) else { break };
         // Reserve room for the + button and a possible right arrow.
-        if x + w + plus_w + arrow_w > max_x {
+        if x.saturating_add(w).saturating_add(plus_w).saturating_add(arrow_w) > max_x {
             overflow = true;
             break;
         }
         let is_active = i == active_tab;
         let mut style = if is_active { active_style } else { base };
-        if pane.tabs.get(i).is_some_and(|tab| tab.attention.is_some()) {
-            style = style.fg(theme.notification_warning);
-        } else if let Some(notification) =
-            pane.tabs[i].notification.filter(|notification| notification.unread)
-        {
-            style = style.fg(notification_color(&theme, notification));
-        } else if let Some(color) =
-            pane.tabs[i].program_status.and_then(|status| program_status_color(&theme, status))
-        {
-            style = style.fg(color);
-        }
-        if tab_drag.is_some_and(|drag| pane.tabs[i].surface == drag.surface) {
-            style = style.add_modifier(Modifier::DIM);
+        if let Some(tab) = pane.tabs.get(i) {
+            if tab.attention.is_some() {
+                style = style.fg(theme.notification_warning);
+            } else if let Some(notification) =
+                tab.notification.filter(|notification| notification.unread)
+            {
+                style = style.fg(notification_color(&theme, notification));
+            } else if let Some(color) =
+                tab.program_status.and_then(|status| program_status_color(&theme, status))
+            {
+                style = style.fg(color);
+            }
+            if tab_drag.is_some_and(|drag| tab.surface == drag.surface) {
+                style = style.add_modifier(Modifier::DIM);
+            }
         }
         if let Some((cap_left, cap_right)) = chip_caps {
             // Caps take the chip's background as their foreground and float
@@ -581,10 +603,15 @@ fn draw_content(app: &mut App, frame: &mut Frame, area: &PaneArea, focused: bool
     };
     let theme = app.config.theme;
 
-    let rs = app
-        .render_states
-        .entry(area.surface)
-        .or_insert_with(|| RenderState::new().expect("render state alloc"));
+    let rs = match app.render_states.entry(area.surface) {
+        std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+        std::collections::hash_map::Entry::Vacant(entry) => {
+            let Ok(state) = RenderState::new() else {
+                return DrawCursors::default();
+            };
+            entry.insert(state)
+        }
+    };
     // A synchronized update draws as one frame (app/synchronized_output.rs).
     let synchronized = surface.synchronized_update();
     let Ok(render) =
@@ -621,18 +648,30 @@ fn draw_content(app: &mut App, frame: &mut Frame, area: &PaneArea, focused: bool
         );
     }
 
-    let cursor = super::terminal_grid::draw_render_frame_cropped(
-        frame,
-        rect,
-        source_x,
-        &render,
-        &theme,
-        &app.chrome,
-        |col, row| match &copy {
-            Some(copy) => copy.selected(col, row),
-            None => selection.is_some_and(|s| s.contains_viewport(col, row, selection_offset)),
-        },
-    );
+    let cursor = if copy.is_none() && selection.is_none() {
+        super::terminal_grid::draw_render_frame_cropped_optional_selection(
+            frame,
+            rect,
+            source_x,
+            &render,
+            &theme,
+            &app.chrome,
+            None::<&fn(u16, u16) -> bool>,
+        )
+    } else {
+        super::terminal_grid::draw_render_frame_cropped(
+            frame,
+            rect,
+            source_x,
+            &render,
+            &theme,
+            &app.chrome,
+            |col, row| match &copy {
+                Some(copy) => copy.selected(col, row),
+                None => selection.is_some_and(|s| s.contains_viewport(col, row, selection_offset)),
+            },
+        )
+    };
     let cursor = match &copy {
         Some(copy) => {
             let rows = render.frame.styled_rows();
@@ -645,11 +684,22 @@ fn draw_content(app: &mut App, frame: &mut Frame, area: &PaneArea, focused: bool
         let screen = frame.area();
         let max_x = rect.x.saturating_add(rect.width).min(screen.width);
         let max_y = rect.y.saturating_add(rect.height).min(screen.height);
-        let dim = Style::default().add_modifier(Modifier::DIM);
-        let buf = frame.buffer_mut();
-        for y in rect.y..max_y {
-            for x in rect.x..max_x {
-                buf[(x, y)].set_style(dim);
+        let row_len = usize::from(max_x.saturating_sub(rect.x));
+        if row_len > 0 && rect.x >= screen.x && rect.y >= screen.y {
+            let screen_w = usize::from(screen.width);
+            let x_off = usize::from(rect.x.saturating_sub(screen.x));
+            let buf = frame.buffer_mut();
+            for y in rect.y..max_y {
+                let row_start = usize::from(y.saturating_sub(screen.y))
+                    .saturating_mul(screen_w)
+                    .saturating_add(x_off);
+                if let Some(slice) =
+                    buf.content.get_mut(row_start..row_start.saturating_add(row_len))
+                {
+                    for cell in slice {
+                        cell.modifier.insert(Modifier::DIM);
+                    }
+                }
             }
         }
     }
@@ -666,10 +716,20 @@ fn draw_browser_content(
     let screen = frame.area();
     let max_cols = rect.width.min(screen.width.saturating_sub(rect.x));
     let max_rows = rect.height.min(screen.height.saturating_sub(rect.y));
-    let buf = frame.buffer_mut();
-    for row in 0..max_rows {
-        for col in 0..max_cols {
-            buf[(rect.x + col, rect.y + row)].set_symbol(" ").set_style(Style::default());
+    let row_len = usize::from(max_cols);
+    if row_len > 0 && rect.x >= screen.x && rect.y >= screen.y {
+        let screen_w = usize::from(screen.width);
+        let x_off = usize::from(rect.x.saturating_sub(screen.x));
+        let buf = frame.buffer_mut();
+        for row in 0..max_rows {
+            let row_start = usize::from(rect.y.saturating_add(row).saturating_sub(screen.y))
+                .saturating_mul(screen_w)
+                .saturating_add(x_off);
+            if let Some(slice) = buf.content.get_mut(row_start..row_start.saturating_add(row_len)) {
+                for cell in slice {
+                    *cell = Cell::EMPTY;
+                }
+            }
         }
     }
 
@@ -774,60 +834,71 @@ fn push_resize_hits(app: &mut App, area: &PaneArea) {
         return;
     }
     let (x0, y0) = (rect.x, rect.y);
-    let (x1, y1) = (rect.x + rect.width - 1, rect.y + rect.height - 1);
+    let (x1, y1) = (
+        rect.x.saturating_add(rect.width.saturating_sub(1)),
+        rect.y.saturating_add(rect.height.saturating_sub(1)),
+    );
     let pane = area.pane;
     let cell = |x, y, horizontal, vertical| {
         (Rect { x, y, width: 1, height: 1 }, Hit::PaneResize { horizontal, vertical })
     };
-    let mut hits = vec![
-        cell(
-            x0,
-            y0,
-            area.has_left_edge().then_some((pane, PaneEdge::Left)),
-            Some((pane, PaneEdge::Top)),
-        ),
-        cell(
-            x1,
-            y0,
-            area.has_right_edge().then_some((pane, PaneEdge::Right)),
-            Some((pane, PaneEdge::Top)),
-        ),
-        cell(
-            x0,
-            y1,
-            area.has_left_edge().then_some((pane, PaneEdge::Left)),
-            Some((pane, PaneEdge::Bottom)),
-        ),
-        cell(
-            x1,
-            y1,
-            area.has_right_edge().then_some((pane, PaneEdge::Right)),
-            Some((pane, PaneEdge::Bottom)),
-        ),
-    ];
+    app.hits.reserve(8);
+    app.hits.push(cell(
+        x0,
+        y0,
+        area.has_left_edge().then_some((pane, PaneEdge::Left)),
+        Some((pane, PaneEdge::Top)),
+    ));
+    app.hits.push(cell(
+        x1,
+        y0,
+        area.has_right_edge().then_some((pane, PaneEdge::Right)),
+        Some((pane, PaneEdge::Top)),
+    ));
+    app.hits.push(cell(
+        x0,
+        y1,
+        area.has_left_edge().then_some((pane, PaneEdge::Left)),
+        Some((pane, PaneEdge::Bottom)),
+    ));
+    app.hits.push(cell(
+        x1,
+        y1,
+        area.has_right_edge().then_some((pane, PaneEdge::Right)),
+        Some((pane, PaneEdge::Bottom)),
+    ));
     if area.has_left_edge() && rect.height > 2 {
-        hits.push((
-            Rect { x: x0, y: y0 + 1, width: 1, height: rect.height - 2 },
+        app.hits.push((
+            Rect {
+                x: x0,
+                y: y0.saturating_add(1),
+                width: 1,
+                height: rect.height.saturating_sub(2),
+            },
             Hit::PaneResize { horizontal: Some((pane, PaneEdge::Left)), vertical: None },
         ));
     }
     if area.has_right_edge() && rect.height > 2 {
-        hits.push((
-            Rect { x: x1, y: y0 + 1, width: 1, height: rect.height - 2 },
+        app.hits.push((
+            Rect {
+                x: x1,
+                y: y0.saturating_add(1),
+                width: 1,
+                height: rect.height.saturating_sub(2),
+            },
             Hit::PaneResize { horizontal: Some((pane, PaneEdge::Right)), vertical: None },
         ));
     }
     if rect.width > 2 {
-        hits.push((
-            Rect { x: x0 + 1, y: y0, width: rect.width - 2, height: 1 },
+        app.hits.push((
+            Rect { x: x0.saturating_add(1), y: y0, width: rect.width.saturating_sub(2), height: 1 },
             Hit::PaneResize { horizontal: None, vertical: Some((pane, PaneEdge::Top)) },
         ));
-        hits.push((
-            Rect { x: x0 + 1, y: y1, width: rect.width - 2, height: 1 },
+        app.hits.push((
+            Rect { x: x0.saturating_add(1), y: y1, width: rect.width.saturating_sub(2), height: 1 },
             Hit::PaneResize { horizontal: None, vertical: Some((pane, PaneEdge::Bottom)) },
         ));
     }
-    app.hits.extend(hits);
 }
 
 #[cfg(test)]

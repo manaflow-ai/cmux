@@ -28,15 +28,20 @@ Two commands:
 import argparse
 import glob
 import hashlib
+import http.client
 import http.server
 import json
 import math
 import os
+import socket
 import socketserver
 import sys
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
+
+_STDLIB_URLOPEN = urllib.request.urlopen
 
 REDACT = {"authorization", "x-api-key", "cookie", "proxy-authorization"}
 CANNED = "noted"
@@ -137,8 +142,14 @@ def proxy(out):
 
 def requests(out):
     seen = set()
-    for p in sorted(glob.glob(os.path.join(out, "*.req.json"))):
-        raw = open(p, "rb").read()
+    try:
+        with os.scandir(out) as it:
+            paths = sorted(e.path for e in it if e.name.endswith(".req.json"))
+    except OSError:
+        paths = []
+    for p in paths:
+        with open(p, "rb") as fh:
+            raw = fh.read()
         head, _, body = raw.partition(b"\n")
         head = json.loads(head)
         if head["method"] != "POST" or not head["path"].split("?", 1)[0].endswith("/v1/messages"):
@@ -185,7 +196,114 @@ def estimate(payload):
     return math.ceil(len(json.dumps(p).encode()) / ESTIMATE_BYTES_PER_TOKEN)
 
 
+def _has_proxy_env():
+    for k in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        if os.environ.get(k):
+            return True
+    return False
+
+
+def _tune_socket(conn):
+    sock = getattr(conn, "sock", None)
+    if sock is None:
+        return
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
+    if hasattr(socket, "TCP_QUICKACK"):
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_QUICKACK, 1)
+        except OSError:
+            pass
+
+
+class _KeepAliveClient:
+    def __init__(self, base_url, timeout):
+        parsed = urllib.parse.urlsplit(base_url.rstrip("/"))
+        self.scheme = parsed.scheme.lower()
+        self.host = parsed.hostname or ""
+        self.port = parsed.port
+        self.base_path = parsed.path.rstrip("/")
+        self.timeout = timeout
+        self._conn = None
+
+    def _connect(self):
+        if self._conn is None:
+            if self.scheme == "https":
+                self._conn = http.client.HTTPSConnection(self.host, self.port, timeout=self.timeout)
+            else:
+                self._conn = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
+            self._conn.connect()
+            _tune_socket(self._conn)
+        return self._conn
+
+    def post_json(self, suffix, data, headers):
+        target = f"{self.base_path}{suffix}"
+        full_url = f"{self.scheme}://{self.host}{':%d' % self.port if self.port else ''}{target}"
+        req_headers = dict(headers)
+        req_headers.setdefault("Connection", "keep-alive")
+        for attempt in range(2):
+            conn = self._connect()
+            try:
+                conn.request("POST", target, body=data, headers=req_headers)
+                resp = conn.getresponse()
+                _tune_socket(conn)
+                raw = resp.read()
+                status, reason, hdrs = resp.status, resp.reason, resp.headers
+                if resp.will_close:
+                    self.close()
+                if status >= 400:
+                    raise urllib.error.HTTPError(full_url, status, reason, hdrs, _BytesFP(raw))
+                return json.loads(raw)
+            except (http.client.RemoteDisconnected, http.client.BadStatusLine, ConnectionResetError, BrokenPipeError):
+                self.close()
+                if attempt == 0:
+                    continue
+                raise
+
+    def close(self):
+        conn = getattr(self, "_conn", None)
+        self._conn = None
+        if conn is not None:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+
+class _BytesFP:
+    def __init__(self, raw):
+        self._raw = raw
+        self._pos = 0
+
+    def read(self, n=-1):
+        if n is None or n < 0:
+            out = self._raw[self._pos:]
+            self._pos = len(self._raw)
+            return out
+        out = self._raw[self._pos:self._pos + n]
+        self._pos += len(out)
+        return out
+
+    def close(self):
+        pass
+
+
 def count(out, url, limit, timeout=120):
+    rows = []
+    use_ka = (urllib.request.urlopen is _STDLIB_URLOPEN
+              and not _has_proxy_env()
+              and url.lower().startswith(("http://", "https://")))
+    ka = _KeepAliveClient(url, timeout) if use_ka else None
+    try:
+        return _count_loop(out, url, limit, timeout, ka)
+    finally:
+        if ka is not None:
+            ka.close()
+
+
+def _count_loop(out, url, limit, timeout, ka):
     rows = []
     for name, head, body in requests(out):
         req = json.loads(body)
@@ -198,12 +316,16 @@ def count(out, url, limit, timeout=120):
         # The recorded request is Claude Code's; SR2 admits only its user agent.
         if hdrs.get("user-agent"):
             send["user-agent"] = hdrs["user-agent"]
-        r = urllib.request.Request(url.rstrip("/") + "/v1/messages/count_tokens", data=json.dumps(payload).encode(),
-                                   headers=send, method="POST")
+        data = json.dumps(payload).encode()
         source = "count_tokens"
         try:
-            with urllib.request.urlopen(r, timeout=timeout) as resp:
-                tokens = json.load(resp)["input_tokens"]
+            if ka is not None:
+                tokens = ka.post_json("/v1/messages/count_tokens", data, send)["input_tokens"]
+            else:
+                r = urllib.request.Request(url.rstrip("/") + "/v1/messages/count_tokens", data=data,
+                                           headers=send, method="POST")
+                with urllib.request.urlopen(r, timeout=timeout) as resp:
+                    tokens = json.load(resp)["input_tokens"]
         except urllib.error.HTTPError as e:
             tokens = estimate(payload)
             source = "estimate"

@@ -43,9 +43,10 @@ pub fn run_segment(root: &Path) -> String {
     format!("run-{hash:016x}")
 }
 
-/// The sign-in namespace `namespace` becomes under a state root whose segment is `run`.
-pub(crate) fn scoped_namespace(namespace: &str, run: &str) -> String {
-    format!("{namespace}-{run}")
+/// Appends the state root's `run` segment onto a sign-in namespace buffer.
+pub(crate) fn push_scoped_namespace(namespace: &mut String, run: &str) {
+    namespace.push('-');
+    namespace.push_str(run);
 }
 
 #[cfg(test)]

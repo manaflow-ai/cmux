@@ -1,5 +1,6 @@
 import CmuxEgress
 import Foundation
+import CmuxNextCompat
 
 /// The release push (Leo 2026-10-26: "if the nightly is post, I just want it. Just give it to me.
 /// Don't wait... there should be some sort of hook, so you can just do the thing."). The scheduled
@@ -193,7 +194,7 @@ nonisolated struct ReleasePushFrame: Decodable, Equatable {
     let build: Int64
 
     init?(_ text: String) {
-        guard let frame = try? JSONDecoder().decode(Self.self, from: Data(text.utf8)) else { return nil }
+        guard let frame = try? JSONCoders.decode(Self.self, from: Data(text.utf8)) else { return nil }
         self = frame
     }
 

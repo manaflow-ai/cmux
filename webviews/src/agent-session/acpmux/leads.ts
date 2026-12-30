@@ -5,6 +5,7 @@
 // chat that at least one live chat reports to. `acpmux ls --leads` derives the same
 // (crates/acpmux/src/cli/run/ls_leads.rs).
 import { type AcpmuxSessionEntry, normalizedSessionEntry } from "./sessionList";
+import { intl } from "../../ui/intl";
 
 export type Lead = {
   entry: AcpmuxSessionEntry;
@@ -33,9 +34,12 @@ export function leaders(sessions: Sessions): Lead[] {
 
 /** `leaders` worked out again, kept as its test's oracle. */
 export function leadersUncached(sessions: Sessions): Lead[] {
-  const entries = sessions.map((raw) => normalizedSessionEntry(raw)).filter(live);
+  const entries: AcpmuxSessionEntry[] = [];
   const reports = new Map<string, AcpmuxSessionEntry[]>();
-  for (const entry of entries) {
+  for (let i = 0; i < sessions.length; i += 1) {
+    const entry = normalizedSessionEntry(sessions[i]!);
+    if (!live(entry)) continue;
+    entries.push(entry);
     if (!entry.reportsTo || entry.reportsTo === entry.sessionId) continue;
     const at = key(entry.peer, entry.reportsTo);
     // In place: a copy per report was the square of a lead's fan-out (180 at Leo's scale).
@@ -43,15 +47,25 @@ export function leadersUncached(sessions: Sessions): Lead[] {
     if (list) list.push(entry);
     else reports.set(at, [entry]);
   }
+  if (reports.size === 0) return [];
   const seen = new Set<string>();
-  const out: Lead[] = [];
-  for (const entry of entries) {
+  const ranked: { lead: Lead; title: string }[] = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
     const at = key(entry.peer, entry.sessionId);
     const below = reports.get(at);
     if (!below || seen.has(at)) continue;
     seen.add(at);
-    out.push({ entry, reports: below });
+    ranked.push({
+      lead: { entry, reports: below },
+      title: entry.displayTitle ?? entry.name ?? entry.sessionId,
+    });
   }
-  const title = (lead: Lead) => lead.entry.displayTitle ?? lead.entry.name ?? lead.entry.sessionId;
-  return out.sort((a, b) => b.reports.length - a.reports.length || title(a).localeCompare(title(b)));
+  if (ranked.length > 1) {
+    const collator = intl.Collator();
+    ranked.sort((a, b) => b.lead.reports.length - a.lead.reports.length || collator.compare(a.title, b.title));
+  }
+  const out: Lead[] = [];
+  for (let i = 0; i < ranked.length; i += 1) out.push(ranked[i]!.lead);
+  return out;
 }

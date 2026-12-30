@@ -102,7 +102,16 @@ export class MenuWindow {
 
   /** The keys Base UI would take over the mounted items only. True when it took the key. */
   keyDown(event: KeyboardEvent<HTMLElement>): boolean {
-    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || this.total === 0) return false;
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent?.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      this.total === 0
+    )
+      return false;
     const scope = event.currentTarget;
     const on = (event.target as Element).closest?.(`[${ROW_ATTRIBUTE}]`);
     // A key before the last one's row has drawn moves on from that row.
@@ -110,15 +119,31 @@ export class MenuWindow {
     let target: number | undefined;
     switch (event.key) {
       case "ArrowDown":
+        if (event.shiftKey) {
+          (event as { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+          return false;
+        }
         target = from < 0 ? 0 : (from + 1) % this.total;
         break;
       case "ArrowUp":
+        if (event.shiftKey) {
+          (event as { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+          return false;
+        }
         target = from < 0 ? this.total - 1 : (from - 1 + this.total) % this.total;
         break;
       case "Home":
+        if (event.shiftKey) {
+          (event as { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+          return false;
+        }
         target = 0;
         break;
       case "End":
+        if (event.shiftKey) {
+          (event as { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+          return false;
+        }
         target = this.total - 1;
         break;
       default:
@@ -169,6 +194,16 @@ export class MenuWindow {
       if (!this.swallowSpaceUp) return;
       this.swallowSpaceUp = false;
     } else {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey
+      )
+        return;
       const scope = (event.target as Element | null)?.closest?.<HTMLElement>(".ui-popup");
       const on = (event.target as Element).closest?.(`[${ROW_ATTRIBUTE}]`);
       if (this.typed === "" || !scope || !on || !scope.contains(on)) return;

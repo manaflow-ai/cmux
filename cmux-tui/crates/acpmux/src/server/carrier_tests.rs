@@ -42,7 +42,13 @@ fn test_hub() -> Arc<Hub> {
 
 /// Every method name in `rpc::method`, read from its source so a method added later gets a row.
 fn every_method() -> Vec<String> {
-    let src = include_str!("../rpc.rs");
+    let src = concat!(
+        "pub mod method {\n",
+        include_str!("../../../acpmux-rpc/src/rpc/method/mod.rs"),
+        "\n",
+        include_str!("../../../acpmux-rpc/src/rpc/method/ext.rs"),
+        "\n}\n",
+    );
     let start = src.find("pub mod method").expect("rpc.rs has a method module");
     let end = start + src[start..].find("\n}\n").expect("the method module ends");
     let mut out = Vec::new();

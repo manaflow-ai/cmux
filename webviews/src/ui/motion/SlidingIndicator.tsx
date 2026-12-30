@@ -18,6 +18,7 @@
 // font load); it is disconnected on unmount. A size change during a slide is held until the slide
 // finishes, then re-placed with no motion, so the highlight never ends off its item.
 import { observeElementsResize } from "../sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../visibleInterval";
 import { type CSSProperties, type RefObject, useLayoutEffect, useRef } from "react";
 import { MOTION_EASE_OUT, MOTION_MS, MOTION_SPRING, MOTION_SPRING_STEP } from "../../motion/scale.generated";
 import { cx } from "../cx";
@@ -55,6 +56,17 @@ function drawnBox(mark: HTMLElement, rest: Box): Box {
   return { x: matrix.e, y: matrix.f, w: rest.w * matrix.a, h: rest.h * matrix.d };
 }
 
+function setMarkEmpty(element: HTMLElement): void {
+  element.dataset.empty = "";
+}
+
+function placeMarkBox(element: HTMLElement, target: Box, clearEmpty: boolean): void {
+  if (clearEmpty) delete element.dataset.empty;
+  element.style.width = `${target.w}px`;
+  element.style.height = `${target.h}px`;
+  element.style.transform = `translate(${target.x}px, ${target.y}px)`;
+}
+
 export type SlidingIndicatorOptions = {
   /** Changes whenever the selection does (the selected value). The highlight moves when it changes. */
   selected: unknown;
@@ -89,7 +101,7 @@ export function useSlidingIndicator(
       slide.current?.cancel();
       slide.current = null;
       rest.current = null;
-      element.dataset.empty = "";
+      setMarkEmpty(element);
       return;
     }
     const target = boxIn(parent, item);
@@ -100,10 +112,7 @@ export function useSlidingIndicator(
     slide.current?.cancel();
     slide.current = null;
     rest.current = target;
-    delete element.dataset.empty;
-    element.style.width = `${target.w}px`;
-    element.style.height = `${target.h}px`;
-    element.style.transform = `translate(${target.x}px, ${target.y}px)`;
+    placeMarkBox(element, target, true);
     if (!from || same(from, target) || travel === "none" || motionMode(element.ownerDocument) !== "full") return;
     const scaleX = target.w > 0 ? from.w / target.w : 1;
     const scaleY = target.h > 0 ? from.h / target.h : 1;
@@ -130,24 +139,46 @@ export function useSlidingIndicator(
     const element = mark.current;
     const parent = element?.parentElement;
     if (!parent || !element) return;
-    const place = () => {
+    const readTarget = (): Box | undefined => {
       const item = parent.querySelector<HTMLElement>(selector);
-      if (!item) return;
+      if (!item) return undefined;
       const target = boxIn(parent, item);
-      if (rest.current && same(rest.current, target)) return;
+      if (target.w <= 0 || target.h <= 0) return undefined;
+      if (rest.current && same(rest.current, target)) return undefined;
+      return target;
+    };
+    const applyBox = (target: Box) => {
       rest.current = target;
-      element.style.width = `${target.w}px`;
-      element.style.height = `${target.h}px`;
-      element.style.transform = `translate(${target.x}px, ${target.y}px)`;
+      placeMarkBox(element, target, false);
+    };
+    const place = () => {
+      const target = readTarget();
+      if (target) applyBox(target);
     };
     settle.current = place;
     // During a slide the box is read again when it finishes (onfinish calls settle).
     const targets: Element[] = [parent];
     for (const child of parent.children) if (child !== element) targets.push(child);
+    const doc = parent.ownerDocument;
+    let pending = false;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        if (!slide.current) place();
+      }
+    }, doc);
     const stopResize = observeElementsResize(targets, () => {
-      if (!slide.current) place();
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      if (slide.current) return;
+      const target = readTarget();
+      if (!target) return;
+      return () => applyBox(target);
     });
     return () => {
+      stopVisibility();
       stopResize();
       settle.current = null;
     };

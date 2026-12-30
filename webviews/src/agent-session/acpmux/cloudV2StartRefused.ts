@@ -46,24 +46,22 @@ function cloudV2RefusedFacts(start: CloudStartProgress, details: unknown): Cloud
   if (reason !== "repo_clone_failed") return next;
   const { home: _home, ...rest } = next;
   const repository = typeof repo === "string" ? repo.trim().slice(0, 160) : "";
-  const name = repository
-    .replace(/\/+$/, "")
-    .replace(/\.git$/, "")
-    .split(/[/:]/)
-    .pop();
-  return {
-    ...rest,
-    step: "folder",
-    hasRepository: true,
-    ...(repository ? { repository } : {}),
-    ...(name ? { folder: name } : {}),
-  };
+  const cleanRepo = repository.replace(TRAILING_SLASH_RE, "").replace(GIT_SUFFIX_RE, "");
+  const sep = Math.max(cleanRepo.lastIndexOf("/"), cleanRepo.lastIndexOf(":"));
+  const name = sep < 0 ? cleanRepo : cleanRepo.slice(sep + 1);
+  const out: typeof start = { ...rest, step: "folder", hasRepository: true };
+  if (repository) out.repository = repository;
+  if (name) out.folder = name;
+  return out;
 }
 
 /// Whether the failed card `start` draws in place of the chat shown: the chat is the Cloud v2 chat its start
 /// opened, and the bridge still says that refusal on it (it stands until the chat's next prompt). A v2 start opens
 /// its chat before Cloud answers, so the refused start's page has a session and rows; the card drew only over a
 /// chat with neither, and the refusal was the bridge's words in the transcript with no way on.
+const TRAILING_SLASH_RE = /\/+$/;
+const GIT_SUFFIX_RE = /\.git$/;
+
 export function cloudV2RefusalCarded(
   start: CloudStartProgress | undefined,
   summary: { harness?: string; cloudV2?: CloudV2Meta } | undefined,
@@ -90,13 +88,14 @@ export function cloudV2TurnRefusal(
   const refusal = isCloudV2Chat(summary) ? summary?.cloudV2?.refusal : undefined;
   if (!sessionId || !refusal || prompts < 2 || working) return undefined;
   const limit = cloudLimit(refusal.code, refusal.details);
-  return {
+  const card: CloudV2TurnRefusal = {
     key: `${sessionId}:${prompts}:${refusal.code}`,
     message: refusal.message ?? refusal.code,
     setUp: refusal.code === "cloud_setup_required",
-    ...(refusal.code === "cloud_inference_consent_needed" ? { consent: true as const } : {}),
-    ...(limit ? { limit } : {}),
   };
+  if (refusal.code === "cloud_inference_consent_needed") card.consent = true;
+  if (limit) card.limit = limit;
+  return card;
 }
 
 /// The key of a card made for a refusal that came after the start's own card went (App.tsx gives it to `begin`).

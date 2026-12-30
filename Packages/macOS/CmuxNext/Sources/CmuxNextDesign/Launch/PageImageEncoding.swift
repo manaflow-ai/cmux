@@ -19,11 +19,13 @@ nonisolated extension CGImage {
     /// Whether the frame shows anything through it: it has alpha (``keepsClearPixels``) and a 32 x 32 sample of it
     /// has a pixel that is not opaque. A renderer's capture has alpha whether or not it drew a background (a terminal
     /// on an opaque window draws one; on a see-through window it draws none, so most of its pixels are clear).
+    private nonisolated static let clearPixelDeviceRGBColorSpace = CGColorSpaceCreateDeviceRGB()
+
     package var showsClearPixels: Bool {
         guard keepsClearPixels else { return false }
         let side = 32
         guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
-                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                      space: Self.clearPixelDeviceRGBColorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
               let pixels = context.data?.bindMemory(to: UInt8.self, capacity: side * side * 4) else { return true }
         context.draw(self, in: CGRect(x: 0, y: 0, width: side, height: side))
         return stride(from: 3, to: side * side * 4, by: 4).contains { pixels[$0] < 255 }

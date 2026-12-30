@@ -53,7 +53,7 @@ final class SidebarBridge {
     /// Each row's content, observed per row: a status change patches one row, not the sidebar (rows lane). Its flushes
     /// run on the display frame (one commit with the scroll update); it keeps the rows of the window's other spaces.
     let rowFeed: SidebarRowFeed
-    let faceBuffers = SidebarFaceBatch() // the face rules' buffers its passes and band items reuse (`sections(faces:)`)
+    let faceBuffers = SidebarFaceBatch(); let hoverDispatcher = AgentPaneHoverDispatcher() // face rule buffers (`sections(faces:)`) and sidebar hover prefetch
 
     static func driveMenuItem(_ services: AppServices) -> (CmuxNextSidebar.WorkspaceID, SidebarDriveCommand, String) -> NSMenuItem? { // the agent's terminals from its tab's daemon
         SidebarDriveMenuItems(registry: services.registry) { [weak services] tab in services?.machines.daemons.lazy.compactMap { $0.store.tab(id: tab.rawValue) }.first.map { [$0.terminalID?.rawValue, $0.terminalResourceID?.rawValue].compactMap(\.self) } ?? [] }.menuItem
@@ -63,9 +63,9 @@ final class SidebarBridge {
         self.services = services
         self.state = state
         let frames = FrameBatcher(owner: "SidebarRows", budgeted: .visible, on: services.mainWork) // yields to input/motion holds
-        rowFeed = SidebarRowFeed(schedule: { frames.scheduleFrame($0) }, keeps: { [weak services, weak state] id in state.map { services?.windows.registry.value.lists(id.rawValue, in: $0.id) == true } ?? false })
+        rowFeed = SidebarRowFeed(schedule: { frames.scheduleFrame($0) }, keeps: { [weak services, weak state] id in state.map { services?.windows.registry.value.lists(id.rawValue, in: $0.id) == true } ?? false }, minFlushInterval: .milliseconds(100))
         container = SidebarContainerView(model: model)
-        model.onIntent = { [weak self] intent in self?.handle(intent) }
+        model.onIntent = { [weak self] intent in self?.handle(intent) }; SidebarFill.shows(in: container.sidebarView) { [weak services] in services?.onboarding.classicRestoreProgress.fillsSidebar ?? false }
         model.chatMoveTargets = { [weak self] id in self.map { ChatMoveDrop(host: $0.services).targets(of: id) } ?? [] }
         // Link rows draw the favicon at their item's icon address, from this app's favicons.
         model.itemFavicon = { [weak services] in services?.favicons.image(for: $0, profile: .default).map { SidebarFavicon($0.cgImage) } }
@@ -87,16 +87,7 @@ final class SidebarBridge {
         container.sidebarView.onDragOutRemove = { [weak services] id in
             _ = services?.registry.perform("sidebar.item.removeEverywhere", invocation: ActionInvocation(target: ActionTargetRef(kind: .sidebarItem, id: id), origin: .user))
         }
-        container.sidebarView.onHoverTab = { [weak self] tab in // the row likely opened next: the agent chat on screen or the New Tab spare reads its chat ahead (HQ#5914), this Mac's chats only
-            guard let self, let window = self.state.flatMap({ self.services.windows.controller(for: $0.id) }) else { return }; window.prewarm.noteSidebarTab(tab?.rawValue) // a terminal's attach ahead
-            guard let shown = window.focusedPane?.stripModel.selectedID else { return }; let tabs = self.services.agentTabs
-            AgentPaneView.hoverReader(shown: tabs.existingView(shown.rawValue), spare: self.services.newTabSpares.spares.first)?.forwardHover(tab.flatMap { tabs.existingView($0.rawValue) == nil && tabs.daemonForTab($0.rawValue)?.isLocal == true ? tabs.session(of: $0.rawValue) : nil })
-        }
-        // The pages a row's click would show wake once the pointer rests on it (plans/cmux-next/hover-preload-DESIGN.md).
-        container.sidebarView.onHoverWorkspace = { [weak self] id in
-            guard let self, let window = self.state?.id else { return }
-            self.services.cache.hibernation?.noteWorkspaceHover(id?.rawValue, window: window); self.services.windows.controller(for: window)?.prewarm.noteRow(id?.rawValue) // and its view, terminals, chats
-        }
+        container.sidebarView.onHoverTab = { [weak self] in self?.noteHoverTab($0?.rawValue) }; container.sidebarView.onHoverWorkspace = { [weak self] in self?.noteHoverWorkspace($0) }
         container.sidebarView.resourceSource = services.resources
         container.sidebarView.hoverCards = services.hoverCards
         container.sidebarView.customization = services.sidebarCustomization
@@ -472,4 +463,12 @@ final class SidebarBridge {
     func restore(width: Double?, hidden: Bool) {
         container.restore(width: width.map { CGFloat($0) }, presentation: hidden ? .hidden : .shown)
     }
+
+    func noteHoverTab(_ tab: String?) { // the row likely opened next: agent chat prefetch (HQ#5914) + terminal attach + browser wake
+        guard let window = state.flatMap({ services.windows.controller(for: $0.id) }) else { return }; window.prewarm.noteSidebarTab(tab); services.cache.hibernation?.noteHover(tab)
+        let tabs = services.agentTabs, active = window.workspaceContent?.focusedPane?.stripModel.selectedID.flatMap { tabs.existingView($0.rawValue) }, onPage = state?.page != nil
+        hoverDispatcher.forward(tab.flatMap { tabs.existingView($0) == nil && tabs.daemonForTab($0)?.isLocal == true ? tabs.session(of: $0) : nil }, shown: onPage ? nil : active, spares: services.newTabSpares.spares, idle: { tabs.idlePage(where: $0) }, fallback: onPage ? active : nil)
+    }
+    func noteHoverWorkspace(_ id: WorkspaceID?) { guard let window = state?.id else { return }; services.cache.hibernation?.noteWorkspaceHover(id?.rawValue, window: window); services.windows.controller(for: window)?.prewarm.noteRow(id?.rawValue) }
+    func noteHoverTarget(_ target: ActionTargetRef?) { let ws = target.flatMap { t in t.kind == .workspace ? WorkspaceID(t.id) : (t.kind == .tab ? services.machines.daemons.lazy.compactMap { $0.store.workspace(holdingTab: t.id) }.first.map { WorkspaceID($0.id) } : nil) }; noteHoverWorkspace(ws); noteHoverTab(target.flatMap { $0.kind == .tab ? $0.id : nil } ?? ws.flatMap { model.workspace($0)?.focusedTab?.rawValue }) }
 }

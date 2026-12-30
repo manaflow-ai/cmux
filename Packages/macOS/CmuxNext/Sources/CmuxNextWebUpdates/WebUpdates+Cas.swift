@@ -1,5 +1,5 @@
-import CmuxNextDaemon
-import CmuxNextUpdater
+import CmuxNextCompat
+import CmuxNextWakeups
 import Foundation
 #if canImport(Network)
 import Network

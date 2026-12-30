@@ -26,6 +26,7 @@ import {
   hasDeliveredInitialResize,
   hasResizeObserver,
 } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { sliceWhole, sliceWholeEnd } from "../../../ui/wholeChars";
 import { type CoveredCandidates, useSeeThroughBlur } from "../../../ui/glass/seeThroughBlur";
 import { hostGlassCover } from "../chatUnderGlass";
@@ -249,7 +250,9 @@ export const PreviewCard = React.forwardRef<
   const self = useRef<HTMLDivElement | null>(null);
   /// Where the card goes, as of the last render: read by `place`, which a commit or a resize runs.
   const at = useRef({ x, center, viewportHeight, layer, side });
-  at.current = { x, center, viewportHeight, layer, side };
+  useLayoutEffect(() => {
+    at.current = { x, center, viewportHeight, layer, side };
+  });
   /// Where the card's row is: the rail's origin in the card's containing block (none without a
   /// layer). Reads only: the anchor and the layer, never the card's own size.
   ///
@@ -347,20 +350,32 @@ export const PreviewCard = React.forwardRef<
   const [open, setOpen] = useState(false);
   /// Whether the pointer is currently inside the preview card (`onPointerEnter`..`onPointerLeave`).
   const pointerInCard = useRef(false);
-  const openRow = useRef(row);
-  if (openRow.current !== row) {
-    openRow.current = row;
+  const [openRow, setOpenRow] = useState(row);
+  if (openRow !== row) {
+    setOpenRow(row);
     if (open) setOpen(false);
   }
   /// The content the card was last placed for: a card for another row centers again on its row.
   const placedFor = useRef<PlacedContent | null>(null);
   /// The one place a commit asked for, waiting: in the next frame's animation callbacks (before it
   /// paints) or right after it paints. 0 when none waits; a newer place or unmount clears it.
-  const placeLater = useRef<{ token: number; frame: number; beforePaint: boolean }>({
+  const placeLater = useRef<{
+    token: number;
+    frame: number;
+    timer: ReturnType<typeof setTimeout> | undefined;
+    beforePaint: boolean;
+  }>({
     token: 0,
     frame: 0,
+    timer: undefined,
     beforePaint: false,
   });
+  const cancelPlaceLater = useCallback(() => {
+    const waiting = placeLater.current;
+    if (waiting.frame !== 0) cancelAnimationFrame(waiting.frame);
+    if (waiting.timer !== undefined) clearTimeout(waiting.timer);
+    placeLater.current = { token: 0, frame: 0, timer: undefined, beforePaint: false };
+  }, []);
   const placeTokens = useRef(0);
   const placeSoon = useCallback(
     (beforePaint: boolean) => {
@@ -371,17 +386,26 @@ export const PreviewCard = React.forwardRef<
       }
       const waiting = placeLater.current;
       if (waiting.token !== 0 && (waiting.beforePaint || !beforePaint)) return;
-      if (waiting.token !== 0) cancelAnimationFrame(waiting.frame);
+      cancelPlaceLater();
       const token = ++placeTokens.current;
       const run = () => {
         if (placeLater.current.token !== token) return;
-        placeLater.current = { token: 0, frame: 0, beforePaint: false };
+        placeLater.current = { token: 0, frame: 0, timer: undefined, beforePaint: false };
         place();
       };
       placeLater.current = {
         token,
         beforePaint,
-        frame: requestAnimationFrame(beforePaint ? run : () => setTimeout(run, 0)),
+        timer: undefined,
+        frame: requestAnimationFrame(
+          beforePaint
+            ? run
+            : () => {
+                if (placeLater.current.token !== token) return;
+                placeLater.current.frame = 0;
+                placeLater.current.timer = setTimeout(run, 0);
+              },
+        ),
       };
     },
     [place],
@@ -431,8 +455,7 @@ export const PreviewCard = React.forwardRef<
         ? originAt.current
         : null;
     if (!opening && cachedOrigin && placedHeight.current >= 0) {
-      if (placeLater.current.token !== 0) cancelAnimationFrame(placeLater.current.frame);
-      placeLater.current = { token: 0, frame: 0, beforePaint: false };
+      cancelPlaceLater();
       move(node, cachedOrigin, placedHeight.current);
       return;
     }
@@ -444,17 +467,10 @@ export const PreviewCard = React.forwardRef<
       placeSoon(true);
       return;
     }
-    if (placeLater.current.token !== 0) cancelAnimationFrame(placeLater.current.frame);
-    placeLater.current = { token: 0, frame: 0, beforePaint: false };
+    cancelPlaceLater();
     place();
   });
-  useLayoutEffect(
-    () => () => {
-      if (placeLater.current.token !== 0) cancelAnimationFrame(placeLater.current.frame);
-      placeLater.current = { token: 0, frame: 0, beforePaint: false };
-    },
-    [],
-  );
+  useLayoutEffect(() => cancelPlaceLater, []);
   // After the card is placed, so the blur's first measure finds it where it draws.
   // Over the composer, which takes no filter, it keeps the page's glass (data-glass-keeps-underlay):
   // on the App's glass alone the composer's text would read crisp through it.
@@ -466,11 +482,21 @@ export const PreviewCard = React.forwardRef<
   useLayoutEffect(() => {
     const node = self.current;
     if (!node || !hasResizeObserver(node)) return;
+    const doc = (layer ?? node).ownerDocument;
     const rail = anchor.current?.parentElement;
     // Reuse the containing block already resolved during the placement layout effect above.
     const base = layer ? (originAt.current?.layer === layer ? originAt.current.base : layer) : null;
     const seen = new WeakSet<Element>();
+    let pendingHidden = isPageHidden(doc);
     const observer = createSharedResizeBatchObserver((entries) => {
+      if (isPageHidden(doc)) {
+        for (const entry of entries) {
+          if (entry.target !== node) seen.add(entry.target);
+        }
+        originAt.current = null;
+        pendingHidden = true;
+        return;
+      }
       let originChanged = false;
       let nextHeight: number | undefined;
       for (const entry of entries) {
@@ -490,11 +516,27 @@ export const PreviewCard = React.forwardRef<
         place(nextHeight);
       }
     });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (placeLater.current.token !== 0) {
+          cancelPlaceLater();
+          pendingHidden = true;
+        }
+        return;
+      }
+      if (!pendingHidden) return;
+      pendingHidden = false;
+      originAt.current = null;
+      placedHeight.current = -1;
+      place();
+    }, doc);
     observer.observe(node);
     if (!layer || !scroller) {
-      return () => observer.disconnect();
+      return () => {
+        stopVisibility();
+        observer.disconnect();
+      };
     }
-    const doc = layer.ownerDocument;
     for (const target of new Set([layer, scroller, rail, base])) {
       if (target instanceof Element && target !== node) {
         if (hasDeliveredInitialResize(target)) seen.add(target);
@@ -509,16 +551,18 @@ export const PreviewCard = React.forwardRef<
     };
     const resized = () => {
       originAt.current = null;
+      if (isPageHidden(doc)) pendingHidden = true;
     };
     doc.addEventListener("scroll", scrolled, { capture: true, passive: true });
-    doc.defaultView?.addEventListener("resize", resized);
+    doc.defaultView?.addEventListener("resize", resized, { passive: true });
     return () => {
+      stopVisibility();
       observer.disconnect();
       doc.removeEventListener("scroll", scrolled, { capture: true });
       doc.defaultView?.removeEventListener("resize", resized);
       originAt.current = null;
     };
-  }, [layer, scroller, place]);
+  }, [layer, scroller, place, cancelPlaceLater]);
   const promptCard = prompt !== undefined && !pending;
   const canOpen = promptCard && reply.length > 0;
   const openCard = () => {

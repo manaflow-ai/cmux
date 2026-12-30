@@ -75,9 +75,21 @@ def nightly_dmg(url, into):
     say("dmg", url)
     EVENTS["dmg"] = url
     path = into / "in.dmg"
-    request = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(request, timeout=600) as reply, open(path, "wb") as out:
-        shutil.copyfileobj(reply, out)
+
+    def _fetch(fetch_url: str, target: Path) -> None:
+        request = urllib.request.Request(fetch_url, headers={"User-Agent": UA})
+        with urllib.request.urlopen(request, timeout=600) as reply, open(target, "wb") as out:
+            shutil.copyfileobj(reply, out)
+
+    helper = HERE / "nightly_dmg_cache.py"
+    if helper.is_file():
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("nightly_dmg_cache", helper)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod.download_cached_dmg(url, path, fetch=_fetch, log_prefix="look-motion")
+    else:
+        _fetch(url, path)
     return path
 
 

@@ -20,6 +20,7 @@ import json
 import os
 import shlex
 import subprocess
+import sys
 import time
 
 import pq
@@ -313,7 +314,7 @@ def queue(j, label):
     # its own session id): the turn fails and acpmux holds the prompts behind it.
     agent = (session(sid) or {}).get("agentSessionId")
     check(agent, "no agent session id")
-    pids = pq.rsh(f"pgrep -f {shlex.quote(agent)} || true").stdout.split()
+    pids = pq.local_matching_pids(agent) if (pq.can_local_rsh() and sys.platform == "linux") else pq.rsh(f"pgrep -f {shlex.quote(agent)} || true").stdout.split()
     out = {"agent_pids": pids}
     check(pids, "the chat's agent process is not running")
     pq.rsh("kill -9 " + " ".join(pids))
@@ -485,6 +486,11 @@ print(json.dumps([{"author": m.get("author"), "seq": m.get("seq"),
 def chief_messages(limit=6):
     """The rig Mac Chief conversation's latest messages, read from its own session daemon."""
     tag_app = os.path.expanduser(f"{pq.RBASE}/rig/mac")
+    if pq.can_local_rsh() and sys.platform == "linux":
+        try:
+            return pq.local_chief_messages(tag_app, limit, text_cap=400, timeout=60)
+        except Exception as exc:
+            check(False, f"chief history: {str(exc)[:300]}")
     res = pq.rsh(f"python3 -c {shlex.quote(_CHIEF)} {shlex.quote(tag_app)} {limit}", timeout=60)
     check(res.returncode == 0, f"chief history: {res.stderr.strip()[:300]}")
     return json.loads(res.stdout)

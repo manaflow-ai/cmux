@@ -61,28 +61,7 @@
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// One configured MCP server: its command and args, word by word.
-/// `resolved`: for a command given by name, the program the harness's `PATH` runs for it; for a
-/// relative path (`./mcp-server`), that path in the server's folder, where the harness runs it.
-/// `interpreter`: for a script, the interpreter its `#!` line runs (`#!/usr/bin/env node`: the
-/// `node` the harness's `PATH` runs).
-/// `cwd`: the folder the server runs in, when its config names one or it is a plugin's (the
-/// plugin's folder); else the harness's.
-/// `script`: for a server whose command is an interpreter (`node ./mcp/launch.mjs`), the script
-/// its first arg names, in the server's folder.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Sidecar {
-    command: String,
-    args: Vec<String>,
-    resolved: Option<String>,
-    // A record written before servers carried an interpreter has none: none is known.
-    #[serde(default)]
-    interpreter: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    cwd: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    script: Option<String>,
-}
+pub use acpmux_store::sidecar_census::{Sidecar, StoredLaunch};
 
 /// A harness's MCP servers (`Hub::sidecars`), and the `PATH` it started with (`None` for a harness
 /// another daemon started): a launcher's interpreter given by name is the one it runs.
@@ -219,7 +198,7 @@ impl LaunchServers {
             let _marker = marker;
             resolved(from_launch(&family, &launch), &at, &launch.cwd)
         });
-        match tokio::time::timeout(under_load(CENSUS_BUDGET), read).await {
+        match crate::timeout(under_load(CENSUS_BUDGET), read).await {
             Ok(Ok(servers)) => Self::Known { servers, path, cwd },
             _ => Self::Unknown(Box::new(retry)),
         }
@@ -280,7 +259,7 @@ impl LaunchServers {
             let (program, args) = argv.split_first()?;
             Some(crate::agent::Launch::new(program, args, &env, &cwd))
         });
-        let launch = tokio::time::timeout(under_load(CENSUS_BUDGET), live).await.ok()?.ok()??;
+        let launch = crate::timeout(under_load(CENSUS_BUDGET), live).await.ok()?.ok()??;
         Some(Self::read(&launch, family, kind).await)
     }
 }
@@ -289,22 +268,6 @@ impl LaunchServers {
 /// any family name a profile gives it (`claude-sr2`, a wrapper that runs `claude`).
 fn config_family(family: String, kind: crate::config::HarnessKind) -> String {
     if kind == crate::config::HarnessKind::ClaudeStdio { "claude".to_owned() } else { family }
-}
-
-/// A hosted harness's servers as the census knew them, kept in its session's meta
-/// (`SessionMeta::idle_launch`) for the next daemon that adopts its host: the host outlives the
-/// daemon, but what `LaunchServers::read` found and the ACP `mcpServers` acpmux gave it do not.
-/// Only the host of `incarnation` is judged by them.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StoredLaunch {
-    pub incarnation: String,
-    pub servers: Vec<Sidecar>,
-    pub path: String,
-    pub cwd: PathBuf,
-    /// Only each given server's `command` and `args` (`launch_only`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub given: Option<Value>,
 }
 
 /// The `command` and `args` of each stdio server in `given`, all the census reads of it: a server's
@@ -489,13 +452,6 @@ fn sidecar(command: &str, args: &[String]) -> Option<Sidecar> {
         cwd: None,
         script: None,
     })
-}
-
-impl Sidecar {
-    /// This server run in `cwd`, as its config names it (none: the harness's folder).
-    fn in_folder(self, cwd: Option<&str>) -> Self {
-        Self { cwd: cwd.filter(|c| !c.is_empty()).map(str::to_owned), ..self }
-    }
 }
 
 /// The stdio servers of a `{"name": {"command", "args"}}` map (a project entry nests it) or an
@@ -1281,11 +1237,10 @@ pub(crate) fn classify(
     path: Option<&str>,
     identity_of: impl Fn(u32) -> Option<crate::agent_host::tree::Identity>,
 ) -> Census {
-    match unknowns(found, leader, sidecars, path, identity_of).first() {
+    match unknowns(found, leader, sidecars, path, &identity_of).first() {
         Some(p) => {
-            let first = p.args.split_whitespace().next().unwrap_or_default();
-            let comm = Path::new(first).file_name().map_or(first.into(), |n| n.to_string_lossy());
-            Census::Busy { pid: p.pid, comm: comm.into_owned() }
+            let comm = accounting::display_comm(&p.args, identity_of(p.pid).as_ref());
+            Census::Busy { pid: p.pid, comm }
         }
         None => Census::Clear,
     }

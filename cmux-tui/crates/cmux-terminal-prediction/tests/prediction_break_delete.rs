@@ -7,7 +7,7 @@
 //! anything the remote already echoed withdraws every glyph still in flight,
 //! and each of those echoes back too.
 
-mod common;
+use super::common;
 
 use common::{PredictionBreakRig, RigKey, RigScript, SimulationRandom};
 

@@ -49,37 +49,119 @@ public nonisolated struct HostsSetting: Sendable {
 
     /// An ssh destination: `ssh://[user@]host[:port]` or what ssh takes (`[user@]host`, an alias).
     static func isEndpoint(_ text: String) -> Bool {
-        guard !text.isEmpty, !text.hasPrefix("-"),
-              !text.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0) })
-        else { return false }
-        guard let range = text.range(of: "://") else { return true }
-        guard text[..<range.lowerBound].lowercased() == "ssh" else { return false }
-        var authority = String(text[range.upperBound...])
-        if authority.hasSuffix("/") { authority.removeLast() }
-        guard !authority.contains("/") else { return false }
-        var hostPort = Substring(authority)
-        if let at = authority.lastIndex(of: "@") {
-            guard at != authority.startIndex else { return false }
-            hostPort = authority[authority.index(after: at)...]
+        let utf8 = text.utf8
+        guard let first = utf8.first, first != 0x2D else { return false }
+        var hasNonASCII = false
+        var schemeEnd: String.UTF8View.Index?
+        var idx = utf8.startIndex
+        let end = utf8.endIndex
+        while idx < end {
+            let b = utf8[idx]
+            if b <= 0x20 || b == 0x7F { return false }
+            if b >= 0x80 {
+                hasNonASCII = true
+            } else if b == 0x3A && schemeEnd == nil {
+                let n1 = utf8.index(after: idx)
+                if n1 < end && utf8[n1] == 0x2F {
+                    let n2 = utf8.index(after: n1)
+                    if n2 < end && utf8[n2] == 0x2F {
+                        schemeEnd = idx
+                    }
+                }
+            }
+            utf8.formIndex(after: &idx)
         }
-        let host: Substring
-        var port: Substring?
-        if hostPort.hasPrefix("[") {
-            guard let close = hostPort.firstIndex(of: "]") else { return false }
-            host = hostPort[hostPort.index(after: hostPort.startIndex)..<close]
-            let after = hostPort[hostPort.index(after: close)...]
-            if after.hasPrefix(":") { port = after.dropFirst() } else if !after.isEmpty { return false }
-        } else if let colon = hostPort.lastIndex(of: ":") {
-            host = hostPort[..<colon]
-            guard !host.contains(":") else { return false }
-            port = hostPort[hostPort.index(after: colon)...]
+        if hasNonASCII {
+            for scalar in text.unicodeScalars where scalar.value >= 0x80 {
+                if CharacterSet.whitespacesAndNewlines.contains(scalar) || CharacterSet.controlCharacters.contains(scalar) {
+                    return false
+                }
+            }
+        }
+        guard let schemeEnd else { return true }
+        let scheme = utf8[utf8.startIndex..<schemeEnd]
+        guard scheme.count == 3 else { return false }
+        let s0 = scheme[scheme.startIndex]
+        let s1 = scheme[scheme.index(after: scheme.startIndex)]
+        let s2 = scheme[scheme.index(scheme.startIndex, offsetBy: 2)]
+        guard (s0 | 0x20) == 0x73, (s1 | 0x20) == 0x73, (s2 | 0x20) == 0x68 else { return false } // "ssh"
+        let authStart = utf8.index(schemeEnd, offsetBy: 3)
+        var authEnd = end
+        if authStart < authEnd {
+            let lastIdx = utf8.index(before: authEnd)
+            if utf8[lastIdx] == 0x2F { authEnd = lastIdx }
+        }
+        var lastAt: String.UTF8View.Index?
+        var scan = authStart
+        while scan < authEnd {
+            let b = utf8[scan]
+            if b == 0x2F { return false }
+            if b == 0x40 { lastAt = scan }
+            utf8.formIndex(after: &scan)
+        }
+        let hostPortStart: String.UTF8View.Index
+        if let lastAt {
+            guard lastAt != authStart else { return false }
+            hostPortStart = utf8.index(after: lastAt)
         } else {
-            host = hostPort
+            hostPortStart = authStart
         }
-        if let port {
-            guard !port.isEmpty, port.allSatisfy(\.isASCII), port.allSatisfy(\.isNumber),
-                  let number = UInt16(port), number > 0 else { return false }
+        guard hostPortStart < authEnd else { return false }
+        let hostStart: String.UTF8View.Index
+        let hostEnd: String.UTF8View.Index
+        var portStart: String.UTF8View.Index?
+        if utf8[hostPortStart] == 0x5B { // '['
+            var closeBracket: String.UTF8View.Index?
+            var p = utf8.index(after: hostPortStart)
+            while p < authEnd {
+                if utf8[p] == 0x5D {
+                    closeBracket = p
+                    break
+                }
+                utf8.formIndex(after: &p)
+            }
+            guard let closeBracket else { return false }
+            hostStart = utf8.index(after: hostPortStart)
+            hostEnd = closeBracket
+            let afterClose = utf8.index(after: closeBracket)
+            if afterClose < authEnd {
+                guard utf8[afterClose] == 0x3A else { return false }
+                portStart = utf8.index(after: afterClose)
+            }
+        } else {
+            var firstColon: String.UTF8View.Index?
+            var lastColon: String.UTF8View.Index?
+            var p = hostPortStart
+            while p < authEnd {
+                if utf8[p] == 0x3A {
+                    if firstColon == nil { firstColon = p }
+                    lastColon = p
+                }
+                utf8.formIndex(after: &p)
+            }
+            if let lastColon {
+                guard firstColon == lastColon else { return false }
+                hostStart = hostPortStart
+                hostEnd = lastColon
+                portStart = utf8.index(after: lastColon)
+            } else {
+                hostStart = hostPortStart
+                hostEnd = authEnd
+            }
         }
-        return !host.isEmpty && !host.hasPrefix("-")
+        if let portStart {
+            guard portStart < authEnd else { return false }
+            var portValue: UInt32 = 0
+            var p = portStart
+            while p < authEnd {
+                let b = utf8[p]
+                guard b >= 0x30 && b <= 0x39 else { return false }
+                portValue = portValue * 10 + UInt32(b - 0x30)
+                if portValue > 65535 { return false }
+                utf8.formIndex(after: &p)
+            }
+            guard portValue > 0 else { return false }
+        }
+        return hostStart < hostEnd && utf8[hostStart] != 0x2D
     }
 }

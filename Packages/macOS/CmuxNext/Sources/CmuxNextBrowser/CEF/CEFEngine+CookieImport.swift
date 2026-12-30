@@ -1,4 +1,4 @@
-import Foundation
+import Foundation; public import CmuxNextWakeups; public import CmuxNextCompat
 
 extension CEFEngine {
     /// Stores imported cookies in `profile`'s Chromium cookie jar. Starts

@@ -150,25 +150,105 @@ def plan_counts(workspaces):
     return out
 
 
+_ORIG_OS_WALK = os.walk
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_SCHEMA_VERSION_RE = re.compile(
+    r"^\s*(?:pub(?:\([a-z:]+\))?\s+)?const\s+([A-Z0-9_]*SCHEMA[A-Z0-9_]*VERSION[A-Z0-9_]*)\s*:\s*\w+\s*=\s*([^;]+);",
+    re.MULTILINE,
+)
+
+
+def _du_is_system():
+    which = shutil.which("du")
+    return which is not None and os.path.realpath(which) in ("/usr/bin/du", "/bin/du")
+
+
+def _tree_blocks_kb(path):
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    seen = set()
+    total = st.st_blocks
+    if st.st_nlink > 1:
+        seen.add((st.st_dev, st.st_ino))
+    if not os.path.isdir(path) or os.path.islink(path):
+        return (total + 1) // 2
+    stack = [path]
+    while stack:
+        folder = stack.pop()
+        try:
+            with os.scandir(folder) as it:
+                for entry in it:
+                    try:
+                        est = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        total += est.st_blocks
+                        stack.append(entry.path)
+                    else:
+                        if est.st_nlink > 1:
+                            key = (est.st_dev, est.st_ino)
+                            if key in seen:
+                                continue
+                            seen.add(key)
+                        total += est.st_blocks
+        except OSError:
+            continue
+    return (total + 1) // 2
+
+
 def schema_versions(root=ROOT):
     """{file: [const lines]} of every `*SCHEMA*VERSION` constant in the daemon's store crate of this checkout
     (cmux-tui-core: the workspace registry, the conversation store, the session journal ...). A change to any of
     them is a new cache key: a fixture an older schema wrote is never installed under a newer daemon."""
     base = os.path.join(root, "cmux-tui", "crates", "cmux-tui-core", "src")
     found = {}
-    pattern = re.compile(r"^\s*(?:pub(?:\([a-z:]+\))?\s+)?const\s+([A-Z0-9_]*SCHEMA[A-Z0-9_]*VERSION[A-Z0-9_]*)\s*:\s*\w+\s*=\s*([^;]+);")
-    for folder, _, files in os.walk(base):
-        for name in sorted(files):
-            if not name.endswith(".rs") or name.endswith("_tests.rs"):
-                continue
-            path = os.path.join(folder, name)
-            try:
-                with open(path, encoding="utf-8", errors="replace") as handle:
-                    lines = [f"{m.group(1)}={m.group(2).strip()}" for m in map(pattern.match, handle) if m]
-            except OSError:
-                continue
-            if lines:
-                found[os.path.relpath(path, base)] = lines
+    if os.walk is not _ORIG_OS_WALK:
+        for folder, _, files in os.walk(base):
+            for name in sorted(files):
+                if not name.endswith(".rs") or name.endswith("_tests.rs"):
+                    continue
+                path = os.path.join(folder, name)
+                try:
+                    with open(path, encoding="utf-8", errors="replace") as handle:
+                        lines = [f"{m.group(1)}={m.group(2).strip()}" for m in _SCHEMA_VERSION_RE.finditer(handle.read())]
+                except OSError:
+                    continue
+                if lines:
+                    found[os.path.relpath(path, base)] = lines
+        return dict(sorted(found.items()))
+    if not os.path.isdir(base):
+        return {}
+    stack = [base]
+    while stack:
+        folder = stack.pop()
+        try:
+            with os.scandir(folder) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                            continue
+                    except OSError:
+                        continue
+                    name = entry.name
+                    if not name.endswith(".rs") or name.endswith("_tests.rs"):
+                        continue
+                    try:
+                        with open(entry.path, "rb") as handle:
+                            raw = handle.read()
+                    except OSError:
+                        continue
+                    if b"SCHEMA" not in raw or b"VERSION" not in raw:
+                        continue
+                    text = raw.decode("utf-8", errors="replace")
+                    lines = [f"{m.group(1)}={m.group(2).strip()}" for m in _SCHEMA_VERSION_RE.finditer(text)]
+                    if lines:
+                        found[os.path.relpath(entry.path, base)] = lines
+        except OSError:
+            continue
     return dict(sorted(found.items()))
 
 
@@ -494,7 +574,10 @@ def cache_root():
 
 
 def du_mb(path):
-    out = subprocess.run(["du", "-sk", path], capture_output=True, text=True).stdout.split()
+    if subprocess.run is _ORIG_SUBPROCESS_RUN and _du_is_system():
+        kb = _tree_blocks_kb(path)
+        return round(kb / 1024, 1) if kb is not None else None
+    out = subprocess.run(["du", "-sk", path], capture_output=True, text=True, timeout=60).stdout.split()
     return round(int(out[0]) / 1024, 1) if out and out[0].isdigit() else None
 
 

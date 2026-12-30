@@ -23,13 +23,21 @@ import CmuxNextDesignTokens
         var now: CFTimeInterval = 100
     }
 
-    /// A source in `window` with no targets: registering it installs the coordinator's window observers.
+    /// A source in `window` whose single target spans `hitRect` (nil: no targets).
     private final class Source: HoverCardSource {
         let window: NSWindow
-        init(window: NSWindow) { self.window = window }
+        let hitRect: CGRect?
+        init(window: NSWindow, hitRect: CGRect? = nil) {
+            self.window = window
+            self.hitRect = hitRect ?? window.frame
+        }
         var hoverCardWindow: NSWindow? { window }
-        func hoverCardHit(at screenPoint: CGPoint) -> HoverCardHit? { nil }
-        func hoverCardAnchor(for id: HoverTargetID) -> CGRect? { nil }
+        func hoverCardHit(at screenPoint: CGPoint) -> HoverCardHit? {
+            guard let hitRect, hitRect.contains(screenPoint) else { return nil }
+            let target = HoverTarget(id: HoverTargetID("row-1"), window: window.windowNumber, delay: .seconds(1))
+            return HoverCardHit(target: target, anchor: hitRect)
+        }
+        func hoverCardAnchor(for id: HoverTargetID) -> CGRect? { hitRect }
         func hoverCardBody(for id: HoverTargetID) -> HoverCardBody? { nil }
         func hoverCardActivated(_ id: HoverTargetID) {}
         func hoverCardDeactivated(_ id: HoverTargetID) {}
@@ -131,6 +139,32 @@ import CmuxNextDesignTokens
         queries.now += 1.0 / 60
         #expect(!coordinator.bridges(at: point), "a card would open through the panel ordered front a frame ago")
         #expect(queries.count == 2)
+    }
+
+    /// Relayouts and pointer moves over content (away from any hover target or bridge) make zero WindowServer IPC queries.
+    @Test func relayoutsAwayFromAnyHoverTargetMakeZeroWindowServerQueries() {
+        _ = NSApplication.shared
+        let saved = WindowPlacement.noActivate
+        WindowPlacement.noActivate = false
+        defer { WindowPlacement.noActivate = saved }
+        let main = window(CGRect(x: 200, y: 200, width: 600, height: 400))
+        defer { main.close() }
+        let queries = Queries()
+        let contentPoint = CGPoint(x: main.frame.maxX - 40, y: main.frame.midY)
+        let coordinator = coordinator(main, queries: queries, pointer: { contentPoint })
+        // Sidebar strip only occupies the left 120 pt of the window.
+        let sidebarRect = CGRect(x: main.frame.minX, y: main.frame.minY, width: 120, height: main.frame.height)
+        let source = Source(window: main, hitRect: sidebarRect)
+        coordinator.register(source)
+        defer { coordinator.unregister(source) }
+
+        for step in 0..<20 {
+            queries.now += Double(step) * 0.05
+            coordinator.geometryChanged(in: main)
+            coordinator.pointerMoved(to: contentPoint)
+            #expect(!coordinator.bridges(at: contentPoint))
+        }
+        #expect(queries.count == 0, "expected 0 WindowServer queries away from hover targets, got \(queries.count)")
     }
 
     /// A source in `window` whose targets bridge every point (`bridges(at:)` then depends only on the top window).

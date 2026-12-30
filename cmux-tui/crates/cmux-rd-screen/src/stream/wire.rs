@@ -43,6 +43,11 @@ pub const BYE_MESSAGE: &str = "bye";
 /// What a view-only viewer may still send: a request for a fresh frame.
 pub const VIEW_ONLY_MESSAGES: &[&str] = &["refresh"];
 
+#[inline]
+fn starts_with_json_object(bytes: &[u8]) -> bool {
+    bytes.iter().find(|&&b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n')).is_some_and(|&b| b == b'{')
+}
+
 /// Viewer to host input and control on the `input` data channel. Pointer coordinates are
 /// normalized (0...1) within the display being streamed.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -93,6 +98,14 @@ impl ScreenInput {
 
     /// Decodes one message; `None` for anything that is not one (the host drops it).
     pub fn decode(bytes: &[u8]) -> Option<Self> {
+        if !starts_with_json_object(bytes) {
+            return None;
+        }
+        // Fast path: deserialize directly without an intermediate `serde_json::Value` tree.
+        if let Ok(msg) = serde_json::from_slice::<Self>(bytes) {
+            return Some(msg);
+        }
+        // Fallback preserves last-key-wins semantics if a peer sends duplicate keys.
         let value = keyed(bytes)?;
         serde_json::from_value(value).ok()
     }
@@ -242,6 +255,16 @@ impl ScreenHostMessage {
     }
 
     pub fn decode(bytes: &[u8]) -> Option<Self> {
+        if !starts_with_json_object(bytes) {
+            return None;
+        }
+        // Without `[` in the JSON bytes, no nested `person`/`agent`/`cursor`/`displays` field can
+        // be a positional JSON array, so direct deserialization matches the keyed check exactly.
+        if !bytes.contains(&b'[')
+            && let Ok(msg) = serde_json::from_slice::<Self>(bytes)
+        {
+            return Some(msg);
+        }
         let value = keyed(bytes)?;
         let nested_keyed = |key: &str| match value.get(key) {
             None | Some(Value::Null | Value::Object(_)) => true,

@@ -32,7 +32,7 @@ pub type Outcome = Result<(), String>;
 
 impl Runs {
     /// `replay` is the command that runs this scenario alone (from `cmux-tui/`), for example
-    /// `cargo test -p cmux-remote --test rc_faults ticket_expire`; the seed goes in front of it.
+    /// `cargo test -p cmux-remote --test it_e2e rc_faults::ticket_expire`; the seed goes in front of it.
     pub fn new(name: &'static str, replay: impl Into<String>) -> Self {
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
         Self {

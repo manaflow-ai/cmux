@@ -18,6 +18,9 @@
 import { MOTION_SEND_MS } from "../../../motion/scale.generated";
 import { motionMode } from "../../../ui/motion/motionMode";
 import { motionToken } from "../../../ui/motion/motionTokens";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { entranceAllowed } from "../../shared/pageReveal";
 import { cssTimeMs } from "./fold";
 import { INLINE_TOKEN } from "../attachments";
@@ -123,28 +126,22 @@ export function tuckSent(box: HTMLElement | null | undefined, sent: HTMLElement 
   // the send, which moves the box's top by its height while the field stays, and a copy moved by the
   // box's top started under the composer.
   const placed = top;
-  const moved =
-    typeof ResizeObserver === "function"
-      ? new ResizeObserver(() => {
-          const mainTop = main.getBoundingClientRect().top;
-          const now = box.getBoundingClientRect().top - mainTop;
-          under.style.height = `${Math.max(0, now)}px`;
-          const typed = editor.isConnected ? editor : box.querySelector(".acpmux-composer-prompt [contenteditable]");
-          const fieldNow = typed?.getBoundingClientRect().top;
-          const shift = fieldNow === undefined ? now - edge : fieldNow - mainTop - placed;
-          for (const copy of [ghost, lower]) copy.style.top = `${top + shift}px`;
-        })
-      : undefined;
-  moved?.observe(box);
-  const away = () => {
-    if (doc.visibilityState === "hidden") end();
-  };
+  const stopMoved = observeElementResize(box, () => {
+    const mainTop = main.getBoundingClientRect().top;
+    const now = box.getBoundingClientRect().top - mainTop;
+    under.style.height = `${Math.max(0, now)}px`;
+    const typed = editor.isConnected ? editor : box.querySelector(".acpmux-composer-prompt [contenteditable]");
+    const fieldNow = typed?.getBoundingClientRect().top;
+    const shift = fieldNow === undefined ? now - edge : fieldNow - mainTop - placed;
+    for (const copy of [ghost, lower]) copy.style.top = `${top + shift}px`;
+  });
+  let stopVisibility: (() => void) | undefined;
   // Stops on the clock's end or cancel, or when the page goes away; every path removes both layers.
   const end = () => {
     if (running !== end) return;
     running = undefined;
-    moved?.disconnect();
-    doc.removeEventListener("visibilitychange", away);
+    stopMoved();
+    stopVisibility?.();
     view.removeEventListener("pagehide", end);
     upper.cancel();
     fall.cancel();
@@ -152,7 +149,7 @@ export function tuckSent(box: HTMLElement | null | undefined, sent: HTMLElement 
     under.remove();
   };
   running = end;
-  doc.addEventListener("visibilitychange", away);
+  stopVisibility = subscribePageVisibilityWake(() => isPageHidden(doc) && end(), doc);
   view.addEventListener("pagehide", end);
   fall.onfinish = end;
   fall.oncancel = end;

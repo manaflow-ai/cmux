@@ -28,6 +28,9 @@ public nonisolated struct AcpmuxConnection: Sendable, Equatable {
     /// The acpmux this app runs: the only process the pane's WebSocket may reach (cx-fcaq,
     /// ``AcpmuxServerPeer/verifyListener(port:executable:)``). Nil: no check (tests, a mock host).
     public var executable: URL?
+    /// Non-stateful closure over the host's pooled status socket so every pane on this daemon shares
+    /// one initialized Unix socket for `_acpmux/web_modes` and relayed `_acpmux/status` reads.
+    var statusCall: AcpmuxStatusClient.StatusCaller?
 
     public init(url: URL, dashboardToken: String, localAppToken: String?, socketPath: String? = nil) {
         self.url = url
@@ -41,6 +44,12 @@ public nonisolated struct AcpmuxConnection: Sendable, Equatable {
         self.init(url: endpoint.url, dashboardToken: endpoint.token,
                   localAppToken: home.flatMap(AcpmuxLocalAppToken.read(home:)), socketPath: socketPath)
         self.executable = executable
+    }
+
+    init(endpoint: AcpmuxWebEndpoint, home: URL?, socketPath: String? = nil, executable: URL? = nil,
+         statusCall: AcpmuxStatusClient.StatusCaller?) {
+        self.init(endpoint: endpoint, home: home, socketPath: socketPath, executable: executable)
+        self.statusCall = statusCall
     }
 
     /// The upgrade request: bearer token and the pane's Origin.

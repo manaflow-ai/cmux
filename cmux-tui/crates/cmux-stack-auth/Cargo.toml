@@ -1,5 +1,6 @@
 [package]
 name = "cmux-stack-auth"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -20,6 +21,9 @@ http = [
     "dep:tokio",
     "dep:uuid",
 ]
+
+[lib]
+doctest = false
 
 [dependencies]
 cmux-egress = { path = "../cmux-egress", default-features = false, features = ["http"], optional = true }
@@ -43,17 +47,6 @@ tokio = { version = "1", default-features = false, features = ["macros", "rt", "
 workspace = true
 
 [[test]]
-name = "browser_sign_in"
-required-features = ["http"]
-
-[[test]]
-name = "cmux_api"
-required-features = ["http"]
-
-[[test]]
-name = "seeded_secret"
-required-features = ["http"]
-
-[[test]]
-name = "stack_client"
+name = "it"
+path = "tests/it/main.rs"
 required-features = ["http"]

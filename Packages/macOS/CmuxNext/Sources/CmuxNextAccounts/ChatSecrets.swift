@@ -1,4 +1,4 @@
-public import CmuxNextActions
+public import CmuxNextActions; public import CmuxNextProcessEnvironment
 public import CmuxNextAgentPane
 public import CmuxNextCloud
 import CmuxNextDaemon

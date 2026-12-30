@@ -46,6 +46,54 @@ async function rescanHarness(
   }
 }
 
+async function executePostOnboardingInstall({
+  row,
+  command,
+  inFolder,
+  callNative,
+  live,
+  mark,
+  onLine,
+  rescan,
+  t,
+}: {
+  row: HarnessRow;
+  command: string;
+  inFolder: { cwd?: string };
+  callNative: Native;
+  live: { current: boolean };
+  mark: (harness: string, next: RowProgress | undefined) => void;
+  onLine: (line: string) => void;
+  rescan: (row: HarnessRow) => Promise<void>;
+  t: ReturnType<typeof useT>;
+}) {
+  try {
+    const ended = await runHostCommand(callNative, command, {
+      ...inFolder,
+      alive: () => live.current,
+      onLine,
+    });
+    if (ended === "stopped" || !live.current) return;
+    await rescan(row);
+    mark(row.harness, { kind: "done" });
+  } catch (error) {
+    const line = error instanceof HostCommandFailed ? error.line : undefined;
+    const reason =
+      error instanceof HostCommandFailed
+        ? (error.line ?? t("harnesses.commandFailed"))
+        : error instanceof Error
+          ? error.message
+          : String(error);
+    mark(row.harness, {
+      kind: "failed",
+      reason,
+      shown:
+        error instanceof HostCommandFailed ? installFailure(line, t) : t("harnesses.commandFailedBecause", { reason }),
+      retryInstall: command,
+    });
+  }
+}
+
 export function PostOnboardingAgents({
   catalog,
   acpmux,
@@ -207,37 +255,19 @@ export function PostOnboardingAgents({
 
   const runInstall = (row: HarnessRow, command: string) => {
     mark(row.harness, { kind: "installing" });
-    void (async () => {
-      try {
-        const ended = await runHostCommand(callNative, command, {
-          ...inFolder,
-          alive: () => live.current,
-          onLine: (line) => {
-            mark(row.harness, { kind: "installing", line: installProgress(line, t) });
-          },
-        });
-        if (ended === "stopped" || !live.current) return;
-        await rescan(row);
-        mark(row.harness, { kind: "done" });
-      } catch (error) {
-        const line = error instanceof HostCommandFailed ? error.line : undefined;
-        const reason =
-          error instanceof HostCommandFailed
-            ? (error.line ?? t("harnesses.commandFailed"))
-            : error instanceof Error
-              ? error.message
-              : String(error);
-        mark(row.harness, {
-          kind: "failed",
-          reason,
-          shown:
-            error instanceof HostCommandFailed
-              ? installFailure(line, t)
-              : t("harnesses.commandFailedBecause", { reason }),
-          retryInstall: command,
-        });
-      }
-    })();
+    void executePostOnboardingInstall({
+      row,
+      command,
+      inFolder,
+      callNative,
+      live,
+      mark,
+      onLine: (line) => {
+        mark(row.harness, { kind: "installing", line: installProgress(line, t) });
+      },
+      rescan,
+      t,
+    });
   };
 
   const runSignIn = (row: HarnessRow, login: string) => {

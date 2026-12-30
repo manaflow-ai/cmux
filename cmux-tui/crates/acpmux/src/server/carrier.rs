@@ -573,7 +573,7 @@ where
             }
         }
     };
-    let ws = match tokio::time::timeout(
+    let ws = match crate::timeout(
         super::WS_HANDSHAKE_TIMEOUT,
         tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(super::ws_config())),
     )

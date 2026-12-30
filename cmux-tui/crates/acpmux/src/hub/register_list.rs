@@ -8,6 +8,7 @@
 
 use super::super::{Hub, SessionStatus};
 use super::is_registered;
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::{Value, json};
 
 /// Why a registered chat whose process is gone does not answer, and what brings it back.
@@ -89,7 +90,7 @@ impl Hub {
                 })
                 .collect()
         });
-        rows.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+        rows.sort_by_erased(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
         json!({"host": crate::host_pressure::host_name(), "registered": rows})
     }
 }

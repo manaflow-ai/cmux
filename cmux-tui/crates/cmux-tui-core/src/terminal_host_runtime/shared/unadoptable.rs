@@ -3,6 +3,7 @@
 //! visible, is watched until its host proves it ended, and is ended only with
 //! proof that the recorded PID is its host.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::fs::{self, File};
 
 use super::super::sys::{self, PrivateOpen};
@@ -121,7 +122,7 @@ pub fn load_unadoptable_terminal_host_records(
             reason,
         });
     }
-    records.sort_by(|left, right| left.record_path.cmp(&right.record_path));
+    records.sort_by_erased(|left, right| left.record_path.cmp(&right.record_path));
     Ok(records)
 }
 

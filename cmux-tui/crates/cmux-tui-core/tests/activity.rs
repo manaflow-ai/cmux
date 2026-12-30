@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! VM activity sender, daemon side (plans/cmux-next/cloud-automation.md 27): `subscribe-activity`
 //! streams times and counts only, pushed on change, never polled.
 

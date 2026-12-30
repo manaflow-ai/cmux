@@ -18,14 +18,14 @@
 //!   with the first run script they are the project's worktree `recipe`,
 //!   which the import saves on the cmux project.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
 use serde::Serialize;
 
-use crate::catalog::Catalog;
+use crate::catalog::{Catalog, Workspace};
 use crate::chats::ChatLink;
-use crate::inspect::Facts;
+use crate::inspect::{Facts, RepoFacts, WorkspaceFacts};
 use crate::ledger::{Ledger, Stage};
 use crate::settings::{Note, RunScript};
 
@@ -153,21 +153,32 @@ pub fn plan(catalog: &Catalog, facts: &Facts, ledger: &Ledger, live: &BTreeSet<S
         source: catalog.database.clone(),
         cloud_read_only: crate::CLOUD_READ_ONLY,
         cloud_shutdown: crate::CLOUD_SHUTDOWN,
+        projects: Vec::with_capacity(catalog.repos.len()),
         ..Plan::default()
     };
+    let mut by_repo: HashMap<&str, Vec<&Workspace>> = HashMap::with_capacity(catalog.repos.len());
+    for workspace in &catalog.workspaces {
+        by_repo.entry(workspace.repo_id.as_str()).or_default().push(workspace);
+    }
+    let repo_ids: HashSet<&str> = catalog.repos.iter().map(|r| r.id.as_str()).collect();
+    let default_repo = RepoFacts::default();
+    let default_ws = WorkspaceFacts::default();
+    let mut adopting = false;
     for repo in &catalog.repos {
-        let repo_facts = facts.repos.get(&repo.id).cloned().unwrap_or_default();
+        let repo_facts = facts.repos.get(&repo.id).unwrap_or(&default_repo);
         let skipped = if repo.hidden {
             Some("hidden in Conductor".to_string())
         } else {
             repo_facts.unusable.clone()
         };
         let settings = &repo_facts.settings;
+        let repo_workspaces = by_repo.get(repo.id.as_str()).map(Vec::as_slice).unwrap_or(&[]);
         let mut project = ProjectPlan {
             repo_id: repo.id.clone(),
             name: repo.name.clone(),
             path: repo.root_path.clone(),
             skipped: skipped.clone(),
+            workspaces: Vec::with_capacity(repo_workspaces.len()),
             ..ProjectPlan::default()
         };
         if skipped.is_none() {
@@ -181,20 +192,22 @@ pub fn plan(catalog: &Catalog, facts: &Facts, ledger: &Ledger, live: &BTreeSet<S
                 })
                 .map(|(conductor, cmux)| ((*conductor).to_string(), (*cmux).to_string()))
                 .collect();
-            project.worktreeinclude = settings
-                .files_to_copy
-                .iter()
-                .filter(|glob| {
-                    !repo_facts.worktreeinclude.iter().any(|line| line.trim() == glob.as_str())
-                })
-                .cloned()
-                .collect();
+            if !settings.files_to_copy.is_empty() {
+                let existing: Option<HashSet<&str>> = (!repo_facts.worktreeinclude.is_empty())
+                    .then(|| repo_facts.worktreeinclude.iter().map(|l| l.trim()).collect());
+                project.worktreeinclude = settings
+                    .files_to_copy
+                    .iter()
+                    .filter(|glob| existing.as_ref().is_none_or(|set| !set.contains(glob.as_str())))
+                    .cloned()
+                    .collect();
+            }
             project.env_names = settings.env_names.clone();
             project.notes = settings.notes.clone();
             project.recipe = project.recipe();
         }
-        for workspace in catalog.workspaces.iter().filter(|w| w.repo_id == repo.id) {
-            let ws_facts = facts.workspaces.get(&workspace.id).cloned().unwrap_or_default();
+        for workspace in repo_workspaces {
+            let ws_facts = facts.workspaces.get(&workspace.id).unwrap_or(&default_ws);
             let entry = ledger.workspaces.get(&workspace.id);
             let open =
                 entry.and_then(|e| e.cmux_workspace.as_ref()).filter(|id| live.contains(*id));
@@ -203,11 +216,6 @@ pub fn plan(catalog: &Catalog, facts: &Facts, ledger: &Ledger, live: &BTreeSet<S
             {
                 out.cleanup.push(open.clone());
             }
-            let recover_from = workspace
-                .archive_commit
-                .clone()
-                .filter(|_| ws_facts.commit_exists)
-                .or_else(|| workspace.branch.clone().filter(|_| ws_facts.branch_exists));
             let (disposition, checked) = if skipped.is_some() {
                 (Disposition::Skip { reason: SkipReason::Project }, false)
             } else if ws_facts.cloud {
@@ -220,14 +228,27 @@ pub fn plan(catalog: &Catalog, facts: &Facts, ledger: &Ledger, live: &BTreeSet<S
                 // Done but closed in cmux since: offered again, unchecked.
                 let again = entry.is_some_and(|e| e.stage == Stage::Done);
                 match workspace.state.as_str() {
-                    "ready" if ws_facts.listed.is_some() => (Disposition::Adopt, !again),
+                    "ready" if ws_facts.listed.is_some() => {
+                        adopting = true;
+                        (Disposition::Adopt, !again)
+                    }
                     "ready" if ws_facts.folder_exists => {
                         (Disposition::Skip { reason: SkipReason::NotAWorktree }, false)
                     }
-                    "ready" | "archived" => match recover_from {
-                        Some(from) => (Disposition::Recoverable { from }, false),
-                        None => (Disposition::Skip { reason: SkipReason::Gone }, false),
-                    },
+                    "ready" | "archived" => {
+                        let recover_from = workspace
+                            .archive_commit
+                            .as_deref()
+                            .filter(|_| ws_facts.commit_exists)
+                            .or_else(|| {
+                                workspace.branch.as_deref().filter(|_| ws_facts.branch_exists)
+                            })
+                            .map(str::to_owned);
+                        match recover_from {
+                            Some(from) => (Disposition::Recoverable { from }, false),
+                            None => (Disposition::Skip { reason: SkipReason::Gone }, false),
+                        }
+                    }
                     _ => (Disposition::Skip { reason: SkipReason::UnknownState }, false),
                 }
             };
@@ -254,7 +275,7 @@ pub fn plan(catalog: &Catalog, facts: &Facts, ledger: &Ledger, live: &BTreeSet<S
         out.projects.push(project);
     }
     for workspace in &catalog.workspaces {
-        if !catalog.repos.iter().any(|repo| repo.id == workspace.repo_id) {
+        if !repo_ids.contains(workspace.repo_id.as_str()) {
             out.warnings.push(Warning {
                 code: ORPHAN_WORKSPACE,
                 detail: format!(
@@ -264,11 +285,6 @@ pub fn plan(catalog: &Catalog, facts: &Facts, ledger: &Ledger, live: &BTreeSet<S
             });
         }
     }
-    let adopting = out
-        .projects
-        .iter()
-        .flat_map(|project| &project.workspaces)
-        .any(|workspace| workspace.disposition == Disposition::Adopt);
     if adopting {
         out.warnings.push(Warning {
             code: ARCHIVE_DELETES_FOLDER,

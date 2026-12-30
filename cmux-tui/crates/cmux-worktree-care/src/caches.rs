@@ -20,7 +20,7 @@
 //! every clone, and every `/tmp` folder that is, has or may have a checkout.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde::Serialize;
 
@@ -445,7 +445,7 @@ fn projected_entries(index: usize, roots: &[PathBuf], found: &mut Vec<Entry>) {
                 .map(|e| e.path())
                 .collect();
             next.sort();
-            stack.extend(next.into_iter().rev().map(|p| (p, depth + 1)));
+            stack.extend(next.into_iter().rev().map(|p| (p, depth.saturating_add(1))));
         }
     }
 }
@@ -585,7 +585,7 @@ fn activity_counting(
     counted: &std::cell::Cell<u64>,
 ) -> Option<u64> {
     let (newest, seen) = crate::disk::activity_walk(folder, max_depth, limit, false);
-    counted.set(counted.get() + seen);
+    counted.set(counted.get().saturating_add(seen));
     newest
 }
 
@@ -614,7 +614,7 @@ pub fn decide(
         return verdict(Action::Keep, "its last use could not be read");
     };
     let idle = now_ms.saturating_sub(last);
-    if idle < hours * HOUR_MS {
+    if idle < hours.saturating_mul(HOUR_MS) {
         return verdict(Action::Keep, format!("used in the last {hours} h"));
     }
     verdict(Action::Reclaim, format!("unused for {} h", idle / HOUR_MS))
@@ -686,7 +686,7 @@ pub struct Options<'a> {
 }
 
 fn bytes_of(path: &Path) -> Option<u64> {
-    let sizes = crate::disk::sizes_memo(path, &[], Instant::now() + MEASURE);
+    let sizes = crate::disk::sizes_memo(path, &[], crate::inventory_fs::deadline_after(MEASURE));
     Some(sizes.total)
 }
 
@@ -735,7 +735,7 @@ pub fn scan(options: &Options) -> Report {
             None
         };
         if goes {
-            report.reclaimable += bytes.unwrap_or(0);
+            report.reclaimable = report.reclaimable.saturating_add(bytes.unwrap_or(0));
         }
         report.items.push(Item {
             family: family.name.to_string(),
@@ -779,7 +779,7 @@ pub fn apply(options: &Options, report: &mut Report, index: usize) {
     let Some(item) = report.items.get_mut(index) else { return };
     match result {
         Ok(Some(outcome)) => {
-            report.freed += outcome.freed;
+            report.freed = report.freed.saturating_add(outcome.freed);
             if let Some(error) = &outcome.error {
                 report.errors.push(format!("{}: {error}", path.display()));
             }

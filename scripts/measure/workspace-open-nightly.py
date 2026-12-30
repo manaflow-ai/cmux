@@ -6,6 +6,7 @@ from collections import deque
 from contextlib import nullcontext
 from datetime import datetime
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -38,6 +39,32 @@ NATIVE_CPU_OVERRUN_MS = 100
 ROWS_PER_TURN = 300
 STREAM_CHUNKS_PER_SECOND = 30
 NIGHTLY_URL = "https://files-next.cmux.com/nightly-next/cmux-nightly-next-macos-arm64-{build}.dmg"
+_ORIG_CHECK_OUTPUT = subprocess.check_output
+_USE_LINUX_PROC = sys.platform.startswith("linux")
+_FILE_DIGEST = getattr(hashlib, "file_digest", None)
+
+
+def _ps_is_system():
+    return shutil.which("ps") in ("/bin/ps", "/usr/bin/ps")
+
+
+def _sha256_file(path):
+    with path.open("rb") as handle:
+        if _FILE_DIGEST is not None:
+            return _FILE_DIGEST(handle, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+        return digest.hexdigest()
+
+
+def _proc_comm(pid):
+    if _USE_LINUX_PROC and subprocess.check_output is _ORIG_CHECK_OUTPUT and _ps_is_system():
+        try:
+            return os.readlink(f"/proc/{pid}/exe")
+        except OSError:
+            pass
+    return subprocess.check_output(["ps", "-ww", "-p", str(pid), "-o", "comm="], text=True, timeout=30).strip()
 
 
 def running_side_copy(side, expected_source=None):
@@ -47,7 +74,7 @@ def running_side_copy(side, expected_source=None):
     with (bundle / "Contents/Info.plist").open("rb") as handle:
         info = plistlib.load(handle)
     executable = bundle / "Contents/MacOS" / info["CFBundleExecutable"]
-    actual = subprocess.check_output(["ps", "-ww", "-p", str(pid), "-o", "comm="], text=True).strip()
+    actual = _proc_comm(pid)
     socket = Path(marker["socket"])
     family = ".side-" if expected_source else ".nightly.side-"
     embedded = info.get("CMUXCommit", "")
@@ -698,6 +725,30 @@ def preserve_failure_artifacts(side, name, root, report_path):
     print(f"workspace-open failure artifacts: {destination}", flush=True)
 
 
+def detach_mount(mount: Path, attempts: int = 5, base_delay: float = 0.5, runner=subprocess.run, sleeper=time.sleep) -> bool:
+    """Detach a mounted DMG with backoff and a final -force fallback.
+
+    macOS Spotlight/MDS or fseventsd can transiently hold a freshly mounted DMG
+    busy right after ``ditto`` finishes, causing ``hdiutil detach`` to exit 16
+    (Resource busy) even though our process has already closed every handle.
+    """
+    last_rc = 0
+    for idx in range(attempts):
+        cmd = ["hdiutil", "detach", str(mount)]
+        if idx == attempts - 1:
+            cmd = ["hdiutil", "detach", "-force", str(mount)]
+        try:
+            proc = runner(cmd, capture_output=True, timeout=30)
+            last_rc = proc.returncode
+        except (OSError, subprocess.TimeoutExpired):
+            last_rc = 1
+        if last_rc == 0:
+            return True
+        if idx + 1 < attempts:
+            sleeper(base_delay * (2 ** idx))
+    return False
+
+
 def measure_copy(args):
     side = NEXT_SCRIPTS / "side-instance.sh"
     name = "wsopen-" + uuid.uuid4().hex[:8]
@@ -708,8 +759,19 @@ def measure_copy(args):
         if args.build:
             dmg, mount = root / "nightly.dmg", root / "mounted"
             mount.mkdir()
-            subprocess.run(["curl", "-fsSL", "--proto", "=https", "--retry", "3", "--max-time", "600",
-                            "-o", dmg, NIGHTLY_URL.format(build=args.build)], check=True)
+            _fetch_dmg = lambda u, target: subprocess.run(
+                ["curl", "-fsSL", "--proto", "=https", "--retry", "3", "--max-time", "600", "-o", target, u],
+                check=True,
+            )
+            _cache_helper = Path(__file__).resolve().parent / "nightly_dmg_cache.py"
+            if _cache_helper.is_file():
+                _spec = importlib.util.spec_from_file_location("nightly_dmg_cache", _cache_helper)
+                _mod = importlib.util.module_from_spec(_spec)
+                _spec.loader.exec_module(_mod)
+                _mod.download_cached_dmg(NIGHTLY_URL.format(build=args.build), dmg, fetch=_fetch_dmg,
+                                         log_prefix="workspace-open-nightly")
+            else:
+                _fetch_dmg(NIGHTLY_URL.format(build=args.build), dmg)
             subprocess.run(["hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mount, dmg], check=True)
             try:
                 source, = mount.glob("*.app")
@@ -719,17 +781,14 @@ def measure_copy(args):
                     raise RuntimeError(f"requested Nightly {args.build}, downloaded {version}")
                 subprocess.run([side, "make", name, "--from", source, "--neutral-shell"], env=env, check=True)
             finally:
-                subprocess.run(["hdiutil", "detach", mount], check=True)
+                if not detach_mount(mount):
+                    raise RuntimeError(f"hdiutil detach failed for {mount}")
         else:
             archive = args.app_zip
             if args.artifact:
                 archive = root / "managed.zip"
                 download_build(args.sha256, archive)
-            digest = hashlib.sha256()
-            with archive.open("rb") as handle:
-                for block in iter(lambda: handle.read(1024 * 1024), b""):
-                    digest.update(block)
-            if digest.hexdigest() != args.sha256:
+            if _sha256_file(archive) != args.sha256:
                 raise RuntimeError("the app zip does not match the requested SHA-256")
             unpacked = root / "artifact"
             subprocess.run(["ditto", "-x", "-k", archive, unpacked], check=True)

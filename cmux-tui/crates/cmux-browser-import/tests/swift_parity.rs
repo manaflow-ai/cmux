@@ -10,7 +10,7 @@
 //! (`FirefoxSessionReaderTests`' builder), which the same decoder reads.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-mod common;
+use crate::common;
 
 use cmux_browser_import::search::{self, Setting};
 use cmux_browser_import::{SearchEngine, chromium, firefox, safari};

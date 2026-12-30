@@ -73,7 +73,7 @@ pub fn read(kind: &str, value: &Value) -> Strict<Value> {
 
 /// A model whose fields are the server's own: read strictly into `T` and written back.
 fn typed<T: Serialize + serde::de::DeserializeOwned>(value: &Value) -> Strict<Value> {
-    let read: T = serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
+    let read = T::deserialize(value).map_err(|error| error.to_string())?;
     serde_json::to_value(read).map_err(|error| error.to_string())
 }
 
@@ -155,15 +155,10 @@ fn scp_endpoint(value: &Value) -> Strict<Value> {
 /// [`scp_endpoint`] at `now` (Unix seconds).
 fn scp_endpoint_at(value: &Value, now: i64) -> Strict<Value> {
     let object = json::object(value, "endpoint")?;
-    let either = |camel: &str, snake: &str| -> Strict<Option<Value>> {
-        Ok(match present(object, camel) {
-            Some(value) => Some(value.clone()),
-            None => present(object, snake).cloned(),
-        })
-    };
-    let host_key =
-        either("hostPublicKey", "host_public_key")?.and_then(|key| key.as_str().map(str::to_owned));
-    let expires = either("expiresAtUnix", "expires_at_unix")?.as_ref().and_then(json::int);
+    let either =
+        |camel: &str, snake: &str| present(object, camel).or_else(|| present(object, snake));
+    let host_key = either("hostPublicKey", "host_public_key").and_then(Value::as_str);
+    let expires = either("expiresAtUnix", "expires_at_unix").and_then(json::int);
     let host = json::string(object, "host")?.ok_or("host: missing")?;
     let port = json::integer(object, "port")?.ok_or("port: missing")?;
     let username = json::string(object, "username")?.ok_or("username: missing")?;

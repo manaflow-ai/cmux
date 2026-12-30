@@ -34,12 +34,17 @@ import Testing
     /// The interface density the grid was decided at (grid.md 5.4): 24 pt sidebar rows, 14 / 12 pt icons, Compact
     /// before #42393 gave Compact 20 pt rows (Lawrence 2026-11-13). The shipped presets follow their own rows and are
     /// pinned by `DensityTokensTests` and `SidebarGroupHeaderEveryDensityTests`; this suite keeps the grid's numbers.
-    static let gridBase = DensityTokens(id: "gridBase", name: "Grid base", tokens: ["iconSize": 14, "smallIconSize": 12])
+    /// The gap from the sidebar's edge to a row's fill is the grid's own 6 / 8 pt too (`sidebarRowInset`): a density
+    /// that names none derives it from the traffic lights.
+    static func gridBase(_ comfortable: Bool) -> DensityTokens {
+        DensityTokens(id: "gridBase", name: "Grid base",
+                      tokens: ["iconSize": 14, "smallIconSize": 12, "sidebarRowInset": comfortable ? 8 : 6])
+    }
 
     private static func withDensity(_ comfortable: Bool, _ body: () throws -> Void) rethrows {
         let before = DesignSettings.shared.sidebarSections.density
         let interfaceBefore = DesignSettings.shared.densityTokens
-        DesignSettings.shared.densityTokens = gridBase
+        DesignSettings.shared.densityTokens = gridBase(comfortable)
         DesignSettings.shared.sidebarSections.density = comfortable ? .comfortable : .compact
         defer {
             DesignSettings.shared.sidebarSections.density = before

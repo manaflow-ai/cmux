@@ -61,7 +61,10 @@ function isSizeLocked(spec: CloudMachineSizeSpec, plan: CloudPlanLimits | null):
   const maxCpu = typeof plan.max_cpu === "number" ? plan.max_cpu : planMaxCpu(id);
   if (maxCpu !== null && spec.cpu > maxCpu) return true;
   if (plan.memory_options_mb && plan.memory_options_mb.length > 0) {
-    const maxMem = Math.max(...plan.memory_options_mb);
+    let maxMem = plan.memory_options_mb[0]!;
+    for (let i = 1; i < plan.memory_options_mb.length; i += 1) {
+      if (plan.memory_options_mb[i]! > maxMem) maxMem = plan.memory_options_mb[i]!;
+    }
     if (spec.memoryMb > maxMem) return true;
   }
   return false;
@@ -85,22 +88,26 @@ export function defaultMachineSizeOptions(
   const planId = plan?.plan_id?.trim().toLowerCase();
   const cloudLocked = planId === "none" || planId === "free";
   const raw = typeof value === "string" && value !== "" ? value : DEFAULT_MACHINE_SIZE_AUTO;
-  const known = CLOUD_MACHINE_SIZE_SPECS.some((spec) => spec.value === raw);
-  const selected = known ? raw : DEFAULT_MACHINE_SIZE_AUTO;
-  const options: DefaultMachineSizeOption[] = CLOUD_MACHINE_SIZE_SPECS.map((spec) => {
+  let known = false;
+  let matched: DefaultMachineSizeOption | undefined;
+  let autoOption: DefaultMachineSizeOption | undefined;
+  const options: DefaultMachineSizeOption[] = [];
+  for (let i = 0; i < CLOUD_MACHINE_SIZE_SPECS.length; i += 1) {
+    const spec = CLOUD_MACHINE_SIZE_SPECS[i]!;
     const locked = isSizeLocked(spec, plan);
-    return {
-      value: spec.value,
-      label: locked ? `${spec.label} — ${spec.minPlan}` : spec.label,
-      locked,
-      ...(locked ? { requiresPlan: spec.minPlan } : {}),
-    };
-  });
-  const current = options.find((option) => option.value === selected);
-  return {
-    selected,
-    options,
-    cloudLocked,
-    ...(current?.locked && current.requiresPlan ? { selectedLockedPlan: current.requiresPlan } : {}),
-  };
+    const option: DefaultMachineSizeOption = locked
+      ? { value: spec.value, label: `${spec.label} — ${spec.minPlan}`, locked: true, requiresPlan: spec.minPlan }
+      : { value: spec.value, label: spec.label, locked: false };
+    options.push(option);
+    if (spec.value === raw) {
+      known = true;
+      matched = option;
+    }
+    if (spec.value === DEFAULT_MACHINE_SIZE_AUTO) autoOption = option;
+  }
+  const selected = known ? raw : DEFAULT_MACHINE_SIZE_AUTO;
+  const current = known ? matched : autoOption;
+  return current?.locked && current.requiresPlan
+    ? { selected, options, cloudLocked, selectedLockedPlan: current.requiresPlan }
+    : { selected, options, cloudLocked };
 }

@@ -3,7 +3,8 @@
 import "../shared/desktop";
 import { createRoot } from "react-dom/client";
 import { UiProvider, languageDirection } from "../../ui/UiProvider";
-import { cardStrings } from "./strings";
+import { renderLocalized } from "../shared/localizedRoot";
+import { setupCardStringsTable } from "./strings";
 import { createPageClient, type PageClient } from "../shared/pageClient";
 import { SetupCardPage } from "./SetupCardPage";
 import { SetupCardStore } from "./store";
@@ -13,12 +14,15 @@ import "./styles.css";
 
 export function mountSetupCard(root: HTMLElement, client: PageClient | null = createPageClient()): SetupCardStore {
   const store = new SetupCardStore(client);
-  const strings = cardStrings();
-  document.title = strings.t("home.setup.title");
-  createRoot(root).render(
-    <UiProvider container={root} dir={languageDirection(strings.language)}>
-      <SetupCardPage store={store} />
-    </UiProvider>,
+  renderLocalized(
+    createRoot(root),
+    setupCardStringsTable,
+    (strings) => (
+      <UiProvider container={root} dir={languageDirection(strings.language)}>
+        <SetupCardPage store={store} strings={strings} />
+      </UiProvider>
+    ),
+    (strings) => strings.t("home.setup.title"),
   );
   void store.start();
   return store;

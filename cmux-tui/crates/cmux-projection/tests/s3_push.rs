@@ -1,6 +1,5 @@
 //! `cmux-projection s3-push` against a local bucket: it puts every blob of a commit's tree, skips
 //! the ones the bucket holds, and prints one JSON line.
-#![cfg(target_os = "linux")]
 
 use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};

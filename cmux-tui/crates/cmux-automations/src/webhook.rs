@@ -23,7 +23,7 @@
 //! 16 KiB and its body [`MAX_BODY_BYTES`]; at most [`MAX_CONNECTIONS`] are
 //! served at a time and the rest get `503`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -103,11 +103,12 @@ impl WebhookFilter {
 
     /// `--header NAME=VALUE`.
     pub fn parse_header(text: &str) -> Result<WebhookFilter, String> {
-        let (name, value) = split_pair(text, "--header", "NAME=VALUE")?;
+        let (mut name, value) = split_pair(text, "--header", "NAME=VALUE")?;
         if !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
             return Err(format!("--header {text:?}: {name:?} is not a header name"));
         }
-        Ok(WebhookFilter::Header { name: name.to_ascii_lowercase(), value })
+        name.make_ascii_lowercase();
+        Ok(WebhookFilter::Header { name, value })
     }
 
     /// The words a person wrote: `--match action=opened`.
@@ -126,6 +127,26 @@ impl WebhookFilter {
                 value == "*"
                     || match found {
                         Value::String(s) => s == value,
+                        Value::Bool(b) => {
+                            let trimmed = value.trim_matches([' ', '\t', '\r', '\n']);
+                            trimmed == if *b { "true" } else { "false" }
+                        }
+                        Value::Null => value.trim_matches([' ', '\t', '\r', '\n']) == "null",
+                        Value::Number(num) => {
+                            let trimmed = value.trim_matches([' ', '\t', '\r', '\n']);
+                            if let Some(i) = num.as_i64()
+                                && let Ok(parsed) = trimmed.parse::<i64>()
+                            {
+                                parsed == i
+                            } else if let Some(u) = num.as_u64()
+                                && let Ok(parsed) = trimmed.parse::<u64>()
+                            {
+                                parsed == u
+                            } else {
+                                serde_json::from_str::<Value>(trimmed)
+                                    .is_ok_and(|v| matches!(v, Value::Number(n) if n == *num))
+                            }
+                        }
                         other => serde_json::from_str::<Value>(value).is_ok_and(|v| v == *other),
                     }
             }
@@ -169,7 +190,15 @@ pub struct Headers(Vec<(String, String)>);
 
 impl Headers {
     pub fn new(pairs: impl IntoIterator<Item = (String, String)>) -> Headers {
-        Headers(pairs.into_iter().map(|(k, v)| (k.to_ascii_lowercase(), v)).collect())
+        Headers(
+            pairs
+                .into_iter()
+                .map(|(mut k, v)| {
+                    k.make_ascii_lowercase();
+                    (k, v)
+                })
+                .collect(),
+        )
     }
 
     /// The first value of `name` (lowercase).
@@ -188,7 +217,11 @@ pub fn sign(secret: &str, body: &[u8]) -> String {
         Err(_) => return String::new(),
     };
     mac.update(body);
-    format!("sha256={}", hex(&mac.finalize().into_bytes()))
+    let digest = mac.finalize().into_bytes();
+    let mut out = String::with_capacity(7 + digest.len() * 2);
+    out.push_str("sha256=");
+    push_hex(&mut out, &digest);
+    out
 }
 
 /// Whether a signature header carries the body's HMAC under `secret`
@@ -199,7 +232,7 @@ pub fn verify(secret: &str, body: &[u8], headers: &Headers) -> bool {
     };
     let given = given.trim();
     let given = given.strip_prefix("sha256=").unwrap_or(given);
-    let Some(bytes) = unhex(given) else { return false };
+    let Some(bytes) = unhex_32(given) else { return false };
     let Ok(mut mac) = HmacSha256::new_from_slice(secret.as_bytes()) else { return false };
     mac.update(body);
     mac.verify_slice(&bytes).is_ok()
@@ -213,19 +246,62 @@ pub fn delivery_id(headers: &Headers, body: &[u8]) -> String {
         .filter_map(|h| headers.get(h))
         .map(str::trim)
         .find(|v| !v.is_empty())
-        .map(|v| v.chars().take(MAX_DELIVERY_ID).collect())
-        .unwrap_or_else(|| format!("sha256:{}", hex(&Sha256::digest(body))))
+        .map(|v| {
+            if v.is_ascii() {
+                v.get(..v.len().min(MAX_DELIVERY_ID)).unwrap_or(v).to_owned()
+            } else {
+                v.chars().take(MAX_DELIVERY_ID).collect()
+            }
+        })
+        .unwrap_or_else(|| {
+            let digest = Sha256::digest(body);
+            let mut out = String::with_capacity(7 + digest.len() * 2);
+            out.push_str("sha256:");
+            push_hex(&mut out, &digest);
+            out
+        })
+}
+
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+
+fn push_hex(out: &mut String, bytes: &[u8]) {
+    for &b in bytes {
+        if let Some(&hi) = HEX_LOWER.get(usize::from(b >> 4)) {
+            out.push(char::from(hi));
+        }
+        if let Some(&lo) = HEX_LOWER.get(usize::from(b & 0x0f)) {
+            out.push(char::from(lo));
+        }
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    let mut out = String::with_capacity(bytes.len() * 2);
+    push_hex(&mut out, bytes);
+    out
 }
 
-fn unhex(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) {
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn unhex_32(text: &str) -> Option<[u8; 32]> {
+    let raw = text.as_bytes();
+    if raw.len() != 64 {
         return None;
     }
-    (0..text.len()).step_by(2).map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok()).collect()
+    let mut out = [0u8; 32];
+    for (slot, pair) in out.iter_mut().zip(raw.chunks_exact(2)) {
+        let hi = hex_nibble(*pair.first()?)?;
+        let lo = hex_nibble(*pair.get(1)?)?;
+        *slot = (hi << 4) | lo;
+    }
+    Some(out)
 }
 
 /// A new secret: 32 random bytes as hex.
@@ -298,10 +374,59 @@ impl Store {
     }
 }
 
+struct SeenWindow {
+    entries: Vec<(String, i64)>,
+    ids: HashSet<String>,
+    min_at: i64,
+}
+
+impl SeenWindow {
+    fn from_raw(raw: Vec<(String, i64)>) -> SeenWindow {
+        let mut entries: Vec<(String, i64)> = Vec::with_capacity(raw.len());
+        let mut index: HashMap<String, usize> = HashMap::with_capacity(raw.len());
+        for (id, at) in raw {
+            if let Some(&idx) = index.get(&id) {
+                if let Some(slot) = entries.get_mut(idx) {
+                    slot.1 = slot.1.max(at);
+                }
+            } else {
+                let idx = entries.len();
+                index.insert(id.clone(), idx);
+                entries.push((id, at));
+            }
+        }
+        let ids: HashSet<String> = index.into_keys().collect();
+        let min_at = entries.iter().map(|(_, at)| *at).min().unwrap_or(i64::MAX);
+        SeenWindow { entries, ids, min_at }
+    }
+
+    fn recompute_min(&mut self) {
+        self.min_at = self.entries.iter().map(|(_, at)| *at).min().unwrap_or(i64::MAX);
+    }
+
+    fn evict_expired(&mut self, window_ms: i64, now_ms: i64) {
+        if self.entries.is_empty() || now_ms.saturating_sub(self.min_at) < window_ms {
+            return;
+        }
+        let mut new_min = i64::MAX;
+        let ids = &mut self.ids;
+        self.entries.retain(|(id, at)| {
+            if now_ms.saturating_sub(*at) < window_ms {
+                new_min = new_min.min(*at);
+                true
+            } else {
+                ids.remove(id);
+                false
+            }
+        });
+        self.min_at = new_min;
+    }
+}
+
 /// Delivery ids seen per automation, inside their windows.
 #[derive(Default)]
 pub struct Dedupe {
-    loaded: HashMap<String, Vec<(String, i64)>>,
+    loaded: HashMap<String, SeenWindow>,
 }
 
 impl Dedupe {
@@ -315,30 +440,42 @@ impl Dedupe {
         window_ms: i64,
         now_ms: i64,
     ) -> bool {
-        let seen = self
-            .loaded
-            .entry(automation.to_string())
-            .or_insert_with(|| store.webhook_seen(automation));
-        seen.retain(|(_, at)| now_ms.saturating_sub(*at) < window_ms);
-        if seen.iter().any(|(id, _)| id == delivery) {
+        if !self.loaded.contains_key(automation) {
+            let win = SeenWindow::from_raw(store.webhook_seen(automation));
+            self.loaded.insert(automation.to_string(), win);
+        }
+        let Some(win) = self.loaded.get_mut(automation) else {
+            return true;
+        };
+        win.evict_expired(window_ms, now_ms);
+        if win.ids.contains(delivery) {
             return false;
         }
         if window_ms > 0 {
-            seen.push((delivery.to_string(), now_ms));
-            if seen.len() > MAX_SEEN {
-                let extra = seen.len() - MAX_SEEN;
-                seen.drain(..extra);
+            let owned = delivery.to_string();
+            win.ids.insert(owned.clone());
+            win.entries.push((owned, now_ms));
+            win.min_at = win.min_at.min(now_ms);
+            if win.entries.len() > MAX_SEEN {
+                let extra = win.entries.len() - MAX_SEEN;
+                for (old_id, _) in win.entries.drain(..extra) {
+                    win.ids.remove(&old_id);
+                }
+                win.recompute_min();
             }
-            let _ = store.put_webhook_seen(automation, seen);
+            let _ = store.put_webhook_seen(automation, &win.entries);
         }
         true
     }
 
     /// Forget `delivery` (its event could not be queued, so a retry may run).
     pub fn forget(&mut self, store: &Store, automation: &str, delivery: &str) {
-        if let Some(seen) = self.loaded.get_mut(automation) {
-            seen.retain(|(id, _)| id != delivery);
-            let _ = store.put_webhook_seen(automation, seen);
+        if let Some(win) = self.loaded.get_mut(automation) {
+            if win.ids.remove(delivery) {
+                win.entries.retain(|(id, _)| id != delivery);
+                win.recompute_min();
+            }
+            let _ = store.put_webhook_seen(automation, &win.entries);
         }
     }
 }

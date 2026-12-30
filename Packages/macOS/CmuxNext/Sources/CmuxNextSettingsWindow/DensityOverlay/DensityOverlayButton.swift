@@ -10,7 +10,7 @@ final class DensityOverlayButton: ClickableButton {
     /// The colors it draws in (the Settings window's theme).
     var tokens: ThemeTokens { didSet { if tokens != oldValue { refresh() } } }
 
-    init(title: String, tokens: ThemeTokens, target: AnyObject?, action: Selector) {
+    init(title: String, tokens: ThemeTokens = ThemeScope.app.tokens, target: AnyObject?, action: Selector) {
         self.tokens = tokens
         label = title
         super.init(frame: .zero)
@@ -28,10 +28,27 @@ final class DensityOverlayButton: ClickableButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    override var isHighlighted: Bool { didSet { applyFill() } }
+    private static let centeredStyle: NSParagraphStyle = {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        return paragraph
+    }()
+    private var cachedLabelSize: (font: NSFont, size: NSSize)?
+    private(set) var cachedTitleKey: (font: NSFont, color: NSColor)?
+    private var cachedLayoutMetrics: (font: NSFont, space4: CGFloat, space2: CGFloat)?
+
+    override var title: String { didSet { cachedTitleKey = nil } }
+    override var isHighlighted: Bool { didSet { if isHighlighted != oldValue { applyFill() } } }
 
     override var intrinsicContentSize: NSSize {
-        let size = (label as NSString).size(withAttributes: [.font: Typography.body])
+        let font = Typography.body
+        let size: NSSize
+        if let cached = cachedLabelSize, cached.font == font {
+            size = cached.size
+        } else {
+            size = (label as NSString).size(withAttributes: [.font: font])
+            cachedLabelSize = (font, size)
+        }
         return NSSize(width: ceil(size.width) + 2 * Metrics.space4, height: ceil(size.height) + 2 * Metrics.space2)
     }
 
@@ -39,12 +56,19 @@ final class DensityOverlayButton: ClickableButton {
     func refresh() {
         layer?.cornerRadius = Metrics.buttonCornerRadius
         applyFill()
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
-        attributedTitle = NSAttributedString(string: label, attributes: [
-            .font: Typography.body, .foregroundColor: tokens.textPrimary.nsColor, .paragraphStyle: paragraph,
-        ])
-        invalidateIntrinsicContentSize()
+        let font = Typography.body
+        let color = tokens.textPrimary.nsColor
+        if cachedTitleKey?.font != font || cachedTitleKey?.color != color {
+            cachedTitleKey = (font, color)
+            attributedTitle = NSAttributedString(string: label, attributes: [
+                .font: font, .foregroundColor: color, .paragraphStyle: Self.centeredStyle,
+            ])
+        }
+        let space4 = Metrics.space4, space2 = Metrics.space2
+        if cachedLayoutMetrics?.font != font || cachedLayoutMetrics?.space4 != space4 || cachedLayoutMetrics?.space2 != space2 {
+            cachedLayoutMetrics = (font, space4, space2)
+            invalidateIntrinsicContentSize()
+        }
     }
 
     private func applyFill() {

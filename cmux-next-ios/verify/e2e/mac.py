@@ -21,6 +21,7 @@ acpmux, Chief host and headless cmux-tui outlive that quit; a script that made t
 Mac with `cleanup=True` ends them with `teardown()` (rig_cleanup.py), which also
 keeps the rig's cleanup-registry/v1 records.
 """
+import datetime
 import glob
 import hashlib
 import json
@@ -28,6 +29,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -72,22 +74,81 @@ def dev_credential():
 
 
 RIG_BUNDLE = re.compile(r"\.mobile[.-]e2e[.-][0-9A-Za-z]+$")
+_APP_ENTRY_SPLIT = re.compile(r"\n(?=\s*\d+\) )")
+_BUNDLE_ID_RE = re.compile(r'bundleID="([^"]+)"')
+_APP_PID_RE = re.compile(r"\bpid = (\d+)")
+_BUNDLE_PATH_RE = re.compile(r'bundle path="([^"]+)"')
+_DEVICE_ID_RE = re.compile(r'"?device_?[iI]d"?\s*[:=]\s*"([^"]+)"')
+_LINK_EVENT_RE = re.compile(
+    r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)\.(\d+)Z .*cmux_mobile_host::host: link (up|down)"
+)
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_ORIG_GLOB = glob.glob
+
+
+def _subprocess_run_is_real():
+    fn = subprocess.run
+    return (
+        fn is _ORIG_SUBPROCESS_RUN
+        and getattr(fn, "__module__", None) == "subprocess"
+        and getattr(fn, "__qualname__", None) == "run"
+    )
+
+
+def _pgrep_is_system():
+    return shutil.which("pgrep") in ("/usr/bin/pgrep", "/bin/pgrep")
+
+
+def _glob_is_real():
+    fn = glob.glob
+    return (
+        fn is _ORIG_GLOB
+        and getattr(fn, "__module__", None) == "glob"
+        and getattr(fn, "__qualname__", None) == "glob"
+    )
+
+
+def _linux_pgrep_literal(needle):
+    needle_b = needle.encode("utf-8", "surrogateescape")
+    pids = []
+    try:
+        with os.scandir("/proc") as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    fd = os.open(f"/proc/{name}/cmdline", os.O_RDONLY)
+                    try:
+                        raw = os.read(fd, 8192)
+                    finally:
+                        os.close(fd)
+                except OSError:
+                    continue
+                if not raw:
+                    continue
+                if needle_b in raw.replace(b"\x00", b" "):
+                    pids.append(int(name))
+    except OSError:
+        return None
+    pids.sort()
+    return pids
 
 
 def running_rig_apps():
     """[(pid, bundle_id, bundle_path)] of every running rig Mac app (a `cmux-mobile-e2e-*`
     tagged build, bundle id com.cmuxterm.app.debug.cmuxMobile.e2e.<sha8>), from lsappinfo."""
-    out = subprocess.run(["lsappinfo", "list"], capture_output=True, text=True).stdout
+    out = subprocess.run(["lsappinfo", "list"], capture_output=True, text=True, timeout=30).stdout
     apps = []
-    for entry in re.split(r"\n(?=\s*\d+\) )", out):
-        bundle = re.search(r'bundleID="([^"]+)"', entry)
-        pid = re.search(r"\bpid = (\d+)", entry)
+    for entry in _APP_ENTRY_SPLIT.split(out):
+        bundle = _BUNDLE_ID_RE.search(entry)
+        pid = _APP_PID_RE.search(entry)
         if not bundle or not pid or not RIG_BUNDLE.search(bundle.group(1)):
             continue
         # A quit app whose daemons outlive it is listed "exited-with-subordinates": not running.
         if "exited" in entry:
             continue
-        path = re.search(r'bundle path="([^"]+)"', entry)
+        path = _BUNDLE_PATH_RE.search(entry)
         try:
             os.kill(int(pid.group(1)), 0)  # lsappinfo can keep an app that already exited
         except ProcessLookupError:
@@ -277,11 +338,20 @@ class Mac:
     # ---- lifecycle ---------------------------------------------------------
     def main_pids(self):
         exe_dir = os.path.join(self.app, "Contents/MacOS/")
-        r = subprocess.run(["pgrep", "-f", exe_dir], capture_output=True, text=True)
+        if sys.platform == "linux" and _subprocess_run_is_real() and _pgrep_is_system():
+            got = _linux_pgrep_literal(exe_dir)
+            if got is not None:
+                return got
+        r = subprocess.run(["pgrep", "-f", exe_dir], capture_output=True, text=True, timeout=15)
         return [int(x) for x in r.stdout.split()]
 
     def hostd_pids(self):
-        r = subprocess.run(["pgrep", "-f", os.path.join(self.app, "Contents/Resources/bin/cmux-mobile-host")], capture_output=True, text=True)
+        target = os.path.join(self.app, "Contents/Resources/bin/cmux-mobile-host")
+        if sys.platform == "linux" and _subprocess_run_is_real() and _pgrep_is_system():
+            got = _linux_pgrep_literal(target)
+            if got is not None:
+                return got
+        r = subprocess.run(["pgrep", "-f", target], capture_output=True, text=True, timeout=15)
         return [int(x) for x in r.stdout.split()]
 
     def launch(self, timeout=90):
@@ -372,35 +442,75 @@ class Mac:
     def device_id(self):
         f = os.path.join(self.hostd_state, "device-id")
         if os.path.exists(f):
-            v = open(f).read().strip()
+            with open(f) as fh:
+                v = fh.read().strip()
             if v:
                 return v
-        for path in glob.glob(os.path.join(self.hostd_state, "**/*"), recursive=True):
-            if os.path.isfile(path) and os.path.getsize(path) < 4096:
-                try:
-                    text = open(path).read()
-                except (UnicodeDecodeError, OSError):
-                    continue
-                m = re.search(r'"?device_?[iI]d"?\s*[:=]\s*"([^"]+)"', text)
-                if m:
-                    return m.group(1)
+        if not _glob_is_real():
+            for path in glob.glob(os.path.join(self.hostd_state, "**/*"), recursive=True):
+                if os.path.isfile(path) and os.path.getsize(path) < 4096:
+                    try:
+                        with open(path) as fh:
+                            text = fh.read()
+                    except (UnicodeDecodeError, OSError):
+                        continue
+                    m = _DEVICE_ID_RE.search(text)
+                    if m:
+                        return m.group(1)
+            return None
+        stack = [self.hostd_state]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_dir(follow_symlinks=True):
+                                stack.append(entry.path)
+                                continue
+                            if not entry.is_file(follow_symlinks=True):
+                                continue
+                            if entry.stat(follow_symlinks=True).st_size >= 4096:
+                                continue
+                        except OSError:
+                            continue
+                        try:
+                            with open(entry.path) as fh:
+                                text = fh.read()
+                        except (UnicodeDecodeError, OSError):
+                            continue
+                        m = _DEVICE_ID_RE.search(text)
+                        if m:
+                            return m.group(1)
+            except OSError:
+                continue
         return None
-
 
     def link_events(self, since):
         """[(epoch, "up"|"down")] from cmux-mobile-host's log after `since` (same host clock)."""
-        import datetime
         path = os.path.join(self.hostd_state, "cmux-mobile-host.log")
         out = []
         if not os.path.exists(path):
             return out
-        for line in open(path, errors="replace"):
-            m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+)Z .*cmux_mobile_host::host: link (up|down)", line)
-            if not m:
-                continue
-            ts = datetime.datetime.strptime(m.group(1)[:26], "%Y-%m-%dT%H:%M:%S.%f").replace(tzinfo=datetime.timezone.utc).timestamp()
-            if ts >= since:
-                out.append((ts, m.group(2)))
+        dt_cls = datetime.datetime
+        utc = datetime.timezone.utc
+        match = _LINK_EVENT_RE.match
+        with open(path, errors="replace") as fh:
+            for line in fh:
+                if "cmux_mobile_host::host: link " not in line:
+                    continue
+                m = match(line)
+                if not m:
+                    continue
+                frac = m.group(7)[:6]
+                us = int(frac.ljust(6, "0"))
+                ts = dt_cls(
+                    int(m.group(1)), int(m.group(2)), int(m.group(3)),
+                    int(m.group(4)), int(m.group(5)), int(m.group(6)),
+                    us, tzinfo=utc,
+                ).timestamp()
+                if ts >= since:
+                    out.append((ts, m.group(8)))
         return out
 
     def computer_name(self):

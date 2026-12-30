@@ -213,7 +213,8 @@ impl QuietHours {
         let parts: Vec<&str> = text.split(':').filter(|part| !part.is_empty()).collect();
         let [hour, minute] = parts.as_slice() else { return None };
         let (hour, minute) = (hour.parse::<i64>().ok()?, minute.parse::<i64>().ok()?);
-        ((0..=23).contains(&hour) && (0..=59).contains(&minute)).then_some(hour * 60 + minute)
+        ((0..=23).contains(&hour) && (0..=59).contains(&minute))
+            .then_some(hour.saturating_mul(60).saturating_add(minute))
     }
 
     /// True when `minute_of_day` lies in the window; a window may wrap past midnight.

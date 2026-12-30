@@ -4,8 +4,7 @@ import CmuxNextApps
 import CmuxNextCompat
 public import CmuxNextDesign
 import CmuxNextHome
-import CmuxNextHomeModel
-public import CmuxNextHomeEngine
+public import CmuxNextHomeModel
 public import CmuxNextSidebar
 import Foundation
 public import Observation
@@ -132,9 +131,9 @@ public final class ChiefSidebar {
 
     /// Whether Home's list dots the Chief's conversation `chief`: one of `home`'s unread conversations (unread
     /// messages or Mark as Unread, never a muted one). Read in the status observation, so a change re-yields.
-    public static func isUnread(_ chief: String?, in home: HomeSidebarSource) -> Bool {
+    public static func isUnread(_ chief: String?, in home: any HomeUnreadConversationsProviding) -> Bool {
         nonisolated struct Request: Encodable { var chief: String?; var unread: [String] }
-        let request = Request(chief: chief, unread: home.unreadConversations.map(\.rawValue))
+        let request = Request(chief: chief, unread: home.unreadConversationRawIDs)
         return SidebarRules.call("chief_sidebar_is_unread", request, fallback: false)
     }
 

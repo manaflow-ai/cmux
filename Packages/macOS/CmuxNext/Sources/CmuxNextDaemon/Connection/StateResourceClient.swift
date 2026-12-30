@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import Foundation
 
 /// The daemon's state resources over `cmux.protocol/2`

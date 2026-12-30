@@ -80,6 +80,9 @@ impl ToolOutput {
         Self::error(refusal.code(), refusal.message(app))
     }
     pub(crate) fn desktop(e: &DesktopError) -> Self {
+        if let DesktopError::Stopped { end, acted } = e {
+            return end.during_call(*acted);
+        }
         Self::error(e.code(), e.to_string())
     }
 

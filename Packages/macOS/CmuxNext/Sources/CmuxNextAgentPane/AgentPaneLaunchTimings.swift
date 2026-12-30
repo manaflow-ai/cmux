@@ -1,6 +1,5 @@
 public import Foundation
 import CmuxNextCompat
-import struct CmuxNextControl.LaunchMarkSink
 import os
 
 /// Marks of the first agent pane's load (view made, page loaded, page asked

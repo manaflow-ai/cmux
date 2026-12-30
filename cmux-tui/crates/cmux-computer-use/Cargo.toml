@@ -8,6 +8,7 @@ rust-version.workspace = true
 license = "MIT"
 publish.workspace = true
 description = "cmux Computer Use: the platform-agnostic engine (tools, policy, sessions, frames) and the macOS, Windows and Linux desktops"
+autotests = false
 
 [lints]
 workspace = true
@@ -109,3 +110,7 @@ features = [
 [[example]]
 name = "linux_live"
 required-features = ["desktop"]
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

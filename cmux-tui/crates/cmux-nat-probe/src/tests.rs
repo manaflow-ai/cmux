@@ -100,3 +100,98 @@ fn tailscale_ping_lines_parse_direct_and_relayed() {
     assert_eq!(got.last_via.as_deref(), Some("[2602:f470::1]:41641"));
     assert_eq!(parse_tailscale_ping("no pongs"), TailscalePings::default());
 }
+
+fn ref_quantile(samples: &[f64], q: f64) -> Option<f64> {
+    if samples.is_empty() {
+        return None;
+    }
+    let mut v = samples.to_vec();
+    v.sort_by(f64::total_cmp);
+    let rank = (q * v.len() as f64).ceil().max(1.0) as usize;
+    v.get(rank.min(v.len()).saturating_sub(1)).copied()
+}
+
+fn ref_parse_tailscale_ping(text: &str) -> TailscalePings {
+    let mut out = TailscalePings::default();
+    for line in text.lines() {
+        let Some(rest) = line.trim().strip_prefix("pong from ") else { continue };
+        let Some((_, after)) = rest.split_once(" via ") else { continue };
+        let Some((via, rtt)) = after.rsplit_once(" in ") else { continue };
+        let ms = rtt.trim().strip_suffix("ms").and_then(|v| v.trim().parse::<f64>().ok());
+        let Some(ms) = ms else { continue };
+        out.direct.push(via.parse::<SocketAddr>().is_ok());
+        out.rtt_ms.push(ms);
+        out.last_via = Some(via.to_string());
+    }
+    out
+}
+
+#[test]
+fn quantile_differential_parity_across_sizes_and_edge_values() {
+    let mut state = 0x1234_5678_9abc_def0_u64;
+    let mut next_f64 = || -> f64 {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((state >> 11) as f64) * (1.0 / ((1u64 << 53) as f64)) * 200.0 - 50.0
+    };
+    let qs = [0.0, 0.01, 0.25, 0.5, 0.75, 0.9, 0.95, 0.99, 1.0];
+    for len in [0, 1, 2, 3, 7, 16, 63, 64, 65, 128, 1000] {
+        let mut samples: Vec<f64> = (0..len).map(|_| next_f64()).collect();
+        if len >= 4 {
+            samples[0] = -0.0;
+            samples[1] = 0.0;
+            samples[2] = samples[3];
+        }
+        for &q in &qs {
+            assert_eq!(
+                quantile(&samples, q).map(f64::to_bits),
+                ref_quantile(&samples, q).map(f64::to_bits),
+                "len={len} q={q}"
+            );
+        }
+    }
+}
+
+#[test]
+fn stun_mapped_padding_precedence_and_malformed_edges() {
+    let txid = [0x42; 12];
+    // Unknown attr with odd length (3 bytes -> padded to 4), then MAPPED-ADDRESS, then XOR-MAPPED-ADDRESS.
+    let mut attrs = vec![0x80, 0x22, 0x00, 0x03, b'a', b'b', b'c', 0x00];
+    attrs.extend_from_slice(&[0x00, 0x01, 0x00, 0x08, 0x00, 0x01, 0x13, 0x88, 198, 51, 100, 1]);
+    let port = 41437u16 ^ 0x2112;
+    let ip = [203 ^ 0x21, 0x12, 113 ^ 0xA4, 9 ^ 0x42];
+    attrs.extend_from_slice(&[0x00, 0x20, 0x00, 0x08, 0x00, 0x01]);
+    attrs.extend_from_slice(&port.to_be_bytes());
+    attrs.extend_from_slice(&ip);
+    assert_eq!(
+        stun_mapped(&response(txid, &attrs), txid),
+        Some("203.0.113.9:41437".parse().unwrap())
+    );
+    // Plain IPv6 fallback.
+    let v6: Ipv6Addr = "2001:db8::1".parse().unwrap();
+    let mut plain_v6 = vec![0x00, 0x01, 0x00, 0x14, 0x00, 0x02, 0x01, 0xBB];
+    plain_v6.extend_from_slice(&v6.octets());
+    assert_eq!(
+        stun_mapped(&response(txid, &plain_v6), txid),
+        Some(SocketAddr::new(IpAddr::V6(v6), 443))
+    );
+    // Invalid address family and truncated attribute.
+    let bad_family = vec![0x00, 0x20, 0x00, 0x08, 0x00, 0x03, 0, 0, 0, 0, 0, 0];
+    assert_eq!(stun_mapped(&response(txid, &bad_family), txid), None);
+    let truncated = vec![0x00, 0x20, 0x00, 0x08, 0x00, 0x01];
+    assert_eq!(stun_mapped(&response(txid, &truncated), txid), None);
+}
+
+#[test]
+fn parse_tailscale_ping_differential_parity_and_edges() {
+    let text = "        pong from fs-1 (100.64.0.1) via DERP(sfo) in 0ms
+        pong from fs-1 (100.64.0.1) via DERP(iad) in 45ms
+        pong from fs-1 (100.64.0.1) via peer-relay(1.2.3.4:5) in 12.75ms
+        pong from fs-1 (100.64.0.1) via 203.0.113.9:41641 in 3ms
+        pong from fs-1 (100.64.0.1) via [2602:f470::1]:41641 in 123456789012345678ms
+        pong from fs-1 (100.64.0.1) via 999.999.999.999:1 in 2.5ms
+        pong from fs-1 (100.64.0.1) via DERP(fra) in badms
+        ping timed out
+        pong from fs-1 (100.64.0.1) via [not-an-ip]:80 in 1e2ms
+    ";
+    assert_eq!(parse_tailscale_ping(text), ref_parse_tailscale_ping(text));
+}

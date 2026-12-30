@@ -4,6 +4,7 @@
 //! the files a finished recording is written as. The app starts and stops
 //! the video and log processes and writes the files Rust hands it.
 use serde::{Deserialize, Serialize};
+use std::fmt::Write as _;
 
 use crate::android::{AndroidInput, PhoneButton, swift_double};
 use crate::devices::{PhoneDevice, PhoneDeviceId, PhoneDeviceState};
@@ -263,8 +264,18 @@ pub fn stop(
 /// a UUID, lowercased. Sorts by time, unique enough for one Mac.
 pub fn recording_id(time: [u32; 6], uuid: &str) -> String {
     let [year, month, day, hour, minute, second] = time;
-    let suffix: String = uuid.chars().take(4).collect::<String>().to_lowercase();
-    format!("{year:04}{month:02}{day:02}-{hour:02}{minute:02}{second:02}-{suffix}")
+    let mut out = String::with_capacity(20);
+    let _ = write!(out, "{year:04}{month:02}{day:02}-{hour:02}{minute:02}{second:02}-");
+    for ch in uuid.chars().take(4) {
+        if ch.is_ascii() {
+            out.push(ch.to_ascii_lowercase());
+        } else {
+            for lower in ch.to_lowercase() {
+                out.push(lower);
+            }
+        }
+    }
+    out
 }
 
 // The manifest on disk is Swift's Codable shape (camelCase keys, the state as
@@ -308,20 +319,6 @@ struct Manifest {
     video: String,
 }
 
-impl From<&PhoneDeviceState> for ManifestState {
-    fn from(state: &PhoneDeviceState) -> Self {
-        match state {
-            PhoneDeviceState::Shutdown => Self::Shutdown {},
-            PhoneDeviceState::Booting => Self::Booting {},
-            PhoneDeviceState::Ready => Self::Ready {},
-            PhoneDeviceState::Disconnected => Self::Disconnected {},
-            PhoneDeviceState::Unavailable { reason } => {
-                Self::Unavailable { reason: reason.clone() }
-            }
-        }
-    }
-}
-
 impl From<ManifestState> for PhoneDeviceState {
     fn from(state: ManifestState) -> Self {
         match state {
@@ -344,32 +341,80 @@ pub struct RecordingFiles {
     pub notes_md: String,
 }
 
+#[derive(Serialize)]
+struct BorrowedManifestDevice<'a> {
+    id: &'a str,
+    model: &'a str,
+    name: &'a str,
+    #[serde(rename = "osVersion")]
+    os_version: &'a str,
+    state: BorrowedManifestState<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transport: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+enum BorrowedManifestState<'a> {
+    Shutdown {},
+    Booting {},
+    Ready {},
+    Disconnected {},
+    Unavailable { reason: &'a str },
+}
+
+#[derive(Serialize)]
+struct BorrowedManifest<'a> {
+    device: BorrowedManifestDevice<'a>,
+    duration: f64,
+    events: &'a [RecordingEvent],
+    id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    log: Option<&'a str>,
+    notes: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    poster: Option<&'a str>,
+    #[serde(rename = "startedAt")]
+    started_at: &'a str,
+    video: &'a str,
+}
+
 pub fn files(recording: &Recording) -> RecordingFiles {
     let device = &recording.device;
-    let manifest = Manifest {
-        device: ManifestDevice {
-            id: device.id.clone(),
-            model: device.model.clone(),
-            name: device.name.clone(),
-            os_version: device.os_version.clone(),
-            state: (&device.state).into(),
-            transport: device.transport.clone(),
+    let state = match &device.state {
+        PhoneDeviceState::Shutdown => BorrowedManifestState::Shutdown {},
+        PhoneDeviceState::Booting => BorrowedManifestState::Booting {},
+        PhoneDeviceState::Ready => BorrowedManifestState::Ready {},
+        PhoneDeviceState::Disconnected => BorrowedManifestState::Disconnected {},
+        PhoneDeviceState::Unavailable { reason } => {
+            BorrowedManifestState::Unavailable { reason: reason.as_str() }
+        }
+    };
+    let manifest = BorrowedManifest {
+        device: BorrowedManifestDevice {
+            id: device.id.as_str(),
+            model: device.model.as_str(),
+            name: device.name.as_str(),
+            os_version: device.os_version.as_str(),
+            state,
+            transport: device.transport.as_deref(),
         },
         duration: recording.duration,
-        events: recording.events.clone(),
-        id: recording.id.clone(),
-        log: recording.log.clone(),
-        notes: recording.notes.clone(),
-        poster: recording.poster.clone(),
-        started_at: recording.started_at.clone(),
-        video: recording.video.clone(),
+        events: recording.events.as_slice(),
+        id: recording.id.as_str(),
+        log: recording.log.as_deref(),
+        notes: recording.notes.as_str(),
+        poster: recording.poster.as_deref(),
+        started_at: recording.started_at.as_str(),
+        video: recording.video.as_str(),
     };
-    let mut events_jsonl = String::new();
+    let mut events_buf = Vec::with_capacity(recording.events.len().saturating_mul(96));
     for event in &recording.events {
         // A struct of strings and numbers always serializes.
-        events_jsonl.push_str(&serde_json::to_string(event).unwrap_or_default());
-        events_jsonl.push('\n');
+        let _ = serde_json::to_writer(&mut events_buf, event);
+        events_buf.push(b'\n');
     }
+    let events_jsonl = String::from_utf8(events_buf).unwrap_or_default();
     RecordingFiles {
         manifest: serde_json::to_string_pretty(&manifest).unwrap_or_default(),
         events_jsonl,

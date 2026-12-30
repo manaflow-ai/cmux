@@ -1,4 +1,5 @@
 // The Background tasks panel (Leo, 2026-10-29: "i like these tasks i like the order that things split
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 // on the right i want that in cmux next"), Claude Desktop's panel of the same name in our colours,
 // glass and type. It docks in the chat's right column, under the side panel when one is open
 // (App.tsx, backgroundTasks.css), so it splits below what is already on the right.
@@ -232,7 +233,10 @@ export function BackgroundTasksPanel({
     if (stack.length > 0) setStack([]);
     setCommandDrill({ taskId: task.id, toolCallId: task.toolCallId, processId: task.processId });
   };
-  const closeCommand = () => setCommandDrill(undefined);
+  const closeCommand = () => {
+    setCommandDrill(undefined);
+    setTarget(undefined);
+  };
   const back = () => {
     if (showingCommand) return closeCommand();
     setStack((now) => now.slice(0, -1));
@@ -603,35 +607,68 @@ function VirtualizedFinishedRows({
     return { scrollTop, viewport, offsetTop };
   }, [listRef]);
 
-  const [windowRange, setWindowRange] = useState(() => {
-    const { scrollTop, viewport, offsetTop } = readMetrics();
-    return finishedWindowRange(entries.length, scrollTop, viewport, offsetTop, focusIndex);
-  });
+  const [windowRange, setWindowRange] = useState(() =>
+    finishedWindowRange(
+      entries.length,
+      0,
+      (typeof window !== "undefined" ? window.innerHeight : 640) || 640,
+      0,
+      focusIndex,
+    ),
+  );
+
+  // Once the user scrolls, stop re-clamping the virtualized window back to `focusIndex` for this target.
+  const releasedFocusRef = useRef<typeof target>(undefined);
 
   // Keep the mounted window synced with scroll at 120Hz via rAF coalescing and passive listener.
   useEffect(() => {
     const scroller = listRef.current;
+    const doc = scroller?.ownerDocument ?? hostRef.current?.ownerDocument ?? document;
+    const view = doc.defaultView ?? window;
+    let raf = 0;
+    let dirtyWhileHidden = false;
     const update = () => {
+      if (isPageHidden(doc)) {
+        dirtyWhileHidden = true;
+        return;
+      }
+      dirtyWhileHidden = false;
       const { scrollTop, viewport, offsetTop } = readMetrics();
-      const next = finishedWindowRange(entries.length, scrollTop, viewport, offsetTop, focusIndex);
+      const activeFocus = target !== undefined && releasedFocusRef.current === target ? undefined : focusIndex;
+      const next = finishedWindowRange(entries.length, scrollTop, viewport, offsetTop, activeFocus);
       setWindowRange((prev) => (prev.start === next.start && prev.end === next.end ? prev : next));
     };
     update();
-    if (!scroller) return;
-    let raf = 0;
     const onScroll = () => {
+      if (target !== undefined) releasedFocusRef.current = target;
+      if (isPageHidden(doc)) {
+        dirtyWhileHidden = true;
+        return;
+      }
       if (raf !== 0) return;
-      raf = window.requestAnimationFrame(() => {
+      raf = view.requestAnimationFrame(() => {
         raf = 0;
         update();
       });
     };
-    scroller.addEventListener("scroll", onScroll, { passive: true });
+    scroller?.addEventListener("scroll", onScroll, { passive: true });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (raf !== 0) {
+          view.cancelAnimationFrame(raf);
+          raf = 0;
+          dirtyWhileHidden = true;
+        }
+        return;
+      }
+      if (dirtyWhileHidden) update();
+    }, doc);
     return () => {
-      scroller.removeEventListener("scroll", onScroll);
-      if (raf !== 0) window.cancelAnimationFrame(raf);
+      stopVisibility();
+      scroller?.removeEventListener("scroll", onScroll);
+      if (raf !== 0) view.cancelAnimationFrame(raf);
     };
-  }, [listRef, entries.length, focusIndex, readMetrics]);
+  }, [listRef, entries.length, focusIndex, target, readMetrics]);
 
   // Clamp window if entries shrank (e.g. Clear finished).
   const start = Math.min(windowRange.start, entries.length);
@@ -794,7 +831,9 @@ function WorkflowAgentTranscript({
   const notice = transcript.rows?.find((row) => row.kind === "notice")?.text;
   // Older history, a page at a time, from the transcript's top (the hook's loader changes each render).
   const loader = useRef(transcript.loadOlder);
-  loader.current = transcript.loadOlder;
+  useLayoutEffect(() => {
+    loader.current = transcript.loadOlder;
+  }, [transcript.loadOlder]);
   const loadOlder = useCallback(() => loader.current(), []);
   return (
     <SubagentTranscript
@@ -847,7 +886,18 @@ function PanelFrame({
       data-expanded={expanded || undefined}
       // ui-allow: Escape steps back out of a transcript, else closes the panel
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.defaultPrevented || !(back || onClose)) return;
+        if (
+          event.key !== "Escape" ||
+          event.defaultPrevented ||
+          event.nativeEvent.isComposing ||
+          event.keyCode === 229 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.shiftKey ||
+          !(back || onClose)
+        )
+          return;
         event.preventDefault();
         if (back) back();
         else onClose?.();
@@ -1217,7 +1267,7 @@ function CommandItem({
     setOpenedAt(openAt);
     setOpen(true);
   }
-  const fold = useFold(open);
+  const { present: foldPresent, ref: foldRef } = useFold(open);
   const item = useRef<HTMLDivElement>(null);
   // Brought into view once per request, before the paint, so the list never shows it elsewhere first.
   useLayoutEffect(() => {
@@ -1246,8 +1296,8 @@ function CommandItem({
         time={<Clock className="acpmux-bg__time" text={took ?? ""} />}
         stop={<StopSlot target={task.stop} name={task.title} onStop={onStop} />}
       />
-      {fold.present && (
-        <div ref={fold.ref} className="cv-fold acpmux-bg__command-body">
+      {foldPresent && (
+        <div ref={foldRef} className="cv-fold acpmux-bg__command-body">
           {/* The command (muted: the row's title names it), its $ under the row's glyph, and at the line's
               end Copy output (only when there is output) and Open in terminal, the last word on the block's
               right edge; then its output in the text colour; then a non-zero exit. */}

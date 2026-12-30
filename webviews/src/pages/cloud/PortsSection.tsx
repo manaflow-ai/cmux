@@ -27,6 +27,17 @@ export function PortsSection({
 }: SectionProps & { title: string }) {
   const { t } = strings;
   const browser = detail.browser?.machine === machine ? detail.browser : undefined;
+  let forwardPending = false;
+  let pendingByPort: Map<number, NonNullable<typeof detail.pendingPorts>[number]> | undefined;
+  const pendingPorts = detail.pendingPorts;
+  if (pendingPorts && pendingPorts.length > 0) {
+    pendingByPort = new Map();
+    for (let i = 0; i < pendingPorts.length; i += 1) {
+      const entry = pendingPorts[i]!;
+      if (entry.action === "forward") forwardPending = true;
+      if (entry.port !== undefined && !pendingByPort.has(entry.port)) pendingByPort.set(entry.port, entry);
+    }
+  }
   return (
     <>
       <div className="cloud-subsection-header">
@@ -34,7 +45,7 @@ export function PortsSection({
         {!isUnavailable(unavailable, "ports") && (
           <PortField
             key={`${machine}:${store.detail.epoch}`}
-            pending={detail.pendingPorts?.some((pending) => pending.action === "forward")}
+            pending={forwardPending}
             busyLabel={t(L.loading)}
             label={t(L.portsForward)}
             button="+"
@@ -49,9 +60,15 @@ export function PortsSection({
       ) : detail.ports?.length ? (
         <ul className="cloud-items">
           {detail.ports.map((forward) => {
-            const pending = detail.pendingPorts?.find((pending) => pending.port === forward.port);
+            const pending = pendingByPort?.get(forward.port);
             const shared = detail.sharedPreviews?.[forward.port];
             const expiry = shareExpiry(shared?.expiresAt, strings.language);
+            const stateLabel = forward.state === "up" ? t(L.portsUp) : t(L.portsDown);
+            const statusText = forward.reason
+              ? stateLabel
+                ? `${stateLabel} · ${forward.reason}`
+                : forward.reason
+              : stateLabel;
             return (
               <li key={forward.port} className="cloud-item cloud-forward">
                 <span className="cloud-item-title cloud-mono">
@@ -59,11 +76,7 @@ export function PortsSection({
                   <span className="cloud-forward-local">{`${forward.host}:${forward.localPort}`}</span>
                 </span>
                 <span className={`cloud-item-detail forward-${forward.state}`}>
-                  {pending ? (
-                    <output>{t(L.loading)}</output>
-                  ) : (
-                    [forward.state === "up" ? t(L.portsUp) : t(L.portsDown), forward.reason].filter(Boolean).join(" · ")
-                  )}
+                  {pending ? <output>{t(L.loading)}</output> : statusText}
                 </span>
                 <span className="cloud-item-actions">
                   <button

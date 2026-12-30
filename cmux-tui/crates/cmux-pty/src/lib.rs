@@ -45,6 +45,9 @@ mod env_tests;
 mod input_queue;
 #[cfg(all(feature = "pty", unix))]
 mod macos;
+#[cfg(all(feature = "pty", test, target_os = "linux"))]
+#[path = "../../cmux-unix-socket/src/one_test.rs"]
+mod one_test;
 #[cfg(unix)]
 mod open_files;
 #[cfg(unix)]
@@ -275,8 +278,7 @@ impl PtyPair {
             anyhow::bail!("PTY command program must not be empty");
         }
         let Self { master, slave } = self;
-        let child = platform::spawn(&slave, command)?;
-        drop(slave);
+        let child = platform::spawn(slave, command)?;
         Ok(SpawnedPty { master, child })
     }
 }
@@ -323,7 +325,7 @@ mod platform {
     }
 
     pub(crate) fn spawn(
-        slave: &Slave,
+        slave: Slave,
         command: PtyCommand,
     ) -> anyhow::Result<Box<dyn Child + Send + Sync>> {
         let mut builder = CommandBuilder::new(command.program);
@@ -575,18 +577,12 @@ mod tests {
     fn close_range_seccomp_fallback_keeps_pty_spawn_working() {
         const CHILD_ENV: &str = "CMUX_PTY_CLOSE_RANGE_SECCOMP_CHILD";
         if std::env::var_os(CHILD_ENV).is_none() {
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .arg("tests::close_range_seccomp_fallback_keeps_pty_spawn_working")
-                .arg("--exact")
-                .arg("--nocapture")
-                .env(CHILD_ENV, "1")
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "PTY spawn failed when seccomp denied close_range:\nstdout:\n{}\nstderr:\n{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
+            one_test::runs_one_test(
+                std::process::Command::new(std::env::current_exe().unwrap())
+                    .arg("tests::close_range_seccomp_fallback_keeps_pty_spawn_working")
+                    .arg("--exact")
+                    .arg("--nocapture")
+                    .env(CHILD_ENV, "1"),
             );
             return;
         }

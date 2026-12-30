@@ -97,7 +97,7 @@ impl Default for Words {
 
 /// One piece of the message, in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Piece {
+pub(crate) enum Piece {
     /// Text already folded and trimmed by the parser.
     Words(String),
     Table(Table),
@@ -130,39 +130,109 @@ impl MessagePreview {
     /// it has no words, its pictures' count. Empty for a message with nothing
     /// to show.
     pub fn text(&self, words: &Words) -> String {
-        // The parser stores nonempty, already folded word pieces. Most previews have
-        // just one, so return it directly without collecting, joining and folding again.
-        if let [Piece::Words(text)] = self.pieces.as_slice() {
-            return text.clone();
-        }
-        let mut line = String::new();
-        for piece in &self.pieces {
-            match piece {
-                Piece::Words(w) => {
-                    if !w.is_empty() {
-                        if !line.is_empty() {
-                            line.push(' ');
-                        }
-                        line.push_str(w);
-                    }
-                }
-                Piece::Table(t) if t.columns.is_empty() => {
-                    append_folded(&mut line, &words.untitled_table);
-                }
-                Piece::Table(t) => {
-                    append_folded(&mut line, &words.table.replace("{}", &t.columns.join(" / ")));
+        format_pieces_text(&self.pieces, self.images.len(), words)
+    }
+}
+
+pub(crate) fn format_pieces_text(pieces: &[Piece], image_count: usize, words: &Words) -> String {
+    // The parser stores nonempty, already folded word pieces. Most previews have
+    // just one, so return it directly without collecting, joining and folding again.
+    if let [Piece::Words(text)] = pieces {
+        return text.clone();
+    }
+    let mut cap = 0usize;
+    for piece in pieces {
+        match piece {
+            Piece::Words(w) => cap = cap.saturating_add(w.len()).saturating_add(1),
+            Piece::Table(t) if t.columns.is_empty() => {
+                cap = cap.saturating_add(words.untitled_table.len()).saturating_add(1);
+            }
+            Piece::Table(t) => {
+                cap = cap.saturating_add(words.table.len()).saturating_add(1);
+                for c in &t.columns {
+                    cap = cap.saturating_add(c.len()).saturating_add(3);
                 }
             }
         }
-        if !line.is_empty() || self.images.is_empty() {
-            return line;
-        }
-        if self.images.len() == 1 {
-            words.image.clone()
-        } else {
-            words.images.replace("{}", &self.images.len().to_string())
+    }
+    let mut line = String::with_capacity(cap);
+    for piece in pieces {
+        match piece {
+            Piece::Words(w) => {
+                if !w.is_empty() {
+                    if !line.is_empty() {
+                        line.push(' ');
+                    }
+                    line.push_str(w);
+                }
+            }
+            Piece::Table(t) if t.columns.is_empty() => {
+                append_folded(&mut line, &words.untitled_table);
+            }
+            Piece::Table(t) => {
+                let mut fw = FoldWriter::new(&mut line);
+                let mut first = true;
+                for seg in words.table.split("{}") {
+                    if !first {
+                        for (idx, col) in t.columns.iter().enumerate() {
+                            if idx > 0 {
+                                fw.push_str(" / ");
+                            }
+                            fw.push_str(col);
+                        }
+                    }
+                    first = false;
+                    fw.push_str(seg);
+                }
+            }
         }
     }
+    if !line.is_empty() || image_count == 0 {
+        return line;
+    }
+    format_images_count(image_count, words)
+}
+
+pub(crate) fn format_images_count(image_count: usize, words: &Words) -> String {
+    if image_count == 0 {
+        String::new()
+    } else if image_count == 1 {
+        words.image.clone()
+    } else {
+        replace_usize_placeholder(&words.images, image_count)
+    }
+}
+
+fn replace_usize_placeholder(template: &str, value: usize) -> String {
+    let mut buf = [0u8; 20];
+    let num = format_usize_stack(value, &mut buf);
+    let mut out = String::with_capacity(template.len().saturating_add(num.len()));
+    let mut first = true;
+    for seg in template.split("{}") {
+        if !first {
+            out.push_str(num);
+        }
+        first = false;
+        out.push_str(seg);
+    }
+    out
+}
+
+#[inline]
+pub(crate) fn format_usize_stack(mut value: usize, buf: &mut [u8; 20]) -> &str {
+    let mut pos = buf.len();
+    loop {
+        pos = pos.saturating_sub(1);
+        let digit = u8::try_from(value.wrapping_rem(10)).unwrap_or(0);
+        if let Some(slot) = buf.get_mut(pos) {
+            *slot = b'0'.saturating_add(digit);
+        }
+        value = value.wrapping_div(10);
+        if value == 0 {
+            break;
+        }
+    }
+    buf.get(pos..).and_then(|s| std::str::from_utf8(s).ok()).unwrap_or("0")
 }
 
 /// A message's Markdown as its lines of words, in order: each line's preview, a
@@ -181,56 +251,85 @@ pub fn lines(markdown: &str, words: &Words) -> Vec<String> {
 
 /// `s` with every run of white space as one space, trimmed.
 pub(crate) fn folded(s: &str) -> String {
+    if s.is_empty() {
+        return String::new();
+    }
     let mut out = String::with_capacity(s.len());
     append_folded(&mut out, s);
     out
 }
 
-/// Append trimmed, folded text, separated from any existing text by one space.
-pub(crate) fn append_folded(out: &mut String, s: &str) {
-    if s.is_empty() {
-        return;
+/// Streaming whitespace folder across contiguous chunks (equivalent to folding
+/// the concatenated string once, without materializing it).
+pub(crate) struct FoldWriter<'a> {
+    out: &'a mut String,
+    space: bool,
+}
+
+impl<'a> FoldWriter<'a> {
+    #[inline]
+    pub(crate) fn new(out: &'a mut String) -> Self {
+        let space = !out.is_empty();
+        Self { out, space }
     }
-    let bytes = s.as_bytes();
-    if bytes.is_ascii() {
-        let mut space = !out.is_empty();
+
+    #[inline]
+    pub(crate) fn push_char(&mut self, ch: char) {
+        if ch.is_whitespace() {
+            self.space = !self.out.is_empty();
+        } else {
+            if self.space {
+                self.out.push(' ');
+            }
+            self.space = false;
+            self.out.push(ch);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn push_str(&mut self, s: &str) {
+        if s.is_empty() {
+            return;
+        }
+        let bytes = s.as_bytes();
         let mut i = 0usize;
         while let Some(&b) = bytes.get(i) {
+            if b >= 0x80 {
+                if let Some(rest) = s.get(i..) {
+                    for ch in rest.chars() {
+                        self.push_char(ch);
+                    }
+                }
+                return;
+            }
             if matches!(b, b' ' | b'\t'..=b'\r') {
-                space = !out.is_empty();
-                i += 1;
+                self.space = !self.out.is_empty();
+                i = i.saturating_add(1);
                 continue;
             }
             let start = i;
-            i += 1;
+            i = i.saturating_add(1);
             while let Some(&nb) = bytes.get(i) {
-                if matches!(nb, b' ' | b'\t'..=b'\r') {
+                if nb >= 0x80 || matches!(nb, b' ' | b'\t'..=b'\r') {
                     break;
                 }
-                i += 1;
+                i = i.saturating_add(1);
             }
-            if space {
-                out.push(' ');
+            if self.space {
+                self.out.push(' ');
             }
-            space = false;
+            self.space = false;
             if let Some(chunk) = s.get(start..i) {
-                out.push_str(chunk);
+                self.out.push_str(chunk);
             }
         }
-        return;
     }
-    let mut space = !out.is_empty();
-    for ch in s.chars() {
-        if ch.is_whitespace() {
-            space = !out.is_empty();
-        } else {
-            if space {
-                out.push(' ');
-            }
-            space = false;
-            out.push(ch);
-        }
-    }
+}
+
+/// Append trimmed, folded text, separated from any existing text by one space.
+#[inline]
+pub(crate) fn append_folded(out: &mut String, s: &str) {
+    FoldWriter::new(out).push_str(s);
 }
 
 #[cfg(test)]

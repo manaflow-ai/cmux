@@ -1,10 +1,11 @@
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { Input } from "../../ui/Input";
 import { Surface } from "../../ui/surface/Surface";
 import { toolIcon } from "./conversation/toolRowModel";
 import { usePaneLanguage, useT } from "./i18n";
 import type { AcpmuxSecretAsk } from "./model";
 import { commandWords, limitText } from "./elevationCommand";
+import { useSessionScopedState } from "./useSessionScopedState";
 
 /// An agent's ask to run one command as root (acpmux `hub/elevation.rs`, `request_elevation`),
 /// among the chat's asks above the composer. It is an ask card like the permission card (the `ask`
@@ -14,6 +15,25 @@ import { commandWords, limitText } from "./elevationCommand";
 /// (off until a password is typed). The password goes to acpmux only (`onAnswer`, the secret card's
 /// `secret_submit`), which hands it to sudo for this one command; the chat never shows it, and the
 /// field empties as it is sent. Deny is final for the request.
+function splitCommandTokens(argv: readonly string[]): string[] {
+  const words = commandWords(argv);
+  const out: string[] = [];
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i]!;
+    let start = 0;
+    while (true) {
+      const space = word.indexOf(" ", start);
+      if (space < 0) {
+        out.push(start === 0 ? word : word.slice(start));
+        break;
+      }
+      out.push(word.slice(start, space));
+      start = space + 1;
+    }
+  }
+  return out;
+}
+
 export function ElevationCard({
   ask,
   agent,
@@ -26,33 +46,68 @@ export function ElevationCard({
 }) {
   const t = useT();
   const language = usePaneLanguage();
-  const [value, setValue] = useState("");
-  const [refused, setRefused] = useState(false);
-  const [sending, setSending] = useState(false);
+  const [value, setValue] = useSessionScopedState(ask.secretId, "");
+  const [refused, setRefused] = useSessionScopedState(ask.secretId, false);
+  const [sending, setSending] = useSessionScopedState(ask.secretId, false);
+  const mounted = useRef(true);
+  const request = useRef(0);
+  const inFlight = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    request.current += 1;
+    inFlight.current = false;
+  }, [ask.secretId]);
   const elevation = ask.elevation;
-  if (!elevation) return null;
+  const elevationArgv = elevation?.argv;
+  const tokens = useMemo(() => (elevationArgv ? splitCommandTokens(elevationArgv) : null), [elevationArgv]);
+  if (!elevation || !tokens) return null;
   const title = t("elevation.ask", { agent, host: elevation.host });
-  const note = [
-    elevation.timeoutSecs ? t("elevation.limit", { duration: limitText(elevation.timeoutSecs, language) }) : "",
-    t("elevation.private"),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const limitNote = elevation.timeoutSecs
+    ? t("elevation.limit", { duration: limitText(elevation.timeoutSecs, language) })
+    : "";
+  const privateNote = t("elevation.private");
+  const note = limitNote ? (privateNote ? `${limitNote} · ${privateNote}` : limitNote) : privateNote;
+  const submitAnswer = (sent?: string) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    const id = ++request.current;
+    if (sent !== undefined) {
+      setValue("");
+      setRefused(false);
+    }
+    setSending(true);
+    let reply: Promise<unknown>;
+    try {
+      reply = Promise.resolve(onAnswer(sent));
+    } catch (error) {
+      reply = Promise.reject(error);
+    }
+    void reply.then(
+      () => {
+        if (request.current === id) inFlight.current = false;
+        if (!mounted.current || request.current !== id) return;
+        setSending(false);
+      },
+      () => {
+        if (request.current === id) inFlight.current = false;
+        if (!mounted.current || request.current !== id) return;
+        setSending(false);
+        if (sent !== undefined) {
+          setRefused(true);
+          setValue((current) => current || sent);
+        }
+      },
+    );
+  };
   const approve = (event: React.FormEvent) => {
     event.preventDefault();
     if (!value || sending) return;
-    const sent = value;
-    setValue("");
-    setRefused(false);
-    setSending(true);
-    void Promise.resolve(onAnswer(sent)).then(
-      () => setSending(false),
-      () => {
-        setSending(false);
-        setRefused(true);
-        setValue((current) => current || sent);
-      },
-    );
+    submitAnswer(value);
   };
   return (
     <Surface
@@ -69,14 +124,12 @@ export function ElevationCard({
       <Surface.Inset as="pre" mono scroll className="acpmux-elevation-card-command">
         {/* Lines break only at spaces, never inside a word that fits (not after a flag's `-`). */}
         <code>
-          {commandWords(elevation.argv)
-            .flatMap((word) => word.split(" "))
-            .map((word, index) => (
-              <React.Fragment key={index}>
-                {index > 0 && " "}
-                <span className="acpmux-elevation-card-word">{word}</span>
-              </React.Fragment>
-            ))}
+          {tokens.map((word, index) => (
+            <React.Fragment key={index}>
+              {index > 0 && " "}
+              <span className="acpmux-elevation-card-word">{word}</span>
+            </React.Fragment>
+          ))}
         </code>
       </Surface.Inset>
       <p className="acpmux-elevation-card-note">{note}</p>
@@ -96,7 +149,7 @@ export function ElevationCard({
           }}
         />
         <Surface.Trailing>
-          <Surface.Action kind="secondary" disabled={sending} onClick={() => onAnswer()}>
+          <Surface.Action kind="secondary" disabled={sending} onClick={() => submitAnswer()}>
             {t("elevation.deny")}
           </Surface.Action>
           <Surface.Action kind="primary" type="submit" disabled={!value || sending}>

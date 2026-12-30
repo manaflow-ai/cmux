@@ -1,3 +1,5 @@
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { browserSignInNeeded, noteBrowserChatRefusal, subscribeBrowserSignIn } from "../browserDevice";
 import { chatOpenRefusal } from "../chatUnavailable";
 import { registerViewBridge, takePendingReveal } from "./viewBridges";
@@ -30,7 +32,8 @@ import { setNowPlaying } from "../newtab/nowPlaying";
 import { setAttentionTabs } from "../needsYou/attentionTabs";
 import { type useEarlyNewTabContext, type useLostSharedPart, withHandshakeNewTab } from "../newtab/adoption";
 import { markMockPage, publishSessions } from "../newtab/chatStore";
-import { markDocumentBecameChat } from "../newtab/bootHandoff";
+import { dismissNewTabBoot, markDocumentBecameChat } from "../newtab/bootHandoff";
+import { removeChatSnapshot } from "../chatSnapshot/live";
 import type { CloudStartPick } from "../newtab/draftFolder";
 import { configurationSessionMatches, pickEffort } from "../configurationActions";
 import { rememberRecentFolders } from "../newtab/recentProject";
@@ -1635,8 +1638,7 @@ export function paneSnapshotEffect({
           stopped = step.kind === "retry" && step.slow === true;
           if (step.kind === "stop") return;
           // Out of sight: no timer; the next show asks (hostRetry.ts `retryWaitsForShow`).
-          const hidden = document.visibilityState === "hidden";
-          if (retryWaitsForShow(step, hidden, sendsHeldForHost.get())) return restUntilShown();
+          if (retryWaitsForShow(step, isPageHidden(document), sendsHeldForHost.get())) return restUntilShown();
           retryTimer = window.setTimeout(() => void connectHost(), jitteredDelay(step.waitMs));
           retryDelay = lost.next;
         },
@@ -2388,12 +2390,21 @@ export function paneSnapshotEffect({
           newTabStartGeneration.current += 1;
           harnessSwitch.cancel();
           const id = String(sessionId);
+          // Clear any inert chat snapshot or prerendered boot overlay immediately on switch so
+          // previous-tab DOM never stays painted over the newly selected chat.
+          if (id !== client.selectedSession) {
+            removeChatSnapshot();
+            dismissNewTabBoot();
+          }
           // Where the reader left the chat, before it draws, as an adoption reads it (App.tsx
           // `runAdoption`): the transcript opens at that place, never at the newest page first and then
           // scrolled up to it (Leo, 2026-12-10). A later pick while it is read stands.
           const reading = id !== client.selectedSession ? placeBeforeSwitch(id) : undefined;
           if (reading) {
             const ticket = ++selectPlace.current;
+            // Cancel superseded switch waits, pause background read-ahead, and prefetch host tail
+            // in parallel with the scroll-anchor read instead of serializing them.
+            client.preemptSwitch(id);
             const place = await reading;
             if (ticket !== selectPlace.current) return undefined;
             setScrollAnchor(place);
@@ -2521,14 +2532,19 @@ export function paneSnapshotEffect({
                 : lastOfferedModel(String(harness), catalogRef.current, folder);
             const picked = asked && asked !== start?.model ? asked : undefined;
             // A typed combo's effort and Fast (ComposerPickers `combo`), held for the new session.
-            const held =
-              options && typeof options === "object"
-                ? Object.fromEntries(
-                    Object.entries(options as Record<string, unknown>).filter(
-                      (entry): entry is [string, string] => typeof entry[1] === "string",
-                    ),
-                  )
-                : {};
+            const held: Record<string, string> = {};
+            let hasHeld = false;
+            if (options && typeof options === "object") {
+              const rawOptions = options as Record<string, unknown>;
+              for (const key in rawOptions) {
+                if (!Object.hasOwn(rawOptions, key)) continue;
+                const val = rawOptions[key];
+                if (typeof val === "string") {
+                  held[key] = val;
+                  hasHeld = true;
+                }
+              }
+            }
             // The mode last picked for this harness in this bucket (newChatMode.ts), validated against
             // its own modes (harnessAccess.ts): restored only when switching from another harness.
             const targetHarness = String(harness);
@@ -2542,7 +2558,7 @@ export function paneSnapshotEffect({
             return harnessSwitch.switchTo(targetHarness, chosen, {
               deferred: deferred === true,
               ...(picked ? { model: picked } : {}),
-              ...(Object.keys(held).length > 0 ? { options: held } : {}),
+              ...(hasHeld ? { options: held } : {}),
               ...(rememberedMode ? { rememberedMode } : {}),
             });
           }
@@ -3505,15 +3521,14 @@ export function paneSnapshotEffect({
         // A paused Cloud machine's chat rests (cmux#57136): no timer, nothing said.
         if (step.kind === "rest") restAsleep();
         // Out of sight: no timer; the next show asks (hostRetry.ts `retryWaitsForShow`).
-        else if (retryWaitsForShow(step, document.visibilityState === "hidden", sendsHeldForHost.get()))
-          restUntilShown();
+        else if (retryWaitsForShow(step, isPageHidden(document), sendsHeldForHost.get())) restUntilShown();
         else if (step.kind === "retry" && restartGate.mayAsk()) {
           retryTimer = window.setTimeout(() => void connectHost(), jitteredDelay(step.waitMs));
           retryDelay = nextRetryDelay(
             retryDelay,
             reconnect || recovering,
             quickRetry({
-              shown: document.visibilityState === "visible",
+              shown: !isPageHidden(document),
               failingForMs: Date.now() - failingSince,
               browserSocket,
             }),
@@ -3560,27 +3575,26 @@ export function paneSnapshotEffect({
   };
   // A slow loop asks now on an event, not at its next tick: window shown/focused, network back,
   // or the host saying its agent service changed.
-  const wake = (event: Event) => {
+  const wakeType = (type: string) => {
     if (cancelled || !restartGate.mayAsk() || directClient.current) return;
-    const hidden = document.visibilityState === "hidden";
-    const asleep = cloudAsleep.current === true;
     if (
       !hostWakeAsks({
-        event: event.type,
+        event: type,
         stopped,
         connecting,
-        hidden,
+        hidden: isPageHidden(document),
         answerSpent,
-        asleep,
+        asleep: cloudAsleep.current === true,
       })
     )
       return;
-    answerSpent = event.type === "acpmux-daemon-answered";
+    answerSpent = type === "acpmux-daemon-answered";
     if (retryTimer !== undefined) window.clearTimeout(retryTimer);
     retryTimer = undefined;
     void connectHost();
   };
-  for (const name of HOST_WAKE_EVENTS.document) document.addEventListener(name, wake);
+  const wake = (event: Event) => wakeType(event.type);
+  const stopVisibilityWake = subscribePageVisibilityWake(() => wakeType("visibilitychange"), document);
   for (const name of HOST_WAKE_EVENTS.window) window.addEventListener(name, wake);
   // A browser that just signed in connects now, not at the retry loop's next tick.
   const unwatchSignIn = subscribeBrowserSignIn(() => {
@@ -3605,7 +3619,7 @@ export function paneSnapshotEffect({
     unregisterHiddenFlush();
     unregisterViewBridge?.();
     unsubscribeSuggestedTasks();
-    for (const name of HOST_WAKE_EVENTS.document) document.removeEventListener(name, wake);
+    stopVisibilityWake();
     for (const name of HOST_WAKE_EVENTS.window) window.removeEventListener(name, wake);
     unwatchSignIn();
     unsubscribeHeldSends();
@@ -3633,12 +3647,25 @@ export function paneSnapshotEffect({
 function redrawCause(before: AcpmuxSnapshot, after: AcpmuxSnapshot): string {
   const a = before as unknown as Record<string, unknown>;
   const b = after as unknown as Record<string, unknown>;
-  const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((key) => !Object.is(a[key], b[key]));
-  const parts = keys
-    .filter((key) => key !== "rows")
-    .sort()
-    .map((key) => (key === "connection" ? `connection(${String(a[key])}>${String(b[key])})` : key));
-  if (keys.includes("rows")) {
+  const changedKeys: string[] = [];
+  let rowsChanged = false;
+  for (const key in a) {
+    if (!Object.hasOwn(a, key) || Object.is(a[key], b[key])) continue;
+    if (key === "rows") rowsChanged = true;
+    else changedKeys.push(key);
+  }
+  for (const key in b) {
+    if (!Object.hasOwn(b, key) || Object.hasOwn(a, key) || Object.is(a[key], b[key])) continue;
+    if (key === "rows") rowsChanged = true;
+    else changedKeys.push(key);
+  }
+  changedKeys.sort();
+  const parts: string[] = [];
+  for (let i = 0; i < changedKeys.length; i += 1) {
+    const key = changedKeys[i]!;
+    parts.push(key === "connection" ? `connection(${String(a[key])}>${String(b[key])})` : key);
+  }
+  if (rowsChanged) {
     const kinds = new Set<string>();
     let changed = 0;
     const n = Math.max(before.rows.length, after.rows.length);

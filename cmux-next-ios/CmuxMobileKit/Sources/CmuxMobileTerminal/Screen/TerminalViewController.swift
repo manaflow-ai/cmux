@@ -1187,6 +1187,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// after each processed output batch, so at most once per display frame.
     private func applyScroll(fromOutput: Bool = false) {
         if placingRebuild { return }
+        defer { if blankWatchActive { checkBlankPage() } }
         // A deceleration stopped by a touch that never became a drag ends no
         // gesture: settle it here.
         if scroll.isInteracting, !scrollView.isTracking, !scrollView.isDragging, !scrollView.isDecelerating,
@@ -1785,6 +1786,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         keyboardDock.refresh()
         measured("layout-terminal") { layoutTerminal() }
         startSession()
+        if blankWatchActive { checkBlankPage() }
     }
 
     /// The session starts once the page has a surface, and with the size the page settled on:
@@ -3399,6 +3401,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         stillScrolls = false
         freezeBatches = 0
         holdAwaitsReset = false
+        if blankWatchActive { checkBlankPage() }
     }
 
     /// The app left (false) or is coming back to (true) the foreground.
@@ -3678,6 +3681,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             if next != current {
                 document = next
                 setContentHeight(next.contentHeight(cellHeight: cell.height))
+                if blankWatchActive { checkBlankPage() }
             }
             return
         }
@@ -4078,17 +4082,32 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     // MARK: Blank page watch (V6-2, V6-3, V6-4)
 
     private var blankWatch = TerminalBlankWatch()
+    private var blankWatchActive = false
+    private var blankWatchInteractive = true
     private var blankToken: FrameClock.Token?
 
     private func startBlankWatch() {
-        guard blankToken == nil else { return }
-        blankToken = FrameClock.shared.subscribe { [weak self] tick in self?.checkBlankPage(now: tick.timestamp) }
+        blankWatchActive = true
+        checkBlankPage(now: CACurrentMediaTime())
     }
 
     private func stopBlankWatch() {
+        blankWatchActive = false
+        stopBlankWatchClock()
+        blankWatch = TerminalBlankWatch()
+    }
+
+    private func stopBlankWatchClock() {
         if let blankToken { FrameClock.shared.unsubscribe(blankToken) }
         blankToken = nil
-        blankWatch = TerminalBlankWatch()
+    }
+
+    /// Embedded terminal tabs (`TerminalTabPage`) report whether the tab is interactive on screen:
+    /// an inactive neighbour tab does not run a display-link blank watch while off screen.
+    func setBlankWatchInteractive(_ interactive: Bool) {
+        guard blankWatchInteractive != interactive else { return }
+        blankWatchInteractive = interactive
+        if blankWatchActive { checkBlankPage(now: CACurrentMediaTime()) }
     }
 
     /// The visible rows (absolute) for the page's offset.
@@ -4099,18 +4118,38 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         return top..<max(top, bottom)
     }
 
-    /// Every display frame: does the frame on screen cover the rows the page
-    /// shows? A held frame (`freezeView`) covers the page by itself.
-    private func checkBlankPage(now: CFTimeInterval) {
-        guard !model.isTUI, cell.height > 0, surfaceRows > 0, let document, surface.surface != nil,
+    /// Checks whether the frame on screen covers the visible rows. Subscribes to `FrameClock.shared`
+    /// only while uncovered so a resting covered terminal (or inactive neighbour tab) keeps no 120 Hz
+    /// display link alive on the main runloop.
+    private func checkBlankPage(now: CFTimeInterval = CACurrentMediaTime()) {
+        guard blankWatchActive, chrome != .embedded || blankWatchInteractive,
+              !model.isTUI, cell.height > 0, surfaceRows > 0, let document, surface.surface != nil,
               view.window != nil, freezeView == nil else {
             _ = blankWatch.observe(covered: true, now: now)
+            stopBlankWatchClock()
             return
         }
         let visible = visibleRowRange
         let covered = TerminalBlankWatch.covers(presentedTop: presentedTop, surfaceRows: surfaceRows, visibleTop: visible.lowerBound,
                                                 visibleBottom: visible.upperBound, documentRows: document.originRow..<document.endRow)
-        guard blankWatch.observe(covered: covered, now: now) else { return }
+        let recover = blankWatch.observe(covered: covered, now: now)
+        if blankWatch.needsClock {
+            if blankToken == nil {
+                var tokenBox: FrameClock.Token?
+                let token = FrameClock.shared.subscribe { [weak self] tick in
+                    guard let self else {
+                        if let tokenBox { FrameClock.shared.unsubscribe(tokenBox) }
+                        return
+                    }
+                    self.checkBlankPage(now: tick.timestamp)
+                }
+                tokenBox = token
+                blankToken = token
+            }
+        } else if blankToken != nil {
+            stopBlankWatchClock()
+        }
+        guard recover else { return }
         recoverBlankPage(visible: visible)
     }
 
@@ -4168,6 +4207,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             UIView.performWithoutAnimation { surface.frame.origin = origin }
             if finder.isActive { finder.redraw() }
         }
+        if blankWatchActive { checkBlankPage() }
     }
 
     /// UIKit moved the page past the rows the frame on screen holds, and no frame that covers
@@ -4302,6 +4342,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     // perf-hot: 1ms
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         measured("did-scroll") { didScroll(scrollView) }
+        if blankWatchActive { checkBlankPage() }
     }
 
     private func didScroll(_ scrollView: UIScrollView) {

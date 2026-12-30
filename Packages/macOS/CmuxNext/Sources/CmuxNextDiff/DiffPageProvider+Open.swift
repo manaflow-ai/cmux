@@ -1,7 +1,6 @@
+import CmuxNextCompat
 import AppKit
-import CmuxNextAgentPane
-public import CmuxNextPages
-import CmuxNextSettings
+public import CmuxNextPageContract
 import Foundation
 
 /// Where `cmux.diff.openFile` takes a file of the tab's repository.
@@ -58,11 +57,7 @@ nonisolated struct DiffFileOpenRequest: Equatable, Sendable {
     /// git's own folder: not empty, not absolute or `~`, no empty, `.`, `..` or `.git` part, no NUL.
     /// The diff never lists a file under `.git`, so no click needs one (its hooks and config stay out).
     static func isRepositoryPath(_ path: String) -> Bool {
-        guard !path.isEmpty, path.utf8.count <= maximumPathBytes, !path.hasPrefix("/"), !path.hasPrefix("~"),
-              !path.contains("\u{0}") else { return false }
-        return !path.split(separator: "/", omittingEmptySubsequences: false).contains {
-            $0.isEmpty || $0 == "." || $0 == ".." || $0.lowercased() == ".git"
-        }
+        DiffPathValidator().isRepositoryPath(path, maximumBytes: maximumPathBytes, rejectTildeAndDotGit: true)
     }
 }
 
@@ -136,7 +131,7 @@ extension DiffPageProvider {
         guard DiffFileOpenRequest.isRepositoryPath(path), repository.hasPrefix("/") else { return nil }
         let root = URL(fileURLWithPath: repository, isDirectory: true).standardizedFileURL.resolvingSymlinksInPath()
         let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
-        guard let file = AgentPaneFileOpen.resolve(root.appending(path: path).path), file.path.hasPrefix(prefix),
+        guard let file = resolveDiffRegularFile(root.appending(path: path).path), file.path.hasPrefix(prefix),
               // A link inside the repository may still point into git's own folder.
               DiffFileOpenRequest.isRepositoryPath(String(file.path.dropFirst(prefix.count))) else { return nil }
         return file
@@ -146,16 +141,27 @@ extension DiffPageProvider {
 extension DiffPageProvider {
     /// An empty diff tab opens a folder dropped from Finder (the page cannot read its path): a
     /// dropped file opens its folder. The page reloads to show the repository.
-    public func folderDrop(page: PageWebView) -> PageFileDrop {
-        PageFileDrop(accepts: { [weak self] url in url.isFileURL && self?.isPicking == true }, open: { [weak self, weak page] url in
+    public func folderDrop(reload: @escaping @MainActor () -> Void) -> PageFileDrop {
+        PageFileDrop(accepts: { [weak self] url in url.isFileURL && self?.isPicking == true }, open: { [weak self] url in
             let folder = url.hasDirectoryPath ? url : url.deletingLastPathComponent()
             // task-owner: one open of the dropped folder; ends when the tab shows it or refuses it
             Task {
                 guard let self, (try? await self.open(folder: folder, source: .default)) != nil else {
                     return NSSound.beep()
                 }
-                page?.reload()
+                reload()
             }
         })
     }
+}
+
+/// Resolves `path` to an existing regular file (not a directory or package) after following symlinks.
+private nonisolated func resolveDiffRegularFile(_ path: String, fileManager: FileManager = .default) -> URL? {
+    guard path.hasPrefix("/"), !path.contains("\u{0}") else { return nil }
+    let url = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
+    var isDirectory: ObjCBool = false
+    guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue,
+          let values = try? url.blockingResourceValues(forKeys: [.isRegularFileKey, .isPackageKey]),
+          values.isRegularFile == true, values.isPackage != true else { return nil }
+    return url
 }

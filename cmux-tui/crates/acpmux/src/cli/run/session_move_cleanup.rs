@@ -260,7 +260,7 @@ fn script(top: &Path, action: &str, expected: &str) -> Result<String> {
 
 async fn inventory(ssh: Option<&str>, top: &Path, action: &str, expected: &str) -> Result<Value> {
     let mut command = data::command(ssh, &script(top, action, expected)?)?;
-    let result = tokio::time::timeout(std::time::Duration::from_secs(7200), command.output())
+    let result = crate::timeout(std::time::Duration::from_secs(7200), command.output())
         .await
         .context("checkout readback/cleanup timed out; inspect its source before retrying")??;
     if !result.status.success() {

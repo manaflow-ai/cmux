@@ -109,8 +109,47 @@ impl Source {
     }
 }
 
+fn contains_ascii_ci(haystack: &[u8], needle_lower: &[u8]) -> bool {
+    let Some((&first, rest)) = needle_lower.split_first() else {
+        return true;
+    };
+    let Some(limit) = haystack.len().checked_sub(needle_lower.len()) else {
+        return false;
+    };
+    let upper = first.to_ascii_uppercase();
+    for (i, &b) in haystack.iter().take(limit.saturating_add(1)).enumerate() {
+        let tail_start = i.saturating_add(1);
+        if (b == first || b == upper)
+            && haystack
+                .get(tail_start..tail_start.saturating_add(rest.len()))
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(rest))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Whether a preference key names a save folder (`exportPath`, `saveFolder`, `SaveLocation`...).
 pub fn looks_like_folder_key(key: &str) -> bool {
+    if key.is_ascii() {
+        let bytes = key.as_bytes();
+        if bytes.get(..2).is_some_and(|p| p.eq_ignore_ascii_case(b"ns"))
+            || contains_ascii_ci(bytes, b"recent")
+        {
+            return false;
+        }
+        return [
+            &b"path"[..],
+            &b"folder"[..],
+            &b"location"[..],
+            &b"directory"[..],
+            &b"savedir"[..],
+            &b"exportdir"[..],
+        ]
+        .iter()
+        .any(|w| contains_ascii_ci(bytes, w));
+    }
     let lowered = key.to_lowercase();
     if lowered.starts_with("ns") || lowered.contains("recent") {
         return false;
@@ -123,6 +162,14 @@ pub fn looks_like_folder_key(key: &str) -> bool {
 /// A path with `.`, `..` and repeated slashes removed and no trailing slash
 /// (`URL.standardizedFileURL.path`).
 pub fn standardize(path: &str) -> String {
+    if path == "/"
+        || (path.starts_with('/')
+            && !path.ends_with('/')
+            && !path.contains("//")
+            && !path.contains("/."))
+    {
+        return path.to_owned();
+    }
     let mut parts: Vec<&str> = Vec::new();
     for part in path.split('/') {
         match part {
@@ -133,7 +180,17 @@ pub fn standardize(path: &str) -> String {
             _ => parts.push(part),
         }
     }
-    format!("/{}", parts.join("/"))
+    if parts.is_empty() {
+        return "/".to_owned();
+    }
+    let total: usize =
+        parts.iter().fold(0usize, |acc, p| acc.saturating_add(p.len()).saturating_add(1));
+    let mut out = String::with_capacity(total);
+    for part in parts {
+        out.push('/');
+        out.push_str(part);
+    }
+    out
 }
 
 /// `base` with `relative` appended (`appendingPathComponent`; not standardized).
@@ -142,21 +199,36 @@ pub fn join(base: &str, relative: &str) -> String {
     if relative.is_empty() {
         return base.to_owned();
     }
-    format!("{}/{relative}", base.trim_end_matches('/'))
+    let base = base.trim_end_matches('/');
+    let mut out =
+        String::with_capacity(base.len().saturating_add(1).saturating_add(relative.len()));
+    out.push_str(base);
+    out.push('/');
+    out.push_str(relative);
+    out
 }
 
 fn percent_decode(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
+    if !bytes.contains(&b'%') {
+        return Some(text.to_owned());
+    }
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while let Some(&current) = bytes.get(i) {
         if current == b'%' {
-            let hex = text.get(i + 1..i + 3)?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            i += 3;
+            let b0 = bytes.get(i.saturating_add(1)).copied()?;
+            let b1 = bytes.get(i.saturating_add(2)).copied()?;
+            let hi = crate::json_scan::HEX_DECODE.get(usize::from(b0)).copied().unwrap_or(0xff);
+            let lo = crate::json_scan::HEX_DECODE.get(usize::from(b1)).copied().unwrap_or(0xff);
+            if (hi | lo) >= 16 {
+                return None;
+            }
+            out.push((hi << 4) | lo);
+            i = i.saturating_add(3);
         } else {
             out.push(current);
-            i += 1;
+            i = i.saturating_add(1);
         }
     }
     String::from_utf8(out).ok()
@@ -294,27 +366,7 @@ impl<'a, E: Environment + ?Sized> Detector<'a, E> {
 /// The sources as the C ABI's JSON: an array of `{id, folder, origin, tool, toolName,
 /// acceptsDrops, rule: {kinds, extraImageExtensions, namePrefixes, depth, folderPrefix}}`.
 pub fn sources_json(sources: &[Source]) -> String {
-    let list: Vec<serde_json::Value> = sources
-        .iter()
-        .map(|s| {
-            serde_json::json!({
-                "id": s.id,
-                "folder": s.folder,
-                "origin": s.origin.name(),
-                "tool": s.origin.tool().map(Tool::raw),
-                "toolName": s.origin.tool().map(Tool::display_name),
-                "acceptsDrops": s.accepts_drops(),
-                "rule": {
-                    "kinds": s.rule.kinds,
-                    "extraImageExtensions": s.rule.extra_image_extensions,
-                    "namePrefixes": s.rule.name_prefixes,
-                    "depth": s.rule.depth,
-                    "folderPrefix": s.rule.folder_prefix,
-                },
-            })
-        })
-        .collect();
-    serde_json::Value::Array(list).to_string()
+    crate::json_wire::encode_sources_json(sources)
 }
 
 #[cfg(test)]

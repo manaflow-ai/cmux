@@ -12,8 +12,10 @@ export const BY_AGENT_KEY = "sidebar.workspaceRow.linesByAgent";
 export const LAYOUT_KEYS = [LINES_KEY, BY_KIND_KEY, BY_AGENT_KEY] as const;
 export type LayoutKey = (typeof LAYOUT_KEYS)[number];
 
+const LAYOUT_KEY_SET: ReadonlySet<string> = new Set(LAYOUT_KEYS);
+
 export function isLayoutKey(key: string): key is LayoutKey {
-  return (LAYOUT_KEYS as readonly string[]).includes(key);
+  return LAYOUT_KEY_SET.has(key);
 }
 
 /** Every token, in the reducer's order. */
@@ -38,6 +40,8 @@ export type Token = (typeof TOKENS)[number];
 /** The fixed slots: writing one turns it on; the native grid owns where it draws. */
 export const SLOTS = ["icon", "working", "progress"] as const;
 export type Slot = (typeof SLOTS)[number];
+const SLOT_SET: ReadonlySet<string> = new Set(SLOTS);
+const TOKEN_SET: ReadonlySet<string> = new Set(TOKENS);
 
 /** The tokens that draw text on a line, in the order the Add Item menu lists them. */
 export const TEXT_TOKENS = TOKENS.filter((token) => token !== "name" && !isSlot(token)) as Exclude<
@@ -45,6 +49,7 @@ export const TEXT_TOKENS = TOKENS.filter((token) => token !== "name" && !isSlot(
   Slot | "name"
 >[];
 export type TextToken = (typeof TEXT_TOKENS)[number];
+const TEXT_TOKEN_SET: ReadonlySet<string> = new Set(TEXT_TOKENS);
 
 export const MAX_LINES = 3;
 /** Text tokens on one line, the name not counted. */
@@ -57,11 +62,11 @@ export const MAX_AGENTS = 32;
 export const MAX_AGENT_ID = 64;
 
 export function isSlot(token: string): token is Slot {
-  return (SLOTS as readonly string[]).includes(token);
+  return SLOT_SET.has(token);
 }
 
 function isToken(token: unknown): token is Token {
-  return typeof token === "string" && (TOKENS as readonly string[]).includes(token);
+  return typeof token === "string" && TOKEN_SET.has(token);
 }
 
 /**
@@ -83,7 +88,9 @@ export function readLayout(value: unknown): Layout | null {
   const slots = new Set<Slot>();
   const seen = new Set<Token>();
   const lines: TextToken[][] = [];
-  for (const line of value.slice(0, MAX_LINES)) {
+  const lineLimit = Math.min(value.length, MAX_LINES);
+  for (let lineIndex = 0; lineIndex < lineLimit; lineIndex += 1) {
+    const line = value[lineIndex];
     if (!Array.isArray(line)) continue;
     const out: TextToken[] = [];
     let named = false;
@@ -105,22 +112,29 @@ export function readLayout(value: unknown): Layout | null {
 
 /** The value to store: the icon before the name, working and progress after line one's text. */
 export function writeLayout(layout: Layout): Token[][] {
-  const lines = layout.lines.filter((line, index) => index === 0 || line.length > 0).slice(0, MAX_LINES);
-  return lines.map((line, index) => {
-    if (index > 0) return [...line];
-    const has = (slot: Slot) => layout.slots.has(slot);
-    return [
-      ...(has("icon") ? (["icon"] as Token[]) : []),
-      "name",
-      ...line,
-      ...(has("working") ? (["working"] as Token[]) : []),
-      ...(has("progress") ? (["progress"] as Token[]) : []),
-    ];
-  });
+  const out: Token[][] = [];
+  for (let i = 0; i < layout.lines.length && out.length < MAX_LINES; i += 1) {
+    const line = layout.lines[i]!;
+    if (i > 0 && line.length === 0) continue;
+    if (out.length === 0) {
+      const first: Token[] = [];
+      if (layout.slots.has("icon")) first.push("icon");
+      first.push("name");
+      for (let j = 0; j < line.length; j += 1) first.push(line[j]!);
+      if (layout.slots.has("working")) first.push("working");
+      if (layout.slots.has("progress")) first.push("progress");
+      out.push(first);
+    } else {
+      out.push(line.slice());
+    }
+  }
+  return out;
 }
 
 export function usedTokens(layout: Layout): Set<TextToken> {
-  return new Set(layout.lines.flat());
+  const used = new Set<TextToken>();
+  for (const line of layout.lines) for (const token of line) used.add(token);
+  return used;
 }
 
 /** The text tokens a line can still take, in menu order. */
@@ -157,7 +171,11 @@ export function removeToken(layout: Layout, at: Place): Layout {
 
 /** Line `line` and its tokens removed; line one stays (it holds the name), so it only empties. */
 export function removeLine(layout: Layout, line: number): Layout {
-  if (line === 0) return { slots: layout.slots, lines: [[], ...layout.lines.slice(1)] };
+  if (line === 0) {
+    const next: TextToken[][] = [[]];
+    for (let i = 1; i < layout.lines.length; i += 1) next.push(layout.lines[i]!);
+    return { slots: layout.slots, lines: next };
+  }
   return withLines(
     layout,
     layout.lines.filter((_, index) => index !== line),
@@ -241,22 +259,35 @@ export function switchKey(token: Token): string {
  */
 export function layoutFromSwitches(value: (key: string) => unknown): Layout {
   const on = (token: Token) => value(switchKey(token)) === true;
-  const slots = new Set(SLOTS.filter(on));
+  const slots = new Set<Slot>();
+  for (const slot of SLOTS) if (on(slot)) slots.add(slot);
   const order = value("sidebar.workspaceRow.secondLineOrder");
-  const ordered = (Array.isArray(order) ? order : []).filter((token): token is TextToken =>
-    (TEXT_TOKENS as readonly string[]).includes(token as string),
-  );
-  const second = [...new Set([...ordered, ...TEXT_TOKENS])].filter(on).slice(0, MAX_TOKENS);
+  const seen = new Set<TextToken>();
+  const second: TextToken[] = [];
+  const pushToken = (token: TextToken) => {
+    if (second.length >= MAX_TOKENS || seen.has(token)) return;
+    seen.add(token);
+    if (on(token)) second.push(token);
+  };
+  if (Array.isArray(order)) {
+    for (const token of order)
+      if (typeof token === "string" && TEXT_TOKEN_SET.has(token)) pushToken(token as TextToken);
+  }
+  for (const token of TEXT_TOKENS) pushToken(token);
   return { slots, lines: second.length > 0 ? [[], second] : [[]] };
 }
 
 /** A by-kind or by-agent map as stored: its entries that are layouts, in stored order. */
 export function readMap(value: unknown): Array<[string, Layout]> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return [];
-  return Object.entries(value).flatMap(([key, entry]) => {
-    const layout = readLayout(entry);
-    return layout ? [[key, layout] as [string, Layout]] : [];
-  });
+  const record = value as Record<string, unknown>;
+  const out: Array<[string, Layout]> = [];
+  for (const key in record) {
+    if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+    const layout = readLayout(record[key]);
+    if (layout) out.push([key, layout]);
+  }
+  return out;
 }
 
 /**
@@ -268,13 +299,16 @@ export function writeMap(stored: unknown, id: string, layout: Layout | null): Re
   const out: Record<string, unknown> = {};
   const put = (key: string, entry: unknown) =>
     Object.defineProperty(out, key, { value: entry, enumerable: true, writable: true, configurable: true });
-  const entries = typeof stored === "object" && stored !== null && !Array.isArray(stored) ? Object.entries(stored) : [];
   let placed = false;
-  for (const [key, entry] of entries) {
-    if (key === id) {
-      placed = true;
-      if (layout) put(key, writeLayout(layout));
-    } else put(key, entry);
+  if (typeof stored === "object" && stored !== null && !Array.isArray(stored)) {
+    const record = stored as Record<string, unknown>;
+    for (const key in record) {
+      if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+      if (key === id) {
+        placed = true;
+        if (layout) put(key, writeLayout(layout));
+      } else put(key, record[key]);
+    }
   }
   if (!placed && layout) put(id, writeLayout(layout));
   return out;
@@ -293,13 +327,24 @@ export type Problem = { at: string; why: string; token?: string };
 export type ProblemPlace = { key: LayoutKey; entry: string | null; line: number | null; index: number | null };
 
 const AT = /^(sidebar\.workspaceRow\.lines(?:ByKind|ByAgent)?)(?:\.(.+?))?((?:\[\d+\])*)$/;
+const BRACKET_INDEX_RE = /\[(\d+)\]/g;
 
 /** `sidebar.workspaceRow.linesByKind.agent[1][0]` to its place; null for a path of another key. */
 export function problemPlace(at: string): ProblemPlace | null {
   const match = AT.exec(at);
   if (!match || !isLayoutKey(match[1]!)) return null;
-  const indexes = [...match[3]!.matchAll(/\[(\d+)\]/g)].map((part) => Number(part[1]));
-  return { key: match[1], entry: match[2] ?? null, line: indexes[0] ?? null, index: indexes[1] ?? null };
+  let line: number | null = null;
+  let index: number | null = null;
+  BRACKET_INDEX_RE.lastIndex = 0;
+  let part: RegExpExecArray | null;
+  while ((part = BRACKET_INDEX_RE.exec(match[3]!)) !== null) {
+    if (line === null) line = Number(part[1]);
+    else if (index === null) {
+      index = Number(part[1]);
+      break;
+    }
+  }
+  return { key: match[1], entry: match[2] ?? null, line, index };
 }
 
 /** The problems of a refused write (the daemon's `accepted.problems`, in the error's details). */
@@ -307,13 +352,15 @@ export function refusalProblems(details: unknown): Problem[] {
   const holder = details as { accepted?: { problems?: unknown }; problems?: unknown } | null | undefined;
   const list = holder?.accepted?.problems ?? holder?.problems;
   if (!Array.isArray(list)) return [];
-  return list.flatMap((item): Problem[] => {
-    const problem = item as { at?: unknown; why?: unknown; token?: unknown };
-    if (typeof problem.at !== "string" || typeof problem.why !== "string") return [];
-    return [
-      { at: problem.at, why: problem.why, ...(typeof problem.token === "string" ? { token: problem.token } : {}) },
-    ];
-  });
+  const out: Problem[] = [];
+  for (const item of list) {
+    const problem = item as { at?: unknown; why?: unknown; token?: unknown } | null;
+    if (!problem || typeof problem.at !== "string" || typeof problem.why !== "string") continue;
+    const next: Problem = { at: problem.at, why: problem.why };
+    if (typeof problem.token === "string") next.token = problem.token;
+    out.push(next);
+  }
+  return out;
 }
 
 /**

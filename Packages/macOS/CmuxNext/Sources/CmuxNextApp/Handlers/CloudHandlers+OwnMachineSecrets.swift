@@ -101,7 +101,7 @@ extension CloudHandlers {
             }
             let values = try await KeychainSecrets(messages: ChatSecretMessages(namesInvalid: CloudStrings.secretNamesInvalid, repoInvalid: CloudStrings.secretRepoInvalid, unreadable: CloudStrings.secretUnreadable, notDelivered: CloudStrings.secretsNotDelivered)).values(items)
             let word = CloudMachineSecrets.randomHex()
-            let link = SSHMachineSecrets.link(to: destination, environment: await SSHService.environment(), word: word)
+            let link = SSHMachineSecrets.link(to: destination, environment: await SSHService.environment(), word: word, receiver: CloudMachineSecrets.receiver)
             let count: Int
             do {
                 count = try await CloudMachineSecrets.deliver(values, over: link, receiverAt: SSHMachineSecrets.receiverPath,

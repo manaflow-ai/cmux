@@ -2,6 +2,8 @@
 //! arguments as JSON (`string`, `int`, `bool`; a CLI flag given with no value
 //! arrives as `true`) and gets the checked value or the refusal.
 
+use std::fmt::Write as _;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -46,7 +48,12 @@ fn required(args: &Args, name: &str, missing: Said) -> Checked<String> {
 /// `~` and `~/…` under `home`: a quoted `~/boot.sh` reaches the app unexpanded.
 pub fn expanding_home(path: &str, home: &str) -> String {
     match path.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{home}{rest}"),
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+            let mut out = String::with_capacity(home.len().saturating_add(rest.len()));
+            out.push_str(home);
+            out.push_str(rest);
+            out
+        }
         _ => path.to_owned(),
     }
 }
@@ -60,9 +67,9 @@ pub fn command(args: &Args) -> Checked<String> {
 pub fn file_path(args: &Args) -> Checked<String> {
     let path = trimmed(args, "path").unwrap_or("");
     let ok = path.starts_with('/')
-        && !path.contains('\0')
-        && !path.split('/').any(|part| part == "..")
-        && path.len() <= 4096;
+        && path.len() <= 4096
+        && !path.as_bytes().contains(&0)
+        && !path.split('/').any(|part| part == "..");
     if ok { Ok(path.to_owned()) } else { Err(Said::key("filePathRequired")) }
 }
 
@@ -93,8 +100,14 @@ impl PortNames {
 
     /// `key` with name, id, port and then `more`.
     pub fn said(&self, key: &'static str, more: &[&str]) -> Said {
-        let values = self.values().into_iter().chain(more.iter().map(|&value| value.to_owned()));
-        Said::with(key, values.collect::<Vec<_>>())
+        let mut args = Vec::with_capacity(3usize.saturating_add(more.len()));
+        args.push(self.name.clone());
+        args.push(self.id.clone());
+        args.push(self.port.map_or_else(|| "<port>".to_owned(), |port| port.to_string()));
+        for &value in more {
+            args.push(value.to_owned());
+        }
+        Said { key, args, kind: None }
     }
 }
 
@@ -106,20 +119,26 @@ pub fn named_port(args: &Args, verb: &str, names: &PortNames) -> Checked<u16> {
 
 /// `cloud set-idle-pause --minutes`: `off` (0) or one of `choices`, as text or a number.
 pub fn idle_pause_minutes(args: &Args, choices: &[i64]) -> Checked<i64> {
-    let given = match args.get("minutes") {
-        Some(Value::String(text)) => Some(trim_spaces(text).to_lowercase()),
-        Some(value) if !value.is_f64() => value.as_i64().map(|minutes| minutes.to_string()),
+    let minutes = match args.get("minutes") {
+        Some(Value::String(text)) => {
+            let trimmed = trim_spaces(text);
+            if trimmed.eq_ignore_ascii_case("off") { Some(0) } else { trimmed.parse::<i64>().ok() }
+        }
+        Some(value) if !value.is_f64() => value.as_i64(),
         _ => None,
     };
-    let minutes =
-        given.and_then(|text| if text == "off" { Some(0) } else { text.parse::<i64>().ok() });
     match minutes {
         Some(minutes) if choices.contains(&minutes) => Ok(minutes),
         _ => {
-            let listed: Vec<String> = std::iter::once("off".to_owned())
-                .chain(choices.iter().filter(|&&minutes| minutes > 0).map(i64::to_string))
-                .collect();
-            Err(Said::with("idlePauseMustBeOneOf", [listed.join(", ")]))
+            let mut listed =
+                String::with_capacity(4usize.saturating_add(choices.len().saturating_mul(5)));
+            listed.push_str("off");
+            for &m in choices {
+                if m > 0 {
+                    let _ = write!(listed, ", {m}");
+                }
+            }
+            Err(Said::with("idlePauseMustBeOneOf", [listed]))
         }
     }
 }
@@ -213,14 +232,30 @@ pub const SHAPE_FLOOR: (i64, i64) = (2, 4);
 /// are the server's to answer (`cloud.size.locked` names the plan that has it).
 pub const SHAPE_CEILING: (i64, i64) = (64, 256);
 
+fn parse_shape_parts(size: &str) -> Option<(i64, i64, i64, i64)> {
+    let (cpu, gib) = size.trim().split_once(['x', 'X'])?;
+    let asked_cpu =
+        cpu.trim().parse::<i64>().ok().filter(|cpu| (1..=SHAPE_CEILING.0).contains(cpu))?;
+    let asked_gib =
+        gib.trim().parse::<i64>().ok().filter(|gib| (1..=SHAPE_CEILING.1).contains(gib))?;
+    Some((asked_cpu, asked_gib, asked_cpu.max(SHAPE_FLOOR.0), asked_gib.max(SHAPE_FLOOR.1)))
+}
+
+fn format_size_note(asked_cpu: i64, asked_gib: i64, cpu: i64, gib: i64) -> Option<String> {
+    (asked_cpu != cpu || asked_gib != gib).then(|| {
+        format!(
+            "made {cpu} vCPU, {gib} GiB: the smallest Cloud machine is {} vCPU, {} GiB (asked {asked_cpu}x{asked_gib})",
+            SHAPE_FLOOR.0, SHAPE_FLOOR.1
+        )
+    })
+}
+
 /// Any shape, as `VCPUxGIB` (`6x12`, `32x64`; `6X12` too): whole vCPUs and whole GiB. Leo,
 /// 2026-11-29: "a user woudl literally want an arbitarry vm at any size from 1 to 64". Below the
 /// floor is raised to it ([`size_note`] says so), never refused.
 pub fn create_shape(size: &str) -> Option<(i64, i64)> {
-    let (cpu, gib) = size.trim().split_once(['x', 'X'])?;
-    let cpu = cpu.trim().parse::<i64>().ok().filter(|cpu| (1..=SHAPE_CEILING.0).contains(cpu))?;
-    let gib = gib.trim().parse::<i64>().ok().filter(|gib| (1..=SHAPE_CEILING.1).contains(gib))?;
-    Some((cpu.max(SHAPE_FLOOR.0), gib.max(SHAPE_FLOOR.1) * 1024))
+    let (_, _, cpu, gib) = parse_shape_parts(size)?;
+    Some((cpu, gib.saturating_mul(1024)))
 }
 
 /// The create size named `size`: (vCPUs, MiB). A ladder name, or any shape ([`create_shape`]).
@@ -235,35 +270,26 @@ pub fn create_size(size: &str) -> Option<(i64, i64)> {
 /// What the create made of `size` when it is not what was asked: a shape below the VM API's
 /// floor (`1x2` is made 2 vCPU, 4 GiB). None when the machine is the shape asked.
 pub fn size_note(size: &str) -> Option<String> {
-    let (cpu, memory) = create_shape(size)?;
-    let (asked_cpu, asked_gib) = size.trim().split_once(['x', 'X'])?;
-    let (asked_cpu, asked_gib) =
-        (asked_cpu.trim().parse::<i64>().ok()?, asked_gib.trim().parse::<i64>().ok()?);
-    let gib = memory / 1024;
-    (asked_cpu != cpu || asked_gib != gib).then(|| {
-        format!(
-            "made {cpu} vCPU, {gib} GiB: the smallest Cloud machine is {} vCPU, {} GiB (asked {asked_cpu}x{asked_gib})",
-            SHAPE_FLOOR.0, SHAPE_FLOOR.1
-        )
-    })
+    let (asked_cpu, asked_gib, cpu, gib) = parse_shape_parts(size)?;
+    format_size_note(asked_cpu, asked_gib, cpu, gib)
 }
+
+const SIZE_WORDS_STR: &str = "large, medium, small, xlarge, or any VCPUxGIB such as 6x12 (2 to 64 vCPU, 4 to 256 GiB; the plan sets the top)";
 
 /// The `--size` words a refusal lists: the ladder names, then the shape form.
 pub fn size_words() -> String {
-    let names: Vec<&str> = CREATE_SIZES.iter().map(|(name, ..)| *name).collect();
-    format!(
-        "{}, or any VCPUxGIB such as 6x12 (2 to 64 vCPU, 4 to 256 GiB; the plan sets the top)",
-        names.join(", ")
-    )
+    SIZE_WORDS_STR.to_owned()
 }
 
 fn size_choices() -> Said {
-    Said::with("sizeMustBeOneOf", [size_words()])
+    Said::with("sizeMustBeOneOf", [SIZE_WORDS_STR])
 }
 
 /// `cloud resize-machine`'s sizes, name -> (vCPUs, MiB); Pro allows up to 24 GiB.
 pub const RESIZE_SIZES: [(&str, i64, i64); 4] =
     [("large", 8, 16_384), ("medium", 4, 8_192), ("small", 2, 4_096), ("xlarge", 16, 24_576)];
+
+const RESIZE_SIZE_NAMES: &str = "large, medium, small, xlarge";
 
 /// `--disk` bounds in GiB (the route's `VM_DISK_MB_MAX`); it takes 4 GiB steps.
 pub const DISK_GIB: std::ops::RangeInclusive<i64> = 4..=256;
@@ -283,12 +309,11 @@ pub struct Resize {
 /// `sizeMustBeOneOf`), a disk in [`DISK_GIB`] in 4 GiB steps, as a number or text (else
 /// `resizeNeedsSizeOrDisk`, as is neither given). A bare flag arrives as `true` and is refused.
 pub fn resize(args: &Args) -> Checked<Resize> {
-    let names = RESIZE_SIZES.iter().map(|(name, ..)| *name).collect::<Vec<_>>().join(", ");
     let mut request = Resize::default();
     if args.contains_key("size") {
         let (size, cpu, memory) = text(args, "size")
             .and_then(|size| RESIZE_SIZES.iter().find(|(name, ..)| *name == size))
-            .ok_or_else(|| Said::with("sizeMustBeOneOf", [names.clone()]))?;
+            .ok_or_else(|| Said::with("sizeMustBeOneOf", [RESIZE_SIZE_NAMES]))?;
         request.size = Some((*size).to_owned());
         request.cpu = Some(*cpu);
         request.memory_mb = Some(*memory);
@@ -297,12 +322,12 @@ pub fn resize(args: &Args) -> Checked<Resize> {
         let disk = int(args, "disk")
             .or_else(|| text(args, "disk").and_then(|disk| trim_spaces(disk).parse::<i64>().ok()))
             .filter(|disk| DISK_GIB.contains(disk) && disk % 4 == 0)
-            .ok_or_else(|| Said::with("resizeNeedsSizeOrDisk", [names.clone()]))?;
+            .ok_or_else(|| Said::with("resizeNeedsSizeOrDisk", [RESIZE_SIZE_NAMES]))?;
         request.disk_gib = Some(disk);
         request.storage_mb = disk.checked_mul(1024);
     }
     if request.size.is_none() && request.disk_gib.is_none() {
-        return Err(Said::with("resizeNeedsSizeOrDisk", [names]));
+        return Err(Said::with("resizeNeedsSizeOrDisk", [RESIZE_SIZE_NAMES]));
     }
     Ok(request)
 }
@@ -310,10 +335,10 @@ pub fn resize(args: &Args) -> Checked<Resize> {
 /// A machine name the create sends as given: 1 to 64 of `A-Z a-z 0-9 . _ -`, not starting
 /// with `-`, and not `true` (a bare `--name`).
 pub fn is_plain_name(name: &str) -> bool {
-    name != "true"
-        && (1..=64).contains(&name.chars().count())
+    (1..=64).contains(&name.len())
+        && name != "true"
         && !name.starts_with('-')
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 /// The bootstrap a new machine runs: a plain script, or a lane host's.
@@ -357,7 +382,9 @@ pub fn new_machine(args: &Args, home: &str) -> Checked<NewMachine> {
     // A text flag given with no value (`--bootstrap-script` last on the line) arrives as `true`:
     // refuse it rather than make a machine without what was asked.
     for name in ["name", "size", "bootstrap", "bootstrapScript", "machineConfig", "repo"] {
-        if args.contains_key(name) && text(args, name).is_none() {
+        if let Some(value) = args.get(name)
+            && value.as_str().is_none()
+        {
             return Err(match name {
                 "machineConfig" => Said::with("machineConfigUnreadable", ["--machine-config"]),
                 "size" => size_choices(),
@@ -382,11 +409,18 @@ pub fn new_machine(args: &Args, home: &str) -> Checked<NewMachine> {
         request.name = Some(name.to_owned());
     }
     if let Some(size) = text(args, "size") {
-        let (cpu, memory) = create_size(size).ok_or_else(size_choices)?;
-        request.size = Some(size.trim().to_lowercase());
+        let (cpu, memory, note) =
+            if let Some(&(_, cpu, memory)) = CREATE_SIZES.iter().find(|(name, ..)| *name == size) {
+                (cpu, memory, None)
+            } else if let Some((asked_cpu, asked_gib, cpu, gib)) = parse_shape_parts(size) {
+                (cpu, gib.saturating_mul(1024), format_size_note(asked_cpu, asked_gib, cpu, gib))
+            } else {
+                return Err(size_choices());
+            };
+        request.size = Some(size.trim().to_ascii_lowercase());
         request.cpu = Some(cpu);
         request.memory_mb = Some(memory);
-        request.size_note = size_note(size);
+        request.size_note = note;
     }
     request.persistent = match args.get("persistent") {
         Some(Value::Bool(on)) => *on,

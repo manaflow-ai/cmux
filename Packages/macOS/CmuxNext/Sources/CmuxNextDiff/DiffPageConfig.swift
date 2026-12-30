@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+public import CmuxNextPageContract
 import Foundation
 
 /// The repository a diff tab shows, from the session host's `git.status` of
@@ -66,16 +66,14 @@ public nonisolated struct DiffTurn: Sendable, Hashable {
     /// visible ASCII characters); a `file` that is not a relative path inside the repository is
     /// dropped.
     public init?(checking from: String?, to: String?, file: String?) {
-        guard let from, let to, Self.isCheckpoint(from), Self.isCheckpoint(to) else { return nil }
-        let inside = file.map { path in
-            !path.isEmpty && path.utf8.count <= 4096 && !path.hasPrefix("/") && !path.contains("\u{0}")
-                && path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { $0 != ".." && $0 != "." && !$0.isEmpty }
-        }
+        let validator = DiffPathValidator()
+        guard let from, let to, validator.isCheckpoint(from), validator.isCheckpoint(to) else { return nil }
+        let inside = file.map { validator.isRepositoryPath($0) }
         self.init(from: from, to: to, file: inside == true ? file : nil)
     }
 
     static func isCheckpoint(_ id: String) -> Bool {
-        (1...128).contains(id.utf8.count) && id.utf8.allSatisfy { $0 > 0x20 && $0 < 0x7F }
+        DiffPathValidator().isCheckpoint(id)
     }
 }
 

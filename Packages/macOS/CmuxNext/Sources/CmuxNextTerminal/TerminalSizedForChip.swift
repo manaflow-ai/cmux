@@ -24,9 +24,21 @@ import CmuxNextDesign
 /// hint chips), so it takes the terminal's theme; frosted before macOS 26, the opaque popup surface
 /// under Reduce Transparency. Hover and press fill the pill inside the glass.
 final class TerminalSizedForChip: NSView {
+    private struct LayoutKey: Equatable {
+        let bounds: NSRect
+        let hasSurface: Bool
+    }
+
     private let glyph = ThemedImageView()
     private let label = ThemedLabel(labelWithString: "")
     private let stack = NSStackView()
+    private var cachedGlyph: (symbol: String, image: NSImage)?
+    private var cachedGenericGlyph: NSImage?
+    private var appliedLayoutKey: LayoutKey?
+    private var hasAppliedShow = false
+    var showApplyCount = 0
+    var layoutApplyCount = 0
+    var resolveSymbol: @MainActor (String) -> NSImage? = { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
     /// The pill's glass, made when the chip first shows (a hidden glass view still lays out its host on
     /// every frame of a pane motion, `PaneZoomIndicatorView`).
     private(set) var surface: OverlaySurfaceView?
@@ -133,6 +145,11 @@ final class TerminalSizedForChip: NSView {
 
     override func layout() {
         super.layout()
+        let key = LayoutKey(bounds: bounds, hasSurface: surface != nil)
+        guard appliedLayoutKey != key else { return }
+        appliedLayoutKey = key
+        layoutApplyCount += 1
+
         let radius = Self.cornerRadius(for: bounds.size)
         if let surface {
             if surface.frame != bounds { surface.frame = bounds }
@@ -161,14 +178,24 @@ final class TerminalSizedForChip: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { return super.mouseDown(with: event) }
         hover.state.pressed = true
         applyHoverInk()
     }
 
     override func mouseUp(with event: NSEvent) {
+        guard hover.state.pressed else { return }
         hover.state.pressed = false
         applyHoverInk()
         if bounds.contains(convert(event.locationInWindow, from: nil)) { open() }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil, hover.state.pressed {
+            hover.state.pressed = false
+            applyHoverInk()
+        }
     }
 
     override func accessibilityPerformPress() -> Bool {
@@ -186,17 +213,22 @@ final class TerminalSizedForChip: NSView {
     /// Shows `sizedFor` (nil hides it). It fades in on `fadeIn` when it appears; a later change
     /// of owner or grid only changes the glyph and the numbers.
     func show(_ sizedFor: TerminalSizedFor?) {
+        let targetHidden = sizedFor == nil
+        if hasAppliedShow, shown == sizedFor, isHidden == targetHidden { return }
+        hasAppliedShow = true
+        showApplyCount += 1
         shown = sizedFor
         guard let sizedFor else {
-            isHidden = true
+            if !isHidden { isHidden = true }
             return
         }
         let long = Self.text(for: sizedFor)
         _ = makeSurface()
-        label.stringValue = Self.dimensions(sizedFor)
-        glyph.image = NSImage(systemSymbolName: sizedFor.symbol, accessibilityDescription: nil)
-            ?? NSImage(systemSymbolName: TerminalSizedFor.genericSymbol, accessibilityDescription: nil)
-        toolTip = long
+        let dims = Self.dimensions(sizedFor)
+        if label.stringValue != dims { label.stringValue = dims }
+        let image = resolvedGlyph(for: sizedFor.symbol)
+        if glyph.image !== image { glyph.image = image }
+        if toolTip != long { toolTip = long }
         setAccessibilityLabel(long)
         if isHidden, let layer {
             let seconds = Motion.overlays.duration(.fadeIn)
@@ -210,7 +242,20 @@ final class TerminalSizedForChip: NSView {
                 layer.add(fade, forKey: "terminalSizedFor.reveal")
             }
         }
-        isHidden = false
+        if isHidden { isHidden = false }
+    }
+
+    private func resolvedGlyph(for symbol: String) -> NSImage? {
+        if let cached = cachedGlyph, cached.symbol == symbol { return cached.image }
+        if let image = resolveSymbol(symbol) {
+            cachedGlyph = (symbol, image)
+            return image
+        }
+        guard symbol != TerminalSizedFor.genericSymbol else { return nil }
+        if let cachedGenericGlyph { return cachedGenericGlyph }
+        let fallback = resolveSymbol(TerminalSizedFor.genericSymbol)
+        if let fallback { cachedGenericGlyph = fallback }
+        return fallback
     }
 
     /// What the chip reads: the grid this pane shows, `54×44`.

@@ -1,6 +1,4 @@
-public import CmuxNextPages
-public import CmuxNextSettings
-import CmuxNextUpdater
+public import CmuxNextPageContract
 import Foundation
 
 /// Settings > Updates' Web UI card (plans/cmux-next/web-ota.md): its two buttons,

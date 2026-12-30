@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import AppKit
 
 /// The media hub's cards, kept per tab between opens: an open updates the cards it has and

@@ -7,6 +7,9 @@
 // a scroller of the same size. So an attribute change on any of the stack's ancestors, and the end of
 // an ancestor's own motion, read it again on the next frame (one read per frame at most).
 import { useLayoutEffect, type RefObject } from "react";
+import { createSharedResizeObserver } from "../../../ui/sharedResizeObserver";
+import { PAGE_HIDDEN_ATTRIBUTE } from "../../../ui/spinnerClock";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { experimentArm } from "../../../experiments/experiment";
 import { experimentSwitchOn, subscribeExperimentSwitches } from "../../../experiments/switches";
 import { dockBand } from "../dockBand.experiment";
@@ -16,6 +19,18 @@ import { DOCK_NOTICE } from "../noticeSlotModel";
 import { bandMask, besideMask, clippedRect, joinMasks, type BandHole } from "./besideStack";
 
 const VARIABLES = ["--acpmux-beside-images", "--acpmux-beside-sizes", "--acpmux-beside-positions"] as const;
+// Ancestor attributes that never move or resize the dock (scrollbar thumb state, accessibility
+// metadata): skip scheduling a rAF mask repaint when only these mutate on `<html>` or ancestors.
+const NON_LAYOUT_ANCESTOR_ATTRS = new Set([
+  "data-cmux-scrolling",
+  "data-cmux-scroller-near",
+  "data-cmux-scroller-fade",
+  "aria-busy",
+  "aria-live",
+  "aria-label",
+  "aria-describedby",
+  "title",
+]);
 const SURFACE = ".acpmux-running-tray, .acpmux-composer-box, .acpmux-asks-stack > *";
 const ASKS = ":scope > .acpmux-asks-stack";
 /// Settings > Advanced > Experiments > See-Through Dock (`experiments.seeThroughDock`, off by default):
@@ -83,19 +98,71 @@ export function useBesideStack(
     if (!dock || !view) return;
     // Read once per stack: an arm changes with a reload (the gallery's arm, the debug key).
     const arm = experimentArm(dockBand);
-    const surfaces = () => dock.querySelectorAll<HTMLElement>(`:scope > .acpmux-running-tray, .acpmux-composer-box`);
+    const querySurfaces = () =>
+      Array.from(dock.querySelectorAll<HTMLElement>(`:scope > .acpmux-running-tray, .acpmux-composer-box`));
+    let cachedSurfaces: HTMLElement[] = [];
+    let cachedAsks: HTMLElement | null = null;
+    let observedAsks: HTMLElement | null = null;
+    let partsReady = false;
+    const getAsks = (): HTMLElement | null => {
+      if (partsReady && (!cachedAsks || (cachedAsks.isConnected && cachedAsks.parentElement === dock))) {
+        return cachedAsks;
+      }
+      cachedAsks = dock.querySelector<HTMLElement>(ASKS);
+      return cachedAsks;
+    };
+    const doc = dock.ownerDocument;
     let lastSeeThrough: boolean | undefined;
+    let lastMaskRequired: boolean | undefined;
+    let sawVisibleBox = false;
+    let dirtyWhileHidden = false;
+    let frame = 0;
     const writtenVars: (string | undefined)[] = [undefined, undefined, undefined];
-    const paint = () => {
+    type PaintPlan = {
+      seeThrough: boolean;
+      maskRequired: boolean;
+      values: [string | undefined, string | undefined, string | undefined];
+    };
+    const planPaint = (fromObserver = false): PaintPlan | undefined => {
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      if (isPageHidden(doc)) {
+        dirtyWhileHidden = true;
+        return undefined;
+      }
       const box = view.getBoundingClientRect();
+      // Ignore hidden-tab 0x0 collapse once a visible scroller box was measured so mask vars do not clear.
+      if (fromObserver && box.width <= 0 && box.height <= 0 && sawVisibleBox) {
+        dirtyWhileHidden = true;
+        return undefined;
+      }
+      if (box.width > 0 && box.height > 0) sawVisibleBox = true;
+      dirtyWhileHidden = false;
       const stack = dock.getBoundingClientRect();
       // A stack in the flow under the view (or with no box) reaches over no row.
       const over = stack.height > 0 && stack.top < box.bottom;
       let cardStyle: CSSStyleDeclaration | undefined;
       const placed: Parameters<typeof besideMask>[0][number][] = [];
       if (over) {
-        for (const surface of surfaces()) {
-          if (surface.classList.contains(ghostClass)) continue;
+        let needsQuery = !partsReady;
+        if (!needsQuery) {
+          let hasComposer = false;
+          for (let i = 0; i < cachedSurfaces.length; i += 1) {
+            const s = cachedSurfaces[i]!;
+            if (!s.isConnected) {
+              needsQuery = true;
+              break;
+            }
+            if (s.classList.contains("acpmux-composer-box")) hasComposer = true;
+          }
+          if (!hasComposer) needsQuery = true;
+        }
+        const list = needsQuery ? (cachedSurfaces = querySurfaces()) : cachedSurfaces;
+        for (let i = 0; i < list.length; i += 1) {
+          const surface = list[i]!;
+          if (!surface.isConnected || surface.classList.contains(ghostClass)) continue;
           const rect = surface.getBoundingClientRect();
           const style = getComputedStyle(surface);
           const isCard = surface.classList.contains("acpmux-composer-box");
@@ -112,12 +179,7 @@ export function useBesideStack(
         }
       }
       const seeThrough = experimentSwitchOn(SEE_THROUGH_DOCK);
-      // bottomStack.css passes the pointer through the asks stack's room only while its rows show.
-      if (seeThrough !== lastSeeThrough) {
-        lastSeeThrough = seeThrough;
-        dock.toggleAttribute("data-see-through", seeThrough);
-      }
-      const asks = over && seeThrough ? dock.querySelector<HTMLElement>(ASKS) : null;
+      const asks = over && seeThrough ? getAsks() : null;
       let band: ReturnType<typeof bandMask>;
       if (asks) {
         const area = asks.getBoundingClientRect();
@@ -149,15 +211,21 @@ export function useBesideStack(
           box.width,
         );
       }
-      const notices = over && seeThrough ? [...dock.querySelectorAll<HTMLElement>(DOCK_NOTICE)] : [];
+      const notices = over && seeThrough ? dock.querySelectorAll<HTMLElement>(DOCK_NOTICE) : null;
       let noticeMask: ReturnType<typeof bandMask>;
-      for (const notice of notices) {
-        const area = notice.getBoundingClientRect();
-        const holes = drawn(notice, box);
-        noticeMask = joinMasks(
-          noticeMask,
-          bandMask({ top: area.top - box.top, bottom: Math.min(area.bottom, box.bottom) - box.top, holes }, box.width),
-        );
+      if (notices) {
+        for (let i = 0; i < notices.length; i += 1) {
+          const notice = notices[i]!;
+          const area = notice.getBoundingClientRect();
+          const holes = drawn(notice, box);
+          noticeMask = joinMasks(
+            noticeMask,
+            bandMask(
+              { top: area.top - box.top, bottom: Math.min(area.bottom, box.bottom) - box.top, holes },
+              box.width,
+            ),
+          );
+        }
       }
       // The rows run under the card only where its glass frosts them (a see-through window, Lens,
       // Spectrum). An opaque window's card blurs nothing (composerStates.css `--glass-backdrop: none`)
@@ -179,9 +247,27 @@ export function useBesideStack(
         joinMasks(besideMask(placed, box.width, frosts ? { arm, height: box.height } : undefined), band),
         noticeMask,
       );
-      const values = [mask?.images, mask?.sizes, mask?.positions];
+      return {
+        seeThrough,
+        maskRequired: seeThrough || frosts,
+        values: [mask?.images, mask?.sizes, mask?.positions],
+      };
+    };
+    const applyPaint = (plan: PaintPlan) => {
+      if (!view.isConnected || !dock.isConnected) return;
+      // Apply DOM attribute & CSS variable writes after all layout reads (zero write-then-read thrash).
+      // bottomStack.css passes the pointer through the asks stack's room only while its rows show.
+      if (plan.seeThrough !== lastSeeThrough) {
+        lastSeeThrough = plan.seeThrough;
+        dock.toggleAttribute("data-see-through", plan.seeThrough);
+      }
+      if (plan.maskRequired !== lastMaskRequired) {
+        lastMaskRequired = plan.maskRequired;
+        view.toggleAttribute("data-mask-required", plan.maskRequired);
+        dock.toggleAttribute("data-mask-required", plan.maskRequired);
+      }
       for (let at = 0; at < VARIABLES.length; at += 1) {
-        const value = values[at];
+        const value = plan.values[at];
         if (value === writtenVars[at]) continue;
         writtenVars[at] = value;
         const name = VARIABLES[at]!;
@@ -189,17 +275,30 @@ export function useBesideStack(
         else view.style.removeProperty(name);
       }
     };
-    let frame = 0;
+    const paint = () => {
+      const plan = planPaint(false);
+      if (plan) applyPaint(plan);
+    };
     const nextFrame = () => {
+      if (isPageHidden(doc)) {
+        dirtyWhileHidden = true;
+        return;
+      }
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
         paint();
       });
     };
-    const sizes = new ResizeObserver(paint);
+    const sizes = createSharedResizeObserver(() => {
+      const plan = planPaint(true);
+      if (!plan) return;
+      return () => applyPaint(plan);
+    });
+    const observedParts = new Set<Element>();
     // A new surface (a tray that opens) is sized from its first frame; a ghost tray removed frees
-    // the room it held.
+    // the room it held. Paint synchronously when visible so the floating mask stays lock-step with
+    // dock DOM changes (zero 1-frame mask lag), while still short-circuiting when hidden.
     const children = new MutationObserver(() => {
       observeParts();
       paint();
@@ -207,20 +306,69 @@ export function useBesideStack(
     // The asks stack's parts come and go inside it (an ask answered or dismissed), so its subtree's
     // children are watched as well, and each of its parts is sized.
     const observeParts = () => {
-      for (const surface of surfaces()) sizes.observe(surface);
+      cachedSurfaces = querySurfaces();
+      const next = new Set<Element>(cachedSurfaces);
       const asks = dock.querySelector<HTMLElement>(ASKS);
-      if (!asks) return;
-      sizes.observe(asks);
-      for (const part of asks.children) sizes.observe(part);
-      children.observe(asks, { childList: true });
+      cachedAsks = asks;
+      partsReady = true;
+      if (asks) {
+        next.add(asks);
+        for (const part of asks.children) next.add(part);
+        if (asks !== observedAsks) {
+          observedAsks = asks;
+          children.observe(asks, { childList: true });
+        }
+      } else {
+        observedAsks = null;
+      }
+      for (const prev of observedParts) {
+        if (!next.has(prev)) {
+          sizes.unobserve(prev);
+          observedParts.delete(prev);
+        }
+      }
+      for (const part of next) {
+        if (!observedParts.has(part)) {
+          sizes.observe(part);
+          observedParts.add(part);
+        }
+      }
     };
-    // The tray's corners round as it turns into a card (`data-card`): rare, so the whole dock's.
-    const cards = new MutationObserver(paint);
+    // Consolidated attribute observer: dock `data-card` changes paint synchronously when visible
+    // (keeping the mask lock-step with the card), while ancestor attribute shifts skip non-layout
+    // scrollbar/aria attrs and coalesce onto the next animation frame.
+    const attrObserver = new MutationObserver((records) => {
+      let shouldRepaint = false;
+      for (let i = 0; i < records.length; i += 1) {
+        const record = records[i]!;
+        const target = record.target;
+        if (target === dock || dock.contains(target)) {
+          paint();
+          return;
+        }
+        const attr = record.attributeName;
+        if (attr === PAGE_HIDDEN_ATTRIBUTE) {
+          if (!isPageHidden(doc) && dirtyWhileHidden) {
+            shouldRepaint = true;
+            break;
+          }
+          continue;
+        }
+        if (attr && NON_LAYOUT_ANCESTOR_ATTRS.has(attr)) continue;
+        shouldRepaint = true;
+        break;
+      }
+      if (shouldRepaint) nextFrame();
+    });
+    const onVisibilityChange = () => {
+      if (!isPageHidden(doc) && dirtyWhileHidden) nextFrame();
+    };
+    doc.addEventListener("visibilitychange", onVisibilityChange);
     sizes.observe(dock);
     sizes.observe(view);
     observeParts();
     children.observe(dock, { childList: true });
-    cards.observe(dock, { attributes: true, attributeFilter: ["data-card"], subtree: true });
+    attrObserver.observe(dock, { attributes: true, attributeFilter: ["data-card"], subtree: true });
     // Only a surface's own motion moves it; the composer's hovers and the tray's count rolls do not.
     const settled = (event: Event) => {
       if (event.target instanceof Element && event.target.matches(SURFACE)) paint();
@@ -230,16 +378,15 @@ export function useBesideStack(
     // The asks stack scrolls inside its own height in a short pane: its parts move with no size changing.
     // Ignore composer textarea and popup scrolls inside the dock.
     const onDockScroll = (event: Event) => {
-      const asks = dock.querySelector<HTMLElement>(ASKS);
+      const asks = getAsks();
       if (asks && event.target instanceof Node && asks.contains(event.target)) nextFrame();
     };
     dock.addEventListener("scroll", onDockScroll, { capture: true, passive: true });
     // The person flips See-Through Dock in Settings: the mask follows at once.
     const unsubscribeSwitches = subscribeExperimentSwitches(nextFrame);
     // The stack's ancestors (the scroller writes its own mask variables, so it is never one here).
-    const moved = new MutationObserver(nextFrame);
     for (let node = dock.parentElement; node; node = node.parentElement)
-      if (node !== view) moved.observe(node, { attributes: true });
+      if (node !== view) attrObserver.observe(node, { attributes: true });
     const ancestorSettled = (event: Event) => {
       if (event.target instanceof Node && event.target !== dock && event.target.contains(dock)) nextFrame();
     };
@@ -248,15 +395,18 @@ export function useBesideStack(
     paint();
     return () => {
       sizes.disconnect();
+      observedParts.clear();
       children.disconnect();
-      cards.disconnect();
-      moved.disconnect();
+      attrObserver.disconnect();
       if (frame) cancelAnimationFrame(frame);
       dock.removeEventListener("animationend", settled);
       dock.removeEventListener("transitionend", settled);
       dock.removeEventListener("scroll", onDockScroll, true);
       unsubscribeSwitches();
       dock.removeAttribute("data-see-through");
+      dock.removeAttribute("data-mask-required");
+      view.removeAttribute("data-mask-required");
+      doc.removeEventListener("visibilitychange", onVisibilityChange);
       document.removeEventListener("animationend", ancestorSettled);
       document.removeEventListener("transitionend", ancestorSettled);
       for (const name of VARIABLES) view.style.removeProperty(name);

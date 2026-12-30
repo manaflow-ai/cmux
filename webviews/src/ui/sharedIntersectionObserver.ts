@@ -22,12 +22,14 @@ type ListenerRecord = {
 
 type TargetSlot = {
   listeners: Set<ListenerRecord>;
+  snapshot?: readonly ListenerRecord[];
   lastEntry?: IntersectionObserverEntry;
 };
 
 type IntersectionHub = {
   observer: IntersectionObserver;
   byTarget: Map<Element, TargetSlot>;
+  slotSnapshot?: readonly TargetSlot[];
   observingTarget: Element | null;
 };
 
@@ -51,7 +53,19 @@ export function hasIntersectionObserver(element?: Element | null): boolean {
 
 function normalizeThresholdKey(threshold: number | number[] | undefined): string {
   if (threshold === undefined) return "0";
-  if (Array.isArray(threshold)) return threshold.length === 0 ? "0" : [...threshold].sort((a, b) => a - b).join(",");
+  if (Array.isArray(threshold)) {
+    if (threshold.length === 0) return "0";
+    if (threshold.length === 1) return String(threshold[0]);
+    if (threshold.length === 2) {
+      const a = threshold[0]!;
+      const b = threshold[1]!;
+      return a <= b ? `${a},${b}` : `${b},${a}`;
+    }
+    return threshold
+      .slice()
+      .sort((a, b) => a - b)
+      .join(",");
+  }
   return String(threshold);
 }
 
@@ -137,22 +151,34 @@ function getHub(
     let firstError: unknown;
     let hasError = false;
 
+    const callRecord = (rec: ListenerRecord, entry: IntersectionObserverEntry) => {
+      if (!rec.active) return;
+      rec.delivered = true;
+      try {
+        rec.fn(entry, rec.stop);
+      } catch (error) {
+        if (!hasError) {
+          firstError = error;
+          hasError = true;
+        }
+      }
+    };
+
     const deliver = (slot: TargetSlot | undefined, entry: IntersectionObserverEntry) => {
       if (!slot) return;
       slot.lastEntry = entry;
-      if (slot.listeners.size === 0) return;
-      for (const rec of Array.from(slot.listeners)) {
-        if (!rec.active) continue;
-        rec.delivered = true;
-        try {
-          rec.fn(entry, rec.stop);
-        } catch (error) {
-          if (!hasError) {
-            firstError = error;
-            hasError = true;
-          }
-        }
+      const size = slot.listeners.size;
+      if (size === 0) return;
+      if (size === 1) {
+        callRecord(slot.listeners.values().next().value!, entry);
+        return;
       }
+      let snap = slot.snapshot;
+      if (!snap) {
+        snap = Array.from(slot.listeners);
+        slot.snapshot = snap;
+      }
+      for (let j = 0; j < snap.length; j += 1) callRecord(snap[j]!, entry);
     };
 
     for (let i = 0; i < entries.length; i += 1) {
@@ -162,8 +188,15 @@ function getHub(
         deliver(byTarget.get(entry.target), entry);
       } else if (hub.observingTarget !== null) {
         deliver(byTarget.get(hub.observingTarget), entry);
-      } else {
-        for (const slot of Array.from(byTarget.values())) deliver(slot, entry);
+      } else if (byTarget.size === 1) {
+        deliver(byTarget.values().next().value, entry);
+      } else if (byTarget.size > 1) {
+        let slots = hub.slotSnapshot;
+        if (!slots) {
+          slots = Array.from(byTarget.values());
+          hub.slotSnapshot = slots;
+        }
+        for (let j = 0; j < slots.length; j += 1) deliver(slots[j], entry);
       }
     }
 
@@ -196,6 +229,7 @@ export function observeElementIntersection(
   if (!slot) {
     slot = { listeners: new Set() };
     hub.byTarget.set(element, slot);
+    hub.slotSnapshot = undefined;
   }
 
   const rec: ListenerRecord = {
@@ -210,8 +244,10 @@ export function observeElementIntersection(
     rec.active = false;
     const current = hub.byTarget.get(element);
     if (!current || !current.listeners.delete(rec)) return;
+    current.snapshot = undefined;
     if (current.listeners.size > 0) return;
     hub.byTarget.delete(element);
+    hub.slotSnapshot = undefined;
     if (hub.byTarget.size === 0) {
       removeHubIfEmpty(ctor, root, key, hub);
     } else {
@@ -221,6 +257,7 @@ export function observeElementIntersection(
   rec.stop = stop;
 
   slot.listeners.add(rec);
+  slot.snapshot = undefined;
 
   if (needsObserve) {
     try {

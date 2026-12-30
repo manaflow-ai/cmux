@@ -196,6 +196,7 @@ test("the page shows each harness's state on this Mac", async () => {
     "GitHub Copilot CLI": "notInstalled",
     // The OpenCode-run provider harnesses the bundled catalog adds when its feed lacks them (#54956).
     "GitHub Copilot (OpenCode)": "notInstalled",
+    Ollama: "notInstalled",
     OpenRouter: "notInstalled",
   });
 });

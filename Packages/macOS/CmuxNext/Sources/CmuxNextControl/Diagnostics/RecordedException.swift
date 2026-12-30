@@ -44,7 +44,7 @@ public struct RecordedException: Codable, Equatable, Sendable {
     /// Encodes this record into `url`; a failure is logged as a fault (the process is ending).
     public func write(to url: URL) {
         do {
-            try JSONEncoder().encode(self).blockingWrite(to: url, options: .atomic)
+            try JSONCoders.encode(self).blockingWrite(to: url, options: .atomic)
         } catch {
             Logger(subsystem: "com.cmuxterm.app.next", category: "crash")
                 .fault("uncaught exception record write failed: \(String(describing: error), privacy: .public)")
@@ -54,6 +54,6 @@ public struct RecordedException: Codable, Equatable, Sendable {
     /// The record in `url`, or nil when there is none or it does not decode (read once at launch).
     public static func read(from url: URL) -> RecordedException? {
         guard let data = try? Data(blockingContentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(RecordedException.self, from: data)
+        return try? JSONCoders.decode(RecordedException.self, from: data)
     }
 }

@@ -16,8 +16,18 @@ export interface ChoiceGroupProps {
 
 export function ChoiceGroup({ label, className, busy, onSubmit, onCancel, children }: ChoiceGroupProps) {
   const onKeyDown = (event: KeyboardEvent<HTMLFieldSetElement>) => {
-    // Cmd, Ctrl and Option chords are the app's.
-    if (event.metaKey || event.altKey || event.ctrlKey || busy) return;
+    // Cmd, Ctrl, Option and Shift chords, IME commits, and already-handled events are not submits.
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      busy
+    )
+      return;
     if (!(event.target instanceof HTMLInputElement) || event.target.type !== "radio") return;
     if (event.key === "Enter") {
       event.preventDefault();

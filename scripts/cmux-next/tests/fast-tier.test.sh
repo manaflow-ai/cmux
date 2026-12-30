@@ -359,16 +359,23 @@ if grep -q "^FAST-TIER FAIL build:Pkg" < <(printf '%s\n' "$out"); then echo "FAI
 
 # --changed-files (a pull request's diff) runs only the entries, and builds only the packages, the change
 # reaches; the post-merge batch runs the rest (note-559). These read the repository's own registry and graphs.
+# The pull request's labels are the test's own (LABELS, none by default): with the event of the pull request it
+# happens to run in, it failed on every one labeled full-ci.
 scoped() {
   printf '%s\n' "$@" > "$tmp/changed.txt"
+  local labels=""
+  [ -z "${LABELS:-}" ] || labels='{"name": "'"$LABELS"'"}'
+  printf '{"pull_request": {"labels": [%s]}}\n' "$labels" > "$tmp/event.json"
   set +e
-  out="$(cd "$ROOT_DIR" && python3 -I "$RUNNER" --dry-run --kind cargo --kind script --changed-files "$tmp/changed.txt" 2>&1)"
+  out="$(cd "$ROOT_DIR" && GITHUB_EVENT_PATH="$tmp/event.json" python3 -I "$RUNNER" --dry-run --kind cargo --kind script --changed-files "$tmp/changed.txt" 2>&1)"
   status=$?
   set -e
 }
 scoped README.md
 expect "a change that reaches no entry skips them all" 0 "^FAST-TIER SKIP matrix core .*post-merge batch runs it"
 if grep -q "^BUILD\|^RUN" < <(printf '%s\n' "$out"); then echo "FAIL: a change that reaches no entry built or ran one" >&2; printf '%s\n' "$out" >&2; exit 1; fi
+LABELS=full-ci scoped README.md
+expect "the full-ci label runs every entry" 0 "^RUN matrix core: cargo test"
 scoped scripts/cmux-next/tests/test_perf_completeness.py
 expect "a script change runs its script entry" 0 "^RUN perf completeness: "
 if grep -q "^BUILD cargo" < <(printf '%s\n' "$out"); then echo "FAIL: a script-only change built the cargo tests" >&2; printf '%s\n' "$out" >&2; exit 1; fi

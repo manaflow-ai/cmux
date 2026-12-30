@@ -40,24 +40,28 @@ function hasNonWhitespace(text: string, start: number, end: number): boolean {
 }
 
 /// Pre-compiled closing-tag matchers for the four supported reasoning tag names.
-const CLOSE_TAG_PATTERNS: Readonly<Record<string, RegExp>> = {
-  think: /<(\/?)think>/gi,
-  thinking: /<(\/?)thinking>/gi,
-  thought: /<(\/?)thought>/gi,
-  reasoning: /<(\/?)reasoning>/gi,
-};
+const CLOSE_TAG_PATTERNS = new Map<string, RegExp>([
+  ["think", /<(\/?)think>/gi],
+  ["thinking", /<(\/?)thinking>/gi],
+  ["thought", /<(\/?)thought>/gi],
+  ["reasoning", /<(\/?)reasoning>/gi],
+]);
+
+const REASONING_TAG_HINT = /<\/?(?:think|thinking|thought|reasoning)>/i;
+const LEADING_BLANKS_RE = /^(?:[ \t]*\r?\n)+/;
 
 /// `text` as its reasoning and its reply, in order; undefined when it holds no reasoning block. An
 /// opening tag never closed (yet) makes the rest reasoning: the model is still thinking.
+function appendPart(parts: InlinePart[], thought: boolean, part: string): void {
+  if (!part) return;
+  const last = parts.length > 0 ? parts[parts.length - 1] : undefined;
+  if (last && last.thought === thought) last.text += part;
+  else parts.push({ thought, text: part });
+}
+
 export function inlineParts(text: string): InlinePart[] | undefined {
-  if (!text.includes("<")) return undefined;
-  const parts: InlinePart[] = [];
-  const push = (thought: boolean, part: string) => {
-    if (!part) return;
-    const last = parts.at(-1);
-    if (last && last.thought === thought) last.text += part;
-    else parts.push({ thought, text: part });
-  };
+  if (!text.includes("<") || !REASONING_TAG_HINT.test(text)) return undefined;
+  let parts: InlinePart[] | undefined;
   // The open fence, by its marker character and length: only a run of the same character at least
   // as long, with nothing after it, closes it.
   let fence: { char: string; length: number } | undefined;
@@ -116,7 +120,8 @@ export function inlineParts(text: string): InlinePart[] | undefined {
       const next = text.indexOf("\n", lineEnd);
       const following = text.slice(lineEnd, next < 0 ? text.length : next + 1);
       if (BLANK.test(following)) {
-        push(true, text.slice(from, at));
+        if (!parts) parts = [];
+        appendPart(parts, true, text.slice(from, at));
         found = true;
         at = from = lineEnd;
         nonWsSinceFrom = false;
@@ -133,28 +138,35 @@ export function inlineParts(text: string): InlinePart[] | undefined {
       continue;
     }
     found = true;
-    push(false, text.slice(from, at));
+    if (!parts) parts = [];
+    appendPart(parts, false, text.slice(from, at));
     const bodyStart = at + open[0].length;
     const close = closeOf(text, bodyStart, open[1]!);
     if (!close) {
-      push(true, text.slice(bodyStart));
+      appendPart(parts, true, text.slice(bodyStart));
       from = at = text.length;
       break;
     }
-    push(true, text.slice(bodyStart, close.at));
+    appendPart(parts, true, text.slice(bodyStart, close.at));
     at = from = close.end;
     nonWsSinceFrom = false;
     nonWsBeforeAt = true;
   }
-  if (!found) return undefined;
-  push(false, text.slice(from));
-  return parts
-    .map((part) => ({
-      thought: part.thought,
-      // A reply's leading blank lines go, never its indentation (an indented code block's).
-      text: part.thought ? part.text.trim() : part.text.replace(/^(?:[ \t]*\r?\n)+/, ""),
-    }))
-    .filter((part) => part.text.trim());
+  if (!found || !parts) return undefined;
+  appendPart(parts, false, text.slice(from));
+  let write = 0;
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    // A reply's leading blank lines go, never its indentation (an indented code block's).
+    const value = part.thought ? part.text.trim() : part.text.replace(LEADING_BLANKS_RE, "");
+    if (value.trim()) {
+      part.text = value;
+      parts[write] = part;
+      write += 1;
+    }
+  }
+  parts.length = write;
+  return parts;
 }
 
 const EXTRA_CLOSE_TAG_CACHE_LIMIT = 64;
@@ -162,7 +174,7 @@ const EXTRA_CLOSE_TAG_PATTERNS = new Map<string, RegExp>();
 
 function closeTagPattern(name: string): RegExp {
   const lower = name.toLowerCase();
-  const builtIn = CLOSE_TAG_PATTERNS[lower];
+  const builtIn = CLOSE_TAG_PATTERNS.get(lower);
   if (builtIn) return builtIn;
   const cached = EXTRA_CLOSE_TAG_PATTERNS.get(lower);
   if (cached) {
@@ -211,28 +223,34 @@ export function inlineThoughtRows(row: AcpmuxRow): readonly AcpmuxRow[] | undefi
 function piecesOf(row: AcpmuxRow, parts: readonly InlinePart[]): AcpmuxRow[] {
   // ES2022 has no findLastIndex (tsconfig `lib`).
   let lastSaid = parts.length - 1;
-  while (lastSaid >= 0 && parts[lastSaid].thought) lastSaid--;
+  while (lastSaid >= 0 && parts[lastSaid]!.thought) lastSaid--;
   const { assistantPhase: _phase, textComplete: _complete, text: _text, ...rest } = row;
-  return parts.map((part, index) => {
+  const out: AcpmuxRow[] = [];
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index]!;
     const streaming = row.streaming === true && index === parts.length - 1;
-    if (!part.thought)
-      return {
+    if (!part.thought) {
+      const next: AcpmuxRow = {
         ...row,
         id: index === lastSaid ? row.id : `${row.id}:said-${index}`,
         text: part.text,
-        // Only the last of a final answer's words is the answer; the words before its reasoning are not.
-        ...(index !== lastSaid && {
-          assistantPhase: row.assistantPhase === "final_answer" ? "commentary" : row.assistantPhase,
-        }),
-        ...(row.streaming !== undefined && { streaming }),
       };
-    return {
+      // Only the last of a final answer's words is the answer; the words before its reasoning are not.
+      if (index !== lastSaid)
+        next.assistantPhase = row.assistantPhase === "final_answer" ? "commentary" : row.assistantPhase;
+      if (row.streaming !== undefined) next.streaming = streaming;
+      out.push(next);
+      continue;
+    }
+    const thoughtRow: AcpmuxRow = {
       ...rest,
       id: `${row.id}:thought-${index}`,
       kind: "activity",
       toolCount: 0,
       items: [{ kind: "thought", text: part.text }],
-      ...(row.streaming !== undefined && { streaming }),
     };
-  });
+    if (row.streaming !== undefined) thoughtRow.streaming = streaming;
+    out.push(thoughtRow);
+  }
+  return out;
 }

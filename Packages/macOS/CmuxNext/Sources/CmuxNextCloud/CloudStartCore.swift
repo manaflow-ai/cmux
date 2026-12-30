@@ -1,5 +1,6 @@
 import CCmuxLayoutReducerFFI
 public import Foundation
+import CmuxNextCompat
 
 /// Thin JSON FFI wrapper over the app FFI's JSON channel (`cmux_layout_reducer_json`).
 public nonisolated struct CloudStartCore: Sendable {
@@ -7,8 +8,8 @@ public nonisolated struct CloudStartCore: Sendable {
 
     /// One JSON call of the app FFI; nil when it does not answer.
     public func call<Request: Encodable, Reply: Decodable>(_ operation: String, _ request: Request, as: Reply.Type) -> Reply? {
-        guard let data = try? JSONEncoder().encode(request), let reply = callData(operation, data) else { return nil }
-        return try? JSONDecoder().decode(Reply.self, from: reply)
+        guard let data = try? JSONCoders.encode(request), let reply = callData(operation, data) else { return nil }
+        return try? JSONCoders.decode(Reply.self, from: reply)
     }
 
     /// Calls the app FFI with encoded JSON, returning nil when it cannot answer.

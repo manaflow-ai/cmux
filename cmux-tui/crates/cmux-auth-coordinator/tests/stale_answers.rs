@@ -5,7 +5,7 @@
 //! sign-out capture. Swift guards the same writes with `sessionGeneration`,
 //! `signOutEpoch` and the flow's attempt.
 
-mod common;
+use crate::common;
 
 use cmux_auth_coordinator::{
     AuthFailure, Effect, Event, RestoreTrigger, SignInFlow, SignInKind, TeamRefreshTicket,

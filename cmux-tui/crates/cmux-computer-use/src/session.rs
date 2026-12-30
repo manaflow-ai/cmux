@@ -10,6 +10,7 @@
 //!   [`CALL_MEMORY`] so a call the bridge retries after a dropped connection
 //!   returns the first result instead of clicking twice.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -86,21 +87,39 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+fn hex_nibble(nibble: u8) -> char {
+    let byte = if nibble < 10 { b'0' + nibble } else { b'a' + (nibble - 10) };
+    byte as char
+}
+
+fn lower_ascii_cow(s: &str) -> Cow<'_, str> {
+    if s.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Owned(s.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(s)
+    }
+}
+
 /// The file of a session key: its safe characters (at most 64) and a hash
 /// of the whole key, so any key (`remote:mini:abc`, or a hostile one) maps
 /// to one plain file name inside the sessions folder.
 fn file_name(key: &str) -> String {
-    let safe: String = key
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
-        .take(64)
-        .collect();
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for b in key.bytes() {
         hash ^= b as u64;
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
-    format!("{safe}-{hash:016x}.json")
+    let mut out = String::with_capacity(key.len().min(64) + 22);
+    for c in key.chars().take(64) {
+        out.push(if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' });
+    }
+    out.push('-');
+    for byte in hash.to_be_bytes() {
+        out.push(hex_nibble(byte >> 4));
+        out.push(hex_nibble(byte & 0x0f));
+    }
+    out.push_str(".json");
+    out
 }
 
 impl Sessions {
@@ -137,49 +156,71 @@ impl Sessions {
         }
     }
 
+    fn load_session(&self, key: &str) -> Session {
+        let mut file: SessionFile = self
+            .dir
+            .as_ref()
+            .and_then(|d| std::fs::read(d.join("sessions").join(file_name(key))).ok())
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        if file.prune_calls(now()) {
+            self.persist(key, &file);
+        }
+        Session { file }
+    }
+
+    #[cfg(test)]
     fn session<'a>(&self, state: &'a mut State, key: &str) -> &'a mut Session {
-        state.sessions.entry(key.to_string()).or_insert_with(|| {
-            let mut file: SessionFile = self
-                .dir
-                .as_ref()
-                .and_then(|d| std::fs::read(d.join("sessions").join(file_name(key))).ok())
-                .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or_default();
-            if file.prune_calls(now()) {
-                self.persist(key, &file);
-            }
-            Session { file }
-        })
+        state.sessions.entry(key.to_string()).or_insert_with(|| self.load_session(key))
+    }
+
+    fn with_session<R>(
+        &self,
+        state: &mut State,
+        key: &str,
+        f: impl FnOnce(&mut Session) -> R,
+    ) -> R {
+        if let Some(session) = state.sessions.get_mut(key) {
+            return f(session);
+        }
+        let session = self.load_session(key);
+        let entry = state.sessions.entry(key.to_string()).or_insert(session);
+        f(entry)
     }
 
     pub fn has_grant(&self, key: &str, app_id: &str) -> bool {
         let mut state = self.lock();
-        let session = self.session(&mut state, key);
         let idle = SESSION_GRANT_IDLE.as_secs();
         let now = now();
-        session
-            .file
-            .grants
-            .get(&app_id.to_ascii_lowercase())
-            .is_some_and(|last| now.saturating_sub(*last) < idle)
+        let id = lower_ascii_cow(app_id);
+        self.with_session(&mut state, key, |session| {
+            session
+                .file
+                .grants
+                .get(id.as_ref())
+                .is_some_and(|last| now.saturating_sub(*last) < idle)
+        })
     }
 
     pub fn grant(&self, key: &str, app_id: &str) {
         let mut state = self.lock();
-        let session = self.session(&mut state, key);
         let at = now();
-        session.file.grants.insert(app_id.to_ascii_lowercase(), at);
-        session.file.prune_calls(at);
-        self.persist(key, &session.file);
+        self.with_session(&mut state, key, |session| {
+            session.file.grants.insert(app_id.to_ascii_lowercase(), at);
+            session.file.prune_calls(at);
+            self.persist(key, &session.file);
+        });
     }
 
     /// Refreshes the grant's idle clock after a use.
     pub fn touch(&self, key: &str, app_id: &str) {
         let mut state = self.lock();
-        let session = self.session(&mut state, key);
-        if let Some(t) = session.file.grants.get_mut(&app_id.to_ascii_lowercase()) {
-            *t = now();
-        }
+        let id = lower_ascii_cow(app_id);
+        self.with_session(&mut state, key, |session| {
+            if let Some(t) = session.file.grants.get_mut(id.as_ref()) {
+                *t = now();
+            }
+        });
     }
 
     pub fn revoke_all(&self, key: Option<&str>) {
@@ -190,10 +231,11 @@ impl Sessions {
         };
         let at = now();
         for k in &keys {
-            let session = self.session(&mut state, k);
-            session.file.grants.clear();
-            session.file.prune_calls(at);
-            self.persist(k, &session.file);
+            self.with_session(&mut state, k, |session| {
+                session.file.grants.clear();
+                session.file.prune_calls(at);
+                self.persist(k, &session.file);
+            });
         }
         // Sessions this worker has not loaded: their grants go too (their call
         // records stay, so a retried call still never acts twice).
@@ -225,15 +267,16 @@ impl Sessions {
     /// start (from a worker that stopped), or nothing.
     pub fn prior(&self, key: &str, call_id: &str) -> Prior {
         let mut state = self.lock();
-        let session = self.session(&mut state, key);
-        if session.file.prune_calls(now()) {
-            self.persist(key, &session.file);
-        }
-        match session.file.calls.iter().find(|c| c.id == call_id) {
-            None => Prior::New,
-            Some(CallRecord { result: Some(result), .. }) => Prior::Finished(result.clone()),
-            Some(CallRecord { result: None, .. }) => Prior::Interrupted,
-        }
+        self.with_session(&mut state, key, |session| {
+            if session.file.prune_calls(now()) {
+                self.persist(key, &session.file);
+            }
+            match session.file.calls.iter().find(|c| c.id == call_id) {
+                None => Prior::New,
+                Some(CallRecord { result: Some(result), .. }) => Prior::Finished(result.clone()),
+                Some(CallRecord { result: None, .. }) => Prior::Interrupted,
+            }
+        })
     }
 
     /// Records, on disk, that an acting call starts, before it acts.
@@ -249,18 +292,19 @@ impl Sessions {
 
     fn record(&self, key: &str, call_id: &str, result: Option<String>) -> std::io::Result<()> {
         let mut state = self.lock();
-        let session = self.session(&mut state, key);
-        let mut file = session.file.clone();
-        let at = now();
-        file.prune_calls(at);
-        file.calls.retain(|c| c.id != call_id);
-        file.calls.push_back(CallRecord { id: call_id.to_string(), at, result });
-        while file.calls.len() > CALL_MEMORY_MAX {
-            file.calls.pop_front();
-        }
-        self.persist_checked(key, &file)?;
-        session.file = file;
-        Ok(())
+        self.with_session(&mut state, key, |session| {
+            let mut file = session.file.clone();
+            let at = now();
+            file.prune_calls(at);
+            file.calls.retain(|c| c.id != call_id);
+            file.calls.push_back(CallRecord { id: call_id.to_string(), at, result });
+            while file.calls.len() > CALL_MEMORY_MAX {
+                file.calls.pop_front();
+            }
+            self.persist_checked(key, &file)?;
+            session.file = file;
+            Ok(())
+        })
     }
 
     fn persist(&self, key: &str, file: &SessionFile) {

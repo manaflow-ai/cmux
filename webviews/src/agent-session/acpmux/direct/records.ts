@@ -2,18 +2,23 @@ import type { AcpmuxTurnRetry } from "../model";
 import type { SessionEvent } from "../protocol/generated/types";
 
 /// The connection failures acpmux classifies (hub/outage.rs).
-const OUTAGE_CAUSES = ["dns", "refused", "timeout", "unreachable"] as const;
+const OUTAGE_CAUSE_SET: ReadonlySet<unknown> = new Set(["dns", "refused", "timeout", "unreachable"]);
+const HOST_RE = /^[a-z0-9.-]{1,253}$/i;
+const CURSOR_FUTURE_RE = /cursor_future: afterSeq \d+ is beyond the last event (\d+)/;
+
+function positiveInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
+}
 
 /// What a `turn_retrying` record says the live line shows (acpmux hub/turn_retry.rs).
 export function readTurnRetry(msg: Record<string, unknown>): AcpmuxTurnRetry {
-  const count = (value: unknown) =>
-    typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
-  const attempt = count(msg.attempt);
-  const maxRetries = count(msg.maxRetries);
-  const errorStatus = count(msg.errorStatus);
-  const error = typeof msg.error === "string" && msg.error.trim() ? msg.error.trim() : undefined;
-  const cause = OUTAGE_CAUSES.find((c) => c === msg.cause);
-  const host = typeof msg.host === "string" && /^[a-z0-9.-]{1,253}$/i.test(msg.host) ? msg.host : undefined;
+  const attempt = positiveInt(msg.attempt);
+  const maxRetries = positiveInt(msg.maxRetries);
+  const errorStatus = positiveInt(msg.errorStatus);
+  const rawError = typeof msg.error === "string" ? msg.error.trim() : "";
+  const error = rawError || undefined;
+  const cause = OUTAGE_CAUSE_SET.has(msg.cause) ? (msg.cause as AcpmuxTurnRetry["cause"]) : undefined;
+  const host = typeof msg.host === "string" && HOST_RE.test(msg.host) ? msg.host : undefined;
   const retryAt =
     typeof msg.retryAt === "number" && Number.isFinite(msg.retryAt) && msg.retryAt > 0 ? msg.retryAt : undefined;
   const line = msg.line === "busy" || msg.line === "unavailable" ? msg.line : undefined;
@@ -52,14 +57,16 @@ export const startsTurn = (event: EventRecord) =>
 /// chat's any more. Undefined for any other failure.
 export function journalEndOf(error: unknown): number | undefined {
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-  const end = /cursor_future: afterSeq \d+ is beyond the last event (\d+)/.exec(message)?.[1];
+  const end = CURSOR_FUTURE_RE.exec(message)?.[1];
   return end === undefined ? undefined : Number(end);
 }
 
 /// The records a pane held, by seq, as they were before a journal that went back was read again:
 /// what `readRewoundTail` compares the machine's records to, never the ones it merged in since.
 export function heldMapBySeq(events: readonly EventRecord[]): ReadonlyMap<number, EventRecord> {
-  return new Map(events.map((event) => [event.seq, event]));
+  const map = new Map<number, EventRecord>();
+  for (const event of events) map.set(event.seq, event);
+  return map;
 }
 
 /// The reply segment acpmux stamped on an `agent_message_chunk` record (`_meta.acpmux.segment`,
@@ -91,8 +98,12 @@ export function mergeEventRecords(...batches: EventRecord[][]): EventRecord[] {
 /// oracle of the linear merge.
 export function mergeEventRecordsBySort(...batches: EventRecord[][]): EventRecord[] {
   const bySequence = new Map<number, EventRecord>();
-  for (const event of batches.flat()) bySequence.set(event.seq, event);
-  return [...bySequence.values()].sort((left, right) => left.seq - right.seq);
+  for (const batch of batches) {
+    for (const event of batch) bySequence.set(event.seq, event);
+  }
+  const out: EventRecord[] = [];
+  for (const event of bySequence.values()) out.push(event);
+  return out.sort((left, right) => left.seq - right.seq);
 }
 
 /// The batch itself when its `seq`s strictly rise; a copy without the earlier of equal neighbours when they only never

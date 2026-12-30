@@ -341,7 +341,7 @@ pub(super) fn filter(
         let mut held: Vec<String> = Vec::new();
         let until = tokio::time::Instant::now() + REPLAY_WITHIN;
         while !waiting.is_empty() {
-            let Ok(Some(mut line)) = tokio::time::timeout_at(until, rx.recv()).await else {
+            let Ok(Some(mut line)) = crate::timeout_at(until, rx.recv()).await else {
                 return;
             };
             // Daemon status has no stream position. An attach can wait on host adoption

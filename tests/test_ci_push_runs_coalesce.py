@@ -102,16 +102,15 @@ class PushRunsCoalesce(unittest.TestCase):
                     jg = str(conc.get("group") if isinstance(conc, dict) else conc or "")
                     self.assertNotIn(f"{stem}-run-", jg, job_name)
 
-    def test_base_linux_pushes_take_turns_in_ten_lanes(self):
-        # cmux-next base linux takes 62 to 87 min on a red base (its alone steps run on red, then the failed steps once
-        # more). With one push group, a base verdict landed once per run: 2026-12-12 runs 48991046578, 48998441955 and
-        # 49005353888 ended 16:38, 17:43 and 18:50Z, and the 55 push runs between them were replaced while pending.
-        # Two lanes (2026-12-12) still left gaps of up to 56 min on 2026-12-13. Ten lanes by the run number's last digit
-        # keep a lane free at each 20-minute base-coalesce window (tests/test_ci_base_verdict_cadence.py).
+    def test_base_linux_pushes_take_turns_in_two_lanes(self):
+        # A run on a red base takes 83 min (median) and 110 at most. One push group gives a verdict once per run and lets
+        # one hung leg stop them all; ten lanes (2026-12-13) kept several runs of older tips at work at once. Two lanes,
+        # by the run number's parity: at most two runs, and a newer push of a lane replaces the one waiting in it
+        # (tests/test_ci_base_verdict_cadence.py AT_ONCE).
         doc = load("cmux-next-base-linux.yml")
         groups = [group_of(doc, run_number=str(n), run_id=str(1000 + n)) for n in range(1, 21)]
-        self.assertEqual(len(set(groups)), 10, groups)
-        self.assertEqual(groups[:10], groups[10:], "run numbers with one last digit share a lane")
+        self.assertEqual(len(set(groups)), 2, groups)
+        self.assertEqual(groups[:18], groups[2:], "run numbers of one parity share a lane")
         for group in groups:
             self.assertTrue(group.startswith("cmux-next-base-linux-run-push-"), group)
             self.assertIn("feat-cmux-next", group)
@@ -126,7 +125,7 @@ class PushRunsCoalesce(unittest.TestCase):
         self.assertNotEqual(leg_group("7"), leg_group("8"), "each lane's legs hold their own group")
         self.assertEqual(leg_group("7"), leg_group("17"))
         self.assertEqual(leg_group("10"), leg_group("20"))
-        self.assertEqual(len({leg_group(str(n)) for n in range(1, 21)}), 10)
+        self.assertEqual(len({leg_group(str(n)) for n in range(1, 21)}), 2)
 
     def test_workflows_that_see_every_push_stay_per_push(self):
         self.assertFalse(set(COALESCED) & set(NEVER))

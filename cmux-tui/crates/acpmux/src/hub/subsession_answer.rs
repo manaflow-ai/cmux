@@ -46,6 +46,7 @@
 //! the first answer counts and the next finds nothing pending.
 
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 
 /// Whether ancestors answer questions (settings
 /// `agents.subsessions.answerQuestions`, else the catalog default).
@@ -141,7 +142,7 @@ impl Hub {
                 ))
             })
             .collect();
-        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        rows.sort_by_erased(|a, b| a.0.cmp(&b.0));
         Value::Array(rows.into_iter().map(|(_, row)| row).collect())
     }
 

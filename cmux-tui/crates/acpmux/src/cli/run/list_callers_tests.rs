@@ -299,6 +299,40 @@ async fn a_walk_of_the_whole_view_reads_v1_while_another_machines_closed_row_is_
     assert!(!closed_remote_listed(Some(&json!({"closedRemoteListed": 0}))));
 }
 
+/// `--machine local` never lists another machine's rows, so it stays on v2 (no `_acpmux/sessions`
+/// full-list fallback, no `_acpmux/status` or `_acpmux/peers` probe) even when peers list closed
+/// rows (`closedRemoteListed > 0`) or hub peers exist.
+#[tokio::test]
+async fn local_only_ls_stays_on_v2_even_with_remote_closed_rows() {
+    let daemon = serve(Serves::List, |hub| fixture_with(hub, true)).await;
+    let status = daemon.client.request(crate::rpc::method::MUX_STATUS, json!({})).await.unwrap();
+    assert!(
+        crate::cli::list_read::closed_remote_listed(Some(&status)),
+        "fixture must list a remote closed row: {status}"
+    );
+    let now = crate::store::now_ms();
+    for argv in [
+        &["--json", "--machine", "local"][..],
+        &["--json", "--machine", "local", "--live"][..],
+        &["--json", "--machine", "local", "--name", "chat-0"][..],
+    ] {
+        let v1 = ls(&daemon, argv, false, now).await;
+        let v2 = ls(&daemon, argv, true, now).await;
+        assert_eq!(v1, v2, "local-only v2 must match v1 for {argv:?}");
+        let parsed: Value = serde_json::from_str(&v2).unwrap();
+        let rows = parsed["sessions"].as_array().unwrap();
+        assert!(!rows.is_empty(), "expected local sessions for {argv:?}");
+        assert!(
+            rows.iter().all(|row| row.get("peer").is_none_or(Value::is_null)),
+            "local-only listing must not include peer rows: {rows:?}"
+        );
+    }
+    // `open_scoped(..., local_only = true)` opens v2 without probing hub peers.
+    let source =
+        Via::List(daemon.path.clone()).open_scoped(&daemon.client, None, true).await.unwrap();
+    assert!(source.is_some(), "local_only open_scoped must use v2 list");
+}
+
 /// A daemon without v2, and one with v2 and `list` off: each caller runs its v1 path. A daemon
 /// that lists a hub machine names `listHubRows` since row 5h, so its callers walk v2 and print
 /// the hub machine's chat as v1 does. A daemon without `listHubRows` that lists a hub machine

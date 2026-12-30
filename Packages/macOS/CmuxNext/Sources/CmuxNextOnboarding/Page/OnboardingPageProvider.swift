@@ -181,6 +181,6 @@ final class OnboardingPageProvider: PageProvider {
     }
 
     nonisolated static func json(_ state: OnboardingPageState) throws -> JSONValue {
-        try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(state))
+        try JSONCoders.decode(JSONValue.self, from: JSONCoders.encode(state))
     }
 }

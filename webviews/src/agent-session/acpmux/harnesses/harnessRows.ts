@@ -84,7 +84,7 @@ function nodeFor(spec: string): string {
   // l10n-allow: a shell command Install runs, never shown as text
   return [
     `node_range=$(npm view ${spec} engines.node 2>/dev/null | tail -n 1)`,
-    `node_fits() { [ -z "$node_range" ] || node -e "try { process.exit(require(process.argv[1]).satisfies(process.version, process.argv[2], { includePrerelease: true }) ? 0 : 1) } catch { process.exit(1) }\" "$(npm root -g)/npm/node_modules/semver" "$node_range"; }`,
+    `node_fits() { [ -z "$node_range" ] || node -e "try { process.exit(require(process.argv[1]).satisfies(process.version, process.argv[2], { includePrerelease: true }) ? 0 : 1) } catch { process.exit(1) }" "$(npm root -g)/npm/node_modules/semver" "$node_range"; }`,
     `if ! node_fits; then [ -n "$node_bin" ] || cmux_node; node_fits || { echo "cmux-install: Node $(node --version) does not meet $node_range, which ${spec} needs" >&2; exit 1; }; fi`,
   ].join("\n");
 }
@@ -113,6 +113,35 @@ function nodeAgent(
     probeUrl: "https://registry.npmjs.org",
   });
 }
+
+/// The agent on Ollama's models ships in cmux (acpmux `ollama.rs`), so Install adds only Ollama and
+/// never touches one that is here. On a Mac this is Ollama's own app from
+/// its own download, not its install.sh: that script ends a running Ollama, deletes the app it
+/// finds, and can stop at a sudo prompt Install cannot show.
+const ollamaApp = [
+  `if ! command -v ollama >/dev/null 2>&1 && [ ! -x "\${OLLAMA_APP:=/Applications/Ollama.app}/Contents/Resources/ollama" ]; then`,
+  `  if [ "$(uname -s)" = Darwin ]; then`,
+  `    ollama_tmp=$(mktemp -d "\${TMPDIR:-/tmp}/cmux-ollama.XXXXXX") || exit 1`,
+  // The install runs in its own subshell: a failed download or unpack leaves nothing behind.
+  `    ollama_clean() { rm -rf "$ollama_tmp"; }`,
+  "    trap ollama_clean EXIT",
+  `    curl -fsSL https://ollama.com/download/Ollama-darwin.zip -o "$ollama_tmp/Ollama.zip" || exit $?`,
+  `    unzip -q "$ollama_tmp/Ollama.zip" -d "$ollama_tmp" || exit $?`,
+  `    if ! mv "$ollama_tmp/Ollama.app" "$OLLAMA_APP" 2>/dev/null; then`,
+  `      OLLAMA_APP="$HOME/Applications/Ollama.app"`,
+  `      mkdir -p "$HOME/Applications" && mv "$ollama_tmp/Ollama.app" "$OLLAMA_APP" || exit $?`,
+  "    fi",
+  `    mkdir -p "$HOME/.local/bin" && ln -sfn "$OLLAMA_APP/Contents/Resources/ollama" "$HOME/.local/bin/ollama" || exit $?`,
+  "  else",
+  `    ${vendorScript("https://ollama.com/install.sh", "sh")} || exit $?`,
+  "  fi",
+  "fi",
+].join("\n");
+const ollamaInstall = withNetworkRetry(
+  // l10n-allow: a shell command Install runs, never shown as text
+  ["(", ollamaApp, ")"].join("\n"),
+  { probeUrl: "https://ollama.com" },
+);
 
 const copilotInstall = nodeAgent("@github/copilot", "copilot");
 const openCodeInstall = npmOrNative(
@@ -143,6 +172,7 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
   opencode: openCodeInstall,
   "github-copilot": openCodeInstall,
   openrouter: openCodeInstall,
+  ollama: ollamaInstall,
   // Use the same pinned launch profiles as Settings. In particular, installing the
   // global "kimi" executable alone would identify it as Kimi CLI (Legacy).
   "kimi-code": "cmux harness add kimi-code --registry",
@@ -200,6 +230,7 @@ export const setupHarnesses = new Set([
   "omp",
   "github-copilot",
   "openrouter",
+  "ollama",
   "copilot",
   "github-copilot-cli",
 ]);
@@ -239,15 +270,12 @@ const CHIEF_AGENT = "claude";
 function chiefRow(chief: HarnessRow, agent: HarnessRow): HarnessRow {
   const needs = { harness: agent.harness, name: agent.name };
   const { detail: _detail, login: _login, install: _install, docsUrl: _docs, ...base } = chief;
-  return {
-    ...base,
-    status: agent.status,
-    needs,
-    ...(agent.detail ? { detail: agent.detail } : {}),
-    ...(agent.login ? { login: agent.login } : {}),
-    ...(agent.install ? { install: agent.install } : {}),
-    ...(agent.docsUrl ? { docsUrl: agent.docsUrl } : {}),
-  };
+  const row: HarnessRow = { ...base, status: agent.status, needs };
+  if (agent.detail) row.detail = agent.detail;
+  if (agent.login) row.login = agent.login;
+  if (agent.install) row.install = agent.install;
+  if (agent.docsUrl) row.docsUrl = agent.docsUrl;
+  return row;
 }
 
 /// A row's state from acpmux's one verdict (harness_health/verdict.rs), as the picker and Settings read it.
@@ -270,55 +298,70 @@ export function harnessRows(
   /** acpmux has not answered yet: a harness it has not listed is not known to be missing. */
   checking = false,
 ): HarnessRow[] {
-  const rows = catalog.harnesses
-    // A routing entry (a terminal harness) is not something to connect.
-    .filter((entry) => {
-      const id = entry.acpmuxHarness ?? entry.id;
-      return entry.pickable || !entry.installed || missingInstaller(id, health[id]);
-    })
-    .map((entry): HarnessRow => {
-      const harness = entry.acpmuxHarness ?? entry.id;
-      const checked = health[harness];
-      // Health carries the account-home-qualified command; catalog auth.login
-      // is the unqualified fallback while health has not answered.
-      const login = checked?.login?.trim() || loginFor([], acpmux, harness);
-      const verdict = checked?.verdict;
-      const status: HarnessStatus = verdict
-        ? verdictStatus(verdict, entry.unavailable)
-        : !entry.installed
-          ? checking
-            ? "checking"
-            : "notInstalled"
-          : !checked
-            ? "checking"
-            : needsLogin(checked.auth)
-              ? "signIn"
-              : // Ready only on evidence of a sign-in: an answer without one (no `auth`, unknown, or a
-                // state this page does not know) is not ready, and the row offers its fix instead.
-                checked.auth !== "signedIn" || entry.unavailable
-                ? "unavailable"
-                : "ready";
-      return {
-        harness,
-        name: entry.name,
-        mark: entry.brand ?? harness,
-        status,
-        ...(status === "unavailable" && entry.unavailable ? { detail: entry.unavailable } : {}),
-        ...(login ? { login } : {}),
-        ...(entry.docsUrl ? { docsUrl: entry.docsUrl } : {}),
-        ...(INSTALL_COMMANDS[harness] ? { install: INSTALL_COMMANDS[harness] } : {}),
-      };
-    });
   // Group by installation, not asynchronously resolved health, so a check never moves a row.
-  const installed = new Set(
-    catalog.harnesses.filter((entry) => entry.installed).map((entry) => entry.acpmuxHarness ?? entry.id),
-  );
-  const chief = catalog.harnesses.find((entry) => entry.family === CHIEF_FAMILY);
-  const agent = rows.find((row) => row.harness === CHIEF_AGENT);
-  const routed = acpmux.some((entry) => CHIEF_ROUTES.includes(entry.id));
-  const shown =
-    chief && agent && !routed
-      ? rows.map((row) => (row.harness === (chief.acpmuxHarness ?? chief.id) ? chiefRow(row, agent) : row))
-      : rows;
-  return [...shown.filter((row) => installed.has(row.harness)), ...shown.filter((row) => !installed.has(row.harness))];
+  const installed = new Set<string>();
+  let chiefId: string | undefined;
+  for (let i = 0; i < catalog.harnesses.length; i += 1) {
+    const entry = catalog.harnesses[i]!;
+    const id = entry.acpmuxHarness ?? entry.id;
+    if (entry.installed) installed.add(id);
+    if (chiefId === undefined && entry.family === CHIEF_FAMILY) chiefId = id;
+  }
+  const installedRows: HarnessRow[] = [];
+  const otherRows: HarnessRow[] = [];
+  let agent: HarnessRow | undefined;
+  for (let i = 0; i < catalog.harnesses.length; i += 1) {
+    const entry = catalog.harnesses[i]!;
+    const harness = entry.acpmuxHarness ?? entry.id;
+    // A routing entry (a terminal harness) is not something to connect.
+    if (!entry.pickable && entry.installed && !missingInstaller(harness, health[harness])) continue;
+    const checked = health[harness];
+    // Health carries the account-home-qualified command; catalog auth.login
+    // is the unqualified fallback while health has not answered.
+    const login = checked?.login?.trim() || loginFor([], acpmux, harness);
+    const verdict = checked?.verdict;
+    const status: HarnessStatus = verdict
+      ? verdictStatus(verdict, entry.unavailable)
+      : !entry.installed
+        ? checking
+          ? "checking"
+          : "notInstalled"
+        : !checked
+          ? "checking"
+          : needsLogin(checked.auth)
+            ? "signIn"
+            : // Ready only on evidence of a sign-in: an answer without one (no `auth`, unknown, or a
+              // state this page does not know) is not ready, and the row offers its fix instead.
+              checked.auth !== "signedIn" || entry.unavailable
+              ? "unavailable"
+              : "ready";
+    const row: HarnessRow = { harness, name: entry.name, mark: entry.brand ?? harness, status };
+    if (status === "unavailable" && entry.unavailable) row.detail = entry.unavailable;
+    if (login) row.login = login;
+    if (entry.docsUrl) row.docsUrl = entry.docsUrl;
+    const install = INSTALL_COMMANDS[harness];
+    if (install) row.install = install;
+    if (agent === undefined && harness === CHIEF_AGENT) agent = row;
+    if (installed.has(harness)) installedRows.push(row);
+    else otherRows.push(row);
+  }
+  if (chiefId !== undefined && agent) {
+    let routed = false;
+    for (let i = 0; i < acpmux.length; i += 1) {
+      if (CHIEF_ROUTES.includes(acpmux[i]!.id)) {
+        routed = true;
+        break;
+      }
+    }
+    if (!routed) {
+      for (let i = 0; i < installedRows.length; i += 1) {
+        if (installedRows[i]!.harness === chiefId) installedRows[i] = chiefRow(installedRows[i]!, agent);
+      }
+      for (let i = 0; i < otherRows.length; i += 1) {
+        if (otherRows[i]!.harness === chiefId) otherRows[i] = chiefRow(otherRows[i]!, agent);
+      }
+    }
+  }
+  for (let i = 0; i < otherRows.length; i += 1) installedRows.push(otherRows[i]!);
+  return installedRows;
 }

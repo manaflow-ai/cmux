@@ -628,13 +628,16 @@ impl Hub {
         }
         let meta = session.meta();
         let policy = self.policy_for(session, cfg.permission_policy);
+        let rules = (choice != "deny" && policy != PermissionPolicy::DenyAll)
+            .then(|| meta.permission_rules.as_ref().map(crate::store::CompactJson::to_value))
+            .flatten();
         if choice != "deny"
             && (policy == PermissionPolicy::DenyAll
-                || g.items.iter().filter(|i| i.state == "pending").any(|i| {
-                    meta.permission_rules
-                        .as_ref()
-                        .and_then(|rules| super::rules::decide(rules, &i.request))
-                        == Some(super::rules::RuleDecision::Deny)
+                || rules.as_ref().is_some_and(|rules| {
+                    g.items.iter().filter(|i| i.state == "pending").any(|i| {
+                        super::rules::decide(rules, &i.request)
+                            == Some(super::rules::RuleDecision::Deny)
+                    })
                 }))
         {
             return Err(conflict("policy_changed", value));

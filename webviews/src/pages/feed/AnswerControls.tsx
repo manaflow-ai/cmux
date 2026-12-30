@@ -187,7 +187,7 @@ function Field({
   className?: string;
 }) {
   const keys = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (onSubmit && plain(event) && event.key === "Enter" && !event.nativeEvent.isComposing) {
+    if (onSubmit && plain(event) && !event.shiftKey && event.key === "Enter") {
       event.preventDefault();
       onSubmit();
     }

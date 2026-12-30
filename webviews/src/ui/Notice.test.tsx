@@ -540,3 +540,34 @@ test("experiments.toastGlass (arm host) puts a stack toast on the App's toast gl
     globalThis.cmuxExperiments = savedArms;
   }
 });
+
+test("Notice Escape ignores IME and modified Escape; dismisses on plain Escape", () => {
+  let dismissed = 0;
+  const doc = render(
+    <Notice kind="toast" message="Heads up" dismissLabel="Dismiss" onDismiss={() => (dismissed += 1)} />,
+  );
+  const section = doc.querySelector<HTMLElement>(".ui-notice")!;
+  const keyEvent = (init: KeyboardEventInit & { keyCode?: number } = {}) => {
+    const event = new dom!.window.KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+      ...init,
+    });
+    if (init.keyCode !== undefined) Object.defineProperty(event, "keyCode", { value: init.keyCode });
+    return event;
+  };
+  act(() => {
+    section.dispatchEvent(keyEvent({ isComposing: true }));
+    section.dispatchEvent(keyEvent({ keyCode: 229 }));
+    section.dispatchEvent(keyEvent({ metaKey: true }));
+    section.dispatchEvent(keyEvent({ ctrlKey: true }));
+    section.dispatchEvent(keyEvent({ altKey: true }));
+    section.dispatchEvent(keyEvent({ shiftKey: true }));
+  });
+  expect(dismissed).toBe(0);
+  act(() => {
+    section.dispatchEvent(keyEvent());
+  });
+  expect(dismissed).toBe(1);
+});

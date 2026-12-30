@@ -10,7 +10,7 @@
 //! - A group an earlier run made is reused while it exists, so a merge after
 //!   a downgrade puts new workspaces into the same group.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -213,10 +213,10 @@ impl Plan {
         // A tab's `null` becomes a string: its quotes and its escaped text.
         let costs: Vec<usize> = texts
             .iter()
-            .map(|text| text.as_deref().map_or(0, |text| escaped_len(text) + 2))
+            .map(|text| text.as_deref().map_or(0, |text| escaped_len(text).saturating_add(2)))
             .collect();
-        let shares = fair_shares(&costs, budget - needed);
-        let mut trimmed = 0;
+        let shares = fair_shares(&costs, budget.saturating_sub(needed));
+        let mut trimmed = 0usize;
         let fitted: Vec<Option<String>> = texts
             .into_iter()
             .zip(costs.iter().zip(shares))
@@ -225,7 +225,7 @@ impl Plan {
                 if share >= *cost {
                     return Some(text);
                 }
-                trimmed += 1;
+                trimmed = trimmed.saturating_add(1);
                 newest(&text, share.saturating_sub(2))
             })
             .collect();
@@ -283,6 +283,7 @@ pub fn plan(
     let mut plan = Plan::default();
     let mut seen = BTreeSet::new();
     let mut needed: Vec<&str> = Vec::new();
+    let mut needed_set: HashSet<&str> = HashSet::new();
     let mut by_id: HashMap<&str, &Group> = HashMap::new();
     for group in snapshot.windows.iter().flat_map(|window| window.groups.iter()) {
         by_id.entry(group.id.as_str()).or_insert(group);
@@ -321,15 +322,20 @@ pub fn plan(
             coming.push(workspace.clone());
             if let Some(group) = workspace.group_id.as_deref()
                 && by_id.contains_key(group)
-                && !needed.contains(&group)
+                && needed_set.insert(group)
             {
                 needed.push(group);
             }
         }
-        // A pinned group comes over even with no member in this run, once.
+        // A pinned group comes over even with no member in this run, once. A
+        // cut-off run may have recorded one it never got to make.
         for group in &window.groups {
-            let made_before = ledger.is_some_and(|ledger| ledger.groups.contains_key(&group.id));
-            if group.pinned && !needed.contains(&group.id.as_str()) && !made_before {
+            let made_before = ledger.is_some_and(|ledger| {
+                ledger.groups.get(&group.id).is_some_and(|made| {
+                    ledger.state == State::Completed || live_groups.contains(made)
+                })
+            });
+            if group.pinned && !made_before && needed_set.insert(group.id.as_str()) {
                 needed.push(&group.id);
             }
         }
@@ -459,31 +465,42 @@ pub struct Preview {
 
 impl Preview {
     pub fn new(source: &Source, plan: &Plan) -> Preview {
-        let tabs: Vec<_> =
-            plan.workspaces().flat_map(|workspace| workspace.layout.tabs()).collect();
         let is_file = |url: &str| {
             url.split_once(':').is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("file"))
         };
+        let mut workspaces = 0usize;
+        let mut browser_tabs = 0usize;
+        let mut local_file_pages = 0usize;
+        let mut ssh_workspaces = 0usize;
+        let mut agent_chats = 0usize;
+        for workspace in plan.workspaces() {
+            workspaces = workspaces.saturating_add(1);
+            let local_ws = workspace.remote.is_none() && workspace.cloud_vm.is_none();
+            if workspace.remote.is_some() {
+                ssh_workspaces = ssh_workspaces.saturating_add(1);
+            }
+            for tab in workspace.layout.tabs() {
+                if let Some(url) = tab.url.as_deref() {
+                    browser_tabs = browser_tabs.saturating_add(1);
+                    if is_file(url) {
+                        local_file_pages = local_file_pages.saturating_add(1);
+                    }
+                }
+                if local_ws && tab.agent.is_some() {
+                    agent_chats = agent_chats.saturating_add(1);
+                }
+            }
+        }
+        let skipped_cloud_vms = plan.skipped.values().filter(|&&s| s == Skip::CloudVm).count();
         Preview {
             channel: Channel::of(&source.bundle_id),
-            workspaces: plan.workspaces().count(),
-            skipped_cloud_vms: plan.cloud_vm_keys().len(),
+            workspaces,
+            skipped_cloud_vms,
             cleanup_workspaces: plan.cleanup.len(),
-            browser_tabs: tabs.iter().filter(|tab| tab.url.is_some()).count(),
-            local_file_pages: tabs
-                .iter()
-                .filter(|tab| tab.url.as_deref().is_some_and(is_file))
-                .count(),
-            ssh_workspaces: plan
-                .workspaces()
-                .filter(|workspace| workspace.remote.is_some())
-                .count(),
-            agent_chats: plan
-                .workspaces()
-                .filter(|workspace| workspace.remote.is_none() && workspace.cloud_vm.is_none())
-                .flat_map(|workspace| workspace.layout.tabs())
-                .filter(|tab| tab.agent.is_some())
-                .count(),
+            browser_tabs,
+            local_file_pages,
+            ssh_workspaces,
+            agent_chats,
         }
     }
 }
@@ -493,7 +510,7 @@ fn json_len<T: Serialize>(value: &T) -> usize {
     struct Count(usize);
     impl std::io::Write for Count {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0 += bytes.len();
+            self.0 = self.0.saturating_add(bytes.len());
             Ok(bytes.len())
         }
         fn flush(&mut self) -> std::io::Result<()> {
@@ -506,18 +523,40 @@ fn json_len<T: Serialize>(value: &T) -> usize {
     count.0
 }
 
-/// The bytes one byte of a string takes inside a JSON string, as serde_json writes it.
+/// Precomputed escaped byte length for each byte value inside a JSON string.
+const ESCAPED_BYTE_LEN: [u8; 256] = [
+    6, 6, 6, 6, 6, 6, 6, 6, 2, 2, 2, 6, 2, 2, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+    1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+];
+
+#[inline]
 fn escaped_byte_len(byte: u8) -> usize {
-    match byte {
-        b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 0x08 | 0x0c => 2,
-        0x00..=0x1f => 6,
-        _ => 1,
-    }
+    usize::from(ESCAPED_BYTE_LEN.get(usize::from(byte)).copied().unwrap_or(1))
 }
 
 /// The bytes `text` takes inside a JSON string, quotes left out.
+/// Branchless 4-way unrolled LUT sum avoids branch mispredictions on dense ANSI/control scrollback.
 fn escaped_len(text: &str) -> usize {
-    text.bytes().map(escaped_byte_len).sum()
+    let bytes = text.as_bytes();
+    let (chunks, tail) = bytes.as_chunks::<4>();
+    let (mut t0, mut t1, mut t2, mut t3) = (0usize, 0usize, 0usize, 0usize);
+    for &[b0, b1, b2, b3] in chunks {
+        t0 = t0.wrapping_add(escaped_byte_len(b0));
+        t1 = t1.wrapping_add(escaped_byte_len(b1));
+        t2 = t2.wrapping_add(escaped_byte_len(b2));
+        t3 = t3.wrapping_add(escaped_byte_len(b3));
+    }
+    let mut total = t0.wrapping_add(t1).wrapping_add(t2).wrapping_add(t3);
+    for &b in tail {
+        total = total.wrapping_add(escaped_byte_len(b));
+    }
+    total
 }
 
 /// Each cost's share of `budget`: the smallest costs are met in full and the
@@ -529,8 +568,9 @@ fn fair_shares(costs: &[usize], budget: usize) -> Vec<usize> {
     let mut left = budget;
     let count = order.len();
     for (done, (index, cost)) in order.into_iter().enumerate() {
-        let share = cost.min(left / (count - done));
-        left -= share;
+        let remaining = count.saturating_sub(done);
+        let share = cost.min(left.checked_div(remaining).unwrap_or(0));
+        left = left.saturating_sub(share);
         if let Some(slot) = shares.get_mut(index) {
             *slot = share;
         }
@@ -542,23 +582,25 @@ fn fair_shares(costs: &[usize], budget: usize) -> Vec<usize> {
 /// starting on a line of its own when it holds a line break (a cut line's
 /// half could start inside a color sequence); none when nothing fits.
 fn newest(text: &str, budget: usize) -> Option<String> {
-    let mut start = text.len();
-    let mut spent = 0usize;
-    for (index, character) in text.char_indices().rev() {
-        let cost = if character.is_ascii() {
-            escaped_byte_len(character as u8)
-        } else {
-            character.len_utf8()
-        };
-        if spent + cost > budget {
+    let bytes = text.as_bytes();
+    let mut start = bytes.len();
+    let mut rem = budget;
+    for &b in bytes.iter().rev() {
+        let cost = escaped_byte_len(b);
+        if cost > rem {
             break;
         }
-        spent += cost;
-        start = index;
+        rem = rem.wrapping_sub(cost);
+        start = start.wrapping_sub(1);
+    }
+    // If the budget ran out mid-character, advance to the next UTF-8 boundary so the
+    // partial multi-byte scalar is excluded, matching `char_indices().rev()`.
+    while start < bytes.len() && bytes.get(start).is_some_and(|&b| (b & 0xC0) == 0x80) {
+        start = start.saturating_add(1);
     }
     let kept = text.get(start..)?;
     let kept = match kept.find('\n') {
-        Some(line) if start > 0 => kept.get(line + 1..)?,
+        Some(line) if start > 0 => kept.get(line.saturating_add(1)..)?,
         _ => kept,
     };
     (!kept.is_empty()).then(|| kept.to_string())

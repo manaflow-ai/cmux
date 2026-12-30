@@ -397,3 +397,59 @@ test("useChatVirtualizer forwards ResizeObserverEntry to measureElement and reus
     else Reflect.deleteProperty(window, "ResizeObserver");
   }
 });
+
+test("first-time measurement of a row above the viewport during active trackpad scroll compensates scrollTop without skipping", async () => {
+  const { createRoot } = await import("react-dom/client");
+  // Row 0 is unmeasured (estimated at ESTIMATE=60) and actually draws 180px (+120px taller, e.g. an Antigravity tool call).
+  const drawn = [180, 60, 60, 60, 60, 60, 60, 60];
+  const probe: { current: Probe | null } = { current: null };
+  const { ResizeObserver, observers } = resizeObservers();
+  act(() => root?.unmount());
+  const original = Object.getOwnPropertyDescriptor(window, "ResizeObserver");
+  Object.defineProperty(window, "ResizeObserver", { configurable: true, value: ResizeObserver });
+  try {
+    root = createRoot(document.getElementById("root")!);
+    act(() => root!.render(<Harness probe={probe} drawn={drawn} height={180} />));
+    const { handle, scroller, rows } = probe.current!;
+    const element = scroller!;
+    Object.defineProperties(element, { clientHeight: { value: 180 }, scrollHeight: { value: 900 } });
+
+    // Measure rows 1..7 first, leaving row 0 unmeasured at its estimate (60px).
+    act(() => {
+      for (let i = 1; i < rows.length; i += 1) handle.api.measureElement(rows[i]!);
+      element.scrollTop = 240;
+      element.dispatchEvent(new window.Event("scroll"));
+      handle.api.syncOffset(240);
+    });
+
+    // Reader starts trackpad-scrolling upward (wheel + scroll -> isScrolling = true, offset 240 -> 200).
+    act(() => {
+      element.dispatchEvent(new window.Event("wheel"));
+      element.scrollTop = 200;
+      element.dispatchEvent(new window.Event("scroll"));
+    });
+
+    // Row 0 mounts into overscan above the viewport (start=0 < offset=200) and ResizeObserver delivers its first real size (180px, delta +120px).
+    // Observe row 0 via measureElement (which registers ResizeObserver without resizing during scroll), then deliver its first ResizeObserver entry.
+    act(() => {
+      handle.api.measureElement(rows[0]!);
+    });
+    const deliver = observers.get(rows[0]!);
+    expect(deliver).toBeDefined();
+
+    // Momentum frame moves scrollTop from 200 -> 170 before the scroll event arrives.
+    element.scrollTop = 170;
+    act(() => {
+      deliver!([{ target: rows[0]! }]);
+    });
+
+    // scrollTop must anchor from the live momentum offset (170) + delta (120) = 290 so visible rows do not skip.
+    expect(handle.api.getMeasurements()[0]!.size).toBe(180);
+    expect(element.scrollTop).toBe(290);
+  } finally {
+    act(() => root?.unmount());
+    root = undefined;
+    if (original) Object.defineProperty(window, "ResizeObserver", original);
+    else Reflect.deleteProperty(window, "ResizeObserver");
+  }
+});

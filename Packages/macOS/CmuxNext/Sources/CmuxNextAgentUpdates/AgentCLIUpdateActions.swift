@@ -1,4 +1,5 @@
 public import CmuxNextActions
+import CmuxNextCompat
 public import CmuxNextDaemon
 import CryptoKit
 public import Foundation
@@ -292,7 +293,7 @@ public final class AgentCLIUpdateActions {
             }
             // Batch children derive from the original intent and family, not row order.
             let childKey = intent.profile != nil ? key
-                : SHA256.hash(data: Data("cmux/agent-update/\(family)/\(key)".utf8)).map { String(format: "%02x", $0) }.joined()
+                : HexEncoding.lowercase(SHA256.hash(data: Data("cmux/agent-update/\(family)/\(key)".utf8)))
             inputs.append(try AgentCLIUpdateIntent(key: childKey, rootKey: key, machine: route.machine,
                 session: route.session, cli: cli, profiles: rows.filter { $0.family?.rawValue == family }.map(\.id)))
         }

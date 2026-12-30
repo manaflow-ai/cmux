@@ -790,7 +790,7 @@ impl SshBootstrapper {
         };
         let input = compressed_input.map(|path| (child.stdin.take(), compress_upload(path)));
         let started = Instant::now();
-        let completion = tokio::time::timeout(timeout, async {
+        let completion = crate::timeout(timeout, async {
             // Drain both pipes concurrently so either stream can fill without
             // blocking the other stream or the child exit observation.
             tokio::try_join!(
@@ -1071,7 +1071,7 @@ async fn terminate_and_reap(child: &mut Child) {
     let _ = child.start_kill();
     // `wait` can be delayed by scheduler pressure (or a descendant retaining
     // the stdio pipes). Keep the caller's failure path bounded as well.
-    let _ = tokio::time::timeout(SSH_BOOTSTRAP_REAP_TIMEOUT, child.wait()).await;
+    let _ = crate::timeout(SSH_BOOTSTRAP_REAP_TIMEOUT, child.wait()).await;
 }
 
 struct RemoteOutput {

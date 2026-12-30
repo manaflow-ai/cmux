@@ -60,38 +60,49 @@ type Entry = MountedPanel & {
  * component encoded once, so a decoded `%2F` can never become a separator. */
 export function bundleAssetURL(base: string, path: string): string | undefined {
   try {
-    const parts = path.split("/").map((part) => decodeURIComponent(part));
-    if (parts.some((part) => !part || part === "." || part === ".." || part.includes("/") || part.includes("\\")))
-      return undefined;
-    return base + parts.map(encodeURIComponent).join("/");
+    const rawParts = path.split("/");
+    let encoded = base;
+    for (let i = 0; i < rawParts.length; i += 1) {
+      const part = decodeURIComponent(rawParts[i]!);
+      if (!part || part === "." || part === ".." || part.includes("/") || part.includes("\\")) return undefined;
+      encoded += i > 0 ? `/${encodeURIComponent(part)}` : encodeURIComponent(part);
+    }
+    return encoded;
   } catch {
     return undefined;
   }
 }
 const EMPTY: readonly MountedPanel[] = [];
+const EMPTY_PARAMS: Record<string, unknown> = {};
+const NOOP = () => undefined;
 
 function readPanels(value: unknown): AppPanel[] {
   const panels = (value as { panels?: unknown } | null)?.panels;
-  if (!Array.isArray(panels)) return [];
+  if (!Array.isArray(panels) || panels.length === 0) return [];
   const seen = new Set<string>();
-  return panels
-    .filter((panel): panel is AppPanel => {
-      if (
-        !panel ||
-        typeof panel !== "object" ||
-        typeof panel.app !== "string" ||
-        !panel.app ||
-        typeof panel.section !== "string" ||
-        !panel.section ||
-        typeof panel.title !== "string"
-      )
-        return false;
-      const id = panelId(panel);
-      if (seen.has(id)) return false;
-      seen.add(id);
-      return true;
-    })
-    .map(({ app, section, title, symbol }) => ({ app, section, title, ...(typeof symbol === "string" && { symbol }) }));
+  const out: AppPanel[] = [];
+  for (let i = 0; i < panels.length; i += 1) {
+    const panel = panels[i] as Record<string, unknown> | null;
+    if (
+      !panel ||
+      typeof panel !== "object" ||
+      typeof panel.app !== "string" ||
+      !panel.app ||
+      typeof panel.section !== "string" ||
+      !panel.section ||
+      typeof panel.title !== "string"
+    )
+      continue;
+    const item: AppPanel =
+      typeof panel.symbol === "string"
+        ? { app: panel.app, section: panel.section, title: panel.title, symbol: panel.symbol }
+        : { app: panel.app, section: panel.section, title: panel.title };
+    const id = panelId(item);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(item);
+  }
+  return out;
 }
 
 /** One pane/context's mount lifetime. Scene events notify the touched scene nodes only, never the
@@ -99,6 +110,7 @@ function readPanels(value: unknown): AppPanel[] {
 export class AppPanelsClient {
   private snapshot: readonly MountedPanel[] = EMPTY;
   private readonly listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private readonly entries = new Map<ReturnType<typeof panelId>, Entry>();
   private active = false;
   private lifetime = 0;
@@ -112,8 +124,9 @@ export class AppPanelsClient {
   getSnapshot = (): readonly MountedPanel[] => this.snapshot;
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
+    this.listenersSnapshot = null;
     return () => {
-      this.listeners.delete(listener);
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
     };
   };
 
@@ -134,7 +147,7 @@ export class AppPanelsClient {
           void this.refresh();
         }
       })
-      .catch(() => undefined);
+      .catch(NOOP);
     void this.refresh();
   }
 
@@ -154,12 +167,13 @@ export class AppPanelsClient {
     const listing = ++this.listing;
     let panels: AppPanel[];
     try {
-      panels = readPanels(await this.client.call("cmux.apps.panels.list", {}));
+      panels = readPanels(await this.client.call("cmux.apps.panels.list", EMPTY_PARAMS));
     } catch {
       panels = [];
     } // An older host offers no sections and no user-facing error.
     if (!this.active || listing !== this.listing) return;
-    const wanted = new Set(panels.map(panelId));
+    const wanted = new Set<ReturnType<typeof panelId>>();
+    for (let i = 0; i < panels.length; i += 1) wanted.add(panelId(panels[i]!));
     for (const [id, entry] of this.entries) {
       if (wanted.has(id)) continue;
       this.release(entry);
@@ -181,18 +195,13 @@ export class AppPanelsClient {
           failed: false,
           dispatch: (node, event, payload) => {
             if (!this.active || created.cancelled || !created.mountId) return;
-            void this.client
-              ?.call("cmux.apps.panels.dispatch", {
-                mount_id: created.mountId,
-                node,
-                event,
-                ...(payload !== undefined && { payload }),
-              })
-              .catch(() => undefined);
+            const params: Record<string, unknown> = { mount_id: created.mountId, node, event };
+            if (payload !== undefined) params.payload = payload;
+            void this.client?.call("cmux.apps.panels.dispatch", params).catch(NOOP);
           },
           reload: () => {
             if (!this.active || created.cancelled || !created.mountId) return;
-            void this.client?.call("cmux.apps.panels.reload", { mount_id: created.mountId }).catch(() => undefined);
+            void this.client?.call("cmux.apps.panels.reload", { mount_id: created.mountId }).catch(NOOP);
           },
           layout: (height) => {
             const rounded = Math.max(0, Math.ceil(height));
@@ -229,8 +238,15 @@ export class AppPanelsClient {
       })
     )
       return;
-    this.snapshot = next;
-    for (const listener of this.listeners) listener();
+    this.snapshot = next.length > 0 ? next : EMPTY;
+    if (this.listeners.size === 0) return;
+    if (this.listeners.size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    if (this.listenersSnapshot === null) this.listenersSnapshot = Array.from(this.listeners);
+    const snapshot = this.listenersSnapshot;
+    for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
   }
 
   private async mount(entry: Entry): Promise<void> {
@@ -303,14 +319,14 @@ export class AppPanelsClient {
     const { mountId, height } = entry;
     if (!this.active || entry.cancelled || !mountId || height === undefined || height === entry.sentHeight) return;
     entry.sentHeight = height;
-    void this.client?.call("cmux.apps.panels.layout", { mount_id: mountId, height }).catch(() => undefined);
+    void this.client?.call("cmux.apps.panels.layout", { mount_id: mountId, height }).catch(NOOP);
   }
 
   private unmount(entry: Entry): void {
     if (!entry.mountId) return;
     const mountId = entry.mountId;
     entry.mountId = undefined;
-    void this.client?.call("cmux.apps.panels.unmount", { mount_id: mountId }).catch(() => undefined);
+    void this.client?.call("cmux.apps.panels.unmount", { mount_id: mountId }).catch(NOOP);
   }
 
   private release(entry: Entry): void {

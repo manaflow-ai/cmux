@@ -414,3 +414,80 @@ fn compiled_search_and_top_k_match_reference_across_unicode_and_ties() {
         }
     }
 }
+
+#[test]
+fn swar_search_alignment_and_non_ascii_gap_oracle() {
+    use std::collections::BTreeMap;
+    let conv_id = "conv_swar";
+    let head = ConversationHead {
+        id: conv_id.to_owned(),
+        title: "SWAR Oracle".to_owned(),
+        participants: vec![Participant {
+            id: ALICE.to_owned(),
+            kind: ParticipantKind::Human,
+            display_name: "Alice".to_owned(),
+            agent_class: None,
+            acp_session: None,
+            person: None,
+        }],
+        last_seq: 1,
+        rev: 1,
+        created_at: "2026-12-01T00:00:00.000Z".to_owned(),
+        updated_at: "2026-12-01T00:00:00.000Z".to_owned(),
+        read_cursors: BTreeMap::new(),
+        agent_text_streak: 0,
+        last_agent_text_at: None,
+        thread_agent_streaks: BTreeMap::new(),
+    };
+    let make_msg = |seq: u64, text: String| Message {
+        id: format!("ms_{seq}"),
+        conversation: conv_id.to_owned(),
+        seq,
+        client_msg_id: format!("cs_{seq}"),
+        author: ALICE.to_owned(),
+        parts: vec![Part::Text { text, runs: None }],
+        reply_to: None,
+        answers: Vec::new(),
+        answers_pending: Vec::new(),
+        thread_root: None,
+        thread: None,
+        created_at: format!("2026-12-01T00:00:{:02}.000Z", seq % 60),
+        edited_at: None,
+        retracted_at: None,
+        reactions: Vec::new(),
+        origin: None,
+    };
+
+    let mut messages = Vec::new();
+    let mut seq = 1u64;
+    // Test every alignment 0..24 across 8-byte SWAR chunk boundaries for single-byte,
+    // short, medium, and long needles, plus mixed case and punctuation.
+    for pad in 0..24usize {
+        let prefix = "x".repeat(pad);
+        messages.push(make_msg(seq, format!("{prefix}Z")));
+        seq += 1;
+        messages.push(make_msg(seq, format!("{prefix}Ab-Cd_Ef1234567890 tail")));
+        seq += 1;
+        // Middle gap where needle.len() > search_len and Kelvin sign U+212A sits in the gap!
+        messages.push(make_msg(seq, format!("{prefix}0123456\u{212A}89abcdef0123456789")));
+        seq += 1;
+        // Whitespace collapsing vs already-collapsed ASCII.
+        messages.push(make_msg(seq, format!("  {prefix}   hello\t\nworld  ")));
+        seq += 1;
+    }
+    let sources = vec![SearchSource { head, messages }];
+    for query in [
+        "z",
+        "ab",
+        "ab-cd_ef1234567890",
+        "0123456k89abcdef0123456789",
+        "hello world",
+        "missing-needle-longer-than-chunk",
+        "x",
+    ] {
+        let input = SearchInput { query: query.to_owned(), limit: 50 };
+        let expected = reference_search(ALICE, &input, &sources);
+        let actual = search_conversations(ALICE, &input, &sources);
+        assert_eq!(actual, expected, "swar oracle mismatch for query={query:?}");
+    }
+}

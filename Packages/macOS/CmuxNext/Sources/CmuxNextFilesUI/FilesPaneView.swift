@@ -39,6 +39,11 @@ public final class FilesPaneView: NSView {
     private let content = NSView()
     private let status = NSTextField(labelWithString: "")
     let zoomSlider = NSSlider(value: 96, minValue: 32, maxValue: 256, target: nil, action: nil)
+    private static let byteFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
     private var available: (folder: URL, bytes: Int64?)?
     private var views: [FileViewMode: any FileContentView] = [:]
     private var shown: (any FileContentView)?
@@ -68,7 +73,8 @@ public final class FilesPaneView: NSView {
                      model.canGoForward, model.showHidden, model.transferProgress, model.lastError,
                      sidebar.favorites, sidebar.locations, sidebar.isVisible, Typography.userScale, Typography.body.pointSize)
             }) {
-                self?.status.font = Typography.system(size: TypeScale.caption)
+                let captionFont = Typography.system(size: TypeScale.caption)
+                if self?.status.font != captionFont { self?.status.font = captionFont }
                 self?.render()
             }
         }
@@ -128,20 +134,28 @@ public final class FilesPaneView: NSView {
         }
         (view as? FileColumnsView)?.setShowsHidden(model.showHidden)
         view.show(model.entries, of: model.folder, selection: model.selection)
-        sidebarView.view.isHidden = !sidebar.isVisible
-        sidebarWidth?.constant = sidebar.isVisible ? 170 : 0
+        let hideSidebar = !sidebar.isVisible
+        if sidebarView.view.isHidden != hideSidebar { sidebarView.view.isHidden = hideSidebar }
+        let targetSidebarWidth: CGFloat = sidebar.isVisible ? 170 : 0
+        if sidebarWidth?.constant != targetSidebarWidth { sidebarWidth?.constant = targetSidebarWidth }
         if sidebar.isVisible { sidebarView.show(FileSidebarRow.rows(for: sidebar, home: home), current: model.folder) }
-        backButton.isEnabled = model.canGoBack
-        forwardButton.isEnabled = model.canGoForward
-        upButton.isEnabled = model.canGoUp
+        if backButton.isEnabled != model.canGoBack { backButton.isEnabled = model.canGoBack }
+        if forwardButton.isEnabled != model.canGoForward { forwardButton.isEnabled = model.canGoForward }
+        if upButton.isEnabled != model.canGoUp { upButton.isEnabled = model.canGoUp }
         if pathControl.url != model.folder { pathControl.url = model.folder }
-        layoutControl.selectedSegment = FileViewMode.allCases.firstIndex(of: model.viewMode) ?? 1
+        let targetSegment = FileViewMode.allCases.firstIndex(of: model.viewMode) ?? 1
+        if layoutControl.selectedSegment != targetSegment { layoutControl.selectedSegment = targetSegment }
         if filterField.stringValue != model.filterText { filterField.stringValue = model.filterText }
-        status.stringValue = statusText()
-        zoomSlider.isHidden = model.viewMode != .icons
+        let nextStatus = statusText()
+        if status.stringValue != nextStatus { status.stringValue = nextStatus }
+        let hideZoom = model.viewMode != .icons
+        if zoomSlider.isHidden != hideZoom { zoomSlider.isHidden = hideZoom }
         if available?.folder != model.folder { loadAvailable(model.folder) }
-        quickLook.urls = model.selectedEntries.map(\.url)
-        quickLook.refresh()
+        let selectedURLs = model.selectedEntries.map(\.url)
+        if quickLook.urls != selectedURLs {
+            quickLook.urls = selectedURLs
+            quickLook.refresh()
+        }
     }
 
     private func statusText() -> String {
@@ -152,7 +166,7 @@ public final class FilesPaneView: NSView {
         case .loading: return FilesStrings.loading
         case .failed(let message): return FilesStrings.cannotOpen + " " + message
         case .ready:
-            let free = available?.bytes.map { FilesStrings.available(ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)) }
+            let free = available?.bytes.map { FilesStrings.available(Self.byteFormatter.string(fromByteCount: $0)) }
             let counts = model.entries.isEmpty ? FilesStrings.empty
                 : model.selection.isEmpty ? FilesStrings.items(model.entries.count)
                 : FilesStrings.selected(model.selection.count, of: model.entries.count)

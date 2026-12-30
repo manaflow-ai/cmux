@@ -11,30 +11,28 @@ use crate::format::{
 use crate::journal::OpenError;
 use crate::storage::{OpenMode, Storage, StorageFile};
 
-/// One entry that checked out.
-pub(super) struct Checked {
+/// One checked entry borrowing its contiguous `[header | payload]` bytes directly from `Reader`.
+pub(super) struct CheckedRef<'a> {
     pub(super) kind: Entry,
-    /// The header bytes the check covered.
-    pub(super) head: [u8; RECORD_HEADER_LEN],
     pub(super) lsn: Lsn,
     pub(super) record_kind: u16,
-    /// The payload length and the entry's whole length.
-    pub(super) len: usize,
-    pub(super) bytes: u64,
+    pub(super) raw: &'a [u8],
 }
 
-/// Reads a segment in chunks.
+/// Reads a segment in chunks, reusing its buffer without shrinking or re-zeroing.
 pub(super) struct Reader<'a> {
     file: &'a dyn StorageFile,
     size: u64,
     buf: Vec<u8>,
+    /// Number of valid bytes currently at the front of `buf`.
+    valid: usize,
     /// The file offset of `buf`'s first byte.
     at: u64,
 }
 
 impl<'a> Reader<'a> {
     pub(super) fn new(file: &'a dyn StorageFile, size: u64) -> Self {
-        Self { file, size, buf: Vec::new(), at: 0 }
+        Self { file, size, buf: Vec::new(), valid: 0, at: 0 }
     }
 
     /// `len` bytes at `offset`, or `None` when the file ends first.
@@ -43,59 +41,68 @@ impl<'a> Reader<'a> {
         if end > self.size {
             return Ok(None);
         }
-        let buffered_end = self.at.saturating_add(len64(self.buf.len()));
+        let buffered_end = self.at.saturating_add(len64(self.valid));
         if offset < self.at || end > buffered_end {
             let left = usize_of(self.size.saturating_sub(offset));
-            self.buf.resize(len.max(READ_CHUNK).min(left), 0);
-            self.file.read_at(offset, &mut self.buf).map_err(io("read a segment"))?;
+            let need = len.max(READ_CHUNK).min(left);
+            if self.buf.len() < need {
+                self.buf.resize(need, 0);
+            }
+            if let Some(dst) = self.buf.get_mut(..need) {
+                self.file.read_at(offset, dst).map_err(io("read a segment"))?;
+            }
+            self.valid = need;
             self.at = offset;
         }
         let start = usize_of(offset.saturating_sub(self.at));
         Ok(self.buf.get(start..start.saturating_add(len)))
     }
 
-    /// The entry at `offset` when it checks out (its checksum, flags and size), whatever its LSN.
-    pub(super) fn entry(&mut self, offset: u64) -> Result<Option<Checked>, OpenError> {
-        self.entry_where(offset, &|_, _| true)
+    /// Decodes a header already residing in `self.buf` without touching `self.bytes`.
+    fn peek_buffered_header(&self, offset: u64) -> Option<RecordHeader> {
+        if offset < self.at {
+            return None;
+        }
+        let start = usize_of(offset.saturating_sub(self.at));
+        let slice = self.buf.get(start..self.valid)?.get(..RECORD_HEADER_LEN)?;
+        let head: &[u8; RECORD_HEADER_LEN] = slice.try_into().ok()?;
+        RecordHeader::decode_array(head)
     }
 
-    /// The entry at `offset` when it checks out and `fits(kind, lsn)`: the cheap test runs before
-    /// the payload is read and its checksum computed.
-    pub(super) fn entry_where(
-        &mut self,
-        offset: u64,
-        fits: &dyn Fn(Entry, Lsn) -> bool,
-    ) -> Result<Option<Checked>, OpenError> {
-        let Some(head) = self.bytes(offset, RECORD_HEADER_LEN)? else { return Ok(None) };
-        let Ok(head) = <[u8; RECORD_HEADER_LEN]>::try_from(head) else { return Ok(None) };
-        let Some(header) = RecordHeader::decode(&head) else { return Ok(None) };
-        if header.len > MAX_PAYLOAD_LEN {
-            return Ok(None);
-        }
-        let guess = match header.flags {
-            format::MARKER => Entry::Marker,
-            _ => Entry::Record(crate::Class::Ack),
+    /// The entry at `offset` when it checks out (checksum, flags and size), verified in a single
+    /// contiguous CRC pass with zero header copy and a buffered fast path.
+    pub(super) fn next_entry(&mut self, offset: u64) -> Result<Option<CheckedRef<'_>>, OpenError> {
+        let header = match self.peek_buffered_header(offset) {
+            Some(header) if header.len > MAX_PAYLOAD_LEN => return Ok(None),
+            Some(header)
+                if usize_of(offset.saturating_sub(self.at))
+                    .saturating_add(RECORD_HEADER_LEN)
+                    .saturating_add(header.len)
+                    <= self.valid =>
+            {
+                header
+            }
+            _ => {
+                let Some(head) = self.bytes(offset, RECORD_HEADER_LEN)? else { return Ok(None) };
+                let Ok(head): Result<&[u8; RECORD_HEADER_LEN], _> = head.try_into() else {
+                    return Ok(None);
+                };
+                let Some(header) = RecordHeader::decode_array(head) else { return Ok(None) };
+                if header.len > MAX_PAYLOAD_LEN {
+                    return Ok(None);
+                }
+                let total = RECORD_HEADER_LEN.saturating_add(header.len);
+                if self.bytes(offset, total)?.is_none() {
+                    return Ok(None);
+                }
+                header
+            }
         };
-        if !fits(guess, header.lsn) {
-            return Ok(None);
-        }
-        let payload_at = offset.saturating_add(len64(RECORD_HEADER_LEN));
-        let Some(payload) = self.bytes(payload_at, header.len)? else { return Ok(None) };
-        let Ok(kind) = header.check(&head, payload) else { return Ok(None) };
-        Ok(Some(Checked {
-            kind,
-            head,
-            lsn: header.lsn,
-            record_kind: header.kind,
-            len: header.len,
-            bytes: len64(RECORD_HEADER_LEN).saturating_add(len64(header.len)),
-        }))
-    }
-
-    /// The payload of the entry at `offset` (already checked by `entry`).
-    pub(super) fn payload(&mut self, offset: u64, len: usize) -> Result<&[u8], OpenError> {
-        let at = offset.saturating_add(len64(RECORD_HEADER_LEN));
-        Ok(self.bytes(at, len)?.unwrap_or_default())
+        let start = usize_of(offset.saturating_sub(self.at));
+        let total = RECORD_HEADER_LEN.saturating_add(header.len);
+        let Some(raw) = self.buf.get(start..start.saturating_add(total)) else { return Ok(None) };
+        let Ok(kind) = header.check_raw(raw) else { return Ok(None) };
+        Ok(Some(CheckedRef { kind, lsn: header.lsn, record_kind: header.kind, raw }))
     }
 }
 
@@ -107,15 +114,27 @@ pub(super) struct Beyond {
     pub(super) marker: bool,
 }
 
-pub(super) fn scan_beyond_path(
-    storage: &dyn Storage,
-    path: &Path,
-    start: u64,
-    base: Lsn,
-) -> Result<Beyond, OpenError> {
-    let file = storage.open(path, OpenMode::Read).map_err(io("open a segment"))?;
-    let size = file.size().map_err(io("read a segment's size"))?;
-    scan_beyond(&mut Reader::new(file.as_ref(), size), start, base)
+/// Finds the first offset `>= start` in `chunk` (up to `chunk.len() - RECORD_HEADER_LEN`) whose
+/// `(class_code, flags)` bytes at `offset + 18..offset + 20` could start a valid `Record` or
+/// `Marker` header, skipping runs of 8 zero bytes 7 bytes at a time.
+fn next_candidate_offset(chunk: &[u8], start: usize) -> Option<usize> {
+    let mut rem = chunk.get(18..)?.get(start..)?;
+    let mut offset = start;
+    while let [class_code, flags, ..] = rem {
+        let valid_pair = (*flags == 0 && (*class_code == 1 || *class_code == 2))
+            || (*flags == format::MARKER && *class_code == 0);
+        if valid_pair {
+            return Some(offset);
+        }
+        if *flags == 0 && *class_code == 0 && matches!(rem, [0, 0, 0, 0, 0, 0, 0, 0, ..]) {
+            rem = rem.get(7..).unwrap_or_default();
+            offset = offset.saturating_add(7);
+        } else {
+            rem = rem.get(1..).unwrap_or_default();
+            offset = offset.saturating_add(1);
+        }
+    }
+    None
 }
 
 /// Scans from `start` to the end, one byte at a time, for entries that check out and continue
@@ -132,18 +151,60 @@ pub(super) fn scan_beyond(
     let mut beyond = Beyond { max_lsn: base, marker: false };
     let mut pos = start;
     while pos.saturating_add(len64(RECORD_HEADER_LEN)) <= reader.size {
+        // Refill up to `READ_CHUNK` only when `pos..pos + RECORD_HEADER_LEN` is not buffered.
+        if reader.bytes(pos, RECORD_HEADER_LEN)?.is_none() {
+            break;
+        }
+        let buf_start = usize_of(pos.saturating_sub(reader.at));
+        let valid_slice = reader.buf.get(buf_start..reader.valid).unwrap_or_default();
         let low = beyond.max_lsn;
-        let fits = |kind: Entry, lsn: Lsn| match kind {
-            Entry::Record(_) => lsn > low && lsn <= high,
-            Entry::Marker => lsn >= low && lsn <= high,
-        };
-        match reader.entry_where(pos, &fits)? {
-            Some(entry) => {
-                beyond.max_lsn = beyond.max_lsn.max(entry.lsn);
-                beyond.marker |= entry.kind == Entry::Marker;
-                pos = pos.saturating_add(entry.bytes);
+        let mut matched = None;
+        let mut rel = 0usize;
+        while let Some(found) = next_candidate_offset(valid_slice, rel) {
+            if let Some(header) = valid_slice
+                .get(found..found.saturating_add(RECORD_HEADER_LEN))
+                .and_then(RecordHeader::decode)
+            {
+                let fits = header.len <= MAX_PAYLOAD_LEN
+                    && match header.flags {
+                        0 => {
+                            (header.class_code == 1 || header.class_code == 2)
+                                && header.lsn > low
+                                && header.lsn <= high
+                        }
+                        format::MARKER => {
+                            header.len == 0
+                                && header.kind == 0
+                                && header.class_code == 0
+                                && header.lsn >= low
+                                && header.lsn <= high
+                        }
+                        _ => false,
+                    };
+                if fits {
+                    matched = Some((pos.saturating_add(len64(found)), header));
+                    break;
+                }
             }
-            None => pos = pos.saturating_add(1),
+            rel = found.saturating_add(1);
+        }
+        if let Some((cand_pos, header)) = matched {
+            let total = RECORD_HEADER_LEN.saturating_add(header.len);
+            if let Some(raw) = reader.bytes(cand_pos, total)?
+                && let Ok(kind) = header.check_raw(raw)
+            {
+                beyond.max_lsn = beyond.max_lsn.max(header.lsn);
+                beyond.marker |= kind == Entry::Marker;
+                pos = cand_pos.saturating_add(len64(total));
+                continue;
+            }
+            pos = cand_pos.saturating_add(1);
+        } else {
+            let advance = valid_slice.len().saturating_sub(RECORD_HEADER_LEN.saturating_sub(1));
+            if advance == 0 {
+                break;
+            }
+            pos = pos.saturating_add(len64(advance));
         }
     }
     Ok(beyond)
@@ -161,8 +222,8 @@ pub(super) fn highest_lsn(storage: &dyn Storage, path: &Path, base: Lsn) -> Resu
     let start = len64(SEGMENT_HEADER_LEN);
     let before = match header {
         Some(header) => Some(header.first_lsn.saturating_sub(1)),
-        None => match reader.entry(start)? {
-            Some(Checked { kind: Entry::Record(_), lsn, .. }) => Some(lsn.saturating_sub(1)),
+        None => match reader.next_entry(start)? {
+            Some(CheckedRef { kind: Entry::Record(_), lsn, .. }) => Some(lsn.saturating_sub(1)),
             _ => None,
         },
     };
@@ -170,13 +231,14 @@ pub(super) fn highest_lsn(storage: &dyn Storage, path: &Path, base: Lsn) -> Resu
         Some(before) => {
             let mut end = before;
             let mut offset = start;
-            while let Some(entry) = reader.entry(offset)? {
+            while let Some(entry) = reader.next_entry(offset)? {
+                let entry_bytes = len64(entry.raw.len());
                 match entry.kind {
                     Entry::Record(_) if entry.lsn == end.saturating_add(1) => end = entry.lsn,
                     Entry::Marker if entry.lsn == end => {}
                     _ => break,
                 }
-                offset = offset.saturating_add(entry.bytes);
+                offset = offset.saturating_add(entry_bytes);
             }
             (offset, end.max(header.map_or(0, |header| header.prev_last)))
         }
@@ -218,7 +280,7 @@ impl Quarantined {
     /// The name's parts; `None` for a name this crate did not make.
     pub(super) fn parse(name: String) -> Option<Self> {
         let (digits, rest) = name.split_once(".seg.")?;
-        let seq = format::parse_segment_name(&format!("{digits}.seg"))?;
+        let seq = format::parse_segment_digits(digits)?;
         let (attempt, floor) = rest.split_once('.')?;
         let (attempt, floor) = (attempt.parse().ok()?, floor.parse().ok()?);
         Some(Self { seq, attempt, floor, name })

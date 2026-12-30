@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import { signsInByPage, type LoginAgent, type LoginStart } from "../agent-session/acpmux/cloudAgentLogin";
 import { Spinner } from "../agent-session/acpmux/conversation/icons";
 import { useT } from "../agent-session/acpmux/i18n";
@@ -19,19 +20,26 @@ export function MachineSignIn({ run, api, onExpired }: { run: string; api: Machi
   const [state, setState] = useState<State>({ phase: "checking" });
   const [code, setCode] = useState("");
   const active = useRef<AbortController | undefined>(undefined);
+  const inFlight = useRef<"checking" | "start" | "finish" | "cancel" | undefined>(undefined);
   const alive = useRef(true);
   const expired = useRef(onExpired);
-  expired.current = onExpired;
+  useLayoutEffect(() => {
+    expired.current = onExpired;
+  });
   const begin = () => {
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
     return controller;
   };
-  const current = useCallback((controller: AbortController) => alive.current && !controller.signal.aborted, []);
+  const current = useCallback(
+    (controller: AbortController) => alive.current && !controller.signal.aborted && active.current === controller,
+    [],
+  );
   const failure = useCallback(
     (error: unknown, controller: AbortController, recover = false) => {
       if (!current(controller)) return;
+      inFlight.current = undefined;
       setCode("");
       if (error instanceof ExpiredSession) {
         setState({ phase: "hidden" });
@@ -55,13 +63,16 @@ export function MachineSignIn({ run, api, onExpired }: { run: string; api: Machi
   const status = useCallback(
     (value: MachineLoginStatus, controller: AbortController) => {
       if (!current(controller)) return;
+      inFlight.current = undefined;
       if ("resumed" in value) setState({ phase: "hidden" });
       else setState({ phase: "ready", harness: value.harness, login: value.login ?? undefined });
     },
     [current],
   );
   const refresh = () => {
+    if (inFlight.current) return;
     const controller = begin();
+    inFlight.current = "checking";
     setState((old) => ({ ...old, phase: "checking", error: undefined }));
     void api.status(run, controller.signal).then(
       (value) => status(value, controller),
@@ -72,41 +83,97 @@ export function MachineSignIn({ run, api, onExpired }: { run: string; api: Machi
     alive.current = true;
     const controller = new AbortController();
     active.current = controller;
+    inFlight.current = "checking";
+    setCode("");
+    setState({ phase: "checking" });
     void api.status(run, controller.signal).then(
       (value) => status(value, controller),
       (error) => failure(error, controller),
     );
     return () => {
       alive.current = false;
+      inFlight.current = undefined;
       active.current?.abort();
     };
   }, [api, run, status, failure]);
   const expiry = state.login?.expiresAtMs;
   useEffect(() => {
     if (expiry === undefined || state.phase === "finishing") return;
-    const timer = setTimeout(
-      () => {
-        active.current?.abort();
-        setCode("");
-        setState((old) => ({
-          ...old,
-          phase: "ready",
-          login: undefined,
-          error: "expired",
-          recover: false,
-        }));
-      },
-      Math.max(0, Math.min(2_147_483_647, expiry - Date.now())),
-    );
-    return () => clearTimeout(timer);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    let stopVisibility: (() => void) | undefined;
+    const clearPending = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const expireNow = () => {
+      if (done) return;
+      done = true;
+      clearPending();
+      stopVisibility?.();
+      stopVisibility = undefined;
+      active.current?.abort();
+      inFlight.current = undefined;
+      setCode("");
+      setState((old) => ({
+        ...old,
+        phase: "ready",
+        login: undefined,
+        error: "expired",
+        recover: false,
+      }));
+    };
+    const schedule = (now: number) => {
+      if (done) return;
+      clearPending();
+      if (typeof document !== "undefined" && isPageHidden(document)) return;
+      const remaining = expiry - now;
+      if (remaining <= 0) {
+        expireNow();
+        return;
+      }
+      // timeout: expire login challenge at its deadline while page is visible
+      timer = setTimeout(
+        () => {
+          timer = undefined;
+          const left = expiry - Date.now();
+          if (left > 0) {
+            schedule(Date.now());
+            return;
+          }
+          expireNow();
+        },
+        Math.min(2_147_483_647, remaining),
+      );
+    };
+    const initialNow = Date.now();
+    if (typeof document !== "undefined") {
+      stopVisibility = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) clearPending();
+        else schedule(Date.now());
+      }, document);
+    }
+    schedule(initialNow);
+    return () => {
+      done = true;
+      clearPending();
+      stopVisibility?.();
+      stopVisibility = undefined;
+    };
   }, [expiry, state.phase]);
   const start = () => {
+    if (inFlight.current) return;
     const controller = begin();
+    inFlight.current = "start";
     setCode("");
     setState((old) => ({ ...old, phase: "starting", error: undefined, recover: false }));
     void api.start(run, controller.signal).then(
       (login) => {
         if (!current(controller)) return;
+        inFlight.current = undefined;
         setState((old) => ({ ...old, phase: "ready", login }));
         // Browsers may block a popup after the request; the same validated link stays visible.
         window.open(login.url, "_blank", "noopener,noreferrer");
@@ -115,14 +182,16 @@ export function MachineSignIn({ run, api, onExpired }: { run: string; api: Machi
     );
   };
   const finish = () => {
-    if (!state.login) return;
+    if (!state.login || inFlight.current) return;
     const controller = begin();
+    inFlight.current = "finish";
     const submitted = state.recover ? undefined : code.trim() || undefined;
     setCode("");
     setState((old) => ({ ...old, phase: "finishing", error: undefined }));
     void api.finish(run, state.login.loginId, submitted, controller.signal).then(
       (value) => {
         if (!current(controller)) return;
+        inFlight.current = undefined;
         if (value.signedIn) setState({ phase: "hidden" });
         else setState((old) => ({ ...old, phase: "ready", error: "badCode", recover: false }));
       },
@@ -130,14 +199,17 @@ export function MachineSignIn({ run, api, onExpired }: { run: string; api: Machi
     );
   };
   const cancel = () => {
-    if (!state.login) return;
+    if (!state.login || (inFlight.current && inFlight.current !== "finish")) return;
     const loginId = state.login.loginId;
     const controller = begin();
+    inFlight.current = "cancel";
     setCode("");
     setState((old) => ({ ...old, phase: "starting", error: undefined }));
     void api.cancel(run, loginId, controller.signal).then(
       () => {
-        if (current(controller)) setState((old) => ({ phase: "ready", harness: old.harness }));
+        if (!current(controller)) return;
+        inFlight.current = undefined;
+        setState((old) => ({ phase: "ready", harness: old.harness }));
       },
       (error) => failure(error, controller),
     );

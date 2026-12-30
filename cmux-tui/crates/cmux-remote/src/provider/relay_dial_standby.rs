@@ -123,7 +123,7 @@ pub(super) async fn take(endpoint: &Url, maximum_message_bytes: usize) -> Option
     let slot = SLOTS.lock().ok()?.remove(&key)?;
     let (reply, socket) = oneshot::channel();
     slot.hand.send(reply).ok()?;
-    tokio::time::timeout(RELAY_CONNECT_TIMEOUT + PONG_WAIT, socket).await.ok()?.ok()
+    crate::timeout(RELAY_CONNECT_TIMEOUT + PONG_WAIT, socket).await.ok()?.ok()
 }
 
 struct Standby {
@@ -217,7 +217,7 @@ async fn settle(socket: &mut RelaySocket, outstanding: Option<(u64, Instant)>) -
     let Some((nonce, _)) = outstanding else {
         return true;
     };
-    tokio::time::timeout(PONG_WAIT, async {
+    crate::timeout(PONG_WAIT, async {
         loop {
             match read_control(socket).await {
                 Ok(RelayControl::Pong { nonce: answered }) if answered == nonce => return true,

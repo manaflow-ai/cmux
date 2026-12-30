@@ -39,6 +39,6 @@ package nonisolated struct TerminalTextSearch {
             lines = page?.lines ?? []
         }
         guard let screen = try? await connection.request(ReadScreenRequest(surface: surface), timeout: timeout) else { return nil }
-        return lines + screen.text.components(separatedBy: "\n")
+        return lines + DaemonUTF8Formatters.splitNewlines(screen.text)
     }
 }

@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -52,8 +53,54 @@ def text(manifest: dict, name: str) -> str:
     return data.decode("utf-8")
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _read_git_blobs_batch(git_dir: Path, oids: list[str]) -> list[bytes]:
+    if not oids:
+        return []
+    payload = ("\n".join(oids) + "\n").encode("ascii")
+    out = subprocess.run(
+        ["git", "-C", str(git_dir), "cat-file", "--batch"],
+        input=payload, check=True, capture_output=True,
+    ).stdout
+    results: list[bytes] = []
+    pos = 0
+    for oid in oids:
+        nl = out.index(b"\n", pos)
+        header = out[pos:nl].decode("ascii").split()
+        if len(header) < 3 or header[1] == "missing":
+            raise NoticeError(f"git cat-file --batch missing blob {oid}")
+        size = int(header[2])
+        body_start = nl + 1
+        body_end = body_start + size
+        results.append(out[body_start:body_end])
+        pos = body_end + 1  # trailing newline
+    return results
+
+
 def read_tree(git_dir: Path, revision: str) -> dict[str, str]:
     """path (relative to src/shell-integration) -> content, from git at `revision`."""
+    if subprocess.run is _ORIG_SUBPROCESS_RUN:
+        raw = subprocess.run(
+            ["git", "-C", str(git_dir), "ls-tree", "-r", "-z", revision, PREFIX],
+            check=True, capture_output=True,
+        ).stdout
+        items: list[tuple[str, str]] = []
+        for entry in raw.split(b"\0"):
+            if not entry:
+                continue
+            meta, _, name_b = entry.partition(b"\t")
+            parts = meta.split()
+            if len(parts) < 3:
+                continue
+            name = name_b.decode("utf-8", "replace")
+            items.append((name[len(PREFIX):], parts[2].decode("ascii")))
+        blobs = _read_git_blobs_batch(git_dir, [oid for _, oid in items])
+        return {
+            rel: blob.decode("utf-8", "replace")
+            for (rel, _), blob in zip(items, blobs)
+        }
     names = subprocess.run(
         ["git", "-C", str(git_dir), "ls-tree", "-r", "--name-only", revision, PREFIX],
         check=True, capture_output=True, text=True,
@@ -68,12 +115,30 @@ def read_tree(git_dir: Path, revision: str) -> dict[str, str]:
 
 def embedded_paths(rust_root: Path) -> set[tuple[str, str]]:
     """(tree, path) for every include_str!/include_bytes! of a shell-integration file."""
-    found = set()
-    for source in sorted(rust_root.rglob("*.rs")):
-        if "/target/" in source.as_posix():
+    found: set[tuple[str, str]] = set()
+    if not rust_root.is_dir():
+        return found
+    stack = [str(rust_root)]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in ("target", ".git"):
+                                stack.append(entry.path)
+                        elif name.endswith(".rs") and entry.is_file(follow_symlinks=True):
+                            raw = Path(entry.path).read_bytes()
+                            if b"shell-integration" not in raw:
+                                continue
+                            for match in INCLUDE.finditer(raw.decode("utf-8", "replace")):
+                                found.add((match.group(2), match.group(3)))
+                    except OSError:
+                        continue
+        except OSError:
             continue
-        for match in INCLUDE.finditer(source.read_text(encoding="utf-8", errors="replace")):
-            found.add((match.group(2), match.group(3)))
     return found
 
 

@@ -23,7 +23,6 @@
 //! holds.
 
 use crate::json;
-use std::io::Write;
 
 /// The most bytes a row's wire text may have.
 pub const MAX_ROW_TEXT: usize = 16 * 1024;
@@ -94,7 +93,20 @@ impl RowKind {
 
     /// The kind with this wire name.
     pub fn parse(name: &str) -> Option<RowKind> {
-        RowKind::ALL.into_iter().find(|kind| kind.as_str() == name)
+        match name {
+            "user" => Some(RowKind::User),
+            "text" => Some(RowKind::Text),
+            "thinking" => Some(RowKind::Thinking),
+            "tool" => Some(RowKind::Tool),
+            "group" => Some(RowKind::Group),
+            "notice" => Some(RowKind::Notice),
+            "ask" => Some(RowKind::Ask),
+            "plan" => Some(RowKind::Plan),
+            "image" => Some(RowKind::Image),
+            "sub" => Some(RowKind::Sub),
+            "card" => Some(RowKind::Card),
+            _ => None,
+        }
     }
 }
 
@@ -129,7 +141,13 @@ impl Phase {
 
     /// The phase with this wire name.
     pub fn parse(name: &str) -> Option<Phase> {
-        Phase::ALL.into_iter().find(|phase| phase.as_str() == name)
+        match name {
+            "entering" => Some(Phase::Entering),
+            "live" => Some(Phase::Live),
+            "settled" => Some(Phase::Settled),
+            "leaving" => Some(Phase::Leaving),
+            _ => None,
+        }
     }
 }
 
@@ -228,10 +246,12 @@ impl Row<'_> {
         if !json::is_compact_value(self.body) {
             return Err(RowError::Body);
         }
-        out.clear();
-        self.write(out, self.body, None);
-        if out.len() <= MAX_ROW_TEXT {
-            return Ok(Placement::Inline);
+        if self.body.len() < MAX_ROW_TEXT {
+            out.clear();
+            self.write(out, self.body, None);
+            if out.len() <= MAX_ROW_TEXT {
+                return Ok(Placement::Inline);
+            }
         }
         let outline = outline.unwrap_or(Outline { head: "{}", preview: self.body });
         if !json::is_compact_value(outline.head) {
@@ -274,6 +294,8 @@ impl Row<'_> {
     }
 
     fn write(&self, out: &mut Vec<u8>, body: &str, blob: Option<(u64, &str)>) {
+        let extra = blob.map_or(0, |(_, p)| p.len().min(MAX_PREVIEW).saturating_add(48));
+        out.reserve(body.len().saturating_add(160).saturating_add(extra));
         out.extend_from_slice(b"{\"id\":");
         number(out, self.id);
         out.extend_from_slice(b",\"rev\":");
@@ -309,41 +331,100 @@ impl Row<'_> {
     }
 }
 
-fn number(out: &mut Vec<u8>, value: u64) {
-    // A write to a Vec cannot fail.
-    let _ = write!(out, "{value}");
+fn number(out: &mut Vec<u8>, mut value: u64) {
+    if value == 0 {
+        out.push(b'0');
+        return;
+    }
+    let mut buf = [0u8; 20];
+    let mut pos = buf.len();
+    while value > 0 {
+        pos -= 1;
+        if let Some(slot) = buf.get_mut(pos) {
+            *slot = b'0' + (value % 10) as u8;
+        }
+        value /= 10;
+    }
+    if let Some(digits) = buf.get(pos..) {
+        out.extend_from_slice(digits);
+    }
 }
 
 /// Appends `text` as the inside of a JSON string, stopping before a character whose escaped
 /// form would take the written length past `max`.
 fn escape_into(out: &mut Vec<u8>, text: &str, max: usize) {
+    let bytes = text.as_bytes();
     let mut left = max;
-    let mut utf8 = [0u8; 4];
-    let mut unicode: [u8; 6];
-    for character in text.chars() {
-        let piece: &[u8] = match character {
-            '"' => b"\\\"",
-            '\\' => b"\\\\",
-            '\n' => b"\\n",
-            '\r' => b"\\r",
-            '\t' => b"\\t",
-            control if (control as u32) < 0x20 => {
-                let code = control as u32;
-                unicode = [b'\\', b'u', b'0', b'0', hex(code / 16), hex(code % 16)];
+    let mut i = 0usize;
+    while i < bytes.len() && left > 0 {
+        let limit = (i.saturating_add(left)).min(bytes.len());
+        let mut j = i;
+        while let Some(&b) = bytes.get(j) {
+            if j >= limit || b < 0x20 || b == b'"' || b == b'\\' {
+                break;
+            }
+            j += 1;
+        }
+        if j > i {
+            let hit_budget = j == limit && j < bytes.len() && limit - i == left;
+            let mut end = j;
+            if hit_budget {
+                // Do not split a multi-byte UTF-8 character across the `max` byte budget.
+                while end > i && bytes.get(end).is_some_and(|&b| (b & 0xc0) == 0x80) {
+                    end -= 1;
+                }
+            }
+            if end > i
+                && let Some(plain) = bytes.get(i..end)
+            {
+                out.extend_from_slice(plain);
+                left = left.saturating_sub(plain.len());
+                i = end;
+            }
+            if hit_budget {
+                break;
+            }
+            if i >= bytes.len() || left == 0 {
+                break;
+            }
+        }
+        let Some(&b) = bytes.get(i) else { break };
+        let unicode: [u8; 6];
+        let piece: &[u8] = match b {
+            b'"' => b"\\\"",
+            b'\\' => b"\\\\",
+            b'\n' => b"\\n",
+            b'\r' => b"\\r",
+            b'\t' => b"\\t",
+            control if control < 0x20 => {
+                unicode = [
+                    b'\\',
+                    b'u',
+                    b'0',
+                    b'0',
+                    hex(u32::from(control >> 4)),
+                    hex(u32::from(control & 0x0f)),
+                ];
                 &unicode
             }
-            other => other.encode_utf8(&mut utf8).as_bytes(),
+            _ => break,
         };
         if piece.len() > left {
             break;
         }
         left = left.saturating_sub(piece.len());
         out.extend_from_slice(piece);
+        i += 1;
     }
 }
 
+#[inline]
 fn hex(nibble: u32) -> u8 {
-    char::from_digit(nibble, 16).and_then(|digit| u8::try_from(digit).ok()).unwrap_or(b'0')
+    match nibble {
+        0..=9 => b'0' + nibble as u8,
+        10..=15 => b'a' + (nibble - 10) as u8,
+        _ => b'0',
+    }
 }
 
 /// The fixed members at the front of a row text, read back without touching the body. For
@@ -425,8 +506,18 @@ impl<'a> Front<'a> {
 
     fn number(&mut self) -> Option<u64> {
         let rest = self.rest();
-        let digits = rest.iter().take_while(|byte| byte.is_ascii_digit()).count();
-        let value = std::str::from_utf8(rest.get(..digits)?).ok()?.parse().ok()?;
+        let mut value = 0u64;
+        let mut digits = 0usize;
+        for &b in rest {
+            if !b.is_ascii_digit() {
+                break;
+            }
+            value = value.checked_mul(10)?.checked_add(u64::from(b - b'0'))?;
+            digits += 1;
+        }
+        if digits == 0 {
+            return None;
+        }
         self.at = self.at.saturating_add(digits);
         Some(value)
     }

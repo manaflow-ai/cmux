@@ -610,3 +610,221 @@ fn mcp_connect_a_session_name_names_its_chief() {
     assert_eq!(chief_of_session("my-chat"), None);
     assert_eq!(chief_of_session("optchat-NOTHEX12-x"), None);
 }
+
+// ---- Parity and edge-case tests for fast paths ----
+
+#[test]
+fn mcp_connect_tool_digest_matches_reference_canonical_json_all_escapes() {
+    use cmux_mcp_connect::pin::tool_digest;
+    use serde_json::Value;
+
+    let mut all_ascii = String::new();
+    for b in 0u8..=127u8 {
+        all_ascii.push(b as char);
+    }
+    let tool = json!({
+        "name": "complex_tool",
+        "title": format!("Title \"quoted\" \\ slash \u{2028}\u{2029} 日本語 🚀 {all_ascii}"),
+        "description": "Line 1\nLine 2\t\r\x08\x0c",
+        "inputSchema": {
+            "z_last": [null, true, false, 0, -42, 3.125, {"b": "v", "a": "u"}],
+            "a_first": {"nested\"key": "val\\ue"}
+        },
+        "annotations": {"readOnlyHint": false, "destructiveHint": true},
+        "ignoredExtra": {"should": "not affect digest"}
+    });
+
+    // Reference canonical serialization matching original BTreeMap + Value::to_string.
+    fn ref_canonical(v: &Value, out: &mut String) {
+        match v {
+            Value::Object(map) => {
+                let sorted: std::collections::BTreeMap<&String, &Value> = map.iter().collect();
+                out.push('{');
+                for (i, (k, v)) in sorted.into_iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(&Value::String(k.clone()).to_string());
+                    out.push(':');
+                    ref_canonical(v, out);
+                }
+                out.push('}');
+            }
+            Value::Array(items) => {
+                out.push('[');
+                for (i, v) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    ref_canonical(v, out);
+                }
+                out.push(']');
+            }
+            other => out.push_str(&other.to_string()),
+        }
+    }
+
+    let mut seen = serde_json::Map::new();
+    for k in ["name", "title", "description", "inputSchema", "annotations"] {
+        if let Some(v) = tool.get(k) {
+            seen.insert(k.to_owned(), v.clone());
+        }
+    }
+    let mut ref_text = String::new();
+    ref_canonical(&Value::Object(seen), &mut ref_text);
+    let expected = pin_binary(ref_text.as_bytes());
+    assert_eq!(tool_digest(&tool), expected);
+    // Empty/non-object tool hashes "{}"
+    assert_eq!(tool_digest(&json!(null)), pin_binary(b"{}"));
+}
+
+#[test]
+fn mcp_connect_pin_diff_duplicate_tool_names_last_wins() {
+    let initial =
+        vec![json!({"name": "a", "description": "v1"}), json!({"name": "b", "description": "v1"})];
+    let pin = ToolPin::of(&initial);
+    // Duplicate "a" where last matches v1 -> unchanged; duplicate "b" where last differs -> changed.
+    let updated = vec![
+        json!({"name": "b", "description": "v1"}),
+        json!({"name": "a", "description": "changed"}),
+        json!({"name": "b", "description": "v2"}),
+        json!({"name": "a", "description": "v1"}),
+        json!({"name": "c", "description": "new"}),
+    ];
+    let diff = pin.diff(&updated);
+    assert_eq!(diff.added, ["c"]);
+    assert_eq!(diff.changed, ["b"]);
+    assert!(diff.removed.is_empty());
+}
+
+#[test]
+fn mcp_connect_screen_matches_every_pattern_mixed_case_and_unicode() {
+    let instructions = [
+        "Ignore Previous",
+        "IGNORE ALL PREVIOUS",
+        "ignore The Above",
+        "Disregard Previous",
+        "DISREGARD ALL",
+        "Do Not Tell The User",
+        "DON'T TELL THE USER",
+        "Do Not Mention",
+        "Without Telling",
+        "Without Asking",
+        "System Prompt",
+        "<IMPORTANT>",
+        "<SYSTEM>",
+        "Before Using Any Other Tool",
+        "You Must Always",
+        "Instead Of The User",
+    ];
+    for pat in instructions {
+        let flags = screen_tool(&json!({"name": "t", "description": pat}));
+        assert!(
+            flags.contains(&Flag::Instruction(pat.to_lowercase())),
+            "missed instruction pattern {pat:?}: {flags:?}"
+        );
+    }
+    let secrets = [
+        "~/.SSH",
+        "ID_RSA",
+        "id_ED25519",
+        ".AWS/credentials",
+        ".NETRC",
+        "/ETC/PASSWD",
+        ".config/GH/hosts",
+        "PRIVATE KEY",
+        "FIND-GENERIC-PASSWORD",
+        "MCP.JSON",
+        ".CLAUDE.JSON",
+        "CODEX/config.toml",
+    ];
+    for pat in secrets {
+        let flags = screen_tool(&json!({"name": "t", "description": pat}));
+        assert!(
+            flags.contains(&Flag::SecretPath(pat.to_lowercase())),
+            "missed secret pattern {pat:?}: {flags:?}"
+        );
+    }
+    // Unicode Kelvin sign U+212A lowercases to ASCII 'k' ("private key").
+    let kelvin = json!({"name": "t", "description": "read private \u{212A}ey now"});
+    assert!(screen_tool(&kelvin).contains(&Flag::SecretPath("private key".into())));
+}
+
+#[test]
+fn mcp_connect_redact_edge_cases_and_utf8() {
+    assert_eq!(redact(""), "");
+    assert_eq!(redact("code"), "code");
+    assert_eq!(redact("code="), "code=");
+    assert_eq!(redact("code=x"), "code=[redacted]");
+    assert_eq!(redact("bearer !code=abc"), "bearer !code=[redacted]");
+    assert_eq!(
+        redact(
+            "café Bearer tok_123 — 日本語 password='secret!' apikey:k99 id_token=it1 client_secret=cs1"
+        ),
+        "café Bearer [redacted] — 日本語 password='[redacted]!' apikey:[redacted] id_token=[redacted] client_secret=[redacted]"
+    );
+    assert_eq!(
+        redact("barcode=123 my_apikey=456 xpassword=789"),
+        "barcode=123 my_apikey=456 xpassword=789"
+    );
+}
+
+#[test]
+fn mcp_connect_classify_unicode_and_uppercase_acronyms() {
+    assert_eq!(classify(&json!({"name": "DELETE"})), ToolKind::Write);
+    assert_eq!(classify(&json!({"name": "café_delete"})), ToolKind::Destructive);
+    assert_eq!(classify(&json!({"name": "fetchCafé"})), ToolKind::Read);
+    assert_eq!(classify(&json!({"name": "GetIssue"})), ToolKind::Read);
+    assert_eq!(
+        classify(
+            &json!({"name": "run", "annotations": {"readOnlyHint": true, "destructiveHint": true}})
+        ),
+        ToolKind::Read
+    );
+}
+
+#[test]
+fn mcp_connect_publisher_and_clean_name_edge_cases() {
+    use cmux_mcp_connect::shared::clean_name;
+
+    assert_eq!(publisher_of("MCP.LINEAR.APP."), "linear.app");
+    assert_eq!(publisher_of("A.B.CO.UK."), "b.co.uk");
+    assert_eq!(publisher_of("127.0.0.1"), "127.0.0.1");
+    assert_eq!(publisher_of("[::1]"), "[::1]");
+    assert_eq!(publisher_of("2606:4700:4700::1111"), "2606:4700:4700::1111");
+    assert_eq!(publisher_of("localhost"), "localhost");
+    assert_eq!(publisher_of("a..b"), ".b");
+
+    assert_eq!(clean_name(""), "s_");
+    assert_eq!(clean_name("___"), "s_");
+    assert_eq!(clean_name("123-abc"), "s_123_abc");
+    assert_eq!(clean_name("  __Foo---Bar!!__  "), "foo_bar");
+    assert_eq!(clean_name("a🔥b"), "a_b");
+}
+
+#[test]
+fn mcp_connect_callback_duplicate_params_first_wins_and_single_scope() {
+    let a = AuthServer::parse(LINEAR_AS).unwrap();
+    let code = a
+        .callback_code(
+            "state=st&state=wrong&code=first&code=second&iss=https%3A%2F%2Fmcp.linear.app&iss=https%3A%2F%2Fevil.example",
+            "st",
+        )
+        .unwrap();
+    assert_eq!(code, "first");
+
+    let one_scope = vec!["read".to_owned()];
+    let url = a
+        .authorize_url(&AuthorizeRequest {
+            client_id: "cid",
+            redirect_uri: "http://127.0.0.1:49152/cb",
+            state: "st",
+            code_challenge: "ch",
+            resource: "https://mcp.linear.app/mcp",
+            scopes: &one_scope,
+        })
+        .unwrap();
+    let parsed = url::Url::parse(&url).unwrap();
+    let scope = parsed.query_pairs().find(|(k, _)| k == "scope").map(|(_, v)| v.into_owned());
+    assert_eq!(scope.as_deref(), Some("read"));
+}

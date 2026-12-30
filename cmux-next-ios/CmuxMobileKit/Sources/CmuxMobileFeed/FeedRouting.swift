@@ -1,6 +1,5 @@
 #if os(iOS)
 import CmuxMobileAgentChat
-import SwiftUI
 
 // The Feed's rows are UIKit cells (FeedRowCell, FeedRowLayout, FeedCollection:
 // verify/feed-perf-20261022.md). What the rows and the screen share:

@@ -86,13 +86,19 @@ export function registerSlotVariant<Props>(
 
 /** The variant ids registered for `slotId`, in registration order. */
 export function slotVariantIds(slotId: string): string[] {
-  return [...(variants.get(slotId)?.keys() ?? [])];
+  const registered = variants.get(slotId);
+  return registered ? Array.from(registered.keys()) : [];
 }
 
 function slotMap(value: unknown): SlotMap | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
   const map: SlotMap = {};
-  for (const [slot, variant] of Object.entries(value)) if (typeof variant === "string") map[slot] = variant;
+  for (const slot in raw) {
+    if (!Object.hasOwn(raw, slot)) continue;
+    const variant = raw[slot];
+    if (typeof variant === "string") map[slot] = variant;
+  }
   return map;
 }
 
@@ -123,7 +129,8 @@ let stored: SlotMap | undefined;
 
 /** The debug key, read once per page (set it in the web inspector and reload, as `cmux.experiments`). */
 function storedSlots(): SlotMap {
-  return (stored ??= readStoredSlots());
+  if (stored === undefined) stored = readStoredSlots();
+  return stored;
 }
 
 function readStoredSlots(): SlotMap {

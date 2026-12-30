@@ -91,8 +91,8 @@ impl Prompt {
                     .unwrap_or_default(),
             },
             "approve" => {
-                let action = prompt.get("action").cloned().unwrap_or(Value::Null);
-                let kind = match action.get("type").and_then(Value::as_str) {
+                let action = prompt.get("action");
+                let kind = match action.and_then(|a| a.get_str("type")) {
                     Some("command") => ApproveType::Command,
                     Some("edit") => ApproveType::Edit,
                     Some("tool") => ApproveType::Tool,
@@ -102,8 +102,8 @@ impl Prompt {
                 };
                 Prompt::Approve {
                     action: kind,
-                    summary: action.get_string("summary").unwrap_or_default(),
-                    command: action.get_string("command"),
+                    summary: action.and_then(|a| a.get_string("summary")).unwrap_or_default(),
+                    command: action.and_then(|a| a.get_string("command")),
                 }
             }
             "confirm" => {

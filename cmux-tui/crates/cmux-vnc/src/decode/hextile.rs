@@ -3,7 +3,7 @@
 
 use std::io::Read;
 
-use crate::error::Result;
+use crate::error::{Result, VncError};
 use crate::framebuffer::{Framebuffer, Rect};
 use crate::pixel::PixelFormat;
 use crate::wire::WireReader;
@@ -23,6 +23,7 @@ pub fn decode<R: Read>(
     let bpp = format.bytes_per_pixel();
     let mut background = [0, 0, 0, 255];
     let mut foreground = [0, 0, 0, 255];
+    let mut raw_buf = [0u8; 16 * 16 * 4];
     for ty in (0..rect.height).step_by(16) {
         for tx in (0..rect.width).step_by(16) {
             let tile = Rect::new(
@@ -33,29 +34,38 @@ pub fn decode<R: Read>(
             );
             let flags = reader.u8()?;
             if flags & RAW != 0 {
-                let bytes = reader.bytes(super::pixel_bytes(&tile, bpp))?;
-                super::put_wire_pixels(fb, format, &tile, &bytes)?;
+                let raw_len = super::pixel_bytes(&tile, bpp);
+                let raw_slice = raw_buf
+                    .get_mut(..raw_len)
+                    .ok_or_else(|| VncError::protocol("hextile raw tile bounds"))?;
+                reader.exact(raw_slice)?;
+                super::put_wire_pixels(fb, format, &tile, raw_slice)?;
                 continue;
             }
             if flags & BACKGROUND != 0 {
-                background = format.rgba(&reader.bytes(bpp)?);
+                let px = reader.pixel_bytes(bpp)?;
+                background = format.rgba(px.get(..bpp).unwrap_or(&[]));
             }
             fb.fill(&tile, background)?;
             if flags & FOREGROUND != 0 {
-                foreground = format.rgba(&reader.bytes(bpp)?);
+                let px = reader.pixel_bytes(bpp)?;
+                foreground = format.rgba(px.get(..bpp).unwrap_or(&[]));
             }
             if flags & ANY_SUBRECTS == 0 {
                 continue;
             }
             let count = reader.u8()?;
+            let colored = flags & SUBRECTS_COLORED != 0;
             for _ in 0..count {
-                let color = if flags & SUBRECTS_COLORED != 0 {
-                    format.rgba(&reader.bytes(bpp)?)
+                let color = if colored {
+                    let px = reader.pixel_bytes(bpp)?;
+                    format.rgba(px.get(..bpp).unwrap_or(&[]))
                 } else {
                     foreground
                 };
-                let xy = reader.u8()?;
-                let wh = reader.u8()?;
+                let mut xywh = [0u8; 2];
+                reader.exact(&mut xywh)?;
+                let [xy, wh] = xywh;
                 let sub = super::sub_rect(
                     &tile,
                     u16::from(xy >> 4),

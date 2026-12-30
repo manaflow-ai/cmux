@@ -6,6 +6,12 @@
 //!   with a `config.json`): local machines, unique, so archived first (a
 //!   `tar.gz` in the archive store, listed back whole before anything goes).
 //!
+//! The machines are the person's own, so `tart-vms` and `lume-vms` are off
+//! unless the person turned them on (`worktrees.cleanUnusedVMs`, or
+//! `care.families.<name>: true`); then their folders are not even read.
+//! Tart's OCI cache holds only what a registry gave or was given: a machine
+//! made here is in `~/.tart/vms`.
+//!
 //! One goes only when it is older than the family's age ([`DEFAULT_DAYS`], or
 //! `CMUX_CARE_IMAGE_DAYS`), its program answers `list` and no VM it lists as
 //! running is this one (for an image: no running name resolves to it), no
@@ -25,6 +31,9 @@ use crate::policy::{Action, Verdict};
 
 /// The default age, in days, past which an image or a stopped VM may go.
 pub const DEFAULT_DAYS: u64 = 30;
+/// The families of a person's own machines: a caller leaves them off unless
+/// the person asked.
+pub const MACHINES: [&str; 2] = ["tart-vms", "lume-vms"];
 const LIST: Duration = Duration::from_secs(30);
 const DELETE: Duration = Duration::from_secs(300);
 /// Archiving a VM disk is slow; it stays bounded.
@@ -64,7 +73,7 @@ pub fn family(
     program: PathBuf,
     days: u64,
 ) -> Family {
-    let hours = Some(days.max(1) * 24);
+    let hours = Some(days.max(1).saturating_mul(24));
     Family {
         name,
         root,
@@ -183,7 +192,7 @@ pub(crate) fn entries(index: usize, family: &Family, found: &mut Vec<Entry>) {
                     if child.file_name().to_string_lossy().starts_with("sha256:") {
                         paths.push(path);
                     } else if depth < 8 {
-                        stack.push((path, depth + 1));
+                        stack.push((path, depth.saturating_add(1)));
                     }
                 }
             }

@@ -6,6 +6,7 @@
 // both animate (styles.css). A long outline stays within a set height: the rail and the list
 // scroll to keep the current heading in sight, and an edge with more headings beyond it fades out.
 import {
+  memo,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -17,6 +18,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { focusRoute } from "../../ui/focusRoute";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { Strings } from "../shared/i18n";
 import { outlineHeadingKeys, type Outline } from "./outline";
 import { L } from "./strings";
@@ -27,8 +29,11 @@ type OpenState = "hover" | "pinned" | null;
 /** Marks the edges of a scrolling box that have more beyond them (`data-more-above`, `data-more-below`), which styles.css fades. */
 function markEdges(box: HTMLElement | null): void {
   if (!box) return;
-  box.toggleAttribute("data-more-above", box.scrollTop > 0);
-  box.toggleAttribute("data-more-below", box.scrollTop + box.clientHeight < box.scrollHeight - 1);
+  const top = box.scrollTop;
+  const moreAbove = top > 0;
+  const moreBelow = top + box.clientHeight < box.scrollHeight - 1;
+  if (box.hasAttribute("data-more-above") !== moreAbove) box.toggleAttribute("data-more-above", moreAbove);
+  if (box.hasAttribute("data-more-below") !== moreBelow) box.toggleAttribute("data-more-below", moreBelow);
 }
 
 /** Scrolls a box so its child at `index` sits in the middle, as far as the box can scroll. */
@@ -40,7 +45,7 @@ function centerChild(box: HTMLElement | null, index: number): void {
   markEdges(box);
 }
 
-export function OutlineRail({ outline, strings }: { outline: Outline; strings: Strings }) {
+export const OutlineRail = memo(function OutlineRail({ outline, strings }: { outline: Outline; strings: Strings }) {
   const { headings, active } = useSyncExternalStore(outline.subscribe, outline.getState);
   // `from` is how the contents were open before they closed: a docked sidebar closes at once,
   // a floating card plays its exit.
@@ -54,6 +59,60 @@ export function OutlineRail({ outline, strings }: { outline: Outline; strings: S
   const nav = useRef<HTMLElement | null>(null);
   const rail = useRef<HTMLButtonElement | null>(null);
   const list = useRef<HTMLOListElement | null>(null);
+  const cancelScrollEdgeFrame = useRef<(() => void) | null>(null);
+  const pendingEdgeBox = useRef<HTMLElement | null>(null);
+  const stopEdgeVisibility = useRef<(() => void) | null>(null);
+  useEffect(
+    () => () => {
+      stopEdgeVisibility.current?.();
+      stopEdgeVisibility.current = null;
+      cancelScrollEdgeFrame.current?.();
+      cancelScrollEdgeFrame.current = null;
+      pendingEdgeBox.current = null;
+    },
+    [],
+  );
+  const armMarkEdges = (box: HTMLElement) => {
+    const doc = box.ownerDocument;
+    if (isPageHidden(doc)) {
+      pendingEdgeBox.current = box;
+      return;
+    }
+    if (cancelScrollEdgeFrame.current) return;
+    const win = doc.defaultView;
+    if (win?.requestAnimationFrame) {
+      const id = win.requestAnimationFrame(() => {
+        cancelScrollEdgeFrame.current = null;
+        if (isPageHidden(doc)) {
+          pendingEdgeBox.current = box;
+          return;
+        }
+        pendingEdgeBox.current = null;
+        if (box.isConnected) markEdges(box);
+      });
+      cancelScrollEdgeFrame.current = () => win.cancelAnimationFrame?.(id);
+    } else {
+      pendingEdgeBox.current = null;
+      markEdges(box);
+    }
+  };
+  const scheduleMarkEdges = (box: HTMLElement) => {
+    pendingEdgeBox.current = box;
+    const doc = box.ownerDocument;
+    if (!stopEdgeVisibility.current && typeof doc.addEventListener === "function") {
+      stopEdgeVisibility.current = onPageVisibilityChange((hidden) => {
+        if (hidden) {
+          if (cancelScrollEdgeFrame.current) {
+            cancelScrollEdgeFrame.current();
+            cancelScrollEdgeFrame.current = null;
+          }
+        } else if (pendingEdgeBox.current?.isConnected) {
+          armMarkEdges(pendingEdgeBox.current);
+        }
+      }, doc);
+    }
+    armMarkEdges(box);
+  };
   // Leaving the hover panel while a button is held (e.g. dragging a long outline's scrollbar thumb)
   // keeps it open until the pointer releases outside it.
   const [dragging, setDragging] = useState(false);
@@ -158,7 +217,7 @@ export function OutlineRail({ outline, strings }: { outline: Outline; strings: S
           ))}
         </button>
         <div className="md-outline-panel" inert={!open} aria-hidden={!open || undefined}>
-          <ol className="md-outline-list" ref={list} onScroll={(event) => markEdges(event.currentTarget)}>
+          <ol className="md-outline-list" ref={list} onScroll={(event) => scheduleMarkEdges(event.currentTarget)}>
             {headings.map((heading, index) => (
               <li key={keys[index]}>
                 <button
@@ -187,4 +246,4 @@ export function OutlineRail({ outline, strings }: { outline: Outline; strings: S
       </nav>
     </div>
   );
-}
+});

@@ -1,3 +1,5 @@
+import { observeElementsResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { Plugin } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { growthHoldsText } from "./fieldGrowth";
@@ -57,7 +59,9 @@ export function caretInView(margin: number): Plugin {
         scroller.addEventListener("pointerdown", scrollbarPress);
         let width = -1;
         let height = -1;
-        const observer = new ResizeObserver(() => {
+        const doc = scroller.ownerDocument;
+        let pending = false;
+        const sync = () => {
           const nextWidth = view.dom.clientWidth;
           const nextHeight = scroller.clientHeight;
           if (nextWidth === width && nextHeight === height) return;
@@ -69,11 +73,23 @@ export function caretInView(margin: number): Plugin {
           // caret's line comes into view with it.
           if (growthHoldsText(scroller)) return;
           revealCaret(view, scroller, margin);
+        };
+        const stopVisibility = onPageVisibilityChange((hidden) => {
+          if (!hidden && pending) {
+            pending = false;
+            sync();
+          }
+        }, doc);
+        const stopResize = observeElementsResize([view.dom, scroller], () => {
+          if (isPageHidden(doc)) {
+            pending = true;
+            return;
+          }
+          sync();
         });
-        observer.observe(view.dom);
-        observer.observe(scroller);
         stop = () => {
-          observer.disconnect();
+          stopVisibility();
+          stopResize();
           scroller.removeEventListener("wheel", leave);
           scroller.removeEventListener("touchmove", leave);
           scroller.removeEventListener("pointerdown", scrollbarPress);

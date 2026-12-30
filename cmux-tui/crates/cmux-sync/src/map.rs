@@ -17,6 +17,7 @@
 //! [`delta_since`](Replica::delta_since) round fills the gap.
 
 use std::collections::BTreeMap;
+use std::ops::Bound;
 
 use serde::{Deserialize, Serialize};
 
@@ -150,22 +151,30 @@ impl<K: Ord + Clone, V: Clone> Replica<K, V> {
         // A far-future remote stamp is deliberately not allowed to poison the HLC. A local
         // overwrite must still win that key, though, so advance only this key's stamp when the
         // wall clock is behind its current winner.
-        if let Some(current) = self.entries.get(&key)
-            && stamp <= current.stamp
-        {
-            stamp = current.stamp.clone();
-            if stamp.n == u32::MAX {
-                stamp.ms = stamp.ms.saturating_add(1);
-                stamp.n = 0;
-            } else {
-                stamp.n += 1;
-            }
-            stamp.actor = actor.clone();
-        }
         let dot = Dot { actor: actor.clone(), seq };
         self.vv.set(actor.clone(), seq);
-        let entry = Entry { value, stamp, dot };
-        self.win(key.clone(), entry.clone());
+        let entry = if let Some(current) = self.entries.get_mut(&key) {
+            if stamp <= current.stamp {
+                stamp = current.stamp.clone();
+                if stamp.n == u32::MAX {
+                    stamp.ms = stamp.ms.saturating_add(1);
+                    stamp.n = 0;
+                } else {
+                    stamp.n += 1;
+                }
+                stamp.actor = actor.clone();
+            }
+            let entry = Entry { value, stamp, dot };
+            let beaten = std::mem::replace(current, entry.clone());
+            self.history.remove(&beaten.dot);
+            self.history.insert(entry.dot.clone(), (key.clone(), entry.clone()));
+            entry
+        } else {
+            let entry = Entry { value, stamp, dot };
+            self.entries.insert(key.clone(), entry.clone());
+            self.history.insert(entry.dot.clone(), (key.clone(), entry.clone()));
+            entry
+        };
         let mut since = Vv::new();
         since.set(actor.clone(), seq - 1);
         let mut covers = Vv::new();
@@ -176,12 +185,29 @@ impl<K: Ord + Clone, V: Clone> Replica<K, V> {
     /// The entries a replica at `theirs` lacks: those whose dot it does not cover. An entry it
     /// covers is one it holds or one it holds a newer edit for, so nothing it needs is left out.
     pub fn delta_since(&self, theirs: &Vv) -> Delta<K, V> {
-        let entries = self
-            .history
-            .values()
-            .filter(|(_, e)| !theirs.covers(&e.dot))
-            .map(|(k, e)| (k.clone(), e.clone()))
-            .collect();
+        let mut entries = Vec::new();
+        let mut cursor: Option<Dot> = None;
+        loop {
+            let next_dot = match &cursor {
+                None => self.history.keys().next(),
+                Some(bound) => self
+                    .history
+                    .range((Bound::Excluded(bound), Bound::Unbounded))
+                    .next()
+                    .map(|(dot, _)| dot),
+            };
+            let Some(dot) = next_dot else { break };
+            let actor = dot.actor.clone();
+            let their_seq = theirs.get(&actor);
+            let start = Dot { actor: actor.clone(), seq: their_seq };
+            for (d, (k, e)) in self.history.range((Bound::Excluded(&start), Bound::Unbounded)) {
+                if d.actor != actor {
+                    break;
+                }
+                entries.push((k.clone(), e.clone()));
+            }
+            cursor = Some(Dot { actor, seq: u64::MAX });
+        }
         Delta { since: theirs.clone(), covers: self.vv.clone(), entries }
     }
 
@@ -191,17 +217,26 @@ impl<K: Ord + Clone, V: Clone> Replica<K, V> {
         let mut ahead_ms = 0;
         for (key, theirs) in &delta.entries {
             ahead_ms = ahead_ms.max(self.clock.observe(&theirs.stamp, wall_ms));
-            let wins = match self.entries.get(key) {
-                Some(mine) => theirs.stamp > mine.stamp,
-                None => true,
-            };
-            if wins {
-                self.win(key.clone(), theirs.clone());
-                changed.push(key.clone());
+            match self.entries.get_mut(key) {
+                Some(mine) => {
+                    if theirs.stamp > mine.stamp {
+                        let beaten = std::mem::replace(mine, theirs.clone());
+                        self.history.remove(&beaten.dot);
+                        self.history.insert(theirs.dot.clone(), (key.clone(), theirs.clone()));
+                        changed.push(key.clone());
+                    }
+                }
+                None => {
+                    self.entries.insert(key.clone(), theirs.clone());
+                    self.history.insert(theirs.dot.clone(), (key.clone(), theirs.clone()));
+                    changed.push(key.clone());
+                }
             }
         }
-        changed.sort();
-        changed.dedup();
+        if changed.len() > 1 {
+            changed.sort_unstable();
+            changed.dedup();
+        }
         let gap = !self.vv.dominates(&delta.since);
         if !gap {
             self.vv.join(&delta.covers);

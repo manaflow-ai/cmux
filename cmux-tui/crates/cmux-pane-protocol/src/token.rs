@@ -21,6 +21,8 @@ pub const TOKEN_TYPE: &str = "cmux-cap+jwt";
 pub const TOKEN_ALG: &str = "EdDSA";
 /// The audience of a page token: the page presents it to the router.
 pub const ROUTER_AUDIENCE: &str = "router";
+/// Pre-encoded base64url(no-pad) of `{"alg":"EdDSA","typ":"cmux-cap+jwt"}`.
+const ENCODED_HEADER: &str = "eyJhbGciOiJFZERTQSIsInR5cCI6ImNtdXgtY2FwK2p3dCJ9";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -140,12 +142,17 @@ impl SigningKey {
     }
 
     pub fn sign(&self, claims: &Claims) -> String {
-        let header = Header { alg: TOKEN_ALG.into(), typ: TOKEN_TYPE.into() };
-        let header = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).unwrap_or_default());
-        let claims = URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims).unwrap_or_default());
-        let signed = format!("{header}.{claims}");
-        let signature = self.pair.sign(signed.as_bytes());
-        format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signature.as_ref()))
+        let claims_json = serde_json::to_vec(claims).unwrap_or_default();
+        let claims_b64_len = claims_json.len().saturating_mul(4).div_ceil(3);
+        let cap = ENCODED_HEADER.len().saturating_add(claims_b64_len).saturating_add(88);
+        let mut out = String::with_capacity(cap);
+        out.push_str(ENCODED_HEADER);
+        out.push('.');
+        URL_SAFE_NO_PAD.encode_string(&claims_json, &mut out);
+        let signature = self.pair.sign(out.as_bytes());
+        out.push('.');
+        URL_SAFE_NO_PAD.encode_string(signature.as_ref(), &mut out);
+        out
     }
 }
 
@@ -199,19 +206,43 @@ pub fn verify_signature(public_key: &[u8; 32], token: &str) -> Result<Claims, To
     else {
         return Err(TokenError::Malformed);
     };
-    let header_json = URL_SAFE_NO_PAD.decode(header).map_err(|_| TokenError::Malformed)?;
-    let parsed: Header = serde_json::from_slice(&header_json).map_err(|_| TokenError::Malformed)?;
-    if parsed.alg != TOKEN_ALG || parsed.typ != TOKEN_TYPE {
-        return Err(TokenError::WrongHeader);
+    if header != ENCODED_HEADER {
+        let header_json = URL_SAFE_NO_PAD.decode(header).map_err(|_| TokenError::Malformed)?;
+        let parsed: Header =
+            serde_json::from_slice(&header_json).map_err(|_| TokenError::Malformed)?;
+        if parsed.alg != TOKEN_ALG || parsed.typ != TOKEN_TYPE {
+            return Err(TokenError::WrongHeader);
+        }
     }
-    let signature = URL_SAFE_NO_PAD.decode(signature).map_err(|_| TokenError::Malformed)?;
     // The signed input is `<header>.<claims>`: everything before the last dot.
     let Some((signed, _)) = token.rsplit_once('.') else {
         return Err(TokenError::Malformed);
     };
+    // Ed25519 signatures are always 64 bytes (86 base64url no-pad chars): decode onto stack
+    // on the happy path while preserving exact `Malformed` vs `BadSignature` classification.
+    let mut sig_buf = [0u8; 64];
+    let sig_bytes: &[u8] = if signature.len() == 86 {
+        let len = URL_SAFE_NO_PAD
+            .decode_slice(signature, &mut sig_buf)
+            .map_err(|_| TokenError::Malformed)?;
+        sig_buf.get(..len).unwrap_or_default()
+    } else {
+        URL_SAFE_NO_PAD.decode(signature).map_err(|_| TokenError::Malformed)?;
+        return Err(TokenError::BadSignature);
+    };
     UnparsedPublicKey::new(&ED25519, public_key)
-        .verify(signed.as_bytes(), &signature)
+        .verify(signed.as_bytes(), sig_bytes)
         .map_err(|_| TokenError::BadSignature)?;
+    // Typical claims JSON fits well within 1 KiB; decode onto stack to avoid heap alloc.
+    const STACK_CLAIMS_MAX_B64: usize = 1364;
+    if claims.len() <= STACK_CLAIMS_MAX_B64 {
+        let mut claims_buf = [0u8; 1024];
+        let len = URL_SAFE_NO_PAD
+            .decode_slice(claims, &mut claims_buf)
+            .map_err(|_| TokenError::Malformed)?;
+        return serde_json::from_slice(claims_buf.get(..len).unwrap_or_default())
+            .map_err(|_| TokenError::Malformed);
+    }
     let json = URL_SAFE_NO_PAD.decode(claims).map_err(|_| TokenError::Malformed)?;
     serde_json::from_slice(&json).map_err(|_| TokenError::Malformed)
 }

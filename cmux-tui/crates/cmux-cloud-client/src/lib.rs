@@ -45,6 +45,7 @@ pub mod backend;
 #[cfg(feature = "http")]
 pub mod connect_retry;
 mod error;
+mod error_decode;
 pub mod lifecycle;
 pub mod machine;
 #[cfg(feature = "http")]
@@ -53,6 +54,8 @@ pub mod ops;
 pub mod transcript;
 
 pub use error::ApiError;
+#[cfg(feature = "http")]
+pub use error::FailedCall;
 #[cfg(feature = "http")]
 pub use generated::*;
 

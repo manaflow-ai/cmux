@@ -3,7 +3,7 @@
 //! `cmux` prompt (decisions.md, DO-AUDIT-2 answers). Ignored: real tokens.
 //!
 //! OPTCHAT_REPLAY_LOG=<JSONL of {"kind","text"}> OPTCHAT_REPLAY_OUT=<dir>
-//! ACPMUX_BIN=<acpmux> cargo test --release --test replay_live -- --ignored --nocapture
+//! ACPMUX_BIN=<acpmux> cargo test --release --test it_env replay_live:: -- --ignored --nocapture
 //!
 //! Starts its own acpmux daemon in `<out>/acpmux`, builds the log once per
 //! prompt (`taelin`, `cmux`) into `<out>/<prompt>/memory.sqlite3` (every
@@ -21,6 +21,7 @@ use optchat_host::{Config, Kind, OptChat, SystemClock};
 #[test]
 #[ignore = "spends real tokens; needs acpmux and a signed-in claude-sr"]
 fn replay_a_log_through_both_compactor_prompts_in_acpmux() {
+    let mut _env = crate::env_guard::lock();
     let log = std::env::var("OPTCHAT_REPLAY_LOG").expect("OPTCHAT_REPLAY_LOG");
     let out =
         std::path::PathBuf::from(std::env::var("OPTCHAT_REPLAY_OUT").expect("OPTCHAT_REPLAY_OUT"));
@@ -44,8 +45,7 @@ fn replay_a_log_through_both_compactor_prompts_in_acpmux() {
     std::fs::create_dir_all(&home).unwrap();
     let acpmux_home = out.join("acpmux");
     std::fs::create_dir_all(&acpmux_home).unwrap();
-    // SAFETY: this test binary runs this one test; nothing reads the env meanwhile.
-    unsafe { std::env::set_var("ACPMUX_HOME", &acpmux_home) };
+    _env.set("ACPMUX_HOME", &acpmux_home);
     let paths = Paths::new(&home);
     paths.create().unwrap();
     optchat_chief::compactor::prepare_config(&paths.compactor_config).unwrap();

@@ -313,6 +313,7 @@ struct RefusingStore {
     fail: std::sync::atomic::AtomicUsize,
 }
 
+impl crate::store::StoreOps for RefusingStore {}
 impl crate::store::Store for RefusingStore {
     fn list(&self) -> anyhow::Result<Vec<crate::store::SessionMeta>> {
         self.inner.list()

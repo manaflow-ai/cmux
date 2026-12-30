@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "The chat transcript's markdown parser (CommonMark blocks and inlines plus GFM tables, task lists, strikethrough and autolinks, written for chat): the block and inline tree the macOS app's Home transcript draws. The app keeps the link policy's URL check and the drawing"
+autotests = false
 
 [lints]
 workspace = true
@@ -27,3 +28,7 @@ proptest = { version = "1", default-features = false, features = ["std"] }
 [[bench]]
 name = "parse"
 harness = false
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

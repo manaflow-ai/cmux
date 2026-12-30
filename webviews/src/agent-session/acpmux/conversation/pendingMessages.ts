@@ -40,14 +40,17 @@ export function dedupeMessages(rows: readonly AcpmuxRow[]): readonly AcpmuxRow[]
   if (rows.length < 2) return rows;
   const ids = new Set<string>();
   let out: AcpmuxRow[] | undefined;
-  rows.forEach((row, index) => {
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index]!;
     const promptId = promptIdOf(row);
     const id = promptId ? `prompt:${promptId}` : `row:${row.id}`;
-    const seen = ids.has(id);
-    ids.add(id);
-    if (seen) out ??= rows.slice(0, index);
-    else out?.push(row);
-  });
+    if (ids.has(id)) {
+      if (out === undefined) out = rows.slice(0, index);
+    } else {
+      ids.add(id);
+      out?.push(row);
+    }
+  }
   return out ?? rows;
 }
 
@@ -67,14 +70,21 @@ export function searchablePendingRows(
   // every snapshot, and a long chat waits on no message most of the time.
   const waiting = waitingReads.read(all).items;
   if (waiting.length === 0) return all;
-  const kept = new Set(dedupeMessages(waiting));
-  const visible = flattenInboxRows([...kept]);
-  return all
-    .filter(
-      (row) =>
-        (row.kind !== QUEUED_MESSAGE && !isWaitingMessage(row)) || (kept.has(row) && noticeOf(row)?.kind !== "inbox"),
-    )
-    .concat(visible.filter((row) => !kept.has(row)));
+  const deduped = dedupeMessages(waiting);
+  const kept = new Set(deduped);
+  const visible = flattenInboxRows(deduped);
+  const out: AcpmuxRow[] = [];
+  for (let i = 0; i < all.length; i += 1) {
+    const row = all[i]!;
+    if ((row.kind !== QUEUED_MESSAGE && !isWaitingMessage(row)) || (kept.has(row) && noticeOf(row)?.kind !== "inbox")) {
+      out.push(row);
+    }
+  }
+  for (let i = 0; i < visible.length; i += 1) {
+    const row = visible[i]!;
+    if (!kept.has(row)) out.push(row);
+  }
+  return out;
 }
 
 /// The key a message's sender is grouped under: its chat here, else what its chat is asked for by
@@ -93,7 +103,9 @@ export function bySender(rows: readonly AcpmuxRow[]): { key: string; rows: Acpmu
     if (list) list.push(row);
     else groups.set(key, [row]);
   }
-  return [...groups].map(([key, list]) => ({ key, rows: list }));
+  const out: { key: string; rows: AcpmuxRow[] }[] = [];
+  for (const [key, list] of groups) out.push({ key, rows: list });
+  return out;
 }
 
 /// `rows`, then what waits at the transcript's end (`waiting`: the group of waiting messages, a
@@ -101,7 +113,8 @@ export function bySender(rows: readonly AcpmuxRow[]): { key: string; rows: Acpmu
 /// the bottom, under what waits, as a held prompt already sits over it in its turn (Leo, 2026-11-03:
 /// "thinking shimmer not being at the bottom looks bad").
 const WAITING_HISTORY = 4;
-const lastWaitingRuns: Array<{ rows: WeakRef<AcpmuxRow[]>; out: WeakRef<AcpmuxRow[]>; keepLimit: number }> = [];
+type WaitingRunEntry = { rows: WeakRef<AcpmuxRow[]>; out: WeakRef<AcpmuxRow[]>; keepLimit: number };
+const lastWaitingRuns: WaitingRunEntry[] = [];
 
 export function withWaitingRows(rows: AcpmuxRow[], waiting: readonly AcpmuxRow[]): AcpmuxRow[] {
   if (waiting.length === 0) return rows;
@@ -109,23 +122,46 @@ export function withWaitingRows(rows: AcpmuxRow[], waiting: readonly AcpmuxRow[]
   const hasLiveTail = Boolean(last && isLiveLine(last));
   const prefixLen = hasLiveTail ? rows.length - 1 : rows.length;
   const out = keptWith(rows, prefixLen, hasLiveTail ? [...waiting, last!] : waiting);
+  let matched = false;
+  let hasDead = false;
   for (let i = lastWaitingRuns.length - 1; i >= 0; i -= 1) {
     const entry = lastWaitingRuns[i]!;
     const prevRows = entry.rows.deref();
     const prevOut = entry.out.deref();
     if (!prevRows || !prevOut) {
-      lastWaitingRuns.splice(i, 1);
+      hasDead = true;
       continue;
     }
-    const common = notedKeptPrefix(prevRows, rows);
-    if (common > 0) {
-      const kept = Math.min(common, entry.keepLimit, prefixLen);
-      if (kept > 0) noteKeptPrefix(out, prevOut, kept, true);
-      break;
+    if (!matched) {
+      const common = notedKeptPrefix(prevRows, rows);
+      if (common > 0) {
+        const kept = Math.min(common, entry.keepLimit, prefixLen);
+        if (kept > 0) noteKeptPrefix(out, prevOut, kept, true);
+        matched = true;
+      }
     }
   }
-  lastWaitingRuns.push({ rows: new WeakRef(rows), out: new WeakRef(out), keepLimit: prefixLen });
-  if (lastWaitingRuns.length > WAITING_HISTORY) lastWaitingRuns.shift();
+  // Compact surviving entries in place before deciding whether to evict the oldest live entry.
+  if (hasDead) {
+    let write = 0;
+    for (let i = 0; i < lastWaitingRuns.length; i += 1) {
+      const entry = lastWaitingRuns[i]!;
+      if (entry.rows.deref() && entry.out.deref()) {
+        if (write !== i) lastWaitingRuns[write] = entry;
+        write += 1;
+      }
+    }
+    lastWaitingRuns.length = write;
+  }
+  const nextEntry: WaitingRunEntry = { rows: new WeakRef(rows), out: new WeakRef(out), keepLimit: prefixLen };
+  if (lastWaitingRuns.length >= WAITING_HISTORY) {
+    for (let i = 1; i < lastWaitingRuns.length; i += 1) {
+      lastWaitingRuns[i - 1] = lastWaitingRuns[i]!;
+    }
+    lastWaitingRuns[lastWaitingRuns.length - 1] = nextEntry;
+  } else {
+    lastWaitingRuns.push(nextEntry);
+  }
   return out;
 }
 
@@ -140,16 +176,50 @@ export function pendingMessagesRow(
   queued: readonly AcpmuxRow[],
   last?: AcpmuxRow,
 ): AcpmuxRow | undefined {
-  const all = steers.length === 0 ? queued : queued.length === 0 ? steers : [...steers, ...queued];
-  const members = dedupeMessages(all.filter((row) => row.kind === QUEUED_MESSAGE || isWaitingMessage(row)));
+  const eligible: AcpmuxRow[] = [];
+  for (let i = 0; i < steers.length; i += 1) {
+    const row = steers[i]!;
+    if (row.kind === QUEUED_MESSAGE || isWaitingMessage(row)) eligible.push(row);
+  }
+  for (let i = 0; i < queued.length; i += 1) {
+    const row = queued[i]!;
+    if (row.kind === QUEUED_MESSAGE || isWaitingMessage(row)) eligible.push(row);
+  }
+  if (eligible.length === 0) return undefined;
+  const members = dedupeMessages(eligible);
   if (members.length === 0) return undefined;
   const held = last?.pendingMessages?.rows;
-  if (held && held.length === members.length && held.every((row, index) => row === members[index])) return last;
-  const flat = members.some((row) => row.inboxDelivery === true || noticeOf(row)?.kind === "inbox");
+  if (held && held.length === members.length) {
+    let same = true;
+    for (let i = 0; i < held.length; i += 1) {
+      if (held[i] !== members[i]) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return last;
+  }
+  let flat = false;
+  for (let i = 0; i < members.length; i += 1) {
+    const row = members[i]!;
+    if (row.inboxDelivery === true || noticeOf(row)?.kind === "inbox") {
+      flat = true;
+      break;
+    }
+  }
   const flattened = flattenInboxRows(members);
   // Inbox deliveries already form the flat message run required by the waiting card. Keep
   // report batching out of that run so no notice/report group can nest inside the outer card.
   const displayRows = flat ? flattened : batchLaneNotices(flattened);
+  let text = "";
+  for (let i = 0; i < displayRows.length; i += 1) {
+    const row = displayRows[i]!;
+    const part = row.incoming?.kind === "message" ? row.incoming.message.text : (row.text ?? "");
+    text = i === 0 ? part : `${text}\n\n${part}`;
+  }
+  const joined: string[] = [];
+  for (let i = 0; i < members.length; i += 1) joined.push(members[i]!.id);
+  for (let i = 0; i < displayRows.length; i += 1) joined.push(displayRows[i]!.id);
   return {
     id: PENDING_MESSAGES_ROW_ID,
     // The frame of this coming, kept while messages wait (`last`); none waited before: a new one.
@@ -158,11 +228,9 @@ export function pendingMessagesRow(
     at: members[0]!.at,
     kind: PENDING_MESSAGES,
     // Find counts the messages' words; the group opens for a match in one of them.
-    text: displayRows
-      .map((row) => (row.incoming?.kind === "message" ? row.incoming.message.text : (row.text ?? "")))
-      .join("\n\n"),
+    text,
     untyped: true,
-    joined: [...members.map((row) => row.id), ...displayRows.map((row) => row.id)],
-    pendingMessages: { rows: members, displayRows, ...(flat ? { flat: true } : {}) },
+    joined,
+    pendingMessages: flat ? { rows: members, displayRows, flat: true } : { rows: members, displayRows },
   };
 }

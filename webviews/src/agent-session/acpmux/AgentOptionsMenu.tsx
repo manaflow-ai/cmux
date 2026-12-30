@@ -25,7 +25,6 @@ export function AgentOptionsMenu({
   managedReason?: string;
   onPick(configId: string, value: string): void;
 }) {
-  const blocked = (value: string) => managed && unrestricted(value);
   const t = useT();
   // On New Tab the menu opens down (newTabComposer.ts).
   const newTab = useContext(OnNewTab);
@@ -37,7 +36,17 @@ export function AgentOptionsMenu({
   if (options.length === 0) return null;
   const only = options.length === 1 ? options[0] : undefined;
   const face = only ? `${only.name ?? only.id}: ${optionValueName(only) ?? ""}` : label;
-  const tooltip = options.map((option) => `${option.name ?? option.id}: ${optionValueName(option) ?? ""}`).join("\n");
+  let tooltip: string;
+  if (only) {
+    tooltip = face;
+  } else {
+    tooltip = "";
+    for (let i = 0; i < options.length; i += 1) {
+      const option = options[i]!;
+      if (i > 0) tooltip += "\n";
+      tooltip += `${option.name ?? option.id}: ${optionValueName(option) ?? ""}`;
+    }
+  }
   return (
     <span className="acpmux-picker acpmux-options" data-fit-title={face} data-fit-title-unit="options">
       <Menu open={open} onOpenChange={setOpen}>
@@ -59,23 +68,26 @@ export function AgentOptionsMenu({
               <MenuRadioGroup
                 value={option.currentValue ?? ""}
                 onValueChange={(value) => {
-                  if (blocked(value)) return;
+                  if (managed && unrestricted(value)) return;
                   setOpen(false);
                   if (value !== option.currentValue) onPick(option.id, value);
                 }}
               >
-                {option.options.map((choice) => (
-                  <MenuRadioItem key={choice.value} value={choice.value} disabled={blocked(choice.value)} closeOnClick>
-                    <span className="acpmux-menu-text">
-                      <span className="acpmux-menu-label">{choice.name ?? choice.value}</span>
-                      {blocked(choice.value) && managedReason ? (
-                        <span className="acpmux-menu-description">{managedReason}</span>
-                      ) : choice.description ? (
-                        <span className="acpmux-menu-description">{choice.description}</span>
-                      ) : null}
-                    </span>
-                  </MenuRadioItem>
-                ))}
+                {option.options.map((choice) => {
+                  const isBlocked = managed && unrestricted(choice.value);
+                  return (
+                    <MenuRadioItem key={choice.value} value={choice.value} disabled={isBlocked} closeOnClick>
+                      <span className="acpmux-menu-text">
+                        <span className="acpmux-menu-label">{choice.name ?? choice.value}</span>
+                        {isBlocked && managedReason ? (
+                          <span className="acpmux-menu-description">{managedReason}</span>
+                        ) : choice.description ? (
+                          <span className="acpmux-menu-description">{choice.description}</span>
+                        ) : null}
+                      </span>
+                    </MenuRadioItem>
+                  );
+                })}
               </MenuRadioGroup>
             </MenuGroup>
           ))}

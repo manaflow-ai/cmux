@@ -241,8 +241,12 @@ else
 fi
 mkdir -p "$work"
 min_macos="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
-optimize="-O"
-[[ "${CONFIGURATION:-Debug}" == "Debug" ]] && optimize="-Onone"
+optimize="-Osize"
+link_flags=(-Xlinker -dead_strip)
+if [[ "${CONFIGURATION:-Debug}" == "Debug" ]]; then
+  optimize="-Onone"
+  link_flags=()
+fi
 swift_flags=(
   -swift-version 6
   -enable-upcoming-feature NonisolatedNonsendingByDefault
@@ -308,6 +312,7 @@ if [[ ! -f "$cached_bin" ]]; then
       "$sources"/CmuxNextServerHelper/*.swift
     xcrun swiftc "${swift_flags[@]}" -target "$target" -module-name cmux_server_helper \
       -I "$out" -L "$out" -lCmuxNextServerHelper -lCmuxNextCompat \
+      ${link_flags[@]+"${link_flags[@]}"} \
       -o "$out/cmux-server-helper" "$sources/CmuxNextServerHelperDaemon/main.swift"
     slices+=("$out/cmux-server-helper")
   done

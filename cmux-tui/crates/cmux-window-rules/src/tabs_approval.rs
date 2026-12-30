@@ -79,22 +79,22 @@ pub struct ApprovalOption {
     pub selected: bool,
 }
 
-/// One screen row as a dialog reads it.
-struct Row {
+/// One screen row as a dialog reads it (borrows directly from `screen`, zero per-line allocs).
+struct Row<'a> {
     /// The row without its box edges, trimmed.
-    text: String,
+    text: &'a str,
     /// Leading spaces after the box edge.
     indent: usize,
 }
 
-impl Row {
-    fn read(line: &str) -> Row {
+impl<'a> Row<'a> {
+    fn read(line: &'a str) -> Row<'a> {
         let line = line.trim_end_matches(|c: char| c.is_whitespace() || EDGES.contains(&c));
         let start = line.trim_start_matches(' ');
         // A boxed row's indent counts from its edge.
         let inner = start.strip_prefix(EDGES).unwrap_or(line);
-        let indent = inner.chars().take_while(|c| *c == ' ').count();
-        Row { text: inner.trim().to_owned(), indent }
+        let indent = inner.bytes().take_while(|&b| b == b' ').count();
+        Row { text: inner.trim(), indent }
     }
 
     fn blank(&self) -> bool {
@@ -103,9 +103,34 @@ impl Row {
 
     /// A rule or a box's top or bottom: the dialog's edge.
     fn rule(&self) -> bool {
-        !self.text.is_empty()
-            && self.text.chars().count() >= 3
-            && self.text.chars().all(|c| "─━═╭╮╰╯┌┐└┘┏┓┗┛-".contains(c))
+        if self.text.len() < 3 {
+            return false;
+        }
+        let mut count = 0usize;
+        for c in self.text.chars() {
+            if !matches!(
+                c,
+                '─' | '━'
+                    | '═'
+                    | '╭'
+                    | '╮'
+                    | '╰'
+                    | '╯'
+                    | '┌'
+                    | '┐'
+                    | '└'
+                    | '┘'
+                    | '┏'
+                    | '┓'
+                    | '┗'
+                    | '┛'
+                    | '-'
+            ) {
+                return false;
+            }
+            count += 1;
+        }
+        count >= 3
     }
 
     /// A dashed rule inside a dialog (Claude Code's diff frame): part of the dialog.
@@ -127,7 +152,7 @@ impl Row {
         if self.text.is_ascii() {
             return ["esc", "enter", "tab", "ctrl", "navigate", "cancel", "confirm"]
                 .iter()
-                .any(|word| contains_ascii_ignore_case(&self.text, word));
+                .any(|word| contains_ascii_ignore_case(self.text, word));
         }
         let lower = self.text.to_lowercase();
         ["esc", "enter", "tab", "ctrl", "↑", "↓", "navigate", "cancel", "confirm"]
@@ -137,10 +162,10 @@ impl Row {
 }
 
 /// `row` as a numbered option: an optional cursor, the number, `.`, the label.
-fn option(row: &Row) -> Option<ApprovalOption> {
+fn option(row: &Row<'_>) -> Option<ApprovalOption> {
     let (selected, rest) = match row.text.strip_prefix(CURSORS) {
         Some(rest) => (true, rest.trim_start()),
-        None => (false, row.text.as_str()),
+        None => (false, row.text),
     };
     let digits = rest.find(|c: char| !c.is_ascii_digit())?;
     let key: u32 = rest.get(..digits)?.parse().ok()?;
@@ -170,11 +195,23 @@ fn split_hint(label: &str) -> (String, Option<String>) {
 }
 
 fn contains_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
-    needle.is_empty()
-        || haystack
-            .as_bytes()
-            .windows(needle.len())
-            .any(|w| w.eq_ignore_ascii_case(needle.as_bytes()))
+    let Some((&first, rest)) = needle.as_bytes().split_first() else {
+        return true;
+    };
+    let h = haystack.as_bytes();
+    if h.len() < needle.len() {
+        return false;
+    }
+    let first_lo = first.to_ascii_lowercase();
+    let first_hi = first.to_ascii_uppercase();
+    if rest.is_empty() {
+        return h.iter().any(|&b| b == first_lo || b == first_hi);
+    }
+    h.windows(needle.len()).any(|w| {
+        w.split_first().is_some_and(|(&b, tail)| {
+            (b == first_lo || b == first_hi) && tail.eq_ignore_ascii_case(rest)
+        })
+    })
 }
 
 fn starts_with_ascii_ignore_case(text: &str, prefix: &str) -> bool {
@@ -214,7 +251,11 @@ fn kind(label: &str) -> &'static str {
 
 /// The dialog at the bottom of `screen`, or None.
 pub fn terminal_approval(facts: &ApprovalScreen) -> Option<TerminalApproval> {
-    let rows: Vec<Row> = facts.screen.lines().map(Row::read).collect();
+    terminal_approval_str(&facts.screen)
+}
+
+fn terminal_approval_str(screen: &str) -> Option<TerminalApproval> {
+    let rows: Vec<Row<'_>> = screen.lines().map(Row::read).collect();
     let filled: Vec<usize> =
         rows.iter().enumerate().filter(|(_, r)| !r.blank()).map(|(i, _)| i).collect();
     let window = filled.get(filled.len().saturating_sub(OPTION_ROWS)..).unwrap_or_default();
@@ -243,7 +284,7 @@ pub fn terminal_approval(facts: &ApprovalScreen) -> Option<TerminalApproval> {
         return None;
     }
     // Below the options: a few hints at most, never the prompt box or more transcript.
-    let below: Vec<&Row> = rows
+    let below: Vec<&Row<'_>> = rows
         .get(last.saturating_add(1)..)
         .unwrap_or_default()
         .iter()
@@ -253,23 +294,24 @@ pub fn terminal_approval(facts: &ApprovalScreen) -> Option<TerminalApproval> {
         return None;
     }
     // The question: the nearest row ending in `?` above the first option.
-    let above: Vec<usize> =
-        filled.iter().copied().filter(|&i| i < first).rev().take(QUESTION_ROWS).collect();
-    let question_at = above
+    let question_at = filled
         .iter()
         .copied()
+        .filter(|&i| i < first)
+        .rev()
+        .take(QUESTION_ROWS)
         .take_while(|&i| rows.get(i).is_some_and(|r| !r.rule()))
         .find(|&i| rows.get(i).is_some_and(|r| r.text.ends_with('?')))?;
     let question = rows.get(question_at)?;
     // Between the question and the options (Codex's reason and command).
-    let after: Vec<&Row> = rows
+    let after: Vec<&Row<'_>> = rows
         .get(question_at.saturating_add(1)..first)
         .unwrap_or_default()
         .iter()
         .filter(|r| !r.blank())
         .collect();
     // Above the question, up to the dialog's edge: its heading and body (Claude Code's).
-    let mut before: Vec<&Row> = Vec::new();
+    let mut before: Vec<&Row<'_>> = Vec::new();
     let mut blanks = 0_u8;
     for row in rows.get(..question_at).unwrap_or_default().iter().rev() {
         if row.blank() {
@@ -292,7 +334,7 @@ pub fn terminal_approval(facts: &ApprovalScreen) -> Option<TerminalApproval> {
     let header = before
         .first()
         .filter(|r| r.indent <= question.indent && before.len() > 1)
-        .map(|r| r.text.clone());
+        .map(|r| r.text.to_owned());
     let body = before.get(usize::from(header.is_some())..).unwrap_or_default();
     let mut detail: Vec<String> = Vec::new();
     let mut command = None;
@@ -302,26 +344,32 @@ pub fn terminal_approval(facts: &ApprovalScreen) -> Option<TerminalApproval> {
             .is_some_and(|t| t.eq_ignore_ascii_case(b"command"))
     }) && let Some(first) = body.first()
     {
-        command = Some(first.text.clone());
-        detail.extend(body.get(1..).unwrap_or_default().iter().map(|r| r.text.clone()));
+        command = Some(first.text.to_owned());
+        detail.extend(body.get(1..).unwrap_or_default().iter().map(|r| r.text.to_owned()));
     } else {
-        detail.extend(body.iter().map(|r| r.text.clone()));
+        detail.extend(body.iter().map(|r| r.text.to_owned()));
     }
     for row in after {
         match row.text.strip_prefix("$ ") {
             Some(c) if command.is_none() => command = Some(c.trim().to_owned()),
-            _ => detail.push(row.text.clone()),
+            _ => detail.push(row.text.to_owned()),
         }
     }
     let options: Vec<ApprovalOption> = found.into_iter().map(|(_, o)| o).collect();
-    let id = dialog_id(&question.text, header.as_deref(), command.as_deref(), &detail, &options);
+    let id = dialog_id(question.text, header.as_deref(), command.as_deref(), &detail, &options);
     let clip = |t: String| {
-        if t.chars().count() > DETAIL_CHARS { t.chars().take(DETAIL_CHARS).collect() } else { t }
+        if t.len() <= DETAIL_CHARS {
+            t
+        } else if t.chars().count() > DETAIL_CHARS {
+            t.chars().take(DETAIL_CHARS).collect()
+        } else {
+            t
+        }
     };
     detail.truncate(DETAIL_ROWS);
     Some(TerminalApproval {
         id,
-        question: question.text.clone(),
+        question: question.text.to_owned(),
         header,
         command: command.map(clip),
         detail: detail.into_iter().map(clip).collect(),
@@ -362,7 +410,7 @@ fn dialog_id(
 /// answered in the terminal meanwhile, or another dialog, even one asking the same question about
 /// another command) with that option, so a click never answers what it did not show.
 pub fn answer_keys(answer: &ApprovalAnswer) -> Option<Vec<&'static str>> {
-    let shown = terminal_approval(&ApprovalScreen { screen: answer.screen.clone() })?;
+    let shown = terminal_approval_str(&answer.screen)?;
     if answer.id.is_empty() || shown.id != answer.id {
         return None;
     }

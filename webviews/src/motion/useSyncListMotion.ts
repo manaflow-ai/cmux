@@ -16,6 +16,8 @@
 //   row entering or leaving the viewport starts or ends just past the visible edge, so a long jump
 //   never streaks across the list.
 // - Retarget: a change during a slide cancels it after reading the drawn transform; nothing jumps.
+import { prefersReducedMotion } from "../ui/mediaQuery";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isAgentMotionOff } from "../agent-session/shared/motion";
 import { planSyncChange, springSamples, SYNC_FADES, SYNC_SPRINGS, type SyncPlan, type SyncRow } from "./syncMotion";
@@ -27,6 +29,8 @@ type Place = { x: number; y: number; width: number; height: number };
 export type SyncListItem<R extends SyncRow> = { key: string; row: R; exiting: boolean };
 
 const exitKey = (id: string) => `${id}\u0000exit`;
+const ZERO_SHIFT = { x: 0, y: 0 };
+const EMPTY_RENAME_SET: ReadonlySet<string> = new Set();
 
 export type SyncListMotion<R extends SyncRow> = {
   /** The rows to draw, in order, with rows that are fading out still in place. */
@@ -47,12 +51,12 @@ export type SyncListOptions = {
 };
 
 function reducedMotion(): boolean {
-  return globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+  return prefersReducedMotion();
 }
 
 function drawnShift(element: HTMLElement): { x: number; y: number } {
   const transform = getComputedStyle(element).transform;
-  if (!transform || transform === "none") return { x: 0, y: 0 };
+  if (!transform || transform === "none") return ZERO_SHIFT;
   const matrix = new DOMMatrixReadOnly(transform);
   return { x: matrix.m41, y: matrix.m42 };
 }
@@ -65,13 +69,8 @@ function scrollerOf(element: HTMLElement): HTMLElement {
   return element;
 }
 
-function rowsOf(root: HTMLElement): HTMLElement[] {
-  return [...root.querySelectorAll<HTMLElement>("[data-sync-id]")].filter(
-    (element) => element.closest("[data-sync-list]") === root,
-  );
-}
-
-const spring = (key: keyof typeof SYNC_SPRINGS) => springSamples(SYNC_SPRINGS[key]);
+const springCache: Partial<Record<keyof typeof SYNC_SPRINGS, ReturnType<typeof springSamples>>> = {};
+const spring = (key: keyof typeof SYNC_SPRINGS) => (springCache[key] ??= springSamples(SYNC_SPRINGS[key]));
 
 export function useSyncListMotion<R extends SyncRow>(
   list: RefObject<HTMLElement | null>,
@@ -82,11 +81,27 @@ export function useSyncListMotion<R extends SyncRow>(
   const drawnRows = useRef<readonly R[] | undefined>(undefined);
   const places = useRef(new Map<string, Place>());
   const running = useRef(new Map<string, Animation>());
+  const stopVisibility = useRef<(() => void) | undefined>(undefined);
+  const clearVisibility = () => {
+    stopVisibility.current?.();
+    stopVisibility.current = undefined;
+  };
+  const cancelAllRunning = () => {
+    clearVisibility();
+    const active = Array.from(running.current.values());
+    running.current.clear();
+    for (const animation of active) animation.cancel();
+  };
   // Rows fading out, with their place and index at removal.
   const [exiting, setExiting] = useState<ReadonlyMap<string, { row: R; index: number; place: Place }>>(new Map());
   const reduced = reducedMotion();
   const motionOff = isAgentMotionOff();
-  const signature = rows.map((row) => `${row.id}\u0000${row.title}`).join("\u0001");
+  let signature = "";
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (i > 0) signature += "\u0001";
+    signature += `${row.id}\u0000${row.title}`;
+  }
 
   // The plan is pure: what is drawn now against the new rows (rows off screen are filtered in
   // the layout pass, where they can be measured).
@@ -105,47 +120,77 @@ export function useSyncListMotion<R extends SyncRow>(
   );
 
   const items = useMemo(() => {
-    const out: SyncListItem<R>[] = rows.map((row) => ({ key: row.id, row, exiting: false }));
-    const live = new Set(rows.map((row) => row.id));
-    for (const [id, gone] of [...exiting].sort((a, b) => a[1].index - b[1].index))
-      if (!live.has(id))
-        out.splice(Math.min(gone.index, out.length), 0, { key: exitKey(id), row: gone.row, exiting: true });
+    const out: SyncListItem<R>[] = [];
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i]!;
+      out.push({ key: row.id, row, exiting: false });
+    }
+    if (exiting.size === 0) return out;
+    const live = new Set<string>();
+    for (let i = 0; i < rows.length; i += 1) live.add(rows[i]!.id);
+    const ordered: [string, { row: R; index: number; place: Place }][] = [];
+    for (const entry of exiting) {
+      if (!live.has(entry[0])) ordered.push(entry);
+    }
+    if (ordered.length > 1) ordered.sort((a, b) => a[1].index - b[1].index);
+    for (let i = 0; i < ordered.length; i += 1) {
+      const [id, gone] = ordered[i]!;
+      out.splice(Math.min(gone.index, out.length), 0, { key: exitKey(id), row: gone.row, exiting: true });
+    }
     return out;
   }, [rows, exiting]);
 
   const drawnPlan = useRef<SyncPlan | undefined>(undefined);
+  const pageHidden = isPageHidden(typeof document === "undefined" ? undefined : document);
   useLayoutEffect(() => {
     const root = list.current;
     if (!root) return;
+    const doc = root.ownerDocument;
+    if (isPageHidden(doc)) {
+      cancelAllRunning();
+      places.current = new Map();
+      drawnPlan.current = undefined;
+      drawnRows.current = undefined;
+      if (exiting.size > 0) setExiting(new Map());
+      return;
+    }
     if (getComputedStyle(root).position === "static") root.style.position = "relative";
     // Live rows by id, fading copies by their exit key.
-    const elements = new Map(
-      rowsOf(root).map((element) => {
-        const id = element.dataset.syncId ?? "";
-        return [element.dataset.syncExiting === "true" ? exitKey(id) : id, element] as const;
-      }),
-    );
+    const elements = new Map<string, HTMLElement>();
+    const syncNodes = root.querySelectorAll<HTMLElement>("[data-sync-id]");
+    for (let i = 0; i < syncNodes.length; i += 1) {
+      const element = syncNodes[i]!;
+      if (element.closest("[data-sync-list]") !== root) continue;
+      const id = element.dataset.syncId ?? "";
+      elements.set(element.dataset.syncExiting === "true" ? exitKey(id) : id, element);
+    }
     // A row that came back while its old copy faded out: the copy is gone (items drops it), so
     // its fade and its exit entry go too.
-    const back: string[] = [];
     if (exiting.size > 0) {
-      for (const row of rows) {
-        if (exiting.has(row.id)) back.push(row.id);
+      let back: string[] | undefined;
+      for (let i = 0; i < rows.length; i += 1) {
+        const id = rows[i]!.id;
+        if (exiting.has(id)) {
+          back ??= [];
+          back.push(id);
+        }
       }
-    }
-    if (back.length > 0) {
-      for (const id of back) {
-        running.current.get(exitKey(id))?.cancel();
-        running.current.delete(exitKey(id));
+      if (back) {
+        for (let i = 0; i < back.length; i += 1) {
+          const key = exitKey(back[i]!);
+          running.current.get(key)?.cancel();
+          running.current.delete(key);
+        }
+        const returned = back;
+        setExiting((current) => {
+          const next = new Map(current);
+          for (let i = 0; i < returned.length; i += 1) next.delete(returned[i]!);
+          return next;
+        });
       }
-      setExiting((current) => {
-        const next = new Map(current);
-        for (const id of back) next.delete(id);
-        return next;
-      });
     }
     // Fading copies mounted by the last exit state start their fade in every render.
-    startExits(elements);
+    startExits(elements, doc);
     // A render that only adds or drops a fading row (the exit state) does nothing else: the
     // slides of the change itself keep running.
     if (drawnPlan.current === plan) return;
@@ -156,21 +201,22 @@ export function useSyncListMotion<R extends SyncRow>(
     // Places are in the list's content box: what `position: absolute` in the list means, so a
     // fading copy lands where its row was, scrolled or not, border or not.
     const box = root.getBoundingClientRect();
-    const origin = {
-      left: box.left + root.clientLeft - root.scrollLeft,
-      top: box.top + root.clientTop - root.scrollTop,
-    };
+    const originLeft = box.left + root.clientLeft - root.scrollLeft;
+    const originTop = box.top + root.clientTop - root.scrollTop;
     const clip = viewport.getBoundingClientRect();
     // Reads first: drawn shifts, then layout places (drawn box less its running slide).
-    const shifts = new Map([...elements].map(([id, element]) => [id, drawnShift(element)] as const));
+    const shifts = new Map<string, { x: number; y: number }>();
+    for (const [id, element] of elements) {
+      shifts.set(id, drawnShift(element));
+    }
     const after = new Map<string, Place>();
     for (const [id, element] of elements) {
       if (element.dataset.syncExiting === "true") continue;
       const rect = element.getBoundingClientRect();
-      const shift = shifts.get(id) ?? { x: 0, y: 0 };
+      const shift = shifts.get(id) ?? ZERO_SHIFT;
       after.set(id, {
-        x: rect.left - origin.left - shift.x,
-        y: rect.top - origin.top - shift.y,
+        x: rect.left - originLeft - shift.x,
+        y: rect.top - originTop - shift.y,
         width: rect.width,
         height: rect.height,
       });
@@ -182,69 +228,111 @@ export function useSyncListMotion<R extends SyncRow>(
     }
     const before = places.current;
     places.current = after;
-    const onScreen = (place: Place | undefined) =>
-      place !== undefined && origin.top + place.y + place.height > clip.top && origin.top + place.y < clip.bottom;
-    const animates = new Set(plan.rows.filter((row) => row.animate).map((row) => row.id));
+    const onScreenRange = (y: number, height: number) =>
+      originTop + y + height > clip.top && originTop + y < clip.bottom;
+    const animates = new Set<string>();
+    for (let i = 0; i < plan.rows.length; i += 1) {
+      const row = plan.rows[i]!;
+      if (row.animate) animates.add(row.id);
+    }
 
     // Removals: hold the row where it was and fade it out (or drop it at once).
     if (previousRows) {
-      const leaving = new Map<string, { row: R; index: number; place: Place }>();
-      for (const planned of plan.rows) {
-        if (!planned.kinds.includes("remove")) continue;
-        const index = previousRows.findIndex((row) => row.id === planned.id);
+      let leaving: Map<string, { row: R; index: number; place: Place }> | undefined;
+      let previousIndexById: Map<string, number> | undefined;
+      for (let i = 0; i < plan.rows.length; i += 1) {
+        const planned = plan.rows[i]!;
+        if (!planned.kinds.includes("remove") || !animates.has(planned.id)) continue;
         const place = before.get(planned.id);
-        if (index >= 0 && place && animates.has(planned.id) && onScreen(place))
-          leaving.set(planned.id, { row: previousRows[index], index, place });
+        if (!place || !onScreenRange(place.y, place.height)) continue;
+        if (!previousIndexById) {
+          previousIndexById = new Map();
+          for (let j = 0; j < previousRows.length; j += 1) previousIndexById.set(previousRows[j]!.id, j);
+        }
+        const index = previousIndexById.get(planned.id);
+        if (index !== undefined) {
+          leaving ??= new Map();
+          leaving.set(planned.id, { row: previousRows[index]!, index, place });
+        }
       }
-      if (leaving.size > 0) setExiting((current) => new Map([...current, ...leaving]));
+      if (leaving) {
+        const added = leaving;
+        setExiting((current) => {
+          const next = new Map(current);
+          for (const [id, entry] of added) next.set(id, entry);
+          return next;
+        });
+      }
     }
-    if (plan.still !== undefined || reduced || motionOff) return;
+    if (!previousRows || plan.still !== undefined || reduced || motionOff) return;
 
     // Moves and pushes: every surviving row that changed place slides from where it is drawn.
     const move = spring("move");
+    const progressLen = move.progress.length;
+    const progressDenom = progressLen - 1;
     for (const [id, is] of after) {
       const element = elements.get(id);
       const was = before.get(id);
       if (!element) continue;
       if (!was) {
-        if (animates.has(id) && onScreen(is))
+        if (animates.has(id) && onScreenRange(is.y, is.height))
           track(
             id,
             element.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SYNC_FADES.fadeIn, easing: "ease-out" }),
+            doc,
           );
         continue;
       }
-      const shift = shifts.get(id) ?? { x: 0, y: 0 };
+      const shift = shifts.get(id) ?? ZERO_SHIFT;
       let dy = was.y + shift.y - is.y;
       const dx = was.x + shift.x - is.x;
       if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
-      const seenBefore = onScreen({ ...was, y: was.y + shift.y });
-      if (!seenBefore && !onScreen(is)) continue;
+      const seenBefore = onScreenRange(was.y + shift.y, was.height);
+      if (!seenBefore && !onScreenRange(is.y, is.height)) continue;
       // Entering from off screen: start just past the visible edge.
       if (!seenBefore) {
-        const top = clip.top - origin.top;
-        const bottom = clip.bottom - origin.top;
+        const top = clip.top - originTop;
+        const bottom = clip.bottom - originTop;
         dy = was.y < top ? top - is.height - is.y : bottom - is.y;
       }
-      const frames = move.progress.map((value, index) => ({
-        offset: index / (move.progress.length - 1),
-        transform: `translate(${(dx * (1 - value)).toFixed(2)}px, ${(dy * (1 - value)).toFixed(2)}px)`,
-      }));
-      track(id, element.animate(frames, { duration: move.durationMs }));
+      const frames: Keyframe[] = [];
+      for (let index = 0; index < progressLen; index += 1) {
+        const factor = 1 - move.progress[index]!;
+        frames.push({
+          offset: index / progressDenom,
+          transform: `translate(${(dx * factor).toFixed(2)}px, ${(dy * factor).toFixed(2)}px)`,
+        });
+      }
+      track(id, element.animate(frames, { duration: move.durationMs }), doc);
     }
+    ensureVisibilityWatch(doc);
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- `rows` is represented by `plan`.
-  }, [list, plan, items]);
+  }, [list, plan, items, pageHidden]);
 
-  function track(id: string, animation: Animation) {
+  function ensureVisibilityWatch(doc: Document | null | undefined) {
+    if (stopVisibility.current || running.current.size === 0 || typeof doc?.addEventListener !== "function") return;
+    stopVisibility.current = onPageVisibilityChange((hidden) => {
+      if (!hidden) return;
+      cancelAllRunning();
+      places.current = new Map();
+      drawnPlan.current = undefined;
+      drawnRows.current = undefined;
+      setExiting((current) => (current.size > 0 ? new Map() : current));
+    }, doc);
+  }
+
+  function track(id: string, animation: Animation, doc?: Document | null) {
     running.current.set(id, animation);
     const done = () => {
       if (running.current.get(id) === animation) running.current.delete(id);
+      if (running.current.size === 0) clearVisibility();
     };
     animation.onfinish = done;
     animation.oncancel = done;
+    if (doc) ensureVisibilityWatch(doc);
   }
 
-  function startExits(elements: Map<string, HTMLElement>) {
+  function startExits(elements: Map<string, HTMLElement>, doc: Document | null | undefined) {
     for (const [id, gone] of exiting) {
       const key = exitKey(id);
       const element = elements.get(key);
@@ -261,9 +349,10 @@ export function useSyncListMotion<R extends SyncRow>(
         easing: "ease-out",
         fill: "forwards",
       });
-      track(key, fade);
+      track(key, fade, doc);
       fade.onfinish = () => {
-        running.current.delete(key);
+        if (running.current.get(key) === fade) running.current.delete(key);
+        if (running.current.size === 0) clearVisibility();
         setExiting((current) => {
           const next = new Map(current);
           next.delete(id);
@@ -275,14 +364,21 @@ export function useSyncListMotion<R extends SyncRow>(
 
   useLayoutEffect(
     () => () => {
-      for (const animation of running.current.values()) animation.cancel();
+      cancelAllRunning();
     },
     [],
   );
 
-  const renameSet = useMemo(
-    () => new Set(plan.rows.filter((row) => row.animate && row.kinds.includes("rename")).map((row) => row.id)),
-    [plan],
-  );
+  const renameSet = useMemo(() => {
+    let set: Set<string> | undefined;
+    for (let i = 0; i < plan.rows.length; i += 1) {
+      const row = plan.rows[i]!;
+      if (row.animate && row.kinds.includes("rename")) {
+        set ??= new Set();
+        set.add(row.id);
+      }
+    }
+    return set ?? EMPTY_RENAME_SET;
+  }, [plan]);
   return { items, plan, renames: (id) => renameSet.has(id) };
 }

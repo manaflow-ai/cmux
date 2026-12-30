@@ -144,7 +144,9 @@ test("over the live socket: a rich turn, a permission card, a question, a queued
   await until(() => of(seen, "queue").at(-1)?.items.length === 0);
   live.send({ op: "prompt", threadId: t.id, text: "go left", steer: true });
   await idle(t.id, 5);
-  await until(() => said(seen).endsWith("go left"));
+  // The client's copy comes over the socket, each event on its own: the turn's end is the last of them.
+  await until(() => of(seen, "turn_end").length === 5);
+  expect(said(seen)).toEndWith("go left");
   expect(of(seen, "turn_end").map((e) => e.stop).slice(3)).toEqual(["cancelled", "end_turn"]);
   expect(said(seen)).not.toContain("drop me");
   expect(of(seen, "user").at(-1)).toMatchObject({ text: "go left", steer: true });

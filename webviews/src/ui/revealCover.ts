@@ -15,6 +15,8 @@
 
 // The reveal's rules (.ui-reveal, .ui-reveal-text) come with the ref, so every row that uses it has them.
 import "./motion/motion.css";
+import { observeElementResizeBatch, type BatchResizeListener } from "./sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
 const HOST = ".ui-reveal-host, [data-reveal-host]";
 const VAR = "--ui-reveal-controls-w";
@@ -86,50 +88,99 @@ function write(controls: Element) {
 
 // The controls of each measured host: a resize of the host or its words measures them again.
 const controlsOf = new WeakMap<Element, Element>();
-let observer: ResizeObserver | undefined;
-const observe = (el: Element) => {
-  observer ??=
-    typeof ResizeObserver === "undefined"
-      ? undefined
-      : // A stand-in observer (a test's, a polyfill's) may call back with no entries.
-        // Dedupe targets and split reads from writes so resizing many rows causes one layout.
-        new ResizeObserver((entries?: readonly ResizeObserverEntry[]) => {
-          const seen = new Set<Element>();
-          const plans: CoverPlan[] = [];
-          for (const entry of entries ?? []) {
-            const controls = controlsOf.get(entry.target) ?? entry.target;
-            if (seen.has(controls)) continue;
-            seen.add(controls);
-            const plan = readCover(controls);
-            if (plan) plans.push(plan);
-          }
-          for (const plan of plans) applyCover(plan);
-        });
-  observer?.observe(el);
+
+type HiddenFlush = { pending: Set<Element>; stop: () => void };
+const hiddenFlushByDoc = new WeakMap<Document, HiddenFlush>();
+
+function deferCover(controls: Element, doc: Document): void {
+  let state = hiddenFlushByDoc.get(doc);
+  if (!state) {
+    const pending = new Set<Element>();
+    const stop = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      if (hiddenFlushByDoc.get(doc) === current) hiddenFlushByDoc.delete(doc);
+      stop();
+      if (pending.size === 0) return;
+      const plans: CoverPlan[] = [];
+      for (const el of pending) {
+        if (!el.isConnected) continue;
+        const plan = readCover(el);
+        if (plan) plans.push(plan);
+      }
+      pending.clear();
+      for (let i = 0; i < plans.length; i += 1) applyCover(plans[i]!);
+    }, doc);
+    const current: HiddenFlush = { pending, stop };
+    hiddenFlushByDoc.set(doc, current);
+    state = current;
+  }
+  state.pending.add(controls);
+}
+
+function cancelDeferredCover(controls: Element): void {
+  const doc = controls.ownerDocument;
+  if (!doc) return;
+  const state = hiddenFlushByDoc.get(doc);
+  if (!state || !state.pending.delete(controls)) return;
+  if (state.pending.size === 0) {
+    state.stop();
+    if (hiddenFlushByDoc.get(doc) === state) hiddenFlushByDoc.delete(doc);
+  }
+}
+
+// Shared per-window batch listener: Phase 1 deduplicates targets and reads geometry while layout is
+// clean, then returns a Phase 2 write thunk so sibling rows and other shared-hub observers never
+// interleave DOM writes with reads during resize waves. Hidden/parked tabs defer measurements until
+// visibility returns, avoiding background getBoundingClientRect/getComputedStyle work.
+const onRevealResize: BatchResizeListener = (entries) => {
+  if (entries.length === 0) return;
+  const seen = new Set<Element>();
+  const plans: CoverPlan[] = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+    if (!entry?.target) continue;
+    const controls = controlsOf.get(entry.target) ?? entry.target;
+    if (seen.has(controls)) continue;
+    seen.add(controls);
+    const doc = controls.ownerDocument;
+    if (doc && isPageHidden(doc)) {
+      deferCover(controls, doc);
+      continue;
+    }
+    const plan = readCover(controls);
+    if (plan) plans.push(plan);
+  }
+  if (plans.length === 0) return;
+  return () => {
+    for (let i = 0; i < plans.length; i += 1) applyCover(plans[i]!);
+  };
 };
 
 /// A callback ref for a row's trailing controls: it measures them for the row's text's cover. Once
 /// they leave (a row that turns out to be a teammate's draws none) the row's text covers nothing.
 export function revealControls(el: HTMLElement | null): (() => void) | void {
   if (!el) return;
-  write(el);
-  observe(el);
+  const doc = el.ownerDocument;
+  if (doc && isPageHidden(doc)) deferCover(el, doc);
+  else write(el);
+  const stops: Array<() => void> = [observeElementResizeBatch(el, onRevealResize)];
   const host = hostOf(el);
   const text = host?.hasAttribute("data-reveal-overlap") ? host.querySelector(".ui-reveal-text") : null;
   const watched = host && text ? [host, text] : [];
   for (const target of watched) {
     controlsOf.set(target, el);
-    observe(target);
+    stops.push(observeElementResizeBatch(target, onRevealResize));
   }
   return () => {
-    // A stand-in observer (a test's: observe and disconnect only) may have no unobserve.
-    observer?.unobserve?.(el);
+    cancelDeferredCover(el);
+    for (let i = 0; i < stops.length; i += 1) stops[i]!();
     for (const target of watched) {
-      controlsOf.delete(target);
-      observer?.unobserve?.(target);
+      if (controlsOf.get(target) === el) controlsOf.delete(target);
     }
     if (!host) return;
     host.style.removeProperty(VAR);
-    for (const name of [CROWDED, COVERS, CUT]) mark(host, name, false);
+    mark(host, CROWDED, false);
+    mark(host, COVERS, false);
+    mark(host, CUT, false);
   };
 }

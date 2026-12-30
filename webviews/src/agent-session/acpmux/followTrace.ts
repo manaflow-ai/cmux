@@ -31,16 +31,36 @@ export type FollowArm = {
 /// reads it when asked, where the shipped list tells the trace in each pass (`update`).
 export type FollowView = { node: HTMLElement | null; totalHeight: number; following: boolean };
 
-const stops: FollowStop[] = [];
-const arms: FollowArm[] = [];
+const TARGET_CAP = 16;
+const STOP_CAP = 20;
+const ARM_CAP = 20;
+
+const stops: (FollowStop | undefined)[] = [];
+let stopsHead = 0;
+let stopsCount = 0;
+const arms: (FollowArm | undefined)[] = [];
+let armsHead = 0;
+let armsCount = 0;
 let lastInput = 0;
 let programmatic = 0;
 const targets: number[] = [];
+let targetsHead = 0;
+let targetsCount = 0;
 let scroller: HTMLElement | null = null;
 let total = 0;
 let following = true;
 /// The lists that keep their own state, the one that spoke last at the end: a snapshot shows that one.
 const live: (() => FollowView)[] = [];
+
+function orderedRing<T>(buf: readonly (T | undefined)[], head: number, count: number, cap: number): T[] {
+  if (count === 0) return [];
+  const out = new Array<T>(count);
+  const start = (head - count + cap) % cap;
+  for (let i = 0; i < count; i += 1) {
+    out[i] = buf[(start + i) % cap] as T;
+  }
+  return out;
+}
 
 function unwatch(view: () => FollowView) {
   const at = live.indexOf(view);
@@ -53,8 +73,9 @@ export const followTrace = {
   },
   set(top: number) {
     programmatic += 1;
-    targets.push(top);
-    if (targets.length > 16) targets.shift();
+    targets[targetsHead] = top;
+    targetsHead = (targetsHead + 1) % TARGET_CAP;
+    if (targetsCount < TARGET_CAP) targetsCount += 1;
   },
   update(node: HTMLElement | null, totalHeight: number, follows: boolean) {
     scroller = node;
@@ -71,20 +92,34 @@ export const followTrace = {
   unwatch,
   stopped(stop: Omit<FollowStop, "at" | "inputAgoMs" | "setsAgo">) {
     const now = performance.now();
-    let index = targets.length - 1;
-    while (index >= 0 && Math.abs(targets[index]! - stop.top) > 1) index -= 1;
-    stops.push({
+    let setsAgo: number | null = null;
+    for (let offset = 0; offset < targetsCount; offset += 1) {
+      const idx = (targetsHead - 1 - offset + TARGET_CAP) % TARGET_CAP;
+      if (Math.abs(targets[idx]! - stop.top) <= 1) {
+        setsAgo = offset;
+        break;
+      }
+    }
+    stops[stopsHead] = {
       ...stop,
       at: Math.round(now),
       inputAgoMs: lastInput ? Math.round(now - lastInput) : null,
-      setsAgo: index < 0 ? null : targets.length - 1 - index,
-    });
-    if (stops.length > 20) stops.shift();
+      setsAgo,
+    };
+    stopsHead = (stopsHead + 1) % STOP_CAP;
+    if (stopsCount < STOP_CAP) stopsCount += 1;
   },
   armed(path: string, input: string | null = null, top: number | null = null) {
     const now = performance.now();
-    arms.push({ at: Math.round(now), path, input, inputAgoMs: lastInput ? Math.round(now - lastInput) : null, top });
-    if (arms.length > 20) arms.shift();
+    arms[armsHead] = {
+      at: Math.round(now),
+      path,
+      input,
+      inputAgoMs: lastInput ? Math.round(now - lastInput) : null,
+      top,
+    };
+    armsHead = (armsHead + 1) % ARM_CAP;
+    if (armsCount < ARM_CAP) armsCount += 1;
   },
   snapshot() {
     const view = live.at(-1)?.();
@@ -96,8 +131,8 @@ export const followTrace = {
       scrollHeight: node?.scrollHeight ?? null,
       totalHeight: view ? view.totalHeight : total,
       programmaticSets: programmatic,
-      stops: [...stops],
-      arms: [...arms],
+      stops: orderedRing(stops, stopsHead, stopsCount, STOP_CAP),
+      arms: orderedRing(arms, armsHead, armsCount, ARM_CAP),
     };
   },
 };

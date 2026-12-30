@@ -51,8 +51,15 @@ while True:
 
 def mac_raw(request):
     """One daemon command on the rig Mac's own daemon socket."""
-    import shlex
     line = json.dumps(dict(request, id=1))
+    if pq.can_local_rsh():
+        try:
+            reply = pq.local_daemon_rpc(TAG, line, 1, "pq_tabs", timeout=60)
+        except Exception as exc:
+            check(False, f"daemon {request.get('cmd')}: {str(exc)[:300]}")
+        check(reply.get("ok", True), f"daemon {request.get('cmd')}: {reply.get('error')}")
+        return reply.get("data", reply)
+    import shlex
     r = pq.rsh(f"python3 -c {shlex.quote(_DAEMON)} {shlex.quote(TAG)} {shlex.quote(line)}", timeout=60)
     check(r.returncode == 0, f"daemon {request.get('cmd')}: {r.stderr.strip()[:300]}")
     reply = json.loads(r.stdout)

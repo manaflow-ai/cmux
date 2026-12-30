@@ -144,7 +144,7 @@ pub struct SyncState {
 
 mod known_as_list {
     use super::{Kind, Record};
-    use serde::{Deserialize, Deserializer, Serializer};
+    use serde::{Deserializer, Serializer};
     use std::collections::BTreeMap;
 
     pub fn serialize<S: Serializer>(
@@ -157,36 +157,92 @@ mod known_as_list {
     pub fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<BTreeMap<(Kind, String), Record>, D::Error> {
-        let list = Vec::<Record>::deserialize(deserializer)?;
-        Ok(list.into_iter().map(|record| (record.key(), record)).collect())
+        struct SeqVisitor;
+        impl<'de> serde::de::Visitor<'de> for SeqVisitor {
+            type Value = BTreeMap<(Kind, String), Record>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a sequence of records")
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut map = BTreeMap::new();
+                while let Some(record) = seq.next_element::<Record>()? {
+                    map.insert(record.key(), record);
+                }
+                Ok(map)
+            }
+        }
+        deserializer.deserialize_seq(SeqVisitor)
     }
 }
 
 /// The records this device must push: local values that differ from the merged view, stamped `now_ms`, and
 /// tombstones for what the merged view holds live but the device no longer has.
 pub fn outgoing(local: &LocalView, state: &SyncState, device: &str, now_ms: u64) -> Vec<Record> {
+    use std::cmp::Ordering;
     let mut out = Vec::new();
-    for ((kind, id), value) in local {
-        let same = state
-            .known
-            .get(&(*kind, id.clone()))
-            .is_some_and(|known| !known.deleted && known.value.as_ref() == Some(value));
-        if !same {
-            out.push(Record {
-                kind: *kind,
-                id: id.clone(),
-                updated_at_ms: now_ms,
-                device: device.to_owned(),
-                deleted: false,
-                value: Some(value.clone()),
-            });
+    let mut tombstones = Vec::new();
+    let mut local_it = local.iter().peekable();
+    let mut known_it = state.known.iter().peekable();
+    while let (Some(&(lk, lv)), Some(&(kk, kv))) = (local_it.peek(), known_it.peek()) {
+        match lk.cmp(kk) {
+            Ordering::Less => {
+                out.push(Record {
+                    kind: lk.0,
+                    id: lk.1.clone(),
+                    updated_at_ms: now_ms,
+                    device: device.to_owned(),
+                    deleted: false,
+                    value: Some(lv.clone()),
+                });
+                local_it.next();
+            }
+            Ordering::Greater => {
+                if !kv.deleted {
+                    tombstones.push(Record {
+                        kind: kk.0,
+                        id: kk.1.clone(),
+                        updated_at_ms: now_ms,
+                        device: device.to_owned(),
+                        deleted: true,
+                        value: None,
+                    });
+                }
+                known_it.next();
+            }
+            Ordering::Equal => {
+                if kv.deleted || kv.value.as_ref() != Some(lv) {
+                    out.push(Record {
+                        kind: lk.0,
+                        id: lk.1.clone(),
+                        updated_at_ms: now_ms,
+                        device: device.to_owned(),
+                        deleted: false,
+                        value: Some(lv.clone()),
+                    });
+                }
+                local_it.next();
+                known_it.next();
+            }
         }
     }
-    for (key, known) in &state.known {
-        if !known.deleted && !local.contains_key(key) {
-            out.push(Record {
-                kind: key.0,
-                id: key.1.clone(),
+    for (lk, lv) in local_it {
+        out.push(Record {
+            kind: lk.0,
+            id: lk.1.clone(),
+            updated_at_ms: now_ms,
+            device: device.to_owned(),
+            deleted: false,
+            value: Some(lv.clone()),
+        });
+    }
+    for (kk, kv) in known_it {
+        if !kv.deleted {
+            tombstones.push(Record {
+                kind: kk.0,
+                id: kk.1.clone(),
                 updated_at_ms: now_ms,
                 device: device.to_owned(),
                 deleted: true,
@@ -194,6 +250,7 @@ pub fn outgoing(local: &LocalView, state: &SyncState, device: &str, now_ms: u64)
             });
         }
     }
+    out.extend(tombstones);
     out
 }
 
@@ -208,32 +265,52 @@ pub enum Change {
 
 /// Folds `pulled` into `state` by [`wins`] and answers the changes that bring `local` to the merged view.
 pub fn merge(local: &LocalView, state: &mut SyncState, pulled: Vec<Record>) -> Vec<Change> {
+    use std::cmp::Ordering;
+    use std::collections::btree_map::Entry;
     for record in pulled {
-        let key = record.key();
-        let take = state
-            .known
-            .get(&key)
-            .is_none_or(|current| wins(&record, current) || *current == record);
-        if take {
-            state.known.insert(key, record);
+        match state.known.entry(record.key()) {
+            Entry::Vacant(slot) => {
+                slot.insert(record);
+            }
+            Entry::Occupied(mut slot) => {
+                if wins(&record, slot.get()) {
+                    slot.insert(record);
+                }
+            }
         }
     }
     let mut changes = Vec::new();
-    for (key, known) in &state.known {
-        let here = local.get(key);
+    let mut known_it = state.known.iter().peekable();
+    let mut local_it = local.iter().peekable();
+    while let Some(&(kk, known)) = known_it.peek() {
+        while let Some(&(lk, _)) = local_it.peek() {
+            if lk < kk {
+                local_it.next();
+            } else {
+                break;
+            }
+        }
+        let here = match local_it.peek() {
+            Some(&(lk, lv)) if lk.cmp(kk) == Ordering::Equal => {
+                local_it.next();
+                Some(lv)
+            }
+            _ => None,
+        };
         match (known.deleted, here) {
-            (true, Some(_)) => changes.push(Change::Delete { kind: key.0, id: key.1.clone() }),
+            (true, Some(_)) => changes.push(Change::Delete { kind: kk.0, id: kk.1.clone() }),
             (false, here) if here != known.value.as_ref() => {
                 if let Some(value) = &known.value {
                     changes.push(Change::Put {
-                        kind: key.0,
-                        id: key.1.clone(),
+                        kind: kk.0,
+                        id: kk.1.clone(),
                         value: value.clone(),
                     });
                 }
             }
             _ => {}
         }
+        known_it.next();
     }
     changes
 }
@@ -285,10 +362,8 @@ pub async fn sync_once<T: Transport>(
         pulled.records.extend(answer.records);
     }
     let pulled_count = pulled.records.len();
-    let mut next = state.clone();
-    next.cursor = pulled.cursor;
-    let changes = merge(local, &mut next, pulled.records);
-    *state = next;
+    state.cursor = pulled.cursor;
+    let changes = merge(local, state, pulled.records);
     Ok(Round { pushed: push.len(), pulled: pulled_count, changes })
 }
 
@@ -314,6 +389,12 @@ impl HttpTransport {
     }
 }
 
+#[derive(Serialize)]
+struct ExchangeRequest<'a> {
+    since: u64,
+    records: &'a [Record],
+}
+
 impl Transport for HttpTransport {
     async fn exchange(&self, since: u64, push: &[Record]) -> anyhow::Result<PullResult> {
         let url = format!("{}/v1/sync/browser/records", self.origin);
@@ -321,22 +402,115 @@ impl Transport for HttpTransport {
             .http
             .post(&url)
             .bearer_auth(&self.token)
-            .json(&json!({ "since": since, "records": push }))
+            .json(&ExchangeRequest { since, records: push })
             .send()
             .await
             .map_err(|error| {
                 anyhow::anyhow!("browser sync did not answer: {}", error.without_url())
             })?;
         let status = response.status();
-        let body: Value = response.json().await.unwrap_or(Value::Null);
+        let bytes = response.bytes().await.unwrap_or_default();
         if !status.is_success() {
+            let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
             let code = body.get("code").and_then(Value::as_str).unwrap_or("");
             bail!("browser sync refused: {} {code}", status.as_u16());
         }
-        serde_json::from_value(body).context("browser sync answer")
+        serde_json::from_slice(&bytes).context("browser sync answer")
     }
 }
 
 #[cfg(test)]
 #[path = "records_seeded_tests.rs"]
 mod seeded_tests;
+
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+
+    #[test]
+    fn outgoing_and_merge_match_sorted_diff_with_tombstones_and_unchanged() {
+        let profiles = vec![
+            LocalProfile { id: "a".into(), name: "A".into(), color: None, icon: None },
+            LocalProfile { id: "c".into(), name: "C2".into(), color: None, icon: None },
+        ];
+        let bindings = vec![("workspace:w1".into(), "a".into())];
+        let local = local_view(&profiles, &bindings);
+        let mut known = BTreeMap::new();
+        // Same as local -> omitted from outgoing
+        known.insert(
+            (Kind::Profile, "a".into()),
+            Record {
+                kind: Kind::Profile,
+                id: "a".into(),
+                updated_at_ms: 10,
+                device: "d1".into(),
+                deleted: false,
+                value: Some(profiles[0].value()),
+            },
+        );
+        // Live in known, absent locally -> tombstone
+        known.insert(
+            (Kind::Profile, "b".into()),
+            Record {
+                kind: Kind::Profile,
+                id: "b".into(),
+                updated_at_ms: 10,
+                device: "d1".into(),
+                deleted: false,
+                value: Some(json!({"name": "B"})),
+            },
+        );
+        // Changed value locally -> live push
+        known.insert(
+            (Kind::Profile, "c".into()),
+            Record {
+                kind: Kind::Profile,
+                id: "c".into(),
+                updated_at_ms: 10,
+                device: "d1".into(),
+                deleted: false,
+                value: Some(json!({"name": "C1"})),
+            },
+        );
+        // Already tombstoned -> no second tombstone
+        known.insert(
+            (Kind::Binding, "space:old".into()),
+            Record {
+                kind: Kind::Binding,
+                id: "space:old".into(),
+                updated_at_ms: 10,
+                device: "d1".into(),
+                deleted: true,
+                value: None,
+            },
+        );
+        let mut state = SyncState { cursor: 1, known };
+        let out = outgoing(&local, &state, "d2", 20);
+        // Live updates first (Profile c, Binding workspace:w1), then tombstones (Profile b).
+        assert_eq!(out.len(), 3);
+        assert_eq!((out[0].kind, out[0].id.as_str(), out[0].deleted), (Kind::Profile, "c", false));
+        assert_eq!(
+            (out[1].kind, out[1].id.as_str(), out[1].deleted),
+            (Kind::Binding, "workspace:w1", false)
+        );
+        assert_eq!((out[2].kind, out[2].id.as_str(), out[2].deleted), (Kind::Profile, "b", true));
+
+        // Merge with an identical record and a newer deletion of profile a.
+        let same_c = state.known.get(&(Kind::Profile, "c".into())).cloned().expect("c");
+        let del_a = Record {
+            kind: Kind::Profile,
+            id: "a".into(),
+            updated_at_ms: 30,
+            device: "d3".into(),
+            deleted: true,
+            value: None,
+        };
+        let changes = merge(&local, &mut state, vec![same_c, del_a]);
+        assert!(changes.contains(&Change::Delete { kind: Kind::Profile, id: "a".into() }));
+        assert!(changes.contains(&Change::Put {
+            kind: Kind::Profile,
+            id: "b".into(),
+            value: json!({"name": "B"}),
+        }));
+    }
+}

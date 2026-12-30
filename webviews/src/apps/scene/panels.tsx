@@ -1,5 +1,6 @@
 import { observeElementResize } from "../../ui/sharedResizeObserver";
-import { useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
+import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { pageHostClient } from "../../agent-session/acpmux/pageHostClient";
 import { SessionInfoSection } from "../../agent-session/acpmux/session-info/SessionInfoSection";
 import type { SessionInfoSectionId } from "../../agent-session/acpmux/session-info/sessionInfoState";
@@ -23,17 +24,14 @@ export function useAppPanelSections(
   // A fresh inline context object on a transcript update never restarts a mount.
   const owner = useMemo(
     () =>
-      new AppPanelsClient(
-        client,
-        sessionId
-          ? {
-              session_id: sessionId,
-              ...(cwd !== undefined && { cwd }),
-              ...(branch !== undefined && { branch }),
-              ...(harness !== undefined && { harness }),
-            }
-          : undefined,
-      ),
+      (() => {
+        if (!sessionId) return new AppPanelsClient(client, undefined);
+        const scope: NonNullable<ConstructorParameters<typeof AppPanelsClient>[1]> = { session_id: sessionId };
+        if (cwd !== undefined) scope.cwd = cwd;
+        if (branch !== undefined) scope.branch = branch;
+        if (harness !== undefined) scope.harness = harness;
+        return new AppPanelsClient(client, scope);
+      })(),
     [client, sessionId, cwd, branch, harness],
   );
   const panels = useSyncExternalStore(owner.subscribe, owner.getSnapshot, owner.getSnapshot);
@@ -78,13 +76,47 @@ export function SceneMount({ mounted }: { mounted: MountedPanel }) {
     visibleSlice?.get ?? noSlice,
   );
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = box.current;
     if (!element) return;
-    layout(element.getBoundingClientRect().height);
-    return observeElementResize(element, (entry) => {
-      if (entry) layout(entry.target.getBoundingClientRect().height);
+    const doc = element.ownerDocument;
+    let pending = false;
+    let lastHeight: number | undefined;
+    const readHeight = (target: Element): number | undefined => {
+      const height = target.getBoundingClientRect().height;
+      if (height === lastHeight) return undefined;
+      return height;
+    };
+    const sendHeight = (height: number | undefined) => {
+      if (height === undefined || height === lastHeight) return;
+      lastHeight = height;
+      layout(height);
+    };
+    if (isPageHidden(doc)) pending = true;
+    else sendHeight(readHeight(element));
+    const stopResize = observeElementResize(element, (entry) => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      if (!entry) return;
+      const height = readHeight(entry.target);
+      if (height === undefined) return;
+      return () => {
+        if (element.isConnected) sendHeight(height);
+      };
     });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        sendHeight(readHeight(element));
+      }
+    }, doc);
+    return () => {
+      stopResize();
+      stopVisibility();
+    };
   }, [layout]);
   return (
     <div ref={box} className="cmux-app-scene-mount" data-status={status.state}>

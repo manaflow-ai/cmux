@@ -1,5 +1,5 @@
 package import AppKit
-package import CmuxNextScreenshots
+package import CmuxNextCompat
 import CmuxNextDesign
 import CmuxTheme
 

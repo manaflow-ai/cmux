@@ -9,12 +9,48 @@ import CmuxNextIcons
 /// when it has anything. Drag an item to reorder it; drop a link to bookmark
 /// it there. Frames are laid out by hand (no Auto Layout inside the bar).
 public final class BookmarksBarView: NSView {
+    private struct ColorKey: Equatable {
+        let r: CGFloat
+        let g: CGFloat
+        let b: CGFloat
+        let a: CGFloat
+
+        init(_ color: NSColor) {
+            let srgb = color.usingColorSpace(.sRGB) ?? color
+            r = srgb.redComponent
+            g = srgb.greenComponent
+            b = srgb.blueComponent
+            a = srgb.alphaComponent
+        }
+    }
+
+    private struct LayoutKey: Equatable {
+        let bounds: NSRect
+        let itemsRevision: Int
+        let hasOther: Bool
+        let inset: CGFloat
+        let itemHeight: CGFloat
+        let smallIconSize: CGFloat
+        let space1: CGFloat
+        let space2: CGFloat
+        let space4: CGFloat
+        let maxItemWidth: CGFloat
+        let bodyFont: NSFont
+        let captionFont: NSFont
+    }
+
+    private struct ThemeKey: Equatable {
+        let textTertiary: ColorKey
+        let textSecondary: ColorKey
+    }
+
     public static var height: CGFloat { Metrics.controlHeight + Metrics.space2 }
     static let dragType = NSPasteboard.PasteboardType("com.cmuxterm.bookmark-id")
 
     /// What the bar shows and does. The bar keeps it; a source holds the app weakly.
     public var source: (any BookmarksBarSource)? { didSet { reload() } }
     private var items: [BookmarkBarItemView] = []
+    private var itemsRevision = 0
     private var visibleCount = 0
     private let overflow = NSButton()
     private let otherButton = NSButton()
@@ -23,6 +59,19 @@ public final class BookmarksBarView: NSView {
     private var menus: [BookmarkFolderMenu] = []
     private var isStale = true
     private var iconObservation: Task<Void, Never>?
+    private var appliedLayoutKey: LayoutKey?
+    private var appliedThemeKey: ThemeKey?
+    private var appliedDropColor: ColorKey?
+    private var cachedOtherWidth: (font: NSFont, width: CGFloat)?
+    private var cachedEmptyLabelHeight: (font: NSFont, height: CGFloat)?
+    var layoutApplyCount = 0
+    var themeApplyCount = 0
+    var measureOtherButtonWidth: @MainActor (NSButton) -> CGFloat = { button in
+        ceil(button.intrinsicContentSize.width)
+    }
+    var measureEmptyLabelHeight: @MainActor (ChromeLabel) -> CGFloat = { label in
+        ceil(label.intrinsicContentSize.height)
+    }
     /// The current drag: whether it carries a bar item (read once per drag) and the slot its
     /// indicator shows, so a pointer move inside one slot reads no pasteboard and moves no layer.
     var barDrag: BarDrag?
@@ -35,6 +84,7 @@ public final class BookmarksBarView: NSView {
         super.viewDidMoveToWindow()
         iconObservation?.cancel()
         iconObservation = nil
+        applyTheme()
         guard window != nil else { return }
         if isStale { reload() }
         // task-owner: lives while the bar is in a window (cancelled above); event-driven (Observation)
@@ -69,6 +119,7 @@ public final class BookmarksBarView: NSView {
         addSubview(emptyLabel)
         dropIndicator.isHidden = true
         layer?.addSublayer(dropIndicator)
+        applyTheme()
         registerForDraggedTypes([Self.dragType, .URL])
         setAccessibilityElement(true)
         setAccessibilityRole(.toolbar)
@@ -90,6 +141,8 @@ public final class BookmarksBarView: NSView {
             return
         }
         isStale = false
+        itemsRevision &+= 1
+        appliedLayoutKey = nil
         items.forEach { $0.removeFromSuperview() }
         items = (source?.bookmarkChildren(of: BookmarkRoot.bar.rawValue) ?? []).map { node in
             let item = BookmarkBarItemView(node: node, image: source?.favicon(for: node))
@@ -109,58 +162,118 @@ public final class BookmarksBarView: NSView {
 
     // MARK: Layout
 
+    private func measuredOtherWidth(for font: NSFont) -> CGFloat {
+        if let cached = cachedOtherWidth, cached.font == font { return cached.width }
+        let width = measureOtherButtonWidth(otherButton)
+        cachedOtherWidth = (font, width)
+        return width
+    }
+
+    private func measuredEmptyLabelHeight(for font: NSFont) -> CGFloat {
+        if let cached = cachedEmptyLabelHeight, cached.font == font { return cached.height }
+        let height = measureEmptyLabelHeight(emptyLabel)
+        cachedEmptyLabelHeight = (font, height)
+        return height
+    }
+
     public override func layout() {
         super.layout()
-        // Items moved: a drag's indicator is placed again on its next move, even in the same slot.
-        barDrag?.shownIndex = nil
         let inset = Metrics.paneChromeInset
         let itemHeight = Metrics.controlHeight
-        let y = (bounds.height - itemHeight) / 2
-        otherButton.font = Typography.body
-        overflow.font = Typography.body
+        let space1 = Metrics.space1
+        let space4 = Metrics.space4
+        let bodyFont = Typography.body
+        let captionFont = Typography.caption
         let hasOther = !(source?.bookmarkChildren(of: BookmarkRoot.other.rawValue).isEmpty ?? true)
-        otherButton.isHidden = !hasOther
-        let otherWidth = hasOther ? ceil(otherButton.intrinsicContentSize.width) + Metrics.space4 : 0
+        let key = LayoutKey(
+            bounds: bounds,
+            itemsRevision: itemsRevision,
+            hasOther: hasOther,
+            inset: inset,
+            itemHeight: itemHeight,
+            smallIconSize: Metrics.smallIconSize,
+            space1: space1,
+            space2: Metrics.space2,
+            space4: space4,
+            maxItemWidth: BookmarkBarItemView.maxWidth,
+            bodyFont: bodyFont,
+            captionFont: captionFont
+        )
+        guard appliedLayoutKey != key else { return }
+        appliedLayoutKey = key
+        layoutApplyCount += 1
+
+        // Items moved: a drag's indicator is placed again on its next move, even in the same slot.
+        barDrag?.shownIndex = nil
+        let y = (bounds.height - itemHeight) / 2
+        if otherButton.font != bodyFont { otherButton.font = bodyFont }
+        if overflow.font != bodyFont { overflow.font = bodyFont }
+        if otherButton.isHidden != !hasOther { otherButton.isHidden = !hasOther }
+        let otherWidth = hasOther ? measuredOtherWidth(for: bodyFont) + space4 : 0
         let chevronWidth = itemHeight
         var limit = bounds.width - inset - otherWidth
         var x = inset
         visibleCount = 0
-        let total = items.reduce(inset) { $0 + $1.preferredWidth + Metrics.space1 }
+        let widths = items.map(\.preferredWidth)
+        let total = widths.reduce(inset) { $0 + $1 + space1 }
         if total > limit { limit -= chevronWidth }
         var fits = true
-        for item in items {
-            let width = item.preferredWidth
+        for (item, width) in zip(items, widths) {
             fits = fits && x + width <= limit
-            item.isHidden = !fits
+            if item.isHidden != !fits { item.isHidden = !fits }
             guard fits else { continue }
-            item.frame = NSRect(x: x, y: y, width: width, height: itemHeight)
-            x += width + Metrics.space1
+            let itemFrame = NSRect(x: x, y: y, width: width, height: itemHeight)
+            if item.frame != itemFrame { item.frame = itemFrame }
+            x += width + space1
             visibleCount += 1
         }
-        overflow.isHidden = visibleCount == items.count
-        overflow.frame = NSRect(x: x, y: y, width: chevronWidth, height: itemHeight)
-        otherButton.frame = NSRect(x: bounds.width - inset - otherWidth, y: y, width: otherWidth, height: itemHeight)
-        emptyLabel.font = Typography.caption
-        emptyLabel.isHidden = !items.isEmpty
-        let labelHeight = ceil(emptyLabel.intrinsicContentSize.height)
-        emptyLabel.frame = NSRect(x: inset + Metrics.space4, y: (bounds.height - labelHeight) / 2,
-                                  width: max(0, bounds.width - 2 * inset - otherWidth - Metrics.space4), height: labelHeight)
+        let overflowHidden = visibleCount == items.count
+        if overflow.isHidden != overflowHidden { overflow.isHidden = overflowHidden }
+        let overflowFrame = NSRect(x: x, y: y, width: chevronWidth, height: itemHeight)
+        if overflow.frame != overflowFrame { overflow.frame = overflowFrame }
+        let otherFrame = NSRect(x: bounds.width - inset - otherWidth, y: y, width: otherWidth, height: itemHeight)
+        if otherButton.frame != otherFrame { otherButton.frame = otherFrame }
+        if emptyLabel.font != captionFont { emptyLabel.font = captionFont }
+        let emptyHidden = !items.isEmpty
+        if emptyLabel.isHidden != emptyHidden { emptyLabel.isHidden = emptyHidden }
+        if !emptyHidden {
+            let labelHeight = measuredEmptyLabelHeight(for: captionFont)
+            let emptyFrame = NSRect(x: inset + space4, y: (bounds.height - labelHeight) / 2,
+                                    width: max(0, bounds.width - 2 * inset - otherWidth - space4), height: labelHeight)
+            if emptyLabel.frame != emptyFrame { emptyLabel.frame = emptyFrame }
+        }
     }
 
     nonisolated public override var wantsUpdateLayer: Bool { true }
 
+    private func applyTheme() {
+        performWithTheme {
+            let textTertiary = Palette.textTertiary
+            let textSecondary = Palette.textSecondary
+            let key = ThemeKey(textTertiary: ColorKey(textTertiary), textSecondary: ColorKey(textSecondary))
+            guard appliedThemeKey != key else { return }
+            appliedThemeKey = key
+            themeApplyCount += 1
+            // No fill of its own: the browser chrome paints the toolbar's fill under the bar.
+            emptyLabel.textColor = textTertiary
+            otherButton.contentTintColor = textSecondary
+            overflow.contentTintColor = textSecondary
+        }
+    }
+
     public override func updateLayer() {
         performWithTheme {
-            // No fill of its own: the browser chrome paints the toolbar's fill under the bar.
-            emptyLabel.textColor = Palette.textTertiary
-            otherButton.contentTintColor = Palette.textSecondary
-            overflow.contentTintColor = Palette.textSecondary
-            dropIndicator.backgroundColor = Palette.textSecondary.cgColor
+            let secondary = Palette.textSecondary
+            let key = ColorKey(secondary)
+            guard appliedDropColor != key else { return }
+            appliedDropColor = key
+            dropIndicator.backgroundColor = secondary.cgColor
         }
     }
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        applyTheme()
         needsDisplay = true
     }
 

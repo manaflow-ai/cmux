@@ -34,6 +34,8 @@ pub mod handoff;
 #[cfg(feature = "server")]
 pub mod leg;
 #[cfg(feature = "server")]
+mod leg_ring;
+#[cfg(feature = "server")]
 pub mod server;
 #[cfg(feature = "server")]
 pub mod stun_check;

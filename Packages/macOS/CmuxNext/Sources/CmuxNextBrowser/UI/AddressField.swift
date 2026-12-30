@@ -55,8 +55,16 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
 
     var editor: OmnibarFieldEditor? { currentEditor() as? OmnibarFieldEditor }
     private var isForwardingRightMouse = false
+    private struct ColorKey: Equatable {
+        let red, green, blue, alpha: CGFloat
+        init(_ c: NSColor) { red = c.redComponent; green = c.greenComponent; blue = c.blueComponent; alpha = c.alphaComponent }
+    }
+    private struct RestRenderKey: Equatable {
+        let text: String, style: OmnibarPresentation.Style, font: NSFont, primary: ColorKey, pathColor: ColorKey?
+    }
     /// The last written style, so a theme change can recolor the text.
     private var lastStyle: OmnibarPresentation.Style = .plain
+    private var renderedRestKey: RestRenderKey?
 
     // AppKit refuses the keyboard to a selectable field that is not editable
     // (a read-only sign-in bar): Cmd-L would do nothing there. The bar still
@@ -71,9 +79,15 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
     }
 
     override func textDidChange(_ notification: Notification) {
+        renderedRestKey = nil
         super.textDidChange(notification)
         // The cell draws the placeholder under the editor: show or hide it with the text.
         needsDisplay = true
+    }
+
+    override func textDidEndEditing(_ notification: Notification) {
+        renderedRestKey = nil
+        super.textDidEndEditing(notification)
     }
 
     override func becomeFirstResponder() -> Bool {
@@ -81,6 +95,7 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
         let accepted = super.becomeFirstResponder()
         probe?("field.becameFirstResponder")
         if accepted {
+            renderedRestKey = nil
             performWithTheme {
                 (currentEditor() as? NSTextView)?.selectedTextAttributes = [.backgroundColor: OmnibarStyle.selection]
             }
@@ -175,6 +190,7 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
 
     private func recolor() {
         if let editor = currentEditor() as? NSTextView {
+            renderedRestKey = nil
             performWithTheme {
                 let color = OmnibarStyle.textPrimary
                 if let storage = editor.textStorage {
@@ -205,6 +221,7 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
             write(text, style: style)
             return
         }
+        renderedRestKey = nil
         if let storage = editor.textStorage {
             storage.beginEditing()
             storage.addAttribute(.font, value: font, range: NSRange(location: 0, length: storage.length))
@@ -229,6 +246,7 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
         let ink = OmnibarStyle.ink
         let primary = ink.primaryColor
         if let editor = currentEditor() as? NSTextView {
+            renderedRestKey = nil
             let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: primary]
             editor.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: attributes))
             editor.typingAttributes = attributes
@@ -237,18 +255,30 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
             return
         }
         lastStyle = style
+        let pathColor: NSColor? = if case .compactURL = style { OmnibarStyle.urlPathColor(for: self, default: ink.secondaryColor) } else { nil }
+        var resolvedPrimary: NSColor?, resolvedPath: NSColor?
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            resolvedPrimary = primary.usingColorSpace(.extendedSRGB)
+            resolvedPath = pathColor?.usingColorSpace(.extendedSRGB)
+        }
+        let key: RestRenderKey? = resolvedPrimary.flatMap { p in
+            if pathColor != nil && resolvedPath == nil { return nil }
+            return RestRenderKey(text: text, style: style, font: font, primary: ColorKey(p), pathColor: resolvedPath.map(ColorKey.init))
+        }
+        if let key, renderedRestKey == key, attributedStringValue.string == text { return }
         switch style {
         case .plain:
             attributedStringValue = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: primary])
         case .compactURL(let url):
             let attributed = NSMutableAttributedString(string: text, attributes: [
                 .font: font,
-                .foregroundColor: OmnibarStyle.urlPathColor(for: self, default: ink.secondaryColor),
+                .foregroundColor: pathColor ?? ink.secondaryColor,
             ])
             let host = BrowserURLDisplay.hostRange(in: text, for: url) ?? NSRange(location: 0, length: (text as NSString).length)
             attributed.addAttribute(.foregroundColor, value: primary, range: host)
             attributedStringValue = attributed
         }
+        renderedRestKey = key
     }
 
     func select(_ range: NSRange) {

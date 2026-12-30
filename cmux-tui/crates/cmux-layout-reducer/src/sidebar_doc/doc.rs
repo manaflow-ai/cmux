@@ -228,7 +228,11 @@ impl Doc {
     /// top level cannot cycle (a cycle has no top-level member), so this
     /// recursion ends; the depth bound keeps a corrupt document finite.
     fn push_subtree<'a>(&'a self, item: &'a Item, out: &mut Vec<&'a Item>) {
-        let mut stack: Vec<(&Item, usize)> = vec![(item, 0)];
+        self.push_subtree_at(item, 0, out);
+    }
+
+    fn push_subtree_at<'a>(&'a self, item: &'a Item, start_depth: usize, out: &mut Vec<&'a Item>) {
+        let mut stack: Vec<(&Item, usize)> = vec![(item, start_depth)];
         while let Some((item, depth)) = stack.pop() {
             #[cfg(test)]
             SUBTREE_VISITS.with(|visits| visits.set(visits.get() + 1));
@@ -312,8 +316,11 @@ impl Doc {
     /// first, without `group` itself.
     pub fn descendants<'a>(&'a self, group: &'a Item) -> Vec<&'a Item> {
         let mut out = Vec::new();
-        self.push_subtree(group, &mut out);
-        out.remove(0);
+        if group.body.is_group() {
+            for child in self.list(&group.section, Some(group.id.as_str())) {
+                self.push_subtree_at(child, 1, &mut out);
+            }
+        }
         out
     }
 
@@ -390,15 +397,19 @@ impl Doc {
     /// The machine a group or workspace item belongs to: a workspace's
     /// session, the session of the first workspace in a group's subtree
     /// (None for a group with no workspace, or another body).
-    pub fn item_machine(&self, item: &Item) -> Option<String> {
+    pub(super) fn item_machine_str<'a>(&'a self, item: &'a Item) -> Option<&'a str> {
         match &item.body {
-            Body::Workspace { reference } => Some(reference.session_id.clone()),
+            Body::Workspace { reference } => Some(reference.session_id.as_str()),
             Body::Group { .. } => self
                 .descendants(item)
                 .into_iter()
-                .find_map(|child| child.body.workspace().map(|r| r.session_id.clone())),
+                .find_map(|child| child.body.workspace().map(|r| r.session_id.as_str())),
             _ => None,
         }
+    }
+
+    pub fn item_machine(&self, item: &Item) -> Option<String> {
+        self.item_machine_str(item).map(str::to_owned)
     }
 
     pub fn machine_section(&self, session_id: &str) -> Option<&Section> {

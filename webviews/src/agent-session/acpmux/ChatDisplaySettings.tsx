@@ -171,7 +171,17 @@ export function ChatDisplayRows() {
           }}
           onBlur={commitCodeFamily}
           onKeyDown={(event) => {
-            if (event.key !== "Enter") return;
+            if (
+              event.defaultPrevented ||
+              event.nativeEvent.isComposing ||
+              event.keyCode === 229 ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.altKey ||
+              event.shiftKey ||
+              event.key !== "Enter"
+            )
+              return;
             event.preventDefault();
             commitCodeFamily();
           }}

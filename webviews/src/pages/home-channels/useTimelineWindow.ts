@@ -9,7 +9,18 @@
 // the row at the top of the viewport keeps its place when rows above it change height or older
 // messages are prepended. A `focus` row (a message a link opened) is scrolled to the middle once,
 // after layout, and the reader stops following the bottom.
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from "react";
+import { createSharedResizeBatchObserver, type SharedResizeObserverHandle } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 const NEAR_BOTTOM_PX = 48;
 const OVERSCAN_PX = 800;
@@ -27,7 +38,11 @@ interface Metrics {
 class TimelineMetrics {
   private snapshot: Metrics = { heights: new Map(), scrollTop: 0, viewport: 1200 };
   private readonly listeners = new Set<() => void>();
-  private observer?: ResizeObserver;
+  private readonly observed = new Set<HTMLElement>();
+  private observer?: SharedResizeObserverHandle;
+  private doc: Document | null = null;
+  private stopVisibility?: () => void;
+  private pendingSync = false;
 
   getSnapshot = (): Metrics => this.snapshot;
 
@@ -61,23 +76,72 @@ class TimelineMetrics {
   /** A row's ref: its height is measured now and whenever it changes. */
   observe = (element: HTMLElement | null): (() => void) | undefined => {
     if (!element) return undefined;
-    this.observer ??= new ResizeObserver((entries) => {
-      const heights = new Map(this.snapshot.heights);
-      let changed = false;
-      for (const entry of entries) {
-        const key = (entry.target as HTMLElement).dataset.key;
-        const height = entry.borderBoxSize[0]?.blockSize ?? entry.contentRect.height;
-        if (key && heights.get(key) !== height) {
-          heights.set(key, height);
-          changed = true;
+    const ownerDoc = element.ownerDocument;
+    if (ownerDoc && this.doc !== ownerDoc) {
+      this.stopVisibility?.();
+      this.doc = ownerDoc;
+      this.stopVisibility = onPageVisibilityChange((hidden) => {
+        if (!hidden && this.pendingSync) this.flushVisible();
+      }, ownerDoc);
+    }
+    if (!this.observer) {
+      this.observer = createSharedResizeBatchObserver((entries) => {
+        if (isPageHidden(this.doc)) {
+          this.pendingSync = true;
+          return;
         }
-      }
-      if (changed) this.publish({ ...this.snapshot, heights });
-    });
+        this.pendingSync = false;
+        let heights: Map<string, number> | undefined;
+        for (let i = 0; i < entries.length; i += 1) {
+          const entry = entries[i]!;
+          const key = (entry.target as HTMLElement).dataset.key;
+          if (!key) continue;
+          const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+          const current = heights ? heights.get(key) : this.snapshot.heights.get(key);
+          if (current !== height) {
+            if (!heights) heights = new Map(this.snapshot.heights);
+            heights.set(key, height);
+          }
+        }
+        if (heights) this.publish({ ...this.snapshot, heights });
+      });
+    }
+    this.observed.add(element);
     this.observer.observe(element);
     const observer = this.observer;
-    return () => observer.unobserve(element);
+    return () => {
+      this.observed.delete(element);
+      observer.unobserve(element);
+    };
   };
+
+  private flushVisible(): void {
+    this.pendingSync = false;
+    let heights: Map<string, number> | undefined;
+    for (const element of this.observed) {
+      if (!element.isConnected) continue;
+      const key = element.dataset.key;
+      if (!key) continue;
+      const height = element.getBoundingClientRect().height;
+      if (!(height > 0)) continue;
+      const current = heights ? heights.get(key) : this.snapshot.heights.get(key);
+      if (current !== height) {
+        if (!heights) heights = new Map(this.snapshot.heights);
+        heights.set(key, height);
+      }
+    }
+    if (heights) this.publish({ ...this.snapshot, heights });
+  }
+
+  dispose(): void {
+    this.stopVisibility?.();
+    this.stopVisibility = undefined;
+    this.doc = null;
+    this.pendingSync = false;
+    this.observed.clear();
+    this.observer?.disconnect();
+    this.observer = undefined;
+  }
 
   private publish(next: Metrics): void {
     this.snapshot = next;
@@ -127,13 +191,27 @@ export function useTimelineWindow(
   const snapshot = useSyncExternalStore(metrics.subscribe, metrics.getSnapshot);
   const scroller = useRef<HTMLDivElement | null>(null);
   const { starts, total } = useMemo(() => layout(rows, snapshot.heights), [rows, snapshot.heights]);
+  const rowIndexByKey = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let i = 0; i < rows.length; i += 1) map.set(rows[i]!.key, i);
+    return map;
+  }, [rows]);
   const from = snapshot.scrollTop - OVERSCAN_PX;
   const to = snapshot.scrollTop + snapshot.viewport + OVERSCAN_PX;
+  useEffect(() => () => metrics.dispose(), [metrics]);
+
   const items: WindowItem[] = [];
-  for (let index = 0; index < rows.length; index += 1) {
+  // O(log N) binary search for the first row whose end reaches `from`.
+  let first = 0;
+  let hi = rows.length;
+  while (first < hi) {
+    const mid = (first + hi) >>> 1;
+    const end = mid + 1 < rows.length ? starts[mid + 1]! : total;
+    if (end < from) first = mid + 1;
+    else hi = mid;
+  }
+  for (let index = first; index < rows.length; index += 1) {
     const start = starts[index]!;
-    const end = index + 1 < rows.length ? starts[index + 1]! : total;
-    if (end < from) continue;
     if (start > to) break;
     items.push({ index, key: rows[index]!.key, start });
   }
@@ -174,7 +252,7 @@ export function useTimelineWindow(
       // The new rows re-render from estimates and re-measure; this effect runs again after that.
       if (!first) metrics.reset();
     }
-    const focusIndex = focus && focus !== state.focused ? rows.findIndex((row) => row.key === focus) : -1;
+    const focusIndex = focus && focus !== state.focused ? (rowIndexByKey.get(focus) ?? -1) : -1;
     if (focusIndex >= 0) {
       // Once per focus: the row's middle at the viewport's middle; then the anchor keeps it there.
       state.focused = focus;
@@ -184,7 +262,7 @@ export function useTimelineWindow(
     } else if (state.atBottom) {
       element.scrollTop = element.scrollHeight;
     } else if (state.anchor) {
-      const index = rows.findIndex((row) => row.key === state.anchor!.key);
+      const index = rowIndexByKey.get(state.anchor.key) ?? -1;
       if (index >= 0) {
         const wanted = starts[index]! + state.anchor.offset;
         if (Math.abs(element.scrollTop - wanted) >= 1) element.scrollTop = wanted;
@@ -193,7 +271,7 @@ export function useTimelineWindow(
     state.anchor = anchorFor(element);
     // Sync, before paint: the window renders the rows at the new position in the same frame.
     metrics.readScroll(element, true);
-  }, [rows, conversation, focus, starts, total, metrics, anchorFor]);
+  }, [rows, rowIndexByKey, conversation, focus, starts, total, metrics, anchorFor]);
 
   return {
     items,

@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { VirtualList } from "./ui/VirtualList";
 import "./ui/popupSurface.css";
 import { onInterfaceScaleChange } from "./ui/interfaceScale";
+import { isPageHidden, onPageVisibilityChange } from "./ui/visibleInterval";
 import { computePopoverStyle, type PopoverStyle } from "./branchBasePopover";
 import { Icon } from "./icons";
 import { Spinner } from "./agent-session/acpmux/conversation/Spinner";
@@ -320,20 +321,44 @@ export function BranchBasePicker({
   // there, cap max-height to the chosen side), and recomputes on resize and
   // ancestor scroll so it stays glued to the moving button. All listeners are
   // removed on close/unmount.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) {
       setPopoverStyle(null);
       return;
     }
+    const doc = buttonRef.current?.ownerDocument ?? document;
+    const view = doc.defaultView ?? window;
+    let frame = 0;
+    let dirtyWhileHidden = false;
     const reposition = () => {
       const button = buttonRef.current;
       if (!button) {
         return;
       }
+      if (isPageHidden(button.ownerDocument)) {
+        dirtyWhileHidden = true;
+        return;
+      }
+      dirtyWhileHidden = false;
+      const rect = button.getBoundingClientRect();
       // Scrolling the list inside the popover reaches this capture listener too: the same place
       // keeps the same style object, so the popover and its rows do not render again for it.
-      const next = computePopoverStyle(button.getBoundingClientRect());
-      setPopoverStyle((previous) => (previous && samePopoverStyle(previous, next) ? previous : next));
+      setPopoverStyle((previous) => {
+        if (previous && rect.width === 0 && rect.height === 0) return previous;
+        const next = computePopoverStyle(rect);
+        return previous && samePopoverStyle(previous, next) ? previous : next;
+      });
+    };
+    const scheduleReposition = () => {
+      if (isPageHidden(doc)) {
+        dirtyWhileHidden = true;
+        return;
+      }
+      if (frame) return;
+      frame = view.requestAnimationFrame(() => {
+        frame = 0;
+        reposition();
+      });
     };
     const onScroll = (event: Event) => {
       const button = buttonRef.current;
@@ -342,18 +367,31 @@ export function BranchBasePicker({
       // Only a scroller containing the Base button moves it; scrolling the popover's own branch
       // list or unrelated diff panes cannot move the anchor.
       if (target instanceof Node && !target.contains(button)) return;
-      reposition();
+      scheduleReposition();
     };
     reposition();
-    window.addEventListener("resize", reposition);
+    view.addEventListener("resize", scheduleReposition, { passive: true });
     // Capture phase so scrolling ANY ancestor (not just window) repositions it.
-    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    view.addEventListener("scroll", onScroll, { capture: true, passive: true });
     // Text Size changes the popover's width and gaps (branchBasePopover.ts) without a resize.
     const stopScale = onInterfaceScaleChange(reposition);
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (frame) {
+          view.cancelAnimationFrame(frame);
+          frame = 0;
+          dirtyWhileHidden = true;
+        }
+        return;
+      }
+      if (dirtyWhileHidden) reposition();
+    }, doc);
     return () => {
+      stopVisibility();
+      if (frame) view.cancelAnimationFrame(frame);
       stopScale();
-      window.removeEventListener("resize", reposition);
-      window.removeEventListener("scroll", onScroll, true);
+      view.removeEventListener("resize", scheduleReposition);
+      view.removeEventListener("scroll", onScroll, true);
     };
   }, [open]);
 

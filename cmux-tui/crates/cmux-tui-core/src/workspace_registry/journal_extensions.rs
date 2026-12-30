@@ -29,7 +29,7 @@ const MAX_CHECKPOINT_CONTENT_UNCOMPRESSED_BYTES: usize = 256 * 1024 * 1024;
 pub(crate) const JOURNAL_LIST_MAX_ITEMS: usize = 4096;
 /// The newest checkpoints always kept. The `journal_checkpoints_keep_recent`
 /// trigger repeats this number; keep the two equal.
-pub(crate) const JOURNAL_CHECKPOINTS_KEPT: usize = 16;
+pub(crate) use cmux_tui_hosts::diagnostics::disk_usage::JOURNAL_CHECKPOINTS_KEPT;
 /// The newest checkpoint the prune keeps, counting from 0.
 const JOURNAL_CHECKPOINT_OLDEST_KEPT_OFFSET: usize = JOURNAL_CHECKPOINTS_KEPT - 1;
 /// The most checkpoints one maintenance tick deletes.
@@ -1765,7 +1765,7 @@ fn validate_journal_ingress_shape(
     validate_dotted_kind(&ingress.kind)?;
     anyhow::ensure!(ingress.schema_version > 0, "schema_version must be positive");
     anyhow::ensure!(
-        serde_json::to_vec(&ingress.payload)?.len() <= MAX_EVENT_PAYLOAD_BYTES,
+        crate::json_bytes::json_bytes(&ingress.payload) <= MAX_EVENT_PAYLOAD_BYTES,
         "journal event payload exceeds {MAX_EVENT_PAYLOAD_BYTES} bytes"
     );
     Ok(())

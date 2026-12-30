@@ -10,9 +10,11 @@
 //   FAKE_ACP_FLAGS     comma list: resume (session/resume), steer (_session/steering), noload,
 //                      noimage, legacy (modes + "model[effort]" model ids, no config options)
 //   FAKE_ACP_LOG       append every received method to this file
+//   FAKE_ACP_TOOL      a command that session/new (not session/load) starts and leaves running, as a tool server;
+//                      the answer waits until it has made the file $TOOL_UP
 //
 // A prompt starting with "!" scripts the turn: !config, !rich, !perm, !ask, !slow <n>, !crash,
-// !parts, !mode <id>, !history, !fail, !model (one model call on its env's route).
+// !run <command> (left running), !parts, !mode <id>, !history, !fail, !model (one model call on its env's route).
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -51,6 +53,14 @@ const text = (sessionId: string, t: string, extra: Record<string, unknown> = {})
 // Requests this agent makes of the client.
 let nextId = 1000;
 const waiting = new Map<number, (m: { result?: any; error?: any }) => void>();
+let tools = 0;
+/** Answered once the command says that all of it runs: a first prompt that comes sooner finds a tool server still on its way. */
+const tool = async () => {
+  if (!process.env.FAKE_ACP_TOOL) return;
+  const up = join(stateDir, `tool-up-${process.pid}-${++tools}`);
+  Bun.spawn(["bash", "-c", process.env.FAKE_ACP_TOOL], { env: { ...process.env, TOOL_UP: up }, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  while (!existsSync(up)) await Bun.sleep(5);
+};
 const ask = (method: string, params: unknown) =>
   new Promise<{ result?: any; error?: any }>((res) => {
     const id = nextId++;
@@ -120,9 +130,19 @@ async function prompt(s: Session, blocks: any[]): Promise<Record<string, unknown
       const headers: Record<string, string> = { authorization: `Bearer ${process.env.OPENAI_API_KEY}`, "content-type": "application/json" };
       if (process.env.CLOUD_TS_MODEL_ROUTE_THREAD) headers["x-cloud-ts-thread"] = process.env.CLOUD_TS_MODEL_ROUTE_THREAD;
       const r = await fetch(`${process.env.OPENAI_BASE_URL}/responses`, { method: "POST", headers, body: "{}" }).catch(() => null);
+      if (r?.ok && process.env.FAKE_ACP_EFFECT) {
+        appendFileSync(process.env.FAKE_ACP_EFFECT, "once\n");
+        update(sid, { sessionUpdate: "tool_call", toolCallId: "write", title: "Append", status: "completed" });
+      }
+      // Fill the real machine replay buffer without sleeping between updates.
+      if (args[0] === "burst") for (let i = 0; i < 4001; i++) text(sid, "x");
       text(sid, r ? `model ${r.status} ${(await r.text()).slice(0, 200)}` : "model unreachable");
       break;
     }
+    case "run":
+      Bun.spawn(["bash", "-c", args.join(" ")], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+      await Bun.sleep(100);
+      break;
     case "fail":
       throw { code: -32603, message: "Internal error", data: { message: "usage limit reached" } };
     case "crash":
@@ -245,6 +265,7 @@ async function handle(m: any): Promise<unknown> {
         _meta: flags.has("steer") ? { steering: { supported: true } } : {},
       };
     case "session/new": {
+      await tool();
       out({ jsonrpc: "2.0", method: "auth/status_update", params: { state: "authenticated", accounts: [{ label: "Fake", email: "nobody@example.com" }] } });
       // A session's own env, as claude-agent-acp takes it: logged by name, so a test sees that it arrived.
       const own = (p._meta as { claudeCode?: { options?: { env?: Record<string, string> } } } | undefined)?.claudeCode?.options?.env;

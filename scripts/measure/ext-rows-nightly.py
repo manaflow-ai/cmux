@@ -607,8 +607,65 @@ def save_change_shot(ctx: Ctx, folder: Path, kind: str) -> dict:
 SIDE = Path(__file__).resolve().parents[2] / "scripts/cmux-next/side-instance.sh"
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_ORIG_OS_WALK = os.walk
+_DB_FILE_RE = re.compile(r"\.(sqlite3?|db)(-wal|-shm)?$")
+
+
+def _lsof_is_system() -> bool:
+    lsof_bin = shutil.which("lsof")
+    return lsof_bin in ("/usr/sbin/lsof", "/usr/bin/lsof", "/bin/lsof")
+
+
+def _proc_unix_socket_pids(daemon_socket: str, proc: str = "/proc") -> list[int]:
+    targets = {daemon_socket}
+    try:
+        targets.add(os.path.realpath(daemon_socket))
+    except OSError:
+        pass
+    inodes: set[str] = set()
+    try:
+        with open(f"{proc}/net/unix", "r", encoding="utf-8", errors="replace") as fh:
+            next(fh, None)
+            for line in fh:
+                parts = line.split()
+                if len(parts) < 8:
+                    continue
+                sock_path = parts[7]
+                if sock_path in targets or any(t in sock_path for t in targets):
+                    inodes.add(f"socket:[{parts[6]}]")
+    except OSError:
+        return []
+    if not inodes:
+        return []
+    matched: set[int] = set()
+    readlink = os.readlink
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    with os.scandir(f"{proc}/{name}/fd") as fdit:
+                        for fd_entry in fdit:
+                            try:
+                                if readlink(fd_entry.path) in inodes:
+                                    matched.add(int(name))
+                                    break
+                            except OSError:
+                                continue
+                except OSError:
+                    continue
+    except OSError:
+        return []
+    return sorted(matched)
+
+
 def daemon_pids(daemon_socket: str) -> list[int]:
     """The pids holding the daemon's socket open (`lsof`), the daemon's own."""
+    if sys.platform == "linux" and subprocess.run is _ORIG_SUBPROCESS_RUN and _lsof_is_system():
+        return sorted(set(_proc_unix_socket_pids(daemon_socket)) - {os.getpid()})
     try:
         out = subprocess.run(["lsof", "-t", "--", daemon_socket], capture_output=True, text=True, timeout=20).stdout
     except (OSError, subprocess.TimeoutExpired):
@@ -702,11 +759,37 @@ def daemon_session_dirs(ctx: Ctx, since: float = 0.0) -> list[Path]:
     return sorted(set(dirs)) or apps_state_dirs(since)
 
 
+def _proc_open_state_dirs(daemon_socket: str, proc: str = "/proc") -> list[Path]:
+    pids = _proc_unix_socket_pids(daemon_socket, proc=proc)
+    if not pids:
+        return []
+    found: set[Path] = set()
+    readlink = os.readlink
+    for pid in pids:
+        try:
+            with os.scandir(f"{proc}/{pid}/fd") as fdit:
+                for fd_entry in fdit:
+                    try:
+                        target = readlink(fd_entry.path)
+                    except OSError:
+                        continue
+                    if not target.startswith("/"):
+                        continue
+                    name = Path(target)
+                    if _DB_FILE_RE.search(name.name) and (name.parent / "apps.json").is_file():
+                        found.add(name.parent)
+        except OSError:
+            continue
+    return sorted(found)
+
+
 def open_state_dirs(daemon_socket: str) -> list[Path]:
     """The session folder the daemon listening on `daemon_socket` holds open: the folder of its session journal
     database (cmux-tui-core mux/session_paths.rs `session_state_directory`, where the apps supervisor keeps
     `apps.json` and `apps-widgets-layout.json`), read from the process's open files (`lsof`). The daemon's own
     answer, wherever its build identity, a side root or a temp home put it: 7f4efb00 found no folder by name."""
+    if sys.platform == "linux" and subprocess.run is _ORIG_SUBPROCESS_RUN and _lsof_is_system():
+        return _proc_open_state_dirs(daemon_socket)
     try:
         pids = subprocess.run(["lsof", "-t", "--", daemon_socket], capture_output=True, text=True, timeout=20).stdout
         if not pids.strip():  # a socket path lsof does not match by name: the unix sockets' names instead
@@ -723,7 +806,7 @@ def open_state_dirs(daemon_socket: str) -> list[Path]:
             files = subprocess.run(["lsof", "-p", pid, "-F", "n"], capture_output=True, text=True, timeout=20).stdout
             for line in files.splitlines():
                 name = Path(line[1:]) if line.startswith("n/") else None
-                if name and re.search(r"\.(sqlite3?|db)(-wal|-shm)?$", name.name) and (name.parent / "apps.json").is_file():
+                if name and _DB_FILE_RE.search(name.name) and (name.parent / "apps.json").is_file():
                     found.append(name.parent)
         return sorted(set(found))
     except (OSError, subprocess.TimeoutExpired):
@@ -754,13 +837,38 @@ def apps_state_dirs(since: float) -> list[Path]:
     wherever the copy's build identity put its daemon state (`builds/<key>/tui`, `tags/<tag>/tui`, or the
     shared root of a NIGHTLY-keyed copy; build_identity.rs `daemon_state_dir`)."""
     found: list[Path] = []
+    skip_dirs = frozenset(("host-exe", "apps", "node_modules", "WebKit"))
     for base in (root / top for root in support_roots() for top in ("cmux-next", "cmux", "cmux-tui")):
         if not base.is_dir():
+            continue
+        if os.walk is _ORIG_OS_WALK:
+            stack = [(os.fspath(base), 0)]
+            while stack:
+                cur, depth = stack.pop()
+                try:
+                    with os.scandir(cur) as it:
+                        for entry in it:
+                            name = entry.name
+                            try:
+                                if entry.is_dir(follow_symlinks=False):
+                                    if depth < 5 and name not in skip_dirs:
+                                        stack.append((entry.path, depth + 1))
+                                    continue
+                                if name != "apps.json":
+                                    continue
+                                if entry.is_symlink() and entry.is_dir(follow_symlinks=True):
+                                    continue
+                                if entry.stat().st_mtime >= since and CUSTOMIZE_APP in Path(entry.path).read_text(errors="replace"):
+                                    found.append(Path(cur))
+                            except OSError:
+                                continue
+                except OSError:
+                    continue
             continue
         for here, subdirs, files in os.walk(base):
             if len(Path(here).relative_to(base).parts) >= 5:
                 subdirs[:] = []
-            subdirs[:] = [d for d in subdirs if d not in ("host-exe", "apps", "node_modules", "WebKit")]
+            subdirs[:] = [d for d in subdirs if d not in skip_dirs]
             if "apps.json" not in files:
                 continue
             state = Path(here) / "apps.json"

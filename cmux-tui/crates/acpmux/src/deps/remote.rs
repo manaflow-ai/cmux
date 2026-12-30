@@ -190,7 +190,7 @@ impl Remote {
     ) -> Result<Fetched> {
         let started = std::time::Instant::now();
         let request = self.client.get(self.url(key, "")).bearer_auth(&self.bearer).send();
-        let Ok(response) = tokio::time::timeout(self.stall, request).await else {
+        let Ok(response) = crate::timeout(self.stall, request).await else {
             return Ok(Fetched::Stalled { got: 0 });
         };
         let mut response = response.context("dependency cache unreachable")?;
@@ -220,7 +220,7 @@ impl Remote {
         let mut hasher = TreeHasher::new(part_bytes);
         let mut got = 0u64;
         loop {
-            let Ok(chunk) = tokio::time::timeout(self.stall, response.chunk()).await else {
+            let Ok(chunk) = crate::timeout(self.stall, response.chunk()).await else {
                 return Ok(Fetched::Stalled { got });
             };
             let Some(chunk) = chunk.context("dependency cache download")? else { break };

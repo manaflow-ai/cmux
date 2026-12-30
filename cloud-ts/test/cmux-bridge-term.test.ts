@@ -3,6 +3,10 @@ import type { ToControl } from "@cloud-ts/protocol";
 import { terminalArgv } from "../apps/cmux-bridge/src/config.ts";
 import { TERM_GIVE_UP_MS, TERM_REJOIN_MS, TERM_REJOIN_QUIET_MS, TERM_WIPE, type TermIo, runTerm, termStatus } from "../apps/cmux-bridge/src/term.ts";
 
+/** The numbering of what is typed, which goes with every open; under another terminal id it is a new one. */
+const TYPED = { w: expect.any(String), from: 0 };
+const RENAMED = { ...TYPED, instead: expect.any(String) };
+
 const b64 = (s: string) => Buffer.from(s).toString("base64");
 
 function harness(o: { tty?: boolean; state?: "paused" | "ready"; wipe?: boolean; run?: string; shown?: string } = {}) {
@@ -32,7 +36,7 @@ test("the status line: nothing while it only connects, then waking with the seco
 
 test("a waking machine: the status shows, typed keys wait, and the shell gets the size and the keys when it answers", () => {
   const h = harness({ state: "paused" });
-  expect(h.sent).toEqual([{ op: "term.open", machineId: "m_1", termId: "t_1", cols: 80, rows: 24, threadId: "th_1" }]);
+  expect(h.sent).toEqual([{ op: "term.open", machineId: "m_1", termId: "t_1", cols: 80, rows: 24, threadId: "th_1", has: ["", 0], typed: TYPED }]);
   expect(h.screen()).toContain("Waking the Cloud machine…");
   h.run.input(Buffer.from("ls\n"));
   // The split was laid out while the machine woke: a resize now would be dropped by the control plane, so none goes.
@@ -43,8 +47,8 @@ test("a waking machine: the status shows, typed keys wait, and the shell gets th
   expect(h.screen()).toContain("Waking the Cloud machine… 12 s");
   h.run.message({ op: "term.data", termId: "t_1", data: b64("$ ") });
   expect(h.sent.slice(1)).toEqual([
-    { op: "term.resize", termId: "t_1", cols: 101, rows: 40 },
-    { op: "term.input", termId: "t_1", data: b64("\x0c") },
+    { op: "term.resize", termId: "t_1", cols: 101, rows: 40, wake: false },
+    { op: "term.input", termId: "t_1", data: b64("\x0c"), wake: false },
     { op: "term.input", termId: "t_1", data: b64("ls\n") },
   ]);
   // The status line is erased, not left above the prompt.
@@ -53,7 +57,7 @@ test("a waking machine: the status shows, typed keys wait, and the shell gets th
   expect(h.screen().endsWith("$ ")).toBe(true);
   h.resizeTo(90, 30);
   h.run.resize();
-  expect(h.sent.at(-1)).toEqual({ op: "term.resize", termId: "t_1", cols: 90, rows: 30 });
+  expect(h.sent.at(-1)).toEqual({ op: "term.resize", termId: "t_1", cols: 90, rows: 30, wake: false });
   h.run.message({ op: "term.exit", termId: "t_1", code: 0 });
   expect(h.exits).toEqual([0]);
 });
@@ -110,7 +114,7 @@ test("a socket that drops while the machine wakes opens the terminal again under
   h.run.socket("open");
   h.run.socket("closed");
   h.run.socket("open");
-  expect(h.sent.at(-1)).toEqual({ op: "term.open", machineId: "m_1", termId: "t_2", cols: 80, rows: 24, threadId: "th_1" });
+  expect(h.sent.at(-1)).toEqual({ op: "term.open", machineId: "m_1", termId: "t_2", cols: 80, rows: 24, threadId: "th_1", has: ["", 0], typed: RENAMED });
   // The first open's shell, should it still answer, is not this terminal's.
   h.run.message({ op: "term.data", termId: "t_1", data: b64("old") });
   expect(h.screen()).not.toContain("old");
@@ -138,22 +142,97 @@ test("a socket that closes under a running terminal: the next one opens the same
   expect(h.sent).toEqual([]);
   h.run.socket("open");
   // The same id: the shell the machine still runs, not a new one.
-  expect(h.sent).toEqual([{ op: "term.open", machineId: "m_1", termId: "t_1", cols: 80, rows: 24, threadId: "th_1" }]);
+  expect(h.sent).toEqual([{ op: "term.open", machineId: "m_1", termId: "t_1", cols: 80, rows: 24, threadId: "th_1", has: ["", 0], typed: TYPED }]);
   h.sent.length = 0;
   // Nothing says the terminal is back, so each tick changes the size and sets it back: the shell repaints.
   h.run.tick(60_500);
   expect(h.sent).toEqual([
-    { op: "term.resize", termId: "t_1", cols: 80, rows: 23 },
-    { op: "term.resize", termId: "t_1", cols: 80, rows: 24 },
+    { op: "term.resize", termId: "t_1", cols: 80, rows: 23, wake: false },
+    { op: "term.resize", termId: "t_1", cols: 80, rows: 24, wake: false },
   ]);
   h.sent.length = 0;
   h.run.message({ op: "term.data", termId: "t_1", data: b64("$ ") });
-  expect(h.sent).toEqual([{ op: "term.resize", termId: "t_1", cols: 80, rows: 24 }, input("t_1", "ls\n")]);
+  expect(h.sent).toEqual([{ op: "term.resize", termId: "t_1", cols: 80, rows: 24, wake: false }, input("t_1", "ls\n")]);
   h.sent.length = 0;
   h.run.tick(61_000);
   h.run.input(Buffer.from("x"));
   expect(h.sent).toEqual([input("t_1", "x")]);
   expect(h.exits).toEqual([]);
+});
+
+test("back after a lost connection with nothing typed, it does not ask for its machine to be woken; the first key does", () => {
+  const h = running();
+  h.run.socket("closed");
+  h.run.socket("open");
+  h.run.tick(500);
+  expect(h.sent.map((m) => [m.op, (m as { wake?: false }).wake])).toEqual([
+    ["term.open", false],
+    ["term.resize", false],
+    ["term.resize", false],
+  ]);
+  h.sent.length = 0;
+  h.run.input(Buffer.from("l"));
+  h.run.input(Buffer.from("s"));
+  expect(h.sent).toEqual([{ op: "term.open", machineId: "m_1", termId: "t_1", cols: 80, rows: 24, threadId: "th_1", has: ["", 0], typed: TYPED }]);
+  h.sent.length = 0;
+  h.run.message({ op: "term.data", termId: "t_1", data: b64("$ ") });
+  expect(h.sent).toEqual([{ op: "term.resize", termId: "t_1", cols: 80, rows: 24, wake: false }, input("t_1", "l"), input("t_1", "s")]);
+});
+
+/** Output with its place, as a control plane sends it to a client that counts. */
+const piece = (at: number, text: string, shell = "s1") => ({ op: "term.data" as const, termId: "t_1", data: b64(text), seq: [shell, at] as [string, number] });
+function counting() {
+  const h = harness();
+  h.run.socket("open");
+  h.run.message(piece(0, "$ "));
+  h.sent.length = 0;
+  return h;
+}
+
+test("back after a lost connection it says how far it has the output, shows what follows once, and asks for no repaint", () => {
+  const h = counting();
+  h.run.message(piece(2, "one "));
+  h.run.socket("closed");
+  h.run.input(Buffer.from("x"));
+  h.run.socket("open");
+  expect(h.sent).toEqual([{ op: "term.open", machineId: "m_1", termId: "t_1", cols: 80, rows: 24, threadId: "th_1", has: ["s1", 6], typed: TYPED }]);
+  h.run.tick(500);
+  h.run.tick(1_000);
+  expect(h.sent).toHaveLength(1);
+  const before = h.screen();
+  // It overlaps what is there already.
+  h.run.message(piece(2, "one two "));
+  h.run.message(piece(10, "three"));
+  h.run.message(piece(15, ""));
+  expect(h.screen().slice(before.length)).toBe("two three");
+  expect(h.sent.slice(1)).toEqual([{ op: "term.resize", termId: "t_1", cols: 80, rows: 24, wake: false }, input("t_1", "x")]);
+});
+
+test("nothing was missing: the keys go at the word that says so, and the screen stays as it is", () => {
+  const h = counting();
+  const before = h.screen();
+  h.run.socket("closed");
+  h.run.socket("open");
+  h.run.input(Buffer.from("x"));
+  h.run.message(piece(2, ""));
+  expect(h.screen()).toBe(before);
+  expect(h.sent.at(-1)).toEqual(input("t_1", "x"));
+});
+
+test("some of it is gone for good: a clean screen and a repaint, not half of it", () => {
+  const h = counting();
+  h.run.socket("closed");
+  h.run.socket("open");
+  h.sent.length = 0;
+  const before = h.screen();
+  h.run.message(piece(3_000_000, ""));
+  expect(h.screen().slice(before.length)).toBe("\x1b[H\x1b[2J");
+  expect(h.sent.filter((m) => m.op === "term.resize").map((m) => (m as { rows: number }).rows)).toEqual([23, 24, 24]);
+  h.run.message(piece(3_000_000, "$ "));
+  expect(h.screen().slice(before.length)).toBe("\x1b[H\x1b[2J$ ");
+  // A new shell counts from the start.
+  h.run.message(piece(0, "new$ ", "s2"));
+  expect(h.screen()).toEndWith("$ new$ ");
 });
 
 test("a terminal opened again under a program that prints nothing gets its keys after a while", () => {
@@ -165,7 +244,7 @@ test("a terminal opened again under a program that prints nothing gets its keys 
   h.run.tick(1000 + TERM_REJOIN_QUIET_MS - 1);
   expect(h.sent).not.toContainEqual(input("t_1", "q"));
   h.run.tick(1000 + TERM_REJOIN_QUIET_MS);
-  expect(h.sent.slice(-2)).toEqual([{ op: "term.resize", termId: "t_1", cols: 80, rows: 24 }, input("t_1", "q")]);
+  expect(h.sent.slice(-2)).toEqual([{ op: "term.resize", termId: "t_1", cols: 80, rows: 24, wake: false }, input("t_1", "q")]);
 });
 
 test("a socket that stays away ends the terminal, and one that closes twice opens it twice", () => {
@@ -189,7 +268,7 @@ test("the socket that went still holds the id: the terminal opens under a new on
   h.run.socket("closed");
   h.run.socket("open");
   h.run.message({ op: "error", message: "terminal id taken" });
-  expect(h.sent.at(-1)).toEqual({ op: "term.open", machineId: "m_1", termId: "t_2", cols: 80, rows: 24, threadId: "th_1" });
+  expect(h.sent.at(-1)).toEqual({ op: "term.open", machineId: "m_1", termId: "t_2", cols: 80, rows: 24, threadId: "th_1", wake: false, has: ["", 0], typed: RENAMED });
   expect(h.screen()).not.toContain("Cloud terminal:");
   h.run.message({ op: "term.data", termId: "t_2", data: b64("new$ ") });
   expect(h.screen()).toContain("new$ ");
@@ -234,14 +313,14 @@ test("the size the open carried is not sent again when the shell answers; anothe
   moved.resizeTo(52, 30);
   moved.run.message({ op: "term.data", termId: "t_1", data: b64("$ ") });
   expect(moved.sent.slice(1)).toEqual([
-    { op: "term.resize", termId: "t_1", cols: 52, rows: 30 },
-    { op: "term.input", termId: "t_1", data: b64("\x0c") },
+    { op: "term.resize", termId: "t_1", cols: 52, rows: 30, wake: false },
+    { op: "term.input", termId: "t_1", data: b64("\x0c"), wake: false },
     { op: "term.input", termId: "t_1", data: b64("ls\n") },
   ]);
   // Typed ahead: the screen is the person's from then on.
   moved.resizeTo(40, 30);
   moved.run.resize();
-  expect(moved.sent.at(-1)).toEqual({ op: "term.resize", termId: "t_1", cols: 40, rows: 30 });
+  expect(moved.sent.at(-1)).toEqual({ op: "term.resize", termId: "t_1", cols: 40, rows: 30, wake: false });
 });
 
 test("a shell nobody typed into is asked to redraw after a resize, however late; never after a key or with --run", () => {

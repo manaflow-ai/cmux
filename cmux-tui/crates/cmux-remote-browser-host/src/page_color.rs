@@ -50,7 +50,11 @@ pub struct Rgb(pub u8, pub u8, pub u8);
 impl Rgb {
     /// `#rrggbb`, lowercase.
     pub fn hex(self) -> String {
-        format!("#{:02x}{:02x}{:02x}", self.0, self.1, self.2)
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let hi = |v: u8| HEX.get(usize::from(v >> 4)).copied().unwrap_or(b'0');
+        let lo = |v: u8| HEX.get(usize::from(v & 0x0f)).copied().unwrap_or(b'0');
+        let bytes = [b'#', hi(self.0), lo(self.0), hi(self.1), lo(self.1), hi(self.2), lo(self.2)];
+        String::from_utf8(bytes.to_vec()).unwrap_or_default()
     }
 }
 

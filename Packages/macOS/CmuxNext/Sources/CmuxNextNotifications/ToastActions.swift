@@ -1,7 +1,7 @@
 package import AppKit
 package import CmuxNextActions
 package import CmuxNextDesign
-import CmuxNextDaemonService
+import CmuxNextDaemon
 
 /// The toasts' own actions (Lawrence 2026-11-12):
 /// - `toasts.showHidden` (Settings > Notifications, the palette): every toast kind hidden with a toast's

@@ -1,4 +1,4 @@
-public import CmuxNextCloud
+public import CmuxNextProcessEnvironment
 import CmuxNextCompat
 import Darwin
 public import Foundation
@@ -33,17 +33,17 @@ public struct SSHMachineSecrets {
     /// The ssh destination of an acpmux peer's URL (`ssh://[user@]host[:port]`, the port being the
     /// peer daemon's, never ssh's); nil for any other transport or a URL ssh could misread.
     public static func destination(peerURL: String) -> SSHDestination? {
-        guard peerURL.lowercased().hasPrefix("ssh://"), let parsed = try? SSHDestination(parsing: peerURL) else { return nil }
-        let host = parsed.host.contains(":") ? "[\(parsed.host)]" : parsed.host
-        return try? SSHDestination(parsing: parsed.user.map { "\($0)@\(host)" } ?? host)
+        guard RemoteUTF8Scanner.shared.hasASCIICaseInsensitivePrefix(peerURL, "ssh://"),
+              let parsed = try? SSHDestination(parsing: peerURL) else { return nil }
+        return SSHDestination(validatedUser: parsed.user, host: parsed.host, port: nil)
     }
 
     /// The script `sh -s` runs on the machine: the receiver and the ticket, each from a quoted here-document
     /// whose end word occurs in neither, into a 0700 folder with umask 077. The receiver is replaced by a
     /// rename, so a delivery already running keeps reading the copy it opened; tickets a delivery never
     /// used (its receiver did not start) go after 10 minutes.
-    static func installScript(ticket: Data, word: String) -> String {
-        let receiver = "CMUX_RECEIVER_\(word)", ticketEnd = "CMUX_TICKET_\(word)"
+    static func installScript(ticket: Data, word: String, receiver: String) -> String {
+        let receiverEnd = "CMUX_RECEIVER_\(word)", ticketEnd = "CMUX_TICKET_\(word)"
         let body = String(decoding: ticket, as: UTF8.self)
         let text = body.hasSuffix("\n") ? body : body + "\n"
         return """
@@ -53,9 +53,9 @@ public struct SSHMachineSecrets {
             mkdir -p "$d"
             chmod 700 "$d"
             find "$d" -name 'receive-secrets.*.ticket' -mmin +10 -exec rm -f {} + 2>/dev/null || true
-            cat > "$d/.receive-secrets.\(word)" <<'\(receiver)'
-            \(CloudMachineSecrets.receiver)
+            cat > "$d/.receive-secrets.\(word)" <<'\(receiverEnd)'
             \(receiver)
+            \(receiverEnd)
             mv -f "$d/.receive-secrets.\(word)" "$d/receive-secrets"
             cat > "$d/receive-secrets.\(word).ticket" <<'\(ticketEnd)'
             \(text)\(ticketEnd)
@@ -72,11 +72,12 @@ public struct SSHMachineSecrets {
     /// The delivery's calls over ssh to `destination` (see ``CloudMachineSecrets/deliver(_:over:nonce:key:receiverAt:ticketAt:)``,
     /// with ``receiverPath`` and ``ticketPath(_:)`` of the same `word`, a fresh hex word per delivery).
     public static func link(to destination: SSHDestination, environment: [String: String],
-                            commandLine: SSHCommandLine = SSHCommandLine(), word: String) -> CloudMachineSecrets.Link {
+                            commandLine: SSHCommandLine = SSHCommandLine(), word: String,
+                            receiver: String) -> CloudMachineSecrets.Link {
         let run = PTYBox()
         return CloudMachineSecrets.Link(
             writeTicket: { ticket in
-                let result = try await SSHProcessRunner.run(commandLine.script(destination), input: .data(Data(installScript(ticket: ticket, word: word).utf8)),
+                let result = try await SSHProcessRunner.run(commandLine.script(destination), input: .data(Data(installScript(ticket: ticket, word: word, receiver: receiver).utf8)),
                                                             environment: environment, deadline: .seconds(60), label: "secrets receiver install")
                 guard result.status == 0 else { throw Unreachable(message: lastLine(result.stderr)) }
             },
@@ -100,15 +101,11 @@ public struct SSHMachineSecrets {
     /// `argv` as one remote command line: the first word plain, the rest in double quotes, so the
     /// login shell (sh, bash, zsh, fish) expands `$HOME` and nothing else. Only the fixed paths above pass.
     static func remoteCommand(_ argv: [String]) -> String? {
-        let plain = argv.allSatisfy { word in
-            !word.isEmpty && word.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "$/._-".unicodeScalars.contains($0)) }
-        }
-        guard plain, let first = argv.first else { return nil }
-        return ([first] + argv.dropFirst().map { "\"\($0)\"" }).joined(separator: " ")
+        RemoteFormattingScanner.shared.formatRemoteCommand(argv)
     }
 
     static func lastLine(_ text: String) -> String {
-        text.split(whereSeparator: \.isNewline).last.map { String($0).trimmingCharacters(in: .whitespaces) } ?? "ssh failed"
+        RemoteUTF8Scanner.shared.lastLineTrimmed(text, fallback: "ssh failed")
     }
 
     /// The one pty run of a delivery, set by `start`.

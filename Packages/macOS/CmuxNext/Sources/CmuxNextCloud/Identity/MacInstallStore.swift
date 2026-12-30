@@ -53,14 +53,14 @@ public struct MacInstallStore: Sendable {
 
     func record(for user: String) -> InstallRecord? {
         guard let data = try? Data(contentsOf: records),
-              let all = try? JSONDecoder().decode([String: InstallRecord].self, from: data) else { return nil }
+              let all = try? JSONCoders.decode([String: InstallRecord].self, from: data) else { return nil }
         return all[user]
     }
 
     func saveRecord(_ record: InstallRecord?, for user: String) {
-        var all = (try? Data(contentsOf: records)).flatMap { try? JSONDecoder().decode([String: InstallRecord].self, from: $0) } ?? [:]
+        var all = (try? Data(contentsOf: records)).flatMap { try? JSONCoders.decode([String: InstallRecord].self, from: $0) } ?? [:]
         all[user] = record
-        guard let data = try? JSONEncoder().encode(all) else { return }
+        guard let data = try? JSONCoders.encode(all) else { return }
         try? OwnerOnlyFile.write(data, to: records)
     }
 }

@@ -31,7 +31,8 @@ pub(crate) struct SandboxRunMessages {
     pub retry_with_key: &'static str,
 }
 
-pub(super) const ENGLISH: SandboxRunMessages = SandboxRunMessages {
+#[rustfmt::skip]
+pub(super) fn english() -> SandboxRunMessages { cmux_embed::packed_struct!(SandboxRunMessages {
     usage: "usage: cmux run --sandboxed [OPTIONS] <task...> [--json]\n\nRun one task on a throwaway cmux Cloud VM booted from a pinned image, print its\nresult receipt, and destroy the VM: its files, home and processes are gone when the\nrun ends (no snapshot, no attach window; it can't be paused or promoted). The run's\nrecord (task, receipt, artifacts list) stays in your cmux Cloud account. It needs a signed-in cmux app\nwith Cloud allowed.\n\n  --agent claude|codex|opencode|pi   the agent that runs the task (default codex)\n  --image ID                         a Cloud VM manifest image (default: the base image)\n  --timeout SECONDS                  stop the task after this long (30-720, default 600)\n\nCost: VM time at the sandbox list price, shown on the receipt; model tokens bill as usual.\n\nExit: 0 the task succeeded; 1 it failed or was cancelled, or the app lost the answer; 2 usage (the task, agent, image or timeout);\n3 act first (open or sign in to the cmux app, or Cloud is off or not enabled);\n4 still running or its cancel is pending at the deadline; 5 the cmux app is too old for sandboxed runs.\n",
     task_required: "cmux run --sandboxed needs a task, for example: cmux run --sandboxed \"list the repo's TODOs\"",
     task_too_long: "the task is longer than {max} characters; put the details in a file in the repo and point the task at it",
@@ -59,9 +60,10 @@ pub(super) const ENGLISH: SandboxRunMessages = SandboxRunMessages {
     status_cancelled: "cancelled",
     bad_response: "the cmux app answered without a run id",
     retry_with_key: "{message}\nThe run may have started. This picks it up again without starting a second one:\n  {retry}",
-};
+}) }
 
-pub(super) const JAPANESE: SandboxRunMessages = SandboxRunMessages {
+#[rustfmt::skip]
+pub(super) fn japanese() -> SandboxRunMessages { cmux_embed::packed_struct!(SandboxRunMessages {
     usage: "使い方: cmux run --sandboxed [オプション] <タスク...> [--json]\n\n固定イメージから起動した使い捨ての cmux Cloud VM でタスクを 1 つ実行し、結果の\nレシートを表示して VM を破棄します。実行が終わると VM のファイル、ホーム、プロセスは\n消えます (スナップショットも接続期間もなく、一時停止や昇格もできません)。実行の記録\n(タスク、レシート、成果物の一覧) は cmux Cloud アカウントに残ります。Cloud が許可された、サインイン済みの\ncmux アプリが必要です。\n\n  --agent claude|codex|opencode|pi   タスクを実行するエージェント (既定 codex)\n  --image ID                         Cloud VM マニフェストのイメージ (既定: ベースイメージ)\n  --timeout 秒                       この時間でタスクを止めます (30-720、既定 600)\n\n費用: サンドボックスの定価での VM 時間 (レシートに表示)。モデルのトークンは通常どおり課金されます。\n\n終了コード: 0 タスク成功、1 失敗またはキャンセル、またはアプリが応答を失った、2 使い方の誤り (タスク、エージェント、イメージ、タイムアウト)、\n3 先に対応が必要 (cmux アプリを開くかサインインする、Cloud がオフか未有効)、\n4 期限の時点でまだ実行中かキャンセル処理中、5 cmux アプリがサンドボックス実行に対応していない古い版。\n",
     task_required: "cmux run --sandboxed にはタスクが必要です。例: cmux run --sandboxed \"リポジトリの TODO を一覧にして\"",
     task_too_long: "タスクが {max} 文字を超えています。詳細はリポジトリ内のファイルに書き、タスクからそのファイルを指してください",
@@ -89,4 +91,4 @@ pub(super) const JAPANESE: SandboxRunMessages = SandboxRunMessages {
     status_cancelled: "キャンセル",
     bad_response: "cmux アプリが実行 ID を返しませんでした",
     retry_with_key: "{message}\n実行は開始済みの可能性があります。2 つ目を開始せずに続きを待つには:\n  {retry}",
-};
+}) }

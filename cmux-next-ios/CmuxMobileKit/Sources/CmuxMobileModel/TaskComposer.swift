@@ -189,6 +189,10 @@ public struct TaskDraft: Hashable, Sendable {
     public var picks: [TaskAgentPick]
     /// The Mac, or nil for the creator's target Mac.
     public var macID: String?
+    /// The person chose `macID` for this task (the composer's device picker, or a folder on it): the
+    /// task runs there or not at all. False for a Mac kept from the last task, which is a default
+    /// and gives way to another Mac while it is away. Not kept on disk.
+    public var macPicked = false
     /// One of the Mac's workspace folders, or nil for the most recent one.
     public var directory: String?
     /// The workspace name; empty names it after the prompt.
@@ -256,8 +260,14 @@ public struct TaskDraft: Hashable, Sendable {
     }
 
     /// Another Mac: its agents are its own, so the picks go (the folder is checked against its list).
-    public mutating func chooseMac(_ macID: String) {
+    /// `keepingPicks`: `macID` is the Mac shown for a draft that names none, so its picks are that Mac's.
+    public mutating func chooseMac(_ macID: String, keepingPicks: Bool = false) {
+        macPicked = true
         guard macID != self.macID else { return }
+        if keepingPicks {
+            self.macID = macID
+            return
+        }
         self.macID = macID
         picks = []
         // A folder is one Mac's: the new Mac starts in its own recent folder.
@@ -300,12 +310,44 @@ public enum TaskDeliveryFailure: Hashable, Sendable {
     }
 }
 
+/// One Mac in the composer's device picker.
+public struct TaskMacChoice: Hashable, Sendable, Identifiable {
+    public var mac: MacDevice
+    /// Why no task can start on it now; nil when one can.
+    public var unavailable: TaskMacUnavailable?
+    public var id: String { mac.id }
+    public var canStart: Bool { unavailable == nil }
+
+    public init(mac: MacDevice, unavailable: TaskMacUnavailable? = nil) {
+        self.mac = mac
+        self.unavailable = unavailable
+    }
+}
+
+/// Why a Mac takes no task now.
+public enum TaskMacUnavailable: Hashable, Sendable {
+    /// Offline, with the reason the Mac gave.
+    case offline(MacOfflineReason?)
+    /// Online, but this phone has no link to it.
+    case notConnected
+    /// Linked, with no agent this phone may start.
+    case noAgents
+
+    /// The reason an offline Mac gave, if any.
+    public var offlineReason: MacOfflineReason? {
+        if case .offline(let reason) = self { return reason }
+        return nil
+    }
+}
+
 /// Why New Task's Start is off, in the composer's words; nil when it can start.
 public enum TaskStartBlocker: Hashable, Sendable {
     case noMac
     /// A Mac is online, but none offers an agent this phone may start (I37: New Task stays,
     /// and says what to do).
     case noAgentSetUp
+    /// The Mac picked for the task can't take it now; the device picker says why.
+    case macUnavailable(name: String)
     case noPrompt
     case noAgent
     case noFolder
@@ -315,6 +357,9 @@ public enum TaskStartBlocker: Hashable, Sendable {
         switch self {
         case .noMac: "No Mac is online to start the task on."
         case .noAgentSetUp: "Set up an agent in cmux on your Mac to start tasks from your iPhone."
+        case .macUnavailable(let name):
+            String(localized: "mobile.task.macUnavailable",
+                   defaultValue: "\(name) can't start this task now. Choose another Mac.", bundle: .module)
         case .noPrompt: "Describe the task to start it."
         case .noAgent: "Choose an agent to run the task."
         case .noFolder: "Choose a folder for the task: open a workspace in it first (New Workspace › Browse Folders…)."
@@ -332,9 +377,34 @@ extension WorkspaceCreator {
     /// The Macs New Task can start on, in team order.
     public var taskMacs: [MacDevice] { availableMacs.filter { !options(on: $0.id).agents.isEmpty } }
 
-    /// The Mac a draft starts on: its own when still available, else the target Mac when it
-    /// takes tasks, else the first that does.
+    /// Every Mac of the team, for the composer's device picker: the ones a task can start on, then
+    /// the rest, each with why it can't take one now. A Mac that went offline stays listed.
+    public var taskMacChoices: [TaskMacChoice] {
+        let ready = Set(taskMacs.map(\.id))
+        let all = (store.activeTeam?.listedMacs ?? []).map { mac in
+            TaskMacChoice(mac: mac, unavailable: ready.contains(mac.id) ? nil : taskMacState(mac))
+        }
+        return all.filter(\.canStart) + all.filter { !$0.canStart }
+    }
+
+    private func taskMacState(_ mac: MacDevice) -> TaskMacUnavailable {
+        // Takes new work (also while its link redials, `availableMacs`), so only its agents are missing.
+        if availableMacs.contains(where: { $0.id == mac.id }) { return .noAgents }
+        return mac.isOnline ? .notConnected : .offline(mac.offlineReason)
+    }
+
+    /// The Mac picked for `draft` while it can't take the task; nil when it can, and when no Mac
+    /// was picked (or the picked one is no longer the team's).
+    public func unavailablePick(_ draft: TaskDraft) -> TaskMacChoice? {
+        guard draft.macPicked, let id = draft.macID else { return nil }
+        return taskMacChoices.first { $0.id == id && !$0.canStart }
+    }
+
+    /// The Mac a draft starts on: the one picked for it, or none while that one is away (never
+    /// another Mac in its place); with none picked, the last task's when still available, else the
+    /// target Mac when it takes tasks, else the first that does.
     public func taskMac(for draft: TaskDraft) -> MacDevice? {
+        if unavailablePick(draft) != nil { return nil }
         let macs = taskMacs
         return macs.first { $0.id == draft.macID } ?? macs.first { $0.id == targetMac?.id } ?? macs.first
     }
@@ -362,7 +432,11 @@ extension WorkspaceCreator {
 
     /// Why `draft` can't start now; nil when it can.
     public func taskBlocker(_ draft: TaskDraft) -> TaskStartBlocker? {
-        guard let mac = taskMac(for: draft) else { return availableMacs.isEmpty ? .noMac : .noAgentSetUp }
+        guard let mac = taskMac(for: draft) else {
+            if availableMacs.isEmpty { return .noMac }
+            if let pick = unavailablePick(draft) { return .macUnavailable(name: pick.mac.name) }
+            return .noAgentSetUp
+        }
         if draft.trimmedPrompt.isEmpty { return .noPrompt }
         if draft.picks.count > TaskDraft.agentLimit { return .tooManyAgents }
         if taskFolder(for: draft, on: mac.id) == nil { return .noFolder }

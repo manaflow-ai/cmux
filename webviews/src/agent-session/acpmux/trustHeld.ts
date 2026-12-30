@@ -17,7 +17,7 @@
 // Prompts live with the page: a hidden page holding or sending any is not let go
 // (`pane.wakeState` `holdsPrompts`, AgentPageHibernation.swift); quitting puts them back into
 // drafts (`release`).
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComposerAttachment } from "./attachments";
 import type { SendGesture } from "./heldPrompt";
 import { attachedImages, queuedInlineParts } from "./direct";
@@ -133,6 +133,126 @@ export function editHeld(held: readonly TrustHeldPrompt[], id: string, edit: Que
   });
 }
 
+type TrustHeldLatest = {
+  send(entry: TrustHeldPrompt): Promise<string | undefined>;
+  putBack(entries: TrustHeldPrompt[], behind?: boolean): void;
+  refusedForTrust(error: unknown): boolean;
+  keptElsewhere?(error: unknown): boolean;
+  resent?(error: unknown): Promise<string | undefined>;
+};
+
+type TrustHeldNow = {
+  held: TrustHeldPrompt[];
+  chat: string | undefined;
+  cwd: string | undefined;
+  holds: boolean;
+};
+
+async function flushHeldPrompts({
+  chat,
+  cwd,
+  now,
+  latest,
+  flushing,
+  starting,
+  going,
+  released,
+  pausedNewChat,
+  setHeld,
+  setRounds,
+}: {
+  chat: string | undefined;
+  cwd: string | undefined;
+  now: { current: TrustHeldNow };
+  latest: { current: TrustHeldLatest };
+  flushing: { current: boolean };
+  starting: { current: boolean };
+  going: { current: TrustHeldPrompt | undefined };
+  released: { current: Set<string> };
+  pausedNewChat: { current: number };
+  setHeld: (update: (list: TrustHeldPrompt[]) => TrustHeldPrompt[]) => void;
+  setRounds: (update: (count: number) => number) => void;
+}) {
+  // One at a time, each once acpmux took the previous. A new chat's first prompt starts it; the
+  // rest go once its session shows.
+  for (let sent = 0; chat !== undefined || sent === 0; sent++) {
+    const shown = now.current;
+    const entry = shown.held.find((item) => sentIn(item, chat, cwd));
+    if (!entry || shown.holds || shown.chat !== chat || shown.cwd !== cwd) break;
+    if (chat === undefined && pausedNewChat.current > 0) break;
+    now.current = { ...shown, held: shown.held.filter((item) => item.id !== entry.id) };
+    setHeld((list) => list.filter((item) => item.id !== entry.id));
+    if (chat === undefined) starting.current = true;
+    going.current = entry;
+    try {
+      const started = await latest.current.send(entry).catch(async (error: unknown) => {
+        // Lost on a dropped connection: waits first in line for the host's resend, as the composer's own
+        // send does (PaneComposer `resentAfterLoss`). None behind it goes first.
+        const shownIn = await latest.current.resent?.(error);
+        if (shownIn === undefined) throw error;
+        return entry.chat ?? shownIn;
+      });
+      going.current = undefined;
+      if (released.current.has(entry.id)) break;
+      // A new chat's other prompts in that folder follow it into the session its start made, whatever
+      // chat shows. Without that session they go back into the composer, not a second chat.
+      if (chat === undefined) {
+        const ours = (item: TrustHeldPrompt) => item.chat === undefined && item.cwd === entry.cwd;
+        const rest = now.current.held.filter(ours);
+        const bound = now.current.held.map((item) => (ours(item) && started ? { ...item, chat: started } : item));
+        now.current = { ...now.current, held: started ? bound : now.current.held.filter((item) => !ours(item)) };
+        setHeld((list) =>
+          started
+            ? list.map((item) => (ours(item) ? { ...item, chat: started } : item))
+            : list.filter((item) => !ours(item)),
+        );
+        if (!started && rest.length) latest.current.putBack(rest);
+      }
+    } catch (error) {
+      going.current = undefined;
+      // Released by a quitting page: it is in a draft already.
+      if (released.current.has(entry.id)) break;
+      // Another chat showed before it went (`movedOn`): unsent, ticket unspent, it waits again first in
+      // its own chat. A new chat's start that made a session binds it and its folder's backlog there.
+      const moved = error as { moved?: unknown; session?: unknown } | null;
+      if (moved?.moved === true) {
+        const session = chat === undefined && typeof moved.session === "string" ? moved.session : undefined;
+        const ours = (item: TrustHeldPrompt) => item.chat === undefined && item.cwd === entry.cwd;
+        const bind = (list: TrustHeldPrompt[]) =>
+          session ? list.map((item) => (ours(item) ? { ...item, chat: session } : item)) : list;
+        now.current = { ...now.current, held: bind([entry, ...now.current.held]) };
+        setHeld((list) => bind([entry, ...list]));
+        break;
+      }
+      // Refused: ticket spent, so it goes back into the composer unless a harness switch already did
+      // (harnessSwitch.ts). A trust refusal in a chat with a session leaves the rest waiting for the next
+      // answer. Any other refusal, or any in a new chat (its start may have made a session the backlog
+      // no longer shows in), gives the rest back in order: none goes ahead of a refused one.
+      const handedBack =
+        (error as { handedBack?: unknown } | null)?.handedBack === true ||
+        latest.current.keptElsewhere?.(error) === true;
+      const waits = chat !== undefined && latest.current.refusedForTrust(error);
+      const rest = waits
+        ? []
+        : now.current.held.filter((item) =>
+            chat === undefined ? item.chat === undefined && item.cwd === entry.cwd : item.chat === chat,
+          );
+      if (rest.length) {
+        const back = new Set(rest.map((item) => item.id));
+        now.current = { ...now.current, held: now.current.held.filter((item) => !back.has(item.id)) };
+        setHeld((list) => list.filter((item) => !back.has(item.id)));
+      }
+      const given = [...(handedBack ? [] : [entry]), ...rest];
+      if (given.length) latest.current.putBack(given, handedBack);
+      break;
+    } finally {
+      if (chat === undefined) starting.current = false;
+    }
+  }
+  flushing.current = false;
+  setRounds((count) => count + 1);
+}
+
 export function useTrustHeldPrompts({
   chat,
   cwd,
@@ -171,11 +291,13 @@ export function useTrustHeldPrompts({
 }) {
   const [held, setHeld] = useState<TrustHeldPrompt[]>([]);
   const latest = useRef({ send, putBack, refusedForTrust, keptElsewhere, resent });
-  latest.current = { send, putBack, refusedForTrust, keptElsewhere, resent };
   // What a flush reads before each prompt: removals/edits meanwhile, another chat shown, or the
   // folder held again.
   const now = useRef({ held, chat, cwd, holds });
-  now.current = { held, chat, cwd, holds };
+  useLayoutEffect(() => {
+    latest.current = { send, putBack, refusedForTrust, keptElsewhere, resent };
+    now.current = { held, chat, cwd, holds };
+  });
   const flushing = useRef(false);
   // Bumped when a flush ends, so prompts that came due meanwhile go.
   const [rounds, setRounds] = useState(0);
@@ -195,86 +317,19 @@ export function useTrustHeldPrompts({
     // A new chat's first prompt is starting it: the rest wait for its session. A pick paused them.
     if (chat === undefined && (starting.current || pausedNewChat.current > 0)) return;
     flushing.current = true;
-    void (async () => {
-      // One at a time, each once acpmux took the previous. A new chat's first prompt starts it; the
-      // rest go once its session shows.
-      for (let sent = 0; chat !== undefined || sent === 0; sent++) {
-        const shown = now.current;
-        const entry = shown.held.find((item) => sentIn(item, chat, cwd));
-        if (!entry || shown.holds || shown.chat !== chat || shown.cwd !== cwd) break;
-        if (chat === undefined && pausedNewChat.current > 0) break;
-        now.current = { ...shown, held: shown.held.filter((item) => item.id !== entry.id) };
-        setHeld((list) => list.filter((item) => item.id !== entry.id));
-        if (chat === undefined) starting.current = true;
-        going.current = entry;
-        try {
-          const started = await latest.current.send(entry).catch(async (error: unknown) => {
-            // Lost on a dropped connection: waits first in line for the host's resend, as the composer's own
-            // send does (PaneComposer `resentAfterLoss`). None behind it goes first.
-            const shownIn = await latest.current.resent?.(error);
-            if (shownIn === undefined) throw error;
-            return entry.chat ?? shownIn;
-          });
-          going.current = undefined;
-          if (released.current.has(entry.id)) break;
-          // A new chat's other prompts in that folder follow it into the session its start made, whatever
-          // chat shows. Without that session they go back into the composer, not a second chat.
-          if (chat === undefined) {
-            const ours = (item: TrustHeldPrompt) => item.chat === undefined && item.cwd === entry.cwd;
-            const rest = now.current.held.filter(ours);
-            const bound = now.current.held.map((item) => (ours(item) && started ? { ...item, chat: started } : item));
-            now.current = { ...now.current, held: started ? bound : now.current.held.filter((item) => !ours(item)) };
-            setHeld((list) =>
-              started
-                ? list.map((item) => (ours(item) ? { ...item, chat: started } : item))
-                : list.filter((item) => !ours(item)),
-            );
-            if (!started && rest.length) latest.current.putBack(rest);
-          }
-        } catch (error) {
-          going.current = undefined;
-          // Released by a quitting page: it is in a draft already.
-          if (released.current.has(entry.id)) break;
-          // Another chat showed before it went (`movedOn`): unsent, ticket unspent, it waits again first in
-          // its own chat. A new chat's start that made a session binds it and its folder's backlog there.
-          const moved = error as { moved?: unknown; session?: unknown } | null;
-          if (moved?.moved === true) {
-            const session = chat === undefined && typeof moved.session === "string" ? moved.session : undefined;
-            const ours = (item: TrustHeldPrompt) => item.chat === undefined && item.cwd === entry.cwd;
-            const bind = (list: TrustHeldPrompt[]) =>
-              session ? list.map((item) => (ours(item) ? { ...item, chat: session } : item)) : list;
-            now.current = { ...now.current, held: bind([entry, ...now.current.held]) };
-            setHeld((list) => bind([entry, ...list]));
-            break;
-          }
-          // Refused: ticket spent, so it goes back into the composer unless a harness switch already did
-          // (harnessSwitch.ts). A trust refusal in a chat with a session leaves the rest waiting for the next
-          // answer. Any other refusal, or any in a new chat (its start may have made a session the backlog
-          // no longer shows in), gives the rest back in order: none goes ahead of a refused one.
-          const handedBack =
-            (error as { handedBack?: unknown } | null)?.handedBack === true ||
-            latest.current.keptElsewhere?.(error) === true;
-          const waits = chat !== undefined && latest.current.refusedForTrust(error);
-          const rest = waits
-            ? []
-            : now.current.held.filter((item) =>
-                chat === undefined ? item.chat === undefined && item.cwd === entry.cwd : item.chat === chat,
-              );
-          if (rest.length) {
-            const back = new Set(rest.map((item) => item.id));
-            now.current = { ...now.current, held: now.current.held.filter((item) => !back.has(item.id)) };
-            setHeld((list) => list.filter((item) => !back.has(item.id)));
-          }
-          const given = [...(handedBack ? [] : [entry]), ...rest];
-          if (given.length) latest.current.putBack(given, handedBack);
-          break;
-        } finally {
-          if (chat === undefined) starting.current = false;
-        }
-      }
-      flushing.current = false;
-      setRounds((count) => count + 1);
-    })();
+    void flushHeldPrompts({
+      chat,
+      cwd,
+      now,
+      latest,
+      flushing,
+      starting,
+      going,
+      released,
+      pausedNewChat,
+      setHeld,
+      setRounds,
+    });
   }, [holds, chat, cwd, held, rounds]);
 
   /// Holds a prompt sent now, with its send's gesture, in the chat shown or in `sentFrom` (chat and

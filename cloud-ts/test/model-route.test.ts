@@ -41,7 +41,8 @@ type Seen = { path: string; search: string; headers: Record<string, string>; bod
 const seen: Seen[] = [];
 const upstreamState = { aborted: 0, produced: 0, warmups: [] as Record<string, string>[] };
 const BIG_CHUNK = new Uint8Array(64 * 1024).fill(97);
-const BIG_TOTAL = 256 * 1024 * 1024;
+/** A quarter of it is more than two connections can hold: some computers allow each 64 MB to send and 64 MB to receive. */
+const BIG_TOTAL = 4 * 1024 * 1024 * 1024;
 
 function streamOf(chunks: string[], gapMs = 0, signal?: AbortSignal) {
   return new ReadableStream<Uint8Array>({
@@ -52,6 +53,17 @@ function streamOf(chunks: string[], gapMs = 0, signal?: AbortSignal) {
         c.enqueue(enc.encode(chunks[i]!));
       }
       c.close();
+    },
+  });
+}
+/** Sends each event only once the client has read the one before it (`readOne`). */
+let readOne = () => {};
+function streamInStep(chunks: string[]) {
+  let i = 0;
+  return new ReadableStream<Uint8Array>({
+    start(c) {
+      readOne = () => (i < chunks.length ? c.enqueue(enc.encode(chunks[i++]!)) : c.close());
+      readOne();
     },
   });
 }
@@ -92,7 +104,8 @@ const upstream = Bun.serve({
             { headers: eventStream },
           );
         }
-        return new Response(streamOf(MESSAGE_EVENTS, Number(scenario.split("gap:")[1] ?? 0), req.signal), { headers: eventStream });
+        if (scenario === "in step") return new Response(streamInStep(MESSAGE_EVENTS), { headers: eventStream });
+        return new Response(streamOf(MESSAGE_EVENTS), { headers: eventStream });
       }
       case "/v1/messages/count_tokens":
         return Response.json({ input_tokens: 12 });
@@ -231,21 +244,18 @@ test("count_tokens passes through and is not counted as usage", async () => {
 });
 
 test("events reach the client as the upstream sends them (no buffering), with upstream headers kept", async () => {
-  const r = await post(`${A}/v1/messages`, { headers: { "x-scenario": "gap:120" } });
+  const r = await post(`${A}/v1/messages`, { headers: { "x-scenario": "in step" } });
   expect(r.headers.get("content-type")).toBe("text/event-stream");
   expect(r.headers.get("request-id")).toBe("req_fake");
   expect(r.headers.get("set-cookie")).toBeNull();
-  const at: number[] = [];
-  let text = "";
+  const got: string[] = [];
   const dec = new TextDecoder();
   const reader = r.body!.getReader();
   for (let c = await reader.read(); !c.done; c = await reader.read()) {
-    at.push(performance.now());
-    text += dec.decode(c.value, { stream: true });
+    got.push(dec.decode(c.value, { stream: true }));
+    readOne(); // a route that held an event back would never be sent the next one
   }
-  expect(text).toBe(MESSAGE_EVENTS.join(""));
-  expect(at.length).toBe(MESSAGE_EVENTS.length);
-  for (let i = 1; i < at.length; i++) expect(at[i]! - at[i - 1]!).toBeGreaterThan(80);
+  expect(got).toEqual(MESSAGE_EVENTS);
 });
 
 test("added time to first byte through the route is near zero", async () => {
@@ -285,15 +295,18 @@ test("a slow reader holds the upstream back (backpressure), and what is read is 
   const reader = r.body!.getReader();
   const first = await reader.read();
   expect(first.value!.every((b) => b === 97)).toBe(true);
-  // Not reading: the upstream must stall once the socket buffers fill, far short of the whole stream.
-  await Bun.sleep(400);
-  const stalledAt = upstreamState.produced;
-  await Bun.sleep(300);
+  // Not reading: the upstream must stall once the socket buffers fill, far short of the whole stream. It has stalled
+  // when nothing was asked of it for half a second (a loaded computer fills the buffers slowly).
+  let stalledAt = -1;
+  while (upstreamState.produced !== stalledAt && upstreamState.produced < BIG_TOTAL / 4) {
+    stalledAt = upstreamState.produced;
+    await Bun.sleep(500);
+  }
   expect(upstreamState.produced).toBe(stalledAt);
   expect(stalledAt).toBeLessThan(BIG_TOTAL / 4);
   // Reading again lets it move.
   let got = first.value!.byteLength;
-  while (got < 8 * 1024 * 1024) got += (await reader.read()).value!.byteLength;
+  while (got < 8 * 1024 * 1024 || (upstreamState.produced <= stalledAt && got < stalledAt)) got += (await reader.read()).value!.byteLength;
   await until(() => upstreamState.produced > stalledAt);
   ac.abort();
 });

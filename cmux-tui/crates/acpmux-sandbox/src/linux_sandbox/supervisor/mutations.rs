@@ -33,7 +33,9 @@ fn bytes(pid: u32, address: u64, length: usize) -> Result<Vec<u8>> {
     }
     let local = iovec { iov_base: data.as_mut_ptr().cast(), iov_len: length };
     let remote = iovec { iov_base: address as *mut c_void, iov_len: length };
-    if unsafe { process_vm_readv(pid as i32, &local, 1, &remote, 1, 0) } != length as isize {
+    let pid_i32 = i32::try_from(pid).map_err(|_| EFAULT)?;
+    let expected = isize::try_from(length).map_err(|_| E2BIG)?;
+    if unsafe { process_vm_readv(pid_i32, &local, 1, &remote, 1, 0) } != expected {
         return Err(EFAULT);
     }
     Ok(data)
@@ -64,7 +66,7 @@ fn times(pid: u32, address: u64, format: u8) -> Result<Option<[timespec; 2]>> {
             if t.iter().any(|t| !(0..1_000_000).contains(&t.tv_usec)) {
                 return Err(EINVAL);
             }
-            t.map(|t| timespec { tv_sec: t.tv_sec, tv_nsec: t.tv_usec * 1000 })
+            t.map(|t| timespec { tv_sec: t.tv_sec, tv_nsec: t.tv_usec.saturating_mul(1000) })
         }
         // SAFETY: timespec is two integers, valid for any bytes.
         _ => unsafe { value(pid, address)? },
@@ -90,19 +92,26 @@ pub(super) fn emulate(
     {
         if n == SYS_mkdir || n == SYS_mknod {
             n = if n == SYS_mkdir { SYS_mkdirat } else { SYS_mknodat };
-            a = [AT_FDCWD as u64, a[0], a[1], a[2], 0, 0];
+            a = [i64::from(AT_FDCWD).cast_unsigned(), a[0], a[1], a[2], 0, 0];
         }
         if n == SYS_symlink {
             n = SYS_symlinkat;
-            a = [a[0], AT_FDCWD as u64, a[1], 0, 0, 0];
+            a = [a[0], i64::from(AT_FDCWD).cast_unsigned(), a[1], 0, 0, 0];
         }
         if n == SYS_rename {
             n = SYS_renameat;
-            a = [AT_FDCWD as u64, a[0], AT_FDCWD as u64, a[1], 0, 0];
+            a = [
+                i64::from(AT_FDCWD).cast_unsigned(),
+                a[0],
+                i64::from(AT_FDCWD).cast_unsigned(),
+                a[1],
+                0,
+                0,
+            ];
         }
         if n == SYS_unlink || n == SYS_rmdir {
             a = [
-                AT_FDCWD as u64,
+                i64::from(AT_FDCWD).cast_unsigned(),
                 a[0],
                 if n == SYS_rmdir { AT_REMOVEDIR as u64 } else { 0 },
                 0,
@@ -113,11 +122,11 @@ pub(super) fn emulate(
         }
         if n == SYS_chmod {
             n = SYS_fchmodat;
-            a = [AT_FDCWD as u64, a[0], a[1], 0, 0, 0];
+            a = [i64::from(AT_FDCWD).cast_unsigned(), a[0], a[1], 0, 0, 0];
         }
         if n == SYS_chown || n == SYS_lchown {
             a = [
-                AT_FDCWD as u64,
+                i64::from(AT_FDCWD).cast_unsigned(),
                 a[0],
                 a[1],
                 a[2],
@@ -128,7 +137,7 @@ pub(super) fn emulate(
         }
         if n == SYS_utime || n == SYS_utimes {
             time_format = if n == SYS_utime { 1 } else { 2 };
-            a = [AT_FDCWD as u64, a[0], a[1], 0, 0, 0];
+            a = [i64::from(AT_FDCWD).cast_unsigned(), a[0], a[1], 0, 0, 0];
             n = SYS_utimensat;
         }
         if n == SYS_futimesat {
@@ -139,7 +148,7 @@ pub(super) fn emulate(
     }
     let mut target_fd = None;
     if [SYS_fchmod, SYS_fchown, SYS_ftruncate, SYS_fsetxattr, SYS_fremovexattr].contains(&n) {
-        target_fd = Some(a[0] as i32);
+        target_fd = Some(reg_i32(a[0]));
         if n == SYS_fchmod {
             n = SYS_fchmodat;
             a = [a[0], 0, a[1], 0, 0, 0];
@@ -156,51 +165,51 @@ pub(super) fn emulate(
     }
     let (mut dir, address, at_flags, operation) = match n {
         x if x == SYS_mkdirat => {
-            (a[0] as i32, a[1], AT_SYMLINK_NOFOLLOW, Operation::Mkdir(a[2] as mode_t))
+            (reg_i32(a[0]), a[1], AT_SYMLINK_NOFOLLOW, Operation::Mkdir(reg_u32(a[2])))
         }
         x if x == SYS_mknodat => {
-            let mode = a[2] as mode_t;
+            let mode: mode_t = reg_u32(a[2]);
             if !matches!(mode & S_IFMT, 0 | S_IFREG | S_IFIFO) {
                 return Err(EPERM);
             }
-            (a[0] as i32, a[1], AT_SYMLINK_NOFOLLOW, Operation::Mknod(mode, a[3] as dev_t))
+            (reg_i32(a[0]), a[1], AT_SYMLINK_NOFOLLOW, Operation::Mknod(mode, a[3]))
         }
         x if x == SYS_symlinkat => (
-            a[1] as i32,
+            reg_i32(a[1]),
             a[2],
             AT_SYMLINK_NOFOLLOW,
             Operation::Symlink(CString::new(copy_path(pid, a[0])?).map_err(|_| EINVAL)?),
         ),
         x if x == SYS_renameat || x == SYS_renameat2 => {
-            let flags = if x == SYS_renameat2 { a[4] as u32 } else { 0 };
+            let flags = if x == SYS_renameat2 { reg_u32(a[4]) } else { 0 };
             if flags & RENAME_WHITEOUT != 0 {
                 return Err(EPERM);
             }
             (
-                a[0] as i32,
+                reg_i32(a[0]),
                 a[1],
                 AT_SYMLINK_NOFOLLOW,
-                Operation::Rename(a[2] as i32, copy_path(pid, a[3])?, flags),
+                Operation::Rename(reg_i32(a[2]), copy_path(pid, a[3])?, flags),
             )
         }
         x if x == SYS_unlinkat => {
-            (a[0] as i32, a[1], AT_SYMLINK_NOFOLLOW, Operation::Unlink(a[2] as i32))
+            (reg_i32(a[0]), a[1], AT_SYMLINK_NOFOLLOW, Operation::Unlink(reg_i32(a[2])))
         }
-        x if x == SYS_truncate => (AT_FDCWD, a[0], 0, Operation::Truncate(a[1] as off_t)),
+        x if x == SYS_truncate => (AT_FDCWD, a[0], 0, Operation::Truncate(a[1].cast_signed())),
         x if x == SYS_fchmodat || x == FCHMODAT2 => (
-            a[0] as i32,
+            reg_i32(a[0]),
             a[1],
-            if x == FCHMODAT2 { a[3] as i32 } else { 0 },
-            Operation::Chmod(a[2] as mode_t),
+            if x == FCHMODAT2 { reg_i32(a[3]) } else { 0 },
+            Operation::Chmod(reg_u32(a[2])),
         ),
         x if x == SYS_fchownat => {
-            (a[0] as i32, a[1], a[4] as i32, Operation::Chown(a[2] as uid_t, a[3] as gid_t))
+            (reg_i32(a[0]), a[1], reg_i32(a[4]), Operation::Chown(reg_u32(a[2]), reg_u32(a[3])))
         }
         x if x == SYS_utimensat => {
             if a[1] == 0 {
-                target_fd = Some(a[0] as i32);
+                target_fd = Some(reg_i32(a[0]));
             }
-            (a[0] as i32, a[1], a[3] as i32, Operation::Times(times(pid, a[2], time_format)?))
+            (reg_i32(a[0]), a[1], reg_i32(a[3]), Operation::Times(times(pid, a[2], time_format)?))
         }
         x if [
             SYS_setxattr,
@@ -224,7 +233,7 @@ pub(super) fn emulate(
                 if a[5] > 4096 {
                     return Err(E2BIG);
                 }
-                let data = bytes(pid, a[4], a[5] as usize)?;
+                let data = bytes(pid, a[4], usize::try_from(a[5]).map_err(|_| E2BIG)?)?;
                 if data.get(16..).unwrap_or_default().iter().any(|b| *b != 0) {
                     return Err(E2BIG);
                 }
@@ -237,15 +246,15 @@ pub(super) fn emulate(
                 );
                 (Some(bytes(pid, pointer, size as usize)?), flags)
             } else if setting {
-                (Some(bytes(pid, a[2], a[3] as usize)?), a[4] as i32)
+                (Some(bytes(pid, a[2], usize::try_from(a[3]).map_err(|_| E2BIG)?)?), reg_i32(a[4]))
             } else {
                 (None, 0)
             };
             (
-                if is_at { a[0] as i32 } else { AT_FDCWD },
+                if is_at { reg_i32(a[0]) } else { AT_FDCWD },
                 if is_at { a[1] } else { a[0] },
                 if is_at {
-                    a[2] as i32
+                    reg_i32(a[2])
                 } else if x == SYS_lsetxattr || x == SYS_lremovexattr {
                     AT_SYMLINK_NOFOLLOW
                 } else {
@@ -319,7 +328,7 @@ pub(super) fn emulate(
         if !valid(listener, &request.id, stop)? {
             return Ok(None);
         }
-        return checked(unsafe {
+        return checked_long(unsafe {
             syscall(
                 SYS_renameat2,
                 parent,
@@ -328,7 +337,7 @@ pub(super) fn emulate(
                 to_name.as_ptr(),
                 flags,
             )
-        } as i32)
+        })
         .map(|n| Some(n as i64));
     }
     if !valid(listener, &request.id, stop)? {

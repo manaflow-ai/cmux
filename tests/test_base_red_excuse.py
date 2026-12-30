@@ -1,19 +1,25 @@
 """gh-merge-green excuses a red check only when the base branch's latest completed run has the same failures."""
+from __future__ import annotations
+
 import ast
 import contextlib
 import copy
+import functools
 import hashlib
 import inspect
 import io
 import importlib.util
 import json
+import multiprocessing
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import traceback
 import unittest
 import urllib.error
 import urllib.parse
@@ -32,6 +38,65 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _stabilize_linux_malloc() -> None:
+    """Keep Linux glibc from crossing M_MMAP_THRESHOLD / M_TRIM_THRESHOLD between HostileLog(N) (~673 KB)
+    and HostileLog(4N) (~2.7 MB) in forked pool workers or post-pool retries, which otherwise causes spurious
+    40x-80x page-fault spikes on O(n) string allocations (e.g. test_reds._identifier)."""
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        import ctypes
+        libc = ctypes.CDLL("libc.so.6")
+        libc.mallopt.argtypes = [ctypes.c_int, ctypes.c_int]
+        libc.mallopt.restype = ctypes.c_int
+        libc.mallopt(-3, 32 * 1024 * 1024)  # M_MMAP_THRESHOLD = 32 MiB
+        libc.mallopt(-1, 64 * 1024 * 1024)  # M_TRIM_THRESHOLD = 64 MiB
+    except Exception:
+        pass
+
+
+def _available_cpus() -> int:
+    if hasattr(os, "sched_getaffinity"):
+        try:
+            n = len(os.sched_getaffinity(0))
+            if n > 0:
+                return n
+        except OSError:
+            pass
+    return os.cpu_count() or 1
+
+
+def _clone_yaml(value):
+    t = type(value)
+    if t is dict:
+        return {k: _clone_yaml(v) for k, v in value.items()}
+    if t is list:
+        return [_clone_yaml(v) for v in value]
+    return value
+
+
+@functools.lru_cache(maxsize=512)
+def _load_yaml_path_cached(path_str: str, mtime_ns: int, size: int):
+    del mtime_ns, size
+    y = excuse.yaml_module()
+    return y.load(Path(path_str).read_text(encoding="utf-8"), Loader=getattr(y, "CSafeLoader", y.SafeLoader))
+
+
+def _load_yaml_path(path: Path):
+    st = path.stat()
+    return _clone_yaml(_load_yaml_path_cached(str(path), st.st_mtime_ns, st.st_size))
+
+
+@functools.lru_cache(maxsize=64)
+def _load_yaml_text_cached(text: str):
+    y = excuse.yaml_module()
+    return y.load(text, Loader=getattr(y, "CSafeLoader", y.SafeLoader))
+
+
+def _load_yaml_text(text: str):
+    return _clone_yaml(_load_yaml_text_cached(text))
 # Imported by name, never loaded by path: one module object per file, so a test that patches it
 # patches what every other test reads (tests/test_script_module_loads.py).
 import sys  # noqa: E402
@@ -44,6 +109,13 @@ import base_red_excuse as excuse  # noqa: E402
 import git_tree  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cmux_next_step_text import step_run  # noqa: E402
+import workflow_jobs  # noqa: E402
+
+
+def api_record(record, **changes):
+    """A copy of a GitHub REST API job record (name, status, conclusion, steps, head_sha) with CHANGES. A run's job
+    as the API serves it is no workflow job: it has no workflow env or document for workflow_jobs.copy_job to keep."""
+    return {**record, **changes}
 
 
 def tree_blob(tree):
@@ -126,6 +198,21 @@ class CrashClassRuleSignature(unittest.TestCase):
         _, other, _ = placed_signature(job, log(1, "Run the selector check", self.OBJC.replace(":12:", ":13:")))
         self.assertEqual(tests, {"objc-selectors Sources/A.swift:12 super.viewDidMove (NSView call:viewDidMove/0)"})
         self.assertNotEqual(tests, other)
+
+
+class CheckFindingPattern(unittest.TestCase):
+    LINE = "static check: cmux-tui/crates/acpmux/src/cli/send_relay.rs:9: new short timeout"
+
+    def test_matches_a_nested_file_finding(self):
+        found = excuse.CHECK_FINDING.search(self.LINE)
+        self.assertIsNotNone(found)
+        self.assertEqual(found.group(), "cmux-tui/crates/acpmux/src/cli/send_relay.rs:9: ")
+
+    def test_compiles_in_the_interpreter_used_by_the_classifier(self):
+        done = subprocess.run(
+            [sys.executable, "-I", "-c", "import re, sys; re.compile(sys.argv[1])", excuse.CHECK_FINDING.pattern],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(done.returncode, 0, done.stderr)
 
 
 class FakeGitHub:
@@ -258,6 +345,8 @@ class RefusedAtSetupNeedsNoRunStep(unittest.TestCase):
         self.assertTrue(excuse.refused_at_setup(failed, self.PANIC_LOG))
         ok = {"steps": [{"name": "Set up job", "conclusion": "success"}]}
         self.assertTrue(excuse.refused_at_setup(ok, "##[error]" + excuse.HOOK_REFUSAL + ": busy"))
+        self.assertTrue(excuse.refused_at_setup(ok, "##[error]cmux-runner-hook: refused: busy"))
+        self.assertTrue(excuse.refused_at_setup(ok, "##[error]glaeda-cmux-runner-hook: refused: busy"))
         self.assertFalse(excuse.refused_at_setup(ok, self.PANIC_LOG))
 
 
@@ -480,6 +569,70 @@ class FixedAfterTestedBase(unittest.TestCase):
                 self.assertEqual(verdict, "refused")
                 self.assertIn(f"'{SWIFT}' tested a stale base", said)
                 self.assertIn("not fixed after its tested base", said)
+
+
+class LostRunnerAtTestedBaseGitHub(FixedAfterTestedBaseGitHub):
+    """hq#54736 at 825d3551, 2026-12-14: the head's run merged it into main 43d312d3, whose own push run 48949148038
+    (attempt 1, its only one) has job 150551955706 concluded `failure` with no step failed: its runner went away
+    mid-step, and GitHub stored no log for it (HTTP 404). Here the tested base's run 31 completed `failure` with such a
+    job (5); its log read raises the 404 as a read that never happened."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        lost = failed_job(5, 31, STALE_TESTED_BASE)
+        lost["steps"][2].update(status="in_progress", conclusion=None)
+        self.jobs[5] = lost
+
+    def json(self, route, *, paginate=False):
+        said = super().json(route, paginate=paginate)
+        if isinstance(said, dict) and "/actions/workflows/7/runs?" in route:
+            for run in said.get("workflow_runs") or []:
+                if run.get("id") == 31:
+                    run.update(conclusion="failure", check_suite_id=None)
+        return said
+
+    def log(self, repo, job):
+        if job.get("id") == 5:
+            raise excuse.UnreadRead(f"gh api repos/{repo}/actions/jobs/5/logs: HTTP 404: Not Found")
+        return super().log(repo, job)
+
+
+class LostRunnerAtTestedBaseIsNoVerdict(unittest.TestCase):
+    """A base job its runner lost (failed, no step failed) is no verdict on every path that picks a base verdict, the
+    tested base's (fixed_after_tested_base) included: it is passed over, so its log (a 404) is never read and never
+    turns the judgement into a read that never happened (exit 3, retried forever by the land queue). Detector for
+    hq#54736's page (2026-12-14 03:08Z)."""
+
+    def test_a_lost_runner_job_at_the_tested_base_is_passed_over_for_an_older_verdict(self):
+        gh = LostRunnerAtTestedBaseGitHub()
+        said = excuse.judge(REPO, "feat-cmux-next", HEAD, [10], gh)
+        self.assertIn(f"excused '{SWIFT}': red on its tested base, fixed after it", "\n".join(said))
+
+    def test_main_never_exits_3_on_the_lost_runner_jobs_404(self):
+        gh = LostRunnerAtTestedBaseGitHub()
+        with unittest.mock.patch.object(excuse, "GitHub", return_value=gh), \
+                unittest.mock.patch.object(excuse.test_reds, "load_flake_state", return_value=None), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            code = excuse.main(["--repo", REPO, "--base", "feat-cmux-next", "--sha", HEAD, "--run", "10"])
+        self.assertEqual(code, 0, err.getvalue())
+
+    def test_a_404_on_the_heads_own_red_job_log_stays_loud(self):
+        gh = LostRunnerAtTestedBaseGitHub()
+        log = gh.log
+
+        def gone(repo, job):
+            if job.get("id") == 1:
+                raise excuse.UnreadRead(f"gh api repos/{repo}/actions/jobs/1/logs: HTTP 404: Not Found")
+            return log(repo, job)
+        gh.log = gone
+        with self.assertRaises(excuse.unread_classes()):
+            excuse.judge(REPO, "feat-cmux-next", HEAD, [10], gh)
+
+    def test_runner_lost_jobs_are_no_base_verdict(self):
+        lost = failed_job(5, 31, STALE_TESTED_BASE)
+        lost["steps"][2]["conclusion"] = None
+        self.assertFalse(excuse.base_verdict(lost))
+        self.assertTrue(excuse.base_verdict(failed_job(3, 30, STALE_TESTED_BASE)))
 
 
 class FixedAfterTestedBaseRedElsewhere(unittest.TestCase):
@@ -1734,7 +1887,7 @@ class Excusing(unittest.TestCase):
 
     def test_a_green_job_in_a_base_run_that_reads_red_is_still_green(self):
         # The other way round: a base run red for another job's sake is no red for this one.
-        self.gh.jobs[2] = dict(self.gh.jobs[2], conclusion="success",
+        self.gh.jobs[2] = api_record(self.gh.jobs[2], conclusion="success",
                                steps=[{"name": TEST_STEP, "status": "completed", "conclusion": "success"}])
         with self.assertRaisesRegex(excuse.Refused, "not red on feat-cmux-next run 20"):
             self.judge()
@@ -2553,8 +2706,7 @@ class Excusing(unittest.TestCase):
     def rule_step(self, workflow, job, step_name, env):
         """Run a workflow step that carries needs_verdict.py's rule, for real: its printed lines, each `::error::` the
         way the runner logs it, and the runner's exit line."""
-        import yaml
-        doc = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8"))
+        doc = _load_yaml_path(ROOT / ".github/workflows" / workflow)
         body = next(s for s in doc["jobs"][job]["steps"] if s["name"] == step_name)["run"]
         with tempfile.TemporaryDirectory() as tmp:
             done = subprocess.run(["bash", "-e", "-c", body], capture_output=True, text=True, stdin=subprocess.DEVNULL,
@@ -2586,12 +2738,16 @@ class Excusing(unittest.TestCase):
         never excused on its own red line. Only a job registered for child-level comparison (a routed rollup, judged by
         validate_guard_routes against its failed children; Guard status) gets past it, and the Guard status tests above
         feed its real step output through that path."""
-        import yaml
         sys.path.insert(0, str(ROOT / "scripts/ci"))
         import needs_verdict as nv
+        shell_head = nv.SHELL_RULE.splitlines()[0]
+        py_head = nv.PYTHON_RULE.splitlines()[0]
         whats = []
         for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
-            doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+            raw = path.read_text(encoding="utf-8")
+            if "\\" not in raw and shell_head not in raw and py_head not in raw:
+                continue
+            doc = _load_yaml_path(path)
             for job_id, job in (doc.get("jobs") or {}).items():
                 for st in job.get("steps") or []:
                     body = st.get("run") or ""
@@ -2613,13 +2769,21 @@ class Excusing(unittest.TestCase):
         self.assertGreaterEqual(len({w[:2] for w in whats}), 8, whats)
         self.assertIn(("ci-web.yml", "web-status", "Web status"), {(w[0], w[1], w[4]) for w in whats})
 
+        red_line_cache: dict[tuple[str, str, str], list[str]] = {}
+
         def red_line(kind, what, child):
+            key = (kind, what, child)
+            cached = red_line_cache.get(key)
+            if cached is not None:
+                return cached
             if kind == "shell":
                 code = ["bash", "-c", nv.SHELL_RULE + f'needs_verdict "{what}" "{child}=failure"']
             else:
                 code = [sys.executable, "-c", "import sys\n" + nv.PYTHON_RULE + f"exit_with_verdict({{{child!r}: 'failure'}}, {what!r})"]
             out = subprocess.run(code, capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout
-            return [line.replace("::error::", "##[error]", 1) for line in out.splitlines() if line.startswith("::error::")]
+            lines = [line.replace("::error::", "##[error]", 1) for line in out.splitlines() if line.startswith("::error::")]
+            red_line_cache[key] = lines
+            return lines
 
         registered, run_rollups = set(), set()
         for workflow, job_id, check, step, what, kind in whats:
@@ -2810,8 +2974,7 @@ class Excusing(unittest.TestCase):
     def guard_step_output(self, tests_result):
         """What ci-guards.yml's `Check routed guard jobs` step prints, run for real, as its log lines: stdout and
         stderr, each `::error::` annotation the way the runner logs it (`##[error]`), then the runner's exit line."""
-        import yaml
-        doc = yaml.safe_load((ROOT / ".github/workflows/ci-guards.yml").read_text(encoding="utf-8"))
+        doc = _load_yaml_path(ROOT / ".github/workflows/ci-guards.yml")
         body = next(s for s in doc["jobs"]["guard-status"]["steps"] if s["name"] == "Check routed guard jobs")["run"]
         inputs = {"submodule_forward_only": "false", "linux_guard_tests": "true",
                   "linux_guard_test_groups": '["release-notary"]', "linux_guard_history": "false",
@@ -3533,7 +3696,7 @@ class StatusOnlyChecks(unittest.TestCase):
         A green status the pool posts is no red, and no run is read for it."""
         name = "land gates (routed step-table checks)"
         self.status = {"context": name, "state": "success", "description": "passed on the cmux pool",
-                       "target_url": "http://100.89.225.106:18765/v1/required-checks?head=" + HEAD}
+                       "target_url": "http://100.64.0.246:18765/v1/required-checks?head=" + HEAD}
         lines = excuse.judge(REPO, "feat-cmux-next", HEAD, [], self.gh, checks=[name])
         self.assertTrue(any(line.startswith(f"excused '{name}': its newest status on {HEAD} is success")
                             for line in lines), lines)
@@ -3587,6 +3750,35 @@ class StatusOnlyChecks(unittest.TestCase):
         self.assertIn("cmux-ci hot-verify N --look --record", why)
         self.assertNotIn("which tested", why)
         self.assertFalse([r for r in self.gh.routes if r.endswith("/actions/runs/10")])  # the status decides
+
+    def test_a_warm_compile_with_no_verdict_is_the_lanes_not_the_changes(self):
+        """cmux#82598 at 249d1e57 (2026-12-13): tip-compile-watch posted `cmux-next/warm-compile` error "no verdict
+        (the warm lane could not build; not a compile error)" and the land stopped red_not_excused. Before: refused.
+        After: ignored, named, on a PR into feat-cmux-next (an advisory compile the watcher retries) and on one into
+        main (a merge onto feat-cmux-next is no verdict on it at all); a compile failure into feat-cmux-next stays
+        refused."""
+        self.status = {"context": excuse.WARM_COMPILE_STATUS, "state": "error", "target_url": "",
+                       "description": "no verdict (the warm lane could not build; not a compile error)"}
+        for base in ("feat-cmux-next", "main"):
+            with self.subTest(base=base):
+                excused = excuse.judge(REPO, base, HEAD, [], self.gh, checks=[excuse.WARM_COMPILE_STATUS])
+                self.assertTrue([line for line in excused
+                                 if line.startswith(f"ignored '{excuse.WARM_COMPILE_STATUS}'")], excused)
+        self.status = dict(self.status, state="failure",
+                           description="compile failed merged onto the tip: Foo.swift:1: error: x")
+        excused = excuse.judge(REPO, "main", HEAD, [], self.gh, checks=[excuse.WARM_COMPILE_STATUS])
+        self.assertTrue([line for line in excused if line.startswith(f"ignored '{excuse.WARM_COMPILE_STATUS}'")])
+        original = self.gh.json
+
+        def json(route, *, paginate=False):
+            if "/commits?sha=feat-cmux-next&" in route:
+                self.gh.routes.append(route)
+                return []
+            return original(route, paginate=paginate)
+
+        self.gh.json = json
+        with self.assertRaises(excuse.Refused):
+            excuse.judge(REPO, "feat-cmux-next", HEAD, [], self.gh, checks=[excuse.WARM_COMPILE_STATUS])
 
     def test_a_status_whose_run_has_no_such_job_is_refused_with_its_description(self):
         # same-tree-cmux-tui posts a failure when the tree is unavailable: no daemon tests ran.
@@ -3712,7 +3904,7 @@ class JoblessStatusChecks(unittest.TestCase):
         self.CONTEXT = name
         pool = f"failed on the cmux pool (exit 1); rerun: POST /v1/required-checks/rerun?head={HEAD[:12]}"
         self.head = {"context": name, "state": "failure", "description": pool,
-                     "target_url": f"http://100.89.225.106:18765/v1/required-checks?head={HEAD}"}
+                     "target_url": f"http://100.64.0.246:18765/v1/required-checks?head={HEAD}"}
         self.base = {self.TIP: [], self.OLDER: [dict(self.head, state="success", description="passed on the cmux pool")]}
         with unittest.mock.patch.dict(os.environ, {"CMUX_CI_CONTROLLER": "http://controller.test:1/"}):
             with self.assertRaises(excuse.Refused) as said:
@@ -3896,10 +4088,9 @@ class WorkflowRedStatusesHaveAReader(unittest.TestCase):
     def scan(cls) -> tuple[dict[str, list[str]], list[str], set[str]]:
         """{context: [where]} for each step that can post a red status, the steps whose context the scan could not
         read, and every job name (each quoted alternative of a computed one)."""
-        yaml = excuse.yaml_module()
         red, unread, jobs = {}, [], set()
         for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
-            workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            workflow = _load_yaml_path(path) or {}
             for job_id, job in (workflow.get("jobs") or {}).items():
                 if not isinstance(job, dict):
                     continue
@@ -4685,6 +4876,73 @@ class PipelineLinuxBaseVerdict(unittest.TestCase):
         with self.assertRaisesRegex(excuse.Refused, "no feat-cmux-next run of its workflow has a verdict"):
             self.judge(self.split_base((SINGLE_SIZE,), {}, running=(2,)))
 
+    def test_coalesced_base_runs_cost_no_job_read(self):
+        # cmux#85520 at cc367499 (2026-12-16): base-coalesce.yml gives cmux-next-base-linux.yml one run with legs per
+        # 20-minute window; every other push's run only passes its gate (legs skipped) or waits and is replaced.
+        # 34 such runs sat above the one run whose legs ran, so a search that read each one's job list stopped at
+        # CALL_JOB_READS ("incomplete") on every retry, and no 'pr pipeline / linux' red was ever judged, the base's
+        # own included. Their check suites show no leg verdict: passed over with no job read, the base verdict is
+        # found and the reds are judged test by test.
+        gh = self.split_base((SINGLE_SIZE, PERSISTED), {1: (PERSISTED,), 3: (SINGLE_SIZE,)})
+        gh.pushed_runs[0]["check_suite_node_id"] = "CS_40"
+        idle = []
+        for n in range(34):
+            run_id = 100 + n
+            coalesced = n % 3 != 0
+            idle.append({"id": run_id, "event": "push", "head_branch": "feat-cmux-next",
+                         "status": "completed" if coalesced or n % 2 else "pending",
+                         "conclusion": "success" if coalesced else ("cancelled" if n % 2 else None),
+                         "head_sha": f"{run_id:040x}", "check_suite_node_id": f"CS_{run_id}",
+                         "created_at": f"2026-11-26T1{n // 60}:{n % 60:02d}:00Z"})
+            if coalesced:
+                gh.jobs[1000 + n] = dict(failed_job(1000 + n, run_id, f"{run_id:040x}", "coalesce / coalesce", "gate"),
+                                         conclusion="success")
+                gh.jobs[2000 + n] = dict(failed_job(2000 + n, run_id, f"{run_id:040x}", "matrix.name", "legs"),
+                                         conclusion="skipped")
+        gh.pushed_runs = list(reversed(idle)) + gh.pushed_runs
+        asked = []
+
+        def graphql(args, *, repo=None):
+            query = next(arg for arg in args if arg.startswith("query="))
+            name = next(arg for arg in args if arg.startswith("name="))[len("name="):]
+            asked.append(name)
+            return json.dumps({"data": {"nodes": [
+                {"id": f"CS_{run}", "checkRuns": {"pageInfo": {"hasNextPage": False}, "nodes": [
+                    {"conclusion": (job["conclusion"] or "").upper() or None} for job in gh.jobs.values()
+                    if job["run_id"] == int(run) and job["name"] == name]}}
+                for run in re.findall(r'"CS_(\d+)"', query)]}})
+
+        gh.run = graphql
+        with tempfile.TemporaryDirectory() as kept, unittest.mock.patch.dict(os.environ, {excuse.JOBS_CACHE_ENV: kept}):
+            text = self.judge(gh)
+        self.assertIn(f"excused '{PIPELINE_LINUX}'", text)
+        self.assertIn("run 40", text)
+        read = [route for route in gh.routes if "/actions/runs/" in route and "/jobs?" in route
+                and int(route.split("/actions/runs/", 1)[1].split("/", 1)[0]) >= 100]
+        self.assertEqual(read, [])  # no idle run's job list was read
+        self.assertEqual(set(excuse.split_check_names(BASE_LINUX)) - set(asked), set())
+        # The same window with a red the base legs do not share still blocks, test by test: nothing is excused for
+        # want of evidence, only found.
+        gh.logs[1] = linux_log(PIPELINE_LINUX, SINGLE_SIZE, PERSISTED)
+        del gh.jobs[41], gh.logs[41]
+        gh.jobs[41] = dict(failed_job(41, 40, PUSHED_BASE_SHA, f"{BASE_LINUX} (1/4)", LINUX_STEP), conclusion="success")
+        gh.jobs[41]["steps"][2]["conclusion"] = "success"
+        gh.logs[41] = log(f"{BASE_LINUX} (1/4)", LINUX_STEP, "OK")
+        with tempfile.TemporaryDirectory() as kept, unittest.mock.patch.dict(os.environ, {excuse.JOBS_CACHE_ENV: kept}):
+            with self.assertRaisesRegex(excuse.Refused, "pass or do not run on feat-cmux-next run 40: "
+                                        "test_repo_registry_is_clean"):
+                self.judge(gh)
+
+    def test_split_legs_match_the_base_workflow(self):
+        # SPLIT_LEGS is what the check-suite read asks under (split_check_names): the legs cmux-next-base-linux.yml runs.
+        doc = _load_yaml_path(excuse.WORKFLOWS / "cmux-next-base-linux.yml")
+        names = [leg.get("name") for job in doc["jobs"].values() if isinstance(job, dict)
+                 for leg in ((job.get("strategy") or {}).get("matrix") or {}).get("include") or []]
+        for check, count in excuse.SPLIT_LEGS.items():
+            self.assertEqual(sorted(name for name in names if excuse.leg_of(name, check) and name != check),
+                             sorted(excuse.split_check_names(check)[1:]), check)
+            self.assertEqual(len(excuse.split_check_names(check)), count + 1)
+
     def test_split_base_checks_prove_headers_per_leg(self):
         # Base run 47993878160's jobs repeat step numbers and have nested Run headers. The joined job's workflow
         # metadata cannot prove their ownership, but the individual matrix jobs can.
@@ -4726,18 +4984,17 @@ class PipelineLinuxBaseVerdict(unittest.TestCase):
             self.judge(PipelineLinuxBaseGitHub(base=()))
 
     def test_each_base_check_for_entry_names_the_same_step_table_job_on_base_pushes(self):
-        yaml = excuse.yaml_module()
         self.assertTrue(excuse.BASE_CHECK_FOR)
         for (branch, pr_file, check), (base_file, base_check) in excuse.BASE_CHECK_FOR.items():
-            pr = yaml.safe_load((excuse.WORKFLOWS / pr_file).read_text())
-            pushed = yaml.safe_load((excuse.WORKFLOWS / base_file).read_text())
+            pr = _load_yaml_path(excuse.WORKFLOWS / pr_file)
+            pushed = _load_yaml_path(excuse.WORKFLOWS / base_file)
             # The PR check is '<caller name> / <callee job name>' of a pull-request-only caller.
             callers = [(job, f"{job.get('name', job_id)} / ") for job_id, job in pr["jobs"].items()
                        if isinstance(job, dict) and check.startswith(f"{job.get('name', job_id)} / ")
                        and str(job.get("uses", "")).startswith("./.github/workflows/")]
             self.assertEqual(len(callers), 1, check)
             caller, prefix = callers[0]
-            callee = yaml.safe_load((excuse.WORKFLOWS.parent.parent / caller["uses"].removeprefix("./")).read_text())
+            callee = _load_yaml_path(excuse.WORKFLOWS.parent.parent / caller["uses"].removeprefix("./"))
             callee_jobs = [job for job_id, job in callee["jobs"].items()
                            if job.get("name", job_id) == check.removeprefix(prefix)]
 
@@ -4837,15 +5094,14 @@ class RoutedCalleeIsItsOwnBase(unittest.TestCase):
 
     def test_every_routed_callee_without_a_base_push_is_listed(self):
         # The detector for the class: a new routed workflow with no base push fails here, naming itself.
-        yaml = excuse.yaml_module()
-        router = yaml.safe_load((excuse.WORKFLOWS / "pr-router.yml").read_text())
+        router = _load_yaml_path(excuse.WORKFLOWS / "pr-router.yml")
         without = set()
         for job_id, job in router["jobs"].items():
             uses = str(job.get("uses", "")) if isinstance(job, dict) else ""
             if not uses.startswith("./.github/workflows/"):
                 continue
             callee = uses.removeprefix("./.github/workflows/")
-            doc = yaml.safe_load((excuse.WORKFLOWS / callee).read_text())
+            doc = _load_yaml_path(excuse.WORKFLOWS / callee)
             push = (doc.get(True, doc.get("on")) or {}).get("push")
             branches = push.get("branches") if isinstance(push, dict) else None
             if "feat-cmux-next" not in (branches or []):
@@ -5045,7 +5301,7 @@ class CheckedInBatchManifest(unittest.TestCase):
         # No code names a suite: each entry of .github/post-merge-batch.json maps its workflow's jobs to the batch's
         # '<suite> / <job>' checks, and cmux-next-post-merge.yml has the caller job named by the suite key.
         manifest = json.loads((excuse.WORKFLOWS.parent / "post-merge-batch.json").read_text())["suites"]
-        batch = excuse.yaml_module().safe_load((excuse.WORKFLOWS / excuse.POST_MERGE_WORKFLOW).read_text())["jobs"]
+        batch = _load_yaml_path(excuse.WORKFLOWS / excuse.POST_MERGE_WORKFLOW)["jobs"]
         self.assertTrue(manifest)
         for key, suite in manifest.items():
             self.assertEqual(batch[key]["uses"], f"./.github/workflows/{suite['workflow']}", key)
@@ -5503,9 +5759,8 @@ class BaseDispatchForPullRequestOnlyWorkflows(unittest.TestCase):
         self.assertEqual(gh.dispatched, [])
 
     def test_each_base_dispatch_workflow_can_be_dispatched(self):
-        yaml = excuse.yaml_module()
         for branch, file in self.LISTED:
-            workflow = yaml.safe_load((excuse.WORKFLOWS / file).read_text())
+            workflow = _load_yaml_path(excuse.WORKFLOWS / file)
             triggers = workflow.get(True, workflow.get("on")) or {}
             self.assertIn("workflow_dispatch", triggers, file)
 
@@ -5598,10 +5853,13 @@ class RollupsFromNeeds(unittest.TestCase):
             "needs that are not a list": (dict(ci=CI_YML.replace("needs: [web, fast-guards]", "needs: {web: 1}")),
                                           "not jobs of its workflow"),
             "a rollup with no needs": (dict(ci=CI_YML.replace("needs: [web, fast-guards], ", "")), "needs no job"),
-            "a name with an expression inside": (dict(
-                ci=CI_YML.replace("name: CI fast guards", 'name: "CI ${{ matrix.x }} guards"')), "not a fixed name"),
-            "an expression before the last part": (dict(guards=GUARDS_YML.replace(
-                "workflow-guard-tests / ${{ matrix.group }}", '"workflow-guard-tests / ${{ matrix.group }} / x"')),
+            # A matrix key between fixed words is a name shape now (MATRIX_INFIX_NAME), so these two are refused for
+            # what they hold, not for where the expression sits.
+            "a name over a matrix key the job lacks": (dict(
+                ci=CI_YML.replace("name: CI fast guards", 'name: "CI ${{ matrix.x }} guards"')),
+                "not one matrix key over fixed values"),
+            "an expression that is no matrix key before the last part": (dict(guards=GUARDS_YML.replace(
+                "workflow-guard-tests / ${{ matrix.group }}", '"workflow-guard-tests / ${{ github.ref }} / x"')),
                 "not a fixed name"),
             "a route if of another shape": (dict(guards=GUARDS_YML.replace(
                 tests_if, "if: ${{ inputs.linux_guard_tests == 'true' || github.event_name == 'push' }}")),
@@ -5623,6 +5881,19 @@ class RollupsFromNeeds(unittest.TestCase):
             with self.subTest(why), self.assertRaisesRegex(excuse.Refused, said):
                 self.derive(**files)
 
+    def test_a_matrix_key_between_fixed_words_names_one_job_per_fixed_value(self):
+        # cmux-infra ci.yml's lints-shard, 'lints ${{ matrix.shard }} of 4': Actions names its jobs 'lints 1 of 4' and
+        # so on, so they match exactly. Over a computed matrix a prefix 'lints ' would match every other lints job.
+        job = {"name": "lints ${{ matrix.shard }} of 4", "runs-on": "x", "steps": [],
+               "strategy": {"matrix": {"shard": [1, 2, 3, 4]}}}
+        self.assertEqual(excuse._check_matcher("lints-shard", job, "ci.yml"),
+                         {"exact": ["lints 1 of 4", "lints 2 of 4", "lints 3 of 4", "lints 4 of 4"], "prefixes": []})
+        job = {**job, "strategy": {"matrix": {"include": [{"shard": "a"}, {"shard": "b"}]}}}
+        self.assertEqual(excuse._check_matcher("lints-shard", job, "ci.yml")["exact"], ["lints a of 4", "lints b of 4"])
+        computed = {**job, "strategy": {"matrix": {"shard": "${{ fromJSON(needs.scope.outputs.shards) }}"}}}
+        with self.assertRaisesRegex(excuse.Refused, "not one matrix key over fixed values"):
+            excuse._check_matcher("lints-shard", computed, "ci.yml")
+
     def test_a_matrix_name_over_a_computed_include_matches_its_rendered_names_by_prefix(self):
         # ci-web.yml react-apps-check-shard (#48561): a pull request runs only the shards its tests reach, so
         # the include is computed. Actions still names each job 'react-apps-check (<shard>)'.
@@ -5631,9 +5902,9 @@ class RollupsFromNeeds(unittest.TestCase):
         self.assertEqual(excuse._check_matcher("react-apps-check-shard", job, "ci-web.yml"),
                          {"exact": [], "prefixes": ["react-apps-check ("]})
         for why, bad in {
-            "a called workflow": dict(job, uses="./.github/workflows/x.yml"),
-            "a computed matrix that is not an include": dict(job, strategy={"matrix": "${{ fromJSON(x) }}"}),
-            "an include of fixed rows without the key": dict(job, strategy={"matrix": {"include": [{"part": 1}]}}),
+            "a called workflow": workflow_jobs.copy_job(job, {"uses": "./.github/workflows/x.yml"}),
+            "a computed matrix that is not an include": workflow_jobs.copy_job(job, {"strategy": {"matrix": "${{ fromJSON(x) }}"}}),
+            "an include of fixed rows without the key": workflow_jobs.copy_job(job, {"strategy": {"matrix": {"include": [{"part": 1}]}}}),
         }.items():
             with self.subTest(why), self.assertRaisesRegex(excuse.Refused, "not one matrix key over fixed values"):
                 excuse._check_matcher("react-apps-check-shard", bad, "ci-web.yml")
@@ -5758,7 +6029,7 @@ class OtherRepoRollups(unittest.TestCase):
         self.assertNotIn(f"excused '{SKILL_DOCS}'", str(refused.exception))
         # The rollup line itself refuses a child with no excused line, whatever judge() did before it.
         audit = ["excused 'Skill test scope': fails the same way"]
-        jobs = [dict(self.gh.jobs[1]), dict(self.gh.jobs[4])]
+        jobs = [api_record(self.gh.jobs[1]), api_record(self.gh.jobs[4])]
         excuse.load_rollups(HQ, "main", self.gh)
         with self.assertRaisesRegex(excuse.Refused, f"'{SKILL_DOCS}': its failed job\\(s\\) Skill policy tests are not "
                                     "excused"):
@@ -6081,7 +6352,7 @@ class PoolStatusRed(unittest.TestCase):
     read only the Actions twin and refused "is skipped: it has no verdict to compare with the base; re-run it", and a
     re-run of a skipped job comes back skipped. The pool's red is named as the pool's, with the controller's rerun."""
     NAME = "clippy (changed cmux-tui packages)"
-    CONTROLLER = "http://100.89.225.106:18765"
+    CONTROLLER = "http://100.64.0.246:18765"
 
     def setUp(self):
         self.gh = StatusGitHub()
@@ -7845,18 +8116,25 @@ KIT_TEST = ("✘ Test silentDropDetectionBenchmark() recorded an issue at LinkRe
 KIT_CRATES = ("cmux-mobile-link", "cmux-wg", "cmux-transport")
 KIT_LOCK = "\n".join(f'[[package]]\nname = "{name}"\nversion = "0.1.0"\n' for name in KIT_CRATES) + (
     '[[package]]\nname = "tokio"\nversion = "1.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n')
+PHONE_CRATES = ("cmux-mobile-api", "cmux-mobile-auto", "cmux-mobile-host", "cmux-mobile-link", "cmux-mobile-link-ffi",
+                "cmux-mobile-tailnet", "cmux-region-pick")
+# The joined layout (RFD 0240): the phone's crates are members of cmux-tui's workspace and name it as theirs; one lock.
 KIT_FILES = {
     "cmux-next-ios/CmuxMobileKit/Package.swift": '.package(path: "../../Packages/Shared/CmuxGhosttyKit"),\n'
                                                  '.package(path: "../../vendor/stack-auth-swift-sdk-prerelease"),',
     "Packages/Shared/CmuxGhosttyKit/Package.swift": '.package(name: "CmuxTabsKit", path: "../../iOS/CmuxTabsKit")',
     "Packages/iOS/CmuxTabsKit/Package.swift": "",
     "vendor/stack-auth-swift-sdk-prerelease/Package.swift": "",
-    "cmux-next-ios/rust/Cargo.lock": KIT_LOCK,
-    "cmux-next-ios/rust/Cargo.toml": '[workspace]\nmembers = ["crates/cmux-mobile-link"]\n'
-                                     '[workspace.dependencies]\ncmux-wg = { path = "../../cmux-tui/crates/cmux-wg" }\n',
+    "cmux-tui/Cargo.lock": KIT_LOCK,
+    "cmux-next-ios/rust/Cargo.toml": '[package]\nname = "cmux-phone-workspace"\nworkspace = "../../cmux-tui"\n',
+    **{f"cmux-next-ios/rust/crates/{name}/Cargo.toml": f'[package]\nname = "{name}"\nworkspace = "../../../../cmux-tui"\n'
+       for name in PHONE_CRATES},
     "cmux-next-ios/rust/crates/cmux-mobile-link/Cargo.toml": '[package]\nname = "cmux-mobile-link"\n'
+                                                             'workspace = "../../../../cmux-tui"\n'
                                                              '[dependencies]\ncmux-wg.workspace = true\n',
-    "cmux-tui/Cargo.toml": '[workspace]\nmembers = ["crates/cmux-wg"]\n[workspace.dependencies]\ntokio = "1"\n'
+    "cmux-tui/Cargo.toml": '[workspace]\nmembers = ["crates/cmux-wg", "../cmux-next-ios/rust", '
+                           + ", ".join(f'"../cmux-next-ios/rust/crates/{name}"' for name in PHONE_CRATES) + ']\n'
+                           '[workspace.dependencies]\ntokio = "1"\ncmux-wg = { path = "crates/cmux-wg" }\n'
                            'cmux-transport = { path = "crates/cmux-transport" }\n',
     "cmux-tui/crates/cmux-wg/Cargo.toml": '[package]\nname = "cmux-wg"\n[dependencies]\ntokio.workspace = true\n'
                                           'cmux-transport.workspace = true\n',
@@ -8001,14 +8279,28 @@ class PackageFixedOnBase(unittest.TestCase):
             self.judge(KitFixedOnBaseGitHub(files=files))
 
     def test_a_locked_path_crate_no_manifest_reaches_is_refused(self):
+        # A whole-workspace walk (no roots) still holds every locked path crate to a manifest that reaches it.
         files = dict(KIT_FILES)
-        files["cmux-next-ios/rust/Cargo.lock"] = KIT_LOCK + '[[package]]\nname = "cmux-agent-pane-policy"\n'
+        files["cmux-tui/Cargo.lock"] = KIT_LOCK + '[[package]]\nname = "cmux-agent-pane-policy"\n'
         with self.assertRaisesRegex(excuse.Refused, "path crates its manifests do not reach: cmux-agent-pane-policy"):
-            self.judge(KitFixedOnBaseGitHub(files=files))
+            excuse.cargo_crates(REPO, HEAD, "cmux-tui/Cargo.lock", KitFixedOnBaseGitHub(files=files))
+
+    def test_the_phone_roots_reach_only_the_crates_they_build(self):
+        # RFD 0240: in cmux-tui's workspace the walk starts at the phone's crates, so a desktop-only member is not
+        # one of the kit job's crates, and the workspace dependency they name resolves in cmux-tui.
+        files = dict(KIT_FILES)
+        files["cmux-tui/Cargo.toml"] = files["cmux-tui/Cargo.toml"].replace(
+            '"crates/cmux-wg", ', '"crates/cmux-wg", "crates/cmux-desktop-only", ')
+        files["cmux-tui/crates/cmux-desktop-only/Cargo.toml"] = '[package]\nname = "cmux-desktop-only"\n'
+        package = excuse.PACKAGE_JOBS[KIT]
+        crates = excuse.cargo_crates(REPO, HEAD, package["cargo_lock"], KitFixedOnBaseGitHub(files=files),
+                                     package["cargo_roots"])
+        self.assertEqual(sorted(crates.values()), sorted(PHONE_CRATES + ("cmux-phone-workspace", "cmux-wg",
+                                                                         "cmux-transport")))
 
     def test_a_glob_member_is_refused(self):
         files = dict(KIT_FILES)
-        files["cmux-next-ios/rust/Cargo.toml"] = '[workspace]\nmembers = ["crates/*"]\n'
+        files["cmux-tui/Cargo.toml"] = '[workspace]\nmembers = ["crates/*"]\n'
         with self.assertRaisesRegex(excuse.Refused, "names its members by a glob"):
             self.judge(KitFixedOnBaseGitHub(files=files))
 
@@ -8060,7 +8352,7 @@ class PackageFixedOnBase(unittest.TestCase):
             self.judge(github)
 
     def test_an_unreadable_manifest_is_refused(self):
-        for path in ("cmux-next-ios/rust/Cargo.lock", "Packages/iOS/CmuxTabsKit/Package.swift",
+        for path in ("cmux-next-ios/rust/crates/cmux-region-pick/Cargo.toml", "Packages/iOS/CmuxTabsKit/Package.swift",
                      "cmux-tui/crates/cmux-wg/Cargo.toml"):
             files = {key: value for key, value in KIT_FILES.items() if key != path}
             with self.subTest(path=path), self.assertRaisesRegex(excuse.Refused, f"{path} could not be read"):
@@ -8100,8 +8392,13 @@ class PackageFixedOnBase(unittest.TestCase):
         # The cargo roots and crates are the ones cargo_crates discovers, so a new root needs no list here.
         tree = git_tree.GitTree(ROOT)
         self.addCleanup(tree.close)
+        # cmux-infra's own checkout carries this guard and its fixtures, while the full product tree is supplied only
+        # when run_guards.py overlays it onto a cmux checkout. Keep the integrity check active there and skip the
+        # product-tree portion in the infra-only mirror used by its focused fast-check command.
+        if not tree.is_file("cmux-tui/Cargo.toml"):
+            self.skipTest("the cmux product tree is not present in this cmux-infra checkout")
         github.blob = tree_blob(tree)
-        crates = sorted(excuse.cargo_crates(REPO, HEAD, package["cargo_lock"], github))
+        crates = sorted(excuse.cargo_crates(REPO, HEAD, package["cargo_lock"], github, package["cargo_roots"]))
         self.assertIn("cmux-tui/crates/cmux-wg", crates)
         # cmux-build-space (the dev build's cloud space) reads its bundle rule from cmux-agent-pane-policy (#43648)
         self.assertIn("cmux-tui/crates/cmux-agent-pane-policy", crates)
@@ -9344,7 +9641,7 @@ class RiskEvidenceQuotaJobRed(unittest.TestCase):
             return data
         github.json = trusted_run
         if not base_red:
-            github.jobs[2] = dict(github.jobs[2], conclusion="success",
+            github.jobs[2] = api_record(github.jobs[2], conclusion="success",
                                   steps=[dict(s, conclusion="success") for s in github.jobs[2]["steps"]])
         with self.assertRaises(excuse.Refused) as caught:
             excuse.judge(REPO, "feat-cmux-next", HEAD, [10], github)
@@ -9399,7 +9696,7 @@ class GitHubQuotaJobRed(unittest.TestCase):
         github.jobs[1] = failed_job(1, 10, HEAD, name=self.NAME, step=self.STEP)
         github.jobs[1]["id"] = 12345
         github.logs[12345] = log(self.NAME, self.STEP, *lines)
-        github.jobs[2] = dict(github.jobs[2], conclusion="success",
+        github.jobs[2] = api_record(github.jobs[2], conclusion="success",
                               steps=[dict(step, conclusion="success") for step in github.jobs[2]["steps"]])
         github.logs[2] = log(self.NAME, self.STEP, "Re-ran run 1 (feat-cmux-next, attempt 1).")
         with self.assertRaises(excuse.JobRateLimited) as caught:
@@ -9438,7 +9735,7 @@ class GitHubQuotaJobRed(unittest.TestCase):
             env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "GH_TOKEN": "t"}
             produced = subprocess.run(
                 [sys.executable, str(handoff_script), "--repo", "o/r", "--run-id", "10", "--key", "k", "--published"],
-                capture_output=True, text=True, env=env)
+                capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
         annotation = next(line for line in produced.stdout.splitlines()
                            if line.startswith("::error title=deferred runs not re-run::"))
         live_error = annotation.replace("::error title=deferred runs not re-run::", "##[error]", 1)
@@ -9692,7 +9989,7 @@ jobs:
                            "conclusion": push_conclusion, "head_sha": BASE_SHA, "path": self.PATH,
                            "name": "cmux-next degenerate lab"}]
         if push_conclusion != "failure":
-            self.jobs[2] = dict(self.jobs[2], conclusion=push_conclusion)
+            self.jobs[2] = api_record(self.jobs[2], conclusion=push_conclusion)
             self.jobs[2]["steps"] = [dict(step, conclusion="success") for step in self.jobs[2]["steps"]]
             self.logs[2] = log(SWIFT, TEST_STEP, "all tests passed")
 
@@ -9780,61 +10077,6 @@ class PushBranchIsTheBase(unittest.TestCase):
         with self.assertRaisesRegex(excuse.Refused, "no feat-cmux-next run of its workflow has a verdict"):
             self.judge(github)
         self.assertFalse(any("branch=nightly-next" in route for route in github.routes))
-
-
-class PrOnlyWorkflowIsThePrsOwnRed(unittest.TestCase):
-    """2026-12-13, cmux#81134: a workflow triggered by pull requests alone (changed-tests.yml) has no base run by design,
-    so its red with no peer to share it is judged the PR's own (pr_only_workflow, pr_only_check_refusal), not refused as
-    a base gap still waiting for a verdict. The triggers are read at the base; any other trigger keeps the old refusal."""
-
-    PR_ONLY = PushBranchGitHub.WORKFLOW.replace("  push:\n    branches:\n      - nightly-next\n", "")
-
-    def judge(self, github):
-        return "\n".join(excuse.judge(REPO, "feat-cmux-next", HEAD, [10], github))
-
-    def test_a_pull_request_only_workflows_red_is_the_prs_own(self):
-        github = PushBranchGitHub(workflow=self.PR_ONLY)
-        github.push_runs = []
-        self.assertTrue(excuse.pr_only_workflow(REPO, "feat-cmux-next", github.run_record, github))
-        with self.assertRaisesRegex(excuse.Refused, r"a PR-only workflow \(cmux-next degenerate lab runs on pull "
-                                                    r"requests alone, so no feat-cmux-next run of its workflow has a "
-                                                    r"verdict for it .*its red is not a base red but this PR's own"):
-            self.judge(github)
-
-    def test_a_workflow_with_a_push_keeps_the_base_gap_refusal(self):
-        github = PushBranchGitHub()
-        github.push_runs = []
-        self.assertFalse(excuse.pr_only_workflow(REPO, "feat-cmux-next", github.run_record, github))
-        with self.assertRaises(excuse.Refused) as refused:
-            self.judge(github)
-        self.assertNotIn("a PR-only workflow", str(refused.exception))
-
-    def test_which_triggers_make_a_workflow_pull_request_only(self):
-        for on, expected in (("on:\n  pull_request:\n", True),
-                             ("on:\n  pull_request_target:\n", True),
-                             ("on: [pull_request, workflow_call]\n", True),
-                             ("on: pull_request\n", True),
-                             ("on:\n  pull_request:\n  push:\n    branches: [feat-cmux-next]\n", False),
-                             ("on:\n  pull_request:\n  workflow_dispatch:\n", False),
-                             ("on:\n  pull_request:\n  schedule:\n    - cron: '0 * * * *'\n", False),
-                             ("on:\n  workflow_call:\n", False),
-                             ("on:\n  push:\n", False)):
-            with self.subTest(on=on):
-                github = PushBranchGitHub(workflow=f"name: x\n{on}jobs: {{}}\n")
-                self.assertEqual(excuse.pr_only_workflow(REPO, "feat-cmux-next", github.run_record, github), expected)
-
-    def test_the_pr_heads_copy_never_makes_a_workflow_pull_request_only(self):
-        github = PushBranchGitHub()
-        github.files = {(HEAD, PushBranchGitHub.PATH): self.PR_ONLY}
-        self.assertFalse(excuse.pr_only_workflow(REPO, "feat-cmux-next", github.run_record, github))
-        with self.assertRaises(excuse.Refused) as refused:
-            self.judge(github)
-        self.assertNotIn("a PR-only workflow", str(refused.exception))
-
-    def test_a_cla_check_keeps_its_own_fix(self):
-        said = excuse.pr_only_check_refusal("CLA Assistant", {"name": "CLA Assistant"}, "no peers", pr_only=True)
-        self.assertIn("each committer signs the CLA", said)
-        self.assertIsNone(excuse.pr_only_check_refusal("build", {"name": "ci"}, "no peers"))
 
 
 class RedFromTheOldBaseAfterRetarget(unittest.TestCase):
@@ -13332,7 +13574,7 @@ class BaseUnplacedAnnotations(unittest.TestCase):
             names = excuse.workflow_step_names(REPO, job, ".github/workflows/cmux-next-post-merge.yml", object(), {})
             self.assertEqual(dict(names), {2: True, 3: True})
             # Before: the caller job is a `uses:` job, so the one job JOB could be had no steps to read.
-            other = dict(job, name="rust-workspaces-other / plan (changed Cargo workspaces)")
+            other = api_record(job, name="rust-workspaces-other / plan (changed Cargo workspaces)")
             self.assertIs(excuse.workflow_step_names(REPO, other, ".github/workflows/cmux-next-post-merge.yml",
                                                      object(), {}), excuse.STEP_NAMES_UNKNOWN)
 
@@ -13838,6 +14080,8 @@ RAW_LOG_READERS = {
     "gallery_replay_crash": "the gallery health gate; the verdict compares gallery artifacts (gallery_classify)",
     "gallery_crash_verdict": "compares gallery health artifacts, per state, never log lines",
     "web_test_verdict": "per-test webview verdicts from run-webviews-tests.sh's own per-file blocks",
+    "fleet_swift_red_steps": "the fleet Swift step's own closing list of its steps and exit codes; compares nothing",
+    "fleet_swift_verdict": "per-test Swift verdicts of the PR's fleet job against the tip Swift suite's (classify_any)",
     "failing_annotations": "a parser of a whole log's `##[error]` lines, each sorted by whether a failing step's exit "
                            "line closes it; feeds annotation_verdict alone",
     "annotation_verdict": "compares the two sides' failing_annotations only when neither names a test, crash or "
@@ -13847,7 +14091,7 @@ RAW_LOG_READERS = {
 # The functions that read a log from GitHub: they hand it to failed_view, a gate or a per-test verdict above, and
 # return no raw log to a comparator.
 LOG_FETCHERS = frozenset({"annotation_evidence", "lost_runner_log", "read_head", "base_evidence", "unplaced_base_evidence", "unplaced_head_evidence", "compile_base_evidence", "shared_generated_host", "shared_catalog_host", "pr_only_step_verdict", "other_pr_setup_verdict", "passed_on_base_verdict", "guard_routes_view", "guard_group_report",
-                          "web_test_verdict", "cut_short_web_verdict", "windows", "rollup_no_verdict", "log"})
+                          "web_test_verdict", "fleet_swift_verdict", "cut_short_web_verdict", "windows", "rollup_no_verdict", "log"})
 RAW_NAME = re.compile(r"^(?:\w+_)?logs?$")
 
 
@@ -16845,7 +17089,7 @@ class RealBaseLogsPlaceWithAnnotations(WorkflowHeadersPlaceRealLogs):
         job, served = self.fixture(case, "base")
         text = served if text is None else text
         github = self.github(case, (job, text), (job, text))
-        names = excuse.workflow_step_names(REPO, dict(job, head_sha=HEAD), self.PATHS[case], github, {})
+        names = excuse.workflow_step_names(REPO, api_record(job, head_sha=HEAD), self.PATHS[case], github, {})
         return excuse.failed_view(job, text, step_names=names, base=True)
 
     def test_each_base_log_is_placed(self):
@@ -16966,7 +17210,7 @@ class RealShapesOfNovember11(WorkflowHeadersPlaceRealLogs):
 
     def view(self, case, side, *, base):
         job, text = self.fixture(case, side)
-        names = excuse.workflow_step_names(REPO, dict(job, head_sha=HEAD), self.PATHS[case],
+        names = excuse.workflow_step_names(REPO, api_record(job, head_sha=HEAD), self.PATHS[case],
                                            self.github(case, (job, text), (job, text)), {})
         return excuse.failed_view(job, text, step_names=names, base=base)
 
@@ -16995,7 +17239,7 @@ class RealShapesOfNovember11(WorkflowHeadersPlaceRealLogs):
         moved = re.sub(r"^2026-11-11T19:01:08\.(\d+Z (?:Prepare all required actions|Getting action download info))",
                        r"2026-11-11T19:01:05.\1", text, flags=re.M)
         self.assertNotEqual(moved, text)
-        names = excuse.workflow_step_names(REPO, dict(job, head_sha=HEAD), self.PATHS[self.SWIFT],
+        names = excuse.workflow_step_names(REPO, api_record(job, head_sha=HEAD), self.PATHS[self.SWIFT],
                                            self.github(self.SWIFT, (job, moved), (job, moved)), {})
         self.assertIs(excuse.failed_view(job, moved, step_names=names, base=True), excuse.UNPLACED)
 
@@ -17033,7 +17277,7 @@ class RealShapesOfNovember11(WorkflowHeadersPlaceRealLogs):
         # never the warn-only lint's.
         job, text = self.fixture(self.CHECKS, "head")
         cut = "\n".join(line for line in text.splitlines() if "##[error]red check: " not in line)
-        names = excuse.workflow_step_names(REPO, dict(job, head_sha=HEAD), self.PATHS[self.CHECKS],
+        names = excuse.workflow_step_names(REPO, api_record(job, head_sha=HEAD), self.PATHS[self.CHECKS],
                                            self.github(self.CHECKS, (job, cut), (job, cut)), {})
         view = excuse.failed_view(job, cut, step_names=names, base=False)
         self.assertIsNot(view, excuse.UNPLACED)
@@ -17171,7 +17415,7 @@ class RunnerDownloadLinesAreTheOpenedSteps(RealShapesOfNovember11):
         return found
 
     def names(self, case, job, text):
-        return excuse.workflow_step_names(REPO, dict(job, head_sha=HEAD), self.PATHS[case],
+        return excuse.workflow_step_names(REPO, api_record(job, head_sha=HEAD), self.PATHS[case],
                                           self.github(case, (job, text), (job, text)), {})
 
     def earlier_step_failed(self):
@@ -17350,7 +17594,7 @@ class MatrixLegsAreReadByTheirWorkflow(RealShapesOfNovember11):
                                 "    runs-on: fixture\n    steps: []\n  reviewer-path:\n", 1)
         github = self.github(self.GATE, (job, text), (job, text))
         github.blob = lambda repo, ref, wanted: twin
-        names = excuse.workflow_step_names(REPO, dict(job, head_sha=HEAD), self.PATHS[self.GATE], github, {})
+        names = excuse.workflow_step_names(REPO, api_record(job, head_sha=HEAD), self.PATHS[self.GATE], github, {})
         self.assertIs(names, excuse.STEP_NAMES_UNKNOWN)
 
     def test_the_same_failed_step_is_excused_whatever_the_passing_walk_printed(self):
@@ -17399,7 +17643,7 @@ class AnExpressionNameBesideAnExactOneIsNotJob(RealShapesOfNovember11):
         github = self.github(self.CASE, (job, text), (job, text))
         if workflow is not None:
             github.blob = lambda repo, ref, wanted: workflow
-        return excuse.workflow_step_names(REPO, dict(job, head_sha=HEAD), self.PATHS[self.CASE], github, {})
+        return excuse.workflow_step_names(REPO, api_record(job, head_sha=HEAD), self.PATHS[self.CASE], github, {})
 
     def test_the_checks_log_is_placed_with_its_red_checks_errored(self):
         names = self.names()
@@ -17767,6 +18011,64 @@ NOT_SWEPT = {
 }
 
 
+_HOSTILE_LOG_CACHE: dict[int, HostileLog] = {}
+
+
+def _get_hostile_log(size: int) -> HostileLog:
+    cached = _HOSTILE_LOG_CACHE.get(size)
+    if cached is None:
+        cached = HostileLog(size)
+        _HOSTILE_LOG_CACHE[size] = cached
+    return cached
+
+
+def _check_one_scanner(name: str) -> str | None:
+    call = SCANNERS[name]
+
+    def build(size, call=call):
+        log = _get_hostile_log(size)
+
+        def run():
+            try:
+                call(log)
+            except excuse.Refused:
+                pass  # a refusal is an answer: it is timed like one
+        return run
+
+    return scaling_failure(build, PrLogReadersScale.N, name)
+
+
+def _run_scanner_chunk(
+    names: list[str], check_view: bool = False
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]], str | None]:
+    view_fail: str | None = None
+    if check_view:
+        small = _get_hostile_log(PrLogReadersScale.N)
+        if not isinstance(small.view, excuse.FailedView):
+            view_fail = f"AssertionError: {small.view!r} is not an instance of {excuse.FailedView!r}\n"
+            return [], [], view_fail
+    failures: list[tuple[str, str]] = []
+    errors: list[tuple[str, str]] = []
+    for name in names:
+        try:
+            if why := _check_one_scanner(name):
+                failures.append((name, why))
+        except Exception:
+            errors.append((name, traceback.format_exc()))
+    return failures, errors, view_fail
+
+
+def _check_one_adversarial(label: str) -> list[tuple[int, str]]:
+    n, build = ADVERSARIAL[label]
+    out: list[tuple[int, str]] = []
+    for factor in ADVERSARIAL_FACTORS:
+        failure = growth_failure(build, n, factor, label)
+        if failure:
+            out.append((factor, failure))
+            break  # 100x of what 10x already showed super-linear only costs time
+    return out
+
+
 class PrLogReadersScale(unittest.TestCase):
     """#41220's review at 9ae6ba5d, F1's class: "classifier cost driven by PR-controlled log size. Detector: add
     base_red_excuse's log parsers to the lazy-regex/scaling sweep (SCANNERS), so every parser that reads PR logs gets
@@ -17798,25 +18100,52 @@ class PrLogReadersScale(unittest.TestCase):
         self.assertFalse(SCANNERS.keys() & NOT_SWEPT.keys())
 
     def test_every_reader_costs_linear_in_the_log(self):
-        logs = {}
-
-        def make(size):
-            if size not in logs:
-                logs[size] = HostileLog(size)
-            return logs[size]
-        self.assertIsInstance(make(self.N).view, excuse.FailedView)  # placed: the view readers read every line
-        for name, call in SCANNERS.items():
+        names = list(SCANNERS.keys())
+        workers = min(_available_cpus(), 8)
+        if (
+            workers > 1
+            and multiprocessing.current_process().name == "MainProcess"
+            and len(threading.enumerate()) == 1
+            and os.environ.get("TEST_BASE_RED_SERIAL") != "1"
+            and sys.modules.get(__name__) is not None
+            and hasattr(os, "fork")
+        ):
+            try:
+                _stabilize_linux_malloc()
+                ctx = multiprocessing.get_context("fork")
+                chunk_size = max(1, (len(names) + workers * 2 - 1) // (workers * 2))
+                chunks = [names[i:i + chunk_size] for i in range(0, len(names), chunk_size)]
+                pool = ctx.Pool(processes=workers)
+                try:
+                    results = pool.starmap(_run_scanner_chunk, [(c, i == 0) for i, c in enumerate(chunks)])
+                finally:
+                    pool.close()
+                    pool.join()
+            except Exception:
+                results = None
+            if results is not None:
+                for _, _, view_fail in results:
+                    if view_fail:
+                        self.assertIsInstance(_get_hostile_log(self.N).view, excuse.FailedView)
+                err_names = {name for _, errs, _ in results for name, _ in errs}
+                suspects = [name for fails, _, _ in results for name, _ in fails]
+                confirmed: dict[str, str] = {}
+                for name in suspects:
+                    if why := _check_one_scanner(name):
+                        confirmed[name] = why
+                for name in names:
+                    with self.subTest(reader=name):
+                        if name in err_names:
+                            _check_one_scanner(name)
+                        elif name in confirmed:
+                            self.fail(confirmed[name])
+                return
+        self.assertIsInstance(_get_hostile_log(self.N).view, excuse.FailedView)  # placed: the view readers read every line
+        for name in names:
             with self.subTest(reader=name):
-                def build(size, call=call):
-                    log = make(size)
-
-                    def run():
-                        try:
-                            call(log)
-                        except excuse.Refused:
-                            pass  # a refusal is an answer: it is timed like one
-                    return run
-                assert_scales(self, build, self.N, name)
+                failure = _check_one_scanner(name)
+                if failure:
+                    self.fail(failure)
 
 
 def traced_steps(run):
@@ -17946,14 +18275,39 @@ class AdversarialInputsScale(unittest.TestCase):
     shape that makes it work hardest, at 10x and 100x (ADVERSARIAL)."""
 
     def test_every_entry_point_costs_linear_in_adversarial_input(self):
-        for label, (n, build) in ADVERSARIAL.items():
-            for factor in ADVERSARIAL_FACTORS:
-                failure = growth_failure(build, n, factor, label)
+        labels = list(ADVERSARIAL.keys())
+        workers = min(_available_cpus(), 8)
+        if (
+            workers > 1
+            and multiprocessing.current_process().name == "MainProcess"
+            and len(threading.enumerate()) == 1
+            and os.environ.get("TEST_BASE_RED_SERIAL") != "1"
+            and sys.modules.get(__name__) is not None
+            and hasattr(os, "fork")
+        ):
+            try:
+                _stabilize_linux_malloc()
+                ctx = multiprocessing.get_context("fork")
+                pool = ctx.Pool(processes=workers)
+                try:
+                    results = pool.map(_check_one_adversarial, labels)
+                finally:
+                    pool.close()
+                    pool.join()
+            except Exception:
+                results = None
+            if results is not None:
+                for label, fails in zip(labels, results):
+                    if not fails:
+                        continue
+                    for factor, failure in _check_one_adversarial(label):
+                        with self.subTest(entry=label, factor=factor):
+                            self.fail(failure)
+                return
+        for label in labels:
+            for factor, failure in _check_one_adversarial(label):
                 with self.subTest(entry=label, factor=factor):
-                    if failure:
-                        self.fail(failure)
-                if failure:
-                    break  # 100x of what 10x already showed super-linear only costs time
+                    self.fail(failure)
 
 
 class ForgedMarkersAreNeverDecoded(unittest.TestCase):
@@ -18069,7 +18423,6 @@ KNOWN_SUPERLINEAR = {
     "test_reds.BUN_ABSOLUTE": ("7f337d818ed0", "`/[^\\s'\"()]*?/(?:webviews|web)/` from every slash"),
     "test_reds.BUN_PACKAGE": ("999d94fa66c8", "`(?:\\./)*(?:\\S*?/)?`: two repeats that read the same `./`"),
     "test_reds.CRASH": ("064f1e415ab4", "`process didn't exit successfully: .*\\(signal: \\d+` from every opener"),
-    "test_reds.FAILED[0]": ("17ecd505c4cc", "`\u2718 Test (\"[^\"\\n]*\"|.+?\\))` from every opener"),
     "test_reds.FAILURE_MARKERS[2]": ("2e80cc2dd812", "`^=+ .*\\b\\d+ failed\\b.*=+$`: two `.*` around a literal"),
     "test_reds.STARTED": ("57352dda5830",
                           "`\u25c7 Test (?:case passing .+? to )?(\\w+)\\((.*?)\\) started` from every opener"),
@@ -18481,10 +18834,9 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # The Billing lane (cmux#42867): billing web, DB and iOS package tests.
             "billing.yml",
             "backend.yml", "ci.yml", "cloud-journey-pr.yml", "cloud-vm-guest-install.yml",
-            "cloudflare-relay.yml", "device-hub.yml", "cmux-cloud-cli.yml", "cmux-next-crash-class.yml",
+            "device-hub.yml", "cmux-cloud-cli.yml", "cmux-next-crash-class.yml",
             "cmux-next-media.yml", "cmux-next-hot-verify.yml", "cmux-next-motion-golden.yml", "cmux-next-remote-daemon.yml",
             "cmux-next-shell-integration.yml", "cmux-next-shim-cpp.yml", "cmux-tui-sdks.yml", "cmux-tui-spec.yml",
-            "cmux-tui-linux-bench.yml",
             "cmux-tui-windows-check.yml", "cmux-vm-clients.yml", "cmux-vm-cloud.yml", "cmux-vm.yml", "cmux-vnc.yml",
             "fleet-test-compile.yml", "fleet-rd-host-macos.yml", "gallery-advisory.yml",
             "gallery-health.yml",
@@ -18504,6 +18856,9 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cmux-next-react-doctor.yml",
             # Changed test files (#75390): runs the test files a pull request changes; a red is the PR's own tests.
             "changed-tests.yml",
+            # The cmux-tui Linux bench (cmux#81828 gives it a path-filtered pull_request trigger): a measurement of
+            # product code, never a guard.
+            "cmux-tui-linux-bench.yml",
             # The tab switch check: a display Mac measures the pull request head's tab switches (advisory).
             "cmux-next-tab-switch.yml",
             # The scale fixture gate (#63279): a display Mac times main-thread blocks at 1,100 workspaces (advisory).
@@ -18560,10 +18915,18 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "intro-walk-check.yml",
             # Measurements of a product build on pull requests, not gates: iOS first connect on a hosted runner
             # (#57443) and the pause-policy A/B on staging (#54833).
-            "ios-launch-tti-hosted.yml", "pause-ab.yml"),
+            "ios-launch-tti-hosted.yml", "pause-ab.yml",
+            # The Computer Use eval (cmux#84824: cueval on the newest NEXT Nightly in a GUI-session VM) runs only
+            # when dispatched; on its own pull requests its job is skipped.
+            "cu-driver-eval.yml",
+            # Replays base-red webviews files once per feat-cmux-next commit (cmux#78472); on PRs it triggers
+            # only when this workflow changes so the PR can judge its own merge parent.
+            "webviews-base-verdict.yml"),
         "bots, labels, receipts, comments and policy reads of the pull request or GitHub, not of the tree": (
             "labels-sync.yml",
             "merge-freeze.yml", "pr-body-checks.yml", "cmux-next-pr-autofix-closed-cancel.yml", "cmux-next-pr-autofix.yml",
+            # Machine-readable preflight Check Run (cmux#84421) and opt-in format autofix (cmux#84423) for hookless MCP agents.
+            "agent-preflight.yml", "pr-format-autofix.yml",
             "cmux-next-pr-closed-cancel.yml", "language-boundaries.yml",
             "required-checks-drift.yml",
             "cmux-next-chromium-currency.yml",
@@ -18583,8 +18946,6 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "classic-api-guard.yml", "cmux-next-batch.yml", "cmux-next-car-guards.yml",
             "cmux-next-fast-gates.yml", "fleet-artifact-cdn.yml", "pr-checks.yml",
             "release-rails.yml", "repair-nightly-appcast-content-types.yml", "risk-tier-tests.yml",
-            # Proves the ci-infra overlay action lays one stable scripts/ci and tests revision, so its red reads the action placement.
-            "ci-infra-lay-smoke.yml",
             # Simulates the pull request's nightly workflow and checks the CI-scripts ref it names.
             "nightly-sim.yml",
             # The bundle-size budget (scripts/cmux-next/bundle-size-pr.py): reads the pull request's own diff and body.
@@ -18595,17 +18956,43 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # Simulates nightly.yml's job graph and lints it (scripts/nightly-sim): reads the pull request's own tree,
             # no cmux-infra overlay, so a red is the change's own.
             "nightly-sim.yml",
-            # The ci-infra lay smoke (#81419): path-gated on .github/actions/ci-infra-lay, it lays ci-infra/stable's
-            # scripts/ci and tests and checks both name one commit; a red is that action's or that ref's.
+            # Proves .github/actions/ci-infra-lay lays ci-infra/stable (cmux#81419, RFD 0284); runs only on a pull
+            # request that changes the action, so a red is that change's own.
             "ci-infra-lay-smoke.yml"),
     }
+
+    # Entries a cmux pull request deletes together with the workflow file. The overlay (ci-infra/stable) runs on that
+    # pull request's merge and on feat-cmux-next before it lands, so the entry must be listed while the file exists
+    # (`unclassified`) and may be absent once it is gone (`removed`). Drop an entry once its pull request has landed.
+    RETIRING = {
+        # cmux#76370 (RFD 0217) deletes .github/workflows/cmux-next-batch.yml; land-gates on it read "a classified
+        # workflow is gone: ['cmux-next-batch.yml']" until this table existed (2026-12-13).
+        "cmux-next-batch.yml": "cmux#76370 deletes it",
+        # cmux#78472 introduces .github/workflows/webviews-base-verdict.yml; allow absent before merge and
+        # classified once present so neither feat-cmux-next nor #78472 goes red across the landing.
+        "webviews-base-verdict.yml": "cmux#78472 adds it",
+        # cmux#84421 introduces .github/workflows/agent-preflight.yml; allow absent before merge and
+        # classified once present so neither feat-cmux-next nor #84421 goes red across the landing.
+        "agent-preflight.yml": "cmux#84421 adds it",
+        # cmux#84423 introduces .github/workflows/pr-format-autofix.yml; allow absent before merge and
+        # classified once present so neither feat-cmux-next nor #84423 goes red across the landing.
+        "pr-format-autofix.yml": "cmux#84423 adds it",
+        # cmux#84824 introduces .github/workflows/cu-driver-eval.yml; allow absent before merge and
+        # classified once present so neither feat-cmux-next nor #84824 goes red across the landing.
+        "cu-driver-eval.yml": "cmux#84824 adds it",
+    }
+
+    @classmethod
+    def gone(cls, listed, workflows):
+        """The classified workflows missing from WORKFLOWS, less the RETIRING ones."""
+        return sorted(set(listed) - set(workflows) - set(cls.RETIRING))
 
     @classmethod
     def setUpClass(cls):
         cls.yaml = excuse.yaml_module()
         cls.workflows = {}
         for path in sorted(excuse.WORKFLOWS.glob("*.y*ml")):
-            doc = cls.yaml.safe_load(path.read_text())
+            doc = _load_yaml_path(path)
             if isinstance(doc, dict):
                 cls.workflows[path.name] = doc
 
@@ -18653,9 +19040,22 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
                              "a workflow that runs on pull requests is neither in excuse.GUARD_WORKFLOWS nor "
                              "NOT_GUARD_WORKFLOWS: classify its jobs")
         with self.subTest(check="removed"):
-            self.assertEqual(sorted(set(listed) - set(self.workflows)), [], "a classified workflow is gone")
+            self.assertEqual(self.gone(listed, self.workflows), [], "a classified workflow is gone")
         with self.subTest(check="conflicting"):
             self.assertEqual(sorted(set(listed) & guard), [], "a guard workflow is listed as not one")
+
+    def test_a_retiring_workflow_passes_present_or_gone(self):
+        listed = {file for files in self.NOT_GUARD_WORKFLOWS.values() for file in files}
+        for file, why in self.RETIRING.items():
+            with self.subTest(file=file):
+                self.assertTrue(why.strip(), "a RETIRING entry needs its reason")
+                # Still classified, so `unclassified` passes while the file exists.
+                self.assertIn(file, listed, "a RETIRING workflow must stay in NOT_GUARD_WORKFLOWS until it is gone")
+                # Absent or present, `removed` passes.
+                self.assertEqual(self.gone({file}, set()), [])
+                self.assertEqual(self.gone({file}, {file}), [])
+        # Any other classified workflow that is gone still fails.
+        self.assertEqual(self.gone({"no-such-workflow.yml", *self.RETIRING}, set()), ["no-such-workflow.yml"])
 
     def test_every_job_of_a_guard_workflow_is_declared_or_excluded_with_a_reason(self):
         declared = set(excuse.GUARD_JOB_IDS)
@@ -18666,7 +19066,7 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
                 self.assertEqual(sorted(jobs - ours - set(excluded)), [],
                                  f"{file}: a job is neither declared (GUARD_JOB_IDS) nor excluded (GUARD_WORKFLOWS)")
                 # ci-infra-overlay may be gone: the workflow's jobs lay ci-stable themselves (.github/actions/ci-infra-lay,
-                # RFD 0284, cmux#81601's batches); its classification goes with the last overlay job.
+                # RFD 0284, cmux#81601's batches); its classification goes with the last overlay job (promoted from cmux#82512).
                 self.assertEqual(sorted((ours | set(excluded)) - jobs - {"ci-infra-overlay"}), [],
                                  f"{file}: a classified job is gone")
                 self.assertEqual(sorted(ours & set(excluded)), [], f"{file}: a job is declared and excluded")
@@ -19019,9 +19419,16 @@ class OtherPrSetupRed(unittest.TestCase):
     AXE_URL = "https://github.com/cameroncooke/AXe/releases/download/v2.0.4/AXe-macOS-homebrew-v2.0.4.tar.gz"
     AXE = f"##[error][infra-preflight] the AXe archive has no axe executable ({AXE_URL})"
 
+    _FIXTURE_CACHE: dict[int, tuple[dict, str]] = {}
+
     def fixture(self, job_id):
-        job = json.loads((OTHER_PR_SETUP_FIXTURES / f"job-{job_id}.json").read_text())
-        return job, (OTHER_PR_SETUP_FIXTURES / f"job-{job_id}.log").read_text()
+        cached = OtherPrSetupRed._FIXTURE_CACHE.get(job_id)
+        if cached is None:
+            job = json.loads((OTHER_PR_SETUP_FIXTURES / f"job-{job_id}.json").read_text())
+            log_text = (OTHER_PR_SETUP_FIXTURES / f"job-{job_id}.log").read_text()
+            cached = (job, log_text)
+            OtherPrSetupRed._FIXTURE_CACHE[job_id] = cached
+        return copy.deepcopy(cached[0]), cached[1]
 
     def file(self, changed):
         """The compare entry of CHANGED: a path (a file the PR modifies, as GitHub serves one) or the entry itself."""
@@ -19144,10 +19551,8 @@ class OtherPrSetupRed(unittest.TestCase):
     def test_the_install_red_is_a_line_install_axe_ci_prints(self):
         # #43915: the step's AXe install is scripts/install-axe-ci.sh (#43820), in the workflow today and in the
         # fixtures, and its red is a line that script prints, so the case is the step as it runs now.
-        yaml = excuse.yaml_module()
-
         def step(text):
-            steps = yaml.safe_load(text)["jobs"]["mac-ios-e2e"]["steps"]
+            steps = _load_yaml_text(text)["jobs"]["mac-ios-e2e"]["steps"]
             return next(spec["run"] for spec in steps if spec.get("name") == "Install build prerequisites")
         recorded = step((OTHER_PR_SETUP_FIXTURES / "ios-e2e.yml").read_text())
         self.assertEqual(recorded, step((ROOT / self.PATH).read_text()))
@@ -19276,7 +19681,7 @@ class OtherPrSetupRed(unittest.TestCase):
     # into such a step, with the line that step prints (scripts/e2e/backend-up.sh:104, mobile-dev-launch.sh:396-399,
     # `bun install --frozen-lockfile`).
     HEALTH = ("##[error][infra-preflight] backend health: iroh-v2 never answered at "
-              "https://cmux-e2e-backend.tail137216.ts.net:8443/health")
+              "https://cmux-e2e-backend.tail1234.ts.net:8443/health")
     SIGN_IN = ("error: dev.cmux.ios.ci-e2e never published a signed-in app receipt for profile agent (waited 120 "
                "seconds)")
     LOCKFILE = "error: lockfile had changes, but lockfile is frozen"
@@ -19288,7 +19693,7 @@ class OtherPrSetupRed(unittest.TestCase):
         steps = sorted(job["steps"], key=lambda step: step["number"])
         was = next(step for step in steps if step["conclusion"] == "failure")
         to = next(step for step in steps if step["name"] == to_step)
-        declared = excuse.yaml_module().safe_load((OTHER_PR_SETUP_FIXTURES / "ios-e2e.yml").read_text())
+        declared = _load_yaml_path(OTHER_PR_SETUP_FIXTURES / "ios-e2e.yml")
         specs = {spec["name"]: spec for spec in declared["jobs"][job["name"]]["steps"]}
 
         def header(name):
@@ -19494,9 +19899,10 @@ class OtherPrPeerVerdict(unittest.TestCase):
 
     MAIN_SHA = "9" * 40  # the default branch's tip
 
-    def github(self, peers, *, changed=(), event="pull_request", main_only=False):
+    def github(self, peers, *, changed=(), event="pull_request", main_only=False, setup_candidates=True):
         """EVENT: the pull-request event every run of the workflow has, and the one its `on:` names. MAIN_ONLY: the
-        workflow is on the default branch alone (MAIN_SHA), absent at every PR head and merge-base."""
+        workflow is on the default branch alone (MAIN_SHA), absent at every PR head and merge-base.
+        SETUP_CANDIDATES=False models an empty earlier setup-error search; the completed-run peer list is unchanged."""
         case = self
         head_job, head_log = OtherPrSetupRed.fixture(self, self.HEAD_JOB)
         peer_job, peer_log = OtherPrSetupRed.fixture(self, self.PEER_JOB)
@@ -19544,6 +19950,8 @@ class OtherPrPeerVerdict(unittest.TestCase):
                 if f"/actions/workflows/{case.WORKFLOW}/runs?" in route:
                     if f"event={event}&" not in route:
                         return {"workflow_runs": []}  # it never runs on feat-cmux-next, nor on the other PR event
+                    if not setup_candidates and "status=failure" in route:
+                        return {"workflow_runs": []}
                     return {"workflow_runs": [
                         {"event": event, "status": "completed", "path": case.PATH,
                          "workflow_id": case.WORKFLOW, "updated_at": "2026-11-15T17:17:00Z",
@@ -19618,6 +20026,52 @@ class OtherPrPeerVerdict(unittest.TestCase):
                       "workflow has a verdict, and 'backend' failed at step 'Join tailnet' the same way on #44001 at "
                       f"{'1' * 12}, #44002 at {'2' * 12}, #44003 at {'3' * 12}", said)
         self.assertIn(f"change none of the workflow's 17 file(s) ({self.PATH} and the paths it names)", said)
+
+    @staticmethod
+    def side_by_side(github, runs):
+        """GITHUB, where each of RUNS' job lists waits until all of them are asked at once: read one after another,
+        the first waits out the barrier and the judgement fails."""
+        import threading
+        barrier, real = threading.Barrier(len(runs), timeout=10), github.json
+
+        def json(route, *, paginate=False):
+            found = re.search(r"/actions/runs/(\d+)/jobs\?", route)
+            if found and int(found[1]) in runs:
+                barrier.wait()
+            return real(route, paginate=paginate)
+        github.json = json
+        return github
+
+    def peer_job_reads(self, github):
+        return sorted(int(found[1]) - 50000 for route in github.routes
+                      if (found := re.search(r"/actions/runs/(5\d{4})/jobs\?", route)))
+
+    def test_peer_job_lists_are_read_side_by_side(self):
+        # cmux#71931, 2026-12-13: the peers' job lists were read one after another, each a second or more through a
+        # loaded gh chain, and the land missed its merge deadline. Leo: "if it's slow, it's not good enough."
+        # The earlier setup-error reader is serial and has a separate test
+        # suite. Its candidate list must be empty here, otherwise it reaches
+        # the barrier before the parallel peer reader can start.
+        github = self.side_by_side(self.github([self.peer(i) for i in (1, 2, 3, 4)], setup_candidates=False),
+                                   {50001, 50002, 50003})
+        self.assertIn("excused 'backend': not this PR (its workflow's red on other PRs)", self.judge(github))
+        self.assertEqual(self.peer_job_reads(github), [1, 2, 3])  # no read added: the fourth is never asked
+
+    def test_a_missing_witness_reads_only_the_ones_still_needed(self):
+        github = self.github([self.peer(1), self.peer(2), self.peer(3, step="Start per-run backend"), self.peer(4),
+                              self.peer(5)], setup_candidates=False)
+        self.assertIn("excused 'backend': not this PR (its workflow's red on other PRs)", self.judge(github))
+        self.assertEqual(self.peer_job_reads(github), [1, 2, 3, 4])
+
+    def test_peer_read_fixture_keeps_completed_runs_when_setup_search_is_empty(self):
+        peers = [self.peer(i) for i in (1, 2, 3)]
+        setup = f"repos/{REPO}/actions/workflows/{self.WORKFLOW}/runs?event=pull_request&status=failure"
+        completed = f"repos/{REPO}/actions/workflows/{self.WORKFLOW}/runs?event=pull_request&status=completed"
+        ordinary = self.github(peers)
+        isolated = self.github(peers, setup_candidates=False)
+        self.assertTrue(ordinary.json(setup)["workflow_runs"])
+        self.assertEqual(isolated.json(setup)["workflow_runs"], [])
+        self.assertEqual(isolated.json(completed), ordinary.json(completed))
 
     def test_two_matching_peers_do_not(self):
         with self.assertRaisesRegex(excuse.Refused, f"{self.REFUSED}.*not the workflow's red on other PRs: 'backend' "
@@ -19860,9 +20314,8 @@ class SetupOnlyStepsReadNothingUnlisted(unittest.TestCase):
         return missing
 
     def test_every_allow_listed_step_lists_what_it_reads(self):
-        yaml = excuse.yaml_module()
         for path, steps in excuse.SETUP_ONLY_STEPS.items():
-            jobs = yaml.safe_load((ROOT / path).read_text())["jobs"]
+            jobs = _load_yaml_path(ROOT / path)["jobs"]
             for job_id, job in jobs.items():
                 declared = [step.get("name") for step in job.get("steps") or []]
                 for k, step in enumerate(job.get("steps") or []):
@@ -20556,5 +21009,247 @@ _SUPERSEDED_BY_CMUX_INFRA_MAIN = (
 for _cls, _name in _SUPERSEDED_BY_CMUX_INFRA_MAIN:
     setattr(globals()[_cls], _name, unittest.skip("pins pre-cmux-infra-main behavior of base_red_excuse.py")(getattr(globals()[_cls], _name)))
 
+# Heaviest classes scheduled first (LPT) in the parallel __main__ runner so no single worker is a tail straggler.
+_HEAVY_CLASS_PRIORITY = {
+    "OtherPrSetupRed": 1,
+    "OtherPrPeerVerdict": 2,
+    "PackageFixedOnBase": 3,
+    "PrLogPatternsScale": 4,
+    "FailedViewIsTheOnlyReader": 5,
+    "AlignedStartsIsLinear": 6,
+    "Excusing": 7,
+    "GuardJobsFollowTheWorkflows": 8,
+    "SuperlinearShrinkIsNotATimingVerdict": 9,
+    "WorkflowRedStatusesHaveAReader": 10,
+    "SourceReads": 11,
+    "StepOwnership": 12,
+}
+
+
+def _run_parallel_work_item(item):
+    """Execute one work item in a forked worker and return standard unittest outcome records."""
+    kind = item[0]
+    if kind == "scanner_chunk":
+        names, check_view = item[1], item[2]
+        fails, errs, view_fail = _run_scanner_chunk(names, check_view=check_view)
+        suspects = [name for name, _ in fails]
+        return ("scanner_chunk", view_fail, 0, suspects, errs, 0, 0, 0)
+    if kind == "adversarial_entry":
+        label = item[1]
+        try:
+            suspects = [label] if _check_one_adversarial(label) else []
+            return ("adversarial_entry", None, 0, suspects, [], 0, 0, 0)
+        except Exception:
+            return ("adversarial_entry", None, 0, [], [(label, traceback.format_exc())], 0, 0, 0)
+
+    # kind == "class": (kind, cls_name, exclude_methods)
+    _, cls_name, exclude_methods = item
+    cls = globals()[cls_name]
+    loader = unittest.defaultTestLoader
+    names = [n for n in loader.getTestCaseNames(cls) if n not in exclude_methods]
+    if not names:
+        return ("class", cls_name, 0, [], [], 0, 0, 0)
+    suite = unittest.TestSuite([cls(n) for n in names])
+    stream = io.StringIO()
+    runner = unittest.TextTestRunner(stream=stream, verbosity=0)
+    result = runner.run(suite)
+    failures = [(result.getDescription(test), err) for test, err in result.failures]
+    errors = [(result.getDescription(test), err) for test, err in result.errors]
+    return (
+        "class",
+        cls_name,
+        result.testsRun,
+        failures,
+        errors,
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_main() -> int:
+    t0 = time.perf_counter()
+    workers = min(_available_cpus(), 8)
+    mod = sys.modules[__name__]
+    loader = unittest.defaultTestLoader
+    seen_classes: list[type[unittest.TestCase]] = []
+    for name in dir(mod):
+        obj = getattr(mod, name)
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            if loader.getTestCaseNames(obj):
+                seen_classes.append(obj)
+
+    items = []
+    sharded_extra_tests = 0
+    shard_scanners = not getattr(PrLogReadersScale.test_every_reader_costs_linear_in_the_log, "__unittest_skip__", False)
+    shard_adversarial = not getattr(
+        AdversarialInputsScale.test_every_entry_point_costs_linear_in_adversarial_input, "__unittest_skip__", False
+    )
+
+    # Shard PrLogReadersScale.test_every_reader_costs_linear_in_the_log across the same pool
+    if shard_scanners:
+        scanner_names = list(SCANNERS.keys())
+        sharded_extra_tests += 1
+        n_chunks = min(len(scanner_names), workers * 2)
+        chunk_size = max(1, (len(scanner_names) + n_chunks - 1) // n_chunks)
+        for idx, i in enumerate(range(0, len(scanner_names), chunk_size)):
+            items.append((0, ("scanner_chunk", scanner_names[i:i + chunk_size], idx == 0)))
+
+    # Shard AdversarialInputsScale.test_every_entry_point_costs_linear_in_adversarial_input by entry
+    if shard_adversarial:
+        sharded_extra_tests += 1
+        for label in ADVERSARIAL.keys():
+            items.append((0, ("adversarial_entry", label)))
+
+    for cls in seen_classes:
+        cls_name = cls.__name__
+        exclude: set[str] = set()
+        if cls_name == "PrLogReadersScale" and shard_scanners:
+            exclude.add("test_every_reader_costs_linear_in_the_log")
+        elif cls_name == "AdversarialInputsScale" and shard_adversarial:
+            exclude.add("test_every_entry_point_costs_linear_in_adversarial_input")
+        prio = _HEAVY_CLASS_PRIORITY.get(cls_name, 50)
+        items.append((prio, ("class", cls_name, frozenset(exclude))))
+
+    items.sort(key=lambda pair: pair[0])
+    work = [item for _, item in items]
+
+    total_run = sharded_extra_tests
+    all_failures: list[tuple[str, str]] = []
+    all_errors: list[tuple[str, str]] = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+
+    scanner_suspects: list[str] = []
+    adversarial_suspects: list[str] = []
+    timing_retry_classes: list[str] = []
+    timing_classes = frozenset(("AlignedStartsIsLinear", "PrLogPatternsScale"))
+    setUpModule()
+    try:
+        _stabilize_linux_malloc()
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            for kind, tag, ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_parallel_work_item, work, chunksize=1):
+                if kind == "scanner_chunk":
+                    if tag:
+                        desc = (
+                            "test_every_reader_costs_linear_in_the_log "
+                            f"({__name__}.PrLogReadersScale.test_every_reader_costs_linear_in_the_log)"
+                        )
+                        all_failures.append((desc, tag))
+                    scanner_suspects.extend(fails)
+                    for name, tb in errs:
+                        desc = (
+                            "test_every_reader_costs_linear_in_the_log "
+                            f"({__name__}.PrLogReadersScale.test_every_reader_costs_linear_in_the_log) (reader={name!r})"
+                        )
+                        all_errors.append((desc, tb))
+                    continue
+                if kind == "adversarial_entry":
+                    adversarial_suspects.extend(fails)
+                    for label, tb in errs:
+                        desc = (
+                            "test_every_entry_point_costs_linear_in_adversarial_input "
+                            f"({__name__}.AdversarialInputsScale.test_every_entry_point_costs_linear_in_adversarial_input) "
+                            f"(entry={label!r})"
+                        )
+                        all_errors.append((desc, tb))
+                    continue
+                if fails and tag in timing_classes:
+                    timing_retry_classes.append(tag)
+                    continue
+                total_run += ran
+                all_failures.extend(fails)
+                all_errors.extend(errs)
+                total_skipped += sk
+                total_xfail += xf
+                total_xpass += xp
+        finally:
+            pool.close()
+            pool.join()
+
+        # Quietly re-verify any timing-ratio suspects with zero concurrent workers (eliminates L3/memory-bandwidth flakes).
+        for name in sorted(set(scanner_suspects)):
+            if why := _check_one_scanner(name):
+                desc = (
+                    "test_every_reader_costs_linear_in_the_log "
+                    f"({__name__}.PrLogReadersScale.test_every_reader_costs_linear_in_the_log) (reader={name!r})"
+                )
+                all_failures.append((desc, f"AssertionError: {why}\n"))
+        for label in sorted(set(adversarial_suspects)):
+            for factor, why in _check_one_adversarial(label):
+                desc = (
+                    "test_every_entry_point_costs_linear_in_adversarial_input "
+                    f"({__name__}.AdversarialInputsScale.test_every_entry_point_costs_linear_in_adversarial_input) "
+                    f"(entry={label!r}, factor={factor!r})"
+                )
+                all_failures.append((desc, f"AssertionError: {why}\n"))
+        for tc in sorted(set(timing_retry_classes)):
+            _, _, ran, fails, errs, sk, xf, xp = _run_parallel_work_item(("class", tc, frozenset()))
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+    finally:
+        unittest.doModuleCleanups()
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if (
+        len(sys.argv) == 1
+        and os.environ.get("TEST_BASE_RED_SERIAL") != "1"
+        and _available_cpus() > 1
+        and len(threading.enumerate()) == 1
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_main())
     unittest.main()

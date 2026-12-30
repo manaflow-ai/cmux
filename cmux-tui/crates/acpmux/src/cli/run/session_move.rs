@@ -91,6 +91,8 @@ mod outcome;
 use outcome::Outcome;
 #[path = "session_move_receipt.rs"]
 mod receipt;
+#[cfg(test)]
+use folder::apply_carry;
 use folder::prepare;
 #[path = "session_move_lane.rs"]
 mod lane;
@@ -1012,27 +1014,6 @@ fn push_branch_on(ssh: &str, top: &Path, dest: &str, lane: Option<&str>) -> Resu
         bail!("pushing {branch} to origin on {ssh} failed (it may have moved on there): {why}");
     }
     Ok(head)
-}
-
-/// Applies `carry` in the chat's new folder `there` on the ssh host `host` (this machine when
-/// empty), through [`carry::APPLY_SCRIPT`].
-fn apply_carry(host: &str, there: &str, carry: &Carry) -> Result<()> {
-    let input = carry::apply_input(there, carry)?;
-    let out = if host.is_empty() {
-        run_here(carry::APPLY_SCRIPT, &input)?
-    } else {
-        crate::hosts::Remote::exec(
-            &crate::hosts::SshRemote(host),
-            carry::APPLY_SCRIPT,
-            Some(&input),
-        )?
-    };
-    if !out.ok {
-        let host = if host.is_empty() { "this machine" } else { host };
-        let last = out.stderr.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("").trim();
-        bail!("its uncommitted changes did not apply in {there} on {host}: {last}");
-    }
-    Ok(())
 }
 
 /// The fixed script that bundles a checkout with no `origin` on the machine it is on: its top

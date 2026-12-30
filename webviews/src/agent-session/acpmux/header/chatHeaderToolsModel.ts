@@ -29,8 +29,16 @@ export type ChatMenuItem =
     };
 
 /// The menu's groups in order, the empty ones dropped, with a separator between each two.
-export const menuGroups = (...groups: ChatMenuItem[][]): ChatMenuItem[] =>
-  groups.filter((group) => group.length > 0).flatMap((group, index) => (index ? ["separator", ...group] : group));
+export const menuGroups = (...groups: ChatMenuItem[][]): ChatMenuItem[] => {
+  const out: ChatMenuItem[] = [];
+  for (let i = 0; i < groups.length; i += 1) {
+    const group = groups[i]!;
+    if (group.length === 0) continue;
+    if (out.length > 0) out.push("separator");
+    for (let j = 0; j < group.length; j += 1) out.push(group[j]!);
+  }
+  return out;
+};
 
 /// A submenu row: its label, and the keycap of `shortcutAction` when it has one. A row with `checked`
 /// is one of a choice (the rows next to it with `checked` too), drawn with a check on the picked one;
@@ -63,11 +71,13 @@ export function menuItemForShortcut(
   items: readonly (ChatMenuItem | ChatMenuChild)[],
   key: string,
 ): ShortcutMenuItem | undefined {
-  const normalized = key.length === 1 ? key.toUpperCase() : "";
-  if (!normalized) return undefined;
-  return items.find(
-    (item): item is ShortcutMenuItem => item !== "separator" && item.accelerator?.toUpperCase() === normalized,
-  );
+  if (key.length !== 1) return undefined;
+  const normalized = key.toUpperCase();
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (item !== "separator" && item.accelerator?.toUpperCase() === normalized) return item;
+  }
+  return undefined;
 }
 
 /** A popup may outlive the selected chat until React commits the new view. Its callbacks must
@@ -79,15 +89,19 @@ export function guardedChatMenu(items: ChatMenuItem[], current: () => boolean): 
     (event?: E) => {
       if (current()) run(event);
     };
-  return items.map((item) =>
-    item === "separator"
-      ? item
-      : {
-          ...item,
-          ...(item.onSelect && { onSelect: guard(item.onSelect) }),
-          ...(item.children && {
-            children: item.children.map((child) => ({ ...child, onSelect: guard(child.onSelect) })),
-          }),
-        },
-  );
+  const out: ChatMenuItem[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (item === "separator") {
+      out.push(item);
+      continue;
+    }
+    const next: Exclude<ChatMenuItem, "separator"> = { ...item };
+    if (item.onSelect) next.onSelect = guard(item.onSelect);
+    if (item.children) {
+      next.children = item.children.map((child) => ({ ...child, onSelect: guard(child.onSelect) }));
+    }
+    out.push(next);
+  }
+  return out;
 }

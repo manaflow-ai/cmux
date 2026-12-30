@@ -15,6 +15,7 @@
 //! Each step is the `cmux` CLI's (`workspace group list|create|add|delete`,
 //! `workspace placement list`), so the app's group rules apply unchanged.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -163,7 +164,7 @@ fn label(name: &str) -> &str {
 
 fn by_index(groups: &Value) -> Vec<&Value> {
     let mut groups: Vec<&Value> = groups.as_array().map(|g| g.iter().collect()).unwrap_or_default();
-    groups.sort_by_key(|group| group["index"].as_u64().unwrap_or(u64::MAX));
+    groups.sort_by_key_erased(|group| group["index"].as_u64().unwrap_or(u64::MAX));
     groups
 }
 
@@ -171,7 +172,7 @@ fn by_index(groups: &Value) -> Vec<&Value> {
 fn members_of<'a>(placements: &'a [Value], id: &str) -> Vec<&'a Value> {
     let mut members: Vec<&Value> =
         placements.iter().filter(|placement| placement["group_id"] == id).collect();
-    members.sort_by_key(|placement| placement["index"].as_u64().unwrap_or(u64::MAX));
+    members.sort_by_key_erased(|placement| placement["index"].as_u64().unwrap_or(u64::MAX));
     members
 }
 

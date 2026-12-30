@@ -1,4 +1,4 @@
-public import CmuxNextAgentPane
+public import CmuxNextAgentGit
 public import Foundation
 
 /// Git link seam (`AgentPaneGitLink` in `CmuxNextDaemonService`) so `CmuxNextDiff` does not depend on `CmuxNextDaemonService`.

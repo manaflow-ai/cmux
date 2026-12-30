@@ -19,6 +19,7 @@
 use super::{Hub, Session};
 use crate::claude_peers::Peer;
 use crate::store::SessionStatus;
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -123,7 +124,7 @@ impl Hub {
                 .collect()
         };
         // One chat per conversation: the registered one, else the newest.
-        candidates.sort_by_key(|c| {
+        candidates.sort_by_key_erased(|c| {
             (
                 std::cmp::Reverse(super::register::is_registered(&c.session)),
                 std::cmp::Reverse(c.updated),

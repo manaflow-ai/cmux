@@ -34,6 +34,12 @@ class NamedPathsTest(unittest.TestCase):
         self.assertEqual(self.named('import x from "../c.ts"; "webviews/src/d.ts"; "react/jsx.js"; "Rules.swift"'), set())
         self.assertEqual(self.named('"../../../../outside/x.json"'), set())
 
+    def test_a_path_that_climbs_after_a_folder_is_a_sample_not_a_read(self) -> None:
+        # check-changed-files-scoping.test.ts holds this one: a README.md change ran every web check.
+        text = '"webviews/src/../../schemas/x.json"; "../a/../../../../schemas/x.json"'
+        self.assertEqual(self.named(text), set())
+        self.assertEqual(self.named('"../../../schemas/x.json"'), {"schemas/x.json"})
+
     def test_checked_inputs_add_reads_to_the_routed_inputs(self) -> None:
         routed = key.routed_inputs(str(ROOT))
         started = time.monotonic()

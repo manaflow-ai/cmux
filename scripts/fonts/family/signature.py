@@ -20,6 +20,7 @@ The first step is the base's own drawing (no swap).
 
 from __future__ import annotations
 
+import collections
 import copy
 from collections.abc import Callable
 
@@ -80,11 +81,15 @@ def apply_signature(font: TTFont, signature: dict, face: dict) -> None:
 def components_too(font: TTFont, names: list[str]) -> list[str]:
     """The glyphs and, for composites (an i built from a dotless i and a dot), every glyph they are built
     from, so a kind sees the dot itself; the composites then follow through `composite_alternates`."""
-    glyf, out, todo = font["glyf"], [], list(names)
+    glyf = font["glyf"]
+    out: list[str] = []
+    seen: set[str] = set()
+    todo = collections.deque(names)
     while todo:
-        name = todo.pop(0)
-        if name in out:
+        name = todo.popleft()
+        if name in seen:
             continue
+        seen.add(name)
         out.append(name)
         if glyf[name].isComposite():
             todo.extend(component.glyphName for component in glyf[name].components)
@@ -196,6 +201,9 @@ def contours_at(font: TTFont, glyph_name: str, location: dict, variations: list[
     return out
 
 
+_SIG_VAR_MODEL_CACHE: dict[tuple, VariationModel] = {}
+
+
 def alternate(font: TTFont, glyph_name: str, new_name: str, fn: Callable[[Contour], "list[Contour] | None"]) -> str | None:
     """A copy of a simple glyph with `fn` applied to each contour at every master; None when nothing changed.
     The new glyph's deltas are solved from the masters (the cmux Sans method), so it interpolates."""
@@ -204,11 +212,30 @@ def alternate(font: TTFont, glyph_name: str, new_name: str, fn: Callable[[Contou
     if glyph.isComposite() or glyph.numberOfContours <= 0:
         return None
     locations, variations = master_locations(font, glyph_name)
+    base_coords, controls = glyf._getCoordinatesAndControls(glyph_name, font["hmtx"].metrics, None)
+    end_pts, flags = controls[1], controls[2]
+    on_flags = [bool(fl & 1) for fl in flags]
+    var_pairs: list[tuple[dict, GlyphCoordinates, GlyphCoordinates]] = []
+    for variation in variations:
+        if None in variation.coordinates:
+            variation.calcInferredDeltas(base_coords, end_pts)
+        vc = GlyphCoordinates(variation.coordinates)
+        var_pairs.append((variation.axes, vc, GlyphCoordinates(variation.coordinates[-4:])))
+
     masters = []
     changed = False
     for location in locations:
+        points = GlyphCoordinates(base_coords)
+        if location:
+            for axes, vc, _pvc in var_pairs:
+                scalar = supportScalar(location, axes)
+                if scalar:
+                    points += vc * scalar
         contours = []
-        for contour in contours_at(font, glyph_name, location, variations):
+        start = 0
+        for end in end_pts:
+            contour = [(points[i][0], points[i][1], on_flags[i]) for i in range(start, end + 1)]
+            start = end + 1
             replaced = fn(contour)
             if replaced is None:
                 contours.append(contour)
@@ -239,19 +266,26 @@ def alternate(font: TTFont, glyph_name: str, new_name: str, fn: Callable[[Contou
         new.program.fromBytecode(b"")
     add_glyph(font, new_name, new, glyph_name)
     if "gvar" in font and len(locations) > 1:
-        axis_order = [axis.axisTag for axis in font["fvar"].axes]
-        model = VariationModel(locations, axisOrder=axis_order)
+        axis_order = tuple(axis.axisTag for axis in font["fvar"].axes)
+        mkey = (axis_order, tuple(tuple(sorted(loc.items())) for loc in locations))
+        model = _SIG_VAR_MODEL_CACHE.get(mkey)
+        if model is None:
+            model = VariationModel(locations, axisOrder=list(axis_order))
+            if len(_SIG_VAR_MODEL_CACHE) < 512:
+                _SIG_VAR_MODEL_CACHE[mkey] = model
         flat = [GlyphCoordinates([(x, y) for c in m for x, y, _ in c] + [(0, 0)] * 4) for m in masters]
         # Phantom points: the advance follows the base glyph's own deltas.
-        base_coords, _ = glyf._getCoordinatesAndControls(glyph_name, font["hmtx"].metrics, None)
+        base_phantom = base_coords[-4:]
         for i, location in enumerate(locations):
-            phantom = GlyphCoordinates(base_coords[-4:])
-            for variation in variations:
-                scalar = supportScalar(location, variation.axes)
-                if scalar:
-                    phantom += GlyphCoordinates(variation.coordinates[-4:]) * scalar
+            phantom = GlyphCoordinates(base_phantom)
+            if location:
+                for axes, _vc, pvc in var_pairs:
+                    scalar = supportScalar(location, axes)
+                    if scalar:
+                        phantom += pvc * scalar
+            n_flat = len(flat[i])
             for k in range(4):
-                flat[i][len(flat[i]) - 4 + k] = phantom[k]
+                flat[i][n_flat - 4 + k] = phantom[k]
         deltas = model.getDeltas(flat)
         font["gvar"].variations[new_name] = [
             TupleVariation(support, [(otRound(x), otRound(y)) for x, y in delta])
@@ -265,6 +299,8 @@ def composite_alternates(font: TTFont, mapping: dict[str, str], index: int) -> d
     point at the swapped components, since a glyph swap does not reach inside a composite."""
     glyf = font["glyf"]
     out = {}
+    has_gvar = "gvar" in font
+    gvar_vars = font["gvar"].variations if has_gvar else None
     for name in list(glyf.keys()):
         glyph = glyf[name]
         if not glyph.isComposite() or not any(c.glyphName in mapping for c in glyph.components):
@@ -274,24 +310,24 @@ def composite_alternates(font: TTFont, mapping: dict[str, str], index: int) -> d
         new.components = []
         for component in glyph.components:
             twin = GlyphComponent()
-            twin.__dict__.update(copy.deepcopy(component.__dict__))
+            twin.__dict__.update(component.__dict__)
             twin.glyphName = mapping.get(component.glyphName, component.glyphName)
             new.components.append(twin)
         new_name = f"{name}.sig{index}"
         add_glyph(font, new_name, new, name)
-        if "gvar" in font and name in font["gvar"].variations:
-            font["gvar"].variations[new_name] = copy.deepcopy(font["gvar"].variations[name])
+        if gvar_vars is not None and name in gvar_vars:
+            gvar_vars[new_name] = copy.deepcopy(gvar_vars[name])
         out[name] = new_name
     return out
 
 
 def add_glyph(font: TTFont, name: str, glyph: Glyph, like: str) -> None:
     """Adds `name`, with the advance, side bearing and advance variations of `like`, the glyph it replaces."""
+    glyf = font["glyf"]
+    if name in glyf.glyphs:
+        raise SystemExit(f"{name} already exists")
     metrics = font["hmtx"][like]
     order = list(font.getGlyphOrder())
-    if name in order:
-        raise SystemExit(f"{name} already exists")
-    glyf = font["glyf"]
     # glyf keeps its own glyph order (often the font's list itself): set one order, then the glyph.
     font.setGlyphOrder(order + [name])
     glyf.glyphOrder = font.getGlyphOrder()
@@ -307,13 +343,20 @@ def add_glyph(font: TTFont, name: str, glyph: Glyph, like: str) -> None:
             index_map = getattr(table, attr, None)
             if index_map is not None and like in index_map.mapping:
                 index_map.mapping[name] = index_map.mapping[like]
-    glyph.recalcBounds(font["glyf"])
-    font["maxp"].numGlyphs = len(font.getGlyphOrder())
+    glyph.recalcBounds(glyf)
+    font["maxp"].numGlyphs = len(glyf.glyphOrder)
 
 
 def bounds(contour: Contour) -> tuple[float, float, float, float]:
-    xs, ys = [p[0] for p in contour], [p[1] for p in contour]
-    return min(xs), min(ys), max(xs), max(ys)
+    p0 = contour[0]
+    min_x = max_x = p0[0]
+    min_y = max_y = p0[1]
+    for x, y, _ in contour[1:]:
+        if x < min_x: min_x = x
+        elif x > max_x: max_x = x
+        if y < min_y: min_y = y
+        elif y > max_y: max_y = y
+    return min_x, min_y, max_x, max_y
 
 
 def is_dot(contour: Contour, upem: int = 1000) -> bool:

@@ -20,6 +20,7 @@ pub const BURST: Duration = Duration::from_secs(1);
 pub const PERIOD: Duration = Duration::from_secs(5);
 /// How far back the readings reach.
 pub const WINDOW: Duration = Duration::from_secs(60);
+const WINDOW_MS: u64 = 60_000;
 /// A wake later than this counts toward the share.
 pub const LATE_MS: f64 = 5.0;
 /// The most wakes kept, whatever the window (a burst makes about 100).
@@ -39,11 +40,26 @@ pub struct Lateness {
 
 /// The nearest-rank percentile `q` (0..1) of an ascending list; none when empty.
 pub fn percentile(sorted: &[f64], q: f64) -> Option<f64> {
-    if sorted.is_empty() {
-        return None;
+    let last = sorted.len().checked_sub(1)?;
+    let q = q.clamp(0.0, 1.0);
+    if q == 0.0 {
+        return sorted.first().copied();
     }
-    let rank = (q.clamp(0.0, 1.0) * sorted.len() as f64).ceil() as usize;
-    sorted.get(rank.saturating_sub(1).min(sorted.len() - 1)).copied()
+    if q >= 1.0 {
+        return sorted.get(last).copied();
+    }
+    let target = q * sorted.len() as f64;
+    let mut lo = 0usize;
+    let mut hi = sorted.len();
+    while lo < hi {
+        let mid = lo.saturating_add(hi.saturating_sub(lo) / 2);
+        if (mid as f64) < target {
+            lo = mid.saturating_add(1);
+        } else {
+            hi = mid;
+        }
+    }
+    sorted.get(lo.saturating_sub(1).min(last)).copied()
 }
 
 /// How late a wake was: the time slept less the time asked, never negative.
@@ -70,7 +86,7 @@ impl LatenessWindow {
     }
 
     fn prune(&mut self, now_ms: u64) {
-        let keep_from = now_ms.saturating_sub(WINDOW.as_millis() as u64);
+        let keep_from = now_ms.saturating_sub(WINDOW_MS);
         while self.wakes.front().is_some_and(|(at, _)| *at < keep_from) {
             self.wakes.pop_front();
         }
@@ -78,20 +94,33 @@ impl LatenessWindow {
 
     /// The window's lateness as of `now_ms`; none under [`MIN_WAKES`] wakes.
     pub fn stats(&self, now_ms: u64) -> Option<Lateness> {
-        let keep_from = now_ms.saturating_sub(WINDOW.as_millis() as u64);
-        let mut late: Vec<f64> =
-            self.wakes.iter().filter(|(at, _)| *at >= keep_from).map(|(_, l)| *l).collect();
-        if late.len() < MIN_WAKES {
+        let keep_from = now_ms.saturating_sub(WINDOW_MS);
+        let mut late = Vec::with_capacity(self.wakes.len());
+        let mut over = 0usize;
+        for &(at, l) in &self.wakes {
+            if at >= keep_from {
+                late.push(l);
+                if l > LATE_MS {
+                    over = over.saturating_add(1);
+                }
+            }
+        }
+        let len = late.len();
+        if len < MIN_WAKES {
             return None;
         }
-        late.sort_by(f64::total_cmp);
-        let over = late.iter().filter(|l| **l > LATE_MS).count();
-        Some(Lateness {
-            wakes: late.len(),
-            p50_ms: percentile(&late, 0.5)?,
-            p95_ms: percentile(&late, 0.95)?,
-            share_over_5ms: over as f64 / late.len() as f64,
-        })
+        let last = len.saturating_sub(1);
+        let idx95 = len.saturating_mul(19).div_ceil(20).saturating_sub(1).min(last);
+        let idx50 = len.div_ceil(2).saturating_sub(1).min(last);
+        let (_, p95_ref, _) = late.select_nth_unstable_by(idx95, f64::total_cmp);
+        let p95_ms = *p95_ref;
+        let p50_ms = if idx50 < idx95 {
+            let prefix = late.get_mut(..idx95)?;
+            *prefix.select_nth_unstable_by(idx50, f64::total_cmp).1
+        } else {
+            p95_ms
+        };
+        Some(Lateness { wakes: len, p50_ms, p95_ms, share_over_5ms: over as f64 / len as f64 })
     }
 }
 
@@ -103,7 +132,7 @@ struct Shared {
 
 impl Shared {
     fn now_ms(&self) -> u64 {
-        self.started.elapsed().as_millis() as u64
+        u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 }
 

@@ -94,9 +94,68 @@ test("a quiet background turn whose only work is a thought draws its reply under
   expect(view.indexOf("note")).toBeGreaterThan(view.indexOf("worked-backgroundTurn-bg"));
 });
 
-test("a running background turn draws its calls as they come, its reply not yet", () => {
+test("a running background turn draws its calls as they come, its short quiet reply not yet", () => {
   const view = ids(turnView(transcript({ running: true }), new Set()));
   expect(view).toEqual(["prompt", "worked-prompt", "reply", "summary", "check"]);
+});
+
+test("a running background turn whose reply is already non-quiet draws its reply inline immediately", () => {
+  at = 0;
+  const rows = [
+    row("prompt", "user", { text: "Keep going" }),
+    row("reply", "assistant", { text: "Started." }),
+    row("summary", "turnSummary", { status: "completed", durationMs: 2_000 }),
+    line("bg", { running: true }),
+    call("check", "bg"),
+    row("note", "assistant", {
+      text: "Merged https://github.com/manaflow-ai/cmux/pull/88926 and started Wave 28.",
+      inBackground: "bg",
+    }),
+  ];
+  expect(ids(turnView(rows, new Set()))).toEqual(["prompt", "worked-prompt", "reply", "summary", "check", "note"]);
+});
+
+test("a running background turn reveals multiple replies once their joined text is non-quiet, not while still quiet", () => {
+  at = 0;
+  const quietRows = [
+    row("prompt", "user", { text: "Keep going" }),
+    row("reply", "assistant", { text: "Started." }),
+    row("summary", "turnSummary", { status: "completed", durationMs: 2_000 }),
+    line("bg", { running: true }),
+    call("check-1", "bg"),
+    row("note-1", "assistant", { text: "Checking. ", inBackground: "bg" }),
+    call("check-2", "bg"),
+    row("note-2", "assistant", { text: "Still waiting.", inBackground: "bg" }),
+  ];
+  const quietView = ids(turnView(quietRows, new Set()));
+  expect(quietView).not.toContain("note-1");
+  expect(quietView).not.toContain("note-2");
+
+  const loudRows = [
+    ...quietRows.slice(0, -1),
+    row("note-2", "assistant", { text: "A".repeat(160), inBackground: "bg" }),
+  ];
+  const loudView = ids(turnView(loudRows, new Set()));
+  expect(loudView).toContain("note-1");
+  expect(loudView).toContain("note-2");
+});
+
+test("a running background turn with a file-editing tool call draws its reply inline", () => {
+  at = 0;
+  const rows = [
+    row("prompt", "user", { text: "Keep going" }),
+    row("reply", "assistant", { text: "Started." }),
+    row("summary", "turnSummary", { status: "completed", durationMs: 2_000 }),
+    line("bg", { running: true }),
+    row("edit-1", "activity", {
+      inBackground: "bg",
+      items: [
+        { kind: "tool", text: "Edit file", tool: { id: "e1", title: "Edit", kind: "edit", status: "completed" } },
+      ],
+    }),
+    row("note", "assistant", { text: "Updated it.", inBackground: "bg" }),
+  ];
+  expect(ids(turnView(rows, new Set()))).toContain("note");
 });
 
 test("a silent turn no call took that ended with something to say draws its reply", () => {

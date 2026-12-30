@@ -35,7 +35,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::client::Client;
-use crate::output::{PromptId, last_replies};
+use crate::output::PromptId;
+#[cfg(test)]
+use crate::output::last_replies;
 use crate::rpc::method;
 use crate::secret_mcp::error_result;
 use anyhow::Result;
@@ -49,7 +51,7 @@ pub use crate::acpmux_mcp_names::{SERVER_NAME, SESSION_ENV};
 const STATUS_WAIT: Duration = Duration::from_secs(5);
 
 /// Most replies `last` returns.
-const MAX_LAST: u64 = 20;
+pub(super) const MAX_LAST: u64 = 20;
 /// How many sessions `ls` lists unless asked for another `limit`, and the most it lists: a fleet
 /// holds thousands of sessions (8,636 on one Mac, 29 MB as whole rows), and a reply that large
 /// closed the MCP connection of every harness that asked for it. 50: an agent reads this list
@@ -75,6 +77,8 @@ const LS_DETAIL_FIELDS: &[&str] = &["cwd", "updatedAt"];
 
 #[path = "acpmux_mcp_artifacts.rs"]
 pub(crate) mod artifacts;
+#[path = "acpmux_mcp_batch.rs"]
+mod batch;
 #[path = "acpmux_mcp_bg.rs"]
 pub(crate) mod bg;
 #[path = "acpmux_mcp_bg_list.rs"]
@@ -218,8 +222,8 @@ fn base_tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "status": {"type": "string", "description": "Only this state: running, ready, idle, waiting, disconnected or closed."},
-                    "query": {"type": "string", "description": "Only sessions whose name, title or peer has this text (any case)."},
+                    "status": {"type": "string", "description": "State(s), comma-separated: running, ready, idle, waiting, disconnected, closed."},
+                    "query": {"type": "string", "description": "Matches name, title, peer, or folder (any case)."},
                     "limit": {"type": "integer", "minimum": 1, "maximum": LS_MAX_LIMIT, "description": "Most sessions listed (default 50)."},
                     "detail": {"type": "boolean", "description": "Also each session's folder and last update."}
                 }
@@ -227,23 +231,25 @@ fn base_tools() -> Value {
         },
         {
             "name": "last",
-            "description": "Another session's last replies, newest last: what a lane said after your message.",
+            "description": "Session(s)' last replies, newest last. Pass name, or names (up to 20) to read in one call.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "The session's name, id, or host/name."},
-                    "count": {"type": "integer", "minimum": 1, "maximum": MAX_LAST, "description": "How many replies (default 1)."}
-                },
-                "required": ["name"]
+                    "name": {"type": "string", "description": "Session name, id, or host/name."},
+                    "names": {"type": "array", "items": {"type": "string"}, "maxItems": batch::MAX_BATCH_NAMES, "description": "Batch: up to 20 sessions."},
+                    "count": {"type": "integer", "minimum": 1, "maximum": MAX_LAST, "description": "Replies per session (default 1)."}
+                }
             }
         },
         {
             "name": "info",
-            "description": "One session's state: whether a turn runs, what is queued, pending permissions, its folder and agent.",
+            "description": "Session(s)' state: turn, queue, permissions, folder, agent. Pass name, or names (up to 20) for a batch.",
             "inputSchema": {
                 "type": "object",
-                "properties": {"name": {"type": "string", "description": "The session's name, id, or host/name."}},
-                "required": ["name"]
+                "properties": {
+                    "name": {"type": "string", "description": "Session name, id, or host/name."},
+                    "names": {"type": "array", "items": {"type": "string"}, "maxItems": batch::MAX_BATCH_NAMES, "description": "Batch: up to 20 sessions."}
+                }
             }
         },
         {
@@ -305,14 +311,15 @@ fn base_tools() -> Value {
         },
         {
             "name": "search",
-            "description": "Find a session's messages (prompts, replies, tool titles) holding every word of a query, newest first, from acpmux's index, instead of grepping a transcript. Your own session unless name says another (across sessions: `cmux agent search`); role assistant finds what you wrote.",
+            "description": "Find messages (prompts, replies, tool titles) holding every word of query, newest first, from acpmux's index. Defaults to this chat; pass name or names (up to 20) for others.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "The words to find, in any case and order, within one message."},
-                    "name": {"type": "string", "description": "The session's name, id, or host/name (default: this chat)."},
+                    "query": {"type": "string", "description": "Words to find (any case/order) in one message."},
+                    "name": {"type": "string", "description": "Session name, id, or host/name (default: this chat)."},
+                    "names": {"type": "array", "items": {"type": "string"}, "maxItems": batch::MAX_BATCH_NAMES, "description": "Batch: up to 20 sessions."},
                     "role": {"type": "string", "enum": ["user", "assistant", "tool"], "description": "Only prompts, replies or tool titles."},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": crate::session_search::MAX_LIMIT, "description": "At most this many hits (default 20)."}
+                    "limit": {"type": "integer", "minimum": 1, "maximum": crate::session_search::MAX_LIMIT, "description": "Max hits per session (default 20)."}
                 },
                 "required": ["query"]
             }
@@ -494,15 +501,15 @@ fn served_with(
     )
 }
 
-fn ok(text: String, structured: Value) -> Value {
+pub(super) fn ok(text: String, structured: Value) -> Value {
     json!({"content": [{"type": "text", "text": text}], "structuredContent": structured, "isError": false})
 }
 
-fn refusal(e: anyhow::Error) -> Value {
+pub(super) fn refusal(e: anyhow::Error) -> Value {
     error_result(format!("{e:#}"))
 }
 
-fn arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+pub(super) fn arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty())
 }
 
@@ -532,35 +539,8 @@ async fn call_as(daemon: &Arc<Client>, params: &Value, sub: Option<&Value>) -> V
         machine_resize::NAME => machine_resize::call(daemon, &args).await,
         keep_warm::NAME => keep_warm::call(&args).await,
         machine_preview::NAME => machine_preview::call(&args).await,
-        "last" => {
-            let Some(name) = arg(&args, "name") else {
-                return error_result("name is required".to_owned());
-            };
-            let count = args.get("count").and_then(Value::as_u64).unwrap_or(1).clamp(1, MAX_LAST);
-            let id = match crate::cli::run::resolve_id(daemon, name).await {
-                Ok(id) => id,
-                Err(e) => return refusal(e),
-            };
-            match last_replies(daemon, &id, count as usize).await {
-                Ok(replies) if replies.is_empty() => ok(
-                    format!("{name} has not replied yet."),
-                    json!({"sessionId": id, "replies": []}),
-                ),
-                Ok(replies) => {
-                    ok(replies.join("\n\n---\n\n"), json!({"sessionId": id, "replies": replies}))
-                }
-                Err(e) => refusal(e),
-            }
-        }
-        "info" => {
-            let Some(name) = arg(&args, "name") else {
-                return error_result("name is required".to_owned());
-            };
-            match crate::cli::run::session_info(daemon, name, false).await {
-                Ok(r) => ok(serde_json::to_string_pretty(&r).unwrap_or_default(), r),
-                Err(e) => refusal(e),
-            }
-        }
+        "last" => batch::call_last(daemon, &args).await,
+        "info" => batch::call_info(daemon, &args).await,
         other => {
             error_result(crate::mcp_hint::unknown_tool(other, crate::mcp_hint::names(&tools())))
         }
@@ -648,50 +628,10 @@ fn team_result_text(result: &Value) -> String {
     }
 }
 
-/// `search`: one session's messages holding every word of `query` (`session_search.rs`), this
-/// server's own chat unless `name` names another.
+/// `search`: messages holding every word of `query` (`session_search.rs`), this server's own
+/// chat unless `name` or `names` (batch, up to 20) names others.
 pub(crate) async fn search_tool(daemon: &Arc<Client>, session: &str, args: &Value) -> Value {
-    let Some(query) = arg(args, "query") else {
-        return error_result("query is required".to_owned());
-    };
-    let id = match arg(args, "name") {
-        Some(name) => match crate::cli::run::resolve_id(daemon, name).await {
-            Ok(id) => id,
-            Err(e) => return refusal(e),
-        },
-        None if session.is_empty() => {
-            return error_result("this server runs in no acpmux chat: name a session".to_owned());
-        }
-        None => session.to_owned(),
-    };
-    let params = json!({
-        "sessionId": id,
-        "query": query,
-        "role": args.get("role"),
-        "limit": args.get("limit"),
-    });
-    match daemon.request(method::MUX_SESSION_SEARCH, params).await {
-        Ok(r) => {
-            let hits = r.get("hits").and_then(Value::as_array).cloned().unwrap_or_default();
-            let text = if hits.is_empty() {
-                "No message holds every word.".to_owned()
-            } else {
-                hits.iter()
-                    .map(|h| {
-                        format!(
-                            "seq {} ({}): {}",
-                            h.get("seq").and_then(Value::as_u64).unwrap_or(0),
-                            h.get("role").and_then(Value::as_str).unwrap_or(""),
-                            h.get("snippet").and_then(Value::as_str).unwrap_or(""),
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            };
-            ok(text, r)
-        }
-        Err(e) => refusal(e),
-    }
+    batch::call_search(daemon, session, args).await
 }
 
 /// `inbox_read` and `inbox_reply`, for this server's own chat (`hub/inbox.rs`).
@@ -1010,7 +950,9 @@ pub(crate) async fn ls_via(
 ) -> Value {
     use crate::cli::list_read;
     // Closed sessions are most of a fleet's list; the daemon leaves them out unless asked for.
-    let closed = arg(args, "status") == Some("closed");
+    let statuses = batch::parse_status_filter(args);
+    let closed = statuses.iter().any(|s| s == "closed");
+    let closed_only = closed && statuses.len() == 1;
     let params = if closed { json!({}) } else { json!({"excludeStatus": ["closed"]}) };
     // The closed rows are of the whole view, which holds no other machine's closed row: v1 while
     // one is listed (decision 213).
@@ -1027,7 +969,8 @@ pub(crate) async fn ls_via(
                 } else {
                     acpmux_client::wire::ListView::Live
                 };
-                let may_keep = |s: &acpmux_book::index::Summary| !closed || list_read::closed(s);
+                let may_keep =
+                    |s: &acpmux_book::index::Summary| !closed_only || list_read::closed(s);
                 source.rows(view, &may_keep).await.map(|rows| json!({"sessions": rows}))
             }
             None => daemon.whole_list(method::MUX_SESSIONS, params).await,
@@ -1049,8 +992,8 @@ pub(crate) async fn ls_via(
 /// What `ls` answers for the daemon's whole list: the sessions `status` and `query` keep (closed
 /// ones only when `status` asks for them), newest first, at most `limit`, each as its
 /// [`LS_FIELDS`], and how many more there were.
-fn ls_result(all: &Value, args: &Value) -> Value {
-    let status = arg(args, "status");
+pub(super) fn ls_result(all: &Value, args: &Value) -> Value {
+    let statuses = batch::parse_status_filter(args);
     let query = arg(args, "query").map(str::to_lowercase);
     let limit = args
         .get("limit")
@@ -1061,13 +1004,19 @@ fn ls_result(all: &Value, args: &Value) -> Value {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|s| match status {
-            Some(want) => s["status"].as_str() == Some(want),
-            None => s["status"].as_str() != Some("closed"),
+        .filter(|s| {
+            let st = s["status"].as_str().unwrap_or_default();
+            if statuses.is_empty() {
+                st != "closed"
+            } else {
+                statuses.iter().any(|want| st.eq_ignore_ascii_case(want))
+            }
         })
         .filter(|s| {
             query.as_deref().is_none_or(|q| {
-                ["name", "title", "peer"].iter().any(|k| field(s, k).to_lowercase().contains(q))
+                ["name", "title", "peer", "cwd"]
+                    .iter()
+                    .any(|k| field(s, k).to_lowercase().contains(q))
             })
         })
         .collect();

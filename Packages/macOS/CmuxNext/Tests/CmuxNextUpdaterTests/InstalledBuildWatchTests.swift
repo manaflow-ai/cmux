@@ -60,6 +60,8 @@ import Testing
         let updater = UpdaterService(identity: identity, policy: ManagedUpdatePolicy { false }, defaults: defaults,
                                      enableSparkle: false, recordsUpdates: false)
         updater.readInstalledBuild = installed
+        // AppKit's answer needs an application, which a test process has only once some other test made one.
+        updater.frontmost = { UpdateFrontmostApp(isThisApp: true, pid: 1, bundleID: "com.cmuxterm.app.nightly") }
         return updater
     }
 

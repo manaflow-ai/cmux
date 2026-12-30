@@ -11,6 +11,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MOTION_MS } from "../../../motion/scale.generated";
 import { reducedMotion } from "../threadMinimap/scrollMotion";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// How far the pointer moves before a press becomes a drag; less is a click (open, remove).
 export const DRAG_SLOP_PX = 4;
@@ -159,6 +160,15 @@ export function reordered<T extends { id: string }>(list: readonly T[], id: stri
 
 /// Wires the strip's drag to reorder. `onReorder(id, index)` moves a chip (unset: chips stay put).
 /// Returns the ref for the strip and the id of the chip being dragged.
+function trySetPointerCapture(element: HTMLElement, pointerId: number) {
+  try {
+    // Held past the strip's edges, so its moves still come here for a drag out.
+    element.setPointerCapture?.(pointerId);
+  } catch {
+    // No active pointer to capture (a synthetic one): the drag goes on without capture.
+  }
+}
+
 export function useStripReorder(
   ids: readonly string[],
   onReorder?: (id: string, index: number) => void,
@@ -169,7 +179,6 @@ export function useStripReorder(
   const [strip, setStrip] = useState<HTMLElement | null>(null);
   const [dragging, setDragging] = useState<string>();
   const live = useRef({ ids, onReorder, onDragOut });
-  live.current = { ids, onReorder, onDragOut };
   /// The drag on screen: the chip that rides the pointer, where the pointer is, and where it was
   /// grabbed (from the chip's left edge).
   const ride = useRef<{ id: string; pointerX: number; grab: number }>(undefined);
@@ -177,23 +186,26 @@ export function useStripReorder(
   const before = useRef<Map<string, number>>(undefined);
   /// Puts the dragged chip under the pointer from wherever its slot is now.
   const follow = useRef<() => void>(() => {});
-  follow.current = () => {
-    const drag = ride.current;
-    if (!strip || !drag) return;
-    const chip = chipAt(strip, live.current.ids, drag.id);
-    if (!chip) return;
-    const box = chip.getBoundingClientRect();
-    const bounds = strip.getBoundingClientRect();
-    const offset = followOffset(
-      drag.pointerX,
-      drag.grab,
-      box.left - translateOf(chip),
-      box.width,
-      bounds.left,
-      bounds.right,
-    );
-    setChipTranslate(chip, `${offset}px 0`);
-  };
+  useLayoutEffect(() => {
+    live.current = { ids, onReorder, onDragOut };
+    follow.current = () => {
+      const drag = ride.current;
+      if (!strip || !drag) return;
+      const chip = chipAt(strip, live.current.ids, drag.id);
+      if (!chip) return;
+      const box = chip.getBoundingClientRect();
+      const bounds = strip.getBoundingClientRect();
+      const offset = followOffset(
+        drag.pointerX,
+        drag.grab,
+        box.left - translateOf(chip),
+        box.width,
+        bounds.left,
+        bounds.right,
+      );
+      setChipTranslate(chip, `${offset}px 0`);
+    };
+  });
   // A move re-lays the strip: the chips the dragged one passed slide from their old slots to their
   // new ones, and the dragged one stays under the pointer.
   const order = ids.join("\u0000");
@@ -244,6 +256,7 @@ export function useStripReorder(
       const active = press;
       const drag = ride.current;
       if (!active || !active.dragged || !drag) return;
+      if (isPageHidden(strip.ownerDocument)) return end();
       const { ids: order, onReorder: reorder } = live.current;
       const bounds = strip.getBoundingClientRect();
       active.bounds = bounds;
@@ -293,7 +306,7 @@ export function useStripReorder(
       if (!chip) return;
       const offset = Number.parseFloat(chip.style.translate) || 0;
       setChipTranslate(chip, "");
-      if (offset && !reducedMotion()) slide(chip, offset);
+      if (offset && !reducedMotion() && !isPageHidden(strip.ownerDocument)) slide(chip, offset);
     };
     const down = (event: PointerEvent) => {
       if (event.button !== 0 || (!canReorder() && !live.current.onDragOut)) return;
@@ -302,6 +315,7 @@ export function useStripReorder(
       if (event.target instanceof Element && event.target.closest(OPENED_CONTENT)) return;
       const id = idOf(slotOf(event.target));
       if (!id) return;
+      detachPress();
       press = {
         id,
         x: event.clientX,
@@ -312,11 +326,12 @@ export function useStripReorder(
         rtl: false,
         bounds: undefined,
       };
+      attachPress();
     };
     const move = (event: PointerEvent) => {
       if (!press || event.pointerId !== press.pointer) return;
-      // Released where the strip never heard it: the press is over.
-      if (event.buttons === 0) return end();
+      // Released where the strip never heard it, or the page hid mid-drag: the press is over.
+      if (event.buttons === 0 || isPageHidden(strip.ownerDocument)) return end();
       const view = strip.ownerDocument.defaultView;
       const out = live.current.onDragOut;
       if (
@@ -338,12 +353,7 @@ export function useStripReorder(
         if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < DRAG_SLOP_PX) return;
         press.moved = true;
         press.bounds = strip.getBoundingClientRect();
-        try {
-          // Held past the strip's edges, so its moves still come here for a drag out.
-          strip.setPointerCapture?.(event.pointerId);
-        } catch {
-          // No active pointer to capture (a synthetic one): the drag goes on without capture.
-        }
+        trySetPointerCapture(strip, event.pointerId);
       }
       event.preventDefault();
       // One chip, or a strip that does not reorder: the press only waits to leave the strip.
@@ -364,6 +374,7 @@ export function useStripReorder(
     };
     const end = () => {
       cancelDragFrame();
+      detachPress();
       if (press?.dragged) {
         settle(press.id);
         setDragging(undefined);
@@ -379,6 +390,7 @@ export function useStripReorder(
       } else {
         cancelDragFrame();
       }
+      detachPress();
       if (press.moved) {
         // The press was a drag: the click it ends with opens nothing and removes nothing.
         const swallow = (click: MouseEvent) => {
@@ -395,7 +407,17 @@ export function useStripReorder(
       press = undefined;
     };
     const key = (event: KeyboardEvent) => {
-      if (!event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+      if (
+        !event.altKey ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        (event.key !== "ArrowLeft" && event.key !== "ArrowRight")
+      )
+        return;
       const id = idOf(slotOf(event.target));
       const { ids: order, onReorder: reorder } = live.current;
       if (!id || !reorder) return;
@@ -407,28 +429,45 @@ export function useStripReorder(
       before.current = slotLefts(chipsById(strip, order));
       reorder(id, index);
     };
-    strip.addEventListener("pointerdown", down);
-    strip.addEventListener("pointermove", move);
-    strip.addEventListener("pointerup", up);
-    strip.addEventListener("pointercancel", up);
-    strip.addEventListener("keydown", key);
     // A press that ends outside the strip, or a window that loses focus mid-press, ends it too.
+    // Attached only while a press is active so idle mounted strips hold zero pointermove/window listeners.
     const view = strip.ownerDocument.defaultView;
+    let pressAttached = false;
+    let stopPressVisibility: (() => void) | undefined;
     const away = (event: PointerEvent) => {
       if (press && event.pointerId === press.pointer && !strip.contains(event.target as Node)) end();
     };
-    view?.addEventListener("pointerup", away, true);
-    view?.addEventListener("pointercancel", away, true);
-    view?.addEventListener("blur", end);
-    return () => {
-      cancelDragFrame();
-      view?.removeEventListener("pointerup", away, true);
-      view?.removeEventListener("pointercancel", away, true);
-      view?.removeEventListener("blur", end);
-      strip.removeEventListener("pointerdown", down);
+    const attachPress = () => {
+      if (pressAttached) return;
+      pressAttached = true;
+      stopPressVisibility = onPageVisibilityChange((hidden) => {
+        if (hidden) end();
+      }, strip.ownerDocument);
+      strip.addEventListener("pointermove", move);
+      strip.addEventListener("pointerup", up);
+      strip.addEventListener("pointercancel", up);
+      view?.addEventListener("pointerup", away, true);
+      view?.addEventListener("pointercancel", away, true);
+      view?.addEventListener("blur", end);
+    };
+    const detachPress = () => {
+      if (!pressAttached) return;
+      pressAttached = false;
+      stopPressVisibility?.();
+      stopPressVisibility = undefined;
       strip.removeEventListener("pointermove", move);
       strip.removeEventListener("pointerup", up);
       strip.removeEventListener("pointercancel", up);
+      view?.removeEventListener("pointerup", away, true);
+      view?.removeEventListener("pointercancel", away, true);
+      view?.removeEventListener("blur", end);
+    };
+    strip.addEventListener("pointerdown", down);
+    strip.addEventListener("keydown", key);
+    return () => {
+      cancelDragFrame();
+      detachPress();
+      strip.removeEventListener("pointerdown", down);
       strip.removeEventListener("keydown", key);
     };
   }, [strip]);

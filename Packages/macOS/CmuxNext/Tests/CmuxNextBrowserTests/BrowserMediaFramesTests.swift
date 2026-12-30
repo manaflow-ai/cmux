@@ -1,3 +1,4 @@
+import CmuxNextBrowserCore
 @testable import CmuxNextBrowser
 import Foundation
 import Testing

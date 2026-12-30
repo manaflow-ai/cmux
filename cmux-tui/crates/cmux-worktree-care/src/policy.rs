@@ -59,7 +59,8 @@ pub struct Settings {
     pub idle_unpushed_hours: [u64; 3],
     /// Hours before a kept worktree's build output goes.
     pub trim_hours: [u64; 3],
-    /// Days an archive (its ref, bundle and manifest) is kept.
+    /// Days an archive (its ref, bundle and manifest) is kept when git has
+    /// everything it holds; one with the only copy of something stays.
     pub keep_archive_days: u64,
     /// No daemon watches sessions (a lane VM): an open session or a process
     /// in a worktree keeps it only while its last activity is younger than
@@ -97,7 +98,12 @@ impl Settings {
 }
 
 fn hours(table: [u64; 3], pressure: Pressure) -> u64 {
-    table[pressure as usize] * HOUR_MS
+    let idx = match pressure {
+        Pressure::Normal => 0,
+        Pressure::High => 1,
+        Pressure::Critical => 2,
+    };
+    table.get(idx).copied().unwrap_or(0).saturating_mul(HOUR_MS)
 }
 
 /// The managed checkout a PR-archived chat can reopen from a manifest.

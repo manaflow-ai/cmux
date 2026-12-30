@@ -24,20 +24,88 @@ Usage (git passes these): merge-xcstrings.py %O %A %B %P %L
 """
 from __future__ import annotations
 
+from functools import cached_property
 import json
+import re
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 DECODER = json.JSONDecoder()
+_SCAN_ONCE = DECODER.scan_once
 WHITESPACE = " \t\r\n"
+_WS_MATCH = re.compile(r"[ \t\r\n]*").match
+_MEMBER_KEY_MATCH = re.compile(r'[ \t\r\n]*(?:,[ \t\r\n]*)?("([^"\\]*)")[ \t\r\n]*:[ \t\r\n]*').match
 
 
 def _skip_whitespace(text: str, index: int) -> int:
-    while index < len(text) and text[index] in WHITESPACE:
-        index += 1
-    return index
+    return _WS_MATCH(text, index).end()
+
+
+def _scan_object_with_values(
+    text: str,
+    open_index: int,
+    *,
+    descend_key: str | None = None,
+) -> tuple[list[tuple[str, int, int, int]], int, dict[str, object], tuple[int, list[tuple[str, int, int, int]], int, dict[str, object]] | None]:
+    """Single-pass C-speed JSON object scanner using `_json.scan_once`.
+
+    Returns `(members, close_index, parsed_dict, descended)`.
+    When `descend_key` is given and its value starts with `{`, scans that child
+    object once instead of parsing it twice (once as a top-level value and again
+    as a child `Layout`).
+    """
+    text_len = len(text)
+    if open_index >= text_len or text[open_index] != "{":
+        raise ValueError(f"expected an object at offset {open_index}")
+    index: int = open_index + 1
+    members: list[tuple[str, int, int, int]] = []
+    parsed: dict[str, object] = {}
+    descended = None
+    ws_match = _WS_MATCH
+    member_key_match = _MEMBER_KEY_MATCH
+    scan_once = _SCAN_ONCE
+    append_member = members.append
+    while True:
+        km = member_key_match(text, index)
+        if km is not None:
+            key_start = km.start(1)
+            key = km.group(2)
+            value_start = index = km.end()
+        else:
+            index = ws_match(text, index).end()
+            if index >= text_len:
+                raise ValueError("unterminated object")
+            char = text[index]
+            if char == "}":
+                return members, index, parsed, descended
+            if char == ",":
+                index += 1
+                continue
+            if char != '"':
+                raise ValueError(f"expected a key at offset {index}, found {char!r}")
+            key_start = index
+            try:
+                key, index = scan_once(text, index)
+            except StopIteration as exc:
+                raise json.JSONDecodeError("Expecting property name", text, index) from exc
+            index = ws_match(text, index).end()
+            if index >= text_len or text[index] != ":":
+                raise ValueError(f"expected ':' after key {key!r}")
+            value_start = index = ws_match(text, index + 1).end()
+        if descend_key is not None and key == descend_key and index < text_len and text[index] == "{":
+            sub_members, sub_close, sub_parsed, _ = _scan_object_with_values(text, index)
+            index = sub_close + 1
+            parsed[key] = sub_parsed
+            descended = (value_start, sub_members, sub_close, sub_parsed)
+        else:
+            try:
+                value, index = scan_once(text, index)
+            except StopIteration as exc:
+                raise json.JSONDecodeError("Expecting value", text, index) from exc
+            parsed[key] = value
+        append_member((key, key_start, value_start, index))
 
 
 def scan_object(text: str, open_index: int) -> tuple[list[tuple[str, int, int, int]], int]:
@@ -47,45 +115,29 @@ def scan_object(text: str, open_index: int) -> tuple[list[tuple[str, int, int, i
     `(key, key_start, value_start, value_end)`, and the offset of the closing
     `}`. Works regardless of the whitespace style the file was written in.
     """
-    if text[open_index] != "{":
-        raise ValueError(f"expected an object at offset {open_index}")
-    index: int = open_index + 1
-    members: list[tuple[str, int, int, int]] = []
-    while True:
-        index = _skip_whitespace(text, index)
-        if index >= len(text):
-            raise ValueError("unterminated object")
-        char = text[index]
-        if char == "}":
-            return members, index
-        if char == ",":
-            index += 1
-            continue
-        if char != '"':
-            raise ValueError(f"expected a key at offset {index}, found {char!r}")
-        key_start = index
-        key, index = DECODER.raw_decode(text, index)
-        index = _skip_whitespace(text, index)
-        if index >= len(text) or text[index] != ":":
-            raise ValueError(f"expected ':' after key {key!r}")
-        index = _skip_whitespace(text, index + 1)
-        value_start = index
-        _, index = DECODER.raw_decode(text, index)
-        members.append((key, key_start, value_start, index))
+    members, close_index, _, _ = _scan_object_with_values(text, open_index)
+    return members, close_index
 
 
 class Layout:
     """One object's members plus the whitespace used to lay them out."""
 
-    def __init__(self, text: str, open_index: int) -> None:
-        members, close_index = scan_object(text, open_index)
+    def __init__(
+        self,
+        text: str,
+        open_index: int,
+        *,
+        _precomputed: tuple[list[tuple[str, int, int, int]], int] | None = None,
+    ) -> None:
+        if _precomputed is not None:
+            members, close_index = _precomputed
+        else:
+            members, close_index = scan_object(text, open_index)
         self.text = text
         self.open_index = open_index
         self.close_index = close_index
         self.members = members
         self.blocks = {key: text[key_start:value_end] for key, key_start, _, value_end in members}
-        self.values = {key: text[value_start:value_end] for key, _, value_start, value_end in members}
-        self.spans = {key: (key_start, value_start, value_end) for key, key_start, value_start, value_end in members}
         if members:
             self.lead = text[open_index + 1 : members[0][1]]
             self.tail = text[members[-1][3] : close_index]
@@ -96,6 +148,15 @@ class Layout:
         else:
             self.lead = self.tail = text[open_index + 1 : close_index]
             self.separator = ","
+
+    @cached_property
+    def spans(self) -> dict[str, tuple[int, int, int]]:
+        return {key: (key_start, value_start, value_end) for key, key_start, value_start, value_end in self.members}
+
+    @cached_property
+    def values(self) -> dict[str, str]:
+        text = self.text
+        return {key: text[value_start:value_end] for key, _, value_start, value_end in self.members}
 
     def assemble(self, ordered: list[tuple[str, str]]) -> str:
         """Rebuild this object from `(key, block_text)` pairs, keeping our layout."""
@@ -153,17 +214,25 @@ def merge_keys(
         skeleton, other = theirs, ours
     before: dict[str | None, list[str]] = {}
     following: str | None = None
-    for key in reversed(list(other)):
+    for key in reversed(other):
         if key in skeleton:
             if key in side_of:
                 following = key
         elif key in side_of:
-            before.setdefault(following, []).insert(0, key)
+            before.setdefault(following, []).append(key)
     ordered: list[tuple[str, str]] = []
-    for key in [k for k in skeleton if k in side_of] + [None]:
-        ordered.extend((placed, side_of[placed]) for placed in before.get(key, []))
-        if key is not None:
-            ordered.append((key, side_of[key]))
+    for key in skeleton:
+        if key not in side_of:
+            continue
+        placed_list = before.get(key)
+        if placed_list:
+            for placed in reversed(placed_list):
+                ordered.append((placed, side_of[placed]))
+        ordered.append((key, side_of[key]))
+    tail_list = before.get(None)
+    if tail_list:
+        for placed in reversed(tail_list):
+            ordered.append((placed, side_of[placed]))
     return ordered, conflicts
 
 
@@ -180,34 +249,91 @@ def _decide_keys(
     """
     ordered: list[tuple[str, str]] = []
     conflicts: list[str] = []
-    for key in list(ours) + [k for k in theirs if k not in ours]:
-        in_base, in_ours, in_theirs = key in base, key in ours, key in theirs
-        base_value, ours_value, theirs_value = base.get(key), ours.get(key), theirs.get(key)
-        base_key, ours_key, theirs_key = (_canonical(v) for v in (base_value, ours_value, theirs_value))
-        ours_changed = ours_key != base_key if in_base else in_ours
-        theirs_changed = theirs_key != base_key if in_base else in_theirs
+    base_texts = ours_texts = theirs_texts = None
+    if texts is not None:
+        base_texts, ours_texts, theirs_texts = texts
+
+    all_keys = list(ours)
+    all_keys.extend(k for k in theirs if k not in ours)
+    for key in all_keys:
+        in_ours = key in ours
+        in_theirs = key in theirs
         if not in_ours and not in_theirs:
             continue
-        if ours_changed and theirs_changed:
-            if in_ours == in_theirs and ours_key == theirs_key:
-                if in_ours:
-                    ordered.append((key, "ours"))
+        in_base = key in base
+
+        # Fast paths using verbatim JSON text equality (type-strict: "true" != "1")
+        # avoid serializing unchanged or one-sided keys with json.dumps(sort_keys=True).
+        if not in_base:
+            if in_ours and not in_theirs:
+                ordered.append((key, "ours"))
                 continue
-            conflicts.append(f"{label}.{key}")
-            if in_ours:
-                ordered.append((key, "ours"))
-            elif in_theirs:
+            if in_theirs and not in_ours:
                 ordered.append((key, "theirs"))
-            continue
-        if ours_changed:
-            if in_ours:
+                continue
+            if ours_texts is not None and theirs_texts is not None:
+                ot = ours_texts.get(key)
+                if ot is not None and ot == theirs_texts.get(key):
+                    ordered.append((key, "ours"))
+                    continue
+            if _canonical(ours[key]) == _canonical(theirs[key]):
+                ordered.append((key, "ours"))
+            else:
+                conflicts.append(f"{label}.{key}")
                 ordered.append((key, "ours"))
             continue
-        if theirs_changed:
-            if in_theirs:
+
+        if base_texts is not None:
+            bt = base_texts.get(key)
+            if bt is not None:
+                if in_ours and in_theirs:
+                    ot = ours_texts.get(key)
+                    tt = theirs_texts.get(key)
+                    if ot == bt:
+                        # ours is byte-identical to base: either theirs changed/rewrote it
+                        # ("theirs") or theirs is also byte-identical to base ("ours").
+                        ordered.append((key, "theirs" if tt not in (None, bt) else "ours"))
+                        continue
+                    if tt == bt:
+                        # theirs is byte-identical to base, ours changed or reformatted:
+                        # neither conflict nor only-theirs-rewrite can occur.
+                        ordered.append((key, "ours"))
+                        continue
+                elif in_ours:
+                    if ours_texts.get(key) == bt:
+                        # theirs deleted, ours untouched -> accept deletion.
+                        continue
+                else:
+                    if theirs_texts.get(key) == bt:
+                        # ours deleted, theirs untouched -> accept deletion.
+                        continue
+
+        base_key = _canonical(base[key])
+        if in_ours and in_theirs:
+            ours_key = _canonical(ours[key])
+            theirs_key = _canonical(theirs[key])
+            ours_changed = ours_key != base_key
+            theirs_changed = theirs_key != base_key
+            if ours_changed and theirs_changed:
+                if ours_key == theirs_key:
+                    ordered.append((key, "ours"))
+                else:
+                    conflicts.append(f"{label}.{key}")
+                    ordered.append((key, "ours"))
+            elif ours_changed:
+                ordered.append((key, "ours"))
+            elif theirs_changed:
                 ordered.append((key, "theirs"))
-            continue
-        ordered.append((key, "theirs" if texts is not None and _only_theirs_rewrote(texts, key) else "ours"))
+            else:
+                ordered.append((key, "theirs" if texts is not None and _only_theirs_rewrote(texts, key) else "ours"))
+        elif in_ours:
+            if _canonical(ours[key]) != base_key:
+                conflicts.append(f"{label}.{key}")
+                ordered.append((key, "ours"))
+        else:
+            if _canonical(theirs[key]) != base_key:
+                conflicts.append(f"{label}.{key}")
+                ordered.append((key, "theirs"))
     return ordered, conflicts
 
 
@@ -232,20 +358,43 @@ def _strings_open_index(text: str, layout: Layout) -> int:
     return value_start
 
 
+def _parse_catalog_side(text: str) -> tuple[dict, Layout, Layout]:
+    """Validate and index one catalog in a single pass (1 C decode instead of 3)."""
+    start = _WS_MATCH(text, 0).end()
+    if start >= len(text) or text[start] != "{":
+        # Delegate to json.loads so non-object or malformed inputs raise the exact JSONDecodeError.
+        parsed = json.loads(text)
+        raise ValueError(f"expected catalog object, found {type(parsed).__name__}")
+    try:
+        top_members, top_close, top_doc, descended = _scan_object_with_values(
+            text, start, descend_key="strings"
+        )
+    except ValueError:
+        # Preserve exact JSONDecodeError semantics for malformed JSON inputs.
+        json.loads(text)
+        raise
+    trailing = _WS_MATCH(text, top_close + 1).end()
+    if trailing != len(text):
+        raise json.JSONDecodeError("Extra data", text, trailing)
+    top_layout = Layout(text, start, _precomputed=(top_members, top_close))
+    if descended is None:
+        if "strings" not in top_layout.spans:
+            raise ValueError("catalog has no 'strings' object")
+        raise ValueError("'strings' is not an object")
+    str_open, str_members, str_close, _ = descended
+    strings_layout = Layout(text, str_open, _precomputed=(str_members, str_close))
+    return top_doc, top_layout, strings_layout
+
+
 def merge_catalog_text(
     base_text: str, ours_text: str, theirs_text: str
 ) -> tuple[str, list[str], list[str]]:
     """Merge three catalog texts by key. Returns (text, conflicts, merged keys)."""
-    base_doc, ours_doc, theirs_doc = (json.loads(t) for t in (base_text, ours_text, theirs_text))
-    tops = {
-        "base": Layout(base_text, base_text.index("{")),
-        "ours": Layout(ours_text, ours_text.index("{")),
-        "theirs": Layout(theirs_text, theirs_text.index("{")),
-    }
-    strings = {
-        side: Layout(text, _strings_open_index(text, tops[side]))
-        for side, text in (("base", base_text), ("ours", ours_text), ("theirs", theirs_text))
-    }
+    base_doc, base_top, base_strings = _parse_catalog_side(base_text)
+    ours_doc, ours_top, ours_strings = _parse_catalog_side(ours_text)
+    theirs_doc, theirs_top, theirs_strings = _parse_catalog_side(theirs_text)
+    tops = {"base": base_top, "ours": ours_top, "theirs": theirs_top}
+    strings = {"base": base_strings, "ours": ours_strings, "theirs": theirs_strings}
 
     ordered_strings, conflicts = merge_keys(
         base_doc.get("strings", {}),

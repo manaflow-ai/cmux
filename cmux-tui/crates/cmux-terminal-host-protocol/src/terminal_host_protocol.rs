@@ -209,11 +209,10 @@ impl TerminalExit {
     }
 
     pub fn now(outcome: TerminalExitOutcome) -> Self {
-        let exited_at_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis()
-            .min(u128::from(u64::MAX)) as u64;
+        let exited_at_ms = u64::try_from(
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis(),
+        )
+        .unwrap_or(u64::MAX);
         Self { outcome, exited_at_ms }
     }
 
@@ -262,11 +261,15 @@ pub fn wait_for_native_child_status_with_reap_result(
     }
 }
 
-fn truncate_utf8(value: &mut String, max_bytes: usize) {
+fn utf8_prefix_len(value: &str, max_bytes: usize) -> usize {
     if value.len() <= max_bytes {
-        return;
+        return value.len();
     }
-    let boundary = (0..=max_bytes).rev().find(|&index| value.is_char_boundary(index)).unwrap_or(0);
+    (0..=max_bytes).rev().find(|&index| value.is_char_boundary(index)).unwrap_or(0)
+}
+
+fn truncate_utf8(value: &mut String, max_bytes: usize) {
+    let boundary = utf8_prefix_len(value, max_bytes);
     value.truncate(boundary);
 }
 
@@ -278,7 +281,7 @@ pub fn encode_terminal_exit(exit: &TerminalExit) -> Vec<u8> {
         TerminalExitOutcome::Unknown { reason } => reason.len().min(MAX_EXIT_REASON_BYTES),
         TerminalExitOutcome::Exit { .. } | TerminalExitOutcome::Signal { .. } => 4,
     };
-    let mut payload = Vec::with_capacity(EXIT_PAYLOAD_HEADER_LEN + reason_len);
+    let mut payload = Vec::with_capacity(EXIT_PAYLOAD_HEADER_LEN.saturating_add(reason_len));
     payload.extend_from_slice(&EXIT_PAYLOAD_VERSION.to_le_bytes());
     match &exit.outcome {
         TerminalExitOutcome::Exit { code } => {
@@ -294,9 +297,10 @@ pub fn encode_terminal_exit(exit: &TerminalExit) -> Vec<u8> {
         TerminalExitOutcome::Unknown { reason } => {
             payload.extend_from_slice(&[3, 0]);
             payload.extend_from_slice(&exit.exited_at_ms.to_le_bytes());
-            let mut reason = reason.clone();
-            truncate_utf8(&mut reason, MAX_EXIT_REASON_BYTES);
-            payload.extend_from_slice(reason.as_bytes());
+            let end = utf8_prefix_len(reason, MAX_EXIT_REASON_BYTES);
+            if let Some(prefix) = reason.as_bytes().get(..end) {
+                payload.extend_from_slice(prefix);
+            }
         }
     }
     payload
@@ -387,7 +391,7 @@ impl HostLaunchFailure {
         if message.len() > MAX_LAUNCH_FAILURE_MESSAGE_BYTES {
             let mut end = MAX_LAUNCH_FAILURE_MESSAGE_BYTES;
             while !message.is_char_boundary(end) {
-                end -= 1;
+                end = end.saturating_sub(1);
             }
             message.truncate(end);
         }
@@ -407,7 +411,8 @@ pub fn encode_host_launch_failure(failure: &HostLaunchFailure) -> Result<Vec<u8>
     if failure.message.is_empty() || failure.message.len() > MAX_LAUNCH_FAILURE_MESSAGE_BYTES {
         return Err(ProtocolError::MalformedLaunchFailurePayload);
     }
-    let mut payload = Vec::with_capacity(LAUNCH_FAILURE_PAYLOAD_HEADER_LEN + failure.message.len());
+    let mut payload =
+        Vec::with_capacity(LAUNCH_FAILURE_PAYLOAD_HEADER_LEN.saturating_add(failure.message.len()));
     payload.extend_from_slice(&LAUNCH_FAILURE_PAYLOAD_VERSION.to_le_bytes());
     payload.extend_from_slice(&(failure.kind as u16).to_le_bytes());
     payload.extend_from_slice(failure.message.as_bytes());
@@ -721,25 +726,59 @@ struct Header {
 }
 
 fn parse_header(bytes: &[u8], max_payload: usize) -> Result<Header, ProtocolError> {
-    let truncated = || ProtocolError::Truncated { expected: HEADER_LEN, actual: bytes.len() };
-    let header: [u8; HEADER_LEN] = wire_array(bytes, 0).ok_or_else(truncated)?;
-    let magic = wire_array::<4>(&header, 0).ok_or_else(truncated)?;
+    let Some((header, _)) = bytes.split_first_chunk::<HEADER_LEN>() else {
+        return Err(ProtocolError::Truncated { expected: HEADER_LEN, actual: bytes.len() });
+    };
+    let [
+        m0,
+        m1,
+        m2,
+        m3,
+        v0,
+        v1,
+        k0,
+        k1,
+        f0,
+        f1,
+        f2,
+        f3,
+        l0,
+        l1,
+        l2,
+        l3,
+        r0,
+        r1,
+        r2,
+        r3,
+        r4,
+        r5,
+        r6,
+        r7,
+        s0,
+        s1,
+        s2,
+        s3,
+        s4,
+        s5,
+        s6,
+        s7,
+    ] = *header;
+    let magic = [m0, m1, m2, m3];
     if magic != MAGIC {
         return Err(ProtocolError::InvalidMagic(magic));
     }
-    let version = wire_u16(&header, 4).ok_or_else(truncated)?;
+    let version = u16::from_le_bytes([v0, v1]);
     if version == 0 {
         return Err(ProtocolError::InvalidVersion(version));
     }
-    let kind = MessageKind::try_from(wire_u16(&header, 6).ok_or_else(truncated)?)?;
-    let flags = wire_u32(&header, 8).ok_or_else(truncated)?;
-    let payload_len =
-        usize::try_from(wire_u32(&header, 12).ok_or_else(truncated)?).unwrap_or(usize::MAX);
+    let kind = MessageKind::try_from(u16::from_le_bytes([k0, k1]))?;
+    let flags = u32::from_le_bytes([f0, f1, f2, f3]);
+    let payload_len = usize::try_from(u32::from_le_bytes([l0, l1, l2, l3])).unwrap_or(usize::MAX);
     if payload_len > max_payload {
         return Err(ProtocolError::PayloadTooLarge { len: payload_len, max: max_payload });
     }
-    let request_id = wire_u64(&header, 16).ok_or_else(truncated)?;
-    let sequence = wire_u64(&header, 24).ok_or_else(truncated)?;
+    let request_id = u64::from_le_bytes([r0, r1, r2, r3, r4, r5, r6, r7]);
+    let sequence = u64::from_le_bytes([s0, s1, s2, s3, s4, s5, s6, s7]);
     Ok(Header { version, kind, flags, payload_len, request_id, sequence })
 }
 
@@ -770,15 +809,17 @@ fn encode_header(frame: &Frame, max_payload: usize) -> Result<[u8; HEADER_LEN], 
     let payload_len = u32::try_from(frame.payload.len()).map_err(|_| {
         ProtocolError::PayloadTooLarge { len: frame.payload.len(), max: max_payload }
     })?;
-    let mut header = [0u8; HEADER_LEN];
-    header[0..4].copy_from_slice(&MAGIC);
-    header[4..6].copy_from_slice(&frame.version.to_le_bytes());
-    header[6..8].copy_from_slice(&(frame.kind as u16).to_le_bytes());
-    header[8..12].copy_from_slice(&frame.flags.to_le_bytes());
-    header[12..16].copy_from_slice(&payload_len.to_le_bytes());
-    header[16..24].copy_from_slice(&frame.request_id.to_le_bytes());
-    header[24..32].copy_from_slice(&frame.sequence.to_le_bytes());
-    Ok(header)
+    let [m0, m1, m2, m3] = MAGIC;
+    let [v0, v1] = frame.version.to_le_bytes();
+    let [k0, k1] = (frame.kind as u16).to_le_bytes();
+    let [f0, f1, f2, f3] = frame.flags.to_le_bytes();
+    let [l0, l1, l2, l3] = payload_len.to_le_bytes();
+    let [r0, r1, r2, r3, r4, r5, r6, r7] = frame.request_id.to_le_bytes();
+    let [s0, s1, s2, s3, s4, s5, s6, s7] = frame.sequence.to_le_bytes();
+    Ok([
+        m0, m1, m2, m3, v0, v1, k0, k1, f0, f1, f2, f3, l0, l1, l2, l3, r0, r1, r2, r3, r4, r5, r6,
+        r7, s0, s1, s2, s3, s4, s5, s6, s7,
+    ])
 }
 
 /// The header of a frame with no flags, request id or sequence (an `Input` key), as [`write_frame`] writes it,
@@ -802,8 +843,10 @@ pub fn write_frame(writer: &mut impl Write, frame: &Frame) -> Result<(), Protoco
 }
 
 pub fn encode_frame(frame: &Frame) -> Result<Vec<u8>, ProtocolError> {
+    let header = encode_header(frame, MAX_FRAME_PAYLOAD)?;
     let mut bytes = Vec::with_capacity(HEADER_LEN.saturating_add(frame.payload.len()));
-    write_frame(&mut bytes, frame)?;
+    bytes.extend_from_slice(&header);
+    bytes.extend_from_slice(&frame.payload);
     Ok(bytes)
 }
 
@@ -840,8 +883,8 @@ pub fn read_frame(
         match reader.read(unread) {
             Ok(0) => {
                 return Err(ProtocolError::Truncated {
-                    expected: HEADER_LEN + payload.len(),
-                    actual: HEADER_LEN + payload_read,
+                    expected: HEADER_LEN.saturating_add(payload.len()),
+                    actual: HEADER_LEN.saturating_add(payload_read),
                 });
             }
             Ok(count) => payload_read = payload_read.saturating_add(count),
@@ -859,110 +902,8 @@ pub fn read_frame(
     }))
 }
 
-/// Incremental decoder for nonblocking or callback-driven stream readers.
-/// It parses and validates the header before retaining any payload bytes, so
-/// an advertised oversized frame cannot force a correspondingly large
-/// allocation.
-pub struct FrameDecoder {
-    buffer: Vec<u8>,
-    expected_total: Option<usize>,
-    max_payload: usize,
-    failed: bool,
-}
-
-impl FrameDecoder {
-    pub fn new(max_payload: usize) -> Self {
-        Self {
-            buffer: Vec::with_capacity(HEADER_LEN),
-            expected_total: None,
-            max_payload: max_payload.min(MAX_FRAME_PAYLOAD),
-            failed: false,
-        }
-    }
-
-    pub fn push(&mut self, mut input: &[u8]) -> Result<Vec<Frame>, ProtocolError> {
-        if self.failed {
-            return Err(ProtocolError::DecoderFailed);
-        }
-        let result = self.push_inner(&mut input);
-        if result.is_err() {
-            self.failed = true;
-        }
-        result
-    }
-
-    fn push_inner(&mut self, input: &mut &[u8]) -> Result<Vec<Frame>, ProtocolError> {
-        let mut frames = Vec::new();
-        loop {
-            if self.expected_total.is_none() {
-                if self.buffer.len() < HEADER_LEN {
-                    if input.is_empty() {
-                        break;
-                    }
-                    let count = HEADER_LEN.saturating_sub(self.buffer.len());
-                    self.take_input(input, count);
-                    if self.buffer.len() < HEADER_LEN {
-                        break;
-                    }
-                }
-                let header = parse_header(&self.buffer, self.max_payload)?;
-                let expected_total = HEADER_LEN.saturating_add(header.payload_len);
-                self.expected_total = Some(expected_total);
-                self.buffer.reserve(header.payload_len);
-            }
-
-            let expected_total = self.expected_total.unwrap_or(HEADER_LEN);
-            if self.buffer.len() < expected_total {
-                if input.is_empty() {
-                    break;
-                }
-                let count = expected_total.saturating_sub(self.buffer.len());
-                self.take_input(input, count);
-                if self.buffer.len() < expected_total {
-                    break;
-                }
-            }
-
-            let header = parse_header(&self.buffer, self.max_payload)?;
-            let mut payload = std::mem::replace(&mut self.buffer, Vec::with_capacity(HEADER_LEN));
-            payload.drain(..HEADER_LEN.min(payload.len()));
-            self.expected_total = None;
-            frames.push(Frame {
-                version: header.version,
-                kind: header.kind,
-                flags: header.flags,
-                request_id: header.request_id,
-                sequence: header.sequence,
-                payload,
-            });
-        }
-        Ok(frames)
-    }
-
-    /// Move up to `count` bytes from the front of `input` into the buffer.
-    fn take_input(&mut self, input: &mut &[u8], count: usize) {
-        let (taken, rest) = input.split_at(count.min(input.len()));
-        self.buffer.extend_from_slice(taken);
-        *input = rest;
-    }
-
-    pub fn finish(&self) -> Result<(), ProtocolError> {
-        if self.failed {
-            return Err(ProtocolError::DecoderFailed);
-        }
-        if self.buffer.is_empty() && self.expected_total.is_none() {
-            return Ok(());
-        }
-        Err(ProtocolError::Truncated {
-            expected: self.expected_total.unwrap_or(HEADER_LEN),
-            actual: self.buffer.len(),
-        })
-    }
-
-    pub fn buffered_len(&self) -> usize {
-        self.buffer.len()
-    }
-}
+mod frame_decoder;
+pub use frame_decoder::FrameDecoder;
 
 mod frame_batch;
 pub use frame_batch::{MAX_BATCH_BYTES, MAX_BATCH_FRAMES, write_frames, write_frames_at_version};

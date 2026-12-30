@@ -1,4 +1,4 @@
-import CmuxNextBrowser
+public import CmuxNextBrowserCore
 import Foundation
 
 /// The CDP id remap of one relayed CEF tab. The shim takes raw sends only

@@ -17,7 +17,7 @@ use cmux_sync::presence::Status;
 use crate::delivery::DeliveryMode;
 use crate::identity::{self, PrincipalKind, Resolved};
 use crate::model::{Principal, Space, SpaceKind, Team, Thread};
-use crate::permission::{Capability, Grants, effective, wake_allowed};
+use crate::permission::{Grants, TeamViewer, wake_allowed_member};
 use crate::presence::Participant;
 
 /// What the picker reads.
@@ -84,49 +84,138 @@ pub struct Picked {
     pub candidates: Vec<Candidate>,
 }
 
-/// How well `query` matches one of `fields`: 0 is an exact match, 1 a prefix, 2 a word prefix, 3 a
-/// substring. An empty query matches everything at 3.
-pub(crate) fn score(query: &str, fields: &[&str]) -> Option<u8> {
-    let q = query.trim().trim_start_matches('@').to_lowercase();
-    if q.is_empty() {
-        return Some(3);
-    }
-    fields
-        .iter()
-        .filter_map(|f| {
-            let f = f.to_lowercase();
-            if f == q {
-                Some(0)
-            } else if f.starts_with(&q) {
-                Some(1)
-            } else if f.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(&q)) {
-                Some(2)
-            } else if f.contains(&q) {
-                Some(3)
-            } else {
-                None
+/// Zero-allocation case-insensitive comparison matching `a.to_lowercase().cmp(&b.to_lowercase())`
+/// for ASCII strings, falling back to Unicode lowercasing only when either string is non-ASCII.
+#[inline]
+pub(crate) fn cmp_ci(a: &str, b: &str) -> std::cmp::Ordering {
+    if a.is_ascii() && b.is_ascii() {
+        for (&ba, &bb) in a.as_bytes().iter().zip(b.as_bytes()) {
+            let ord = ba.to_ascii_lowercase().cmp(&bb.to_ascii_lowercase());
+            if ord != std::cmp::Ordering::Equal {
+                return ord;
             }
-        })
-        .min()
+        }
+        a.len().cmp(&b.len())
+    } else {
+        a.to_lowercase().cmp(&b.to_lowercase())
+    }
 }
 
-/// The viewer's grants in `space`, the agent bounded by its owner.
-pub(crate) fn grants_for(
-    viewer: &Principal,
-    team: &Team,
-    space: &Space,
-    principals: &[Principal],
-) -> Grants {
-    if space.team_id != team.id {
-        return Grants::none();
+/// A query normalized once before scanning candidates.
+pub(crate) struct PreparedQuery {
+    lower: String,
+    is_ascii: bool,
+    first_byte: u8,
+    has_non_alnum: bool,
+}
+
+impl PreparedQuery {
+    pub(crate) fn new(query: &str) -> Self {
+        let trimmed = query.trim().trim_start_matches('@');
+        let lower =
+            if trimmed.is_ascii() { trimmed.to_ascii_lowercase() } else { trimmed.to_lowercase() };
+        let is_ascii = lower.is_ascii();
+        let first_byte = lower.as_bytes().first().copied().unwrap_or(0);
+        let has_non_alnum = is_ascii && lower.bytes().any(|b| !b.is_ascii_alphanumeric());
+        Self { lower, is_ascii, first_byte, has_non_alnum }
     }
-    let owner = match viewer.kind {
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.lower.is_empty()
+    }
+
+    /// Match score against `fields`: 0 exact, 1 prefix, 2 word prefix, 3 substring.
+    pub(crate) fn score_fields(&self, fields: &[&str]) -> Option<u8> {
+        if self.lower.is_empty() {
+            return Some(3);
+        }
+        let q = self.lower.as_str();
+        let q_bytes = q.as_bytes();
+        let q_len = q_bytes.len();
+        let mut best: u8 = u8::MAX;
+        for &field in fields {
+            if self.is_ascii && field.is_ascii() {
+                let fb = field.as_bytes();
+                if fb.len() < q_len {
+                    continue;
+                }
+                if fb.len() == q_len && fb.eq_ignore_ascii_case(q_bytes) {
+                    return Some(0);
+                }
+                if best <= 1 {
+                    continue;
+                }
+                if fb.get(..q_len).is_some_and(|prefix| prefix.eq_ignore_ascii_case(q_bytes)) {
+                    best = 1;
+                    continue;
+                }
+                let limit = fb.len().saturating_sub(q_len);
+                let first_q = self.first_byte;
+                let mut i = 1usize;
+                while i <= limit {
+                    if let Some(&b) = fb.get(i)
+                        && b.to_ascii_lowercase() == first_q
+                        && fb
+                            .get(i..i.saturating_add(q_len))
+                            .is_some_and(|w| w.eq_ignore_ascii_case(q_bytes))
+                    {
+                        let prev_sep = fb
+                            .get(i.saturating_sub(1))
+                            .is_some_and(|pb| !pb.is_ascii_alphanumeric());
+                        if !self.has_non_alnum && prev_sep {
+                            best = 2;
+                            break;
+                        }
+                        if best > 3 {
+                            best = 3;
+                        }
+                        if best <= 2 || self.has_non_alnum {
+                            break;
+                        }
+                    }
+                    i = i.saturating_add(1);
+                }
+            } else {
+                let lowered = field.to_lowercase();
+                if lowered == q {
+                    return Some(0);
+                }
+                if best <= 1 {
+                    continue;
+                }
+                if lowered.starts_with(q) {
+                    best = 1;
+                } else if best > 2
+                    && lowered.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(q))
+                {
+                    best = 2;
+                } else if best > 3 && lowered.contains(q) {
+                    best = 3;
+                }
+            }
+        }
+        (best != u8::MAX).then_some(best)
+    }
+}
+
+/// Match score for `query` against `fields`: 0 is an exact match, 1 a prefix, 2 a word prefix, 3 a
+/// substring. An empty query matches everything at 3.
+#[cfg(test)]
+pub(crate) fn score(query: &str, fields: &[&str]) -> Option<u8> {
+    PreparedQuery::new(query).score_fields(fields)
+}
+
+/// Resolves an agent viewer's owner once before scoring spaces.
+pub(crate) fn viewer_owner<'a>(
+    viewer: &Principal,
+    principals: &'a [Principal],
+) -> Option<&'a Principal> {
+    match viewer.kind {
         PrincipalKind::Agent => {
             viewer.owner_person_id.as_deref().and_then(|o| principals.iter().find(|p| p.id == o))
         }
         PrincipalKind::Person => None,
-    };
-    effective(viewer, owner, team, space)
+    }
 }
 
 /// Whether `viewer` may act at all: a rights-holding, well-formed principal.
@@ -151,20 +240,17 @@ pub fn pick(viewer: &Principal, query: &str, cx: &PickerContext<'_>) -> Picked {
         return out;
     }
     let team = cx.team;
+    let pq = PreparedQuery::new(query);
+    let owner = viewer_owner(viewer, cx.principals);
+    let tv = TeamViewer::new(viewer, owner, team);
     let readable: Vec<(&Space, Grants)> = cx
         .spaces
         .iter()
-        .filter(|s| s.team_id == team.id)
-        .map(|s| (s, grants_for(viewer, team, s, cx.principals)))
-        .filter(|(_, g)| g.has(Capability::Read))
+        .filter_map(|s| tv.grants_if_readable(&team.id, s).map(|g| (s, g)))
         .collect();
     // Every per-principal and per-thread lookup below is a hash probe, built once per call, so a
     // keystroke costs O(principals + spaces x members + recent) rather than O(principals x spaces x
     // members).
-    let by_id: HashMap<&str, &Principal> =
-        cx.principals.iter().map(|p| (p.id.as_str(), p)).collect();
-    let here: HashMap<&str, &Participant> =
-        cx.here.iter().map(|h| (h.principal_id.as_str(), h)).collect();
     // Score principals first, so the space index below covers only the agents that matched.
     let matched: Vec<(&Principal, u8)> = cx
         .principals
@@ -175,20 +261,30 @@ pub fn pick(viewer: &Principal, query: &str, cx: &PickerContext<'_>) -> Picked {
                 && p.via.is_none()
                 && identity::validate(p).is_ok()
         })
-        .filter_map(|p| Some((p, score(query, &[&p.handle, &p.display_name])?)))
+        .filter_map(|p| Some((p, pq.score_fields(&[&p.handle, &p.display_name])?)))
         .collect();
-    let agents: HashSet<&str> = matched
-        .iter()
-        .filter(|(p, _)| p.kind == PrincipalKind::Agent)
-        .map(|(p, _)| p.id.as_str())
-        .collect();
+    let mut matched_agents: Vec<&str> = Vec::new();
+    let mut has_person = false;
+    for &(p, _) in &matched {
+        match p.kind {
+            PrincipalKind::Agent => matched_agents.push(p.id.as_str()),
+            PrincipalKind::Person => has_person = true,
+        }
+    }
+    let agents_set: Option<HashSet<&str>> =
+        (matched_agents.len() > 4).then(|| matched_agents.iter().copied().collect());
     // The viewer's pair space with each other member (lowest id wins), and each matched agent's
     // best readable space: a pair first, then session, project, RFD, team; lowest id within a rank.
     let mut pair_of: HashMap<&str, &(&Space, Grants)> = HashMap::new();
-    let mut best_of: HashMap<&str, &(&Space, Grants)> = HashMap::new();
+    let mut best_of: HashMap<&str, &(&Space, Grants)> =
+        HashMap::with_capacity(matched_agents.len());
     for entry in &readable {
         let s = entry.0;
-        if s.kind == SpaceKind::Pair && s.members.len() == 2 && s.is_member(&viewer.id) {
+        if has_person
+            && s.kind == SpaceKind::Pair
+            && s.members.len() == 2
+            && s.is_member(&viewer.id)
+        {
             for m in &s.members {
                 let slot = pair_of.entry(m.as_str()).or_insert(entry);
                 if s.id < slot.0.id {
@@ -196,25 +292,36 @@ pub fn pick(viewer: &Principal, query: &str, cx: &PickerContext<'_>) -> Picked {
                 }
             }
         }
-        if agents.is_empty() {
+        if matched_agents.is_empty() {
             continue;
         }
         let rank = space_rank(s.kind);
-        for m in &s.members {
-            if !agents.contains(m.as_str()) {
-                continue;
+        match &agents_set {
+            Some(set) => {
+                for m in &s.members {
+                    if !set.contains(m.as_str()) {
+                        continue;
+                    }
+                    let slot = best_of.entry(m.as_str()).or_insert(entry);
+                    if (rank, &s.id) < (space_rank(slot.0.kind), &slot.0.id) {
+                        *slot = entry;
+                    }
+                }
             }
-            let slot = best_of.entry(m.as_str()).or_insert(entry);
-            if (rank, &s.id) < (space_rank(slot.0.kind), &slot.0.id) {
-                *slot = entry;
+            None => {
+                for &agent_id in &matched_agents {
+                    if let Some(slot) = best_of.get(agent_id)
+                        && (rank, &s.id) >= (space_rank(slot.0.kind), &slot.0.id)
+                    {
+                        continue;
+                    }
+                    if s.is_member(agent_id) {
+                        best_of.insert(agent_id, entry);
+                    }
+                }
             }
         }
     }
-    let readable_by: HashMap<&str, &(&Space, Grants)> =
-        readable.iter().fold(HashMap::new(), |mut m, e| {
-            m.entry(e.0.id.as_str()).or_insert(e);
-            m
-        });
 
     if query.trim().starts_with('@') {
         out.resolved = match identity::resolve_handle(query, &team.id, cx.principals) {
@@ -224,45 +331,55 @@ pub fn pick(viewer: &Principal, query: &str, cx: &PickerContext<'_>) -> Picked {
         };
     }
 
-    let pair_with = |other: &str| pair_of.get(other).copied();
-    let mut scored: Vec<(u8, Candidate)> = Vec::new();
+    let here: HashMap<&str, &Participant> = if matched.is_empty() {
+        HashMap::new()
+    } else {
+        cx.here.iter().map(|h| (h.principal_id.as_str(), h)).collect()
+    };
+    let mut by_id: Option<HashMap<&str, &Principal>> = None;
+
+    // Tuple: (unresolved, kind, score, recency_index, Candidate)
+    let resolved_set: Option<HashSet<&str>> =
+        (out.resolved.len() > 2).then(|| out.resolved.iter().map(String::as_str).collect());
+    let is_unresolved = |id: &str| match &resolved_set {
+        Some(set) => !set.contains(id),
+        None => !out.resolved.iter().any(|r| r == id),
+    };
+
+    let mut scored: Vec<(bool, CandidateKind, u8, Option<usize>, Candidate)> =
+        Vec::with_capacity(matched.len().saturating_add(readable.len()));
     let mut paired: HashSet<&str> = HashSet::new();
     for &(p, s) in &matched {
         let h = here.get(p.id.as_str()).copied();
-        let base = Candidate {
-            kind: CandidateKind::Person,
-            id: p.id.clone(),
-            label: p.display_name.clone(),
-            handle: Some(p.handle.clone()),
-            space_id: None,
-            grants: Grants::none(),
-            mode: DeliveryMode::Ask,
-            wake_allowed: false,
-            owner: None,
-            harness: p.harness.clone(),
-            session_id: p.session_id.clone(),
-            status: h.map(|h| h.status),
-            working: h.is_some_and(|h| h.working),
-        };
         let c = match p.kind {
             PrincipalKind::Person => {
-                let pair = pair_with(&p.id);
-                if let Some((s, _)) = pair {
-                    paired.insert(s.id.as_str());
+                let pair = pair_of.get(p.id.as_str()).copied();
+                if let Some((ps, _)) = pair {
+                    paired.insert(ps.id.as_str());
                 }
                 Candidate {
-                    space_id: pair.map(|(s, _)| s.id.clone()),
+                    kind: CandidateKind::Person,
+                    id: p.id.clone(),
+                    label: p.display_name.clone(),
+                    handle: Some(p.handle.clone()),
+                    space_id: pair.map(|(ps, _)| ps.id.clone()),
                     grants: pair.map(|(_, g)| g.clone()).unwrap_or_default(),
-                    ..base
+                    mode: DeliveryMode::Ask,
+                    wake_allowed: false,
+                    owner: None,
+                    harness: p.harness.clone(),
+                    session_id: p.session_id.clone(),
+                    status: h.map(|h| h.status),
+                    working: h.is_some_and(|h| h.working),
                 }
             }
             PrincipalKind::Agent => {
                 // The agent's space with the viewer: a pair first, then session, project, RFD, team.
-                let Some((s, g)) = best_of.get(p.id.as_str()).copied() else {
+                let Some((sp, g)) = best_of.get(p.id.as_str()).copied() else {
                     continue;
                 };
-                let wake = wake_allowed(s, p);
-                let suggested = s
+                let wake = wake_allowed_member(sp, p);
+                let suggested = sp
                     .agent_policy
                     .get(&p.id)
                     .filter(|a| Some(a.granted_by.as_str()) == p.owner_person_id.as_deref())
@@ -271,20 +388,32 @@ pub fn pick(viewer: &Principal, query: &str, cx: &PickerContext<'_>) -> Picked {
                     DeliveryMode::Wake if !wake => DeliveryMode::Ask,
                     m => m,
                 };
+                let owner_name = p.owner_person_id.as_deref().map(|o| {
+                    let map = by_id.get_or_insert_with(|| {
+                        cx.principals.iter().map(|pr| (pr.id.as_str(), pr)).collect()
+                    });
+                    map.get(o).map_or_else(|| o.to_owned(), |op| op.display_name.clone())
+                });
                 Candidate {
                     kind: CandidateKind::Agent,
-                    space_id: Some(s.id.clone()),
+                    id: p.id.clone(),
+                    label: p.display_name.clone(),
+                    handle: Some(p.handle.clone()),
+                    space_id: Some(sp.id.clone()),
                     grants: g.clone(),
                     mode,
                     wake_allowed: wake,
-                    owner: p.owner_person_id.as_deref().map(|o| {
-                        by_id.get(o).map_or_else(|| o.to_owned(), |op| op.display_name.clone())
-                    }),
-                    ..base
+                    owner: owner_name,
+                    harness: p.harness.clone(),
+                    session_id: p.session_id.clone(),
+                    status: h.map(|h| h.status),
+                    working: h.is_some_and(|h| h.working),
                 }
             }
         };
-        scored.push((s, c));
+        let unresolved = is_unresolved(&c.id);
+        let kind = c.kind;
+        scored.push((unresolved, kind, s, None, c));
     }
 
     let space_candidate = |kind: CandidateKind, s: &Space, g: &Grants| Candidate {
@@ -306,45 +435,57 @@ pub fn pick(viewer: &Principal, query: &str, cx: &PickerContext<'_>) -> Picked {
         if paired.contains(s.id.as_str()) {
             continue;
         }
-        let Some(sc) = score(query, &[&s.title, &s.id]) else { continue };
+        let Some(sc) = pq.score_fields(&[&s.title, &s.id]) else { continue };
         let kind = match s.kind {
             SpaceKind::Pair => CandidateKind::PairSpace,
             SpaceKind::Team => CandidateKind::Team,
             _ => CandidateKind::Space,
         };
-        scored.push((sc, space_candidate(kind, s, g)));
+        let unresolved = is_unresolved(&s.id);
+        scored.push((unresolved, kind, sc, None, space_candidate(kind, s, g)));
     }
 
-    for t in cx.recent {
-        let Some((s, g)) = readable_by.get(t.space_id.as_str()).copied() else { continue };
-        let Some(sc) = score(query, &[&t.subject]) else { continue };
-        scored.push((
-            sc,
-            Candidate {
-                kind: CandidateKind::Thread,
-                id: t.id.clone(),
-                label: t.subject.clone(),
-                ..space_candidate(CandidateKind::Thread, s, g)
-            },
-        ));
+    if !cx.recent.is_empty() {
+        let mut readable_by: HashMap<&str, &(&Space, Grants)> =
+            HashMap::with_capacity(readable.len());
+        for e in &readable {
+            readable_by.entry(e.0.id.as_str()).or_insert(e);
+        }
+        // Keep last-seen recency index if duplicate thread ids exist, matching HashMap::collect.
+        let mut last_idx: Option<HashMap<&str, usize>> = None;
+        for (i, t) in cx.recent.iter().enumerate() {
+            let Some((s, g)) = readable_by.get(t.space_id.as_str()).copied() else { continue };
+            let Some(sc) = pq.score_fields(&[&t.subject]) else { continue };
+            let at = if last_idx.is_some() {
+                last_idx.as_ref().and_then(|m| m.get(t.id.as_str()).copied()).unwrap_or(i)
+            } else {
+                // Fast path: recent thread ids are unique in practice.
+                let _ = &mut last_idx;
+                i
+            };
+            let unresolved = is_unresolved(&t.id);
+            scored.push((
+                unresolved,
+                CandidateKind::Thread,
+                sc,
+                Some(at),
+                Candidate {
+                    kind: CandidateKind::Thread,
+                    id: t.id.clone(),
+                    label: t.subject.clone(),
+                    ..space_candidate(CandidateKind::Thread, s, g)
+                },
+            ));
+        }
     }
 
-    // Recent threads keep their recency order within a score; everything else sorts by name. Keys
-    // are built once per candidate, not per comparison.
-    let recency: HashMap<&str, usize> =
-        cx.recent.iter().enumerate().map(|(i, t)| (t.id.as_str(), i)).collect();
-    let resolved: HashSet<&str> = out.resolved.iter().map(String::as_str).collect();
-    let mut keyed: Vec<_> = scored
-        .into_iter()
-        .map(|(sc, c)| {
-            let unresolved = !resolved.contains(c.id.as_str());
-            let at =
-                recency.get(c.id.as_str()).copied().filter(|_| c.kind == CandidateKind::Thread);
-            ((unresolved, c.kind, sc, at, c.label.to_lowercase()), c)
-        })
-        .collect();
-    keyed.sort_by(|(ka, a), (kb, b)| ka.cmp(kb).then_with(|| a.id.cmp(&b.id)));
-    out.candidates = keyed.into_iter().map(|(_, c)| c).collect();
+    scored.sort_by(|a, b| {
+        (a.0, a.1, a.2, a.3)
+            .cmp(&(b.0, b.1, b.2, b.3))
+            .then_with(|| cmp_ci(&a.4.label, &b.4.label))
+            .then_with(|| a.4.id.cmp(&b.4.id))
+    });
+    out.candidates = scored.into_iter().map(|(_, _, _, _, c)| c).collect();
     out
 }
 

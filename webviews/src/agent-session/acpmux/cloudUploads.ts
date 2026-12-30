@@ -3,6 +3,7 @@
 // Older hosts keep the legacy upload call; only a missing staging method selects that path.
 import { base64 } from "./attachments";
 import { translate } from "./i18n";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 /// Cancellation checks between chunks and notifications while the native finish is in flight.
 export type UploadCancelled = ((index: number) => boolean) & {
@@ -25,14 +26,25 @@ const REFUSED = new Set(["io", ...NOT_TAKEN]);
 const CHUNK_BYTES = 512 * 1024;
 const LEGACY_FRAME_SAFE_BYTES = 24 * 1024 * 1024;
 export const UPLOAD_TIMED_OUT = "The upload timed out: the app did not answer.";
+const NOOP = () => {};
+const NEVER_CANCELLED: UploadCancelled = () => false;
+const EMPTY_OBJECT: Record<string, unknown> = {};
 
 /// `call`, refused when the host does not answer within `ms`; null delegates its deadline to native.
 export function callWithin(call: Call, ms: number | null = null, signal?: AbortSignal): Call {
   return (method, params) =>
     new Promise((resolve, reject) => {
       let late = false;
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let unsubscribe = NOOP;
       const stop = () => {
-        if (timer !== undefined) clearTimeout(timer);
+        settled = true;
+        unsubscribe();
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
         signal?.removeEventListener("abort", abort);
       };
       const abort = () => {
@@ -40,18 +52,45 @@ export function callWithin(call: Call, ms: number | null = null, signal?: AbortS
         stop();
         reject(CANCELLED);
       };
-      const timer =
-        ms === null
-          ? undefined
-          : setTimeout(() => {
-              late = true;
-              stop();
-              reject(new Error(UPLOAD_TIMED_OUT));
-            }, ms);
       signal?.addEventListener("abort", abort, { once: true });
       if (signal?.aborted) {
         abort();
         return;
+      }
+      if (ms !== null) {
+        const start = Date.now();
+        const timeout = () => {
+          if (settled) return;
+          late = true;
+          stop();
+          reject(new Error(UPLOAD_TIMED_OUT));
+        };
+        const arm = (now = Date.now()) => {
+          if (settled || timer !== undefined || isPageHidden()) return;
+          const remaining = Math.max(0, ms - Math.max(0, now - start));
+          if (remaining === 0) {
+            timeout();
+            return;
+          }
+          // timeout: bound upload IPC call to caller-supplied ms deadline (hibernates while hidden)
+          timer = setTimeout(() => {
+            timer = undefined;
+            if (!settled && !isPageHidden()) timeout();
+          }, remaining);
+        };
+        arm(start);
+        if (!settled) {
+          unsubscribe = onPageVisibilityChange((hidden) => {
+            if (hidden) {
+              if (timer !== undefined) {
+                clearTimeout(timer);
+                timer = undefined;
+              }
+              return;
+            }
+            arm();
+          });
+        }
       }
       Promise.resolve()
         .then(() => call(method, params))
@@ -99,27 +138,29 @@ function notTaken(error: unknown): boolean {
 /// The answer for a failed upload: its words, and whether the host refused it outright.
 function uploadError(error: unknown, paths?: string[]): UploadResult {
   const text = error instanceof Error ? error.message : String(error);
-  const failure = REFUSED.has((error as { code?: string } | null)?.code ?? "")
-    ? { error: text, final: true }
-    : { error: text };
-  return paths?.some(Boolean)
-    ? { paths: Array.from({ length: paths.length + 1 }, (_, index) => paths[index] ?? ""), ...failure }
-    : failure;
+  const isFinal = REFUSED.has((error as { code?: string } | null)?.code ?? "");
+  if (paths?.some(Boolean)) {
+    const nextPaths: string[] = [];
+    for (let i = 0; i <= paths.length; i += 1) nextPaths.push(paths[i] ?? "");
+    return isFinal ? { paths: nextPaths, error: text, final: true } : { paths: nextPaths, error: text };
+  }
+  return isFinal ? { error: text, final: true } : { error: text };
 }
 
 function object(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : EMPTY_OBJECT;
 }
 
 function uploadedPaths(value: unknown): string[] {
   const reply = object(value);
   if (typeof reply.path === "string" && reply.path.startsWith("/")) return [reply.path];
-  return Array.isArray(reply.uploads)
-    ? reply.uploads.flatMap((upload: unknown) => {
-        const path = object(upload).path;
-        return typeof path === "string" && path.startsWith("/") ? [path] : [];
-      })
-    : [];
+  if (!Array.isArray(reply.uploads)) return [];
+  const out: string[] = [];
+  for (const upload of reply.uploads) {
+    const path = object(upload).path;
+    if (typeof path === "string" && path.startsWith("/")) out.push(path);
+  }
+  return out;
 }
 
 /// `cancelled(index)`: the person took file `index` away (its tile's x). Checked before each chunk:
@@ -128,7 +169,7 @@ function uploadedPaths(value: unknown): string[] {
 export async function uploadToMachine(
   files: File[],
   host: Call,
-  cancelled: UploadCancelled = () => false,
+  cancelled: UploadCancelled = NEVER_CANCELLED,
   progress?: UploadProgressReport,
   /// The person's Send these files go with (sendUploads.ts): each begin holds its ticket instead of
   /// a gesture, with no batch, and an older host's one-frame upload, which needs the gesture, is
@@ -138,24 +179,27 @@ export async function uploadToMachine(
   const call = callWithin(host);
   if (!files.length || files.some((file) => !file.name)) return undefined;
   const paths: string[] = [];
-  const manifest = files.map(({ name, size }) => ({ name, size }));
+  const manifest = files.length > 1 && !send ? files.map(({ name, size }) => ({ name, size })) : undefined;
   let batchToken: string | undefined;
   /// Whether the host took a begin (an older host refuses the first, which selects the one-frame upload).
   let begun = false;
-  for (const [index, file] of files.entries()) {
+  for (let index = 0; index < files.length; index += 1) {
+    const file = files[index]!;
     // A file cancelled before its upload begins is begun all the same and cancelled at once: a
     // batch's host takes its files in the manifest's order, so skipping one would stop the rest.
     let started: unknown;
     try {
-      started = await call("chat.upload.begin", {
-        name: file.name,
-        size: file.size,
-        // A Send's files begin one by one, each under its ticket: the host refuses a held begin
-        // with a batch, whose token would let the later files skip the ticket.
-        ...(index === 0 && files.length > 1 && !send ? { batch: manifest } : {}),
-        ...(batchToken ? { batchToken } : {}),
-        ...send,
-      });
+      const beginParams: Record<string, unknown> = { name: file.name, size: file.size };
+      // A Send's files begin one by one, each under its ticket: the host refuses a held begin
+      // with a batch, whose token would let the later files skip the ticket.
+      if (index === 0 && manifest !== undefined) beginParams.batch = manifest;
+      if (batchToken) beginParams.batchToken = batchToken;
+      if (send) {
+        beginParams.sessionId = send.sessionId;
+        beginParams.promptId = send.promptId;
+        beginParams.ticket = send.ticket;
+      }
+      started = await call("chat.upload.begin", beginParams);
     } catch (error) {
       if (!begun && notTaken(error) && !send) {
         // An old host can only accept one complete JSON frame. Refuse oversized files
@@ -226,7 +270,7 @@ export async function uploadToMachine(
       unsubscribe?.();
     }
   }
-  return { paths: paths.map((path) => path ?? "") };
+  return { paths };
 }
 
 /// An older host's one-frame upload (24 MiB at most): it cannot stop once sent, so a file cancelled
@@ -234,10 +278,13 @@ export async function uploadToMachine(
 async function legacyUpload(
   files: File[],
   call: Call,
-  cancelled: UploadCancelled = () => false,
+  cancelled: UploadCancelled = NEVER_CANCELLED,
 ): Promise<UploadResult> {
   try {
-    const sending = files.flatMap((file, index) => (cancelled(index) ? [] : [{ file, index }]));
+    const sending: Array<{ file: File; index: number }> = [];
+    for (let index = 0; index < files.length; index++) {
+      if (!cancelled(index)) sending.push({ file: files[index]!, index });
+    }
     if (!sending.length) return { paths: files.map(() => "") };
     const payload = await Promise.all(
       sending.map(async ({ file }) => ({ name: file.name, data: base64(new Uint8Array(await file.arrayBuffer())) })),

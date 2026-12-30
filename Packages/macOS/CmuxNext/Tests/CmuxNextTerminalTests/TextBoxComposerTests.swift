@@ -222,4 +222,30 @@ struct TextBoxComposerTests {
         empty.insert(paths: ["/y"])
         #expect(empty.text == "'/y'")
     }
+
+    @Test func modifiedTabReturnAndEscapePassThroughInsteadOfBeingHijacked() throws {
+        let harness = try Self.harness()
+        defer { harness.close() }
+        harness.textBox.show(focus: true)
+        harness.textBox.textView.string = "hello"
+
+        // Ctrl+Shift+Tab and Cmd+Shift+Tab (tab-switching shortcuts) must NOT cycle the TextBox submit action.
+        harness.textBox.textView.keyDown(with: try Self.key("\t", keyCode: 48, [.control, .shift], in: harness.window))
+        harness.textBox.textView.keyDown(with: try Self.key("\t", keyCode: 48, [.command, .shift], in: harness.window))
+        #expect(harness.ran.commands.isEmpty, "Ctrl/Cmd+Shift+Tab must not trigger TextBox cycleSubmitAction")
+
+        // Cmd+Shift+Return and Ctrl+Option+Return must NOT insert a newline or submit.
+        harness.textBox.textView.keyDown(with: try Self.key("\r", keyCode: 36, [.command, .shift], in: harness.window))
+        harness.textBox.textView.keyDown(with: try Self.key("\r", keyCode: 36, [.control, .option], in: harness.window))
+        #expect(harness.textBox.textView.string == "hello")
+        #expect(harness.sink.sent.isEmpty)
+
+        // Cmd+Escape must NOT steal focus away from the TextBox.
+        harness.textBox.textView.keyDown(with: try Self.key("\u{1b}", keyCode: 53, [.command], in: harness.window))
+        #expect(harness.textBox.hasKeyboard)
+
+        // Plain Shift+Tab still cycles the submit action.
+        harness.textBox.textView.keyDown(with: try Self.key("\t", keyCode: 48, [.shift], in: harness.window))
+        #expect(harness.ran.commands == [.cycleSubmitAction])
+    }
 }

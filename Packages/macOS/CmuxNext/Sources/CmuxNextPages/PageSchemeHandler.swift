@@ -2,7 +2,7 @@ import Foundation
 import CmuxNextCompat
 import UniformTypeIdentifiers
 import WebKit
-import CmuxNextFirstPartyPages
+import CmuxNextPageContract
 
 /// Serves bundled pages under `cmux-page://<page id>/` (one origin per page). Only GET requests
 /// for files inside the page's own resource directory are answered; another host, an escaping
@@ -46,6 +46,7 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
     var liveOverride: @Sendable () -> WebDevOverride = { WebDevOverride.current }
     /// The projection windows (``WebProjection/shared``; tests replace it).
     var projection = WebProjection.shared
+    let chatFonts = ChatFontResourceResolver()
     /// Tasks started and not yet answered or stopped; a stopped task must not be answered.
     private var active: Set<ObjectIdentifier> = []
 
@@ -144,9 +145,9 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
             if launchServer != nil { return nil }
         }
         let update = if let webView {
-            await WebBundleServedViews.shared.root(for: served.root, in: webView)
+            await chatFonts.servedViews.root(for: served.root, in: webView, overlay: chatFonts.overlay)
         } else {
-            await WebBundleOverlay.shared.root(for: served.root)
+            await chatFonts.overlay.root(for: served.root)
         }
         let root = live.overlayRoot(for: served.page, bundledRoot: served.root) ?? update
         switch Self.route(for: url, page: served.page, root: root) {
@@ -158,6 +159,9 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
             guard let data = await Self.read(file) else { return nil }
             return Self.reply(url: url, page: served.page, status: 200, mimeType: Self.mimeType(forExtension: file.pathExtension), body: data)
         case .dynamic(let request):
+            if let font = await chatFonts.response(for: request, page: served.page, live: live, webView: webView) {
+                return Self.reply(url: url, page: served.page, status: font.status, mimeType: font.mimeType, body: font.body)
+            }
             if let ranged = served.dynamicSource as? any PageRangedResourceSource {
                 return await Self.rangedReply(url: url, page: served.page, request: request, range: range, source: ranged)
             }
@@ -198,6 +202,8 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
     /// its type (a malformed or missing type falls back to the name's extension), else a 404.
     static func dynamicResponse(to request: PageResourceRequest,
                                 source: (any PageDynamicResourceSource)?) async -> PageChromiumResponse {
+        if request.url.host?.lowercased() == PageDescriptor.settings.id,
+           let font = await ChatFontResourceResolver().response(for: request, page: .settings, live: WebDevOverride.current, webView: nil) { return font }
         guard let resource = await source?.resource(for: request) else { return .notFound }
         let fallback = mimeType(forExtension: request.path.last.map { ($0 as NSString).pathExtension } ?? "")
         let type = resource.mimeType.flatMap(validMIMEType) ?? fallback
@@ -317,7 +323,7 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
         // only this sibling asset directory is mounted, never another page's resources. JavaScript
         // chunks and the shared stylesheet are the only formats this mount exposes.
         // `root` is already the page's pinned bundle/update/overlay, so chunks follow that tree.
-        if components.first == "__shared", FirstPartyPages.shippedIDs.contains(page.id.lowercased()),
+        if components.first == "__shared", PageID.shipped.contains(page.id.lowercased()),
            root.lastPathComponent == page.resource, root.deletingLastPathComponent().lastPathComponent == "pages" {
             guard components.count == 2, ["js", "css"].contains((components[1] as NSString).pathExtension.lowercased()) else { return nil }
             let shared = root.standardizedFileURL.resolvingSymlinksInPath().deletingLastPathComponent()
@@ -336,46 +342,15 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     private nonisolated static func fileURL(components: [String], root: URL) -> URL? {
+        guard let last = components.last,
+              last != PagePackedFile.archiveName,
+              !last.hasSuffix(PagePackedFile.suffix),
+              !last.hasSuffix(PagePackedFile.xzSuffix) else { return nil }
         let base = root.standardizedFileURL.resolvingSymlinksInPath()
         let file = components.reduce(base) { $0.appendingPathComponent($1) }.standardizedFileURL.resolvingSymlinksInPath()
         guard file.path.hasPrefix(base.path + "/") else { return nil }
         // A NIGHTLY ships a page's string table in English only; the person's language comes in
         // the downloaded language pack (CMUX-570).
         return Bundle.languagePackFile(for: file) ?? file
-    }
-
-    private nonisolated static let mimeTypeRegex = try? NSRegularExpression(
-        pattern: #"^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+(; ?charset=[A-Za-z0-9_.-]+)?$"#
-    )
-
-    /// `type` when it is a plain `type/subtype` with an optional `charset` (no header injection),
-    /// else nil.
-    nonisolated static func validMIMEType(_ type: String) -> String? {
-        mimeTypeRegex?.firstMatch(in: type, range: NSRange(type.startIndex..., in: type)) != nil ? type : nil
-    }
-
-    nonisolated static func mimeType(forExtension pathExtension: String) -> String {
-        let ext = pathExtension.lowercased()
-        // Module scripts need a JavaScript type, and UTType does not know every extension (.mjs).
-        switch ext {
-        case "js", "mjs": return "text/javascript"
-        case "css": return "text/css"
-        case "html", "htm": return "text/html"
-        case "json": return "application/json"
-        case "wasm": return "application/wasm"
-        case "svg": return "image/svg+xml"
-        case "png": return "image/png"
-        case "jpg", "jpeg": return "image/jpeg"
-        case "webp": return "image/webp"
-        case "gif": return "image/gif"
-        case "ico": return "image/vnd.microsoft.icon"
-        case "ttf": return "font/ttf"
-        case "otf": return "font/otf"
-        case "txt": return "text/plain"
-        case "pdf": return "application/pdf"
-        case "": return "application/octet-stream"
-        default: break
-        }
-        return UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
     }
 }

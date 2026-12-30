@@ -82,7 +82,7 @@ export function ProjectChooser({
     },
     [],
   );
-  const trigger = useRef<HTMLButtonElement>(null);
+  const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const currentKey = current
     ? rowKey({ cwd: current, label: "", ...(currentPeer ? { peer: currentPeer } : {}) })
@@ -122,7 +122,7 @@ export function ProjectChooser({
   };
   const close = (refocus: boolean) => {
     setOpen(false);
-    if (refocus) trigger.current?.focus();
+    if (refocus) trigger?.focus();
   };
   const press = usePopoverTrigger(open, (next) => (next ? show() : close(true)), show);
   const pick = (row: Row | undefined) => {
@@ -151,17 +151,25 @@ export function ProjectChooser({
   }, [open]);
 
   // Under the folders (Leo, 2026-11-06: "it's just folder"): Add folder…, then No folder.
-  const pinned = [...(onBrowse ? [ADD_PROJECT_KEY] : []), ...(onNoProject ? [NO_PROJECT_KEY] : [])];
-  const suggestions = [...pinned, ...rows.filter((row) => row.key !== NO_PROJECT_KEY).map((row) => row.key)];
+  const pinned: string[] = [];
+  if (onBrowse) pinned.push(ADD_PROJECT_KEY);
+  if (onNoProject) pinned.push(NO_PROJECT_KEY);
+  const suggestions = pinned.slice();
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (row.key !== NO_PROJECT_KEY) suggestions.push(row.key);
+  }
   if (typedPath && shown.length === 0) suggestions.push(typedPath);
   const rowLabel = (key: string) => {
     if (key === ADD_PROJECT_KEY) return t("composer.addFolder");
     const project = rowsByKey.get(key)?.project;
-    return project
-      ? [project.label, project.host, project.cwd].filter(Boolean).join(" ")
-      : key === NO_PROJECT_KEY
-        ? t("project.noFolder")
-        : key;
+    if (project) {
+      let text = project.label || "";
+      if (project.host) text = text ? `${text} ${project.host}` : project.host;
+      if (project.cwd) text = text ? `${text} ${project.cwd}` : project.cwd;
+      return text;
+    }
+    return key === NO_PROJECT_KEY ? t("project.noFolder") : key;
   };
 
   // The host's folder panel only answers (deferPick) and the pick commits here, as Add project's
@@ -184,7 +192,7 @@ export function ProjectChooser({
   return (
     <span className={`acpmux-picker acpmux-project${inline ? " acpmux-project-inline" : ""}`}>
       <button
-        ref={trigger}
+        ref={setTrigger}
         type="button"
         className={inline ? "acpmux-project-button" : "acpmux-context-chip acpmux-project-button"}
         aria-label={inline ? `${t("composer.folder")}: ${label}` : t("composer.folder")}
@@ -208,7 +216,7 @@ export function ProjectChooser({
         id={press["aria-controls"]}
         open={open}
         onOpenChange={(next) => (next ? show() : close(true))}
-        anchor={open ? trigger.current : null}
+        anchor={open ? trigger : null}
         label={t("composer.folder")}
         className="acpmux-menu acpmux-project-menu"
         side={side}

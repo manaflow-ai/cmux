@@ -4,6 +4,18 @@
 
 use super::*;
 
+/// Signed out, Ollama already lists its local models, so its sign-in is what says to probe again
+/// for the cloud ones: once, not on every health check after it.
+#[tokio::test]
+async fn an_ollama_sign_in_is_claimed_once() {
+    let hub = hub_with_harnesses(json!({}));
+    let lists = &hub.model_lists;
+    assert!(!lists.claim_ollama_sign_in("ollama", true), "signed in all along");
+    assert!(!lists.claim_ollama_sign_in("ollama", false));
+    assert!(lists.claim_ollama_sign_in("ollama", true));
+    assert!(!lists.claim_ollama_sign_in("ollama", true));
+}
+
 /// `omp login` (omp 19.6.0) writes the provider it signs in to `agent.db` under
 /// `<PI_CODING_AGENT_DIR or ~/.omp/agent>` and checkpoints it as it exits: that file is omp's
 /// sign-in file, so its list goes stale at once and the picker re-probes, where it waited for the

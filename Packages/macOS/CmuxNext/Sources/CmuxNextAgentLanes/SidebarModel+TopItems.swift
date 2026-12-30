@@ -1,6 +1,6 @@
 import CmuxNextCompat
 import CmuxNextDesign
-import CmuxNextHomeEngine
+import CmuxNextHomeModel
 public import CmuxNextSidebar
 import Observation
 
@@ -44,6 +44,6 @@ extension SidebarModel {
     /// never draw as rows under it; the Chief pane's Subagents menu (`ChiefSidebar.allSubagents`) lists them.
     public static func topItems(chief: ChiefSidebar = .shared) -> [SidebarTransientItem] {
         SidebarTransientItem.nav(DesignSettings.shared.sidebarSections.nav)
-            + [DesignSettings.shared.homeChannelsEnabled && !HomeDock.classic ? SidebarTransientItem.channels : nil].compactMap(\.self)
+            + [DesignSettings.shared.homeChannelsEnabled && !homeDockClassicAtLaunch ? SidebarTransientItem.channels : nil].compactMap(\.self)
     }
 }

@@ -15,6 +15,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
+use serde::Deserialize as _;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -107,18 +108,48 @@ pub async fn confine(roots: &[String], path: &str) -> Result<String, ErrorBody> 
     }
     let canonical =
         tokio::fs::canonicalize(requested).await.map_err(|_| forbidden("does not resolve"))?;
-    let mut inside = false;
-    for root in roots {
-        let root = tokio::fs::canonicalize(root).await.unwrap_or_else(|_| root.into());
-        if canonical.starts_with(root) {
-            inside = true;
-            break;
+    let mut inside = roots.iter().any(|root| canonical.starts_with(std::path::Path::new(root)));
+    if !inside {
+        for root in roots {
+            let root = tokio::fs::canonicalize(root).await.unwrap_or_else(|_| root.into());
+            if canonical.starts_with(root) {
+                inside = true;
+                break;
+            }
         }
     }
     if !inside {
         return Err(forbidden("is outside the token's roots"));
     }
     canonical.into_os_string().into_string().map_err(|_| forbidden("is not UTF-8"))
+}
+
+/// Replace each string path param with its confined canonical form, reporting
+/// whether any param value actually changed.
+async fn confine_params_tracked(
+    roots: &[String],
+    names: &[&str],
+    mut params: Value,
+) -> Result<(Value, bool), ErrorBody> {
+    if !names.is_empty() && roots.is_empty() {
+        return Err(ErrorBody::new(
+            error::FORBIDDEN,
+            "this op takes paths and the token names no roots",
+        ));
+    }
+    let mut changed = false;
+    for name in names {
+        if let Some(slot) = params.get_mut(*name)
+            && let Some(path) = slot.as_str()
+        {
+            let confined = confine(roots, path).await?;
+            if confined != path {
+                *slot = Value::String(confined);
+                changed = true;
+            }
+        }
+    }
+    Ok((params, changed))
 }
 
 /// Replace each string path param with its confined canonical form.
@@ -128,22 +159,9 @@ pub async fn confine(roots: &[String], path: &str) -> Result<String, ErrorBody> 
 pub async fn confine_params(
     roots: &[String],
     names: &[&str],
-    mut params: Value,
+    params: Value,
 ) -> Result<Value, ErrorBody> {
-    if !names.is_empty() && roots.is_empty() {
-        return Err(ErrorBody::new(
-            error::FORBIDDEN,
-            "this op takes paths and the token names no roots",
-        ));
-    }
-    for name in names {
-        if let Some(slot) = params.get_mut(*name)
-            && let Some(path) = slot.as_str()
-        {
-            *slot = Value::String(confine(roots, path).await?);
-        }
-    }
-    Ok(params)
+    confine_params_tracked(roots, names, params).await.map(|(params, _)| params)
 }
 
 fn refuse(code: &str, message: String) -> CallFuture {
@@ -175,9 +193,14 @@ impl Provider {
                     ErrorBody::new(error::INVALID_PARAMS, format!("params of {}: {e}", O::NAME))
                 };
                 // Shape first, so a malformed call is invalid_params, not forbidden.
-                serde_json::from_value::<O::Params>(params.clone()).map_err(invalid)?;
-                let params = confine_params(&claims.roots, O::PATH_PARAMS, params).await?;
-                let params: O::Params = serde_json::from_value(params).map_err(invalid)?;
+                let params: O::Params = if O::PATH_PARAMS.is_empty() {
+                    serde_json::from_value(params).map_err(invalid)?
+                } else {
+                    let parsed = O::Params::deserialize(&params).map_err(invalid)?;
+                    let (params, changed) =
+                        confine_params_tracked(&claims.roots, O::PATH_PARAMS, params).await?;
+                    if changed { serde_json::from_value(params).map_err(invalid)? } else { parsed }
+                };
                 let result = handler(claims, params).await?;
                 serde_json::to_value(result)
                     .map_err(|e| ErrorBody::new(error::INVALID_RESULT, e.to_string()))

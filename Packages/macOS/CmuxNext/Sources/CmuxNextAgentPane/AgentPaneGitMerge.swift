@@ -1,3 +1,4 @@
+import CmuxNextAgentGit
 import Foundation
 
 /// Merge from the PR chip (cx-ncc.77.4, Codex desktop's): the branch's pull request merges only

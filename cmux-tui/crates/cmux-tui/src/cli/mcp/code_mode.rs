@@ -595,7 +595,7 @@ mod workflow_tests;
 /// text preview, then logs are cut.
 fn fit(mut value: Value) -> Value {
     let budget = super::MAX_RESULT_BYTES - (4 << 10);
-    let size = |value: &Value| serde_json::to_vec(value).map(|bytes| bytes.len()).unwrap_or(0);
+    let size = cmux_tui_core::json_bytes::json_bytes;
     if size(&value) <= budget {
         return value;
     }

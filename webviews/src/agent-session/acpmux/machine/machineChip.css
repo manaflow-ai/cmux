@@ -152,7 +152,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.acpmux-machine-menu-head > :not(.acpmux-machine-menu-name) {
+.acpmux-machine-menu-head > :where(span, svg, div):not(.acpmux-machine-menu-name) {
   flex: none;
 }
 /* The device list is as wide as its names (the quick menu's 280 px floor is the model list's): beside

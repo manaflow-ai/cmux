@@ -113,9 +113,10 @@ test("the control plane says it passes the host on, and a tunnel to a host leave
   await s.closed;
   expect(text).toContain("from-the-machine");
   await expect(c.stream(NET_NS, "connect", { machineId, port: 80, host: "169.254.169.254" })).rejects.toThrow("tunnels do not go to 169.254.169.254");
+  // Asked of this computer's real resolver: on one CI host that takes 5.4 s to say no, so 5 s for the test is too little.
   await expect(c.stream(NET_NS, "connect", { machineId, port: 80, host: "no-such-name.invalid" })).rejects.toThrow("ENOTFOUND");
   c.close();
-});
+}, 30_000);
 
 const hmac = (secret: string, message: string) => createHmac("sha256", secret).update(message).digest("hex");
 function ask(port: number, head: string): Promise<string> {

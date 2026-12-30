@@ -74,10 +74,12 @@ final class AddDevicePlatformPicker: NSView {
 }
 
 @MainActor
-private final class AddDevicePlatformButton: ClickableButton {
+final class AddDevicePlatformButton: ClickableButton {
     private let selected: Bool
     private var hovering = false { didSet { if hovering != oldValue { applyTheme() } } }
     private var tracking: NSTrackingArea?
+    private(set) var cachedTitleKey: (title: String, font: NSFont, color: NSColor)?
+    private(set) var cachedIntrinsicWidth: (title: String, font: NSFont, width: CGFloat)?
 
     init(title: String, selected: Bool, tag: Int, target: AnyObject?, action: Selector) {
         self.selected = selected
@@ -100,11 +102,25 @@ private final class AddDevicePlatformButton: ClickableButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    override var isHighlighted: Bool { didSet { applyTheme() } }
+    override var title: String {
+        didSet {
+            cachedTitleKey = nil
+            cachedIntrinsicWidth = nil
+        }
+    }
+
+    override var isHighlighted: Bool { didSet { if isHighlighted != oldValue { applyTheme() } } }
 
     override var intrinsicContentSize: NSSize {
+        let font = Typography.cardButton
+        let currentTitle = title
+        if let cached = cachedIntrinsicWidth, cached.title == currentTitle, cached.font == font {
+            return NSSize(width: cached.width, height: 26)
+        }
         let size = attributedTitle.size()
-        return NSSize(width: ceil(size.width) + 20, height: 26)
+        let width = ceil(size.width) + 20
+        cachedIntrinsicWidth = (currentTitle, font, width)
+        return NSSize(width: width, height: 26)
     }
 
     override func updateTrackingAreas() {
@@ -149,10 +165,17 @@ private final class AddDevicePlatformButton: ClickableButton {
             layer?.backgroundColor = fill.cgColor
             layer?.borderWidth = selected ? addDeviceHairline(in: window) : 0
             layer?.borderColor = selected ? Palette.separator.cgColor : nil
-            attributedTitle = NSAttributedString(string: title, attributes: [
-                .font: Typography.cardButton,
-                .foregroundColor: textColor,
-            ])
+            let buttonFont = Typography.cardButton
+            let currentTitle = title
+            if cachedTitleKey?.title != currentTitle || cachedTitleKey?.font != buttonFont || cachedTitleKey?.color != textColor {
+                let sizeChanged = cachedTitleKey?.title != currentTitle || cachedTitleKey?.font != buttonFont
+                cachedTitleKey = (currentTitle, buttonFont, textColor)
+                if sizeChanged { cachedIntrinsicWidth = nil }
+                attributedTitle = NSAttributedString(string: currentTitle, attributes: [
+                    .font: buttonFont,
+                    .foregroundColor: textColor,
+                ])
+            }
         }
     }
 }

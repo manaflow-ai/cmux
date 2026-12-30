@@ -49,9 +49,12 @@ async fn prompt_outcome_reads_pending_success_errors_and_unknown_without_submitt
     let error = hub.prompt_outcome(&session, "p").await.unwrap_err();
     assert_eq!(error.message, "original failure");
     assert_eq!(error.data, Some(json!({"reason": "failed"})));
-    session.meta.lock().unwrap().last_turn = Some(json!({
-        "promptId": "persisted", "turnId": "t", "stopReason": "end_turn", "status": "completed",
-    }));
+    session.meta.lock().unwrap().last_turn = Some(
+        json!({
+            "promptId": "persisted", "turnId": "t", "stopReason": "end_turn", "status": "completed",
+        })
+        .into(),
+    );
     let logged = hub.prompt_outcome(&session, "persisted").await.unwrap();
     assert_eq!(logged["stopReason"], "end_turn");
     assert_eq!(logged["_meta"]["acpmux"]["promptId"], "persisted");
@@ -129,9 +132,12 @@ async fn prompt_outcome_waits_for_failed_summarys_original_record() {
     // turn_result yet. A reconnect must wait for its original code and error data.
     hub.set_status(&session, crate::hub::NotWaiting::Running);
     assert_eq!(session.status(), crate::store::SessionStatus::Running);
-    session.meta.lock().unwrap().last_turn = Some(json!({
-        "promptId": "p", "turnId": "t", "status": "failed", "errorText": "summary only",
-    }));
+    session.meta.lock().unwrap().last_turn = Some(
+        json!({
+            "promptId": "p", "turnId": "t", "status": "failed", "errorText": "summary only",
+        })
+        .into(),
+    );
     let query = hub.prompt_outcome(&session, "p");
     tokio::pin!(query);
     tokio::select! {
@@ -166,7 +172,7 @@ async fn prompt_outcome_returns_persisted_failure_with_its_original_code_and_mes
             json!({"promptId": "p", "turnId": "t", "status": "failed", "errorText": "original error"}),
         ),
     ] {
-        session.meta.lock().unwrap().last_turn = last;
+        session.meta.lock().unwrap().last_turn = last.map(Into::into);
         let error = hub.prompt_outcome(&session, "p").await.unwrap_err();
         assert_eq!(error.code, -32042);
         assert_eq!(error.message, "original error");
@@ -179,7 +185,7 @@ async fn prompt_outcome_returns_persisted_failure_with_its_original_code_and_mes
     }
     session.meta.lock().unwrap().last_turn = Some(json!({
         "promptId": "compacted", "turnId": "older", "status": "failed", "errorText": "retained error",
-    }));
+    }).into());
     let compacted = hub.prompt_outcome(&session, "compacted").await.unwrap_err();
     assert_eq!(compacted.message, "retained error");
     assert!(session.prompts.lock().unwrap().is_empty());
@@ -399,9 +405,12 @@ async fn durable_prompt_admission_and_terminal_records_suppress_only_consumed_pr
                     );
                 }
                 // The result cannot come from lastTurn's shortcut or the live ledger.
-                session.meta.lock().unwrap().last_turn = Some(json!({
-                    "promptId": "different", "turnId": "newer", "status": "completed"
-                }));
+                session.meta.lock().unwrap().last_turn = Some(
+                    json!({
+                        "promptId": "different", "turnId": "newer", "status": "completed"
+                    })
+                    .into(),
+                );
             }
             "requeued" => {
                 hub.append(

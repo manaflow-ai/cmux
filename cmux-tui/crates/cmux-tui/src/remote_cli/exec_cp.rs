@@ -367,7 +367,7 @@ fn exec(args: &[String]) -> anyhow::Result<i32> {
     let connected = start_connected(flags)?;
     mark("connected");
     let runtime = tokio_runtime()?;
-    let result = runtime.block_on(async {
+    let result = crate::block_on::run(&runtime, async {
         let client = WorkspaceClient::connect(connected.runtime.multiplexer().clone()).await?;
         mark("workspace-client");
         exec_on(client, parsed, None).await
@@ -780,7 +780,7 @@ pub(super) fn run_cp(args: &[String]) -> anyhow::Result<()> {
     flags.json |= parsed.json;
     let connected = start_connected(flags)?;
     let runtime = tokio_runtime()?;
-    let result = runtime.block_on(async {
+    let result = crate::block_on::run(&runtime, async {
         let client = WorkspaceClient::connect(connected.runtime.multiplexer().clone()).await?;
         let workspace = open_root(&client).await?;
         let host = route_host(&connected.route);

@@ -58,17 +58,22 @@ function listed(value: unknown): ListedSubagent | undefined {
   };
 }
 
+function readListedRows(value: unknown): ListedSubagent[] {
+  const out: ListedSubagent[] = [];
+  if (!Array.isArray(value)) return out;
+  for (const each of value) {
+    const item = listed(each);
+    if (item) out.push(item);
+  }
+  return out;
+}
+
 /// Reads an `_acpmux/subagents` answer; anything malformed in it is left out.
 export function subagentListing(result: unknown): SubagentListing {
   const reply = (result && typeof result === "object" ? result : {}) as Record<string, unknown>;
-  const list = (value: unknown) =>
-    (Array.isArray(value) ? value : []).flatMap((each) => {
-      const item = listed(each);
-      return item ? [item] : [];
-    });
   return {
-    running: list(reply.running),
-    ended: list(reply.ended),
+    running: readListedRows(reply.running),
+    ended: readListedRows(reply.ended),
     endedOmitted: typeof reply.endedOmitted === "number" ? reply.endedOmitted : 0,
     seen: typeof reply.seen === "number" ? reply.seen : 0,
   };

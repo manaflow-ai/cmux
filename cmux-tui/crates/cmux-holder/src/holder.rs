@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::ring::Ring;
-use crate::wire::{self, Frame, In, Kind, Out};
+use crate::wire::{self, FrameRef, In, Kind};
 use crate::{ExitStatus, Listed, SpawnRequest, pty};
 
 /// Output kept per terminal for a daemon that reconnects.
@@ -98,107 +98,7 @@ struct Starting {
     link: u64,
 }
 
-/// Queued frame with fds shared with its terminal, open until it starts.
-struct OutFrame {
-    chan: u32,
-    bytes: Vec<u8>,
-    fds: Vec<Arc<OwnedFd>>,
-    /// Bytes of it the socket already took.
-    written: usize,
-}
-
-/// The authenticated daemon link.
-struct Link {
-    /// This link among every link the holder had (counting from 1).
-    id: u64,
-    stream: UnixStream,
-    reader: wire::Reader,
-    /// The daemon acknowledges what it parsed (wire version 2).
-    credit: bool,
-    /// Ring segments ([`wire::FLAG_RING`]).
-    rings: bool,
-    /// The wire version the link settled on.
-    version: u16,
-    /// The frame the socket took part of: it finishes first.
-    current: Option<OutFrame>,
-    /// Small frames, written before `bulk`.
-    urgent: VecDeque<OutFrame>,
-    bulk: VecDeque<OutFrame>,
-    /// Per-channel bulk count; small frames queue behind their own.
-    bulk_per_chan: HashMap<u32, usize>,
-    /// Bytes queued and not yet written.
-    out_bytes: usize,
-}
-
-impl Link {
-    fn push(&mut self, chan: u32, bytes: Vec<u8>, fds: Vec<Arc<OwnedFd>>) {
-        self.out_bytes += bytes.len();
-        let urgent = bytes.len() <= URGENT_FRAME_BYTES && !self.bulk_per_chan.contains_key(&chan);
-        let frame = OutFrame { chan, bytes, fds, written: 0 };
-        if urgent {
-            self.urgent.push_back(frame);
-        } else {
-            *self.bulk_per_chan.entry(chan).or_default() += 1;
-            self.bulk.push_back(frame);
-        }
-    }
-
-    fn next(&mut self) -> Option<OutFrame> {
-        if let Some(frame) = self.urgent.pop_front() {
-            return Some(frame);
-        }
-        let frame = self.bulk.pop_front()?;
-        if let Some(count) = self.bulk_per_chan.get_mut(&frame.chan) {
-            *count -= 1;
-            if *count == 0 {
-                self.bulk_per_chan.remove(&frame.chan);
-            }
-        }
-        Some(frame)
-    }
-
-    fn has_output(&self) -> bool {
-        self.current.is_some() || !self.urgent.is_empty() || !self.bulk.is_empty()
-    }
-}
-
-/// A link ended while its daemon can hear why: superseded (ERROR SUPERSEDED, so two daemons
-/// don't trade the holder), or unreadable (ERROR on [`wire::STREAM_FAULT`]: no descriptors or
-/// bad frames). Queued frames drop; the partial frame finishes, then ERROR. Polled for
-/// POLLOUT until written (a DATA chunk plus header at most) or the daemon is gone.
-struct Retiring {
-    stream: UnixStream,
-    bytes: Vec<u8>,
-    written: usize,
-}
-
-impl Retiring {
-    /// Rest of the partial frame, then ERROR on channel 0.
-    fn new(link: Link, request_kind: u16, code: u16, message: &str) -> Self {
-        let mut bytes = link
-            .current
-            .filter(|frame| frame.written > 0)
-            .map(|frame| frame.bytes.get(frame.written..).unwrap_or_default().to_vec())
-            .unwrap_or_default();
-        let payload = Out::default().u16(request_kind).u16(code).bytes(message.as_bytes()).0;
-        bytes.extend_from_slice(&wire::encode(Kind::Error, 0, &payload));
-        Self { stream: link.stream, bytes, written: 0 }
-    }
-
-    /// Writes what fits; true when all written or daemon gone.
-    fn write(&mut self) -> bool {
-        while self.written < self.bytes.len() {
-            let rest = self.bytes.get(self.written..).unwrap_or_default();
-            match wire::send_with_fds(self.stream.as_raw_fd(), rest, &[]) {
-                Ok(0) => return false,
-                Ok(n) => self.written += n,
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return false,
-                Err(_) => return true,
-            }
-        }
-        true
-    }
-}
+use link_io::{Link, Retiring, constant_time_eq, pollfd, readable_now, ring_flag, same_user};
 
 /// Unauthenticated connection; can't touch or drop the current link.
 struct Pending {
@@ -317,9 +217,11 @@ pub struct Holder {
     /// [`UNADOPTABLE_GRACE`], or shorter for a test.
     unadoptable_grace: Duration,
     sigchld: OwnedFd,
-    /// The holder reached its login session's services when it started
-    /// ([`session_services_reachable`]).
     session_services: bool,
+    poll_fds: Vec<libc::pollfd>,
+    poll_starts: Vec<u32>,
+    poll_chans: Vec<u32>,
+    pump_ready: Vec<u32>,
 }
 
 /// Unadoptable orphan's grace (token file gone/foreign). CI deletes
@@ -516,6 +418,10 @@ impl Holder {
             unadoptable_grace: UNADOPTABLE_GRACE,
             sigchld,
             session_services: session_services_reachable(),
+            poll_fds: Vec::new(),
+            poll_starts: Vec::new(),
+            poll_chans: Vec::new(),
+            pump_ready: Vec::new(),
         })
     }
 
@@ -572,17 +478,18 @@ impl Holder {
     /// One `poll` and the work it reports.
     fn turn(&mut self) -> io::Result<()> {
         let listening = if self.accept_stalled { 0 } else { libc::POLLIN };
-        let mut fds = vec![
-            pollfd(self.listener.as_raw_fd(), listening),
-            pollfd(self.sigchld.as_raw_fd(), libc::POLLIN),
-        ];
+        let mut fds = std::mem::take(&mut self.poll_fds);
+        fds.clear();
+        fds.push(pollfd(self.listener.as_raw_fd(), listening));
+        fds.push(pollfd(self.sigchld.as_raw_fd(), libc::POLLIN));
         let link_at = self.link.as_ref().map(|link| {
             let mut events = libc::POLLIN;
             if link.has_output() || self.unsent_output(link.credit) {
                 events |= libc::POLLOUT;
             }
+            let idx = fds.len();
             fds.push(pollfd(link.stream.as_raw_fd(), events));
-            fds.len() - 1
+            idx
         });
         let first_retiring = fds.len();
         for retiring in &self.retiring {
@@ -595,7 +502,8 @@ impl Holder {
         }
         let pending_count = self.pending.len();
         let first_start = fds.len();
-        let mut starts = Vec::new();
+        let mut starts = std::mem::take(&mut self.poll_starts);
+        starts.clear();
         for (chan, terminal) in &self.terminals {
             if let Some(starting) = &terminal.starting {
                 fds.push(pollfd(starting.start.fd(), libc::POLLIN));
@@ -603,9 +511,8 @@ impl Holder {
             }
         }
         let first_terminal = fds.len();
-        // EOF terminals stay out (POLLHUP forever); so do full ones with no
-        // input to write.
-        let mut chans = Vec::new();
+        let mut chans = std::mem::take(&mut self.poll_chans);
+        chans.clear();
         for (chan, terminal) in &self.terminals {
             if terminal.eof {
                 continue;
@@ -624,35 +531,40 @@ impl Holder {
             chans.push(*chan);
         }
         let timeout = self.next_deadline().map_or(-1, |deadline| {
-            deadline.saturating_duration_since(Instant::now()).as_millis().min(60_000) as i32 + 1
+            i32::try_from(
+                deadline.saturating_duration_since(Instant::now()).as_millis().min(60_000),
+            )
+            .unwrap_or(60_000)
+            .saturating_add(1)
         });
         // SAFETY: fds is a live array of pollfd.
         let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
         if ready < 0 {
             let error = io::Error::last_os_error();
+            self.poll_fds = fds;
+            self.poll_starts = starts;
+            self.poll_chans = chans;
             return if error.kind() == io::ErrorKind::Interrupted { Ok(()) } else { Err(error) };
         }
         let revents = |index: usize| fds.get(index).map_or(0, |fd| fd.revents);
         if revents(1) != 0 {
             self.reap();
         }
-        // Backward: swap_remove moves only handled ones.
         for index in (0..retiring_count).rev() {
-            if revents(first_retiring + index) != 0
+            if revents(first_retiring.saturating_add(index)) != 0
                 && self.retiring.get_mut(index).is_some_and(Retiring::write)
             {
                 self.retiring.swap_remove(index);
             }
         }
-        // A reaped child's pipe still holds its report.
         for (index, chan) in starts.iter().enumerate() {
             let reaped = self.terminals.get(chan).is_some_and(|terminal| terminal.status.is_some());
-            if revents(first_start + index) != 0 || reaped {
+            if revents(first_start.saturating_add(index)) != 0 || reaped {
                 self.finish_start(*chan);
             }
         }
         for (index, chan) in chans.iter().enumerate() {
-            let events = revents(first_terminal + index);
+            let events = revents(first_terminal.saturating_add(index));
             if events & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0
                 && self.terminals.get(chan).is_some_and(|terminal| terminal.room() > 0)
             {
@@ -669,15 +581,18 @@ impl Holder {
         {
             self.break_link(why);
         }
-        // Backward: swap_remove moves only handled ones.
         for index in (0..pending_count).rev() {
-            if revents(first_pending + index) != 0 {
+            if revents(first_pending.saturating_add(index)) != 0 {
                 self.read_pending(index);
             }
         }
         let now = Instant::now();
         self.pending.retain(|pending| pending.deadline > now);
-        if revents(0) & libc::POLLIN != 0 {
+        let listen_ready = revents(0) & libc::POLLIN != 0;
+        self.poll_fds = fds;
+        self.poll_starts = starts;
+        self.poll_chans = chans;
+        if listen_ready {
             self.accept();
         }
         self.kill_overdue();
@@ -742,6 +657,9 @@ impl Holder {
         } else {
             None
         };
+        if self.orphan_since.is_none() && self.unadoptable_since.is_none() {
+            return;
+        }
         let wall = SystemTime::now();
         let grace_over = self
             .orphan_grace
@@ -771,40 +689,47 @@ impl Holder {
     }
 
     fn next_deadline(&self) -> Option<Instant> {
-        let kill = self.terminals.values().filter_map(|terminal| terminal.kill_at).min();
-        let handshake = self.pending.iter().map(|pending| pending.deadline).min();
-        let idle = self.idle_since.map(|since| since + self.idle_exit);
-        // Skip once all are hung up, or poll spins.
-        let orphan = self
-            .orphan_since
-            .zip(self.orphan_grace)
-            .filter(|_| self.terminals.values().any(|terminal| !terminal.closing))
-            .map(|(since, grace)| {
-                let now = Instant::now();
-                now + grace.saturating_sub(since.elapsed_at(now, SystemTime::now()))
-            });
-        // Wake to reread the token, or to end terminals.
-        let open = self.terminals.values().any(|terminal| !terminal.closing);
-        let unadoptable = self.unadoptable_since.filter(|_| open).map(|since| {
+        let mut kill: Option<Instant> = None;
+        let mut open = false;
+        for terminal in self.terminals.values() {
+            if !terminal.closing {
+                open = true;
+            }
+            if let Some(at) = terminal.kill_at {
+                kill = Some(kill.map_or(at, |cur| cur.min(at)));
+            }
+        }
+        let mut best = kill;
+        let mut consider = |at: Option<Instant>| {
+            if let Some(at) = at {
+                best = Some(best.map_or(at, |cur| cur.min(at)));
+            }
+        };
+        if let Some(at) = self.pending.iter().map(|pending| pending.deadline).min() {
+            consider(Some(at));
+        }
+        consider(self.idle_since.and_then(|since| since.checked_add(self.idle_exit)));
+        if self.socket.is_some() && !self.terminals.is_empty() {
+            consider(self.socket_checked.checked_add(SOCKET_RECHECK));
+        }
+        if open && (self.orphan_since.is_some() || self.unadoptable_since.is_some()) {
             let now = Instant::now();
-            now + self.unadoptable_grace.saturating_sub(since.elapsed_at(now, SystemTime::now()))
-        });
-        let recheck = self.orphan_since.filter(|_| open && self.token_file.is_some()).map(|_| {
-            self.token_checked.map_or_else(Instant::now, |(at, _)| at + TOKEN_FILE_RECHECK)
-        });
-        let socket = self
-            .socket
-            .as_ref()
-            .filter(|_| !self.terminals.is_empty())
-            .map(|_| self.socket_checked + SOCKET_RECHECK);
-        kill.into_iter()
-            .chain(socket)
-            .chain(handshake)
-            .chain(idle)
-            .chain(orphan)
-            .chain(unadoptable)
-            .chain(recheck)
-            .min()
+            let wall = SystemTime::now();
+            if let Some((since, grace)) = self.orphan_since.zip(self.orphan_grace) {
+                consider(now.checked_add(grace.saturating_sub(since.elapsed_at(now, wall))));
+            }
+            if let Some(since) = self.unadoptable_since {
+                let left = self.unadoptable_grace.saturating_sub(since.elapsed_at(now, wall));
+                consider(now.checked_add(left));
+            }
+            if self.orphan_since.is_some() && self.token_file.is_some() {
+                let at = self
+                    .token_checked
+                    .map_or(Some(now), |(at, _)| at.checked_add(TOKEN_FILE_RECHECK));
+                consider(at);
+            }
+        }
+        best
     }
 
     /// Queue new connections in `pending` until they authenticate.
@@ -849,7 +774,7 @@ impl Holder {
             self.pending.push(Pending {
                 stream,
                 reader: wire::Reader::default(),
-                deadline: Instant::now() + HANDSHAKE,
+                deadline: Instant::now().checked_add(HANDSHAKE).unwrap_or_else(Instant::now),
             });
         }
     }
@@ -886,8 +811,9 @@ impl Holder {
             Err(code) => code,
         };
         // Best effort: the peer may be gone.
-        let payload = Out::default().u16(Kind::Hello as u16).u16(code).0;
-        let frame = wire::encode(Kind::Error, 0, &payload);
+        let rk = (Kind::Hello as u16).to_le_bytes();
+        let cd = code.to_le_bytes();
+        let frame = wire::encode_parts(Kind::Error, 0, 0, &[&rk, &cd]);
         let _ = wire::send_with_fds(pending.stream.as_raw_fd(), &frame, &[]);
     }
 
@@ -902,7 +828,7 @@ impl Holder {
             let message = "another daemon took this holder";
             self.retire(Retiring::new(old, Kind::Hello as u16, error_code::SUPERSEDED, message));
         }
-        self.links += 1;
+        self.links = self.links.saturating_add(1);
         self.link = Some(Link {
             id: self.links,
             stream: pending.stream,
@@ -999,61 +925,77 @@ impl Holder {
 
     /// Error: why the link ends.
     fn drain_link_frames(&mut self) -> Result<(), LinkBreak> {
+        let Some(mut reader) = self.link.as_mut().map(|link| std::mem::take(&mut link.reader))
+        else {
+            return Ok(());
+        };
+        let mut status = Ok(());
         loop {
-            let Some(link) = self.link.as_mut() else { return Ok(()) };
-            let frame = match link.reader.next_frame() {
+            let frame = match reader.next_frame_ref() {
                 Ok(Some(frame)) => frame,
-                Ok(None) => return Ok(()),
-                Err(error) => return Err(LinkBreak::of(&error)),
+                Ok(None) => break,
+                Err(error) => {
+                    status = Err(LinkBreak::of(&error));
+                    break;
+                }
             };
-            self.handle(frame)?;
+            if let Err(why) = self.handle(frame) {
+                status = Err(why);
+                break;
+            }
         }
+        if let Some(link) = self.link.as_mut() {
+            link.reader = reader;
+        }
+        status
     }
 
     /// An error ends the link.
-    fn handle(&mut self, frame: Frame) -> Result<(), LinkBreak> {
+    fn handle(&mut self, frame: FrameRef<'_>) -> Result<(), LinkBreak> {
         let (raw_kind, chan) = (frame.kind, frame.chan);
         let result = match Kind::from_u16(raw_kind) {
-            // The link authenticated once, as a pending connection.
             Some(Kind::Hello) => {
                 let message = "a HELLO on an authenticated link".to_string();
                 return Err(LinkBreak::Fault(wire::Fault::Malformed, message));
             }
-            Some(Kind::Spawn) => self.spawn(frame.chan, &frame.payload),
+            Some(Kind::Spawn) => self.spawn(frame.chan, frame.payload),
             Some(Kind::Adopt) => self.adopt(frame),
-            Some(Kind::Attach) => self.attach(frame.chan, frame.flags, &frame.payload),
+            Some(Kind::Attach) => self.attach(frame.chan, frame.flags, frame.payload),
             Some(Kind::Write) => self.terminal(frame.chan).map(|terminal| {
-                terminal.input.extend(&frame.payload);
+                terminal.input.extend(frame.payload);
             }),
-            Some(Kind::Resize) => self.resize(frame.chan, &frame.payload),
-            Some(Kind::Signal) => self.signal(frame.chan, &frame.payload),
-            Some(Kind::Close) => self.close(frame.chan, &frame.payload),
-            Some(Kind::Snapshot) => self.snapshot(frame.chan, &frame.payload),
+            Some(Kind::Resize) => self.resize(frame.chan, frame.payload),
+            Some(Kind::Signal) => self.signal(frame.chan, frame.payload),
+            Some(Kind::Close) => self.close(frame.chan, frame.payload),
+            Some(Kind::Snapshot) => self.snapshot(frame.chan, frame.payload),
             Some(Kind::Detach) => self.terminal(frame.chan).map(|terminal| {
                 terminal.sent = None;
                 terminal.held = None;
                 terminal.exit_sent = false;
             }),
             Some(Kind::Ack) => {
-                // An ACK for a terminal already forgotten is no error.
                 if let (Ok(offset), Some(terminal)) =
-                    (In(&frame.payload).u64(), self.terminals.get_mut(&frame.chan))
+                    (In(frame.payload).u64(), self.terminals.get_mut(&frame.chan))
                 {
                     terminal.acked = terminal.acked.max(offset);
                 }
                 Ok(())
             }
             Some(Kind::Ping) => {
-                self.queue(Kind::Pong, 0, &frame.payload, Vec::new());
+                self.queue(Kind::Pong, 0, frame.payload, Vec::new());
                 Ok(())
             }
-            Some(Kind::SuspendNotice) => self.suspend_notice(&frame.payload),
-            Some(Kind::Resumed) => self.resumed(&frame.payload),
+            Some(Kind::SuspendNotice) => self.suspend_notice(frame.payload),
+            Some(Kind::Resumed) => self.resumed(frame.payload),
             _ => Err((error_code::UNKNOWN_KIND, "unknown kind".to_string())),
         };
-        if let Err((code, message)) = result {
-            let payload = Out::default().u16(raw_kind).u16(code).bytes(message.as_bytes()).0;
-            self.queue(Kind::Error, chan, &payload, Vec::new());
+        if let Err((code, message)) = result
+            && let Some(link) = self.link.as_mut()
+        {
+            let rk = raw_kind.to_le_bytes();
+            let cd = code.to_le_bytes();
+            let frame = wire::encode_parts(Kind::Error, 0, chan, &[&rk, &cd, message.as_bytes()]);
+            link.push(chan, frame, Vec::new());
         }
         Ok(())
     }
@@ -1097,7 +1039,9 @@ impl Holder {
 
     /// WELCOME the new link with `listing` ([`Self::listing`]).
     fn welcome(&mut self, version: u16, listing: Listing) {
-        let welcome = Out::default().u16(version).u32(listing.len() as u32).0;
+        let [v0, v1] = version.to_le_bytes();
+        let [c0, c1, c2, c3] = u32::try_from(listing.len()).unwrap_or(u32::MAX).to_le_bytes();
+        let welcome = [v0, v1, c0, c1, c2, c3];
         self.queue(Kind::Welcome, 0, &welcome, Vec::new());
         for (chan, payload, fds) in listing {
             self.queue_flagged(Kind::Listed, ring_flag(&fds), chan, &payload, fds);
@@ -1150,7 +1094,7 @@ impl Holder {
                     terminal.hang_up();
                 }
                 if asked {
-                    let payload = Out::default().i32(pid).0;
+                    let payload = pid.to_le_bytes();
                     let flags = ring_flag(&starting.custody);
                     self.queue_flagged(Kind::Spawned, flags, chan, &payload, starting.custody);
                 }
@@ -1162,25 +1106,27 @@ impl Holder {
                     unsafe { libc::kill(pid, libc::SIGKILL) };
                 }
                 if self.terminals.remove(&chan).is_some_and(|removed| removed.closing) {
-                    self.closing -= 1;
+                    self.closing = self.closing.saturating_sub(1);
                 }
                 if asked || attached {
-                    let payload = Out::default()
-                        .u16(Kind::Spawn as u16)
-                        .u16(error_code::SPAWN_FAILED)
-                        .bytes(error.to_string().as_bytes())
-                        .0;
-                    self.queue(Kind::Error, chan, &payload, Vec::new());
+                    let msg = error.to_string();
+                    let rk = (Kind::Spawn as u16).to_le_bytes();
+                    let cd = error_code::SPAWN_FAILED.to_le_bytes();
+                    if let Some(link) = self.link.as_mut() {
+                        let frame =
+                            wire::encode_parts(Kind::Error, 0, chan, &[&rk, &cd, msg.as_bytes()]);
+                        link.push(chan, frame, Vec::new());
+                    }
                 }
             }
         }
     }
 
-    fn adopt(&mut self, mut frame: Frame) -> Result<(), (u16, String)> {
+    fn adopt(&mut self, mut frame: FrameRef<'_>) -> Result<(), (u16, String)> {
         if frame.chan == 0 || self.terminals.contains_key(&frame.chan) {
             return Err((error_code::CHAN_IN_USE, format!("channel {} is in use", frame.chan)));
         }
-        let mut input = In(&frame.payload);
+        let mut input = In(frame.payload);
         let parsed = (input.i32(), input.u64(), input.array::<16>());
         let (Ok(pid), Ok(base), Ok(id)) = parsed else {
             return Err((error_code::BAD_PAYLOAD, "short adopt".to_string()));
@@ -1219,7 +1165,13 @@ impl Holder {
         terminal.prologue_base = base;
         // Name the ring this holder writes, so custody never passes a dead one.
         let adopted = (version >= wire::RING_VERSION).then(|| {
-            let payload = Out::default().u64(terminal.ring.oldest()).u64(terminal.ring.end()).0;
+            let mut payload = [0u8; 16];
+            if let Some(dst) = payload.get_mut(..8) {
+                dst.copy_from_slice(&terminal.ring.oldest().to_le_bytes());
+            }
+            if let Some(dst) = payload.get_mut(8..) {
+                dst.copy_from_slice(&terminal.ring.end().to_le_bytes());
+            }
             let fds: Vec<Arc<OwnedFd>> = terminal.ring.segment().cloned().into_iter().collect();
             (payload, fds)
         });
@@ -1244,17 +1196,24 @@ impl Holder {
         let mut frames = Vec::new();
         let with_prologue = flags & wire::FLAG_WITH_PROLOGUE != 0;
         if with_prologue && !terminal.prologue.is_empty() {
-            let payload = Out::default().u64(terminal.prologue_base).bytes(&terminal.prologue).0;
-            frames.push(wire::encode_flagged(Kind::Data, wire::FLAG_PROLOGUE, chan, &payload));
+            let base_b = terminal.prologue_base.to_le_bytes();
+            frames.push(wire::encode_parts(
+                Kind::Data,
+                wire::FLAG_PROLOGUE,
+                chan,
+                &[&base_b, &terminal.prologue],
+            ));
             // Prologue covers the ring up to its base.
             start = start.max(terminal.prologue_base.min(end));
         } else if from < oldest {
-            frames.push(wire::encode(Kind::Gap, chan, &Out::default().u64(from).u64(oldest).0));
+            let (f_b, o_b) = (from.to_le_bytes(), oldest.to_le_bytes());
+            frames.push(wire::encode_parts(Kind::Gap, 0, chan, &[&f_b, &o_b]));
         }
         if with_prologue && terminal.poisoned(Instant::now()) {
             // Poison pill: two quick link ends parsing this; skip the tail (GAP).
             if end > start {
-                frames.push(wire::encode(Kind::Gap, chan, &Out::default().u64(start).u64(end).0));
+                let (s_b, e_b) = (start.to_le_bytes(), end.to_le_bytes());
+                frames.push(wire::encode_parts(Kind::Gap, 0, chan, &[&s_b, &e_b]));
             }
             start = end;
             terminal.strikes.clear();
@@ -1321,10 +1280,10 @@ impl Holder {
             if !exit_pending {
                 self.terminals.remove(&chan);
                 if was_closing {
-                    self.closing -= 1;
+                    self.closing = self.closing.saturating_sub(1);
                 }
             } else if !was_closing {
-                self.closing += 1;
+                self.closing = self.closing.saturating_add(1);
             }
             return Ok(());
         }
@@ -1333,9 +1292,9 @@ impl Holder {
         if terminal.starting.is_none() {
             terminal.hang_up();
         }
-        terminal.kill_at = Some(Instant::now() + Duration::from_millis(u64::from(grace)));
+        terminal.kill_at = Instant::now().checked_add(Duration::from_millis(u64::from(grace)));
         if !was_closing {
-            self.closing += 1;
+            self.closing = self.closing.saturating_add(1);
         }
         Ok(())
     }
@@ -1369,7 +1328,7 @@ impl Holder {
         let Some(terminal) = self.terminals.get_mut(&chan) else { return ReadEnd::Eof };
         let mut read = 0;
         loop {
-            let len = (64 * 1024).min(terminal.room()).min(READ_PER_TURN - read);
+            let len = (64 * 1024).min(terminal.room()).min(READ_PER_TURN.saturating_sub(read));
             if len == 0 {
                 return ReadEnd::Stopped;
             }
@@ -1381,7 +1340,7 @@ impl Holder {
                 unsafe { libc::read(master, room.as_mut_ptr().cast(), room.len()) }
             });
             if n > 0 {
-                read += n as usize;
+                read = read.saturating_add(usize::try_from(n).unwrap_or(0));
                 cmux_flow_trace::hop_id("holder.pty.read", 0, &terminal.id);
                 if (n as usize) < offered && !readable_now(master) {
                     return ReadEnd::Drained;
@@ -1434,10 +1393,23 @@ impl Holder {
     fn write_terminal(&mut self, chan: u32) {
         let Some(terminal) = self.terminals.get_mut(&chan) else { return };
         while !terminal.input.is_empty() {
-            let (head, _) = terminal.input.as_slices();
-            // SAFETY: writes from a live slice.
-            let n = unsafe {
-                libc::write(terminal.master.as_raw_fd(), head.as_ptr().cast(), head.len())
+            let (head, tail) = terminal.input.as_slices();
+            let fd = terminal.master.as_raw_fd();
+            // SAFETY: writes from live slices of `terminal.input`.
+            let n = if tail.is_empty() {
+                unsafe { libc::write(fd, head.as_ptr().cast(), head.len()) }
+            } else {
+                let iovs = [
+                    libc::iovec {
+                        iov_base: head.as_ptr() as *mut libc::c_void,
+                        iov_len: head.len(),
+                    },
+                    libc::iovec {
+                        iov_base: tail.as_ptr() as *mut libc::c_void,
+                        iov_len: tail.len(),
+                    },
+                ];
+                unsafe { libc::writev(fd, iovs.as_ptr(), 2) }
             };
             if n > 0 {
                 terminal.input.drain(..n as usize);
@@ -1506,57 +1478,100 @@ impl Holder {
     fn pump(&mut self) {
         let Some(link) = self.link.as_mut() else { return };
         let credit = link.credit;
-        let ready: Vec<u32> = self
-            .terminals
-            .iter()
-            .filter(|(_, terminal)| terminal.sendable(credit))
-            .map(|(chan, _)| *chan)
-            .collect();
+        let mut ready = std::mem::take(&mut self.pump_ready);
+        ready.clear();
+        for (chan, terminal) in &self.terminals {
+            if terminal.sendable(credit) {
+                ready.push(*chan);
+            }
+        }
+        let mut lost = false;
         if !ready.is_empty() {
+            // Single ready terminal: send directly from the ring with zero copy.
+            // Multiple ready terminals: queue so `Link::flush` coalesces them into one `sendmsg`.
+            let direct = ready.len() == 1;
             let mut budget = LINK_QUEUE_BYTES.saturating_sub(link.out_bytes);
-            let share = (budget / ready.len()).max(MIN_SHARE);
-            let first = ready.iter().position(|chan| *chan >= self.pump_cursor).unwrap_or(0);
+            let share = budget.checked_div(ready.len()).unwrap_or(0).max(MIN_SHARE);
+            let first = {
+                let idx = ready.partition_point(|chan| *chan < self.pump_cursor);
+                if idx == ready.len() { 0 } else { idx }
+            };
             let (before, after) = ready.split_at_checked(first).unwrap_or((&[], ready.as_slice()));
             if let Some(chan) = after.first() {
                 self.pump_cursor = chan.wrapping_add(1);
             }
-            for chan in after.iter().chain(before) {
+            'pump: for chan in after.iter().chain(before) {
                 let Some(terminal) = self.terminals.get_mut(chan) else { continue };
                 let Some(mut sent) = terminal.sent else { continue };
-                // Ring-dropped unsent bytes become a GAP.
                 let oldest = terminal.ring.oldest();
                 if sent < oldest {
-                    let gap = Out::default().u64(sent).u64(oldest).0;
-                    link.push(*chan, wire::encode(Kind::Gap, *chan, &gap), Vec::new());
+                    let parts = [&sent.to_le_bytes()[..], &oldest.to_le_bytes()[..]];
+                    if direct {
+                        if !link.send_or_queue_parts(*chan, Kind::Gap, &parts) {
+                            lost = true;
+                            break;
+                        }
+                    } else {
+                        link.push(
+                            *chan,
+                            wire::encode_parts(Kind::Gap, 0, *chan, &parts),
+                            Vec::new(),
+                        );
+                    }
                     sent = oldest;
                 }
                 let limit = terminal.send_limit(credit).min(terminal.ring.end());
                 let mut allowed = share.min(budget);
                 while allowed > 0 && sent < limit {
-                    let max = DATA_CHUNK.min(allowed).min((limit - sent) as usize);
+                    let rem_u64 = limit.saturating_sub(sent);
+                    let max =
+                        DATA_CHUNK.min(allowed).min(usize::try_from(rem_u64).unwrap_or(usize::MAX));
                     let (from, head, tail) = terminal.ring.slices(sent, max);
-                    let len = head.len() + tail.len();
+                    let len = head.len().saturating_add(tail.len());
                     if len == 0 {
                         break;
                     }
                     let offset = from.to_le_bytes();
-                    let frame =
-                        wire::encode_parts(Kind::Data, 0, *chan, &[&offset[..], head, tail]);
-                    link.push(*chan, frame, Vec::new());
-                    allowed -= len;
+                    let parts = [&offset[..], head, tail];
+                    if direct {
+                        if !link.send_or_queue_parts(*chan, Kind::Data, &parts) {
+                            lost = true;
+                            break 'pump;
+                        }
+                    } else {
+                        link.push(
+                            *chan,
+                            wire::encode_parts(Kind::Data, 0, *chan, &parts),
+                            Vec::new(),
+                        );
+                    }
+                    allowed = allowed.saturating_sub(len);
                     budget = budget.saturating_sub(len);
-                    sent = from + len as u64;
+                    sent = from.saturating_add(len as u64);
                 }
                 terminal.sent = Some(sent);
                 if sent >= terminal.ring.end() && !terminal.exit_sent && terminal.ended() {
                     let (kind, code) = terminal.status.unwrap_or(ExitStatus::Unobserved).encode();
-                    let payload = Out::default().u8(kind).i32(code).u64(terminal.ring.end()).0;
-                    link.push(*chan, wire::encode(Kind::Exit, *chan, &payload), Vec::new());
+                    let end_b = terminal.ring.end().to_le_bytes();
+                    let parts = [&[kind][..], &code.to_le_bytes()[..], &end_b[..]];
+                    if direct {
+                        if !link.send_or_queue_parts(*chan, Kind::Exit, &parts) {
+                            lost = true;
+                            break;
+                        }
+                    } else {
+                        link.push(
+                            *chan,
+                            wire::encode_parts(Kind::Exit, 0, *chan, &parts),
+                            Vec::new(),
+                        );
+                    }
                     terminal.exit_sent = true;
                 }
             }
         }
-        if !self.flush_link() {
+        self.pump_ready = ready;
+        if lost || !self.flush_link() {
             self.drop_link(LinkDrop::Lost);
         }
     }
@@ -1581,35 +1596,7 @@ impl Holder {
 
     /// Write until would-block: partial frame, small, bulk. False: lost.
     fn flush_link(&mut self) -> bool {
-        let Some(link) = self.link.as_mut() else { return true };
-        loop {
-            if link.current.is_none() {
-                link.current = link.next();
-            }
-            let Some(frame) = link.current.as_mut() else { return true };
-            // The descriptors go with the frame's first byte.
-            let fds: Vec<RawFd> = if frame.written == 0 {
-                frame.fds.iter().map(|fd| fd.as_raw_fd()).collect()
-            } else {
-                Vec::new()
-            };
-            let rest = frame.bytes.get(frame.written..).unwrap_or_default();
-            match wire::send_with_fds(link.stream.as_raw_fd(), rest, &fds) {
-                Ok(n) => {
-                    if n > 0 {
-                        frame.fds.clear();
-                    }
-                    frame.written += n;
-                    link.out_bytes -= n;
-                    if frame.written < frame.bytes.len() {
-                        return true;
-                    }
-                    link.current = None;
-                }
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return true,
-                Err(_) => return false,
-            }
-        }
+        self.link.as_mut().is_none_or(Link::flush)
     }
 }
 
@@ -1722,68 +1709,8 @@ impl Terminal {
     }
 }
 
-/// [`wire::FLAG_RING`] when `fds` carries a ring segment after the master.
-fn ring_flag(fds: &[Arc<OwnedFd>]) -> u16 {
-    if fds.len() > 1 { wire::FLAG_RING } else { 0 }
-}
-
-fn pollfd(fd: RawFd, events: libc::c_short) -> libc::pollfd {
-    libc::pollfd { fd, events, revents: 0 }
-}
-
-/// Non-blocking check: bytes or closed slaves.
-fn readable_now(master: RawFd) -> bool {
-    let mut fds = [pollfd(master, libc::POLLIN)];
-    loop {
-        // SAFETY: polls one live pollfd with a zero timeout.
-        let ready = unsafe { libc::poll(fds.as_mut_ptr(), 1, 0) };
-        if ready >= 0 {
-            return ready > 0
-                && fds[0].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0;
-        }
-        if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-            // Let the read say what is wrong.
-            return true;
-        }
-    }
-}
-
-fn constant_time_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
-    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
-}
-
-/// The peer runs as this process's user (the threat model: other users only).
-fn same_user(stream: &UnixStream) -> bool {
-    peer_uid(stream.as_raw_fd()).is_some_and(|uid| {
-        // SAFETY: getuid has no failure mode.
-        uid == unsafe { libc::getuid() }
-    })
-}
-
-#[cfg(any(target_os = "macos", target_os = "freebsd"))]
-fn peer_uid(fd: RawFd) -> Option<libc::uid_t> {
-    let (mut uid, mut gid) = (0, 0);
-    // SAFETY: out-pointers to live locals.
-    (unsafe { libc::getpeereid(fd, &mut uid, &mut gid) } == 0).then_some(uid)
-}
-
-#[cfg(target_os = "linux")]
-fn peer_uid(fd: RawFd) -> Option<libc::uid_t> {
-    // SAFETY: zeroed ucred is a valid out-buffer.
-    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
-    let mut len = size_of::<libc::ucred>() as libc::socklen_t;
-    // SAFETY: SO_PEERCRED fills one ucred.
-    let ok = unsafe {
-        libc::getsockopt(
-            fd,
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            (&mut cred as *mut libc::ucred).cast(),
-            &mut len,
-        )
-    } == 0;
-    ok.then_some(cred.uid)
-}
+#[path = "holder_link.rs"]
+mod link_io;
 
 #[path = "holder_suspend.rs"]
 mod suspend_frames;

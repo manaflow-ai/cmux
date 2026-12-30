@@ -1,7 +1,8 @@
-public import AppKit
-public import CmuxNextBrowser
+public import AppKit; public import CmuxNextPageContract
+public import CmuxNextBrowserCore
 public import CmuxNextDaemon
 public import CmuxNextSettings
+import CmuxNextCompat
 
 /// Lightweight value snapshot of a daemon workspace for onboarding orchestration.
 public struct ImmersiveWorkspaceSummary: Sendable {
@@ -45,7 +46,7 @@ public protocol ImmersiveOnboardingAppAdapter: AnyObject, ImmersiveClassicImport
     func sendDaemonNotification(_ label: String, _ work: @escaping @Sendable (isolated DaemonConnection) async throws -> Void)
     func runOnOnboardingWorkspaceLane(_ work: @escaping @MainActor () async -> Void) async
     var settings: SettingsController? { get }
-    func existingBrowserEntry(_ tabID: String) -> BrowserEntry?
+    func existingBrowserTab(_ tabID: String) -> (any BrowserTab)?
     func localBrowserTabIDs() -> [String]
     func browserTabCurrentURL(_ tab: TabModel) -> String
     func isStandInPane(_ paneID: PaneID) -> Bool
@@ -269,9 +270,7 @@ public nonisolated struct SplashSidebarMetrics: Codable, Equatable, Sendable {
         self.trafficLightGap = trafficLightGap
     }
 
-    public static func decode(_ data: Data) -> SplashSidebarMetrics? {
-        try? JSONDecoder().decode(Self.self, from: data)
-    }
+    public static func decode(_ data: Data) -> SplashSidebarMetrics? { try? JSONCoders.decode(Self.self, from: data) }
 }
 
 @MainActor
@@ -391,7 +390,7 @@ public extension ImmersiveOnboardingAppAdapter {
             .first(where: { $0.kind == .browser && isReal(browserTabCurrentURL($0)) }) {
             return ImmersiveBrowserMatch(tabID: tab.id, surfaceID: String(tab.surface.rawValue))
         }
-        for id in localBrowserTabIDs() where existingBrowserEntry(id)?.tab.state.url.map({ isReal($0.absoluteString) }) == true {
+        for id in localBrowserTabIDs() where existingBrowserTab(id)?.state.url.map({ isReal($0.absoluteString) }) == true {
             return ImmersiveBrowserMatch(tabID: id, surfaceID: nil)
         }
         return nil
@@ -403,14 +402,14 @@ public extension ImmersiveOnboardingAppAdapter {
     }
 
     func loadBrowserURL(_ url: URL, inTabID tabID: String, onlyIfNil: Bool) {
-        guard let tab = existingBrowserEntry(tabID)?.tab else { return }
+        guard let tab = existingBrowserTab(tabID) else { return }
         if !onlyIfNil || tab.state.url == nil {
             tab.load(url)
         }
     }
 
     func evaluateBrowserPoint(_ script: String, inTabID tabID: String, xKey: String, yKey: String) async -> (Double, Double)? {
-        guard let tab = existingBrowserEntry(tabID)?.tab,
+        guard let tab = existingBrowserTab(tabID),
               let val = try? await tab.evaluate(script, world: .page, gesture: .agent),
               case let .object(dict) = val,
               case let .number(x) = dict[xKey],
@@ -421,7 +420,7 @@ public extension ImmersiveOnboardingAppAdapter {
     }
 
     func runBrowserScript(_ script: String, inTabID tabID: String) async {
-        _ = try? await existingBrowserEntry(tabID)?.tab.evaluate(script, world: .page, gesture: .agent)
+        _ = try? await existingBrowserTab(tabID)?.evaluate(script, world: .page, gesture: .agent)
     }
 
     func sendDaemonNotification(inWorkspace workspaceID: String, title: String, body: String) {

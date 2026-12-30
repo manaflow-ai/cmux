@@ -18,10 +18,15 @@ export function permissionModes<M extends ModeList>(
   modes: M | undefined,
   configOptions: readonly ConfigOption[] | undefined,
 ): M | undefined {
-  const ids = (modes?.availableModes ?? []).map((mode) => mode.id);
-  if (ids.length === 0 || !configOptions?.length) return modes;
-  const copied = configOptions.some((option) => !isModeOption(option) && sameValues(choiceValues(option.options), ids));
-  return copied ? undefined : modes;
+  const available = modes?.availableModes;
+  if (!available?.length || !configOptions?.length) return modes;
+  const idSet = new Set<string>();
+  for (let i = 0; i < available.length; i += 1) idSet.add(available[i]!.id);
+  for (let i = 0; i < configOptions.length; i += 1) {
+    const option = configOptions[i]!;
+    if (!isModeOption(option) && optionMatchesIds(option.options, idSet)) return undefined;
+  }
+  return modes;
 }
 
 /// Whether acpmux's harness list row says the harness's chats report no permission modes
@@ -54,22 +59,28 @@ function isModeOption(option: ConfigOption): boolean {
   return option.category === "mode" || option.id === "mode";
 }
 
-/// An option's choice values, its groups' included (ACP `SessionConfigSelectGroup`).
-function choiceValues(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return [];
-  return (raw as OptionChoices).flatMap((choice) =>
-    Array.isArray(choice?.options)
-      ? choiceValues(choice.options)
-      : typeof choice?.value === "string"
-        ? [choice.value]
-        : [],
-  );
+function collectChoiceValues(raw: unknown, out: Set<string>): boolean {
+  if (!Array.isArray(raw)) return true;
+  const list = raw as OptionChoices;
+  for (let i = 0; i < list.length; i += 1) {
+    const choice = list[i];
+    if (Array.isArray(choice?.options)) {
+      if (!collectChoiceValues(choice.options, out)) return false;
+    } else if (typeof choice?.value === "string") {
+      out.add(choice.value);
+    }
+  }
+  return true;
 }
 
-function sameValues(values: readonly string[], ids: readonly string[]): boolean {
-  if (values.length === 0) return false;
-  const set = new Set(values);
-  return set.size === new Set(ids).size && ids.every((id) => set.has(id));
+function optionMatchesIds(raw: unknown, idSet: ReadonlySet<string>): boolean {
+  const values = new Set<string>();
+  collectChoiceValues(raw, values);
+  if (values.size !== idSet.size) return false;
+  for (const id of idSet) {
+    if (!values.has(id)) return false;
+  }
+  return true;
 }
 
 /// The agent's `modes` with the mode the chat runs now. acpmux's session row (`_acpmux/session_changed`,

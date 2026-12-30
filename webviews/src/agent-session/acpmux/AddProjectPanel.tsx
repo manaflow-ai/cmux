@@ -20,18 +20,20 @@ export type BrowseRequest = { deferPick?: boolean };
 export type AddProjectPanelProps = {
   host?: ProjectDirectoryHost;
   localName?: string;
-  peers?: string[];
+  peers?: readonly string[];
   /** Existing native folder chooser, used until a reviewed directory-list host operation exists. */
   onBrowse?(request?: BrowseRequest): Promise<BrowseResult> | BrowseResult | void;
   onPick(path: string): void;
   onClose(): void;
 };
 
+const EMPTY_PEERS: readonly string[] = [];
+
 /** One command panel: its header, input and footer stay in place while its list changes. */
 export function AddProjectPanel({
   host = projectDirectoryHost,
   localName,
-  peers = [],
+  peers = EMPTY_PEERS,
   onBrowse,
   onPick,
   onClose,
@@ -49,12 +51,17 @@ export function AddProjectPanel({
   const input = useRef<HTMLInputElement>(null);
   const request = useRef(0);
   const browseRequest = useRef(0);
-  useEffect(
-    () => () => {
+  const revealRequest = useRef(0);
+  const browsingRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
       browseRequest.current += 1;
-    },
-    [],
-  );
+      revealRequest.current += 1;
+    };
+  }, []);
   useEffect(() => {
     input.current?.focus();
   }, [step, directory?.path]);
@@ -62,10 +69,13 @@ export function AddProjectPanel({
     if (step !== "directory") return;
     const id = ++request.current;
     let live = true;
-    setLoading(true);
     setError(undefined);
     setRevealError(undefined);
-    if (!host.list) return;
+    if (!host.list) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     void host
       .list(requested)
       .then((result) => {
@@ -93,6 +103,8 @@ export function AddProjectPanel({
 
   const back = () => {
     browseRequest.current += 1;
+    revealRequest.current += 1;
+    browsingRef.current = false;
     setBrowsing(false);
     setStep(step === "directory" ? "source" : "environment");
     setQuery("");
@@ -126,32 +138,41 @@ export function AddProjectPanel({
             disabled: false,
           }));
   const typed = query.trim().toLocaleLowerCase();
-  const shown = choices.filter((choice) => choice.label.toLocaleLowerCase().includes(typed));
   // By id: the Combobox asks whether each suggestion is disabled on every key, and a folder of
   // thousands asked by a scan of the list each time cost a key half a second.
-  const choiceById = new Map(choices.map((choice) => [choice.id, choice]));
+  const choiceById = new Map<string, (typeof choices)[number]>();
+  const suggestionIds: string[] = [];
+  for (let i = 0; i < choices.length; i += 1) {
+    const choice = choices[i]!;
+    choiceById.set(choice.id, choice);
+    if (!typed || choice.label.toLocaleLowerCase().includes(typed)) suggestionIds.push(choice.id);
+  }
   const chooseFolder = () => {
     if (host.list) {
       setStep("directory");
       setQuery("");
       return;
     }
-    if (browsing) return;
+    if (browsing || browsingRef.current) return;
+    browsingRef.current = true;
     const id = ++browseRequest.current;
     setBrowsing(true);
     setError(undefined);
     void Promise.resolve()
       .then(() => onBrowse?.({ deferPick: true }))
       .then((path) => {
-        if (browseRequest.current !== id || isBrowseBusy(path)) return;
+        if (!mountedRef.current || browseRequest.current !== id || isBrowseBusy(path)) return;
         if (typeof path === "string" && path) onPick(path);
         else if (path === undefined) onClose();
       })
       .catch((failure: unknown) => {
-        if (browseRequest.current === id) setError(browseFailureMessage(failure));
+        if (mountedRef.current && browseRequest.current === id) setError(browseFailureMessage(failure));
       })
       .finally(() => {
-        if (browseRequest.current === id) setBrowsing(false);
+        if (browseRequest.current === id) {
+          browsingRef.current = false;
+          if (mountedRef.current) setBrowsing(false);
+        }
       });
   };
   const select = (id: string) => {
@@ -168,11 +189,25 @@ export function AddProjectPanel({
     }
   };
   const command = (event: KeyboardEvent<HTMLDivElement>) => {
-    if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && step === "directory") {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (
+      (event.metaKey || event.ctrlKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      event.key === "Enter" &&
+      step === "directory"
+    ) {
       event.preventDefault();
       event.stopPropagation();
       add();
-    } else if (event.altKey && event.key === "ArrowLeft" && step !== "environment") {
+    } else if (
+      event.altKey &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.shiftKey &&
+      event.key === "ArrowLeft" &&
+      step !== "environment"
+    ) {
       event.preventDefault();
       event.stopPropagation();
       back();
@@ -219,7 +254,7 @@ export function AddProjectPanel({
         <Combobox
           key={`${step}:${directory?.path ?? ""}`}
           inputRef={input}
-          suggestions={shown.map((choice) => choice.id)}
+          suggestions={suggestionIds}
           onQuery={setQuery}
           onSubmit={select}
           onCancel={onClose}
@@ -264,7 +299,7 @@ export function AddProjectPanel({
             </>
           ) : revealError ? (
             <span>{revealError}</span>
-          ) : shown.length === 0 ? (
+          ) : suggestionIds.length === 0 ? (
             t("project.emptyFolder")
           ) : null}
         </output>
@@ -276,9 +311,12 @@ export function AddProjectPanel({
                 disabled={!directory || loading || !!error || !host.reveal}
                 onClick={() => {
                   if (directory && host.reveal) {
+                    const revealId = ++revealRequest.current;
                     setRevealError(undefined);
                     void host.reveal(directory.path).catch((failure: unknown) => {
-                      setRevealError(failure instanceof Error ? failure.message : String(failure));
+                      if (mountedRef.current && revealRequest.current === revealId) {
+                        setRevealError(failure instanceof Error ? failure.message : String(failure));
+                      }
                     });
                   }
                 }}

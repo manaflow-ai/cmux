@@ -67,6 +67,7 @@ export class WatchedWorker extends EventTarget {
   private replayingSetup = false;
   private readonly replayedSetupIds = new Set<string>();
   private replaySteps: Message[] = [];
+  private replayHead = 0;
   private resumeQueue: Message[] = [];
   private resumeSeq = 0;
   private idleTimer: unknown | undefined;
@@ -186,17 +187,16 @@ export class WatchedWorker extends EventTarget {
     const init = this.setup.get("initialize");
     if (init && firstMessage.type !== "initialize") {
       const id = `__cmux_resume_init_${++this.resumeSeq}`;
-      const replayedInit: Message = {
-        ...init,
-        id,
-        ...(this.resolvedLanguages.size > 0 ? { resolvedLanguages: [...this.resolvedLanguages.values()] } : {}),
-        ...(this.customExtensions
-          ? {
-              customExtensionsVersion: this.customExtensions.version,
-              customExtensionMap: this.customExtensions.map,
-            }
-          : {}),
-      };
+      const replayedInit: Message = { ...init, id };
+      if (this.resolvedLanguages.size > 0) {
+        const resolvedLanguages: ResolvedLanguageEntry[] = [];
+        for (const entry of this.resolvedLanguages.values()) resolvedLanguages.push(entry);
+        replayedInit.resolvedLanguages = resolvedLanguages;
+      }
+      if (this.customExtensions) {
+        replayedInit.customExtensionsVersion = this.customExtensions.version;
+        replayedInit.customExtensionMap = this.customExtensions.map;
+      }
       steps.push(replayedInit);
     }
     const opts = this.setup.get("set-render-options");
@@ -208,12 +208,18 @@ export class WatchedWorker extends EventTarget {
   }
 
   private sendNextReplayStep(): void {
-    const next = this.replaySteps.shift();
-    if (next && this.worker) {
+    if (this.replayHead < this.replaySteps.length && this.worker) {
+      const next = this.replaySteps[this.replayHead++]!;
+      if (this.replayHead >= this.replaySteps.length) {
+        this.replaySteps.length = 0;
+        this.replayHead = 0;
+      }
       if (next.id) this.replayedSetupIds.add(next.id);
       this.worker.postMessage(next);
       return;
     }
+    this.replaySteps.length = 0;
+    this.replayHead = 0;
     this.replayingSetup = false;
     const queued = this.resumeQueue;
     this.resumeQueue = [];
@@ -230,7 +236,8 @@ export class WatchedWorker extends EventTarget {
   private failResume(reason: string): void {
     this.replayingSetup = false;
     this.replayedSetupIds.clear();
-    this.replaySteps = [];
+    this.replaySteps.length = 0;
+    this.replayHead = 0;
     const queued = this.resumeQueue;
     this.resumeQueue = [];
     const ids = new Set<string>();
@@ -320,6 +327,7 @@ export class WatchedWorker extends EventTarget {
       if (steps.length > 0) {
         this.replayingSetup = true;
         this.replaySteps = steps;
+        this.replayHead = 0;
         this.resumeQueue.push(message);
         this.sendNextReplayStep();
         return;
@@ -336,19 +344,28 @@ export class WatchedWorker extends EventTarget {
     if (!job) return;
     this.clearIdleTimer();
     this.jobs.delete(id);
-    for (const other of this.jobs.values()) this.clock.clearTimeout(other.timer as never);
-    const others = [...this.jobs.keys()];
-    this.jobs.clear();
+    let others: string[] | undefined;
+    if (this.jobs.size > 0) {
+      others = [];
+      for (const [otherId, other] of this.jobs) {
+        this.clock.clearTimeout(other.timer as never);
+        others.push(otherId);
+      }
+      this.jobs.clear();
+    }
     this.replayingSetup = false;
     this.replayedSetupIds.clear();
-    this.replaySteps = [];
-    this.resumeQueue = [];
+    this.replaySteps.length = 0;
+    this.replayHead = 0;
+    this.resumeQueue.length = 0;
     this.worker?.terminate();
     this.worker = undefined;
     // Stay suspended until the next job arrives, which will cleanly replay setup in order.
     this._suspended = true;
     this.answerError(id, "highlighting ran past its time budget");
-    for (const other of others) this.answerError(other, "highlighting ran past its time budget");
+    if (others) {
+      for (const other of others) this.answerError(other, "highlighting ran past its time budget");
+    }
     this.options.onTimeout?.(job.name);
   }
 
@@ -359,8 +376,9 @@ export class WatchedWorker extends EventTarget {
     this._suspended = false;
     this.replayingSetup = false;
     this.replayedSetupIds.clear();
-    this.replaySteps = [];
-    this.resumeQueue = [];
+    this.replaySteps.length = 0;
+    this.replayHead = 0;
+    this.resumeQueue.length = 0;
     for (const job of this.jobs.values()) this.clock.clearTimeout(job.timer as never);
     this.jobs.clear();
     this.pendingSetup.clear();

@@ -1,5 +1,6 @@
 public import CmuxNextDaemon
 import Foundation
+import CmuxNextCompat
 
 extension CmuxRemoteService {
     /// The daemon owns capture admission, app grants, child reaping and host
@@ -24,7 +25,7 @@ extension CmuxRemoteService {
         if let failure { args["failure"] = .string(failure) }
         let answer = RdUI.call("service.capture", encoding: args)
         guard let answer, let data = try? JSONSerialization.data(withJSONObject: answer),
-              let value = try? JSONDecoder().decode(JSONValue.self, from: data) else {
+              let value = try? JSONCoders.decode(JSONValue.self, from: data) else {
             return .object(["ok": .bool(false), "code": .string("remote_invalid_result"), "lease_bound": .bool(false)])
         }
         return value

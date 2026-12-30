@@ -10,8 +10,13 @@ set -euo pipefail
 # hash: each lineage restores only its own, and the ephemeral key is
 # unchanged.
 identity="$(xcodebuild -version)"
-case "${RUNNER_NAME:-}" in
-  *-glaeda | *-glaeda-*)
+is_owned_mac=0
+case "${RUNNER_NAME:-}" in *-glaeda|*-glaeda-*) is_owned_mac=1 ;; esac
+if [ "$is_owned_mac" = 0 ] && [ "${RUNNER_OS:-$(uname -s | sed 's/^Darwin$/macOS/')}" = macOS ] && [ -d /Users/Shared/cmux-build-fleet ] && [ -n "${RUNNER_NAME:-}" ] && [[ "${RUNNER_NAME}" != blacksmith-* ]] && [[ "${RUNNER_NAME}" != "GitHub Actions"* ]] && [[ "${RUNNER_ENVIRONMENT:-self-hosted}" == self-hosted ]]; then
+  is_owned_mac=1
+fi
+case "$is_owned_mac" in
+  1)
     identity="$identity"$'\n'"owned-workspace:$GITHUB_WORKSPACE"
     if [ "${CACHE_KEY_TRACK}" = nightly-next ] || [ "${CACHE_KEY_TRACK}" = rc ]; then identity="$identity"$'\n'"track:nightly-next"; fi
     ;;

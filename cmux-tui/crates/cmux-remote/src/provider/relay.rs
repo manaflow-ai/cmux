@@ -87,7 +87,7 @@ impl StderrTail {
     /// command wrote.
     async fn describe(&mut self) -> String {
         if let Some(task) = &mut self.task
-            && tokio::time::timeout(Duration::from_millis(100), task).await.is_ok()
+            && crate::timeout(Duration::from_millis(100), task).await.is_ok()
         {
             // A finished handle must not be polled again.
             self.task = None;
@@ -115,6 +115,8 @@ mod registration_loop;
 mod registration_state;
 #[path = "relay_pausing_mark.rs"]
 mod relay_pausing_mark;
+#[path = "relay_wake.rs"]
+mod relay_wake;
 #[path = "relay_standby.rs"]
 mod standby;
 use crate::link::{FrameLink, LinkError};

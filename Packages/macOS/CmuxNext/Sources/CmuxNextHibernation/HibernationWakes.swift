@@ -1,5 +1,5 @@
-package import CmuxNextBrowserCore
-package import CmuxNextSettings
+package import CmuxNextCompat
+package import CmuxNextPageContract
 
 /// The latest wakes of hibernated pages (`debug.surfaces` `wakes`, scripts/cmux-next/bench_hibernation.py):
 /// from the `restore` effect to the page being back (`mounted_ms`) and to its load ending

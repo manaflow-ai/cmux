@@ -167,7 +167,7 @@ impl HubCarrier {
         }
         let (circuit, said, mut stages) = self.open_kept(daemon, lane, Path::Relay).await?;
         let asked = Instant::now();
-        match tokio::time::timeout(self.timings.handshake, said).await {
+        match crate::timeout(self.timings.handshake, said).await {
             Ok(Ok(Ok(()))) => {
                 stages.answer = asked.elapsed();
                 stages.log(daemon, if hold { "held" } else { "warmed" });

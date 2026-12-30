@@ -225,3 +225,29 @@ fn the_delta_cursor_never_moves_back_and_a_new_epoch_resets_it() {
     assert_eq!(cursors.list.tree_revision.as_deref(), Some("r9"));
     assert_eq!(cursors.list.tree_seq, Some(1));
 }
+
+#[test]
+fn top_k_plan_tiebreaks_by_id_and_encode_decode_roundtrips_special_chars() {
+    let mut c = Cursors::default();
+    c.list.tree_revision = Some("-".into());
+    c.list.list_epoch = Some("ep%1\t2\n3\r4".into());
+    c.list.list_seq = Some(42);
+    for (id, opened) in [("b", 10), ("a", 10), ("d", 10), ("c", 10), ("top", 20)] {
+        c.opened_chat(id, opened);
+    }
+    // Re-opening an existing chat updates opened_at in place without duplicating entries.
+    c.opened_chat("d", 15);
+    assert_eq!(c.chats.len(), 5);
+    let reqs = plan(&c, &Wake::Refresh, WAKE_BUDGET_BYTES);
+    let chat_ids: Vec<&str> = reqs
+        .iter()
+        .filter_map(|r| match r {
+            Request::Chat { session, .. } => Some(session.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(chat_ids, ["top", "d", "a"]);
+
+    let decoded = Cursors::decode(&c.encode());
+    assert_eq!(decoded, c);
+}

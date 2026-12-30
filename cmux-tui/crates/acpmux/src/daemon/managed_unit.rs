@@ -198,7 +198,7 @@ where
     let deadline = tokio::time::Instant::now() + START_BUDGET;
     loop {
         let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if let Ok(Ok(value)) = tokio::time::timeout(left.max(HANDOVER_RETRY), connect()).await {
+        if let Ok(Ok(value)) = crate::timeout(left.max(HANDOVER_RETRY), connect()).await {
             return Some(value);
         }
         if tokio::time::Instant::now() >= deadline {
@@ -247,7 +247,7 @@ where
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         .output();
-    match tokio::time::timeout(PROBE_BUDGET, show).await {
+    match crate::timeout(PROBE_BUDGET, show).await {
         Ok(Ok(output)) if output.status.success() => {
             Some(String::from_utf8_lossy(output.stdout.trim_ascii()).into_owned())
         }
@@ -271,7 +271,7 @@ where
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         .output();
-    match tokio::time::timeout(PROBE_BUDGET, show).await {
+    match crate::timeout(PROBE_BUDGET, show).await {
         Ok(output) => output.map(Some),
         Err(_) => Ok(None),
     }
@@ -290,7 +290,7 @@ where
     S: AsRef<std::ffi::OsStr>,
 {
     let mut child = tokio::process::Command::new(systemctl).args(args).spawn()?;
-    match tokio::time::timeout(PROBE_BUDGET, child.wait()).await {
+    match crate::timeout(PROBE_BUDGET, child.wait()).await {
         Ok(status) => status.map(Some),
         Err(_) => {
             let _ = child.kill().await;

@@ -5,7 +5,7 @@ import AppKit
 /// scene pill, a list row), with no bezel of its own; a press dims its fill as the app's press-fill buttons do.
 final class EnvClickArea: NSView {
     private let onPress: @MainActor (EnvClickArea) -> Void
-    private var pressed = false { didSet { needsDisplay = true } }
+    private var pressed = false { didSet { if pressed != oldValue { needsDisplay = true } } }
 
     /// - Parameters:
     ///   - content: what the area draws; it fills the area.
@@ -33,9 +33,11 @@ final class EnvClickArea: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard pressed else { return }
-        NSColor.quaternaryLabelColor.setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()  // radius-allow: a press highlight behind a playground row, not a button corner
+        guard pressed, bounds.width > 0, bounds.height > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let radius = max(0, min(5, min(bounds.width, bounds.height) / 2))  // radius-allow: a press highlight behind a playground row, not a button corner
+        ctx.setFillColor(NSColor.quaternaryLabelColor.cgColor)
+        ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        ctx.fillPath()
     }
 
     /// Clicks go to the area, not to the labels inside it.
@@ -43,11 +45,20 @@ final class EnvClickArea: NSView {
         frame.contains(point) ? self : nil
     }
 
-    override func mouseDown(with event: NSEvent) { pressed = true }
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { return super.mouseDown(with: event) }
+        pressed = true
+    }
 
     override func mouseUp(with event: NSEvent) {
+        guard pressed else { return }
         pressed = false
         if bounds.contains(convert(event.locationInWindow, from: nil)) { onPress(self) }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil { pressed = false }
     }
 }
 #endif

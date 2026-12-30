@@ -1,4 +1,4 @@
-import { useLayoutEffect, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, useSyncExternalStore } from "react";
 import type { MentionTrigger } from "./emojiTokens";
 
 /// The composer's prompt text and caret, outside React state (Leo: "we need typing in the gui to be
@@ -37,33 +37,19 @@ export type PromptFacts = {
 /// Whether the prompt as typed still shows a prompt ↑ recalled.
 export type RecallProbe = (text: string) => boolean;
 
+const WHITESPACE_CHAR_RE = /\s/;
+
 const isWhitespace = (text: string, index: number): boolean => {
   const code = text.charCodeAt(index);
-  return code <= 32 ? code === 32 || (code >= 9 && code <= 13) : code >= 160 && /\s/.test(text[index]!);
+  return code <= 32 ? code === 32 || (code >= 9 && code <= 13) : code >= 160 && WHITESPACE_CHAR_RE.test(text[index]!);
 };
 
-/// Scans only leading whitespace (and, when starting with `/`, the leading command token) instead
-/// of calling `text.trim()` twice over the whole draft on every keystroke.
-function leadingPromptShape(text: string): { empty: boolean; command: string | undefined } {
-  const length = text.length;
-  let start = 0;
-  while (start < length && isWhitespace(text, start)) start += 1;
-  if (start === length) return { empty: true, command: undefined };
-  if (text.charCodeAt(start) !== 47) return { empty: false, command: undefined };
-  let end = start + 1;
-  while (end < length && !isWhitespace(text, end)) end += 1;
-  return { empty: false, command: end > start + 1 ? text.slice(start, end) : undefined };
+function notifyListeners(set: Set<() => void>, snapshot: readonly (() => void)[]): void {
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (set.has(listener)) listener();
+  }
 }
-
-const sameFacts = (left: PromptFacts, right: PromptFacts) =>
-  left.blank === right.blank &&
-  left.empty === right.empty &&
-  left.command === right.command &&
-  left.mention?.start === right.mention?.start &&
-  left.mention?.query === right.mention?.query &&
-  left.recalling === right.recalling &&
-  left.slashDismissed === right.slashDismissed &&
-  left.mentionDismissed === right.mentionDismissed;
 
 export class PromptText {
   #text: string;
@@ -71,7 +57,9 @@ export class PromptText {
   #mention: MentionTrigger | undefined;
   #dismissed = new Set<PromptDismissal>();
   #listeners = new Set<() => void>();
+  #listenersSnapshot: (() => void)[] | null = null;
   #textListeners = new Set<() => void>();
+  #textListenersSnapshot: (() => void)[] | null = null;
   #facts: PromptFacts | undefined;
   #factsFor:
     | { text: string; caret: number; mention: MentionTrigger | undefined; dismissed: number; probe: RecallProbe }
@@ -108,7 +96,7 @@ export class PromptText {
       this.#dismissed.clear();
       this.#dismissedVersion += 1;
     }
-    if (changed) for (const listener of Array.from(this.#textListeners)) listener();
+    if (changed) this.#notifyText();
     if (changed || moved || cleared) this.#notify();
   }
 
@@ -138,16 +126,18 @@ export class PromptText {
   /// React's subscription: text, caret or a dismissal changed.
   subscribe = (listener: () => void) => {
     this.#listeners.add(listener);
+    this.#listenersSnapshot = null;
     return () => {
-      this.#listeners.delete(listener);
+      if (this.#listeners.delete(listener)) this.#listenersSnapshot = null;
     };
   };
 
   /// Called synchronously on each text change (not caret moves).
   subscribeText(listener: () => void) {
     this.#textListeners.add(listener);
+    this.#textListenersSnapshot = null;
     return () => {
-      this.#textListeners.delete(listener);
+      if (this.#textListeners.delete(listener)) this.#textListenersSnapshot = null;
     };
   }
 
@@ -169,24 +159,61 @@ export class PromptText {
       cached.probe === probe
     )
       return this.#facts;
-    this.#factsFor = { text, caret, mention: this.#mention, dismissed, probe };
-    const { empty, command } = leadingPromptShape(text);
-    const next: PromptFacts = {
+    const mention = this.#mention;
+    if (cached) {
+      cached.text = text;
+      cached.caret = caret;
+      cached.mention = mention;
+      cached.dismissed = dismissed;
+      cached.probe = probe;
+    } else {
+      this.#factsFor = { text, caret, mention, dismissed, probe };
+    }
+    const length = text.length;
+    const blank = length === 0;
+    let start = 0;
+    while (start < length && isWhitespace(text, start)) start += 1;
+    const empty = start === length;
+    let command: string | undefined;
+    if (!empty && text.charCodeAt(start) === 47) {
+      let end = start + 1;
+      while (end < length && !isWhitespace(text, end)) end += 1;
+      if (end > start + 1) command = text.slice(start, end);
+    }
+    const recalling = probe(text);
+    const slashDismissed = this.#dismissed.has("slash");
+    const mentionDismissed = this.#dismissed.has("mention");
+    const prev = this.#facts;
+    if (
+      prev &&
+      prev.blank === blank &&
+      prev.empty === empty &&
+      prev.command === command &&
+      prev.mention?.start === mention?.start &&
+      prev.mention?.query === mention?.query &&
+      prev.recalling === recalling &&
+      prev.slashDismissed === slashDismissed &&
+      prev.mentionDismissed === mentionDismissed
+    ) {
+      if (this.#unshown && (prev.text !== text || prev.caret !== caret)) {
+        const updated = { ...prev, text, caret };
+        this.#facts = updated;
+        return updated;
+      }
+      return prev;
+    }
+    this.#facts = {
       text,
       caret,
-      blank: text === "",
+      blank,
       empty,
       command,
-      mention: this.#mention,
-      recalling: probe(text),
-      slashDismissed: this.#dismissed.has("slash"),
-      mentionDismissed: this.#dismissed.has("mention"),
+      mention,
+      recalling,
+      slashDismissed,
+      mentionDismissed,
     };
-    if (!this.#facts || !sameFacts(this.#facts, next)) {
-      this.#facts = next;
-      this.#unshown = true;
-    } else if (this.#unshown && (this.#facts.text !== text || this.#facts.caret !== caret))
-      this.#facts = { ...this.#facts, text, caret };
+    this.#unshown = true;
     return this.#facts;
   }
 
@@ -197,7 +224,33 @@ export class PromptText {
   }
 
   #notify() {
-    for (const listener of Array.from(this.#listeners)) listener();
+    const size = this.#listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      this.#listeners.values().next().value!();
+      return;
+    }
+    let snapshot = this.#listenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...this.#listeners];
+      this.#listenersSnapshot = snapshot;
+    }
+    notifyListeners(this.#listeners, snapshot);
+  }
+
+  #notifyText() {
+    const size = this.#textListeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      this.#textListeners.values().next().value!();
+      return;
+    }
+    let snapshot = this.#textListenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...this.#textListeners];
+      this.#textListenersSnapshot = snapshot;
+    }
+    notifyListeners(this.#textListeners, snapshot);
   }
 
   /// The frame draws the current prompt, including text that changed without changing its controls.
@@ -211,7 +264,8 @@ export class PromptText {
 
 /// The frame's view of the prompt: renders only when a fact changes.
 export function usePromptFacts(prompt: PromptText, probe: RecallProbe): PromptFacts {
-  const facts = useSyncExternalStore(prompt.subscribe, () => prompt.facts(probe));
+  const getSnapshot = useCallback(() => prompt.facts(probe), [prompt, probe]);
+  const facts = useSyncExternalStore(prompt.subscribe, getSnapshot);
   useLayoutEffect(() => prompt.shown(facts), [prompt, facts]);
   return facts;
 }

@@ -165,7 +165,7 @@ impl ClientConnection {
         let began = tokio::time::Instant::now();
         let handshake = self.establish_redial(round, group.clone(), lead);
         let result = match bound {
-            Some(bound) => tokio::time::timeout(bound, handshake)
+            Some(bound) => crate::timeout(bound, handshake)
                 .await
                 .unwrap_or(Err(ConnectionError::ReconnectAttemptTimedOut { timeout: bound })),
             None => handshake.await,

@@ -35,6 +35,8 @@ export function spinnerStartTime(timelineNow: number, timeOrigin: number, period
 /** On an element whose loops took the shared phase from a negative delay at mount (`setLoopPhase`): its
  * loops' delay is that phase, not an offset of their own, so a later alignment counts it in. */
 export const LOOP_PHASE_ATTRIBUTE = "data-cmux-loop-phase";
+const LOOP_PHASE_SELECTOR = `[${LOOP_PHASE_ATTRIBUTE}]`;
+const CSS_TIME_RE = /^\s*(-?[\d.]+)(ms|s)\s*$/;
 
 /** The bits of a CSS animation the clock reads and sets (a test passes a plain object). */
 export type SpinnerAnimation = {
@@ -54,7 +56,7 @@ export function alignSpinner(animation: SpinnerAnimation, timelineNow: number, t
   const timing = animation.effect?.getTiming();
   const duration = timing?.duration;
   if (typeof duration !== "number" || !(duration > 0)) return false;
-  const phased = animation.effect?.target?.closest?.(`[${LOOP_PHASE_ATTRIBUTE}]`);
+  const phased = animation.effect?.target?.closest?.(LOOP_PHASE_SELECTOR);
   const delay = phased && typeof timing?.delay === "number" ? timing.delay : 0;
   let start = spinnerStartTime(timelineNow, timeOrigin, duration) - delay;
   // A start after now draws the loop at progress 0 until then (its local time is before its active
@@ -91,7 +93,7 @@ const periods = new WeakMap<Document, Map<string, number>>();
 
 /** A CSS time (`2.8s`, `2800ms`) in ms, or undefined. */
 export function cssTimeMs(value: string): number | undefined {
-  const match = /^\s*(-?[\d.]+)(ms|s)\s*$/.exec(value);
+  const match = CSS_TIME_RE.exec(value);
   if (!match) return undefined;
   const ms = Number(match[1]) * (match[2] === "s" ? 1000 : 1);
   return ms > 0 ? ms : undefined;
@@ -112,14 +114,31 @@ function periodOf(doc: Document, variable: string): number | undefined {
 
 /** The phased elements whose loops still wait for their exact start (`alignQueued`), per document. */
 const queued = new WeakMap<Document, Set<Element>>();
+const queuedFrames = new WeakMap<Document, number>();
+
+function cancelQueuedAlign(doc: Document): void {
+  const frame = queuedFrames.get(doc);
+  if (frame !== undefined) {
+    queuedFrames.delete(doc);
+    doc.defaultView?.cancelAnimationFrame?.(frame);
+  }
+  queued.delete(doc);
+}
 
 /** Gives the loops under each queued element their exact start time, in one animation frame for every
  * element queued before it: the frame's style is flushed here once, just before the frame does it anyway,
  * instead of once in each row's mount, mid-commit. A hidden page's loops are left to the realign on show. */
+function isSpinnerDocHidden(doc: Document): boolean {
+  if (doc.documentElement?.hasAttribute(PAGE_HIDDEN_ATTRIBUTE)) return true;
+  if (doc.visibilityState === "hidden") return true;
+  return Object.prototype.hasOwnProperty.call(doc, "hidden") && Boolean(doc.hidden);
+}
+
 function alignQueued(doc: Document): void {
+  queuedFrames.delete(doc);
   const elements = queued.get(doc);
   queued.delete(doc);
-  if (!elements || doc.documentElement.hasAttribute(PAGE_HIDDEN_ATTRIBUTE)) return;
+  if (!elements || isSpinnerDocHidden(doc)) return;
   const now = doc.timeline?.currentTime;
   const origin = doc.defaultView?.performance.timeOrigin;
   if (typeof now !== "number" || typeof origin !== "number") return;
@@ -133,12 +152,15 @@ function alignQueued(doc: Document): void {
 /** Has the loops under `element` take their exact start in the next animation frame (`alignQueued`). */
 function queueAlign(element: Element): void {
   const doc = element.ownerDocument;
+  // A hidden page's loops stay paused; scheduling a rAF here wakes the hidden page only to bail in alignQueued.
+  if (isSpinnerDocHidden(doc)) return;
   const view = doc.defaultView;
   if (!view?.requestAnimationFrame) return;
   let elements = queued.get(doc);
   if (!elements) {
     queued.set(doc, (elements = new Set()));
-    view.requestAnimationFrame(() => alignQueued(doc));
+    const frame = view.requestAnimationFrame(() => alignQueued(doc));
+    queuedFrames.set(doc, frame);
   }
   elements.add(element);
 }
@@ -179,11 +201,11 @@ export function installSpinnerClock(doc: Document = document): void {
       // A loop phased by its delay (`setLoopPhase`) also starts again later, whenever its rule comes back
       // (an ancestor shown again, the static status look or the motion gate turned off): it takes its exact
       // start with the frame's other queued loops, not with a style read here.
-      const phased = event.target.closest(`[${LOOP_PHASE_ATTRIBUTE}]`);
+      const phased = event.target.closest(LOOP_PHASE_SELECTOR);
       if (phased) return queueAlign(phased);
       // A hidden page's loops stay paused: giving one a start time would run it unseen. They take
       // the shared phase when the page shows (below).
-      if (root.hasAttribute(PAGE_HIDDEN_ATTRIBUTE)) return;
+      if (isSpinnerDocHidden(doc)) return;
       const now = doc.timeline?.currentTime;
       const origin = doc.defaultView?.performance.timeOrigin;
       if (typeof now !== "number" || typeof origin !== "number") return;
@@ -194,10 +216,25 @@ export function installSpinnerClock(doc: Document = document): void {
     },
     true,
   );
+  let wasHidden = isSpinnerDocHidden(doc);
+  const syncVisibility = () => {
+    const hidden = isSpinnerDocHidden(doc);
+    if (hidden) cancelQueuedAlign(doc);
+    else if (wasHidden) realignSpinners(doc);
+    wasHidden = hidden;
+  };
+  doc.addEventListener("visibilitychange", syncVisibility);
   const MutationObserverClass = doc.defaultView?.MutationObserver;
   if (!MutationObserverClass) return;
   new MutationObserverClass((records) => {
-    const shown = records.some((record) => record.oldValue !== null) && !root.hasAttribute(PAGE_HIDDEN_ATTRIBUTE);
+    const hidden = isSpinnerDocHidden(doc);
+    if (hidden) {
+      cancelQueuedAlign(doc);
+      wasHidden = true;
+      return;
+    }
+    const shown = records.some((record) => record.oldValue !== null);
+    wasHidden = false;
     if (shown) realignSpinners(doc);
   }).observe(root, { attributes: true, attributeFilter: [PAGE_HIDDEN_ATTRIBUTE], attributeOldValue: true });
 }

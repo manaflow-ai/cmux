@@ -232,3 +232,67 @@ test("a session's composer lists the tab's leftover drafts after its own, and a 
   expect(restored).toEqual(["left behind"]);
   expect(dropped).toEqual(["new-tab:t/left-1"]);
 });
+
+test("unmounting during post-restore rAF cancels the queued frame without dropping the stash", async () => {
+  const rows = new Map([["session-c", [{ id: "d-1", text: "keep me", attachments: [], at: 100 }]]]);
+  const dropped: string[] = [];
+  const restored: string[] = [];
+  const transport: StashTransport = {
+    list: async (chat) => ({ drafts: rows.get(chat) ?? [] }),
+    push: async () => ({}),
+    get: async (chat, id) => ({ draft: rows.get(chat)?.find((row) => row.id === id) }),
+    drop: async (chat, id) => {
+      dropped.push(`${chat}/${id}`);
+      return { removed: true };
+    },
+    move: async () => ({ moved: 0, ids: [] }),
+  };
+  resetStashForTests(transport);
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancel = globalThis.cancelAnimationFrame;
+  let nextId = 1;
+  const queued = new Map<number, FrameRequestCallback>();
+  const cancelled: number[] = [];
+  globalThis.requestAnimationFrame = (cb) => {
+    const id = nextId++;
+    queued.set(id, cb);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (id) => {
+    cancelled.push(id);
+    queued.delete(id);
+  };
+  let stash: ReturnType<typeof useDraftStash> | undefined;
+  function Probe() {
+    stash = useDraftStash("session-c", {
+      held: () => ({ text: "", attachments: [] }),
+      loading: () => false,
+      clear: () => {},
+      restore: (text) => void restored.push(text),
+      takeKeys: () => {},
+    });
+    return null;
+  }
+  try {
+    root = createRoot(installDom());
+    await act(async () => root!.render(<Probe />));
+    await act(async () => {});
+    expect(stash!.stashed.map((d) => d.id)).toEqual(["d-1"]);
+    const pendingUnstash = stash!.unstash("d-1");
+    await act(async () => {});
+    expect(restored).toEqual(["keep me"]);
+    expect(queued.size).toBe(1);
+    await act(async () => {
+      root!.unmount();
+      root = undefined;
+    });
+    await pendingUnstash;
+    expect(cancelled.length).toBe(1);
+    expect(queued.size).toBe(0);
+    expect(dropped).toEqual([]);
+  } finally {
+    globalThis.requestAnimationFrame = prevRaf;
+    if (prevCancel === undefined) delete (globalThis as Record<string, unknown>).cancelAnimationFrame;
+    else globalThis.cancelAnimationFrame = prevCancel;
+  }
+});

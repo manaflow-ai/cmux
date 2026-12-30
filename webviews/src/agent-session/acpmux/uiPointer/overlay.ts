@@ -3,6 +3,8 @@
 // fixed host with no pointer events on the document's root, so the page under it neither reflows nor
 // loses a hover. The outline and the label move together; the first show of either is instant (no
 // fly-in from the corner), later moves follow the motion settings through the stylesheet.
+import { hasDeliveredInitialResize, observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { keyHintElement } from "../../../ui/keyHintModel";
 import { translate } from "../i18n";
 import { hintEdge, labelFacts, placeLabel, type Box, type LabelDensity, type LabelPlacement } from "./labelModel";
@@ -110,6 +112,7 @@ export function createOverlay(doc: Document, options: OverlayOptions): UiPointer
   const view = doc.defaultView;
   let stale = false;
   let frame = 0;
+  let pendingDraw = false;
   let lastPointer: { x: number; y: number } | null = null;
   let watching: { disconnect(): void }[] = [];
   const unwatch = () => {
@@ -118,15 +121,40 @@ export function createOverlay(doc: Document, options: OverlayOptions): UiPointer
     if (frame) view?.cancelAnimationFrame(frame);
     frame = 0;
     stale = false;
+    pendingDraw = false;
   };
   const changed = () => {
     stale = true;
+    if (isPageHidden(doc)) {
+      pendingDraw = true;
+      return;
+    }
     if (frame || !view) return;
     frame = view.requestAnimationFrame(() => {
       frame = 0;
+      if (isPageHidden(doc)) {
+        pendingDraw = true;
+        return;
+      }
+      pendingDraw = false;
       if (labelled?.isConnected) overlay.show(labelled, lastPointer);
     });
   };
+  const stopVisibility =
+    typeof doc.addEventListener === "function"
+      ? onPageVisibilityChange((hidden) => {
+          if (hidden) {
+            if (frame) {
+              view?.cancelAnimationFrame(frame);
+              frame = 0;
+              pendingDraw = true;
+            }
+          } else if (pendingDraw && labelled?.isConnected) {
+            pendingDraw = false;
+            changed();
+          }
+        }, doc)
+      : () => {};
   const watch = (element: Element) => {
     unwatch();
     if (!view) return;
@@ -139,16 +167,13 @@ export function createOverlay(doc: Document, options: OverlayOptions): UiPointer
       mutations.observe(element, { subtree: true, childList: true, characterData: true, attributes: true });
       watching.push(mutations);
     }
-    if (typeof view.ResizeObserver === "function") {
-      // Its first report is the size it has now, already drawn.
-      let first = true;
-      const resizes = new view.ResizeObserver(() => {
-        if (first) first = false;
-        else changed();
-      });
-      resizes.observe(element);
-      watching.push(resizes);
-    }
+    // Its first report is the size it has now, already drawn.
+    let first = !hasDeliveredInitialResize(element);
+    const stopResize = observeElementResize(element, () => {
+      if (first) first = false;
+      else changed();
+    });
+    watching.push({ disconnect: stopResize });
   };
 
   const viewport = () => ({ width: doc.documentElement.clientWidth, height: doc.documentElement.clientHeight });
@@ -193,6 +218,7 @@ export function createOverlay(doc: Document, options: OverlayOptions): UiPointer
     },
     remove() {
       unwatch();
+      stopVisibility();
       labelled = null;
       host.remove();
     },

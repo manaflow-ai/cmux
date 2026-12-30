@@ -1,7 +1,5 @@
 import AppKit
-public import CmuxNextBrowserCore
 public import CmuxNextCompat
-import CmuxNextWakeups
 public import Foundation
 public import Observation
 

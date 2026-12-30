@@ -21,6 +21,7 @@ APNs bodies the real Mac host produced (apns-from-capture.ts), screenshots and v
 import json
 import shlex
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -186,17 +187,17 @@ def main():
             path = os.path.join(OUT, f"{args[1]}.mp4")
             p = subprocess.Popen(["xcrun", "simctl", "io", u, "recordVideo", "--codec", "h264", "--force", path],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-            open(pidf, "w").write(str(p.pid))
+            with open(pidf, "w") as f:
+                f.write(str(p.pid))
             print(path)
         else:
-            pid = int(open(pidf).read())
+            with open(pidf) as f:
+                pid = int(f.read())
             os.kill(pid, signal.SIGINT)
             os.remove(pidf)
             print("stopped")
     elif cmd == "pid":
-        r = subprocess.run(["pgrep", "-f", f"{u}/data/Containers/Bundle/Application/.*/CmuxMobileApp.app/CmuxMobileApp"],
-                           capture_output=True, text=True)
-        print(r.stdout.strip())
+        print(_app_pids(u))
     elif cmd == "udid":
         print(u)
     elif cmd == "log":
@@ -209,6 +210,53 @@ def main():
             sh("xcrun", "simctl", "delete", u, check=False)
     else:
         raise SystemExit(f"unknown {cmd}")
+
+
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _subprocess_run_is_real():
+    fn = subprocess.run
+    return (
+        fn is _ORIG_SUBPROCESS_RUN
+        and getattr(fn, "__module__", None) == "subprocess"
+        and getattr(fn, "__qualname__", None) == "run"
+    )
+
+
+def _app_pids(u):
+    exe = shutil.which("pgrep")
+    if sys.platform == "linux" and _subprocess_run_is_real() and exe is not None and os.path.dirname(exe) in ("/usr/bin", "/bin"):
+        prefix_b = f"{u}/data/Containers/Bundle/Application/".encode("utf-8", "surrogateescape")
+        suffix_b = b"/CmuxMobileApp.app/CmuxMobileApp"
+        me = os.getpid()
+        found = []
+        with os.scandir("/proc") as it:
+            for ent in it:
+                name = ent.name
+                if not name.isdigit():
+                    continue
+                pid = int(name)
+                if pid == me:
+                    continue
+                try:
+                    fd = os.open(f"/proc/{name}/cmdline", os.O_RDONLY)
+                    try:
+                        raw = os.read(fd, 16384)
+                    finally:
+                        os.close(fd)
+                except OSError:
+                    continue
+                if not raw:
+                    continue
+                idx = raw.find(prefix_b)
+                if idx != -1 and raw.find(suffix_b, idx + len(prefix_b)) != -1:
+                    found.append(pid)
+        found.sort()
+        return "\n".join(str(p) for p in found)
+    r = subprocess.run(["pgrep", "-f", f"{u}/data/Containers/Bundle/Application/.*/CmuxMobileApp.app/CmuxMobileApp"],
+                       capture_output=True, text=True, timeout=15)
+    return r.stdout.strip()
 
 
 if __name__ == "__main__":

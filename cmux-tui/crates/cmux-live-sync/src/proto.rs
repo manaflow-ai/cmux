@@ -144,12 +144,14 @@ pub fn write_frame(w: &mut impl Write, msg: &Msg, body: &[u8]) -> io::Result<()>
     if header.len() > MAX_FRAME || body.len() > MAX_FRAME {
         return Err(io::Error::other("frame too large"));
     }
-    let mut out = Vec::with_capacity(8 + header.len() + body.len());
-    out.extend_from_slice(&u32::try_from(header.len()).unwrap_or(u32::MAX).to_be_bytes());
-    out.extend_from_slice(&header);
-    out.extend_from_slice(&u32::try_from(body.len()).unwrap_or(u32::MAX).to_be_bytes());
-    out.extend_from_slice(body);
-    w.write_all(&out)?;
+    let mut envelope = Vec::with_capacity(8 + header.len());
+    envelope.extend_from_slice(&u32::try_from(header.len()).unwrap_or(u32::MAX).to_be_bytes());
+    envelope.extend_from_slice(&header);
+    envelope.extend_from_slice(&u32::try_from(body.len()).unwrap_or(u32::MAX).to_be_bytes());
+    w.write_all(&envelope)?;
+    if !body.is_empty() {
+        w.write_all(body)?;
+    }
     w.flush()
 }
 
@@ -166,6 +168,9 @@ fn read_part(r: &mut impl Read) -> io::Result<Vec<u8>> {
     let len = u32::from_be_bytes(len) as usize;
     if len > MAX_FRAME {
         return Err(io::Error::other("frame too large"));
+    }
+    if len == 0 {
+        return Ok(Vec::new());
     }
     let mut buf = vec![0u8; len];
     r.read_exact(&mut buf)?;

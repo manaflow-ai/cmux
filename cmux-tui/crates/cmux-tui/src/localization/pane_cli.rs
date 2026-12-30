@@ -49,7 +49,9 @@ pub(crate) struct PaneCliMessages {
     pub agent_list_hidden_ended: &'static str,
 }
 
-pub(super) const ENGLISH: PaneCliMessages = PaneCliMessages {
+#[rustfmt::skip]
+pub(super) fn english() -> PaneCliMessages {
+    cmux_embed::packed_struct!(PaneCliMessages {
     session: "cmux-tui session",
     machine: "machine",
     workspace: "workspace",
@@ -73,9 +75,12 @@ pub(super) const ENGLISH: PaneCliMessages = PaneCliMessages {
     warning: "warning",
     build_mismatch: "this cmux is build {own}, but the session daemon is build {daemon}; run the session's own cmux: {run}",
     agent_list_hidden_ended: "ended agents of closed terminals not shown: {count} (--state ended shows them)",
-};
+})
+}
 
-pub(super) const JAPANESE: PaneCliMessages = PaneCliMessages {
+#[rustfmt::skip]
+pub(super) fn japanese() -> PaneCliMessages {
+    cmux_embed::packed_struct!(PaneCliMessages {
     session: "cmux-tui セッション",
     machine: "マシン",
     workspace: "ワークスペース",
@@ -99,4 +104,5 @@ pub(super) const JAPANESE: PaneCliMessages = PaneCliMessages {
     warning: "警告",
     build_mismatch: "この cmux はビルド {own} ですが、セッションデーモンはビルド {daemon} です。セッション自身の cmux を使ってください: {run}",
     agent_list_hidden_ended: "表示していない、閉じたターミナルの終了したエージェント: {count} 件 (--state ended で表示します)",
-};
+})
+}

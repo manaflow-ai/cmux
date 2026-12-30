@@ -58,7 +58,7 @@
 .acpmux-next-step__text > .acpmux-next-step__detail {
   -webkit-line-clamp: var(--acpmux-next-step-detail-lines, 4);
 }
-.acpmux-next-step__text[data-whole] > * {
+.acpmux-next-step__text[data-whole] > :where(.acpmux-next-step__question, .acpmux-next-step__detail, p) {
   display: block;
   overflow: visible;
   -webkit-line-clamp: unset;
@@ -235,7 +235,7 @@
   align-items: center;
   gap: var(--ds-space-2, 8px);
 }
-.acpmux-next-step > output.acpmux-next-step__status > :first-child {
+.acpmux-next-step > output.acpmux-next-step__status > :where(svg, span):first-child {
   flex: none;
 }
 /* Answered, the box keeps its width and inset, so it folds in place instead of shrinking to the

@@ -398,6 +398,10 @@
       "class": "apple-signing-release",
       "picker_followup": "Kept in the maintainers' notes."
     },
+    "cmux-next-ios-verify-auto.yml#verify-fleet": {
+      "class": "apple-ios",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
     "cmux-rd-windows.yml#live-macos-viewer": {
       "class": "macos-runtime-tests",
       "placement_followup": "Kept in the maintainers' notes."
@@ -456,10 +460,6 @@
       "picker_followup": "CI v2 R2 (RFD 0106): a per-run grant label the controller places; the pool picker is deleted (#75690)."
     },
     "ios-testflight.yml#upload": {
-      "class": "apple-ios",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "ios-streamed-validate.yml#validate": {
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
     },

@@ -403,7 +403,7 @@ impl Hub {
         let mut unreached = 0;
         for s in &sessions {
             let ends = end_agents && !keep.contains(&s.id);
-            let reached = match tokio::time::timeout(LOCK, s.child.lock()).await {
+            let reached = match crate::timeout(LOCK, s.child.lock()).await {
                 Ok(slot) => Some(slot),
                 // A detach that decided before the shutdown began is ending this agent
                 // (`detach_child`): the agent is not kept. Wait for that end (router review of
@@ -412,7 +412,7 @@ impl Hub {
                 // went on with the agent alive. So the wait ends with the detach, or at the
                 // shutdown's own deadline.
                 Err(_) if s.detaching.load(Ordering::SeqCst) => {
-                    tokio::time::timeout_at(ends_by, s.child.lock()).await.ok()
+                    crate::timeout_at(ends_by, s.child.lock()).await.ok()
                 }
                 Err(_) => None,
             };
@@ -464,16 +464,16 @@ impl Hub {
             }
         }
         let detach = futures::future::join_all(hosted.iter().map(|c| c.detach(SHUTDOWN_GRACE)));
-        let _ = tokio::time::timeout(SHUTDOWN_GRACE + LOCK * 2, detach).await;
+        let _ = crate::timeout(SHUTDOWN_GRACE + LOCK * 2, detach).await;
         let stop = futures::future::join_all(children.iter().map(|c| c.terminate(SHUTDOWN_GRACE)));
-        if tokio::time::timeout(SHUTDOWN_GRACE + LOCK * 2, stop).await.is_err() {
+        if crate::timeout(SHUTDOWN_GRACE + LOCK * 2, stop).await.is_err() {
             tracing::warn!("agents did not stop within {SHUTDOWN_GRACE:?}");
         }
         let ids: Vec<String> = sessions.iter().map(|s| s.id.clone()).collect();
         super::steer_end::clear_handoffs_for_handoff(&ids, end_agents, keep);
         let fallback =
             futures::future::join_all(host_fallback.iter().map(|s| self.end_unadopted_host(s)));
-        if tokio::time::timeout(SHUTDOWN_GRACE + LOCK * 2, fallback).await.is_err() {
+        if crate::timeout(SHUTDOWN_GRACE + LOCK * 2, fallback).await.is_err() {
             tracing::warn!("agent hosts did not end within {SHUTDOWN_GRACE:?}");
         }
         self.settle_ends(&sessions, end_agents, keep, ends_by).await;
@@ -504,7 +504,7 @@ impl Hub {
             if !sessions.iter().any(under_way) {
                 break;
             }
-            if tokio::time::timeout_at(by, moved).await.is_err() {
+            if crate::timeout_at(by, moved).await.is_err() {
                 break;
             }
         }

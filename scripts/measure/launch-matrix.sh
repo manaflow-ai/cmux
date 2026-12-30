@@ -51,6 +51,10 @@
 # core) with its owner, LM-GROWTH-OWNER per process, and LM-GROWTH-VERDICT: the process that spends the bursts.
 # The probe skips an app already running (not ours to quit), and quits only what it opened.
 set -uo pipefail
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh"
+fi
 
 LM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # console, fresh_keychain, load1, quarantine, prompts, sweep_prompts, marker_write, marker_remove from the fresh
@@ -224,7 +228,11 @@ nightly_app() {
   echo "LM dmg $url" >&2
   mkdir -p "$OUT/apps" "$OUT/mnt"
   if [[ ! -f "$OUT/apps/$(basename "$url").done" ]]; then
-    curl -fsSL --proto '=https' --retry 3 -A cmux-launch-matrix/1 -o "$OUT/apps/nightly.dmg" "$url" || { echo "LM download failed" >&2; return 1; }
+    if declare -F measure_download_nightly_dmg >/dev/null 2>&1; then
+      measure_download_nightly_dmg "$url" "$OUT/apps/nightly.dmg" cmux-launch-matrix/1 "LM" || { echo "LM download failed" >&2; return 1; }
+    else
+      curl -fsSL --proto '=https' --retry 3 -A cmux-launch-matrix/1 -o "$OUT/apps/nightly.dmg" "$url" || { echo "LM download failed" >&2; return 1; }
+    fi
     hdiutil attach "$OUT/apps/nightly.dmg" -nobrowse -readonly -noautofsck -mountpoint "$OUT/mnt" >/dev/null || return 1
     local found; found="$(find "$OUT/mnt" -maxdepth 1 -name '*.app' | head -1)"
     rm -rf "$OUT/apps/nightly"; mkdir -p "$OUT/apps/nightly"

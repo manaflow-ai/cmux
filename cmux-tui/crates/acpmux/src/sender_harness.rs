@@ -22,6 +22,7 @@
 //! (`claude-code_2-1-310_agent`). A Codex run started from a Claude Code shell inherits Claude's
 //! markers too: the process chain decides which harness is nearer, and Codex wins without one.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::{Map, Value, json};
 
 /// The key a send carries the claim under, in `_meta.acpmux`.
@@ -682,7 +683,7 @@ impl BundleFiles {
                 Some((format!("Contents/MacOS/{name}"), FileStamp::of(&entry.path())?))
             })
             .collect();
-        executables.sort_by(|a, b| a.0.cmp(&b.0));
+        executables.sort_by_erased(|a, b| a.0.cmp(&b.0));
         files.extend(executables);
         Some(Self(files))
     }

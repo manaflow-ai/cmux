@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+autotests = false
 description = "cas/1 (RFD 0166): content-addressed artifacts. FastCDC chunks, a manifest of what a tree holds, a signed pointer naming it, and the plan that moves only the chunks the client lacks, from R2 pack files by Range GET as the floor"
 
 [lints]
@@ -53,46 +54,14 @@ path = "src/bin/cas-publish.rs"
 required-features = ["store"]
 
 [[test]]
-name = "dedup"
-required-features = ["store"]
-
-[[test]]
-name = "lazy"
-required-features = ["store"]
-
-[[test]]
-name = "lockstep"
-required-features = ["store"]
-
-[[test]]
-name = "npm"
-required-features = ["public"]
-
-[[test]]
-name = "patch_fetch"
-required-features = ["store"]
-
-[[test]]
-name = "public"
-required-features = ["public"]
-
-[[test]]
-name = "publish_fetch"
-required-features = ["store"]
-
-[[test]]
-name = "round_trip"
-required-features = ["pointer"]
-
-[[test]]
-name = "seed"
-required-features = ["public"]
+name = "it"
+path = "tests/it/main.rs"
 
 [dependencies]
 base64 = { workspace = true, optional = true }
 blake3 = { version = "1", optional = true }
 cmux-process = { workspace = true, optional = true }
-cmux-signed-envelope = { path = "../cmux-signed-envelope", optional = true }
+cmux-signed-envelope = { path = "../cmux-signed-envelope", default-features = false, optional = true }
 flate2 = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }

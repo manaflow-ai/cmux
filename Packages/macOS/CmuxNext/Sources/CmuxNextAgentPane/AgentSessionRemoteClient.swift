@@ -92,10 +92,7 @@ public nonisolated protocol AgentSessionRemoteClient: Sendable {
 extension AgentSessionRemoteClient {
     /// Older clients retain their text-only behavior; multimodal content requires the new relay.
     public func prompt(id: String, content: Data) async throws -> Data {
-        guard let blocks = try JSONSerialization.jsonObject(with: content) as? [[String: Any]],
-              let text = RemoteAcpmuxWire.text(blocks) else {
-            throw AgentSessionRemoteError(code: "agent_session.content_unsupported", message: "Update cmux on that machine to send attachments.")
-        }
+        let text = try await extractPromptTextOffMain(content)
         return try await prompt(id: id, text: text)
     }
     /// A client without `agent-session-steer-v1` queues a steer as a plain prompt.
@@ -206,4 +203,13 @@ public nonisolated enum AgentSessionRemoteEvent: Sendable, Equatable {
     /// The attachment ended (`lagged`, `overflow`, `acpmux_closed`, `detached`, or the daemon
     /// connection dropped); the page reconnects and replays from the newest seq it holds.
     case closed(String)
+}
+
+@concurrent
+private nonisolated func extractPromptTextOffMain(_ content: Data) async throws -> String {
+    guard let blocks = try JSONSerialization.jsonObject(with: content) as? [[String: Any]],
+          let text = RemoteAcpmuxWire.text(blocks) else {
+        throw AgentSessionRemoteError(code: "agent_session.content_unsupported", message: "Update cmux on that machine to send attachments.")
+    }
+    return text
 }

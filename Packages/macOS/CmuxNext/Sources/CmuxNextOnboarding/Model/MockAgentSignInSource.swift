@@ -1,4 +1,4 @@
-public import AppKit
+public import AppKit; public import CmuxNextPageContract
 
 /// Agent sign-ins with canned data, for tests and DEBUG launches: records each read's
 /// `recheck` and each Sign In's id; never runs a login.

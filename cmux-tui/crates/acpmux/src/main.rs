@@ -71,6 +71,7 @@ fn tune_allocator() {
 }
 
 fn main() -> anyhow::Result<()> {
+    acpmux::claude_stdio::ensure_runtime();
     #[cfg(all(
         target_os = "linux",
         not(feature = "dhat-heap"),

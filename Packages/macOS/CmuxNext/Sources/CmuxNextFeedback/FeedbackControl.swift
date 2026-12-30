@@ -1,16 +1,15 @@
-package import CmuxNextSettings
 import Foundation
 
 /// A typed refusal or failure from ``FeedbackControl/submit(email:body:imagePaths:metadata:)``.
 package nonisolated struct FeedbackControlError: Error, Equatable, Sendable {
     package let code: String
     package let message: String
-    package let data: JSONValue?
+    package let invalidPath: String?
 
-    package init(code: String, message: String, data: JSONValue? = nil) {
+    package init(code: String, message: String, invalidPath: String? = nil) {
         self.code = code
         self.message = message
-        self.data = data
+        self.invalidPath = invalidPath
     }
 }
 
@@ -37,13 +36,13 @@ package nonisolated struct FeedbackControl: Sendable {
     /// Checks the draft as the composer's Send does, reads the images, then posts.
     @concurrent
     package func submit(email: String, body: String, imagePaths: [String],
-                        metadata: FeedbackAppMetadata) async throws(FeedbackControlError) -> JSONValue {
+                        metadata: FeedbackAppMetadata) async throws(FeedbackControlError) -> Int {
         var draft = FeedbackDraft(email: email, message: body)
         if let problem = draft.problem(client.settings) { throw Self.invalid(FeedbackStrings.message(for: problem)) }
         if imagePaths.count > client.settings.maxAttachmentCount { throw Self.invalid(FeedbackStrings.tooManyFiles) }
         for item in await FeedbackAttachment.read(imagePaths.map { URL(fileURLWithPath: $0) }) {
             guard let attachment = item.attachment else {
-                throw Self.invalid(FeedbackStrings.invalidImageSelection, data: ["path": .string(item.url.path)])
+                throw Self.invalid(FeedbackStrings.invalidImageSelection, invalidPath: item.url.path)
             }
             draft.attachments.append(attachment)
         }
@@ -53,10 +52,10 @@ package nonisolated struct FeedbackControl: Sendable {
         } catch {
             throw FeedbackControlError(code: "request_failed", message: FeedbackStrings.message(for: error))
         }
-        return ["submitted": .bool(true), "attachment_count": .number(Double(draft.attachments.count))]
+        return draft.attachments.count
     }
 
-    private static func invalid(_ message: String, data: JSONValue? = nil) -> FeedbackControlError {
-        FeedbackControlError(code: "invalid_params", message: message, data: data)
+    private static func invalid(_ message: String, invalidPath: String? = nil) -> FeedbackControlError {
+        FeedbackControlError(code: "invalid_params", message: message, invalidPath: invalidPath)
     }
 }

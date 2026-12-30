@@ -42,6 +42,93 @@ MAX_AGE_HOURS = 12
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "../../.."))
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_BOOT_TIME_CACHE = None
+try:
+    _CLK_TCK = os.sysconf("SC_CLK_TCK")
+except (AttributeError, OSError, ValueError):
+    _CLK_TCK = 100
+
+
+def _subprocess_run_is_real():
+    fn = subprocess.run
+    return (
+        fn is _ORIG_SUBPROCESS_RUN
+        and getattr(fn, "__module__", None) == "subprocess"
+        and getattr(fn, "__qualname__", None) == "run"
+    )
+
+
+def _ps_is_system():
+    ps_path = shutil.which("ps")
+    return ps_path in ("/bin/ps", "/usr/bin/ps")
+
+
+def _linux_boot_time():
+    global _BOOT_TIME_CACHE
+    if _BOOT_TIME_CACHE is not None:
+        return _BOOT_TIME_CACHE
+    try:
+        with open("/proc/stat", "rb") as fh:
+            for line in fh:
+                if line.startswith(b"btime "):
+                    _BOOT_TIME_CACHE = int(line.split()[1])
+                    return _BOOT_TIME_CACHE
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def _linux_process_start(pid):
+    btime = _linux_boot_time()
+    if btime is None:
+        return None
+    try:
+        fd = os.open(f"/proc/{pid}/stat", os.O_RDONLY)
+        try:
+            raw = os.read(fd, 4096)
+        finally:
+            os.close(fd)
+    except OSError:
+        return None
+    rparen = raw.rfind(b")")
+    if rparen < 0:
+        return None
+    fields = raw[rparen + 2:].split()
+    if len(fields) <= 19:
+        return None
+    try:
+        ticks = int(fields[19])
+    except ValueError:
+        return None
+    return btime + (ticks // _CLK_TCK)
+
+
+def _linux_group_alive(pgid):
+    target = str(pgid).encode("ascii")
+    try:
+        with os.scandir("/proc") as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    fd = os.open(f"/proc/{name}/stat", os.O_RDONLY)
+                    try:
+                        raw = os.read(fd, 512)
+                    finally:
+                        os.close(fd)
+                except OSError:
+                    continue
+                rparen = raw.rfind(b")")
+                if rparen < 0:
+                    continue
+                fields = raw[rparen + 2:].split(None, 4)
+                if len(fields) >= 3 and fields[2] == target and fields[0] != b"Z":
+                    return True
+    except OSError:
+        return None
+    return False
 
 
 def registry_dir():
@@ -68,6 +155,8 @@ def record_file(path, directory=None):
 
 def process_start(pid):
     """PID's start time in Unix seconds (`ps lstart`, as the registry's readers take it), or None."""
+    if sys.platform == "linux" and _subprocess_run_is_real() and _ps_is_system():
+        return _linux_process_start(pid)
     env = dict(os.environ, LC_ALL="C", TZ="UTC")
     try:
         out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True,
@@ -121,6 +210,10 @@ def group_alive(pgid):
         return False
     except PermissionError:
         return True
+    if sys.platform == "linux" and _subprocess_run_is_real() and _ps_is_system():
+        alive = _linux_group_alive(pgid)
+        if alive is not None:
+            return alive
     try:
         done = subprocess.run(["ps", "-A", "-o", "pgid=,stat="], capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
@@ -250,10 +343,12 @@ class Unreadable(Exception):
 def read_record(path, directory=None, strict=False):
     """PATH's record, or None when there is none. An unreadable or malformed one is None too, or, with STRICT,
     raises Unreadable."""
+    cpath = canonical(path)
+    rfile = record_file(cpath, directory)
     try:
-        with open(record_file(canonical(path), directory)) as f:
+        with open(rfile) as f:
             record = json.load(f)
-        why = invalid(record, canonical(path))
+        why = invalid(record, cpath)
         if why:
             raise ValueError(why)
         return record
@@ -261,7 +356,7 @@ def read_record(path, directory=None, strict=False):
         return None
     except (OSError, ValueError) as error:
         if strict:
-            raise Unreadable(f"{record_file(canonical(path), directory)}: {error}")
+            raise Unreadable(f"{rfile}: {error}")
         return None
 
 

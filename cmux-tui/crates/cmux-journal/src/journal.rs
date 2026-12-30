@@ -49,11 +49,37 @@ pub struct JournalStats {
 /// Hears the writer's first failure for a full disk ([`Journal::on_out_of_space`]).
 pub(crate) type SpaceListener = Arc<dyn Fn() + Send + Sync>;
 
+/// Leading bytes kept at the start of `pending_buf`, `taken_buf`, and `retained` so the writer
+/// can stamp a pending sync marker in place before `active.file.append` with no allocation or
+/// batch copy.
+pub(crate) const MARKER_SLOT: usize = format::RECORD_HEADER_LEN;
+
+/// Preserves exact LSN order when a batch mixes inline small records in `pending_buf` with
+/// off-lock large records (`> INLINE_ENCODE_MAX_PAYLOAD`).
+pub(crate) enum PendingChunk {
+    Inline { start: usize, end: usize },
+    Large(Vec<u8>),
+}
+
+/// Ensures `buf` is reset to exactly `MARKER_SLOT` zero prefix bytes while retaining capacity.
+pub(crate) fn reset_slot_buf(buf: &mut Vec<u8>) {
+    if buf.len() >= MARKER_SLOT {
+        buf.truncate(MARKER_SLOT);
+    } else {
+        buf.resize(MARKER_SLOT, 0);
+    }
+}
+
 pub(crate) struct State {
-    /// The records appended since the writer last took them, each encoded by its appender
-    /// before the lock: the lock covers a record's LSN and checksum, never its payload's copy.
-    pub(crate) pending: Vec<Vec<u8>>,
-    /// The encoded bytes of `pending`.
+    /// Contiguous encoded small records (`<= INLINE_ENCODE_MAX_PAYLOAD`), placed after a
+    /// `MARKER_SLOT`-byte prefix reserved for in-place marker stamping on the writer thread.
+    pub(crate) pending_buf: Vec<u8>,
+    /// Empty for pure small-record batches; populated only when a large off-lock record joins the
+    /// batch so exact LSN order is preserved.
+    pub(crate) pending_chunks: Vec<PendingChunk>,
+    /// Offset in `pending_buf` already recorded in `pending_chunks` (`>= MARKER_SLOT`).
+    pub(crate) pending_inline_flushed: usize,
+    /// The encoded bytes of pending records (excluding `MARKER_SLOT`).
     pub(crate) pending_bytes: usize,
     pub(crate) pending_last: Lsn,
     pub(crate) pending_records: u64,
@@ -80,9 +106,14 @@ pub(crate) struct Shared {
     /// Wakes waiters: the durable LSN moved, or the writer ended.
     pub(crate) durable: Condvar,
     pub(crate) listeners: Mutex<Vec<Listener>>,
+    /// Monotonic epoch bumped whenever `listeners` changes, so the writer caches its snapshot
+    /// without locking or cloning `Vec<Arc<_>>` on every sync.
+    pub(crate) listeners_epoch: AtomicU64,
     /// Called with the new written LSN after each batch's write, before its sync
     /// ([`Journal::on_written`]).
     pub(crate) written_listeners: Mutex<Vec<Listener>>,
+    /// Monotonic epoch bumped whenever `written_listeners` changes.
+    pub(crate) written_listeners_epoch: AtomicU64,
     /// Called when a failure for a full disk follows a sync or another kind of failure
     /// ([`Journal::on_out_of_space`]).
     pub(crate) space_listeners: Mutex<Vec<SpaceListener>>,
@@ -298,10 +329,13 @@ impl Journal {
     ) -> Result<(Self, OpenReport), OpenError> {
         let recovered = recovery::recover(storage.as_ref(), dir, from, replay)?;
         let start = recovered.next_lsn.saturating_sub(1);
+        let pending_buf = vec![0u8; MARKER_SLOT];
         let shared = Arc::new(Shared {
             config,
             state: Mutex::new(State {
-                pending: Vec::new(),
+                pending_buf,
+                pending_chunks: Vec::new(),
+                pending_inline_flushed: MARKER_SLOT,
                 pending_bytes: 0,
                 pending_last: 0,
                 pending_records: 0,
@@ -322,7 +356,9 @@ impl Journal {
             wake: Condvar::new(),
             durable: Condvar::new(),
             listeners: Mutex::new(Vec::new()),
+            listeners_epoch: AtomicU64::new(0),
             written_listeners: Mutex::new(Vec::new()),
+            written_listeners_epoch: AtomicU64::new(0),
             space_listeners: Mutex::new(Vec::new()),
             segments: Mutex::new(recovered.live),
             durable_lsn: AtomicU64::new(start),
@@ -388,12 +424,15 @@ impl Journal {
         if payload.len() > MAX_PAYLOAD_LEN {
             return Err(AppendError::TooLarge);
         }
-        // The payload's checksum and copy are made before the lock; the lock covers the LSN and
-        // the header's checksum. Copied under it, the shared lock of 15 chats streaming into one
-        // store held each append 4.4 us against 1.3 us in stores of their own, and capped the
-        // store at about 0.54 of their rate (`acpmux` `stress::ingest`).
-        let crc = format::payload_crc(payload);
-        let mut record = format::unsealed_record(kind, class, payload);
+        // Large payloads (> INLINE_ENCODE_MAX_PAYLOAD) are copied and pre-hashed off the lock so
+        // many threads streaming large records do not serialize payload copies under `state`.
+        // Small payloads encode directly into the contiguous `pending_buf` in a single SIMD CRC
+        // pass, avoiding per-record heap allocation, `Hasher::combine`, and a second writer copy.
+        let large = if payload.len() > format::INLINE_ENCODE_MAX_PAYLOAD {
+            Some((format::payload_crc(payload), format::unsealed_record(kind, class, payload)))
+        } else {
+            None
+        };
         let mut state = self.shared.lock();
         let size = format::record_len(payload.len());
         if state.closed {
@@ -414,10 +453,20 @@ impl Journal {
         }
         let lsn = state.stats.next_lsn;
         state.stats.next_lsn = lsn.saturating_add(1);
-        let was_empty = state.pending.is_empty();
-        format::seal_record(&mut record, lsn, &crc);
-        state.pending_bytes = state.pending_bytes.saturating_add(record.len());
-        state.pending.push(record);
+        let was_empty = state.pending_records == 0;
+        if let Some((crc, mut record)) = large {
+            format::seal_record(&mut record, lsn, &crc);
+            let cur = state.pending_buf.len();
+            let flushed = state.pending_inline_flushed;
+            if cur > flushed {
+                state.pending_chunks.push(PendingChunk::Inline { start: flushed, end: cur });
+                state.pending_inline_flushed = cur;
+            }
+            state.pending_chunks.push(PendingChunk::Large(record));
+        } else {
+            format::encode_record_into(&mut state.pending_buf, lsn, kind, class, payload);
+        }
+        state.pending_bytes = state.pending_bytes.saturating_add(size);
         state.pending_last = lsn;
         state.pending_records = state.pending_records.saturating_add(1);
         state.pending_ack |= class == Class::Ack;
@@ -495,11 +544,9 @@ impl Journal {
     /// must return quickly and never wait: it only releases the replies that wait for the LSN.
     /// When the writer stops, the listeners are dropped, so a channel a listener sends on closes.
     pub fn on_durable(&self, listener: impl Fn(Lsn) + Send + Sync + 'static) {
-        self.shared
-            .listeners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(Arc::new(listener));
+        let mut guard = self.shared.listeners.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.push(Arc::new(listener));
+        self.shared.listeners_epoch.fetch_add(1, Ordering::Release);
     }
 
     /// Calls `listener` with the new written LSN each time a batch is written, on the writer
@@ -509,11 +556,10 @@ impl Journal {
     /// `Stream` record's change, shown before it is durable). The rules of [`Journal::on_durable`]
     /// hold: return quickly, never wait; dropped when the writer stops.
     pub fn on_written(&self, listener: impl Fn(Lsn) + Send + Sync + 'static) {
-        self.shared
-            .written_listeners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(Arc::new(listener));
+        let mut guard =
+            self.shared.written_listeners.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.push(Arc::new(listener));
+        self.shared.written_listeners_epoch.fetch_add(1, Ordering::Release);
     }
 
     /// Calls `listener` on the writer's thread when a write, sync or segment creation fails for

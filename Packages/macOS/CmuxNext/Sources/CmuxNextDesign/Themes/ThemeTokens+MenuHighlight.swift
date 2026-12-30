@@ -7,9 +7,10 @@ extension ThemeTokens {
     /// - Parameter ground: The opaque surface under the row (the card).
     /// - Returns: The wash's opacity, from 0.2 down to 0.
     public func menuHighlightShare(on ground: ThemeRGB) -> Double {
-        let ink = textPrimary.composited(over: ground)
+        let inkLum = textPrimary.composited(over: ground).relativeLuminance
+        let minContrast = ThemeTokens.minimumTextContrast
         var share = 0.2
-        while share > 0, ink.contrast(with: accent.withAlpha(share).composited(over: ground)) < ThemeTokens.minimumTextContrast {
+        while share > 0, contrastRatio(inkLum, accent.withAlpha(share).composited(over: ground).relativeLuminance) < minContrast {
             share = max(0, share - 0.01)
         }
         return share

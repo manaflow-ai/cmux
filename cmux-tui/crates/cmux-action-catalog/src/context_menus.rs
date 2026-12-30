@@ -10,7 +10,7 @@
 //! The app reads the finished trees (`context_menu_trees` in the catalog JSON) and renders them
 //! (`ActionRegistry.makeContextMenu`) with titles, shortcuts and enabled state.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::model::Placement;
 use crate::tables::MENU_FOLDERS;
@@ -46,15 +46,22 @@ pub enum Entry {
 }
 
 fn group_order(group: &str) -> usize {
-    MENU_GROUPS.iter().position(|g| *g == group).unwrap_or(MENU_GROUPS.len())
-}
-
-fn folder_index(folder: &str) -> usize {
-    MENU_FOLDERS.iter().position(|f| f.id == folder).unwrap_or(0)
-}
-
-fn folder_group(folder: &str) -> usize {
-    group_order(MENU_FOLDERS.iter().find(|f| f.id == folder).map_or("close", |f| f.group))
+    match group {
+        "edit" => 0,
+        "navigate" => 1,
+        "create" => 2,
+        "reopen" => 3,
+        "identity" => 4,
+        "organize" => 5,
+        "move" => 6,
+        "layout" => 7,
+        "connection" => 8,
+        "inspect" => 9,
+        "view" => 10,
+        "reset" => 11,
+        "close" => 12,
+        _ => MENU_GROUPS.len(),
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -79,12 +86,26 @@ fn rows() -> BTreeMap<&'static str, Vec<Row>> {
     rows
 }
 
+fn row_entry(row: Row, children_by_parent: &HashMap<&'static str, Vec<Row>>) -> Entry {
+    match row.placement.style {
+        "choices" => Entry::Choices(row.id),
+        "submenu" => {
+            let children = children_by_parent.get(row.id).map(Vec::as_slice).unwrap_or_default();
+            Entry::Submenu(row.id, entries_with_children(children, children_by_parent))
+        }
+        _ => Entry::Action(row.id),
+    }
+}
+
 /// `rows` by group, rank and catalog order, with a separator between groups and between rank
 /// hundreds inside a group.
-fn entries(rows: &[Row], all: &[Row]) -> Vec<Entry> {
+fn entries_with_children(
+    rows: &[Row],
+    children_by_parent: &HashMap<&'static str, Vec<Row>>,
+) -> Vec<Entry> {
     let mut sorted = rows.to_vec();
     sorted.sort_by_key(|r| (group_order(r.placement.group), r.placement.rank, r.index));
-    let mut result = Vec::new();
+    let mut result = Vec::with_capacity(sorted.len());
     let mut last: Option<(usize, i64)> = None;
     for row in sorted {
         let section = (group_order(row.placement.group), row.placement.rank / 100);
@@ -92,15 +113,7 @@ fn entries(rows: &[Row], all: &[Row]) -> Vec<Entry> {
             result.push(Entry::Separator);
         }
         last = Some(section);
-        match row.placement.style {
-            "choices" => result.push(Entry::Choices(row.id)),
-            "submenu" => {
-                let children: Vec<Row> =
-                    all.iter().filter(|r| r.placement.parent == Some(row.id)).copied().collect();
-                result.push(Entry::Submenu(row.id, entries(&children, all)));
-            }
-            _ => result.push(Entry::Action(row.id)),
-        }
+        result.push(row_entry(row, children_by_parent));
     }
     result
 }
@@ -108,45 +121,63 @@ fn entries(rows: &[Row], all: &[Row]) -> Vec<Entry> {
 /// A top-level menu: the rows outside a folder, plus one row per folder after its group's rows,
 /// in its group's last section. A folder with one row shows it inline.
 fn top_level(rows: &[Row]) -> Vec<Entry> {
-    let roots: Vec<Row> = rows.iter().filter(|r| r.placement.parent.is_none()).copied().collect();
-    // (group, folder flag, rank, index, band, entries)
-    let mut items: Vec<(usize, u8, i64, usize, i64, Vec<Entry>)> = Vec::new();
-    let mut last_band: BTreeMap<usize, i64> = BTreeMap::new();
+    let mut children_by_parent: HashMap<&'static str, Vec<Row>> = HashMap::new();
+    let mut folder_members: HashMap<&'static str, Vec<Row>> = HashMap::new();
+    let mut plain_roots: Vec<Row> = Vec::with_capacity(rows.len());
+    for &row in rows {
+        if let Some(parent) = row.placement.parent {
+            children_by_parent.entry(parent).or_default().push(row);
+        } else if let Some(folder) = row.placement.folder {
+            folder_members.entry(folder).or_default().push(row);
+        } else {
+            plain_roots.push(row);
+        }
+    }
+    // (group, folder flag, rank, index, band, entry)
+    let mut items: Vec<(usize, u8, i64, usize, i64, Entry)> =
+        Vec::with_capacity(plain_roots.len() + folder_members.len());
+    let mut last_band: HashMap<usize, i64> = HashMap::new();
     let mut add_row = |row: Row, items: &mut Vec<_>| {
         let band = row.placement.rank / 100;
         let group = group_order(row.placement.group);
-        let current = *last_band.get(&group).unwrap_or(&band);
-        last_band.insert(group, current.max(band));
-        items.push((group, 0, row.placement.rank, row.index, band, entries(&[row], rows)));
+        last_band
+            .entry(group)
+            .and_modify(|current| *current = (*current).max(band))
+            .or_insert(band);
+        items.push((
+            group,
+            0,
+            row.placement.rank,
+            row.index,
+            band,
+            row_entry(row, &children_by_parent),
+        ));
     };
-    for row in roots.iter().filter(|r| r.placement.folder.is_none()) {
-        add_row(*row, &mut items);
+    for row in plain_roots {
+        add_row(row, &mut items);
     }
-    let mut folders: Vec<(&'static str, Vec<Row>)> = Vec::new();
-    for folder in MENU_FOLDERS {
-        let members: Vec<Row> =
-            roots.iter().filter(|r| r.placement.folder == Some(folder.id)).copied().collect();
+    let mut folders: Vec<(usize, usize, &'static str, Vec<Row>)> = Vec::new();
+    for (index, folder) in MENU_FOLDERS.iter().enumerate() {
+        let Some(members) = folder_members.remove(folder.id) else { continue };
         match members.as_slice() {
             [] => {}
             [only] => add_row(*only, &mut items),
-            _ => folders.push((folder.id, members)),
+            _ => folders.push((index, group_order(folder.group), folder.id, members)),
         }
     }
-    for (folder, members) in folders {
-        let index = folder_index(folder);
-        let group = folder_group(folder);
-        let band = *last_band.get(&group).unwrap_or(&0);
+    for (index, group, folder, members) in folders {
+        let band = last_band.get(&group).copied().unwrap_or(0);
         items.push((
             group,
             1,
             index as i64,
             index,
             band,
-            vec![Entry::Folder(folder, entries(&members, rows))],
+            Entry::Folder(folder, entries_with_children(&members, &children_by_parent)),
         ));
     }
     items.sort_by_key(|item| (item.0, item.1, item.2, item.3));
-    let mut result = Vec::new();
+    let mut result = Vec::with_capacity(items.len());
     let mut last: Option<(usize, i64)> = None;
     for item in items {
         let section = (item.0, item.4);
@@ -154,7 +185,7 @@ fn top_level(rows: &[Row]) -> Vec<Entry> {
             result.push(Entry::Separator);
         }
         last = Some(section);
-        result.extend(item.5);
+        result.push(item.5);
     }
     result
 }
@@ -168,7 +199,11 @@ pub const CHOICE_TRAILERS: &[(&str, &str)] =
 
 /// The trailer of the choices row `id`, if it has one.
 pub fn choice_trailer(id: &str) -> Option<&'static str> {
-    CHOICE_TRAILERS.iter().find(|(choices, _)| *choices == id).map(|(_, trailer)| *trailer)
+    match id {
+        "moveWorkspaceToGroup" => Some("workspace.moveToNewGroup"),
+        "tabGroup.addTab" => Some("tabGroup.create"),
+        _ => None,
+    }
 }
 
 /// Every action id `entries` reference, submenus, folders and choice trailers included.

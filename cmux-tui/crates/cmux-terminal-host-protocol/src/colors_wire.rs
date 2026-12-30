@@ -30,15 +30,13 @@ pub fn encode_terminal_color_overrides(colors: &TerminalColorOverrides) -> Vec<u
     } else {
         TERMINAL_COLORS_WIRE_VERSION_V1
     };
-    let palette_count = colors.palette.iter().filter(|color| color.is_some()).count() as u16;
-    let rgb_bytes = (flags & 0b111).count_ones() as usize * 3;
-    let mut payload = Vec::with_capacity(8 + rgb_bytes + 2 + usize::from(palette_count) * 4);
-    payload.extend_from_slice(&version.to_le_bytes());
-    payload.extend_from_slice(&flags.to_le_bytes());
-    payload.extend_from_slice(&palette_count.to_le_bytes());
-    payload.extend_from_slice(&0u16.to_le_bytes());
+    let mut buf = [0u8; MAX_TERMINAL_COLORS_PAYLOAD];
+    let mut pos = 8usize;
     for color in [colors.foreground, colors.background, colors.cursor].into_iter().flatten() {
-        payload.extend_from_slice(&[color.r, color.g, color.b]);
+        if let Some(dst) = buf.get_mut(pos..pos + 3) {
+            dst.copy_from_slice(&[color.r, color.g, color.b]);
+            pos += 3;
+        }
     }
     if let Some((style, blink)) = cursor_visual {
         let style = match style {
@@ -46,29 +44,43 @@ pub fn encode_terminal_color_overrides(colors: &TerminalColorOverrides) -> Vec<u
             CursorShape::Underline => 2,
             CursorShape::Bar => 3,
         };
-        payload.extend_from_slice(&[style, blink as u8]);
-    }
-    for (index, color) in colors.palette.iter().enumerate() {
-        if let Some(color) = color {
-            payload.extend_from_slice(&[index as u8, color.r, color.g, color.b]);
+        if let Some(dst) = buf.get_mut(pos..pos + 2) {
+            dst.copy_from_slice(&[style, blink as u8]);
+            pos += 2;
         }
     }
-    debug_assert!(payload.len() <= MAX_TERMINAL_COLORS_PAYLOAD);
-    payload
+    let mut palette_count = 0u16;
+    for (index, color) in colors.palette.iter().enumerate() {
+        if let Some(color) = color
+            && let Some(dst) = buf.get_mut(pos..pos + 4)
+        {
+            dst.copy_from_slice(&[index as u8, color.r, color.g, color.b]);
+            pos += 4;
+            palette_count += 1;
+        }
+    }
+    let [v0, v1] = version.to_le_bytes();
+    let [f0, f1] = flags.to_le_bytes();
+    let [p0, p1] = palette_count.to_le_bytes();
+    if let Some(hdr) = buf.get_mut(..8) {
+        hdr.copy_from_slice(&[v0, v1, f0, f1, p0, p1, 0, 0]);
+    }
+    debug_assert!(pos <= MAX_TERMINAL_COLORS_PAYLOAD);
+    buf.get(..pos).unwrap_or_default().to_vec()
 }
 
 pub fn decode_terminal_color_overrides(payload: &[u8]) -> anyhow::Result<TerminalColorOverrides> {
-    if payload.len() < 8 || payload.len() > MAX_TERMINAL_COLORS_PAYLOAD {
+    if payload.len() > MAX_TERMINAL_COLORS_PAYLOAD {
         anyhow::bail!("terminal-host Colors payload length is out of range");
     }
-    let header = |offset| {
-        crate::terminal_host_protocol::wire_u16(payload, offset)
-            .ok_or_else(|| anyhow::anyhow!("terminal-host Colors payload length is out of range"))
+    let Some((hdr, mut rest)) = payload.split_first_chunk::<8>() else {
+        anyhow::bail!("terminal-host Colors payload length is out of range");
     };
-    let version = header(0)?;
-    let flags = header(2)?;
-    let palette_count = usize::from(header(4)?);
-    let reserved = header(6)?;
+    let [v0, v1, f0, f1, p0, p1, r0, r1] = *hdr;
+    let version = u16::from_le_bytes([v0, v1]);
+    let flags = u16::from_le_bytes([f0, f1]);
+    let palette_count = usize::from(u16::from_le_bytes([p0, p1]));
+    let reserved = u16::from_le_bytes([r0, r1]);
     let allowed_flags = match version {
         TERMINAL_COLORS_WIRE_VERSION_V1 => 0b111,
         TERMINAL_COLORS_WIRE_VERSION if flags & 0b1000 != 0 => 0b1111,
@@ -90,32 +102,31 @@ pub fn decode_terminal_color_overrides(payload: &[u8]) -> anyhow::Result<Termina
     if payload.len() != expected {
         anyhow::bail!("malformed terminal-host Colors payload");
     }
-    // The length check above sized the body exactly; reads past it are still
-    // errors, never panics.
-    fn take_byte(body: &mut impl Iterator<Item = u8>) -> anyhow::Result<u8> {
-        body.next().ok_or_else(|| anyhow::anyhow!("malformed terminal-host Colors payload"))
+    fn take_flagged_rgb(present: bool, rest: &mut &[u8]) -> anyhow::Result<Option<Rgb>> {
+        if !present {
+            return Ok(None);
+        }
+        let Some(([r, g, b], tail)) = rest.split_first_chunk::<3>() else {
+            anyhow::bail!("malformed terminal-host Colors payload");
+        };
+        *rest = tail;
+        Ok(Some(Rgb { r: *r, g: *g, b: *b }))
     }
-    fn take_rgb(body: &mut impl Iterator<Item = u8>) -> anyhow::Result<Rgb> {
-        Ok(Rgb { r: take_byte(body)?, g: take_byte(body)?, b: take_byte(body)? })
-    }
-    fn take_flagged_rgb(
-        present: bool,
-        body: &mut impl Iterator<Item = u8>,
-    ) -> anyhow::Result<Option<Rgb>> {
-        if present { take_rgb(body).map(Some) } else { Ok(None) }
-    }
-    let mut body = payload.get(8..).unwrap_or_default().iter().copied();
-    let foreground = take_flagged_rgb(flags & 1 != 0, &mut body)?;
-    let background = take_flagged_rgb(flags & 2 != 0, &mut body)?;
-    let cursor = take_flagged_rgb(flags & 4 != 0, &mut body)?;
+    let foreground = take_flagged_rgb(flags & 1 != 0, &mut rest)?;
+    let background = take_flagged_rgb(flags & 2 != 0, &mut rest)?;
+    let cursor = take_flagged_rgb(flags & 4 != 0, &mut rest)?;
     let cursor_visual = if flags & 8 != 0 {
-        let style = match take_byte(&mut body)? {
+        let Some(([style_byte, blink_byte], tail)) = rest.split_first_chunk::<2>() else {
+            anyhow::bail!("malformed terminal-host Colors payload");
+        };
+        rest = tail;
+        let style = match *style_byte {
             1 => CursorShape::Block,
             2 => CursorShape::Underline,
             3 => CursorShape::Bar,
             _ => anyhow::bail!("terminal-host Colors cursor style is out of range"),
         };
-        let blink = match take_byte(&mut body)? {
+        let blink = match *blink_byte {
             0 => false,
             1 => true,
             _ => anyhow::bail!("terminal-host Colors cursor blink is out of range"),
@@ -125,15 +136,17 @@ pub fn decode_terminal_color_overrides(payload: &[u8]) -> anyhow::Result<Termina
         None
     };
     let mut palette = [None; 256];
-    for _ in 0..palette_count {
-        let index = usize::from(take_byte(&mut body)?);
-        let Some(slot) = palette.get_mut(index) else {
+    for chunk in rest.chunks_exact(4) {
+        let [index, r, g, b] = *chunk else {
+            anyhow::bail!("malformed terminal-host Colors payload");
+        };
+        let Some(slot) = palette.get_mut(usize::from(index)) else {
             anyhow::bail!("terminal-host Colors palette index is out of range");
         };
         if slot.is_some() {
             anyhow::bail!("duplicate terminal-host Colors palette index");
         }
-        *slot = Some(take_rgb(&mut body)?);
+        *slot = Some(Rgb { r, g, b });
     }
     Ok(TerminalColorOverrides { foreground, background, cursor, cursor_visual, palette })
 }

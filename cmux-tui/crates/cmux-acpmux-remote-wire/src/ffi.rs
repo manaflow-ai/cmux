@@ -6,6 +6,7 @@
 //! a JSON array of effects for the other inputs. A null wire or text returns null. A wire is used by
 //! one thread at a time. No function unwinds across the boundary.
 
+use crate::json_emit;
 use crate::wire::{Config, Event, Failure, Wire};
 use std::ffi::{CStr, CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -31,12 +32,12 @@ fn text<'a>(raw: *const c_char) -> Option<&'a str> {
     unsafe { CStr::from_ptr(raw) }.to_str().ok()
 }
 
-fn out(json: String) -> *mut c_char {
+fn out_bytes(json: Vec<u8>) -> *mut c_char {
     CString::new(json).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
 fn effects(list: &[crate::wire::Effect]) -> *mut c_char {
-    serde_json::to_string(list).map_or(std::ptr::null_mut(), out)
+    json_emit::serialize_effects_json(list).map_or(std::ptr::null_mut(), out_bytes)
 }
 
 /// The ABI version of this library.
@@ -100,7 +101,8 @@ pub unsafe extern "C" fn cmux_acpmux_remote_wire_frame(
         return std::ptr::null_mut();
     };
     guard(std::ptr::null_mut(), || {
-        serde_json::to_string(&wire.inner.frame(frame)).map_or(std::ptr::null_mut(), out)
+        let step = wire.inner.frame(frame);
+        json_emit::serialize_step_json(&step).map_or(std::ptr::null_mut(), out_bytes)
     })
 }
 
@@ -119,7 +121,9 @@ pub unsafe extern "C" fn cmux_acpmux_remote_wire_event(
         return std::ptr::null_mut();
     };
     let Ok(event) = serde_json::from_str::<Event>(event) else { return std::ptr::null_mut() };
-    guard(std::ptr::null_mut(), || effects(&wire.inner.event(event)))
+    guard(std::ptr::null_mut(), || {
+        wire.inner.event_ffi_json(event).map_or(std::ptr::null_mut(), out_bytes)
+    })
 }
 
 /// The page's path ended: an array of effects.

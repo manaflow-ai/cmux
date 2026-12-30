@@ -25,3 +25,11 @@ fn the_public_capabilities_verb_is_left_to_the_app() {
         assert_eq!(run(&args), None, "{args:?}");
     }
 }
+
+/// The release smoke reads this mode's exit code: 1, blocks from two allocators, is never right.
+#[cfg(target_os = "linux")]
+#[test]
+fn no_build_allocates_from_two_allocators() {
+    let musl = cfg!(all(target_env = "musl", not(feature = "dhat-heap")));
+    assert_eq!(run(&["__one-allocator".to_owned()]), Some(if musl { 0 } else { 2 }));
+}

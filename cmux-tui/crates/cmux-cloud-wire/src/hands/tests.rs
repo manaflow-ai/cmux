@@ -246,3 +246,45 @@ fn a_read_that_failed_part_way_adds_what_it_got_and_drops_nothing() {
     assert!(t.approval(&approval(ID).key).is_some());
     assert!(t.approval(&approval(ID2).key).is_some(), "the unread hand's request stays");
 }
+
+#[test]
+fn settle_prunes_expired_ended_keys_without_refresh() {
+    let mut t = Tracker::default();
+    let old_key = approval(ID).key;
+    t.settle(&old_key, Some(HandOutcome::Allowed), 10);
+    // Settling another key past ENDED_KEEP_MS prunes the expired entry even without `refreshed`.
+    let newer_key = approval(ID2).key;
+    t.settle(&newer_key, Some(HandOutcome::Denied), 10 + tracker::ENDED_KEEP_MS);
+    // Because `old_key` expired and was pruned, a subsequent partial read accepts it again.
+    let changes = t.partly_read(vec![approval(ID)], 10 + tracker::ENDED_KEEP_MS);
+    assert_eq!(changes.len(), 1);
+    assert!(t.approval(&old_key).is_some());
+}
+
+#[test]
+fn describe_and_hand_frame_handle_edge_cases() {
+    assert_eq!(describe(Some(&json!({"action": "exec", "argv": [], "title": "fallback"}))), "exec");
+    assert_eq!(describe(Some(&json!({"action": "exec", "argv": [""]}))), "exec");
+    assert_eq!(describe(Some(&json!({"action": "exec", "argv": ["", ""]}))), "exec:  ");
+    // Out-of-order `t` key and duplicate `t` key match last-value-wins semantics.
+    let ooo = format!(
+        r#"{{"hand":"{HAND}","id":"{ID}","summary":{{"action":"exec","argv":["ls"]}},"at":7,"t":"hand-approval-pending"}}"#
+    );
+    assert!(matches!(
+        HandFrame::decode(ooo.as_bytes(), 0.0),
+        HandFrame::Pending(a) if a.summary == "exec: ls" && a.at == 7.0
+    ));
+    let dup = format!(
+        r#"{{"t":"snapshot","hand":"{HAND}","id":"{ID}","summary":"late","t":"hand-approval-pending"}}"#
+    );
+    assert!(matches!(
+        HandFrame::decode(dup.as_bytes(), 42.0),
+        HandFrame::Pending(a) if a.summary == "late" && a.at == 42.0
+    ));
+    let non_num_at =
+        format!(r#"{{"t":"hand-approval-pending","hand":"{HAND}","id":"{ID}","at":"oops"}}"#);
+    assert!(matches!(
+        HandFrame::decode(non_num_at.as_bytes(), 99.0),
+        HandFrame::Pending(a) if a.at == 99.0
+    ));
+}

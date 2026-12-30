@@ -124,13 +124,15 @@ public nonisolated struct AgentPaneShellCompletion: Sendable {
     // MARK: Parsing
 
     /// The lines between the first two NUL bytes, without carriage returns or escape sequences.
+    private nonisolated static let crSet = CharacterSet(charactersIn: "\r")
+
     nonisolated static func parse(_ output: Data, engine: Engine) -> [(value: String, detail: String?)] {
         let parts = output.split(separator: 0, maxSplits: 2, omittingEmptySubsequences: false)
         guard parts.count >= 3 else { return [] }
         let text = String(decoding: parts[1], as: UTF8.self)
         var items: [(value: String, detail: String?)] = []
         for raw in text.split(whereSeparator: { $0 == "\n" || $0 == "\r\n" }) {
-            let line = stripEscapes(String(raw)).trimmingCharacters(in: CharacterSet(charactersIn: "\r"))
+            let line = stripEscapes(String(raw)).trimmingCharacters(in: Self.crSet)
             guard !line.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
             let separator = engine == .fish ? "\t" : " -- "
             if let range = line.range(of: separator) {

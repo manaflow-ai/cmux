@@ -74,9 +74,13 @@ final class CollapsedBandReveal {
         self.width = width
     }
 
-    /// The open share on screen: 0 closed, 1 open, in between while it animates.
+    /// The open share on screen: 0 closed, 1 open, in between while it animates. An open whose driver is within a point
+    /// of the full width is wholly open: Auto Layout puts the driver on the display's pixel grid (80 for 80.25 pt at
+    /// 1x), and the width can move a little after the open (its glyphs measure at their first draw).
     var presence: CGFloat {
-        min(1, max(0, driver.frame.width / max(1, fullWidth())))
+        let full = fullWidth(), shown = driver.frame.width
+        if isOpen, shown >= full - 1 { return 1 }
+        return min(1, max(0, shown / max(1, full)))
     }
 
     func setEngaged(_ value: Bool) {

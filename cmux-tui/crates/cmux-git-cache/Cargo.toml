@@ -1,5 +1,6 @@
 [package]
 name = "cmux-git-cache"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -34,6 +35,9 @@ server = [
     "dep:tokio-util",
 ]
 
+[lib]
+doctest = false
+
 [dependencies]
 cmux-egress = { path = "../cmux-egress", default-features = false, features = ["http"], optional = true }
 cmux-process = { workspace = true, optional = true }
@@ -62,21 +66,6 @@ name = "git-cache"
 required-features = ["server"]
 
 [[test]]
-name = "archive"
-required-features = ["server"]
-
-[[test]]
-name = "crates"
-required-features = ["server"]
-
-[[test]]
-name = "seeded_secret"
-required-features = ["server"]
-
-[[test]]
-name = "tenant"
-required-features = ["server"]
-
-[[test]]
-name = "upstream_failing"
+name = "it"
+path = "tests/it/main.rs"
 required-features = ["server"]

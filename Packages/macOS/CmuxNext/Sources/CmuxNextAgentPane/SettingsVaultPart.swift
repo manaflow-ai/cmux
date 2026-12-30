@@ -2,6 +2,7 @@ public import CmuxNextDaemon
 public import CmuxNextPages
 public import CmuxNextSettings
 import Foundation
+import CmuxNextCompat
 
 /// Settings > Environment (RFD 0222 (c)1): the vault card's `cmux.settings.vault.state` and `cmux.settings.vault.run`,
 /// over CmuxNextDaemon's ``SettingsVault``. A write carries a secret's value and the hosts it may reach, so it runs only
@@ -36,6 +37,6 @@ public final class SettingsVaultPart: PageProvider {
 
 private nonisolated enum SettingsVaultPartCodec {
     static func encode(_ params: CmuxNextSettings.JSONValue) throws -> Data {
-        try JSONEncoder().encode(params)
+        try JSONCoders.encode(params)
     }
 }

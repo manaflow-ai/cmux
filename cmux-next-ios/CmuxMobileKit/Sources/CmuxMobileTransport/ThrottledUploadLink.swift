@@ -136,9 +136,11 @@ public final class DemoUploadHold: @unchecked Sendable {
     /// `observing`: release on ``releaseName`` (the shared hold); a test's own hold is released by hand.
     public init(observing: Bool = false) {
         guard observing else { return }
+        #if canImport(Darwin)
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, _, _, _ in
             DemoUploadHold.shared.release()
         }, Self.releaseName as CFString, nil, .deliverImmediately)
+        #endif
     }
 
     /// The shared hold when the environment asks for one.

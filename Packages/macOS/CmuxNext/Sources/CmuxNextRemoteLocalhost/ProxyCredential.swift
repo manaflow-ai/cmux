@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Foundation
 import Security
 
@@ -26,7 +27,7 @@ public struct ProxyCredential: Sendable, Hashable {
             var generator = SystemRandomNumberGenerator()
             raw = (0..<count).map { _ in UInt8.random(in: .min ... .max, using: &generator) }
         }
-        return raw.map { String(format: "%02x", $0) }.joined()
+        return HexEncoding.lowercase(raw)
     }
 
     /// Compares without an early exit, so timing does not reveal a prefix.

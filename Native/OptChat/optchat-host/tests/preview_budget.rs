@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::*;
 use optchat_host::*;
 use std::sync::atomic::{AtomicBool, Ordering};

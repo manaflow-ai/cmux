@@ -10,6 +10,7 @@ pub fn discover_harnesses() -> BTreeMap<String, HarnessProfile> {
         .and_then(|home| std::fs::read_to_string(home.join(".acpx").join("config.json")).ok());
     let mut found = discover_harnesses_from(acpx.as_deref(), &which);
     add_uniichat(&mut found, self_argv());
+    add_ollama(&mut found, self_argv(), crate::ollama::available());
     add_chief(&mut found, self_exe(), &|path| path.is_file());
     // Cloud is cloud-ts: the bridge is offered whenever it is here. The `cloud.backend` setting and
     // the `CMUX_CLOUD_V2` switch that chose the Cloud before it are gone (2026-12-04).
@@ -190,7 +191,8 @@ pub fn discoverable(head: &str) -> bool {
             let found = discover_harnesses_from(None, &every);
             let families: Vec<String> =
                 found.iter().map(|(name, p)| super::derive_family(name, p)).collect();
-            families.into_iter().chain(found.into_keys()).collect()
+            let ollama = crate::ollama::PROFILE.to_owned();
+            families.into_iter().chain(found.into_keys()).chain([ollama]).collect()
         })
         .contains(head)
 }
@@ -231,6 +233,35 @@ pub fn add_uniichat(found: &mut BTreeMap<String, HarnessProfile>, self_argv: Opt
             description: Some("UniiChat: one chat that never ends (uniichat.com)".into()),
             fallback: None,
             family: Some("unii".into()),
+            models: vec![],
+            model: None,
+            effort: None,
+            policy: None,
+        },
+    );
+}
+
+/// Adds `ollama` when `available` (Ollama is installed, or the person named a server or a key):
+/// this binary's own agent on Ollama's models (`ollama.rs`). A profile file named `ollama` wins.
+pub fn add_ollama(
+    found: &mut BTreeMap<String, HarnessProfile>,
+    self_argv: Option<Vec<String>>,
+    available: bool,
+) {
+    if !available || found.contains_key(crate::ollama::PROFILE) {
+        return;
+    }
+    let Some(mut argv) = self_argv else { return };
+    argv.push("ollama-agent".into());
+    found.insert(
+        crate::ollama::PROFILE.to_owned(),
+        HarnessProfile {
+            kind: HarnessKind::Acp,
+            argv,
+            env: BTreeMap::new(),
+            description: Some("Ollama's local and cloud models".into()),
+            fallback: None,
+            family: Some(crate::ollama::PROFILE.into()),
             models: vec![],
             model: None,
             effort: None,
@@ -628,6 +659,10 @@ mod hermes_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_antigravity_tests.rs"]
 mod antigravity_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "discover_ollama_tests.rs"]
+mod ollama_tests;
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_kiro_tests.rs"]

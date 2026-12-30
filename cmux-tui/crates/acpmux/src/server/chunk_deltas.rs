@@ -21,6 +21,7 @@
 
 use super::*;
 use crate::rpc::method;
+use crate::store::EventRecord;
 use std::borrow::Cow;
 
 /// The notification a compact chunk goes as.
@@ -41,12 +42,23 @@ pub(super) struct ChunkDeltas {
     /// The client asked for compact chunks (`initialize` `_meta.acpmux.chunkDeltas`).
     enabled: AtomicBool,
     next_ref: AtomicU64,
-    templates: StdMutex<HashMap<String, Template>>,
+    templates: parking_lot::Mutex<HashMap<String, Template>>,
 }
 
-/// The text of an `agent_message_chunk` event's params, if it is one with text content.
-fn chunk_text(params: &Value) -> Option<&str> {
-    let update = params.pointer("/msg/params/update")?;
+/// What a local raw-text event-stream connection sends for one record without building or cloning
+/// a `serde_json::Value` per connection.
+pub(super) enum LocalFrame {
+    /// Compact `_acpmux/chunk` notification line, serialized directly with no intermediate DOM.
+    CompactChunk(String),
+    /// Compact `_acpmux/chunk` whose serialized line exceeds `MAX_MESSAGE_BYTES`.
+    ChunkTooLarge,
+    /// Full `_acpmux/event` notification, optionally carrying a newly assigned `chunkRef`.
+    FullEvent { chunk_ref: Option<u64> },
+}
+
+/// The text of an `agent_message_chunk` record's `msg` payload, if it is one with text content.
+fn chunk_text_msg(msg: &Value) -> Option<&str> {
+    let update = msg.pointer("/params/update")?;
     if update.get("sessionUpdate").and_then(Value::as_str) != Some("agent_message_chunk") {
         return None;
     }
@@ -55,6 +67,92 @@ fn chunk_text(params: &Value) -> Option<&str> {
         return None;
     }
     content.get("text").and_then(Value::as_str)
+}
+
+/// The text of an `agent_message_chunk` event's params, if it is one with text content.
+fn chunk_text(params: &Value) -> Option<&str> {
+    chunk_text_msg(params.get("msg")?)
+}
+
+/// Formats one compact `_acpmux/chunk` JSON-RPC notification line directly through a capped
+/// writer without constructing a `serde_json::Value` map or `Message`. Returns `None` as soon as
+/// writing the frame (including JSON string escaping) would exceed `MAX_MESSAGE_BYTES`.
+fn format_compact_chunk_line_with_cap(
+    chunk_ref: u64,
+    seq: u64,
+    dt: u64,
+    text: &str,
+    prev: u64,
+    max_bytes: usize,
+) -> Option<String> {
+    use std::io::Write as _;
+    if text.len() >= max_bytes {
+        return None;
+    }
+    struct Capped {
+        buf: Vec<u8>,
+        cap: usize,
+    }
+    impl std::io::Write for Capped {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            if self.buf.len().saturating_add(data.len()) > self.cap {
+                return Err(std::io::Error::other("past the cap"));
+            }
+            self.buf.extend_from_slice(data);
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let init_cap =
+        (112usize.saturating_add(text.len()).saturating_add(text.len() / 8)).min(max_bytes);
+    let mut out = Capped { buf: Vec::with_capacity(init_cap), cap: max_bytes };
+    write!(
+        out,
+        r#"{{"jsonrpc":"2.0","method":"_acpmux/chunk","params":{{"ref":{chunk_ref},"seq":{seq},"dt":{dt},"text":"#
+    )
+    .ok()?;
+    serde_json::to_writer(&mut out, text).ok()?;
+    if prev > 0 {
+        write!(out, r#","prev":{prev}"#).ok()?;
+    }
+    out.write_all(b"}}\n").ok()?;
+    String::from_utf8(out.buf).ok()
+}
+
+fn format_compact_chunk_line(
+    chunk_ref: u64,
+    seq: u64,
+    dt: u64,
+    text: &str,
+    prev: u64,
+) -> Option<String> {
+    format_compact_chunk_line_with_cap(
+        chunk_ref,
+        seq,
+        dt,
+        text,
+        prev,
+        crate::rpc::MAX_MESSAGE_BYTES,
+    )
+}
+
+/// Splices per-connection `prev` and/or `chunkRef` fields into a pre-serialized `_acpmux/event`
+/// notification line (which ends with `}}\n`) without cloning or re-serializing `msg`.
+pub(super) fn splice_event_line(base: &str, prev: u64, chunk_ref: Option<u64>) -> Option<String> {
+    use std::fmt::Write as _;
+    let prefix = base.strip_suffix("}}\n")?;
+    let mut out = String::with_capacity(base.len() + 48);
+    out.push_str(prefix);
+    if prev > 0 {
+        let _ = write!(out, r#","prev":{prev}"#);
+    }
+    if let Some(chunk_ref) = chunk_ref {
+        let _ = write!(out, r#","chunkRef":{chunk_ref}"#);
+    }
+    out.push_str("}}\n");
+    Some(out)
 }
 
 /// `params` less what a compact frame carries.
@@ -80,7 +178,7 @@ impl ChunkDeltas {
     pub(super) fn set_enabled(&self, on: bool) {
         self.enabled.store(on, Ordering::SeqCst);
         if !on {
-            self.templates.lock_or_recover().clear();
+            self.templates.lock().clear();
         }
     }
 
@@ -91,8 +189,44 @@ impl ChunkDeltas {
     /// The chat was attached again or detached: its next chunk goes whole.
     pub(super) fn forget(&self, session_id: &str) {
         if self.enabled() {
-            self.templates.lock_or_recover().remove(session_id);
+            self.templates.lock().remove(session_id);
         }
+    }
+
+    /// Fast path for a local raw-text event-stream connection: compares the template directly
+    /// against `rec` without cloning `rec.msg` or building `event_params`, and formats compact
+    /// `_acpmux/chunk` lines directly with no intermediate `Value` or `Message`.
+    pub(super) fn frame_local_record(
+        &self,
+        session_id: &str,
+        rec: &EventRecord,
+        prev: u64,
+    ) -> LocalFrame {
+        if !self.enabled() {
+            return LocalFrame::FullEvent { chunk_ref: None };
+        }
+        let Some(text) = chunk_text_msg(&rec.msg) else {
+            return LocalFrame::FullEvent { chunk_ref: None };
+        };
+        let mut templates = self.templates.lock();
+        if let Some(t) = templates.get_mut(session_id)
+            && rec.seq > t.seq
+            && rec.at >= t.at
+            && same_shape_record(&t.shape, session_id, rec)
+        {
+            let dt = rec.at.saturating_sub(t.at);
+            t.seq = rec.seq;
+            t.at = rec.at;
+            return match format_compact_chunk_line(t.chunk_ref, rec.seq, dt, text, prev) {
+                Some(line) => LocalFrame::CompactChunk(line),
+                None => LocalFrame::ChunkTooLarge,
+            };
+        }
+        let shape = shape_of_record(session_id, rec);
+        let chunk_ref = self.next_ref.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        templates
+            .insert(session_id.to_owned(), Template { chunk_ref, shape, seq: rec.seq, at: rec.at });
+        LocalFrame::FullEvent { chunk_ref: Some(chunk_ref) }
     }
 
     /// The frame for one `_acpmux/event`'s `params` of chat `session_id`: the event as it is, or,
@@ -127,7 +261,7 @@ impl ChunkDeltas {
         };
         let seq = params.get("seq").and_then(Value::as_u64).unwrap_or(0);
         let at = params.get("at").and_then(Value::as_u64).unwrap_or(0);
-        let mut templates = self.templates.lock_or_recover();
+        let mut templates = self.templates.lock();
         // Compared in place: the shape is copied only for a template it starts.
         if let Some(t) = templates.get_mut(session_id)
             && seq > t.seq
@@ -149,6 +283,38 @@ impl ChunkDeltas {
         params.set("chunkRef", json!(chunk_ref));
         Message::notification(method::MUX_EVENT, params)
     }
+}
+
+/// `shape_of(&event_value(session_id, rec))` built only when establishing a new template.
+fn shape_of_record(session_id: &str, rec: &EventRecord) -> Value {
+    let mut msg = rec.msg.clone();
+    if let Some(content) = msg.pointer_mut("/params/update/content")
+        && let Some(obj) = content.as_object_mut()
+    {
+        obj.remove("text");
+    }
+    json!({
+        "sessionId": session_id,
+        "dir": rec.dir,
+        "kind": rec.kind,
+        "msg": msg,
+    })
+}
+
+/// `shape == shape_of(&event_value(session_id, rec))`, reading `rec` in place with zero cloning.
+fn same_shape_record(shape: &Value, session_id: &str, rec: &EventRecord) -> bool {
+    let Some(obj) = shape.as_object() else {
+        return false;
+    };
+    if obj.len() != 4 {
+        return false;
+    }
+    obj.get("sessionId").and_then(Value::as_str) == Some(session_id)
+        && obj.get("dir").and_then(Value::as_str) == Some(rec.dir.as_str())
+        && obj.get("kind").and_then(Value::as_str) == Some(rec.kind.as_str())
+        && obj.get("msg").is_some_and(|shape_msg| {
+            same_less(shape_msg, &rec.msg, &[], &["params", "update", "content"])
+        })
 }
 
 /// `shape == shape_of(params)`, without building `shape_of(params)`.

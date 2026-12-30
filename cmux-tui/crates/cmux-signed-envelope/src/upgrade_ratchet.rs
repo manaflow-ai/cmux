@@ -8,12 +8,13 @@
 //! even if the signed URL is stripped to 404. Any symlink, non-regular file, oversized file, or
 //! unreadable/corrupt JSON returns `Err(...)` so callers fail closed without overwriting evidence.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::io::{Read as _, Write as _};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 const SCHEMA: u64 = 1;
 const MAX_RATCHET_BYTES: u64 = 64 * 1024;
@@ -102,7 +103,20 @@ fn sync_parent_dir(path: &Path) {
 #[cfg(not(unix))]
 fn sync_parent_dir(_path: &Path) {}
 
-fn read_file(path: &Path) -> Result<Option<BTreeSet<String>>, String> {
+#[derive(Deserialize)]
+struct RatchetFileRef<'a> {
+    schema: u64,
+    #[serde(borrow)]
+    armed: Vec<Cow<'a, str>>,
+}
+
+#[derive(Serialize)]
+struct RatchetWire<'a> {
+    schema: u64,
+    armed: &'a BTreeSet<String>,
+}
+
+fn read_raw_file(path: &Path) -> Result<Option<Vec<u8>>, String> {
     for attempt in 0..3 {
         let meta = match std::fs::symlink_metadata(path) {
             Ok(meta) => meta,
@@ -137,29 +151,41 @@ fn read_file(path: &Path) -> Result<Option<BTreeSet<String>>, String> {
             }
         }
         let _ = attempt;
-        let mut bytes = Vec::new();
+        let cap = usize::try_from(fd_meta.len()).unwrap_or(0).saturating_add(1);
+        let mut bytes = Vec::with_capacity(cap);
         file.take(MAX_RATCHET_BYTES + 1)
             .read_to_end(&mut bytes)
             .map_err(|err| format!("ratchet {} could not be read: {err}", path.display()))?;
         if bytes.len() as u64 > MAX_RATCHET_BYTES {
             return Err(format!("ratchet {} exceeds {MAX_RATCHET_BYTES} bytes", path.display()));
         }
-        #[derive(Deserialize)]
-        struct File {
-            schema: u64,
-            armed: Vec<String>,
-        }
-        let file: File = serde_json::from_slice(&bytes)
-            .map_err(|err| format!("ratchet {} is corrupt JSON: {err}", path.display()))?;
-        if file.schema != SCHEMA {
-            return Err(format!("ratchet {} has unknown schema {}", path.display(), file.schema));
-        }
-        if !file.armed.iter().all(|s| valid_scope(s)) {
-            return Err(format!("ratchet {} contains an invalid scope entry", path.display()));
-        }
-        return Ok(Some(file.armed.into_iter().collect()));
+        return Ok(Some(bytes));
     }
     Err(format!("ratchet {} changed during read", path.display()))
+}
+
+fn parse_ratchet_ref<'a>(path: &Path, bytes: &'a [u8]) -> Result<RatchetFileRef<'a>, String> {
+    let file: RatchetFileRef<'a> = serde_json::from_slice(bytes)
+        .map_err(|err| format!("ratchet {} is corrupt JSON: {err}", path.display()))?;
+    if file.schema != SCHEMA {
+        return Err(format!("ratchet {} has unknown schema {}", path.display(), file.schema));
+    }
+    if !file.armed.iter().all(|s| valid_scope(s)) {
+        return Err(format!("ratchet {} contains an invalid scope entry", path.display()));
+    }
+    Ok(file)
+}
+
+fn read_file(path: &Path) -> Result<Option<BTreeSet<String>>, String> {
+    let Some(bytes) = read_raw_file(path)? else { return Ok(None) };
+    let file = parse_ratchet_ref(path, &bytes)?;
+    Ok(Some(file.armed.into_iter().map(Cow::into_owned).collect()))
+}
+
+fn check_armed(path: &Path, scope: &str) -> Result<bool, String> {
+    let Some(bytes) = read_raw_file(path)? else { return Ok(false) };
+    let file = parse_ratchet_ref(path, &bytes)?;
+    Ok(file.armed.iter().any(|s| s.as_ref() == scope))
 }
 
 /// Whether `scope` has previously verified a signed envelope and must never downgrade to the
@@ -169,7 +195,7 @@ pub fn is_armed(path: &Path, scope: &str) -> Result<bool, String> {
     if !valid_scope(scope) {
         return Err(format!("invalid ratchet scope {scope:?}"));
     }
-    Ok(read_file(path)?.is_some_and(|armed| armed.contains(scope)))
+    check_armed(path, scope)
 }
 
 /// Persistently arms `scope` in `path` (merging any sibling process entries via atomic `0o600`
@@ -186,7 +212,7 @@ pub fn arm(path: &Path, scope: &str) -> Result<(), String> {
         .ok_or_else(|| format!("invalid ratchet path {}", path.display()))?;
     // Pre-check before acquiring the lock so corrupt/symlinked files fail closed without creating
     // a lock file, and already-armed scopes succeed without writing even in read-only directories.
-    if read_file(path)?.is_some_and(|armed| armed.contains(scope)) {
+    if check_armed(path, scope)? {
         return Ok(());
     }
     let _lock = lock_ratchet(path)?;
@@ -194,7 +220,8 @@ pub fn arm(path: &Path, scope: &str) -> Result<(), String> {
     if !armed.insert(scope.to_owned()) {
         return Ok(());
     }
-    let body = serde_json::json!({"schema": SCHEMA, "armed": armed}).to_string();
+    let body = serde_json::to_string(&RatchetWire { schema: SCHEMA, armed: &armed })
+        .map_err(|err| format!("cannot serialize ratchet {}: {err}", path.display()))?;
     if body.len() as u64 > MAX_RATCHET_BYTES {
         return Err(format!("ratchet {} exceeds {MAX_RATCHET_BYTES} bytes", path.display()));
     }

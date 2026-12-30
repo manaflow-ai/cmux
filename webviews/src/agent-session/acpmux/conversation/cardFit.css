@@ -44,7 +44,7 @@
   max-width: 100%;
   margin-inline-start: auto;
 }
-.cv-fit-actions > * {
+.cv-fit-actions > :where(button, span, div, a) {
   flex: none;
 }
 .cv-fit-label {

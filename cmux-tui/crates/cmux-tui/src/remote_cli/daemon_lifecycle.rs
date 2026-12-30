@@ -3,6 +3,7 @@
 //! detached processes, logs, monitor socket and start lock behind them.
 
 use super::*;
+use crate::block_on::BlockOnErased as _;
 
 pub(super) struct RemoteStopArgs {
     pub(super) session: String,
@@ -66,7 +67,7 @@ pub(super) fn run_remote_stop(args: &[String]) -> anyhow::Result<()> {
                 && UnixStream::connect(&default_admin).is_err() =>
         {
             if parsed.acknowledge_failed_finalization {
-                return tokio_runtime()?.block_on(acknowledge_failed_shutdown_outcome(
+                return tokio_runtime()?.block_on_erased(acknowledge_failed_shutdown_outcome(
                     &state_dir,
                     &parsed.session,
                     &default_link,
@@ -74,7 +75,7 @@ pub(super) fn run_remote_stop(args: &[String]) -> anyhow::Result<()> {
                 ));
             }
             if parsed.acknowledge_legacy_finalization {
-                return tokio_runtime()?.block_on(acknowledge_legacy_shutdown_state(
+                return tokio_runtime()?.block_on_erased(acknowledge_legacy_shutdown_state(
                     &state_dir,
                     &parsed.session,
                     &default_link,
@@ -110,7 +111,7 @@ pub(super) fn run_remote_stop(args: &[String]) -> anyhow::Result<()> {
         }
     };
     if parsed.acknowledge_failed_finalization {
-        return tokio_runtime()?.block_on(acknowledge_failed_shutdown_outcome(
+        return tokio_runtime()?.block_on_erased(acknowledge_failed_shutdown_outcome(
             &runtime.state_dir,
             &parsed.session,
             &runtime.link_socket,
@@ -118,7 +119,7 @@ pub(super) fn run_remote_stop(args: &[String]) -> anyhow::Result<()> {
         ));
     }
     if parsed.acknowledge_legacy_finalization {
-        return tokio_runtime()?.block_on(acknowledge_legacy_shutdown_state(
+        return tokio_runtime()?.block_on_erased(acknowledge_legacy_shutdown_state(
             &runtime.state_dir,
             &parsed.session,
             &runtime.link_socket,
@@ -135,7 +136,7 @@ pub(super) fn run_remote_stop(args: &[String]) -> anyhow::Result<()> {
     let admin = runtime.admin_socket;
     let shutdown_request = shutdown_request_for_lifecycle(lifecycle_id.as_deref());
     let (response, mut peer_exit) =
-        tokio_runtime()?.block_on(call_admin_with_peer_exit(&admin, &shutdown_request))?;
+        tokio_runtime()?.block_on_erased(call_admin_with_peer_exit(&admin, &shutdown_request))?;
     if !response.ok {
         return Err(anyhow!(
             response.error.unwrap_or_else(|| catalog().remote.daemon_shutdown_failed.to_owned())
@@ -151,7 +152,7 @@ pub(super) fn run_remote_stop(args: &[String]) -> anyhow::Result<()> {
                 None => Ok(()),
             }?;
             tokio_runtime()?
-                .block_on(complete_verified_daemon_stop(&state_dir, &parsed.session))?;
+                .block_on_erased(complete_verified_daemon_stop(&state_dir, &parsed.session))?;
             return Ok(());
         }
         thread::sleep(Duration::from_millis(50));

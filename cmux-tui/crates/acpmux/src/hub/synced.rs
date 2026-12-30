@@ -25,6 +25,7 @@
 //! journal dropped only once the journal outgrows the base. A store with no folder (tests, memory)
 //! keeps it in memory.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex as StdMutex;
@@ -254,7 +255,7 @@ impl Synced {
                 }
             })
             .collect();
-        result.sort_by(|a, b| a.peer.cmp(&b.peer));
+        result.sort_by_erased(|a, b| a.peer.cmp(&b.peer));
         result
     }
 

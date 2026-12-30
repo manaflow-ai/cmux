@@ -1,3 +1,4 @@
+@testable import CmuxNextHostedChief
 import CoreGraphics
 import Foundation
 import ImageIO

@@ -18,7 +18,8 @@ extension DaemonEvent {
 
     /// Decodes one subscribe-stream line whose `event` field is `name`.
     public static func decode(name: String, line: Data) -> DaemonEvent {
-        JSONCoders.withDefaultDecoder { decoder in
+        if let fast = DaemonEventFastDecoder.decode(name: name, line: line) { return fast }
+        return JSONCoders.withDefaultDecoder { decoder in
         func payload() -> JSONValue { (try? decoder.decode(JSONValue.self, from: line)) ?? .null }
         func d<T: Decodable>(_ type: T.Type) throws -> T { try decoder.decode(T.self, from: line) }
         do {
@@ -120,18 +121,33 @@ extension DaemonEvent {
     }
     private static func decodeScreenDelta(_ line: Data, decoder: JSONDecoder) throws -> ScreenDelta {
         var delta = try decoder.decode(ScreenDelta.self, from: line)
-        if let envelope = try? decoder.decode(EventPayload.ScreenEntityRevision.self, from: line) {
-            delta.entity.layoutRevision = envelope.entity?.layoutRevision
+        switch DaemonEventRevisionScanner.screenLayoutRevision(in: line) {
+        case .override(let revision):
+            delta.entity.layoutRevision = revision
+        case .noOverride:
+            break
+        case .fallback:
+            if let envelope = try? decoder.decode(EventPayload.ScreenEntityRevision.self, from: line) {
+                delta.entity.layoutRevision = envelope.entity?.layoutRevision
+            }
         }
         return delta
     }
 
     private static func decodeWorkspaceDelta(_ line: Data, decoder: JSONDecoder) throws -> WorkspaceDelta {
         var delta = try decoder.decode(WorkspaceDelta.self, from: line)
-        if let screens = (try? decoder.decode(EventPayload.WorkspaceEntityRevisions.self, from: line))?.entity?.screens {
-            delta.entity.screens = delta.entity.screens.enumerated().map { index, screen in
+        let revisions: [UInt64?]?
+        switch DaemonEventRevisionScanner.workspaceScreenLayoutRevisions(in: line) {
+        case .revisions(let values): revisions = values
+        case .noOverride: revisions = nil
+        case .fallback:
+            revisions = (try? decoder.decode(EventPayload.WorkspaceEntityRevisions.self, from: line))?.entity?.screens?.map(\.layoutRevision)
+        }
+        if let revisions {
+            var revIter = revisions.makeIterator()
+            delta.entity.screens = delta.entity.screens.map { screen in
                 var copy = screen
-                copy.layoutRevision = screens.dropFirst(index).first?.layoutRevision
+                copy.layoutRevision = revIter.next() ?? nil
                 return copy
             }
         }

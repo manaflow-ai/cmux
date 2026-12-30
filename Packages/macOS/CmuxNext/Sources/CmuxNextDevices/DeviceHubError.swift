@@ -1,4 +1,5 @@
 import Foundation
+import CmuxNextCompat
 
 /// A device hub failure. Server errors carry the protocol's code
 /// (`{error:{code, message}}`) and the HTTP status.
@@ -69,7 +70,7 @@ public enum DeviceHubError: Error, Sendable, Equatable, CustomStringConvertible 
 
     /// The error for a non-2xx answer.
     static func from(status: Int, data: Data) -> DeviceHubError {
-        if let body = try? JSONDecoder().decode(Body.self, from: data) {
+        if let body = try? JSONCoders.decode(Body.self, from: data) {
             return .server(status: status, code: Code(body.error.code), message: body.error.message ?? "")
         }
         return status == 401 ? .notSignedIn : .http(status: status)

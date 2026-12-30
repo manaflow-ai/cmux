@@ -45,7 +45,8 @@ pub struct FirstReady {
     pub check_ms: u64,
     pub update_ms: Option<u64>,
     pub outcome: String,
-    /// Why an `on_image` step left the image's build, as a [`failed_step`] code.
+    /// Why an `on_image` step left the image's build: a [`failed_step`] code, or the
+    /// channel's own rule (`rollout`, `older`, `rolled-back`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
@@ -241,7 +242,7 @@ pub fn busy_seen(items: &[String]) -> Seen {
 /// `failed` and nothing else (staging bench runs 46260128612, 46310048540,
 /// 46317956957: `image_behind`, `on_image` in 211 to 422 ms).
 pub fn failed_step(why: &str) -> &'static str {
-    const STEPS: [(&str, &[&str]); 15] = [
+    const STEPS: [(&str, &[&str]); 13] = [
         ("disk-space", &[" bytes free; the update needs "]),
         ("download", &["downloading ", " bytes, not the channel's "]),
         ("channel-read", &["the channel was not read in time", "refusing ", "curl: ("]),
@@ -255,8 +256,6 @@ pub fn failed_step(why: &str) -> &'static str {
         ("stopped", &["the updater stopped"]),
         ("pending", &["an update is waiting for its health check"]),
         ("download-dir", &["/self-update/download: "]),
-        ("older", &["the channel's build is older than this one"]),
-        ("rolled-back", &["the channel's build was rolled back here"]),
     ];
     STEPS
         .iter()

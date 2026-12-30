@@ -29,10 +29,10 @@ describe("runnable link", () => {
   });
   test("a timed-out call is asked again twice, and that time is not counted as quota wait", async () => {
     let calls = 0;
-    const [v, waited] = await withRoom(async () => { if (++calls < 3) throw new Error("The operation timed out."); return "ok"; });
+    const [v, waited] = await withRoom(async () => { if (++calls < 3) throw new Error("The operation timed out."); return "ok"; }, undefined, 1);
     expect([v, waited, calls]).toEqual(["ok", 0, 3]);
     calls = 0;
-    await expect(withRoom(async () => { calls++; throw new Error("The operation timed out."); })).rejects.toThrow("timed out");
+    await expect(withRoom(async () => { calls++; throw new Error("The operation timed out."); }, undefined, 1)).rejects.toThrow("timed out");
     expect(calls).toBe(3);
   }, 20_000);
   test("the stray sweep takes this run's machines and old ones of this script, nothing else", () => {

@@ -17,14 +17,31 @@ pub enum Modifier {
 
 impl Modifier {
     fn parse(token: &str) -> Option<Self> {
-        Some(match token {
-            "shift" => Modifier::Shift,
-            "ctrl" | "control" => Modifier::Control,
-            "alt" | "option" | "opt" => Modifier::Alt,
-            "cmd" | "command" | "meta" | "super" | "win" | "windows" => Modifier::Meta,
-            "fn" => Modifier::Fn,
-            _ => return None,
-        })
+        if token.eq_ignore_ascii_case("shift") {
+            return Some(Modifier::Shift);
+        }
+        if token.eq_ignore_ascii_case("ctrl") || token.eq_ignore_ascii_case("control") {
+            return Some(Modifier::Control);
+        }
+        if token.eq_ignore_ascii_case("alt")
+            || token.eq_ignore_ascii_case("option")
+            || token.eq_ignore_ascii_case("opt")
+        {
+            return Some(Modifier::Alt);
+        }
+        if token.eq_ignore_ascii_case("cmd")
+            || token.eq_ignore_ascii_case("command")
+            || token.eq_ignore_ascii_case("meta")
+            || token.eq_ignore_ascii_case("super")
+            || token.eq_ignore_ascii_case("win")
+            || token.eq_ignore_ascii_case("windows")
+        {
+            return Some(Modifier::Meta);
+        }
+        if token.eq_ignore_ascii_case("fn") {
+            return Some(Modifier::Fn);
+        }
+        None
     }
 }
 
@@ -52,37 +69,66 @@ pub enum Key {
 
 impl Key {
     fn parse(token: &str) -> Option<Self> {
-        let lower = token.to_ascii_lowercase();
-        Some(match lower.as_str() {
-            "return" | "enter" => Key::Return,
-            "tab" => Key::Tab,
-            "space" => Key::Space,
-            "backspace" => Key::Backspace,
-            "delete" | "del" | "forwarddelete" => Key::Delete,
-            "escape" | "esc" => Key::Escape,
-            "left" | "arrowleft" => Key::Left,
-            "right" | "arrowright" => Key::Right,
-            "up" | "arrowup" => Key::Up,
-            "down" | "arrowdown" => Key::Down,
-            "home" => Key::Home,
-            "end" => Key::End,
-            "pageup" => Key::PageUp,
-            "pagedown" => Key::PageDown,
-            "plus" => Key::Char('+'),
-            _ => {
-                if let Some(n) = lower.strip_prefix('f').and_then(|n| n.parse::<u8>().ok())
-                    && (1..=24).contains(&n)
-                {
-                    return Some(Key::F(n));
-                }
-                let mut chars = token.chars();
-                let c = chars.next()?;
-                if chars.next().is_some() {
-                    return None;
-                }
-                Key::Char(c)
-            }
-        })
+        if token.eq_ignore_ascii_case("return") || token.eq_ignore_ascii_case("enter") {
+            return Some(Key::Return);
+        }
+        if token.eq_ignore_ascii_case("tab") {
+            return Some(Key::Tab);
+        }
+        if token.eq_ignore_ascii_case("space") {
+            return Some(Key::Space);
+        }
+        if token.eq_ignore_ascii_case("backspace") {
+            return Some(Key::Backspace);
+        }
+        if token.eq_ignore_ascii_case("delete")
+            || token.eq_ignore_ascii_case("del")
+            || token.eq_ignore_ascii_case("forwarddelete")
+        {
+            return Some(Key::Delete);
+        }
+        if token.eq_ignore_ascii_case("escape") || token.eq_ignore_ascii_case("esc") {
+            return Some(Key::Escape);
+        }
+        if token.eq_ignore_ascii_case("left") || token.eq_ignore_ascii_case("arrowleft") {
+            return Some(Key::Left);
+        }
+        if token.eq_ignore_ascii_case("right") || token.eq_ignore_ascii_case("arrowright") {
+            return Some(Key::Right);
+        }
+        if token.eq_ignore_ascii_case("up") || token.eq_ignore_ascii_case("arrowup") {
+            return Some(Key::Up);
+        }
+        if token.eq_ignore_ascii_case("down") || token.eq_ignore_ascii_case("arrowdown") {
+            return Some(Key::Down);
+        }
+        if token.eq_ignore_ascii_case("home") {
+            return Some(Key::Home);
+        }
+        if token.eq_ignore_ascii_case("end") {
+            return Some(Key::End);
+        }
+        if token.eq_ignore_ascii_case("pageup") {
+            return Some(Key::PageUp);
+        }
+        if token.eq_ignore_ascii_case("pagedown") {
+            return Some(Key::PageDown);
+        }
+        if token.eq_ignore_ascii_case("plus") {
+            return Some(Key::Char('+'));
+        }
+        if let Some(rest) = token.strip_prefix(['f', 'F'])
+            && let Ok(n) = rest.parse::<u8>()
+            && (1..=24).contains(&n)
+        {
+            return Some(Key::F(n));
+        }
+        let mut chars = token.chars();
+        let c = chars.next()?;
+        if chars.next().is_some() {
+            return None;
+        }
+        Some(Key::Char(c))
     }
 }
 
@@ -90,6 +136,18 @@ impl Key {
 pub struct KeyCombo {
     pub modifiers: Vec<Modifier>,
     pub key: Key,
+}
+
+fn parse_modifier_iter<'a>(tokens: impl Iterator<Item = &'a str>) -> Result<Vec<Modifier>, String> {
+    let mut out = Vec::new();
+    for token in tokens {
+        let m = Modifier::parse(token).ok_or_else(|| format!("unknown modifier {token:?}"))?;
+        if !out.contains(&m) {
+            out.push(m);
+        }
+    }
+    out.sort();
+    Ok(out)
 }
 
 impl KeyCombo {
@@ -104,39 +162,24 @@ impl KeyCombo {
         }
         // "cmd++" is Command and the plus key.
         if let Some(head) = text.strip_suffix("++") {
-            let mut modifiers = Self::parse_modifiers(
-                &head.split('+').map(|t| t.trim().to_string()).collect::<Vec<_>>(),
-            )
-            .map_err(|e| format!("{e} in {text:?}"))?;
-            modifiers.sort();
+            let modifiers = parse_modifier_iter(head.split('+').map(str::trim))
+                .map_err(|e| format!("{e} in {text:?}"))?;
             return Ok(Self { modifiers, key: Key::Char('+') });
         }
-        let tokens: Vec<&str> = text.split('+').map(str::trim).collect();
-        let (last, mods) = tokens.split_last().ok_or("empty key combo")?;
-        let mut modifiers = Vec::new();
-        for token in mods {
-            let m = Modifier::parse(&token.to_ascii_lowercase())
-                .ok_or_else(|| format!("unknown modifier {token:?} in {text:?}"))?;
-            if !modifiers.contains(&m) {
-                modifiers.push(m);
-            }
-        }
-        modifiers.sort();
+        let (modifiers, last) = match text.rsplit_once('+') {
+            Some((mods, last)) => (
+                parse_modifier_iter(mods.split('+').map(str::trim))
+                    .map_err(|e| format!("{e} in {text:?}"))?,
+                last.trim(),
+            ),
+            None => (Vec::new(), text),
+        };
         let key = Key::parse(last).ok_or_else(|| format!("unknown key {last:?} in {text:?}"))?;
         Ok(Self { modifiers, key })
     }
 
     pub fn parse_modifiers(list: &[String]) -> Result<Vec<Modifier>, String> {
-        let mut out = Vec::new();
-        for token in list {
-            let m = Modifier::parse(&token.to_ascii_lowercase())
-                .ok_or_else(|| format!("unknown modifier {token:?}"))?;
-            if !out.contains(&m) {
-                out.push(m);
-            }
-        }
-        out.sort();
-        Ok(out)
+        parse_modifier_iter(list.iter().map(String::as_str))
     }
 }
 

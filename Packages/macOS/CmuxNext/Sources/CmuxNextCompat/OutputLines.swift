@@ -171,6 +171,9 @@ public nonisolated final class OutputLines: Sendable {
     /// Returns, holding no thread, once every line handed over before this call was written (or refused): for the
     /// quit, which bounds the wait with its own step limit. While the reader is not reading this does not return.
     public func settled() async {
+        // Nothing is queued or draining: every prior line and drop notice has already finished writing, so return at
+        // once without a utility-QoS queue hop that can stall past the quit budget under CPU contention.
+        if state.withLock({ !$0.draining && $0.lines.isEmpty && $0.droppedLines == 0 }) { return }
         // The queue is serial: this runs after the drain that holds those lines.
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in writer.async { done.resume() } }
     }

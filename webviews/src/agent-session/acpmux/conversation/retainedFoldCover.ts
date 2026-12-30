@@ -38,6 +38,7 @@ const cssCurves: Record<string, CubicBezier> = {
   "ease-out": [0, 0, 0.58, 1],
   "ease-in-out": [0.42, 0, 0.58, 1],
 };
+export const MAX_CURVES = 64;
 const curves = new Map<string, Curve>();
 
 // CSS linear() allows zero, one or two input percentages per output, with
@@ -77,7 +78,11 @@ function parseLinearStops(stops: readonly string[]): { x: number; y: number }[] 
 
 function curve(text: string): Curve {
   const cached = curves.get(text);
-  if (cached) return cached;
+  if (cached) {
+    curves.delete(text);
+    curves.set(text, cached);
+    return cached;
+  }
   const easing = text.trim();
   let result: Curve;
   if (easing === "linear") {
@@ -111,12 +116,19 @@ function curve(text: string): Curve {
         range: (low, high) => {
           const a = unit(low);
           const b = unit(high);
-          const values = [
-            bezierAt(bezier, a),
-            bezierAt(bezier, b),
-            ...extrema.filter((x) => x > a && x < b).map((x) => bezierAt(bezier, x)),
-          ];
-          return { low: Math.min(...values), high: Math.max(...values) };
+          const va = bezierAt(bezier, a);
+          const vb = bezierAt(bezier, b);
+          let minVal = va < vb ? va : vb;
+          let maxVal = va > vb ? va : vb;
+          for (let i = 0; i < extrema.length; i += 1) {
+            const x = extrema[i]!;
+            if (x > a && x < b) {
+              const vx = bezierAt(bezier, x);
+              if (vx < minVal) minVal = vx;
+              if (vx > maxVal) maxVal = vx;
+            }
+          }
+          return { low: minVal, high: maxVal };
         },
         monotone: extrema.length === 0 && y1 >= 0 && y2 <= 1,
       };
@@ -136,21 +148,47 @@ function curve(text: string): Curve {
       };
       result = {
         range: (a, b) => {
-          const values = [value(a), value(b)];
-          for (const point of points) if (point.x >= unit(a) && point.x <= unit(b)) values.push(point.y);
-          return { low: Math.min(...values), high: Math.max(...values) };
+          const ua = unit(a);
+          const ub = unit(b);
+          const va = value(a);
+          const vb = value(b);
+          let minVal = va < vb ? va : vb;
+          let maxVal = va > vb ? va : vb;
+          for (let i = 0; i < points.length; i += 1) {
+            const point = points[i]!;
+            if (point.x >= ua && point.x <= ub) {
+              if (point.y < minVal) minVal = point.y;
+              if (point.y > maxVal) maxVal = point.y;
+            }
+          }
+          return { low: minVal, high: maxVal };
         },
         monotone: value(0) === 0 && value(1) === 1 && points.every((p, i) => i === 0 || p.y >= points[i - 1]!.y),
       };
     } else {
       // steps() stays in [0,1]. A linear() with explicit stops can overshoot; its
       // output values bound the entire interpolation, even without parsing its stops.
-      const values = linear?.map((point) => Number.parseFloat(point)).filter(Number.isFinite) ?? [];
-      result = { range: () => ({ low: Math.min(0, ...values), high: Math.max(1, ...values) }), monotone: false };
+      let minVal = 0;
+      let maxVal = 1;
+      if (linear) {
+        for (let i = 0; i < linear.length; i += 1) {
+          const parsed = Number.parseFloat(linear[i]!);
+          if (Number.isFinite(parsed)) {
+            if (parsed < minVal) minVal = parsed;
+            if (parsed > maxVal) maxVal = parsed;
+          }
+        }
+      }
+      const bounds = { low: minVal, high: maxVal };
+      result = { range: () => bounds, monotone: false };
     }
   }
-  // The app's finite easing palette is reused every pass; bound custom editor values too.
-  if (curves.size >= 64) curves.clear();
+  // The app's finite easing palette is reused every pass; evict oldest custom entries in LRU order.
+  while (curves.size >= MAX_CURVES) {
+    const oldest = curves.keys().next().value;
+    if (oldest === undefined) break;
+    curves.delete(oldest);
+  }
   curves.set(text, result);
   return result;
 }

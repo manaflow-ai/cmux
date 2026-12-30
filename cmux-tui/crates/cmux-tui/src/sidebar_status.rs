@@ -9,6 +9,7 @@
 //! Status words and the done-until-seen rule are [`AgentStatus`]'s: an idle
 //! agent whose tab still shows the daemon's unread marker is `done`.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::collections::HashMap;
 
 use cmux_tui_core::{AgentStatus, PaneId, SurfaceId, WorkspaceId};
@@ -116,7 +117,7 @@ impl SidebarStatus {
         }
         // Blocked first, then done, working, idle, unknown; inside a status
         // the most recent change first; ties keep tree order.
-        ranked.sort_by(|left, right| {
+        ranked.sort_by_erased(|left, right| {
             right.0.cmp(&left.0).then(right.1.cmp(&left.1)).then(left.2.cmp(&right.2))
         });
         let agents: Vec<AgentRow> = ranked.into_iter().map(|(_, _, _, row)| row).collect();

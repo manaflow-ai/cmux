@@ -11,13 +11,16 @@ public import AppKit
 @MainActor public struct MenuBarMenuBuilder {
     public let registry: ActionRegistry
     public let spec: MenuBarMenuSpec
+    public let iconCache: MenuBarIconCache?
 
     /// - Parameters:
     ///   - registry: Runs every row and gives its title and shortcut.
     ///   - spec: The rows; the default is cmux's menu.
-    public init(registry: ActionRegistry, spec: MenuBarMenuSpec = MenuBarMenuSpec()) {
+    ///   - iconCache: Optional bounded icon cache owned by the status item to avoid repeated LaunchServices IPC.
+    public init(registry: ActionRegistry, spec: MenuBarMenuSpec = MenuBarMenuSpec(), iconCache: MenuBarIconCache? = nil) {
         self.registry = registry
         self.spec = spec
+        self.iconCache = iconCache
     }
 
     /// Replaces `menu`'s rows with the rows for `state` (called as the menu opens).
@@ -61,12 +64,12 @@ public import AppKit
                 menu.addItem(row)
             case .command(let command, let title, let symbol):
                 let row = commands?.item(command, title: title) ?? NSMenuItem(title: title, action: nil, keyEquivalent: "")
-                row.image = Self.symbol(symbol, label: title)
+                row.image = self.symbolImage(symbol, label: title)
                 if case .openChat = command {} else { row.indentationLevel = 1 }
                 menu.addItem(row)
             case .sessionAction(let id, let session, let title, let symbol):
                 guard let row = registry.makeArgumentMenuItem(for: id, arguments: ["session": .string(session)], title: title) else { continue }
-                row.image = Self.symbol(symbol, label: title)
+                row.image = self.symbolImage(symbol, label: title)
                 row.keyEquivalent = ""
                 row.indentationLevel = 1
                 menu.addItem(row)
@@ -80,18 +83,18 @@ public import AppKit
             case .info(let text, let symbol, let isAvatar):
                 let row = NSMenuItem(title: text, action: nil, keyEquivalent: "")
                 row.isEnabled = false
-                row.image = isAvatar ? avatar : symbol.flatMap { Self.symbol($0, label: text) }
+                row.image = isAvatar ? avatar : symbol.flatMap { self.symbolImage($0, label: text) }
                 menu.addItem(row)
             case .action(let id, let title, let symbol):
                 guard let row = registry.makeMenuItem(for: id) else { continue }
                 if let title { row.title = title }
-                row.image = Self.symbol(symbol, label: row.title)
+                row.image = self.symbolImage(symbol, label: row.title)
                 if id == "showMainWindow", state.showsGlobalKey { showGlobalKey(on: row) }
                 menu.addItem(row)
             case .setting(let title, let key, let symbol):
                 guard let row = registry.makeMenuItem(for: "openSettings") else { continue }
                 row.title = title
-                row.image = Self.symbol(symbol, label: title)
+                row.image = self.symbolImage(symbol, label: title)
                 row.representedObject = ActionMenuPayload(id: "openSettings", target: nil, arguments: ["setting": .string(key)])
                 row.keyEquivalent = ""
                 // Its own id: Settings… keeps `cmux.action.openSettings` for accessibility clients.
@@ -132,7 +135,7 @@ public import AppKit
 
     private func fillComputerUse(_ row: NSMenuItem, app: String?, bundleID: String?, items: [MenuBarMenuSpec.Item],
                                  state: MenuBarMenuState, commands: MenuBarCommandTarget?) {
-        row.image = Self.appIcon(bundleID) ?? Self.symbol("cursorarrow.rays", label: row.title)
+        row.image = self.appIconImage(bundleID) ?? self.symbolImage("cursorarrow.rays", label: row.title)
         row.badge = app.map { NSMenuItemBadge(string: $0) }
         let submenu = NSMenu(title: row.title)
         submenu.autoenablesItems = true
@@ -141,17 +144,21 @@ public import AppKit
     }
 
     /// The driven app's icon at menu row size, nil when no app with `bundleID` is installed.
-    private static func appIcon(_ bundleID: String?) -> NSImage? {
-        guard let bundleID, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
-        let icon = NSWorkspace.shared.icon(forFile: url.path)
+    private func appIconImage(_ bundleID: String?) -> NSImage? {
+        guard let bundleID else { return nil }
         let side = NSFont.menuFont(ofSize: 0).pointSize + 3
+        if let iconCache { return iconCache.appIcon(bundleID: bundleID, side: side) }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
+        let icon = NSWorkspace.shared.icon(forFile: url.path)
         icon.size = NSSize(width: side, height: side)
         return icon
     }
 
-    private static func symbol(_ name: String, label: String) -> NSImage? {
+    private func symbolImage(_ name: String, label: String) -> NSImage? {
         // A template at the menu font's size, as the profile menu's rows (`ProfileMenuBuilder`).
-        let configuration = NSImage.SymbolConfiguration(pointSize: NSFont.menuFont(ofSize: 0).pointSize, weight: .regular, scale: .medium)
+        let pointSize = NSFont.menuFont(ofSize: 0).pointSize
+        if let iconCache { return iconCache.symbol(name: name, label: label, pointSize: pointSize) }
+        let configuration = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular, scale: .medium)
         let image = NSImage(systemSymbolName: name, accessibilityDescription: label)?.withSymbolConfiguration(configuration)
         image?.isTemplate = true
         return image

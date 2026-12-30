@@ -99,13 +99,18 @@ pub fn image_kind(bytes: &[u8]) -> Option<&'static str> {
 /// Whether `path` is a plain repository path under `wallpapers/` or
 /// `header/` with an image extension.
 pub fn is_art_path(path: &str) -> bool {
-    let plain = Path::new(path).components().all(|c| matches!(c, Component::Normal(_)))
+    if !(path.starts_with("wallpapers/") || path.starts_with("header/")) {
+        return false;
+    }
+    let Some((_, ext)) = path.rsplit_once('.') else {
+        return false;
+    };
+    if !IMAGE_EXTENSIONS.iter().any(|allowed| ext.eq_ignore_ascii_case(allowed)) {
+        return false;
+    }
+    Path::new(path).components().all(|c| matches!(c, Component::Normal(_)))
         && !path.split('/').any(|piece| piece.is_empty() || piece.starts_with('.'))
-        && !path.contains('\\');
-    let extension = path.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase());
-    plain
-        && (path.starts_with("wallpapers/") || path.starts_with("header/"))
-        && extension.is_some_and(|ext| IMAGE_EXTENSIONS.contains(&ext.as_str()))
+        && !path.contains('\\')
 }
 
 fn color(value: &Value, what: &str) -> Result<(), Error> {
@@ -371,17 +376,19 @@ pub fn read_art(dir: &Path, header: &Value) -> Result<Art, Error> {
             std::fs::File::open(&file).and_then(|mut f| f.read(&mut head))?
         };
         let kind = head.get(..read).and_then(image_kind);
-        let extension =
-            path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+        let extension = path.rsplit_once('.').map_or("", |(_, e)| e);
         let matches = match kind {
-            Some("png") => extension == "png",
-            Some("jpeg") => matches!(extension.as_str(), "jpg" | "jpeg"),
-            Some("webp") => extension == "webp",
+            Some("png") => extension.eq_ignore_ascii_case("png"),
+            Some("jpeg") => {
+                extension.eq_ignore_ascii_case("jpg") || extension.eq_ignore_ascii_case("jpeg")
+            }
+            Some("webp") => extension.eq_ignore_ascii_case("webp"),
             _ => false,
         };
         if !matches {
             return Err(refuse(format!(
-                "{path}: not a {extension} image (a theme carries PNG, JPEG or WebP)"
+                "{path}: not a {} image (a theme carries PNG, JPEG or WebP)",
+                extension.to_ascii_lowercase()
             )));
         }
     }

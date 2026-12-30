@@ -34,6 +34,18 @@ while IFS= read -r file; do
   mkdir -p "$scratch/package/Sources/CmuxNextActions/$(dirname "$file")"
   ln -s "$package/Sources/CmuxNextActions/$file" "$scratch/package/Sources/CmuxNextActions/$file"
 done < "$scratch/sources.txt"
+# What those files use of the package's other modules (JSONCoders of CmuxNextCompat, #88822), one target per module.
+python3 -I "$root/scripts/cmux-next/check-linux-export-sources.py" --modules "$package" > "$scratch/modules.txt"
+targets="" dependencies=""
+while IFS=/ read -r module file; do
+  [[ -n "$file" ]] || continue
+  if [[ "$dependencies" != *"\"$module\""* ]]; then
+    dependencies+=", \"$module\""
+    targets+="        .target(name: \"$module\", swiftSettings: settings),"$'\n'
+  fi
+  mkdir -p "$scratch/package/Sources/$module/$(dirname "$file")"
+  ln -s "$package/Sources/$module/$file" "$scratch/package/Sources/$module/$file"
+done < "$scratch/modules.txt"
 ln -s "$tool/main.swift" "$scratch/package/Sources/CmuxNextActionExports/main.swift"
 # SwiftPM takes no target path outside the package: the module map and header, linked in.
 ln -s "$catalog/include" "$scratch/package/Sources/CCmuxActionCatalogFFI"
@@ -57,9 +69,9 @@ let package = Package(
     products: [.executable(name: "cmux-next-action-exports", targets: ["CmuxNextActionExports"])],
     targets: [
         .systemLibrary(name: "CCmuxActionCatalogFFI"),
-        .target(
+$targets        .target(
             name: "CmuxNextActions",
-            dependencies: ["CCmuxActionCatalogFFI"],
+            dependencies: ["CCmuxActionCatalogFFI"$dependencies],
             swiftSettings: settings + [.define("CMUX_LINUX_EXPORT")],
             linkerSettings: [.unsafeFlags(["-L", "$catalog/lib"])]
         ),

@@ -32,56 +32,120 @@ mod service;
 mod toolbar;
 mod viewer_look;
 
+use std::borrow::Cow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{CMUX_RD_ERR_NULL, CMUX_RD_ERR_PANIC, CMUX_RD_OK, bytes_in};
 
-/// What one area answers: `None` when it has no such op.
-pub(crate) type Answer = Option<Result<Value, String>>;
+/// Borrowed raw JSON bytes for a request's `"args"` field (or `Null` when
+/// absent), avoiding intermediate `serde_json::Value` DOM allocation and double
+/// cloning on the hot FFI path.
+#[derive(Clone, Copy)]
+pub(crate) enum RawArgs<'a> {
+    Bytes(&'a [u8]),
+    Null,
+    Value(&'a Value),
+}
 
-/// Answers one request (the C entry's body, also used by tests).
-pub fn call(request: &[u8]) -> Value {
-    let request: Value = match serde_json::from_slice(request) {
-        Ok(value) => value,
-        Err(error) => return json!({"err": format!("not JSON: {error}")}),
-    };
-    let Some(op) = request.get("op").and_then(Value::as_str) else {
-        return json!({"err": "no op"});
-    };
-    let args = request.get("args").cloned().unwrap_or(Value::Null);
-    let (area, name) = op.split_once('.').unwrap_or((op, ""));
-    let answer = match area {
-        "remote" => remote::handle(name, &args),
-        "agents" => agents::handle(name, &args),
-        "service" => service::handle(name, &args),
-        "toolbar" => toolbar::handle(name, &args),
-        "buttons" => buttons::handle(name, &args),
-        "pane" => pane::handle(name, &args),
-        "pages" => pages::handle(name, &args),
-        "actions" => actions::handle(name, &args),
-        "appPane" => app_pane::handle(name, &args),
-        "card" => card::handle(name, &args),
-        "homeSharing" => home_sharing::handle(name, &args),
-        "viewerLook" => viewer_look::handle(name, &args),
-        _ => None,
-    };
-    match answer {
-        Some(Ok(value)) => json!({"ok": value}),
-        Some(Err(why)) => json!({"err": why}),
-        None => json!({"err": format!("unknown op {op}")}),
+impl<'a> RawArgs<'a> {
+    /// Materializes a `Value` only for the few dynamic-schema ops that inspect
+    /// arbitrary JSON fields.
+    pub(crate) fn to_value(self) -> Cow<'a, Value> {
+        match self {
+            Self::Bytes(bytes) => Cow::Owned(serde_json::from_slice(bytes).unwrap_or(Value::Null)),
+            Self::Null => Cow::Owned(Value::Null),
+            Self::Value(v) => Cow::Borrowed(v),
+        }
     }
 }
 
-/// Decodes `args` into `T`, or says why not.
-pub(crate) fn args<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T, String> {
-    serde_json::from_value(args.clone()).map_err(|error| format!("bad args: {error}"))
+/// What one area answers: `None` when it has no such op; `Some(Ok(bytes))` is
+/// the complete `{"ok":...}` JSON payload written directly without a `Value` DOM.
+pub(crate) type Answer = Option<Result<Vec<u8>, String>>;
+
+fn dispatch(op: &str, raw: RawArgs<'_>) -> Vec<u8> {
+    let (area, name) = op.split_once('.').unwrap_or((op, ""));
+    let answer = match area {
+        "remote" => remote::handle_raw(name, raw),
+        "agents" => agents::handle_raw(name, raw),
+        "service" => service::handle_raw(name, raw),
+        "toolbar" => toolbar::handle_raw(name, raw),
+        "buttons" => buttons::handle_raw(name, raw),
+        "pane" => pane::handle_raw(name, raw),
+        "pages" => pages::handle_raw(name, raw),
+        "actions" => actions::handle_raw(name, raw),
+        "appPane" => app_pane::handle_raw(name, raw),
+        "card" => card::handle_raw(name, raw),
+        "homeSharing" => home_sharing::handle_raw(name, raw),
+        "viewerLook" => viewer_look::handle_raw(name, raw),
+        _ => None,
+    };
+    match answer {
+        Some(Ok(bytes)) => bytes,
+        Some(Err(why)) => encode_err(&why),
+        None => encode_err(&format!("unknown op {op}")),
+    }
 }
 
-/// Encodes an answer.
-pub(crate) fn answer<T: serde::Serialize>(value: &T) -> Result<Value, String> {
-    serde_json::to_value(value).map_err(|error| error.to_string())
+fn encode_err(why: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(16 + why.len());
+    out.extend_from_slice(b"{\"err\":");
+    let _ = serde_json::to_writer(&mut out, why);
+    out.push(b'}');
+    out
+}
+
+/// Answers one request directly as UTF-8 JSON bytes (`{"ok":...}` or
+/// `{"err":...}`) with zero intermediate `serde_json::Value` DOM allocation
+/// on valid object envelopes.
+pub fn call_bytes(request: &[u8]) -> Vec<u8> {
+    if let Some(env) = crate::json_scan::scan_ui_envelope(request) {
+        let raw = env.args.map_or(RawArgs::Null, RawArgs::Bytes);
+        return dispatch(env.op, raw);
+    }
+    let request: Value = match serde_json::from_slice(request) {
+        Ok(value) => value,
+        Err(error) => return encode_err(&format!("not JSON: {error}")),
+    };
+    let Some(op) = request.get("op").and_then(Value::as_str) else {
+        return encode_err("no op");
+    };
+    let raw = match request.get("args") {
+        Some(val) => RawArgs::Value(val),
+        None => RawArgs::Null,
+    };
+    dispatch(op, raw)
+}
+
+/// Answers one request (the C entry's body, also used by tests).
+pub fn call(request: &[u8]) -> Value {
+    serde_json::from_slice(&call_bytes(request)).unwrap_or(Value::Null)
+}
+
+/// Decodes `args` into `T`, or says why not.
+pub(crate) fn args<T: serde::de::DeserializeOwned>(args: RawArgs<'_>) -> Result<T, String> {
+    match args {
+        RawArgs::Bytes(bytes) => {
+            serde_json::from_slice(bytes).map_err(|error| format!("bad args: {error}"))
+        }
+        RawArgs::Null => {
+            serde_json::from_slice(b"null").map_err(|error| format!("bad args: {error}"))
+        }
+        RawArgs::Value(val) => {
+            serde_json::from_value(val.clone()).map_err(|error| format!("bad args: {error}"))
+        }
+    }
+}
+
+/// Encodes an answer directly as `{"ok":<value>}` JSON bytes.
+pub(crate) fn answer<T: serde::Serialize>(value: &T) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(128);
+    out.extend_from_slice(b"{\"ok\":");
+    serde_json::to_writer(&mut out, value).map_err(|error| error.to_string())?;
+    out.push(b'}');
+    Ok(out)
 }
 
 /// Answers one request. On `CMUX_RD_OK`, `*out` and `*out_len` hold the
@@ -101,8 +165,7 @@ pub unsafe extern "C" fn cmux_rd_ui_call(
     }
     // SAFETY: readable for `json_len` bytes by contract.
     let Some(request) = (unsafe { bytes_in(json, json_len) }) else { return CMUX_RD_ERR_NULL };
-    let Ok(bytes) = catch_unwind(AssertUnwindSafe(|| call(request).to_string().into_bytes()))
-    else {
+    let Ok(bytes) = catch_unwind(AssertUnwindSafe(|| call_bytes(request))) else {
         return CMUX_RD_ERR_PANIC;
     };
     let mut boxed = bytes.into_boxed_slice();
@@ -128,6 +191,39 @@ pub unsafe extern "C" fn cmux_rd_ui_free(ptr: *mut u8, len: usize) {
     }
     // SAFETY: the pointer and length of a boxed slice made by `cmux_rd_ui_call`.
     drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len)) });
+}
+
+#[cfg(test)]
+pub(crate) fn handle_value(ans: Answer) -> Option<Result<Value, String>> {
+    ans.map(|res| {
+        res.map(|bytes| {
+            let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+            v.get("ok").cloned().unwrap_or(Value::Null)
+        })
+    })
+}
+
+/// Exact pre-optimization Value-DOM baseline for differential oracle & paired
+/// benchmark verification (parses full `Value`, clones `args`, dispatches via
+/// `RawArgs::Value` which runs `from_value(args.clone())`, converts response
+/// through `Value` DOM, and serializes via `Value::to_string`).
+#[cfg(test)]
+pub(crate) fn call_value_dom_baseline(request: &[u8]) -> Vec<u8> {
+    let request: Value = match serde_json::from_slice(request) {
+        Ok(value) => value,
+        Err(error) => {
+            return serde_json::json!({"err": format!("not JSON: {error}")})
+                .to_string()
+                .into_bytes();
+        }
+    };
+    let Some(op) = request.get("op").and_then(Value::as_str) else {
+        return serde_json::json!({"err": "no op"}).to_string().into_bytes();
+    };
+    let args = request.get("args").cloned().unwrap_or(Value::Null);
+    let raw_bytes = dispatch(op, RawArgs::Value(&args));
+    let val: Value = serde_json::from_slice(&raw_bytes).unwrap_or(Value::Null);
+    val.to_string().into_bytes()
 }
 
 #[cfg(test)]

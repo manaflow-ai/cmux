@@ -1,4 +1,4 @@
-public import Foundation
+public import Foundation; public import CmuxNextBrowserCore
 import WebKit
 
 /// Navigation commands that name the navigation they start, and the raw

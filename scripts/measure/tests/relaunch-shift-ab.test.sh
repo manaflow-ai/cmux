@@ -67,6 +67,11 @@ if ab_make_tree "$repo" "$tmp/conflict" "$base" lane/clash lane/other >/dev/null
 beats="$(AB_HEARTBEAT_S=1 ab_heartbeat "slow" bash -c 'sleep 2.5; exit 3' 2>&1)" && fail "heartbeat lost the command's status"
 grep -q "slow: still running" < <(printf '%s\n' "$beats") || fail "no heartbeat while the command ran: $beats"
 AB_HEARTBEAT_S=1 ab_heartbeat "fast" true || fail "heartbeat failed a passing command"
+# Ending the heartbeat never runs the caller's EXIT trap: with a TERM right after the start it did in about 1 of 17.
+for ((i = 0; i < 200; i++)); do
+  ab_heartbeat "fast" true
+  [[ -d "$tmp" ]] || fail "the heartbeat's end removed the caller's folder (try $((i + 1)))"
+done
 
 # The branch fetches are bounded to a window before BEFORE's commit date (a shallow fleet source fetched whole history).
 since="$(cd "$repo" && AB_SINCE_DAYS=7 ab_since "$base")" || fail "ab_since failed"

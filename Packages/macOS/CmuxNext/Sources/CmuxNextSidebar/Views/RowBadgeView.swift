@@ -19,12 +19,32 @@ import QuartzCore
 final class RowBadgeView: NSView {
     enum Look: Equatable { case corner, plain, pair, stack }
 
+    private struct GlyphLayoutKey: Equatable {
+        let isDot: Bool
+        let isSpinner: Bool
+    }
+
+    private struct LayoutKey: Equatable {
+        let height: CGFloat
+        let look: Look
+        let cellSide: CGFloat
+        let step: CGFloat
+        let markSide: CGFloat
+        let spinnerSide: CGFloat
+        let statusDotSize: CGFloat
+        let glyphs: [GlyphLayoutKey]
+    }
+
     private var glyphs: [StatusIndicatorView] = []
     private var rings: [CALayer] = []
     private var chips: [CALayer] = []
     private(set) var states: [StatusIndicatorState] = []
     private(set) var look = Look.corner
     private(set) var unreadOverlay: StatusIndicatorUnreadOverlay = .none
+    private var appliedLayoutKey: LayoutKey?
+    var onConfigureWrite: (@MainActor () -> Void)?
+    var onColorWrite: (@MainActor () -> Void)?
+    var onLayoutPass: (@MainActor () -> Void)?
     /// The glyph's side: the static glyphs' 10 pt box, so their 1x pixel art draws as drawn.
     static let glyphSide: CGFloat = 10
     /// Every mark but a dot (the spinner, the red warning, the yellow needs-you marks) draws in one
@@ -66,11 +86,19 @@ final class RowBadgeView: NSView {
     var step: CGFloat { look == .pair ? cellSide : cellSide - cellPad }
     /// The row's backdrop (its fill over the sidebar's background): the color the rings cut with.
     var ringColor: CGColor = NSColor.clear.cgColor {
-        didSet { rings.forEach { $0.backgroundColor = ringColor } }
+        didSet {
+            guard ringColor != oldValue else { return }
+            rings.forEach { $0.backgroundColor = ringColor }
+            onColorWrite?()
+        }
     }
     /// The stack chips' tone.
     var chipColor: CGColor = NSColor.clear.cgColor {
-        didSet { chips.forEach { $0.backgroundColor = chipColor } }
+        didSet {
+            guard chipColor != oldValue else { return }
+            chips.forEach { $0.backgroundColor = chipColor }
+            onColorWrite?()
+        }
     }
 
     /// What the badges say to VoiceOver (`WorkspaceRowView.badgeSummary`), as of the last configure: the words are
@@ -110,7 +138,7 @@ final class RowBadgeView: NSView {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     /// The ring and chip layers behind item `index` (test hook).
     func backdrops(at index: Int) -> [CALayer] { [rings[index], chips[index]] }
@@ -127,7 +155,7 @@ final class RowBadgeView: NSView {
     ///   each done glyph plays its one-shot settle (``StatusIndicatorView/settle()``).
     func configure(_ states: [StatusIndicatorState], look: Look,
                    unreadOverlay: StatusIndicatorUnreadOverlay = .none, settles: Bool = false) {
-        guard states != self.states || look != self.look || unreadOverlay != self.unreadOverlay else { return }
+        guard states != self.states || look != self.look || unreadOverlay != self.unreadOverlay || settles else { return }
         (self.states, self.look, self.unreadOverlay) = (states, look, unreadOverlay)
         while glyphs.count < states.count {
             let ring = CALayer(), chip = CALayer()
@@ -148,49 +176,73 @@ final class RowBadgeView: NSView {
             // A spinner is bare on the row's own background (Leo: "the spinner should NOT have a
             // background"); its cell keeps its size, so nothing moves when the work ends.
             let bare = shown && Self.isSpinner(states[index])
-            rings[index].isHidden = !shown || look == .plain || look == .pair || bare
-            chips[index].isHidden = !shown || look != .stack || bare
+            let ringHidden = !shown || look == .plain || look == .pair || bare
+            if rings[index].isHidden != ringHidden { rings[index].isHidden = ringHidden }
+            let chipHidden = !shown || look != .stack || bare
+            if chips[index].isHidden != chipHidden { chips[index].isHidden = chipHidden }
             glyph.configure(shown ? states[index] : .idle)
-            glyph.unreadOverlay = shown && Self.isSpinner(states[index]) ? unreadOverlay : .none
+            let nextOverlay: StatusIndicatorUnreadOverlay = shown && Self.isSpinner(states[index]) ? unreadOverlay : .none
+            if glyph.unreadOverlay != nextOverlay { glyph.unreadOverlay = nextOverlay }
             if settles, shown, states[index] == .success { glyph.settle() }
         }
-        isHidden = states.isEmpty
+        appliedLayoutKey = nil
+        if isHidden != states.isEmpty { isHidden = states.isEmpty }
+        onConfigureWrite?()
         needsLayout = true
     }
 
     override func layout() {
         super.layout()
+        let markSide = Self.markSide
+        let spinnerSide = Self.spinnerSide
+        let statusDotSize = SidebarStyle.statusDotSize
+        let glyphKeys = glyphs.map { GlyphLayoutKey(isDot: Self.isDot($0), isSpinner: Self.isSpinner($0.state)) }
+        let key = LayoutKey(
+            height: bounds.height,
+            look: look,
+            cellSide: cellSide,
+            step: step,
+            markSide: markSide,
+            spinnerSide: spinnerSide,
+            statusDotSize: statusDotSize,
+            glyphs: glyphKeys
+        )
+        if appliedLayoutKey == key { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let ring = Self.ringWidth
         func disc(_ layer: CALayer, around center: CGPoint, side: CGFloat, z: CGFloat) {
-            layer.frame = CGRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side)
-            layer.cornerRadius = side / 2
-            layer.zPosition = z
+            let frame = CGRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side)
+            if layer.frame != frame { layer.frame = frame }
+            if layer.cornerRadius != side / 2 { layer.cornerRadius = side / 2 }
+            if layer.zPosition != z { layer.zPosition = z }
         }
         for index in glyphs.indices {
             // Whole points: the cell, so the glyph inside it, sits on the pixel grid.
             let cell = CGRect(x: CGFloat(index) * step, y: ((bounds.height - cellSide) / 2).rounded(), width: cellSide, height: cellSide)
-            let side = Self.isDot(glyphs[index]) ? Self.glyphSide
-                : Self.isSpinner(glyphs[index].state) ? Self.spinnerSide : Self.markSide
+            let glyphKey = glyphKeys[index]
+            let side = glyphKey.isDot ? Self.glyphSide
+                : glyphKey.isSpinner ? spinnerSide : markSide
             let center = CGPoint(x: cell.midX, y: cell.midY)
-            let glyph = CGRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side)
+            let glyphFrame = CGRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side)
             // Earlier items stack in front: each cell covers the one after it.
             let z = CGFloat(glyphs.count - index) * 3
             if look == .plain || look == .pair {
                 // No disc: bare glyph(s) alone.
             } else if look == .corner {
-                let mark = Self.isDot(glyphs[index]) ? SidebarStyle.statusDotSize : side
+                let mark = glyphKey.isDot ? statusDotSize : side
                 disc(rings[index], around: center, side: mark + 2 * ring, z: z - 2)
             } else {
                 disc(rings[index], around: center, side: cellSide, z: z - 2)
                 disc(chips[index], around: center, side: cellSide - 2 * ring, z: z - 1)
             }
             // Every dot (blue unread, yellow needs you) paints the one status dot diameter in its box.
-            glyphs[index].dotDiameter = SidebarStyle.statusDotSize
-            glyphs[index].frame = glyph
-            glyphs[index].layer?.zPosition = z
+            if glyphs[index].dotDiameter != statusDotSize { glyphs[index].dotDiameter = statusDotSize }
+            if glyphs[index].frame != glyphFrame { glyphs[index].frame = glyphFrame }
+            if glyphs[index].layer?.zPosition != z { glyphs[index].layer?.zPosition = z }
         }
+        appliedLayoutKey = key
+        onLayoutPass?()
     }
 }

@@ -103,6 +103,8 @@ export function BrowserSignIn({
  * the React Compiler compiles the gate (it skips a component holding `try`/`finally`). */
 async function runSignInStep(
   work: () => Promise<void>,
+  isCurrent: () => boolean,
+  onSettled: () => void,
   setBusy: (busy: boolean) => void,
   setError: (error: string | undefined) => void,
   onFailure?: () => void,
@@ -112,11 +114,13 @@ async function runSignInStep(
   try {
     await work();
   } catch (failure) {
+    if (!isCurrent()) return;
     onFailure?.();
     const why = (failure as { reason?: unknown } | null)?.reason;
     setError(typeof why === "string" ? why : "signin.failed");
   } finally {
-    setBusy(false);
+    onSettled();
+    if (isCurrent()) setBusy(false);
   }
 }
 
@@ -124,51 +128,80 @@ async function runSignInStep(
 export function BrowserSignInGate() {
   const reason = useSyncExternalStore(subscribeBrowserSignIn, browserSignInNeeded, () => undefined);
   const flow = useRef<BrowserSignInFlow | undefined>(undefined);
+  const mounted = useRef(true);
+  const submitting = useRef(false);
+  const attempt = useRef(0);
   const [step, setStep] = useState<BrowserSignInStep>("email");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      submitting.current = false;
+      attempt.current += 1;
       flow.current?.close();
       flow.current = undefined;
-    },
-    [],
-  );
+    };
+  }, []);
   useEffect(() => {
     if (reason !== undefined) return;
-    // Signed in: the next sign-in (after a sign-out or revocation) starts over.
+    // Signed in: abort any in-flight attempt so the next sign-in (after a sign-out or revocation) starts over cleanly.
+    attempt.current += 1;
+    submitting.current = false;
+    flow.current?.close();
+    flow.current = undefined;
+    setBusy(false);
     setStep("email");
     setCode("");
     setError(undefined);
   }, [reason]);
   if (reason === undefined) return null;
   const resetAttempt = () => {
+    attempt.current += 1;
+    submitting.current = false;
     flow.current?.close();
     flow.current = undefined;
+    setBusy(false);
     setStep("email");
     setCode("");
   };
-  const onSubmit = () =>
+  const onSubmit = () => {
+    if (submitting.current || busy) return;
+    submitting.current = true;
+    const id = ++attempt.current;
+    const isCurrent = () => mounted.current && attempt.current === id;
     void runSignInStep(
       async () => {
         if (step === "email") {
           flow.current?.close();
-          flow.current = openBrowserSignIn();
-          await flow.current.start(email);
+          const opened = openBrowserSignIn();
+          flow.current = opened;
+          await opened.start(email);
+          if (!isCurrent()) {
+            opened.close();
+            if (flow.current === opened) flow.current = undefined;
+            return;
+          }
           setStep("code");
         } else {
           const current = flow.current ?? openBrowserSignIn();
           flow.current = current;
           await current.complete(code);
-          flow.current = undefined;
+          if (isCurrent() && flow.current === current) flow.current = undefined;
         }
+      },
+      isCurrent,
+      () => {
+        if (attempt.current === id) submitting.current = false;
       },
       setBusy,
       setError,
       step === "code" ? resetAttempt : undefined,
     );
+  };
   return (
     <BrowserSignIn
       reason={reason}

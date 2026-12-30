@@ -23,7 +23,7 @@ struct AgentPanePostedClickTests {
         // CGEvent locations are top-left based; NSEvent flips them with the main display's height.
         let point = CGPoint(x: frame.midX, y: CGDisplayBounds(CGMainDisplayID()).height - frame.midY)
         let cgEvent = try #require(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point,
-                                           mouseButton: .left))
+                                           mouseButton: .left)?.withoutHeldKeys())
         cgEvent.setIntegerValueField(.eventSourceUnixProcessID, value: source)
         return try #require(NSEvent(cgEvent: cgEvent))
     }
@@ -130,7 +130,7 @@ struct AgentPanePostedClickTests {
         chromiumView.frame = childWindow.contentView?.bounds ?? .zero
 
         #expect(!childWindow.isKeyWindow)
-        let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true))
+        let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true)?.withoutHeldKeys())
         event.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
         let keyDown = try #require(NSEvent(cgEvent: event))
         let gestures = view.model.transport.gestures
@@ -141,7 +141,7 @@ struct AgentPanePostedClickTests {
         #expect(gestures.questionReturnWitness == nil)
 
         // A second physical Return exercises the isolated question proof independently.
-        let questionEvent = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true))
+        let questionEvent = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true)?.withoutHeldKeys())
         questionEvent.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
         let questionKeyDown = try #require(NSEvent(cgEvent: questionEvent))
         view.judge(questionKeyDown, eventWindow: childWindow)
@@ -224,7 +224,7 @@ struct AgentPanePostedClickTests {
         outgoing.judge(try Self.click(in: shown, source: 0), eventWindow: shown)
         #expect(outgoing.model.transport.gestures.consume(), "the shown page's own click did not count")
 
-        let key = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true))
+        let key = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true)?.withoutHeldKeys())
         key.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
         let returnKey = try #require(NSEvent(cgEvent: key))
         incoming.judge(returnKey, eventWindow: shown)

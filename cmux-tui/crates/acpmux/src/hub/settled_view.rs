@@ -24,7 +24,7 @@ use super::*;
 /// The settled view's file, beside the chat's log.
 pub(crate) const FILE: &str = "settled-view.json";
 /// Its layout; a view of another one is not read.
-pub(crate) const SCHEMA: u64 = 1;
+pub(crate) const SCHEMA: u64 = 2;
 /// The most records a view holds: the pane's open page (`direct.ts` `sendAttach`).
 pub(crate) const MAX_RECORDS: usize = 1000;
 

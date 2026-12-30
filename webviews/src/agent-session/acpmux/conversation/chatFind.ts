@@ -89,6 +89,22 @@ export const FIND_HIDE_EVENT = "acpmux-find-hide";
 /// which the transcript draws in the group of waiting messages (pendingMessages.ts).
 const SEARCHED_KINDS = new Set(["user", "assistant", "queuedMessage"]);
 
+function joinNonEmpty2(a: string | false | undefined, b: string | false | undefined): string {
+  if (a && b) return `${a}\n${b}`;
+  return a || b || "";
+}
+
+function joinNonEmpty3(
+  a: string | false | undefined,
+  b: string | false | undefined,
+  c: string | false | undefined,
+): string {
+  let out = a || "";
+  if (b) out = out ? `${out}\n${b}` : b;
+  if (c) out = out ? `${out}\n${c}` : c;
+  return out;
+}
+
 /** What a tool call or thought draws: a thought's text, or a call's command (else its title) and
  * output. Group and run summaries are not counted, so they are not highlighted (`data-find-skip`). */
 /// An MCP call draws its pretty request and response (McpCallRows.tsx); other output draws
@@ -103,7 +119,7 @@ function drawnText(item: AcpmuxActivity): string {
   if (dispatch) return dispatchText(dispatch);
   const message = !tool.command && !acpmuxMcpSends(tool) ? agentMessage(tool) : undefined;
   // Its text draws as Markdown (AgentMessageBody.tsx), so Find reads its words, not its marks.
-  if (message) return [message.to, message.text && plainText(message.text)].filter(Boolean).join("\n");
+  if (message) return joinNonEmpty2(message.to, message.text ? plainText(message.text) : undefined);
   const call = mcpCall(tool);
   // A finished call's envelope images show in its strip, not its text (toolImages.ts).
   const strip = stripsEnvelopeImages(tool);
@@ -121,15 +137,16 @@ function drawnText(item: AcpmuxActivity): string {
     // shape, and a hook's refusal, as the pretty request.
     const source = argsSource(tool);
     const fields = failure?.kind === "hook" || drawnAsCard(item, call) ? undefined : inputFields(call.args, source);
-    return [fields ? fieldsText(fields, plainText) : requestText(call.args, source), text].filter(Boolean).join("\n");
+    return joinNonEmpty2(fields ? fieldsText(fields, plainText) : requestText(call.args, source), text);
   }
   // A subagent's card draws its report, then its prompt (AgentCallCard.tsx); its line is a summary.
   const agent = agentCall(tool);
-  if (agent)
-    return [agent.report, agent.prompt]
-      .filter(Boolean)
-      .map((text) => plainText(text!))
-      .join("\n");
+  if (agent) {
+    return joinNonEmpty2(
+      agent.report ? plainText(agent.report) : undefined,
+      agent.prompt ? plainText(agent.prompt) : undefined,
+    );
+  }
   const shell = tool.kind === "execute" && Boolean(tool.command);
   // A shell draws its output without Claude Code's leading "Exit code N" line (toolFailure.ts), which
   // its Shell block says once, at its end. Other output reads as ToolRow draws it: out of its envelope,
@@ -142,7 +159,7 @@ function drawnText(item: AcpmuxActivity): string {
   // A finished read or file search draws its card: a read's lines, a search's files and matching
   // lines, never its input fields (FileResultCard.tsx).
   const card = shell || rowFailed(tool) ? undefined : fileCard(tool, result?.text);
-  if (card) return [tool.title, fileCardText(card)].filter(Boolean).join("\n");
+  if (card) return joinNonEmpty2(tool.title, fileCardText(card));
   const output = shell
     ? shellOutput(tool)
     : !result
@@ -157,13 +174,11 @@ function drawnText(item: AcpmuxActivity): string {
       ? inputFields(tool.inputSummary)
       : undefined;
   // The command as its rows draw it, without a leading `cd <folder> &&` (commandFolder).
-  return [
+  return joinNonEmpty3(
     (tool.command && commandFolder(tool.command).rest) || tool.title,
-    fields && fieldsText(fields, plainText),
+    fields ? fieldsText(fields, plainText) : undefined,
     output,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  );
 }
 
 /** An MCP call a card draws instead of the MCP row (toolGroups.ts): a sub-session, a sent or
@@ -172,21 +187,27 @@ const drawnAsCard = (item: AcpmuxActivity, call: McpCall) =>
   Boolean(acpmuxMcpSends(item.tool!) || agentMessage(item.tool!) || subsessionCall(item.tool!, call));
 
 /** A dispatch card's words, as DispatchCard.tsx draws them opened. */
-const dispatchText = (call: DispatchCall) =>
-  [
-    call.title ?? call.briefId,
-    call.text,
-    call.summary !== call.text && call.summary,
-    call.from,
-    dispatchDestination(call),
-    call.stopCondition,
-    call.briefId,
-  ]
-    .filter(Boolean)
-    .join("\n");
+function dispatchText(call: DispatchCall): string {
+  let out = call.title ?? call.briefId ?? "";
+  if (call.text) out = out ? `${out}\n${call.text}` : call.text;
+  if (call.summary && call.summary !== call.text) out = out ? `${out}\n${call.summary}` : call.summary;
+  if (call.from) out = out ? `${out}\n${call.from}` : call.from;
+  const dest = dispatchDestination(call);
+  if (dest) out = out ? `${out}\n${dest}` : dest;
+  if (call.stopCondition) out = out ? `${out}\n${call.stopCondition}` : call.stopCondition;
+  if (call.briefId) out = out ? `${out}\n${call.briefId}` : call.briefId;
+  return out;
+}
 
 /** A call's edits' new text, which draws in @pierre/diffs' shadow root, past the page's highlights. */
-const diffText = (item: AcpmuxActivity) => (item.tool?.diffs ?? []).map((diff) => diff.newText).join("\n");
+function diffText(item: AcpmuxActivity): string {
+  const diffs = item.tool?.diffs;
+  if (!diffs || diffs.length === 0) return "";
+  if (diffs.length === 1) return diffs[0]!.newText;
+  let out = diffs[0]!.newText;
+  for (let i = 1; i < diffs.length; i += 1) out += `\n${diffs[i]!.newText}`;
+  return out;
+}
 
 /** What Find reads of one tool call or thought. */
 export const activityText = (item: AcpmuxActivity) => `${drawnText(item)}\n${diffText(item)}`;
@@ -228,8 +249,13 @@ function rowText(row: AcpmuxRow, look: PromptLook): string | undefined {
   if (row.kind === "user" && row.text && row.from !== "chief" && !chiefEnvelope(row.text))
     return sentPromptFindText(row.text);
   if (SEARCHED_KINDS.has(row.kind)) return row.text;
-  if (!row.items?.length) return undefined;
-  return [...row.items.map(drawnText), ...row.items.map(diffText)].join("\n");
+  const items = row.items;
+  if (!items || items.length === 0) return undefined;
+  if (items.length === 1) return `${drawnText(items[0]!)}\n${diffText(items[0]!)}`;
+  let out = drawnText(items[0]!);
+  for (let i = 1; i < items.length; i += 1) out += `\n${drawnText(items[i]!)}`;
+  for (let i = 0; i < items.length; i += 1) out += `\n${diffText(items[i]!)}`;
+  return out;
 }
 
 // Rows are immutable snapshots. Keep the assembled, case-folded search text by row identity so
@@ -572,6 +598,45 @@ export function reconcileMatchIndex(
   return initialMatchIndex(matches, fallbackAnchorRowIndex);
 }
 
+function createChatFindCaches() {
+  let matchesCache: FindMatchesCache | undefined;
+  let settledMatch: { needle: string; epoch: number; match: FindMatch } | undefined;
+  return {
+    find(drawn: readonly AcpmuxRow[], query: string, attachmentView: Parameters<typeof findMatchesIncremental>[3]) {
+      const result = findMatchesIncremental(drawn, query, matchesCache, attachmentView);
+      matchesCache = result.cache;
+      return result.matches;
+    },
+    resolveCurrent(
+      open: boolean,
+      matches: readonly FindMatch[],
+      drawn: readonly AcpmuxRow[],
+      anchor: FindViewportAnchor | null,
+      shownRows: readonly AcpmuxRow[] | undefined,
+      stepped: { needle: string; epoch: number; match: FindMatch } | null,
+      settledNeedle: string,
+      epoch: number,
+    ): number {
+      if (!open || matches.length === 0) {
+        settledMatch = undefined;
+        return 0;
+      }
+      const preferred =
+        stepped && stepped.needle === settledNeedle && stepped.epoch === epoch
+          ? stepped.match
+          : settledMatch && settledMatch.needle === settledNeedle && settledMatch.epoch === epoch
+            ? settledMatch.match
+            : undefined;
+      const index = preferred
+        ? reconcileMatchIndex(matches, preferred, resolveAnchorRowIndex(drawn, anchor, shownRows))
+        : initialMatchIndex(matches, resolveAnchorRowIndex(drawn, anchor, shownRows));
+      const chosen = matches[index];
+      settledMatch = chosen ? { needle: settledNeedle, epoch, match: chosen } : undefined;
+      return index;
+    },
+  };
+}
+
 /** The find state of a transcript of `rows`. */
 export function useChatFind(rows: readonly AcpmuxRow[], options?: UseChatFindOptions): ChatFind {
   const [open, setOpen] = useState(false);
@@ -580,8 +645,7 @@ export function useChatFind(rows: readonly AcpmuxRow[], options?: UseChatFindOpt
   const [anchor, setAnchor] = useState<FindViewportAnchor | null>(null);
   const [epoch, setEpoch] = useState(0);
   const [stepped, setStepped] = useState<{ needle: string; epoch: number; match: FindMatch } | null>(null);
-  const matchesCache = useRef<FindMatchesCache | undefined>(undefined);
-  const settledMatchRef = useRef<{ needle: string; epoch: number; match: FindMatch } | undefined>(undefined);
+  const [findCaches] = useState(createChatFindCaches);
   const openRef = useRef(open);
   const queryRef = useRef(query);
   const readAnchorRef = useRef(options?.readAnchor);
@@ -634,31 +698,13 @@ export function useChatFind(rows: readonly AcpmuxRow[], options?: UseChatFindOpt
     // While Find is open the pane draws every output update (ChatFindScope.tsx); a running
     // command's output from before it opened is in liveToolOutput.ts, not `rows`.
     const drawn = rowsDrawnNow(rows);
-    const result = findMatchesIncremental(drawn, deferredQuery, matchesCache.current, attachmentView);
-    matchesCache.current = result.cache;
-    return { rows: drawn, matches: result.matches };
-  }, [open, rows, deferredQuery, attachmentView]);
+    return { rows: drawn, matches: findCaches.find(drawn, deferredQuery, attachmentView) };
+  }, [open, rows, deferredQuery, attachmentView, findCaches]);
   const matches = searchState.matches;
-  const current = useMemo(() => {
-    if (!open || matches.length === 0) {
-      settledMatchRef.current = undefined;
-      return 0;
-    }
-    const preferred =
-      stepped && stepped.needle === settledNeedle && stepped.epoch === epoch
-        ? stepped.match
-        : settledMatchRef.current &&
-            settledMatchRef.current.needle === settledNeedle &&
-            settledMatchRef.current.epoch === epoch
-          ? settledMatchRef.current.match
-          : undefined;
-    const index = preferred
-      ? reconcileMatchIndex(matches, preferred, resolveAnchorRowIndex(searchState.rows, anchor, shownRows))
-      : initialMatchIndex(matches, resolveAnchorRowIndex(searchState.rows, anchor, shownRows));
-    const chosen = matches[index];
-    settledMatchRef.current = chosen ? { needle: settledNeedle, epoch, match: chosen } : undefined;
-    return index;
-  }, [open, matches, searchState.rows, anchor, shownRows, stepped, settledNeedle, epoch]);
+  const current = useMemo(
+    () => findCaches.resolveCurrent(open, matches, searchState.rows, anchor, shownRows, stepped, settledNeedle, epoch),
+    [findCaches, open, matches, searchState.rows, anchor, shownRows, stepped, settledNeedle, epoch],
+  );
   const count = matches.length;
   // Where focus was when the bar opened, so closing it puts the reader back there.
   const opener = useRef<HTMLElement | null>(null);
@@ -801,11 +847,14 @@ export const revealsItem = (reveal: FindRevealTarget, item: AcpmuxActivity): boo
 export function useFindReveal(items: readonly AcpmuxActivity[], open: () => void) {
   const reveal = useContext(FindReveal);
   const hit = Boolean(reveal && items.some((item) => revealsItem(reveal, item)));
+  const openRef = useRef(open);
+  useLayoutEffect(() => {
+    openRef.current = open;
+  }, [open]);
   useLayoutEffect(() => {
     if (!hit) return;
-    open();
+    openRef.current();
     reveal?.repaint();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new match opens, not a new callback
   }, [hit, reveal]);
 }
 

@@ -9,6 +9,7 @@ struct CountingStore {
     refuse: &'static [&'static str],
 }
 
+impl crate::store::StoreOps for CountingStore {}
 impl Store for CountingStore {
     fn list(&self) -> anyhow::Result<Vec<SessionMeta>> {
         self.inner.list()
@@ -52,6 +53,7 @@ struct HeldRead {
     hold: Hold,
 }
 
+impl crate::store::StoreOps for HeldRead {}
 impl Store for HeldRead {
     fn list(&self) -> anyhow::Result<Vec<SessionMeta>> {
         self.inner.list()
@@ -269,6 +271,7 @@ struct AbortOrderStore {
     moving_at_abort: Arc<StdMutex<Option<bool>>>,
 }
 
+impl crate::store::StoreOps for AbortOrderStore {}
 impl Store for AbortOrderStore {
     fn list(&self) -> anyhow::Result<Vec<SessionMeta>> {
         self.inner.list()

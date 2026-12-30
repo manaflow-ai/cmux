@@ -13,6 +13,7 @@
 //! `cloud journey jr-<tag>`, any other name, and a tag that does not read as a time are never picked.
 
 use cmux_cloud_wire::{CloudMachine, CloudMachineStatus};
+use cmux_tui_core::sort::SliceSortErased as _;
 
 /// Well past the longest job that runs a journey (the TypeScript journey's `STALE_JOURNEY_MS`), so a
 /// journey that is still running never loses its machine.
@@ -73,7 +74,7 @@ pub(super) fn stale(machines: &[CloudMachine], now_ms: i64) -> Vec<&CloudMachine
             Some((m, started))
         })
         .collect();
-    out.sort_by_key(|(_, started)| *started);
+    out.sort_by_key_erased(|(_, started)| *started);
     out.into_iter().take(MAX_PER_RUN).map(|(m, _)| m).collect()
 }
 

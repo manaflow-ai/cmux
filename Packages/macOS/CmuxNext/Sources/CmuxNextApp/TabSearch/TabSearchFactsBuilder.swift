@@ -40,9 +40,7 @@ enum TabSearchFactsBuilder {
         }
         var resolver = resolver
         var result: [String: String] = [:]
-        for workspace in workspaces {
-            collectWorkspaceTitles(workspace, resolver: &resolver, into: &result)
-        }
+        for workspace in workspaces { collectWorkspaceTitles(workspace, resolver: &resolver, into: &result) }
         return result
     }
 
@@ -53,12 +51,17 @@ enum TabSearchFactsBuilder {
     }
 
     private static func collectWorkspaceTitles(_ workspace: WorkspaceModel, resolver: inout TabTitleResolver, into result: inout [String: String]) {
-        resolver.workspaceName = AgentChatTabTitle.workspaceName(workspace)
+        var cachedName: String??
+        resolver.workspaceName = nil
+        resolver.resolveWorkspaceName = {
+            if let cachedName { return cachedName }
+            let name = AgentChatTabTitle.workspaceName(workspace)
+            cachedName = .some(name)
+            return name
+        }
         for screen in workspace.screens {
             for pane in screen.panes {
-                for tab in pane.tabs where tab.agentSession != nil {
-                    result[tab.id] = resolver.title(tab)
-                }
+                for tab in pane.tabs where tab.agentSession != nil { result[tab.id] = resolver.title(tab) }
             }
         }
     }
@@ -94,12 +97,7 @@ enum TabSearchFactsBuilder {
             let title = item.tabs.count > 1 ? MiscHandlerStrings.tabsClosed(item.tabs.count)
                 : DaemonClosedItem.realText(item.name) ?? DaemonClosedItem.realText(tab?.name)
                     ?? DaemonClosedItem.realText(tab?.url) ?? tab?.cwd ?? ""
-            return ControlClosedTab(
-                id: DaemonClosedHistory.historyID(item.id), kind: tab?.kind == "browser" ? "browser" : "terminal",
-                title: title, url: DaemonClosedItem.realText(tab?.url), cwd: tab?.cwd,
-                workspaceTitle: workspaceTitle,
-                machine: local ? nil : services.machines.machineName(daemon.machineID) ?? daemon.machineID,
-                closedAt: Date(timeIntervalSince1970: Double(item.closedAtMs) / 1000), isAvailable: daemon.connection != nil)
+            return ControlClosedTab(id: DaemonClosedHistory.historyID(item.id), kind: tab?.kind == "browser" ? "browser" : "terminal", title: title, url: DaemonClosedItem.realText(tab?.url), cwd: tab?.cwd, workspaceTitle: workspaceTitle, machine: local ? nil : services.machines.machineName(daemon.machineID) ?? daemon.machineID, closedAt: Date(timeIntervalSince1970: Double(item.closedAtMs) / 1000), isAvailable: daemon.connection != nil)
         }
     }
 

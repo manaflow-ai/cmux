@@ -50,7 +50,29 @@ def responsible_for(pid: int) -> int | None:
     return got if got > 0 else None
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _ps_is_system() -> bool:
+    ps_bin = shutil.which("ps")
+    return ps_bin in ("/bin/ps", "/usr/bin/ps")
+
+
+def _proc_command_of(pid: int, proc: str = "/proc") -> str:
+    try:
+        fd = os.open(f"{proc}/{pid}/comm", os.O_RDONLY)
+        try:
+            raw = os.read(fd, 1024)
+        finally:
+            os.close(fd)
+        return os.path.basename(raw.decode("utf-8", "replace").strip())
+    except OSError:
+        return ""
+
+
 def command_of(pid: int) -> str:
+    if sys.platform == "linux" and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        return _proc_command_of(pid)
     done = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True, timeout=10)
     return os.path.basename(done.stdout.strip())
 
@@ -82,10 +104,37 @@ LOG_FILE_MAX = 20 * 1024 * 1024
 LOG_TOTAL_MAX = 120 * 1024 * 1024
 
 
+def _proc_process_rows(pids, proc: str = "/proc") -> dict[int, str]:
+    rows: dict[int, str] = {}
+    for pid in pids:
+        try:
+            fd = os.open(f"{proc}/{pid}/stat", os.O_RDONLY)
+            try:
+                raw = os.read(fd, 4096)
+            finally:
+                os.close(fd)
+        except OSError:
+            continue
+        lparen = raw.find(b"(")
+        rparen = raw.rfind(b")")
+        if lparen < 0 or rparen <= lparen:
+            continue
+        fields = raw[rparen + 2:].split()
+        if len(fields) < 3:
+            continue
+        comm = os.path.basename(raw[lparen + 1:rparen].decode("utf-8", "replace"))
+        ppid = fields[1].decode("ascii", "replace")
+        pgid = fields[2].decode("ascii", "replace")
+        rows[int(pid)] = f"{ppid} {pgid} {comm}"
+    return rows
+
+
 def process_rows(pids) -> dict[int, str]:
     """pid -> "ppid pgid command" of each of PIDS still running (one ps call)."""
     if not pids:
         return {}
+    if sys.platform == "linux" and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        return _proc_process_rows(pids)
     done = subprocess.run(["ps", "-o", "pid=,ppid=,pgid=,comm=", "-p", ",".join(map(str, pids))],
                           capture_output=True, text=True, timeout=10)
     rows = {}
@@ -254,14 +303,29 @@ def round_(self, path: str, state: str, update_bundle, staged=None) -> dict:
 
 def keep_logs(root: Path, dest: Path) -> int:
     """Copies of the round home's log files (acpmux's daemon and host logs among them) into DEST; how many."""
-    kept = total = 0
-    for path in sorted(root.rglob("*")):
+    candidates: list[tuple[Path, int]] = []
+    stack = [os.fspath(root)]
+    while stack:
+        cur = stack.pop()
         try:
-            if not path.is_file() or path.is_symlink() or ".log" not in path.name:
-                continue
-            size = path.stat().st_size
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                            continue
+                        if ".log" not in name or not entry.is_file(follow_symlinks=False):
+                            continue
+                        size = entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+                    candidates.append((Path(entry.path), size))
         except OSError:
             continue
+    candidates.sort(key=lambda item: item[0])
+    kept = total = 0
+    for path, size in candidates:
         if size > LOG_FILE_MAX or total + size > LOG_TOTAL_MAX:
             continue
         target = dest / path.relative_to(root)

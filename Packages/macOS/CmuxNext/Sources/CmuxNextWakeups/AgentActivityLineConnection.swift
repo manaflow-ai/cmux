@@ -1,7 +1,7 @@
 import Darwin
 import os
 public import Foundation
-import CmuxNextCompat
+public import CmuxNextCompat
 
 /// A line-delimited JSON connection to a Unix socket (the CUA host's
 /// framing). All socket I/O runs on one private serial queue; callbacks run

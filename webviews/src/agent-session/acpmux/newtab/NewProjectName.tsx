@@ -39,8 +39,18 @@ export function NewProjectName({
         maxLength={64}
         onChange={(event) => onName(projectNameTyping(event.currentTarget.value))}
         onKeyDown={(event) => {
+          if (
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey
+          ) {
+            return;
+          }
           if (event.key === "Enter" || event.key === "Escape") {
             event.preventDefault();
+            event.stopPropagation();
             onDone();
           }
         }}

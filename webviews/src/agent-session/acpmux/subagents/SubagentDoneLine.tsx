@@ -30,6 +30,7 @@
 // the agent name opens the agent's view (doneReport.experiment.ts).
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { useContext, useId, useLayoutEffect, useRef, useState, type ReactNode, useEffect } from "react";
+import { flushSync } from "react-dom";
 import { experimentArm } from "../../../experiments/experiment";
 import { Menu, MenuButton, MenuItem, MenuPopup } from "../../../ui/Menu";
 import { AgentTag } from "../conversation/AgentTag";
@@ -498,10 +499,19 @@ function ReportPreview({ report, onOpenView }: { report: WholeReport; onOpenView
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node || open) return;
-    const measure = () => setLong(node.scrollHeight - node.clientHeight > 1);
-    measure();
+    const readLong = () => node.scrollHeight - node.clientHeight > 1;
+    let lastLong = readLong();
+    setLong(lastLong);
     // Stops with the effect: the cleanup unsubscribes when the text changes, it opens or unmounts.
-    return observeElementResize(node, measure);
+    return observeElementResize(node, () => {
+      if (node.clientHeight <= 0) return;
+      const next = readLong();
+      if (next === lastLong) return;
+      lastLong = next;
+      return () => {
+        flushSync(() => setLong(next));
+      };
+    });
   }, [text, open]);
   return (
     <div className="cv-subagent-done__report">

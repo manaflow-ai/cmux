@@ -33,7 +33,7 @@ import { vmApiTenantOf, type VmApiTenant, type VmApiTenantPurpose } from "./team
 import { ensurePersonalTenant, personalTenantTarget, type EnsurePersonalTenantReply } from "./team-vm-api-personal.ts"
 import { PersonalTenantStore } from "./team-vm-api-personal-store.ts"
 import { personalTenantStack, type PersonalTenantStack } from "./team-vm-api-personal-stack.ts"
-import { PersonalTenantSolo, personalTenantStep } from "./team-vm-api-personal-solo.ts"
+import { PersonalTenantRefusals, PersonalTenantSolo, personalTenantStep } from "./team-vm-api-personal-solo.ts"
 import { personalTeamIdFor, stackTeamIdFor, userIdFor } from "./domains/user.ts"
 import { listMembers } from "./domains/team-members.ts"
 import type { SshPresence } from "./team-ssh-presence.ts"
@@ -200,37 +200,48 @@ export class TeamDO extends OwnerDO<TeamState> {
     // has no tenant", which CloudDO turns into a final create refusal ("no Cloud provider is configured on this
     // deployment") or a changed mesh route ("the creation or owner route is no longer active"). Staging's idle-pause
     // probe failed both ways on 2026-11-28 (17:49Z, 20:48Z) on its personal team. Only a definite mismatch is null.
+    const no = (why: string) => { if (purpose === "operate") this.personalTenantRefusals.say(entity, why); return null }
     let intent
-    try { intent = this.personalTenantStore.read() } catch { return null } // a local row that does not parse: definite
+    try { intent = this.personalTenantStore.read() } catch { return no("ledger unreadable") } // a local row that does not parse: definite
     const target = personalTenantTarget(intent, entity, this.env.STACK_PROJECT_ID)
-    if (!target || !intent) return null
+    if (!target || !intent) return null // no tenant yet: ensurePersonalTenant says why
     if (purpose === "cleanup") return target
-    if (this.personalTenantOwner(entity) !== intent.marker.user) return null
+    const owner = this.personalTenantOwnerOrWhy(entity)
+    if ("why" in owner) return no(owner.why)
+    if (owner.owner !== intent.marker.user) return no("ledger names another owner or project")
     const source = await personalTenantStep(entity, "stackUser", () => this.personalStackUser(intent.marker.user))
-    if (source !== intent.marker.stack_user || userIdFor(this.env.STACK_PROJECT_ID, source) !== intent.marker.user) return null
+    if (source !== intent.marker.stack_user || userIdFor(this.env.STACK_PROJECT_ID, source) !== intent.marker.user) return no("owner's Stack user missing or mismatched")
     // The ordinary Stack mirror receives deletion webhooks even though this logical owner is personal.
     const canonical = stackTeamIdFor(this.env.STACK_PROJECT_ID, target.tenant)
-    if (canonical === entity) return null
+    if (canonical === entity) return no("Stack team is this team")
     const mirror = this.env.TEAM_DO.get(this.env.TEAM_DO.idFromName(canonical))
     const status = await personalTenantStep(entity, "mirrorState", () => mirror.vmApiTenantState(canonical))
-    if (status !== "unknown" && status !== "active") return null
-    return (await personalTenantStep(entity, "stackMembers", () => this.personalSolo.solo(target.tenant, intent.marker.stack_user))) ? target : null
+    if (status !== "unknown" && status !== "active") return no(status === "deleted" ? "Stack team is deleted" : "Stack team's mirror is invalid")
+    const members = await personalTenantStep(entity, "stackMembers", () => this.personalSolo.solo(target.tenant, intent.marker.stack_user))
+    return members.solo ? target : no(members.why)
   }
 
   private readonly personalSolo = new PersonalTenantSolo(() => this.personalStack ?? personalTenantStack(this.env))
 
+  private readonly personalTenantRefusals = new PersonalTenantRefusals()
   private readonly personalTenantStore = new PersonalTenantStore(this.sqlStore)
   private personalTenantWakeAt(): number | null { try { return this.personalTenantStore.read()?.nextAt ?? null } catch { return null } }
   /** Test dependency; ordinary deployments use the existing server-key identity store. */
   personalStack: PersonalTenantStack | undefined
   private personalTenantFlight: Promise<EnsurePersonalTenantReply> | undefined
   private personalTenantOwner(entity: string): string | null {
-    if (this.boundEntity() !== entity) return null
-    const state = this.boundEngine?.currentState
-    if (state?.team?.id !== entity || state.team.kind !== "personal" || state.team.deleted_at !== undefined) return null
+    const owner = this.personalTenantOwnerOrWhy(entity)
+    return "why" in owner ? null : owner.owner
+  }
+  private personalTenantOwnerOrWhy(entity: string): { readonly owner: string } | { readonly why: string } {
+    const state = this.boundEntity() === entity ? this.boundEngine?.currentState : undefined
+    if (state?.team?.id !== entity || state.team.kind !== "personal") return { why: "no personal team record" }
+    if (state.team.deleted_at !== undefined) return { why: "team is deleted" }
     const page = listMembers(state, this.rows, undefined, 2)
-    const owner = page.items.length === 1 && page.next === null && page.items[0]?.role === "owner" ? page.items[0].user : null
-    return owner && personalTeamIdFor(owner) === entity ? owner : null
+    if (page.items.length === 0) return { why: "team has no member" }
+    if (page.items.length > 1 || page.next !== null) return { why: "team has more than one member" }
+    const owner = page.items[0]?.role === "owner" ? page.items[0].user : null
+    return owner && personalTeamIdFor(owner) === entity ? { owner } : { why: "team's one member is not its owner" }
   }
   private async personalStackUser(user: string): Promise<string | null> {
     const stub = this.env.USER_DO.get(this.env.USER_DO.idFromName(user))
@@ -243,7 +254,8 @@ export class TeamDO extends OwnerDO<TeamState> {
     return this.ensurePersonalVmApiTenant(entity, true, Date.now())
   }
   private ensurePersonalVmApiTenant(entity: string, allowCreate: boolean, now: number): Promise<EnsurePersonalTenantReply> {
-    if (!this.personalTenantOwner(entity)) return Promise.resolve({ status: "unavailable" })
+    const owner = this.personalTenantOwnerOrWhy(entity)
+    if ("why" in owner) { this.personalTenantRefusals.say(entity, owner.why); return Promise.resolve({ status: "unavailable" }) }
     if (this.personalTenantFlight) return this.personalTenantFlight
     this.personalTenantFlight = ensurePersonalTenant({ store: this.personalTenantStore, team: entity, project: this.env.STACK_PROJECT_ID, owner: () => this.personalTenantOwner(entity), stackUserOf: (user) => this.personalStackUser(user), stack: this.personalStack ?? personalTenantStack(this.env), now, allowCreate })
       .then(async (reply) => {

@@ -4,14 +4,15 @@
 //! returned buffer with [`acpmux_client_bytes_free`]. No Rust panic crosses
 //! the ABI boundary.
 
-use crate::chat::{ChatBlobRequest, ChatChange, ChatPageRequest, ChatSubRequest};
+use crate::Client;
+use crate::chat::{ChatBlobRequest, ChatPageRequest, ChatSubRequest};
+use crate::ffi_wire::{IdReply, SidReply, change_bytes};
 use crate::page::{
     CloseRequest, DriverError, InvalidCode, ListDriver, MAX_REQUEST_BYTES, NextRequest,
     OpenRequest, PageRequest,
 };
 use crate::wire::{FolderPageResult, FolderWindow, ListKey, Page, Sub};
-use crate::{Change, Client};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::ffi::c_void;
 
 /// JSON shapes emitted by the C ABI for folder list changes.
@@ -181,67 +182,6 @@ struct KeysRequest {
     sid: String,
     #[serde(default)]
     keys: Vec<ListKey>,
-}
-
-fn change_json(change: Change<Value>) -> Result<Value, serde_json::Error> {
-    match change {
-        Change::Window(window) => serde_json::to_value(window),
-        Change::Page(page) => serde_json::to_value(json!({ "kind": "page", "page": page })),
-        Change::FolderWindow(window) => {
-            serde_json::to_value(FolderChangeJson::FolderWindow { window })
-        }
-        Change::FolderPage(page) => serde_json::to_value(FolderChangeJson::FolderPage { page }),
-        Change::Folder { sid, seq, row, replay } => {
-            serde_json::to_value(FolderChangeJson::Folder { sid, seq, row, replay })
-        }
-        Change::FolderGone { sid, seq, origin, folder, replay } => {
-            serde_json::to_value(FolderChangeJson::FolderGone { sid, seq, origin, folder, replay })
-        }
-        Change::Summary { sid, seq, summary, replay } => {
-            Ok(json!({"kind":"summary","sid":sid,"seq":seq,"summary":summary,"replay":replay}))
-        }
-        Change::Left { sid, seq, summary, replay } => {
-            Ok(json!({"kind":"left","sid":sid,"seq":seq,"summary":summary,"replay":replay}))
-        }
-        Change::Gone { sid, seq, origin, chat_id, why, replay } => Ok(
-            json!({"kind":"gone","sid":sid,"seq":seq,"origin":origin,"chatId":chat_id,"why":why,"replay":replay}),
-        ),
-        Change::Origin { sid, seq, origin, replay } => {
-            Ok(json!({"kind":"origin","sid":sid,"seq":seq,"origin":origin,"replay":replay}))
-        }
-        Change::Queue { sid, seq, bytes, replay } => {
-            Ok(json!({"kind":"queue","sid":sid,"seq":seq,"bytes":bytes,"replay":replay}))
-        }
-        Change::ResumeEnd { sid, cursor } => {
-            Ok(json!({"kind":"resumeEnd","sid":sid,"cursor":cursor.0}))
-        }
-        Change::Unconfirmed { sid } => Ok(json!({"kind":"unconfirmed","sid":sid})),
-        Change::Whole { sid, cursor } => Ok(json!({"kind":"whole","sid":sid,"cursor":cursor.0})),
-        Change::Dropped { sid, cursor, new_sid } => {
-            Ok(json!({"kind":"dropped","sid":sid,"cursor":cursor.map(|c| c.0),"newSid":new_sid}))
-        }
-        Change::Error { method, sid, id, code } => {
-            Ok(json!({"kind":"error","method":method,"sid":sid,"id":id,"code":code}))
-        }
-        Change::Fallback(bytes) => Ok(json!({"kind":"fallback","bytes":bytes})),
-        Change::Chat(change) => serde_json::to_value(change),
-    }
-}
-
-/// A change's bytes. A chat change is written from its rows' bytes as they arrived, never through
-/// a `Value`; a blob change is its JSON, a newline, then the bytes.
-fn change_bytes(change: Change<Value>) -> Result<Vec<u8>, serde_json::Error> {
-    let change = match change {
-        Change::Chat(change) => change,
-        other => return serde_json::to_vec(&change_json(other)?),
-    };
-    let mut out = serde_json::to_vec(&change)?;
-    if let ChatChange::Blob { bytes, .. } = &change {
-        out.reserve(1 + bytes.len());
-        out.push(b'\n');
-        out.extend_from_slice(bytes);
-    }
-    Ok(out)
 }
 
 /// Returns this ABI's version.
@@ -435,7 +375,7 @@ pub unsafe extern "C" fn acpmux_client_subscribe(
         match client.subscribe(sub) {
             // SAFETY: `out` is NULL or a writable `Bytes` slot, by this function's contract.
             Ok(sid) => unsafe {
-                output(out, serde_json::to_vec(&json!({"sid":sid})).unwrap_or_default())
+                output(out, serde_json::to_vec(&SidReply { sid: &sid }).unwrap_or_default())
             },
             Err(_) => ACPMUX_CLIENT_ERR_INVALID,
         }
@@ -475,7 +415,7 @@ pub unsafe extern "C" fn acpmux_client_subscribe_mirror(
         match client.subscribe_mirror(request.sub, request.held, request.whole) {
             // SAFETY: `out` is NULL or a writable `Bytes` slot, by this function's contract.
             Ok(sid) => unsafe {
-                output(out, serde_json::to_vec(&json!({"sid": sid})).unwrap_or_default())
+                output(out, serde_json::to_vec(&SidReply { sid: &sid }).unwrap_or_default())
             },
             Err(_) => ACPMUX_CLIENT_ERR_INVALID,
         }
@@ -641,7 +581,7 @@ pub unsafe extern "C" fn acpmux_client_subscribe_chat(
         match client.subscribe_chat(request) {
             // SAFETY: `out` is NULL or a writable `Bytes` slot, by this function's contract.
             Ok(sid) => unsafe {
-                output(out, serde_json::to_vec(&json!({"sid": sid})).unwrap_or_default())
+                output(out, serde_json::to_vec(&SidReply { sid: &sid }).unwrap_or_default())
             },
             Err(_) => ACPMUX_CLIENT_ERR_INVALID,
         }
@@ -709,7 +649,7 @@ pub unsafe extern "C" fn acpmux_client_chat_blob(
         match client.chat_blob(request) {
             // SAFETY: `out` is NULL or a writable `Bytes` slot, by this function's contract.
             Ok(id) => unsafe {
-                output(out, serde_json::to_vec(&json!({"id": id})).unwrap_or_default())
+                output(out, serde_json::to_vec(&IdReply { id: &id }).unwrap_or_default())
             },
             Err(_) => ACPMUX_CLIENT_ERR_INVALID,
         }
@@ -936,7 +876,7 @@ pub unsafe extern "C" fn acpmux_page_driver_open(
         match driver.open(request) {
             // SAFETY: `out` is NULL or a writable `Bytes` slot, by this function's contract.
             Ok(sid) => unsafe {
-                output(out, serde_json::to_vec(&json!({"sid": sid})).unwrap_or_default())
+                output(out, serde_json::to_vec(&SidReply { sid: &sid }).unwrap_or_default())
             },
             Err(error) => page_error(error),
         }
@@ -1088,7 +1028,7 @@ pub unsafe extern "C" fn acpmux_page_driver_page(
         match driver.page(request) {
             // SAFETY: `out` is NULL or a writable `Bytes` slot, by this function's contract.
             Ok(id) => unsafe {
-                output(out, serde_json::to_vec(&json!({"id": id})).unwrap_or_default())
+                output(out, serde_json::to_vec(&IdReply { id: &id }).unwrap_or_default())
             },
             Err(error) => page_error(error),
         }

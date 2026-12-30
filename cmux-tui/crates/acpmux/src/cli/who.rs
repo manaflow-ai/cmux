@@ -46,7 +46,7 @@ async fn snapshot() -> Result<Snapshot> {
         .stdin(Stdio::null())
         .kill_on_drop(true);
     // A bound on a hung app, not on a busy one: a loaded host answers a full snapshot in seconds.
-    let output = tokio::time::timeout(Duration::from_secs(30), command.output())
+    let output = crate::timeout(Duration::from_secs(30), command.output())
         .await
         .map_err(|_| AppError::timeout("cmux session current snapshot took over 30 seconds"))?
         .context("cannot run cmux session current snapshot")?;

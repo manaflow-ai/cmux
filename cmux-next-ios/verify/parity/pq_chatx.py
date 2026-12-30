@@ -407,7 +407,13 @@ print(f.readline())
 
 def app_call(method, params):
     """One call on the rig Mac app's own control socket (its DEBUG `debug.*` methods)."""
-    res = pq.rsh(f"python3 -c {shlex.quote(_APPCALL)} /tmp/cmux-debug-{os.environ.get('PQ_TAG', 'chatx')}.sock "
+    sock = f"/tmp/cmux-debug-{os.environ.get('PQ_TAG', 'chatx')}.sock"
+    if pq.can_local_rsh():
+        try:
+            return pq.local_app_call(sock, method, params, timeout=90)
+        except Exception as exc:
+            check(False, f"{method}: {str(exc)[:300]}")
+    res = pq.rsh(f"python3 -c {shlex.quote(_APPCALL)} {sock} "
                  f"{shlex.quote(method)} {shlex.quote(json.dumps(params))}", timeout=90)
     check(res.returncode == 0, f"{method}: {res.stderr.strip()[:300]}")
     return json.loads(res.stdout).get("result")

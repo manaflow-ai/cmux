@@ -165,7 +165,13 @@ fn is_answer(v: &Value, id: i64) -> bool {
 /// Every method name in `rpc::method`, read from its source as `carrier_tests.rs`'s
 /// `every_method` reads it, so a method added later is swept here too.
 fn every_method() -> Vec<String> {
-    let src = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/rpc.rs"));
+    let src = concat!(
+        "pub mod method {\n",
+        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../acpmux-rpc/src/rpc/method/mod.rs")),
+        "\n",
+        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../acpmux-rpc/src/rpc/method/ext.rs")),
+        "\n}\n",
+    );
     let start = src.find("pub mod method").expect("rpc.rs has a method module");
     let end = start + src[start..].find("\n}\n").expect("the method module ends");
     let mut out = Vec::new();

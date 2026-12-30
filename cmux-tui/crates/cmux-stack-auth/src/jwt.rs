@@ -2,13 +2,18 @@
 //! signature (the server checks it; this only decides whether to ask for a new one). The SDK's
 //! `isTokenExpired` and `isTokenFreshEnough` (APIClient.swift).
 
+use std::fmt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
+use serde::de::{self, Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 /// The smallest refresh lead, so a token is never handed out with only seconds left.
 pub const MINIMUM_REFRESH_LEAD: Duration = Duration::from_secs(20);
+
+/// Stack buffer for decoding typical JWT payloads without a heap allocation.
+const STACK_DECODE_CAP: usize = 2048;
 
 /// A token's `exp` and `iat`, in seconds since the epoch.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -17,18 +22,158 @@ struct Claims {
     iat: Option<f64>,
 }
 
+/// Parses a JSON number as `Some(f64)` and ignores any other valid JSON value as `None`,
+/// matching `serde_json::Value::as_f64` without building a `Value` DOM.
+struct OptF64(Option<f64>);
+
+impl<'de> Deserialize<'de> for OptF64 {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct OptF64Visitor;
+
+        impl<'de> Visitor<'de> for OptF64Visitor {
+            type Value = OptF64;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("any JSON value")
+            }
+
+            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(OptF64(Some(v as f64)))
+            }
+
+            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(OptF64(Some(v as f64)))
+            }
+
+            fn visit_f64<E>(self, v: f64) -> Result<Self::Value, E> {
+                Ok(OptF64(Some(v)))
+            }
+
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(OptF64(None))
+            }
+
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(OptF64(None))
+            }
+
+            fn visit_bytes<E>(self, _: &[u8]) -> Result<Self::Value, E> {
+                Ok(OptF64(None))
+            }
+
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(OptF64(None))
+            }
+
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(OptF64(None))
+            }
+
+            fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+                let _ = IgnoredAny::deserialize(d)?;
+                Ok(OptF64(None))
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(OptF64(None))
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(OptF64(None))
+            }
+        }
+
+        deserializer.deserialize_any(OptF64Visitor)
+    }
+}
+
+enum ClaimField {
+    Exp,
+    Iat,
+    Ignore,
+}
+
+impl<'de> Deserialize<'de> for ClaimField {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct FieldVisitor;
+
+        impl Visitor<'_> for FieldVisitor {
+            type Value = ClaimField;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JWT claim key")
+            }
+
+            fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                Ok(match value {
+                    "exp" => ClaimField::Exp,
+                    "iat" => ClaimField::Iat,
+                    _ => ClaimField::Ignore,
+                })
+            }
+
+            fn visit_bytes<E: de::Error>(self, value: &[u8]) -> Result<Self::Value, E> {
+                Ok(match value {
+                    b"exp" => ClaimField::Exp,
+                    b"iat" => ClaimField::Iat,
+                    _ => ClaimField::Ignore,
+                })
+            }
+        }
+
+        deserializer.deserialize_identifier(FieldVisitor)
+    }
+}
+
+impl<'de> Deserialize<'de> for Claims {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ClaimsVisitor;
+
+        impl<'de> Visitor<'de> for ClaimsVisitor {
+            type Value = Claims;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JWT claims object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut exp = None;
+                let mut iat = None;
+                while let Some(field) = map.next_key::<ClaimField>()? {
+                    match field {
+                        ClaimField::Exp => exp = map.next_value::<OptF64>()?.0,
+                        ClaimField::Iat => iat = map.next_value::<OptF64>()?.0,
+                        ClaimField::Ignore => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(Claims { exp, iat })
+            }
+        }
+
+        deserializer.deserialize_map(ClaimsVisitor)
+    }
+}
+
 fn claims(token: &str) -> Option<Claims> {
     let payload = token.split('.').nth(1)?;
     // base64url, with or without padding (the SDK also took plain base64).
     let payload = payload.trim_end_matches('=');
+    if base64::decoded_len_estimate(payload.len()) <= STACK_DECODE_CAP {
+        let mut stack_buf = [0_u8; STACK_DECODE_CAP];
+        let written = URL_SAFE_NO_PAD
+            .decode_slice(payload, &mut stack_buf)
+            .or_else(|_| STANDARD_NO_PAD.decode_slice(payload, &mut stack_buf))
+            .ok()?;
+        let decoded = stack_buf.get(..written)?;
+        return serde_json::from_slice(decoded).ok();
+    }
     let bytes =
         URL_SAFE_NO_PAD.decode(payload).or_else(|_| STANDARD_NO_PAD.decode(payload)).ok()?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    let object = value.as_object()?;
-    Some(Claims {
-        exp: object.get("exp").and_then(serde_json::Value::as_f64),
-        iat: object.get("iat").and_then(serde_json::Value::as_f64),
-    })
+    serde_json::from_slice(&bytes).ok()
 }
 
 fn now_seconds(now: SystemTime) -> f64 {

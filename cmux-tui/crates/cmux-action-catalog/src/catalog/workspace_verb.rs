@@ -145,7 +145,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "face.smiling",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceRow", "identity", 106).folder("appearance").label(t("Localizable", "menu.icon.set", "Set Icon…"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceRow", "identity", 106).folder("appearance").label(&t("Localizable", "menu.icon.set", "Set Icon…"))], ..SurfacePlan::DEFAULT },
         arguments: &[args::ICON.optional()],
         targets: &["workspace"],
         cli_name: "workspace set-icon",
@@ -159,7 +159,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "circle.dashed",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceRow", "identity", 107).folder("appearance").label(t("Localizable", "menu.icon.remove", "Remove Icon"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceRow", "identity", 107).folder("appearance").label(&t("Localizable", "menu.icon.remove", "Remove Icon"))], ..SurfacePlan::DEFAULT },
         targets: &["workspace"],
         cli_name: "workspace clear-icon",
         ..Action::DEFAULT
@@ -390,7 +390,7 @@ pub static ACTIONS: &[Action] = &[
         category: "pane",
         symbol: "rectangle.portrait.and.arrow.right",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("tabStrip", "create", 3).label(t("SettingsActions", "menu.tabStrip.moveAllTabsToNewWorkspace", "Move All Tabs to a New Workspace"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("tabStrip", "create", 3).label(&t("SettingsActions", "menu.tabStrip.moveAllTabsToNewWorkspace", "Move All Tabs to a New Workspace"))], ..SurfacePlan::DEFAULT },
         targets: &["pane"],
         cli_name: "pane move-to-new-workspace",
         ..Action::DEFAULT

@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import CoreGraphics
 public import Foundation
 import Observation
@@ -158,7 +159,7 @@ public final class PhoneService {
     /// Saves a PNG of `id`'s screen to `file` (a new scratch file when nil) and returns its path.
     public func screenshot(_ id: PhoneDeviceID, to file: URL? = nil) async throws -> URL {
         let target = file ?? scratch.appendingPathComponent("screenshot-\(UUID().uuidString.prefix(8)).png")
-        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let dir = target.deletingLastPathComponent(); try await Task.detached(priority: .userInitiated) { try FileManager.checked.createDirectory(at: dir, withIntermediateDirectories: true) }.value
         try await backend.screenshot(id, to: target)
         return target
     }
@@ -196,5 +197,36 @@ public final class PhoneService {
         let clip = PhoneFeedbackClip.load(done)
         try await feedbackSink?.send(clip)
         return clip
+    }
+}
+
+private nonisolated struct PhoneDeviceListRow: Encodable, Sendable {
+    let id: String
+    let name: String
+    let model: String
+    let os: String
+    let ready: Bool
+    let capabilities: [String]
+}
+
+extension PhoneService {
+    /// Encodes `devices` with their live capabilities as sorted-key JSON off the main actor.
+    public func encodedDeviceListJSON(_ devices: [PhoneDevice]) async throws -> String {
+        let rows = devices.map { device in
+            PhoneDeviceListRow(
+                id: device.id.description,
+                name: device.name,
+                model: device.model,
+                os: device.osVersion,
+                ready: device.state.isReady,
+                capabilities: capabilities(device).names
+            )
+        }
+        return try await Self.encodeDeviceList(rows)
+    }
+
+    @concurrent
+    private nonisolated static func encodeDeviceList(_ rows: [PhoneDeviceListRow]) async throws -> String {
+        String(decoding: try JSONCoders.encodeSorted(rows), as: UTF8.self)
     }
 }

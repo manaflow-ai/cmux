@@ -47,7 +47,7 @@ export function DrivenList({
       tabIndex={takesKeys ? -1 : rest.tabIndex}
       onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
         rest.onKeyDown?.(event);
-        if (!takesKeys || event.defaultPrevented) return;
+        if (!takesKeys || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
         listKeys(event);
         if (event.defaultPrevented || event.target !== event.currentTarget || event.key !== "Enter") return;
         if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
@@ -90,7 +90,18 @@ export function DrivenRow({
       }}
       onClick={onPick}
       onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
-        if (event.key !== "Enter" && event.key !== " ") return;
+        rest.onKeyDown?.(event);
+        if (
+          event.defaultPrevented ||
+          event.nativeEvent.isComposing ||
+          event.keyCode === 229 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.shiftKey ||
+          (event.key !== "Enter" && event.key !== " ")
+        )
+          return;
         event.preventDefault();
         event.stopPropagation();
         onPick(event);

@@ -115,8 +115,8 @@ impl TypingPark {
             since_ns: now_ns,
             on_its_way: false,
         });
-        self.counts.parked += 1;
-        self.counts.dropped_returns += returns;
+        self.counts.parked = self.counts.parked.saturating_add(1);
+        self.counts.dropped_returns = self.counts.dropped_returns.saturating_add(returns);
     }
 
     /// The oldest text that waits for `page`, once: it is on its way then,
@@ -142,30 +142,30 @@ impl TypingPark {
         };
         self.entries.remove(index);
         if typed {
-            self.counts.typed += 1;
+            self.counts.typed = self.counts.typed.saturating_add(1);
         } else {
-            self.counts.dropped_refused += 1;
+            self.counts.dropped_refused = self.counts.dropped_refused.saturating_add(1);
         }
     }
 
     /// Drops each text whose page is in `gone`, and each waiting text that
     /// waited the limit or longer at `now_ns`, with its count.
     pub fn prune(&mut self, now_ns: i64, gone: &[u64]) {
-        let (mut gone_count, mut old) = (0, 0);
+        let (mut gone_count, mut old) = (0i64, 0i64);
         let limit = self.limit_ns;
         self.entries.retain(|entry| {
             if gone.contains(&entry.page) {
-                gone_count += 1;
+                gone_count = gone_count.saturating_add(1);
                 return false;
             }
             if entry.on_its_way || now_ns.saturating_sub(entry.since_ns) < limit {
                 return true;
             }
-            old += 1;
+            old = old.saturating_add(1);
             false
         });
-        self.counts.dropped_page_gone += gone_count;
-        self.counts.dropped_old += old;
+        self.counts.dropped_page_gone = self.counts.dropped_page_gone.saturating_add(gone_count);
+        self.counts.dropped_old = self.counts.dropped_old.saturating_add(old);
     }
 }
 

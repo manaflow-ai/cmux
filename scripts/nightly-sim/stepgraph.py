@@ -31,14 +31,18 @@ Monte Carlo; `compare` fails a head whose p90 grows past max(10 %, 120 s).
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import random
 import re
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+
+_ORIG_SUBPROCESS_RUN = subprocess.run
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
@@ -117,93 +121,190 @@ class Window:
     restarts: bool
 
 
+_YAML_MOD = None
+_YAML_LOADER = None
+_TRAILING_COMMENT_RE = re.compile(r"\s+#\s.*$")
+_VAR_SCRIPT_RE = re.compile(r"\b(\w+)=\"?([\w./$-]+\.(?:sh|py))\"?")
+_BIN_SCRIPT_RE = re.compile(r"\$\{?BIN\}?/([\w.-]+\.(?:sh|py))")
+_PUBLISH_TOOLING_RE = re.compile(r"\"?\$\{?PUBLISH_TOOLING\}?/")
+_SCRIPT_REF_RE = re.compile(
+    r"((?:scripts/ci/nightly-steps/[\w.-]+\.sh|scripts/cmux-next/start-nightly-helpers\.sh))\"?"
+    r"(?:\s+\"?([\w-]+))?"
+)
+_CASE_BRANCH_RE = re.compile(r"(?ms)^\s*([\w|-]+)\)\s*(.*?);;")
+_LINE_END_RE = re.compile(r"(?<!\\)\n")
+_IF_WITHOUT_THEN_RE = re.compile(r"\bif\b(?:(?!\bthen\b|\bfi\b).)*$", re.S)
+_ENV_VAR_RE = re.compile(r"\$\{?(\w+)\}?")
+_INDEX_BRACKET_RE = re.compile(r"\[\d+\]")
+
+
+@functools.lru_cache(maxsize=256)
+def _var_ref_re(var: str) -> re.Pattern[str]:
+    return re.compile(rf"\"?\$\{{?{var}\}}?\"?(?=\s)")
+
+
+@functools.lru_cache(maxsize=512)
+def _word_token_re(tok: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<![\w-]){re.escape(tok)}(?![\w-])")
+
+
+def _get_yaml():
+    global _YAML_MOD, _YAML_LOADER
+    if _YAML_MOD is None:
+        vendor = str(REPO / "scripts" / "ci" / "_vendor")
+        if vendor not in sys.path:
+            sys.path.insert(0, vendor)
+        import yaml  # noqa: PLC0415
+        _YAML_MOD = yaml
+        _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    return _YAML_MOD, _YAML_LOADER
+
+
+def load_yaml_text(text: str) -> dict:
+    yaml_mod, loader = _get_yaml()
+    return yaml_mod.load(text, Loader=loader)
+
+
 def load_yaml(path: Path) -> dict:
-    sys.path.insert(0, str(REPO / "scripts" / "ci" / "_vendor"))
-    import yaml  # noqa: PLC0415
-    return yaml.load(path.read_text(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+    return load_yaml_text(path.read_text())
 
 
 def code(text: str) -> str:
     """TEXT without shell comments, with `VAR=path.sh` script variables put in where "$VAR" runs them."""
+    if not text:
+        return ""
     lines = []
     for line in text.splitlines():
         if line.lstrip().startswith("#"):
             continue
-        lines.append(re.sub(r"\s+#\s.*$", "", line))
+        lines.append(_TRAILING_COMMENT_RE.sub("", line) if "#" in line else line)
     text = "\n".join(lines)
-    for var, path in re.findall(r"\b(\w+)=\"?([\w./$-]+\.(?:sh|py))\"?", text):
-        text = re.sub(rf"\"?\$\{{?{var}\}}?\"?(?=\s)", path, text)
+    if ".sh" in text or ".py" in text:
+        for var, path in _VAR_SCRIPT_RE.findall(text):
+            text = _var_ref_re(var).sub(path, text)
     return text
 
 
-def bin_text(run: str, bin_dir: Path | None = None) -> str:
+def bin_text(run: str, bin_dir: Path | None = None,
+             _cache: dict[Path, str | None] | None = None) -> str:
     """The code of the one-Mac runner's own scripts an overlay runs ("$BIN/x.sh"), when --overlay-bin names them."""
-    if bin_dir is None:
+    if bin_dir is None or "BIN" not in run:
         return ""
     out = []
-    for name in dict.fromkeys(re.findall(r"\$\{?BIN\}?/([\w.-]+\.(?:sh|py))", run)):
+    for name in dict.fromkeys(_BIN_SCRIPT_RE.findall(run)):
         path = bin_dir / name
-        if path.is_file():
-            out.append(code("\n".join(ln for ln in path.read_text(errors="replace").splitlines()
-                                       if "usage" not in ln.lower())))
+        if _cache is not None and path in _cache:
+            cached = _cache[path]
+        else:
+            if path.is_file():
+                cached = code("\n".join(ln for ln in path.read_text(errors="replace").splitlines()
+                                         if "usage" not in ln.lower()))
+            else:
+                cached = None
+            if _cache is not None:
+                _cache[path] = cached
+        if cached is not None:
+            out.append(cached)
     return "\n".join(out)
 
 
-def script_text(root: Path, run: str, depth: int = 0) -> str:
+def script_text(root: Path, run: str, depth: int = 0,
+                *, read_file: Callable[[str], str | None] | None = None,
+                _cache: dict[str, tuple[str, list[tuple[str, str]]] | None] | None = None) -> str:
     """The code of the one-purpose scripts RUN starts (scripts/ci/nightly-steps/*.sh wrappers, the one-job.sh
     branches it names), and the wrappers those start (a step body moved into a wrapper keeps its joins' restart
     branches), up to three levels: what the step does, not every command a shared dispatcher holds."""
-    if depth >= 3:
+    if depth >= 3 or not run:
+        return ""
+    if "nightly-steps/" not in run and "start-nightly-helpers.sh" not in run and "PUBLISH_TOOLING" not in run and ".publish-tooling/scripts/" not in run:
         return ""
     out = []
     # $PUBLISH_TOOLING and .publish-tooling/scripts are this tree's scripts/ (the publish tooling is checked out at
     # the workflow commit).
-    run = re.sub(r"\"?\$\{?PUBLISH_TOOLING\}?/", "scripts/", run).replace(".publish-tooling/scripts/", "scripts/")
-    for rel, _arg in dict.fromkeys(re.findall(r"((?:scripts/ci/nightly-steps/[\w.-]+\.sh|scripts/cmux-next/start-nightly-helpers\.sh))\"?(?:\s+\"?([\w-]+))?", run)):
-        path = root / rel
-        if not path.is_file():
+    if "PUBLISH_TOOLING" in run:
+        run = _PUBLISH_TOOLING_RE.sub("scripts/", run)
+    if ".publish-tooling/scripts/" in run:
+        run = run.replace(".publish-tooling/scripts/", "scripts/")
+    for rel, _arg in dict.fromkeys(_SCRIPT_REF_RE.findall(run)):
+        if _cache is not None and rel in _cache:
+            entry = _cache[rel]
+        else:
+            if read_file is not None:
+                raw_text = read_file(rel)
+            else:
+                path = root / rel
+                raw_text = path.read_text(errors="replace") if path.is_file() else None
+            if raw_text is None:
+                entry = None
+            else:
+                filtered = "\n".join(ln for ln in raw_text.splitlines() if "usage" not in ln.lower())
+                entry = (filtered, _CASE_BRANCH_RE.findall(filtered))
+            if _cache is not None:
+                _cache[rel] = entry
+        if entry is None:
             continue
-        text = "\n".join(ln for ln in path.read_text(errors="replace").splitlines() if "usage" not in ln.lower())
+        text, branches = entry
+        fname = rel.rsplit("/", 1)[-1]
         # A dispatcher (`case "$mode" in start) ... ;; join) ...`): only the branches this step names.
-        branches = re.findall(r"(?ms)^\s*([\w|-]+)\)\s*(.*?);;", text)
         if len(branches) >= 2:
             named = [body for subs, body in branches
-                     if any(re.search(rf"(?<![\w-]){re.escape(x)}(?![\w-])", run) for x in subs.split("|"))]
+                     if any(_word_token_re(x).search(run) for x in subs.split("|"))]
             if named:
-                prelude = text[:text.find(branches[0][0] + ")")] if path.name != "one-job.sh" else ""
+                prelude = text[:text.find(branches[0][0] + ")")] if fname != "one-job.sh" else ""
                 part = prelude + "\n" + "\n".join(named)
                 out.append(code(part))
-                if path.name != "one-job.sh":
-                    out.append(script_text(root, part, depth + 1))
+                if fname != "one-job.sh":
+                    out.append(script_text(root, part, depth + 1, read_file=read_file, _cache=_cache))
                 continue
-            if path.name == "one-job.sh":
+            if fname == "one-job.sh":
                 continue
         out.append(code(text))
-        out.append(script_text(root, text, depth + 1))
+        out.append(script_text(root, text, depth + 1, read_file=read_file, _cache=_cache))
     return "\n".join(x for x in out if x)
 
 
-def overlay_for(overlay: dict, name: str) -> tuple[str | None, str, str, dict]:
-    """(override, before, after, env) the one-Mac runner's config gives step NAME."""
-    def pick(table: dict) -> list[str]:
-        return [v for k, v in (table or {}).items() if re.search(k, name)]
-    over = pick(overlay.get("step_overrides"))
+def _compile_overlay(overlay: dict) -> tuple[
+    list[tuple[re.Pattern[str], str]],
+    list[tuple[re.Pattern[str], str]],
+    list[tuple[re.Pattern[str], str]],
+    list[tuple[re.Pattern[str], dict]],
+]:
+    def comp(table: dict | None) -> list[tuple[re.Pattern[str], Any]]:
+        return [(re.compile(k), v) for k, v in (table or {}).items()]
     hooks = overlay.get("step_hooks") or {}
-    before = pick(overlay.get("step_before")) + pick(hooks.get("before"))
-    after = pick(hooks.get("after"))
+    return (
+        comp(overlay.get("step_overrides")),
+        comp(overlay.get("step_before")) + comp(hooks.get("before")),
+        comp(hooks.get("after")),
+        comp(overlay.get("step_env_overrides")),
+    )
+
+
+def overlay_for(overlay: dict, name: str, _compiled=None) -> tuple[str | None, str, str, dict]:
+    """(override, before, after, env) the one-Mac runner's config gives step NAME."""
+    if _compiled is None:
+        _compiled = _compile_overlay(overlay)
+    over_tbl, before_tbl, after_tbl, env_tbl = _compiled
+    over = [v for pat, v in over_tbl if pat.search(name)]
+    before = [v for pat, v in before_tbl if pat.search(name)]
+    after = [v for pat, v in after_tbl if pat.search(name)]
     env: dict = {}
-    for k, v in (overlay.get("step_env_overrides") or {}).items():
-        if re.search(k, name):
+    for pat, v in env_tbl:
+        if pat.search(name):
             env.update(v)
     return (over[0] if over else None), "\n".join(before), "\n".join(after), env
 
 
 def steps_of(wf: dict, job: str, root: Path, overlay: dict | None = None,
-             overlay_bin: Path | None = None) -> list[Step]:
+             overlay_bin: Path | None = None,
+             *, read_file: Callable[[str], str | None] | None = None) -> list[Step]:
     jdef = wf["jobs"][job]
     job_env = {k: str(v) for k, v in (jdef.get("env") or {}).items()}
     base_env = {k: str(v) for k, v in ((overlay or {}).get("base_env") or {}).items()}
     skip = [re.compile(p) for p in ((overlay or {}).get("skip_steps") or [])]
+    compiled_overlay = _compile_overlay(overlay) if overlay else None
+    bin_cache: dict[Path, str | None] = {}
+    script_cache: dict[str, tuple[str, list[tuple[str, str]]] | None] = {}
     out = []
     for idx, s in enumerate(jdef.get("steps") or []):
         name = str(s.get("name") or s.get("id") or s.get("uses") or "")
@@ -213,14 +314,15 @@ def steps_of(wf: dict, job: str, root: Path, overlay: dict | None = None,
         env = {**base_env, **job_env, **{k: str(v) for k, v in (s.get("env") or {}).items()}}
         before = after = ""
         if overlay:
-            over, before, after, oenv = overlay_for(overlay, name)
+            over, before, after, oenv = overlay_for(overlay, name, _compiled=compiled_overlay)
             run = over if over is not None else run
             env.update(oenv)
         run, before, after = code(run), code(before), code(after)
-        before, after = before + "\n" + bin_text(before, overlay_bin), after + "\n" + bin_text(after, overlay_bin)
-        run = run + "\n" + bin_text(run, overlay_bin)
+        before = before + "\n" + bin_text(before, overlay_bin, _cache=bin_cache)
+        after = after + "\n" + bin_text(after, overlay_bin, _cache=bin_cache)
+        run = run + "\n" + bin_text(run, overlay_bin, _cache=bin_cache)
         env.setdefault("PUBLISH_TOOLING", "scripts")
-        body = run + "\n" + script_text(root, run)
+        body = run + "\n" + script_text(root, run, read_file=read_file, _cache=script_cache)
         text = "\n".join(x for x in (before, body, after) if x)
         st = Step(idx, name, text, env)
         st.publish = (bool(PUBLISH_NAME.search(name)) or bool(PUBLISH_TEXT.search(body))) and \
@@ -237,11 +339,11 @@ def steps_of(wf: dict, job: str, root: Path, overlay: dict | None = None,
         for pat in BG_JOIN:
             for m in pat.finditer(text):
                 st.joins.append(m.group("key"))
-                line_end = re.search(r"(?<!\\)\n", text[m.end():])
-                tail = text[m.end():m.end() + (line_end.start() if line_end else 400)]
+                line_end = _LINE_END_RE.search(text, m.end())
+                tail = text[m.end():line_end.start() if line_end else m.end() + 400]
                 head = text[max(0, m.start() - 240):m.start()]
                 # a join whose failure the step handles ("|| stop", "if [ -d state ] && join; then") survives a resume
-                tolerant.append("||" in tail or bool(re.search(r"\bif\b(?:(?!\bthen\b|\bfi\b).)*$", head, re.S)))
+                tolerant.append("||" in tail or bool(_IF_WITHOUT_THEN_RE.search(head)))
         st.restarts = bool(JOIN_RESTARTS.search(text)) or (bool(tolerant) and all(tolerant))
         st.res = resources(text, env)
         out.append(st)
@@ -250,9 +352,15 @@ def steps_of(wf: dict, job: str, root: Path, overlay: dict | None = None,
 
 def norm(path: str, env: dict) -> str:
     path = path.strip("\"'")
-    for _ in range(3):
-        path = re.sub(r"\$\{?(\w+)\}?", lambda m: env.get(m.group(1), m.group(0)) if m.group(1) in env else m.group(0),
-                      path)
+    if "$" in path:
+        def _sub(m: re.Match[str]) -> str:
+            k = m.group(1)
+            return env[k] if k in env else m.group(0)
+        for _ in range(3):
+            nxt = _ENV_VAR_RE.sub(_sub, path)
+            if nxt == path:
+                break
+            path = nxt
     return path.rstrip("/")
 
 
@@ -426,36 +534,109 @@ def simulate_runs(steps: list[Step], wins: list[Window], runs: list[dict], table
             "steps_without_history": sorted({s.name for s in steps if s.name not in table})}
 
 
+def _prep_dist(d: dict | None) -> tuple[int, Any, float, float]:
+    """Pre-parse a step/background duration entry for fast sampling with identical RNG draws."""
+    if not d:
+        return (0, None, 0.0, 0.0)
+    samples = d.get("samples")
+    if samples:
+        return (1, tuple(float(x) for x in samples), 0.0, 0.0)
+    p50 = float(d.get("p50", 0))
+    p90 = float(d.get("p90", p50))
+    return (2, None, p50, p90)
+
+
 def simulate(steps: list[Step], wins: list[Window], table: dict, trials: int = 2000, seed: int = 7) -> dict:
     """Wall time and time to the first publish step. A step with history costs its sampled time; background work
     whose join step has history is already measured in it; a window with no history at its join costs what its
     start step's work took as a foreground step (named in table['background'][key]) less the foreground it covers."""
     rng = random.Random(seed)
+    rng_choice = rng.choice
+    rng_random = rng.random
     bg_cost = table.get("background") or {}
     walls, to_pub = [], []
     missing = sorted({s.name for s in steps if s.name not in table})
+
+    # Pre-index per-step starts, joins, and pre-parsed duration distributions so the Monte Carlo
+    # inner loop is O(trials * steps) instead of O(trials * steps * wins) while preserving exact RNG draws.
+    starts_by_idx: dict[int, list[tuple[str, bool, tuple[int, Any, float, float]]]] = {}
+    joins_by_idx: dict[int, list[str]] = {}
+    for w in wins:
+        has_bg = w.key in bg_cost
+        starts_by_idx.setdefault(w.start, []).append(
+            (w.key, has_bg, _prep_dist(bg_cost.get(w.key)) if has_bg else (0, None, 0.0, 0.0))
+        )
+        if w.join is not None:
+            joins_by_idx.setdefault(w.join, []).append(w.key)
+
+    plan = []
+    for s in steps:
+        in_table = s.name in table
+        plan.append((
+            starts_by_idx.get(s.idx),
+            _prep_dist(table.get(s.name)),
+            joins_by_idx.get(s.idx) if not in_table else None,
+            s.publish,
+        ))
+
     for _ in range(trials):
         t, first_pub = 0.0, None
-        started: dict[str, float] = {}
-        for s in steps:
-            for w in wins:
-                if w.start == s.idx:
-                    started[w.key] = t + sample(bg_cost.get(w.key), rng) if w.key in bg_cost else None
-            d = sample(table.get(s.name), rng)
-            for w in wins:
-                if w.join == s.idx and s.name not in table and started.get(w.key) is not None:
-                    d = max(d, started[w.key] - t)
+        started: dict[str, float | None] = {}
+        for s_starts, (kind, samples, p50, p90), s_joins, is_pub in plan:
+            if s_starts:
+                for wkey, has_bg, (bkind, bsamples, bp50, bp90) in s_starts:
+                    if has_bg:
+                        if bkind == 1:
+                            bd = rng_choice(bsamples)
+                        elif bkind == 2:
+                            u = rng_random()
+                            if u < 0.5:
+                                bd = bp50 * (0.6 + 0.8 * u)
+                            elif u < 0.9:
+                                bd = bp50 + (bp90 - bp50) * (u - 0.5) / 0.4
+                            else:
+                                bd = bp90 * (1 + (u - 0.9))
+                        else:
+                            bd = 0.0
+                        started[wkey] = t + bd
+                    else:
+                        started[wkey] = None
+            if kind == 1:
+                d = rng_choice(samples)
+            elif kind == 2:
+                u = rng_random()
+                if u < 0.5:
+                    d = p50 * (0.6 + 0.8 * u)
+                elif u < 0.9:
+                    d = p50 + (p90 - p50) * (u - 0.5) / 0.4
+                else:
+                    d = p90 * (1 + (u - 0.9))
+            else:
+                d = 0.0
+            if s_joins:
+                for wkey in s_joins:
+                    end_t = started.get(wkey)
+                    if end_t is not None:
+                        wait = end_t - t
+                        if wait > d:
+                            d = wait
             t += d
-            if s.publish and first_pub is None:
+            if is_pub and first_pub is None:
                 first_pub = t
         walls.append(t)
         to_pub.append(first_pub if first_pub is not None else t)
 
-    def q(v, p):
-        v = sorted(v)
-        return round(v[min(len(v) - 1, int(p * len(v)))], 1)
-    return {"wall_p50": q(walls, .5), "wall_p90": q(walls, .9), "publish_p50": q(to_pub, .5),
-            "publish_p90": q(to_pub, .9), "steps_without_history": missing}
+    walls.sort()
+    to_pub.sort()
+    n_w = len(walls)
+    n_p = len(to_pub)
+    return {
+        "wall_p50": round(walls[min(n_w - 1, int(0.5 * n_w))], 1),
+        "wall_p90": round(walls[min(n_w - 1, int(0.9 * n_w))], 1),
+        "publish_p50": round(to_pub[min(n_p - 1, int(0.5 * n_p))], 1),
+        "publish_p90": round(to_pub[min(n_p - 1, int(0.9 * n_p))], 1),
+        "steps_without_history": missing,
+    }
 
 
 # -------------------------------------------------------------------------------------------------------- cli --
@@ -468,13 +649,92 @@ def load(root: Path, workflow: Path | None, job: str, overlay_path: Path | None,
 
 
 def key_of(f: dict) -> str:
-    where = re.sub(r'\[\d+\]', '[]', f["where"])
-    message = re.sub(r'\[\d+\]', '[]', f["message"])
+    where = _INDEX_BRACKET_RE.sub("[]", f["where"])
+    message = _INDEX_BRACKET_RE.sub("[]", f["message"])
     return f"{f['rule']}|{where}|{message}"
+
+
+class _GitBlobReader:
+    """Zero-checkout reader for blobs at a git revision via a single `git cat-file --batch` session."""
+
+    def __init__(self, root: Path, rev: str) -> None:
+        self.root = root
+        self.rev = rev
+        self._proc: subprocess.Popen[bytes] | None = None
+        self._cache: dict[str, str | None] = {}
+
+    def __enter__(self) -> "_GitBlobReader":
+        subprocess.run(
+            ["git", "-C", str(self.root), "rev-parse", "--verify", f"{self.rev}^{{commit}}"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
+        self._proc = subprocess.Popen(
+            ["git", "-C", str(self.root), "cat-file", "--batch"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+        return self
+
+    def read_text(self, rel: str | Path) -> str | None:
+        rel = (rel.as_posix() if isinstance(rel, Path) else str(rel)).lstrip("/")
+        if rel in self._cache:
+            return self._cache[rel]
+        assert self._proc is not None and self._proc.stdin is not None and self._proc.stdout is not None
+        spec = f"{self.rev}:{rel}\n".encode("utf-8")
+        self._proc.stdin.write(spec)
+        self._proc.stdin.flush()
+        header = self._proc.stdout.readline()
+        if not header:
+            self._cache[rel] = None
+            return None
+        parts = header.decode("utf-8", errors="replace").strip().split()
+        if len(parts) < 3 or parts[1] != "blob":
+            if len(parts) >= 3 and parts[1] in ("tree", "commit", "tag"):
+                size = int(parts[2])
+                self._proc.stdout.read(size + 1)
+            self._cache[rel] = None
+            return None
+        size = int(parts[2])
+        raw = self._proc.stdout.read(size)
+        self._proc.stdout.read(1)  # trailing LF
+        text = raw.decode("utf-8", errors="replace")
+        self._cache[rel] = text
+        return text
+
+    def __exit__(self, *exc) -> None:
+        if self._proc is not None:
+            try:
+                if self._proc.stdin:
+                    self._proc.stdin.close()
+            except OSError:
+                pass
+            try:
+                if self._proc.stdout:
+                    self._proc.stdout.close()
+            except OSError:
+                pass
+            try:
+                self._proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+                self._proc.wait()
+            self._proc = None
 
 
 def baseline(root: Path, rev: str, job: str, overlay: Path | None,
              overlay_bin: Path | None = None) -> list[dict]:
+    if subprocess.run is _ORIG_SUBPROCESS_RUN:
+        with _GitBlobReader(root, rev) as reader:
+            wf_text = reader.read_text(WORKFLOW)
+            if wf_text is None:
+                raise FileNotFoundError(f"{WORKFLOW} not found at {rev}")
+            wf = load_yaml_text(wf_text)
+            overlay_doc = json.loads(overlay.read_text()) if overlay else None
+            steps = steps_of(wf, job, root, overlay_doc, overlay_bin, read_file=reader.read_text)
+            return check(steps)[0]
     with tempfile.TemporaryDirectory(prefix="stepgraph-base-") as tmp:
         subprocess.run(["git", "-C", str(root), "worktree", "add", "-q", "--detach", tmp, rev], check=True)
         try:

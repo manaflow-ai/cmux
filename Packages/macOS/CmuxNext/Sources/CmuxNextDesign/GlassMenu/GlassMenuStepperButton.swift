@@ -11,6 +11,7 @@ final class GlassMenuStepperButton: NSView {
     var onPress: (() -> Void)?
     var isEnabled = true {
         didSet {
+            guard oldValue != isEnabled else { return }
             glyph?.ink = isEnabled ? .primary : .tertiary
             titleLabel?.ink = isEnabled ? .primary : .tertiary
             needsDisplay = true
@@ -86,6 +87,21 @@ final class GlassMenuStepperButton: NSView {
     /// The button's rounded corner radius (`Metrics.buttonCornerRadius`: 8 pt continuous squircle).
     var fillCornerRadius: CGFloat { Metrics.buttonCornerRadius }
 
+    struct FillPathKey: Equatable {
+        let bounds: NSRect
+        let radius: CGFloat
+    }
+
+    private(set) var cachedFillPath: (key: FillPathKey, path: NSBezierPath)?
+
+    private func fillPath(radius: CGFloat) -> NSBezierPath {
+        let key = FillPathKey(bounds: bounds, radius: radius)
+        if let cached = cachedFillPath, cached.key == key { return cached.path }
+        let path = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
+        cachedFillPath = (key, path)
+        return path
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let radius = fillCornerRadius
         performWithTheme {
@@ -100,7 +116,7 @@ final class GlassMenuStepperButton: NSView {
             }
             guard let color else { return }
             color.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+            fillPath(radius: radius).fill()
         }
     }
 
@@ -121,12 +137,24 @@ final class GlassMenuStepperButton: NSView {
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) { isPressed = isEnabled }
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { return super.mouseDown(with: event) }
+        isPressed = isEnabled
+    }
 
     override func mouseUp(with event: NSEvent) {
+        guard isPressed else { return }
         let inside = bounds.contains(convert(event.locationInWindow, from: nil))
         isPressed = false
         if inside { press() }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            isPressed = false
+            isHovering = false
+        }
     }
 
     override func accessibilityPerformPress() -> Bool { press() }

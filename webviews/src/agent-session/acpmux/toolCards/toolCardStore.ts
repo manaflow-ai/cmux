@@ -23,18 +23,14 @@ const STATES = new Set<string>(["ask", "working", "done", "failed"]);
 // One list a pane view (paneViewStore.ts); the page itself is the null view.
 const store = viewStore<ToolCard[]>([]);
 
-function readAction(value: unknown): ToolCardAction[] {
+function readAction(value: unknown): ToolCardAction | undefined {
   const action = value as Partial<ToolCardAction> | null;
-  if (!action || typeof action.id !== "string" || typeof action.title !== "string") return [];
-  return [
-    {
-      id: action.id,
-      title: action.title,
-      ...(typeof action.hint === "string" ? { hint: action.hint } : {}),
-      ...(action.submitsInput === true ? { submitsInput: true } : {}),
-      ...(typeof action.check === "boolean" ? { check: action.check } : {}),
-    },
-  ];
+  if (!action || typeof action.id !== "string" || typeof action.title !== "string") return undefined;
+  const parsed: ToolCardAction = { id: action.id, title: action.title };
+  if (typeof action.hint === "string") parsed.hint = action.hint;
+  if (action.submitsInput === true) parsed.submitsInput = true;
+  if (typeof action.check === "boolean") parsed.check = action.check;
+  return parsed;
 }
 
 function readInput(value: unknown): ToolCardInput | undefined {
@@ -68,24 +64,36 @@ function sameCard(a: ToolCard, b: ToolCard): boolean {
 
 /// Replaces the cards from a host push; anything malformed is dropped.
 export function setToolCards(value: unknown, view: string | null = null): void {
-  const cards: ToolCard[] = Array.isArray(value)
-    ? value.flatMap((item): ToolCard[] => {
-        const card = item as Partial<ToolCard> | null;
-        if (!card || typeof card.id !== "string" || typeof card.text !== "string" || !STATES.has(String(card.state)))
-          return [];
-        const actions = Array.isArray(card.actions) ? card.actions.flatMap(readAction) : [];
-        const input = readInput(card.input);
-        return [
-          {
-            id: card.id,
-            state: card.state as ToolCard["state"],
-            text: card.text,
-            actions,
-            ...(input ? { input } : {}),
-          },
-        ];
-      })
-    : [];
+  const cards: ToolCard[] = [];
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const card = item as Partial<ToolCard> | null;
+      if (
+        !card ||
+        typeof card.id !== "string" ||
+        typeof card.text !== "string" ||
+        typeof card.state !== "string" ||
+        !STATES.has(card.state)
+      )
+        continue;
+      const actions: ToolCardAction[] = [];
+      if (Array.isArray(card.actions)) {
+        for (const rawAction of card.actions) {
+          const parsed = readAction(rawAction);
+          if (parsed) actions.push(parsed);
+        }
+      }
+      const input = readInput(card.input);
+      const next: ToolCard = {
+        id: card.id,
+        state: card.state as ToolCard["state"],
+        text: card.text,
+        actions,
+      };
+      if (input) next.input = input;
+      cards.push(next);
+    }
+  }
   const previous = store.get(view);
   // Host pushes can repeat the same normalized cards. Keep the snapshot and wake no reader.
   if (cards.length === previous.length && cards.every((card, index) => sameCard(card, previous[index]!))) return;

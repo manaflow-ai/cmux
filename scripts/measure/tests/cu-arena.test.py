@@ -3,7 +3,7 @@
 grouping, the summary, and the two MCP shims (chief-desktop, the cu-rewrite host) against fakes.
 No Mac, no model: synthetic traces and fake binaries in a temp folder.
 Run: python3 -I scripts/measure/tests/cu-arena.test.py"""
-import importlib.util, json, os, socket, subprocess, sys, tempfile, time, unittest
+import importlib.util, json, os, socket, subprocess, sys, tempfile, time, unittest, unittest.mock
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -175,8 +175,9 @@ class Daemon(unittest.TestCase):
         d = Path(tempfile.mkdtemp())
         spec = {"daemon": {"argv": [sys.executable, "-c", "import time; time.sleep(60)"], "ready_socket": str(d / "never.sock"), "env": {}}}
         start = time.monotonic()
-        with self.assertRaises(RuntimeError) as caught:
-            arena.start_daemon("slow", spec, d)
+        with unittest.mock.patch.object(arena, "DAEMON_READY_TIMEOUT_S", 0.3),              unittest.mock.patch.object(arena, "DAEMON_READY_POLL_S", 0.05):
+            with self.assertRaises(RuntimeError) as caught:
+                arena.start_daemon("slow", spec, d)
         self.assertIn("made no", str(caught.exception))
         self.assertLess(time.monotonic() - start, 40)
 

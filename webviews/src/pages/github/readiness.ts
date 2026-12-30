@@ -62,6 +62,9 @@ const MODEL = /\b(?:gpt-[0-9][\w.-]*|claude-(?:opus|sonnet|haiku)-[0-9][\w.-]*)\
 const RECEIPT = /^\s*Review \(([^)\n]*)\):\s*(SHIP|BLOCK|FIX|NOT SHIP|HOLD)\b[^\n]*?\bat\s+([0-9a-f]{40})(?![0-9a-f])/i;
 const REVIEWER_LINE = /^Reviewer: codex (gpt-[0-9][\w.-]*)/im;
 
+const AUTHOR_CLAUDE_RE = /Generated with \[Claude Code\]/i;
+const AUTHOR_CODEX_RE = /Generated with \[Codex\]/i;
+
 // merge_hold.py's HOLD_LABELS and BODY_HOLD.
 const HOLD_LABELS = new Set(["hold", "needs a call", "needs-a-call", "needs-decision", "do-not-merge", "do not merge"]);
 const BODY_HOLD = /^[^\w\n]*(?:HOLD(?:ING)?\b(?!-\w)|[Hh][Oo][Ll][Dd](?:[Ii][Nn][Gg])?\b[*_ \t\r]*(?:[:—–]|-\s|$))/m;
@@ -78,8 +81,8 @@ export function reviewerFamily(label: string): Family | null {
 
 /** The author's family from the body's footer: one family, both (`mixed`), or null when it says neither. */
 export function authorFamily(body: string): Family | "mixed" | null {
-  const claude = /Generated with \[Claude Code\]/i.test(body);
-  const codex = /Generated with \[Codex\]/i.test(body);
+  const claude = AUTHOR_CLAUDE_RE.test(body);
+  const codex = AUTHOR_CODEX_RE.test(body);
   if (claude && codex) return "mixed";
   return claude ? "claude" : codex ? "codex" : null;
 }
@@ -116,27 +119,45 @@ function independent(receipt: Receipt, author: Family | "mixed" | null): boolean
 }
 
 function holdOf(pr: LinkedPullRequest, body: string): Blocker | null {
-  const label = (pr.labels ?? []).find((name) => HOLD_LABELS.has(name.toLowerCase())) ?? null;
-  const line =
-    body
-      .split("\n")
-      .find((each) => BODY_HOLD.test(each))
-      ?.trim() ?? null;
+  let label: string | null = null;
+  if (pr.labels) {
+    for (let i = 0; i < pr.labels.length; i += 1) {
+      const name = pr.labels[i]!;
+      if (HOLD_LABELS.has(name.toLowerCase())) {
+        label = name;
+        break;
+      }
+    }
+  }
+  let line: string | null = null;
+  const match = BODY_HOLD.exec(body);
+  if (match) {
+    const end = body.indexOf("\n", match.index);
+    line = (end < 0 ? body.slice(match.index) : body.slice(match.index, end)).trim();
+  }
   return label || line ? { kind: "hold", label, line } : null;
 }
 
-function redOf(pr: LinkedPullRequest, checks: DashboardChecks | null): Blocker | null {
+function checkBlockers(
+  pr: LinkedPullRequest,
+  checks: DashboardChecks | null,
+): { red: Blocker | null; running: number } {
+  const failed: { name: string; url?: string; job?: DashboardJob }[] = [];
+  let running = 0;
   if (checks?.jobs.length) {
-    const red = checks.jobs.filter((job) => job.state === "failed" && !job.onBase);
-    return red.length ? { kind: "red", checks: red.map((job) => ({ name: job.name, url: job.url, job })) } : null;
+    for (let i = 0; i < checks.jobs.length; i += 1) {
+      const job = checks.jobs[i]!;
+      if (job.state === "failed" && !job.onBase) failed.push({ name: job.name, url: job.url, job });
+      else if (job.state === "running" || job.state === "queued") running += 1;
+    }
+  } else if (pr.checkList) {
+    for (let i = 0; i < pr.checkList.length; i += 1) {
+      const check = pr.checkList[i]!;
+      if (check.state === "failed" && !check.onBase) failed.push({ name: check.name, url: check.url });
+      else if (check.state === "pending") running += 1;
+    }
   }
-  const red = (pr.checkList ?? []).filter((check) => check.state === "failed" && !check.onBase);
-  return red.length ? { kind: "red", checks: red.map((check) => ({ name: check.name, url: check.url })) } : null;
-}
-
-function runningOf(pr: LinkedPullRequest, checks: DashboardChecks | null): number {
-  if (checks?.jobs.length) return checks.jobs.filter((job) => job.state === "running" || job.state === "queued").length;
-  return (pr.checkList ?? []).filter((check) => check.state === "pending").length;
+  return { red: failed.length ? { kind: "red", checks: failed } : null, running };
 }
 
 /** What stands between `pr` at `details.headCommit` and a merge. */
@@ -150,23 +171,30 @@ export function readiness(
   if (!details?.headCommit) return { state: "unknown", ship: null, blockers: [] };
   const head = details.headCommit.toLowerCase();
   const all = receipts(details);
-  const atHead = all.filter((receipt) => receipt.sha === head);
   const author = authorFamily(details.body);
   const blockers: Blocker[] = [];
   if (pr.state === "draft") blockers.push({ kind: "draft" });
   // A wait verdict at the head refuses whatever came after it (no reviewer shopping).
-  for (const receipt of atHead) if (receipt.verdict === "wait") blockers.push({ kind: "verdict", receipt });
-  const ships = atHead.filter((receipt) => receipt.verdict === "ship");
-  const ship = ships.find((receipt) => independent(receipt, author)) ?? null;
-  if (!ship) {
-    const older = [...all].reverse().find((receipt) => receipt.verdict === "ship" && receipt.sha !== head) ?? null;
-    blockers.push({ kind: "review", author, ships, older });
+  const ships: Receipt[] = [];
+  let ship: Receipt | null = null;
+  let older: Receipt | null = null;
+  for (let i = 0; i < all.length; i += 1) {
+    const receipt = all[i]!;
+    if (receipt.sha === head) {
+      if (receipt.verdict === "wait") blockers.push({ kind: "verdict", receipt });
+      else {
+        ships.push(receipt);
+        if (!ship && independent(receipt, author)) ship = receipt;
+      }
+    } else if (receipt.verdict === "ship") {
+      older = receipt;
+    }
   }
+  if (!ship) blockers.push({ kind: "review", author, ships, older });
   const hold = holdOf(pr, details.body);
   if (hold) blockers.push(hold);
-  const red = redOf(pr, checks);
+  const { red, running } = checkBlockers(pr, checks);
   if (red) blockers.push(red);
-  const running = runningOf(pr, checks);
   if (running) blockers.push({ kind: "running", count: running });
   if (pr.mergeable === "conflicting") blockers.push({ kind: "conflict" });
   // What the Merge button refuses (GitHubPage UNMERGEABLE; review of #38115, F2).

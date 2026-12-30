@@ -126,7 +126,7 @@ enum OnboardingHandlers {
                 guard let reply = try? await AppOnboardingServices(owner: services.onboarding).classicImportClient().probe(.manual), reply.available else { return .unavailable }
                 return reply.alreadyImported ? .alreadyImported : .available
             }, cli: { [bundled = services.bundledCLI] in await bundled.resolve() },
-            prepareBrowserSource: { browser in let access = BrowserFolderAccess(); if await access.awaiting().contains(browser), !(await access.request(browser)) { return .failed(.declined) }; return await access.detect().first(where: { $0.browser == browser }).map(ImportCardsHost.BrowserSourcePreparation.ready) ?? .failed(.sourceGone) })
+            prepareBrowserSource: { browser in let access = BrowserFolderAccess(); if await access.awaiting().contains(browser), !(await access.request(browser)) { return .failed(.declined) }; return await access.detect().first(where: { $0.browser == browser }).map(ImportCardsHost.BrowserSourcePreparation.ready) ?? .failed(.sourceGone) }, modalHost: .design)
     }
 
     /// Import Workspaces from Classic cmux as every entrypoint runs it (the action, the cmux
@@ -143,8 +143,8 @@ enum OnboardingHandlers {
             ClassicImportStrings.toast(notice, in: window)
             return summary
         } catch {
-            services.onboarding.classicImportNotice = ClassicImportStrings.failed
-            ClassicImportStrings.toast(ClassicImportStrings.failed, in: window)
+            services.onboarding.classicImportNotice = ClassicImportStrings.failure(error)
+            ClassicImportStrings.toast(ClassicImportStrings.failure(error), in: window)
             throw error
         }
     }
@@ -187,6 +187,8 @@ enum ClassicImportStrings {
     static var nothingSaved: String { String(localized: "classicImport.toast.none", defaultValue: "Classic cmux has no saved workspaces to import.", bundle: .module.inAppLanguage) }
     static var settingsComplete: String { String(localized: "classicImport.toast.settingsComplete", defaultValue: "Classic settings import complete.", bundle: .module.inAppLanguage) }
     static var failed: String { String(localized: "classicImport.toast.failed", defaultValue: "Couldn’t import workspaces from classic cmux.", bundle: .module.inAppLanguage) }
+    /// `failed`, or only the settings when the workspaces came over.
+    static func failure(_ error: any Error) -> String { error is ClassicSettingsNotImported ? ImportSuggestionStrings.offerFailed("cmux Classic") : failed }
     static var cloudVMsStay: String {
         String(localized: "classicImport.toast.cloudVMsStay",
                defaultValue: "Cloud VM workspaces stay in classic cmux; cmux-next can’t open them yet.", bundle: .module.inAppLanguage)
@@ -218,7 +220,7 @@ enum ClassicImportStrings {
 
     @MainActor static func toast(_ message: String, in window: NSWindow?, importAgain: (() -> Void)? = nil) {
         guard let window = window ?? NSApp.keyWindow ?? NSApp.mainWindow else { return }
-        CmuxToastCenter.shared.showClassicImport(message, in: window, importAgain: importAgain)
+        CmuxToastCenter.shared.show(ClassicImportPreview.toast(message, withAction: importAgain != nil), in: window).onAction = importAgain
     }
 }
 

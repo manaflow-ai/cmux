@@ -553,7 +553,7 @@ impl Hub {
                     s.stalled_gen.load(Ordering::SeqCst) == generation
                         && Self::counted_turn(s).is_some_and(|t| t.turn_id == turn_id)
                 };
-                let _ = tokio::time::timeout(CANCEL_SEND, async {
+                let _ = crate::timeout(CANCEL_SEND, async {
                     let child = session.child.lock().await.clone();
                     if ours(&session)
                         && let (Some(child), Some(sid)) =

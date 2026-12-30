@@ -7,7 +7,7 @@
 
 use crate::json::{obj_at, str_at};
 use crate::prompt::{self, shown_command};
-use crate::text::{cut, same_ignoring_case, scrub, trim_inline, visible};
+use crate::text::{cut_cow, same_ignoring_case, scrub_cow, trim_inline, visible_cow};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -70,8 +70,11 @@ pub fn item(
     tab: Option<&str>,
     status: &str,
 ) -> Value {
-    let call = prompt.request.get("toolCall").cloned().unwrap_or(Value::Null);
-    let title = cut(&visible(&scrub(str_at(&call, "title").unwrap_or_default())), 500);
+    let call = prompt.request.get("toolCall");
+    let raw_title = call.and_then(|c| str_at(c, "title")).unwrap_or_default();
+    let scrubbed_title = scrub_cow(raw_title);
+    let vis_title = visible_cow(&scrubbed_title);
+    let title = cut_cow(&vis_title, 500).0.into_owned();
     let mut item = Map::new();
     item.insert("id".into(), prompt.permission.clone().into());
     item.insert("request_id".into(), prompt.permission.clone().into());
@@ -99,14 +102,17 @@ pub fn item(
         item.insert("questions".into(), questions.into());
     } else {
         item.insert("kind".into(), "permissionRequest".into());
-        if let Some(kind) = str_at(&call, "kind") {
-            item.insert("tool".into(), cut(&visible(kind), 200).into());
+        if let Some(kind) = call.and_then(|c| str_at(c, "kind")) {
+            let vis = visible_cow(kind);
+            item.insert("tool".into(), cut_cow(&vis, 200).0.into_owned().into());
         }
-        let input = obj_at(&call, "rawInput").cloned().unwrap_or_default();
-        if let Some(command) = shown_command(input.get("command")) {
-            item.insert("command".into(), cut(&visible(&scrub(&command)), 8000).into());
+        let input = call.and_then(|c| obj_at(c, "rawInput"));
+        if let Some(command) = shown_command(input.and_then(|m| m.get("command"))) {
+            let scrubbed = scrub_cow(&command);
+            let vis = visible_cow(&scrubbed);
+            item.insert("command".into(), cut_cow(&vis, 8000).0.into_owned().into());
         }
-        let options: Vec<Value> = prompt::offered(&prompt.request)
+        let options: Vec<Value> = prompt::offered_slice(&prompt.request)
             .iter()
             .map(|option| {
                 json!({"id": or_null(str_at(option, "optionId")), "kind": or_null(str_at(option, "kind")),
@@ -153,7 +159,7 @@ pub fn deny_reply(
     ]);
     let option = match question {
         Some(question) => question.decline_option.clone(),
-        None => prompt::option(false, &prompt::offered(&prompt.request)),
+        None => prompt::option(false, prompt::offered_slice(&prompt.request)),
     };
     if let Some(option) = option {
         reply.insert("optionId".into(), option.into());

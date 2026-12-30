@@ -496,6 +496,15 @@ pub fn can_place(workspace: &Workspace, section: &Section) -> bool {
     section.id.machine().is_none_or(|machine| machine == workspace.machine)
 }
 
+/// Whether `section` lists workspace `id` loose already, whatever its machine
+/// (a `cmux ssh` workspace among this Mac's rows): it reorders there.
+fn lists_loose(id: &str, section: &Section) -> bool {
+    section
+        .nodes
+        .iter()
+        .any(|node| matches!(node, Node::Workspace { workspace } if workspace.id == id))
+}
+
 // MARK: Edits
 
 fn clamp(index: i64, count: usize) -> usize {
@@ -521,8 +530,9 @@ fn reorder(ids: &[String], position: &Position, sections: &mut [Section], prunes
     if ordered.is_empty() {
         return false;
     }
-    let placeable =
-        ordered.iter().filter_map(|id| workspace(id, sections)).all(|ws| can_place(ws, target));
+    let placeable = ordered.iter().filter_map(|id| workspace(id, sections)).all(|ws| {
+        can_place(ws, target) || (position.group.is_none() && lists_loose(&ws.id, target))
+    });
     if !placeable {
         return false;
     }

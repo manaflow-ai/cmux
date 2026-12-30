@@ -316,4 +316,12 @@ import Testing
         try await Self.until { adapter.stops == 1 && model.nowPlaying == nil }
         #expect(adapter.stops == 1 && model.nowPlaying == nil, "turning other apps off kept the stream or the card")
     }
+
+    @Test func adapterLineSplitterPreservesMultiLineAndPartialChunkFraming() {
+        let splitter = AdapterLineSplitter()
+        let first = splitter.append(Data("alpha\nbeta\npar".utf8)).map { String(decoding: $0, as: UTF8.self) }
+        #expect(first == ["alpha", "beta"])
+        let second = splitter.append(Data("tial\ngamma\n".utf8)).map { String(decoding: $0, as: UTF8.self) }
+        #expect(second == ["partial", "gamma"])
+    }
 }

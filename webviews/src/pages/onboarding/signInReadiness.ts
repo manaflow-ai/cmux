@@ -6,7 +6,7 @@
 // signed in) from the shared controller (shared/signIn/useAccountSignIn.ts) that Settings runs too,
 // here over `cmux.onboarding.accounts.run`. A host without `signInReadiness` gets nothing, and the
 // list is as it was.
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { Strings } from "../shared/i18n";
 import type { AccountFamily, AccountRunParams, SignInFamily, SignInView } from "../shared/signIn/accountSignIn";
 import type { ActiveSignIn } from "../shared/signIn/AccountSwitcher";
@@ -27,8 +27,24 @@ function failureReason(strings: Strings, view: SignInView): string {
 /** The agent row that installs or signs in to a provider (Claude Code: Claude, Codex: ChatGPT). */
 type ReadinessState = Pick<OnboardingState, "agents" | "signInAccounts" | "signInReadiness">;
 
+const EMPTY_OPTIONS: { onInlineSignInChange?: (active: boolean) => void; preferAgentAuth?: boolean } = {};
+
 function agentFor(state: ReadinessState, family: SignInFamily) {
-  return state.agents?.rows.find((row) => agentFamily(row.id) === family);
+  const rows = state.agents?.rows;
+  if (!rows) return undefined;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (agentFamily(row.id) === family) return row;
+  }
+  return undefined;
+}
+
+function accountName(accounts: ReadinessState["signInAccounts"], id: string | null | undefined): string | undefined {
+  if (!accounts || !id) return undefined;
+  for (let i = 0; i < accounts.length; i += 1) {
+    if (accounts[i]!.id === id) return accounts[i]!.name;
+  }
+  return undefined;
 }
 
 /** The rows, or null when the host does not send the providers' readiness. */
@@ -40,38 +56,52 @@ export function readinessRows(
 ): ReadinessRow[] | null {
   const providers = state?.signInReadiness?.providers;
   if (!state || !Array.isArray(providers)) return null;
-  const accounts = state.signInAccounts ?? [];
-  return providers.map((provider): ReadinessRow => {
+  const accounts = state.signInAccounts;
+  const out: ReadinessRow[] = [];
+  for (let i = 0; i < providers.length; i += 1) {
+    const provider = providers[i]!;
     const family = provider.family;
-    const shown =
-      provider.label ?? accounts.find((row) => row.id === provider.account)?.name ?? provider.account ?? undefined;
+    const shown = provider.label ?? accountName(accounts, provider.account) ?? provider.account ?? undefined;
     if (running?.family === family) {
       const view = running.view;
+      let handled = true;
       switch (view.state) {
         case "starting":
         case "waiting":
-          return { family, state: "signingIn", view };
+          out.push({ family, state: "signingIn", view });
+          break;
         case "signedIn":
-          return { family, state: "ready", account: view.account ?? shown, view };
+          out.push({ family, state: "ready", account: view.account ?? shown, view });
+          break;
         case "notInstalled":
-          return { family, state: "notInstalled" };
+          out.push({ family, state: "notInstalled" });
+          break;
         case "expired":
         case "failed":
           // Signed in some other way meanwhile: the daemon's ready wins over an old failure.
-          if (provider.state === "ready") break;
-          return { family, state: "failed", reason: failureReason(strings, view) };
+          if (provider.state === "ready") handled = false;
+          else out.push({ family, state: "failed", reason: failureReason(strings, view) });
+          break;
+        default:
+          handled = false;
       }
+      if (handled) continue;
     }
     const agent = agentFor(state, family);
-    if (agent?.install?.state === "installing") return { family, state: "installing" };
-    if (provider.state === "ready" || (preferAgentAuth && agent?.auth === "signedIn"))
-      return { family, state: "ready", account: shown };
-    // Installed is the agents list's (acpmux's discovery, the model picker's list): a listed agent is never
-    // offered Install (Leo: "i saw "install" for claude and codex and it was a bit weird since they were
-    // already installed").
-    if (provider.state === "notInstalled" && agent && !agent.install) return { family, state: "signInRequired" };
-    return { family, state: provider.state };
-  });
+    if (agent?.install?.state === "installing") {
+      out.push({ family, state: "installing" });
+    } else if (provider.state === "ready" || (preferAgentAuth && agent?.auth === "signedIn")) {
+      out.push({ family, state: "ready", account: shown });
+    } else if (provider.state === "notInstalled" && agent && !agent.install) {
+      // Installed is the agents list's (acpmux's discovery, the model picker's list): a listed agent is never
+      // offered Install (Leo: "i saw "install" for claude and codex and it was a bit weird since they were
+      // already installed").
+      out.push({ family, state: "signInRequired" });
+    } else {
+      out.push({ family, state: provider.state });
+    }
+  }
+  return out;
 }
 
 /** The agents step's readiness and its gestures; undefined on a host without it. */
@@ -84,13 +114,15 @@ export function useOnboardingReadiness(
   }: {
     onInlineSignInChange?: (active: boolean) => void;
     preferAgentAuth?: boolean;
-  } = {},
+  } = EMPTY_OPTIONS,
 ): ProviderReadinessProps | undefined {
   const strings = useSignInStrings();
   const latestState = useRef(state);
-  latestState.current = state;
   const onInlineChange = useRef(onInlineSignInChange);
-  onInlineChange.current = onInlineSignInChange;
+  useLayoutEffect(() => {
+    latestState.current = state;
+    onInlineChange.current = onInlineSignInChange;
+  });
   const transport = useMemo<AccountSignInTransport>(
     () => ({
       run: (params: AccountRunParams) => store.runAccountSignIn(params),

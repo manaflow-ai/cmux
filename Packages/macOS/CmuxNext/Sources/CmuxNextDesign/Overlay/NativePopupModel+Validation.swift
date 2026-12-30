@@ -1,11 +1,11 @@
 import Foundation
+import CmuxNextCompat
 
 extension NativePopupModel {
     /// Decodes the generated wire model without silently dropping unsupported rows.
     public static func decode(_ params: [String: Any]) -> NativePopupModel? {
-        guard JSONSerialization.isValidJSONObject(params),
-              let data = try? JSONSerialization.data(withJSONObject: params),
-              let model = try? JSONDecoder().decode(Self.self, from: data), model.isValid else { return nil }
+        guard let data = JSONCoders.jsonData(foundation: params, fragmentsAllowed: false),
+              let model = try? JSONCoders.decode(Self.self, from: data), model.isValid else { return nil }
         return model
     }
 

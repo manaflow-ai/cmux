@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_side_instance_spare_leftovers.py"
+lane = "linux-guard"

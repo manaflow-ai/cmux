@@ -6,6 +6,7 @@
 //! policy answers through a callback during the call, and its two localized image placeholder
 //! forms come with the policy. No function unwinds across the boundary; any thread may call.
 
+use std::borrow::Cow;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -36,14 +37,14 @@ pub struct CmuxChatMarkdownPolicy {
     pub image_template_len: usize,
 }
 
-struct Host {
+struct Host<'a> {
     allows: CmuxChatMarkdownAllowsFn,
     ctx: *mut c_void,
-    empty: String,
-    template: String,
+    empty: Cow<'a, str>,
+    template: Cow<'a, str>,
 }
 
-impl LinkPolicy for Host {
+impl LinkPolicy for Host<'_> {
     fn allows(&self, url: &str) -> bool {
         match self.allows {
             // SAFETY: the caller's callback, called with its own context and a live buffer.
@@ -69,12 +70,12 @@ unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
 
 /// # Safety
 /// `ptr` is null or points at `len` readable bytes.
-unsafe fn string_or(ptr: *const u8, len: usize, fallback: &str) -> String {
+unsafe fn cow_or<'a>(ptr: *const u8, len: usize, fallback: &'static str) -> Cow<'a, str> {
     if ptr.is_null() {
-        return fallback.to_owned();
+        return Cow::Borrowed(fallback);
     }
     // SAFETY: caller contract.
-    String::from_utf8_lossy(unsafe { bytes(ptr, len) }).into_owned()
+    String::from_utf8_lossy(unsafe { bytes(ptr, len) })
 }
 
 fn into_raw(v: Vec<u8>, out_len: *mut usize) -> *mut u8 {
@@ -135,15 +136,15 @@ pub unsafe extern "C" fn cmux_chat_markdown_parse(
             allows: p.allows,
             ctx: p.ctx,
             // SAFETY: caller contract.
-            empty: unsafe { string_or(p.image_empty, p.image_empty_len, "[Image]") },
+            empty: unsafe { cow_or(p.image_empty, p.image_empty_len, "[Image]") },
             // SAFETY: caller contract.
-            template: unsafe { string_or(p.image_template, p.image_template_len, "[Image: %@]") },
+            template: unsafe { cow_or(p.image_template, p.image_template_len, "[Image: %@]") },
         },
         None => Host {
             allows: None,
             ctx: std::ptr::null_mut(),
-            empty: "[Image]".to_owned(),
-            template: "[Image: %@]".to_owned(),
+            empty: Cow::Borrowed("[Image]"),
+            template: Cow::Borrowed("[Image: %@]"),
         },
     };
     let out = catch_unwind(AssertUnwindSafe(|| {

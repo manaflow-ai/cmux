@@ -60,7 +60,7 @@ impl HubCarrier {
             let seed = open.subsec_nanos() ^ (round as u32).wrapping_mul(0x9e37_79b9);
             let nonce: [u8; 8] = std::array::from_fn(|i| (seed >> (i * 4)) as u8 ^ round as u8);
             let started = Instant::now();
-            let answered = tokio::time::timeout(self.timings.handshake, async {
+            let answered = crate::timeout(self.timings.handshake, async {
                 stream.write_all(&nonce).await.map_err(|e| e.to_string())?;
                 let mut back = [0u8; 8];
                 stream.read_exact(&mut back).await.map_err(|e| e.to_string())?;

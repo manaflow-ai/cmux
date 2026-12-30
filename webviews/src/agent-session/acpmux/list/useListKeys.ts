@@ -74,13 +74,20 @@ export function useListKeys(
     const stays = Boolean(now.active) && presence.active;
     const whole = !now.range || (presence.anchor && presence.focus);
     if ((stays || now.active === rows[0]?.id) && whole) return;
-    setKept({ session, active: stays ? now.active : rows[0]?.id, ...(whole && now.range ? { range: now.range } : {}) });
+    const nextActive = stays ? now.active : rows[0]?.id;
+    setKept(whole && now.range ? { session, active: nextActive, range: now.range } : { session, active: nextActive });
   }, [rows, session]);
 
   const bounds = useMemo(() => {
     if (!range) return undefined;
-    const anchor = rows.findIndex((row) => row.id === range.anchorId);
-    const focus = rows.findIndex((row) => row.id === range.focusId);
+    let anchor = -1;
+    let focus = -1;
+    for (let i = 0; i < rows.length; i += 1) {
+      const id = rows[i]!.id;
+      if (anchor < 0 && id === range.anchorId) anchor = i;
+      if (focus < 0 && id === range.focusId) focus = i;
+      if (anchor >= 0 && focus >= 0) break;
+    }
     if (anchor < 0 || focus < 0) return undefined;
     return { first: Math.min(anchor, focus), last: Math.max(anchor, focus) };
   }, [rows, range]);
@@ -101,7 +108,7 @@ export function useListKeys(
   const focusRow = (index: number, next: Selection["range"]) => {
     const id = rows[Math.max(0, Math.min(rows.length - 1, index))]?.id;
     if (id === undefined) return;
-    setKept({ session, active: id, ...(next ? { range: next } : {}) });
+    setKept(next ? { session, active: id, range: next } : { session, active: id });
     const node = engine.node(id);
     if (node) {
       pending.current = undefined;
@@ -123,6 +130,7 @@ export function useListKeys(
     // Buttons and links own their keys. A focused row owns only navigation and copy keys, so selecting
     // prose never toggles a disclosure.
     if (event.target !== event.currentTarget) return;
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
     // End and Cmd-Down go to the latest message like Jump to latest; the last row takes the keys, and
     // the streaming reply is followed again.
     if (toLatestKey(event)) {
@@ -140,6 +148,7 @@ export function useListKeys(
     const move = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     const jump = event.key === "Home" ? 0 : event.key === "End" ? rows.length - 1 : undefined;
     if (move || jump !== undefined) {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
       event.preventDefault();
       const next = Math.max(0, Math.min(rows.length - 1, jump ?? index + move));
       const nextId = rows[next]?.id;
@@ -149,13 +158,14 @@ export function useListKeys(
       return;
     }
     if (event.key === "Escape") {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       if (range) {
         event.preventDefault();
         setKept({ session, active });
       }
       return;
     }
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "c") {
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "c") {
       // Selected text is the browser's own copy.
       const native = window.getSelection?.();
       if (native && !native.isCollapsed) return;

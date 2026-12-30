@@ -612,9 +612,20 @@ pub async fn run(
     }
     tokio::spawn(crate::needs_you::run(reporter.clone()));
     let mut classifier = Classifier::with_places(places);
+    let mut waiting = crate::notify_waiting::Waiting::default();
+    let mut cursor_exposure_view: Option<u64> = None;
     let mut backoff = Duration::from_secs(2);
     loop {
-        match watch_once(&reporter, &acpmux, &mut classifier, session_exposure.clone()).await {
+        match watch_once(
+            &reporter,
+            &acpmux,
+            &mut classifier,
+            &mut waiting,
+            &mut cursor_exposure_view,
+            session_exposure.clone(),
+        )
+        .await
+        {
             Ok(()) => backoff = Duration::from_secs(2),
             Err(reason) => {
                 tracing::debug!(reason, "push watch ended");
@@ -637,34 +648,42 @@ pub async fn run(
     }
 }
 
-/// The watch (id 2), its first page only: the rest comes by its `nextCursor`
-/// (`notify_waiting.rs` `next_page`). Asked whole, one Mac's list was 24.8 MB in one frame,
-/// past this socket's frame limit, so the watch failed and was asked again about every
-/// minute for hours (2026-11-06).
-fn watch_request() -> Value {
-    json!({"jsonrpc":"2.0","id":2,"method":"_acpmux/watch","params":{"enabled":true,"limit":WATCH_PAGE_ROWS}})
+/// The watch (id 2), its first page projected to the push fields (or a cursor follow on
+/// reconnect): the rest comes by its `nextCursor` (`notify_waiting.rs` `next_page`). Asked
+/// whole, one Mac's list was 24.8 MB in one frame, past this socket's frame limit, so the
+/// watch failed and was asked again about every minute for hours (2026-11-06).
+fn watch_request(cursor: Option<&crate::notify_waiting::ListCursor>) -> Value {
+    crate::notify_waiting::watch_request(2, cursor)
 }
 
-/// The sessions of the watch's first page.
-const WATCH_PAGE_ROWS: u64 = 200;
+fn exposure_view(
+    session_exposure: &Option<tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
+) -> u64 {
+    session_exposure.as_ref().map_or(0, |receiver| crate::acpmux_list_follow::view(&receiver.borrow()))
+}
 
 async fn watch_once(
     reporter: &Reporter,
     acpmux: &AcpmuxTarget,
     classifier: &mut Classifier,
+    waiting: &mut crate::notify_waiting::Waiting,
+    cursor_exposure_view: &mut Option<u64>,
     mut session_exposure: Option<tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
 ) -> Result<(), String> {
     let socket = crate::services::connect_acpmux(acpmux).await.map_err(|r| r.reason)?;
     let (mut sink, mut source) = socket.split();
+    let view_now = exposure_view(&session_exposure);
+    let keep_cursor = *cursor_exposure_view == Some(view_now);
+    let cursor = waiting.prepare_reconnect(keep_cursor);
     let requests = [
         json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientInfo":{"name":"cmux-mobile-host-push","version":"1"},"clientCapabilities":{}}}),
-        watch_request(),
+        watch_request(cursor.as_ref()),
     ];
     for request in requests {
         sink.send(Message::Text(request.to_string().into())).await.map_err(|e| e.to_string())?;
     }
-    tracing::info!("push watch started");
-    let mut waiting = crate::notify_waiting::Waiting::default();
+    tracing::info!(follow = cursor.is_some(), "push watch started");
+    let mut exposure_changed = false;
     loop {
         let due = classifier.next_due();
         let deadline = waiting.next_deadline();
@@ -675,6 +694,9 @@ async fn watch_once(
                 exposure.changed().await
             }, if session_exposure.is_some() => {
                 if changed.is_err() { session_exposure = None; }
+                exposure_changed = true;
+                waiting.clear_cursor();
+                *cursor_exposure_view = None;
                 continue;
             }
             () = async {
@@ -713,6 +735,9 @@ async fn watch_once(
         };
         let Ok(value) = serde_json::from_str::<Value>(&text) else { continue };
         let (queries, events) = waiting.receive(&value, classifier)?;
+        if !exposure_changed && waiting.has_cursor() {
+            *cursor_exposure_view = Some(view_now);
+        }
         report_and_query(&mut sink, queries, events, |event| reporter.send(event)).await?;
     }
     Err("acpmux closed".into())
@@ -767,10 +792,11 @@ mod tests {
     /// by its cursor.
     #[test]
     fn the_watch_asks_for_its_first_page_only() {
-        let request = watch_request();
+        let request = watch_request(None);
         assert_eq!(request["method"], "_acpmux/watch");
         assert_eq!(request["params"]["enabled"], true);
-        assert_eq!(request["params"]["limit"], WATCH_PAGE_ROWS);
+        assert_eq!(request["params"]["limit"], crate::notify_waiting::WATCH_PAGE_ROWS);
+        assert_eq!(request["params"]["fields"], json!(crate::notify_waiting::PUSH_WATCH_FIELDS));
     }
 
     fn watch() -> Value {

@@ -337,7 +337,7 @@ def markdown() -> str:
 # 1. Launch, signed in.
 creds = os.environ.get("RCT_CREDENTIALS_FILE", "")
 launch = ["/usr/bin/open", "-W", "-g", "-n", "--env", f"CMUX_NEXT_SOCKET_PATH={SOCKET}",
-          "--env", "CMUX_NEXT_ALLOW_SECOND_INSTANCE=1"]
+          "--env", "CMUX_NEXT_ALLOW_SECOND_INSTANCE=1", "--env", "CMUX_DISABLE_AUTO_UPDATE=1"]
 if creds:
     launch += ["--env", f"CMUX_AUTH_CREDENTIALS_FILE={creds}", "--env", "CMUX_DEV_AUTH_PROFILE=agent",
                "--env", "CMUX_DEV_AUTH_REPLACE_SESSION=1"]

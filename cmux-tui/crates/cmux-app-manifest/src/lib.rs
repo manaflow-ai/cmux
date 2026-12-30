@@ -69,7 +69,7 @@ use std::sync::OnceLock;
 /// The manifest v2 JSON Schema, embedded so every consumer validates identically. A
 /// re-export, not `static SCHEMA: &str = ...`: a static initialized from another crate's
 /// static gets its own copy of the bytes (rustc re-emits the allocation per crate).
-pub use cmux_config::schema::APP_MANIFEST_SCHEMA as SCHEMA;
+pub use cmux_config::schema::app_manifest_schema as schema;
 
 /// Compiles an embedded JSON Schema. The embedded schemas have unit tests
 /// that they compile, so an `Err` means a broken build; callers then refuse
@@ -90,7 +90,7 @@ pub(crate) fn compile_schema_value(
 pub(crate) fn schema_validator() -> Result<&'static jsonschema::Validator, &'static str> {
     static VALIDATOR: OnceLock<Result<jsonschema::Validator, String>> = OnceLock::new();
     VALIDATOR
-        .get_or_init(|| compile_schema("the embedded manifest schema", SCHEMA))
+        .get_or_init(|| compile_schema("the embedded manifest schema", &schema()))
         .as_ref()
         .map_err(String::as_str)
 }

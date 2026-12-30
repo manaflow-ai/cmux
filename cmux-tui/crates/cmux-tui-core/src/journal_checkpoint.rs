@@ -1,4 +1,5 @@
 use crate::panic_free::JsonFields;
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::HashMap;
 use std::io::Write;
 
@@ -514,7 +515,7 @@ impl RestoreReducer {
                 .context("checkpoint journal_extensions is not an object")?;
             for (collection, values) in self.extensions {
                 let mut values = values.into_values().collect::<Vec<_>>();
-                values.sort_by(|left, right| {
+                values.sort_by_erased(|left, right| {
                     extension_identity(left).cmp(&extension_identity(right))
                 });
                 extensions.insert(collection, Value::Array(values));
@@ -526,7 +527,7 @@ impl RestoreReducer {
                 .into_values()
                 .map(TerminalReplayState::finish)
                 .collect::<Vec<_>>();
-            terminal_streams.sort_by(|left, right| {
+            terminal_streams.sort_by_erased(|left, right| {
                 left["terminal_id"]
                     .as_str()
                     .cmp(&right["terminal_id"].as_str())
@@ -898,7 +899,7 @@ fn take_indexed_collection(
 
 fn sorted_resource_values(values: HashMap<String, Value>) -> Vec<Value> {
     let mut values = values.into_values().collect::<Vec<_>>();
-    values.sort_by(|left, right| {
+    values.sort_by_erased(|left, right| {
         left["index"]
             .as_u64()
             .unwrap_or(u64::MAX)

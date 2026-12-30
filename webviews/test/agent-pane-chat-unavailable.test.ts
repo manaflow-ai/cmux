@@ -57,6 +57,7 @@ await requireBrowserLane("agent-pane-chat-unavailable.test.ts", async () => {
     tabSessionId?: string;
     /// The attach waits for this, as a slow link would.
     attachHeld?: Promise<void>;
+    recall?: (session: string) => Promise<unknown[]>;
     /// Sessions whose attach fails, as one on a machine that dropped again would.
     attachFails?: Set<string>;
     /// Sessions whose next attach fails once, then attaches.
@@ -125,7 +126,14 @@ await requireBrowserLane("agent-pane-chat-unavailable.test.ts", async () => {
             await scenario.attachHeld;
           }
           try {
-            const result = answer(message.method, message.params ?? {});
+            const params = message.params ?? {};
+            const result =
+              message.method === "_acpmux/events" &&
+              params.limit === 8 &&
+              params.kinds?.includes("session_info_update") &&
+              scenario.recall
+                ? { events: await scenario.recall(params.sessionId), hasMore: false, lastSeq: 3 }
+                : answer(message.method, params);
             ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
           } catch (error) {
             const failure = { code: -32602, message: String(error) };
@@ -175,6 +183,172 @@ await requireBrowserLane("agent-pane-chat-unavailable.test.ts", async () => {
       };
       new MutationObserver(check).observe(document, { childList: true, subtree: true, characterData: true });
     }, UNAVAILABLE.source);
+  }
+
+  // The app sends a chat's Terminal and Browser here, including opens from a New Tab page.
+  async function cloudChat(cloudV2: Record<string, unknown>, sessions: ReturnType<typeof summary>[] = []) {
+    const sessionId = "chat-home";
+    scenario = { sessions: [summary(sessionId, { harness: "cloud-v2", cloudV2 }), ...sessions], peers: [] };
+    const page = await browser!.newPage();
+    const endpoint = `ws://127.0.0.1:${daemon!.port}/`;
+    await page.addInitScript(
+      ({ endpoint, sessionId }) => {
+        const calls: { method: string; params: Record<string, unknown> }[] = [];
+        let refused = true;
+        const postMessage = async (call: (typeof calls)[number]) => {
+          const { method } = call;
+          if (method === "ready")
+            return {
+              ok: true,
+              value: { protocolVersion: 1, transport: "acpmux-websocket", endpoint, token: "t", sessionId },
+            };
+          if (method === "cloudMachine.list")
+            return { ok: true, value: { signedIn: true, loaded: true, machines: [] } };
+          if (["tab.open", "pane.action", "pane.toast"].includes(method)) calls.push(call);
+          if (method === "tab.open" && refused) return { ok: false, error: { message: "private host error" } };
+          return { ok: true, value: null };
+        };
+        Object.assign(window, {
+          calls,
+          accept: () => {
+            refused = false;
+          },
+          webkit: { messageHandlers: { agentSession: { postMessage } } },
+        });
+      },
+      { endpoint, sessionId },
+    );
+    const { port } = vite!.httpServer!.address() as { port: number };
+    await page.goto(`http://127.0.0.1:${port}/`);
+    await page.getByText("Opened chat-home", { exact: true }).waitFor({ timeout: 60_000 });
+    const open = (tool: string, target = sessionId) =>
+      page.evaluate((name) => window.cmuxAcpmuxBridge!.command!(name), `cloudTool:${tool}|${target}`);
+    const calls = async (count: number) => {
+      await page.waitForFunction((n) => (window as any).calls.length >= n, count, { timeout: 5000 });
+      return page.evaluate(() => (window as any).calls.map(({ method, params }: any) => [method, params]));
+    };
+    return { page, open, calls };
+  }
+
+  test("Cloud tools distinguish a machine starting from a missing route without opening a local tab", async () => {
+    for (const status of ["starting", "idle"]) {
+      const { page, open, calls } = await cloudChat({ status });
+      try {
+        const message =
+          status === "starting" ? "Starting in Cloud…" : "This chat is not connected right now. Try again in a moment.";
+        await open("terminal");
+        await open("browser");
+        expect(await calls(2)).toEqual(
+          Array(2).fill(["pane.toast", expect.objectContaining({ message, tone: "neutral" })]),
+        );
+      } finally {
+        await page.close();
+      }
+    }
+  });
+
+  test("a refused Cloud tab says what did not open and a new gesture retries on the same machine", async () => {
+    const { page, open, calls } = await cloudChat({
+      status: "running",
+      machineId: "home",
+      terminal: "cmux-cloud-v2 term --session chat-home",
+      browser: { machine: "home", host: "127.0.0.1", port: 1234 },
+    });
+    try {
+      await open("terminal");
+      await open("browser");
+      await page.evaluate(() => (window as any).accept());
+      await open("terminal");
+      const tab = (kind: string) => [
+        "tab.open",
+        expect.objectContaining({ kind, machine: expect.objectContaining({ id: "home" }) }),
+      ];
+      const failure = (message: string) => ["pane.toast", expect.objectContaining({ message, tone: "error" })];
+      expect(await calls(3)).toEqual([
+        tab("terminal"),
+        failure("The terminal didn't open."),
+        tab("browser"),
+        failure("The page didn't open."),
+        tab("terminal"),
+      ]);
+    } finally {
+      await page.close();
+    }
+  });
+
+  for (const reply of ["empty", "valid"]) {
+    test(`Cloud tool lookups stay with their chat after a switch (late ${reply} reply)`, async () => {
+      const other = "chat-other";
+      const { page, open, calls } = await cloudChat({ status: "starting" }, [summary(other, { harness: "cloud-v2" })]);
+      const hold = () => {
+        const asked = Promise.withResolvers<void>();
+        const result = Promise.withResolvers<unknown[]>();
+        let reads = 0;
+        return {
+          read: () => {
+            if (++reads === 2) asked.resolve();
+            return result.promise;
+          },
+          asked: asked.promise,
+          release: result.resolve,
+        };
+      };
+      const a = hold();
+      const b = hold();
+      const routes = (sessionId: string) => {
+        const cloud = {
+          backend: "v2",
+          machineId: sessionId,
+          terminal: `cmux-cloud-v2 term --session ${sessionId}`,
+          browser: { machine: sessionId, host: "127.0.0.1", port: 1234, username: "fixture", password: "x".repeat(32) },
+        };
+        const update = { sessionUpdate: "session_info_update", _meta: { "cmux.cloud": cloud } };
+        return [
+          {
+            seq: 3,
+            dir: "in",
+            kind: "session_info_update",
+            msg: { method: "session/update", params: { sessionId, update } },
+          },
+        ];
+      };
+      try {
+        await page.evaluate(() => (window as any).accept());
+        // An attach can draw before the session list arrives. Selection needs the list.
+        await page.waitForFunction(
+          (id) =>
+            (window as any).cmuxAcpmuxDebug.chatState().sessions.some((s: { sessionId: string }) => s.sessionId === id),
+          other,
+        );
+        scenario.recall = (session) => (session === "chat-home" ? a.read() : Promise.resolve([]));
+        await open("terminal");
+        await open("browser");
+        await a.asked;
+        expect(await page.evaluate((id) => (window as any).cmuxAcpmuxDebug.selectSession(id), other)).toEqual({
+          selected: other,
+        });
+        await page.getByText("Opened chat-other", { exact: true }).waitFor({ timeout: 60_000 });
+        scenario.recall = (session) => (session === other ? b : a).read();
+        await open("terminal", other);
+        await open("browser", other);
+        await b.asked;
+        // Both chats use the same socket. Seeing B's opens proves the prior replies to A were delivered.
+        a.release(reply === "empty" ? [] : routes("chat-home"));
+        b.release(routes(other));
+        await page.waitForFunction(
+          (id) => (window as any).calls.filter((c: any) => c.params.machine?.id === id).length === 2,
+          other,
+        );
+        expect(await calls(2)).toEqual(
+          ["terminal", "browser"].map((kind) => [
+            "tab.open",
+            expect.objectContaining({ kind, machine: expect.objectContaining({ id: other }) }),
+          ]),
+        );
+      } finally {
+        await page.close();
+      }
+    });
   }
 
   test("loading never shows the unavailable text: a slow attach, then a machine still connecting", async () => {

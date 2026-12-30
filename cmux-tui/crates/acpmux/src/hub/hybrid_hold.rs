@@ -104,7 +104,7 @@ impl Hub {
                 tracing::info!(session = %session.id, kind, "a hybrid start holds a tool call until its machine is ready");
             }
             let left = hybrid_tools::HOLD_DEADLINE_MS.saturating_sub(held_ms).max(1);
-            let _ = tokio::time::timeout(Duration::from_millis(left), notified).await;
+            let _ = crate::timeout(Duration::from_millis(left), notified).await;
         }
     }
 }

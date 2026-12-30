@@ -1,7 +1,6 @@
 public import AppKit
 public import CmuxNextFiles
-public import CmuxNextPages
-public import CmuxNextSettings
+public import CmuxNextPageContract
 public import Foundation
 
 /// One recently opened local folder for the Files empty state and folder switcher.
@@ -111,13 +110,13 @@ public final class FileTreePageProvider: PageProvider {
 
     /// Native Finder drop target: dropping a folder switches this local tab to it; on an empty tab,
     /// dropping a file opens its parent folder and opens that file.
-    public func folderDrop(page: PageWebView) -> PageFileDrop {
+    public func folderDrop(reload: @escaping @MainActor () -> Void) -> PageFileDrop {
         PageFileDrop(
             accepts: { [weak self] url in
                 guard let self, !self.onMachine, url.isFileURL else { return false }
                 return self.folder == nil || url.hasDirectoryPath
             },
-            open: { [weak self, weak page] url in
+            open: { [weak self] url in
                 guard let self else { return }
                 let isDir = url.hasDirectoryPath
                 let targetFolder = isDir ? url : url.deletingLastPathComponent()
@@ -127,17 +126,17 @@ public final class FileTreePageProvider: PageProvider {
                     guard await self.switchFolder(to: targetFolder, initialFile: revealName) else {
                         return NSSound.beep()
                     }
-                    page?.reload()
+                    reload()
                 }
             }
         )
     }
 
-    public func call(_ op: String, params: CmuxNextSettings.JSONValue, context: PageCallContext) async throws -> CmuxNextSettings.JSONValue {
+    public func call(_ op: String, params: CmuxNextPageContract.JSONValue, context: PageCallContext) async throws -> CmuxNextPageContract.JSONValue {
         switch op {
         case "cmux.files.root":
             if let folder {
-                var reply: [String: CmuxNextSettings.JSONValue] = [
+                var reply: [String: CmuxNextPageContract.JSONValue] = [
                     "folder": .string(folder.path),
                     "name": .string(folder.lastPathComponent),
                     "remote": .bool(onMachine),
@@ -240,9 +239,9 @@ public final class FileTreePageProvider: PageProvider {
         }
     }
 
-    private func list(_ directory: URL) async throws -> CmuxNextSettings.JSONValue {
+    private func list(_ directory: URL) async throws -> CmuxNextPageContract.JSONValue {
         if let listRemote, let raw = try await listRemote(directory) {
-            let reply = try CmuxNextSettings.JSONValue.parse(raw)
+            let reply = try CmuxNextPageContract.JSONValue.parse(raw)
             return ["entries": reply["entries"] ?? .array([]), "truncated": reply["truncated"] ?? .bool(false)]
         }
         guard !onMachine else { throw PageError(code: "cmux.files.unavailable", message: unavailableMessage, retryable: true) }
@@ -260,13 +259,13 @@ public final class FileTreePageProvider: PageProvider {
         }
     }
 
-    private func readFile(_ file: URL, relativePath: String) async throws -> CmuxNextSettings.JSONValue {
+    private func readFile(_ file: URL, relativePath: String) async throws -> CmuxNextPageContract.JSONValue {
         try await rejectRemoteSymlink(file)
         do {
             let snap = try await files.read(file, inWorkspace: true)
             let tooLarge = snap.size > FileTreeLocalSupport.maximumInlineBytes
             let isBinary = snap.readOnlyReason == .binary || tooLarge
-            var result: [String: CmuxNextSettings.JSONValue] = [
+            var result: [String: CmuxNextPageContract.JSONValue] = [
                 "path": .string(relativePath),
                 "name": .string(file.lastPathComponent),
                 "text": .string(isBinary ? "" : snap.text),
@@ -286,7 +285,7 @@ public final class FileTreePageProvider: PageProvider {
         }
     }
 
-    private func createDirectory(_ directory: URL) async throws -> CmuxNextSettings.JSONValue {
+    private func createDirectory(_ directory: URL) async throws -> CmuxNextPageContract.JSONValue {
         do {
             try await FileTreeLocalSupport.createDirectory(directory)
             return .null
@@ -295,7 +294,7 @@ public final class FileTreePageProvider: PageProvider {
         }
     }
 
-    private func saveFile(_ file: URL, text: String, baseHash: String?) async throws -> CmuxNextSettings.JSONValue {
+    private func saveFile(_ file: URL, text: String, baseHash: String?) async throws -> CmuxNextPageContract.JSONValue {
         try await rejectRemoteSymlink(file)
         do {
             let saved = try await files.save(text, to: file, baseHash: baseHash, inWorkspace: true)

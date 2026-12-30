@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "A state machine whose every waiting state declares its bound and its recovery: an unbounded wait does not compile, and a driver fires the recovery edge when the bound passes"
+autotests = false
 
 [lints]
 workspace = true
@@ -26,3 +27,7 @@ serde_json.workspace = true
 proc-macro2 = { version = "1", features = ["span-locations"] }
 syn = { version = "2", default-features = false, features = ["full", "parsing", "printing", "visit"] }
 tokio = { version = "1", default-features = false, features = ["macros", "rt", "sync", "test-util", "time"] }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

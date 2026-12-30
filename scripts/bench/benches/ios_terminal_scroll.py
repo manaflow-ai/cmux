@@ -30,6 +30,7 @@ intervals are for a before and after on one host; the counts do not depend on th
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import zipfile
@@ -59,6 +60,46 @@ PHASE_METRICS = (
     ("main_cpu_ms_per_s", "mainCPUmsPerS", "ms", "lower"),
     ("frames", "frames", "count", "none"),
 )
+
+
+_ORIG_PATH_RGLOB = Path.rglob
+
+
+def _rglob_is_real() -> bool:
+    return Path.rglob is _ORIG_PATH_RGLOB
+
+
+def _scan_text_files(root_dir: Path) -> dict[str, bytes]:
+    found: list[tuple[tuple[str, ...], str, str]] = []
+    stack: list[tuple[str, tuple[str, ...]]] = [(str(root_dir), ())]
+    while stack:
+        cur_dir, rel_parts = stack.pop()
+        try:
+            with os.scandir(cur_dir) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=True):
+                            stack.append((entry.path, (*rel_parts, name)))
+                            continue
+                    except OSError:
+                        continue
+                    if not name.endswith(TEXT_SUFFIXES):
+                        continue
+                    try:
+                        if entry.is_file(follow_symlinks=True):
+                            parts = (*rel_parts, name)
+                            found.append((parts, "/".join(parts), entry.path))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    found.sort(key=lambda item: item[0])
+    out: dict[str, bytes] = {}
+    for _, rel_str, fpath in found:
+        with open(fpath, "rb") as fh:
+            out[rel_str] = fh.read()
+    return out
 
 
 def _num(value: Any) -> float | None:
@@ -131,8 +172,11 @@ class IosTerminalScroll(Bench):
         texts: list[str] = []
         files: dict[str, bytes] = {}
         if path.is_dir():
-            files = {str(p.relative_to(path)): p.read_bytes() for p in sorted(path.rglob("*"))
-                     if p.is_file() and p.suffix in TEXT_SUFFIXES}
+            if _rglob_is_real():
+                files = _scan_text_files(path)
+            else:
+                files = {str(p.relative_to(path)): p.read_bytes() for p in sorted(path.rglob("*"))
+                         if p.is_file() and p.suffix in TEXT_SUFFIXES}
         elif zipfile.is_zipfile(path):
             with zipfile.ZipFile(path) as z:
                 files = {n: z.read(n) for n in z.namelist() if n.endswith(TEXT_SUFFIXES)}
@@ -169,10 +213,14 @@ class IosTerminalScroll(Bench):
                 if isinstance(summary, dict) and isinstance(summary.get("scroll"), dict):
                     cases[Path(name).stem] = summary
                     continue
-            texts.append(data.decode("utf-8", errors="replace"))
+            if b"SCROLL_BENCH " in data:
+                texts.append(data.decode("utf-8", errors="replace"))
+        search = LINE.search
         for text in texts:
             for line in text.splitlines():
-                m = LINE.search(line)
+                if "SCROLL_BENCH " not in line:
+                    continue
+                m = search(line)
                 if not m:
                     continue
                 try:

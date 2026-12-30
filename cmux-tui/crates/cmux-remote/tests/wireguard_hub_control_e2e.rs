@@ -1,7 +1,6 @@
 //! The hub's control socket in-process (transport.md 12a): datagram ports
 //! served on Unix datagram sockets with a priority class, and `path.changed`
 //! events from the tunnel's one-path selector.
-#![cfg(unix)]
 
 use std::net::SocketAddr;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};

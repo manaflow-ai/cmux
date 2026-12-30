@@ -56,6 +56,7 @@ GH_FALLBACK_TOKEN (the run's GITHUB_TOKEN), see gh_api. Prints no secret.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime as dt
 import importlib.util
 import json
@@ -230,12 +231,23 @@ def gh_api(path: str, runner=subprocess.run, sleep=time.sleep, clock=time.monoto
 
 def check_people(logins: list[str], role_of) -> list[str]:
     """Problems with the people who started this run (empty when every one may cut an RC)."""
+    unique = list(dict.fromkeys(l for l in logins if l))
+    non_bots = [login for login in unique if not login.endswith("[bot]")]
+    roles: dict[str, str | None] = {}
+    if len(non_bots) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(non_bots))) as pool:
+            futs = {login: pool.submit(role_of, login) for login in non_bots}
+            for login in non_bots:
+                roles[login] = futs[login].result()
+    else:
+        for login in non_bots:
+            roles[login] = role_of(login)
     problems = []
-    for login in dict.fromkeys(l for l in logins if l):
+    for login in unique:
         if login.endswith("[bot]"):
             problems.append(f"{login} is a bot; a person cuts each cmux β RC")
             continue
-        role = role_of(login)
+        role = roles.get(login)
         if role not in ROLES:
             problems.append(f"{login} is {role or 'not a collaborator'} on {REPO}; cutting a cmux β RC takes "
                             f"{' or '.join(sorted(ROLES))}")
@@ -394,38 +406,72 @@ def newest_beta_ref(asc_json: dict, api=gh_api) -> str | None:
                "?event=workflow_dispatch&branch=rc%2Fcnx-ios-builder&per_page=20") or {}
     pattern = re.compile(r"Archive Beta configuration \(unsigned, no secrets\) \| source "
                          + re.escape(number) + r" ([0-9a-f]{40})")
-    for run in runs.get("workflow_runs", []):
+    wf_runs = list(runs.get("workflow_runs", []))
+
+    def _scan_run(run: dict) -> str | None:
         jobs = api(f"repos/{REPO}/actions/runs/{run['id']}/jobs?filter=all&per_page=100") or {}
         for job in jobs.get("jobs", []):
             match = pattern.fullmatch(job.get("name", ""))
             if match:
                 return match.group(1)
+        return None
+
+    wave_size = 4
+    for start in range(0, len(wf_runs), wave_size):
+        batch = wf_runs[start:start + wave_size]
+        if len(batch) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(batch)) as pool:
+                hits = [fut.result() for fut in [pool.submit(_scan_run, run) for run in batch]]
+        else:
+            hits = [_scan_run(batch[0])]
+        for hit in hits:
+            if hit:
+                return hit
     # This is only the automatic notes baseline. A maintainer can still give --base for older builds.
     return None
 
 
 def cmd_stamp(version: str, rc: str, app_id: str, asc=None, now: dt.datetime | None = None, newest=None) -> int:
     try:
-        number_rc, _ = parse_rc(rc), parse_version(version)
+        number_rc, want_version = parse_rc(rc), parse_version(version)
     except ValueError as error:
         fail(str(error))
     asc = asc or tf.asc_from_env()
     check_record(asc, app_id)
-    store = [v["attributes"].get("versionString", "") for v in asc.get(f"/v1/apps/{app_id}/appStoreVersions", **{
-        "filter[platform]": "IOS", "limit": "200", "fields[appStoreVersions]": "versionString"})["data"]]
-    listed = asc.get("/v1/preReleaseVersions", **{"filter[app]": app_id, "filter[platform]": "IOS", "limit": "200",
-                                                  "fields[preReleaseVersions]": "version"})["data"]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        store_fut = pool.submit(asc.get, f"/v1/apps/{app_id}/appStoreVersions", **{
+            "filter[platform]": "IOS", "limit": "200", "fields[appStoreVersions]": "versionString"})
+        listed_fut = pool.submit(asc.get, "/v1/preReleaseVersions", **{
+            "filter[app]": app_id, "filter[platform]": "IOS", "limit": "200",
+            "fields[preReleaseVersions]": "version"})
+        recent_fut = pool.submit(asc.get, "/v1/builds", **{
+            "filter[app]": app_id, "sort": "-uploadedDate", "limit": "50", "fields[builds]": "version"})
+        store = [v["attributes"].get("versionString", "") for v in store_fut.result()["data"]]
+        listed = listed_fut.result()["data"]
+        recent = [b["attributes"].get("version", "") for b in recent_fut.result()["data"]]
     trains: dict[str, list[str]] = {}
+    matching_trains: list[str] = []
     for train in listed:
         name = train["attributes"].get("version", "")
-        if version_key(name) and version_key(name) >= parse_version(version):
+        if version_key(name) and version_key(name) >= want_version:
+            matching_trains.append(name)
+        else:
+            trains[name] = []
+    if len(matching_trains) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(matching_trains))) as pool:
+            tfuts = {
+                name: pool.submit(asc.get, "/v1/builds", **{
+                    "filter[app]": app_id, "filter[preReleaseVersion.version]": name, "limit": "200",
+                    "fields[builds]": "version"})
+                for name in matching_trains
+            }
+            for name in matching_trains:
+                trains[name] = [b["attributes"].get("version", "") for b in tfuts[name].result()["data"]]
+    else:
+        for name in matching_trains:
             trains[name] = [b["attributes"].get("version", "") for b in asc.get("/v1/builds", **{
                 "filter[app]": app_id, "filter[preReleaseVersion.version]": name, "limit": "200",
                 "fields[builds]": "version"})["data"]]
-        else:
-            trains[name] = []
-    recent = [b["attributes"].get("version", "") for b in asc.get("/v1/builds", **{
-        "filter[app]": app_id, "sort": "-uploadedDate", "limit": "50", "fields[builds]": "version"})["data"]]
     try:
         number, why = plan(version, number_rc, store, trains, recent, now or dt.datetime.now(dt.timezone.utc))
     except ValueError as error:
@@ -514,9 +560,7 @@ def cmd_notes(sha: str, version: str, rc: str, base: str | None, text: str | Non
 
 # ---- distribute ----
 
-def group_named(asc, app_id: str, name: str, *, internal: bool) -> dict:
-    groups = asc.get(f"/v1/apps/{app_id}/betaGroups", **{
-        "limit": "200", "fields[betaGroups]": "name,isInternalGroup,hasAccessToAllBuilds,publicLinkEnabled,publicLink"})["data"]
+def _pick_group(groups: list[dict], app_id: str, name: str, *, internal: bool) -> dict:
     group = next((g for g in groups if g["attributes"].get("name") == name), None)
     if group is None:
         fail(f"{APP_NAME} ({app_id}) has no TestFlight group named {name!r}")
@@ -524,6 +568,12 @@ def group_named(asc, app_id: str, name: str, *, internal: bool) -> dict:
         fail(f"TestFlight group {name!r} is {'external' if internal else 'internal'}; it must be "
              f"{'internal' if internal else 'external'}")
     return group
+
+
+def group_named(asc, app_id: str, name: str, *, internal: bool) -> dict:
+    groups = asc.get(f"/v1/apps/{app_id}/betaGroups", **{
+        "limit": "200", "fields[betaGroups]": "name,isInternalGroup,hasAccessToAllBuilds,publicLinkEnabled,publicLink"})["data"]
+    return _pick_group(groups, app_id, name, internal=internal)
 
 
 def ensure_whats_new(asc, build_id: str, note: str) -> None:
@@ -561,19 +611,31 @@ def invite_team(asc, app_id: str, group: dict) -> tuple[int, int, int]:
     Reads no email and prints none (this repository's run logs are public)."""
     testers = asc.get(f"/v1/betaGroups/{group['id']}/betaTesters", **{
         "limit": "200", "fields[betaTesters]": "state"})["data"]
-    invited = failed = 0
-    for tester in testers:
-        if tester["attributes"].get("state") != "NOT_INVITED":
-            continue
+    pending = [tester for tester in testers if tester["attributes"].get("state") == "NOT_INVITED"]
+
+    def _invite_one(tester: dict) -> tuple[bool, str | None]:
         try:
             asc.call("POST", "/v1/betaTesterInvitations", {"data": {
                 "type": "betaTesterInvitations", "relationships": {
                     "app": {"data": {"type": "apps", "id": app_id}},
                     "betaTester": {"data": {"type": "betaTesters", "id": tester["id"]}}}}})
-            invited += 1
+            return True, None
         except RuntimeError as error:  # one tester's refusal never stops the others
+            return False, f"::warning::could not invite tester {tester['id']} of {group['attributes'].get('name')!r}: {error}"
+
+    if len(pending) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(pending))) as pool:
+            outcomes = [fut.result() for fut in [pool.submit(_invite_one, tester) for tester in pending]]
+    else:
+        outcomes = [_invite_one(tester) for tester in pending]
+    invited = failed = 0
+    for ok, warn in outcomes:
+        if ok:
+            invited += 1
+        else:
             failed += 1
-            print(f"::warning::could not invite tester {tester['id']} of {group['attributes'].get('name')!r}: {error}")
+            if warn:
+                print(warn)
     return invited, failed, len(testers) - invited - failed
 
 
@@ -649,8 +711,14 @@ def review_setup_problems(asc, app_id: str) -> list[str]:
     email) and the review contact, plus the demo account's name when one is required. Reads presence only: the
     demo account's password is never requested."""
     problems = []
-    locs = asc.get(f"/v1/apps/{app_id}/betaAppLocalizations", **{
-        "limit": "50", "fields[betaAppLocalizations]": "locale,description,feedbackEmail"})["data"]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        locs_fut = pool.submit(asc.get, f"/v1/apps/{app_id}/betaAppLocalizations", **{
+            "limit": "50", "fields[betaAppLocalizations]": "locale,description,feedbackEmail"})
+        detail_fut = pool.submit(asc.get, f"/v1/apps/{app_id}/betaAppReviewDetail", **{
+            "fields[betaAppReviewDetails]": "contactFirstName,contactLastName,contactPhone,contactEmail,"
+                                            "demoAccountRequired,demoAccountName"})
+        locs = locs_fut.result()["data"]
+        detail = detail_fut.result()["data"]["attributes"]
     en = next((l["attributes"] for l in locs if l["attributes"].get("locale") == "en-US"), None)
     if en is None:
         problems.append(f"{APP_NAME} has no en-US TestFlight test information (Beta App Description, feedback email)")
@@ -658,9 +726,6 @@ def review_setup_problems(asc, app_id: str) -> list[str]:
         problems += [f"{APP_NAME}'s en-US TestFlight test information has no {label}"
                      for key, label in (("description", "Beta App Description"), ("feedbackEmail", "feedback email"))
                      if not (en.get(key) or "").strip()]
-    detail = asc.get(f"/v1/apps/{app_id}/betaAppReviewDetail", **{
-        "fields[betaAppReviewDetails]": "contactFirstName,contactLastName,contactPhone,contactEmail,"
-                                        "demoAccountRequired,demoAccountName"})["data"]["attributes"]
     missing = [key for key in ("contactFirstName", "contactLastName", "contactPhone", "contactEmail")
                if not (detail.get(key) or "").strip()]
     if detail.get("demoAccountRequired") and not (detail.get("demoAccountName") or "").strip():
@@ -698,20 +763,36 @@ def cmd_promote(app_id: str, number: str, text: str | None, team_group: str, pub
         fail(f"build number {number!r} is not a build number")
     asc = asc or tf.asc_from_env()
     check_record(asc, app_id)
-    team = group_named(asc, app_id, team_group, internal=True)
-    public = group_named(asc, app_id, public_group, internal=False)
-    build = build_by_number(asc, app_id, number)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        groups_fut = pool.submit(asc.get, f"/v1/apps/{app_id}/betaGroups", **{
+            "limit": "200", "fields[betaGroups]": "name,isInternalGroup,hasAccessToAllBuilds,publicLinkEnabled,publicLink"})
+        build_fut = pool.submit(build_by_number, asc, app_id, number)
+        groups = groups_fut.result()["data"]
+        build = build_fut.result()
+    team = _pick_group(groups, app_id, team_group, internal=True)
+    public = _pick_group(groups, app_id, public_group, internal=False)
     detail: dict = {}
     current = ""
     team_has_it = False
     if build is not None:
-        detail = asc.get(f"/v1/builds/{build['id']}/buildBetaDetail")["data"]["attributes"]
-        team_has_it = in_group(asc, team, build["id"], detail.get("internalBuildState"))
-        found = asc.get(f"/v1/builds/{build['id']}/betaBuildLocalizations", **{
-            "limit": "50", "fields[betaBuildLocalizations]": "locale,whatsNew"})["data"]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            detail_fut = pool.submit(asc.get, f"/v1/builds/{build['id']}/buildBetaDetail")
+            linked_fut = pool.submit(asc.get, f"/v1/betaGroups/{team['id']}/relationships/builds", limit="200")
+            locs_fut = pool.submit(asc.get, f"/v1/builds/{build['id']}/betaBuildLocalizations", **{
+                "limit": "50", "fields[betaBuildLocalizations]": "locale,whatsNew"})
+            setup_fut = pool.submit(review_setup_problems, asc, app_id)
+            detail = detail_fut.result()["data"]["attributes"]
+            linked = linked_fut.result()["data"]
+            found = locs_fut.result()["data"]
+            setup_problems = setup_fut.result()
+        team_has_it = (any(link.get("id") == build["id"] for link in linked)
+                       or (team["attributes"].get("hasAccessToAllBuilds") is True
+                           and detail.get("internalBuildState") in tf.TESTABLE))
         current = next((l["attributes"].get("whatsNew") or "" for l in found if l["attributes"].get("locale") == "en-US"), "")
+    else:
+        setup_problems = review_setup_problems(asc, app_id)
     note = promoted_note(current, text)
-    problems = promote_problems(build, number, detail, team_has_it, note, team_group) + review_setup_problems(asc, app_id)
+    problems = promote_problems(build, number, detail, team_has_it, note, team_group) + setup_problems
     if problems:
         return _refuse(problems, "Nothing was changed.")
     build_id = build["id"]

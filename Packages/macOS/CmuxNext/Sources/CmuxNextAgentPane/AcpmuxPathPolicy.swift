@@ -29,6 +29,7 @@ nonisolated enum AcpmuxPathPolicy {
 
     public static let keys = ["cwd", "path", "additionalDirectories", "directory", "directories", "workingDirectory",
                               "folder", "folders", "root", "roots", "worktree", "worktreePath"]
+    private static let keySet: Set<String> = Set(keys)
 
     /// Why a path was refused, and the refused request's id (raw JSON) to answer it.
     public nonisolated struct Refusal: Error, Equatable, Sendable {
@@ -313,7 +314,7 @@ nonisolated enum AcpmuxPathPolicy {
     static func rewrite(_ value: Any, context: inout Context) throws -> Any {
         if var object = value as? [String: Any] {
             for (key, inner) in object {
-                if keys.contains(key) {
+                if keySet.contains(key) {
                     object[key] = try folder(inner, key: key, context: &context)
                     context.changed = true
                 } else {
@@ -359,7 +360,7 @@ nonisolated enum AcpmuxPathPolicy {
     }
 
     static func namesFolder(_ value: Any) -> Bool {
-        if let object = value as? [String: Any] { return object.contains { keys.contains($0.key) || namesFolder($0.value) } }
+        if let object = value as? [String: Any] { return object.contains { keySet.contains($0.key) || namesFolder($0.value) } }
         if let list = value as? [Any] { return list.contains(where: namesFolder) }
         return false
     }
@@ -421,13 +422,6 @@ nonisolated enum AcpmuxPathPolicy {
     public static func stableCanonical(_ path: String) -> String? {
         if let known = AccountFolders.current.canonical[path] { return known }
         return canonical(path)
-    }
-
-    /// Whether canonical `path` is canonical `root` or under it, by components.
-    static func contains(root: String, path: String) -> Bool {
-        let rootParts = root.split(separator: "/", omittingEmptySubsequences: true)
-        let pathParts = path.split(separator: "/", omittingEmptySubsequences: true)
-        return pathParts.count >= rootParts.count && zip(rootParts, pathParts).allSatisfy { $0 == $1 }
     }
 }
 

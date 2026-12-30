@@ -17,7 +17,7 @@
   "setenv": 1,
   "reason": "applyConfigFileArgument (DEBUG only), inside ProcessEnvironmentGuard.write: the step after stripInheritedEnvironment in CmuxNextApp.prepareLaunchEnvironment, before any thread, the guard's freeze, and ghostty_init; `--config-file PATH` sets CMUX_NEXT_CONFIG_FILE so a capture slot's app, daemon and agents read the slot's own settings."
  },
- "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ChiefBrainWatchShutdownTests.swift": {
+ "Packages/macOS/CmuxNext/Tests/CmuxNextHomeEngineTests/ChiefBrainWatchShutdownTests.swift": {
   "setenv": 3,
   "unsetenv": 3,
   "reason": "anAskStopsTheWatchItReplaces sets CMUX_NEXT_MUX_HOST and clears ACPMUX_AGENT_LAUNCH and CMUX_AGENTS_DISABLED so HomeBrainHost.canStart() passes. Existing write in a test, allowed only so the env_write scan could cover Tests (2026-10-29): the same hazard as GhosttyImageStorageLimitTests' signal 11 if GhosttyRuntime.shared ran ghostty_init earlier in the process. Move it to an injected environment and drop this entry; never raise it."

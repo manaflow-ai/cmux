@@ -301,7 +301,7 @@ async fn daemon_read(
         }
     };
     let bound = DAEMON_BOUND + Duration::from_secs(wait.map_or(0, |(secs, _)| secs));
-    let reply = match tokio::time::timeout(bound, daemon.request(m, params)).await {
+    let reply = match crate::timeout(bound, daemon.request(m, params)).await {
         Ok(reply) => reply.map_err(|e| format!("{e:#}"))?,
         Err(_) => {
             return Err(format!(
@@ -328,7 +328,7 @@ async fn origin_repo_of(cwd: Option<PathBuf>) -> Option<String> {
     if let Some(cwd) = cwd {
         cmd.current_dir(cwd);
     }
-    let out = tokio::time::timeout(GIT_TIMEOUT, cmd.output()).await.ok()?.ok()?;
+    let out = crate::timeout(GIT_TIMEOUT, cmd.output()).await.ok()?.ok()?;
     origin_repo(String::from_utf8_lossy(&out.stdout).trim())
 }
 
@@ -355,7 +355,7 @@ async fn chat_cwd(daemon: &Arc<Client>, session: &str) -> Option<PathBuf> {
         return None;
     }
     let ask = daemon.request(method::MUX_INFO, json!({"sessionId": session, "waitLogs": false}));
-    let info = tokio::time::timeout(INFO_BOUND, ask).await.ok()?.ok()?;
+    let info = crate::timeout(INFO_BOUND, ask).await.ok()?.ok()?;
     text(&info, "cwd").map(PathBuf::from).filter(|p| p.is_dir())
 }
 
@@ -369,7 +369,7 @@ async fn run_gh(args: &[String], cwd: Option<PathBuf>, bound: Duration) -> Resul
     if let Some(cwd) = cwd {
         cmd.current_dir(cwd);
     }
-    let out = match tokio::time::timeout(bound, cmd.output()).await {
+    let out = match crate::timeout(bound, cmd.output()).await {
         Err(_) => return Err(format!("gh pr view did not answer in {}s", bound.as_secs())),
         Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
             return Err("gh is not installed or not on this agent's PATH".to_owned());

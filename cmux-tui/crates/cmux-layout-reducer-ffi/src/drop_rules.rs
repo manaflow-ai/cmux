@@ -4,9 +4,9 @@
 
 use cmux_layout_reducer::drop_rules::{self, Slot};
 use serde::Deserialize;
-use serde_json::{Value, json};
 
 use crate::ERR_INVALID;
+use crate::json_out::{OutputSlice, write_json, write_obj};
 
 /// Whether `operation` is one of this module's.
 pub(crate) fn handles(operation: &[u8]) -> bool {
@@ -16,10 +16,6 @@ pub(crate) fn handles(operation: &[u8]) -> bool {
 
 fn read<'a, T: Deserialize<'a>>(request: &'a [u8]) -> Result<T, i32> {
     serde_json::from_slice(request).map_err(|_| ERR_INVALID)
-}
-
-fn to_value<T: serde::Serialize>(value: T) -> Result<Value, i32> {
-    serde_json::to_value(value).map_err(|_| ERR_INVALID)
 }
 
 #[derive(Deserialize)]
@@ -67,48 +63,67 @@ struct Transfer {
     command: bool,
 }
 
-pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> {
-    let answer = match operation {
+pub(crate) fn respond_into(
+    operation: &[u8],
+    request: &[u8],
+    out: &mut OutputSlice<'_>,
+) -> Result<(), i32> {
+    match operation {
         // Where a dragged tab lands among its group's tabs.
         b"drop_tab_insertion" => {
             let request: Insertion = read(request)?;
-            json!({ "index": drop_rules::insertion_index(request.dragged_min_x, request.group_start, &request.other_widths) })
+            write_obj!(out, {
+                "index" => drop_rules::insertion_index(
+                    request.dragged_min_x,
+                    request.group_start,
+                    &request.other_widths,
+                ),
+            })
         }
         // A tab over a strip with groups: index and membership.
         b"drop_tab_over_groups" => {
             let request: TabOverGroups = read(request)?;
-            to_value(drop_rules::resolve_tab(
-                &request.entries,
-                request.start,
-                request.dragged_min_x,
-                request.current_group.as_deref(),
-                request.hysteresis,
-            ))?
+            write_json(
+                out,
+                &drop_rules::resolve_tab(
+                    &request.entries,
+                    request.start,
+                    request.dragged_min_x,
+                    request.current_group.as_deref(),
+                    request.hysteresis,
+                ),
+            )
         }
         // A whole group over a strip: its unit index and tab index.
         b"drop_group_over_groups" => {
             let request: TabOverGroups = read(request)?;
-            to_value(drop_rules::resolve_group(
-                &request.entries,
-                request.start,
-                request.dragged_min_x,
-            ))?
+            write_json(
+                out,
+                &drop_rules::resolve_group(&request.entries, request.start, request.dragged_min_x),
+            )
         }
         // How a sidebar workspace drag ends.
-        b"drop_workspace_outcome" => {
-            to_value(drop_rules::workspace_outcome(&read::<drop_rules::WorkspaceDrag>(request)?))?
-        }
+        b"drop_workspace_outcome" => write_json(
+            out,
+            &drop_rules::workspace_outcome(&read::<drop_rules::WorkspaceDrag>(request)?),
+        ),
         // What a link dropped on a layout target does.
         b"drop_link_plan" => {
             let request: LinkDrop = read(request)?;
-            to_value(drop_rules::link_plan(request.target, request.takes_tabs))?
+            write_json(out, &drop_rules::link_plan(request.target, request.takes_tabs))
         }
         // Finder's copy-or-move rule for a file drop.
         b"drop_transfer_mode" => {
             let request: Transfer = read(request)?;
-            json!({ "mode": drop_rules::transfer_mode(&request.sources, request.destination, request.option, request.command) })
+            write_obj!(out, {
+                "mode" => drop_rules::transfer_mode(
+                    &request.sources,
+                    request.destination,
+                    request.option,
+                    request.command,
+                ),
+            })
         }
-        _ => return Err(ERR_INVALID),
-    };
-    serde_json::to_vec(&answer).map_err(|_| ERR_INVALID)
+        _ => Err(ERR_INVALID),
+    }
 }

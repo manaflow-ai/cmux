@@ -383,3 +383,111 @@ fn a_plain_fork_shows_a_name_no_open_chat_shows() {
     );
     assert_eq!(distinct_fork_title(None, &[]), None);
 }
+
+#[test]
+fn a_failed_title_model_falls_back_to_the_chats_own_model() {
+    // 2026-12-26: Haiku answered 502 on a gateway whose Opus served every chat; no Claude chat got a
+    // title and its workspace was never named. The chat's model just ran its turn, so it is asked next.
+    assert_eq!(fallback_model(None, Some("claude-opus-5-5")).as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(fallback_model(Some("haiku"), Some("opus")).as_deref(), Some("opus"));
+    assert_eq!(
+        fallback_model(Some("my-small"), Some("claude-haiku-5-5")).as_deref(),
+        Some("claude-haiku-5-5")
+    );
+    // Never the model that just failed, and nothing when the chat names none.
+    assert_eq!(fallback_model(None, Some("claude-haiku-5-5")), None);
+    assert_eq!(fallback_model(None, Some("HAIKU")), None);
+    assert_eq!(fallback_model(Some("sonnet"), Some("sonnet")), None);
+    assert_eq!(fallback_model(None, Some("default")), None);
+    assert_eq!(fallback_model(None, Some("  ")), None);
+    assert_eq!(fallback_model(None, None), None);
+}
+
+/// A hub with an idle Claude chat on `model` whose title request is out (`asked`), its Claude Code a
+/// shell script in `dir`: it answers 502 for any Haiku and a title for every other model, and records
+/// each `--model` it was asked for and the retry count it was given.
+fn claude_chat_with_refused_haiku(dir: &std::path::Path, model: &str) -> (Arc<Hub>, Arc<Session>) {
+    let claude = dir.join("claude");
+    let log = dir.join("asked");
+    std::fs::write(
+        &claude,
+        format!(
+            "#!/bin/sh\ncat >/dev/null\nm=''\nwhile [ $# -gt 0 ]; do [ \"$1\" = --model ] && m=\"$2\"; shift; done\n\
+             echo \"$m retries=$CLAUDE_CODE_MAX_RETRIES\" >> '{}'\n\
+             case \"$m\" in *haiku*) echo 'API Error: 502 upstream request failed' >&2; exit 1;; esac\n\
+             echo 'Ollama Harness PR Check'\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let cfg = json!({
+        "harnesses": {"claude": {"kind": "claude-stdio", "argv": [claude]}},
+        "defaultHarness": "claude",
+        "titles": {"model": "haiku"},
+    });
+    let mut cfg: crate::config::Config = serde_json::from_value(cfg).unwrap();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let id = format!("titles-fallback-{}", uuid::Uuid::now_v7());
+    let meta = json!({"schema": crate::store::META_SCHEMA, "id": id, "name": "claude-26",
+        "harness": "claude", "family": "claude", "cwd": "/tmp", "status": "idle", "turnCount": 1,
+        "createdAt": 1, "updatedAt": 2, "modelRequest": model,
+        "title": "can we check on the pr that i made regarding ollama harness?", "titleSource": ASKED});
+    store.save(&serde_json::from_value(meta).unwrap()).unwrap();
+    let hub = Hub::new(cfg, store);
+    hub.begin_startup(false);
+    let session = hub.resolve(&id).unwrap();
+    // Startup is done: a completion waits for it (`wait_startup`).
+    hub.startup_ready.send_replace(true);
+    (hub, session)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_title_model_its_provider_refuses_falls_back_to_the_chats_model() {
+    // 2026-12-26: every Claude chat title failed (Haiku answered 502, retried past the 20 s deadline), so
+    // chats kept their first prompt as their title and their workspaces were never named.
+    let dir = std::env::temp_dir().join(format!("acpmux-title-fallback-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (hub, session) = claude_chat_with_refused_haiku(&dir, "claude-opus-5-5");
+    let ask = request("can we check on the pr that i made regarding ollama harness?", "", true);
+    let direct = hub
+        .complete(
+            crate::server::Origin::Local,
+            &json!({"prompt": "probe", "harness": "claude", "model": "claude-opus-5-5"}),
+        )
+        .await;
+    assert!(direct.is_ok(), "the fake Claude Code does not answer a completion: {direct:?}");
+    let _ = std::fs::remove_file(dir.join("asked"));
+    let started = std::time::Instant::now();
+    let (title, attempt) = hub.generate_title(&session, "claude", &ask).await;
+    assert_eq!(title.as_deref(), Some("Ollama Harness PR Check"));
+    assert_eq!(attempt.model, "claude-opus-5-5");
+    assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+    let asked = std::fs::read_to_string(dir.join("asked")).unwrap();
+    assert_eq!(asked.lines().collect::<Vec<_>>(), ["haiku retries=1", "claude-opus-5-5 retries=1"]);
+    hub.apply_generated_title(&session, title);
+    assert_eq!(
+        session.read_meta(|m| (m.title.clone(), m.title_source.clone())),
+        (Some("Ollama Harness PR Check".to_owned()), Some(GENERATED.to_owned()))
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_on_the_refused_model_asks_it_only_once() {
+    let dir =
+        std::env::temp_dir().join(format!("acpmux-title-nofallback-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (hub, session) = claude_chat_with_refused_haiku(&dir, "claude-haiku-5-5");
+    let (title, _) =
+        hub.generate_title(&session, "claude", &request("hello there friend", "", true)).await;
+    assert_eq!(title, None);
+    let asked = std::fs::read_to_string(dir.join("asked")).unwrap();
+    assert_eq!(asked.lines().count(), 1, "{asked}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

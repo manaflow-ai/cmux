@@ -41,8 +41,21 @@ const MISSING_FOLDER = /\b(?:cwd|current_dir|working (?:dir|directory|folder)|fo
 /// errno or all-caps code, hex, call, path, URL, frame).
 const MACHINERY =
   /:\s|\b[A-Z]{2,}[A-Z_0-9]*\b|\b[Oo]s error\b|\berrno\b|0x[0-9a-fA-F]+|[\w-]+\.[\w-]+\(|\/\w+\/|https?:\/\/|\bat \S+:\d+/;
+const END_PUNCT = /[.!?]$/;
+
+function hasAtLeastSpaces(text: string, minSpaces: number): boolean {
+  let count = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) === 32) {
+      count += 1;
+      if (count >= minSpaces) return true;
+    }
+  }
+  return false;
+}
+
 function writtenForPeople(text: string): boolean {
-  return /[.!?]$/.test(text) && !text.includes("\n") && text.split(" ").length >= 4 && !MACHINERY.test(text);
+  return END_PUNCT.test(text) && !text.includes("\n") && hasAtLeastSpaces(text, 3) && !MACHINERY.test(text);
 }
 
 /// Codes of a start that never reached the agent because the page's line to acpmux was down:
@@ -106,15 +119,19 @@ export function startFailureCause(error: unknown): string | undefined {
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
   const field = (key: string) => (typeof typed[key] === "string" && typed[key] ? (typed[key] as string) : undefined);
   const code = typeof typed.code === "number" ? String(typed.code) : field("code");
-  const facts = [
-    code && `code ${code}`,
-    field("reason") && field("reason") !== code && `reason ${field("reason")}`,
-    field("errorKind") && `kind ${field("errorKind")}`,
-    field("method") && `method ${field("method")}`,
-  ].filter(Boolean);
+  const reason = field("reason");
+  const errorKind = field("errorKind");
+  const method = field("method");
+  let facts = "";
+  if (code) facts = `code ${code}`;
+  if (reason && reason !== code) facts = facts ? `${facts}, reason ${reason}` : `reason ${reason}`;
+  if (errorKind) facts = facts ? `${facts}, kind ${errorKind}` : `kind ${errorKind}`;
+  if (method) facts = facts ? `${facts}, method ${method}` : `method ${method}`;
+  const trimmed = message.trim();
   const detail = field("detail");
-  const line = [message.trim(), detail && detail !== message.trim() ? detail : undefined].filter(Boolean).join(": ");
-  const text = [line, facts.length ? `(${facts.join(", ")})` : ""].filter(Boolean).join(" ");
+  const line = trimmed ? (detail && detail !== trimmed ? `${trimmed}: ${detail}` : trimmed) : (detail ?? "");
+  const suffix = facts ? `(${facts})` : "";
+  const text = line ? (suffix ? `${line} ${suffix}` : line) : suffix;
   return text || undefined;
 }
 
@@ -159,7 +176,7 @@ export function isStartSuperseded(error: unknown): boolean {
 /// ("agent launch is disabled in this build session").
 function plainReason(text: string | undefined): string | undefined {
   const words = text?.trim();
-  if (!words || words.length > 160 || words.includes("\n") || words.split(" ").length < 4) return undefined;
+  if (!words || words.length > 160 || words.includes("\n") || !hasAtLeastSpaces(words, 3)) return undefined;
   return MACHINERY.test(words) || isRawDaemonText(words) ? undefined : words;
 }
 
@@ -183,13 +200,14 @@ export function startFailureNotice(t: Translate, harness: string | undefined, er
     return reason ? t("switch.failedUnnamed", { reason }) : t("chat.newFailed");
   }
   const name = agentName(harness);
-  const view = startFailureView(t, {
+  const switching: Parameters<typeof startFailureView>[1] = {
     harness,
     name,
     error: startErrorMessage(error) || t("switch.unknownError"),
-    ...(code ? { code } : {}),
-    ...(cause ? { cause } : {}),
-  });
+  };
+  if (code) switching.code = code;
+  if (cause) switching.cause = cause;
+  const view = startFailureView(t, switching);
   if (!view.unexplained) return view.sentence;
   const reason = plainReason(view.detail);
   return reason ? t("switch.failed", { agent: name, reason }) : view.sentence;
@@ -213,12 +231,13 @@ function startFailureSentence(t: Translate, switching: StartFailure): StartFailu
   const kind = failureKind(raw, { name: switching.name, harness: switching.harness }, switching.code);
   if ((kind === "spawn-failed" || kind === "other") && NOT_INSTALLED.test(raw) && !MISSING_FOLDER.test(raw)) {
     const install = INSTALL_COMMANDS[switching.harness];
-    return {
+    const out: StartFailureView = {
       sentence: t("switch.notInstalled", { agent: switching.name }),
       detail: raw,
       notInstalled: true,
-      ...(install ? { install } : {}),
     };
+    if (install) out.install = install;
+    return out;
   }
   // A sentence written for people (cmux-tui's "build-box did not start the agent in time. Try
   // again.") stays the sentence, after the not-installed check above.
@@ -262,7 +281,9 @@ function missingView(t: Translate, switching: { harness: string; name: string; e
   const agent = switching.name.trim();
   const sentence = agent ? t("switch.notInstalled", { agent }) : t("switch.notInstalledUnnamed");
   const install = INSTALL_COMMANDS[switching.harness];
-  return { ...withDetail(t, sentence, switching.error), notInstalled: true, ...(install ? { install } : {}) };
+  const out: StartFailureView = { ...withDetail(t, sentence, switching.error), notInstalled: true };
+  if (install) out.install = install;
+  return out;
 }
 
 /// A start whose model route cannot serve it (`agent_session.route_unavailable`, hq#11225). The

@@ -15,6 +15,7 @@ import { loadPlayableMedia } from "./replyMediaModel";
 import { PLAYBACK_RATES, clockTime, followerSeek, pairCaptions, type PlaybackKey } from "./videoPlaybackModel";
 import { applyPlaybackKey, onPlaybackKeyDown } from "./videoPlaybackKeys";
 import { rangeDrag } from "../../../ui/rangeRelease";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// What the bar shows of the lead clip, read when it changes. A snapshot in state, never read off the
 /// element while rendering: React Compiler memoizes such reads on the element, which does not change.
@@ -34,20 +35,60 @@ function snapshotOf(video: HTMLVideoElement | undefined): VideoSnapshot {
   };
 }
 
+const VIDEO_EVENTS = [
+  "ratechange",
+  "play",
+  "pause",
+  "timeupdate",
+  "seeked",
+  "loadedmetadata",
+  "durationchange",
+] as const;
+
+function sameSnapshot(a: VideoSnapshot, b: VideoSnapshot): boolean {
+  return (
+    a.present === b.present &&
+    a.rate === b.rate &&
+    a.loop === b.loop &&
+    a.paused === b.paused &&
+    a.time === b.time &&
+    a.duration === b.duration
+  );
+}
+
 /// The lead of `videos`, followed through its rate, loop, play state and position.
 function useVideoState(videos: () => HTMLVideoElement[]): VideoSnapshot {
   const [snapshot, setSnapshot] = useState<VideoSnapshot>(NO_VIDEO);
   useEffect(() => {
     const list = videos();
-    const update = () => setSnapshot(snapshotOf(list[0]));
-    const events = ["ratechange", "play", "pause", "timeupdate", "seeked", "loadedmetadata", "durationchange"];
-    for (const video of list) for (const name of events) video.addEventListener(name, update);
+    const doc = list[0]?.ownerDocument ?? (typeof document === "undefined" ? undefined : document);
+    let pendingSync = false;
+    const sync = () => {
+      pendingSync = false;
+      const next = snapshotOf(list[0]);
+      setSnapshot((prev) => (sameSnapshot(prev, next) ? prev : next));
+    };
+    const update = () => {
+      if (isPageHidden(doc)) {
+        pendingSync = true;
+        return;
+      }
+      sync();
+    };
+    const stopVisibility =
+      doc && typeof doc.addEventListener === "function"
+        ? onPageVisibilityChange((hidden) => {
+            if (!hidden && pendingSync) sync();
+          }, doc)
+        : () => {};
+    for (const video of list) for (const name of VIDEO_EVENTS) video.addEventListener(name, update);
     // `loop` is an attribute, not an event: watch it so the toggle shows what the element does.
     const observer = typeof MutationObserver === "undefined" ? undefined : new MutationObserver(update);
     for (const video of list) observer?.observe(video, { attributes: true, attributeFilter: ["loop"] });
-    update();
+    sync();
     return () => {
-      for (const video of list) for (const name of events) video.removeEventListener(name, update);
+      stopVisibility();
+      for (const video of list) for (const name of VIDEO_EVENTS) video.removeEventListener(name, update);
       observer?.disconnect();
     };
   }, [videos]);

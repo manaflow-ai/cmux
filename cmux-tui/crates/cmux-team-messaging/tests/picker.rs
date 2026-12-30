@@ -1,6 +1,6 @@
 //! RFD 0170 phase 1, recipient picker: tiers, `@handle`, grants and wake mode before send.
 
-mod common;
+use crate::common;
 
 use cmux_sync::presence::Status;
 

@@ -86,20 +86,51 @@ pub(super) fn hold_ms(status: u16) -> u64 {
 /// The person the credential speaks for: a JWT's `sub` (a Stack access token keeps it across its
 /// refreshes), else a digest of the credential itself.
 pub(super) fn subject(credential: &str) -> String {
+    #[derive(Deserialize)]
+    struct SubClaim<'a> {
+        #[serde(default, borrow)]
+        sub: Option<std::borrow::Cow<'a, str>>,
+    }
     let sub = credential
         .split('.')
         .nth(1)
         .and_then(|payload| URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok())
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .and_then(|claims| claims.get("sub").and_then(|s| s.as_str()).map(str::to_owned));
+        .and_then(|bytes| {
+            let claim = serde_json::from_slice::<SubClaim<'_>>(&bytes).ok()?;
+            claim.sub.filter(|s| !s.is_empty()).map(|s| {
+                let mut out = String::with_capacity(4usize.saturating_add(s.len()));
+                out.push_str("sub:");
+                out.push_str(&s);
+                out
+            })
+        });
     match sub {
-        Some(sub) if !sub.is_empty() => format!("sub:{sub}"),
-        _ => format!("credential:{}", hex(&Sha256::digest(credential.as_bytes()))),
+        Some(out) => out,
+        None => {
+            let digest = Sha256::digest(credential.as_bytes());
+            let mut out = String::with_capacity(11 + digest.len() * 2);
+            out.push_str("credential:");
+            push_hex_lower(&mut out, &digest);
+            out
+        }
+    }
+}
+
+#[inline]
+pub(super) fn push_hex_lower(out: &mut String, bytes: &[u8]) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    for &b in bytes {
+        let hi = HEX.get(usize::from(b >> 4)).copied().unwrap_or(b'0');
+        let lo = HEX.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0');
+        out.push(char::from(hi));
+        out.push(char::from(lo));
     }
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
+    push_hex_lower(&mut out, bytes);
+    out
 }
 
 pub(super) struct Cache {
@@ -224,4 +255,21 @@ fn write_private(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
         return written;
     }
     std::fs::rename(&temp, file)
+}
+
+#[cfg(test)]
+mod fast_path_tests {
+    use super::*;
+
+    #[test]
+    fn subject_handles_escaped_jwt_non_string_and_opaque_hex() {
+        let escaped = URL_SAFE_NO_PAD.encode(r#"{"sub":"u\"1"}"#);
+        assert_eq!(subject(&format!("h.{escaped}.s")), "sub:u\"1");
+        let numeric = URL_SAFE_NO_PAD.encode(r#"{"sub":12345}"#);
+        let cred = format!("h.{numeric}.s");
+        let expected_hex: String =
+            Sha256::digest(cred.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(subject(&cred), format!("credential:{expected_hex}"));
+        assert_eq!(hex(&[0x00, 0x0a, 0xab, 0xff]), "000aabff");
+    }
 }

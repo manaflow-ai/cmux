@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! Remote and Cloud faults on the relay route (cmuxterm-hq `docs/design/remote-cloud-durability.md`,
 //! section 5), through the `cmux-fault` harness: a real native `cmux-relay` in process, a daemon
 //! registered through `spawn_relay_daemon_registration` (the hub carrier's call) whose ticket comes
@@ -12,8 +11,8 @@
 //!   registration whose ticket ran out unrenewed), not a bare retryable "connecting" failure.
 //!
 //! ```text
-//! cargo test -p cmux-remote --test rc_faults -- --nocapture            # CMUX_FAULT_RUNS (20)
-//! CMUX_FAULT_SEED=7 cargo test -p cmux-remote --test rc_faults ticket_expire -- --nocapture
+//! cargo test -p cmux-remote --test it_e2e rc_faults:: -- --nocapture   # CMUX_FAULT_RUNS (20)
+//! CMUX_FAULT_SEED=7 cargo test -p cmux-remote --test it_e2e rc_faults::ticket_expire -- --nocapture
 //! ```
 
 use std::sync::Arc;
@@ -51,7 +50,7 @@ const ECHO_TIMEOUT: Duration = Duration::from_secs(3);
 const GAP_BOUND: Duration = Duration::from_millis(1_500);
 
 fn replay(test: &str) -> String {
-    format!("cargo test -p cmux-remote --test rc_faults {test}")
+    format!("cargo test -p cmux-remote --test it_e2e rc_faults::{test}")
 }
 
 /// Echoes every record of every circuit it is handed until the circuit ends.

@@ -2,6 +2,7 @@
 //! routes and the answer line are `cmux_cloud_api::machine_io`'s (module docs there); this is
 //! only the stdin entry.
 
+use crate::block_on::BlockOnErased as _;
 use std::io::{Read as _, Write as _};
 
 use cmux_cloud_api::machine_io::{
@@ -54,7 +55,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     }
     request.credential = request.credential.trim().to_owned();
     let (route, answer) = match runtime_and_client() {
-        Ok((runtime, client)) => runtime.block_on(perform_with(
+        Ok((runtime, client)) => runtime.block_on_erased(perform_with(
             &client,
             &request,
             now_ms,

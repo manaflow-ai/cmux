@@ -1,5 +1,10 @@
 // The day list's logic for JournalPage and SheetPage: a sibling .ts so JournalPage.tsx exports only
 // components (Fast Refresh).
+import { prefersReducedMotion } from "../../ui/mediaQuery";
+import { hasIntersectionObserver, observeElementIntersection } from "../../ui/sharedIntersectionObserver";
+import { flushSync } from "react-dom";
+import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import {
   useCallback,
   useLayoutEffect,
@@ -25,9 +30,11 @@ export function sameDay<P extends { s: ChangelogSnapshot; builds: IndexEntry[] }
   for (const key in a) if (key !== "s" && !Object.is(a[key], b[key])) return false;
   if (a.s === b.s) return true;
   if (a.s.current !== b.s.current) return false;
-  return a.builds.every(
-    ({ build }) => a.s.loaded[build] === b.s.loaded[build] && a.s.unavailable[build] === b.s.unavailable[build],
-  );
+  for (let i = 0; i < a.builds.length; i += 1) {
+    const { build } = a.builds[i]!;
+    if (a.s.loaded[build] !== b.s.loaded[build] || a.s.unavailable[build] !== b.s.unavailable[build]) return false;
+  }
+  return true;
 }
 
 /** A day's key in the list: its date and newest build. */
@@ -87,12 +94,50 @@ export function useDayWindow(
   useLayoutEffect(() => {
     const element = list.current;
     if (!windowed || !element) return undefined;
-    const place = () =>
-      setTop(Math.round(element.getBoundingClientRect().top + (element.ownerDocument.defaultView?.scrollY ?? 0)));
-    place();
-    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(place) : undefined;
-    resize?.observe(element.closest("main") ?? element);
-    return () => resize?.disconnect();
+    let lastTop = -1;
+    const read = (): number | undefined => {
+      const rect = element.getBoundingClientRect();
+      if (rect.width <= 0 && rect.height <= 0) return undefined;
+      return Math.round(rect.top + (element.ownerDocument.defaultView?.scrollY ?? 0));
+    };
+    const doc = element.ownerDocument;
+    let pending = false;
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else {
+      const initial = read();
+      if (initial !== undefined) {
+        lastTop = initial;
+        setTop((was) => (was === initial ? was : initial));
+      }
+    }
+    let observing = false;
+    const stop = observeElementResize(element.closest("main") ?? element, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      const next = read();
+      if (next === undefined || next === lastTop) return;
+      const commit = () => {
+        lastTop = next;
+        setTop((was) => (was === next ? was : next));
+      };
+      return observing ? () => flushSync(commit) : commit;
+    });
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pending) return;
+      pending = false;
+      const next = read();
+      if (next === undefined || next === lastTop) return;
+      lastTop = next;
+      setTop((was) => (was === next ? was : next));
+    }, doc);
+    return () => {
+      stopVisibility();
+      stop();
+    };
   }, [list, windowed]);
   const [focused, setFocused] = useState<number>();
   const onFocus = (event: FocusEvent<HTMLElement>) => {
@@ -124,9 +169,27 @@ export function useDayWindow(
   const rangeExtractor = useCallback(
     (range: Range) => {
       const near = defaultRangeExtractor(range);
-      const held = focused === undefined ? pinned : [...pinned, focused];
-      const far = held.filter((index) => index < range.count && !near.includes(index));
-      return far.length === 0 ? near : [...new Set([...far, ...near])].sort((a, b) => a - b);
+      if (pinned.length === 0 && focused === undefined) return near;
+      const nearStart = near.length > 0 ? near[0]! : -1;
+      const nearEnd = near.length > 0 ? near[near.length - 1]! : -1;
+      const contiguous = near.length > 0 && nearEnd - nearStart + 1 === near.length;
+      const inNear = (index: number) => (contiguous ? index >= nearStart && index <= nearEnd : near.includes(index));
+      let extra: Set<number> | undefined;
+      for (let i = 0; i < pinned.length; i += 1) {
+        const index = pinned[i]!;
+        if (index >= 0 && index < range.count && !inNear(index)) {
+          if (!extra) extra = new Set();
+          extra.add(index);
+        }
+      }
+      if (focused !== undefined && focused >= 0 && focused < range.count && !inNear(focused)) {
+        if (!extra) extra = new Set();
+        extra.add(focused);
+      }
+      if (!extra) return near;
+      const merged = [...near, ...extra];
+      merged.sort((a, b) => a - b);
+      return merged;
     },
     [pinned, focused],
   );
@@ -166,18 +229,19 @@ function withMarginBelow(
 export function loadNear(builds: IndexEntry[], store: ChangelogStore, pending: boolean) {
   return (el: HTMLElement | null) => {
     if (!el || !pending) return;
-    const load = () => builds.forEach((b) => void store.ensure(b.build));
-    if (typeof IntersectionObserver === "undefined" || nearViewport(el)) return load();
-    const observer = new IntersectionObserver(
-      (records) => {
-        if (!records.some((r) => r.isIntersecting)) return;
-        observer.disconnect();
+    const load = () => {
+      for (let i = 0; i < builds.length; i += 1) void store.ensure(builds[i]!.build);
+    };
+    if (!hasIntersectionObserver(el) || nearViewport(el)) return load();
+    return observeElementIntersection(
+      el,
+      (entry, stop) => {
+        if (!entry.isIntersecting) return;
+        stop();
         load();
       },
       { rootMargin: `${NEAR_MARGIN}px 0px` },
     );
-    observer.observe(el);
-    return () => observer.disconnect();
   };
 }
 
@@ -190,6 +254,10 @@ function nearViewport(el: HTMLElement): boolean {
   return rect.top < height + NEAR_MARGIN && rect.bottom > -NEAR_MARGIN;
 }
 
+function reducedMotionMatches(view: Window | null | undefined): boolean {
+  return prefersReducedMotion(view);
+}
+
 /** J and K (from any focused control in the page) jump to the next or previous section. The
     document scrolls, so Space, Page Down and the arrows work with nothing focused. */
 export function journalKeys(event: KeyboardEvent<HTMLDivElement>) {
@@ -197,14 +265,31 @@ export function journalKeys(event: KeyboardEvent<HTMLDivElement>) {
   const key = event.key.toLowerCase();
   if (key !== "j" && key !== "k") return;
   const doc = event.currentTarget.ownerDocument;
-  const sections = [...event.currentTarget.querySelectorAll<HTMLElement>(".clj-section")];
+  const sections = event.currentTarget.querySelectorAll<HTMLElement>(".clj-section");
   // A section scrolled into view rests at the scroll padding, not at 0.
   const padding = Number.parseFloat(doc.defaultView?.getComputedStyle(doc.documentElement).scrollPaddingTop ?? "") || 0;
   const top = (r: HTMLElement) => r.getBoundingClientRect().top - padding;
-  const target = key === "j" ? sections.find((r) => top(r) > 8) : [...sections].reverse().find((r) => top(r) < -8);
+  let target: HTMLElement | undefined;
+  if (key === "j") {
+    for (let i = 0; i < sections.length; i += 1) {
+      const section = sections[i]!;
+      if (top(section) > 8) {
+        target = section;
+        break;
+      }
+    }
+  } else {
+    for (let i = sections.length - 1; i >= 0; i -= 1) {
+      const section = sections[i]!;
+      if (top(section) < -8) {
+        target = section;
+        break;
+      }
+    }
+  }
   if (!target) return;
   event.preventDefault();
-  const reduce = doc.defaultView?.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reduce = reducedMotionMatches(doc.defaultView);
   target.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
   target.querySelector<HTMLElement>("button, a[href], summary")?.focus({ preventScroll: true });
 }

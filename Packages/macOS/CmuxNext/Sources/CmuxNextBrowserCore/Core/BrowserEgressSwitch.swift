@@ -1,3 +1,4 @@
+public import AppKit
 public import Foundation
 
 /// What the omnibar's egress switch shows for a Cloud browser tab (https://github.com/manaflow-ai/cmux/issues/76303):
@@ -42,6 +43,7 @@ public protocol BrowserEgressChromeState: AnyObject {
 @MainActor
 public protocol BrowserLiveTabEntry: AnyObject {
     var tab: any BrowserTab { get }
+    var renderChromeView: NSView? { get }
     var egressChromeState: any BrowserEgressChromeState { get }
     var effectiveURL: URL? { get }
     var effectiveState: BrowserTabState { get }

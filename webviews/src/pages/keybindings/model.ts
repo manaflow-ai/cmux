@@ -2,6 +2,7 @@
 // filter, selection and the Reset rule. The provider owns the table and the conflict facts.
 import type { Binding, BindingSource } from "./types";
 import { sameJson } from "../../sameJson";
+import { intl } from "../../ui/intl";
 
 /** A filter on the keys: rows whose strokes start with (or equal) these strokes. */
 export interface KeyFilter {
@@ -244,11 +245,30 @@ function startsWithAny(value: string, byFirst: ReadonlyMap<number, readonly stri
 
 /** Strips trailing menu ellipsis (`…` or `...`) while keeping internal ranges like `Select Tab 1…9`. */
 export function formatCommandTitle(title: string): string {
-  return title.replace(/(?:\u2026|\.{3})\s*$/, "").trimEnd();
+  const len = title.length;
+  if (len === 0) return "";
+  const last = title.charCodeAt(len - 1);
+  // Fast path: printable ASCII other than `.` and whitespace cannot end with `...`, `…`, or trailing space.
+  if (last > 0x20 && last !== 0x2e && last < 0x80) return title;
+  const trimmed = title.trimEnd();
+  if (trimmed.endsWith("\u2026")) return trimmed.slice(0, -1).trimEnd();
+  if (trimmed.endsWith("...")) return trimmed.slice(0, -3).trimEnd();
+  return trimmed;
 }
 
-/** Maps a binding to its Settings group title for V2 categorized cards. */
-export function shortcutCategory(binding: Pick<Binding, "command" | "source" | "heldElsewhere" | "category">): string {
+type CategoryBinding = Pick<Binding, "command" | "source" | "heldElsewhere" | "category">;
+
+interface CategoryCacheEntry {
+  readonly category: string | undefined;
+  readonly command: string;
+  readonly source: BindingSource;
+  readonly heldElsewhere: boolean | undefined;
+  readonly value: string;
+}
+
+const categoryCache = new WeakMap<CategoryBinding, CategoryCacheEntry>();
+
+function computeShortcutCategory(binding: CategoryBinding): string {
   if (binding.category) {
     return RAW_CATEGORY_MAP[binding.category.toLowerCase()] ?? binding.category;
   }
@@ -275,6 +295,29 @@ export function shortcutCategory(binding: Pick<Binding, "command" | "source" | "
   return OTHER_CATEGORY;
 }
 
+/** Maps a binding to its Settings group title for V2 categorized cards. */
+export function shortcutCategory(binding: CategoryBinding): string {
+  const cached = categoryCache.get(binding);
+  if (
+    cached !== undefined &&
+    cached.category === binding.category &&
+    cached.command === binding.command &&
+    cached.source === binding.source &&
+    cached.heldElsewhere === binding.heldElsewhere
+  ) {
+    return cached.value;
+  }
+  const value = computeShortcutCategory(binding);
+  categoryCache.set(binding, {
+    category: binding.category,
+    command: binding.command,
+    source: binding.source,
+    heldElsewhere: binding.heldElsewhere,
+    value,
+  });
+  return value;
+}
+
 export interface RowGroupMeta {
   isFirstInGroup: boolean;
   isLastInGroup: boolean;
@@ -289,10 +332,13 @@ export function buildGroupedRows(rows: readonly Binding[]): {
   meta: RowGroupMeta[];
 } {
   const buckets = new Map<string, Binding[]>();
-  for (const category of SHORTCUT_CATEGORIES) buckets.set(category, []);
+  for (let i = 0; i < SHORTCUT_CATEGORIES.length; i += 1) {
+    buckets.set(SHORTCUT_CATEGORIES[i]!, []);
+  }
   const extraCategories: string[] = [];
 
-  for (const binding of rows) {
+  for (let i = 0; i < rows.length; i += 1) {
+    const binding = rows[i]!;
     const category = shortcutCategory(binding);
     let bucket = buckets.get(category);
     if (!bucket) {
@@ -308,27 +354,28 @@ export function buildGroupedRows(rows: readonly Binding[]): {
   const meta: RowGroupMeta[] = [];
   let seenGroup = false;
 
-  for (const category of orderedCategories) {
+  for (let c = 0; c < orderedCategories.length; c += 1) {
+    const category = orderedCategories[c]!;
     const items = buckets.get(category);
     if (!items || items.length === 0) continue;
     const isFirstGroup = !seenGroup;
     seenGroup = true;
-    items.forEach((binding, index) => {
-      orderedRows.push(binding);
-      const isFirstInGroup = index === 0;
-      const isLastInGroup = index === items.length - 1;
+    const count = items.length;
+    for (let index = 0; index < count; index += 1) {
+      orderedRows.push(items[index]!);
+      const isLastInGroup = index === count - 1;
       meta.push(
-        isFirstInGroup
+        index === 0
           ? {
               isFirstInGroup: true,
               isLastInGroup,
               groupTitle: category,
-              groupCount: items.length,
+              groupCount: count,
               isFirstGroup,
             }
           : { isFirstInGroup: false, isLastInGroup },
       );
-    });
+    }
   }
 
   return { rows: orderedRows, meta };
@@ -338,17 +385,42 @@ export function isModifiedBinding(binding: Pick<Binding, "source" | "removed">):
   return binding.source === "user" || binding.removed === true;
 }
 
+/**
+ * Returns the commands whose removed defaults should be hidden because an active binding exists for
+ * the same command, or `null` when no binding is hidden (zero Set allocation in the common case).
+ */
+function hiddenRemovedCommands(bindings: readonly Binding[]): Set<string> | null {
+  const len = bindings.length;
+  let removed: Set<string> | null = null;
+  for (let i = 0; i < len; i += 1) {
+    const binding = bindings[i]!;
+    if (binding.removed) {
+      if (removed === null) removed = new Set<string>();
+      removed.add(binding.command);
+    }
+  }
+  if (removed === null) return null;
+  let hidden: Set<string> | null = null;
+  const targetSize = removed.size;
+  for (let i = 0; i < len; i += 1) {
+    const binding = bindings[i]!;
+    if (!binding.removed && removed.has(binding.command)) {
+      if (hidden === null) hidden = new Set<string>();
+      hidden.add(binding.command);
+      if (hidden.size === targetSize) break;
+    }
+  }
+  return hidden;
+}
+
 /** The rows shown when no filter is active: hides replaced defaults whose action already has a row. */
 export function visibleBindings(bindings: readonly Binding[]): Binding[] {
-  const keyed = new Set<string>();
-  for (let i = 0; i < bindings.length; i += 1) {
-    const binding = bindings[i]!;
-    if (!binding.removed) keyed.add(binding.command);
-  }
+  const hidden = hiddenRemovedCommands(bindings);
+  if (hidden === null) return bindings.slice();
   const out: Binding[] = [];
   for (let i = 0; i < bindings.length; i += 1) {
     const binding = bindings[i]!;
-    if (!(binding.removed && keyed.has(binding.command))) out.push(binding);
+    if (!(binding.removed && hidden.has(binding.command))) out.push(binding);
   }
   return out;
 }
@@ -360,14 +432,18 @@ export interface BindingCounts {
 }
 
 export function bindingCounts(bindings: readonly Binding[]): BindingCounts {
-  const visible = visibleBindings(bindings);
+  const hidden = hiddenRemovedCommands(bindings);
+  let all = 0;
   let modified = 0;
   let conflicts = 0;
-  for (const binding of visible) {
-    if (isModifiedBinding(binding)) modified++;
-    if (!binding.removed && binding.conflicts.length > 0) conflicts++;
+  for (let i = 0; i < bindings.length; i += 1) {
+    const binding = bindings[i]!;
+    if (binding.removed && hidden !== null && hidden.has(binding.command)) continue;
+    all += 1;
+    if (binding.source === "user" || binding.removed === true) modified += 1;
+    if (!binding.removed && binding.conflicts.length > 0) conflicts += 1;
   }
-  return { all: visible.length, modified, conflicts };
+  return { all, modified, conflicts };
 }
 
 export const SourceLabel: Record<BindingSource | "removed" | "removedByGhostty", string> = {
@@ -393,71 +469,309 @@ export function canEditWhen(binding: Pick<Binding, "source" | "removed" | "unset
 
 /** One keycap per modifier and one for the key ("⌃⌥↑" -> ⌃ ⌥ ↑), for the recorder's large caps. */
 export function strokeCaps(stroke: string): string[] {
-  const mods = stroke.match(/^[⌃⌥⇧⌘]*/)?.[0] ?? "";
-  const key = stroke.slice(mods.length);
-  return [...mods.split(""), ...(key ? [key] : [])];
+  const out: string[] = [];
+  const len = stroke.length;
+  let i = 0;
+  while (i < len) {
+    const c = stroke.charCodeAt(i);
+    if (c === 0x2303 || c === 0x2325 || c === 0x21e7 || c === 0x2318) {
+      out.push(stroke[i]!);
+      i += 1;
+    } else {
+      break;
+    }
+  }
+  if (i < len) out.push(i === 0 ? stroke : stroke.slice(i));
+  return out;
 }
 
 /** A row's identity across re-lists (ids are positions and move when the table changes). */
 export function identity(binding: Pick<Binding, "source" | "command" | "key" | "when" | "removed">): string {
-  return [binding.removed ? "removed" : binding.source, binding.command, binding.key, binding.when ?? ""].join(
-    "\u0000",
+  return `${binding.removed ? "removed" : binding.source}\u0000${binding.command}\u0000${binding.key}\u0000${binding.when ?? ""}`;
+}
+
+function isJsWhitespace(c: number): boolean {
+  if (c <= 0x20) return c === 0x20 || (c >= 0x09 && c <= 0x0d);
+  if (c < 0xa0) return false;
+  return (
+    c === 0xa0 ||
+    c === 0x1680 ||
+    (c >= 0x2000 && c <= 0x200a) ||
+    c === 0x2028 ||
+    c === 0x2029 ||
+    c === 0x202f ||
+    c === 0x205f ||
+    c === 0x3000 ||
+    c === 0xfeff
   );
+}
+
+function splitWhitespace(text: string, lowercase: boolean): string[] {
+  const len = text.length;
+  if (len === 0) return [];
+  let out: string[] | undefined;
+  let start = -1;
+  for (let i = 0; i < len; i += 1) {
+    if (isJsWhitespace(text.charCodeAt(i))) {
+      if (start >= 0) {
+        const slice = text.slice(start, i);
+        const token = lowercase ? slice.toLowerCase() : slice;
+        if (out) out.push(token);
+        else out = [token];
+        start = -1;
+      }
+    } else if (start < 0) {
+      start = i;
+    }
+  }
+  if (start >= 0) {
+    const slice = start === 0 ? text : text.slice(start);
+    const token = lowercase ? slice.toLowerCase() : slice;
+    if (out) {
+      out.push(token);
+      return out;
+    }
+    return [token];
+  }
+  return out ?? [];
 }
 
 /** The strokes of a key text, normalized: lower case, one space between strokes. */
 export function strokes(key: string): string[] {
-  return key.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return splitWhitespace(key, true);
 }
 
 /** The strokes of a display text, one keycap chip each. */
 export function displayStrokes(display: string): string[] {
-  return display.trim().split(/\s+/).filter(Boolean);
+  return splitWhitespace(display, false);
+}
+
+function strokesMatch(have: readonly string[], want: readonly string[], exact: boolean): boolean {
+  const wantLen = want.length;
+  if (wantLen === 0) return true;
+  if (exact ? have.length !== wantLen : have.length < wantLen) return false;
+  for (let i = 0; i < wantLen; i += 1) {
+    if (have[i] !== want[i]) return false;
+  }
+  return true;
 }
 
 /** Whether `key` starts with every stroke of `prefix` (whole strokes; equal when `exact`). */
 export function keyMatches(key: string, filter: KeyFilter): boolean {
-  const have = strokes(key);
   const want = strokes(filter.key);
   if (want.length === 0) return true;
-  if (filter.exact ? have.length !== want.length : have.length < want.length) return false;
-  return want.every((stroke, index) => have[index] === stroke);
+  return strokesMatch(strokes(key), want, filter.exact);
+}
+
+interface BindingSearchMeta {
+  readonly title: string;
+  readonly command: string;
+  readonly key: string;
+  readonly display: string;
+  readonly when: string | null;
+  readonly source: BindingSource;
+  readonly category: string | undefined;
+  readonly heldElsewhere: boolean | undefined;
+  readonly haystack: string;
+  readonly lowerFields: readonly string[];
+  keyStrokes: readonly string[] | undefined;
+}
+
+const searchMetaCache = new WeakMap<Binding, BindingSearchMeta>();
+
+function searchMetaOf(binding: Binding): BindingSearchMeta {
+  const cached = searchMetaCache.get(binding);
+  if (
+    cached !== undefined &&
+    cached.title === binding.title &&
+    cached.command === binding.command &&
+    cached.key === binding.key &&
+    cached.display === binding.display &&
+    cached.when === binding.when &&
+    cached.source === binding.source &&
+    cached.category === binding.category &&
+    cached.heldElsewhere === binding.heldElsewhere
+  ) {
+    return cached;
+  }
+  const titleLower = binding.title.toLowerCase();
+  const cleanTitle = formatCommandTitle(binding.title);
+  const cleanTitleLower = cleanTitle === binding.title ? titleLower : cleanTitle.toLowerCase();
+  const commandLower = binding.command.toLowerCase();
+  const keyLower = binding.key.toLowerCase();
+  const displayLower = binding.display.toLowerCase();
+  const whenLower = binding.when ? binding.when.toLowerCase() : "";
+  const sourceLower = binding.source.toLowerCase();
+  const categoryLower = shortcutCategory(binding).toLowerCase();
+  const lowerFields = [
+    titleLower,
+    cleanTitleLower,
+    commandLower,
+    keyLower,
+    displayLower,
+    whenLower,
+    sourceLower,
+    categoryLower,
+  ];
+  const haystack = `${titleLower}\u0000${cleanTitleLower}\u0000${commandLower}\u0000${keyLower}\u0000${displayLower}\u0000${whenLower}\u0000${sourceLower}\u0000${categoryLower}`;
+  const entry: BindingSearchMeta = {
+    title: binding.title,
+    command: binding.command,
+    key: binding.key,
+    display: binding.display,
+    when: binding.when,
+    source: binding.source,
+    category: binding.category,
+    heldElsewhere: binding.heldElsewhere,
+    haystack,
+    lowerFields,
+    keyStrokes: undefined,
+  };
+  searchMetaCache.set(binding, entry);
+  return entry;
+}
+
+function bindingMatchesNeedle(binding: Binding, needle: string, hasNull: boolean): boolean {
+  const meta = searchMetaOf(binding);
+  if (!hasNull) return meta.haystack.includes(needle);
+  const fields = meta.lowerFields;
+  for (let i = 0; i < fields.length; i += 1) {
+    if (fields[i]!.includes(needle)) return true;
+  }
+  return false;
 }
 
 /** Case-insensitive match on title, command id, key text, display, when clause, source or category. */
 export function textMatches(binding: Binding, text: string): boolean {
   const needle = text.trim().toLowerCase();
   if (!needle) return true;
-  return [
-    binding.title,
-    formatCommandTitle(binding.title),
-    binding.command,
-    binding.key,
-    binding.display,
-    binding.when ?? "",
-    binding.source,
-    shortcutCategory(binding),
-  ].some((field) => field.toLowerCase().includes(needle));
+  return bindingMatchesNeedle(binding, needle, needle.includes("\u0000"));
 }
 
 /** By title, then key; the id breaks ties so the order is stable. */
 export function sortBindings(bindings: readonly Binding[]): Binding[] {
-  return [...bindings].sort(
-    (a, b) =>
-      formatCommandTitle(a.title).localeCompare(formatCommandTitle(b.title), undefined, { sensitivity: "base" }) ||
-      a.key.localeCompare(b.key) ||
-      a.id - b.id,
-  );
+  if (bindings.length <= 1) return bindings.slice();
+  const titleCollator = intl.Collator(undefined, { sensitivity: "base" });
+  const keyCollator = intl.Collator();
+  return bindings.slice().sort((a, b) => {
+    const titleA = formatCommandTitle(a.title);
+    const titleB = formatCommandTitle(b.title);
+    if (titleA !== titleB) {
+      const cmp = titleCollator.compare(titleA, titleB);
+      if (cmp !== 0) return cmp;
+    }
+    if (a.key !== b.key) {
+      const cmp = keyCollator.compare(a.key, b.key);
+      if (cmp !== 0) return cmp;
+    }
+    return a.id - b.id;
+  });
+}
+
+interface TableFilterCache {
+  readonly length: number;
+  readonly first: Binding | undefined;
+  readonly last: Binding | undefined;
+  readonly visible: readonly Binding[];
+  readonly metas: BindingSearchMeta[];
+}
+
+const tableFilterCache = new WeakMap<readonly Binding[], TableFilterCache>();
+
+function getTableFilterCache(bindings: readonly Binding[]): TableFilterCache {
+  const len = bindings.length;
+  const first = len > 0 ? bindings[0] : undefined;
+  const last = len > 0 ? bindings[len - 1] : undefined;
+  const cached = tableFilterCache.get(bindings);
+  if (cached !== undefined && cached.length === len && cached.first === first && cached.last === last) {
+    return cached;
+  }
+  const hidden = hiddenRemovedCommands(bindings);
+  let visible: readonly Binding[];
+  if (hidden === null) {
+    visible = bindings;
+  } else {
+    const filtered: Binding[] = [];
+    for (let i = 0; i < len; i += 1) {
+      const binding = bindings[i]!;
+      if (!(binding.removed && hidden.has(binding.command))) filtered.push(binding);
+    }
+    visible = filtered;
+  }
+  const metas: BindingSearchMeta[] = [];
+  for (let i = 0; i < visible.length; i += 1) {
+    metas.push(searchMetaOf(visible[i]!));
+  }
+  const entry: TableFilterCache = { length: len, first, last, visible, metas };
+  tableFilterCache.set(bindings, entry);
+  return entry;
+}
+
+function validMeta(meta: BindingSearchMeta, binding: Binding): BindingSearchMeta {
+  if (
+    meta.title === binding.title &&
+    meta.command === binding.command &&
+    meta.key === binding.key &&
+    meta.display === binding.display &&
+    meta.when === binding.when &&
+    meta.source === binding.source &&
+    meta.category === binding.category &&
+    meta.heldElsewhere === binding.heldElsewhere
+  ) {
+    return meta;
+  }
+  return searchMetaOf(binding);
 }
 
 export function filterBindings(bindings: readonly Binding[], query: BindingQuery): Binding[] {
+  const len = bindings.length;
+  if (len === 0) return [];
   const filter: BindingFilter = query.filter ?? (query.conflictsOnly ? "conflicts" : "all");
-  return visibleBindings(bindings).filter((binding) => {
-    if (filter === "conflicts" && (binding.removed || binding.conflicts.length === 0)) return false;
-    if (filter === "modified" && !isModifiedBinding(binding)) return false;
-    if (query.keyFilter) return keyMatches(binding.key, query.keyFilter);
-    return textMatches(binding, query.text);
-  });
+  const table = getTableFilterCache(bindings);
+  const visible = table.visible;
+  const metas = table.metas;
+  const keyFilter = query.keyFilter;
+  const wantStrokes = keyFilter ? strokes(keyFilter.key) : undefined;
+  const exactKey = keyFilter?.exact ?? false;
+  const needle = keyFilter ? "" : query.text.trim().toLowerCase();
+  const hasNull = needle.length > 0 && needle.includes("\u0000");
+
+  const out: Binding[] = [];
+  for (let i = 0; i < visible.length; i += 1) {
+    const binding = visible[i]!;
+    if (filter === "conflicts" && (binding.removed || binding.conflicts.length === 0)) continue;
+    if (filter === "modified" && !(binding.source === "user" || binding.removed === true)) continue;
+    if (wantStrokes !== undefined) {
+      if (wantStrokes.length > 0) {
+        const meta = validMeta(metas[i]!, binding);
+        if (meta !== metas[i]) metas[i] = meta;
+        let have = meta.keyStrokes;
+        if (have === undefined) {
+          have = strokes(binding.key);
+          meta.keyStrokes = have;
+        }
+        if (!strokesMatch(have, wantStrokes, exactKey)) continue;
+      }
+    } else if (needle.length > 0) {
+      const meta = validMeta(metas[i]!, binding);
+      if (meta !== metas[i]) metas[i] = meta;
+      if (!hasNull) {
+        if (!meta.haystack.includes(needle)) continue;
+      } else {
+        const fields = meta.lowerFields;
+        let matched = false;
+        for (let f = 0; f < fields.length; f += 1) {
+          if (fields[f]!.includes(needle)) {
+            matched = true;
+            break;
+          }
+        }
+        if (!matched) continue;
+      }
+    }
+    out.push(binding);
+  }
+  return out;
 }
 
 /** The Source column's label key: a removed default says who removed it. */
@@ -470,7 +784,8 @@ export function sourceLabel(binding: Pick<Binding, "source" | "removed" | "remov
  *  Ghostty config claims comes back only from the Ghostty config). */
 export function resettableCommands(bindings: readonly Binding[]): Set<string> {
   const out = new Set<string>();
-  for (const binding of bindings) {
+  for (let i = 0; i < bindings.length; i += 1) {
+    const binding = bindings[i]!;
     if (binding.source === "user" || (binding.removed && binding.removedBy !== "ghostty")) out.add(binding.command);
   }
   return out;
@@ -510,6 +825,27 @@ export function moveSelection(list: RowList, selection: string | undefined, offs
   return ids[Math.max(0, Math.min(ids.length - 1, index + offset))];
 }
 
+// Compile-time exhaustiveness guard: adding a field to `Binding` fails to compile here until it is
+// also checked in `sameBindingWithMapped`.
+const BINDING_FIELDS: Record<keyof Binding, true> = {
+  id: true,
+  key: true,
+  display: true,
+  command: true,
+  title: true,
+  when: true,
+  args: true,
+  source: true,
+  conflicts: true,
+  removed: true,
+  unset: true,
+  removedBy: true,
+  heldElsewhere: true,
+  takesAll: true,
+  category: true,
+};
+void BINDING_FIELDS;
+
 /**
  * The re-read table, each entry that did not change kept as the object the page already holds: a
  * re-read sends the whole table, and a memoized row draws again only for the entry that changed.
@@ -521,80 +857,151 @@ export function moveSelection(list: RowList, selection: string | undefined, offs
  * wire ids breaking ties), which is kept.
  */
 export function keepUnchanged(previous: readonly Binding[], next: readonly Binding[]): Binding[] {
-  if (!previous.length) return [...next];
-  const names = new Map<string, number>();
-  const name = (binding: Binding) => {
-    const id = identity(binding);
-    const nth = names.get(id) ?? 0;
-    names.set(id, nth + 1);
-    return `${id}\u0000${nth}`;
-  };
+  if (!previous.length) return next.slice();
   const held = new Map<string, Binding>();
+  let heldDup: Map<string, Binding[]> | null = null;
   let most = -1;
   for (let i = 0; i < previous.length; i += 1) {
     const binding = previous[i]!;
-    held.set(name(binding), binding);
+    const id = identity(binding);
+    if (!held.has(id)) {
+      held.set(id, binding);
+    } else {
+      if (heldDup === null) heldDup = new Map<string, Binding[]>();
+      let list = heldDup.get(id);
+      if (!list) {
+        list = [];
+        heldDup.set(id, list);
+      }
+      list.push(binding);
+    }
     if (binding.id > most) most = binding.id;
   }
-  names.clear();
+
+  const nextLen = next.length;
   const olds: (Binding | undefined)[] = [];
+  const seenFirst = new Set<string>();
+  let seenDup: Map<string, number> | null = null;
   // Wire id to page id.
   let fresh = most + 1;
   const ids = new Map<number, number>();
-  for (let i = 0; i < next.length; i += 1) {
+  for (let i = 0; i < nextLen; i += 1) {
     const binding = next[i]!;
-    const old = held.get(name(binding));
+    const id = identity(binding);
+    let old: Binding | undefined;
+    if (!seenFirst.has(id)) {
+      seenFirst.add(id);
+      old = held.get(id);
+    } else if (heldDup !== null) {
+      if (seenDup === null) seenDup = new Map<string, number>();
+      const nth = seenDup.get(id) ?? 0;
+      seenDup.set(id, nth + 1);
+      old = heldDup.get(id)?.[nth];
+    }
     olds.push(old);
     ids.set(binding.id, old ? old.id : fresh++);
   }
+
   const out: Binding[] = [];
-  for (let i = 0; i < next.length; i += 1) {
+  for (let i = 0; i < nextLen; i += 1) {
     const binding = next[i]!;
+    const mappedId = ids.get(binding.id)!;
+    const old = olds[i];
+    if (old !== undefined && sameBindingWithMapped(old, binding, mappedId, ids)) {
+      out.push(old);
+      continue;
+    }
     const rawConflicts = binding.conflicts;
     const conflicts: number[] = [];
     for (let j = 0; j < rawConflicts.length; j += 1) {
       const mapped = ids.get(rawConflicts[j]!);
       if (mapped !== undefined) conflicts.push(mapped);
     }
-    const paged: Binding = {
-      ...binding,
-      id: ids.get(binding.id)!,
-      conflicts,
-    };
-    const old = olds[i];
-    out.push(old && sameBinding(old, paged) ? old : paged);
+    out.push({ ...binding, id: mappedId, conflicts });
   }
   return out;
 }
 
-function sameBinding(a: Binding, b: Binding): boolean {
-  const left = a as unknown as Record<string, unknown>;
-  const right = b as unknown as Record<string, unknown>;
-  let count = 0;
-  for (const key in left) {
-    if (!Object.prototype.hasOwnProperty.call(left, key)) continue;
-    count += 1;
-    if (!Object.prototype.hasOwnProperty.call(right, key)) return false;
-    const x = left[key];
-    const y = right[key];
-    if (x === y) continue;
-    if (Array.isArray(x) && Array.isArray(y)) {
-      if (x.length !== y.length) return false;
-      for (let i = 0; i < x.length; i += 1) if (x[i] !== y[i]) return false;
-      continue;
+function sameOptionalKey(old: Binding, binding: Binding, key: keyof Binding): boolean {
+  const a = old[key];
+  const b = binding[key];
+  if (a !== b) return false;
+  if (a !== undefined) return true;
+  return Object.prototype.hasOwnProperty.call(old, key) === Object.prototype.hasOwnProperty.call(binding, key);
+}
+
+function sameBindingWithMapped(
+  old: Binding,
+  binding: Binding,
+  mappedId: number,
+  ids: ReadonlyMap<number, number>,
+): boolean {
+  if (
+    old.id !== mappedId ||
+    old.title !== binding.title ||
+    old.command !== binding.command ||
+    old.key !== binding.key ||
+    old.display !== binding.display ||
+    old.when !== binding.when ||
+    old.source !== binding.source ||
+    !sameOptionalKey(old, binding, "removed") ||
+    !sameOptionalKey(old, binding, "unset") ||
+    !sameOptionalKey(old, binding, "removedBy") ||
+    !sameOptionalKey(old, binding, "heldElsewhere") ||
+    !sameOptionalKey(old, binding, "takesAll") ||
+    !sameOptionalKey(old, binding, "category")
+  ) {
+    return false;
+  }
+  if (old.args !== binding.args) {
+    if (old.args === undefined || binding.args === undefined || !sameJson(old.args, binding.args)) return false;
+  } else if (
+    old.args === undefined &&
+    Object.prototype.hasOwnProperty.call(old, "args") !== Object.prototype.hasOwnProperty.call(binding, "args")
+  ) {
+    return false;
+  }
+  const oldConflicts = old.conflicts;
+  const rawConflicts = binding.conflicts;
+  let k = 0;
+  for (let j = 0; j < rawConflicts.length; j += 1) {
+    const mapped = ids.get(rawConflicts[j]!);
+    if (mapped !== undefined) {
+      if (k >= oldConflicts.length || oldConflicts[k] !== mapped) return false;
+      k += 1;
     }
-    // `args` (a plain JSON object from the wire).
-    if (typeof x !== "object" || typeof y !== "object" || !sameJson(x, y)) return false;
   }
-  for (const key in right) {
-    if (Object.prototype.hasOwnProperty.call(right, key)) count -= 1;
-  }
-  return count === 0;
+  return k === oldConflicts.length;
 }
 
 /** Keeps a selection whose row is still shown; else nothing is selected. */
 export function reconcileSelection(rows: readonly Binding[], selection: string | undefined): string | undefined {
-  return selection !== undefined && rows.some((row) => identity(row) === selection) ? selection : undefined;
+  if (selection === undefined) return undefined;
+  const i1 = selection.indexOf("\u0000");
+  const i2 = i1 >= 0 ? selection.indexOf("\u0000", i1 + 1) : -1;
+  const i3 = i2 >= 0 ? selection.indexOf("\u0000", i2 + 1) : -1;
+  if (i3 >= 0 && selection.indexOf("\u0000", i3 + 1) < 0) {
+    const wantSrc = selection.slice(0, i1);
+    const wantCmd = selection.slice(i1 + 1, i2);
+    const wantKey = selection.slice(i2 + 1, i3);
+    const wantWhen = selection.slice(i3 + 1);
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i]!;
+      if (
+        row.command === wantCmd &&
+        row.key === wantKey &&
+        (row.removed ? "removed" : row.source) === wantSrc &&
+        (row.when ?? "") === wantWhen
+      ) {
+        return selection;
+      }
+    }
+    return undefined;
+  }
+  for (let i = 0; i < rows.length; i += 1) {
+    if (identity(rows[i]!) === selection) return selection;
+  }
+  return undefined;
 }
 
 /** A `when` text from the inline editor: blank means no condition. */

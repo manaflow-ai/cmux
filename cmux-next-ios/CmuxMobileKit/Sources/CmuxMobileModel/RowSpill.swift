@@ -142,6 +142,15 @@ public struct RowSpill<Row: Codable & Sendable>: Sendable {
         }
     }
 
+
+    private static func withAutoreleasePool<T>(_ body: () throws -> T) rethrows -> T {
+        #if canImport(ObjectiveC)
+        return try autoreleasepool(invoking: body)
+        #else
+        return try body()
+        #endif
+    }
+
     /// Moves this spill's newest rows, a page at a time, under `other` (whose rows are all newer),
     /// until at least `rows` have moved or this spill is empty; returns how many moved. Never more
     /// than a page in memory. Runs after every push and pop already queued on both (a list whose
@@ -155,7 +164,7 @@ public struct RowSpill<Row: Codable & Sendable>: Sendable {
                     // chat moved 1,760 turns this way and held all of them until it ended.
                     var more = true
                     while more, moved < rows {
-                        autoreleasepool {
+                        Self.withAutoreleasePool {
                             let page = self.read()
                             guard !page.isEmpty else { return more = false }
                             other.writeBottom(page)
@@ -179,7 +188,7 @@ public struct RowSpill<Row: Codable & Sendable>: Sendable {
                     // chat moved 1,760 turns this way and held all of them until it ended.
                     var more = true
                     while more, moved < rows {
-                        autoreleasepool {
+                        Self.withAutoreleasePool {
                             let page = self.readBottom()
                             guard !page.isEmpty else { return more = false }
                             other.write(page)

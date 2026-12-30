@@ -69,7 +69,7 @@ pub struct RelayTicketClaims {
     pub region: Option<String>,
     /// The region of the slot object that minted this Join ticket: a slot whose daemon registered
     /// from a region is served by an object named for that region, placed there
-    /// (`relays/cloudflare-do` placement.rs), and the circuit reports its lease to that object.
+    /// (cmux-platform `workers/cmux-remote-relay` placement.rs), and the circuit reports its lease to that object.
     /// Absent on the wire, and from the signing payload, when None, like `region`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<String>,

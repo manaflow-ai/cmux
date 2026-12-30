@@ -28,22 +28,37 @@ import Testing
         }
 
         /// Lets the poll's task reach its next sleep (or end).
-        func settle() async {
-            for _ in 0..<200 where clock.nextDeadline == nil { await Task.yield() }
-            for _ in 0..<20 { await Task.yield() }
+        ///
+        /// Under CI load (`swift test` running thousands of tests at once), a fixed `Task.yield()`
+        /// count on `@MainActor` can exhaust before the cooperative pool resumes the nonisolated
+        /// `LinkTestClock.sleep` continuation and re-arms the next sleeper, causing `run(for:)` to
+        /// break early with fewer looks than expected. Yield briefly for the fast unloaded path,
+        /// then fall back to `waitUntil` (`AwakeDeadline`) so a loaded runner waits instead of
+        /// flaking.
+        func settle(sourceLocation: SourceLocation = #_sourceLocation) async throws {
+            guard poll.isRunning else {
+                await Task.yield()
+                return
+            }
+            for _ in 0..<20 where !clock.isSleeping(after: clock.now) { await Task.yield() }
+            if !clock.isSleeping(after: clock.now) {
+                try await waitUntil("discovery poll to register its next sleep", sourceLocation: sourceLocation) {
+                    self.clock.isSleeping(after: self.clock.now)
+                }
+            }
         }
 
         /// Moves virtual time forward by `duration`, one sleeper deadline at a time.
-        func run(for duration: Duration) async {
+        func run(for duration: Duration, sourceLocation: SourceLocation = #_sourceLocation) async throws {
             let end = clock.now.advanced(by: duration)
             while true {
-                await settle()
+                try await settle(sourceLocation: sourceLocation)
                 guard let next = clock.nextDeadline, next <= end else { break }
                 clock.advance(by: clock.now.duration(to: next))
             }
             let rest = clock.now.duration(to: end)
             if rest > .zero { clock.advance(by: rest) }
-            await settle()
+            try await settle(sourceLocation: sourceLocation)
         }
 
         func finish() {
@@ -52,70 +67,70 @@ import Testing
         }
     }
 
-    @Test func noDiscoveryRequestsInABackgroundHour() async {
+    @Test func noDiscoveryRequestsInABackgroundHour() async throws {
         for online in [false, true] {
             let rig = Rig()
+            defer { rig.finish() }
             rig.online = online
             rig.start()
-            await rig.settle()
+            try await rig.settle()
             #expect(rig.looks == 1)
             rig.poll.pause()
-            await rig.run(for: Self.hour)
+            try await rig.run(for: Self.hour)
             let background = rig.looks - 1
             print("bg-quiet: discovery requests per background hour (Mac online: \(online)): \(background)")
             #expect(background == 0)
             #expect(!rig.poll.isRunning)
             // Back in front: it looks at once, so the list is as fresh as before.
             rig.poll.resume()
-            await rig.settle()
+            try await rig.settle()
             #expect(rig.looks == 2)
             #expect(rig.poll.isRunning)
-            rig.finish()
         }
     }
 
-    @Test func noMacOnlineBacksOffToTheIdleCadence() async {
+    @Test func noMacOnlineBacksOffToTheIdleCadence() async throws {
         let rig = Rig()
+        defer { rig.finish() }
         rig.start()
-        await rig.run(for: Self.hour)
+        try await rig.run(for: Self.hour)
         print("bg-quiet: discovery requests per foreground hour with no Mac online: \(rig.looks)")
         // 15 looks 4 s apart (someone setting up a Mac), then 8 s, 16 s and every 30 s:
         // at t = 0, 4, ..., 56, 60, 68, 84, then 114 + 30k up to 3594.
         #expect(rig.looks == 135)
-        rig.finish()
     }
 
-    @Test func aMacOnlineKeepsTheIdleCadence() async {
+    @Test func aMacOnlineKeepsTheIdleCadence() async throws {
         let rig = Rig()
+        defer { rig.finish() }
         rig.online = true
         rig.start()
-        await rig.run(for: Self.hour)
+        try await rig.run(for: Self.hour)
         #expect(rig.looks == 121)
-        rig.finish()
     }
 
-    @Test func aWakeLooksAtOnceAndRestartsTheFastWait() async {
+    @Test func aWakeLooksAtOnceAndRestartsTheFastWait() async throws {
         let rig = Rig()
+        defer { rig.finish() }
         rig.start()
-        await rig.run(for: .seconds(300))
+        try await rig.run(for: .seconds(300))
         let before = rig.looks
         rig.poll.wake()
-        await rig.settle()
+        try await rig.settle()
         #expect(rig.looks == before + 1)
         #expect(rig.clock.nextDeadline.map { rig.clock.now.duration(to: $0) } == MacDiscoveryPoll.waitingPoll)
-        rig.finish()
     }
 
-    @Test func aPausedPollStartedInTheBackgroundWaitsForTheForeground() async {
+    @Test func aPausedPollStartedInTheBackgroundWaitsForTheForeground() async throws {
         let rig = Rig()
+        defer { rig.finish() }
         rig.poll.pause()
         rig.start()
-        await rig.run(for: Self.hour)
+        try await rig.run(for: Self.hour)
         #expect(rig.looks == 0)
         rig.poll.resume()
-        await rig.settle()
+        try await rig.settle()
         #expect(rig.looks == 1)
-        rig.finish()
     }
 
     @Test func backoffSchedule() {

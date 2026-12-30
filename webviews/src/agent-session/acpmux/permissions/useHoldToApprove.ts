@@ -9,6 +9,7 @@
 import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { motionMode } from "../../../ui/motion/motionMode";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { holdProgress, REDUCED_STEPS } from "./holdToApprove";
 
 export type HoldPhase = "idle" | "holding" | "done";
@@ -117,19 +118,44 @@ export function useHoldToApprove({
     setPhase("holding");
     setProgress(0);
     const draw = () => setProgress(holdProgress(performance.now() - began, durationMs, stepped));
-    if (stepped) {
-      // A quarter at a time, no sweep.
-      const id = setInterval(draw, durationMs / REDUCED_STEPS);
-      timers.push(() => clearInterval(id));
-    } else if (view?.requestAnimationFrame) {
-      let frame = 0;
-      const tick = () => {
-        draw();
+    let stopVisual: (() => void) | undefined;
+    const startVisual = () => {
+      if (stopVisual || isPageHidden(doc)) return;
+      if (stepped) {
+        // A quarter at a time, no sweep.
+        const id = setInterval(draw, durationMs / REDUCED_STEPS);
+        stopVisual = () => {
+          clearInterval(id);
+          stopVisual = undefined;
+        };
+      } else if (view?.requestAnimationFrame) {
+        let frame = 0;
+        let active = true;
+        const tick = () => {
+          if (!active) return;
+          draw();
+          frame = view.requestAnimationFrame(tick);
+        };
         frame = view.requestAnimationFrame(tick);
-      };
-      frame = view.requestAnimationFrame(tick);
-      timers.push(() => view.cancelAnimationFrame(frame));
-    }
+        stopVisual = () => {
+          active = false;
+          view.cancelAnimationFrame(frame);
+          stopVisual = undefined;
+        };
+      }
+    };
+    startVisual();
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) stopVisual?.();
+      else if (run.current.phase === "holding") {
+        draw();
+        startVisual();
+      }
+    }, doc);
+    timers.push(() => {
+      stopVisibility();
+      stopVisual?.();
+    });
     // The timer, not a frame, decides: a page that draws no frames (hidden, a test) still completes.
     const done = setTimeout(() => {
       // The ask moved on while the timer was due (the effect below cancels on the next commit; a
@@ -185,7 +211,9 @@ export function useHoldToApprove({
         timers.push(() => element.removeEventListener("blur", onOriginBlur));
       }
     }
-    run.current.stop = () => timers.forEach((clear) => clear());
+    run.current.stop = () => {
+      for (let i = 0; i < timers.length; i += 1) timers[i]!();
+    };
     return true;
   };
 
@@ -270,4 +298,4 @@ export function holdButtonProps(hold: HoldControl, description: string) {
 
 /// A held button's tooltip: its own title, then "Hold to allow".
 export const holdTitle = (title: string | undefined, description: string) =>
-  [title, description].filter(Boolean).join("\n");
+  title && description ? `${title}\n${description}` : title || description;

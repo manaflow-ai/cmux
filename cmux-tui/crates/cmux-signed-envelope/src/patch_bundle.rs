@@ -20,6 +20,7 @@
 //! and marks the id bad under `<state>/bad/<id>`, so the host never tries it again. A passed
 //! probe records the bundle in `<state>/applied.json`.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -68,28 +69,34 @@ pub struct Bundle {
 }
 
 #[derive(Deserialize)]
-struct Payload {
+struct Payload<'a> {
     schema: u64,
-    purpose: String,
+    #[serde(borrow)]
+    purpose: Cow<'a, str>,
     id: String,
     target: String,
     base: String,
     issued_at: u64,
     expires_at: u64,
-    files: Vec<FileEntry>,
+    #[serde(borrow)]
+    files: Vec<FileEntry<'a>>,
 }
 
 #[derive(Deserialize)]
-struct FileEntry {
+struct FileEntry<'a> {
     path: String,
-    sha256: String,
-    content: String,
+    #[serde(borrow)]
+    sha256: Cow<'a, str>,
+    #[serde(borrow)]
+    content: Cow<'a, str>,
 }
 
 fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= MAX_NAME
-        && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+        && id.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+        })
 }
 
 /// A path the bundle may write: relative, only normal components, none hidden from the root.
@@ -101,7 +108,7 @@ fn valid_path(path: &str) -> bool {
             !part.is_empty()
                 && part.len() <= MAX_NAME
                 && !part.starts_with('.')
-                && !part.contains(['\\', '\0', ':'])
+                && !part.bytes().any(|b| matches!(b, b'\\' | b'\0' | b':'))
         })
 }
 
@@ -130,7 +137,7 @@ pub fn verify_at(
         return Err(format!("the bundle is {} bytes, over {MAX_BUNDLE_BYTES}", body.len()));
     }
     let bytes = crate::open_with_partners_and_ratchet(body, keys, &[], ratchet_path)?;
-    let payload: Payload = serde_json::from_slice(&bytes)
+    let payload: Payload<'_> = serde_json::from_slice(&bytes)
         .map_err(|err| format!("the bundle payload is not a bundle: {err}"))?;
     if payload.purpose != PURPOSE {
         return Err(format!("the payload's purpose is {:?}, not {PURPOSE:?}", payload.purpose));
@@ -161,19 +168,22 @@ pub fn verify_at(
         return Err(format!("the bundle has {} files: 1 to {MAX_FILES}", payload.files.len()));
     }
     let b64 = base64::engine::general_purpose::STANDARD;
-    let mut seen = BTreeSet::new();
-    let mut files = Vec::with_capacity(payload.files.len());
+    let mut files: Vec<PatchFile> = Vec::with_capacity(payload.files.len());
     for entry in payload.files {
         if !valid_path(&entry.path) {
             return Err(format!("path {:?} is not a plain relative path", entry.path));
         }
-        if !seen.insert(entry.path.clone()) {
+        // MAX_FILES is 64; scanning already-accepted files avoids BTreeSet + path clones.
+        if files.iter().any(|prev| prev.path == entry.path) {
             return Err(format!("path {:?} is in the bundle twice", entry.path));
         }
         let bytes = b64
-            .decode(&entry.content)
+            .decode(entry.content.as_bytes())
             .map_err(|_| format!("{}: content is not base64", entry.path))?;
-        if !crate::ct_eq(&hex(&Sha256::digest(&bytes)), &entry.sha256) {
+        let digest = Sha256::digest(&bytes);
+        let mut digest_hex = [0u8; 64];
+        crate::write_hex(digest.as_slice(), &mut digest_hex);
+        if !crate::ct_eq_bytes(&digest_hex, entry.sha256.as_bytes()) {
             return Err(format!("{}: the content does not hash to its sha256", entry.path));
         }
         files.push(PatchFile { path: entry.path, bytes });
@@ -188,8 +198,11 @@ pub fn verify_at(
     })
 }
 
+#[cfg(test)]
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    let mut buf = vec![0u8; bytes.len() * 2];
+    crate::write_hex(bytes, &mut buf);
+    String::from_utf8(buf).unwrap_or_default()
 }
 
 /// What [`apply`] did.
@@ -234,6 +247,8 @@ struct Prior {
     path: PathBuf,
     /// The copy under `prev/<id>/`, when a file stood there.
     copy: Option<PathBuf>,
+    /// Permissions of the original file, reused by `write_all` without re-statting.
+    mode: Option<std::fs::Permissions>,
 }
 
 /// Write `bundle` under `root`, run `probe`, and keep it only when the probe passes; the
@@ -282,27 +297,29 @@ pub fn apply(
         }
     }
     let prev = state.join("prev").join(&bundle.id);
-    if prev.exists() {
-        std::fs::remove_dir_all(&prev).map_err(|e| format!("clearing {}: {e}", prev.display()))?;
+    match std::fs::remove_dir_all(&prev) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("clearing {}: {e}", prev.display())),
     }
     let mut priors = Vec::with_capacity(bundle.files.len());
     for file in &bundle.files {
         let path = root.join(&file.path);
-        let copy = match std::fs::symlink_metadata(&path) {
+        let (copy, mode) = match std::fs::symlink_metadata(&path) {
             Ok(meta) if meta.is_file() => {
                 let copy = prev.join(&file.path);
                 create_parent(&copy)?;
                 std::fs::copy(&path, &copy)
                     .map_err(|e| format!("keeping {}: {e}", path.display()))?;
-                Some(copy)
+                (Some(copy), Some(meta.permissions()))
             }
             Ok(_) => return Err(format!("{} is not a plain file", path.display())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (None, None),
             Err(e) => return Err(format!("reading {}: {e}", path.display())),
         };
-        priors.push(Prior { path, copy });
+        priors.push(Prior { path, copy, mode });
     }
-    let healthy = write_all(bundle, root).and_then(|()| probe());
+    let healthy = write_all(bundle, &priors).and_then(|()| probe());
     match healthy {
         Ok(()) => {
             let mut applied_ids = BTreeSet::new();
@@ -345,11 +362,9 @@ fn create_parent(path: &Path) -> Result<(), String> {
     }
 }
 
-fn write_all(bundle: &Bundle, root: &Path) -> Result<(), String> {
-    for file in &bundle.files {
-        let path = root.join(&file.path);
-        let mode = std::fs::metadata(&path).ok().map(|meta| meta.permissions());
-        write_replacing(&path, &file.bytes, mode)?;
+fn write_all(bundle: &Bundle, priors: &[Prior]) -> Result<(), String> {
+    for (file, prior) in bundle.files.iter().zip(priors.iter()) {
+        write_replacing(&prior.path, &file.bytes, prior.mode.clone())?;
     }
     Ok(())
 }

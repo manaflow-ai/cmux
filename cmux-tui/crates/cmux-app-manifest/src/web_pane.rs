@@ -37,6 +37,9 @@ pub const STRICT_PAGE_CSP: &[(&str, &[&str])] = &[
 /// them closed (a page cannot rebase its URLs or post a form anywhere).
 const CLOSED_NON_FETCH: &[&str] = &["base-uri", "form-action"];
 
+/// Pre-rendered strict page CSP returned when an app specifies no narrower policy.
+const STRICT_DEFAULT_CSP: &str = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; worker-src 'self'; base-uri 'none'; form-action 'none'";
+
 /// One web page an app implements.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebPage {
@@ -69,17 +72,17 @@ pub fn web_pages(manifest: &Value) -> Vec<WebPage> {
     let Ok(root) = web_root(manifest) else { return Vec::new() };
     let id = manifest["id"].as_str().unwrap_or_default();
     let host = app_page_host(id);
+    let origin = format!("{APP_PAGE_SCHEME}://{host}/");
     let csp = effective_csp(manifest.pointer("/runtime/web/csp").and_then(Value::as_str));
     let mut pages: Vec<WebPage> = implements
         .iter()
         .filter_map(|(interface, imp)| {
             let web = imp.get("web")?.as_str()?;
             let entry = entry_in_root(&root, web).ok()?;
-            let origin = format!("{APP_PAGE_SCHEME}://{host}/");
             Some(WebPage {
                 interface: interface.clone(),
                 url: format!("{origin}{entry}"),
-                origin,
+                origin: origin.clone(),
                 root: root.clone(),
                 entry,
                 csp: csp.clone(),
@@ -129,10 +132,14 @@ fn web_root(m: &Value) -> Result<String, String> {
 /// `web` (a path in the app tree) as a path under `root`, or why it is refused.
 fn entry_in_root(root: &str, web: &str) -> Result<String, String> {
     let segments = relative_segments(web)?;
-    let root_segments: Vec<&str> = root.split('/').collect();
-    let rest = segments.get(root_segments.len()..).unwrap_or_default();
-    let inside = !rest.is_empty() && segments.iter().zip(&root_segments).all(|(a, b)| a == b);
-    if !inside {
+    let mut seg_iter = segments.iter();
+    for root_seg in root.split('/') {
+        if seg_iter.next().copied() != Some(root_seg) {
+            return Err(format!("{web} is not inside runtime.web.root ({root}/)"));
+        }
+    }
+    let rest = seg_iter.as_slice();
+    if rest.is_empty() {
         return Err(format!("{web} is not inside runtime.web.root ({root}/)"));
     }
     Ok(rest.join("/"))
@@ -141,7 +148,7 @@ fn entry_in_root(root: &str, web: &str) -> Result<String, String> {
 /// The segments of a relative path, refusing an absolute path, a `..`
 /// segment, a backslash, a NUL or a control character. `.` and empty
 /// segments are dropped.
-fn relative_segments(path: &str) -> Result<Vec<String>, String> {
+fn relative_segments(path: &str) -> Result<Vec<&str>, String> {
     if path.starts_with('/') {
         return Err(format!("{path} is an absolute path"));
     }
@@ -153,7 +160,7 @@ fn relative_segments(path: &str) -> Result<Vec<String>, String> {
         match segment {
             "" | "." => {}
             ".." => return Err(format!("{path} leaves its folder (..)")),
-            s => out.push(s.to_string()),
+            s => out.push(s),
         }
     }
     Ok(out)
@@ -185,7 +192,7 @@ pub fn resolve_request(
     let trimmed = url_path.trim_start_matches('/');
     let mut segments = relative_segments(trimmed).map_err(|_| PageFileRefusal::OutsideRoot)?;
     if segments.is_empty() {
-        segments.push("index.html".into());
+        segments.push("index.html");
     }
     let root_dir = root_segments.iter().fold(app_dir.to_path_buf(), |p, s| p.join(s));
     let real_root = root_dir.canonicalize().map_err(|_| PageFileRefusal::NotFound)?;
@@ -220,59 +227,93 @@ pub fn resolve_request(
 /// A malformed app CSP (a quote-less keyword, a comma) only drops sources:
 /// the result is never wider than the strict policy.
 pub fn effective_csp(app_csp: Option<&str>) -> String {
-    let app = app_csp.map(parse_csp).unwrap_or_default();
-    let app_sources = |name: &str| -> Option<&Vec<String>> {
-        app.iter()
-            .find(|(n, _)| n == name)
-            .or_else(|| app.iter().find(|(n, _)| n == "default-src"))
-            .map(|(_, s)| s)
+    let Some(raw) = app_csp else {
+        return STRICT_DEFAULT_CSP.to_owned();
     };
-    let mut directives: Vec<String> = STRICT_PAGE_CSP
-        .iter()
-        .map(|(name, strict)| {
-            let kept: Vec<&str> = match app_sources(name) {
-                None => strict.to_vec(),
-                Some(app) => strict.iter().copied().filter(|s| allows(app, s)).collect(),
-            };
-            let kept = if kept.is_empty() || kept == ["'none'"] { vec!["'none'"] } else { kept };
-            format!("{name} {}", kept.join(" "))
-        })
-        .collect();
-    directives.extend(CLOSED_NON_FETCH.iter().map(|name| format!("{name} 'none'")));
-    directives.join("; ")
+    let app = parse_csp(raw);
+    if app.is_empty() {
+        return STRICT_DEFAULT_CSP.to_owned();
+    }
+    let default_sources =
+        app.iter().find(|(n, _)| n.eq_ignore_ascii_case("default-src")).map(|(_, s)| *s);
+    let mut out = String::with_capacity(STRICT_DEFAULT_CSP.len());
+    for (name, strict) in STRICT_PAGE_CSP {
+        if !out.is_empty() {
+            out.push_str("; ");
+        }
+        out.push_str(name);
+        let app_sources = app
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, s)| *s)
+            .or(default_sources);
+        match app_sources {
+            None => {
+                for s in *strict {
+                    out.push(' ');
+                    out.push_str(s);
+                }
+            }
+            Some(sources) => {
+                let mut wrote_any = false;
+                for &s in *strict {
+                    if allows(sources, s) {
+                        out.push(' ');
+                        out.push_str(s);
+                        wrote_any = true;
+                    }
+                }
+                if !wrote_any {
+                    out.push_str(" 'none'");
+                }
+            }
+        }
+    }
+    for name in CLOSED_NON_FETCH {
+        out.push_str("; ");
+        out.push_str(name);
+        out.push_str(" 'none'");
+    }
+    out
 }
 
 /// Whether the app's source list allows the strict source `source`.
-fn allows(app: &[String], source: &str) -> bool {
-    if app.iter().any(|s| s == "'none'") {
-        return false;
+fn allows(app_sources: &str, source: &str) -> bool {
+    let mut matched = false;
+    for w in app_sources.split_ascii_whitespace() {
+        if w.eq_ignore_ascii_case("'none'") {
+            return false;
+        }
+        if !matched {
+            let exact =
+                if w.starts_with('\'') { w.eq_ignore_ascii_case(source) } else { w == source };
+            if exact || (w == "*" && !source.starts_with('\'') && !source.ends_with(':')) {
+                matched = true;
+            }
+        }
     }
-    app.iter().any(|s| {
-        s == source
-            // `*` matches any URL source, never a keyword or `data:`.
-            || (s == "*" && !source.starts_with('\'') && !source.ends_with(':'))
-    })
+    matched
 }
 
-/// `(directive, sources)` pairs, names lowercased, first occurrence wins (as
-/// browsers do).
-fn parse_csp(raw: &str) -> Vec<(String, Vec<String>)> {
-    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+/// `(directive, sources_slice)` pairs, first occurrence wins (as browsers do).
+fn parse_csp(raw: &str) -> Vec<(&str, &str)> {
+    let mut out: Vec<(&str, &str)> = Vec::new();
     // A `,` starts a second policy in a header; only the first counts here,
     // and an app that sends two gets none of the second.
     let first = raw.split(',').next().unwrap_or_default();
     for directive in first.split(';') {
-        let mut words = directive.split_ascii_whitespace();
-        let Some(name) = words.next() else { continue };
-        let name = name.to_ascii_lowercase();
-        if out.iter().any(|(n, _)| *n == name) {
+        let trimmed = directive.trim_ascii_start();
+        if trimmed.is_empty() {
             continue;
         }
-        let sources = words.map(|w| {
-            let lower = w.to_ascii_lowercase();
-            if lower.starts_with('\'') { lower } else { w.to_string() }
-        });
-        out.push((name, sources.collect()));
+        let split_at =
+            trimmed.bytes().position(|b| b.is_ascii_whitespace()).unwrap_or(trimmed.len());
+        let Some(name) = trimmed.get(..split_at) else { continue };
+        let rest = trimmed.get(split_at..).unwrap_or_default();
+        if out.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)) {
+            continue;
+        }
+        out.push((name, rest));
     }
     out
 }

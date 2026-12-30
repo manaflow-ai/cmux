@@ -25,9 +25,9 @@ struct TabTitleResolver {
     var words = TabTitleWords(language: { .module.inAppLanguage }) { $0 == .terminal ? Strings.untitledTerminal : $0 == .browser ? Strings.untitledBrowser : AgentPaneModel.tabTitle }
     /// An agent chat's title before the user names it (`AgentChatTabTitle`).
     var chatTitle: @MainActor (TabModel) -> String = { AgentChatTabTitle.untitled($0.agentSession) }
-    /// The name of the workspace an asked tab is in, when the caller knows it: an agent chat
-    /// with no title yet reads as it (`AgentChatTabTitle`).
+    /// The name of the workspace an asked tab is in (eager, or lazy via `resolveWorkspaceName` for untitled chats).
     var workspaceName: String?
+    var resolveWorkspaceName: (@MainActor () -> String?)?
     /// A Home conversation tab's title (`HomeService.tabTitle(for:)`).
     var conversationTitle: @MainActor (TabModel) -> String = { _ in Strings.untitledBrowser }
     /// The page an app or page tab shows, named and badged like that page.
@@ -92,7 +92,7 @@ struct TabTitleResolver {
             // the chat's (Leo 2026-10-30: "subagents shouldn't be tab-named the exact same as the parent").
             if let subagent = subagentTitle(tab) { return subagent }
             let title = chatTitle(tab)
-            if title == words(.agent), let name = workspaceName.flatMap(AgentChatTabTitle.taskName) { return name }
+            if title == words(.agent), let name = (workspaceName ?? resolveWorkspaceName?()).flatMap(AgentChatTabTitle.taskName) { return name }
             return title
         }
         switch tab.kind {

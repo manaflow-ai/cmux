@@ -683,6 +683,36 @@ test("No folder, then a remote machine with a folder: location and send name tha
 });
 
 // cmux#46019: Cmd-N's new workspace opens a new page; the machine picked on the last one is where it starts.
+test("a peer default from folder history preserves the matched folder on send", async () => {
+  const asks: unknown[][] = [];
+  await act(async () =>
+    root!.render(
+      <NewTabScreen
+        snapshot={noChat([], { peers: ["build-box"], peerKinds: { "build-box": "ssh" } })}
+        cwd="/Users/you/src/cmux"
+        startCwd="/Users/you/src/cmux"
+        projects={[{ cwd: "/Users/you/src/cmux", label: "cmux" }]}
+        machineName="This Mac"
+        environments
+        startMachine="build-box"
+        startMachineFolder="/Users/you/src/cmux"
+        onAsk={(...args) => asks.push(args)}
+        onOpen={() => {}}
+        onSearch={() => {}}
+        onShell={() => {}}
+        onJump={() => {}}
+        onOpenSession={() => {}}
+        onShowAll={() => {}}
+      />,
+    ),
+  );
+  await typePrompt("continue work");
+  await act(async () => container.querySelector<HTMLButtonElement>(".nt-send")!.click());
+  expect(asks.length).toBe(1);
+  expect(asks[0]?.[2]).toBe("/Users/you/src/cmux");
+  expect(asks[0]?.[6]).toEqual({ peer: "build-box" });
+});
+
 test("a page started on the last picked machine sends there, and a machine pick is kept for the next page", async () => {
   const asks: unknown[][] = [];
   const page = (startMachine?: string) => (
@@ -3729,4 +3759,61 @@ test("rapid typing followed immediately by Enter submits the live text and opens
   await press(field, "Enter");
   expect(opened).toEqual(["https://github.com/manaflow-ai/cmux"]);
   expect(asks).toEqual([]);
+});
+
+test("NewTabScreen applies startAs in place without remounting across undefined -> local -> cloud transitions", async () => {
+  const modeCalls: Array<{ mode: string; remember?: boolean }> = [];
+  const machineCalls: Array<{ peer: string | null | undefined }> = [];
+  let currentMode: "persistent" | "cloud" = "persistent";
+  const renderWith = (startAs?: {
+    harness?: string;
+    model?: string;
+    effort?: string;
+    place?: "local" | "cloud" | "machine";
+    peer?: string;
+  }) => (
+    <NewTabScreen
+      {...firstRunProps}
+      snapshot={{
+        ...noChat(),
+        catalog: [
+          { id: "claude-code", name: "Claude Code", models: [{ id: "claude-opus-4-6", name: "Opus 4.6" }] },
+          { id: "codex", name: "Codex", models: [{ id: "gpt-5.4", name: "GPT-5.4" }] },
+        ],
+        peers: ["mac-studio"],
+      }}
+      cwd="/Users/you/src/cmux"
+      startMachine="mac-studio"
+      onCloudMachinePicked={(_machine, peer) => machineCalls.push({ peer })}
+      runMode={{
+        mode: currentMode,
+        onMode: (mode, options) => {
+          modeCalls.push({ mode, ...(options?.remember !== undefined ? { remember: options.remember } : {}) });
+          if (mode === "persistent" || mode === "cloud") currentMode = mode;
+        },
+      }}
+      {...(startAs ? { startAs } : {})}
+    />
+  );
+
+  // Mount as parked spare (no startAs): startMachine picks mac-studio.
+  await act(async () => {
+    root!.render(renderWith(undefined));
+  });
+  const textareaBefore = container.querySelector("textarea, [contenteditable]");
+  expect(machineCalls.at(-1)?.peer).toBe("mac-studio");
+
+  // Cmd-D from a local Codex chat: updates chips and clears remote machine in place without remounting.
+  await act(async () => {
+    root!.render(renderWith({ harness: "codex", model: "gpt-5.4", place: "local" }));
+  });
+  expect(container.querySelector("textarea, [contenteditable]")).toBe(textareaBefore);
+  expect(machineCalls.at(-1)?.peer).toBeUndefined();
+
+  // Transitioning to a Cloud startAs on the same mounted screen switches runMode to cloud without remembering.
+  await act(async () => {
+    root!.render(renderWith({ harness: "claude-code", model: "claude-opus-4-6", effort: "high", place: "cloud" }));
+  });
+  expect(container.querySelector("textarea, [contenteditable]")).toBe(textareaBefore);
+  expect(modeCalls.at(-1)).toEqual({ mode: "cloud", remember: false });
 });

@@ -9,7 +9,7 @@
 use crate::data::policy;
 use crate::error::Refusal;
 use crate::json_keys::{self, Verdict};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 use unicode_normalization::UnicodeNormalization;
 
@@ -62,10 +62,14 @@ pub const FRAME_KEYS: [&str; 4] = ["jsonrpc", "id", "method", "params"];
 /// Whether `set` holds `value` as Swift's `Set<String>` would (canonical
 /// equivalence).
 pub(crate) fn contains(set: &BTreeSet<String>, value: &str) -> bool {
-    set.contains(value) || {
-        let nfc: String = value.nfc().collect();
-        set.iter().any(|s| s.nfc().eq(nfc.chars()))
+    if set.contains(value) {
+        return true;
     }
+    if value.is_ascii() {
+        return set.iter().any(|s| !s.is_ascii() && s.nfc().eq(value.chars()));
+    }
+    let nfc: String = value.nfc().collect();
+    set.iter().any(|s| s.nfc().eq(nfc.chars()))
 }
 
 /// The allowlist step for `text`, the connection's first frame or a later one,
@@ -122,24 +126,24 @@ pub fn allowlist_check(text: &str, is_first: bool) -> Result<Map<String, Value>,
         let method = object.get("method").and_then(Value::as_str).map(str::to_owned);
         return refuse(Refusal::InvalidFrame, method, id);
     }
-    let Some(method) = object.get("method").and_then(Value::as_str).map(str::to_owned) else {
+    let Some(method) = object.get("method").and_then(Value::as_str) else {
         return refuse(Refusal::MethodRefused, None, None);
     };
     if object.get("params").is_some_and(carries_servers) {
-        return refuse(Refusal::McpServersRefused, Some(method), id);
+        return refuse(Refusal::McpServersRefused, Some(method.to_owned()), id);
     }
     if is_first {
         if method != p.initialize || id.is_none() {
-            return refuse(Refusal::FirstFrameNotInitialize, Some(method), id);
+            return refuse(Refusal::FirstFrameNotInitialize, Some(method.to_owned()), id);
         }
         return Ok(object);
     }
     let allowed = if id.is_none() {
-        contains(&p.notifications, &method)
+        contains(&p.notifications, method)
     } else {
-        contains(&p.requests, &method)
+        contains(&p.requests, method)
     };
-    if allowed { Ok(object) } else { refuse(Refusal::MethodRefused, Some(method), id) }
+    if allowed { Ok(object) } else { refuse(Refusal::MethodRefused, Some(method.to_owned()), id) }
 }
 
 /// The first frame with the LocalApp token in `params._meta.acpmux` (the
@@ -202,30 +206,88 @@ pub fn refusal_frame_noted(
     root_requested: bool,
     note: RefusalNote<'_>,
 ) -> String {
-    let mut data = Map::new();
-    data.insert("code".into(), Value::String(refusal.code().into()));
-    data.insert("origin".into(), Value::String("native".into()));
-    if let Some(method) = method {
-        data.insert("method".into(), Value::String(method.into()));
+    // Field order matches alphabetical `serde_json::Map` (`BTreeMap`) serialization.
+    #[derive(serde::Serialize)]
+    struct RefusalData<'a> {
+        code: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        detail: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        method: Option<&'a str>,
+        origin: &'static str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<&'a str>,
+        #[serde(rename = "rootRequested", skip_serializing_if = "Option::is_none")]
+        root_requested: Option<bool>,
     }
-    if let Some(detail) = note.detail.filter(|detail| !detail.is_empty()) {
-        let cut: String = detail.chars().take(MAXIMUM_REFUSAL_DETAIL).collect();
-        data.insert("detail".into(), Value::String(cut));
+    #[derive(serde::Serialize)]
+    struct RefusalBody<'a> {
+        code: i32,
+        data: RefusalData<'a>,
+        message: &'static str,
     }
-    if let Some(reason) = note.reason {
-        data.insert("reason".into(), Value::String(reason.into()));
-    }
-    if root_requested {
-        data.insert("rootRequested".into(), Value::Bool(true));
-    }
-    let body = json!({"code": -32601, "message": "Refused by the cmux host", "data": data});
-    format!(r#"{{"jsonrpc":"2.0","id":{request_id},"error":{body}}}"#)
+
+    let detail = note.detail.filter(|detail| !detail.is_empty()).map(|detail| {
+        detail
+            .char_indices()
+            .nth(MAXIMUM_REFUSAL_DETAIL)
+            .and_then(|(idx, _)| detail.get(..idx))
+            .unwrap_or(detail)
+    });
+    let body = RefusalBody {
+        code: -32601,
+        data: RefusalData {
+            code: refusal.code(),
+            detail,
+            method,
+            origin: "native",
+            reason: note.reason,
+            root_requested: root_requested.then_some(true),
+        },
+        message: "Refused by the cmux host",
+    };
+    let cap = 128usize
+        .saturating_add(request_id.len())
+        .saturating_add(method.map_or(0, str::len))
+        .saturating_add(detail.map_or(0, str::len))
+        .saturating_add(note.reason.map_or(0, str::len));
+    let mut out = Vec::with_capacity(cap);
+    out.extend_from_slice(br#"{"jsonrpc":"2.0","id":"#);
+    out.extend_from_slice(request_id.as_bytes());
+    out.extend_from_slice(br#","error":"#);
+    let _ = serde_json::to_writer(&mut out, &body);
+    out.push(b'}');
+    String::from_utf8(out).unwrap_or_default()
 }
 
 /// A frame's method and raw id, for a refusal. Of two equal top-level keys
 /// the first counts, as Foundation's `JSONSerialization` keeps it
 /// (AcpmuxPaneMethods.swift `identity`); serde_json's map would keep the last.
 pub(crate) fn identity(text: &str) -> (Option<String>, Option<String>) {
+    enum Field {
+        Method,
+        Id,
+        Other,
+    }
+    impl<'de> serde::Deserialize<'de> for Field {
+        fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            struct FieldVisit;
+            impl serde::de::Visitor<'_> for FieldVisit {
+                type Value = Field;
+                fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                    f.write_str("a JSON object key")
+                }
+                fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Field, E> {
+                    Ok(match v {
+                        "method" => Field::Method,
+                        "id" => Field::Id,
+                        _ => Field::Other,
+                    })
+                }
+            }
+            d.deserialize_identifier(FieldVisit)
+        }
+    }
     struct First(Option<Value>, Option<Value>);
     impl<'de> serde::Deserialize<'de> for First {
         fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -240,18 +302,19 @@ pub(crate) fn identity(text: &str) -> (Option<String>, Option<String>) {
                     mut map: A,
                 ) -> Result<First, A::Error> {
                     let mut first = First(None, None);
-                    while let Some(key) = map.next_key::<String>()? {
-                        let slot = match key.as_str() {
-                            "method" => &mut first.0,
-                            "id" => &mut first.1,
-                            _ => {
+                    while let Some(key) = map.next_key::<Field>()? {
+                        let slot = match key {
+                            Field::Method => &mut first.0,
+                            Field::Id => &mut first.1,
+                            Field::Other => {
                                 map.next_value::<serde::de::IgnoredAny>()?;
                                 continue;
                             }
                         };
-                        let value = map.next_value::<Value>()?;
-                        if slot.is_none() {
-                            *slot = Some(value);
+                        if slot.is_some() {
+                            map.next_value::<serde::de::IgnoredAny>()?;
+                        } else {
+                            *slot = Some(map.next_value::<Value>()?);
                         }
                     }
                     Ok(first)
@@ -293,11 +356,46 @@ pub fn raw_id(value: &Value) -> Option<String> {
         Value::Number(n) => Some(match (n.as_i64(), n.as_u64(), n.as_f64()) {
             (Some(i), _, _) => i.to_string(),
             (_, Some(u), _) => u.to_string(),
-            (_, _, Some(f)) if f.fract() == 0.0 && f.abs() < 1e15 => format!("{}", f as i64),
+            (_, _, Some(f)) if f.fract() == 0.0 && f.abs() < 1e15 => {
+                crate::canonical::f64_trunc_to_i64(f)
+                    .map_or_else(|| f.to_string(), |i| i.to_string())
+            }
             (_, _, Some(f)) => f.to_string(),
             _ => n.to_string(),
         }),
-        Value::String(s) => serde_json::to_string(s).ok().map(|s| s.replace('/', "\\/")),
+        Value::String(s) => serde_json::to_string(s).ok().map(|encoded| {
+            if encoded.contains('/') { encoded.replace('/', "\\/") } else { encoded }
+        }),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAXIMUM_REFUSAL_DETAIL, RefusalNote, identity, refusal_frame_noted};
+    use crate::error::Refusal;
+
+    #[test]
+    fn identity_keeps_first_key_and_handles_escaped_and_unknown_keys() {
+        let frame = r#"{"jsonrpc":"2.0","extra":{"a":1},"\u006dethod":"first","method":"second","id":7,"id":9}"#;
+        assert_eq!(identity(frame), (Some("first".into()), Some("7".into())));
+    }
+
+    #[test]
+    fn refusal_frame_noted_preserves_key_order_and_truncates_utf8_detail() {
+        let long_detail = "é".repeat(MAXIMUM_REFUSAL_DETAIL + 5);
+        let frame = refusal_frame_noted(
+            "42",
+            Refusal::MethodRefused,
+            Some("session/new"),
+            true,
+            RefusalNote { detail: Some(&long_detail), reason: Some("policy") },
+        );
+        let expected_detail = "é".repeat(MAXIMUM_REFUSAL_DETAIL);
+        let expected = format!(
+            r#"{{"jsonrpc":"2.0","id":42,"error":{{"code":-32601,"data":{{"code":"{}","detail":"{expected_detail}","method":"session/new","origin":"native","reason":"policy","rootRequested":true}},"message":"Refused by the cmux host"}}}}"#,
+            Refusal::MethodRefused.code()
+        );
+        assert_eq!(frame, expected);
     }
 }

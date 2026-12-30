@@ -27,11 +27,16 @@ def now_ns():
     return time.time_ns()
 
 
+def _pct_sorted(xs, p):
+    if not xs:
+        return None
+    return round(xs[max(0, math.ceil(p / 100 * len(xs)) - 1)], 3)
+
+
 def pct(xs, p):
     if not xs:
         return None
-    xs = sorted(xs)
-    return round(xs[max(0, math.ceil(p / 100 * len(xs)) - 1)], 3)
+    return _pct_sorted(sorted(xs), p)
 
 
 def parse(line):
@@ -274,38 +279,65 @@ async def proxy(listen, upstream_file, pidfile):
 
 
 def load(path):
+    loads = json.loads
     try:
         with open(path) as f:
-            return [json.loads(line) for line in f if line.strip()]
+            return [loads(line) for line in f if line != "\n" and line.strip()]
     except FileNotFoundError:
         return []
 
 
 def stats(events, moves):
-    rx = sorted([e for e in events if e["ev"] == "rx"], key=lambda e: e["t"])
-    ts = [e["t"] for e in rx]
-    ends = [e for e in events if e["ev"] == "end"]
-    sent = ends[-1]["sent"] if ends else None
-    uniq = len({e["seq"] for e in rx})
-    rtt = [e["rtt_ms"] for e in rx]
+    ts = []
+    rtt = []
+    seqs = set()
+    sent = None
+    disconnects = 0
+    connects = 0
+    prev_t = -1
+    sorted_ok = True
+    for e in events:
+        ev = e["ev"]
+        if ev == "rx":
+            t = e["t"]
+            if t < prev_t:
+                sorted_ok = False
+            prev_t = t
+            ts.append(t)
+            rtt.append(e["rtt_ms"])
+            seqs.add(e["seq"])
+        elif ev == "end":
+            sent = e["sent"]
+        elif ev == "disconnect":
+            disconnects += 1
+        elif ev == "connect":
+            connects += 1
+    if not sorted_ok:
+        ts.sort()
+    uniq = len(seqs)
     stalls, resumes = [], []
+    n_ts = len(ts)
+    bisect_right = bisect.bisect_right
     for m in moves:
         t = m["t_ns"]
-        i = bisect.bisect_right(ts, t)
-        if 0 < i < len(ts):
+        i = bisect_right(ts, t)
+        if 0 < i < n_ts:
             # stall: last echo before the move to first echo after it; resume: move to first echo after it
             stalls.append((ts[i] - ts[i - 1]) / 1e6)
             resumes.append((ts[i] - t) / 1e6)
+    rtt.sort()
+    stalls.sort()
+    resumes.sort()
     return {
         "sent": sent,
         "echoed_unique": uniq,
         "lost": None if sent is None else sent - uniq,
-        "rtt_ms": {"p50": pct(rtt, 50), "p95": pct(rtt, 95), "p99": pct(rtt, 99), "n": len(rtt)},
-        "disconnects": sum(1 for e in events if e["ev"] == "disconnect"),
-        "connects": sum(1 for e in events if e["ev"] == "connect"),
+        "rtt_ms": {"p50": _pct_sorted(rtt, 50), "p95": _pct_sorted(rtt, 95), "p99": _pct_sorted(rtt, 99), "n": len(rtt)},
+        "disconnects": disconnects,
+        "connects": connects,
         "moves": len(moves),
-        "stall_ms": {"p50": pct(stalls, 50), "p95": pct(stalls, 95), "n": len(stalls)},
-        "resume_ms": {"p50": pct(resumes, 50), "p95": pct(resumes, 95), "p99": pct(resumes, 99)},
+        "stall_ms": {"p50": _pct_sorted(stalls, 50), "p95": _pct_sorted(stalls, 95), "n": len(stalls)},
+        "resume_ms": {"p50": _pct_sorted(resumes, 50), "p95": _pct_sorted(resumes, 95), "p99": _pct_sorted(resumes, 99)},
     }
 
 

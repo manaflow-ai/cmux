@@ -115,8 +115,7 @@ impl ClipboardItem {
                 if self.size() > MAX_CLIPBOARD_MEDIA {
                     return Err(ItemError::TooLarge);
                 }
-                if files.iter().any(|f| safe_file_name(&f.name).as_deref() != Some(f.name.as_str()))
-                {
+                if files.iter().any(|f| !is_safe_file_name(&f.name)) {
                     return Err(ItemError::Invalid);
                 }
                 Ok(())
@@ -213,13 +212,18 @@ fn unique_name(files: &[ClipboardFile], name: String) -> String {
 /// The name a received file may be written as, or `None` when it cannot be one: a single
 /// path component (no `/`, `\`, NUL or other control character), not `.` or `..`, not empty,
 /// at most [`MAX_FILE_NAME`] bytes. A sender sends only the last component of a path.
+fn is_safe_file_name(name: &str) -> bool {
+    if name.is_empty() || name.len() > MAX_FILE_NAME || name == "." || name == ".." {
+        return false;
+    }
+    if name.is_ascii() {
+        return !name.bytes().any(|b| b < 0x20 || b == 0x7f || b == b'/' || b == b'\\');
+    }
+    !name.chars().any(|c| c == '/' || c == '\\' || c.is_control())
+}
+
 pub fn safe_file_name(name: &str) -> Option<String> {
-    let ok = !name.is_empty()
-        && name.len() <= MAX_FILE_NAME
-        && name != "."
-        && name != ".."
-        && !name.chars().any(|c| c == '/' || c == '\\' || c.is_control());
-    ok.then(|| name.to_owned())
+    is_safe_file_name(name).then(|| name.to_owned())
 }
 
 /// Which item to send from what a clipboard offers. Files first (a Finder copy also carries
@@ -333,10 +337,29 @@ pub struct ClipboardSync {
     dropped: Dropped,
 }
 
-fn fingerprint(item: &ClipboardItem) -> (usize, u64) {
+fn fingerprint_text(text: &str) -> (usize, u64) {
     let mut h = DefaultHasher::new();
-    item.hash(&mut h);
-    (item.size(), h.finish())
+    0u8.hash(&mut h);
+    text.hash(&mut h);
+    (text.len(), h.finish())
+}
+
+fn fingerprint(item: &ClipboardItem) -> (usize, u64) {
+    match item {
+        ClipboardItem::Text(text) => fingerprint_text(text),
+        ClipboardItem::Png(bytes) => {
+            let mut h = DefaultHasher::new();
+            1u8.hash(&mut h);
+            bytes.hash(&mut h);
+            (bytes.len(), h.finish())
+        }
+        ClipboardItem::Files(files) => {
+            let mut h = DefaultHasher::new();
+            2u8.hash(&mut h);
+            files.hash(&mut h);
+            (item.size(), h.finish())
+        }
+    }
 }
 
 /// Bytes `c` takes inside a JSON string as serde_json writes it.
@@ -351,6 +374,14 @@ fn escaped_len(c: char) -> usize {
 /// The byte length of the longest prefix of `text` whose escaped length fits `budget`
 /// (at least one character, so a part always makes progress).
 fn part_len(text: &str, budget: usize) -> usize {
+    // Fast path: safe ASCII bytes each take exactly 1 byte inside a JSON string.
+    let bytes = text.as_bytes();
+    let check_len = bytes.len().min(budget);
+    if bytes.get(..check_len).is_some_and(|prefix| {
+        prefix.iter().all(|&b| (0x20..0x80).contains(&b) && b != b'"' && b != b'\\')
+    }) {
+        return check_len;
+    }
     let mut used = 0;
     for (i, c) in text.char_indices() {
         let n = escaped_len(c);
@@ -384,7 +415,15 @@ impl ClipboardSync {
             self.dropped.local_too_large += 1;
             return Offer::TooLarge;
         }
-        self.offer_item(ClipboardItem::Text(text.to_owned()))
+        let print = fingerprint_text(text);
+        if self.shared == Some(print) {
+            return Offer::Unchanged;
+        }
+        self.shared = Some(print);
+        self.next_seq += 1;
+        self.outgoing =
+            Some(Outgoing { seq: self.next_seq, kind: None, payload: text.to_owned(), sent: 0 });
+        Offer::Queued(self.next_seq)
     }
 
     /// The local clipboard now holds `item`: queue it for the peer, unless it is what both
@@ -410,6 +449,7 @@ impl ClipboardSync {
         let kind = item.kind();
         let payload = match item {
             ClipboardItem::Text(text) => text,
+            ClipboardItem::Png(png) => B64.encode(&png),
             media => B64.encode(media.encode().unwrap_or_default()),
         };
         self.outgoing = Some(Outgoing { seq: self.next_seq, kind, payload, sent: 0 });
@@ -423,7 +463,12 @@ impl ClipboardSync {
         }
         let out = self.outgoing.as_mut()?;
         let rest = out.payload.get(out.sent..).unwrap_or_default();
-        let len = part_len(rest, MAX_PART_ENCODED);
+        // Base64 payloads are pure safe ASCII, so each byte takes 1 JSON byte.
+        let len = if out.kind.is_some() {
+            rest.len().min(MAX_PART_ENCODED)
+        } else {
+            part_len(rest, MAX_PART_ENCODED)
+        };
         let whole = out.sent == 0 && len == out.payload.len();
         let part = ClipboardPart {
             seq: out.seq,
@@ -529,8 +574,12 @@ impl ClipboardSync {
                 if total > bound {
                     return Err(PartError::TooLarge);
                 }
-                self.joining =
-                    Some(Joining { seq, kind: kind.clone(), total, payload: String::new() });
+                self.joining = Some(Joining {
+                    seq,
+                    kind: kind.clone(),
+                    total,
+                    payload: String::with_capacity(total.min(1 << 20)),
+                });
                 self.append(seq, 0, kind, text)
             }
             (Some(offset), Some(_)) => self.append(seq, offset, kind, text),

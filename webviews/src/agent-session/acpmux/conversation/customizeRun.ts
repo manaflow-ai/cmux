@@ -21,6 +21,9 @@ export const MAX_MINUTES = 240;
 const TARGET =
   // eslint-disable-next-line no-control-regex
   /^(?:pr:\d+|sha:[0-9a-fA-F]{7,40}|branch:[A-Za-z0-9._/][A-Za-z0-9._/-]*|dir:[^-\u0000-\u001f\u007f][^\u0000-\u001f\u007f]*|[a-z0-9_][a-z0-9_-]*)$/;
+const GO_TARGET_RE = /^pr:\d{1,9}$/;
+const PR_TARGET_RE = /^pr:\d+$/;
+const SHARE_PREFIX_RE = /^(?:pr|branch|sha):/;
 
 /// `value` as a run, or undefined when it is not one the daemon would take (the same allowlist).
 export function readRun(value: unknown): CustomizeRun | undefined {
@@ -28,7 +31,7 @@ export function readRun(value: unknown): CustomizeRun | undefined {
   const { customize, target, minutes } = value as Record<string, unknown>;
   if (customize === "keep" || customize === "revert") return { customize };
   if (customize === "go")
-    return typeof target === "string" && /^pr:\d{1,9}$/.test(target) ? { customize, target } : undefined;
+    return typeof target === "string" && GO_TARGET_RE.test(target) ? { customize, target } : undefined;
   if (customize !== "try" || typeof target !== "string" || target.length > 400 || !TARGET.test(target))
     return undefined;
   if (minutes === undefined || minutes === null) return { customize, target };
@@ -103,35 +106,34 @@ export const idleRun: RunState = { phase: "idle", back: "idle", failed: false };
 export function runReducer(state: RunState, event: RunEvent): RunState {
   if (event.type === "start") {
     if (state.phase === "running") return state;
-    return {
-      phase: "running",
-      back: state.phase,
-      failed: false,
-      ...(event.run ? { running: event.run } : {}),
-      ...(state.target === undefined ? {} : { target: state.target }),
-      ...(state.pr === undefined ? {} : { pr: state.pr }),
-    };
+    const next: RunState = { phase: "running", back: state.phase, failed: false };
+    if (event.run) next.running = event.run;
+    if (state.target !== undefined) next.target = state.target;
+    if (state.pr !== undefined) next.pr = state.pr;
+    return next;
   }
-  const kept = {
-    ...(state.target === undefined ? {} : { target: state.target }),
-    ...(state.pr === undefined ? {} : { pr: state.pr }),
-  };
   if (!event.ok) {
-    return {
+    const next: RunState = {
       phase: state.back,
       back: state.back,
       failed: true,
       failure: customizeFailureKey(event.output),
-      ...kept,
     };
+    if (state.target !== undefined) next.target = state.target;
+    if (state.pr !== undefined) next.pr = state.pr;
+    return next;
   }
   const { run } = event;
   if (run.customize === "try") {
-    const pr = /^pr:\d+$/.test(run.target) ? { pr: run.target } : {};
-    return { phase: "tried", back: "tried", failed: false, target: run.target, ...pr };
+    const next: RunState = { phase: "tried", back: "tried", failed: false, target: run.target };
+    if (PR_TARGET_RE.test(run.target)) next.pr = run.target;
+    return next;
   }
   const phase: RunPhase = run.customize === "keep" ? "kept" : run.customize === "go" ? "went" : "reverted";
-  return { phase, back: phase, failed: false, ...kept };
+  const next: RunState = { phase, back: phase, failed: false };
+  if (state.target !== undefined) next.target = state.target;
+  if (state.pr !== undefined) next.pr = state.pr;
+  return next;
 }
 
 // Shared + persisted customize state by card `answerKey`: keeps the transcript card and any pinned
@@ -143,9 +145,23 @@ const RUNS_STORAGE_KEY = "cmux.agentPane.customizeRuns.v1";
 const RUNS_CAP = 50;
 type PersistedRun = { phase: "tried" | "kept" | "reverted" | "went"; target?: string; pr?: string };
 
-let persistedRuns: Record<string, PersistedRun> | undefined;
+const MAX_MEMORY_RUNS = 200;
+
+let persistedRuns: Map<string, PersistedRun> | undefined;
 const memoryRuns = new Map<string, RunState>();
 const runListeners = new Map<string, Set<() => void>>();
+const runListenerSnapshots = new Map<string, (() => void)[]>();
+
+function rememberMemoryRun(key: string, state: RunState): void {
+  memoryRuns.delete(key);
+  memoryRuns.set(key, state);
+  if (memoryRuns.size <= MAX_MEMORY_RUNS) return;
+  for (const [candidateKey, candidateState] of memoryRuns) {
+    if (memoryRuns.size <= MAX_MEMORY_RUNS) break;
+    if (candidateKey === key || candidateState.phase === "running" || runListeners.has(candidateKey)) continue;
+    memoryRuns.delete(candidateKey);
+  }
+}
 
 function isPersistedRun(value: unknown): value is PersistedRun {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -156,22 +172,24 @@ function isPersistedRun(value: unknown): value is PersistedRun {
   return true;
 }
 
-function readPersistedRuns(): Record<string, PersistedRun> {
+function readPersistedRuns(): Map<string, PersistedRun> {
   if (persistedRuns) return persistedRuns;
+  const clean = new Map<string, PersistedRun>();
   try {
-    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(RUNS_STORAGE_KEY) ?? "{}");
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      const clean: Record<string, PersistedRun> = {};
-      for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-        if (isPersistedRun(value)) clean[key] = value;
+    const raw = globalThis.localStorage?.getItem(RUNS_STORAGE_KEY);
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const record = parsed as Record<string, unknown>;
+        for (const key in record) {
+          if (Object.hasOwn(record, key) && isPersistedRun(record[key])) clean.set(key, record[key] as PersistedRun);
+        }
       }
-      persistedRuns = clean;
-      return persistedRuns;
     }
   } catch {
     // Storage unavailable or corrupt: fall back to memory only.
   }
-  persistedRuns = {};
+  persistedRuns = clean;
   return persistedRuns;
 }
 
@@ -179,17 +197,25 @@ function persistRun(key: string, state: RunState): void {
   if (state.phase !== "tried" && state.phase !== "kept" && state.phase !== "reverted" && state.phase !== "went") {
     return;
   }
-  const current = { ...readPersistedRuns() };
-  delete current[key];
-  const entry: PersistedRun = {
-    phase: state.phase,
-    ...(state.target === undefined ? {} : { target: state.target }),
-    ...(state.pr === undefined ? {} : { pr: state.pr }),
-  };
-  const trimmed = Object.entries(current).slice(-(RUNS_CAP - 1));
-  persistedRuns = Object.fromEntries([...trimmed, [key, entry]]);
+  const runs = readPersistedRuns();
+  runs.delete(key);
+  const entry: PersistedRun = { phase: state.phase };
+  if (state.target !== undefined) entry.target = state.target;
+  if (state.pr !== undefined) entry.pr = state.pr;
+  runs.set(key, entry);
+  while (runs.size > RUNS_CAP) {
+    const oldest = runs.keys().next().value;
+    if (oldest === undefined) break;
+    runs.delete(oldest);
+  }
   try {
-    globalThis.localStorage?.setItem(RUNS_STORAGE_KEY, JSON.stringify(persistedRuns));
+    const store = globalThis.localStorage;
+    if (store) {
+      const serialized: Record<string, PersistedRun> = {};
+      for (const [k, v] of runs) serialized[k] = v;
+      const raw = JSON.stringify(serialized);
+      if (store.getItem(RUNS_STORAGE_KEY) !== raw) store.setItem(RUNS_STORAGE_KEY, raw);
+    }
   } catch {
     // Full or blocked storage keeps the state for this page only.
   }
@@ -197,17 +223,17 @@ function persistRun(key: string, state: RunState): void {
 
 export function customizeRunState(key: string): RunState {
   const live = memoryRuns.get(key);
-  if (live) return live;
-  const saved = readPersistedRuns()[key];
+  if (live) {
+    memoryRuns.delete(key);
+    memoryRuns.set(key, live);
+    return live;
+  }
+  const saved = readPersistedRuns().get(key);
   if (!saved) return idleRun;
-  const hydrated: RunState = {
-    phase: saved.phase,
-    back: saved.phase,
-    failed: false,
-    ...(saved.target === undefined ? {} : { target: saved.target }),
-    ...(saved.pr === undefined ? {} : { pr: saved.pr }),
-  };
-  memoryRuns.set(key, hydrated);
+  const hydrated: RunState = { phase: saved.phase, back: saved.phase, failed: false };
+  if (saved.target !== undefined) hydrated.target = saved.target;
+  if (saved.pr !== undefined) hydrated.pr = saved.pr;
+  rememberMemoryRun(key, hydrated);
   return hydrated;
 }
 
@@ -215,20 +241,40 @@ export function dispatchCustomizeRun(key: string, event: RunEvent): RunState {
   const prev = customizeRunState(key);
   const next = runReducer(prev, event);
   if (next === prev) return prev;
-  memoryRuns.set(key, next);
+  rememberMemoryRun(key, next);
   persistRun(key, next);
   const listeners = runListeners.get(key);
-  if (listeners) for (const listener of listeners) listener();
+  if (listeners && listeners.size > 0) {
+    if (listeners.size === 1) {
+      listeners.values().next().value!();
+    } else {
+      let snapshot = runListenerSnapshots.get(key);
+      if (!snapshot) {
+        snapshot = [...listeners];
+        runListenerSnapshots.set(key, snapshot);
+      }
+      for (let i = 0; i < snapshot.length; i += 1) {
+        const listener = snapshot[i]!;
+        if (listeners.has(listener)) listener();
+      }
+    }
+  }
   return next;
 }
 
 export function subscribeCustomizeRun(listener: () => void, key: string): () => void {
-  const listeners = runListeners.get(key) ?? new Set<() => void>();
-  runListeners.set(key, listeners);
+  let listeners = runListeners.get(key);
+  if (!listeners) {
+    listeners = new Set<() => void>();
+    runListeners.set(key, listeners);
+  }
   listeners.add(listener);
+  runListenerSnapshots.delete(key);
   return () => {
-    listeners.delete(listener);
-    if (listeners.size === 0 && runListeners.get(key) === listeners) runListeners.delete(key);
+    if (listeners.delete(listener)) {
+      runListenerSnapshots.delete(key);
+      if (listeners.size === 0 && runListeners.get(key) === listeners) runListeners.delete(key);
+    }
   };
 }
 
@@ -236,6 +282,7 @@ export function resetCustomizeRunsForTest(): void {
   memoryRuns.clear();
   persistedRuns = undefined;
   runListeners.clear();
+  runListenerSnapshots.clear();
   try {
     globalThis.localStorage?.removeItem(RUNS_STORAGE_KEY);
   } catch {
@@ -266,7 +313,7 @@ export async function executeCustomizeRun(
 /// lives on this Mac, so only the daemon's Share (customize_run.rs `share`) has a line for it: the
 /// setup repo it writes from the profile, or the branch the folder's checkout is pushed to.
 export function shareLine(target: string | undefined): string | undefined {
-  if (!target || !/^(?:pr|branch|sha):/.test(target)) return undefined;
+  if (!target || !SHARE_PREFIX_RE.test(target)) return undefined;
   const run = readRun({ customize: "try", target });
   // l10n-allow: a shell command, not prose
   return run ? `cmux customize try ${target}` : undefined;

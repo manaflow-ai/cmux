@@ -3,7 +3,8 @@
 
 use super::*;
 
-pub(in super::super) const JAPANESE: AppControlMessages = AppControlMessages {
+#[rustfmt::skip]
+pub(in super::super) fn japanese() -> AppControlMessages { cmux_embed::packed_struct!(AppControlMessages {
     helper_doctor_help: "doctor は署名、要求する権限、描画、応答性、アイドル時のリソース使用量を確認します。追加済みまたは同梱のヘルパーだけを、cmux へのアクセス権なしで実行します。--json で失敗時も完全なレポートを表示できます。",
     helper_doctor_passed: "ヘルパーの診断に合格しました。",
     helper_doctor_failed: "ヘルパーの診断に失敗しました。",
@@ -409,4 +410,4 @@ pub(in super::super) const JAPANESE: AppControlMessages = AppControlMessages {
     history_text_bytes: "{what} は 1 から 1024 バイトの UTF-8 にしてください",
     keybinding_usage: "使い方: cmux keybinding list [--query テキスト] [--command ID] [--source default|app|user] | resolve キー [--window ID] | context [--window ID]",
     root_scopes: "アプリのスコープ (cmux アプリ)\n  app           ping、identify、capabilities、call (デバッグビルド) とアプリのアクション (`cmux app new-window`)\n  window        アプリのウィンドウ一覧\n  action        登録済みアクションの一覧、説明、実行\n  settings      cmux-next.json の設定の読み取り、変更、一覧、検証 (`cmux config` も可)\n  events        アプリのイベントを JSON 行で表示\n  history       履歴の一覧、検索、編集。アプリを閉じていても使えます (list、search <テキスト>、remove、restore)\n  bookmark      ブラウザのブックマークの一覧と検索 (list、search <テキスト>)\n  keybinding    キーバインドの読み取り (list、resolve <キー>、context)\n  nightly       以前のナイトリービルドに戻す (list、install previous|<ビルド>)\n  live          動作中の cmux の Web UI をチェックアウトから編集 (start、stop、status)\n  <名詞> <動詞> CLI 名で任意のアクションを実行 (`cmux action list`)\n  --app-socket <パス>  指定したアプリ制御ソケットに接続\n",
-};
+}) }

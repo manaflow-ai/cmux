@@ -11,13 +11,16 @@
 // loaded (doodleFont.ts), in about a second and a quarter; under Reduce Motion they are simply there, and
 // with the web animations switched off (`data-cmux-motion="off"`) the bootstrap ends them at once.
 // Every piece has its room from the first frame, so the card's height never changes as it draws.
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { useEffect, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import type { Strings } from "../../shared/i18n";
 import { getColorScheme, subscribeColorScheme } from "../colorScheme";
 import "./updateDoodle.css";
 
 /** How long the doodle waits for its face before it draws in the fallback one. */
 const FONT_WAIT_MS = 400;
+const loadDoodleFontModule = () => import("./doodleFont");
 
 /** `waiting`: laid out, not yet drawn; `drawing`: the draw-on runs; `drawn`: all there, no motion
  *  (Reduce Motion, a still). */
@@ -26,7 +29,7 @@ type Phase = "waiting" | "drawing" | "drawn";
 function motionIsReduced(): boolean {
   const motion = globalThis.document?.documentElement.getAttribute("data-cmux-motion");
   if (motion === "reduced" || motion === "off") return true;
-  return globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+  return prefersReducedMotion();
 }
 
 /** Draws once the page shows and the face loaded (or `FONT_WAIT_MS` passed); at once without motion.
@@ -36,14 +39,14 @@ function useDrawPhase(animate: boolean): Phase {
   useEffect(() => {
     if (phase === "drawn") {
       // Drawn from the start (a still, Reduce Motion): the face replaces the fallback when it loads.
-      void import("./doodleFont").then(({ loadDoodleFont }) => loadDoodleFont());
+      void loadDoodleFontModule().then(({ loadDoodleFont }) => loadDoodleFont());
       return undefined;
     }
     if (phase === "drawing") return undefined;
     let cancelled = false;
     let fontReady = false;
     const start = () => {
-      if (cancelled || !fontReady || globalThis.document?.visibilityState === "hidden") return;
+      if (cancelled || !fontReady || isPageHidden()) return;
       setPhase("drawing");
     };
     const ready = () => {
@@ -51,12 +54,14 @@ function useDrawPhase(animate: boolean): Phase {
       start();
     };
     const timer = setTimeout(ready, FONT_WAIT_MS);
-    void import("./doodleFont").then(({ loadDoodleFont }) => loadDoodleFont()).then(ready, ready);
-    document.addEventListener("visibilitychange", start);
+    void loadDoodleFontModule()
+      .then(({ loadDoodleFont }) => loadDoodleFont())
+      .then(ready, ready);
+    const stopVisibility = onPageVisibilityChange(start);
     return () => {
       cancelled = true;
       clearTimeout(timer);
-      document.removeEventListener("visibilitychange", start);
+      stopVisibility();
     };
   }, [phase]);
   return phase;
@@ -79,15 +84,10 @@ function MarkerFilter() {
 
 /** One stroke that draws on (`--wn-doodle-at`: when it starts, in the sequence). */
 function Stroke({ d, at, width }: { d: string; at: number; width?: number }) {
-  return (
-    <path
-      className="wn-doodle-stroke"
-      d={d}
-      pathLength={1}
-      vectorEffect="non-scaling-stroke"
-      style={{ "--wn-doodle-at": `${at}ms`, ...(width ? { strokeWidth: width } : {}) } as CSSProperties}
-    />
-  );
+  const style: CSSProperties = width
+    ? ({ "--wn-doodle-at": `${at}ms`, strokeWidth: width } as CSSProperties)
+    : ({ "--wn-doodle-at": `${at}ms` } as CSSProperties);
+  return <path className="wn-doodle-stroke" d={d} pathLength={1} vectorEffect="non-scaling-stroke" style={style} />;
 }
 
 /** Handwritten words that write in from the start of the line. */

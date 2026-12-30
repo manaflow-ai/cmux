@@ -275,7 +275,7 @@ impl Snapshots {
         done.as_mut().enable();
         self.kick();
         if !wait.is_zero() {
-            let _ = tokio::time::timeout(wait, done).await;
+            let _ = crate::timeout(wait, done).await;
         }
         self.read(Instant::now()).0
     }
@@ -470,8 +470,7 @@ impl Gate {
         }
         let Some(me) = self.snaps.get(GATE_WAIT).await else { return false };
         let whois = self.whois.clone();
-        let asked =
-            tokio::time::timeout(GATE_WAIT, tokio::task::spawn_blocking(move || whois(ip))).await;
+        let asked = crate::timeout(GATE_WAIT, tokio::task::spawn_blocking(move || whois(ip))).await;
         let admitted = match asked {
             Ok(Ok(Ok(who))) => admits_identity(&me, &who),
             _ => return false,

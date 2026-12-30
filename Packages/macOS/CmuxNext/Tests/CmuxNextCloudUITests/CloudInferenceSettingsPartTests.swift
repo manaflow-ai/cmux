@@ -1,6 +1,6 @@
 @testable import CmuxNextCloudUI
 import CmuxNextPages
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 import Testing
 

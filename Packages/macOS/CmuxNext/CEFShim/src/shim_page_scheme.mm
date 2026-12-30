@@ -431,12 +431,18 @@ class DeferredPageResource : public CefResourceHandler {
 // into 5.6 MB this way. A copy that does not inflate is a 404, as a missing file is.
 class PackedFileResource : public CefResourceHandler {
  public:
-  PackedFileResource(std::string packed, std::string mime, CefResponse::HeaderMap headers)
-      : packed_(std::move(packed)), mime_(std::move(mime)), headers_(std::move(headers)) {}
+  PackedFileResource(std::string packed, std::string mime, CefResponse::HeaderMap headers,
+                     std::string archive_entry = std::string())
+      : packed_(std::move(packed)),
+        archive_entry_(std::move(archive_entry)),
+        mime_(std::move(mime)),
+        headers_(std::move(headers)) {}
 
   bool Open(CefRefPtr<CefRequest>, bool& handle_request, CefRefPtr<CefCallback>) override {
     handle_request = true;
-    if (!ReadPackedPage(packed_, &body_)) {
+    const bool ok = archive_entry_.empty() ? ReadPackedPage(packed_, &body_)
+                                           : ReadPackedArchivePage(packed_, archive_entry_, &body_);
+    if (!ok) {
       body_ = "Not Found";
       status_ = 404;
       mime_ = "text/plain";
@@ -465,6 +471,7 @@ class PackedFileResource : public CefResourceHandler {
 
  private:
   const std::string packed_;
+  const std::string archive_entry_;
   std::string mime_;
   const CefResponse::HeaderMap headers_;
   int status_ = 200;
@@ -582,9 +589,13 @@ class PageFactory : public CefSchemeHandlerFactory {
         return new CefStreamResourceHandler(200, "OK", mime, FileHeaders(parts, own_renderer), stream);
       }
     }
-    // Not in the folder: its packed copy beside it, when the app build stored it so.
+    // Not in the folder: its packed copy beside it, or sibling chunks.pack archive.
     if (parsed && ResolvePackedPagePath(root_, path, &file, &mime)) {
       return new PackedFileResource(file, mime, FileHeaders(parts, own_renderer));
+    }
+    std::string archive_entry;
+    if (parsed && ResolvePackedArchivePagePath(root_, path, &file, &archive_entry, &mime)) {
+      return new PackedFileResource(file, mime, FileHeaders(parts, own_renderer), std::move(archive_entry));
     }
     static char kBody[] = "Not Found";
     return Respond(404, "Not Found", "text/plain", Headers(), kBody, sizeof(kBody) - 1);

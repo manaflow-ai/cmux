@@ -123,7 +123,9 @@ pub struct Presence {
     pub idle_after_ms: u64,
     /// No input for this long: away.
     pub away_after_ms: u64,
-    seen: BTreeMap<(String, String), Seen>,
+    /// Outer key is `member.id`, inner key is `device` so steady-state beats
+    /// and leaves look up by `&str` with zero key allocations.
+    seen: BTreeMap<String, BTreeMap<String, Seen>>,
 }
 
 impl Default for Presence {
@@ -144,62 +146,89 @@ impl Presence {
     /// would say about its member's device set or status (a fresher beat with the same status
     /// returns false, so a host can fan out only real changes).
     pub fn beat(&mut self, beat: Beat, now_ms: u64) -> bool {
-        let key = (beat.member.id.clone(), beat.device.clone());
-        let before = self.seen.get(&key).map(|s| self.device_view(s, now_ms));
-        if let Some(old) = self.seen.get(&key)
-            && old.beat.seq >= beat.seq
-        {
-            return false;
+        let idle_after_ms = self.idle_after_ms;
+        let away_after_ms = self.away_after_ms;
+        if let Some(devices) = self.seen.get_mut(&beat.member.id) {
+            if let Some(old) = devices.get_mut(&beat.device) {
+                if old.beat.seq >= beat.seq {
+                    return false;
+                }
+                let (before_status, before_working, _) =
+                    Self::device_status(idle_after_ms, away_after_ms, old, now_ms);
+                let scopes_changed = old.beat.scopes != beat.scopes;
+                let seen = Seen { beat, at_ms: now_ms };
+                let (after_status, after_working, _) =
+                    Self::device_status(idle_after_ms, away_after_ms, &seen, now_ms);
+                *old = seen;
+                return scopes_changed
+                    || (before_status, before_working) != (after_status, after_working);
+            }
+            let device_id = beat.device.clone();
+            devices.insert(device_id, Seen { beat, at_ms: now_ms });
+            return true;
         }
-        let seen = Seen { beat, at_ms: now_ms };
-        let after = self.device_view(&seen, now_ms);
-        let scopes_changed =
-            self.seen.get(&key).is_none_or(|old| old.beat.scopes != seen.beat.scopes);
-        self.seen.insert(key, seen);
-        scopes_changed
-            || before.is_none_or(|b| (b.status, b.working) != (after.status, after.working))
+        let member_id = beat.member.id.clone();
+        let device_id = beat.device.clone();
+        let mut devices = BTreeMap::new();
+        devices.insert(device_id, Seen { beat, at_ms: now_ms });
+        self.seen.insert(member_id, devices);
+        true
     }
 
     /// A device said goodbye (closed the app, ended the session). `seq` must be newer than its
     /// last beat, as a late beat must not bring it back.
     pub fn leave(&mut self, member: &str, device: &str, seq: u64) -> bool {
-        let key = (member.to_owned(), device.to_owned());
-        match self.seen.get(&key) {
-            Some(s) if s.beat.seq < seq => {
-                self.seen.remove(&key);
-                true
-            }
-            _ => false,
+        let Some(devices) = self.seen.get_mut(member) else {
+            return false;
+        };
+        if devices.get(device).is_none_or(|s| s.beat.seq >= seq) {
+            return false;
         }
+        devices.remove(device);
+        if devices.is_empty() {
+            self.seen.remove(member);
+        }
+        true
     }
 
     /// Drop devices past the time to live; returns the members that lost a device.
     pub fn expire(&mut self, now_ms: u64) -> Vec<String> {
         let ttl = self.ttl_ms;
         let mut gone: Vec<String> = Vec::new();
-        self.seen.retain(|(member, _), s| {
-            let keep = now_ms.saturating_sub(s.at_ms) < ttl;
-            if !keep {
+        self.seen.retain(|member, devices| {
+            let before = devices.len();
+            devices.retain(|_, s| now_ms.saturating_sub(s.at_ms) < ttl);
+            if devices.len() < before {
                 gone.push(member.clone());
             }
-            keep
+            !devices.is_empty()
         });
-        gone.sort();
-        gone.dedup();
         gone
     }
 
-    fn device_view(&self, s: &Seen, now_ms: u64) -> HereDevice {
+    #[inline]
+    fn device_status(
+        idle_after_ms: u64,
+        away_after_ms: u64,
+        s: &Seen,
+        now_ms: u64,
+    ) -> (Status, bool, u64) {
         let age_ms = now_ms.saturating_sub(s.at_ms);
         let idle = s.beat.idle_ms.saturating_add(age_ms);
         let working = s.beat.activity == Activity::Working;
         let status = match s.beat.activity {
             Activity::Away => Status::Away,
             Activity::Working => Status::Active,
-            Activity::Present if idle >= self.away_after_ms => Status::Away,
-            Activity::Present if idle >= self.idle_after_ms => Status::Idle,
+            Activity::Present if idle >= away_after_ms => Status::Away,
+            Activity::Present if idle >= idle_after_ms => Status::Idle,
             Activity::Present => Status::Active,
         };
+        (status, working, age_ms)
+    }
+
+    fn device_view(&self, s: &Seen, now_ms: u64) -> HereDevice {
+        let (status, working, age_ms) =
+            Self::device_status(self.idle_after_ms, self.away_after_ms, s, now_ms);
         HereDevice {
             device: s.beat.device.clone(),
             device_kind: s.beat.device_kind,
@@ -213,30 +242,39 @@ impl Presence {
     /// people before agents, then by name. Devices past the time to live are left out even before
     /// [`expire`](Self::expire) runs.
     pub fn here(&self, scope: Option<&str>, now_ms: u64) -> Vec<Here> {
-        let mut by_member: BTreeMap<&str, Here> = BTreeMap::new();
-        for ((member, _), s) in &self.seen {
-            if now_ms.saturating_sub(s.at_ms) >= self.ttl_ms {
-                continue;
+        let mut out: Vec<Here> = Vec::with_capacity(self.seen.len());
+        for devices in self.seen.values() {
+            let mut entry: Option<Here> = None;
+            for s in devices.values() {
+                if now_ms.saturating_sub(s.at_ms) >= self.ttl_ms {
+                    continue;
+                }
+                if let Some(scope) = scope
+                    && !s.beat.scopes.iter().any(|x| x == scope)
+                {
+                    continue;
+                }
+                let device = self.device_view(s, now_ms);
+                if let Some(here) = entry.as_mut() {
+                    here.status = here.status.min(device.status);
+                    here.working |= device.working;
+                    here.devices.push(device);
+                } else {
+                    entry = Some(Here {
+                        member: s.beat.member.clone(),
+                        status: device.status,
+                        working: device.working,
+                        devices: vec![device],
+                    });
+                }
             }
-            if let Some(scope) = scope
-                && !s.beat.scopes.iter().any(|x| x == scope)
-            {
-                continue;
+            if let Some(mut here) = entry {
+                if here.devices.len() > 1 {
+                    here.devices
+                        .sort_by(|a, b| a.status.cmp(&b.status).then(a.age_ms.cmp(&b.age_ms)));
+                }
+                out.push(here);
             }
-            let device = self.device_view(s, now_ms);
-            let here = by_member.entry(member).or_insert_with(|| Here {
-                member: s.beat.member.clone(),
-                status: device.status,
-                working: false,
-                devices: Vec::new(),
-            });
-            here.status = here.status.min(device.status);
-            here.working |= device.working;
-            here.devices.push(device);
-        }
-        let mut out: Vec<Here> = by_member.into_values().collect();
-        for h in &mut out {
-            h.devices.sort_by(|a, b| a.status.cmp(&b.status).then(a.age_ms.cmp(&b.age_ms)));
         }
         out.sort_by(|a, b| {
             (a.status, a.member.kind, &a.member.name).cmp(&(
@@ -253,6 +291,7 @@ impl Presence {
     pub fn live_beats(&self, now_ms: u64) -> Vec<Beat> {
         self.seen
             .values()
+            .flat_map(BTreeMap::values)
             .filter(|s| now_ms.saturating_sub(s.at_ms) < self.ttl_ms)
             .map(|s| {
                 let mut b = s.beat.clone();

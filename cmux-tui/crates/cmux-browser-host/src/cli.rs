@@ -164,7 +164,7 @@ pub fn run(args: Vec<String>) -> i32 {
         }
         "serve" => serve_command(&options),
         "guide" => {
-            print!("{}", bundle::GUIDE);
+            print!("{}", bundle::GUIDE.inflate());
             0
         }
         "eval" => eval_command(&options, rest.iter().any(|a| a == "--session")),

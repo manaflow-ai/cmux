@@ -3,10 +3,10 @@
 // a ⋯ menu with Edit message and Turn off queueing. Steer sends the prompt now through
 // `_acpmux/queue_edit` steer (a stop for an agent that cannot steer); Delete withdraws it. Steer is a click only: no key sends it.
 import { afterEach, expect, test } from "bun:test";
-import { act } from "react";
+import { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { ComposerQueue } from "./ComposerQueue";
+import { ComposerQueue, type ComposerQueueHandle } from "./ComposerQueue";
 import { PendingSteer } from "./conversation/PendingSteer";
 import { publishSentNow, sentNowState } from "./conversation/pendingSteerModel";
 import { shownText } from "./composerQueueModel";
@@ -1927,4 +1927,222 @@ test("transcript-rendered Stop & send omits the clashing steer arrow and uses un
   } finally {
     target.remove();
   }
+});
+
+test("failed saves reopen clean display text without duplicating annotations, while refused saves preserve annotations and skill identity for Composer.restore", async () => {
+  const { withAnnotations, parseAnnotatedPrompt } = await import("./annotations/annotationModel");
+  // Include both a slash command and a Codex skill sharing the name `commit` so skill identity matters.
+  const commands = [
+    { name: "commit", description: "Slash command" },
+    { name: "$commit", description: "Commit changes" },
+  ];
+  const annotations = [
+    {
+      id: "ann-1",
+      text: "the retry path",
+      annotation: "keep display text clean",
+      source: { messageId: "m-1", startOffset: 0, endOffset: 14 },
+    },
+  ];
+  const wirePrompt = withAnnotations("/$commit fix the queue", annotations);
+  const annotatedQueue = [
+    { id: "p-ann", prompt: wirePrompt, preview: "fix the queue" },
+    { id: "p-other", prompt: "second prompt", preview: "second prompt" },
+  ];
+
+  // 1. Failed save (`native.not_connected`): editor reopens with clean display text (no raw JSON / `/$`),
+  //    and retrying Save sends a single annotations block (never duplicated) with `/$commit` restored.
+  const calls: { edit: QueueEdit; resolve(ok: boolean): void; reject(error: Error): void }[] = [];
+  const lost: [string, string][] = [];
+  const container = installDom();
+  await act(async () => {
+    root = createRoot(container);
+    root.render(
+      <ComposerQueue
+        queue={annotatedQueue}
+        chat="c"
+        t={t}
+        commands={commands}
+        onChange={(_id, edit) => new Promise<boolean>((resolve, reject) => calls.push({ edit, resolve, reject }))}
+        onRemove={async () => true}
+        onLost={(text, id) => lost.push([id, text])}
+      />,
+    );
+  });
+
+  await startEdit(container, "p-ann");
+  const field = container.querySelector<HTMLTextAreaElement>('[data-prompt-id="p-ann"] textarea')!;
+  expect(field.value).toBe("/commit fix the queue");
+  expect(field.value).not.toContain("<response-annotations>");
+  expect(field.value).not.toContain("/$commit");
+
+  await act(async () => {
+    field.value = "/commit fix the queue cleanly";
+    field.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    field.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  });
+  expect(calls).toHaveLength(1);
+  expect(calls[0]!.edit).toEqual({
+    op: "update",
+    text: withAnnotations("/$commit fix the queue cleanly", annotations),
+  });
+
+  // Fail before reaching acpmux -> editor reopens with clean text (NOT raw JSON or `/$commit`).
+  await act(async () => {
+    calls[0]!.reject(Object.assign(new Error("not connected"), { code: "native.not_connected" }));
+  });
+  await settle();
+  const reopened = container.querySelector<HTMLTextAreaElement>('[data-prompt-id="p-ann"] textarea')!;
+  expect(reopened).not.toBeNull();
+  expect(reopened.value).toBe("/commit fix the queue cleanly");
+  expect(reopened.value).not.toContain("<response-annotations>");
+  expect(reopened.value).not.toContain("/$commit");
+
+  // Retry Save -> wire text has exactly ONE annotations block and matches the first save verbatim.
+  await act(async () => {
+    reopened.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  });
+  expect(calls).toHaveLength(2);
+  const retriedText = (calls[1]!.edit as { text: string }).text;
+  expect(retriedText).toBe(withAnnotations("/$commit fix the queue cleanly", annotations));
+  expect(retriedText.match(/<response-annotations>/g)?.length).toBe(1);
+  expect(parseAnnotatedPrompt(retriedText)?.request).toBe("/$commit fix the queue cleanly");
+
+  // 2. Refused save (`resolve(false)`, already started) hands the wire prompt to `onLost` so
+  //    `Composer.restore` rebuilds the annotation chip and preserves the `/$commit` skill choice
+  //    (instead of dropping annotations or turning the skill into the `/commit` command).
+  await act(async () => {
+    calls[1]!.resolve(false);
+  });
+  await settle();
+  expect(lost).toHaveLength(1);
+  expect(lost[0]![0]).toBe("p-ann");
+  expect(lost[0]![1]).toBe(retriedText);
+  expect(parseAnnotatedPrompt(lost[0]![1])?.request).toBe("/$commit fix the queue cleanly");
+  expect(parseAnnotatedPrompt(lost[0]![1])?.annotations).toHaveLength(1);
+});
+
+test("an in-progress queued edit keeps its typed text when transcriptTarget unmounts and remounts", async () => {
+  const container = installDom();
+  const target = dom!.window.document.createElement("div");
+  container.append(target);
+  root = createRoot(container);
+  const entry = { id: "p-scroll", prompt: "original text", next: false };
+  const saved: Array<{ id: string; edit: QueueEdit }> = [];
+
+  await act(async () => {
+    root!.render(
+      <ComposerQueue
+        queue={[entry]}
+        chat="chat-scroll-edit"
+        t={t}
+        transcriptTarget={target}
+        onChange={async (id, edit) => {
+          saved.push({ id, edit });
+          return true;
+        }}
+      />,
+    );
+  });
+
+  await startEdit(target, "p-scroll");
+  const field = target.querySelector<HTMLTextAreaElement>('[data-prompt-id="p-scroll"] textarea')!;
+  expect(field.value).toBe("original text");
+
+  await act(async () => {
+    field.value = "edited before scrolling away";
+    field.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
+  });
+
+  // Scroll away: transcriptTarget becomes null and unmounts the portal & QueuedEdit.
+  await act(async () => {
+    root!.render(
+      <ComposerQueue
+        queue={[entry]}
+        chat="chat-scroll-edit"
+        t={t}
+        transcriptTarget={null}
+        onChange={async (id, edit) => {
+          saved.push({ id, edit });
+          return true;
+        }}
+      />,
+    );
+  });
+  expect(target.querySelector("textarea")).toBeNull();
+
+  // Scroll back: transcriptTarget returns and remounts QueuedEdit with the latest typed draft.
+  await act(async () => {
+    root!.render(
+      <ComposerQueue
+        queue={[entry]}
+        chat="chat-scroll-edit"
+        t={t}
+        transcriptTarget={target}
+        onChange={async (id, edit) => {
+          saved.push({ id, edit });
+          return true;
+        }}
+      />,
+    );
+  });
+  const remounted = target.querySelector<HTMLTextAreaElement>('[data-prompt-id="p-scroll"] textarea')!;
+  expect(remounted).not.toBeNull();
+  expect(remounted.value).toBe("edited before scrolling away");
+
+  await act(async () => {
+    remounted.dispatchEvent(
+      new dom!.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+  });
+  expect(saved).toEqual([{ id: "p-scroll", edit: { op: "update", text: "edited before scrolling away" } }]);
+});
+
+test("offscreen transcript queue (transcriptTarget = null) keeps pullAllToComposer and stopAndSend shortcuts working", async () => {
+  const container = installDom();
+  root = createRoot(container);
+  const handle = createRef<ComposerQueueHandle>();
+  const entry = { id: "p-offscreen", prompt: "offscreen follow-up", next: false };
+  const changes: Array<{ id: string; edit: QueueEdit }> = [];
+  const pulled: Array<readonly { id: string; text: string }[]> = [];
+
+  await act(async () => {
+    root!.render(
+      <ComposerQueue
+        queue={[entry]}
+        chat="chat-offscreen"
+        running
+        canSteer={false}
+        t={t}
+        transcriptTarget={null}
+        handle={handle}
+        onChange={async (id, edit) => {
+          changes.push({ id, edit });
+          return true;
+        }}
+        onPullAll={async (items) => {
+          pulled.push(items.map(({ id, text }) => ({ id, text })));
+          return items.map(() => true);
+        }}
+      />,
+    );
+  });
+
+  expect(handle.current).not.toBeNull();
+  let stopped = false;
+  await act(async () => {
+    stopped = handle.current!.stopAndSend();
+  });
+  expect(stopped).toBe(true);
+  expect(changes).toEqual([{ id: "p-offscreen", edit: { op: "steer" } }]);
+
+  let didPull = false;
+  await act(async () => {
+    didPull = handle.current!.pullAllToComposer();
+  });
+  await settle();
+  expect(didPull).toBe(true);
+  expect(pulled).toEqual([[{ id: "p-offscreen", text: "offscreen follow-up" }]]);
 });

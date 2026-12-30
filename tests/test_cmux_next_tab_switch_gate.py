@@ -392,7 +392,7 @@ class FramesAdmissionTests(unittest.TestCase):
                "LOADS": "idle,cpu,agents", "REPORT_PATH": ".build/tab-switch/report.tgz", "QUEUE_WAIT_S": "1200",
                "FAKE_CLIENT_DETACH": "1" if detach else "0", "WINDOW_H": window_h, "EVENT": event,
                "FAKE_CLIENT_ERROR": error,
-               "REPORT_CHECK": "cmux-next tab switch (measured, report-only)"}
+               "REPORT_CHECK": "cmux-next tab switch (measured / report-only)"}
         proc = subprocess.run(["bash", "-e", "-c", frames_script()], env=env, capture_output=True, text=True,
                               timeout=60)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -420,7 +420,7 @@ class FramesAdmissionTests(unittest.TestCase):
         self.assertEqual(len(submitted), 1)
         run = submitted[0]
         self.assertIn("--detach", run)
-        self.assertIn("--report-check cmux-next tab switch (measured, report-only)", run)
+        self.assertIn("--report-check cmux-next tab switch (measured / report-only)", run)
         self.assertRegex(run, r"--key tab-switch-window-\d{8}-w[0-3] ")
         self.assertIn("--deadline 6h", run)
         self.assertIn("--queue-timeout 21600", run)
@@ -497,6 +497,44 @@ class FramesAdmissionTests(unittest.TestCase):
         self.assertEqual((step_exit, submitted), ("skipped", []))
 
     @_fork_case("FramesAdmissionTests")
+    def test_no_online_display_host_skips_when_display_field_present(self):
+        for payload in (
+            {"measure_hosts": [
+                {"name": "m0", "online": True, "display": False, "queued_eligible": 0, "other_running": 0},
+                {"name": "m1", "online": False, "display": True, "queued_eligible": 0, "other_running": 0},
+            ]},
+            {"measure_hosts": [
+                {"name": "m0", "online": True, "queued_eligible": 0, "other_running": 0},
+                {"name": "m1", "online": False, "display": True, "queued_eligible": 0, "other_running": 0},
+            ]},
+        ):
+            with self.subTest(payload=payload):
+                step_exit, submitted, out, _ = self.run_frames(payload)
+                self.assertEqual((step_exit, submitted), ("skipped", []))
+                self.assertIn("no display measure host is online", out)
+
+    @_fork_case("FramesAdmissionTests")
+    def test_display_hosts_only_used_for_queue_admission(self):
+        rows = [
+            {"name": f"nd{i}", "online": True, "display": False, "queued_eligible": 0,
+             "running": {"id": f"r{i}", "script": "scripts/measure/split-spring.sh"}}
+            for i in range(10)
+        ]
+        rows.append({"name": "disp0", "online": True, "display": True, "queued_eligible": 2, "other_running": 0})
+        step_exit, submitted, _, _ = self.run_frames({"measure_hosts": rows}, detach=False)
+        self.assertEqual((step_exit, submitted), ("skipped", []))
+
+    @_fork_case("FramesAdmissionTests")
+    def test_report_check_matches_fleet_client_charset(self):
+        with open(WORKFLOW) as handle:
+            text = handle.read()
+        match = re.search(r"^  REPORT_CHECK:\s*(.+)$", text, re.MULTILINE)
+        self.assertIsNotNone(match)
+        name = match.group(1).strip()
+        self.assertRegex(name, r"^[A-Za-z0-9 ._()/:\+\-]{1,100}$")
+        self.assertNotIn(",", name)
+
+    @_fork_case("FramesAdmissionTests")
     def test_unreadable_table_submits(self):
         for status in (None, "not json", "[]"):
             with self.subTest(status=status):
@@ -553,7 +591,7 @@ class VerdictTests(unittest.TestCase):
                "GATE_MODE": gate_mode, "LOADS": "idle,cpu,agents", "REPORT_PATH": ".build/tab-switch/report.tgz",
                "CANNOT_MEASURE_EXIT": "3", "SCOPE_RESULT": scope, "IN_SCOPE": in_scope, "FRAMES_RESULT": frames,
                "DRAFT": draft, "PR": "1", "GITHUB_RUN_ATTEMPT": "1", "ARTIFACTS_URL": "https://example.invalid/a",
-               "REPORT_CHECK": "cmux-next tab switch (measured, report-only)"}
+               "REPORT_CHECK": "cmux-next tab switch (measured / report-only)"}
         proc = subprocess.run(["bash", "-e", "-c", verdict_script()], env=env, cwd=REPO, capture_output=True,
                               text=True, timeout=60)
         text = ""
@@ -602,7 +640,7 @@ class VerdictTests(unittest.TestCase):
                 self.assertIn("measurement queued, result pending", text)
                 self.assertIn("submission alone is not a measurement result", text)
                 self.assertNotIn("measured off this run", text)
-                self.assertIn("cmux-next tab switch (measured, report-only)", text)
+                self.assertIn("cmux-next tab switch (measured / report-only)", text)
                 self.assertNotIn("::error", out)
 
     @_fork_case("VerdictTests")

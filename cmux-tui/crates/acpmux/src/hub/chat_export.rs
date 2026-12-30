@@ -7,6 +7,7 @@ use crate::store::{EventRecord, Store};
 use crate::transcript::{Item, Transcript};
 use anyhow::Result;
 use cmux_chat_index::{IndexedChat, transcript::Turn};
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -320,7 +321,7 @@ pub fn export_value(
             }
         }
     }
-    chats.sort_by_key(|chat| std::cmp::Reverse(chat.updated_at.unwrap_or(0)));
+    chats.sort_by_key_erased(|chat| std::cmp::Reverse(chat.updated_at.unwrap_or(0)));
     let bundle = bundle(chats);
     let content =
         serde_json::to_string_pretty(&bundle).map_err(|e| RpcError::internal(e.to_string()))?;

@@ -111,30 +111,40 @@ fn frame_of(term: &Terminal, row: &Row, host_cols: usize) -> Frame {
 /// glyph then text (a paragraph's first row), or an indent then text (a row
 /// that goes on with it).
 fn shape_of(term: &Terminal, row: &Row, host_cols: usize) -> Option<Shape> {
-    if row.wrapped {
+    if row.wrapped || row.cells.is_empty() {
         return None;
     }
     let frame = frame_of(term, row, host_cols);
     // Where the text area starts and ends (exclusive).
     let (from, to) = match frame {
         Frame::Box => {
-            if !is_blank(cell(row, 1)) || !is_blank(cell(row, host_cols - 2)) {
+            let right_inner = host_cols.saturating_sub(2);
+            if !is_blank(cell(row, 1)) || !is_blank(cell(row, right_inner)) {
                 return None;
             }
-            (2, host_cols - 2)
+            (2, right_inner)
         }
         Frame::Bar | Frame::Plain => (0, host_cols),
     };
-    let lead = (from..to).take_while(|&x| is_blank(cell(row, x))).count();
-    let at = from + lead;
+    let limit = to.min(row.cells.len());
+    let lead = if from < limit {
+        (from..limit).take_while(|&x| is_blank(cell(row, x))).count()
+    } else {
+        return None;
+    };
+    let at = from.saturating_add(lead);
+    if at >= limit {
+        return None;
+    }
     let glyph = cell(row, at);
     if lead <= MAX_LEAD && glyph.kind == NARROW && is_gutter(glyph.ch) {
         // The gutter: one or two blanks after the glyph, then the text (or
         // nothing yet, an empty input box).
-        let gap = (at + 1..to).take_while(|&x| is_blank(cell(row, x))).count();
-        let empty = at + 1 + gap >= to || blanks(row, at + 1, to);
+        let after_glyph = at.saturating_add(1);
+        let gap = (after_glyph..to).take_while(|&x| is_blank(cell(row, x))).count();
+        let empty = after_glyph.saturating_add(gap) >= to || blanks(row, after_glyph, to);
         if gap >= 1 && (gap <= 2 || empty) {
-            let indent = if empty { at + 2 } else { at + 1 + gap };
+            let indent = if empty { at.saturating_add(2) } else { after_glyph.saturating_add(gap) };
             return Some(Shape { frame, indent, first: true });
         }
         return None;
@@ -153,8 +163,8 @@ fn shape_of(term: &Terminal, row: &Row, host_cols: usize) -> Option<Shape> {
 fn text_end(row: &Row, shape: Shape, host_cols: usize) -> usize {
     let to = host_cols.saturating_sub(shape.right()).min(row.cells.len());
     let mut end = to;
-    while end > shape.indent && is_blank(cell(row, end - 1)) {
-        end -= 1;
+    while end > shape.indent && is_blank(cell(row, end.saturating_sub(1))) {
+        end = end.saturating_sub(1);
     }
     end
 }
@@ -178,7 +188,8 @@ pub fn continues(term: &Terminal, prev: &Row, next: &Row, host_cols: usize) -> b
     if end <= shape.indent {
         return false;
     }
-    end + 1 + first_word(next, after, host_cols) > host_cols - shape.right()
+    end.saturating_add(1).saturating_add(first_word(next, after, host_cols))
+        > host_cols.saturating_sub(shape.right())
 }
 
 /// `row` may go on in a row not written yet (a line that settles waits for
@@ -224,14 +235,14 @@ fn wrap_words(text: &[Cell], width_cols: usize) -> Vec<Vec<Cell>> {
             if !line.is_empty() {
                 lines.push(std::mem::take(&mut line));
             }
-            let mut cut = 0;
-            let mut used = 0;
+            let mut cut = 0usize;
+            let mut used = 0usize;
             while let Some(c) = word.get(cut) {
-                if used + c.width() > w {
+                if used.saturating_add(c.width()) > w {
                     break;
                 }
-                used += c.width();
-                cut += 1;
+                used = used.saturating_add(c.width());
+                cut = cut.saturating_add(1);
             }
             let rest = word.split_off(cut.max(1));
             lines.push(word);
@@ -239,7 +250,7 @@ fn wrap_words(text: &[Cell], width_cols: usize) -> Vec<Vec<Cell>> {
         }
         if line.is_empty() {
             line = word;
-        } else if width(&line) + 1 + width(&word) <= w {
+        } else if width(&line).saturating_add(1).saturating_add(width(&word)) <= w {
             line.push(sep.unwrap_or(SPACE));
             line.extend(word);
         } else {
@@ -276,7 +287,7 @@ pub fn layout(
         return None;
     }
     let right = shape.right();
-    if shape.indent + right + 1 > cols {
+    if shape.indent.saturating_add(right).saturating_add(1) > cols {
         return None;
     }
     // The text: each row's, joined by one blank (the one the app's wrap took).
@@ -315,8 +326,12 @@ pub fn layout(
         Frame::Box => Some(SPACE),
         Frame::Plain => None,
     };
-    let edge = if right > 0 { glyphs(first_row, host_cols - right, host_cols) } else { Vec::new() };
-    let mut lines = wrap_words(&text, cols - shape.indent - right);
+    let edge = if right > 0 {
+        glyphs(first_row, host_cols.saturating_sub(right), host_cols)
+    } else {
+        Vec::new()
+    };
+    let mut lines = wrap_words(&text, cols.saturating_sub(shape.indent).saturating_sub(right));
     if lines.is_empty() {
         lines.push(Vec::new());
     }
@@ -327,7 +342,7 @@ pub fn layout(
             let mut cells = if i == 0 { lead.clone() } else { indent.clone() };
             cells.extend(line);
             if let Some(pad) = pad {
-                let to = cols - right;
+                let to = cols.saturating_sub(right);
                 while width(&cells) < to {
                     cells.push(pad);
                 }

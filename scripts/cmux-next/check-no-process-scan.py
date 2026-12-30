@@ -28,7 +28,9 @@ process, a held child or a foreign one. APIs that are almost only used on
 this process or a held child (waitpid, pidfds, kill(pid, 0), tcgetpgrp,
 /proc/self, sysctl KERN_PROC_PID) are not in the list. A reviewed use of a
 listed API (peer authentication of one connected socket, a held child) gets
-a `keep` row.
+a `keep` row, in a commit with the line
+`Process-scan-OK: <path> <lines> <reviewer or review id>` (prepush-gate.py
+reads it, in the hook and in CI).
 
 Existing sites are listed in scripts/cmux-next/process-scan-baseline.tsv
 with the number of matching lines per file, a class (`remove` = planned

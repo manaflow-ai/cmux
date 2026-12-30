@@ -14,7 +14,7 @@ import UIKit
 /// They are built again now only when what they show changes (`InlineComposerMenus`).
 @MainActor
 @Suite(.serialized) struct InlineComposerMenusStillTests {
-    private static let menus = ["attach", "agent", "folder"]
+    private static let menus = ["attach", "agent", "mac", "folder"]
 
     private func settle(_ seconds: TimeInterval = 0.4) {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
@@ -79,6 +79,27 @@ import UIKit
         }
     }
 
+    /// The attach, model and effort menus' view is the same bytes for two equal readings, each worked out
+    /// anew as a letter typed does: SwiftUI can compare the bytes instead of asking `==`, and then built
+    /// the menus again on every letter (2 of 6 runs of the test above, 2026-12-24).
+    @Test func equalReadingsGiveTheMenusTheSameBytes() {
+        func model(_ title: String) -> InlineComposerMenusModel {
+            let levels = ["low", "high"].map { AgentSettingChoice(id: $0, name: $0.capitalized) }
+            return InlineComposerMenusModel(
+                agents: .idle, sending: false, photosFull: false, filesFull: false, pasteboardHasImages: false,
+                attachmentSummary: "", chipTitle: title, startModels: ["claude": title, "codex": title],
+                effort: .init(levels: levels, current: "high", title: "High"))
+        }
+        func bytes(_ view: InlineComposerMenus) -> [UInt8] { withUnsafeBytes(of: view) { Array($0) } }
+        let kept = InlineComposerMenusModel.Kept()
+        let actions = InlineComposerMenuActions()
+        let first = InlineComposerMenus(reading: kept.reading(model("A model with a long name")), actions: actions)
+        let again = InlineComposerMenus(reading: kept.reading(model("A model with a long name")), actions: actions)
+        #expect(bytes(first) == bytes(again), "an equal reading gave the menus different bytes")
+        let changed = InlineComposerMenus(reading: kept.reading(model("Another model")), actions: actions)
+        #expect(bytes(first) != bytes(changed) && first != changed, "a changed reading did not reach the menus")
+    }
+
     /// What a menu shows still updates it: picking another agent rebuilds the model menu.
     @Test func aPickRebuildsTheModelMenu() throws {
         let (_, creator, window) = try openComposer()
@@ -89,6 +110,34 @@ import UIKit
         creator.taskDraft.picks = [TaskAgentPick(harness: "codex", name: "Codex", family: "codex")]
         settle()
         #expect(MenuBuildProbe.count(agent) > built, "the pick changed the chip and the model menu was not built again")
+    }
+
+    /// The device picker stays in the open composer whatever the team's Macs are doing: one Mac,
+    /// several, or all but one offline (Aziz, 2026-12-22: it was gone with one Mac online).
+    @Test func theDevicePickerIsThereWithOneSeveralAndOfflineMacs() throws {
+        for (online, only) in [(["mac-studio"], true), (["mac-studio", "mbp"], false), (["mac-studio"], false)] {
+            let store = AppStore.mock()
+            store.teams[0].macs = store.teams[0].macs.filter { !only || $0.id == "mac-studio" }.map {
+                var mac = $0
+                mac.isOnline = online.contains(mac.id)
+                return mac
+            }
+            let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
+            let composer = InlineTaskComposer(creator: creator, sameNames: MacNameDisambiguation(creator.availableMacs),
+                                              composeOpen: false, expanded: .constant(true))
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+            window.rootViewController = UIHostingController(rootView: composer)
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            settle(1)
+            let model = InlineTaskComposer.placeModel(creator, sameNames: MacNameDisambiguation(creator.availableMacs))
+            #expect(MenuBuildProbe.count("\(InlineTaskComposer.probe(creator)).mac") > 0, "no device picker with \(online), only: \(only)")
+            #expect(model.macs.count == (only ? 1 : 2))
+            #expect(model.macs.filter { $0.unavailable != nil }.map(\.id) == (only || online.count == 2 ? [] : ["mbp"]))
+            #expect(model.macs.compactMap(\.unavailable) == (only || online.count == 2 ? [] : ["Offline"]))
+        }
+        #expect(TaskMacStateText(state: .offline(.sleep)).words == "Offline · Asleep")
+        #expect(TaskMacStateText(state: .notConnected).words == "Not connected" && TaskMacStateText(state: .noAgents).words == "No agents set up")
     }
 }
 #endif

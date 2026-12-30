@@ -33,12 +33,21 @@ export const DOCK_BAND_RAMP = 16;
 /// The extra mask layers: as many images as sizes and positions, comma-joined, or undefined for none.
 export type BesideMask = { images: string; sizes: string; positions: string };
 
+const SOLID_MASK = "linear-gradient(#000, #000)"; // colour-allow: a mask layer's alpha only, never painted
+const RAMP_MASK = "linear-gradient(#000, transparent)"; // colour-allow: a mask ramp, alpha only
+
 const px = (value: number) => `${Math.round(value * 2) / 2}px`;
 
 /// The mask layers that keep the rows in sight beside `surfaces` (top to bottom, any order in),
 /// in a scroller `width` wide. Undefined when nothing is beside them.
 export function besideMask(surfaces: readonly StackSurface[], width: number, band?: DockBand): BesideMask | undefined {
-  const sorted = [...surfaces].filter((s) => s.right > s.left && s.bottom > s.top).sort((a, b) => a.top - b.top);
+  const sorted: StackSurface[] = [];
+  for (let i = 0; i < surfaces.length; i += 1) {
+    const s = surfaces[i]!;
+    if (s.right > s.left && s.bottom > s.top) sorted.push(s);
+  }
+  if (sorted.length === 0) return undefined;
+  if (sorted.length > 1) sorted.sort((a, b) => a.top - b.top);
   const images: string[] = [];
   const sizes: string[] = [];
   const positions: string[] = [];
@@ -48,21 +57,21 @@ export function besideMask(surfaces: readonly StackSurface[], width: number, ban
     sizes.push(`${px(w)} ${px(h)}`);
     positions.push(`${px(x)} ${px(y)}`);
   };
-  const solid = "linear-gradient(#000, #000)"; // colour-allow: a mask layer's alpha only, never painted
   // The frost arms: the rows run on under the card, where its own glass frosts them (the one stack
   // material, composerStates.css; no blur of their own), and past its bottom edge as the arm says.
   const underCard = (card: StackSurface, { arm, height }: DockBand) => {
     if (arm === "shipped") return;
-    add(solid, card.left, card.top, card.right - card.left, card.bottom - card.top);
+    add(SOLID_MASK, card.left, card.top, card.right - card.left, card.bottom - card.top);
     const ramp =
       arm === "frost-ramp"
         ? Math.min(DOCK_BAND_RAMP, height - card.bottom)
         : arm === "frost-through"
           ? height - card.bottom
           : 0;
-    add("linear-gradient(#000, transparent)", 0, card.bottom, width, ramp); // colour-allow: a mask ramp, alpha only
+    add(RAMP_MASK, 0, card.bottom, width, ramp);
   };
-  sorted.forEach((surface, at) => {
+  for (let at = 0; at < sorted.length; at += 1) {
+    const surface = sorted[at]!;
     const next = sorted[at + 1];
     const previous = sorted[at - 1];
     // A surface's gutters run down to the next surface's top: the next one (the card under the
@@ -74,17 +83,12 @@ export function besideMask(surfaces: readonly StackSurface[], width: number, ban
     const tucked = previous && previous.bottom > surface.top ? previous : undefined;
     const foot = tucked ? Math.min(tucked.bottom, end) : surface.top;
     if (tucked) {
-      add(solid, 0, surface.top, Math.min(surface.left, tucked.left), foot - surface.top);
-      add(
-        solid,
-        Math.max(surface.right, tucked.right),
-        surface.top,
-        width - Math.max(surface.right, tucked.right),
-        foot - surface.top,
-      );
+      add(SOLID_MASK, 0, surface.top, Math.min(surface.left, tucked.left), foot - surface.top);
+      const maxRight = Math.max(surface.right, tucked.right);
+      add(SOLID_MASK, maxRight, surface.top, width - maxRight, foot - surface.top);
     }
-    add(solid, 0, foot, surface.left, end - foot);
-    add(solid, surface.right, foot, width - surface.right, end - foot);
+    add(SOLID_MASK, 0, foot, surface.left, end - foot);
+    add(SOLID_MASK, surface.right, foot, width - surface.right, end - foot);
     const leftRoom = tucked ? Math.max(0, tucked.left - surface.left) : Infinity;
     const rightRoom = tucked ? Math.max(0, surface.right - tucked.right) : Infinity;
     const r = surface.radiusLeft;
@@ -109,7 +113,7 @@ export function besideMask(surfaces: readonly StackSurface[], width: number, ban
       );
     }
     if (surface.card && band) underCard(surface, band);
-  });
+  }
   if (!images.length) return undefined;
   return { images: images.join(", "), sizes: sizes.join(", "), positions: positions.join(", ") };
 }
@@ -141,15 +145,19 @@ export type StackBand = { top: number; bottom: number; holes: readonly BandHole[
 /// slices at each hole's top and bottom; each slice keeps the room between the holes it crosses.
 export function bandMask(band: StackBand, width: number): BesideMask | undefined {
   if (band.bottom - band.top <= 0.25 || width <= 0.25) return undefined;
-  const holes = band.holes
-    .map((hole) => ({
-      left: Math.max(0, hole.left),
-      right: Math.min(width, hole.right),
-      top: Math.max(band.top, hole.top),
-      bottom: Math.min(band.bottom, hole.bottom),
-      radius: hole.radius,
-    }))
-    .filter((hole) => hole.right - hole.left > 0.25 && hole.bottom - hole.top > 0.25);
+  const holes: BandHole[] = [];
+  const edges: number[] = [band.top, band.bottom];
+  for (let i = 0; i < band.holes.length; i += 1) {
+    const hole = band.holes[i]!;
+    const left = Math.max(0, hole.left);
+    const right = Math.min(width, hole.right);
+    const top = Math.max(band.top, hole.top);
+    const bottom = Math.min(band.bottom, hole.bottom);
+    if (right - left > 0.25 && bottom - top > 0.25) {
+      holes.push({ left, right, top, bottom, radius: hole.radius });
+      edges.push(top, bottom);
+    }
+  }
   const images: string[] = [];
   const sizes: string[] = [];
   const positions: string[] = [];
@@ -159,27 +167,37 @@ export function bandMask(band: StackBand, width: number): BesideMask | undefined
     sizes.push(`${px(w)} ${px(h)}`);
     positions.push(`${px(x)} ${px(y)}`);
   };
-  const solid = "linear-gradient(#000, #000)"; // colour-allow: a mask layer's alpha only, never painted
-  const edges = [...new Set([band.top, band.bottom, ...holes.flatMap((hole) => [hole.top, hole.bottom])])].sort(
-    (a, b) => a - b,
-  );
-  for (let at = 0; at + 1 < edges.length; at++) {
+  edges.sort((a, b) => a - b);
+  let uniqueCount = 1;
+  for (let i = 1; i < edges.length; i += 1) {
+    if (edges[i] !== edges[uniqueCount - 1]) {
+      edges[uniqueCount] = edges[i]!;
+      uniqueCount += 1;
+    }
+  }
+  const holesByLeft = holes.length > 1 ? holes.slice().sort((a, b) => a.left - b.left) : holes;
+  for (let at = 0; at + 1 < uniqueCount; at += 1) {
     const top = edges[at]!;
     const bottom = edges[at + 1]!;
-    const crossing = holes.filter((hole) => hole.top < bottom && hole.bottom > top).sort((a, b) => a.left - b.left);
     let x = 0;
-    for (const hole of crossing) {
-      add(solid, x, top, hole.left - x, bottom - top);
-      x = Math.max(x, hole.right);
+    for (let i = 0; i < holesByLeft.length; i += 1) {
+      const hole = holesByLeft[i]!;
+      if (hole.top >= bottom || hole.bottom <= top) continue;
+      add(SOLID_MASK, x, top, hole.left - x, bottom - top);
+      if (hole.right > x) x = hole.right;
     }
-    add(solid, x, top, width - x, bottom - top);
+    add(SOLID_MASK, x, top, width - x, bottom - top);
   }
   // The room outside each hole's four rounded corners.
-  for (const hole of holes) {
+  for (let i = 0; i < holes.length; i += 1) {
+    const hole = holes[i]!;
     const r = Math.min(hole.radius, (hole.right - hole.left) / 2, (hole.bottom - hole.top) / 2);
     if (r <= 0.5) continue;
+    const rp = px(r);
+    const inner = px(r - 0.5);
+    const outer = px(r + 0.5);
     const corner = (cx: number, cy: number) =>
-      `radial-gradient(circle ${px(r)} at ${px(cx)} ${px(cy)}, transparent ${px(r - 0.5)}, #000 ${px(r + 0.5)})`; // colour-allow: mask alpha only
+      `radial-gradient(circle ${rp} at ${px(cx)} ${px(cy)}, transparent ${inner}, #000 ${outer})`; // colour-allow: mask alpha only
     add(corner(r, r), hole.left, hole.top, r, r);
     add(corner(0, r), hole.right - r, hole.top, r, r);
     add(corner(r, 0), hole.left, hole.bottom - r, r, r);

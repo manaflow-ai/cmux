@@ -1,6 +1,7 @@
 import { isPersonSteerEvent } from "./personSteer";
 import { records, sessionUpdate, startsTurn, type EventRecord } from "./records";
 import { textFromContent } from "./toolItems";
+import { stripLeakedSystemMessage } from "../conversation/leakedSystemMessage";
 
 /// RFD 0199 step 4(b): the scroll rail's reply preview for a turn the prompt index did not carry one
 /// for (an older daemon, or a turn its reply head missed). One bounded page after the prompt's seq is
@@ -23,9 +24,10 @@ export const TURN_PREVIEW_RETRY_CAP_MS = 60_000;
 export const turnPreviewStats = { reads: 0 };
 
 /// Whether `event` opens the next rail prompt (turn opener or person-typed steer), ending the prior preview.
-function stopsReplyPreview(event: EventRecord, withdrawn: ReadonlySet<string>): boolean {
+function stopsReplyPreview(event: EventRecord, withdrawn: ReadonlySet<string> | undefined): boolean {
   if (startsTurn(event)) return true;
   if (
+    withdrawn !== undefined &&
     event.dir === "mux" &&
     event.kind === "user_message" &&
     event.msg?.steer === true &&
@@ -40,16 +42,36 @@ function stopsReplyPreview(event: EventRecord, withdrawn: ReadonlySet<string>): 
 /// chunks, joined up to TURN_PREVIEW_CHARS, stopping at the next turn or non-withdrawn person steer.
 /// "" when the page holds no reply.
 export function replyFromPage(page: readonly EventRecord[], promptSeq: number): string {
-  const withdrawn = new Set<string>();
-  for (const event of page) {
-    if (event.dir === "mux" && event.kind === "steer_withdrawn") {
+  const len = page.length;
+  if (len === 0) return "";
+  let withdrawn: Set<string> | undefined;
+  let sorted = true;
+  let hasChunk = false;
+  let prevSeq = page[0]!.seq;
+  for (let i = 0; i < len; i += 1) {
+    const event = page[i]!;
+    if (i > 0) {
+      if (event.seq < prevSeq) sorted = false;
+      prevSeq = event.seq;
+    }
+    const kind = event.kind;
+    if (kind === "agent_message_chunk") {
+      if (event.seq > promptSeq) hasChunk = true;
+    } else if (kind === "steer_withdrawn" && event.dir === "mux") {
       const pid = typeof event.msg?.promptId === "string" ? event.msg.promptId : "";
-      if (pid) withdrawn.add(pid);
+      if (pid) {
+        if (withdrawn === undefined) withdrawn = new Set();
+        withdrawn.add(pid);
+      }
     }
   }
+  if (!hasChunk) return "";
+  const ordered = sorted ? page : [...page].sort((a, b) => a.seq - b.seq);
   let messageId: string | undefined;
   let text = "";
-  for (const event of [...page].sort((a, b) => a.seq - b.seq)) {
+  const textLimit = TURN_PREVIEW_CHARS + 200;
+  for (let i = 0; i < len; i += 1) {
+    const event = ordered[i]!;
     if (event.seq <= promptSeq) continue;
     if (stopsReplyPreview(event, withdrawn)) break;
     if (event.kind !== "agent_message_chunk") continue;
@@ -59,9 +81,10 @@ export function replyFromPage(page: readonly EventRecord[], promptSeq: number): 
     if (messageId === undefined) messageId = id;
     else if (id !== undefined && id !== messageId) break;
     text += textFromContent(update.content);
-    if (text.length >= TURN_PREVIEW_CHARS) break;
+    if (text.length >= textLimit) break;
   }
-  return text.slice(0, TURN_PREVIEW_CHARS);
+  if (text.length === 0) return "";
+  return stripLeakedSystemMessage(text).slice(0, TURN_PREVIEW_CHARS);
 }
 
 /// The `_acpmux/events` params for one turn's preview page.
@@ -86,6 +109,7 @@ export class TurnPreviews {
   private readonly kept = new Map<number, string>();
   private readonly inFlight = new Map<number, Promise<string | undefined>>();
   private readonly failed = new Map<number, Failure>();
+  private newestKey: number | undefined;
 
   constructor(
     private readonly read: (seq: number) => Promise<string | undefined>,
@@ -101,8 +125,11 @@ export class TurnPreviews {
   get(seq: number): string | undefined {
     const text = this.kept.get(seq);
     if (text === undefined) return undefined;
-    this.kept.delete(seq);
-    this.kept.set(seq, text);
+    if (seq !== this.newestKey && this.kept.size > 1) {
+      this.kept.delete(seq);
+      this.kept.set(seq, text);
+      this.newestKey = seq;
+    }
     return text;
   }
 
@@ -133,9 +160,14 @@ export class TurnPreviews {
   }
 
   private keep(seq: number, text: string) {
-    this.kept.delete(seq);
+    if (this.kept.has(seq)) this.kept.delete(seq);
     this.kept.set(seq, text);
-    while (this.kept.size > this.cap) this.kept.delete(this.kept.keys().next().value!);
+    this.newestKey = seq;
+    while (this.kept.size > this.cap) {
+      const oldest = this.kept.keys().next().value!;
+      this.kept.delete(oldest);
+      if (oldest === this.newestKey) this.newestKey = undefined;
+    }
   }
 
   private fail(seq: number): undefined {

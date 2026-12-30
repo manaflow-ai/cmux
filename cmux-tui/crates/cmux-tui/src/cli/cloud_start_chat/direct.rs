@@ -33,11 +33,11 @@
 //! on `CMUX_CLOUD_API_URL`. The credential goes only in request headers and is redacted from every
 //! answer; nothing is kept. Revoking the session ends the route.
 
-use std::collections::HashMap;
-use std::time::{Duration, Instant};
-
+use crate::block_on::BlockOnErased as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use super::{GUEST_PRELUDE, GlobalArgs, Ran, Runner, link_wait};
 
@@ -729,7 +729,7 @@ impl Api {
     ) -> Result<O::Result, Value> {
         // A same-key retry of an answer lost on the way never makes a second machine.
         for attempt in 0..3 {
-            let answer = self.runtime.block_on(cmux_cloud_client::ops::call::<O>(
+            let answer = self.runtime.block_on_erased(cmux_cloud_client::ops::call::<O>(
                 &self.http,
                 &self.base,
                 params.clone(),
@@ -839,7 +839,7 @@ impl Cloud for Api {
         let direct = self.route_only.iter().any(|id| id == machine);
         let stale = self.sessions.get(machine).is_none_or(|(_, at)| at.elapsed() > SESSION_REUSE);
         if !direct && stale {
-            match self.runtime.block_on(mint_session(
+            match self.runtime.block_on_erased(mint_session(
                 &self.exec_client,
                 &self.scope,
                 &self.credential,
@@ -862,15 +862,15 @@ impl Cloud for Api {
         let route_only = self.route_only.iter().any(|id| id == machine);
         let session = self.sessions.get(machine).map(|(s, _)| s).filter(|_| !route_only);
         let answer = match session {
-            Some(session) => self.runtime.block_on(super::super::cloud_client_session::exec(
+            Some(s) => self.runtime.block_on_erased(super::super::cloud_client_session::exec(
                 &self.exec_client,
-                session,
+                s,
                 command,
                 timeout_ms,
             )),
             _ => self
                 .runtime
-                .block_on(super::super::cloud_client_session::exec_route(
+                .block_on_erased(super::super::cloud_client_session::exec_route(
                     &self.exec_client,
                     &self.scope,
                     &self.credential,

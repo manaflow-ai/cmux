@@ -1,5 +1,6 @@
 //! Stdio and WebSocket framing for the cloud watch commands.
 
+use crate::block_on::BlockOnErased as _;
 use std::io::{Read as _, Write as _};
 use std::time::Duration;
 
@@ -61,7 +62,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
             return Some(1);
         }
     };
-    let last = runtime.block_on(async {
+    let last = runtime.block_on_erased(async {
         match kind {
             Kind::PairInvite => cloud_pair_invite_watch::watch(&input, &mut emit).await,
             Kind::Wire => cloud_wire_watch::watch(&input, &mut emit).await,

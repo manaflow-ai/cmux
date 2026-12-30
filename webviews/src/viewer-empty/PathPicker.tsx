@@ -16,7 +16,7 @@
 //     Backspace on an empty query goes up; Return chooses (a folder in folder mode; a file, or
 //     enters a folder, in the file modes); the breadcrumb navigates.
 // The widget (roles, keys, highlight, announcements) is ui/DrillList; this file is the model glue.
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { Strings } from "../pages/shared/i18n";
 import { PrefetchCache } from "../protocol/intents/prefetch";
 import { Breadcrumbs } from "../ui/Breadcrumbs";
@@ -73,7 +73,18 @@ type Row =
   | { kind: "dir" | "file"; name: string; path: string; row: "recent" }
   | { kind: "dir"; name: string; path: string; row: "go" };
 
+const EMPTY_RECENTS: readonly string[] = [];
+const EMPTY_ROWS: Row[] = [];
 const rowKey = (row: Row) => `${row.row}:${row.path}`;
+function toEntries(rows: readonly PickerRow[], limit: number): Row[] {
+  const count = Math.min(rows.length, limit);
+  if (count === 0) return EMPTY_ROWS;
+  const out: Row[] = [];
+  for (let i = 0; i < count; i += 1) {
+    out.push({ ...rows[i]!, row: "entry" });
+  }
+  return out;
+}
 
 const PLACE_ICONS: Record<PickerPlaceKind, EmptyIconName> = {
   workspace: "repo",
@@ -90,7 +101,7 @@ export function PathPicker({
   list,
   locations: listLocations,
   strings,
-  recents = [],
+  recents = EMPTY_RECENTS,
   start = null,
   onChoose,
   onCancel,
@@ -111,7 +122,7 @@ export function PathPicker({
   const started = useRef(false);
   // Whether the shown listing includes hidden entries (a "." query asked for them).
   const listedHidden = useRef(false);
-  const recentSet = recentPathSet(recents, mode);
+  const recentSet = useMemo(() => recentPathSet(recents, mode), [recents, mode]);
   const home = listing?.home ?? null;
 
   // Zero-latency navigation (plans/cmux-next/zero-latency.md, rules a and f): listings are
@@ -171,65 +182,102 @@ export function PathPicker({
     );
   };
 
-  const placeName = (place: PickerPlace) =>
-    ({
-      home: t(E.pickerHome),
-      desktop: t(E.pickerDesktop),
-      documents: t(E.pickerDocuments),
-      downloads: t(E.pickerDownloads),
-      iCloudDrive: t(E.pickerICloudDrive),
-      workspace: baseName(place.path),
-      pinned: baseName(place.path),
-    })[place.kind];
+  const placeName = (place: PickerPlace) => {
+    switch (place.kind) {
+      case "home":
+        return t(E.pickerHome);
+      case "desktop":
+        return t(E.pickerDesktop);
+      case "documents":
+        return t(E.pickerDocuments);
+      case "downloads":
+        return t(E.pickerDownloads);
+      case "iCloudDrive":
+        return t(E.pickerICloudDrive);
+      case "workspace":
+      case "pinned":
+        return baseName(place.path);
+    }
+  };
 
   const path = pathQuery(query, home);
   const filter = path ? path.rest : query;
-  const levelRows = listing ? pickerRows(listing.entries, filter.startsWith(".") ? "." : "", mode, recentSet) : [];
-  const asEntry = (row: PickerRow): Row => ({ ...row, row: "entry" });
 
   // The rows of the view: the Recent page, path mode, or the level with Locations at the start.
   let sections: DrillSection<Row>[];
+  let unshown = 0;
   if (recentView) {
-    const items: Row[] = recents
-      .filter((item) => mode === "folder" || mode === "anyFile" || isMarkdownName(item))
-      .map((item) => ({ kind: mode === "folder" ? "dir" : "file", name: baseName(item), path: item, row: "recent" }));
+    const items: Row[] = [];
+    const kind = mode === "folder" ? "dir" : "file";
+    const allowAll = mode === "folder" || mode === "anyFile";
+    for (let i = 0; i < recents.length; i += 1) {
+      const item = recents[i]!;
+      if (allowAll || isMarkdownName(item)) {
+        items.push({ kind, name: baseName(item), path: item, row: "recent" });
+      }
+    }
     sections = [{ id: "recent", items: fuzzyFilter(items, query, (row) => row.name) }];
   } else if (path) {
+    const levelRows = listing ? pickerRows(listing.entries, path.rest.startsWith(".") ? "." : "", mode, recentSet) : [];
     const go: Row[] =
       path.rest === ""
         ? [{ kind: "dir", name: strings.format(E.pickerGoTo, path.typed), path: path.dir, row: "go" }]
-        : [];
+        : EMPTY_ROWS;
     sections = [
       { id: "go", items: go },
-      { id: "level", items: pathCompletions(levelRows, path.rest).slice(0, PICKER_ROW_LIMIT).map(asEntry) },
+      { id: "level", items: toEntries(pathCompletions(levelRows, path.rest), PICKER_ROW_LIMIT) },
     ];
   } else {
     const atStart = query === "" && listing !== null && listing.path === startPath;
-    const placeRows: Row[] = atStart
-      ? [
-          ...(recents.length
-            ? [{ kind: "dir" as const, name: t(E.pickerRecent), path: "recent:", row: "recents" as const }]
-            : []),
-          ...(places ?? standardPlaces(home)).map((place) => ({
-            kind: "dir" as const,
-            name: placeName(place),
-            path: place.path,
-            row: "place" as const,
-            place: place.kind,
-          })),
-        ]
-      : [];
+    let placeRows: Row[] = EMPTY_ROWS;
+    if (atStart) {
+      placeRows = [];
+      if (recents.length) {
+        placeRows.push({ kind: "dir", name: t(E.pickerRecent), path: "recent:", row: "recents" });
+      }
+      const sourcePlaces = places ?? standardPlaces(home);
+      for (let i = 0; i < sourcePlaces.length; i += 1) {
+        const place = sourcePlaces[i]!;
+        placeRows.push({
+          kind: "dir",
+          name: placeName(place),
+          path: place.path,
+          row: "place",
+          place: place.kind,
+        });
+      }
+    }
     const filtered = listing ? pickerRows(listing.entries, query, mode, recentSet) : [];
+    const levelItems = toEntries(filtered, PICKER_ROW_LIMIT);
+    unshown = listing ? filtered.length - levelItems.length : 0;
     sections = [
       { id: "locations", label: t(E.pickerLocations), items: placeRows },
-      { id: "level", items: filtered.slice(0, PICKER_ROW_LIMIT).map(asEntry) },
+      { id: "level", items: levelItems },
     ];
   }
-  const level = sections.at(-1)!.items;
-  const all = sections.flatMap((section) => section.items);
-  const unshown =
-    !recentView && !path && listing ? pickerRows(listing.entries, query, mode, recentSet).length - level.length : 0;
-  const found = all.findIndex((row) => rowKey(row) === highlightKey);
+  const level = sections[sections.length - 1]!.items;
+  let all: readonly Row[];
+  if (sections.length === 1) {
+    all = sections[0]!.items;
+  } else if (sections.length === 2 && sections[0]!.items.length === 0) {
+    all = sections[1]!.items;
+  } else {
+    const combined: Row[] = [];
+    for (let i = 0; i < sections.length; i += 1) {
+      const items = sections[i]!.items;
+      for (let j = 0; j < items.length; j += 1) combined.push(items[j]!);
+    }
+    all = combined;
+  }
+  let found = -1;
+  if (highlightKey !== null) {
+    for (let i = 0; i < all.length; i += 1) {
+      if (rowKey(all[i]!) === highlightKey) {
+        found = i;
+        break;
+      }
+    }
+  }
   // Default: the first row of the level (or "Go to"); none in an empty level (Enter then chooses
   // the folder in folder mode).
   const highlight =

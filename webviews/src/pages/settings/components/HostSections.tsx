@@ -3,7 +3,8 @@
 // profile editor, whose every edit runs a `browserProfile.*` catalog action (the palette's path).
 import { Input } from "../../../ui/Input";
 import { Button } from "../../../ui/Button";
-import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
+import { useRevealWhenVisible } from "./useRevealWhenVisible";
 import { useStableHandlers } from "../../../agent-session/acpmux/stableHandlers";
 import { useKeptItems } from "../keptItems";
 import { deepEqual, useRowState, useSettingsSelector, useStore } from "../context";
@@ -20,6 +21,7 @@ import type {
 import { rowsByKey } from "../schema";
 import { t, text } from "../strings";
 import { graphemePrefix } from "../../../ui/initials";
+import { formatDate } from "../../../ui/intl";
 import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
 import { MACHINE_COLORS_KEY, SPACE_ROWS, useSeveralSpaces } from "../cardRows";
 
@@ -177,15 +179,17 @@ export function MachinesSection({ title, reveal = false }: { title: string; reve
   // Each change writes the whole map, keeping every other machine's pick (every spelling of this one goes).
   const { onPick } = useStableHandlers({
     onPick: (key: string, color: string | null) => {
-      const rest = Object.fromEntries(Object.entries(picks).filter(([name]) => name.trim().toLowerCase() !== key));
-      void store.set(MACHINE_COLORS_KEY, color === null ? rest : { ...rest, [key]: color });
+      const next: Record<string, string> = {};
+      for (const name in picks) {
+        if (Object.hasOwn(picks, name) && name.trim().toLowerCase() !== key) setOwnString(next, name, picks[name]!);
+      }
+      if (color !== null) setOwnString(next, key, color);
+      void store.set(MACHINE_COLORS_KEY, next);
     },
   });
   const card = useRef<HTMLElement>(null);
   const drawn = host !== null;
-  useLayoutEffect(() => {
-    if (drawn && reveal) card.current?.scrollIntoView?.({ block: "start" });
-  }, [drawn, reveal]);
+  useRevealWhenVisible(card, drawn && reveal);
   // The card arrives with the host's lists: after a blank first paint it fades in (shared/loadFade.ts).
   const fade = useLoadFade(Boolean(host));
   if (!host) return null;
@@ -392,22 +396,23 @@ function activityKeys(activity: DevicesHostState["activity"]): string[] {
 }
 
 /** One activity line. Its props are strings, so a host change or a device row's gesture skips it. */
-const ActivityRow = memo(function ActivityRow({
-  time,
-  what,
-  subject,
-}: {
-  time: string;
-  what: string;
-  subject: string;
-}) {
+const ActivityRow = memo(function ActivityRow(p: { time: string; what: string; subject: string }) {
   return (
     <div className="row">
       <div className="row-label">
         <div className="row-title">
-          {what} {subject}
+          {p.what} {p.subject}
         </div>
-        <div className="row-help">{new Date(time).toLocaleString()}</div>
+        <div className="row-help">
+          {formatDate(new Date(p.time).getTime(), undefined, {
+            year: "numeric",
+            month: "numeric",
+            day: "numeric",
+            hour: "numeric",
+            minute: "2-digit",
+            second: "2-digit",
+          })}
+        </div>
       </div>
     </div>
   );
@@ -528,11 +533,22 @@ function hourText(h: number): string {
 
 export { MACHINE_COLORS_KEY, SPACE_ROWS, useSeveralSpaces };
 
+function setOwnString(target: Record<string, string>, key: string, value: string): void {
+  if (key === "__proto__") {
+    Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true });
+  } else {
+    target[key] = value;
+  }
+}
+
 function stringMap(value: unknown): Record<string, string> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
-  return Object.fromEntries(
-    Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
-  );
+  const record = value as Record<string, unknown>;
+  const out: Record<string, string> = {};
+  for (const key in record) {
+    if (Object.hasOwn(record, key) && typeof record[key] === "string") setOwnString(out, key, record[key]);
+  }
+  return out;
 }
 
 /**

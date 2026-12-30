@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextCompat
+import CmuxNextTestSupport
 import Darwin
 import Testing
 @testable import CmuxNextAgentPane
@@ -75,7 +76,7 @@ struct EventSourceProcessesTests {
     /// A mouse move posted by `pid`.
     static func move(pid: pid_t) throws -> NSEvent {
         let cgEvent = try #require(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
-                                           mouseCursorPosition: .zero, mouseButton: .left))
+                                           mouseCursorPosition: .zero, mouseButton: .left)?.withoutHeldKeys())
         cgEvent.setIntegerValueField(.eventSourceUnixProcessID, value: Int64(pid))
         return try #require(NSEvent(cgEvent: cgEvent))
     }
@@ -84,7 +85,7 @@ struct EventSourceProcessesTests {
     /// can hang inside SkyLight on a headless Mac. The fields are what the checks read.
     static func event(pid: pid_t, state: CGEventSourceStateID = .hidSystemState) throws -> NSEvent {
         let cgEvent = try #require(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown,
-                                           mouseCursorPosition: .zero, mouseButton: .left))
+                                           mouseCursorPosition: .zero, mouseButton: .left)?.withoutHeldKeys())
         cgEvent.setIntegerValueField(.eventSourceUnixProcessID, value: Int64(pid))
         cgEvent.setIntegerValueField(.eventSourceStateID, value: Int64(state.rawValue))
         return try #require(NSEvent(cgEvent: cgEvent))

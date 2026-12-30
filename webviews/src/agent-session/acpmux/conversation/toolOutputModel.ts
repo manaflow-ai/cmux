@@ -1,4 +1,42 @@
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
+
+class RevealFlagHolder {
+  reveal: number;
+  value: boolean;
+
+  constructor(reveal: number, value: boolean) {
+    this.reveal = reveal;
+    this.value = value;
+  }
+
+  commit(reveal: number, value: boolean): void {
+    this.reveal = reveal;
+    this.value = value;
+  }
+
+  set(next: boolean | ((previous: boolean) => boolean)): boolean {
+    const resolved = typeof next === "function" ? next(this.value) : next;
+    if (resolved === this.value) return false;
+    this.value = resolved;
+    return true;
+  }
+}
+
+/// A boolean disclosure flag that snaps to `onReveal` synchronously on Pass 1 whenever `reveal`
+/// changes to a positive Find-in-Chat count, while remaining user-toggleable with zero
+/// render-phase `setState` retries.
+export function useRevealFlag(reveal: number, onReveal: boolean, initial: boolean) {
+  const [holder] = useState(() => new RevealFlagHolder(reveal, initial));
+  const [, setVersion] = useState(0);
+  const value = reveal !== holder.reveal && reveal > 0 ? onReveal : holder.value;
+  useLayoutEffect(() => {
+    holder.commit(reveal, value);
+  }, [holder, reveal, value]);
+  const setValue = (next: boolean | ((previous: boolean) => boolean)) => {
+    if (holder.set(next)) setVersion((version) => version + 1);
+  };
+  return [value, setValue] as const;
+}
 
 /// Terminal control codes: CSI sequences (colours, `\x1b[?25l`, `\x1b[2~`, `\x1b[0 q`), OSC
 /// strings such as hyperlinks (`\x1b]8;;URL\x07text\x1b]8;;\x07`), charset picks (`tput sgr0`
@@ -32,12 +70,7 @@ export function outputTail(text: string): string | undefined {
 /// once the reader asks. Each new `reveal` (Find in Chat revealed the call, and a match may be in
 /// the head) shows all of it too; the reader can still close it up.
 export function useOutput(output: string | undefined, reveal = 0) {
-  const [all, setAll] = useState(reveal > 0);
-  const [revealed, setRevealed] = useState(reveal);
-  if (reveal !== revealed) {
-    setRevealed(reveal);
-    if (reveal > 0) setAll(true);
-  }
+  const [all, setAll] = useRevealFlag(reveal, true, reveal > 0);
   const [text, tail] = useMemo(() => {
     const text = output === undefined ? undefined : stripAnsi(output);
     return [text, text === undefined ? undefined : outputTail(text)] as const;

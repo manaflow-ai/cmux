@@ -3,11 +3,10 @@
 //! measures (the toolbar's height, the card's fitting size) and runs the effects. See `ui/mod.rs`.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
-use super::{Answer, answer, args};
+use super::{Answer, RawArgs, answer, args};
 
-pub(crate) fn handle(name: &str, raw: &Value) -> Answer {
+pub(crate) fn handle_raw(name: &str, raw: RawArgs<'_>) -> Answer {
     Some(match name {
         "takesInput" => args::<InputArgs>(raw).and_then(|a| answer(&takes_input(&a))),
         "toolbarFrame" => args::<ToolbarArgs>(raw).and_then(|a| answer(&toolbar_frame(&a))),
@@ -266,6 +265,14 @@ fn close(a: &CloseArgs) -> &'static str {
         Some(phase) if phase != "idle" => "hub",
         _ => "session",
     }
+}
+
+#[cfg(test)]
+use serde_json::Value;
+
+#[cfg(test)]
+pub(crate) fn handle(name: &str, raw: &Value) -> Option<Result<Value, String>> {
+    super::handle_value(handle_raw(name, RawArgs::Value(raw)))
 }
 
 #[cfg(test)]

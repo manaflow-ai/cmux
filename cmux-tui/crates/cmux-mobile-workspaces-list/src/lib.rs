@@ -29,6 +29,7 @@ pub mod order;
 pub mod personal_follow;
 pub mod plan;
 pub mod store;
+mod store_plan;
 pub mod value;
 
 pub use store::WorkspacesList;

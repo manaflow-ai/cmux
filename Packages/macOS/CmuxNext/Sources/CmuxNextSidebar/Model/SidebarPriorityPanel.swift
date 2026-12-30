@@ -224,10 +224,26 @@ public nonisolated struct SidebarPriorityFilterBar: Hashable, Sendable {
 
     /// The bar over `all` (every row) with `selected` picked.
     public init(selected: SidebarPriorityFilter, all: [SidebarPriorityEntry]) {
-        var counts: [SidebarPriorityFilter: Int] = [:]
-        for filter in SidebarPriorityFilter.allCases { counts[filter] = all.count(where: filter.includes) }
-        self.init(selected: selected, counts: counts, attention: all.count(where: \.needsAttention),
-                  markable: all.count(where: \.canMarkRead))
+        var waiting = 0, unread = 0, running = 0, attention = 0, markable = 0
+        for entry in all {
+            switch entry.state {
+            case .needsYou:
+                waiting += 1
+                attention += 1
+            case .done, .failed, .lost:
+                unread += 1
+                attention += 1
+                markable += 1
+            case .ciFailing:
+                attention += 1
+            case .working:
+                running += 1
+            case .idle:
+                break
+            }
+        }
+        let counts: [SidebarPriorityFilter: Int] = [.all: all.count, .waiting: waiting, .unread: unread, .running: running]
+        self.init(selected: selected, counts: counts, attention: attention, markable: markable)
     }
 
     public func count(_ filter: SidebarPriorityFilter) -> Int { counts[filter] ?? 0 }

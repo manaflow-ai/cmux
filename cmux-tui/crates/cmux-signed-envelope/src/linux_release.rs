@@ -14,10 +14,10 @@
 //! Cloud machine channel, so a payload cannot send a reader to another host or another build.
 //! A per-commit file is reached only by its commit, so it has no expiry to enforce.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use base64::Engine as _;
 use serde::Deserialize;
 
 use crate::Key;
@@ -46,8 +46,7 @@ pub const KEYS: &[(&str, &str)] =
 pub fn trusted_keys() -> Vec<Key> {
     KEYS.iter()
         .filter_map(|(id, b64)| {
-            let raw = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
-            let raw: [u8; 32] = raw.try_into().ok()?;
+            let raw = crate::decode_ed25519_key(b64).ok()?;
             Some(((*id).to_owned(), raw))
         })
         .collect()
@@ -72,9 +71,10 @@ pub struct File {
 }
 
 #[derive(Deserialize)]
-struct Payload {
+struct Payload<'a> {
     schema: u64,
-    purpose: String,
+    #[serde(borrow)]
+    purpose: Cow<'a, str>,
     commit: String,
     #[serde(default)]
     tree_key: Option<String>,
@@ -115,7 +115,7 @@ pub fn verify_at(
         return Err(format!("the release file is {} bytes, over the limit", body.len()));
     }
     let payload = crate::open_with_partners_and_ratchet(body, keys, &[], ratchet_path)?;
-    let payload: Payload = serde_json::from_slice(&payload)
+    let payload: Payload<'_> = serde_json::from_slice(&payload)
         .map_err(|e| format!("the release payload does not parse: {e}"))?;
     if payload.schema != PAYLOAD_SCHEMA {
         return Err(format!("unknown release payload schema {}", payload.schema));
@@ -168,9 +168,14 @@ impl Release {
         let file = self.targets.get(target).and_then(|files| files.get(name)).ok_or_else(|| {
             format!("the release of {} lists no {name} for {target}", self.commit)
         })?;
-        let url = format!("{}{name}-{target}", self.prefix);
-        if file.url != url {
-            return Err(format!("{name}-{target}: the url is not {url}"));
+        let url_ok = file
+            .url
+            .strip_prefix(self.prefix.as_str())
+            .and_then(|rest| rest.strip_prefix(name))
+            .and_then(|rest| rest.strip_prefix('-'))
+            == Some(target);
+        if !url_ok {
+            return Err(format!("{name}-{target}: the url is not {}{name}-{target}", self.prefix));
         }
         if !lower_hex(&file.sha256, 64) {
             return Err(format!("{name}-{target}: the sha256 is not a sha256"));

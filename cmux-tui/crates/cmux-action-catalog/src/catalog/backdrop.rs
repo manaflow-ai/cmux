@@ -106,4 +106,4 @@ pub static ACTIONS: &[Action] = &[
 /// Recent Backgrounds…'s pick: one of appearance.backgroundRecents (the app's `backgroundRecents`
 /// suggestions).
 #[rustfmt::skip]
-const RECENT_BACKGROUND: Argument = Argument { name: "background", title: t("ActionCatalog", "argument.recentBackground", "Background"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "backgroundRecents", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+const RECENT_BACKGROUND: Argument = Argument { name: "background", title: t("ActionCatalog", "argument.recentBackground", "Background"), kind: ArgKind::String, required: true, suggestions: Some(&Suggestions { source: "backgroundRecents", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };

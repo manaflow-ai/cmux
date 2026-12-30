@@ -20,6 +20,8 @@ import subprocess
 import unittest
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 FILES = (
     ".github/workflows/cmux-tui-build-package.yml",
@@ -79,6 +81,54 @@ class R2CargoKeyCargoHome(unittest.TestCase):
         self.assertIsNotNone(match)
         self.assertIn("$cargo_home", match.group(1))
         self.assertNotIn("$workspace", match.group(1))
+
+
+DEV_BUILD = re.compile(r"\bcargo (?:build|test|run|check|clippy)\b(?![^\n]*--release)")
+
+
+def incremental_builds(workflows: dict[str, dict]) -> list[str]:
+    """Jobs that restore a cargo-build-r2 save and build in a debug profile with incremental files on. The save drops
+    every crate of ours, and cargo makes incremental files for those only: nobody reads them again, and the headless
+    build wrote 6 GiB of them in each run (2026-12-26)."""
+    found = []
+    for name, doc in workflows.items():
+        for job_id, job in (doc.get("jobs") or {}).items():
+            steps = job.get("steps") or []
+            if not any(step.get("uses") == "./.github/actions/cargo-build-r2" for step in steps):
+                continue
+            above = {**(doc.get("env") or {}), **(job.get("env") or {})}
+            if any(
+                DEV_BUILD.search(str(step.get("run", "")))
+                and str({**above, **(step.get("env") or {})}.get("CARGO_INCREMENTAL")) != "0"
+                for step in steps
+            ):
+                found.append(f"{name}: {job_id}")
+    return found
+
+
+class StrippedSavesBuildWithoutIncremental(unittest.TestCase):
+    def test_no_job_writes_incremental_files_nobody_reads(self) -> None:
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        workflows = {
+            path.name: yaml.load(text, Loader=loader)
+            for path in sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+            if "cargo-build-r2" in (text := path.read_text(encoding="utf-8"))
+        }
+        self.assertGreaterEqual(len(workflows), 3, "no workflow uses cargo-build-r2; did the action move?")
+        self.assertEqual(incremental_builds(workflows), [], 'set CARGO_INCREMENTAL: "0" in the job\'s env')
+
+    def test_the_switch_counts_at_every_level(self) -> None:
+        def job(command: str, **env: str) -> dict:
+            return {"steps": [{"uses": "./.github/actions/cargo-build-r2"}, {"run": command, "env": env}]}
+
+        off = {"CARGO_INCREMENTAL": "0"}
+        bare = job("cargo test --locked")
+        self.assertEqual(incremental_builds({"a.yml": {"jobs": {"x": bare}}}), ["a.yml: x"])
+        self.assertEqual(incremental_builds({"a.yml": {"env": off, "jobs": {"x": bare}}}), [])
+        self.assertEqual(incremental_builds({"a.yml": {"jobs": {"x": {**bare, "env": off}}}}), [])
+        self.assertEqual(incremental_builds({"a.yml": {"jobs": {"x": job("cargo test", CARGO_INCREMENTAL="0")}}}), [])
+        self.assertEqual(incremental_builds({"a.yml": {"jobs": {"x": job("cargo build --release")}}}), [])
+        self.assertEqual(incremental_builds({"a.yml": {"jobs": {"x": {"steps": [{"run": "cargo test"}]}}}}), [])
 
 
 if __name__ == "__main__":

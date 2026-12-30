@@ -30,26 +30,63 @@ def base_name(name: str) -> str:
     return name[3:] if name.startswith("cu_") else name
 
 
+_JPEG_SOF_MARKERS = frozenset({0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF})
+
+
+def _jpeg_size(head: bytes) -> tuple[int | None, int | None]:
+    i = 2
+    n = len(head)
+    while i + 9 < n:
+        if head[i] != 0xFF:
+            i += 1
+            continue
+        marker = head[i + 1]
+        if marker in _JPEG_SOF_MARKERS:
+            h, w = struct.unpack(">HH", head[i + 5:i + 9])
+            return w, h
+        seg = struct.unpack(">H", head[i + 2:i + 4])[0]
+        i += 2 + seg
+    return None, None
+
+
+def _b64_prefix(b64: str, limit: int) -> bytes | None:
+    chunk = b64[:limit]
+    pad = (-len(chunk)) & 3
+    if pad:
+        chunk += "=" * pad
+    try:
+        return base64.b64decode(chunk, validate=False)
+    except (ValueError, TypeError):
+        return None
+
+
 def image_size(b64: str) -> tuple[int | None, int | None]:
     """Pixel width and height from a PNG or JPEG header (first few KB only)."""
-    try:
-        head = base64.b64decode(b64[:65536] + "=" * (-len(b64[:65536]) % 4), validate=False)
-    except (ValueError, TypeError):
+    if b64.startswith("iVBORw0KGgo"):
+        head = _b64_prefix(b64, 32)
+        if head is not None and head[:8] == b"\x89PNG\r\n\x1a\n" and len(head) >= 24:
+            return struct.unpack(">II", head[16:24])
+    elif b64.startswith("UklGR"):
+        head = _b64_prefix(b64, 44)
+        if head is not None and head[:4] == b"RIFF" and head[8:12] == b"WEBP" and head[12:16] == b"VP8X" and len(head) >= 30:
+            w = 1 + int.from_bytes(head[24:27], "little")
+            h = 1 + int.from_bytes(head[27:30], "little")
+            return w, h
+    elif b64.startswith("/9j/"):
+        head = _b64_prefix(b64, 6000)
+        if head is not None and head[:2] == b"\xff\xd8":
+            w, h = _jpeg_size(head)
+            if w is not None:
+                return w, h
+            if len(b64) <= 6000:
+                return None, None
+    head = _b64_prefix(b64, 65536)
+    if head is None:
         return None, None
     if head[:8] == b"\x89PNG\r\n\x1a\n" and len(head) >= 24:
         return struct.unpack(">II", head[16:24])
     if head[:2] == b"\xff\xd8":
-        i = 2
-        while i + 9 < len(head):
-            if head[i] != 0xFF:
-                i += 1
-                continue
-            marker = head[i + 1]
-            if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
-                h, w = struct.unpack(">HH", head[i + 5:i + 9])
-                return w, h
-            seg = struct.unpack(">H", head[i + 2:i + 4])[0]
-            i += 2 + seg
+        return _jpeg_size(head)
     if head[:4] == b"RIFF" and head[8:12] == b"WEBP" and head[12:16] == b"VP8X" and len(head) >= 30:
         w = 1 + int.from_bytes(head[24:27], "little")
         h = 1 + int.from_bytes(head[27:30], "little")
@@ -96,7 +133,7 @@ def describe_images(blocks: list) -> list[dict]:
 
 def strip_images(line: str) -> str:
     """Replace typed image data with its encoded length and known dimensions."""
-    if '"data"' not in line:
+    if '"data"' not in line or '"image"' not in line:
         return line
     try:
         ev = json.loads(line)

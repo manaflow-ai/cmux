@@ -217,6 +217,26 @@ class AgentPreflightDifferentialTests(unittest.TestCase):
         )
         self.assertEqual(good["verdict"], "PASS")
 
+    def test_a_workflow_past_nine_tenths_of_its_budget_may_only_shrink(self) -> None:
+        def text(size: int) -> str:
+            head = "name: a\non: push\njobs: {}\n"
+            return head + "#" * (size - len(head) - 1) + "\n"
+
+        path, near = ".github/workflows/a.yml", ap.WORKFLOW_SIZE_BUDGET * 9 // 10
+        for before, after, refused in ((near + 100, near + 101, True), (near + 100, near + 99, False),
+                                       (near - 100, near, False), (near - 100, near + 1, True)):
+            with self.subTest(before=before, after=after):
+                result = self._run_case({path: text(before)}, {path: text(after)})
+                found = [d for d in result["diagnostics"] if d["check"] == "workflow-size"]
+                self.assertEqual([d["file"] for d in found], [path] if refused else [])
+                if refused:
+                    self.assertIn(f"grew from {before:,} to {after:,} bytes", found[0]["message"])
+
+    def test_the_workflow_size_budget_is_the_landing_checks(self) -> None:
+        guard = (ROOT / "tests/test_ci_workflow_file_size.py").read_text(encoding="utf-8")
+        number = {name: int(value.replace("_", "")) for name, value in re.findall(r"^(LIMIT|MARGIN) = ([\d_]+)$", guard, re.M)}
+        self.assertEqual(ap.WORKFLOW_SIZE_BUDGET, number["LIMIT"] - number["MARGIN"])
+
     def test_differential_cargo_toml_duplicate_key(self) -> None:
         bad = self._run_case(
             {"cmux-tui/Cargo.toml": '[package]\nname = "a"\nversion = "0.1.0"\n'},
@@ -889,6 +909,7 @@ class AgentPreflightHeadFetchTests(unittest.TestCase):
             "CMUX_PR_HISTORY_STORE": str(self.tmp / "no-store"),
             "CMUX_PR_HISTORY_DEPTHS": "2 4",
             "CMUX_PR_HISTORY_RETRY_S": "0",
+            "CMUX_PREFLIGHT_DEEPENS": "1 1",
             "GIT_CONFIG_COUNT": "1",
             "GIT_CONFIG_KEY_0": f"url.file://{self.remote}.insteadOf",
             "GIT_CONFIG_VALUE_0": "https://github.com/o/r.git",
@@ -916,6 +937,39 @@ class AgentPreflightHeadFetchTests(unittest.TestCase):
 
     def test_compare_api_failure_deepens_to_the_merge_base(self) -> None:
         self._assert_reaches_merge_base(None, self.head)
+
+    def test_a_merge_brings_in_old_base_commits_and_only_the_prs_own_are_judged(self) -> None:
+        """cmux#44872: a branch that started 39 days back merged the base in. The fetch met the merge base at once,
+        and its first-parent walk ran past the branch's start into base commits the base side was too shallow to
+        hold, so their messages read as the pull request's."""
+        work = self.tmp / "work"
+
+        def commit(day: int, message: str, *merge: str) -> str:
+            with mock.patch.dict(os.environ, {"GIT_COMMITTER_DATE": f"@{1_760_000_000 + day * 86400} +0000"}):
+                if merge:
+                    _git(work, "merge", "-q", "--no-ff", "-m", message, *merge)
+                else:
+                    _git(work, "commit", "-q", "--allow-empty", "-m", message)
+            return _git(work, "rev-parse", "HEAD")
+
+        _git(work, "checkout", "-q", "feat-cmux-next")
+        for day in range(40):
+            started = commit(day, f"old base {day}")
+        for day in range(40, 110):
+            merged = commit(day, f"new base {day}")
+        self.base = commit(110, "base tip")
+        _git(work, "checkout", "-q", "-b", "old-branch", started)
+        (work / "mine.txt").write_text("mine\n", encoding="utf-8")
+        _git(work, "add", "-A")
+        commit(40, "the old change")
+        self.head = commit(111, "merge the base in", merged)
+        _git(work, "push", "-q", str(self.remote), "feat-cmux-next", "old-branch")
+
+        proc, checkout, judged_base = self._run_step(None, self.head)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(judged_base, merged)
+        judged = _git(checkout, "log", "--first-parent", "--format=%s", f"{judged_base}..{self.head}").splitlines()
+        self.assertEqual(judged, ["merge the base in", "the old change"], proc.stdout + proc.stderr)
 
     def test_unrelated_history_fails_loudly_as_infra(self) -> None:
         other = self.tmp / "other"
@@ -985,6 +1039,13 @@ class AgentPreflightWorkflowContractTests(unittest.TestCase):
         # A change the check does not run for keeps the checkout small.
         self.assertNotIn("/Packages/macOS/CmuxNext/Sources/", self._sparse_paths(["README.md"]))
 
+    def test_the_sandbox_profile_check_gets_every_input_it_reads(self) -> None:
+        for changed in ap.SANDBOX_PROFILE, ap.SANDBOX_PROFILE_ID, ap.SANDBOX_PROFILE_PIN:
+            paths = self._sparse_paths([changed])
+            for need in ap.SANDBOX_PROFILE, ap.SANDBOX_PROFILE_ID, ap.SANDBOX_PROFILE_PIN:
+                self.assertIn(f"/{need}", paths, changed)
+        self.assertNotIn(f"/{ap.SANDBOX_PROFILE_ID}", self._sparse_paths(["README.md"]))
+
     def test_trusted_scripts_and_base_come_from_the_base_branch_not_the_events_stale_base_sha(self) -> None:
         # pull_request.base.sha is the base as of the PR's last head push, not the base the merge ref
         # (and so this workflow file) was built from. Run 49663939150 ran #84913's workflow with the
@@ -1013,6 +1074,63 @@ class AgentPreflightWorkflowContractTests(unittest.TestCase):
         # Never post PR comments.
         self.assertNotIn("issues/${{", text)
         self.assertNotIn("pr comment", text)
+
+
+
+class SandboxProfileIdTests(unittest.TestCase):
+    """The check on this checkout's own three files, in a copy a test may change."""
+
+    FILES = (ap.SANDBOX_PROFILE, ap.SANDBOX_PROFILE_ID, ap.SANDBOX_PROFILE_PIN)
+
+    def setUp(self) -> None:
+        self.repo = Path(tempfile.mkdtemp(prefix="agent-preflight-profile-"))
+        self.addCleanup(shutil.rmtree, self.repo, True)
+        for rel in self.FILES:
+            (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / rel, self.repo / rel)
+
+    def _edit(self, rel: str, old: str, new: str) -> None:
+        text = (self.repo / rel).read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        (self.repo / rel).write_text(text.replace(old, new, 1), encoding="utf-8")
+
+    def _check(self, changed: str = ap.SANDBOX_PROFILE) -> dict[str, Any]:
+        return ap.check_sandbox_profile_id(self.repo, [changed])
+
+    def test_the_checked_in_value_passes(self) -> None:
+        for rel in self.FILES:
+            self.assertEqual(self._check(rel)["status"], "pass", self._check(rel))
+        self.assertEqual(self._check("README.md")["status"], "skip")
+
+    def test_a_changed_profile_or_env_policy_names_the_value_to_set(self) -> None:
+        pinned = ap.SANDBOX_PIN_RE.search((self.repo / ap.SANDBOX_PROFILE_PIN).read_text(encoding="utf-8"))
+        for rel, old, new in (
+            (ap.SANDBOX_PROFILE, "(version 1)", "(version 1) ; changed"),
+            (ap.SANDBOX_PROFILE_ID, 'ENV_POLICY: &str = "', 'ENV_POLICY: &str = "x'),
+        ):
+            self._edit(rel, old, new)
+            out = self._check(rel)
+            self.assertEqual(out["status"], "fail")
+            (found,) = out["diagnostics"]
+            self.assertEqual(found["file"], ap.SANDBOX_PROFILE_PIN)
+            self.assertIn("the sandbox profile changed: if that's intended, set this value and give the reason in the PR", found["message"])
+            value = found["message"].rsplit(" ", 1)[1]
+            # The named value is the one that makes it pass; then back to the pinned one.
+            self._edit(ap.SANDBOX_PROFILE_PIN, pinned.group(1), value)
+            self.assertEqual(self._check(rel)["status"], "pass")
+            self._edit(ap.SANDBOX_PROFILE_PIN, value, pinned.group(1))
+            self._edit(rel, new, old)
+
+    def test_the_linux_note_alone_keeps_the_value(self) -> None:
+        source = (self.repo / ap.SANDBOX_PROFILE_ID).read_text(encoding="utf-8")
+        self._edit(ap.SANDBOX_PROFILE, ap._rust_str(source, "LINUX_PROFILE_NOTE"), "")
+        self.assertEqual(self._check()["status"], "pass")
+
+    def test_a_value_it_cannot_read_fails(self) -> None:
+        self._edit(ap.SANDBOX_PROFILE_ID, "const ENV_POLICY:", "const ENV_RULES:")
+        out = self._check(ap.SANDBOX_PROFILE_ID)
+        self.assertEqual(out["status"], "fail")
+        self.assertIn("ENV_POLICY", out["diagnostics"][0]["message"])
 
 
 if __name__ == "__main__":

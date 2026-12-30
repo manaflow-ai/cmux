@@ -29,14 +29,14 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
 
     /// The space's icon; nil shows the dashed "+".
     public var icon: NSImage? { didSet { applyIcon() } }
-    public var browserProfileTitle = "" { didSet { profileValue.stringValue = browserProfileTitle; needsLayout = true } }
+    public var browserProfileTitle = "" { didSet { guard browserProfileTitle != oldValue else { return }; profileValue.stringValue = browserProfileTitle; needsLayout = true } }
     /// The space's theme by name; nil is the app's own ("Same as App").
     public var themeTitle: String? {
-        didSet { themeValue.stringValue = themeTitle ?? Strings.spaceComposerSameAsApp; needsLayout = true }
+        didSet { guard themeTitle != oldValue else { return }; themeValue.stringValue = themeTitle ?? Strings.spaceComposerSameAsApp; needsLayout = true }
     }
     /// The space's own background by name; nil follows the app's ("Same as App").
     public var backgroundTitle: String? {
-        didSet { backgroundValue.stringValue = backgroundTitle ?? Strings.spaceComposerSameAsApp; needsLayout = true }
+        didSet { guard backgroundTitle != oldValue else { return }; backgroundValue.stringValue = backgroundTitle ?? Strings.spaceComposerSameAsApp; needsLayout = true }
     }
     public var color: GroupColor? {
         didSet { art.color = color }
@@ -58,7 +58,7 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
     private let themeRow = SpaceComposerRow()
     private let themeGlyph = NSImageView()
     private let themeLabel = ChromeLabel(labelWithString: Strings.spaceComposerTheme)
-    private let themeValue = ChromeLabel(labelWithString: "")
+    private let themeValue = ChromeLabel(labelWithString: Strings.spaceComposerSameAsApp)
     private let themeChevron = NSImageView()
     private let backgroundRow = SpaceComposerRow()
     private let backgroundGlyph = NSImageView()
@@ -219,9 +219,15 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
             titleLabel.textColor = Palette.textPrimary
             subtitleLabel.textColor = Palette.textSecondary
             nameField.textColor = Palette.textPrimary
-            nameField.placeholderAttributedString = NSAttributedString(string: Strings.spaceComposerNamePlaceholder, attributes: [
-                .foregroundColor: Palette.textTertiary, .font: NSFont.systemFont(ofSize: TypeScale.body, weight: .medium),
-            ])
+            let placeholderText = Strings.spaceComposerNamePlaceholder
+            let placeholderFont = NSFont.systemFont(ofSize: TypeScale.body, weight: .medium)
+            let placeholderInk = Palette.textTertiary
+            if cachedPlaceholderKey?.text != placeholderText || cachedPlaceholderKey?.font != placeholderFont || cachedPlaceholderKey?.ink != placeholderInk {
+                cachedPlaceholderKey = (placeholderText, placeholderFont, placeholderInk)
+                nameField.placeholderAttributedString = NSAttributedString(string: placeholderText, attributes: [
+                    .foregroundColor: placeholderInk, .font: placeholderFont,
+                ])
+            }
             iconDash.strokeColor = (icon == nil ? Palette.textTertiary : .clear).cgColor
             for label in [profileLabel, themeLabel, backgroundLabel] { label.textColor = Palette.textPrimary }
             for value in [profileValue, themeValue, backgroundValue] { value.textColor = Palette.textSecondary }
@@ -236,8 +242,11 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
         needsDisplay = true
     }
 
+    private var cachedPlaceholderKey: (text: String, font: NSFont, ink: NSColor)?
+    private static let plusSymbol = symbol("plus", size: 10)
+
     private func applyIcon() {
-        iconImage.image = icon ?? Self.symbol("plus", size: 10)
+        iconImage.image = icon ?? Self.plusSymbol
         needsDisplay = true
     }
 

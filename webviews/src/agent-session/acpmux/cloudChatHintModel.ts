@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useLayoutEffect } from "react";
 import type { TipHost } from "../../ui/featureTips/store";
 import { pageIsKey, watchPageKey } from "./pageKey";
 
@@ -99,7 +99,9 @@ export function useCloudChatHint(host: TipHost, newChat: number = 0): CloudChatH
   const record = recordFor(held, newChat);
   /// The page's new chat now, for an answer of the app that comes after the page changed hands.
   const chatNow = useRef(newChat);
-  chatNow.current = newChat;
+  useLayoutEffect(() => {
+    chatNow.current = newChat;
+  }, [newChat]);
   /// The app's records have the hint, or keep none: nothing is left to read.
   const settled = useRef(false);
   /// The last state this page wrote. A Cloud pick after an X writes again: the app's record stays

@@ -13,7 +13,7 @@
 // changes, even spacing between) and the host decodes them at 1280 px (`video.frames`). They
 // replace the answer's four even frames within the same deadline; past it, or from an older host,
 // the four stay.
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ComposerAttachment } from "../attachments";
 import { callChipHost } from "../chips/host";
 import { parseVideoTranscript } from "./videoTranscript";
@@ -62,18 +62,24 @@ export function parseVideoInfo(value: unknown): VideoInfo | undefined {
   if (!raw || !positive(raw.durationMs) || !positive(raw.width) || !positive(raw.height)) return undefined;
   if (typeof raw.poster !== "string" || !raw.poster.startsWith("data:image/jpeg;base64,")) return undefined;
   const picked = raw.picked === true;
-  const frames = (Array.isArray(raw.frames) ? raw.frames : []).flatMap((frame: unknown): VideoFrame[] => {
-    const { atMs, data, scene } = (frame ?? {}) as { atMs?: unknown; data?: unknown; scene?: unknown };
-    return typeof atMs === "number" && Number.isFinite(atMs) && atMs >= 0 && typeof data === "string" && data
-      ? [{ atMs, data, ...(picked && scene === true ? { scene: true as const } : {}) }]
-      : [];
-  });
+  const maxFrames = picked ? MAX_PICKED : MAX_FRAMES;
+  const frames: VideoFrame[] = [];
+  if (Array.isArray(raw.frames)) {
+    for (let i = 0; i < raw.frames.length && frames.length < maxFrames; i += 1) {
+      const frame = raw.frames[i];
+      if (!frame || typeof frame !== "object") continue;
+      const { atMs, data, scene } = frame as { atMs?: unknown; data?: unknown; scene?: unknown };
+      if (typeof atMs === "number" && Number.isFinite(atMs) && atMs >= 0 && typeof data === "string" && data) {
+        frames.push(picked && scene === true ? { atMs, data, scene: true as const } : { atMs, data });
+      }
+    }
+  }
   return {
     durationMs: raw.durationMs,
     width: Math.round(raw.width),
     height: Math.round(raw.height),
     poster: raw.poster,
-    frames: frames.slice(0, picked ? MAX_PICKED : MAX_FRAMES),
+    frames,
     ...(picked ? { picked: true as const } : {}),
   };
 }
@@ -90,7 +96,29 @@ let busy: Readonly<Record<Kind, ReadonlyMap<string, symbol>>> = {
   transcript: new Map(),
   probes: new Map(),
 };
+const EMPTY_SCENES: ReadonlySet<number> = new Set();
+const EMPTY_ATTACHMENTS: readonly ComposerAttachment[] = [];
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
+}
+
 function setBusy(kind: Kind, id: string, token: symbol, on: boolean) {
   const reading = busy[kind];
   if (on ? reading.get(id) === token : reading.get(id) !== token) return;
@@ -98,11 +126,14 @@ function setBusy(kind: Kind, id: string, token: symbol, on: boolean) {
   if (on) next.set(id, token);
   else next.delete(id);
   busy = { ...busy, [kind]: next };
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 };
 const busyNow = () => busy;
 
@@ -123,7 +154,7 @@ function setDrawing(id: string, token: symbol, on: boolean) {
   if (on) next.set(id, token);
   else next.delete(id);
   drawing = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 const drawingNow = () => drawing;
 
@@ -174,18 +205,29 @@ const SCENE_TOLERANCE_MS = 100;
 export function withPickedFrames(
   video: VideoInfo,
   answer: unknown,
-  scenes: ReadonlySet<number> = new Set(),
+  scenes: ReadonlySet<number> = EMPTY_SCENES,
 ): VideoInfo {
   const raw = (answer as { frames?: unknown } | null | undefined)?.frames;
-  // The host answers each frame at its decoded time, within SCENE_TOLERANCE_MS of the one asked.
-  const startsScene = (atMs: number) => [...scenes].some((at) => Math.abs(at - atMs) <= SCENE_TOLERANCE_MS);
-  const frames = (Array.isArray(raw) ? raw : []).flatMap((frame: unknown): VideoFrame[] => {
-    const { atMs, data } = (frame ?? {}) as { atMs?: unknown; data?: unknown };
-    return typeof atMs === "number" && Number.isFinite(atMs) && atMs >= 0 && typeof data === "string" && data
-      ? [{ atMs, data, ...(startsScene(atMs) ? { scene: true as const } : {}) }]
-      : [];
-  });
-  const fitted = fitFrames(frames.slice(0, MAX_PICKED));
+  const frames: VideoFrame[] = [];
+  if (Array.isArray(raw)) {
+    for (let i = 0; i < raw.length && frames.length < MAX_PICKED; i += 1) {
+      const frame = raw[i];
+      if (!frame || typeof frame !== "object") continue;
+      const { atMs, data } = frame as { atMs?: unknown; data?: unknown };
+      if (typeof atMs === "number" && Number.isFinite(atMs) && atMs >= 0 && typeof data === "string" && data) {
+        // The host answers each frame at its decoded time, within SCENE_TOLERANCE_MS of the one asked.
+        let isScene = false;
+        for (const at of scenes) {
+          if (Math.abs(at - atMs) <= SCENE_TOLERANCE_MS) {
+            isScene = true;
+            break;
+          }
+        }
+        frames.push(isScene ? { atMs, data, scene: true as const } : { atMs, data });
+      }
+    }
+  }
+  const fitted = fitFrames(frames);
   if (!fitted.length) return video;
   const next: VideoInfo = { ...video, frames: fitted, picked: true };
   pickedFrom.set(next, answerOf(video));
@@ -220,6 +262,57 @@ function stillStaged(read: Read, staged: ReadonlySet<ComposerAttachment>) {
 /// lands only on the chip object it was asked for, while staged and the chat on this Mac: removing
 /// the chip (or re-adding it as a new object), the chat turning remote, another chat's chips, or
 /// unmounting ends it; a refusal or the deadline ends the wait.
+function createVideoInfoTracker() {
+  const asked = new WeakSet<ComposerAttachment>();
+  const picks = new WeakMap<VideoInfo, ReturnType<typeof pickFrameTimes>>();
+  const framed = new WeakSet<VideoInfo>();
+  const heard = new WeakSet<VideoInfo>();
+  const partial = new WeakSet<VideoInfo>();
+  const probed = new WeakSet<VideoInfo>();
+  const since = new Map<string, number>();
+  const left = (id: string) => (since.get(id) ?? Date.now()) + VIDEO_INFO_DEADLINE_MS - Date.now();
+  return {
+    asked,
+    picks,
+    framed,
+    heard,
+    partial,
+    probed,
+    since,
+    left,
+    countPending(
+      attachments: readonly ComposerAttachment[],
+      enabled: boolean,
+      shown: ReturnType<typeof busyNow>,
+    ): number {
+      let pendingCount = 0;
+      for (let i = 0; i < attachments.length; i += 1) {
+        const chip = attachments[i]!;
+        if (
+          shown.info.has(chip.id) ||
+          shown.probes.has(chip.id) ||
+          shown.frames.has(chip.id) ||
+          shown.transcript.has(chip.id)
+        ) {
+          pendingCount += 1;
+          continue;
+        }
+        if (!enabled || !isVideoAttachment(chip)) continue;
+        if (!chip.video) {
+          if (!asked.has(chip)) pendingCount += 1;
+          continue;
+        }
+        if (left(chip.id) <= 0) continue;
+        const framing = !chip.video.picked && Boolean(picks.get(chip.video)?.length) && !framed.has(chip.video);
+        const hearing = !chip.transcript && !heard.has(answerOf(chip.video));
+        const probing = partial.has(chip.video) && !probed.has(chip.video);
+        if (probing || framing || hearing) pendingCount += 1;
+      }
+      return pendingCount;
+    },
+  };
+}
+
 export function useVideoInfo(
   attachments: readonly ComposerAttachment[],
   setAttachments: (update: (current: ComposerAttachment[]) => ComposerAttachment[]) => void,
@@ -229,46 +322,36 @@ export function useVideoInfo(
   /// each answer's probes and picked scene times, answers whose frames and speech were asked (once
   /// each), when each chip's read started (frame and transcript waits end at its deadline), and this
   /// composer's reads out.
-  const asked = useRef(new WeakSet<ComposerAttachment>());
-  const picks = useRef(new WeakMap<VideoInfo, ReturnType<typeof pickFrameTimes>>());
-  const framed = useRef(new WeakSet<VideoInfo>());
-  const heard = useRef(new WeakSet<VideoInfo>());
-  /// Poster answers whose key frames and probes follow (`more`), and those already asked.
-  const partial = useRef(new WeakSet<VideoInfo>());
-  const probed = useRef(new WeakSet<VideoInfo>());
-  const since = useRef(new Map<string, number>());
+  const [tracker] = useState(createVideoInfoTracker);
   const out = useRef(new Map<symbol, Read>());
   const shown = useSyncExternalStore(subscribe, busyNow, busyNow);
-  /// What is left of chip `id`'s deadline in ms: all of it for an unseen chip.
-  const left = (id: string) => (since.current.get(id) ?? Date.now()) + VIDEO_INFO_DEADLINE_MS - Date.now();
   useEffect(() => {
     const reads = out.current;
-    const requested = asked.current;
-    const asking = framed.current;
-    const listened = heard.current;
-    const probing = probed.current;
     return () => {
       // Activity can tear down effects while keeping hook state. Retry only interrupted reads; a settled
       // response has left `reads` and stays marked asked.
-      for (const [token, { kind, chip, video }] of reads) {
-        if (!video) requested.delete(chip);
-        else (kind === "frames" ? asking : kind === "probes" ? probing : listened).delete(video);
+      for (const [token, read] of reads) {
+        const { kind, chip, video } = read;
+        if (!video) tracker.asked.delete(chip);
+        else (kind === "frames" ? tracker.framed : kind === "probes" ? tracker.probed : tracker.heard).delete(video);
         drop(reads, token);
       }
     };
-  }, []);
+  }, [tracker]);
   // Before paint: a chip's read is out (tile in its loading look) in the chip's first frame, never one
   // frame of the square a failed read leaves.
   useLayoutEffect(() => {
     const reads = out.current;
-    const staged = new Set(enabled ? attachments : []);
+    const staged = new Set(enabled ? attachments : EMPTY_ATTACHMENTS);
     for (const [token, read] of reads) {
       if (stillStaged(read, staged)) continue;
       drop(reads, token);
       // Asked again if it comes back (the chat back on this Mac).
       if (read.video)
-        (read.kind === "frames" ? framed : read.kind === "probes" ? probed : heard).current.delete(read.video);
-      else asked.current.delete(read.chip);
+        (read.kind === "frames" ? tracker.framed : read.kind === "probes" ? tracker.probed : tracker.heard).delete(
+          read.video,
+        );
+      else tracker.asked.delete(read.chip);
     }
     if (!enabled) return;
     for (const chip of attachments) {
@@ -276,12 +359,12 @@ export function useVideoInfo(
       const video = chip.video;
       // A chip that arrives with its video (rebuilt for Retry or Edit after reload) starts its deadline
       // now, so the send still waits for its speech.
-      if (video && !since.current.has(chip.id)) since.current.set(chip.id, Date.now());
-      if (video && partial.current.has(video) && !probed.current.has(video)) {
+      if (video && !tracker.since.has(chip.id)) tracker.since.set(chip.id, Date.now());
+      if (video && tracker.partial.has(video) && !tracker.probed.has(video)) {
         // Poster is on the chip: ask its key frames and probes within what is left of its deadline.
-        probed.current.add(video);
+        tracker.probed.add(video);
         const token = Symbol(chip.id);
-        const wait = left(chip.id);
+        const wait = tracker.left(chip.id);
         const read: Read = { kind: "probes", chip, video };
         if (wait > 0) {
           setBusy("probes", chip.id, token, true);
@@ -295,7 +378,7 @@ export function useVideoInfo(
             const next = withKeyFrames(video, answer);
             if (next === video) return;
             const probes = parseProbes(answer);
-            if (probes?.length) picks.current.set(next, pickFrameTimes(next.durationMs, probes));
+            if (probes?.length) tracker.picks.set(next, pickFrameTimes(next.durationMs, probes));
             setAttachments((current) =>
               current.map((staged) =>
                 staged.id === chip.id && staged.video === video ? { ...staged, video: next } : staged,
@@ -306,20 +389,26 @@ export function useVideoInfo(
           () => drop(reads, token),
         );
       }
-      const times = video ? picks.current.get(video) : undefined;
-      if (video && times?.length && !video.picked && !framed.current.has(video)) {
+      const times = video ? tracker.picks.get(video) : undefined;
+      if (video && times?.length && !video.picked && !tracker.framed.has(video)) {
         // Answer is on the chip: ask its picked frames within what is left of its deadline.
-        framed.current.add(video);
+        tracker.framed.add(video);
         const token = Symbol(chip.id);
-        const wait = left(chip.id);
+        const wait = tracker.left(chip.id);
         const read: Read = { kind: "frames", chip, video };
         if (wait > 0) {
           setBusy("frames", chip.id, token, true);
           read.deadline = setTimeout(() => settle(reads, token), wait);
         }
         reads.set(token, read);
-        const scenes = new Set(times.filter((pick) => pick.scene).map((pick) => pick.atMs));
-        void callChipHost("video.frames", { src: chip.path, times: times.map((pick) => pick.atMs) }).then(
+        const scenes = new Set<number>();
+        const frameTimes: number[] = [];
+        for (let tIdx = 0; tIdx < times.length; tIdx += 1) {
+          const pick = times[tIdx]!;
+          frameTimes.push(pick.atMs);
+          if (pick.scene) scenes.add(pick.atMs);
+        }
+        void callChipHost("video.frames", { src: chip.path, times: frameTimes }).then(
           (answer) => {
             if (!reads.has(token)) return;
             drop(reads, token);
@@ -336,12 +425,12 @@ export function useVideoInfo(
         );
       }
       if (video) {
-        if (!chip.transcript && !heard.current.has(answerOf(video))) listen(chip, answerOf(video));
+        if (!chip.transcript && !tracker.heard.has(answerOf(video))) listen(chip, answerOf(video));
         continue;
       }
-      if (asked.current.has(chip)) continue;
-      asked.current.add(chip);
-      since.current.set(chip.id, Date.now());
+      if (tracker.asked.has(chip)) continue;
+      tracker.asked.add(chip);
+      tracker.since.set(chip.id, Date.now());
       const token = Symbol(chip.id);
       setBusy("info", chip.id, token, true);
       setDrawing(chip.id, token, true);
@@ -357,9 +446,9 @@ export function useVideoInfo(
           const video = parseVideoInfo(answer);
           if (video) {
             // Poster first; key frames and probes follow (`video.probes`).
-            if ((answer as { more?: unknown } | null | undefined)?.more === true) partial.current.add(video);
+            if ((answer as { more?: unknown } | null | undefined)?.more === true) tracker.partial.add(video);
             const probes = parseProbes(answer);
-            if (probes?.length) picks.current.set(video, pickFrameTimes(video.durationMs, probes));
+            if (probes?.length) tracker.picks.set(video, pickFrameTimes(video.durationMs, probes));
             setAttachments((current) =>
               current.includes(chip)
                 ? current.map((staged) => (staged === chip ? { ...staged, video } : staged))
@@ -378,9 +467,9 @@ export function useVideoInfo(
     }
     /// Asks for the speech in `chip`'s video; the send waits until the video's deadline.
     function listen(chip: ComposerAttachment & { path: string }, video: VideoInfo) {
-      heard.current.add(video);
+      tracker.heard.add(video);
       const token = Symbol(chip.id);
-      const wait = left(chip.id);
+      const wait = tracker.left(chip.id);
       const read: Read = { kind: "transcript", chip, video };
       if (wait > 0) {
         setBusy("transcript", chip.id, token, true);
@@ -404,24 +493,8 @@ export function useVideoInfo(
         () => drop(reads, token),
       );
     }
-  }, [attachments, setAttachments, enabled]);
+  }, [attachments, setAttachments, enabled, tracker]);
   // Include reads the effect is about to start: on Activity reveal a parent's setup continuation can
   // send before that effect's store update renders, and a just-answered video is about to be heard.
-  return attachments.filter((chip) => {
-    if (
-      shown.info.has(chip.id) ||
-      shown.probes.has(chip.id) ||
-      shown.frames.has(chip.id) ||
-      shown.transcript.has(chip.id)
-    )
-      return true;
-    if (!enabled || !isVideoAttachment(chip)) return false;
-    if (!chip.video) return !asked.current.has(chip);
-    if (left(chip.id) <= 0) return false;
-    const framing =
-      !chip.video.picked && Boolean(picks.current.get(chip.video)?.length) && !framed.current.has(chip.video);
-    const hearing = !chip.transcript && !heard.current.has(answerOf(chip.video));
-    const probing = partial.current.has(chip.video) && !probed.current.has(chip.video);
-    return probing || framing || hearing;
-  }).length;
+  return tracker.countPending(attachments, enabled, shown);
 }

@@ -3,6 +3,7 @@
 // active window; Reset runs the level's clear action (the palette's path). A space or workspace
 // theme colors its window's chrome too, so with an App Theme set its note says it replaces that as
 // well. A terminal has no theme of its own: it takes its workspace's.
+import type { ReactNode } from "react";
 import { Button } from "../../../ui/Button";
 import { useColorScheme } from "../colorScheme";
 import { deepEqual, useRowState, useSettingsSelector, useStore } from "../context";
@@ -30,26 +31,29 @@ export function ScopeOverrides() {
   const side = useColorScheme();
   if (!theme) return null;
   const appTheme = typeof app === "string" && app !== "followTerminal";
-  const overrides = theme.levels.flatMap((level) => {
+  const rows: ReactNode[] = [];
+  for (let i = 0; i < theme.levels.length; i += 1) {
+    const level = theme.levels[i]!;
     const stored = theme.current[level];
     const name = stored ? themeFor(parseThemeSpec(stored), side, stored) : null;
     const label = name ? overriddenText(level, name, appTheme) : null;
-    return label ? [{ level, label }] : [];
-  });
-  return overrides.map(({ level, label }) => (
-    <div className="row row-note" key={level} data-override={level}>
-      <Icon name="layers" />
-      <span className="row-note-text">{label}</span>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="link-button"
-        disabled={!connected}
-        onClick={() => void store.setTheme(level, null)}
-      >
-        {t("settingsPage.reset")}
-      </Button>
-    </div>
-  ));
+    if (!label) continue;
+    rows.push(
+      <div className="row row-note" key={level} data-override={level}>
+        <Icon name="layers" />
+        <span className="row-note-text">{label}</span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="link-button"
+          disabled={!connected}
+          onClick={() => void store.setTheme(level, null)}
+        >
+          {t("settingsPage.reset")}
+        </Button>
+      </div>,
+    );
+  }
+  return rows;
 }

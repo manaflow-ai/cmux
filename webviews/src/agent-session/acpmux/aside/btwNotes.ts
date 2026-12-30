@@ -19,28 +19,39 @@ type Ask = (question: string, sessionId: string, harness?: string) => Promise<st
 export class BtwNotes {
   private notes: readonly BtwNote[] = [];
   private listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private rendered = new WeakMap<BtwNote, BtwRow>();
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
+    this.listenersSnapshot = null;
     return () => {
-      this.listeners.delete(listener);
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
     };
   };
   snapshot = () => this.notes;
+
+  private indexOfNote(id: string): number {
+    for (let i = 0; i < this.notes.length; i += 1) {
+      if (this.notes[i]!.id === id) return i;
+    }
+    return -1;
+  }
 
   ask(sessionId: string, question: string, anchor: AcpmuxRow | undefined, ask: Ask, harness?: string): void {
     const note: BtwNote = {
       id: `btw-${crypto.randomUUID()}`,
       sessionId,
       question,
-      ...(harness ? { harness } : {}),
       at: Date.now(),
       anchorId: anchor?.id,
     };
-    this.set([...this.notes, note]);
+    if (harness) note.harness = harness;
+    const next = this.notes.slice();
+    next.push(note);
+    this.set(next);
     // No side effect is deferred past a chat switch: ask captures and validates its source id.
     const run = () => {
-      if (!this.notes.some((entry) => entry.id === note.id)) return;
+      if (this.indexOfNote(note.id) < 0) return;
       this.finish(note.id, { answer: undefined, error: undefined, retry: undefined });
       Promise.resolve()
         .then(() => ask(question, sessionId, harness))
@@ -62,7 +73,11 @@ export class BtwNotes {
   }
 
   dismiss = (id: string): void => {
-    this.set(this.notes.filter((note) => note.id !== id));
+    const idx = this.indexOfNote(id);
+    if (idx < 0) return;
+    const next = this.notes.slice();
+    next.splice(idx, 1);
+    this.set(next);
   };
 
   private renderNote(note: BtwNote): AcpmuxRow {
@@ -83,22 +98,47 @@ export class BtwNotes {
   }
 
   private insertSequential(rows: AcpmuxRow[], notes: readonly BtwNote[]): AcpmuxRow[] {
-    const result = [...rows];
-    for (const note of notes) {
+    const result = rows.slice();
+    for (let n = 0; n < notes.length; n += 1) {
+      const note = notes[n]!;
       const row = this.renderNote(note);
-      const anchor = result.findIndex((entry) => entry.id === note.anchorId);
+      let anchor = -1;
+      if (note.anchorId !== undefined) {
+        for (let i = 0; i < result.length; i += 1) {
+          if (result[i]!.id === note.anchorId) {
+            anchor = i;
+            break;
+          }
+        }
+      }
       // A collapsed/finished turn can remove the anchor: retain the ask's place by time.
-      let at = anchor < 0 ? result.findIndex((entry) => entry.at > note.at) : anchor + 1;
-      if (at < 0) at = result.length;
-      while (at < result.length && result[at].kind === "btw" && result[at].at <= note.at) at++;
+      let at = anchor + 1;
+      if (anchor < 0) {
+        at = result.length;
+        for (let i = 0; i < result.length; i += 1) {
+          if (result[i]!.at > note.at) {
+            at = i;
+            break;
+          }
+        }
+      }
+      while (at < result.length && result[at]!.kind === "btw" && result[at]!.at <= note.at) at += 1;
       result.splice(at, 0, row);
     }
     return result;
   }
 
   rows(rows: AcpmuxRow[], sessionId: string | undefined, snapshot = this.notes): AcpmuxRow[] {
-    const notes = snapshot.filter((note) => note.sessionId === sessionId);
-    if (!notes.length) return rows;
+    if (snapshot.length === 0) return rows;
+    let notes: BtwNote[] | undefined;
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const note = snapshot[i]!;
+      if (note.sessionId === sessionId) {
+        if (!notes) notes = [note];
+        else notes.push(note);
+      }
+    }
+    if (!notes) return rows;
 
     const noteIds = new Set<string>();
     const anchorIndex = new Map<string, number>();
@@ -183,11 +223,21 @@ export class BtwNotes {
   }
 
   private finish(id: string, result: Pick<BtwNote, "answer" | "error" | "retry">): void {
-    if (!this.notes.some((note) => note.id === id)) return;
-    this.set(this.notes.map((note) => (note.id === id ? { ...note, ...result } : note)));
+    const idx = this.indexOfNote(id);
+    if (idx < 0) return;
+    const next = this.notes.slice();
+    next[idx] = { ...this.notes[idx]!, ...result };
+    this.set(next);
   }
   private set(notes: readonly BtwNote[]): void {
     this.notes = notes;
-    for (const listener of this.listeners) listener();
+    if (this.listeners.size === 0) return;
+    if (this.listeners.size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    if (this.listenersSnapshot === null) this.listenersSnapshot = Array.from(this.listeners);
+    const snapshot = this.listenersSnapshot;
+    for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
   }
 }

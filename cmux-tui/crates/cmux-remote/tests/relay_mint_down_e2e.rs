@@ -10,7 +10,7 @@
 //! again. A stalled mint (one that never answers) is the same state, bounded by
 //! `CREDENTIAL_CALLBACK_TIMEOUT`; `relay_tests.rs` checks that bound on a paused clock.
 //!
-//! `cargo test -p cmux-remote --test relay_mint_down_e2e`
+//! `cargo test -p cmux-remote --test it_e2e relay_mint_down_e2e::`
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

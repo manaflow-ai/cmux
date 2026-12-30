@@ -59,13 +59,12 @@ export function sessionAdoption(detail: unknown): SessionAdoption | undefined {
     subagentTone < AGENT_TONES
       ? subagentTone
       : undefined;
-  return {
-    sessionId,
-    ...(typeof revealTurn === "string" && revealTurn ? { revealTurn } : {}),
-    ...(validTone !== undefined ? { subagentTone: validTone } : {}),
-    ...(typeof tail === "object" && tail !== null && !Array.isArray(tail) ? { tail } : {}),
-    ...(place !== undefined ? { scrollAnchor: place } : {}),
-  };
+  const adoption: SessionAdoption = { sessionId };
+  if (typeof revealTurn === "string" && revealTurn) adoption.revealTurn = revealTurn;
+  if (validTone !== undefined) adoption.subagentTone = validTone;
+  if (typeof tail === "object" && tail !== null && !Array.isArray(tail)) adoption.tail = tail;
+  if (place !== undefined) adoption.scrollAnchor = place;
+  return adoption;
 }
 
 /// Keeps the tail an adopt event carries so the switch draws the chat in the event's own turn, with no
@@ -158,11 +157,10 @@ export function withHandshakeNewTab(
       ? omnibarActions((omnibar as { actions?: unknown }).actions)
       : undefined;
   if (!cwd && !actions?.length) return current;
-  return {
-    ...current,
-    ...(cwd ? { cwd } : {}),
-    ...(actions?.length ? { omnibar: { ...(current.omnibar ?? EMPTY_OMNIBAR), actions } } : {}),
-  };
+  const next: NewTabHost = { ...current };
+  if (cwd) next.cwd = cwd;
+  if (actions?.length) next.omnibar = { ...(current.omnibar ?? EMPTY_OMNIBAR), actions };
+  return next;
 }
 
 /// `current` plus the shared part of `whole` (kinds' chords, project folders, design, bar lists except
@@ -170,13 +168,14 @@ export function withHandshakeNewTab(
 export function withSharedPart(current: NewTabHost | undefined, whole: NewTabHost): NewTabHost | undefined {
   if (!current) return current;
   const { projects, omnibar } = whole;
-  return {
+  const next: NewTabHost = {
     ...current,
     hotkeys: whole.hotkeys,
     layout: whole.layout,
-    ...(projects ? { projects } : {}),
-    ...(omnibar ? { omnibar: { ...omnibar, tabs: current.omnibar?.tabs ?? omnibar.tabs } } : {}),
   };
+  if (projects) next.projects = projects;
+  if (omnibar) next.omnibar = { ...omnibar, tabs: current.omnibar?.tabs ?? omnibar.tabs };
+  return next;
 }
 
 /// For a context that came as the page's own part with no shared part in the document
@@ -209,24 +208,63 @@ export function useLostSharedPart(
 }
 
 /// Two contexts draw the same screen if they differ at most in input token (per Cmd-T), the chat's start
-/// folder and the bar's places (open tabs, workspaces, actions; places events update them in place). A
-/// spare prepared with the tab's context (NewTabSparePool) gets such an adopt.
+/// folder, a split's inherited chat pick (`startAs`, applied in place when adopting a parked spare), and
+/// the bar's places (open tabs, workspaces, actions; places events update them in place). A spare prepared
+/// with the tab's context (NewTabSparePool) gets such an adopt on both Cmd-T and Cmd-D.
+function isIgnoredAdoptField(key: string): boolean {
+  return key === "inputToken" || key === "omnibar" || key === "start" || key === "startAs";
+}
+
 export function sameNewTabScreen(a: NewTabHost | undefined, b: NewTabHost): boolean {
   if (!a) return false;
+  // Clearing or replacing an already-applied `startAs` (recycling a closed split tab at rest) still
+  // remounts so runMode, machine, and folder picks reset cleanly.
+  if (a.startAs !== undefined && !sameValue(a.startAs, b.startAs)) return false;
   // Start folder is the chat's: an adopt applies it in place (App adoptNewTab).
-  const { inputToken: _a1, omnibar: _a2, start: _a3, ...left } = a;
-  const { inputToken: _b1, omnibar: _b2, start: _b3, ...right } = b;
-  return sameValue(left, right);
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  let leftCount = 0;
+  for (const key in left) {
+    if (!Object.prototype.hasOwnProperty.call(left, key) || isIgnoredAdoptField(key)) continue;
+    const lv = left[key];
+    if (lv === undefined) continue;
+    leftCount += 1;
+    if (!Object.prototype.hasOwnProperty.call(right, key)) return false;
+    const rv = right[key];
+    if (rv === undefined || !sameValue(lv, rv)) return false;
+  }
+  let rightCount = 0;
+  for (const key in right) {
+    if (!Object.prototype.hasOwnProperty.call(right, key) || isIgnoredAdoptField(key)) continue;
+    if (right[key] !== undefined) rightCount += 1;
+  }
+  return leftCount === rightCount;
 }
 
 /// Deep equality of plain JSON values, key order ignored.
 function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  if (Array.isArray(a) !== Array.isArray(b)) return false;
-  const left = Object.entries(a as Record<string, unknown>).filter(([, v]) => v !== undefined);
-  const right = new Map(Object.entries(b as Record<string, unknown>).filter(([, v]) => v !== undefined));
-  return left.length === right.size && left.every(([key, value]) => right.has(key) && sameValue(value, right.get(key)));
+  const aIsArray = Array.isArray(a);
+  if (aIsArray !== Array.isArray(b)) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  let leftCount = 0;
+  for (const key in left) {
+    if (!Object.prototype.hasOwnProperty.call(left, key)) continue;
+    const lv = left[key];
+    if (lv === undefined) continue;
+    leftCount += 1;
+    if (!Object.prototype.hasOwnProperty.call(right, key)) return false;
+    const rv = right[key];
+    if (rv === undefined || !sameValue(lv, rv)) return false;
+  }
+  let rightCount = 0;
+  for (const key in right) {
+    if (!Object.prototype.hasOwnProperty.call(right, key)) continue;
+    if (right[key] !== undefined) rightCount += 1;
+  }
+  return leftCount === rightCount;
 }
 
 /// Calls `onAdopt` with each adopt event's context; returns the adoption count, a key that remounts the
@@ -262,19 +300,17 @@ export function useNewTabPlaces(
     const handle = (event: Event) => {
       const places = omnibarContext((event as CustomEvent).detail);
       if (!places) return;
-      update(
-        (host) =>
-          host && {
-            ...host,
-            omnibar: {
-              ...(host.omnibar ?? places),
-              tabs: places.tabs,
-              workspaces: places.workspaces,
-              // Palette actions arrive after the page shows (AgentPaneView.refreshNewTabActions).
-              ...(places.actions?.length ? { actions: places.actions } : {}),
-            },
-          },
-      );
+      update((host) => {
+        if (!host) return host;
+        const omnibar = {
+          ...(host.omnibar ?? places),
+          tabs: places.tabs,
+          workspaces: places.workspaces,
+        };
+        // Palette actions arrive after the page shows (AgentPaneView.refreshNewTabActions).
+        if (places.actions?.length) omnibar.actions = places.actions;
+        return { ...host, omnibar };
+      });
     };
     window.addEventListener(NEW_TAB_PLACES_EVENT, handle);
     return () => window.removeEventListener(NEW_TAB_PLACES_EVENT, handle);

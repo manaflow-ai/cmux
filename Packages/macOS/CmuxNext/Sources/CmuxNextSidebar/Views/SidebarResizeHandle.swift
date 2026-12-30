@@ -10,6 +10,33 @@ import CmuxNextCompat
 /// container mounts it in its superview: inside the container AppKit would clip the outer part
 /// out of hit testing, cursor rects and hover (u2255).
 final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ThemeKey: Equatable {
+        let color: ColorKey
+        let accent: ColorKey
+        let scale: CGFloat
+    }
+
+    private struct LineFrameKey: Equatable {
+        let frame: CGRect
+        let boundsHeight: CGFloat
+        let suppressLine: Bool
+    }
+
     enum Phase {
         case began
         case changed(CGFloat)
@@ -20,9 +47,9 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
     private let onboardingLocked: () -> Bool
     private var blockedByOverlay = false
     private var isLocked: Bool { blockedByOverlay || onboardingLocked() }
-    private(set) var isDragging = false { didSet { updateLine() } }
+    private(set) var isDragging = false { didSet { if isDragging != oldValue { updateLine() } } }
     /// Set by the hover owner (`PointerHover`, cx-3wu5).
-    private(set) var isHovered = false { didSet { updateLine() } }
+    private(set) var isHovered = false { didSet { if isHovered != oldValue { updateLine() } } }
     private var pointerHover: PointerHover?
     private var startX: CGFloat = 0
     private let line = CALayer()
@@ -30,6 +57,10 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
     private lazy var wallpaperRim = WallpaperRimLayer(host: self)
     /// The accent band on the edge while hovered or dragged (`DividerGlowBand`).
     let glow = DividerGlowBand()
+    private var appliedThemeKey: ThemeKey?
+    private var appliedLineFrameKey: LineFrameKey?
+    var onApplyTheme: (@MainActor () -> Void)?
+    var onUpdateLineFrame: (@MainActor () -> Void)?
 
     /// Width of the line at rest (`sidebar.border`); 0 shows it only on
     /// hover or while dragging.
@@ -98,7 +129,7 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     private static var resizeCursor: NSCursor {
         if #available(macOS 15, *) { return .columnResize }
@@ -117,23 +148,32 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
     }
 
     private func updateLineFrame() {
+        let frame = resolvedLineFrame
+        let suppressLine = CornerFlush.isShellActive
+        let key = LineFrameKey(frame: frame, boundsHeight: bounds.height, suppressLine: suppressLine)
+        if appliedLineFrameKey == key { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let frame = resolvedLineFrame
         let width = frame.width
-        line.frame = frame
-        let suppressLine = CornerFlush.isShellActive
-        wallpaperRim.isHidden = suppressLine
+        if line.frame != frame { line.frame = frame }
+        if wallpaperRim.isHidden != suppressLine { wallpaperRim.isHidden = suppressLine }
         CATransaction.commit()
         // The glow runs the whole edge, also where the line keeps to the titlebar band beside the card.
         glow.place(along: CGRect(x: line.frame.minX, y: 0, width: width, height: bounds.height), vertical: true)
         if !suppressLine {
             wallpaperRim.place(CGRect(x: line.frame.minX, y: 0, width: max(1, width), height: bounds.height), cornerRadius: 0, lineWidth: max(1, width))
         }
+        appliedLineFrameKey = key
+        onUpdateLineFrame?()
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        applyLineTheme()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
         applyLineTheme()
     }
 
@@ -148,8 +188,25 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
     /// (`Palette.separator`, `Metrics.lineWidth`): a borders change repaints
     /// here, and the relayout picks up the width.
     private func applyLineTheme() {
-        performWithTheme { line.backgroundColor = (Palette.surfaceOverride(.splitDivider) ?? Palette.chromeDivider).cgColor }
+        let scale = window?.backingScaleFactor ?? 2
+        var changed = false
+        performWithTheme {
+            let resolved = Palette.surfaceOverride(.splitDivider) ?? Palette.chromeDivider
+            let accent = Palette.accent
+            let key: ThemeKey?
+            if let colorKey = ColorKey(resolved), let accentKey = ColorKey(accent) {
+                key = ThemeKey(color: colorKey, accent: accentKey, scale: scale)
+            } else {
+                key = nil
+            }
+            if let key, appliedThemeKey == key { return }
+            line.backgroundColor = resolved.cgColor
+            appliedThemeKey = key
+            changed = true
+        }
+        guard changed else { return }
         glow.applyTheme(self)
+        onApplyTheme?()
         needsLayout = true
     }
 

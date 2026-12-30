@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! Fuzz catalog row h, network drop: seeded network faults under a remote
 //! workspace session (the direct CMXR WebSocket carrier that cmux Cloud and
 //! the SSH payload proxy end in), with a real PTY and a TCP tunnel at work.

@@ -1,9 +1,7 @@
 //! Chief fast eval, group assistant (a676): `remember` over the host's tool
 //! socket, as the Chief's MCP server and its `chief remember` launcher call
 //! it, writes the person profile the next turn's system prompt reads.
-#![cfg(unix)]
-
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::Duration;

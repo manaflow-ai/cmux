@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { join } from "node:path";
 import { PNG } from "pngjs";
 import { chromium } from "playwright";
-import { captureClip, deleteLedgerIds, diffPng, parseManifest, pauseLedgerIds, renderIndex, settleSummary, shardCases, undeletedLedgerIds, withTimeout, writeLedger } from "./runner";
+import { captureClip, deleteLedgerIds, diffPng, freezeInfiniteAnimations, parseManifest, pauseLedgerIds, renderIndex, settleSummary, shardCases, undeletedLedgerIds, withTimeout, writeLedger } from "./runner";
 
 test("summarizes settled interaction latency and ignores missing samples", () => {
   expect(settleSummary([30, 10, 20, null, "slow", Number.NaN])).toEqual({ count: 3, p50: 20, p95: 30, max: 30 });
@@ -481,4 +481,64 @@ test("allocation failure waits for late VM ids before finally cleanup", async ()
   late.resolve();
   await run;
   expect(paused).toEqual(["vm-late"]);
+});
+
+test("freezeInfiniteAnimations pins spinning and wall-clock-phased loops to identical pixels while preserving paused frame strips", async () => {
+  const browser = await chromium.launch({ ...(process.env.CMUX_CHROME_HEADLESS_SHELL ? { executablePath: process.env.CMUX_CHROME_HEADLESS_SHELL } : { channel: "chrome" }) });
+  try {
+    const captureWithPhase = async (spinStartOffsetMs: number, loopDelayMs: number) => {
+      const page = await browser.newPage({ viewport: { width: 220, height: 80 }, deviceScaleFactor: 2 });
+      try {
+        await page.setContent(`
+          <style>
+            @keyframes cmux-spin { to { transform: rotate(360deg); } }
+            @keyframes cmux-shimmer-band { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+            @keyframes finite-fade { from { opacity: 0.2; } to { opacity: 1; } }
+            body { margin: 0; padding: 12px; display: flex; gap: 16px; align-items: center; background: #fff; }
+            .spin { width: 24px; height: 24px; animation: cmux-spin 2000ms linear infinite; }
+            .phased { width: 40px; height: 12px; overflow: hidden; background: #eee; }
+            .band { width: 40px; height: 12px; background: #111; animation: cmux-shimmer-band 2800ms linear infinite; animation-delay: var(--cmux-loop-delay, 0ms); }
+            .frozen { width: 16px; height: 16px; background: #06f; animation: finite-fade 400ms linear 1 forwards; }
+          </style>
+          <svg class="spin" viewBox="0 0 16 16" fill="none"><path d="M8 2.75a5.25 5.25 0 1 1-4.55 2.63" stroke="#111" stroke-width="2" stroke-linecap="round"/></svg>
+          <div class="phased" data-cmux-loop-phase style="--cmux-loop-delay: ${loopDelayMs}ms"><div class="band"></div></div>
+          <div class="frozen"></div>
+          <iframe class="stage" style="width:28px;height:28px;border:0" srcdoc="<style>@keyframes cmux-spin{to{transform:rotate(360deg)}}body{margin:0;background:#fff}.spin{width:24px;height:24px;animation:cmux-spin 2000ms linear infinite}</style><svg class=spin viewBox=&quot;0 0 16 16&quot; fill=none><path d=&quot;M8 2.75a5.25 5.25 0 1 1-4.55 2.63&quot; stroke=&quot;#111&quot; stroke-width=2 stroke-linecap=round /></svg>"></iframe>
+        `);
+        await page.waitForFunction(() => Boolean(document.querySelector("iframe")?.contentDocument?.querySelector(".spin")));
+        // Simulate spinnerClock wall-clock startTime alignment (top document and child iframe) and an experimentRunner frozen frame strip.
+        await page.evaluate((offset) => {
+          const docs = [document, document.querySelector("iframe")?.contentDocument].filter((d): d is Document => Boolean(d));
+          for (const doc of docs) {
+            for (const animation of doc.getAnimations()) {
+              const name = (animation as CSSAnimation).animationName;
+              if (name === "cmux-spin") animation.startTime = (doc.timeline.currentTime as number) - offset;
+              if (name === "finite-fade") {
+                animation.pause();
+                animation.currentTime = 120;
+              }
+            }
+          }
+        }, spinStartOffsetMs);
+        await page.waitForTimeout(80);
+        const froze = await freezeInfiniteAnimations(page);
+        expect(froze).toBe(true);
+        const pausedFrameTime = await page.evaluate(() => {
+          const anim = document.getAnimations().find((a) => (a as CSSAnimation).animationName === "finite-fade");
+          return { playState: anim?.playState, currentTime: anim?.currentTime };
+        });
+        expect(pausedFrameTime).toEqual({ playState: "paused", currentTime: 120 });
+        return await page.screenshot();
+      } finally {
+        await page.close();
+      }
+    };
+    const first = await captureWithPhase(137, -412.5);
+    const second = await captureWithPhase(1289, -1937.2);
+    const diff = diffPng(first, second, 0);
+    expect(diff.result.differentPixels).toBe(0);
+    expect(diff.result.percentage).toBe(0);
+  } finally {
+    await browser.close();
+  }
 });

@@ -19,6 +19,7 @@
 //! the CLI a daemon `session.snapshot` (`cli/attention.rs`).
 
 /// Why a tab is in the queue.
+use cmux_tui_core::sort::SliceSortErased as _;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum AttentionKind {
     /// `cmux attention request`: an agent asked the person to act here.
@@ -110,7 +111,7 @@ pub(crate) fn attention_queue<K: Eq + std::hash::Hash + Clone>(
         }
     }
     let mut queue: Vec<_> = best.into_values().collect();
-    queue.sort_by_key(AttentionCandidate::sort_key);
+    queue.sort_by_key_erased(AttentionCandidate::sort_key);
     queue
 }
 

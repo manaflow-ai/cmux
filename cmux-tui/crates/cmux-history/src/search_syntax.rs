@@ -86,9 +86,13 @@ impl<K: PartialEq> SearchFilter<K> {
         let Some((key, value)) = token.split_once(':') else {
             return false;
         };
-        let value = value.to_ascii_lowercase();
-        match key.to_ascii_lowercase().as_str() {
-            "is" | "kind" => match kind(&value) {
+        let value: std::borrow::Cow<'_, str> = if value.bytes().all(|b| !b.is_ascii_uppercase()) {
+            std::borrow::Cow::Borrowed(value)
+        } else {
+            std::borrow::Cow::Owned(value.to_ascii_lowercase())
+        };
+        if key.eq_ignore_ascii_case("is") || key.eq_ignore_ascii_case("kind") {
+            match kind(&value) {
                 Some(found) => {
                     if !self.kinds.contains(&found) {
                         self.kinds.push(found);
@@ -96,22 +100,25 @@ impl<K: PartialEq> SearchFilter<K> {
                     true
                 }
                 None => false,
-            },
-            "after" | "since" => match when(&value, now_ms, local_day_start_ms) {
+            }
+        } else if key.eq_ignore_ascii_case("after") || key.eq_ignore_ascii_case("since") {
+            match when(&value, now_ms, local_day_start_ms) {
                 Some(at) => {
                     self.after_ms = Some(self.after_ms.map_or(at, |old| old.max(at)));
                     true
                 }
                 None => false,
-            },
-            "before" => match when(&value, now_ms, local_day_start_ms) {
+            }
+        } else if key.eq_ignore_ascii_case("before") {
+            match when(&value, now_ms, local_day_start_ms) {
                 Some(at) => {
                     self.before_ms = Some(self.before_ms.map_or(at, |old| old.min(at)));
                     true
                 }
                 None => false,
-            },
-            _ => false,
+            }
+        } else {
+            false
         }
     }
 
@@ -131,6 +138,13 @@ impl<K: PartialEq> SearchFilter<K> {
     pub fn matches(&self, haystack: &str) -> bool {
         if self.words.is_empty() && self.excluded.is_empty() {
             return true;
+        }
+        if haystack.is_ascii()
+            && self.words.iter().all(|w| w.is_ascii())
+            && self.excluded.iter().all(|w| w.is_ascii())
+        {
+            return self.words.iter().all(|w| contains_ignore_ascii_case(haystack, w))
+                && !self.excluded.iter().any(|w| contains_ignore_ascii_case(haystack, w));
         }
         let folded = fold(haystack);
         let mut word_buf = String::new();
@@ -154,6 +168,26 @@ impl<K: PartialEq> SearchFilter<K> {
     pub(crate) fn has_text_terms(&self) -> bool {
         !self.words.is_empty() || !self.excluded.is_empty()
     }
+}
+
+fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    let Some((&first, _)) = n.split_first() else {
+        return true;
+    };
+    let first_lower = first.to_ascii_lowercase();
+    let Some(limit) = h.len().checked_sub(n.len()) else {
+        return false;
+    };
+    for i in 0..=limit {
+        if h.get(i).is_some_and(|b| b.to_ascii_lowercase() == first_lower)
+            && h.get(i..i + n.len()).is_some_and(|win| win.eq_ignore_ascii_case(n))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 struct Token {

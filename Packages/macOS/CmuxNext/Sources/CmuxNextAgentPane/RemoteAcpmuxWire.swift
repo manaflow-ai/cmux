@@ -1,5 +1,5 @@
 public import Foundation
-import CmuxNextCompat
+import CmuxNextCompat; import CmuxNextPageContract
 import CmuxNextWakeups
 import os
 
@@ -738,12 +738,11 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     /// wire notes into the hostless map, which only hostless lookups read. The tab's host and the
     /// daemon's store host are noted as aliases of one daemon, so the sidebar finds a parent tab under either.
     private func noteLinks(_ summaries: [[String: Any]]) {
-        guard host != nil || !summaries.isEmpty, JSONSerialization.isValidJSONObject(summaries),
-              let data = try? JSONSerialization.data(withJSONObject: summaries) else { return }
+        guard host != nil || !summaries.isEmpty, let wireSummaries = JSONValue(foundation: summaries) else { return }
         // task-owner: one main-actor note of what the daemon answered; nothing waits on it
         let remoteHost = host, alias = linksAlias.flatMap { $0 != host ? $0 : nil }
         Task { @MainActor in
-            let copy = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? []
+            let copy = wireSummaries.foundationObject as? [[String: Any]] ?? []
             let links = RemoteAgentSessionLinks.shared
             links.note(copy, host: remoteHost)
             if let alias {
@@ -761,8 +760,7 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         // Only its name fields, each capped, cross to the main actor: never its icon bytes or any other field.
         var names = Self.chatNames(summary)
         names[Self.wireKey] = wireToken
-        guard let host, let chatNoted, !isReadOnly, JSONSerialization.isValidJSONObject(names),
-              let data = try? JSONSerialization.data(withJSONObject: names) else { return }
+        guard let host, let chatNoted, !isReadOnly, let wireSummary = JSONValue(foundation: names) else { return }
         // A tab whose record holds another name of the chat (its session name) reads it under that name too, and a Cloud
         // machine's own tab names its chat under the daemon's store host (`registry:<id>`, ``linksAlias``), as its links are noted.
         let alias = state.withLock { $0.session }.flatMap { $0 != summary["sessionId"] as? String ? $0 : nil }
@@ -774,7 +772,7 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         // The wire held weakly (its `Mutex` state cannot be captured by value): a closed wire's late note is dropped.
         let deliver: @Sendable () -> Void = { [weak self] in
             MainDelivery().run {
-                guard let self, var summary = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+                guard let self, var summary = wireSummary.foundationObject as? [String: Any] else { return }
                 // Checked and recorded under one lock: a close after it detaches what this note writes (its detach is
                 // delivered on the main actor after this), and a close before it drops this note.
                 let sessions = [summary["sessionId"] as? String, alias].compactMap(\.self)

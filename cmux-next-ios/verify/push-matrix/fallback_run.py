@@ -14,6 +14,7 @@ Results: ~/richpush-verify/evidence/fallback-results.json.
 import glob
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -53,11 +54,15 @@ def terminal_reply():
     line = None
     deadline = time.time() + 90
     while time.time() < deadline and not line:
-        lines = [l for l in r.captured()[before:]
-                 if json.loads(l).get("event", {}).get("kind") == "terminal"
-                 and json.loads(l).get("event", {}).get("tabId")]
-        line = lines[-1] if lines else None
-        time.sleep(1)
+        for raw_line in reversed(r.captured()[before:]):
+            if '"terminal"' not in raw_line or '"tabId"' not in raw_line:
+                continue
+            ev = json.loads(raw_line).get("event") or {}
+            if ev.get("kind") == "terminal" and ev.get("tabId"):
+                line = raw_line
+                break
+        if not line:
+            time.sleep(1)
     if not line:
         return record("terminal-reply", False, "the Mac host posted no terminal push", [])
     event = json.loads(line)["event"]
@@ -65,10 +70,10 @@ def terminal_reply():
     capture = os.path.join(OUT, "fallback.jsonl")
     open(capture, "w").write(line + "\n")
     outdir = os.path.join(OUT, "fallback-apns")
-    subprocess.run(["rm", "-rf", outdir])
+    shutil.rmtree(outdir, ignore_errors=True)
     subprocess.run(["node", os.path.join(HERE, "apns-from-capture.ts"), capture, outdir, "Rig Mac", "--phone", PHONE_LINK],
                    check=True, capture_output=True, timeout=60)
-    payload = sorted(glob.glob(os.path.join(outdir, "*.json")))[-1]
+    payload = sorted(entry.path for entry in os.scandir(outdir) if entry.name.endswith(".json"))[-1]
     body = json.load(open(payload))
     # The phone's own copy of what APNs would bring, readable by the simulator app.
     udid = r.phone("udid").strip()

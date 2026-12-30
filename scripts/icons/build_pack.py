@@ -29,6 +29,7 @@ IconName members. Run with --check to verify the outputs are up to date.
 import argparse
 import json
 import math
+import os
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -78,13 +79,76 @@ NEKO_ROUNDS = {
 # the Neko family contract: status marks and security/privacy marks stay semantic and unadorned.
 NEKO_EXCLUDED = {"state.idle", "browser.incognito"}
 NUM = re.compile(r"-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
+_TRANSFORM_RE = re.compile(r"(\w+)\s*\(([^)]*)\)")
+_MASK_REF_RE = re.compile(r"url\(#([^)]+)\)")
+_SF_RE = re.compile(r"[a-z0-9]+(?:\.[a-z0-9]+)*")
+_MEMBER_SPLIT_RE = re.compile(r"[.\-_]")
+_COLOR_MAP = {
+    "": None,
+    "none": None,
+    "transparent": None,
+    "#000": "black",
+    "#000000": "black",
+    "black": "black",
+    "#fff": "white",
+    "#ffffff": "white",
+    "white": "white",
+    "currentcolor": "ink",
+}
+_BEZIER_WEIGHTS = tuple(
+    ((1.0 - k / 32.0) ** 3, 3.0 * (1.0 - k / 32.0) ** 2 * (k / 32.0), 3.0 * (1.0 - k / 32.0) * (k / 32.0) ** 2, (k / 32.0) ** 3)
+    for k in range(1, 33)
+)
 ARITY = {"M": 2, "L": 2, "H": 1, "V": 1, "C": 6, "S": 4, "Q": 4, "T": 2, "A": 7, "Z": 0}
 DENSE_SOLID = re.compile(r"^(status|state|task\.status)\.|\.dot$")
 
 
+def _read_text_raw(path: Path | str) -> str:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        chunk = os.read(fd, 65536)
+        if len(chunk) < 65536:
+            text = chunk.decode("utf-8")
+        else:
+            chunks = [chunk]
+            while True:
+                more = os.read(fd, 65536)
+                if not more:
+                    break
+                chunks.append(more)
+            text = b"".join(chunks).decode("utf-8")
+    finally:
+        os.close(fd)
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return text
+
+
+def _scan_sorted(directory: Path, suffix: str, prefix: str = "") -> list[Path]:
+    try:
+        it = os.scandir(directory)
+    except OSError:
+        return []
+    names: list[str] = []
+    with it:
+        for entry in it:
+            n = entry.name
+            if n.endswith(suffix) and (not prefix or n.startswith(prefix)):
+                names.append(n)
+    names.sort()
+    return [directory / n for n in names]
+
+
 def fmt(v):
-    s = f"{round(v, 3):.3f}".rstrip("0").rstrip(".")
-    return "0" if s in ("-0", "") else s
+    r = round(v, 3)
+    if r == 0.0:
+        return "0"
+    s = f"{r:.3f}"
+    if s[-1] == "0":
+        s = s.rstrip("0")
+        if s[-1] == ".":
+            return s[:-1]
+    return s
 
 
 # MARK: Affine transforms, as (a, b, c, d, e, f) like SVG matrix().
@@ -93,14 +157,20 @@ IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 
 
 def multiply(m, n):
+    if m == IDENTITY:
+        return n
+    if n == IDENTITY:
+        return m
     a, b, c, d, e, f = m
     a2, b2, c2, d2, e2, f2 = n
     return (a * a2 + c * b2, b * a2 + d * b2, a * c2 + c * d2, b * c2 + d * d2, a * e2 + c * f2 + e, b * e2 + d * f2 + f)
 
 
 def parse_transform(text):
+    if not text:
+        return IDENTITY
     m = IDENTITY
-    for name, args in re.findall(r"(\w+)\s*\(([^)]*)\)", text or ""):
+    for name, args in _TRANSFORM_RE.findall(text):
         v = [float(x) for x in NUM.findall(args)]
         if name == "matrix":
             t = tuple(v)
@@ -133,24 +203,31 @@ def scale_of(m):
 
 def tokens(d):
     """Tokenizes path data; arc flags may be packed ('a1 1 0 011.5 2')."""
-    out, pos, cmd, argn = [], 0, None, 0
-    while pos < len(d):
+    out = []
+    append = out.append
+    num_match = NUM.match
+    pos = 0
+    n = len(d)
+    is_arc = False
+    argn = 0
+    while pos < n:
         ch = d[pos]
-        if ch.isalpha():
-            cmd, argn = ch, 0
-            out.append(ch)
+        if ch in " ,\t\n\r":
             pos += 1
-        elif ch in " ,\t\n\r":
+        elif ch.isalpha():
+            is_arc = ch in ("A", "a")
+            argn = 0
+            append(ch)
             pos += 1
-        elif cmd and cmd.upper() == "A" and argn % 7 in (3, 4) and ch in "01":
-            out.append(float(ch))
+        elif is_arc and argn % 7 in (3, 4) and ch in "01":
+            append(0.0 if ch == "0" else 1.0)
             pos += 1
             argn += 1
         else:
-            m = NUM.match(d, pos)
+            m = num_match(d, pos)
             if not m:
                 raise ValueError(f"bad path data at {pos}: {d!r}")
-            out.append(float(m.group()))
+            append(float(m.group()))
             pos = m.end()
             argn += 1
     return out
@@ -292,45 +369,72 @@ def rect(x, y, w, h, rx, ry):
 
 
 def transformed(segs, m):
+    if m == IDENTITY:
+        return segs
+    a, b, c, d, e, f = m
     out = []
+    append = out.append
     for s in segs:
-        if s[0] == "Z":
-            out.append(s)
+        kind = s[0]
+        if kind == "Z":
+            append(s)
+        elif kind == "C":
+            p1, p2, p3 = s[1], s[2], s[3]
+            append((
+                "C",
+                (a * p1[0] + c * p1[1] + e, b * p1[0] + d * p1[1] + f),
+                (a * p2[0] + c * p2[1] + e, b * p2[0] + d * p2[1] + f),
+                (a * p3[0] + c * p3[1] + e, b * p3[0] + d * p3[1] + f),
+            ))
         else:
-            out.append((s[0],) + tuple(apply(m, *p) for p in s[1:]))
+            p1 = s[1]
+            append((kind, (a * p1[0] + c * p1[1] + e, b * p1[0] + d * p1[1] + f)))
     return out
 
 
 def length(segs):
     total, cur, start = 0.0, (0.0, 0.0), (0.0, 0.0)
+    hypot = math.hypot
     for s in segs:
-        if s[0] == "M":
+        kind = s[0]
+        if kind == "M":
             cur = start = s[1]
-        elif s[0] == "L":
-            total += math.dist(cur, s[1])
-            cur = s[1]
-        elif s[0] == "C":
-            prev = cur
-            for k in range(1, 33):
-                t = k / 32
-                mt = 1 - t
-                p = tuple(mt ** 3 * cur[j] + 3 * mt * mt * t * s[1][j] + 3 * mt * t * t * s[2][j] + t ** 3 * s[3][j] for j in (0, 1))
-                total += math.dist(prev, p)
-                prev = p
+        elif kind == "L":
+            p = s[1]
+            total += hypot(p[0] - cur[0], p[1] - cur[1])
+            cur = p
+        elif kind == "C":
+            x0, y0 = cur
+            x1, y1 = s[1]
+            x2, y2 = s[2]
+            x3, y3 = s[3]
+            px, py = x0, y0
+            for w0, w1, w2, w3 in _BEZIER_WEIGHTS:
+                nx = w0 * x0 + w1 * x1 + w2 * x2 + w3 * x3
+                ny = w0 * y0 + w1 * y1 + w2 * y2 + w3 * y3
+                total += hypot(nx - px, ny - py)
+                px, py = nx, ny
             cur = s[3]
-        elif s[0] == "Z":
-            total += math.dist(cur, start)
+        elif kind == "Z":
+            total += hypot(start[0] - cur[0], start[1] - cur[1])
             cur = start
     return total
 
 
 def serialize(segs):
     parts = []
+    append = parts.append
+    f = fmt
     for s in segs:
-        if s[0] == "Z":
-            parts.append("Z")
+        kind = s[0]
+        if kind == "Z":
+            append("Z")
+        elif kind == "C":
+            p1, p2, p3 = s[1], s[2], s[3]
+            append(f"C{f(p1[0])} {f(p1[1])} {f(p2[0])} {f(p2[1])} {f(p3[0])} {f(p3[1])}")
         else:
-            parts.append(s[0] + " ".join(f"{fmt(x)} {fmt(y)}" for x, y in s[1:]))
+            p1 = s[1]
+            append(f"{kind}{f(p1[0])} {f(p1[1])}")
     return "".join(parts)
 
 
@@ -340,13 +444,11 @@ INHERITED = ("fill", "fill-rule", "stroke", "stroke-width", "stroke-linecap", "s
 
 
 def color_kind(value):
-    v = (value or "").strip().lower()
-    if v in ("", "none", "transparent"):
+    if not value:
         return None
-    if v in ("#000", "#000000", "black"):
-        return "black"
-    if v in ("#fff", "#ffffff", "white"):
-        return "white"
+    v = value.strip().lower()
+    if v in _COLOR_MAP:
+        return _COLOR_MAP[v]
     if "accent" in v:
         return "accent"
     return "ink"
@@ -371,23 +473,38 @@ def geometry(el, tag):
 
 
 def inherit(style, el):
-    style = dict(style)
+    attrib = el.attrib
+    copied = False
     for k in INHERITED:
-        if k in el.attrib:
-            style[k] = el.attrib[k]
+        if k in attrib:
+            if not copied:
+                style = dict(style)
+                copied = True
+            style[k] = attrib[k]
     return style
 
 
 def walk(el, style, m, masks, out, root_style, in_mask=False):
-    tag = el.tag.split("}")[-1]
+    raw_tag = el.tag
+    tag = raw_tag[raw_tag.rfind("}") + 1:] if "}" in raw_tag else raw_tag
     if tag in ("defs", "mask", "title", "desc"):
         return
-    style = inherit(style, el)
-    for k in ("opacity", "fill-opacity", "stroke-opacity"):
-        if k in el.attrib:
-            style[k] = float(style.get(k, 1.0)) * float(el.attrib[k])
-    m = multiply(m, parse_transform(el.attrib.get("transform")))
-    mask_ref = re.match(r"url\(#([^)]+)\)", el.attrib.get("mask", ""))
+    attrib = el.attrib
+    if attrib:
+        style = inherit(style, el)
+        for k in ("opacity", "fill-opacity", "stroke-opacity"):
+            if k in attrib:
+                if style is root_style:
+                    style = dict(style)
+                style = dict(style)
+                style[k] = float(style.get(k, 1.0)) * float(attrib[k])
+        tr = attrib.get("transform")
+        if tr:
+            m = multiply(m, parse_transform(tr))
+        mask_attr = attrib.get("mask")
+        mask_ref = _MASK_REF_RE.match(mask_attr) if mask_attr else None
+    else:
+        mask_ref = None
     if mask_ref and (out or in_mask):
         # A clear layer erases everything drawn before it, so a masked element must come first.
         raise ValueError("a masked element must be the first drawn content")
@@ -455,10 +572,16 @@ def emit(el, tag, style, m, out, in_mask):
 
 def layers(svg):
     root = ET.fromstring(svg)
-    masks = {el.attrib["id"]: el for el in root.iter() if el.tag.split("}")[-1] == "mask"}
+    masks = {}
+    if "<mask" in svg:
+        for el in root.iter():
+            t = el.tag
+            if t == "mask" or t.endswith("}mask"):
+                masks[el.attrib["id"]] = el
     out = []
     # SVG defaults: fill black, no stroke. Root attributes override through walk().
-    walk(root, {"fill": "black"}, IDENTITY, masks, out, inherit({"fill": "black"}, root))
+    base_style = {"fill": "black"}
+    walk(root, base_style, IDENTITY, masks, out, inherit(base_style, root))
     return out
 
 
@@ -469,27 +592,33 @@ def sf_fallback(icon):
     if icon.get("sf"):
         return icon["sf"]
     for value in icon.get("replaces") or []:
-        if re.fullmatch(r"[a-z0-9]+(\.[a-z0-9]+)*", value):
+        if _SF_RE.fullmatch(value):
             return value
     return "questionmark.square.dashed"
 
 
+_SWIFT_KEYWORDS = frozenset(("default", "repeat", "return", "import", "extension", "protocol", "case"))
+
+
 def swift_member(name):
-    parts = re.split(r"[.\-_]", name)
+    parts = _MEMBER_SPLIT_RE.split(name)
     member = parts[0] + "".join(p[:1].upper() + p[1:] for p in parts[1:])
-    return f"`{member}`" if member in ("default", "repeat", "return", "import", "extension", "protocol", "case") else member
+    return f"`{member}`" if member in _SWIFT_KEYWORDS else member
 
 
 def build():
     icons, catalog = {}, []
-    for path in sorted(SOURCE.glob("*.json")):
-        for icon in json.loads(path.read_text())["icons"]:
+    neko_fill_in_sources = {}
+    for path in _scan_sorted(SOURCE, ".json"):
+        for icon in json.loads(_read_text_raw(path))["icons"]:
             name = icon["name"]
             if name in icons:
                 raise ValueError(f"duplicate icon {name}")
             drawing = {"line": layers(icon["line"]), "solid": layers(icon["solid"])}
             if icon.get("cat"):
                 drawing["cat"] = layers(icon["cat"])
+            elif name in NEKO_FILL_INS and name not in NEKO_EXCLUDED:
+                neko_fill_in_sources[name] = (icon["line"], icon["solid"])
             icons[name] = drawing
             entry = {"name": name, "meaning": icon["meaning"], "sf": sf_fallback(icon), "family": name.rsplit(".", 1)[0]}
             if DENSE_SOLID.search(name):
@@ -507,45 +636,56 @@ def build():
     pack = {"id": "cmux", "version": 1, "grid": 24, "icons": dict(sorted(icons.items()))}
     catalog.sort(key=lambda e: e["name"])
     header = "// Generated by scripts/icons/build_pack.py from design/icons/source. Do not edit.\n\n"
-    members = "\n".join(f"    nonisolated public static let {swift_member(e['name'])} = IconName(\"{e['name']}\")" for e in catalog)
+    swift_names = [swift_member(e["name"]) for e in catalog]
+    members = "\n".join(
+        f"    nonisolated public static let {sm} = IconName(\"{e['name']}\")"
+        for sm, e in zip(swift_names, catalog)
+    )
     swift = header + "extension IconName {\n" + members + "\n}\n"
     catalog_swift = (header + "extension IconName {\n"
                      "    /// Every catalog name, in name order.\n"
                      "    nonisolated public static let catalog: [IconName] = [\n"
-                     + "\n".join(f"        .{swift_member(e['name'])}," for e in catalog).rstrip(",") + "\n    ]\n}\n")
+                     + "\n".join(f"        .{sm}," for sm in swift_names).rstrip(",") + "\n    ]\n}\n")
     pack_text = json.dumps(pack, separators=(",", ":"), ensure_ascii=False) + "\n"
     custom = {}
-    for path in sorted(SOURCE_CUSTOM.glob("*.json")):
-        for icon in json.loads(path.read_text())["icons"]:
+    for path in _scan_sorted(SOURCE_CUSTOM, ".json"):
+        for icon in json.loads(_read_text_raw(path))["icons"]:
             if icon["name"] not in icons:
                 raise ValueError(f"custom icon {icon['name']} is not in the pack")
             custom[icon["name"]] = {"line": layers(icon["line"]), "solid": layers(icon["solid"])}
     custom_text = json.dumps({"id": "cmux-custom", "version": 1, "grid": 24, "icons": dict(sorted(custom.items()))},
                              separators=(",", ":"), ensure_ascii=False) + "\n"
+    # Reuse already-parsed cat/solid layers from the first pass (zero duplicate JSON reads or SVG parses).
     neko = {}
-    source_icons = {}
-    for path in sorted(SOURCE.glob("*.json")):
-        for icon in json.loads(path.read_text())["icons"]:
-            source_icons[icon["name"]] = icon
-    for name, icon in source_icons.items():
-        if name not in NEKO_EXCLUDED and icon.get("cat"):
-            neko[name] = {"line": layers(icon["cat"]), "solid": layers(icon["solid"])}
-        elif name not in NEKO_EXCLUDED and name in NEKO_FILL_INS:
+    for name, drawing in icons.items():
+        if name in NEKO_EXCLUDED:
+            continue
+        if "cat" in drawing:
+            neko[name] = {"line": drawing["cat"], "solid": drawing["solid"]}
+        elif name in neko_fill_in_sources:
             ears = NEKO_FILL_INS[name]
-            neko_svg = icon["line"].replace("</svg>", f"<path class='accent' stroke='var(--accent)' d='{ears}'/></svg>")
-            neko_solid_svg = icon["solid"].replace("</svg>", f"<path class='accent' stroke='var(--accent)' d='{ears}'/></svg>")
+            line_svg, solid_svg = neko_fill_in_sources[name]
+            neko_svg = line_svg.replace("</svg>", f"<path class='accent' stroke='var(--accent)' d='{ears}'/></svg>")
+            neko_solid_svg = solid_svg.replace("</svg>", f"<path class='accent' stroke='var(--accent)' d='{ears}'/></svg>")
             neko[name] = {"line": layers(neko_svg), "solid": layers(neko_solid_svg)}
     neko_text = json.dumps({"id": "cmux-neko", "version": 1, "grid": 24, "icons": dict(sorted(neko.items()))},
                            separators=(",", ":"), ensure_ascii=False) + "\n"
     rounds = {}
     for direction, (folder, prefix) in NEKO_ROUNDS.items():
         drawings = {}
-        for path in sorted((NEKO_CANDIDATES / folder).glob(prefix + "*.svg")):
-            stem = path.relative_to(NEKO_CANDIDATES / folder).as_posix()[len(prefix):-len(".svg")]
+        base_dir = NEKO_CANDIDATES / folder
+        if "/" in prefix:
+            sub, file_prefix = prefix.rsplit("/", 1)
+            scan_dir = base_dir / sub
+        else:
+            scan_dir = base_dir
+            file_prefix = prefix
+        for path in _scan_sorted(scan_dir, ".svg", file_prefix):
+            stem = path.name[len(file_prefix):-len(".svg")]
             name = NEKO_ROUND2_ACTIONS.get(stem, stem) if folder == "round2" else stem
             if name not in icons:
                 raise ValueError(f"neko {direction}: {name} is not in the pack")
-            line = layers(path.read_text())
+            line = layers(_read_text_raw(path))
             drawings[name] = {"line": line, "solid": line}
         if not drawings:
             raise ValueError(f"neko {direction}: no drawings under {folder}/{prefix}")
@@ -575,7 +715,11 @@ def main():
     for key, text in outputs.items():
         path = OUTPUTS[key]
         if args.check:
-            if not path.exists() or path.read_text() != text:
+            try:
+                existing = _read_text_raw(path)
+            except OSError:
+                existing = None
+            if existing != text:
                 stale.append(str(path.relative_to(REPO)))
         else:
             path.parent.mkdir(parents=True, exist_ok=True)

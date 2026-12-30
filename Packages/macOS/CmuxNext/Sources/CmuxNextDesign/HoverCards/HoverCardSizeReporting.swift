@@ -58,6 +58,12 @@ enum HoverCardRefitPin {
         return room
     }
 
+    /// The room that caps a card's body with no screen (a Mac without a display): the parent window alone still
+    /// bounds a sidebar card's details.
+    static func roomWithoutScreen(for placement: HoverCardPlacement, window: CGRect?) -> CGRect? {
+        placement == .besideRow ? window : nil
+    }
+
     /// Communicates the available vertical height to a size-reporting body before measuring.
     static func applyBodyHeightCap(body: NSView?, leavingBody: NSView?, pinnedTop: CGFloat?, room: CGRect?) {
         guard leavingBody == nil, let reporting = body as? HoverCardSizeReporting else { return }

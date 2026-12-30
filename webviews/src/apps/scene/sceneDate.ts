@@ -6,6 +6,7 @@
 // The native twin is AppSceneDateText (Packages/macOS/CmuxNext/.../NativeRender).
 import { useSyncExternalStore } from "react";
 import { intl } from "../../ui/intl";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 export type SceneDateStyle = "time" | "timer" | "relative" | "date" | "offset";
 const STYLES = new Set<string>(["time", "timer", "relative", "date", "offset"]);
@@ -18,15 +19,26 @@ export function sceneDateStyle(props: Readonly<Record<string, unknown>>): SceneD
     : "time";
 }
 
+const VALID_ZONE_CACHE_CAP = 64;
+const validZoneCache = new Map<string, boolean>();
+
 /** The zone a Text asks for, when the engine knows it; else the page's. */
 function zone(timeZone: unknown): string | undefined {
   if (typeof timeZone !== "string" || !timeZone) return undefined;
+  const cached = validZoneCache.get(timeZone);
+  if (cached !== undefined) return cached ? timeZone : undefined;
+  let valid = false;
   try {
     intl.DateTimeFormat(undefined, { timeZone });
-    return timeZone;
+    valid = true;
   } catch {
-    return undefined;
+    valid = false;
   }
+  if (validZoneCache.size >= VALID_ZONE_CACHE_CAP) {
+    validZoneCache.delete(validZoneCache.keys().next().value!);
+  }
+  validZoneCache.set(timeZone, valid);
+  return valid ? timeZone : undefined;
 }
 
 const SECOND = 1000;
@@ -37,14 +49,38 @@ const UNITS: Array<[Intl.RelativeTimeFormatUnit, number]> = [
   ["second", 1],
 ];
 
+const TIME_OPTS: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
+const DATE_OPTS: Intl.DateTimeFormatOptions = { dateStyle: "long" };
+const SHORT_UNIT_OPTS: Record<string, Intl.NumberFormatOptions> = {
+  day: { style: "unit", unit: "day", unitDisplay: "short", signDisplay: "auto" },
+  hour: { style: "unit", unit: "hour", unitDisplay: "short", signDisplay: "auto" },
+  minute: { style: "unit", unit: "minute", unitDisplay: "short", signDisplay: "auto" },
+  second: { style: "unit", unit: "second", unitDisplay: "short", signDisplay: "auto" },
+};
+const SIGNED_LONG_UNIT_OPTS: Record<string, Intl.NumberFormatOptions> = {
+  day: { style: "unit", unit: "day", unitDisplay: "long", signDisplay: "always" },
+  hour: { style: "unit", unit: "hour", unitDisplay: "long", signDisplay: "always" },
+  minute: { style: "unit", unit: "minute", unitDisplay: "long", signDisplay: "always" },
+  second: { style: "unit", unit: "second", unitDisplay: "long", signDisplay: "always" },
+};
+
 function unit(value: number, name: string, display: "short" | "long", locale?: string, sign = false): string {
+  const opts =
+    display === "short" && !sign
+      ? SHORT_UNIT_OPTS[name]
+      : display === "long" && sign
+        ? SIGNED_LONG_UNIT_OPTS[name]
+        : undefined;
   return intl
-    .NumberFormat(locale, {
-      style: "unit",
-      unit: name,
-      unitDisplay: display,
-      signDisplay: sign ? "always" : "auto",
-    })
+    .NumberFormat(
+      locale,
+      opts ?? {
+        style: "unit",
+        unit: name,
+        unitDisplay: display,
+        signDisplay: sign ? "always" : "auto",
+      },
+    )
     .format(value);
 }
 
@@ -67,9 +103,13 @@ export function formatSceneDate(
   const timeZone = zone(options.timeZone);
   switch (style) {
     case "time":
-      return intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", timeZone }).format(date);
+      return intl
+        .DateTimeFormat(locale, timeZone === undefined ? TIME_OPTS : { hour: "numeric", minute: "2-digit", timeZone })
+        .format(date);
     case "date":
-      return intl.DateTimeFormat(locale, { dateStyle: "long", timeZone }).format(date);
+      return intl
+        .DateTimeFormat(locale, timeZone === undefined ? DATE_OPTS : { dateStyle: "long", timeZone })
+        .format(date);
     case "timer": {
       const total = Math.floor(Math.abs(date - now) / SECOND);
       const hours = Math.floor(total / 3_600);
@@ -79,20 +119,32 @@ export function formatSceneDate(
     }
     case "relative": {
       let left = Math.floor(Math.abs(date - now) / SECOND);
-      const parts: string[] = [];
-      for (const [name, size] of UNITS) {
-        if (parts.length === 2) break;
+      let first: string | undefined;
+      for (let i = 0; i < UNITS.length; i += 1) {
+        const [name, size] = UNITS[i]!;
         const count = Math.floor(left / size);
-        if (count === 0 && (parts.length === 0 ? name !== "second" : true)) continue;
-        parts.push(unit(count, name, "short", locale));
+        if (count === 0 && (first !== undefined || name !== "second")) continue;
+        const formatted = unit(count, name, "short", locale);
+        if (first === undefined) first = formatted;
+        else return `${first}, ${formatted}`;
         left -= count * size;
       }
-      return parts.join(", ");
+      return first ?? "";
     }
     case "offset": {
       const seconds = Math.trunc((date - now) / SECOND);
-      const [name, size] = UNITS.find(([, size]) => Math.abs(seconds) >= size) ?? ["second", 1];
-      return unit(Math.trunc(seconds / size), name, "long", locale, true);
+      const absSeconds = Math.abs(seconds);
+      let matchedName: Intl.RelativeTimeFormatUnit = "second";
+      let matchedSize = 1;
+      for (let i = 0; i < UNITS.length; i += 1) {
+        const [name, size] = UNITS[i]!;
+        if (absSeconds >= size) {
+          matchedName = name;
+          matchedSize = size;
+          break;
+        }
+      }
+      return unit(Math.trunc(seconds / matchedSize), matchedName, "long", locale, true);
     }
   }
 }
@@ -102,9 +154,9 @@ type Listener = () => void;
 const listeners = new Set<Listener>();
 let now = Date.now();
 let timer: ReturnType<typeof setTimeout> | undefined;
-let watchingVisibility = false;
+let stopVisibility: (() => void) | undefined;
 
-const hidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
+const hidden = () => isPageHidden();
 
 function schedule() {
   if (timer !== undefined) clearTimeout(timer);
@@ -118,7 +170,12 @@ function tick() {
   timer = undefined;
   now = Date.now();
   // A snapshot: a listener may subscribe or unsubscribe while the tick runs.
-  for (const listener of Array.from(listeners)) listener();
+  const size = listeners.size;
+  if (size === 1) {
+    listeners.values().next().value!();
+  } else if (size > 1) {
+    for (const listener of Array.from(listeners)) listener();
+  }
   schedule();
 }
 
@@ -130,9 +187,8 @@ function onVisibility() {
 
 function subscribe(listener: Listener): () => void {
   listeners.add(listener);
-  if (!watchingVisibility && typeof document !== "undefined") {
-    document.addEventListener("visibilitychange", onVisibility);
-    watchingVisibility = true;
+  if (!stopVisibility && typeof document !== "undefined") {
+    stopVisibility = onPageVisibilityChange(onVisibility);
   }
   if (listeners.size === 1) {
     now = Date.now();
@@ -143,9 +199,9 @@ function subscribe(listener: Listener): () => void {
     if (listeners.size) return;
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
-    if (watchingVisibility && typeof document !== "undefined") {
-      document.removeEventListener("visibilitychange", onVisibility);
-      watchingVisibility = false;
+    if (stopVisibility) {
+      stopVisibility();
+      stopVisibility = undefined;
     }
   };
 }

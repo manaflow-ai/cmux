@@ -27,13 +27,15 @@ enum PaneToolbarHeaderGlyph {
 
     /// The glyph for tool symbol `name` in a `box`-point square, as a template image; nil leaves it to the button.
     static func image(_ name: String, box: CGFloat) -> NSImage? {
-        let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)
-        if packDrawn.contains(name) || symbol == nil {
+        if packDrawn.contains(name) {
+            return pack(IconCatalog.bundled.name(overriding: name) ?? IconName(name), box: box)
+        }
+        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil) else {
             return pack(IconCatalog.bundled.name(overriding: name) ?? IconName(name), box: box)
         }
         let config = NSImage.SymbolConfiguration(pointSize: symbolPointSize, weight: .regular)
         guard let drawn = NSImage.packOverride(forSymbol: name, pointSize: symbolPointSize)
-            ?? symbol?.withSymbolConfiguration(config) else { return nil }
+            ?? symbol.withSymbolConfiguration(config) else { return nil }
         return fitted(drawn, box: box)
     }
 
@@ -93,12 +95,34 @@ enum PaneToolbarHeaderGlyph {
         return image
     }
 
+    private struct CacheKey: Hashable {
+        let name: String
+        let box: CGFloat
+    }
+
+    @MainActor private final class ButtonGlyphCache {
+        private static let maxEntries = 16
+        private var entries: [CacheKey: NSImage] = [:]
+
+        func resolve(name: String, box: CGFloat, make: (String, CGFloat) -> NSImage?) -> NSImage? {
+            let key = CacheKey(name: name, box: box)
+            if let cached = entries[key] { return cached }
+            guard let made = make(name, box) else { return nil }
+            if entries.count >= Self.maxEntries { entries.removeAll(keepingCapacity: true) }
+            entries[key] = made
+            return made
+        }
+    }
+
     /// Styles a page tool's button as the web header drew it (Leo 2026-12-09: "is it possible to keep the current icons
     /// but just make it in swift?"); `fallback` draws a name neither path knows.
     @MainActor static func style(_ button: TitlebarBandButton, fallback: @escaping (String, CGFloat) -> NSImage?) {
+        let cache = ButtonGlyphCache()
         button.controlSide = { side }
         button.symbolPointSize = { box }
-        button.customImage = { name, box in image(name, box: box) ?? fallback(name, box) }
+        button.customImage = { name, box in
+            cache.resolve(name: name, box: box) { image($0, box: $1) ?? fallback($0, $1) }
+        }
     }
 
     /// How far right the row starts so a trailing page tool, smaller than the tab row's square, keeps its center on

@@ -4,6 +4,7 @@
 //! `cp -c` on macOS), so it builds without a reinstall. A disk that cannot clone shares nothing
 //! and says so: a byte copy of gigabytes is the wait this command removes. A clone is never a link.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
@@ -62,7 +63,7 @@ pub fn candidates(top: &Path, names: &[String]) -> Vec<PathBuf> {
     fn walk(dir: &Path, rel: &Path, depth: usize, names: &[String], out: &mut Vec<PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
         let mut entries: Vec<_> = entries.flatten().collect();
-        entries.sort_by_key(std::fs::DirEntry::file_name);
+        entries.sort_by_key_erased(std::fs::DirEntry::file_name);
         for entry in entries {
             let name = entry.file_name().to_string_lossy().into_owned();
             // A real folder: a link is never followed out of the checkout.

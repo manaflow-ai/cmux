@@ -36,6 +36,7 @@ final class TabHoverCardView: NSView {
     private(set) var cardWidth: CGFloat = TabHoverCardView.restWidth
     private var widthConstraint: NSLayoutConstraint?
     private var rowsLeading: NSLayoutConstraint?
+    var textWidthCache = TabHoverCardWidthCache()
 
     let titleLabel = ChromeLabel(wrappingLabelWithString: "")
     /// The tab's own glyph (its favicon, symbol or agent mark), leading the title; the rows under it start on the title's text.
@@ -225,7 +226,7 @@ final class TabHoverCardView: NSView {
         guard let item else { return }
         let lines = TabHoverCardLines.make(item, report: report, now: Date())
         titleLabel.stringValue = lines.title
-        setCardWidth(Self.width(forPlace: lines.place, textLeading: textLeading))
+        setCardWidth(textWidthCache.placeWidth(for: lines.place, font: HoverCardStyle.shared.secondaryFont, textLeading: textLeading, restWidth: Self.restWidth, padding: Self.padding, maxWidth: Self.maxWidth))
         // Plain text under the title: the title's glyph is the card's one icon.
         set(placeRow, lines.place.map { HoverCardRowContent(text: $0) }, truncation: .byTruncatingMiddle)
         // The run state as a dot in its color, unless the title's indicator already shows it.
@@ -256,11 +257,9 @@ final class TabHoverCardView: NSView {
     }
 
     private func setCardWidth(_ width: CGFloat) {
-        cardWidth = width
-        widthConstraint?.constant = width
-        rowsLeading?.constant = textLeading
-        thumbnailHeight?.constant = thumbnail.isHidden ? 0 : Self.thumbnailHeight(cardWidth: width)
-        updateTitleWidth()
+        let leading = textLeading, thumb = thumbnail.isHidden ? 0 : Self.thumbnailHeight(cardWidth: width)
+        guard cardWidth != width || widthConstraint?.constant != width || rowsLeading?.constant != leading || thumbnailHeight?.constant != thumb else { return }
+        cardWidth = width; widthConstraint?.constant = width; rowsLeading?.constant = leading; thumbnailHeight?.constant = thumb; updateTitleWidth()
     }
 
     /// 16:10 across the card inside its padding.
@@ -276,7 +275,7 @@ final class TabHoverCardView: NSView {
         let font = HoverCardStyle.shared.secondaryFont
         let mark = dot == nil ? 0 : HoverCardAccessoryView.dotSize + HoverCardRowView.iconGap
         let room = cardWidth - (rowsLeading?.constant ?? Self.padding) - Self.padding - mark
-        guard (status as NSString).size(withAttributes: [.font: font]).width > room else { return (status, 1) }
+        guard textWidthCache.statusWidth(for: status, font: font) > room else { return (status, 1) }
         var facts = item.hover
         facts.model = nil
         return TabHoverCardLines.status(facts, now: Date()).map { ($0 + "\n" + model, 2) } ?? (status, 1)
@@ -325,8 +324,8 @@ final class TabHoverCardView: NSView {
     private func set(_ row: HoverCardRowView, _ content: HoverCardRowContent?, truncation: NSLineBreakMode = .byTruncatingTail) {
         if let content, !content.text.isEmpty {
             let style = HoverCardStyle.shared
-            let live = Typography.system(.monospacedDigit, size: style.secondaryFont.pointSize, weight: .regular)
-            row.configure(content, image: nil, font: row === statusRow || row === memoryRow ? live : style.secondaryFont,
+            let font = row === statusRow || row === memoryRow ? Typography.system(.monospacedDigit, size: style.secondaryFont.pointSize, weight: .regular) : style.secondaryFont
+            row.configure(content, image: nil, font: font,
                           wrapWidth: cardWidth - (rowsLeading?.constant ?? Self.padding) - Self.padding, truncation: truncation)
             row.isHidden = false
         } else {

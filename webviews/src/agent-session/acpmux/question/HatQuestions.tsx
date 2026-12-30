@@ -29,7 +29,9 @@
 // waits where it was asked (its card, its chat, the sidebar's Needs you dot). A started chat's name
 // keeps the asker line above to itself, cut only where the pager and the × begin.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import React, { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState, memo } from "react";
+import { flushSync } from "react-dom";
 import { experimentArm } from "../../../experiments/experiment";
 import { DismissButton } from "../../../ui/DismissButton";
 import { useAnswerHold } from "../answerHold";
@@ -98,11 +100,15 @@ function HatQuestionsView({
   const drawn = questions.length > 0 ? questions : kept;
   // The question shown, by id, so a list that changes around it keeps it.
   const [shownId, setShownId] = useState<string | undefined>(drawn[0]?.id);
-  const order = useRef<readonly string[]>(drawn.map((question) => question.id));
-  const index = keepShown(drawn, shownId, order.current);
+  const [order, setOrder] = useState<readonly string[]>(() => drawn.map((question) => question.id));
+  const index = keepShown(drawn, shownId, order);
   const shown = drawn[index];
   useLayoutEffect(() => {
-    order.current = drawn.map((question) => question.id);
+    setOrder((prev) =>
+      prev.length === drawn.length && drawn.every((question, at) => prev[at] === question.id)
+        ? prev
+        : drawn.map((question) => question.id),
+    );
     if (shown && shown.id !== shownId) setShownId(shown.id);
   }, [drawn, shown, shownId]);
   const [direction, setDirection] = useState<"next" | "previous">("next");
@@ -115,6 +121,9 @@ function HatQuestionsView({
   const [draft, setDraft] = useState("");
   const [replying, setReplying] = useState(false);
   const [whole, setWhole] = useState(false);
+  // In-flight answer/reply token: switching questions or unmounting invalidates earlier promises so
+  // a late settlement from an old question cannot clear the current question's sending lock or error.
+  const sendSeq = useRef(0);
   // A new question shown is a new chance to answer: the last one's state goes.
   useEffect(() => {
     setSending(undefined);
@@ -122,6 +131,9 @@ function HatQuestionsView({
     setDraft("");
     setReplying(false);
     setWhole(false);
+    return () => {
+      sendSeq.current += 1;
+    };
   }, [shown?.id, setSending]);
   // Revealed by a click (the `reveal` look), the field takes the cursor; drawn from the start, it
   // waits for one.
@@ -139,9 +151,45 @@ function HatQuestionsView({
     const element = promptRef.current;
     if (!element || whole) return;
     const question = element.closest<HTMLElement>(".acpmux-hat-questions__question") ?? element;
-    const measure = () => setOverflows(hasCutText(question));
-    measure();
-    return observeElementResize(question, measure);
+    const doc = question.ownerDocument;
+    let active = true;
+    let pending = false;
+    let lastOverflows: boolean | null = null;
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else if (question.clientWidth > 0) {
+      lastOverflows = hasCutText(question);
+      setOverflows(lastOverflows);
+    }
+    const prepareOverflows = (): (() => void) | undefined => {
+      if (!active) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      if (question.clientWidth <= 0) return;
+      const next = hasCutText(question);
+      if (next === lastOverflows) return;
+      return () => {
+        if (!active) return;
+        flushSync(() => {
+          lastOverflows = next;
+          setOverflows(next);
+        });
+      };
+    };
+    const stopResize = observeElementResize(question, prepareOverflows);
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!active || hidden || !pending) return;
+      pending = false;
+      prepareOverflows()?.();
+    }, doc);
+    return () => {
+      active = false;
+      stopVisibility();
+      stopResize();
+    };
   }, [shown?.id, shown?.prompt, shown?.detail, shown?.who, shown?.about, whole]);
 
   // The band's height follows its content's, eased; zero while leaving or before it arrives.
@@ -171,9 +219,47 @@ function HatQuestionsView({
   useLayoutEffect(() => {
     const element = inner.current;
     if (!present || !element) return;
-    const measure = () => setHeight(element.offsetHeight);
-    measure();
-    return observeElementResize(element, measure);
+    const doc = element.ownerDocument;
+    let active = true;
+    let pending = false;
+    let lastHeight = 0;
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else {
+      const initial = element.offsetHeight;
+      if (initial > 0) {
+        lastHeight = initial;
+        setHeight(initial);
+      }
+    }
+    const prepareHeight = (): (() => void) | undefined => {
+      if (!active) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      const next = element.offsetHeight;
+      if (next <= 0 || next === lastHeight) return;
+      return () => {
+        if (!active) return;
+        flushSync(() => {
+          lastHeight = next;
+          setHeight(next);
+        });
+      };
+    };
+    const stopResize = observeElementResize(element, prepareHeight);
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!active || hidden || !pending) return;
+      pending = false;
+      prepareHeight()?.();
+    }, doc);
+    return () => {
+      active = false;
+      stopVisibility();
+      stopResize();
+    };
   }, [present]);
   // Its first frame draws at zero height, the next eases to the content's: it arrives, never pops.
   useEffect(() => {
@@ -198,17 +284,21 @@ function HatQuestionsView({
   };
   const send = (answer: HatAnswer) => {
     if (sending !== undefined) return;
+    const run = ++sendSeq.current;
+    const targetId = shown.id;
     setSending(answer.id);
     setFailed(undefined);
     actions.answer(shown, answer).then(
       // Answered: the question leaves when its source says so; until then its buttons stay quiet.
       // Opened in its chat instead: the band takes a click again.
       (outcome) => {
+        if (run !== sendSeq.current) return;
         if (outcome === "opened") setSending(undefined);
       },
       () => {
+        if (run !== sendSeq.current) return;
         setSending(undefined);
-        setFailed(shown.id);
+        setFailed(targetId);
       },
     );
   };
@@ -216,15 +306,19 @@ function HatQuestionsView({
     event?.preventDefault();
     const text = draft.trim();
     if (!text || sending !== undefined) return;
+    const run = ++sendSeq.current;
+    const targetId = shown.id;
     setSending(REPLY);
     setFailed(undefined);
     actions.reply(shown, text).then(
       (outcome) => {
+        if (run !== sendSeq.current) return;
         if (outcome === "opened") setSending(undefined);
       },
       () => {
+        if (run !== sendSeq.current) return;
         setSending(undefined);
-        setFailed(shown.id);
+        setFailed(targetId);
       },
     );
   };
@@ -233,9 +327,17 @@ function HatQuestionsView({
   // Escape while the focus is in the band puts the shown question away; a control that used it
   // first (a menu, a field) keeps it, and so does a started chat's reply field holding a typed answer.
   const escapeKey = (event: React.KeyboardEvent<HTMLFieldSetElement>) => {
-    if (folded || event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (
+      folded ||
+      event.key !== "Escape" ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229
+    )
+      return;
     if (event.target === fieldRef.current && draft.trim()) return;
     event.preventDefault();
+    event.stopPropagation();
     dismiss();
   };
   const close = !folded && (

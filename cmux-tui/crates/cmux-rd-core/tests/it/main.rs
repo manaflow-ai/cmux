@@ -12,6 +12,8 @@ mod bulk;
 mod clock;
 #[path = "../control.rs"]
 mod control;
+#[path = "../dataplane_perf_oracle.rs"]
+mod dataplane_perf_oracle;
 #[path = "../fec_cover.rs"]
 mod fec_cover;
 #[path = "../fec_equivalence.rs"]
@@ -55,6 +57,7 @@ fn every_test_file_in_tests_is_registered() {
         "bulk.rs",
         "clock.rs",
         "control.rs",
+        "dataplane_perf_oracle.rs",
         "fec_cover.rs",
         "fec_equivalence.rs",
         "flow.rs",

@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! A remote session whose carrier is gone longer than the daemon's resume
 //! lease ends for good: the daemon drops it and refuses the reconnect with
 //! its typed "session unavailable" rejection. The client must report that end

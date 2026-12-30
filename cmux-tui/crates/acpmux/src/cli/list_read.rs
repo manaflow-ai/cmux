@@ -15,6 +15,7 @@
 //! handed on or dropped before the next page is read, and printed in v1's order
 //! (`sort_session_summaries`).
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
@@ -57,6 +58,11 @@ impl Via {
         Self::Daemon
     }
 
+    /// Whether this reads the live daemon socket (rather than an explicit test harness mode).
+    pub(crate) fn is_daemon(&self) -> bool {
+        matches!(self, Self::Daemon)
+    }
+
     /// The list source `client`'s daemon serves this way, or `None` for the v1 path.
     pub(crate) async fn open(self, client: &Arc<Client>) -> Result<Option<Source>> {
         self.open_knowing(client, None).await
@@ -69,10 +75,22 @@ impl Via {
         client: &Arc<Client>,
         peers: Option<&[Value]>,
     ) -> Result<Option<Source>> {
+        self.open_scoped(client, peers, false).await
+    }
+
+    /// [`Via::open_knowing`], skipping the hub-peer presence check (and its `_acpmux/peers` read)
+    /// when `local_only` is true (`--machine local`): a local-only read never lists peer or hub
+    /// rows, so missing hub rows on an older daemon never require the v1 `_acpmux/sessions` path.
+    pub(crate) async fn open_scoped(
+        self,
+        client: &Arc<Client>,
+        peers: Option<&[Value]>,
+        local_only: bool,
+    ) -> Result<Option<Source>> {
         match self {
-            Self::Daemon => open_at(client.socket(), client, peers).await,
+            Self::Daemon => open_at(client.socket(), client, peers, local_only).await,
             #[cfg(test)]
-            Self::List(path) => open_at(&path, client, peers).await,
+            Self::List(path) => open_at(&path, client, peers, local_only).await,
             #[cfg(test)]
             Self::V1 => Ok(None),
         }
@@ -121,9 +139,11 @@ async fn open_at(
     path: &std::path::Path,
     client: &Arc<Client>,
     peers: Option<&[Value]>,
+    local_only: bool,
 ) -> Result<Option<Source>> {
     if !client.daemon_lists(crate::capabilities::INFO_ROWS)
-        || hub_rows_missing(client, peers).await?
+        || client.v2_surface_advertised("list") == Some(false)
+        || (!local_only && hub_rows_missing(client, peers).await?)
     {
         return Ok(None);
     }
@@ -378,7 +398,7 @@ impl Source {
                     && boundary.is_none()
                     && kept.len() >= want.rows
                 {
-                    kept.sort_by(v1_order);
+                    kept.sort_by_erased(v1_order);
                     boundary = kept
                         .get(want.rows - 1)
                         .and_then(|row| row.get("updatedAt").and_then(Value::as_u64));
@@ -394,7 +414,7 @@ impl Source {
                 break;
             }
         }
-        kept.sort_by(v1_order);
+        kept.sort_by_erased(v1_order);
         let Some(want) = &form.want else {
             return Ok(Fetched { rows: kept, next: None });
         };

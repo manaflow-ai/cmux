@@ -1,6 +1,7 @@
 //! ChatGPT subscription records are owner-only JSON files. New macOS grants
 //! live in the login Keychain, with a metadata index in place of the record.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -162,6 +163,6 @@ pub(crate) fn all(home: &Path) -> Vec<(String, Metadata)> {
             metadata(home, id).map(|record| (id.to_owned(), record))
         })
         .collect();
-    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.sort_by_erased(|a, b| a.0.cmp(&b.0));
     out
 }

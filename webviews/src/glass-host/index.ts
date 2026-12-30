@@ -1,11 +1,4 @@
-// glass-host: native glass under a see-through web page, positioned by the page (README.md). The page
-// opens a surface, keeps its box current and closes it; the app draws its own glass there, under the
-// page, and the page draws the surface's content on top. This module has no dependencies: it imports
-// nothing outside this folder, and it talks to the app only through the `transport` it is given.
-//
-// The wire is declarative: each report is the whole list of open surfaces (`GlassSurfaceState[]`), so
-// the native side never has to track deltas and a lost report is healed by the next. Changes coalesce
-// to one report per animation frame, and a report goes out only when the list changed.
+// glass-host: dependency-free declarative native glass bridge over `transport`, coalescing reports per rAF.
 
 /** How dense a surface's glass is: a popover (cards, pickers, panels), a menu, or a chip (tooltips). */
 export type GlassLevel = "popover" | "menu" | "chip";
@@ -17,12 +10,10 @@ export type GlassRect = { left: number; top: number; right: number; bottom: numb
 /** One open surface as the app receives it. */
 export type GlassSurfaceState = GlassRect & { id: string; level: GlassLevel; radius: number; opacity: number };
 
-/** Sends one report to the app. Resolve once the app has drawn it; reject when it cannot (an app that
- * does not know the call): the host then stops reporting and every surface falls back. */
+/** Sends the full surface list to the app; rejection stops reporting and falls back. */
 export type GlassTransport = (surfaces: GlassSurfaceState[]) => Promise<unknown>;
 
-/** Where a surface stands: waiting for the app's first draw, drawn on the app's glass, or fallen back
- * to the page's own look (the deadline passed, the app refused, or the host does not apply). */
+/** Surface lifecycle phase: pending first draw, drawn on native glass, or fallen back. */
 export type GlassSurfacePhase = "pending" | "drawn" | "fallback";
 
 export type GlassSurfaceOptions = {
@@ -62,17 +53,14 @@ export type GlassHostOptions = {
   view?: GlassHostWindow;
   /** How long a new surface waits for the app before it falls back, ms. */
   deadlineMs?: number;
-  /** Whether the app's glass can show now (a page that is see-through over it). Read before every
-   * report; a false answer reports nothing and falls every surface back. Defaults to true. */
+  /** Whether native glass applies now; false falls every surface back. Defaults to true. */
   applies?: () => boolean;
 };
 
 export interface GlassHost {
   /** Opens a surface at a box you keep current. */
   open(options: GlassSurfaceOptions): GlassSurface;
-  /** Opens a surface that follows `element`'s box, radius and opacity, and marks the element with its
-   * phase (`data-glass-host`) so CSS can hide it until drawn and drop its own fill once drawn
-   * (`glassHostCss`). Close it, or remove the element, to end it. */
+  /** Opens a surface tracking `element`'s box/radius/opacity and marks `data-glass-host` phase. */
   attach(element: Element, options?: { level?: GlassLevel }): GlassSurface;
   /** Attaches every element under `root` with a `data-glass-level` attribute, now and as they mount. */
   observe(root?: ParentNode): () => void;
@@ -93,10 +81,7 @@ export const MAX_SURFACES = 16;
 /** Unchanged frames before an attached element's follow loop stops. */
 const STABLE_FRAMES = 3;
 
-/** The CSS an attached element needs: hidden while pending, no fill of its own once drawn. Put it in the
- * page once (a stylesheet or a <style>). `--glass-host-fill` keeps a veil of your own on the glass.
- * Under `prefers-reduced-transparency: reduce` the app's glass is its opaque fill, so a drawn surface
- * needs no blur of its own there either. */
+/** Stylesheet hiding pending surfaces and dropping own fill/blur once drawn (`--glass-host-fill`; honors `prefers-reduced-transparency: reduce`). */
 export const glassHostCss = `
 [${PHASE_ATTRIBUTE}="pending"] { filter: opacity(0); }
 [${PHASE_ATTRIBUTE}="drawn"] {
@@ -120,6 +105,27 @@ function cleanRect(rect: GlassRect): GlassRect {
   };
 }
 
+function sameGlassSurfaceStates(a: readonly GlassSurfaceState[], b: readonly GlassSurfaceState[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (
+      x.id !== y.id ||
+      x.level !== y.level ||
+      x.left !== y.left ||
+      x.top !== y.top ||
+      x.right !== y.right ||
+      x.bottom !== y.bottom ||
+      x.radius !== y.radius ||
+      x.opacity !== y.opacity
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 type Entry = {
   surface: SurfaceImpl;
   state: Omit<GlassSurfaceState, "id">;
@@ -127,7 +133,6 @@ type Entry = {
   read?: () => Omit<GlassSurfaceState, "id" | "level"> | undefined;
   element?: Element;
   timer?: ReturnType<typeof setTimeout>;
-  observer?: ResizeObserver;
 };
 
 class SurfaceImpl implements GlassSurface {
@@ -173,7 +178,9 @@ class Host implements GlassHost {
   private frame = 0;
   private soon = false;
   private stable = 0;
-  private sent = "[]";
+  private sent: GlassSurfaceState[] = [];
+  private resizeObserver: ResizeObserver | undefined;
+  private observedElements = new Map<Element, number>();
   live = true;
 
   constructor(options: GlassHostOptions) {
@@ -217,18 +224,20 @@ class Host implements GlassHost {
         opacity: round(Math.min(1, Math.max(0, finite(Number.parseFloat(style.opacity), 1)))),
       };
     };
-    const first = read();
+    const first = this.pageHidden() ? undefined : read();
     const level = options.level ?? (element.getAttribute(LEVEL_ATTRIBUTE) as GlassLevel | null) ?? "popover";
     const surface = this.add(
       { level, ...(first ?? { left: 0, top: 0, right: 0, bottom: 0, radius: 0, opacity: 0 }) },
       { read, element },
     );
     element.setAttribute(PHASE_ATTRIBUTE, surface.phase);
-    const entry = this.entries.get(surface.id)!;
     if (typeof view.ResizeObserver === "function") {
-      const observer = new view.ResizeObserver(() => this.kick());
-      observer.observe(element);
-      entry.observer = observer;
+      const count = this.observedElements.get(element) ?? 0;
+      this.observedElements.set(element, count + 1);
+      if (count === 0) {
+        this.resizeObserver ??= new view.ResizeObserver(() => this.kick());
+        this.resizeObserver.observe(element);
+      }
     }
     this.follow();
     return surface;
@@ -277,28 +286,49 @@ class Host implements GlassHost {
     const entry = this.entries.get(id);
     if (!entry) return;
     entry.state = { ...entry.state, ...patch };
-    this.kick();
+    if (this.pageHidden() && !this.hasAttached()) this.flushSoon();
+    else this.kick();
+  }
+
+  private hasAttached(): boolean {
+    for (const entry of this.entries.values()) {
+      if (entry.read) return true;
+    }
+    return false;
   }
 
   close(id: string) {
     const entry = this.entries.get(id);
     if (!entry) return;
     if (entry.timer !== undefined) clearTimeout(entry.timer);
-    entry.observer?.disconnect();
-    entry.element?.removeAttribute(PHASE_ATTRIBUTE);
+    if (entry.element) {
+      const count = this.observedElements.get(entry.element);
+      if (count !== undefined) {
+        if (count <= 1) {
+          this.observedElements.delete(entry.element);
+          if (this.observedElements.size === 0) {
+            this.resizeObserver?.disconnect();
+            this.resizeObserver = undefined;
+          } else {
+            this.resizeObserver?.unobserve?.(entry.element);
+          }
+        } else {
+          this.observedElements.set(entry.element, count - 1);
+        }
+      }
+      entry.element.removeAttribute(PHASE_ATTRIBUTE);
+    }
     if (entry.surface.phase === "pending") this.setPhase(entry, "fallback");
     this.entries.delete(id);
-    if (![...this.entries.values()].some((other) => other.read)) {
+    if (!this.hasAttached()) {
       this.stopFollowing?.();
       this.stopFollowing = undefined;
     }
-    this.kick();
+    if (this.pageHidden() && this.sent.length > 0) this.flushSoon();
+    else this.kick();
   }
 
-  /** While any element is attached, whatever can move it without resizing it (a scroll, a positioner
-   * rewritten on a window resize, a style or class change on it or an ancestor, a transition or an
-   * animation) or take it out of the document (a DOM change) reads the attached elements again for a
-   * few frames (`tick`). Installed by the first attach, removed with the last. */
+  /** Tracks scrolls, resizes, style/class changes, and page visibility while any element is attached. */
   private follow() {
     if (this.stopFollowing) return;
     const view = this.view;
@@ -315,25 +345,39 @@ class Host implements GlassHost {
       return false;
     };
     const kick = () => this.kick();
-    const onScroll = (event: Event) => {
-      if (affectsTracked(event.target)) this.kick();
+    const onVis = () => {
+      if (this.pageHidden()) {
+        if (this.frame) {
+          view.cancelAnimationFrame(this.frame);
+          this.frame = 0;
+        }
+      } else this.kick();
     };
+    const onScroll = (event: Event) => affectsTracked(event.target) && this.kick();
     const removal = new view.MutationObserver((records) => {
+      let tracked = false;
       for (const record of records) {
-        if (affectsTracked(record.target)) {
-          this.kick();
+        if (record.target === root && record.attributeName === "data-cmux-page-hidden") {
+          onVis();
           return;
         }
+        if (!tracked && affectsTracked(record.target)) tracked = true;
       }
+      if (tracked) this.kick();
     });
-    // `style` and `class`: a page that moves an element by its inline position, transform or a class
-    // (no transition) changes no size and fires no event, so only the attribute change says it moved.
-    removal.observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class"] });
+    removal.observe(doc, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["style", "class", "data-cmux-page-hidden"],
+    });
+    doc.addEventListener("visibilitychange", onVis);
     view.addEventListener("scroll", onScroll, { capture: true, passive: true });
-    view.addEventListener("resize", kick);
+    view.addEventListener("resize", kick, { passive: true });
     for (const type of FOLLOW_EVENTS) doc.addEventListener(type, kick, true);
     this.stopFollowing = () => {
       removal.disconnect();
+      doc.removeEventListener("visibilitychange", onVis);
       view.removeEventListener("scroll", onScroll, { capture: true });
       view.removeEventListener("resize", kick);
       for (const type of FOLLOW_EVENTS) doc.removeEventListener(type, kick, true);
@@ -342,9 +386,12 @@ class Host implements GlassHost {
 
   destroy() {
     for (const id of this.entries.keys()) this.close(id);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = undefined;
+    this.observedElements.clear();
     if (this.frame) this.view.cancelAnimationFrame(this.frame);
     this.frame = 0;
-    if (this.live && this.sent !== "[]") void this.transport([]).catch(() => undefined);
+    if (this.live && this.sent.length > 0) void this.transport([]).catch(() => undefined);
     this.live = false;
   }
 
@@ -389,18 +436,19 @@ class Host implements GlassHost {
     });
   }
 
+  private pageHidden() {
+    const d = this.view.document;
+    return d?.visibilityState === "hidden" || d?.documentElement?.hasAttribute?.("data-cmux-page-hidden") === true;
+  }
   private kick() {
     this.stable = 0;
-    if (!this.frame && this.live) this.frame = this.view.requestAnimationFrame(() => this.tick());
+    if (!this.frame && this.live && !this.pageHidden()) this.frame = this.view.requestAnimationFrame(() => this.tick());
   }
-
   private tick() {
     this.frame = 0;
     const changed = this.report();
     this.stable = changed ? 0 : this.stable + 1;
-    // Attached elements are read each frame while they move, until STABLE_FRAMES unchanged frames.
-    const following = [...this.entries.values()].some((entry) => entry.read);
-    if (following && this.stable < STABLE_FRAMES && this.live)
+    if (this.hasAttached() && this.stable < STABLE_FRAMES && this.live && !this.pageHidden())
       this.frame = this.view.requestAnimationFrame(() => this.tick());
   }
 
@@ -408,10 +456,17 @@ class Host implements GlassHost {
   private report(): boolean {
     if (!this.live) return false;
     const applies = this.applies();
+    const hidden = this.pageHidden();
     const states: GlassSurfaceState[] = [];
     const entries: Entry[] = [];
     for (const [id, entry] of this.entries) {
       if (entry.read) {
+        if (hidden) {
+          if (entry.element && !entry.element.isConnected) {
+            this.close(id);
+          }
+          continue;
+        }
         const now = entry.read();
         if (!now) {
           if (entry.element && !entry.element.isConnected) {
@@ -432,9 +487,8 @@ class Host implements GlassHost {
       states.push({ id, ...entry.state });
       entries.push(entry);
     }
-    const text = JSON.stringify(states);
-    if (text === this.sent) return false;
-    this.sent = text;
+    if (sameGlassSurfaceStates(states, this.sent)) return false;
+    this.sent = states;
     this.transport(states).then(
       () => {
         if (!this.live) return;

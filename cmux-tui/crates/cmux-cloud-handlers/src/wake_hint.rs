@@ -34,7 +34,7 @@ use std::collections::{HashMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
-use crate::decide::{self, Prewarm, PrewarmFacts};
+use crate::decide::{self, Prewarm};
 
 /// The wake hint's protocol version (page -> app `cloudMachine.wakeHint`, app -> rules).
 pub const WAKE_HINT_VERSION: u32 = 1;
@@ -162,27 +162,38 @@ impl WakeHints {
         if hint.machine.is_empty() {
             return HintDecision::Skip("notListed");
         }
-        let machine = self.machines.entry(hint.machine.clone()).or_default();
-        let facts = PrewarmFacts {
-            allowed: hint.allowed,
-            loaded: hint.loaded,
-            status: hint.status.clone(),
-            since_failure_ms: machine.last_failure.map(|at| now_ms.saturating_sub(at)),
-            since_attempt_ms: None,
-        };
-        if let Prewarm::Skip(reason) = decide::prewarm(&facts) {
+        let status = hint.status.as_deref();
+        let existing = self.machines.get_mut(&hint.machine);
+        let since_failure_ms =
+            existing.as_ref().and_then(|m| m.last_failure.map(|at| now_ms.saturating_sub(at)));
+        if let Prewarm::Skip(reason) =
+            decide::prewarm_borrowed(hint.allowed, hint.loaded, status, since_failure_ms, None)
+        {
             return HintDecision::Skip(reason);
         }
-        if machine.open.is_some_and(|open| open.woke_at.is_none()) {
-            return HintDecision::Skip("inFlight");
+        if let Some(machine) = existing {
+            if machine.open.is_some_and(|open| open.woke_at.is_none()) {
+                return HintDecision::Skip("inFlight");
+            }
+            if machine.last_hint.is_some_and(|at| now_ms.saturating_sub(at) < DEBOUNCE_MS) {
+                return HintDecision::Skip("debounced");
+            }
+            return Self::apply_resume(machine, signal, status, now_ms);
         }
-        if machine.last_hint.is_some_and(|at| now_ms.saturating_sub(at) < DEBOUNCE_MS) {
-            return HintDecision::Skip("debounced");
-        }
+        let machine = self.machines.entry(hint.machine.clone()).or_default();
+        Self::apply_resume(machine, signal, status, now_ms)
+    }
+
+    fn apply_resume(
+        machine: &mut Machine,
+        signal: Signal,
+        status: Option<&str>,
+        now_ms: u64,
+    ) -> HintDecision {
         machine.last_hint = Some(now_ms);
         // An awake machine (as the app saw it): the start is a no-op there, or a wake the platform's
         // idle window bounds. Not a wake of this ledger's: no cap, no re-pause.
-        if !decide::prewarm_wakes(hint.status.as_deref()) {
+        if !decide::prewarm_wakes(status) {
             return HintDecision::Resume;
         }
         while machine.wakes.front().is_some_and(|&at| now_ms.saturating_sub(at) >= CAP_WINDOW_MS) {

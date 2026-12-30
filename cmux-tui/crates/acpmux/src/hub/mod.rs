@@ -317,7 +317,7 @@ mod own_host;
 #[cfg(test)]
 mod owned_scope_bench_tests;
 pub(crate) mod owner_return;
-mod page_bytes;
+pub(crate) mod page_bytes;
 mod page_first;
 pub(crate) mod page_replies;
 mod paging;
@@ -688,7 +688,7 @@ pub use subagent_transcript::FEATURE as SUBAGENT_TRANSCRIPT_FEATURE;
 pub use subagent_transcript::TOOL_USE_FEATURE as SUBAGENT_TRANSCRIPT_TOOL_USE_FEATURE;
 pub use tool_start::{ToolStart, tool_start};
 pub use transcript_offload::TranscriptOffloadRequest;
-pub(crate) use transfer_out::TOOL_IN_FLIGHT;
+pub(crate) use transfer_out::{TOOL_IN_FLIGHT, moved_error};
 pub(crate) use turn_errors::is_limit_error;
 pub use turn_errors::transient_cause;
 
@@ -786,12 +786,10 @@ use anyhow::Result;
 use cmux_json::JsonSet as _;
 pub(crate) use not_waiting::NotWaiting;
 use serde_json::{Value, json};
-impl WaitReason {
-    /// What a chat asked `request` (a permission request) waits for: a question when it carries
-    /// one, else a permission.
-    pub(crate) fn of_request(request: &Value) -> Self {
-        if is_question(request) { Self::Question } else { Self::Permission }
-    }
+/// What a chat asked `request` (a permission request) waits for: a question when it carries
+/// one, else a permission.
+pub(crate) fn wait_reason_of_request(request: &Value) -> WaitReason {
+    if is_question(request) { WaitReason::Question } else { WaitReason::Permission }
 }
 
 pub(crate) use questions::{is_question, question_prompt};
@@ -985,12 +983,12 @@ pub struct PromptOptions {
     pub interrupt_turn: Option<String>,
     /// Who sent the prompt, when not the person (`prompt_provenance.rs`).
     pub provenance: Option<Value>,
-    /// Connection proof that a person authored this prompt. A `person_message` kind alone is not
-    /// enough: local clients may supply that shape without the authenticated person handshake.
+    /// Connection proof that a teammate wrote this prompt; a `person_message` kind alone is none.
     pub human_authenticated: bool,
-    /// The owner's own terminal send (`server/requests.rs` `owner_terminal`): recorded as the
-    /// person's prompt, yet no connection proved the person, so it lifts no protected hold
-    /// (`protected_hold.rs`), as #37497 made it.
+    /// The proven person's own prompt, naming no other sender (`server/requests/prompt_sender.rs`).
+    pub persons_own: bool,
+    /// The owner's own terminal send (`owner_terminal`): recorded as the person's prompt, yet no
+    /// connection proved the person, so it lifts no hold (`protected_hold.rs`, `session_hold.rs`).
     pub unproven_owner: bool,
     /// Sender identity carried across a peer link. Provenance is intentionally removed at that
     /// boundary, but the additive message event still needs the sender's stable identity.
@@ -1161,9 +1159,9 @@ pub struct Hub {
     pub(crate) op_once: op_once::OpOnce,
     /// This daemon's rows in list order, kept as they change (`list_order.rs`).
     pub(super) list_order: list_order::ListOrder,
-    /// Client requests every connection serves now, each holding its work slot
-    /// (`server/in_flight.rs`, `Hub::requests_in_flight`).
+    /// Client requests every connection serves now (`server/in_flight.rs`, `Hub::requests_in_flight`).
     pub(crate) requests_in_flight: Arc<std::sync::atomic::AtomicUsize>,
+    pub(super) read_profile_cache: spawn::profile::ReadProfileCache,
     /// Each chat's spend and context as its harness recorded them (`usage_view.rs`).
     pub(crate) usage_stats: usage_view::UsageCache,
     /// `_acpmux/usage`'s last answer, kept by its list position (`usage_answer.rs`).
@@ -1428,8 +1426,8 @@ pub struct Hub {
     /// The clocks at the last gap check, and how many gaps were seen (`resume.rs`).
     pub(super) resume_watch: Arc<resume::ResumeState>,
     pub(super) resumes: tokio::sync::watch::Sender<u64>,
-    /// When a person last prompted a chat here, Unix ms, 0 for never (`person_prompt_at.rs`).
-    pub(super) person_prompts: tokio::sync::watch::Sender<u64>,
+    /// What the Cloud activity report says of the chats here (`person_prompt_at.rs`).
+    pub(super) cloud_report: person_prompt_at::CloudReport,
     /// Tool calls whose wait is handed to the platform (`parked_wait.rs`).
     pub parked: crate::parked_wait::Parked,
     /// Paused machines' replicas and write journals, when `writeJournal.enabled` (`paused_fs.rs`).

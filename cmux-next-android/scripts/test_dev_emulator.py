@@ -213,6 +213,9 @@ class EmulatorTest(unittest.TestCase):
             (self.work / "mode").write_text(mode)
             self.assertIn(message, self.finish(self.start(*TARGET, "--timeout", "2"), 1))
             self.assert_stopped()
+        # Clear the fake emulator sentinel from the previous loop iterations so fake adb
+        # never reports a stale boot before the mode="exit" child finishes exiting under CI load.
+        (self.work / "launched").unlink(missing_ok=True)
         (self.work / "mode").write_text("exit")
         self.assertIn("exited", self.finish(self.start(*TARGET), 1))
 

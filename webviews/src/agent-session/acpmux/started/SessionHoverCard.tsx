@@ -42,7 +42,8 @@ export function SessionHoverContent({
   const changed = info.changedAt
     ? t("prCard.updated", { ago: relativeTime(info.changedAt, Date.now(), language) })
     : undefined;
-  const meta = [...(info.meta ?? []), ...(changed ? [changed] : [])];
+  const baseMeta = info.meta?.length ? info.meta.join(" · ") : "";
+  const metaText = baseMeta && changed ? `${baseMeta} · ${changed}` : baseMeta || changed || "";
   return (
     <button
       ref={(element) => {
@@ -55,7 +56,19 @@ export function SessionHoverContent({
       onFocus={onFocus}
       // ui-allow: Escape hands focus back to the reference the card belongs to.
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || !onEscape) return;
+        if (
+          event.defaultPrevented ||
+          event.nativeEvent.isComposing ||
+          event.keyCode === 229 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.shiftKey ||
+          event.key !== "Escape" ||
+          !onEscape
+        )
+          return;
+        event.preventDefault();
         event.stopPropagation();
         onEscape();
       }}
@@ -70,7 +83,7 @@ export function SessionHoverContent({
           {now}
         </span>
       )}
-      {meta.length > 0 && <span className="acpmux-session-hover-meta">{meta.join(" · ")}</span>}
+      {metaText && <span className="acpmux-session-hover-meta">{metaText}</span>}
     </button>
   );
 }

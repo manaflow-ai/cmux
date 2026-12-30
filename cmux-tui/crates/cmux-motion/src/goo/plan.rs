@@ -22,8 +22,8 @@
 use std::f64::consts::TAU;
 
 use super::{Blob, GOO_KEYFRAMES_MAX, GooTuning, Outline, Shape, Track, clamp01, rest_outline};
-use crate::GEOMETRY_EPSILON;
 use crate::goo::track::sanitize_hz;
+use crate::{GEOMETRY_EPSILON, StepMatrix};
 
 /// The longest plan (s).
 const PLAN_SECONDS_MAX: f64 = 10.;
@@ -76,57 +76,94 @@ pub struct PlanInput {
     pub reduce_motion: bool,
 }
 
+/// Loop-invariant precomputed geometry for sampling keyframes of one [`PlanInput`].
+struct PreparedPlan {
+    event_stretches: bool,
+    tuning: GooTuning,
+    from: Shape,
+    to: Shape,
+    left_target: f64,
+    right_target: f64,
+    travel: f64,
+    target_w: f64,
+    tau: f64,
+}
+
+impl PreparedPlan {
+    fn new(input: &PlanInput, left: &Track, right: &Track) -> Self {
+        let tuning = input.tuning.sanitized();
+        let (from, to) = (input.rest_from.shape(), input.rest_to.shape());
+        let travel = (left.x0 - left.target).abs() + (right.x0 - right.target).abs();
+        let target_w = right.target - left.target;
+        let tau = tuning.wobble.response / TAU;
+        Self {
+            event_stretches: input.event.stretches(),
+            tuning,
+            from,
+            to,
+            left_target: left.target,
+            right_target: right.target,
+            travel,
+            target_w,
+            tau,
+        }
+    }
+
+    fn outline_at(&self, l: f64, vl: f64, r: f64, vr: f64) -> Outline {
+        // Progress of the edges from where they started to their targets.
+        let p = if self.travel > 0.5 {
+            clamp01(
+                1. - ((l - self.left_target).abs() + (r - self.right_target).abs()) / self.travel,
+            )
+        } else {
+            1.
+        };
+        let mix = |a: f64, b: f64| a + (b - a) * p;
+        let top = mix(self.from.top, self.to.top);
+        let baseline = mix(self.from.baseline, self.to.baseline);
+        let corner = mix(self.from.corner, self.to.corner);
+        let (mut feet_l, mut feet_t) = (
+            mix(self.from.feet_leading, self.to.feet_leading),
+            mix(self.from.feet_trailing, self.to.feet_trailing),
+        );
+
+        // Fillets shrink before the width: full until 60% of the target width,
+        // then as the square of the share.
+        let (mut lo, mut hi) = (l.min(r), l.max(r));
+        if self.target_w >= 1. {
+            let s = clamp01((hi - lo) / (0.6 * self.target_w));
+            let s2 = s * s;
+            feet_l *= s2;
+            feet_t *= s2;
+        }
+
+        let v = (vl + vr) * 0.5;
+        let height = (baseline - top).max(0.);
+        if self.event_stretches && self.tuning.stretch > 0. {
+            let w = self.target_w.max(0.);
+            let ext = (self.tuning.stretch * v.abs() * self.tau * 2.).min(self.tuning.stretch * w);
+            lo -= ext * 0.5;
+            hi += ext * 0.5;
+        }
+        let lean_max = self.tuning.lean * height;
+        let lean = (self.tuning.lean * v * self.tau).clamp(-lean_max, lean_max);
+        let speed = (v.abs() * self.tau / 12.).min(4.);
+        let th = speed.tanh();
+        let dip = self.tuning.wobble_amplitude * th;
+        // The fillets swell with speed (full: up to 1.4x), back to 1x at rest.
+        let swell = 1. + (self.tuning.feet_scale - 1.) * th;
+        let (feet_l, feet_t) = (feet_l * swell, feet_t * swell);
+        let top = (top + dip).min(baseline);
+        Shape::new(lo, hi, top, baseline, corner, feet_l, feet_t).outline(lean)
+    }
+}
+
 /// The blob's outline at media time `t` of a plan.
 pub fn frame(input: &PlanInput, t: f64) -> Outline {
-    let tuning = input.tuning.sanitized();
     let (left, right) = (input.left.sanitized(), input.right.sanitized());
     let (l, vl) = left.state(t);
     let (r, vr) = right.state(t);
-    let (from, to) = (input.rest_from.shape(), input.rest_to.shape());
-
-    // Progress of the edges from where they started to their targets.
-    let travel = (left.x0 - left.target).abs() + (right.x0 - right.target).abs();
-    let p = if travel > 0.5 {
-        clamp01(1. - ((l - left.target).abs() + (r - right.target).abs()) / travel)
-    } else {
-        1.
-    };
-    let mix = |a: f64, b: f64| a + (b - a) * p;
-    let top = mix(from.top, to.top);
-    let baseline = mix(from.baseline, to.baseline);
-    let corner = mix(from.corner, to.corner);
-    let (mut feet_l, mut feet_t) =
-        (mix(from.feet_leading, to.feet_leading), mix(from.feet_trailing, to.feet_trailing));
-
-    // Fillets shrink before the width: full until 60% of the target width,
-    // then as the square of the share.
-    let (lo, hi) = (l.min(r), l.max(r));
-    let target_w = right.target - left.target;
-    if target_w >= 1. {
-        let s = clamp01((hi - lo) / (0.6 * target_w));
-        feet_l *= s * s;
-        feet_t *= s * s;
-    }
-
-    let tau = tuning.wobble.response / TAU;
-    let v = (vl + vr) * 0.5;
-    let height = (baseline - top).max(0.);
-    let (mut lo, mut hi) = (lo, hi);
-    if input.event.stretches() && tuning.stretch > 0. {
-        let w = target_w.max(0.);
-        let ext = (tuning.stretch * v.abs() * tau * 2.).min(tuning.stretch * w);
-        lo -= ext * 0.5;
-        hi += ext * 0.5;
-    }
-    let lean_max = tuning.lean * height;
-    let lean = (tuning.lean * v * tau).clamp(-lean_max, lean_max);
-    let speed = (v.abs() * tau / 12.).min(4.);
-    let dip = tuning.wobble_amplitude * speed.tanh();
-    // The fillets swell with speed (full: up to 1.4x), back to 1x at rest.
-    let swell = 1. + (tuning.feet_scale - 1.) * speed.tanh();
-    let (feet_l, feet_t) = (feet_l * swell, feet_t * swell);
-    let top = (top + dip).min(baseline);
-    Shape::new(lo, hi, top, baseline, corner, feet_l, feet_t).outline(lean)
+    PreparedPlan::new(input, &left, &right).outline_at(l, vl, r, vr)
 }
 
 /// The plan for `input`: calls `emit(outline, key_time)` for each keyframe
@@ -165,12 +202,36 @@ pub fn plan(
     }
     let last = count.saturating_sub(1);
     let span = last as f64;
+    let prepared = PreparedPlan::new(input, &left, &right);
+    let step_dt = duration / span;
+    let left_step = StepMatrix::new(step_dt, left.spring.params());
+    let right_step = StepMatrix::new(step_dt, right.spring.params());
+    let (mut l, mut vl) = left.state(t0);
+    let (mut r, mut vr) = right.state(t0);
     for i in 0..count {
         let key = i as f64 / span;
         if i == last {
             emit(&end, 1.);
         } else {
-            emit(&frame(input, t0 + key * duration), key);
+            if i > 0 {
+                let (nlx, nlv) = left_step.apply(l - left.target, vl);
+                if nlx.is_finite() && nlv.is_finite() {
+                    l = left.target + nlx;
+                    vl = nlv;
+                } else {
+                    l = left.target;
+                    vl = 0.;
+                }
+                let (nrx, nrv) = right_step.apply(r - right.target, vr);
+                if nrx.is_finite() && nrv.is_finite() {
+                    r = right.target + nrx;
+                    vr = nrv;
+                } else {
+                    r = right.target;
+                    vr = 0.;
+                }
+            }
+            emit(&prepared.outline_at(l, vl, r, vr), key);
         }
     }
     (count, duration)

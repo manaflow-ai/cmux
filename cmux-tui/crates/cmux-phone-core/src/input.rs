@@ -11,120 +11,132 @@ pub struct KeyStroke {
     pub shift: bool,
 }
 
-const SHIFTED_DIGITS: [char; 10] = ['!', '@', '#', '$', '%', '^', '&', '*', '(', ')'];
-const PUNCTUATION: [(char, char, u32); 11] = [
-    ('-', '_', 0x2D),
-    ('=', '+', 0x2E),
-    ('[', '{', 0x2F),
-    (']', '}', 0x30),
-    ('\\', '|', 0x31),
-    (';', ':', 0x33),
-    ('\'', '"', 0x34),
-    ('`', '~', 0x35),
-    (',', '<', 0x36),
-    ('.', '>', 0x37),
-    ('/', '?', 0x38),
-];
-// kVK_* codes (Carbon Events.h) to HID usages.
-const MAC_KEY_CODES: &[(u16, u32)] = &[
-    (0, 0x04),
-    (11, 0x05),
-    (8, 0x06),
-    (2, 0x07),
-    (14, 0x08),
-    (3, 0x09),
-    (5, 0x0A),
-    (4, 0x0B),
-    (34, 0x0C),
-    (38, 0x0D),
-    (40, 0x0E),
-    (37, 0x0F),
-    (46, 0x10),
-    (45, 0x11),
-    (31, 0x12),
-    (35, 0x13),
-    (12, 0x14),
-    (15, 0x15),
-    (1, 0x16),
-    (17, 0x17),
-    (32, 0x18),
-    (9, 0x19),
-    (13, 0x1A),
-    (7, 0x1B),
-    (16, 0x1C),
-    (6, 0x1D),
-    (18, 0x1E),
-    (19, 0x1F),
-    (20, 0x20),
-    (21, 0x21),
-    (23, 0x22),
-    (22, 0x23),
-    (26, 0x24),
-    (28, 0x25),
-    (25, 0x26),
-    (29, 0x27),
-    (36, 0x28),
-    (53, 0x29),
-    (51, 0x2A),
-    (48, 0x2B),
-    (49, 0x2C),
-    (27, 0x2D),
-    (24, 0x2E),
-    (33, 0x2F),
-    (30, 0x30),
-    (42, 0x31),
-    (41, 0x33),
-    (39, 0x34),
-    (50, 0x35),
-    (43, 0x36),
-    (47, 0x37),
-    (44, 0x38),
-    (117, 0x4C),
-    (124, 0x4F),
-    (123, 0x50),
-    (125, 0x51),
-    (126, 0x52),
-];
-
 /// The key stroke of one character on a US layout; None when it has no key.
 pub fn stroke(ch: char) -> Option<KeyStroke> {
     let value = ch as u32;
     let plain = |usage| Some(KeyStroke { usage, shift: false });
     let shifted = |usage| Some(KeyStroke { usage, shift: true });
     match ch {
-        'a'..='z' => return plain(0x04 + value - 0x61),
-        'A'..='Z' => return shifted(0x04 + value - 0x41),
-        '1'..='9' => return plain(0x1E + value - 0x31),
-        '0' => return plain(0x27),
-        '\n' | '\r' => return plain(0x28),
-        '\t' => return plain(0x2B),
-        ' ' => return plain(0x2C),
-        _ => {}
+        'a'..='z' => plain(0x04 + value - 0x61),
+        'A'..='Z' => shifted(0x04 + value - 0x41),
+        '1'..='9' => plain(0x1E + value - 0x31),
+        '0' => plain(0x27),
+        '\n' | '\r' => plain(0x28),
+        '\t' => plain(0x2B),
+        ' ' => plain(0x2C),
+        '!' => shifted(0x1E),
+        '@' => shifted(0x1F),
+        '#' => shifted(0x20),
+        '$' => shifted(0x21),
+        '%' => shifted(0x22),
+        '^' => shifted(0x23),
+        '&' => shifted(0x24),
+        '*' => shifted(0x25),
+        '(' => shifted(0x26),
+        ')' => shifted(0x27),
+        '-' => plain(0x2D),
+        '_' => shifted(0x2D),
+        '=' => plain(0x2E),
+        '+' => shifted(0x2E),
+        '[' => plain(0x2F),
+        '{' => shifted(0x2F),
+        ']' => plain(0x30),
+        '}' => shifted(0x30),
+        '\\' => plain(0x31),
+        '|' => shifted(0x31),
+        ';' => plain(0x33),
+        ':' => shifted(0x33),
+        '\'' => plain(0x34),
+        '"' => shifted(0x34),
+        '`' => plain(0x35),
+        '~' => shifted(0x35),
+        ',' => plain(0x36),
+        '<' => shifted(0x36),
+        '.' => plain(0x37),
+        '>' => shifted(0x37),
+        '/' => plain(0x38),
+        '?' => shifted(0x38),
+        _ => None,
     }
-    if let Some(index) = SHIFTED_DIGITS.iter().position(|digit| *digit == ch) {
-        return shifted(if index == 9 { 0x27 } else { 0x1E + index as u32 });
-    }
-    PUNCTUATION.iter().find_map(|(plain_char, shifted_char, usage)| {
-        if ch == *plain_char {
-            plain(*usage)
-        } else if ch == *shifted_char {
-            shifted(*usage)
-        } else {
-            None
-        }
-    })
 }
 
 /// The key strokes that type `text` (one per Unicode scalar), or None when a
 /// character has no US key (the backend then pastes the text instead).
 pub fn strokes(text: &str) -> Option<Vec<KeyStroke>> {
-    text.chars().map(stroke).collect()
+    if !text.is_ascii() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(text.len());
+    for byte in text.bytes() {
+        out.push(stroke(char::from(byte))?);
+    }
+    Some(out)
 }
 
 /// The HID usage for a Mac virtual key code (`NSEvent.keyCode`); None for
 /// keys the simulator has no use for.
 pub fn usage_for_mac_key_code(code: u16) -> Option<u32> {
-    MAC_KEY_CODES.iter().find(|(key, _)| *key == code).map(|(_, usage)| *usage)
+    // kVK_* codes (Carbon Events.h) to HID usages.
+    Some(match code {
+        0 => 0x04,
+        1 => 0x16,
+        2 => 0x07,
+        3 => 0x09,
+        4 => 0x0B,
+        5 => 0x0A,
+        6 => 0x1D,
+        7 => 0x1B,
+        8 => 0x06,
+        9 => 0x19,
+        11 => 0x05,
+        12 => 0x14,
+        13 => 0x1A,
+        14 => 0x08,
+        15 => 0x15,
+        16 => 0x1C,
+        17 => 0x17,
+        18 => 0x1E,
+        19 => 0x1F,
+        20 => 0x20,
+        21 => 0x21,
+        22 => 0x23,
+        23 => 0x22,
+        24 => 0x2E,
+        25 => 0x26,
+        26 => 0x24,
+        27 => 0x2D,
+        28 => 0x25,
+        29 => 0x27,
+        30 => 0x30,
+        31 => 0x12,
+        32 => 0x18,
+        33 => 0x2F,
+        34 => 0x0C,
+        35 => 0x13,
+        36 => 0x28,
+        37 => 0x0F,
+        38 => 0x0D,
+        39 => 0x34,
+        40 => 0x0E,
+        41 => 0x33,
+        42 => 0x31,
+        43 => 0x36,
+        44 => 0x38,
+        45 => 0x11,
+        46 => 0x10,
+        47 => 0x37,
+        48 => 0x2B,
+        49 => 0x2C,
+        50 => 0x35,
+        51 => 0x2A,
+        53 => 0x29,
+        117 => 0x4C,
+        123 => 0x50,
+        124 => 0x4F,
+        125 => 0x51,
+        126 => 0x52,
+        _ => return None,
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,8 +193,8 @@ pub fn swipe(
     // A gesture's length (input timing the caller chose), not an animation.
     let duration = SHORTEST_SWIPE.max(if seconds.is_finite() { seconds } else { DEFAULT_SWIPE });
     let steps = 2.max((duration / 0.016) as i64);
-    let mut touches =
-        vec![Touch { phase: TouchPhase::Began, x: start.0, y: start.1, offset_micros: 0 }];
+    let mut touches = Vec::with_capacity(usize::try_from(steps).unwrap_or(0).saturating_add(1));
+    touches.push(Touch { phase: TouchPhase::Began, x: start.0, y: start.1, offset_micros: 0 });
     for step in 1..steps {
         let t = step as f64 / steps as f64;
         touches.push(Touch {

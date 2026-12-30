@@ -576,10 +576,30 @@ fn cache_slug(origin: &str) -> String {
     format!("{tail}-{short}")
 }
 
+/// Reads the person's login profile in a login shell's order, on one line, for the shell that then
+/// runs their command (as the API Worker's `guest-login-profile.ts` does for automation steps).
+/// A login shell reads `BASH_ENV` after the profile, so also one the profile sets.
+const LOGIN_PROFILE: &str = concat!(
+    r#"__cmux_env="${BASH_ENV-}"; if [ -e /etc/profile ]; then . /etc/profile; fi; "#,
+    r#"if [ -e ~/.bash_profile ]; then . ~/.bash_profile; "#,
+    r#"elif [ -e ~/.bash_login ]; then . ~/.bash_login; "#,
+    r#"elif [ -e ~/.profile ]; then . ~/.profile; fi; "#,
+    r#"if [ "${BASH_ENV-}" != "$__cmux_env" ] && [ -e "${BASH_ENV-}" ]; then . "$BASH_ENV"; fi; "#,
+    r#"unset __cmux_env"#,
+);
+
+/// What `bash --norc -c` runs for `command`: the login profile, then `command` in the same shell.
+/// Not `bash -lc`: a login shell reads `~/.bash_logout` when the command calls `exit`, and that
+/// file can replace the code (Ubuntu's own one turns every code into 1 under `set -e`). The command
+/// starts on its own line, so a profile's aliases and shell options are in force when it is parsed.
+fn with_login_profile(command: &str) -> String {
+    format!("{LOGIN_PROFILE}\n{command}")
+}
+
 /// The script the other machine runs with `bash -s`: clone `origin` once into its cache, check
 /// out `base` in a reusable worktree (a second run while one holds it gets its own, removed at
-/// its end), apply `patch`, and run `command` in `prefix` under a login shell. Its own lines
-/// go to stderr, prefixed `[cmux]`; it exits with the command's code.
+/// its end), apply `patch`, and run `command` in `prefix` with the person's login profile. Its own
+/// lines go to stderr, prefixed `[cmux]`; it exits with the command's code.
 pub fn remote_script(
     plan: &Plan,
     patch: &[u8],
@@ -686,14 +706,14 @@ fi
     s.push_str(&format!(
         "say \"running on $(hostname) at {short} with {n} changed file(s)\"\ncd \"$work/$prefix\"\nset +e\ncmd={cmd}\n",
         n = plan.files.len(),
-        cmd = shell_quote(command),
+        cmd = shell_quote(&with_login_profile(command)),
     ));
     // The command runs in its own process group, its stdin empty (the script is this shell's).
     // ssh gives it no terminal, so a dropped connection (Stop here, a closed laptop) sends it no
     // hangup: a watcher sees this shell lose its parent and ends the group, then stops itself.
     s.push_str(
         r#"set -m
-bash -lc "$cmd" </dev/null &
+bash --norc -c "$cmd" </dev/null &
 child=$!
 set +m
 parent=$PPID

@@ -72,9 +72,20 @@ fn real_tmpfs_and_ext4_directories_verify_when_present() {
     let ext = unsafe { OwnedFd::from_raw_fd(ext) };
     let mut fs: libc::statfs = unsafe { std::mem::zeroed() };
     assert_eq!(unsafe { libc::fstatfs(ext.as_raw_fd(), &mut fs) }, 0);
-    if fs.f_type as u64 == EXT_MAGIC {
+    let magic = fs_magic(fs.f_type);
+    if magic == EXT_MAGIC {
         verify_dir(ext.as_fd()).expect("runner ext4 lookup semantics");
     } else {
-        eprintln!("skipped: /tmp is not ext4 (magic {:#x})", fs.f_type as u64);
+        eprintln!("skipped: /tmp is not ext4 (magic {magic:#x})");
     }
+}
+
+#[test]
+fn fs_magic_handles_glibc_and_musl_widths() {
+    assert_eq!(fs_magic(0xef53_i64), EXT_MAGIC);
+    assert_eq!(fs_magic(0xef53_u64), EXT_MAGIC);
+    assert_eq!(fs_magic(0xf2f5_2010_u32), F2FS_MAGIC);
+    assert_eq!(fs_magic(0xf2f5_2010_u32.cast_signed()), F2FS_MAGIC);
+    assert_eq!(fs_magic(0x9123_683e_i64), BTRFS_MAGIC);
+    assert_eq!(fs_magic(0x9123_683e_u64), BTRFS_MAGIC);
 }

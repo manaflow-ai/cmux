@@ -35,7 +35,7 @@ impl Peer {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .kill_on_drop(true);
-        let run = tokio::time::timeout(PROBE_BUDGET, ssh.status()).await.ok()?.ok()?;
+        let run = crate::timeout(PROBE_BUDGET, ssh.status()).await.ok()?.ok()?;
         run.success().then_some(true)
     }
 }

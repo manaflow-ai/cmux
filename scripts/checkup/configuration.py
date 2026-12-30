@@ -19,6 +19,7 @@ Test: python3 -I scripts/checkup/tests/configuration.test.py
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import subprocess
 import sys
@@ -30,12 +31,17 @@ def classify(returncode: int, stdout: str, stderr: str, file: str | None) -> dic
     label = file or "default settings file"
     # The answer is stdout's JSON; a refusal (settings.invalid, settings.unreadable) is stderr's.
     answer = None
-    for text in (stdout, stderr):
+    stdout_s = stdout.strip()
+    stderr_s = stderr.strip()
+    for text in (stdout_s, stderr_s):
+        if not text:
+            continue
         try:
-            answer = json.loads(text) if text.strip() else None
+            parsed = json.loads(text)
         except json.JSONDecodeError:
-            answer = None
-        if isinstance(answer, dict):
+            continue
+        if isinstance(parsed, dict):
+            answer = parsed
             break
     if isinstance(answer, dict) and answer.get("valid") is True and returncode == 0:
         if answer.get("diagnostics"):
@@ -48,7 +54,7 @@ def classify(returncode: int, stdout: str, stderr: str, file: str | None) -> dic
     message = ""
     if isinstance(answer, dict):
         message = str(answer.get("message") or "")
-    message = message or stderr.strip() or stdout.strip() or f"cmux settings validate exited {returncode}"
+    message = message or stderr_s or stdout_s or f"cmux settings validate exited {returncode}"
     return {"file": label, "state": "unreadable", "error": message, "problems": []}
 
 
@@ -113,7 +119,13 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--cmux", default="cmux")
     parser.add_argument("--timeout", type=float, default=20)
     args = parser.parse_args(argv)
-    results = [run_validate(args.cmux, f, args.timeout) for f in (args.files or [None])]
+    targets = args.files or [None]
+    if len(targets) > 1:
+        workers = min(8, len(targets))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(lambda f: run_validate(args.cmux, f, args.timeout), targets))
+    else:
+        results = [run_validate(args.cmux, targets[0], args.timeout)]
     if args.json:
         print(json.dumps({"schema": "cmux-checkup-configuration/v1", "results": results}, indent=2))
     else:

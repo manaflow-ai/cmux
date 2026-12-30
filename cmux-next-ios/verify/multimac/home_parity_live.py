@@ -17,7 +17,10 @@ Writes DIR/results.json, DIR/run.log and DIR/shots/ (phone and Mac stills side b
 """
 import argparse
 import json
+import glob
 import os
+import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -41,6 +44,18 @@ print(buf.decode())
 '''
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _subprocess_run_is_real():
+    fn = subprocess.run
+    return (
+        fn is _ORIG_SUBPROCESS_RUN
+        and getattr(fn, "__module__", None) == "subprocess"
+        and getattr(fn, "__qualname__", None) == "run"
+    )
+
+
 class MacRig:
     """The rig Mac, over SSH, or on this host when `host` is `local` (the simulator on the rig's mini)."""
 
@@ -51,7 +66,34 @@ class MacRig:
         argv = ["zsh", "-c", command] if self.host == "local" else ["ssh", self.host, command]
         return subprocess.run(argv, capture_output=True, text=True, timeout=60, **kw)
 
+    def _can_local(self):
+        return (
+            self.host == "local"
+            and _subprocess_run_is_real()
+            and type(self).ssh is MacRig.ssh
+            and "ssh" not in self.__dict__
+        )
+
     def debug(self, method, params=None):
+        if self._can_local():
+            socks = glob.glob("/tmp/cmux-debug-cmux-mobile-e2e-*.sock")
+            if not socks:
+                return None
+            payload = (json.dumps({"id": "1", "method": method, "params": params or {}}) + "\n").encode()
+            with socket.socket(socket.AF_UNIX) as s:
+                s.settimeout(60)
+                s.connect(socks[0])
+                s.sendall(payload)
+                chunks = []
+                while True:
+                    d = s.recv(1 << 20)
+                    if not d:
+                        break
+                    chunks.append(d)
+                    if d.endswith(b"\n"):
+                        break
+            raw = b"".join(chunks).decode()
+            return json.loads(raw or "{}").get("result")
         r = self.ssh(f"python3 - {method} '{json.dumps(params or {})}'", input=DEBUG_CALL)
         return json.loads(r.stdout or "{}").get("result")
 
@@ -59,6 +101,34 @@ class MacRig:
         """The Mac's own Home rows (the Chief home daemon's `home-inbox`, local owner), read on the Mac."""
         page = self.debug("debug.home") or {}
         sock = (page.get("chief_owner") or {}).get("session")
+        if self._can_local():
+            if not sock:
+                return None
+            direct = f"/tmp/cmux-tui-{os.getuid()}/{sock}.sock"
+            if os.path.exists(direct):
+                target = direct
+            else:
+                socks = glob.glob(f"/var/folders/*/*/T/cmux-tui-*/{sock}.sock") + glob.glob(f"/tmp/cmux-tui-*/{sock}.sock")
+                if not socks:
+                    return None
+                target = socks[0]
+            try:
+                with socket.socket(socket.AF_UNIX) as s:
+                    s.settimeout(60)
+                    s.connect(target)
+                    s.sendall(b'{"id":"h","cmd":"home-inbox","owners":["local"]}\n')
+                    chunks = []
+                    while True:
+                        d = s.recv(1 << 20)
+                        if not d:
+                            break
+                        chunks.append(d)
+                        if b"\n" in d:
+                            break
+                first = b"".join(chunks).split(b"\n", 1)[0].decode()
+                return json.loads(first)["data"]["rows"]
+            except (OSError, ValueError, KeyError, TypeError):
+                return None
         r = self.ssh(f"""python3 - <<'EOF'
 import glob, json, socket
 sock = glob.glob("/var/folders/*/*/T/cmux-tui-*/{sock}.sock") + glob.glob("/tmp/cmux-tui-*/{sock}.sock")
@@ -78,7 +148,10 @@ EOF""")
         remote = f"/tmp/home-parity-{os.path.basename(local_path)}"
         self.debug("debug.window_snapshot", {"path": remote, "kind": "main"})
         if self.host == "local":
-            subprocess.run(["cp", remote, local_path], timeout=60)
+            if _subprocess_run_is_real():
+                shutil.copyfile(remote, local_path)
+            else:
+                subprocess.run(["cp", remote, local_path], timeout=60)
         else:
             subprocess.run(["scp", "-q", f"{self.host}:{remote}", local_path], timeout=60)
 

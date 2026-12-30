@@ -13,6 +13,8 @@
 // reads every rect in one pass (no layout writes), draws only when a rect changed, and stops after
 // STABLE_FRAMES unchanged frames.
 import { observeRootAttributes } from "../rootAttributeObserver";
+import { createSharedResizeBatchObserver, type SharedResizeObserverHandle } from "../sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../visibleInterval";
 import { parseComputedColor, type RGBA } from "../../backdrop";
 import {
   BACKDROP_EVENT,
@@ -369,7 +371,10 @@ class GlassLens {
 
   private surfaces = new WeakMap<Element, Surface>();
   private readonly observed = new Set<Element>();
-  private resizeObserver: ResizeObserver | null = null;
+  private resizeObserver: SharedResizeObserverHandle | null = null;
+  private stopVisibility: (() => void) | null = null;
+  private pendingInvalidate = false;
+  private pendingResize = false;
   private readonly mutations: MutationObserver;
 
   private width = 0;
@@ -646,6 +651,12 @@ class GlassLens {
     this.invalidate();
   };
   private readonly onResize = () => {
+    if (isPageHidden(this.doc)) {
+      this.pendingResize = true;
+      this.pendingInvalidate = true;
+      return;
+    }
+    this.pendingResize = false;
     this.resize();
     this.invalidate();
   };
@@ -685,23 +696,54 @@ class GlassLens {
     this.root.append(canvas);
     this.running = true;
     this.surfaces = new WeakMap();
-    this.resizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) this.markStale(entry.target);
+    this.resizeObserver = createSharedResizeBatchObserver((entries) => {
+      for (let i = 0; i < entries.length; i += 1) {
+        const entry = entries[i];
+        if (entry?.target) this.markStale(entry.target);
+      }
       this.invalidate();
     });
     this.doc.addEventListener("scroll", this.onScroll, { capture: true, passive: true });
-    this.view.addEventListener("resize", this.onResize);
+    this.view.addEventListener("resize", this.onResize, { passive: true });
     this.doc.addEventListener("transitionrun", this.onMotion, { capture: true, passive: true });
     this.doc.addEventListener("animationstart", this.onMotion, { capture: true, passive: true });
+    this.stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!this.running) return;
+      if (hidden) {
+        if (this.frame) {
+          this.view.cancelAnimationFrame(this.frame);
+          this.frame = 0;
+          this.pendingInvalidate = true;
+        }
+        return;
+      }
+      if (this.pendingResize) {
+        this.pendingResize = false;
+        this.resize();
+      }
+      if (this.pendingInvalidate) {
+        this.pendingInvalidate = false;
+        this.invalidate();
+      }
+    }, this.doc);
     if (gpu.engine && !this.held) this.light.attach(this.doc);
     this.readColors();
-    this.resize();
+    if (isPageHidden(this.doc)) {
+      this.pendingResize = true;
+      this.pendingInvalidate = true;
+    } else {
+      this.resize();
+    }
     this.uploadTexture();
   }
 
   private stop(): void {
     if (!this.running) return;
     this.running = false;
+    this.stopVisibility?.();
+    this.stopVisibility = null;
+    this.pendingInvalidate = false;
+    this.pendingResize = false;
     if (this.frame) this.view.cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.doc.removeEventListener("scroll", this.onScroll, { capture: true });
@@ -787,21 +829,28 @@ class GlassLens {
     this.root.setAttribute(LENS_ATTRIBUTE, "");
   }
 
-  /** The native tint and the page color, resolved to sRGB through one probe. */
+  /** The native tint and the page colors, resolved to sRGB in one batched DOM/style pass. */
   private readColors(): void {
-    const probe = this.doc.createElement("span");
-    probe.style.cssText = "position:absolute;width:0;height:0;visibility:hidden;pointer-events:none";
-    this.root.append(probe);
-    const read = (color: string): RGBA => {
-      probe.style.backgroundColor = "";
-      probe.style.backgroundColor = color;
-      return parseComputedColor(this.view.getComputedStyle(probe).backgroundColor) ?? { r: 0, g: 0, b: 0, a: 0 };
+    const box = this.doc.createElement("div");
+    box.style.cssText = "position:absolute;width:0;height:0;visibility:hidden;pointer-events:none";
+    const makeProbe = (color: string) => {
+      const span = this.doc.createElement("span");
+      span.style.backgroundColor = color;
+      return span;
     };
-    this.tint = read(this.backdrop.tint || "transparent");
-    this.surface = read("var(--cmux-surface-background, transparent)");
-    this.ink = read("var(--cmux-text, CanvasText)");
-    this.veil = read("var(--glass-surface, Canvas)");
-    probe.remove();
+    const tintProbe = makeProbe(this.backdrop.tint || "transparent");
+    const surfaceProbe = makeProbe("var(--cmux-surface-background, transparent)");
+    const inkProbe = makeProbe("var(--cmux-text, CanvasText)");
+    const veilProbe = makeProbe("var(--glass-surface, Canvas)");
+    box.append(tintProbe, surfaceProbe, inkProbe, veilProbe);
+    this.root.append(box);
+    const read = (probe: HTMLSpanElement): RGBA =>
+      parseComputedColor(this.view.getComputedStyle(probe).backgroundColor) ?? { r: 0, g: 0, b: 0, a: 0 };
+    this.tint = read(tintProbe);
+    this.surface = read(surfaceProbe);
+    this.ink = read(inkProbe);
+    this.veil = read(veilProbe);
+    box.remove();
     this.needsDraw = true;
   }
 
@@ -828,7 +877,13 @@ class GlassLens {
 
   private invalidate(): void {
     this.stable = 0;
-    if (this.running && !this.frame) this.frame = this.view.requestAnimationFrame(this.tick);
+    if (!this.running) return;
+    if (isPageHidden(this.doc)) {
+      this.pendingInvalidate = true;
+      return;
+    }
+    this.pendingInvalidate = false;
+    if (!this.frame) this.frame = this.view.requestAnimationFrame(this.tick);
   }
 
   private refresh(element: Element, previous: Surface | undefined): Surface {
@@ -868,15 +923,22 @@ class GlassLens {
     surface.magnify = Math.min(0.2, Math.max(0, px(style.getPropertyValue("--glass-magnify"), 0)));
     surface.visible = style.visibility !== "hidden" && style.display !== "none";
     surface.clippers.length = 0;
-    let fixed = style.position === "fixed";
-    for (let node = element.parentElement; node && !fixed; node = node.parentElement) {
-      if (node === this.doc.body || node === this.root) break;
+    // Single ancestor walk for both overflow clippers and effective opacity (cuts getComputedStyle
+    // calls roughly in half vs walking ancestors twice).
+    let stopClips = style.position === "fixed";
+    let opacity = px(style.opacity, 1);
+    for (let node = element.parentElement; node; node = node.parentElement) {
+      if (!stopClips && (node === this.doc.body || node === this.root)) stopClips = true;
+      if (stopClips && opacity <= 0) break;
       const ancestor = this.view.getComputedStyle(node);
-      if (ancestor.overflowX !== "visible" || ancestor.overflowY !== "visible") surface.clippers.push(node);
-      // A fixed box escapes the overflow of everything above it.
-      fixed = ancestor.position === "fixed";
+      if (!stopClips) {
+        if (ancestor.overflowX !== "visible" || ancestor.overflowY !== "visible") surface.clippers.push(node);
+        // A fixed box escapes the overflow of everything above it.
+        if (ancestor.position === "fixed") stopClips = true;
+      }
+      if (opacity > 0) opacity *= px(ancestor.opacity, 1);
     }
-    surface.opacity = effectiveOpacity(element, this.view);
+    surface.opacity = opacity;
     surface.stale = false;
     this.surfaces.set(element, surface);
     if (!this.observed.has(element)) {
@@ -977,6 +1039,10 @@ class GlassLens {
   private readonly tick = () => {
     this.frame = 0;
     if (!this.running) return;
+    if (isPageHidden(this.doc)) {
+      this.pendingInvalidate = true;
+      return;
+    }
     const count = this.measure();
     if (this.engine && this.light.step()) this.needsDraw = true;
     let changed = count !== this.currentCount;

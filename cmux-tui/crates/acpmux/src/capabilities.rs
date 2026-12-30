@@ -43,6 +43,11 @@ pub const CONNECTIONS_EVENTS: &str = "connections-events-v1";
 /// Accounts with their lifecycle state, one account's models, and each account change pushed
 /// (`account_lifecycle.rs`, `server/account_sign_in/state.rs`).
 pub const ACCOUNTS_EVENTS: &str = "accounts-events-v1";
+/// Owner-forwarded account switching on a peer or Cloud V3 home (`server/routes.rs`,
+/// `server/fork_through.rs`, `server/peer_forward.rs`): `_acpmux/route/list` (scoped by
+/// `sessionId`), `_acpmux/chat/route.set`, and `acp.session.fork` / `session/fork` with `routeId`,
+/// strictly under `vm_boundary::owner`.
+pub const PEER_ACCOUNT_SWITCH: &str = "peer-account-switch-v1";
 /// The machine's fill on an attached chat (`_acpmux/fill`, `server/fill.rs`): only to a client
 /// that listed it, so nothing changes for any other.
 pub const AUTOCLOUD_FILL: &str = "autocloud-fill-v1";
@@ -59,6 +64,9 @@ pub const MACHINE_ROUTES: &str = "machine-routes-v1";
 pub const MACHINE_ECHO: &str = "machine-echo-v1";
 /// A fresh local stream accepts a remote pipe request on its first line.
 pub const REMOTE_PIPE: &str = "remote-pipe-v1";
+/// A fresh local stream accepts a remote circuit request on its first line (`remote_circuit.rs`).
+/// Daemons from #85974 up to this id serve it and list only [`REMOTE_PIPE`].
+pub const REMOTE_CIRCUIT: &str = "remote-circuit-v1";
 
 /// A client that sends `initialize` with `_meta.acpmux.peerRowBatches: true` hears a burst of one
 /// peer's rows (more than 32, a peer's list) as one `_acpmux/peer_rows_changed`, and follows the
@@ -334,6 +342,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability { id: MACHINE_ECHO, wire: &[method::MUX_MACHINE_ECHO] },
     Capability { id: REMOTE_PIPE, wire: &[method::MUX_REMOTE_PIPE] },
+    Capability { id: REMOTE_CIRCUIT, wire: &[crate::remote_circuit::METHOD] },
     Capability { id: "machine.join.stdin.v1", wire: &[] },
     // `acpmux daemon service install` run from a cmux app's bundle points the LaunchAgent at that
     // bundle's acpmux (`cli/daemon_service.rs` `launchd_program`), which `cmux device setup`
@@ -775,6 +784,18 @@ pub const CAPABILITIES: &[Capability] = &[
             method::MUX_DELETED,
         ],
     },
+    // Owner-forwarded account switching for peer and Cloud V3 home chats (`server/routes.rs`,
+    // `server/fork_through.rs`, `server/peer_forward.rs`). Older peers without it refuse route
+    // switching cleanly (`peer.account_switch_unsupported`).
+    Capability {
+        id: PEER_ACCOUNT_SWITCH,
+        wire: &[
+            method::MUX_ROUTE_LIST,
+            method::MUX_CHAT_ROUTE_SET,
+            method::ACP_SESSION_FORK,
+            method::SESSION_FORK,
+        ],
+    },
 ];
 
 /// The capabilities of this build, including the local stream listener.
@@ -797,7 +818,7 @@ pub(crate) fn ids_for_connection(local_stream: bool) -> Vec<&'static str> {
         .filter(|capability| !hidden.contains(&capability.id))
         .filter(|capability| match capability.id {
             MACHINE_ROUTES | MACHINE_ECHO => cfg!(feature = "hub-carrier"),
-            REMOTE_PIPE => local_stream && cfg!(feature = "hub-carrier"),
+            REMOTE_PIPE | REMOTE_CIRCUIT => local_stream && cfg!(feature = "hub-carrier"),
             "agent-session-turn-rewind-v1" => {
                 ["CMUX_PLATFORM_ORIGIN", "CMUX_PLATFORM_WORKSPACE_ID", "CMUX_PLATFORM_MACHINE_ID"]
                     .iter()

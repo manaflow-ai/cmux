@@ -376,7 +376,7 @@ pub(crate) async fn serve(
         let _ = link.close().await;
         return;
     }
-    let answer = match tokio::time::timeout(wait, read_request(link.as_ref())).await {
+    let answer = match crate::timeout(wait, read_request(link.as_ref())).await {
         Ok(Some(request)) => gate.answer(&host, request).await,
         _ => json!({"ok": false, "reason": "request.malformed", "error": "no request arrived"}),
     };
@@ -394,7 +394,7 @@ pub(crate) async fn serve_stream<S>(
 ) where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
-    let answer = match tokio::time::timeout(wait, read_stream_request(&mut io)).await {
+    let answer = match crate::timeout(wait, read_stream_request(&mut io)).await {
         Ok(Some(request)) => gate.answer(&host, request).await,
         _ => json!({"ok": false, "reason": "request.malformed", "error": "no request arrived"}),
     };
@@ -469,7 +469,7 @@ pub async fn ask(carrier: &HubCarrier, daemon: &str, request: &Value, wait: Dura
             .filter(Value::is_object)
             .unwrap_or_else(|| unreachable("the machine sent no answer"))
     };
-    tokio::time::timeout(wait, exchange)
+    crate::timeout(wait, exchange)
         .await
         .unwrap_or_else(|_| unreachable("the machine did not answer in time"))
 }

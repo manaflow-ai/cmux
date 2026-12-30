@@ -46,7 +46,7 @@ pub(crate) async fn read_book(hub: &Hub, mesh: &Arc<dyn MeshHub>) -> Result<Addr
     {
         return Err("the mesh hub's address book did not answer a moment ago".into());
     }
-    let read = match tokio::time::timeout(BOOK_WAIT, mesh.sessions()).await {
+    let read = match crate::timeout(BOOK_WAIT, mesh.sessions()).await {
         Ok(Ok(book)) => Ok(book),
         Ok(Err(e)) => Err(format!("the mesh hub's address book: {e}")),
         Err(_) => Err(format!(
@@ -333,7 +333,7 @@ pub(crate) fn in_book(book: &AddressBook, target: &str) -> Check {
 fn moved_away_here(hub: &Hub, target: &str) -> Option<String> {
     let s = hub.resolve(target).ok()?;
     s.read_meta(|m| {
-        let host = m.moved_to.as_ref()?.get("host")?.as_str()?;
+        let host = m.moved_to.as_ref()?.get_str("host")?;
         (m.status == crate::store::SessionStatus::Closed && !host.is_empty()).then(|| s.id.clone())
     })
 }

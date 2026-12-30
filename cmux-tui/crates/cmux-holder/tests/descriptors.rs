@@ -4,8 +4,6 @@
 //! instead of shifting every later frame's descriptors by one. The test
 //! plays both ends of a link on a socket pair.
 
-#![cfg(unix)]
-
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
@@ -36,7 +34,7 @@ fn listed_payload(pid: i32) -> Vec<u8> {
     Out::default().i32(pid).u64(0).u64(0).u8(0).bytes(&[0; 16]).0
 }
 
-mod support;
+use crate::support;
 
 /// A file only this test opened: its inode names the descriptor that
 /// passed it. Its folder is this test's own, so a test running in parallel

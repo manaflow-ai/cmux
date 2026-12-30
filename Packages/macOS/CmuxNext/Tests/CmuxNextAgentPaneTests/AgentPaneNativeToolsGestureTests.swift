@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextSettings
+import CmuxNextTestSupport
 import Foundation
 import Testing
 @testable import CmuxNextAgentPane
@@ -23,7 +24,7 @@ extension AgentPaneNativeToolsHostTests {
                                                          context: PageCallContext(page: PageDescriptor.agent.id)) { sink.yield($0) }
         defer { subscription.cancel(); sink.finish() }
         let click = try #require(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp,
-                                          mouseCursorPosition: .zero, mouseButton: .left))
+                                          mouseCursorPosition: .zero, mouseButton: .left)?.withoutHeldKeys())
         click.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
         let personEvent = try #require(NSEvent(cgEvent: click))
         gestures.record()

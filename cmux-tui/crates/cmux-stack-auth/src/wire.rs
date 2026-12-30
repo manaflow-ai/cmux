@@ -42,15 +42,24 @@ pub enum BodyKind {
     Other,
 }
 
+fn contains_ascii_icase(haystack: &str, needle: &[u8]) -> bool {
+    !needle.is_empty()
+        && haystack
+            .as_bytes()
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle))
+}
+
 impl BodyKind {
     /// By content type, then by the first non-space byte of the body's first 64.
     pub fn classify(content_type: Option<&str>, body: &[u8]) -> Self {
-        let kind = content_type.unwrap_or_default().to_ascii_lowercase();
-        if kind.contains("json") {
-            return BodyKind::Json;
-        }
-        if kind.contains("html") {
-            return BodyKind::Html;
+        if let Some(kind) = content_type {
+            if contains_ascii_icase(kind, b"json") {
+                return BodyKind::Json;
+            }
+            if contains_ascii_icase(kind, b"html") {
+                return BodyKind::Html;
+            }
         }
         match body.iter().take(64).find(|b| !b.is_ascii_whitespace()) {
             Some(b'<') => BodyKind::Html,
@@ -68,6 +77,8 @@ impl BodyKind {
     }
 }
 
+const MAX_REDACTED_ENDPOINT_LEN: usize = 200;
+
 /// A URL path for telemetry: no query, and every segment that is not a route word (`users`,
 /// `sign-in`, `v1`) replaced by `ID`, so no id, token or address survives. At most 200 chars.
 pub fn redacted_endpoint(path: &str) -> String {
@@ -75,25 +86,47 @@ pub fn redacted_endpoint(path: &str) -> String {
     if path.is_empty() {
         return "/".to_owned();
     }
-    let joined = path
-        .split('/')
-        .map(|segment| if is_identifier_like(segment) { "ID" } else { segment })
-        .collect::<Vec<_>>()
-        .join("/");
-    joined.chars().take(200).collect()
+    // Every emitted piece is pure ASCII (either a lowercase route word / `vNN` or `"ID"`),
+    // so byte length equals char count.
+    let mut out = String::with_capacity(path.len().min(MAX_REDACTED_ENDPOINT_LEN));
+    for (idx, segment) in path.split('/').enumerate() {
+        if idx > 0 {
+            if out.len() >= MAX_REDACTED_ENDPOINT_LEN {
+                break;
+            }
+            out.push('/');
+        }
+        let remaining = MAX_REDACTED_ENDPOINT_LEN - out.len();
+        if remaining == 0 {
+            break;
+        }
+        let piece = if is_identifier_like(segment) { "ID" } else { segment };
+        let take = piece.len().min(remaining);
+        if let Some(slice) = piece.get(..take) {
+            out.push_str(slice);
+        }
+        if out.len() >= MAX_REDACTED_ENDPOINT_LEN {
+            break;
+        }
+    }
+    out
 }
 
 fn is_identifier_like(segment: &str) -> bool {
-    let mut chars = segment.chars();
-    let Some(first) = chars.next() else { return false };
-    let count = segment.chars().count();
-    let is_version = first == 'v' && (2..=3).contains(&count) && chars.all(|c| c.is_ascii_digit());
+    let bytes = segment.as_bytes();
+    let Some((&first, rest)) = bytes.split_first() else { return false };
+    // Non-ASCII bytes fail both `is_version` and `is_route_word`, so any segment longer
+    // than 24 bytes is guaranteed to be identifier-like.
+    if bytes.len() > 24 {
+        return true;
+    }
+    let is_version =
+        first == b'v' && (1..=2).contains(&rest.len()) && rest.iter().all(u8::is_ascii_digit);
     if is_version {
         return false;
     }
-    let is_route_word = count <= 24
-        && first.is_ascii_lowercase()
-        && segment.chars().all(|c| c.is_ascii_lowercase() || c == '-' || c == '_');
+    let is_route_word = first.is_ascii_lowercase()
+        && rest.iter().all(|b| b.is_ascii_lowercase() || *b == b'-' || *b == b'_');
     !is_route_word
 }
 
@@ -115,53 +148,99 @@ pub fn retry_after_seconds(value: Option<&str>, now: SystemTime) -> Option<f64> 
     Some(ahead.as_secs_f64().min(MAX_RETRY_AFTER))
 }
 
-/// Percent-encodes `value` for an `application/x-www-form-urlencoded` body: only RFC 3986's
-/// unreserved characters stay (the SDK's `formURLEncode`; stricter than a query encoder, which
-/// lets `&`, `=` and `+` through).
+/// Percent-encodes `value` into `out` for an `application/x-www-form-urlencoded` body: only
+/// RFC 3986's unreserved characters stay (the SDK's `formURLEncode`; stricter than a query
+/// encoder, which lets `&`, `=` and `+` through).
 #[cfg(any(feature = "http", test))]
-pub(crate) fn form_encode(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
-            out.push(char::from(byte));
-        } else {
+fn push_form_encoded(out: &mut String, value: &str) {
+    let bytes = value.as_bytes();
+    let mut start = 0;
+    for (idx, &byte) in bytes.iter().enumerate() {
+        if !(byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~')) {
+            if start < idx
+                && let Some(plain) = value.get(start..idx)
+            {
+                out.push_str(plain);
+            }
             out.push('%');
             out.push(hex_digit(byte >> 4));
             out.push(hex_digit(byte & 0x0f));
+            start = idx + 1;
         }
     }
+    if start < bytes.len()
+        && let Some(plain) = value.get(start..)
+    {
+        out.push_str(plain);
+    }
+}
+
+/// Percent-encodes `value` for an `application/x-www-form-urlencoded` body.
+#[cfg(test)]
+pub(crate) fn form_encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    push_form_encoded(&mut out, value);
     out
 }
 
 #[cfg(any(feature = "http", test))]
 fn hex_digit(nibble: u8) -> char {
-    char::from_digit(u32::from(nibble), 16).map_or('0', |c| c.to_ascii_uppercase())
+    let nibble = nibble & 0x0f;
+    if nibble < 10 { char::from(b'0' + nibble) } else { char::from(b'A' + (nibble - 10)) }
 }
 
 /// A form body from `pairs`, each value encoded.
 #[cfg(any(feature = "http", test))]
 pub(crate) fn form(pairs: &[(&str, &str)]) -> String {
-    pairs
-        .iter()
-        .map(|(name, value)| format!("{name}={}", form_encode(value)))
-        .collect::<Vec<_>>()
-        .join("&")
+    let capacity: usize = pairs.iter().map(|(name, value)| name.len() + value.len() + 2).sum();
+    let mut out = String::with_capacity(capacity);
+    for (idx, &(name, value)) in pairs.iter().enumerate() {
+        if idx > 0 {
+            out.push('&');
+        }
+        out.push_str(name);
+        out.push('=');
+        push_form_encoded(&mut out, value);
+    }
+    out
+}
+
+/// Looks up `<prefix><suffix>` in `headers` using a stack buffer when it fits.
+#[cfg(feature = "http")]
+fn prefixed_header_str<'a>(headers: &'a HeaderMap, prefix: &[u8], suffix: &str) -> Option<&'a str> {
+    const STACK_CAP: usize = 64;
+    let total = prefix.len().checked_add(suffix.len())?;
+    if total <= STACK_CAP {
+        let mut buf = [0_u8; STACK_CAP];
+        buf.get_mut(..prefix.len())?.copy_from_slice(prefix);
+        buf.get_mut(prefix.len()..total)?.copy_from_slice(suffix.as_bytes());
+        let name = std::str::from_utf8(buf.get(..total)?).ok()?;
+        return headers.get(name).and_then(|value| value.to_str().ok());
+    }
+    let prefix_str = std::str::from_utf8(prefix).ok()?;
+    let mut name = String::with_capacity(total);
+    name.push_str(prefix_str);
+    name.push_str(suffix);
+    headers.get(name.as_str()).and_then(|value| value.to_str().ok())
+}
+
+/// A Stack response header by its Hexclave name, else the legacy `x-stack-*` name, borrowed.
+#[cfg(feature = "http")]
+pub(crate) fn hexclave_header_str<'a>(headers: &'a HeaderMap, suffix: &str) -> Option<&'a str> {
+    prefixed_header_str(headers, b"x-hexclave-", suffix)
+        .or_else(|| prefixed_header_str(headers, b"x-stack-", suffix))
 }
 
 /// A Stack response header by its Hexclave name, else the legacy `x-stack-*` name.
 #[cfg(feature = "http")]
 pub(crate) fn hexclave_header(headers: &HeaderMap, suffix: &str) -> Option<String> {
-    [format!("x-hexclave-{suffix}"), format!("x-stack-{suffix}")]
-        .iter()
-        .find_map(|name| headers.get(name.as_str()))
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned)
+    hexclave_header_str(headers, suffix).map(str::to_owned)
 }
 
-/// A response header as text.
+/// A response header as borrowed text.
 #[cfg(feature = "http")]
-pub(crate) fn header(headers: &HeaderMap, name: &str) -> Option<String> {
-    headers.get(name).and_then(|value| value.to_str().ok()).map(str::to_owned)
+pub(crate) fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name).and_then(|value| value.to_str().ok())
 }
 
 /// Why a request got no answer, in fixed words: reqwest's own text names the URL, which can

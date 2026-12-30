@@ -26,7 +26,13 @@ export function readWake(value: unknown):
     subagentPane?: unknown;
   };
   const anchor = wake.scrollAnchor as { rowId?: unknown; offset?: unknown; seq?: unknown } | null | undefined;
-  return {
+  const result: {
+    composer: ComposerWake;
+    scrollAnchor?: ScrollAnchor | null;
+    subagentDrafts?: unknown;
+    folds?: unknown;
+    subagentPane?: string;
+  } = {
     composer: {
       attachments: Array.isArray(wake.attachments) ? (wake.attachments as ComposerAttachment[]) : undefined,
       shell: wake.shell === true,
@@ -40,7 +46,8 @@ export function readWake(value: unknown):
           : undefined,
     subagentDrafts: wake.subagentDrafts,
     folds: wake.folds,
-    // The subagent a subagent's pane showed (App.tsx `subagentPaneNow`): the page built again shows it.
-    ...(typeof wake.subagentPane === "string" && wake.subagentPane ? { subagentPane: wake.subagentPane } : {}),
   };
+  // The subagent a subagent's pane showed (App.tsx `subagentPaneNow`): the page built again shows it.
+  if (typeof wake.subagentPane === "string" && wake.subagentPane) result.subagentPane = wake.subagentPane;
+  return result;
 }

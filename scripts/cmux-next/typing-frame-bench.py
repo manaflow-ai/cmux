@@ -61,7 +61,7 @@ Fleet (an owned mini with a console; the step builds the app):
     --artifact artifacts/split-spring/report.json --arg=--suite=typing-frame [--arg=--stress] [--arg=--sample] \\
     [--arg=--gate-p95-ms=8]
 """
-import argparse, csv, glob, json, math, os, re, shlex, socket, statistics, subprocess, sys, tempfile, threading, time
+import argparse, csv, glob, json, math, os, re, shlex, shutil, socket, statistics, subprocess, sys, tempfile, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import load_modes  # noqa: E402
 import in_tree_mode  # noqa: E402
@@ -1135,11 +1135,49 @@ BACKDROPS.update({"blur-" + material: {"background": "none", "backgroundOpacity"
 WINDOW_SERVER = None
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_CLK_TCK = float(os.sysconf("SC_CLK_TCK")) if hasattr(os, "sysconf") else 100.0
+_HELPER_TYPE_RE = re.compile(r"--type=([\w-]+)")
+
+
+def _ps_is_system() -> bool:
+    ps_bin = shutil.which("ps")
+    return ps_bin in ("/bin/ps", "/usr/bin/ps")
+
+
+def _pgrep_is_system() -> bool:
+    pgrep_bin = shutil.which("pgrep")
+    return pgrep_bin in ("/bin/pgrep", "/usr/bin/pgrep")
+
+
+def _proc_cpu_seconds(pid, proc: str = "/proc"):
+    try:
+        fd = os.open(f"{proc}/{pid}/stat", os.O_RDONLY)
+        try:
+            raw = os.read(fd, 4096)
+        finally:
+            os.close(fd)
+    except OSError:
+        return None
+    rparen = raw.rfind(b")")
+    if rparen < 0:
+        return None
+    fields = raw[rparen + 2:].split()
+    if len(fields) < 13:
+        return None
+    try:
+        return (int(fields[11]) + int(fields[12])) / _CLK_TCK
+    except ValueError:
+        return None
+
+
 def cpu_seconds(pid):
     """A process's user+system CPU time in seconds (`ps -o cputime`, any user's process), or None."""
     if not pid:
         return None
-    out = subprocess.run(["ps", "-o", "cputime=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    if sys.platform == "linux" and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        return _proc_cpu_seconds(pid)
+    out = subprocess.run(["ps", "-o", "cputime=", "-p", str(pid)], capture_output=True, text=True, timeout=15).stdout.strip()
     if not out:
         return None
     try:
@@ -1147,6 +1185,73 @@ def cpu_seconds(pid):
     except ValueError:
         return None
 
+
+def _proc_helpers(parent_pid: int, proc: str = "/proc") -> list:
+    child_pids: list[int] = []
+    seen: set[int] = set()
+    used_children = False
+    try:
+        with os.scandir(f"{proc}/{parent_pid}/task") as it:
+            for entry in it:
+                try:
+                    fd = os.open(f"{entry.path}/children", os.O_RDONLY)
+                    try:
+                        raw = os.read(fd, 65536)
+                    finally:
+                        os.close(fd)
+                    used_children = True
+                except OSError:
+                    continue
+                for tok in raw.split():
+                    try:
+                        cpid = int(tok)
+                    except ValueError:
+                        continue
+                    if cpid not in seen:
+                        seen.add(cpid)
+                        child_pids.append(cpid)
+    except OSError:
+        pass
+    if not used_children:
+        try:
+            with os.scandir(proc) as it:
+                for entry in it:
+                    name = entry.name
+                    if not name.isdigit():
+                        continue
+                    try:
+                        fd = os.open(f"{proc}/{name}/stat", os.O_RDONLY)
+                        try:
+                            sraw = os.read(fd, 4096)
+                        finally:
+                            os.close(fd)
+                    except OSError:
+                        continue
+                    rparen = sraw.rfind(b")")
+                    if rparen < 0:
+                        continue
+                    fields = sraw[rparen + 2:].split()
+                    if len(fields) >= 2 and int(fields[1]) == parent_pid:
+                        child_pids.append(int(name))
+        except OSError:
+            return []
+    found = []
+    for cpid in child_pids:
+        try:
+            fd = os.open(f"{proc}/{cpid}/cmdline", os.O_RDONLY)
+            try:
+                craw = os.read(fd, 65536)
+            finally:
+                os.close(fd)
+        except OSError:
+            continue
+        if not craw:
+            continue
+        command = craw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+        kind = _HELPER_TYPE_RE.search(command)
+        found.append({"pid": cpid, "kind": kind.group(1) if kind else "other",
+                      "helper": " Helper" in command, "command": command[:400]})
+    return found
 
 
 class SchedProbe(threading.Thread):
@@ -1161,14 +1266,16 @@ class SchedProbe(threading.Thread):
         self.halt = threading.Event()
 
     def helpers(self):
-        out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout
+        if sys.platform == "linux" and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+            return _proc_helpers(int(self.pid))
+        out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True, timeout=15).stdout
         found = []
         for line in out.splitlines():
             parts = line.split(None, 2)
             if len(parts) < 3 or not parts[0].isdigit() or parts[1] != str(self.pid):
                 continue
             command = parts[2]
-            kind = re.search(r"--type=([\w-]+)", command)
+            kind = _HELPER_TYPE_RE.search(command)
             found.append({"pid": int(parts[0]), "kind": kind.group(1) if kind else "other",
                           "helper": " Helper" in command, "command": command[:400]})
         return found
@@ -1208,8 +1315,33 @@ class SchedProbe(threading.Thread):
                 self.snapshots.append({"index": index, "error": repr(error)})
 
 
+def _proc_pgrep_exact(comm_name: str, proc: str = "/proc"):
+    target_b = comm_name.encode("utf-8")
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    fd = os.open(f"{proc}/{name}/comm", os.O_RDONLY)
+                    try:
+                        raw = os.read(fd, 256).strip()
+                    finally:
+                        os.close(fd)
+                except OSError:
+                    continue
+                if raw == target_b:
+                    return int(name)
+    except OSError:
+        return None
+    return None
+
+
 def window_server_pid():
-    out = subprocess.run(["pgrep", "-x", "WindowServer"], capture_output=True, text=True).stdout.split()
+    if sys.platform == "linux" and subprocess.run is _ORIG_SUBPROCESS_RUN and _pgrep_is_system():
+        return _proc_pgrep_exact("WindowServer")
+    out = subprocess.run(["pgrep", "-x", "WindowServer"], capture_output=True, text=True, timeout=15).stdout.split()
     return int(out[0]) if out else None
 
 

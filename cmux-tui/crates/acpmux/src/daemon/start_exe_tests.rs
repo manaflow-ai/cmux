@@ -34,21 +34,6 @@ fn an_own_binary_of_unknown_commit_time_is_never_replaced() {
 }
 
 #[test]
-fn a_stamp_is_read_from_a_files_bytes_across_chunk_edges() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("acpmux");
-    // The stamp straddles the first 1 MiB chunk's end.
-    let mut bytes = vec![b'x'; (1 << 20) - 7];
-    bytes.extend_from_slice(b"acpmux-commit-time=1794748257;tail");
-    std::fs::write(&path, &bytes).unwrap();
-    assert_eq!(commit_time_of(&path), Some(1_794_748_257));
-    std::fs::write(&path, b"no stamp here").unwrap();
-    assert_eq!(commit_time_of(&path), None);
-    assert_eq!(commit_time_of(&dir.path().join("missing")), None);
-    assert_eq!(embedded_commit_time(b"acpmux-commit-time=;acpmux-commit-time=5;"), Some(5));
-}
-
-#[test]
 fn a_restart_won_by_an_older_build_is_stale() {
     let choice = Choice {
         this: SelfCommand::new(

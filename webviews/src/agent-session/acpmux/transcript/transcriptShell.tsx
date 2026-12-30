@@ -1,10 +1,10 @@
 import React from "react";
 import { type AcpmuxRow, type PlacedLayout } from "../model";
-import { ThreadMinimap } from "../threadMinimap/ThreadMinimap";
+import type { ThreadMinimap } from "../threadMinimap/ThreadMinimap";
+import { LazyChatFindBar, LazyThreadMinimap } from "./LazyTranscriptOverlays";
 import { type RowsChange } from "../threadMinimap/model";
 import { RetryTargetContext } from "../conversation/turnActions";
 import { type FindReveal, type ChatFind } from "../conversation/chatFind";
-import { ChatFindBar } from "../conversation/ChatFindBar";
 import { LiveLinePulseContext } from "../conversation/liveLinePulse";
 import { type RunDisclosure } from "../conversation/transcriptDisclosureModel";
 import { type TranscriptNeedsYou } from "../needsYou/JumpPill";
@@ -230,6 +230,7 @@ export function drawTranscriptShell({
             // Under the bottom stack: rows there stay out of sight (conversation.css), and focus or Find
             // scroll a row into view above it.
             data-docked={dockSpace > 0 || undefined}
+            data-dock-holes={dockHoles ? "true" : undefined}
             style={
               {
                 ...(dockSpace > 0 ? { "--acpmux-dock-space": `${dockSpace}px` } : {}),
@@ -242,7 +243,7 @@ export function drawTranscriptShell({
             {showMinimap && (
               // Its own MinimapSource takes these values each render; the rail draws only when what it
               // draws changes (ThreadMinimapRail).
-              <ThreadMinimap
+              <LazyThreadMinimap
                 rows={rows}
                 layout={layout}
                 scrollTop={renderScroll.top - origin}
@@ -284,7 +285,7 @@ export function drawTranscriptShell({
               scrolls={layout.totalHeight - height > 0.5}
               change={rowsChange.current}
             />
-            {find?.open && <ChatFindBar find={find} />}
+            {find?.open && <LazyChatFindBar find={find} />}
             <TranscriptContext find={countReveal ?? findReveal} sessionId={sessionId}>
               <div
                 className="acpmux-spacer"
