@@ -420,7 +420,10 @@ impl Customize {
                 .entries
                 .retain(|entry| entry.code.is_some() || entry.generation.is_none() || had(entry));
             library.entries.sort_by_key(|entry| {
-                names.iter().position(|name| name == entry.name()).map_or(0, |at| at + 1)
+                names
+                    .iter()
+                    .position(|name| name == entry.name())
+                    .map_or(0, |at| at.saturating_add(1))
             });
         }
         for entry in library.entries.iter_mut().filter(|entry| entry.code.is_none()) {
@@ -909,7 +912,7 @@ impl Customize {
                     code: entry.code.clone(),
                 });
             }
-            if library.entries.len() + incoming.len() > MAX_ENTRIES {
+            if library.entries.len().saturating_add(incoming.len()) > MAX_ENTRIES {
                 return Err(Error::Library(format!(
                     "a library holds at most {MAX_ENTRIES} entries; remove some first"
                 )));
@@ -936,7 +939,7 @@ impl Customize {
             )));
         }
         for (i, entry) in collection.entries.iter().enumerate() {
-            let which = format!("entry {} ({:?})", i + 1, entry.name());
+            let which = format!("entry {} ({:?})", i.saturating_add(1), entry.name());
             if !valid_name(entry.name()) {
                 return Err(Error::Library(format!(
                     "{which}: a name is lowercase letters, digits, '-' and '_'"
@@ -1475,7 +1478,7 @@ fn listing(entries: &[Entry]) -> Listing {
                 .map(|conflict| conflict.key.clone())
                 .collect();
             Listed {
-                position: i + 1,
+                position: i.saturating_add(1),
                 name: entry.name().to_owned(),
                 on: entry.on,
                 source: entry.source.clone(),

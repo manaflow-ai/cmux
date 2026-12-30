@@ -518,7 +518,7 @@ impl Customize {
 pub(crate) fn shareable_settings(text: &str) -> (BTreeMap<String, Value>, Vec<String>, usize) {
     let file = jsonc::parse(text).unwrap_or(Value::Null);
     let mut settings = BTreeMap::new();
-    let mut private = 0;
+    let mut private = 0usize;
     let mut credentials = Vec::new();
     for row in &Schema::embedded().rows {
         let url = matches!(row.kind, cmux_config::schema::Kind::Url);
@@ -535,7 +535,7 @@ pub(crate) fn shareable_settings(text: &str) -> (BTreeMap<String, Value>, Vec<St
             Some(value) if row.agent_settable => {
                 settings.insert(row.key.clone(), value.clone());
             }
-            Some(_) => private += 1,
+            Some(_) => private = private.saturating_add(1),
             None => {}
         }
     }
