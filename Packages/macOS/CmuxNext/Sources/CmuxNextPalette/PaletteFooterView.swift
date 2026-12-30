@@ -43,9 +43,19 @@ final class PaletteFooterView: NSView {
     /// the light. (A layer's own border would draw over its sublayers and hide the hairline.)
     private let rim = CALayer()
     private let outerRim = CALayer()
-    private struct ColorKey: Equatable {
+    struct ColorKey: Equatable {
         let red, green, blue, alpha: CGFloat
         init(_ c: NSColor) { red = c.redComponent; green = c.greenComponent; blue = c.blueComponent; alpha = c.alphaComponent }
+        @MainActor init?(_ c: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance { resolved = c.usingColorSpace(.extendedSRGB) }
+            guard let resolved else { return nil }
+            self.init(resolved)
+        }
+    }
+    struct ThemeKey: Equatable {
+        let opaque: Bool; let hairline, scale: CGFloat
+        let primary, secondary, glassTint, hoverFill, separator: ColorKey
     }
     private struct HintsCacheKey: Equatable {
         let hints: [PaletteFooterHint]
@@ -60,6 +70,7 @@ final class PaletteFooterView: NSView {
     private var menuOpen = false
     private var renderedPageIcon: (symbol: String, size: CGFloat)?
     private var renderedHintsKey: HintsCacheKey?
+    private(set) var appliedThemeKey: ThemeKey?
     var resolvePageSymbol: @MainActor (String, CGFloat) -> NSImage? = { PaletteText.symbol($0, size: $1) }
     var buildHintText: @MainActor ([PaletteFooterHint]) -> NSAttributedString = { PaletteFooterView.hintText($0) }
     /// The glass pill's lift, rim and outer hairline: the ink at these alphas. Raycast's foot on a 2x capture
@@ -126,54 +137,78 @@ final class PaletteFooterView: NSView {
             pageIcon.image = symbol
             renderedPageIcon = symbol == nil ? nil : (pageSymbol, iconSize)
         }
-        pageIcon.isHidden = pageSymbol.isEmpty
+        let hidePageIcon = pageSymbol.isEmpty
+        if pageIcon.isHidden != hidePageIcon { pageIcon.isHidden = hidePageIcon }
         if pageLabel.stringValue != pageTitle { pageLabel.stringValue = pageTitle }
         let primaryText = primaryTitle ?? ""
         if primaryLabel.stringValue != primaryText { primaryLabel.stringValue = primaryText }
-        primaryLabel.lineBreakMode = .byTruncatingMiddle
-        primaryButton.isHidden = primaryTitle == nil || menuOpen
-        actionsButton.isHidden = menuOpen
-        actionsButton.alphaValue = actionsEnabled ? 1 : 0.4
+        if primaryLabel.lineBreakMode != .byTruncatingMiddle { primaryLabel.lineBreakMode = .byTruncatingMiddle }
+        let hidePrimary = primaryTitle == nil || menuOpen
+        if primaryButton.isHidden != hidePrimary { primaryButton.isHidden = hidePrimary }
+        if actionsButton.isHidden != menuOpen { actionsButton.isHidden = menuOpen }
+        let actionsAlpha: CGFloat = actionsEnabled ? 1 : 0.4
+        if actionsButton.alphaValue != actionsAlpha { actionsButton.alphaValue = actionsAlpha }
         primaryButton.setAccessibilityLabel(primaryTitle)
         closeButton.setAccessibilityLabel(closeTitle)
         actionsButton.setAccessibilityLabel(PaletteStrings.actions)
         needsLayout = true
     }
 
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsLayout = true
-    }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsLayout = true }
+    override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); needsLayout = true }
 
     override func layout() {
         super.layout()
-        let hairline = 1 / max(window?.backingScaleFactor ?? 2, 1)
+        let scale = window?.backingScaleFactor ?? 2
+        let hairline = 1 / max(scale, 1)
         let opaque = ReduceTransparency.shared.isEnabled
-        glassPill.isHidden = menuOpen || opaque
-        fillPill.isHidden = menuOpen
-        for keys in [primaryKeys, closeKeys, actionsKeys] { keys.outlined = !opaque }
+        let hideGlass = menuOpen || opaque
+        if glassPill.isHidden != hideGlass { glassPill.isHidden = hideGlass }
+        if fillPill.isHidden != menuOpen { fillPill.isHidden = menuOpen }
+        for keys in [primaryKeys, closeKeys, actionsKeys] where keys.outlined != !opaque { keys.outlined = !opaque }
         performWithTheme {
-            pageIcon.contentTintColor = Palette.textSecondary
-            glassPill.tintColor = GlassLevel.chrome.tint(Palette.glassTint)
-            // Set without implicit animations: the rim layers are not a view's own layers, so a change would
-            // fade in over a quarter second each time the palette opens.
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            if opaque {
-                fillPill.layer?.backgroundColor = Palette.hoverFill.cgColor
-                rim.borderColor = Palette.separator.cgColor
-                rim.borderWidth = hairline
-                outerRim.borderWidth = 0
-            } else {
-                // Raycast's foot pill on its dark card: a lift over the glass, a 1 pt rim all round, and a brighter
-                // outer hairline on the rim's outside pixel.
-                fillPill.layer?.backgroundColor = Palette.textPrimary.withAlphaComponent(Self.pillLift).cgColor
-                rim.borderColor = Palette.textPrimary.withAlphaComponent(Self.pillRim).cgColor
-                rim.borderWidth = 1
-                outerRim.borderColor = Palette.textPrimary.withAlphaComponent(Self.pillOuterRim).cgColor
-                outerRim.borderWidth = hairline
+            let primaryColor = Palette.textPrimary, secondaryColor = Palette.textSecondary
+            let glassColor = GlassLevel.chrome.tint(Palette.glassTint)
+            let hoverColor = Palette.hoverFill, sepColor = Palette.separator
+            let themeKey: ThemeKey? = if let pk = ColorKey(primaryColor, in: effectiveAppearance),
+                                         let sk = ColorKey(secondaryColor, in: effectiveAppearance),
+                                         let gk = ColorKey(glassColor, in: effectiveAppearance),
+                                         let hk = ColorKey(hoverColor, in: effectiveAppearance),
+                                         let sp = ColorKey(sepColor, in: effectiveAppearance) {
+                ThemeKey(opaque: opaque, hairline: hairline, scale: scale, primary: pk, secondary: sk,
+                         glassTint: gk, hoverFill: hk, separator: sp)
+            } else { nil }
+            if themeKey == nil || appliedThemeKey != themeKey {
+                pageIcon.contentTintColor = secondaryColor
+                glassPill.tintColor = glassColor
+                // Set without implicit animations: the rim layers are not a view's own layers, so a change would
+                // fade in over a quarter second each time the palette opens.
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                effectiveAppearance.performAsCurrentDrawingAppearance {
+                    if opaque {
+                        fillPill.layer?.backgroundColor = hoverColor.cgColor
+                        rim.borderColor = sepColor.cgColor
+                        rim.borderWidth = hairline
+                        outerRim.borderWidth = 0
+                    } else {
+                        // Raycast's foot pill on its dark card: a lift over the glass, a 1 pt rim all round, and a brighter
+                        // outer hairline on the rim's outside pixel.
+                        fillPill.layer?.backgroundColor = primaryColor.withAlphaComponent(Self.pillLift).cgColor
+                        rim.borderColor = primaryColor.withAlphaComponent(Self.pillRim).cgColor
+                        rim.borderWidth = 1
+                        outerRim.borderColor = primaryColor.withAlphaComponent(Self.pillOuterRim).cgColor
+                        outerRim.borderWidth = hairline
+                    }
+                }
+                CATransaction.commit()
+                // The primary action is strong (the ink); the others the ink at 0.72, as Yab's foot buttons.
+                primaryLabel.textColor = primaryColor
+                let muted = primaryColor.withAlphaComponent(0.72)
+                closeLabel.textColor = muted
+                actionsLabel.textColor = muted
+                appliedThemeKey = themeKey
             }
-            CATransaction.commit()
             if !hints.isEmpty {
                 // Set only on a change: a text field's value set on every pass asks for another one.
                 let font = PaletteLayout.headerFont, prefixFont = PaletteLayout.emphasized(font.pointSize)
@@ -196,15 +231,11 @@ final class PaletteFooterView: NSView {
                     renderedHintsKey = key
                 }
             }
-            // The primary action is strong (the ink); the others the ink at 0.72, as Yab's foot buttons.
-            primaryLabel.textColor = Palette.textPrimary
-            closeLabel.textColor = Palette.textPrimary.withAlphaComponent(0.72)
-            actionsLabel.textColor = Palette.textPrimary.withAlphaComponent(0.72)
         }
         let padding = PaletteLayout.horizontalPadding
         let midY = bounds.midY
         let iconBox = Metrics.smallIconSize + Metrics.space1 * 2
-        pageIcon.frame = NSRect(x: padding, y: midY - iconBox / 2, width: iconBox, height: iconBox)
+        place(pageIcon, NSRect(x: padding, y: midY - iconBox / 2, width: iconBox, height: iconBox))
         let pillHeight = PaletteLayout.footPillHeight
         let pillPadding = PaletteLayout.footPillPadding
         let pillRight = bounds.maxX - Self.pillTrailing

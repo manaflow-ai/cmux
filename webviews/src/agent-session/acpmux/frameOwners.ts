@@ -118,15 +118,22 @@ function bump(tally: Tally, key: string) {
 
 export type OwnerSite = { file: string | null; at: string; count: number; per_s: number };
 
+const TIMER_KEYS = ["setTimeout", "setInterval"] as const;
+
 function sites(tally: Tally, seconds: number, table: SiteTable | null): OwnerSite[] {
-  return [...tally.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .map(([at, count]) => ({
+  if (tally.size === 0) return [];
+  const denom = Math.max(seconds, 0.001);
+  const out: OwnerSite[] = [];
+  for (const [at, count] of tally) {
+    out.push({
       file: at === "(other)" ? null : (resolveSite(table, at) ?? ownFile(at)),
       at,
       count,
-      per_s: Math.round((count / Math.max(seconds, 0.001)) * 10) / 10,
-    }));
+      per_s: Math.round((count / denom) * 10) / 10,
+    });
+  }
+  out.sort((a, b) => b.count - a.count);
+  return out;
 }
 
 /** An element as its tag and first two class names: code's names, never the element's text. */
@@ -158,7 +165,9 @@ export type RunningAnimation = { name: string; target: string; iterations: numbe
 /** Running animations grouped by name, target and iteration count, most first. */
 export function runningAnimations(animations: readonly AnimationLike[]): RunningAnimation[] {
   const groups = new Map<string, RunningAnimation>();
-  for (const animation of animations) {
+  if (animations.length === 0) return [];
+  for (let i = 0; i < animations.length; i += 1) {
+    const animation = animations[i]!;
     if (animation.playState !== "running") continue;
     const name = animation.animationName
       ? animation.animationName
@@ -173,7 +182,10 @@ export function runningAnimations(animations: readonly AnimationLike[]): Running
     if (group) group.count += 1;
     else groups.set(key, { name, target, iterations, count: 1 });
   }
-  return [...groups.values()].sort((a, b) => b.count - a.count).slice(0, MAX_ANIMATIONS);
+  if (groups.size === 0) return [];
+  const out = Array.from(groups.values());
+  out.sort((a, b) => b.count - a.count);
+  return out.length > MAX_ANIMATIONS ? out.slice(0, MAX_ANIMATIONS) : out;
 }
 
 /** What the tally wraps; tests pass a fake. */
@@ -267,7 +279,8 @@ export function startFrameOwners(env: OwnersEnv = browserOwnersEnv()): FrameOwne
         return Reflect.apply(original, host, args);
       },
   );
-  for (const key of ["setTimeout", "setInterval"] as const)
+  for (let k = 0; k < TIMER_KEYS.length; k += 1) {
+    const key = TIMER_KEYS[k]!;
     wrap(
       host,
       key,
@@ -279,6 +292,7 @@ export function startFrameOwners(env: OwnersEnv = browserOwnersEnv()): FrameOwne
           return Reflect.apply(original, host, args);
         },
     );
+  }
   if (env.animateHost)
     wrap(
       env.animateHost,
@@ -293,9 +307,10 @@ export function startFrameOwners(env: OwnersEnv = browserOwnersEnv()): FrameOwne
   const restore = () => {
     if (restored) return;
     restored = true;
-    for (const { target, key, own, value } of saved.reverse()) {
-      if (own) (target as Record<string, unknown>)[key] = value;
-      else delete (target as Record<string, unknown>)[key];
+    for (let i = saved.length - 1; i >= 0; i -= 1) {
+      const entry = saved[i]!;
+      if (entry.own) (entry.target as Record<string, unknown>)[entry.key] = entry.value;
+      else delete (entry.target as Record<string, unknown>)[entry.key];
     }
   };
   return {

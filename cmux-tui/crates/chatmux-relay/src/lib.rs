@@ -26,6 +26,8 @@ mod journal_watch;
 #[cfg(feature = "full")]
 pub mod pairing;
 #[cfg(feature = "full")]
+mod perf_util;
+#[cfg(feature = "full")]
 mod preview_access;
 #[cfg(feature = "full")]
 pub mod preview_proxy;

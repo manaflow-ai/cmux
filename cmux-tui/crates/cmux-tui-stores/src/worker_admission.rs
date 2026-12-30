@@ -71,8 +71,9 @@ impl ResourceWorkerAdmission {
     /// A permit of a [`Self::counting`] admission, which never refuses.
     pub fn reserve(self: &Arc<Self>, client: u64) -> ResourceWorkerPermit {
         let mut state = self.state.lock().recover_poison();
-        state.active += 1;
-        *state.active_by_client.entry(client).or_default() += 1;
+        state.active = state.active.saturating_add(1);
+        let entry = state.active_by_client.entry(client).or_default();
+        *entry = entry.saturating_add(1);
         ResourceWorkerPermit {
             _lease: Arc::new(ResourceWorkerPermitLease { admission: self.clone(), client }),
         }
@@ -100,8 +101,9 @@ impl ResourceWorkerAdmission {
         if state.active >= self.server_capacity {
             return Err(ResourceWorkerAdmissionError::ServerCapacity);
         }
-        state.active += 1;
-        *state.active_by_client.entry(client).or_default() += 1;
+        state.active = state.active.saturating_add(1);
+        let entry = state.active_by_client.entry(client).or_default();
+        *entry = entry.saturating_add(1);
         Ok(ResourceWorkerPermit {
             _lease: Arc::new(ResourceWorkerPermitLease { admission: self.clone(), client }),
         })
@@ -245,7 +247,7 @@ impl ServerSurfaceOperationAdmission {
         if state.workers >= SERVER_SURFACE_WORKER_CAPACITY {
             return None;
         }
-        state.workers += 1;
+        state.workers = state.workers.saturating_add(1);
         Some(ServerSurfaceWorkerPermit { admission: self.clone(), lock_free: false })
     }
 
@@ -270,7 +272,7 @@ impl ServerSurfaceOperationAdmission {
         {
             return Err(ServerSurfaceAdmissionError::RetainedByteCapacity);
         }
-        state.retained_bytes += retained_bytes;
+        state.retained_bytes = state.retained_bytes.saturating_add(retained_bytes);
         Ok(ServerSurfaceBytesPermit { admission: self.clone(), retained_bytes, lock_free: false })
     }
 }

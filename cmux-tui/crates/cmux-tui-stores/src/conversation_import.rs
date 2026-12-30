@@ -116,7 +116,7 @@ impl ConversationStore {
             }
         }
         let mut fresh = Vec::new();
-        let mut skipped = 0;
+        let mut skipped = 0usize;
         for message in messages {
             let id_taken = match &message.id {
                 Some(id) => {
@@ -132,7 +132,7 @@ impl ConversationStore {
             if held_keys.contains(&(message.author.clone(), message.client_msg_id.clone()))
                 || id_taken
             {
-                skipped += 1;
+                skipped = skipped.saturating_add(1);
             } else {
                 fresh.push(message);
             }
@@ -147,7 +147,7 @@ impl ConversationStore {
         }
         let mut imported = Vec::with_capacity(fresh.len());
         for message in &fresh {
-            head.last_seq += 1;
+            head.last_seq = head.last_seq.saturating_add(1);
             let id = match &message.id {
                 Some(id) => id.clone(),
                 None => new_id("msg_", now_ms)?,
@@ -191,7 +191,7 @@ impl ConversationStore {
             imported.push(head.last_seq);
         }
         if !imported.is_empty() {
-            head.rev += 1;
+            head.rev = head.rev.saturating_add(1);
             write_head(&transaction, &head)?;
         }
         let last = load_message_by_seq(&transaction, conversation, head.last_seq)?;

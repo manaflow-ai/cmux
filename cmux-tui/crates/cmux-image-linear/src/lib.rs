@@ -11,6 +11,7 @@
 //! 64 KiB table, nearest code. Both tables are built once; the cost per pixel
 //! is constant and the memory is a few output rows of sums, whatever the image.
 
+use std::mem::MaybeUninit;
 use std::sync::OnceLock;
 
 /// Exact 16-bit linear light of each 8-bit sRGB code `0..=255`, matching
@@ -47,8 +48,11 @@ fn to_srgb_table() -> &'static [u8; 65536] {
         // Code `k` holds every linear value below the light of code k + 0.5.
         let mut start = 0usize;
         for code in 0..255u8 {
-            let end = (decode((f64::from(code) + 0.5) / 255.0) * 65535.0).ceil() as usize;
-            let end = end.clamp(start, table.len());
+            let end = usize::try_from(f64_trunc_u64(
+                (decode((f64::from(code) + 0.5) / 255.0) * 65535.0).ceil(),
+            ))
+            .unwrap_or(table.len())
+            .clamp(start, table.len());
             if let Some(run) = table.get_mut(start..end) {
                 run.fill(code);
             }
@@ -83,13 +87,50 @@ pub(crate) fn lin(code: u8) -> u64 {
 }
 
 #[inline(always)]
+pub(crate) fn lin_u32(code: u8) -> u32 {
+    u32::from(TO_LINEAR.get(usize::from(code)).copied().unwrap_or(0))
+}
+
+#[inline(always)]
 pub(crate) fn srgb_at(table: &[u8; 65536], linear: u64) -> u8 {
-    table.get(usize::from(linear.min(65535) as u16)).copied().unwrap_or(255)
+    let idx = usize::try_from(linear.min(65535)).unwrap_or(65535);
+    table.get(idx).copied().unwrap_or(255)
+}
+
+#[inline(always)]
+fn u128_low_u64(v: u128) -> u64 {
+    let [b0, b1, b2, b3, b4, b5, b6, b7, ..] = v.to_le_bytes();
+    u64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7])
+}
+
+/// Exact IEEE-754 non-negative float truncation to `u64` without truncating casts.
+#[inline(always)]
+fn f64_trunc_u64(val: f64) -> u64 {
+    if !val.is_finite() || val <= 0.0 {
+        return 0;
+    }
+    let bits = val.to_bits();
+    let exp = (bits >> 52) & 0x7ff;
+    if exp < 1023 {
+        return 0;
+    }
+    let shift = exp.wrapping_sub(1023);
+    if shift >= 64 {
+        return u64::MAX;
+    }
+    let mantissa = (bits & ((1u64 << 52) - 1)) | (1u64 << 52);
+    if shift >= 52 {
+        mantissa << shift.wrapping_sub(52)
+    } else {
+        mantissa >> 52u64.wrapping_sub(shift)
+    }
 }
 
 const fn gcd(mut a: u64, mut b: u64) -> u64 {
     while b != 0 {
-        let r = a % b;
+        let Some(r) = a.checked_rem(b) else {
+            break;
+        };
         a = b;
         b = r;
     }
@@ -110,23 +151,28 @@ impl FastDiv {
     /// `(q + 1) * denom < 2^62 < 2^63 <= mul`, guaranteeing exact floor division.
     pub(crate) const MAX_FAST_DENOM: u64 = 1u64 << 46;
 
-    fn new(denom: u64) -> Self {
+    pub(crate) fn new(denom: u64) -> Self {
         if denom == 0 || denom >= Self::MAX_FAST_DENOM {
             return Self { denom, mul: 0, shift: 0 };
         }
         if denom.is_power_of_two() {
-            return Self { denom, mul: 1u64 << 63, shift: 63 + denom.trailing_zeros() };
+            return Self {
+                denom,
+                mul: 1u64 << 63,
+                shift: 63u32.wrapping_add(denom.trailing_zeros()),
+            };
         }
         let s = denom.ilog2();
-        let shift = 64 + s;
-        let mul = (((1u128 << shift) / u128::from(denom)) + 1) as u64;
+        let shift = 64u32.wrapping_add(s);
+        let q = (1u128 << shift).checked_div(u128::from(denom)).unwrap_or(0).wrapping_add(1);
+        let mul = u128_low_u64(q);
         Self { denom, mul, shift }
     }
 
     #[inline(always)]
     pub(crate) fn div(self, num: u64) -> u64 {
         if self.mul != 0 {
-            ((u128::from(num) * u128::from(self.mul)) >> self.shift) as u64
+            u128_low_u64(u128::from(num).wrapping_mul(u128::from(self.mul)) >> self.shift)
         } else {
             num.checked_div(self.denom).unwrap_or(0)
         }
@@ -137,11 +183,11 @@ impl FastDiv {
 /// integer correction. Valid when `weight > 0`, `weight < 2^46`, and `num / weight <= 65535`.
 #[inline(always)]
 pub(crate) fn div_with_inv(num: u64, weight: u64, inv: f64) -> u64 {
-    let mut q = (num as f64 * inv) as u64;
+    let mut q = f64_trunc_u64((num as f64) * inv);
     if q.saturating_mul(weight) > num {
-        q -= 1;
+        q = q.wrapping_sub(1);
     } else if q.saturating_add(1).saturating_mul(weight) <= num {
-        q += 1;
+        q = q.wrapping_add(1);
     }
     q
 }
@@ -166,6 +212,7 @@ pub(crate) enum XPlan {
     General(Vec<XStep>),
 }
 
+mod fast_downscale;
 mod kernels;
 use kernels::{
     OpaqueGrayPx, OpaqueRgbPx, all_ga_opaque, all_rgba_opaque, emit_alpha, emit_opaque_combined,
@@ -179,7 +226,7 @@ use kernels::{
 /// nobody sees, does not tint the opaque ones next to it. The output is RGB, or
 /// RGBA when `alpha`, 8-bit sRGB, row by row.
 pub struct Downscaler {
-    in_w: u64,
+    in_w: usize,
     in_h: u64,
     out_w: usize,
     out_h: u64,
@@ -194,12 +241,16 @@ pub struct Downscaler {
     srgb: &'static [u8; 65536],
     /// Precomputed reciprocal for a full opaque output row (`denom = in_wr * in_hr`).
     opaque_div: FastDiv,
+    /// Cached reciprocal for dynamic per-row interior-only denominators.
+    last_dyn_div: (u64, FastDiv),
     /// Precomputed reciprocal for a full opaque pixel inside a mixed-alpha row
     /// (`denom = 255 * in_wr * in_hr`).
     full_alpha_weight: u64,
     full_alpha_div: FastDiv,
     /// Precomputed reciprocal for output alpha (`weight / (in_wr * in_hr)`).
     total_div: FastDiv,
+    /// Incremental `y_pos = (row * out_hr) % in_hr` so `y_weights()` needs zero divisions.
+    y_pos: u64,
     /// Boundary-weighted sums of the output row currently being filled.
     /// When `cur_opaque` is true, RGB sums omit the constant `* 255` alpha factor and
     /// `cur_alpha` is unused (weight is implicitly `cur_opaque_y * in_wr * 255`).
@@ -229,28 +280,33 @@ impl Downscaler {
     /// A downscale of an `in_w`x`in_h` image to `out_w`x`out_h`. The output is
     /// clamped to the input (never scaled up) and to at least 1x1.
     pub fn new(in_w: u32, in_h: u32, out_w: u32, out_h: u32, alpha: bool) -> Self {
-        let (in_w, in_h) = (u64::from(in_w.max(1)), u64::from(in_h.max(1)));
-        let out_w_u64 = u64::from(out_w).clamp(1, in_w);
+        let (in_w_u64, in_h) = (u64::from(in_w.max(1)), u64::from(in_h.max(1)));
+        let in_w = usize::try_from(in_w_u64).unwrap_or(1);
+        let out_w_u64 = u64::from(out_w).clamp(1, in_w_u64);
         let out_h = u64::from(out_h).clamp(1, in_h);
-        let out_w = out_w_u64 as usize;
+        let out_w = usize::try_from(out_w_u64).unwrap_or(1);
 
-        let gx = gcd(in_w, out_w_u64);
-        let (in_wr, out_wr) = (in_w / gx, out_w_u64 / gx);
+        let gx = gcd(in_w_u64, out_w_u64);
+        let in_wr = in_w_u64.checked_div(gx).unwrap_or(1);
+        let out_wr = out_w_u64.checked_div(gx).unwrap_or(1);
         let gy = gcd(in_h, out_h);
-        let (in_hr, out_hr) = (in_h / gy, out_h / gy);
+        let in_hr = in_h.checked_div(gy).unwrap_or(1);
+        let out_hr = out_h.checked_div(gy).unwrap_or(1);
 
         let x_plan = if in_wr == 1 {
             XPlan::Identity
         } else if out_wr == 1 {
-            XPlan::Integer(in_wr as usize)
+            XPlan::Integer(usize::try_from(in_wr).unwrap_or(1))
         } else {
             let mut steps = Vec::with_capacity(out_w);
             let mut carry_w = 0u64;
+            let out_wr_u32 = u32::try_from(out_wr).unwrap_or(u32::MAX);
             for _ in 0..out_w {
-                let rem = in_wr - carry_w;
-                let full_count = (rem / out_wr) as u32;
-                let split_w0 = (rem % out_wr) as u32;
-                let split_w1 = if split_w0 > 0 { (out_wr as u32) - split_w0 } else { 0 };
+                let rem = in_wr.saturating_sub(carry_w);
+                let full_count =
+                    u32::try_from(rem.checked_div(out_wr).unwrap_or(0)).unwrap_or(u32::MAX);
+                let split_w0 = u32::try_from(rem.checked_rem(out_wr).unwrap_or(0)).unwrap_or(0);
+                let split_w1 = if split_w0 > 0 { out_wr_u32.saturating_sub(split_w0) } else { 0 };
                 steps.push(XStep { full_count, split_w0, split_w1 });
                 carry_w = u64::from(split_w1);
             }
@@ -259,7 +315,10 @@ impl Downscaler {
 
         let total_area = in_wr.saturating_mul(in_hr);
         let full_alpha_weight = total_area.saturating_mul(255);
-        let channels = if alpha { 4 } else { 3 };
+        let channels = if alpha { 4usize } else { 3usize };
+        let opaque_div = FastDiv::new(total_area);
+        let out_cap =
+            out_w.saturating_mul(usize::try_from(out_h).unwrap_or(1)).saturating_mul(channels);
         Self {
             in_w,
             in_h,
@@ -272,10 +331,12 @@ impl Downscaler {
             alpha,
             x_plan,
             srgb: to_srgb_table(),
-            opaque_div: FastDiv::new(total_area),
+            opaque_div,
+            last_dyn_div: (total_area, opaque_div),
             full_alpha_weight,
             full_alpha_div: FastDiv::new(full_alpha_weight),
-            total_div: FastDiv::new(total_area),
+            total_div: opaque_div,
+            y_pos: 0,
             cur_rgb: vec![[0; 3]; out_w],
             cur_alpha: Vec::new(),
             cur_opaque: true,
@@ -290,31 +351,37 @@ impl Downscaler {
             rgba_scratch: Vec::new(),
             row: 0,
             out_row: 0,
-            out: Vec::with_capacity(out_w * (out_h as usize) * channels),
+            out: Vec::with_capacity(out_cap),
         }
     }
 
     /// The output width and height.
     pub fn output_size(&self) -> (u32, u32) {
-        (self.out_w as u32, self.out_h as u32)
+        (
+            u32::try_from(self.out_w).unwrap_or(u32::MAX),
+            u32::try_from(self.out_h).unwrap_or(u32::MAX),
+        )
     }
 
-    #[inline]
+    #[inline(always)]
     fn y_weights(&self) -> (u64, u64) {
-        let i = self.row % self.in_hr;
-        let start = i * self.out_hr;
-        let end = start + self.out_hr;
-        let first = start / self.in_hr;
-        let boundary = (first + 1) * self.in_hr;
-        if end <= boundary { (self.out_hr, 0) } else { (boundary - start, end - boundary) }
+        let end = self.y_pos.wrapping_add(self.out_hr);
+        if end <= self.in_hr {
+            (self.out_hr, 0)
+        } else {
+            (self.in_hr.wrapping_sub(self.y_pos), end.wrapping_sub(self.in_hr))
+        }
     }
 
-    #[inline]
+    #[inline(always)]
     fn advance_row(&mut self) {
-        self.row += 1;
-        // The output row is whole once an input row reaches its bottom edge.
-        if self.row * self.out_hr >= (self.out_row + 1) * self.in_hr {
+        self.row = self.row.wrapping_add(1);
+        let next_pos = self.y_pos.wrapping_add(self.out_hr);
+        if next_pos >= self.in_hr {
+            self.y_pos = next_pos.wrapping_sub(self.in_hr);
             self.emit();
+        } else {
+            self.y_pos = next_pos;
         }
     }
 
@@ -332,20 +399,20 @@ impl Downscaler {
             self.int_alpha.resize(self.out_w, 0);
         }
         if self.cur_opaque_y > 0 {
-            let a_val = self.cur_opaque_y * self.in_wr * 255;
+            let a_val = self.cur_opaque_y.wrapping_mul(self.in_wr).wrapping_mul(255);
             for ([r, g, b], a) in self.cur_rgb.iter_mut().zip(self.cur_alpha.iter_mut()) {
-                *r *= 255;
-                *g *= 255;
-                *b *= 255;
+                *r = r.wrapping_mul(255);
+                *g = g.wrapping_mul(255);
+                *b = b.wrapping_mul(255);
                 *a = a_val;
             }
         }
         if self.int_count > 0 {
-            let a_val = self.int_count * self.in_wr * 255;
+            let a_val = self.int_count.wrapping_mul(self.in_wr).wrapping_mul(255);
             for ([r, g, b], a) in self.int_rgb.iter_mut().zip(self.int_alpha.iter_mut()) {
-                *r *= 255;
-                *g *= 255;
-                *b *= 255;
+                *r = r.wrapping_mul(255);
+                *g = g.wrapping_mul(255);
+                *b = b.wrapping_mul(255);
                 *a = a_val;
             }
         }
@@ -359,11 +426,11 @@ impl Downscaler {
         if self.row >= self.in_h {
             return;
         }
-        let need = self.in_w as usize;
+        let need = self.in_w;
         let mut scratch = std::mem::take(&mut self.rgba_scratch);
         scratch.clear();
         if scratch.capacity() < need {
-            scratch.reserve(need - scratch.capacity());
+            scratch.reserve(need.saturating_sub(scratch.capacity()));
         }
         scratch.extend(pixels.into_iter().take(need));
         if scratch.len() == need && all_rgba_opaque(&scratch) {
@@ -381,7 +448,7 @@ impl Downscaler {
             return;
         }
         let pixels = row.as_chunks::<3>().0;
-        let need = self.in_w as usize;
+        let need = self.in_w;
         if let Some(full) = pixels.get(..need) {
             self.push_opaque_rgb_slice(full);
         } else {
@@ -396,7 +463,7 @@ impl Downscaler {
             return;
         }
         let pixels = row.as_chunks::<4>().0;
-        let need = self.in_w as usize;
+        let need = self.in_w;
         if let Some(full) = pixels.get(..need) {
             if all_rgba_opaque(full) {
                 self.push_opaque_rgb_slice(full);
@@ -414,7 +481,7 @@ impl Downscaler {
         if self.row >= self.in_h {
             return;
         }
-        let need = self.in_w as usize;
+        let need = self.in_w;
         if let Some(full) = row.get(..need) {
             self.push_opaque_gray_slice(full);
         } else {
@@ -429,7 +496,7 @@ impl Downscaler {
             return;
         }
         let pixels = row.as_chunks::<2>().0;
-        let need = self.in_w as usize;
+        let need = self.in_w;
         if let Some(full) = pixels.get(..need)
             && all_ga_opaque(full)
         {
@@ -452,27 +519,27 @@ impl Downscaler {
                     pixels,
                     self.int_rgb.iter_mut(),
                     |[dr, dg, db], r, g, b| {
-                        *dr += r;
-                        *dg += g;
-                        *db += b;
+                        *dr = dr.wrapping_add(r);
+                        *dg = dg.wrapping_add(g);
+                        *db = db.wrapping_add(b);
                     },
                 );
             } else {
-                let a_add = in_wr * 255;
+                let a_add = in_wr.wrapping_mul(255);
                 fold_opaque_rgb(
                     &self.x_plan,
                     out_wr,
                     pixels,
                     self.int_rgb.iter_mut().zip(self.int_alpha.iter_mut()),
                     |([dr, dg, db], da), r, g, b| {
-                        *dr += r * 255;
-                        *dg += g * 255;
-                        *db += b * 255;
-                        *da += a_add;
+                        *dr = dr.wrapping_add(r.wrapping_mul(255));
+                        *dg = dg.wrapping_add(g.wrapping_mul(255));
+                        *db = db.wrapping_add(b.wrapping_mul(255));
+                        *da = da.wrapping_add(a_add);
                     },
                 );
             }
-            self.int_count += 1;
+            self.int_count = self.int_count.wrapping_add(1);
         } else {
             if self.cur_opaque {
                 fold_opaque_rgb(
@@ -481,18 +548,18 @@ impl Downscaler {
                     pixels,
                     self.cur_rgb.iter_mut().zip(self.next_rgb.iter_mut()),
                     |([cr, cg, cb], [nr, ng, nb]), r, g, b| {
-                        *cr += r * w0;
-                        *cg += g * w0;
-                        *cb += b * w0;
-                        *nr = r * w1;
-                        *ng = g * w1;
-                        *nb = b * w1;
+                        *cr = cr.wrapping_add(r.wrapping_mul(w0));
+                        *cg = cg.wrapping_add(g.wrapping_mul(w0));
+                        *cb = cb.wrapping_add(b.wrapping_mul(w0));
+                        *nr = r.wrapping_mul(w1);
+                        *ng = g.wrapping_mul(w1);
+                        *nb = b.wrapping_mul(w1);
                     },
                 );
-                self.cur_opaque_y += w0;
+                self.cur_opaque_y = self.cur_opaque_y.wrapping_add(w0);
             } else {
-                let cw0 = w0 * 255;
-                let a_add = in_wr * cw0;
+                let cw0 = w0.wrapping_mul(255);
+                let a_add = in_wr.wrapping_mul(cw0);
                 fold_opaque_rgb(
                     &self.x_plan,
                     out_wr,
@@ -502,13 +569,13 @@ impl Downscaler {
                         .zip(self.cur_alpha.iter_mut())
                         .zip(self.next_rgb.iter_mut()),
                     |(([cr, cg, cb], ca), [nr, ng, nb]), r, g, b| {
-                        *cr += r * cw0;
-                        *cg += g * cw0;
-                        *cb += b * cw0;
-                        *ca += a_add;
-                        *nr = r * w1;
-                        *ng = g * w1;
-                        *nb = b * w1;
+                        *cr = cr.wrapping_add(r.wrapping_mul(cw0));
+                        *cg = cg.wrapping_add(g.wrapping_mul(cw0));
+                        *cb = cb.wrapping_add(b.wrapping_mul(cw0));
+                        *ca = ca.wrapping_add(a_add);
+                        *nr = r.wrapping_mul(w1);
+                        *ng = g.wrapping_mul(w1);
+                        *nb = b.wrapping_mul(w1);
                     },
                 );
             }
@@ -531,28 +598,28 @@ impl Downscaler {
                     pixels,
                     self.int_rgb.iter_mut(),
                     |[dr, dg, db], l| {
-                        *dr += l;
-                        *dg += l;
-                        *db += l;
+                        *dr = dr.wrapping_add(l);
+                        *dg = dg.wrapping_add(l);
+                        *db = db.wrapping_add(l);
                     },
                 );
             } else {
-                let a_add = in_wr * 255;
+                let a_add = in_wr.wrapping_mul(255);
                 fold_opaque_gray(
                     &self.x_plan,
                     out_wr,
                     pixels,
                     self.int_rgb.iter_mut().zip(self.int_alpha.iter_mut()),
                     |([dr, dg, db], da), l| {
-                        let l255 = l * 255;
-                        *dr += l255;
-                        *dg += l255;
-                        *db += l255;
-                        *da += a_add;
+                        let l255 = l.wrapping_mul(255);
+                        *dr = dr.wrapping_add(l255);
+                        *dg = dg.wrapping_add(l255);
+                        *db = db.wrapping_add(l255);
+                        *da = da.wrapping_add(a_add);
                     },
                 );
             }
-            self.int_count += 1;
+            self.int_count = self.int_count.wrapping_add(1);
         } else {
             if self.cur_opaque {
                 fold_opaque_gray(
@@ -561,20 +628,20 @@ impl Downscaler {
                     pixels,
                     self.cur_rgb.iter_mut().zip(self.next_rgb.iter_mut()),
                     |([cr, cg, cb], [nr, ng, nb]), l| {
-                        let l0 = l * w0;
-                        let l1 = l * w1;
-                        *cr += l0;
-                        *cg += l0;
-                        *cb += l0;
+                        let l0 = l.wrapping_mul(w0);
+                        let l1 = l.wrapping_mul(w1);
+                        *cr = cr.wrapping_add(l0);
+                        *cg = cg.wrapping_add(l0);
+                        *cb = cb.wrapping_add(l0);
                         *nr = l1;
                         *ng = l1;
                         *nb = l1;
                     },
                 );
-                self.cur_opaque_y += w0;
+                self.cur_opaque_y = self.cur_opaque_y.wrapping_add(w0);
             } else {
-                let cw0 = w0 * 255;
-                let a_add = in_wr * cw0;
+                let cw0 = w0.wrapping_mul(255);
+                let a_add = in_wr.wrapping_mul(cw0);
                 fold_opaque_gray(
                     &self.x_plan,
                     out_wr,
@@ -584,12 +651,12 @@ impl Downscaler {
                         .zip(self.cur_alpha.iter_mut())
                         .zip(self.next_rgb.iter_mut()),
                     |(([cr, cg, cb], ca), [nr, ng, nb]), l| {
-                        let l0 = l * cw0;
-                        let l1 = l * w1;
-                        *cr += l0;
-                        *cg += l0;
-                        *cb += l0;
-                        *ca += a_add;
+                        let l0 = l.wrapping_mul(cw0);
+                        let l1 = l.wrapping_mul(w1);
+                        *cr = cr.wrapping_add(l0);
+                        *cg = cg.wrapping_add(l0);
+                        *cb = cb.wrapping_add(l0);
+                        *ca = ca.wrapping_add(a_add);
                         *nr = l1;
                         *ng = l1;
                         *nb = l1;
@@ -614,13 +681,13 @@ impl Downscaler {
                 pixels,
                 self.int_rgb.iter_mut().zip(self.int_alpha.iter_mut()),
                 |([dr, dg, db], da), r, g, b, a| {
-                    *dr += r;
-                    *dg += g;
-                    *db += b;
-                    *da += a;
+                    *dr = dr.wrapping_add(r);
+                    *dg = dg.wrapping_add(g);
+                    *db = db.wrapping_add(b);
+                    *da = da.wrapping_add(a);
                 },
             );
-            self.int_count += 1;
+            self.int_count = self.int_count.wrapping_add(1);
         } else {
             if self.next_alpha.len() != self.out_w {
                 self.next_alpha.resize(self.out_w, 0);
@@ -635,14 +702,14 @@ impl Downscaler {
                     .zip(self.next_rgb.iter_mut())
                     .zip(self.next_alpha.iter_mut()),
                 |((([cr, cg, cb], ca), [nr, ng, nb]), na), r, g, b, a| {
-                    *cr += r * w0;
-                    *cg += g * w0;
-                    *cb += b * w0;
-                    *ca += a * w0;
-                    *nr = r * w1;
-                    *ng = g * w1;
-                    *nb = b * w1;
-                    *na = a * w1;
+                    *cr = cr.wrapping_add(r.wrapping_mul(w0));
+                    *cg = cg.wrapping_add(g.wrapping_mul(w0));
+                    *cb = cb.wrapping_add(b.wrapping_mul(w0));
+                    *ca = ca.wrapping_add(a.wrapping_mul(w0));
+                    *nr = r.wrapping_mul(w1);
+                    *ng = g.wrapping_mul(w1);
+                    *nb = b.wrapping_mul(w1);
+                    *na = a.wrapping_mul(w1);
                 },
             );
             self.next_opaque = false;
@@ -651,76 +718,114 @@ impl Downscaler {
         self.advance_row();
     }
 
+    #[inline(always)]
+    fn cached_div(&mut self, denom: u64) -> FastDiv {
+        if self.last_dyn_div.0 == denom {
+            self.last_dyn_div.1
+        } else {
+            let d = FastDiv::new(denom);
+            self.last_dyn_div = (denom, d);
+            d
+        }
+    }
+
     /// Writes `cur_*` (plus `int_* * out_hr`) as the next output row and moves on to `next_*`.
     fn emit(&mut self) {
         if self.out_row >= self.out_h {
             return;
         }
-        let channels = if self.alpha { 4 } else { 3 };
+        let channels = if self.alpha { 4usize } else { 3usize };
+        let row_bytes = self.out_w.saturating_mul(channels);
         let start = self.out.len();
-        self.out.resize(start + self.out_w * channels, 0);
-        let row_out = self.out.get_mut(start..).unwrap_or_default();
+        self.out.reserve(row_bytes);
         let srgb = self.srgb;
 
         if self.cur_opaque {
-            let y_total = self.cur_opaque_y + self.int_count * self.out_hr;
+            let y_total = self.cur_opaque_y.wrapping_add(self.int_count.wrapping_mul(self.out_hr));
             if y_total > 0 {
                 let out_alpha = if y_total == self.in_hr {
                     255u8
                 } else {
-                    ((y_total * 255) / self.in_hr).min(255) as u8
+                    u8::try_from(
+                        y_total.wrapping_mul(255).checked_div(self.in_hr).unwrap_or(0).min(255),
+                    )
+                    .unwrap_or(255)
                 };
                 if self.cur_opaque_y == 0 {
                     // Only interior rows contributed: `out_hr` cancels out cleanly.
-                    let denom = self.int_count * self.in_wr;
-                    let div = if self.int_count * self.out_hr == self.in_hr && self.out_hr == 1 {
+                    let denom = self.int_count.wrapping_mul(self.in_wr);
+                    let div = if self.int_count.wrapping_mul(self.out_hr) == self.in_hr
+                        && self.out_hr == 1
+                    {
                         self.opaque_div
                     } else {
-                        FastDiv::new(denom)
+                        self.cached_div(denom)
                     };
-                    let half = denom / 2;
-                    emit_opaque_single(
-                        &mut self.int_rgb,
-                        row_out,
-                        self.alpha,
-                        out_alpha,
-                        div,
-                        half,
-                        srgb,
-                    );
+                    let half = denom >> 1;
+                    if let Some(row_out) = self.out.spare_capacity_mut().get_mut(..row_bytes) {
+                        emit_opaque_single(
+                            &mut self.int_rgb,
+                            row_out,
+                            self.alpha,
+                            out_alpha,
+                            div,
+                            half,
+                            srgb,
+                        );
+                        // SAFETY: `emit_opaque_single` initializes all `out_w * channels` bytes.
+                        unsafe { self.out.set_len(start.saturating_add(row_bytes)) };
+                    }
                 } else if self.int_count == 0 {
-                    let denom = y_total * self.in_wr;
-                    let div =
-                        if y_total == self.in_hr { self.opaque_div } else { FastDiv::new(denom) };
-                    let half = denom / 2;
-                    emit_opaque_single(
-                        &mut self.cur_rgb,
-                        row_out,
-                        self.alpha,
-                        out_alpha,
-                        div,
-                        half,
-                        srgb,
-                    );
+                    let denom = y_total.wrapping_mul(self.in_wr);
+                    let div = if y_total == self.in_hr {
+                        self.opaque_div
+                    } else {
+                        self.cached_div(denom)
+                    };
+                    let half = denom >> 1;
+                    if let Some(row_out) = self.out.spare_capacity_mut().get_mut(..row_bytes) {
+                        emit_opaque_single(
+                            &mut self.cur_rgb,
+                            row_out,
+                            self.alpha,
+                            out_alpha,
+                            div,
+                            half,
+                            srgb,
+                        );
+                        // SAFETY: `emit_opaque_single` initializes all `out_w * channels` bytes.
+                        unsafe { self.out.set_len(start.saturating_add(row_bytes)) };
+                    }
                 } else {
-                    let denom = y_total * self.in_wr;
-                    let div =
-                        if y_total == self.in_hr { self.opaque_div } else { FastDiv::new(denom) };
-                    let half = denom / 2;
-                    emit_opaque_combined(
-                        &mut self.cur_rgb,
-                        &mut self.int_rgb,
-                        self.out_hr,
-                        row_out,
-                        self.alpha,
-                        out_alpha,
-                        div,
-                        half,
-                        srgb,
-                    );
+                    let denom = y_total.wrapping_mul(self.in_wr);
+                    let div = if y_total == self.in_hr {
+                        self.opaque_div
+                    } else {
+                        self.cached_div(denom)
+                    };
+                    let half = denom >> 1;
+                    if let Some(row_out) = self.out.spare_capacity_mut().get_mut(..row_bytes) {
+                        emit_opaque_combined(
+                            &mut self.cur_rgb,
+                            &mut self.int_rgb,
+                            self.out_hr,
+                            row_out,
+                            self.alpha,
+                            out_alpha,
+                            div,
+                            half,
+                            srgb,
+                        );
+                        // SAFETY: `emit_opaque_combined` initializes all `out_w * channels` bytes.
+                        unsafe { self.out.set_len(start.saturating_add(row_bytes)) };
+                    }
                 }
+            } else if let Some(row_out) = self.out.spare_capacity_mut().get_mut(..row_bytes) {
+                row_out.fill(MaybeUninit::new(0));
+                // SAFETY: all `row_bytes` bytes were zero-initialized above.
+                unsafe { self.out.set_len(start.saturating_add(row_bytes)) };
             }
-        } else {
+        } else if let Some(row_out) = self.out.spare_capacity_mut().get_mut(..row_bytes) {
             emit_alpha(
                 &mut self.cur_rgb,
                 &mut self.cur_alpha,
@@ -735,6 +840,8 @@ impl Downscaler {
                 self.alpha,
                 srgb,
             );
+            // SAFETY: `emit_alpha` initializes all `out_w * channels` bytes.
+            unsafe { self.out.set_len(start.saturating_add(row_bytes)) };
         }
 
         std::mem::swap(&mut self.cur_rgb, &mut self.next_rgb);
@@ -746,7 +853,7 @@ impl Downscaler {
         self.int_count = 0;
         self.next_opaque = true;
         self.next_opaque_y = 0;
-        self.out_row += 1;
+        self.out_row = self.out_row.wrapping_add(1);
     }
 
     /// The output pixels; rows never pushed come out transparent black.
@@ -768,24 +875,17 @@ pub fn downscale(
     out_w: u32,
     out_h: u32,
 ) -> Vec<u8> {
+    if let Some(fast) = fast_downscale::try_fast_downscale(pixels, channels, w, h, out_w, out_h) {
+        return fast;
+    }
     let alpha = channels == 4;
     let mut scaler = Downscaler::new(w, h, out_w, out_h, alpha);
-    let stride = w as usize * channels;
+    let stride = (w as usize).saturating_mul(channels);
     if stride == 0 {
         return scaler.finish();
     }
     match channels {
         3 => {
-            // 1:1 RGB identity fast path: every sRGB code round-trips identically through
-            // `to_srgb(to_linear(code))`.
-            if w > 0
-                && h > 0
-                && scaler.out_w == w as usize
-                && scaler.out_h == u64::from(h)
-                && let Some(exact) = pixels.get(..stride * h as usize)
-            {
-                return exact.to_vec();
-            }
             for row in pixels.chunks_exact(stride).take(h as usize) {
                 scaler.push_rgb_row(row);
             }
@@ -817,7 +917,9 @@ pub fn downscale(
 /// The size of a `w`x`h` image scaled to fit `max_edge` on its long side, never up.
 pub fn fit(w: u32, h: u32, max_edge: u32) -> (u32, u32) {
     let scale = (f64::from(max_edge) / f64::from(w.max(h).max(1))).min(1.0);
-    let side = |v: u32| ((f64::from(v) * scale).round() as u32).max(1);
+    let side = |v: u32| {
+        u32::try_from(f64_trunc_u64((f64::from(v) * scale).round())).unwrap_or(u32::MAX).max(1)
+    };
     (side(w), side(h))
 }
 

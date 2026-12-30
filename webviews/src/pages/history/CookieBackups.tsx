@@ -22,11 +22,19 @@ const TABBABLE = 'button:not(:disabled), [href], input:not(:disabled), [tabindex
 export function wrapTab(dialog: HTMLElement, event: KeyboardEvent): void {
   if (event.key !== "Tab" || event.metaKey || event.ctrlKey || event.altKey) return;
   // In document order (a selector list's matches are not ordered in every DOM).
-  const stops = [...dialog.querySelectorAll<HTMLElement>(TABBABLE)].sort((a, b) =>
-    a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
-  );
-  const first = stops[0];
-  const last = stops.at(-1);
+  const nodes = dialog.querySelectorAll<HTMLElement>(TABBABLE);
+  let first: HTMLElement | undefined;
+  let last: HTMLElement | undefined;
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i]!;
+    if (!first) {
+      first = node;
+      last = node;
+      continue;
+    }
+    if (node.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING) first = node;
+    if (last!.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) last = node;
+  }
   if (!first || !last) {
     event.preventDefault();
     return;

@@ -62,6 +62,8 @@ export function SubagentCountsMeta({
 
 /// "94 done · 1 failed": the ended row's words, the done ones first as Leo asked for them (its
 /// list below leads with the failed ones).
+const NO_USAGE_OPTS = { usage: false } as const;
+
 function endedCounts(t: Translate, lines: readonly Line[]): string {
   let done = 0;
   let failed = 0;
@@ -72,11 +74,17 @@ function endedCounts(t: Translate, lines: readonly Line[]): string {
     else if (status === "failed") failed += 1;
     else if (status === "stopped") stopped += 1;
   }
-  const parts: string[] = [];
-  if (done > 0) parts.push(t("summary.subagents.done", { n: done }));
-  if (failed > 0) parts.push(t("summary.subagents.failed", { n: failed }));
-  if (stopped > 0) parts.push(t("summary.subagents.stopped", { n: stopped }));
-  return parts.join(" · ");
+  let out = "";
+  if (done > 0) out = t("summary.subagents.done", { n: done });
+  if (failed > 0) {
+    const label = t("summary.subagents.failed", { n: failed });
+    out = out ? `${out} · ${label}` : label;
+  }
+  if (stopped > 0) {
+    const label = t("summary.subagents.stopped", { n: stopped });
+    out = out ? `${out} · ${label}` : label;
+  }
+  return out;
 }
 
 /// One line of the list: a subagent or a started chat, as AgentLine draws it.
@@ -157,7 +165,7 @@ export function SubagentsSection({
     identity: agent.id,
     agent,
     name: agent.name,
-    progress: subagentProgress(t, language, agent, { usage: false }).join(" · "),
+    progress: subagentProgress(t, language, agent, NO_USAGE_OPTS).join(" · "),
     // What it does now, while it runs; its kind (Explore, general-purpose) is no subtitle on the
     // line (Leo, 2026-10-31: "a lot of these subtitles are bad"): the hover card keeps it.
     detail: working(status) ? namedAction(t, agent.action, agent.actionShell) : undefined,
@@ -194,9 +202,6 @@ export function SubagentsSection({
   // The chats waiting on the person lead, then the running subagents in the tray's order (oldest
   // first, a nested one under its parent; among siblings a waiting one first, so it never leaves its
   // parent), then the running chats.
-  const waitsFirst = (a: Subagent, b: Subagent) =>
-    Number(subagentStatus(b, waiting) === "waiting") - Number(subagentStatus(a, waiting) === "waiting") ||
-    a.startedAt - b.startedAt;
   const liveAgents: Subagent[] = [];
   let liveStatuses: Map<Subagent, SubagentStatus> | undefined;
   const endedLines: Line[] = [];
@@ -211,7 +216,13 @@ export function SubagentsSection({
       endedLines.push(agentLine(agent, 0, status));
     }
   }
-  liveAgents.sort(waitsFirst);
+  if (liveAgents.length > 1 && liveStatuses) {
+    const statuses = liveStatuses;
+    liveAgents.sort(
+      (a, b) =>
+        Number(statuses.get(b) === "waiting") - Number(statuses.get(a) === "waiting") || a.startedAt - b.startedAt,
+    );
+  }
   const nestedRunning = nestAgents(liveAgents);
   const children = orderedSessions(sessions);
   const runningLines: Line[] = [];
@@ -228,8 +239,9 @@ export function SubagentsSection({
     runningLines.push(agentLine(entry.agent, entry.depth, liveStatuses?.get(entry.agent)));
   }
   for (let i = 0; i < runningSessionLines.length; i += 1) runningLines.push(runningSessionLines[i]!);
-  endedLines.sort((a, b) => ENDED_RANK[a.status] - ENDED_RANK[b.status] || b.at - a.at);
-  const shown = moreFold.drawn ? runningLines : runningLines.slice(0, SUBAGENTS_SHOWN);
+  if (endedLines.length > 1) endedLines.sort((a, b) => ENDED_RANK[a.status] - ENDED_RANK[b.status] || b.at - a.at);
+  const shown =
+    moreFold.drawn || runningLines.length <= SUBAGENTS_SHOWN ? runningLines : runningLines.slice(0, SUBAGENTS_SHOWN);
   const line = (item: Line) => lineOf(item, item.agent ?? item.resumeRow);
   // `resumable`: the row a stopped one's Resume reads, a subagent's or a sub-session's.
   const lineOf = (item: Line, resumable: Subagent | undefined) => (
@@ -297,17 +309,17 @@ export function SubagentsSection({
 function AgentCard({ item }: { item: Line }) {
   const progress = useAgentProgress(item.agent) ?? item.progress;
   // The one subagent card (subagents/SubagentPreview.tsx), which a subagent's name chip shows too.
-  const parts: string[] = [];
-  if (item.state) parts.push(item.state);
-  if (item.time) parts.push(item.time);
-  if (item.kind) parts.push(item.kind);
-  if (progress) parts.push(progress);
-  if ((item.status === "running" || item.status === "waiting") && item.detail) parts.push(item.detail);
+  let state = item.state || "";
+  if (item.time) state = state ? `${state} · ${item.time}` : item.time;
+  if (item.kind) state = state ? `${state} · ${item.kind}` : item.kind;
+  if (progress) state = state ? `${state} · ${progress}` : progress;
+  if ((item.status === "running" || item.status === "waiting") && item.detail)
+    state = state ? `${state} · ${item.detail}` : item.detail;
   return (
     <SubagentCardBody
       name={item.name}
       status={item.status}
-      state={parts.join(" · ")}
+      state={state}
       task={item.task && item.task !== item.name ? item.task : undefined}
     />
   );

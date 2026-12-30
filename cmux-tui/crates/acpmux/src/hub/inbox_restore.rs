@@ -459,7 +459,9 @@ impl Hub {
             return None;
         }
         if removed {
-            return Some(Ok(super::super::queue::withdrawn_reply(prompt_id, "")));
+            let mut reply = super::super::queue::withdrawn_reply(prompt_id, "");
+            merge_mux_meta(&mut reply, json!({"inbox": true, "duplicate": true}));
+            return Some(Ok(reply));
         }
         if let Some(thread) = surge_thread {
             return Some(Ok(json!({"stopReason":"end_turn","_meta":{"acpmux":{

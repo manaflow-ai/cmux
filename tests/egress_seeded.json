@@ -150,13 +150,13 @@
    "test": "cmux-tui/crates/cmux-tui/src/cli/cloud_wire_watch_tests.rs::seeded_secrets_ride_only_where_the_wire_needs_them"
   },
   "cmux_tui::cli::customize::pr": {
-   "test": "cmux-tui/crates/cmux-tui/src/cli/customize/pr_tests.rs::seeded_layer_fetch_sends_no_credential"
+   "test": "cmux-tui/crates/cmux-tui-customize-cli/src/customize/pr_tests.rs::seeded_layer_fetch_sends_no_credential"
   },
   "cmux_tui::cli::device_login": {
    "test": "cmux-tui/crates/cmux-tui/src/cli/device_login_tests.rs::seeded_secrets_ride_only_in_their_headers"
   },
   "cmux_tui::cli::ext::share": {
-   "test": "cmux-tui/crates/cmux-tui/src/cli/ext/tests.rs::search_sends_the_github_token_only_in_authorization"
+   "test": "cmux-tui/crates/cmux-tui-customize-cli/src/ext/tests.rs::search_sends_the_github_token_only_in_authorization"
   },
   "cmux_tui::cli::hub": {
    "test": "cmux-tui/crates/cmux-tui/src/cli/hub_tests.rs::seeded_secrets_ride_only_where_the_hub_needs_them"

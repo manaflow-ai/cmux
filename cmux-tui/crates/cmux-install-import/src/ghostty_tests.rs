@@ -27,3 +27,28 @@ fn maps_known_keys_follows_includes_and_last_line_wins() {
     assert_eq!(wanted["appearance.theme"], json!("Dracula"));
     assert_eq!(wanted.len(), 6);
 }
+
+#[test]
+fn map_preserves_last_written_order_and_ignores_invalid_overrides() {
+    let lines: Vec<(String, String)> = vec![
+        ("font-size".into(), "12".into()),
+        ("theme".into(), "Nord".into()),
+        ("font-size".into(), "999".into()), // out of range: must not clobber 12 or move order
+        ("cursor-style".into(), "bar".into()),
+        ("font-size".into(), "16".into()), // valid override: moves font-size after cursor-style
+        ("background-opacity".into(), "0.85".into()),
+    ];
+    let mapped = map(&lines);
+    let order: Vec<&str> = mapped.iter().map(|m| m.setting.as_str()).collect();
+    assert_eq!(
+        order,
+        vec![
+            "appearance.theme",
+            "terminal.cursorStyle",
+            "terminal.fontSize",
+            "appearance.surfaces.terminal.opacity",
+        ]
+    );
+    assert_eq!(mapped[2].from, "font-size = 16");
+    assert_eq!(mapped[2].value, json!(16));
+}

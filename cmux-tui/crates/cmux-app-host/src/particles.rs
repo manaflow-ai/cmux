@@ -150,12 +150,156 @@ impl std::io::Write for CountingWriter {
     }
 }
 
-fn compact_json_len(doc: &Value) -> usize {
+#[inline]
+fn u64_decimal_len(v: u64) -> usize {
+    if v < 10 {
+        1
+    } else if v < 100 {
+        2
+    } else if v < 1_000 {
+        3
+    } else if v < 10_000 {
+        4
+    } else if v < 100_000 {
+        5
+    } else if v < 1_000_000 {
+        6
+    } else if v < 10_000_000 {
+        7
+    } else if v < 100_000_000 {
+        8
+    } else if v < 1_000_000_000 {
+        9
+    } else if v < 10_000_000_000 {
+        10
+    } else if v < 100_000_000_000 {
+        11
+    } else if v < 1_000_000_000_000 {
+        12
+    } else if v < 10_000_000_000_000 {
+        13
+    } else if v < 100_000_000_000_000 {
+        14
+    } else if v < 1_000_000_000_000_000 {
+        15
+    } else if v < 10_000_000_000_000_000 {
+        16
+    } else if v < 100_000_000_000_000_000 {
+        17
+    } else if v < 1_000_000_000_000_000_000 {
+        18
+    } else if v < 10_000_000_000_000_000_000 {
+        19
+    } else {
+        20
+    }
+}
+
+/// IEEE-754 saturating truncation of finite non-negative `f64` to `u64` without an `as` cast.
+#[inline]
+pub(crate) fn f64_to_u64_sat(x: f64) -> u64 {
+    if x.is_nan() || x < 1.0 {
+        return 0;
+    }
+    if x.is_infinite() {
+        return u64::MAX;
+    }
+    let bits = x.to_bits();
+    let exp = (bits >> 52) & 0x7ff;
+    let Some(shift) = exp.checked_sub(1023) else {
+        return 0;
+    };
+    if shift >= 64 {
+        return u64::MAX;
+    }
+    let mantissa = (bits & 0x000f_ffff_ffff_ffff) | 0x0010_0000_0000_0000;
+    if let Some(left) = shift.checked_sub(52) {
+        mantissa.wrapping_shl(u32::try_from(left).unwrap_or(0))
+    } else {
+        mantissa.wrapping_shr(u32::try_from(52u64.saturating_sub(shift)).unwrap_or(0))
+    }
+}
+
+#[inline]
+fn json_str_len(s: &str) -> usize {
+    let mut extra = 0usize;
+    for &b in s.as_bytes() {
+        if b < 0x20 || b == b'"' || b == b'\\' {
+            extra = extra.saturating_add(match b {
+                b'"' | b'\\' | b'\x08' | b'\x0c' | b'\n' | b'\r' | b'\t' => 1,
+                _ => 5,
+            });
+        }
+    }
+    s.len().saturating_add(2).saturating_add(extra)
+}
+
+#[inline]
+fn json_number_len(n: &serde_json::Number) -> usize {
+    if let Some(u) = n.as_u64() {
+        return u64_decimal_len(u);
+    }
+    if let Some(i) = n.as_i64() {
+        return u64_decimal_len(i.unsigned_abs()).saturating_add(1);
+    }
+    if let Some(f) = n.as_f64()
+        && f.is_finite()
+    {
+        let abs = f.abs();
+        let sign = usize::from(f.is_sign_negative());
+        if f.fract() == 0.0 && abs < 1e15 {
+            let int = f64_to_u64_sat(abs);
+            return u64_decimal_len(int).saturating_add(2).saturating_add(sign);
+        }
+        // Fast path for exact 1-decimal (e.g. 0.5, 0.2, 0.8, 1.2) and 2-decimal (e.g. 0.35, 0.85)
+        // floats, which account for nearly all choreography timings and dot scales.
+        if abs < 1_000_000.0 {
+            let scaled10 = f64_to_u64_sat((abs * 10.0).round());
+            if !scaled10.is_multiple_of(10) && (scaled10 as f64) / 10.0 == abs {
+                let whole = scaled10.checked_div(10).unwrap_or(0);
+                return u64_decimal_len(whole).saturating_add(2).saturating_add(sign);
+            }
+            let scaled100 = f64_to_u64_sat((abs * 100.0).round());
+            if !scaled100.is_multiple_of(10) && (scaled100 as f64) / 100.0 == abs {
+                let whole = scaled100.checked_div(100).unwrap_or(0);
+                return u64_decimal_len(whole).saturating_add(3).saturating_add(sign);
+            }
+        }
+    }
     let mut counter = CountingWriter(0);
-    match serde_json::to_writer(&mut counter, doc) {
+    match serde_json::to_writer(&mut counter, n) {
         Ok(()) => counter.0,
         Err(_) => usize::MAX,
     }
+}
+
+/// Computes exact compact JSON byte length directly from a `serde_json::Value` without
+/// allocating or running the serializer over objects, arrays, strings, or integer numbers.
+pub(crate) fn compact_json_len(doc: &Value) -> usize {
+    fn visit(value: &Value, acc: &mut usize) {
+        match value {
+            Value::Null => *acc = acc.saturating_add(4),
+            Value::Bool(b) => *acc = acc.saturating_add(if *b { 4 } else { 5 }),
+            Value::Number(n) => *acc = acc.saturating_add(json_number_len(n)),
+            Value::String(s) => *acc = acc.saturating_add(json_str_len(s)),
+            Value::Array(items) => {
+                *acc = acc.saturating_add(2).saturating_add(items.len().saturating_sub(1));
+                for item in items {
+                    visit(item, acc);
+                }
+            }
+            Value::Object(map) => {
+                *acc = acc.saturating_add(2).saturating_add(map.len().saturating_sub(1));
+                for (k, v) in map {
+                    *acc = acc.saturating_add(json_str_len(k)).saturating_add(1);
+                    visit(v, acc);
+                }
+            }
+        }
+    }
+    let mut acc = 0usize;
+    visit(doc, &mut acc);
+    acc
 }
 
 #[cold]
@@ -204,9 +348,59 @@ fn name_ok(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+#[inline]
+fn is_color_token(text: &str) -> bool {
+    matches!(
+        text,
+        "primary"
+            | "secondary"
+            | "tertiary"
+            | "accent"
+            | "separator"
+            | "success"
+            | "warning"
+            | "danger"
+            | "hover"
+            | "selected"
+    )
+}
+
+#[inline]
+fn is_ease_name(text: &str) -> bool {
+    matches!(text, "linear" | "easeIn" | "easeOut" | "easeInOut" | "smooth" | "snappy")
+}
+
+#[inline]
+fn is_built_in_formation(text: &str) -> bool {
+    matches!(text, "row" | "pair" | "triangle" | "diagonal" | "grid2x2" | "lone" | "satellites")
+}
+
+#[inline]
+fn is_trigger_kind(text: &str) -> bool {
+    matches!(
+        text,
+        "read"
+            | "edit"
+            | "delete"
+            | "move"
+            | "search"
+            | "execute"
+            | "think"
+            | "fetch"
+            | "switch_mode"
+            | "other"
+            | "sendMessage"
+            | "turnStart"
+            | "thinking"
+            | "idle"
+            | "cursor"
+            | "cycle"
+    )
+}
+
 fn color(value: &Value, path: PathNode<'_>) -> Checked {
     let Some(text) = value.as_str() else { return fail(path, "must be a color string") };
-    if COLOR_TOKENS.contains(&text) {
+    if is_color_token(text) {
         return Ok(());
     }
     if let Some(hex) = text.strip_prefix('#')
@@ -220,7 +414,7 @@ fn color(value: &Value, path: PathNode<'_>) -> Checked {
 
 fn ease(value: &Value, path: PathNode<'_>) -> Checked {
     if let Some(name) = value.as_str() {
-        return if EASE_NAMES.contains(&name) {
+        return if is_ease_name(name) {
             Ok(())
         } else {
             fail(
@@ -331,7 +525,7 @@ fn frames(value: &Value, path: PathNode<'_>, context: &Context<'_>) -> Checked {
                             format!("has {count} dots; particle.max allows {}", context.max),
                         );
                     }
-                } else if !BUILT_IN_FORMATIONS.contains(&name) {
+                } else if !is_built_in_formation(name) {
                     return fail(key, "is not a built-in or a defined formation");
                 }
             }
@@ -370,13 +564,13 @@ fn generator(phase: &Map<String, Value>, path: PathNode<'_>, context: &Context<'
         return fail(order_key, format!("must list 1 to {MAX_FRAMES} site indexes"));
     }
     for (index, site) in order.iter().enumerate() {
-        match site.as_u64() {
-            Some(site) if (site as usize) < sites.len() => {}
+        match site.as_u64().and_then(|s| usize::try_from(s).ok()) {
+            Some(site) if site < sites.len() => {}
             _ => return fail(PathNode::Index(&order_key, index), "must be a site index"),
         }
     }
     // Dots alive at once: a new one every `every` ms, each living `life` ms.
-    let alive = (life / every).ceil() as usize;
+    let alive = usize::try_from(f64_to_u64_sat((life / every).ceil())).unwrap_or(usize::MAX);
     if alive > context.max {
         return fail(
             spawn_key,
@@ -518,7 +712,7 @@ pub fn validate(doc: &Value) -> Result<(), ChoreographyError> {
                 if !name_ok(name) {
                     return fail(here, "is not a name (letters, digits, - and _, up to 32)");
                 }
-                if BUILT_IN_FORMATIONS.contains(&name.as_str()) {
+                if is_built_in_formation(name.as_str()) {
                     return fail(here, "redefines a built-in formation");
                 }
                 dots(points, here, MAX_DOTS)?;
@@ -526,7 +720,7 @@ pub fn validate(doc: &Value) -> Result<(), ChoreographyError> {
             Some(map)
         }
     };
-    let context = Context { max: max as usize, formations };
+    let context = Context { max: usize::try_from(max).unwrap_or(usize::MAX), formations };
 
     let phases_path = PathNode::Key(&root_path, "phases");
     let phases = object(root.get("phases").unwrap_or(&Value::Null), phases_path)?;
@@ -546,7 +740,7 @@ pub fn validate(doc: &Value) -> Result<(), ChoreographyError> {
         let triggers = object(triggers, triggers_path)?;
         for (kind, value) in triggers {
             let here = PathNode::Key(&triggers_path, kind);
-            if !TRIGGERS.contains(&kind.as_str()) {
+            if !is_trigger_kind(kind.as_str()) {
                 return fail(here, "is not an acpmux tool kind or session state");
             }
             program(value, here, phases)?;

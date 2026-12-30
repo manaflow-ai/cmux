@@ -54,12 +54,12 @@ export class AppSceneMount {
   dispatch = (node: string, event: string, payload?: unknown): void => {
     if (!this.active || !this.mountId) return;
     void this.client
-      ?.call("cmux.apps.panels.dispatch", {
-        mount_id: this.mountId,
-        node,
-        event,
-        ...(payload !== undefined && { payload }),
-      })
+      ?.call(
+        "cmux.apps.panels.dispatch",
+        payload !== undefined
+          ? { mount_id: this.mountId, node, event, payload }
+          : { mount_id: this.mountId, node, event },
+      )
       .catch(() => undefined);
   };
 

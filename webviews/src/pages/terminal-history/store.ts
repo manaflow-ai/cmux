@@ -40,6 +40,7 @@ export class TerminalHistoryStore {
     hasNewer: false,
   };
   private readonly listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private completeThrough?: number;
   private searchThrough?: number;
   private generation = 0;
@@ -59,12 +60,22 @@ export class TerminalHistoryStore {
   getSnapshot = (): HistorySnapshot => this.snapshot;
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   };
 
   private set(patch: Partial<HistorySnapshot>): void {
     this.snapshot = { ...this.snapshot, ...patch };
-    this.listeners.forEach((listener) => listener());
+    if (this.listeners.size === 0) return;
+    if (this.listeners.size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    if (this.listenersSnapshot === null) this.listenersSnapshot = Array.from(this.listeners);
+    const snapshot = this.listenersSnapshot;
+    for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
   }
 
   async load(): Promise<void> {
@@ -84,10 +95,9 @@ export class TerminalHistoryStore {
       // A page can be empty when a large folded record occupies the whole slice. Walk
       // those cursors without making the reader parse the transcript prefix.
       for (let attempt = 0; attempt < 128; attempt += 1) {
-        page = await this.provider.call<TranscriptPage>(TERMINAL_HISTORY_PAGE, {
-          key: this.key,
-          ...(before === undefined ? {} : { before, completeThrough: through }),
-        });
+        const params: Record<string, unknown> =
+          before === undefined ? { key: this.key } : { key: this.key, before, completeThrough: through };
+        page = await this.provider.call<TranscriptPage>(TERMINAL_HISTORY_PAGE, params);
         through = page.completeThrough ?? through;
         if (page.turns.length > 0 || page.rawRanges?.length || page.before === null || page.before === undefined) break;
         before = page.before;
@@ -132,7 +142,8 @@ export class TerminalHistoryStore {
           completeThrough: through,
         });
         through = page.completeThrough ?? through;
-        olderTurns.push(...withPageEnd(page));
+        const pageTurns = withPageEnd(page);
+        for (let i = 0; i < pageTurns.length; i += 1) olderTurns.push(pageTurns[i]!);
         cursor = page.before;
         if (olderTurns.length) break;
       }
@@ -197,7 +208,7 @@ export class TerminalHistoryStore {
         );
         if (generation !== this.findGeneration || signal.aborted) return;
         this.searchThrough = result.completeThrough ?? this.searchThrough;
-        hits.push(...result.hits);
+        for (let i = 0; i < result.hits.length; i += 1) hits.push(result.hits[i]!);
         const next = result.before ?? null;
         const done = next === null || next === before;
         if (result.hits.length || done)
@@ -295,7 +306,7 @@ export class TerminalHistoryStore {
       const latest = rowIndex < 0 ? undefined : this.snapshot.turns[rowIndex];
       const currentOffset = role === "user" ? latest?.promptMore : latest?.answerMore;
       if (!latest || currentOffset !== offset) return;
-      const turns = [...this.snapshot.turns];
+      const turns = this.snapshot.turns.slice();
       const next = { ...latest };
       if (role === "user") {
         next.prompt += result.text;

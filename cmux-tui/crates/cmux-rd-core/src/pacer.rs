@@ -19,6 +19,8 @@ use std::collections::{HashSet, VecDeque};
 
 use cmux_rd_proto::{DatagramHeader, DatagramKind, HEADER_LEN};
 
+use crate::num::f64_to_u64_clamped;
+
 /// The balanced pacing rate is at least this multiple of the target bitrate.
 pub const PACING_FACTOR: f64 = 2.5;
 /// What is queued (repairs, frames) leaves within this share of the frame interval
@@ -127,16 +129,32 @@ pub enum PacerPolicy {
 #[derive(Debug, Clone)]
 struct QueuedDatagram {
     datagram: Vec<u8>,
-    departure_id: DepartureId,
-    class: DatagramClass,
     /// Strict mode: the ordinal of the `push_frame` call that queued it (0 for anything
     /// else), so a frame is dropped whole or not at all.
     frame: u64,
+    departure_id: DepartureId,
+    /// Cached wire shard index (fits in struct padding; avoids heap deref in repair dedup).
+    wire_index: u16,
+    /// Cached wire kind (`Video` or `Fec`, else `0` for non-shard/malformed).
+    wire_kind: u8,
+    class: DatagramClass,
 }
 
 impl QueuedDatagram {
     fn new(datagram: Vec<u8>, departure_id: DepartureId, class: DatagramClass) -> Self {
-        Self { datagram, departure_id, class, frame: 0 }
+        let (wire_index, wire_kind) = wire_shard_tag(&datagram);
+        Self { datagram, frame: 0, departure_id, wire_index, wire_kind, class }
+    }
+
+    fn with_tag(
+        datagram: Vec<u8>,
+        departure_id: DepartureId,
+        wire_index: u16,
+        wire_kind: u8,
+        class: DatagramClass,
+        frame: u64,
+    ) -> Self {
+        Self { datagram, frame, departure_id, wire_index, wire_kind, class }
     }
 
     fn into_public(self) -> PacedDatagram {
@@ -273,15 +291,19 @@ impl Pacer {
                 self.strict_credit_bytes = 0;
                 self.strict_remainder = 0;
             }
-            self.last_frame += 1;
+            self.last_frame = self.last_frame.saturating_add(1);
             self.queue.reserve(datagrams.len());
             for datagram in datagrams {
-                let departure_id = wire_departure_id(&datagram);
+                let (departure_id, wire_index, wire_kind) = wire_departure_and_tag(&datagram);
                 self.queued_bytes = self.queued_bytes.saturating_add(datagram.len());
-                self.queue.push_back(QueuedDatagram {
-                    frame: self.last_frame,
-                    ..QueuedDatagram::new(datagram, departure_id, DatagramClass::Media)
-                });
+                self.queue.push_back(QueuedDatagram::with_tag(
+                    datagram,
+                    departure_id,
+                    wire_index,
+                    wire_kind,
+                    DatagramClass::Media,
+                    self.last_frame,
+                ));
             }
             return;
         }
@@ -316,12 +338,15 @@ impl Pacer {
                     self.strict_credit_bytes = 0;
                     self.strict_remainder = 0;
                 }
-                let departure_id = wire_departure_id(&datagram);
+                let (departure_id, wire_index, wire_kind) = wire_departure_and_tag(&datagram);
                 self.queued_bytes = self.queued_bytes.saturating_add(len);
-                self.repairs.push_back(QueuedDatagram::new(
+                self.repairs.push_back(QueuedDatagram::with_tag(
                     datagram,
                     departure_id,
+                    wire_index,
+                    wire_kind,
                     DatagramClass::Repair,
+                    0,
                 ));
             }
             return;
@@ -341,41 +366,64 @@ impl Pacer {
             return repairs;
         }
         if repairs.len() <= STACK_REPAIR_DEDUP_CAP {
-            let n = repairs.len();
-            let mut keys = [None::<ShardKey>; STACK_REPAIR_DEDUP_CAP];
+            let mut active_keys =
+                [((0u16, 0u32, 0u16, false), 0u8, 0usize); STACK_REPAIR_DEDUP_CAP];
             let mut keep = [true; STACK_REPAIR_DEDUP_CAP];
             let mut active = 0usize;
+            let mut index_mask = 0u64;
             for (i, d) in repairs.iter().enumerate() {
                 let Some(key) = shard_key(d) else { continue };
-                let dup_in_batch = keys.get(..i).unwrap_or_default().contains(&Some(key));
+                let dup_in_batch =
+                    active_keys.get(..active).is_some_and(|s| s.iter().any(|&(k, _, _)| k == key));
                 if dup_in_batch {
                     if let Some(flag) = keep.get_mut(i) {
                         *flag = false;
                     }
-                } else if let Some(slot) = keys.get_mut(i) {
-                    *slot = Some(key);
-                    active += 1;
+                } else if let Some(slot) = active_keys.get_mut(active) {
+                    let kind =
+                        if key.3 { DatagramKind::Fec as u8 } else { DatagramKind::Video as u8 };
+                    *slot = (key, kind, i);
+                    index_mask |= 1u64 << (key.2 & 63);
+                    active = active.saturating_add(1);
                 }
             }
             if active > 0 && !self.budgeted_is_empty() {
                 for q in self.repairs.iter().chain(self.queue.iter()) {
-                    let Some(fast_key) = shard_key_fast(&q.datagram) else { continue };
-                    for i in 0..n {
-                        if keys.get(i).copied().flatten() == Some(fast_key)
-                            && shard_key(&q.datagram) == Some(fast_key)
+                    if q.wire_kind == 0 || ((index_mask >> (q.wire_index & 63)) & 1) == 0 {
+                        continue;
+                    }
+                    let mut matched_pos = None;
+                    for pos in 0..active {
+                        if let Some(&(key, kind, _)) = active_keys.get(pos)
+                            && q.wire_index == key.2
+                            && q.wire_kind == kind
+                            && shard_key_fast(&q.datagram) == Some(key)
+                            && shard_key(&q.datagram) == Some(key)
                         {
-                            if let Some(slot) = keys.get_mut(i) {
-                                *slot = None;
-                            }
-                            if let Some(flag) = keep.get_mut(i) {
-                                *flag = false;
-                            }
-                            active -= 1;
+                            matched_pos = Some(pos);
                             break;
                         }
                     }
-                    if active == 0 {
-                        break;
+                    if let Some(pos) = matched_pos {
+                        if let Some(&(_, _, orig_i)) = active_keys.get(pos)
+                            && let Some(flag) = keep.get_mut(orig_i)
+                        {
+                            *flag = false;
+                        }
+                        active = active.saturating_sub(1);
+                        if pos != active
+                            && let Some(&last) = active_keys.get(active)
+                            && let Some(dst) = active_keys.get_mut(pos)
+                        {
+                            *dst = last;
+                        }
+                        if active == 0 {
+                            break;
+                        }
+                        index_mask = 0;
+                        for &(k, _, _) in active_keys.get(..active).unwrap_or_default() {
+                            index_mask |= 1u64 << (k.2 & 63);
+                        }
                     }
                 }
             }
@@ -383,10 +431,12 @@ impl Pacer {
             let before = repairs.len();
             repairs.retain(|_| {
                 let k = keep.get(idx).copied().unwrap_or(true);
-                idx += 1;
+                idx = idx.saturating_add(1);
                 k
             });
-            self.repairs_already_queued += (before - repairs.len()) as u64;
+            self.repairs_already_queued = self
+                .repairs_already_queued
+                .saturating_add(before.saturating_sub(repairs.len()) as u64);
             return repairs;
         }
         if repairs.iter().all(|d| shard_key(d).is_none()) {
@@ -403,7 +453,8 @@ impl Pacer {
             .into_iter()
             .filter(|d| shard_key(d).is_none_or(|key| queued.insert(key)))
             .collect();
-        self.repairs_already_queued += (before - kept.len()) as u64;
+        self.repairs_already_queued =
+            self.repairs_already_queued.saturating_add(before.saturating_sub(kept.len()) as u64);
         kept
     }
 
@@ -433,7 +484,7 @@ impl Pacer {
                 }
                 cur_frame = d.frame;
                 drop_through = cur_frame;
-                self.frames_dropped += 1;
+                self.frames_dropped = self.frames_dropped.saturating_add(1);
             }
             rem_bytes = rem_bytes.saturating_sub(d.datagram.len());
         }
@@ -454,7 +505,7 @@ impl Pacer {
                 if write != read {
                     self.queue.swap(write, read);
                 }
-                write += 1;
+                write = write.saturating_add(1);
             }
         }
         self.queue.truncate(write);
@@ -647,7 +698,7 @@ impl Pacer {
             self.budget_bytes -= datagram.datagram.len() as f64;
             self.queued_bytes = self.queued_bytes.saturating_sub(datagram.datagram.len());
             if !from_repairs && datagram.class.is_frame() {
-                self.frame_datagrams_sent += 1;
+                self.frame_datagrams_sent = self.frame_datagrams_sent.saturating_add(1);
             }
             emit(datagram);
         }
@@ -676,10 +727,11 @@ impl Pacer {
             let Some((datagram, from_repairs)) = self.pop_front_budgeted() else {
                 break;
             };
-            self.strict_credit_bytes -= len;
-            self.queued_bytes = self.queued_bytes.saturating_sub(len as usize);
+            let dg_len = datagram.datagram.len();
+            self.strict_credit_bytes = self.strict_credit_bytes.saturating_sub(len);
+            self.queued_bytes = self.queued_bytes.saturating_sub(dg_len);
             if !from_repairs && datagram.class.is_frame() {
-                self.frame_datagrams_sent += 1;
+                self.frame_datagrams_sent = self.frame_datagrams_sent.saturating_add(1);
             }
             self.started_frame = self.started_frame.max(datagram.frame);
             emit(datagram);
@@ -700,14 +752,15 @@ impl Pacer {
         if let Some(last) = self.strict_last_us {
             self.refill_strict(now_us, last);
         }
-        let paid = self.strict_credit_bytes.min(bytes as u64);
-        self.strict_credit_bytes -= paid;
-        let owed = (bytes as u64 - paid) as u128;
+        let bytes_u64 = bytes as u64;
+        let paid = self.strict_credit_bytes.min(bytes_u64);
+        self.strict_credit_bytes = self.strict_credit_bytes.saturating_sub(paid);
+        let owed = u128::from(bytes_u64.saturating_sub(paid));
         if owed == 0 {
             return;
         }
-        let wait = owed.saturating_mul(MICROBITS_PER_BYTE_US).div_ceil(config.rate_bps as u128);
-        let wait = wait.min(u64::MAX as u128) as u64;
+        let wait = owed.saturating_mul(MICROBITS_PER_BYTE_US).div_ceil(u128::from(config.rate_bps));
+        let wait = u64::try_from(wait).unwrap_or(u64::MAX);
         self.strict_charged_until_us =
             self.strict_charged_until_us.max(now_us).saturating_add(wait);
     }
@@ -725,8 +778,8 @@ impl Pacer {
         self.strict_remainder = (numerator % MICROBITS_PER_BYTE_US) as u64;
         let head_len = self.front_budgeted().map_or(0, |d| d.datagram.len());
         let cap = config.burst_bytes.max(head_len) as u128;
-        let credit = (self.strict_credit_bytes as u128).saturating_add(added).min(cap);
-        self.strict_credit_bytes = credit as u64;
+        let credit = u128::from(self.strict_credit_bytes).saturating_add(added).min(cap);
+        self.strict_credit_bytes = u64::try_from(credit).unwrap_or(u64::MAX);
         self.strict_last_us = Some(now_us);
     }
 
@@ -745,15 +798,16 @@ impl Pacer {
                 return None;
             }
             let last = last.max(self.strict_charged_until_us);
-            let need = (head - self.strict_credit_bytes) as u128;
+            let need = u128::from(head.saturating_sub(self.strict_credit_bytes));
             let numerator = need
                 .saturating_mul(MICROBITS_PER_BYTE_US)
-                .saturating_sub(self.strict_remainder as u128);
+                .saturating_sub(u128::from(self.strict_remainder));
+            let rate = u128::from(config.rate_bps);
             let wait = numerator
-                .saturating_add(config.rate_bps as u128 - 1)
-                .checked_div(config.rate_bps as u128)
+                .saturating_add(rate.saturating_sub(1))
+                .checked_div(rate)
                 .unwrap_or(u128::MAX);
-            let wait = wait.min(u64::MAX as u128) as u64;
+            let wait = u64::try_from(wait).unwrap_or(u64::MAX);
             return Some(last.saturating_add(wait.max(1)));
         }
 
@@ -763,7 +817,7 @@ impl Pacer {
             return Some(last);
         }
         let need = -self.budget_bytes + 1.0;
-        let wait = (need / self.rate_bytes_per_us.max(1e-6)).ceil() as u64;
+        let wait = f64_to_u64_clamped((need / self.rate_bytes_per_us.max(1e-6)).ceil());
         Some(last.saturating_add(wait.max(1)))
     }
 
@@ -820,7 +874,7 @@ impl Pacer {
                 if write != read {
                     self.queue.swap(write, read);
                 }
-                write += 1;
+                write = write.saturating_add(1);
             }
         }
         self.queue.truncate(write);
@@ -866,8 +920,30 @@ fn shard_key(datagram: &[u8]) -> Option<ShardKey> {
 }
 
 #[inline]
-fn wire_departure_id(datagram: &[u8]) -> DepartureId {
-    DatagramHeader::decode(datagram).map_or(0, |(header, _)| header.transport_seq)
+fn wire_shard_tag(datagram: &[u8]) -> (u16, u8) {
+    let Some(hdr) = datagram.get(..HEADER_LEN) else { return (0, 0) };
+    let kind = hdr.get(1).copied().unwrap_or(0);
+    if kind != DatagramKind::Video as u8 && kind != DatagramKind::Fec as u8 {
+        return (0, 0);
+    }
+    let idx =
+        u16::from_le_bytes([hdr.get(8).copied().unwrap_or(0), hdr.get(9).copied().unwrap_or(0)]);
+    (idx, kind)
+}
+
+#[inline]
+fn wire_departure_and_tag(datagram: &[u8]) -> (DepartureId, u16, u8) {
+    match DatagramHeader::decode(datagram) {
+        Ok((header, _)) => {
+            let kind = match header.kind {
+                DatagramKind::Video => DatagramKind::Video as u8,
+                DatagramKind::Fec => DatagramKind::Fec as u8,
+                _ => 0,
+            };
+            (header.transport_seq, if kind != 0 { header.index } else { 0 }, kind)
+        }
+        Err(_) => (0, 0, 0),
+    }
 }
 
 #[cfg(test)]

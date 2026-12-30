@@ -58,7 +58,7 @@ impl Supervisor {
         mut params: Value,
         options: Value,
     ) -> Vec<Out> {
-        let host = inner.hosts.get(key).expect("host");
+        let Some(host) = inner.hosts.get(key) else { return vec![] };
         let Some(process) = host.process.clone() else { return vec![] };
         let grant = host.grant.clone();
         let generation = host.generation;
@@ -164,7 +164,8 @@ impl Supervisor {
                 Err(body) => reject(body),
             };
         }
-        inner.hosts.get_mut(key).expect("host").inflight += 1;
+        let Some(host) = inner.hosts.get_mut(key) else { return vec![] };
+        host.inflight = host.inflight.saturating_add(1);
         let work =
             Work { app: key.app.clone(), op, params, idempotency_key, origin, grant, generation };
         let me = self.me.clone();
@@ -179,7 +180,9 @@ impl Supervisor {
             me.answer(&host_key, generation, &answer_to, ToHost::Resolve { cb, ok, body });
         });
         if let Err(e) = spawned {
-            inner.hosts.get_mut(key).expect("host").inflight -= 1;
+            if let Some(host) = inner.hosts.get_mut(key) {
+                host.inflight = host.inflight.saturating_sub(1);
+            }
             return reject(
                 json!({ "code": "operation.failed", "message": format!("no worker thread: {e}"), "retryable": true }),
             );

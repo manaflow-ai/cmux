@@ -171,13 +171,9 @@ export function CloudLimitActions({
     if (words.hint) lines.push(words.hint);
     if (usage) lines.push(usage);
     if (scopeCredits) lines.push(scopeCredits);
-    const payload: NativeLimitAsk = {
-      title: words.headline,
-      lines,
-      ...(upgradeLabel && actions.includes("upgrade") ? { upgrade: upgradeLabel } : {}),
-      ...(actions.includes("buy-credits") ? { credits: t("cloudLimit.buyUsageCredits") } : {}),
-      later: t("cloudLimit.later"),
-    };
+    const payload: NativeLimitAsk = { title: words.headline, lines, later: t("cloudLimit.later") };
+    if (upgradeLabel && actions.includes("upgrade")) payload.upgrade = upgradeLabel;
+    if (actions.includes("buy-credits")) payload.credits = t("cloudLimit.buyUsageCredits");
     void runNativeLimitAsk(app, payload).then(
       (reply) => {
         if (askAttempt.current !== attempt || !mounted.current) return;
@@ -225,16 +221,16 @@ export function CloudLimitActions({
   const actionButtons: ReactElement[] = [];
   for (let i = actions.length - 1; i >= 0; i -= 1) {
     const action: CloudLimitAction = actions[i]!;
-    const look = {
-      variant: (action === lead ? "solid" : "subtle") as "solid" | "subtle",
-      size: "md" as const,
-      ...(action === lead ? { "data-role": "default" } : {}),
-    };
+    const isLead = action === lead;
+    const variant = isLead ? "solid" : "subtle";
+    const roleAttr = isLead ? "default" : undefined;
     if (action === "upgrade") {
       actionButtons.push(
         <Button
           key={action}
-          {...look}
+          variant={variant}
+          size="md"
+          data-role={roleAttr}
           data-action="upgrade"
           data-plan={limit.upgradeTo}
           disabled={subscriber.state.pending !== undefined}
@@ -250,7 +246,9 @@ export function CloudLimitActions({
     actionButtons.push(
       <Button
         key={action}
-        {...look}
+        variant={variant}
+        size="md"
+        data-role={roleAttr}
         data-action={action}
         disabled={busy !== undefined}
         aria-busy={busy === action}

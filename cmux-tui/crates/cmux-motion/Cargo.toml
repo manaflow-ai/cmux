@@ -17,6 +17,9 @@ workspace = true
 default = ["settings"]
 settings = ["dep:objc2-app-kit", "dep:libc", "dep:windows-sys"]
 
+[lib]
+doctest = false
+
 [dependencies]
 
 [dev-dependencies]

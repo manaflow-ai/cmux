@@ -194,7 +194,7 @@ export function resetAnswerClaims(): void {
   memory = undefined;
   dismissedSets.clear();
   answerStates.clear();
-  answered = new Set();
+  answered = EMPTY_DISMISSED;
 }
 
 /// The person's words in a prompt a card sent (nextStepAsk.ts `answerPrompt`): the answer they
@@ -235,7 +235,7 @@ export const answerState = (key: string): AnswerState => answerStates.get(key) ?
 export const givenAnswer = (state: AnswerState): string | undefined =>
   state.failed ? undefined : (state.sending ?? state.sent);
 
-let answered: ReadonlySet<string> = new Set();
+let answered: ReadonlySet<string> = EMPTY_DISMISSED;
 
 /// The keys of the cards answered from this page (`givenAnswer`); a new set on each change.
 export const answeredAsks = (): ReadonlySet<string> => answered;
@@ -253,21 +253,30 @@ export function setAnswerState(key: string, state: AnswerState): void {
     answered = next;
   }
   const keyed = keyedListeners.get(key);
-  if (keyed && keyed.size > 0) {
-    let ksnap = keyedSnapshots.get(key);
-    if (!ksnap) {
-      ksnap = [];
-      for (const listener of keyed) ksnap.push(listener);
-      keyedSnapshots.set(key, ksnap);
+  if (keyed) {
+    const ksize = keyed.size;
+    if (ksize === 1) {
+      for (const listener of keyed) {
+        listener();
+        break;
+      }
+    } else if (ksize > 1) {
+      let ksnap = keyedSnapshots.get(key);
+      if (!ksnap) {
+        ksnap = Array.from(keyed);
+        keyedSnapshots.set(key, ksnap);
+      }
+      for (let i = 0; i < ksnap.length; i += 1) ksnap[i]!();
     }
-    for (let i = 0; i < ksnap.length; i += 1) ksnap[i]!();
   }
-  if (listeners.size > 0) {
-    if (listenersSnapshot === null) {
-      const snap: (() => void)[] = [];
-      for (const listener of listeners) snap.push(listener);
-      listenersSnapshot = snap;
+  const size = listeners.size;
+  if (size === 1) {
+    for (const listener of listeners) {
+      listener();
+      break;
     }
+  } else if (size > 1) {
+    if (listenersSnapshot === null) listenersSnapshot = Array.from(listeners);
     const snap = listenersSnapshot;
     for (let i = 0; i < snap.length; i += 1) snap[i]!();
   }

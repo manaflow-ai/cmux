@@ -314,7 +314,9 @@ impl Hub {
             q.prompt_id == prompt_id && crate::author::awaits_owner(q.run.provenance.as_ref())
         });
         let mut decided = approved.then_some("approved");
-        if decided.is_none() {
+        // Cold-archived chats hold no waiting prompts; skip the log scan so a
+        // missing-prompt lookup never decompresses `cold.zst` just for `decided`.
+        if decided.is_none() && !self.session_is_cold(session) {
             let mut turn: Option<String> = None;
             let kinds = ["queued", "queue_approved", "queue_declined", "queue_removed"];
             let _ = self.store.scan_kinds(&session.id, &kinds, &mut |e: EventRecord| {

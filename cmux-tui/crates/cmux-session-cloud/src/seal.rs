@@ -4,12 +4,13 @@
 //! segment; that costs nothing here, since a sealed segment is written by one machine once.
 
 use anyhow::{Context, anyhow, bail};
-use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+use chacha20poly1305::aead::{Aead, AeadInPlace, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use std::path::Path;
 
 pub const MAGIC: &[u8; 4] = b"CSH1";
 const NONCE: usize = 24;
+const TAG: usize = 16;
 const ZSTD_LEVEL: i32 = 3;
 
 /// The person's 256-bit history key. It never leaves their machines in the clear.
@@ -84,14 +85,18 @@ pub fn seal(key: &Key, plain: &[u8]) -> anyhow::Result<Vec<u8>> {
     let packed = zstd::bulk::compress(plain, ZSTD_LEVEL).context("cannot compress")?;
     let mut nonce = [0u8; NONCE];
     getrandom::fill(&mut nonce).map_err(|e| anyhow!("no randomness: {e}"))?;
-    let body = key
-        .cipher()
-        .encrypt(XNonce::from_slice(&nonce), Payload { msg: &packed, aad: MAGIC })
-        .map_err(|_| anyhow!("cannot encrypt"))?;
-    let mut out = Vec::with_capacity(MAGIC.len() + NONCE + body.len());
+    let header_len = MAGIC.len().saturating_add(NONCE);
+    let mut out = Vec::with_capacity(header_len.saturating_add(packed.len()).saturating_add(TAG));
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&nonce);
-    out.extend_from_slice(&body);
+    out.extend_from_slice(&packed);
+    drop(packed);
+    let payload = out.get_mut(header_len..).ok_or_else(|| anyhow!("cannot encrypt"))?;
+    let tag = key
+        .cipher()
+        .encrypt_in_place_detached(XNonce::from_slice(&nonce), MAGIC, payload)
+        .map_err(|_| anyhow!("cannot encrypt"))?;
+    out.extend_from_slice(&tag);
     Ok(out)
 }
 

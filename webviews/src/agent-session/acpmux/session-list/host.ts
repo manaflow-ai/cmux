@@ -38,23 +38,41 @@ function refusalCode(error: unknown): string {
   return SESSION_LIST_LOST;
 }
 
-function pageFields(request: Record<string, unknown>, kind: SessionListPageRequest["kind"]): Record<string, unknown> {
-  const fields: Record<string, unknown> = { kind };
-  if (request.key && typeof request.key === "object") fields.key = request.key;
-  if (typeof request.folder === "string") fields.folder = request.folder;
-  if (typeof request.cold === "boolean") fields.cold = request.cold;
-  return fields;
+const NOOP = () => {};
+const OK_RESULT: SessionListResult = { ok: true };
+const toOk = (): SessionListResult => OK_RESULT;
+const toFailure = (error: unknown): SessionListResult => ({ ok: false, code: refusalCode(error) });
+
+function pageParams(
+  sid: string,
+  request: Record<string, unknown>,
+  kind: SessionListPageRequest["kind"],
+): Record<string, unknown> {
+  const params: Record<string, unknown> = { sid, kind };
+  if (request.key && typeof request.key === "object") params.key = request.key;
+  if (typeof request.folder === "string") params.folder = request.folder;
+  if (typeof request.cold === "boolean") params.cold = request.cold;
+  return params;
 }
 
 function validPageRequest(
   request: Record<string, unknown>,
   fallbackKind: string,
 ): SessionListPageRequest["kind"] | null {
-  const allowed = new Set(["kind", "key", "folder", "cold"]);
-  if (Object.keys(request).some((field) => !allowed.has(field))) return null;
+  for (const field in request) {
+    if (
+      Object.prototype.hasOwnProperty.call(request, field) &&
+      field !== "kind" &&
+      field !== "key" &&
+      field !== "folder" &&
+      field !== "cold"
+    ) {
+      return null;
+    }
+  }
   const requested = request.kind === undefined ? fallbackKind : request.kind;
-  if (typeof requested !== "string" || !["older", "family", "forks", "folder"].includes(requested)) return null;
-  return requested as SessionListPageRequest["kind"];
+  if (requested !== "older" && requested !== "family" && requested !== "forks" && requested !== "folder") return null;
+  return requested;
 }
 
 export class SessionListHost {
@@ -78,7 +96,7 @@ export class SessionListHost {
     const waitMs = this.answerMs;
     let done = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let unsubscribe = () => {};
+    let unsubscribe: () => void = NOOP;
     const late = new Promise<typeof SESSION_LIST_LATE>((resolve) => {
       const finish = () => {
         if (done) return;
@@ -142,30 +160,21 @@ export class SessionListHost {
   close(sid: string): void {
     this.openSids.delete(sid);
     this.store.close(sid);
-    void this.post("list.close", { sid }).catch(() => {});
+    void this.post("list.close", { sid }).catch(NOOP);
   }
 
   want(sid: string, keys: readonly SessionListKey[]): Promise<SessionListResult> {
     if (keys.length > LIST_MAX_WANTS || !this.store.has(sid)) return Promise.resolve({ ok: false, code: "list.limit" });
-    return this.post("list.want", { sid, keys }).then(
-      () => ({ ok: true }),
-      (error) => ({ ok: false, code: refusalCode(error) }),
-    );
+    return this.post("list.want", { sid, keys }).then(toOk, toFailure);
   }
 
   unwant(sid: string, keys: readonly SessionListKey[]): Promise<SessionListResult> {
     if (keys.length > LIST_MAX_WANTS || !this.store.has(sid)) return Promise.resolve({ ok: false, code: "list.limit" });
-    return this.post("list.unwant", { sid, keys }).then(
-      () => ({ ok: true }),
-      (error) => ({ ok: false, code: refusalCode(error) }),
-    );
+    return this.post("list.unwant", { sid, keys }).then(toOk, toFailure);
   }
 
   visible(shown: boolean): Promise<SessionListResult> {
-    return this.post("list.visible", { shown }).then(
-      () => ({ ok: true }),
-      (error) => ({ ok: false, code: refusalCode(error) }),
-    );
+    return this.post("list.visible", { shown }).then(toOk, toFailure);
   }
 
   /** Starts a page operation; wire continuation and question ids never enter this request. */
@@ -180,8 +189,7 @@ export class SessionListHost {
     } catch {
       return Promise.resolve({ ok: false, code: "list.busy" });
     }
-    const fields = pageFields(request, allowedKind);
-    return this.post("list.page", { sid, ...fields }).then(
+    return this.post("list.page", pageParams(sid, request, allowedKind)).then(
       (reply) => {
         const remote = typeof (reply as { id?: unknown })?.id === "string" ? (reply as { id: string }).id : id;
         this.store.renameQuestion(sid, id, remote);
@@ -198,19 +206,13 @@ export class SessionListHost {
 
   next(sid: string, id: string): Promise<SessionListResult> {
     if (!this.store.has(sid)) return Promise.resolve({ ok: false, code: "list.sid" });
-    return this.post("list.next", { sid, id }).then(
-      () => ({ ok: true }),
-      (error) => ({ ok: false, code: refusalCode(error) }),
-    );
+    return this.post("list.next", { sid, id }).then(toOk, toFailure);
   }
 
   closeQuestion(sid: string, id: string): Promise<SessionListResult> {
     if (!this.store.has(sid) || !this.store.closeQuestion(sid, id))
       return Promise.resolve({ ok: false, code: "list.sid" });
-    return this.post("list.close", { sid, id }).then(
-      () => ({ ok: true }),
-      (error) => ({ ok: false, code: refusalCode(error) }),
-    );
+    return this.post("list.close", { sid, id }).then(toOk, toFailure);
   }
 
   receive(event: SessionListBatch): void {

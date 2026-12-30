@@ -172,6 +172,75 @@ pub(crate) fn hex_lower(bytes: &[u8]) -> String {
     hex_lower_prefixed("", bytes)
 }
 
+/// Case-insensitive substring check where `lower_needle` is already lowercase.
+/// Uses a zero-allocation byte scan when both sides are ASCII and falls back to
+/// Unicode `to_lowercase()` otherwise.
+#[cfg(unix)]
+pub(crate) fn contains_ignore_case_lower(haystack: &str, lower_needle: &str) -> bool {
+    if lower_needle.is_empty() {
+        return true;
+    }
+    if haystack.is_ascii() && lower_needle.is_ascii() {
+        // Bound the zero-alloc byte scan to short queries so long repetitive
+        // needles fall back to std's linear-time Two-Way `str::contains`.
+        if lower_needle.len() > 64 {
+            return haystack.to_ascii_lowercase().contains(lower_needle);
+        }
+        let h = haystack.as_bytes();
+        let n = lower_needle.as_bytes();
+        let Some((&first, _)) = n.split_first() else {
+            return true;
+        };
+        let Some(limit) = h.len().checked_sub(n.len()) else {
+            return false;
+        };
+        for i in 0..=limit {
+            if h.get(i).is_some_and(|b| b.to_ascii_lowercase() == first)
+                && h.get(i..i + n.len()).is_some_and(|win| win.eq_ignore_ascii_case(n))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+    haystack.to_lowercase().contains(lower_needle)
+}
+
+/// Case-insensitive equality where `lower_wanted` is already lowercase.
+#[cfg(unix)]
+pub(crate) fn eq_ignore_case_lower(text: &str, lower_wanted: &str) -> bool {
+    if text.is_ascii() && lower_wanted.is_ascii() {
+        text.eq_ignore_ascii_case(lower_wanted)
+    } else {
+        text.to_lowercase() == lower_wanted
+    }
+}
+
+/// Checks whether a set of already-lowercased strings contains `text`
+/// case-insensitively without allocating on lowercase ASCII inputs.
+#[cfg(unix)]
+pub(crate) fn set_contains_ignore_case(
+    set: &std::collections::BTreeSet<String>,
+    text: &str,
+) -> bool {
+    if text.bytes().all(|b| b < 0x80 && !b.is_ascii_uppercase()) {
+        set.contains(text)
+    } else {
+        set.contains(&text.to_lowercase())
+    }
+}
+
+/// Case-insensitive ordering equivalent to `a.to_lowercase().cmp(&b.to_lowercase())`,
+/// with a zero-allocation fast path when both strings are ASCII.
+#[cfg(unix)]
+pub(crate) fn cmp_ignore_case(a: &str, b: &str) -> std::cmp::Ordering {
+    if a.is_ascii() && b.is_ascii() {
+        a.bytes().map(|c| c.to_ascii_lowercase()).cmp(b.bytes().map(|c| c.to_ascii_lowercase()))
+    } else {
+        a.to_lowercase().cmp(&b.to_lowercase())
+    }
+}
+
 /// `<prefix><lowercase hex>` in a single pre-sized allocation.
 #[cfg(unix)]
 pub(crate) fn hex_lower_prefixed(prefix: &str, bytes: &[u8]) -> String {
@@ -209,3 +278,6 @@ pub use store::store_op_mutates;
 pub use subscriptions::{AGENT_INVENTORY_INVALIDATION_CAPABILITY, PROVIDER_CHANGED_CAPABILITY};
 #[cfg(unix)]
 pub use supervisor::{ApiError, Supervisor};
+
+#[cfg(all(test, unix))]
+mod wave174_parity_tests;

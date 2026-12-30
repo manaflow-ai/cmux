@@ -376,19 +376,46 @@ export function matchSentImages(
   });
   const fits = (image: { mimeType: string; name?: string }, own: { mimeType: string; name?: string }) =>
     own.mimeType === image.mimeType && (!own.name || !image.name || own.name === image.name);
-  const open = sent.flatMap((own, at) => (own.src && !claimed.has(at) ? [at] : []));
-  const unmatched = named.flatMap((image, at) => (matches[at] ? [] : [at]));
+  const open: number[] = [];
+  for (let at = 0; at < sent.length; at += 1) {
+    if (sent[at]!.src && !claimed.has(at)) open.push(at);
+  }
+  const unmatched: number[] = [];
+  for (let at = 0; at < named.length; at += 1) {
+    if (!matches[at]) unmatched.push(at);
+  }
   const ambiguous: number[] = [];
-  for (const at of unmatched) {
+  for (let u = 0; u < unmatched.length; u += 1) {
+    const at = unmatched[u]!;
     const image = named[at]!;
-    const candidates = open.filter((own) => fits(image, sent[own]!));
-    if (!candidates.length) continue;
-    const own = candidates[0]!;
-    if (candidates.length !== 1 || unmatched.filter((other) => fits(named[other]!, sent[own]!)).length !== 1) {
+    let matchedOwn = -1;
+    let candidateCount = 0;
+    for (let o = 0; o < open.length; o += 1) {
+      const own = open[o]!;
+      if (fits(image, sent[own]!)) {
+        matchedOwn = own;
+        candidateCount += 1;
+        if (candidateCount > 1) break;
+      }
+    }
+    if (candidateCount === 0) continue;
+    if (candidateCount > 1) {
       ambiguous.push(at);
       continue;
     }
-    matches[at] = { src: sent[own]!.src!, sent: own };
+    const targetSent = sent[matchedOwn]!;
+    let competingCount = 0;
+    for (let o = 0; o < unmatched.length; o += 1) {
+      if (fits(named[unmatched[o]!]!, targetSent)) {
+        competingCount += 1;
+        if (competingCount > 1) break;
+      }
+    }
+    if (competingCount !== 1) {
+      ambiguous.push(at);
+      continue;
+    }
+    matches[at] = { src: targetSent.src!, sent: matchedOwn };
   }
   if (!ambiguous.length) return matches;
   // Only the alike candidates are hashed, each once; a hash names its bytes, never a guess.
@@ -605,6 +632,7 @@ const SVG_ROOT_TAG_RE = /<svg\b[^>]*>/i;
 const SVG_WIDTH_ATTR_RE = /\swidth\s*=\s*["']([^"']*)["']/i;
 const SVG_HEIGHT_ATTR_RE = /\sheight\s*=\s*["']([^"']*)["']/i;
 const SVG_VIEWBOX_ATTR_RE = /\sviewBox\s*=\s*["']([^"']*)["']/i;
+const SVG_VIEWBOX_SEP_RE = /[\s,]+/;
 const SVG_PIXELS_RE = /^\d+(?:\.\d+)?(?:px)?$/;
 const TRAILING_PCT_RE = /%[0-9a-f]?$/i;
 
@@ -703,8 +731,14 @@ function svgSize(meta: string, src: string, bodyStart: number): ImageSize | unde
   const height = pixels(SVG_HEIGHT_ATTR_RE);
   if (width && height) return { width, height };
   const viewBox = SVG_VIEWBOX_ATTR_RE.exec(root)?.[1]?.trim();
-  const box = viewBox?.split(/[\s,]+/).map(Number);
-  if (box?.length === 4 && box[2]! > 0 && box[3]! > 0) return { width: box[2]!, height: box[3]! };
+  if (viewBox) {
+    const parts = viewBox.split(SVG_VIEWBOX_SEP_RE);
+    if (parts.length === 4) {
+      const w = Number(parts[2]);
+      const h = Number(parts[3]);
+      if (w > 0 && h > 0) return { width: w, height: h };
+    }
+  }
   return undefined;
 }
 

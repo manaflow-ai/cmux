@@ -23,10 +23,14 @@ fn matching_slice<T: PartialEq>(a: &[T], b: &[T], prev: &mut [usize], cur: &mut 
             p.iter().zip(b.iter()).zip(c.iter_mut().skip(1)).enumerate()
         {
             if ca == cb {
-                let k = prev_j + 1;
+                let k = prev_j.saturating_add(1);
                 *cur_next = k;
                 if k > best_k {
-                    (best_i, best_j, best_k) = (i + 1 - k, j + 1 - k, k);
+                    (best_i, best_j, best_k) = (
+                        i.saturating_add(1).saturating_sub(k),
+                        j.saturating_add(1).saturating_sub(k),
+                        k,
+                    );
                 }
             } else {
                 *cur_next = 0;
@@ -37,19 +41,19 @@ fn matching_slice<T: PartialEq>(a: &[T], b: &[T], prev: &mut [usize], cur: &mut 
     if best_k == 0 {
         return 0;
     }
-    best_k
-        + matching_slice(
-            a.get(..best_i).unwrap_or_default(),
-            b.get(..best_j).unwrap_or_default(),
-            p,
-            c,
-        )
-        + matching_slice(
-            a.get(best_i + best_k..).unwrap_or_default(),
-            b.get(best_j + best_k..).unwrap_or_default(),
-            p,
-            c,
-        )
+    let left = matching_slice(
+        a.get(..best_i).unwrap_or_default(),
+        b.get(..best_j).unwrap_or_default(),
+        p,
+        c,
+    );
+    let right = matching_slice(
+        a.get(best_i.saturating_add(best_k)..).unwrap_or_default(),
+        b.get(best_j.saturating_add(best_k)..).unwrap_or_default(),
+        p,
+        c,
+    );
+    best_k.saturating_add(left).saturating_add(right)
 }
 
 #[inline]
@@ -64,11 +68,11 @@ fn ratio_score(matches: usize, total: usize) -> f64 {
 pub fn ratio(a: &str, b: &str) -> f64 {
     if a.is_ascii() && b.is_ascii() {
         let (ab, bb) = (a.as_bytes(), b.as_bytes());
-        let total = ab.len() + bb.len();
+        let total = ab.len().saturating_add(bb.len());
         if total == 0 {
             return 1.0;
         }
-        let needed = bb.len() + 1;
+        let needed = bb.len().saturating_add(1);
         let matches = if needed <= STACK_SCRATCH {
             let mut prev = [0usize; STACK_SCRATCH];
             let mut cur = [0usize; STACK_SCRATCH];
@@ -81,11 +85,11 @@ pub fn ratio(a: &str, b: &str) -> f64 {
         return ratio_score(matches, total);
     }
     let (ac, bc): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    let total = ac.len() + bc.len();
+    let total = ac.len().saturating_add(bc.len());
     if total == 0 {
         return 1.0;
     }
-    let needed = bc.len() + 1;
+    let needed = bc.len().saturating_add(1);
     let matches = if needed <= STACK_SCRATCH {
         let mut prev = [0usize; STACK_SCRATCH];
         let mut cur = [0usize; STACK_SCRATCH];
@@ -110,14 +114,14 @@ pub fn close_matches<S: AsRef<str>>(word: &str, known: &[S], n: usize, cutoff: f
     if use_quick {
         for &b in wb {
             if let Some(slot) = w_counts.get_mut(usize::from(b)) {
-                *slot += 1;
+                *slot = slot.saturating_add(1);
             }
         }
     }
     let mut w_chars: Option<Vec<char>> = if w_ascii { None } else { Some(word.chars().collect()) };
     let w_len = w_chars.as_ref().map_or(wb.len(), Vec::len);
     let mut k_chars: Vec<char> = Vec::new();
-    let needed = w_len + 1;
+    let needed = w_len.saturating_add(1);
     let mut stack_prev = [0usize; STACK_SCRATCH];
     let mut stack_cur = [0usize; STACK_SCRATCH];
     let mut heap_prev = if needed > STACK_SCRATCH { vec![0usize; needed] } else { Vec::new() };
@@ -133,7 +137,7 @@ pub fn close_matches<S: AsRef<str>>(word: &str, known: &[S], n: usize, cutoff: f
         let ks = cand.as_ref();
         let score = if w_ascii && ks.is_ascii() {
             let kb = ks.as_bytes();
-            let total = kb.len() + w_len;
+            let total = kb.len().saturating_add(w_len);
             if total == 0 {
                 1.0
             } else {
@@ -149,8 +153,8 @@ pub fn close_matches<S: AsRef<str>>(word: &str, known: &[S], n: usize, cutoff: f
                         if let Some(slot) = avail.get_mut(usize::from(b))
                             && *slot > 0
                         {
-                            *slot -= 1;
-                            upper += 1;
+                            *slot = slot.saturating_sub(1);
+                            upper = upper.saturating_add(1);
                         }
                     }
                     if ratio_score(upper, total) < cutoff {
@@ -162,7 +166,7 @@ pub fn close_matches<S: AsRef<str>>(word: &str, known: &[S], n: usize, cutoff: f
         } else {
             k_chars.clear();
             k_chars.extend(ks.chars());
-            let total = k_chars.len() + w_len;
+            let total = k_chars.len().saturating_add(w_len);
             if total == 0 {
                 1.0
             } else {
@@ -177,7 +181,7 @@ pub fn close_matches<S: AsRef<str>>(word: &str, known: &[S], n: usize, cutoff: f
             scored.push((score, ks));
         }
     }
-    scored.sort_by(|x, y| y.0.total_cmp(&x.0).then_with(|| y.1.cmp(x.1)));
+    scored.sort_unstable_by(|x, y| y.0.total_cmp(&x.0).then_with(|| y.1.cmp(x.1)));
     scored.into_iter().take(n).map(|(_, k)| k.to_owned()).collect()
 }
 
@@ -211,7 +215,8 @@ pub fn shell_join<S: AsRef<str>>(words: &[S]) -> String {
     if words.is_empty() {
         return String::new();
     }
-    let cap: usize = words.iter().map(|w| w.as_ref().len() + 1).sum();
+    let cap: usize =
+        words.iter().fold(0usize, |acc, w| acc.saturating_add(w.as_ref().len()).saturating_add(1));
     let mut out = String::with_capacity(cap);
     for (idx, w) in words.iter().enumerate() {
         if idx > 0 {

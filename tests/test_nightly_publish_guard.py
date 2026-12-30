@@ -113,6 +113,28 @@ class DecideTests(unittest.TestCase):
                        "fix": "c8b7f59ea4d4271274acbe8d795846de3e2805a0"},
                       [{"bad": p["bad"], "fix": p["fix"]} for p in pairs])
 
+    def test_decide_checks_multiple_bad_commits_in_parallel_preserving_order(self):
+        b1, f1 = "1" * 40, "2" * 40
+        b2, f2 = "3" * 40, "4" * 40
+        b3, f3 = "5" * 40, "6" * 40
+        pairs = [
+            {"bad": b1, "fix": f1, "note": "first"},
+            {"bad": b2, "fix": f2, "note": "second"},
+            {"bad": b3, "fix": f3, "note": "third"},
+        ]
+        barrier = threading.Barrier(3, timeout=5.0)
+
+        def contains(commit: str):
+            if commit in (b1, b2, b3):
+                barrier.wait()
+                return commit in (b2, b3)
+            return commit == f3
+
+        skip, reason, warnings = guard.decide(pairs, contains, BUILD)
+        self.assertTrue(skip)
+        self.assertIn("second", reason)
+        self.assertEqual(warnings, [])
+
 
 class KnownBadCommandTests(unittest.TestCase):
     """The command end to end: a real (local) repository's history through the treeless fetch."""
