@@ -166,12 +166,12 @@ fn inspect_transcript_with_roots(
     roots: &[(usize, super::super::media_read::VerifiedRoot)],
     conv_id: &str,
     parent_id: Option<&str>,
-) -> (Snapshot, Option<bool>) {
+) -> (Snapshot, bool, Option<u64>) {
     if !super::super::subagent_transcript::plain_id(conv_id) {
-        return (Snapshot::default(), None);
+        return (Snapshot::default(), false, None);
     }
     let Some((_, mut file)) = open_child_transcript_from(roots, None, conv_id) else {
-        return (Snapshot::default(), None);
+        return (Snapshot::default(), false, None);
     };
     let mut tail = TranscriptTail::default();
     for _ in 0..MAX_RECONCILE_CHUNKS {
@@ -182,8 +182,13 @@ fn inspect_transcript_with_roots(
             Ok(false) | Err(_) => break,
         }
     }
-    let caught_up = file.metadata().is_ok_and(|m| tail.offset() >= m.len());
-    (tail.snapshot().clone(), Some(caught_up))
+    let meta = file.metadata().ok();
+    let caught_up = meta.as_ref().is_some_and(|m| tail.offset() >= m.len());
+    let mtime_ms = meta
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64);
+    (tail.snapshot().clone(), caught_up, mtime_ms)
 }
 
 fn reconcile_children(
@@ -197,13 +202,22 @@ fn reconcile_children(
     let mut refreshed = Vec::new();
     let mut still_running = false;
     for (id, conv_id, started_at) in children {
-        let (snap, caught_up) = inspect_transcript_with_roots(&roots, &conv_id, parent_id);
+        let (snap, caught_up, mtime_ms) =
+            inspect_transcript_with_roots(&roots, &conv_id, parent_id);
         match snap.state {
             ChildState::Running => {
-                // Expire a silent Running transcript only after reading to EOF so unread tail
-                // activity past chunk/line boundaries cannot mark an active child disconnected.
-                if caught_up == Some(true)
-                    && let Some(last) = snap.last_activity_ms
+                // At EOF trust parsed transcript timestamps; if unread tail bytes remain (partial
+                // trailing line or chunk cap), bound deferral by file mtime so a crashed partial
+                // write still ages out after AGE_OUT_MS instead of staying alive forever.
+                let activity_ms = if caught_up {
+                    snap.last_activity_ms
+                } else {
+                    match (snap.last_activity_ms, mtime_ms) {
+                        (Some(a), Some(b)) => Some(a.max(b)),
+                        (a, b) => a.or(b),
+                    }
+                };
+                if let Some(last) = activity_ms
                     && now_ms.saturating_sub(last) >= crate::subagents::expiry::AGE_OUT_MS
                 {
                     ended.push(Ended {
@@ -214,9 +228,7 @@ fn reconcile_children(
                         started_at,
                     });
                 } else {
-                    if caught_up == Some(false) {
-                        refreshed.push((id, now_ms));
-                    } else if let Some(last) = snap.last_activity_ms.filter(|&at| at > 0) {
+                    if let Some(last) = activity_ms.filter(|&at| at > 0) {
                         refreshed.push((id, last.min(now_ms)));
                     }
                     still_running = true;
