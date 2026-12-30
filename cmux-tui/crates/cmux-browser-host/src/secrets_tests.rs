@@ -98,3 +98,39 @@ fn stream_masking_catches_values_split_across_writes() {
     assert_eq!(plain.write("abc"), "abc");
     assert_eq!(plain.finish(), "");
 }
+
+#[test]
+fn mask_json_text_handles_unescaped_escaped_and_control_chars() {
+    let masker =
+        Masker::for_secrets([("api", "s3cr&t value"), ("quoted", "a\"b\\c\nd")].into_iter());
+    let raw = r#"{"plain":"hello world","hit":"token=s3cr&t value!","escaped":"line1\nvalue=s3cr\u0026t value\t\"end\"","ctrl":"\u0007 s3cr&t value","nested":{"k":"a\"b\\c\nd"}}"#;
+    let masked = masker.mask_json_text(raw);
+    let parsed: Value = serde_json::from_str(&masked).expect("valid JSON");
+    assert_eq!(parsed["plain"], "hello world");
+    assert_eq!(parsed["hit"], "token=<secret:api>!");
+    assert_eq!(parsed["escaped"], "line1\nvalue=<secret:api>\t\"end\"");
+    assert_eq!(parsed["ctrl"], "\u{0007} <secret:api>");
+    assert_eq!(parsed["nested"]["k"], "<secret:quoted>");
+
+    // Unchanged fast path when no secrets match.
+    let clean = r#"{"a":"no secrets here","b":"escaped \"quote\""}"#;
+    assert_eq!(masker.mask_json_text(clean), clean);
+}
+
+#[test]
+fn mask_bytes_handles_binary_and_repeated_hits() {
+    let masker = vault().masker();
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&[0xff, 0xfe]);
+    payload.extend_from_slice(b"first=s3cr&t value;second=s3cr%26t%20value;");
+    payload.extend_from_slice(&[0x80, 0x00]);
+    let masked = masker.mask_bytes(&payload);
+    let mut expected = Vec::new();
+    expected.extend_from_slice(&[0xff, 0xfe]);
+    expected.extend_from_slice(b"first=<secret:api_key>;second=<secret:api_key>;");
+    expected.extend_from_slice(&[0x80, 0x00]);
+    assert_eq!(masked, expected);
+
+    let untouched = vec![0xff, 0x00, b'o', b'k'];
+    assert_eq!(masker.mask_bytes(&untouched), untouched);
+}
