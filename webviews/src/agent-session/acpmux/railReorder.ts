@@ -26,8 +26,16 @@ export function startRailDrag(
   const key = tab.dataset.tabKey;
   const rail = tab.parentElement;
   if (!key || !rail || !tab.hasAttribute("data-movable")) return;
-  const tabs = [...rail.children].filter((child): child is HTMLElement => child.hasAttribute("data-movable"));
-  const from = tabs.indexOf(tab);
+  const tabs: HTMLElement[] = [];
+  let from = -1;
+  const children = rail.children;
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i]!;
+    if (child.hasAttribute("data-movable")) {
+      if (child === tab) from = tabs.length;
+      tabs.push(child as HTMLElement);
+    }
+  }
   if (from < 0) return;
   const pointer = event.pointerId;
   const doc = tab.ownerDocument;

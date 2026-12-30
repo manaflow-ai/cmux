@@ -119,7 +119,9 @@ export function ContentChip({
       data-design={design}
       data-opening={opening.kind}
       data-open={open ? "" : undefined}
-      {...(host === "inline" ? { "data-state": "ready", "data-kind": "file", "data-preview": "text" } : {})}
+      data-state={host === "inline" ? "ready" : undefined}
+      data-kind={host === "inline" ? "file" : undefined}
+      data-preview={host === "inline" ? "text" : undefined}
       onKeyDown={
         sheet
           ? undefined

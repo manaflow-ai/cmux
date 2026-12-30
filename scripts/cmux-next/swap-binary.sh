@@ -236,6 +236,17 @@ print("swap-binary: link flags " + " ".join(flags), file=sys.stderr)
 PY
 }
 
+default_swap_binary_root() {
+  local suffix="${1:-}"
+  if [[ -n "${CMUX_SWAP_BINARY_ROOT:-}" ]]; then
+    printf '%s\n' "$CMUX_SWAP_BINARY_ROOT"
+  elif [[ -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
+    printf '%s\n' "${CI_SHARED_CACHE_DIR%/}/cmux-next/swap-binary${suffix}"
+  else
+    printf '%s\n' "$HOME/Library/Caches/cmux-next/swap-binary${suffix}"
+  fi
+}
+
 cmd_build() {
   local ref="${1:?REF}" out="${2:?OUT}" like="" repo live="" extra_flags=""
   shift 2
@@ -254,7 +265,8 @@ cmd_build() {
   cmux_next_require_fleet swap-binary.sh "xcodebuild" "none (a measurement step)" \
     "cmux-ci run --class exclusive --label measure --display --script scripts/measure/swap-binary-proof.sh --ref <feat-cmux-next sha> --arg head=<sha>"
   [[ "$(uname)" == Darwin ]] || die "build runs on a Mac"
-  local root="${CMUX_SWAP_BINARY_ROOT:-$HOME/Library/Caches/cmux-next/swap-binary${live:+-live-code}}" cold=""
+  local root cold=""
+  root="$(default_swap_binary_root "${live:+-live-code}")"
   # Package.swift links CmuxNextApp statically for a live code build (appLinksStatically): one image to repoint.
   [[ -z "$live" ]] || export CMUX_LIVE_CODE_BUILD=1
   mkdir -p "$root" "$out"; root="$(cd "$root" && pwd -P)"; out="$(cd "$out" && pwd -P)"
@@ -555,7 +567,7 @@ cmd_make() {
   local commit t0=$SECONDS out
   commit="$(plist_read "$from/Contents/Info.plist" CMUXCommit || true)"
   if [[ -n "$commit" && -z "$force" ]]; then cmd_check "$commit" "$ref"; fi
-  out="${CMUX_SWAP_BINARY_ROOT:-$HOME/Library/Caches/cmux-next/swap-binary}/out/$name"
+  out="$(default_swap_binary_root)/out/$name"
   cmd_build "$ref" "$out" --like "$from"
   local t1=$SECONDS
   "$here/side-instance.sh" make "$name" --from "$from" --swap "$out" ${rest[@]+"${rest[@]}"}
