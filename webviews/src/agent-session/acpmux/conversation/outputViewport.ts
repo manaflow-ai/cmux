@@ -5,6 +5,7 @@
 // every frame.
 
 import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
+import { MORE_ABOVE } from "./moreBelow";
 
 type SharedResize = {
   observer: ResizeObserver;
@@ -58,6 +59,7 @@ export function watchOutputViewport(node: HTMLElement, onOverflow: (overflow: bo
   let edgeFrame: number | undefined;
   let alive = true;
   let lastMoreBelow: boolean | undefined;
+  let lastMoreAbove: boolean | undefined;
   let lastOverflow: boolean | undefined;
   // Compact (`data-preview="cut"`) clientHeight captured while overflowing, so an expanded
   // (`data-preview="all"`) streaming output can verify it still exceeds the compact cap with a
@@ -70,9 +72,16 @@ export function watchOutputViewport(node: HTMLElement, onOverflow: (overflow: bo
     node.toggleAttribute("data-more-below", next);
   };
 
+  const setMoreAbove = (next: boolean) => {
+    if (lastMoreAbove === next) return;
+    lastMoreAbove = next;
+    node.toggleAttribute(MORE_ABOVE, next);
+  };
+
   const applyEdge = (height: number, client: number, scrollTop = node.scrollTop) => {
     const overflow = height > client + 1;
     setMoreBelow(overflow && scrollTop + client < height - 1);
+    setMoreAbove(overflow && scrollTop > 1);
   };
 
   const edge = () => {
