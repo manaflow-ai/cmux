@@ -202,5 +202,55 @@ class NightlyWebBundlesR2FastpathTests(unittest.TestCase):
         self.assertEqual(rel_r2["uses"], "./.github/actions/cache-restore-r2")
 
 
+    def test_uses_ci_shared_cache_dir_and_prunes_old_entries(self) -> None:
+        k1, k2, k3 = "1" * 64, "2" * 64, "3" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cdn = root / "cdn"
+            shared = root / "ci-shared"
+            for k in (k1, k2, k3):
+                self._make_published_bundle(cdn, k)
+            base_url = self._serve_dir(cdn)
+
+            def run_shared(key: str, home_name: str, out_name: str, url: str = base_url):
+                gh = root / f"{out_name}.out"
+                env = {
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                    "HOME": str(root / home_name),
+                    "CI_SHARED_CACHE_DIR": str(shared),
+                    "CMUX_WEB_BUNDLE_CACHE_KEEP": "2",
+                    "CMUX_WEB_BUNDLES_BASE": url,
+                    "GITHUB_OUTPUT": str(gh),
+                }
+                res = subprocess.run(
+                    ["bash", str(SCRIPT), key, str(root / out_name)],
+                    cwd=str(ROOT),
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertIn("hit=true", gh.read_text(encoding="utf-8"))
+                return res
+
+            # Step 1 seeds $CI_SHARED_CACHE_DIR/published-web-bundles under ephemeral HOME1.
+            run_shared(k1, "home1", "out1")
+            cache_dir = shared / "published-web-bundles"
+            self.assertTrue((cache_dir / k1 / "Resources/markdown-viewer/webviews-app/index.js").is_file())
+
+            # Step 2 with a brand-new ephemeral HOME2 hits the shared host cache without network.
+            res_hit = run_shared(k1, "home2", "out1-hit", url="http://127.0.0.1:1")
+            self.assertIn("hit local host cache", res_hit.stdout)
+
+            # Seeding k2 and k3 with keep=2 prunes the oldest entry (k1), keeping total entries <= 2.
+            os.utime(cache_dir / k1, (1000, 1000))
+            run_shared(k2, "home3", "out2")
+            os.utime(cache_dir / k2, (2000, 2000))
+            run_shared(k3, "home4", "out3")
+            entries = sorted(p.name for p in cache_dir.iterdir() if not p.name.startswith("."))
+            self.assertEqual(entries, sorted([k2, k3]))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
