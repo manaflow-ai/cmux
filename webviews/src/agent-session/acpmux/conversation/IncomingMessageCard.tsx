@@ -205,12 +205,17 @@ export function SenderChip({
   const t = useT();
   // A cut name or machine ("m5pro-24…") scrolls once to show its end on hover (Leo, 2026-11-27: "it shows all the way, and when you hover it pushes to the left"; ui/hoverMarquee.ts). Each part is its own clipping box: chip label (or plain tag) and machine.
   const chipNode = useRef<HTMLSpanElement | null>(null);
-  useHoverMarquee(chipNode, (node) => [
-    ...[...node.querySelectorAll<HTMLElement>(".cv-agent-tag")].map(
-      (tag) => tag.querySelector<HTMLElement>(".cv-agent-tag__label") ?? tag,
-    ),
-    ...node.querySelectorAll<HTMLElement>(".cv-received__host"),
-  ]);
+  useHoverMarquee(chipNode, (node) => {
+    const out: HTMLElement[] = [];
+    const tags = node.querySelectorAll<HTMLElement>(".cv-agent-tag");
+    for (let i = 0; i < tags.length; i += 1) {
+      const tag = tags[i]!;
+      out.push(tag.querySelector<HTMLElement>(".cv-agent-tag__label") ?? tag);
+    }
+    const hosts = node.querySelectorAll<HTMLElement>(".cv-received__host");
+    for (let i = 0; i < hosts.length; i += 1) out.push(hosts[i]!);
+    return out;
+  });
   const language = usePaneLanguage();
   // A Chief's message names the Chief with its avatar (chiefFace.ts); its turn session is no listed chat and nothing to open. A program acpmux saw send it (incomingMessage.ts `senderProgram`) is a fleet tool, never a lane sharing its name.
   const chief = useChiefFace(message.chief);
@@ -235,12 +240,30 @@ export function SenderChip({
   const subagentId = message.lineOrigin === "subagent" && !readOnly && subagentNav ? message.sessionId : undefined;
   const listed = message.chief || message.lineOrigin === "subagent" || readOnly ? undefined : sender.sessionId;
   const notice = laneNotice(message);
-  const inboxNames =
-    notice?.kind === "inbox"
-      ? intl
-          .ListFormat(language, { type: "conjunction" })
-          .format([...new Set((notice.threads ?? []).map(({ sender }) => sender).filter(Boolean))])
-      : "";
+  let inboxNames = "";
+  if (notice?.kind === "inbox") {
+    const threads = notice.threads;
+    if (threads && threads.length > 0) {
+      const unique: string[] = [];
+      let seen: Set<string> | undefined;
+      for (let i = 0; i < threads.length; i += 1) {
+        const senderName = threads[i]!.sender;
+        if (!senderName) continue;
+        if (unique.length === 0) {
+          unique.push(senderName);
+        } else if (unique.length === 1) {
+          if (senderName !== unique[0]) unique.push(senderName);
+        } else {
+          if (!seen) seen = new Set(unique);
+          if (!seen.has(senderName)) {
+            seen.add(senderName);
+            unique.push(senderName);
+          }
+        }
+      }
+      if (unique.length > 0) inboxNames = intl.ListFormat(language, { type: "conjunction" }).format(unique);
+    }
+  }
   // A sender the list cannot name (other machine, name shared by two chats) is asked of acpmux, as a `HOST/NAME` in a reply is (sessionRefs.ts), so the chip is always the session link (Leo, 2026-11-05: "i can't
   // click to go to these for some reason"). Chiefs, tool notices, app personas and sender batches are no one chat.
   const asks =

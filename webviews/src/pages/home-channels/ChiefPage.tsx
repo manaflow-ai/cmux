@@ -71,7 +71,24 @@ const grantOf = (chief?: HomeChief): HomeChiefGrant => ({
   tools: chief ? chief.tools : [...DEFAULT_CHIEF_TOOLS],
   harnesses: chief ? chief.harnesses : [],
 });
-const same = (a: readonly string[], b: readonly string[]) => [...a].sort().join() === [...b].sort().join();
+const AVATAR_ACCEPT = AVATAR_TYPES.join(",");
+const CHIEF_TOOLS_WITHOUT_CHIEFS = CHIEF_TOOLS.filter((tool) => tool !== "chiefs");
+
+function same(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  if (a.length === b.length) {
+    let identical = true;
+    for (let i = 0; i < a.length; i += 1) {
+      if (a[i] !== b[i]) {
+        identical = false;
+        break;
+      }
+    }
+    if (identical) return true;
+    if (a.length <= 1) return false;
+  }
+  return [...a].sort().join() === [...b].sort().join();
+}
 
 export function ChiefPage({
   service,
@@ -441,7 +458,7 @@ export function ChiefPage({
                 ref={fileInput}
                 className="ce-hidden"
                 type="file"
-                accept={AVATAR_TYPES.join(",")}
+                accept={AVATAR_ACCEPT}
                 aria-label={t("chief.field.picture")}
                 onChange={(event) => {
                   const file = event.currentTarget.files?.[0];
@@ -535,7 +552,7 @@ export function ChiefPage({
                 <legend className="ce-label">{t("chief.field.tools")}</legend>
                 <span className="ce-note ce-grant-note">Choose which workspace actions the Chief can run.</span>
                 <span className="ce-grant-items">
-                  {(allowChiefsTool ? CHIEF_TOOLS : CHIEF_TOOLS.filter((tool) => tool !== "chiefs")).map((tool) => {
+                  {(allowChiefsTool ? CHIEF_TOOLS : CHIEF_TOOLS_WITHOUT_CHIEFS).map((tool) => {
                     const checked = grant.tools.includes(tool);
                     return (
                       <label key={tool} className="ce-chip" data-checked={checked ? "" : undefined}>

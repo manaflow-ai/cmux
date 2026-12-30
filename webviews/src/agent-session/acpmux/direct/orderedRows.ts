@@ -1014,10 +1014,15 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       this.dropping = undefined;
       const ordered = this.ordered;
       if (ordered && from !== Infinity) {
-        const tail = ordered.slice(from).filter((row) => super.get(row.id) === row);
-        for (const row of ordered.slice(from)) this.orderedIndex.delete(row.id);
+        const tail: AcpmuxRow[] = [];
+        for (let i = from; i < ordered.length; i += 1) {
+          const row = ordered[i]!;
+          this.orderedIndex.delete(row.id);
+          if (super.get(row.id) === row) tail.push(row);
+        }
         ordered.length = from;
-        for (const row of tail) {
+        for (let i = 0; i < tail.length; i += 1) {
+          const row = tail[i]!;
           this.orderedIndex.set(row.id, ordered.length);
           ordered.push(row);
         }
