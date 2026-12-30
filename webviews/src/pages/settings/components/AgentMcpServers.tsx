@@ -1,6 +1,7 @@
-// Settings > MCP Servers, under cmux's own: a "Claude Code" and a "Codex" group with the MCP servers
-// the person gave those agents in their own files (Labs `labs.agentCustomization`; the app runs the
-// bundled `cmux agent-config mcp --json`, cmux-agent-customize `mcp.rs`). Each row says where it is
+// Settings > Agents > Claude Code & Codex > MCP Servers (AgentCustomizationCard): a "Claude Code" and
+// a "Codex" group with the MCP servers the person gave those agents in their own files (Labs
+// `labs.agentCustomization`; the app runs the bundled `cmux agent-config mcp --json`,
+// cmux-agent-customize `mcp.rs`). Each row says where it is
 // set and what it runs, with its switch and Remove; Add Server… writes a new one. Nothing changes
 // without a click, and no row holds a secret (env and header values stay in the agents' files).
 //
