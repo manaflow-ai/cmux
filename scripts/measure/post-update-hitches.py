@@ -1769,7 +1769,9 @@ def main(argv=None):
     parser.add_argument("--seconds", type=float, default=180.0)
     parser.add_argument("--settle", type=float, default=30.0)
     parser.add_argument("--out", default=str(REPO / ".build/post-update-hitches"))
-    parser.add_argument("--tools", default=os.path.expanduser("~/.cache/post-update-hitches"),
+    tools_cache_root = os.environ.get("CI_SHARED_CACHE_DIR", "").strip() or os.environ.get("CMUX_CI_CACHE_DIR", "").strip()
+    default_tools = os.path.join(tools_cache_root, "post-update-hitches") if tools_cache_root else os.path.expanduser("~/.cache/post-update-hitches")
+    parser.add_argument("--tools", default=default_tools,
                         help="where the compiled frame recorder is kept")
     parser.add_argument("--no-frames", action="store_true")
     parser.add_argument("--preflight-only", action="store_true", help="only check the host is isolated (changes nothing)")
