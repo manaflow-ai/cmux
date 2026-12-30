@@ -679,6 +679,11 @@ UNRESCUED_WORKFLOW_PATHS = {
     ".github/workflows/cmux-next-head-compile.yml": _GATEWAY_ONLY,
     ".github/workflows/cmux-next-ios-energy-nightly.yml": _GATEWAY_ONLY,
     ".github/workflows/cmux-next-ios-keyboard-motion.yml": _GATEWAY_ONLY,
+    ".github/workflows/cmux-next-ios-verify-auto.yml":
+        "verify-fleet on feat-cmux-next is pinned to RFD 0185's 'mac-gateway' and needs its tailnet route "
+        "to keep the requested head and simulator step keys (cmux#90509). The workflow's resume and requeue "
+        "jobs recover detached and parked work by head. A person re-dispatches a run that never picked up "
+        "the gateway; generic rescue cannot move it to a different runner",
     ".github/workflows/cmux-next-iphone-clips.yml": _GATEWAY_ONLY,
     ".github/workflows/cmux-next-perf-bench.yml": _GATEWAY_ONLY,
     ".github/workflows/cmux-next-split-table.yml": _GATEWAY_ONLY,
