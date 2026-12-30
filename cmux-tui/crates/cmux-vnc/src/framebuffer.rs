@@ -34,11 +34,18 @@ impl Rect {
         }
         let x0 = self.x.min(other.x);
         let y0 = self.y.min(other.y);
-        let x1 = (u32::from(self.x) + u32::from(self.width))
-            .max(u32::from(other.x) + u32::from(other.width));
-        let y1 = (u32::from(self.y) + u32::from(self.height))
-            .max(u32::from(other.y) + u32::from(other.height));
-        Rect::new(x0, y0, (x1 - u32::from(x0)) as u16, (y1 - u32::from(y0)) as u16)
+        let x1 = u32::from(self.x)
+            .saturating_add(u32::from(self.width))
+            .max(u32::from(other.x).saturating_add(u32::from(other.width)));
+        let y1 = u32::from(self.y)
+            .saturating_add(u32::from(self.height))
+            .max(u32::from(other.y).saturating_add(u32::from(other.height)));
+        Rect::new(
+            x0,
+            y0,
+            u16::try_from(x1.saturating_sub(u32::from(x0))).unwrap_or(u16::MAX),
+            u16::try_from(y1.saturating_sub(u32::from(y0))).unwrap_or(u16::MAX),
+        )
     }
 }
 
@@ -46,22 +53,7 @@ impl Rect {
 /// 32-byte (8-pixel) stores that auto-vectorize to wide SIMD stores.
 #[inline]
 pub(crate) fn fill_rgba_slice(dst: &mut [u8], rgba: [u8; 4]) {
-    let [r, g, b, a] = rgba;
-    if r == g && r == b && r == a {
-        dst.fill(r);
-        return;
-    }
-    let pattern: [u8; 32] = [
-        r, g, b, a, r, g, b, a, r, g, b, a, r, g, b, a, r, g, b, a, r, g, b, a, r, g, b, a, r, g,
-        b, a,
-    ];
-    let (chunks, rem) = dst.as_chunks_mut::<32>();
-    for chunk in chunks {
-        *chunk = pattern;
-    }
-    for pixel in rem.as_chunks_mut::<4>().0 {
-        *pixel = rgba;
-    }
+    crate::pixel_simd::fill_rgba_slice(dst, rgba);
 }
 
 /// RGBA pixels of the remote screen.
@@ -75,7 +67,11 @@ pub struct Framebuffer {
 impl Framebuffer {
     pub fn new(width: u16, height: u16) -> Result<Self> {
         check_size(width, height)?;
-        Ok(Self { width, height, pixels: black(usize::from(width) * usize::from(height)) })
+        Ok(Self {
+            width,
+            height,
+            pixels: black(usize::from(width).saturating_mul(usize::from(height))),
+        })
     }
 
     pub fn width(&self) -> u16 {
@@ -96,7 +92,7 @@ impl Framebuffer {
         check_size(width, height)?;
         self.width = width;
         self.height = height;
-        let byte_len = usize::from(width) * usize::from(height) * 4;
+        let byte_len = usize::from(width).saturating_mul(usize::from(height)).saturating_mul(4);
         self.pixels.resize(byte_len, 0);
         fill_rgba_slice(&mut self.pixels, [0, 0, 0, 255]);
         Ok(())
@@ -107,8 +103,8 @@ impl Framebuffer {
         if rect.is_empty() {
             return Err(VncError::protocol("empty pixel rectangle"));
         }
-        let fits = u32::from(rect.x) + u32::from(rect.width) <= u32::from(self.width)
-            && u32::from(rect.y) + u32::from(rect.height) <= u32::from(self.height);
+        let fits = u32::from(rect.x).saturating_add(u32::from(rect.width)) <= u32::from(self.width)
+            && u32::from(rect.y).saturating_add(u32::from(rect.height)) <= u32::from(self.height);
         if fits {
             Ok(())
         } else {
@@ -120,7 +116,10 @@ impl Framebuffer {
     }
 
     fn offset(&self, x: u16, y: u16) -> usize {
-        (usize::from(y) * usize::from(self.width) + usize::from(x)) * 4
+        usize::from(y)
+            .saturating_mul(usize::from(self.width))
+            .saturating_add(usize::from(x))
+            .saturating_mul(4)
     }
 
     /// Returns a single contiguous mutable RGBA slice when `rect` spans the
@@ -131,10 +130,11 @@ impl Framebuffer {
             return Ok(None);
         }
         let start = self.offset(0, rect.y);
-        let len = usize::from(rect.width) * usize::from(rect.height) * 4;
+        let len =
+            usize::from(rect.width).saturating_mul(usize::from(rect.height)).saturating_mul(4);
         let slice = self
             .pixels
-            .get_mut(start..start + len)
+            .get_mut(start..start.saturating_add(len))
             .ok_or_else(|| VncError::protocol("framebuffer write bounds"))?;
         Ok(Some(slice))
     }
@@ -146,14 +146,14 @@ impl Framebuffer {
         F: FnMut(usize, &mut [u8]) -> Result<()>,
     {
         self.check(rect)?;
-        let fb_stride = usize::from(self.width) * 4;
-        let rect_stride = usize::from(rect.width) * 4;
+        let fb_stride = usize::from(self.width).saturating_mul(4);
+        let rect_stride = usize::from(rect.width).saturating_mul(4);
         let height = usize::from(rect.height);
         let start = self.offset(rect.x, rect.y);
-        let span = (height - 1) * fb_stride + rect_stride;
+        let span = height.saturating_sub(1).saturating_mul(fb_stride).saturating_add(rect_stride);
         let region = self
             .pixels
-            .get_mut(start..start + span)
+            .get_mut(start..start.saturating_add(span))
             .ok_or_else(|| VncError::protocol("framebuffer write bounds"))?;
         for (row, fb_row) in region.chunks_mut(fb_stride).take(height).enumerate() {
             let line = fb_row
@@ -182,21 +182,21 @@ impl Framebuffer {
     /// Writes RGBA rows (`rect.width * 4` bytes each) into `rect`.
     pub fn put(&mut self, rect: &Rect, rgba: &[u8]) -> Result<()> {
         self.check(rect)?;
-        let stride = usize::from(rect.width) * 4;
-        if rgba.len() != stride * usize::from(rect.height) {
+        let stride = usize::from(rect.width).saturating_mul(4);
+        if rgba.len() != stride.saturating_mul(usize::from(rect.height)) {
             return Err(VncError::protocol("framebuffer pixel count"));
         }
         if let Some(slice) = self.contiguous_mut(rect)? {
             slice.copy_from_slice(rgba);
             return Ok(());
         }
-        let fb_stride = usize::from(self.width) * 4;
+        let fb_stride = usize::from(self.width).saturating_mul(4);
         let height = usize::from(rect.height);
         let start = self.offset(rect.x, rect.y);
-        let span = (height - 1) * fb_stride + stride;
+        let span = height.saturating_sub(1).saturating_mul(fb_stride).saturating_add(stride);
         let region = self
             .pixels
-            .get_mut(start..start + span)
+            .get_mut(start..start.saturating_add(span))
             .ok_or_else(|| VncError::protocol("framebuffer write bounds"))?;
         for (src_line, fb_row) in rgba.chunks_exact(stride).zip(region.chunks_mut(fb_stride)) {
             let dst_line = fb_row
@@ -216,28 +216,28 @@ impl Framebuffer {
         if src_x == rect.x && src_y == rect.y {
             return Ok(());
         }
-        let fb_stride = usize::from(self.width) * 4;
-        let stride = usize::from(rect.width) * 4;
+        let fb_stride = usize::from(self.width).saturating_mul(4);
+        let stride = usize::from(rect.width).saturating_mul(4);
         if rect.width == self.width {
             let src_start = self.offset(0, src_y);
             let dst_start = self.offset(0, rect.y);
-            let len = usize::from(rect.height) * fb_stride;
-            self.pixels.copy_within(src_start..src_start + len, dst_start);
+            let len = usize::from(rect.height).saturating_mul(fb_stride);
+            self.pixels.copy_within(src_start..src_start.saturating_add(len), dst_start);
             return Ok(());
         }
         let src_base = self.offset(src_x, src_y);
         let dst_base = self.offset(rect.x, rect.y);
         if rect.y <= src_y {
             for row in 0..usize::from(rect.height) {
-                let s = src_base + row * fb_stride;
-                let d = dst_base + row * fb_stride;
-                self.pixels.copy_within(s..s + stride, d);
+                let s = src_base.saturating_add(row.saturating_mul(fb_stride));
+                let d = dst_base.saturating_add(row.saturating_mul(fb_stride));
+                self.pixels.copy_within(s..s.saturating_add(stride), d);
             }
         } else {
             for row in (0..usize::from(rect.height)).rev() {
-                let s = src_base + row * fb_stride;
-                let d = dst_base + row * fb_stride;
-                self.pixels.copy_within(s..s + stride, d);
+                let s = src_base.saturating_add(row.saturating_mul(fb_stride));
+                let d = dst_base.saturating_add(row.saturating_mul(fb_stride));
+                self.pixels.copy_within(s..s.saturating_add(stride), d);
             }
         }
         Ok(())
@@ -252,7 +252,7 @@ fn check_size(width: u16, height: u16) -> Result<()> {
 }
 
 fn black(pixels: usize) -> Vec<u8> {
-    let mut buf = vec![0; pixels * 4];
+    let mut buf = vec![0; pixels.saturating_mul(4)];
     fill_rgba_slice(&mut buf, [0, 0, 0, 255]);
     buf
 }

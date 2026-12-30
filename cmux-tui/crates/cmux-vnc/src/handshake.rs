@@ -81,8 +81,12 @@ pub fn handshake<R: Read, W: Write>(
         let chosen = reader.u32()?;
         match chosen {
             0 => return Err(VncError::AuthFailed(reader.text("reason")?)),
-            1 | 2 => chosen as u8,
-            other => return Err(VncError::UnsupportedSecurity(vec![other.min(255) as u8])),
+            1 | 2 => u8::try_from(chosen).unwrap_or(0),
+            other => {
+                return Err(VncError::UnsupportedSecurity(vec![
+                    u8::try_from(other.min(255)).unwrap_or(255),
+                ]));
+            }
         }
     } else {
         let count = reader.u8()?;

@@ -39,7 +39,7 @@ impl Endpoint {
             let number: u32 =
                 value.parse().map_err(|_| format!("bad port or display \"{value}\""))?;
             let port = if display_form && !url && number < 100 {
-                u32::from(BASE_PORT) + number
+                u32::from(BASE_PORT).saturating_add(number)
             } else {
                 number
             };

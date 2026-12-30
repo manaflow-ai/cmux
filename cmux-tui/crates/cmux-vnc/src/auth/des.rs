@@ -76,9 +76,9 @@ const S: [[u8; 64]; 8] = [
 /// Selects bits of `input` (an `in_bits`-wide value, bit 1 the most
 /// significant) in the order `table` names them.
 fn permute(input: u64, in_bits: u32, table: &[u8]) -> u64 {
-    table
-        .iter()
-        .fold(0, |out, &position| (out << 1) | ((input >> (in_bits - u32::from(position))) & 1))
+    table.iter().fold(0, |out, &position| {
+        (out << 1) | ((input >> (in_bits.saturating_sub(u32::from(position)))) & 1)
+    })
 }
 
 fn subkeys(key: [u8; 8]) -> [u64; 16] {
@@ -86,8 +86,8 @@ fn subkeys(key: [u8; 8]) -> [u64; 16] {
     let (mut c, mut d) = ((permuted >> 28) & 0x0FFF_FFFF, permuted & 0x0FFF_FFFF);
     let mut keys = [0; 16];
     for (slot, shift) in keys.iter_mut().zip(SHIFTS) {
-        c = ((c << shift) | (c >> (28 - shift))) & 0x0FFF_FFFF;
-        d = ((d << shift) | (d >> (28 - shift))) & 0x0FFF_FFFF;
+        c = ((c << shift) | (c >> (28u32.saturating_sub(shift)))) & 0x0FFF_FFFF;
+        d = ((d << shift) | (d >> (28u32.saturating_sub(shift)))) & 0x0FFF_FFFF;
         *slot = permute((c << 28) | d, 56, &PC2);
     }
     keys
@@ -95,25 +95,30 @@ fn subkeys(key: [u8; 8]) -> [u64; 16] {
 
 #[allow(
     clippy::indexing_slicing,
-    reason = "Each S-box has 64 entries; six is masked to six bits, so row <= 3, column <= 15 and row * 16 + column <= 63."
+    reason = "Each S-box has 64 entries; six is masked to six bits, so row <= 3, column <= 15 and row.saturating_mul(16).saturating_add(column) <= 63."
 )]
 fn feistel(right: u32, key: u64) -> u32 {
     let mixed = permute(u64::from(right), 32, &E) ^ key;
     let mut out = 0u32;
     for (index, sbox) in S.iter().enumerate() {
-        let six = ((mixed >> (42 - 6 * index)) & 0x3F) as usize;
+        let six =
+            usize::try_from((mixed >> 42usize.saturating_sub(6usize.saturating_mul(index))) & 0x3F)
+                .unwrap_or(0);
         let row = ((six & 0x20) >> 4) | (six & 1);
         let column = (six >> 1) & 0xF;
-        out = (out << 4) | u32::from(sbox[row * 16 + column]);
+        out = (out << 4) | u32::from(sbox[row.saturating_mul(16).saturating_add(column)]);
     }
-    permute(u64::from(out), 32, &P) as u32
+    u32::try_from(permute(u64::from(out), 32, &P)).unwrap_or(0)
 }
 
 /// Encrypts one 8-byte block with an 8-byte key (DES, ECB).
 pub fn encrypt_block(key: [u8; 8], block: [u8; 8]) -> [u8; 8] {
     let keys = subkeys(key);
     let permuted = permute(u64::from_be_bytes(block), 64, &IP);
-    let (mut left, mut right) = ((permuted >> 32) as u32, permuted as u32);
+    let (mut left, mut right) = (
+        u32::try_from(permuted >> 32).unwrap_or(0),
+        u32::try_from(permuted & 0xFFFF_FFFF).unwrap_or(0),
+    );
     for key in keys {
         (left, right) = (right, left ^ feistel(right, key));
     }

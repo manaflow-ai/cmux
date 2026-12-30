@@ -27,10 +27,10 @@ pub fn decode<R: Read>(
     for ty in (0..rect.height).step_by(16) {
         for tx in (0..rect.width).step_by(16) {
             let tile = Rect::new(
-                rect.x + tx,
-                rect.y + ty,
-                (rect.width - tx).min(16),
-                (rect.height - ty).min(16),
+                rect.x.saturating_add(tx),
+                rect.y.saturating_add(ty),
+                rect.width.saturating_sub(tx).min(16),
+                rect.height.saturating_sub(ty).min(16),
             );
             let flags = reader.u8()?;
             if flags & RAW != 0 {
@@ -70,8 +70,8 @@ pub fn decode<R: Read>(
                     &tile,
                     u16::from(xy >> 4),
                     u16::from(xy & 15),
-                    u16::from(wh >> 4) + 1,
-                    u16::from(wh & 15) + 1,
+                    u16::from(wh >> 4).saturating_add(1),
+                    u16::from(wh & 15).saturating_add(1),
                 )?;
                 fb.fill(&sub, color)?;
             }

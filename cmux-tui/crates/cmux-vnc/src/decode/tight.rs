@@ -58,7 +58,7 @@ pub(crate) fn decode<R: Read>(
             read_data_into(
                 reader,
                 stream,
-                width * height * tpixel,
+                width.saturating_mul(height).saturating_mul(tpixel),
                 &mut scratch.compressed,
                 &mut scratch.inflated,
             )?;
@@ -67,21 +67,21 @@ pub(crate) fn decode<R: Read>(
                 format.tpixel_to_rgba_slice(data, dst);
                 return Ok(());
             }
-            let src_stride = width * tpixel;
+            let src_stride = width.saturating_mul(tpixel);
             fb.write_rows(rect, |row, dst| {
-                let start = row * src_stride;
+                let start = row.saturating_mul(src_stride);
                 let src = data
-                    .get(start..start + src_stride)
+                    .get(start..start.saturating_add(src_stride))
                     .ok_or_else(|| VncError::protocol("Tight copy row bounds"))?;
                 format.tpixel_to_rgba_slice(src, dst);
                 Ok(())
             })
         }
         FILTER_PALETTE => {
-            let size = usize::from(reader.u8()?) + 1;
+            let size = usize::from(reader.u8()?).saturating_add(1);
             let mut pal_raw = [0u8; 256 * 4];
             let pal_bytes = pal_raw
-                .get_mut(..size * tpixel)
+                .get_mut(..size.saturating_mul(tpixel))
                 .ok_or_else(|| VncError::protocol("Tight palette bounds"))?;
             reader.exact(pal_bytes)?;
             let mut palette = [[0u8; 4]; 256];
@@ -93,15 +93,16 @@ pub(crate) fn decode<R: Read>(
                 read_data_into(
                     reader,
                     stream,
-                    stride * height,
+                    stride.saturating_mul(height),
                     &mut scratch.compressed,
                     &mut scratch.inflated,
                 )?;
                 let data = &scratch.inflated;
                 let [c0, c1, ..] = palette;
                 fb.write_rows(rect, |row, dst| {
+                    let start = row.saturating_mul(stride);
                     let packed_row = data
-                        .get(row * stride..(row + 1) * stride)
+                        .get(start..start.saturating_add(stride))
                         .ok_or_else(|| VncError::protocol("Tight packed palette bounds"))?;
                     zrle::unpack_1bit_row(packed_row, dst, c0, c1);
                     Ok(())
@@ -110,7 +111,7 @@ pub(crate) fn decode<R: Read>(
                 read_data_into(
                     reader,
                     stream,
-                    width * height,
+                    width.saturating_mul(height),
                     &mut scratch.compressed,
                     &mut scratch.inflated,
                 )?;
@@ -129,8 +130,9 @@ pub(crate) fn decode<R: Read>(
                     return Ok(());
                 }
                 fb.write_rows(rect, |row, dst| {
+                    let start = row.saturating_mul(width);
                     let src_row = data
-                        .get(row * width..(row + 1) * width)
+                        .get(start..start.saturating_add(width))
                         .ok_or_else(|| VncError::protocol("Tight palette row bounds"))?;
                     for (&index, px) in src_row.iter().zip(dst.as_chunks_mut::<4>().0.iter_mut()) {
                         if let Some(&color) = palette.get(usize::from(index)) {
@@ -145,7 +147,7 @@ pub(crate) fn decode<R: Read>(
             read_data_into(
                 reader,
                 stream,
-                width * height * tpixel,
+                width.saturating_mul(height).saturating_mul(tpixel),
                 &mut scratch.compressed,
                 &mut scratch.inflated,
             )?;
@@ -204,33 +206,17 @@ fn gradient_rgb24(
     let width = usize::from(rect.width);
     above.clear();
     above.resize(width, [0, 0, 0]);
-    let src_stride = width * 3;
+    let src_stride = width.saturating_mul(3);
     fb.write_rows(rect, |row, dst| {
+        let start = row.saturating_mul(src_stride);
         let src_row = data
-            .get(row * src_stride..(row + 1) * src_stride)
+            .get(start..start.saturating_add(src_stride))
             .ok_or_else(|| VncError::protocol("Tight gradient row bounds"))?;
-        let (mut lr, mut lg, mut lb) = (0i32, 0i32, 0i32);
-        let (mut ulr, mut ulg, mut ulb) = (0i32, 0i32, 0i32);
-        for ((&[sr, sg, sb], up), px) in src_row
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .zip(above.iter_mut())
-            .zip(dst.as_chunks_mut::<4>().0.iter_mut())
-        {
-            let [ur, ug, ub] = *up;
-            let (ur_i, ug_i, ub_i) = (i32::from(ur), i32::from(ug), i32::from(ub));
-            let pr = (lr + ur_i - ulr).clamp(0, 255) as u8;
-            let pg = (lg + ug_i - ulg).clamp(0, 255) as u8;
-            let pb = (lb + ub_i - ulb).clamp(0, 255) as u8;
-            let r = sr.wrapping_add(pr);
-            let g = sg.wrapping_add(pg);
-            let b = sb.wrapping_add(pb);
-            *up = [r, g, b];
-            *px = [r, g, b, 255];
-            (lr, lg, lb) = (i32::from(r), i32::from(g), i32::from(b));
-            (ulr, ulg, ulb) = (ur_i, ug_i, ub_i);
-        }
+        crate::pixel_simd::gradient_rgb24_row(
+            src_row.as_chunks::<3>().0,
+            above,
+            dst.as_chunks_mut::<4>().0,
+        );
         Ok(())
     })
 }
@@ -244,7 +230,7 @@ fn gradient_general(
 ) -> Result<()> {
     let width = usize::from(rect.width);
     let tpixel = format.tpixel_len();
-    let src_stride = width * tpixel;
+    let src_stride = width.saturating_mul(tpixel);
     let (rs, gs, bs) = (format.red_shift, format.green_shift, format.blue_shift);
     let (rm, gm, bm) =
         (u32::from(format.red_max), u32::from(format.green_max), u32::from(format.blue_max));
@@ -255,7 +241,7 @@ fn gradient_general(
     let mut above = vec![[0u32; 3]; width];
     fb.write_rows(rect, |row, dst| {
         let src_row = data
-            .get(row * src_stride..(row + 1) * src_stride)
+            .get(row.saturating_mul(src_stride)..row.saturating_add(1).saturating_mul(src_stride))
             .ok_or_else(|| VncError::protocol("Tight gradient row bounds"))?;
         let (mut lr, mut lg, mut lb) = (0i64, 0i64, 0i64);
         let (mut ulr, mut ulg, mut ulb) = (0i64, 0i64, 0i64);
@@ -270,12 +256,15 @@ fn gradient_general(
             let sb = (value >> bs) & bm;
             let [ur, ug, ub] = *up;
             let (ur_i, ug_i, ub_i) = (i64::from(ur), i64::from(ug), i64::from(ub));
-            let pr = (lr + ur_i - ulr).clamp(0, rm_i) as u32;
-            let pg = (lg + ug_i - ulg).clamp(0, gm_i) as u32;
-            let pb = (lb + ub_i - ulb).clamp(0, bm_i) as u32;
-            let r = (sr + pr) & rm;
-            let g = (sg + pg) & gm;
-            let b = (sb + pb) & bm;
+            let pr =
+                u32::try_from(lr.wrapping_add(ur_i).wrapping_sub(ulr).clamp(0, rm_i)).unwrap_or(0);
+            let pg =
+                u32::try_from(lg.wrapping_add(ug_i).wrapping_sub(ulg).clamp(0, gm_i)).unwrap_or(0);
+            let pb =
+                u32::try_from(lb.wrapping_add(ub_i).wrapping_sub(ulb).clamp(0, bm_i)).unwrap_or(0);
+            let r = sr.wrapping_add(pr) & rm;
+            let g = sg.wrapping_add(pg) & gm;
+            let b = sb.wrapping_add(pb) & bm;
             *up = [r, g, b];
             *px = [r_scale.apply(r), g_scale.apply(g), b_scale.apply(b), 255];
             (lr, lg, lb) = (i64::from(r), i64::from(g), i64::from(b));

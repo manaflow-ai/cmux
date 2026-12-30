@@ -33,15 +33,21 @@ pub fn digest(data: &[u8]) -> [u8; 16] {
     message.extend_from_slice(&((data.len() as u64).wrapping_mul(8)).to_le_bytes());
     for chunk in message.chunks_exact(64) {
         let words: [u32; 16] = core::array::from_fn(|i| {
-            u32::from_le_bytes([chunk[i * 4], chunk[i * 4 + 1], chunk[i * 4 + 2], chunk[i * 4 + 3]])
+            let base = i.saturating_mul(4);
+            u32::from_le_bytes([
+                chunk[base],
+                chunk[base.saturating_add(1)],
+                chunk[base.saturating_add(2)],
+                chunk[base.saturating_add(3)],
+            ])
         });
         let [mut a, mut b, mut c, mut d] = state;
         for i in 0..64 {
             let (f, g) = match i / 16 {
                 0 => ((b & c) | (!b & d), i),
-                1 => ((d & b) | (!d & c), (5 * i + 1) % 16),
-                2 => (b ^ c ^ d, (3 * i + 5) % 16),
-                _ => (c ^ (b | !d), (7 * i) % 16),
+                1 => ((d & b) | (!d & c), 5usize.saturating_mul(i).saturating_add(1) % 16),
+                2 => (b ^ c ^ d, 3usize.saturating_mul(i).saturating_add(5) % 16),
+                _ => (c ^ (b | !d), 7usize.saturating_mul(i) % 16),
             };
             let rotated = a.wrapping_add(f).wrapping_add(K[i]).wrapping_add(words[g]);
             (a, d, c) = (d, c, b);
