@@ -61,7 +61,7 @@ fn next_watch_id() -> String {
 }
 
 /// Drops every active file watch owned by `client` (called when its connection closes).
-pub(super) fn client_left(client: u64) {
+pub(crate) fn client_left(client: u64) {
     if let Ok(mut map) = registry().lock() {
         map.remove(&client);
     }
