@@ -1832,6 +1832,211 @@ class BuildResultAndPrReceiptWave159Tests(unittest.TestCase):
         self.assertEqual(got, expected)
 
 
+class FastGatesAndFastCheckRouteWave161Tests(unittest.TestCase):
+    """Wave 161: cmux_next_fast_gates.py batched rev/cat-file/overlap + fast_check_route.py cached globs & AST memo."""
+
+    def test_fast_gates_batched_revs_cat_file_and_parallel_prepare_and_node_modules(self) -> None:
+        import argparse  # noqa: PLC0415
+        fg = _load_script("cmux_next_fast_gates_w161", "cmux_next_fast_gates.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+            subprocess.run(["git", "-C", str(repo), "init", "-q", "-b", "main"], env=env, check=True)
+            (repo / "Packages").mkdir()
+            (repo / "Packages/A.swift").write_text("struct A {}\n", encoding="utf-8")
+            (repo / "scripts/cmux-next").mkdir(parents=True)
+            (repo / "scripts/cmux-next/x.py").write_text("pass\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], env=env, check=True)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base"],
+                env=env, check=True,
+            )
+            base = subprocess.run(
+                ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, env=env, check=True
+            ).stdout.strip()
+            subprocess.run(["git", "-C", str(repo), "checkout", "-q", "-b", "pr"], env=env, check=True)
+            (repo / "Packages/B.swift").write_text("struct B {}\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], env=env, check=True)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "pr"],
+                env=env, check=True,
+            )
+            head = subprocess.run(
+                ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, env=env, check=True
+            ).stdout.strip()
+            subprocess.run(["git", "-C", str(repo), "checkout", "-q", "main"], env=env, check=True)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t",
+                 "merge", "--no-ff", "--no-edit", "-q", "pr"],
+                env=env, check=True,
+            )
+            merge = subprocess.run(
+                ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, env=env, check=True
+            ).stdout.strip()
+
+            # 1. _revs resolves 3 commits in 1 git rev-parse subprocess.
+            cmds: list[list[str]] = []
+            real_run = fg.subprocess.run
+
+            def spy_run(cmd, *a, **kw):
+                cmds.append(list(cmd))
+                return real_run(cmd, *a, **kw)
+
+            with mock.patch.object(fg.subprocess, "run", new=spy_run):
+                got_revs = fg._revs(repo, ("HEAD", "HEAD^1", "HEAD^2"))
+            self.assertEqual(got_revs, [merge, base, head])
+            self.assertEqual(len([c for c in cmds if "rev-parse" in c]), 1)
+
+            # 2. export_tree checks all paths in 1 git cat-file --batch-check subprocess.
+            cmds.clear()
+            out_dir = Path(tmp) / "export"
+            out_dir.mkdir()
+            with mock.patch.object(fg.subprocess, "run", new=spy_run):
+                fg.export_tree(repo, "HEAD", out_dir, paths=("Packages", "cmux-tui/crates", "scripts/cmux-next"))
+            batch_checks = [c for c in cmds if "cat-file" in c and any("--batch-check" in a for a in c)]
+            self.assertEqual(len(batch_checks), 1)
+            self.assertTrue((out_dir / "Packages/A.swift").is_file())
+            self.assertTrue((out_dir / "scripts/cmux-next/x.py").is_file())
+            self.assertFalse((out_dir / "cmux-tui").exists())
+
+            # 3. prepare() overlaps web_needed and checks_needed via Barrier(2).
+            prep_barrier = threading.Barrier(2, timeout=5.0)
+
+            def fake_web(_r, _b, _m):
+                prep_barrier.wait()
+                return True
+
+            def fake_checks(_r, _ev, _b, _m):
+                prep_barrier.wait()
+                return False
+
+            out_file = Path(tmp) / "gh-out"
+            args = argparse.Namespace(
+                event="pull_request", pr=None, head=head, base=base,
+                remote="origin", output=out_file, repo=repo, tier="full",
+            )
+            with mock.patch.object(fg, "web_needed", new=fake_web), \
+                    mock.patch.object(fg, "checks_needed", new=fake_checks), \
+                    mock.patch("sys.stdout", io.StringIO()):
+                rc = fg.prepare(args)
+            self.assertEqual(rc, 0)
+            self.assertIn("web=true\n", out_file.read_text(encoding="utf-8"))
+            self.assertIn("checks=false\n", out_file.read_text(encoding="utf-8"))
+
+            # 4. _share_base_node_modules overlaps _workspace_shares_deps across workspaces via Barrier(2).
+            wt = Path(tmp) / "wt"
+            for name in ("mux", "backend"):
+                d = fg.TS_WORKSPACES[name][0]
+                (repo / d / "node_modules").mkdir(parents=True)
+                (wt / d).mkdir(parents=True)
+                (wt / d / "package.json").write_text("{}", encoding="utf-8")
+            share_barrier = threading.Barrier(2, timeout=5.0)
+
+            def fake_shares(_r, _b, _d):
+                share_barrier.wait()
+                return True
+
+            with mock.patch.object(fg, "_workspace_shares_deps", new=fake_shares):
+                reused = fg._share_base_node_modules(repo, wt, base, ["mux", "backend"])
+            self.assertEqual(reused, {"mux", "backend"})
+            self.assertTrue((wt / "mux/node_modules").is_symlink())
+            self.assertTrue((wt / "backend/node_modules").is_symlink())
+
+            # 5. _rmtree_parallel removes multi-subdir scratch trees completely.
+            scratch = Path(tmp) / "scratch"
+            for sub in ("a", "b", "c"):
+                (scratch / sub).mkdir(parents=True)
+                (scratch / sub / "f.txt").write_text("x", encoding="utf-8")
+            fg._rmtree_parallel([scratch])
+            self.assertFalse(scratch.exists())
+
+    def test_fast_check_route_cached_globs_single_pass_ast_and_memoized_check(self) -> None:
+        fcr = _load_script("fast_check_route_w161", "fast_check_route.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wf_dir = root / (".git" + "hub/workflows")
+            wf_dir.mkdir(parents=True)
+            (root / "scripts/ci").mkdir(parents=True)
+            (root / "docs").mkdir()
+            (root / "docs/info.md").write_text("info\n", encoding="utf-8")
+            # Shared helper imported by both scripts, with a docstring naming a tracked path that must be ignored.
+            (root / "scripts/ci/shared_mod.py").write_text(
+                '"""docs/info.md in docstring must be ignored."""\n'
+                'DATA = "scripts/ci/data.txt"\n',
+                encoding="utf-8",
+            )
+            (root / "scripts/ci/data.txt").write_text("ok\n", encoding="utf-8")
+            (root / "scripts/ci/job_a.py").write_text("import shared_mod\n", encoding="utf-8")
+            (root / "scripts/ci/job_b.py").write_text("import shared_mod\n", encoding="utf-8")
+
+            wf_rel = ".git" + "hub/workflows/sample.yml"
+            wf_body = (
+                "name: sample\n"
+                "on:\n"
+                "  push:\n"
+                "    branches:\n"
+                "      - feat-cmux-next\n"
+                "jobs:\n"
+                "  fast-check-route:\n"
+                f"    runs-on: {fcr.ROUTE_RUNS_ON}\n"
+                "    outputs:\n"
+                "      job_a: ${{ steps.route.outputs.job_a }}\n"
+                "      job_b: ${{ steps.route.outputs.job_b }}\n"
+                "    steps:\n"
+                f"      - run: python3 scripts/ci/fast_check_route.py route --workflow {wf_rel}\n"
+                "  job-a:\n"
+                "    needs: fast-check-route\n"
+                "    if: needs.fast-check-route.outputs.job_a != 'false'\n"
+                "    steps:\n"
+                "      - run: python3 scripts/ci/job_a.py\n"
+                "  job-b:\n"
+                "    needs: fast-check-route\n"
+                "    if: needs.fast-check-route.outputs.job_b != 'false'\n"
+                "    steps:\n"
+                "      - run: python3 scripts/ci/job_b.py\n"
+            )
+            (root / wf_rel).write_text(wf_body, encoding="utf-8")
+            (root / fcr.MAP).write_text(
+                json.dumps({
+                    "workflows": {
+                        wf_rel: {
+                            "job-a": {"inputs": ["scripts/ci/*.py", "scripts/ci/data.txt"]},
+                            "job-b": {"inputs": ["scripts/ci/*.py", "scripts/ci/data.txt"]},
+                        }
+                    }
+                }),
+                encoding="utf-8",
+            )
+            files = [
+                wf_rel,
+                fcr.MAP,
+                "scripts/ci/shared_mod.py",
+                "scripts/ci/data.txt",
+                "scripts/ci/job_a.py",
+                "scripts/ci/job_b.py",
+                "docs/info.md",
+            ]
+            tree = fcr.Tree(files)
+            self.assertEqual(tree.dirs, {".git" + "hub", ".git" + "hub/workflows", "scripts", "scripts/ci", "docs"})
+            self.assertTrue(tree.any_match("scripts/ci/*.py"))
+            self.assertFalse(tree.any_match("missing/dir/*.py"))
+            self.assertTrue(fcr.glob_matches("**/shared_mod.py", "scripts/ci/shared_mod.py"))
+
+            # check() memoizes python_reads across jobs: shared_mod.py is AST-parsed ONCE, not twice!
+            parsed_rels: list[str] = []
+            real_py_reads = fcr.python_reads
+
+            def spy_py_reads(path, rel, t):
+                parsed_rels.append(rel)
+                return real_py_reads(path, rel, t)
+
+            with mock.patch.object(fcr, "python_reads", new=spy_py_reads):
+                problems = fcr.check(root, files=files)
+            self.assertEqual(problems, [])
+            self.assertEqual(parsed_rels.count("scripts/ci/shared_mod.py"), 1)
+
+
 _GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
 _GIT_ENV_ON = False
 
