@@ -19,6 +19,9 @@ const { activity, assistant, chat, tool, user } = await importWithDom(() => impo
 const { SESSION_INFO } = await importWithDom(
   () => import("../src/agent-session/acpmux/session-info/sessionInfoSelectors"),
 );
+const { loadSessionInfo } = await importWithDom(
+  () => import("../src/agent-session/acpmux/session-info/sessionInfoLoader"),
+);
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -105,6 +108,9 @@ async function mount() {
     root = createRoot(container);
     root.render(<Pane />);
   });
+  // Session Info's code loads on demand and its opening waits for it (sessionInfoLoader.ts): with it
+  // here, an open draws the panel in the same act.
+  await act(() => loadSessionInfo());
   return () => container.querySelector<HTMLElement>(SESSION_INFO);
 }
 
@@ -247,6 +253,7 @@ test("open, Session Info and its task rows survive 50 streamed updates without a
       root.render(<StreamPane snapshot={chat(rowsAt(step))} registry={registryAt(step)} />);
     });
   await render(0);
+  await act(() => loadSessionInfo());
   await act(async () => setSessionInfoSection("tasks", true));
   await act(async () => setSessionInfoOpen(true));
   const panel = () => container.querySelector<HTMLElement>(SESSION_INFO);

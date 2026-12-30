@@ -20,6 +20,9 @@ const { useSessionInfo } = await importWithDom(() => import("../src/agent-sessio
 const { resetSessionInfoState, setSessionInfoOpen } = await importWithDom(
   () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
 );
+const { loadSessionInfo } = await importWithDom(
+  () => import("../src/agent-session/acpmux/session-info/sessionInfoLoader"),
+);
 const { activity, assistant, chat, summary, tool, user } = await importWithDom(
   () => import("../src/gallery/fixtures/acpmux"),
 );
@@ -124,6 +127,8 @@ async function mount(container: HTMLElement, snapshot: AcpmuxSnapshot) {
     root = createRoot(container);
     root.render(<Pane snapshot={snapshot} />);
   });
+  // Session Info's code loads on demand and its opening waits for it (sessionInfoLoader.ts).
+  await act(() => loadSessionInfo());
   await act(async () => setSessionInfoOpen(true));
 }
 
