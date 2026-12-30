@@ -85,6 +85,7 @@ import { useDefaultCloudSize } from "./cloudOptions/defaultSize";
 import { cachedCloudEnvironmentForStart, refreshCloudEnvironments } from "./cloudOptions/envQuick";
 import { NativeError } from "./nativeError";
 import { errorMessage, isStartCancelled, knownRefusalText, startErrorMessage } from "./transportErrors";
+import { type PeerStartRefusal, peerStartRefused, standingPeerRefusal } from "./peerStartRefusal";
 import { pageHostClient } from "./pageHost";
 import { type NewTabChat, type NewTabHost, pickedNewTabApp } from "./newTabModel";
 import type { NewTabScreenActions } from "./newtab/NewTabScreen";
@@ -1751,6 +1752,36 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   );
   // Chats this pane has shown, the ones it may unsettle (settledToasts.ts `useHeldChats`).
   const holdsChat = useHeldChats(snapshot.sessionId);
+  /// A new chat's start another machine refused (peerStartRefusal.ts): said in the machine's words, and Send
+  /// waits while it stands (`blockSend`), since the chat shown is still this Mac's. It belongs to the chat it
+  /// was refused on: another chat has no refused start. Before, the refusal was dropped and the prompt ran here.
+  const [peerRefusal, setPeerRefusal] = useSessionScopedState<PeerStartRefusal | undefined>(
+    snapshot.sessionId,
+    undefined,
+  );
+  const peerStartPick = useRef(0);
+  /// A place was picked for the new chat: a refusal of the last pick no longer stands.
+  const placePicked = useCallback(() => {
+    peerStartPick.current += 1;
+    setPeerRefusal(undefined);
+  }, [setPeerRefusal]);
+  /// Starts the new chat on `peer`, in `cwd` or (none given) the folder the machine makes for it. The one way
+  /// a fresh chat's pick reaches another machine, so no pick can drop a refusal: it is shown, and Send holds.
+  const startOnMachine = useCallback(
+    (peer: string, cwd?: string) => {
+      peerStartPick.current += 1;
+      const pick = peerStartPick.current;
+      setPeerRefusal(undefined);
+      void callNative("chat.new", cwd === undefined ? { peer } : { cwd, peer }).catch((error: unknown) => {
+        const refusal = peerStartRefused(peer, pick, errorMessage(error), translate("transport.refused"));
+        // A newer pick's answer is the one that counts.
+        if (!standingPeerRefusal(refusal, peerStartPick.current)) return;
+        setPeerRefusal(refusal);
+        notices.failed(refusal.text);
+      });
+    },
+    [notices, setPeerRefusal],
+  );
   /// The Share dialog, opened by the chat menu's Share… (share/ShareControl.tsx). Belongs to the chat it opened on: switching chats closes it immediately on render 1 without a render-phase setState retry.
   const [shareOpen, setShareOpen] = useSessionScopedState(snapshot.sessionId, false);
   // Updated by the client before React renders, so a late Trust save cannot replay into a new route. Catalog generation changes only with the client.
@@ -2642,7 +2673,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // question before the host answers, so it stays blocked while that saves. Another chat shown
   // meanwhile has no folder question and is not held.
   const confirmingHere = inThisVisit(folderConfirming, snapshot.sessionId, visitNow);
-  const blockSend = Boolean(pendingFolder) || confirmingHere || Boolean(authBlock);
+  // A machine that refused the new chat's start holds Send too: the chat shown is this Mac's, not its.
+  const blockSend = Boolean(pendingFolder) || confirmingHere || Boolean(authBlock) || Boolean(peerRefusal);
   // `snapshot.catalog` is `catalog` (the snapshot carries the fetched one).
   const continueAvailable = canContinueIn(snapshot);
   /// Takes acpmux's trust refusal of a prompt (useFolderTrustAsk.ts): the question shows for the
@@ -9585,6 +9617,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const chooseProject = useCallback(
     (cwd: string, peer?: string, refused?: () => void, accepted?: (folder: string) => void): Promise<void> => {
       folderChoice.current += 1;
+      placePicked();
       folderContinuation.invalidate();
       continuationProjectGeneration.current += 1;
       pickedProject.current = undefined;
@@ -9613,7 +9646,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       // Another computer's folder is that computer's to check.
       if (peer) {
         rememberNewChatPlace({ kind: "machine", peer });
-        void callNative("chat.new", { cwd, peer }).catch(() => undefined);
+        // Its refusal (a folder that is no checkout there) is shown and holds Send (`startOnMachine`).
+        startOnMachine(peer, cwd);
         return Promise.resolve();
       }
       // Fresh or started is read when the folder is used (an answer can come later). Until the host
@@ -9637,7 +9671,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       setFolderGranting(++folderGrantSeq.current);
       return asked;
     },
-    [folderContinuation, requestFolder, dropDeferredGitHub],
+    [folderContinuation, requestFolder, dropDeferredGitHub, placePicked, startOnMachine],
   );
   useLayoutEffect(() => {
     requestFolderLatest.current = requestFolder;
@@ -12946,6 +12980,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       pickedProject.current = undefined;
       setChooseFolder(false);
       setProjectDraft("");
+      // No folder picked after a machine refused the last one: the start is asked again there, with none.
+      if (peerRefusal) startOnMachine(peerRefusal.peer);
     },
     // A newer pick wins over a still-pending folder request or checkout.
     deferGitHub: (repo: string, candidates: string[]) => {
@@ -12972,6 +13008,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       holdGitHubDraft({ ...draft, repo: deferredGitHub.repo });
       return "held";
     },
+    startOnMachine,
+    placePicked,
     pickSourceProject: (cwd: string, peer?: string) => {
       if (peer && sandbox.mode === "cloud") applyRunMode("persistent");
       return chooseProject(cwd, peer);

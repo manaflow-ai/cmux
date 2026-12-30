@@ -639,6 +639,8 @@ test("No folder, then a remote machine with a folder: location and send name tha
               host: "build-box",
               hostKind: "local",
               cwd: remoteFolder,
+              // A checkout there: the only kind of folder a machine pick prefills (peerStartFolder.ts).
+              branch: "main",
             },
           ],
           { peers: ["build-box"], peerKinds: { "build-box": "ssh" } },
