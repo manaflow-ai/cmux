@@ -47,6 +47,228 @@ struct TerminalLinkOpenCoordinatorTests {
         #expect(fileOpener.opened.isEmpty)
     }
 
+    @Test("Folder links reveal in Finder only after the link callback returns")
+    @MainActor
+    func folderRevealRunsAfterLinkCallback() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-folder-link-\(UUID().uuidString)", isDirectory: true)
+        let folder = directory.appendingPathComponent("Tool.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let captureURL = directory.appendingPathComponent("open-folder.log")
+        let captureKey = "CMUX_UI_TEST_CAPTURE_OPEN_FOLDER_PATH"
+        let restoreCapture = overrideEnvironment(captureKey, captureURL.path)
+        defer {
+            restoreCapture()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        var deferred: [@MainActor @Sendable () -> Void] = []
+        let coordinator = TerminalLinkOpenCoordinator(
+            defaults: makeDefaults(),
+            containerResolver: { _, _ in LocalLinkContainer() },
+            externalOpen: { _ in Issue.record("Folder escaped to external URL opener"); return false },
+            fileOpen: RecordingFileOpener(),
+            deferOperation: { deferred.append($0) }
+        )
+
+        #expect(coordinator.open(TerminalLinkOpenRequest(
+            rawValue: folder.path,
+            sourceWorkspaceId: UUID(),
+            sourcePanelId: UUID(),
+            workingDirectory: directory.path
+        )))
+        #expect(!FileManager.default.fileExists(atPath: captureURL.path))
+        #expect(deferred.count == 1)
+
+        deferred.forEach { $0() }
+        let revealed = try String(contentsOf: captureURL, encoding: .utf8)
+            .split(separator: "\n")
+            .map(String.init)
+        #expect(revealed == [folder.path])
+    }
+
+    @Test("File links with a line open in the editor only after the link callback returns")
+    @MainActor
+    func editorOpenRunsAfterLinkCallback() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-editor-link-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent("main.swift")
+        try "print(1)\n".write(to: file, atomically: true, encoding: .utf8)
+        let captureURL = directory.appendingPathComponent("open-editor.log")
+        let captureKey = "CMUX_UI_TEST_CAPTURE_OPEN_PATH"
+        let restoreCapture = overrideEnvironment(captureKey, captureURL.path)
+        defer {
+            restoreCapture()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        var deferred: [@MainActor @Sendable () -> Void] = []
+        let coordinator = TerminalLinkOpenCoordinator(
+            defaults: makeDefaults(),
+            containerResolver: { _, _ in LocalLinkContainer() },
+            externalOpen: { _ in Issue.record("File escaped to external URL opener"); return false },
+            fileOpen: RecordingFileOpener(),
+            deferOperation: { deferred.append($0) }
+        )
+
+        #expect(coordinator.open(TerminalLinkOpenRequest(
+            rawValue: "\(file.path):1",
+            sourceWorkspaceId: UUID(),
+            sourcePanelId: UUID(),
+            workingDirectory: directory.path
+        )))
+        #expect(!FileManager.default.fileExists(atPath: captureURL.path))
+        #expect(deferred.count == 1)
+
+        deferred.forEach { $0() }
+        let opened = try String(contentsOf: captureURL, encoding: .utf8)
+            .split(separator: "\n")
+            .map(String.init)
+        #expect(opened == [file.path])
+    }
+
+    @Test("Files that leave cmux open only after the link callback returns")
+    @MainActor
+    func fileOpenRunsAfterLinkCallback() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-file-link-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("archive.zip")
+        try Data([0x50, 0x4B]).write(to: file)
+        let defaults = makeDefaults()
+        defaults.set(false, forKey: AppCatalogSection().openSupportedFilesInCmux.userDefaultsKey)
+        let fileOpener = RecordingFileOpener()
+        var deferred: [@MainActor @Sendable () -> Void] = []
+        let coordinator = TerminalLinkOpenCoordinator(
+            defaults: defaults,
+            containerResolver: { _, _ in LocalLinkContainer() },
+            externalOpen: { _ in Issue.record("File escaped to external URL opener"); return false },
+            fileOpen: fileOpener,
+            deferOperation: { deferred.append($0) }
+        )
+
+        #expect(coordinator.open(TerminalLinkOpenRequest(
+            rawValue: file.path,
+            sourceWorkspaceId: UUID(),
+            sourcePanelId: UUID(),
+            workingDirectory: directory.path
+        )))
+        #expect(fileOpener.opened.isEmpty)
+        #expect(deferred.count == 1)
+
+        deferred.forEach { $0() }
+        #expect(fileOpener.opened.map(\.path) == [file.path])
+    }
+
+    @Test("URLs bound for the system browser open only after the link callback returns")
+    @MainActor
+    func externalOpenRunsAfterLinkCallback() throws {
+        let defaults = makeDefaults()
+        defaults.set(false, forKey: BrowserLinkOpenSettings.openTerminalLinksInCmuxBrowserKey)
+        let url = try #require(URL(string: "https://example.com/after-callback"))
+        var externallyOpened: [URL] = []
+        var deferred: [@MainActor @Sendable () -> Void] = []
+        let coordinator = TerminalLinkOpenCoordinator(
+            defaults: defaults,
+            containerResolver: { _, _ in LocalLinkContainer() },
+            externalOpen: { externallyOpened.append($0); return true },
+            deferOperation: { deferred.append($0) }
+        )
+
+        #expect(coordinator.open(TerminalLinkOpenRequest(
+            rawValue: url.absoluteString,
+            sourceWorkspaceId: UUID(),
+            sourcePanelId: UUID(),
+            workingDirectory: nil
+        )))
+        #expect(externallyOpened.isEmpty)
+        #expect(deferred.count == 1)
+
+        deferred.forEach { $0() }
+        #expect(externallyOpened == [url])
+    }
+
+    @Test("URLs matching an external-open pattern open only after the link callback returns")
+    @MainActor
+    func externalPatternOpenRunsAfterLinkCallback() throws {
+        let defaults = makeDefaults()
+        defaults.set("example.com", forKey: BrowserLinkOpenSettings.browserExternalOpenPatternsKey)
+        let url = try #require(URL(string: "https://example.com/pattern"))
+        var externallyOpened: [URL] = []
+        var deferred: [@MainActor @Sendable () -> Void] = []
+        let coordinator = TerminalLinkOpenCoordinator(
+            defaults: defaults,
+            containerResolver: { _, _ in LocalLinkContainer() },
+            externalOpen: { externallyOpened.append($0); return true },
+            deferOperation: { deferred.append($0) }
+        )
+
+        #expect(coordinator.open(TerminalLinkOpenRequest(
+            rawValue: url.absoluteString,
+            sourceWorkspaceId: UUID(),
+            sourcePanelId: UUID(),
+            workingDirectory: nil
+        )))
+        #expect(externallyOpened.isEmpty)
+        #expect(deferred.count == 1)
+
+        deferred.forEach { $0() }
+        #expect(externallyOpened == [url])
+    }
+
+    @Test("A deferred external-pattern open that fails does not fall back to the embedded browser")
+    @MainActor
+    func failedDeferredExternalPatternOpenStaysExternal() throws {
+        let defaults = makeDefaults()
+        defaults.set(["example.com"], forKey: BrowserLinkOpenSettings.browserExternalOpenPatternsKey)
+        let store = DockSplitStore(
+            workspaceId: UUID(),
+            baseDirectoryProvider: { FileManager.default.temporaryDirectory.path },
+            browserAvailabilityProvider: { true }
+        )
+        defer { store.closeAllPanels() }
+        let rootPane = try #require(store.bonsplitController.allPaneIds.first)
+        let terminalPanelId = try #require(
+            store.newSurface(kind: .terminal, inPane: rootPane, focus: true)
+        )
+        let url = try #require(URL(string: "https://example.com/fails"))
+        var externallyOpened: [URL] = []
+        var deferred: [@MainActor @Sendable () -> Void] = []
+        let coordinator = TerminalLinkOpenCoordinator(
+            defaults: defaults,
+            containerResolver: { _, panelId in panelId == terminalPanelId ? store : nil },
+            externalOpen: { externallyOpened.append($0); return false },
+            deferOperation: { deferred.append($0) }
+        )
+
+        #expect(coordinator.open(TerminalLinkOpenRequest(
+            rawValue: url.absoluteString,
+            sourceWorkspaceId: nil,
+            sourcePanelId: terminalPanelId,
+            workingDirectory: nil
+        )))
+        #expect(externallyOpened.isEmpty)
+        #expect(deferred.count == 1)
+
+        deferred.forEach { $0() }
+        #expect(externallyOpened == [url])
+        #expect(
+            store.bonsplitController.allTabIds.compactMap { store.panel(for: $0) as? BrowserPanel }.isEmpty
+        )
+    }
+
+    private func overrideEnvironment(_ key: String, _ value: String) -> () -> Void {
+        let previous = ProcessInfo.processInfo.environment[key]
+        setenv(key, value, 1)
+        return {
+            if let previous {
+                setenv(key, previous, 1)
+            } else {
+                unsetenv(key)
+            }
+        }
+    }
+
     private func makeDefaults() -> UserDefaults {
         let suiteName = "terminal-link-open-coordinator-tests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
@@ -669,6 +891,7 @@ struct TerminalLinkOpenCoordinatorTests {
                 externallyOpened.append(openedURL)
                 return false
             },
+            reportsOutsideOpenResult: true,
             deferOperation: { operation in operation() }
         )
 
