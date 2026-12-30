@@ -20,7 +20,6 @@ import CmuxNextWakeups
 /// pressure drops the spare; each warm asks the app's events first (``MemoryPressureEvents/allowsWarming()``). A spare exists while the new tab page is likely: a person's Cmd-T always opens it.
 @MainActor
 final class NewTabSparePool {
-    typealias Opening = AgentPaneSpareOpening
 
     var idleInput: Duration = .milliseconds(750) // quiet input before the pool's own warm (a test sets it: input that never goes quiet)
     /// A focus or selected-tab change settles this long before the parked spare draws the context a Cmd-T there gives.
@@ -61,7 +60,7 @@ final class NewTabSparePool {
     private var pressureObservation: MainActorHandlerRegistration<MemoryPressureLevel>?
     private var usedThisSession = false
     private var windowObservers: [any NSObjectProtocol] = []
-    private(set) var openings: [Opening] = []
+    private(set) var openings: [AgentPaneSpareOpening] = []
     /// Main-thread time of the last move of the parked spare to another window.
     private(set) var lastRetargetMilliseconds: Double?
 
@@ -198,10 +197,11 @@ final class NewTabSparePool {
         guard let pane = targetPane, pane.daemon.isLocal else { return NewTabPage.sparePage(services) }
         return NewTabPage.page(services, selected: pane.selectedTab, window: pane.view.window, pane: pane, paletteActions: false)
     }
-    var preparedFor: [AnyHashable]?
-    var targetIdentity: [AnyHashable]? { targetPane.map { [ObjectIdentifier($0), $0.selectedTab?.id, services.newTabChoices.revision] } }
+    /// A concrete Hashable, not `[AnyHashable]`: this is read at every pane layout change, and each erased element was a `swift_conformsToProtocol` lookup (hang-watch 9d495dc2b4).
+    struct Target: Hashable { let pane: ObjectIdentifier, tab: String?, revision: Int }
+    var preparedFor: Target?
+    var targetIdentity: Target? { targetPane.map { Target(pane: ObjectIdentifier($0), tab: $0.selectedTab?.id, revision: services.newTabChoices.revision) } }
     private let prepareTimer = DemandTimer(owner: "NewTabSparePool.prepare")
-    func choicesDidChange() { schedulePrepare() }
     /// After the settle, never in an input's turn (a key window change, Cmd-T's refill).
     func schedulePrepare() { prepareTimer.schedule(after: Self.fitSettle) { @MainActor [weak self] in self?.prepareParked() } }
     /// Prepares put off before handshake/first paint (tests wait on it); tracks parked & reserved waits.
@@ -288,7 +288,7 @@ final class NewTabSparePool {
         (view as? AgentPaneView).map { page in (parked.returns.holds(page) || refusal(of: page) == nil) && BenchSpans.measure("pool.park") { parked.returns.keep(page, in: parking, of: target, moving: leaving) } } ?? false
     }
 
-    func record(_ opening: Opening) {
+    func record(_ opening: AgentPaneSpareOpening) {
         openings.append(opening)
         if openings.count > Self.maximumOpenings { openings.removeFirst(openings.count - Self.maximumOpenings) }
     }
