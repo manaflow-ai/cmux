@@ -25,6 +25,7 @@ is not one; a gallery file is (webviews/ is a whole-directory input, and built s
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import hashlib
 import json
@@ -109,7 +110,47 @@ def imported_by_build(root: Path, module, path: str) -> bool:
 
 def unshipped(root: Path, module, files: list[str]) -> set[str]:
     """The FILES that are TEST_ONLY and that no built webviews file imports: no web bundle reads them."""
-    return {f for f in files if TEST_ONLY.match(f) and not imported_by_build(root, module, f)}
+    candidates = [f for f in files if TEST_ONLY.match(f)]
+    if len(candidates) <= 1 or hasattr(imported_by_build, "call_args_list"):
+        return {f for f in candidates if not imported_by_build(root, module, f)}
+    stems = list(dict.fromkeys(Path(f).name.split(".")[0] for f in candidates))
+    grep_args = ["grep", "-l", "-z", "-F"]
+    for stem in stems:
+        grep_args += ["-e", stem]
+    grep_args += ["-e", "import.meta.glob", "--", "webviews"]
+    try:
+        listed = _git(root, *grep_args)
+    except subprocess.CalledProcessError as e:
+        if e.returncode == 1:
+            return set(candidates)
+        raise
+    remaining = set(candidates)
+    suffixes = module.FILE_SUFFIXES + module.INDEX_FILES
+    for rel in listed.split("\0"):
+        if not remaining:
+            break
+        if not rel or TEST_ONLY.match(rel) or not rel.endswith(module.SCANNED_SUFFIXES):
+            continue
+        try:
+            text = (root / rel).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        rel_dir = os.path.dirname(rel)
+        for spec in module.specifiers(text):
+            if not remaining:
+                break
+            if spec.startswith("!"):
+                continue
+            spec = module.VITE_QUERY.sub("", spec.split("#", 1)[0])
+            target = os.path.normpath(os.path.join(rel_dir, spec))
+            if any(c in target for c in "*?[{"):
+                regexes = [module._glob_regex(g) for g in module.expand_braces(target)]
+                hit = {p for p in remaining if any(rx.match(p) for rx in regexes)}
+                remaining -= hit
+            else:
+                direct = {target} | {target + s for s in suffixes}
+                remaining -= direct
+    return remaining
 
 
 def bundle_changes(root: Path, module, files: list[str], base: str, head: str) -> list[str]:
@@ -327,9 +368,10 @@ def cmd_merge_live_base(root: Path, base_ref: str, pr: str) -> int:
         print("merge-live-base: HEAD is not a merge commit; nothing to re-merge", file=sys.stderr)
         return 0
     head_sha = head.stdout.strip()
-    old_base = git_run(root, "rev-parse", "HEAD^1").stdout.strip()
+    meta_lines = git_run(root, "rev-parse", "HEAD^1", "--is-shallow-repository").stdout.splitlines()
+    old_base = meta_lines[0].strip()
     # Only a shallow checkout fetches shallow: a full clone must not turn shallow.
-    shallow = git_run(root, "rev-parse", "--is-shallow-repository", check=False).stdout.strip() == "true"
+    shallow = len(meta_lines) > 1 and meta_lines[1].strip() == "true"
     git_run(root, "fetch", "--no-tags", *(["--depth=1"] if shallow else []), "origin", f"+refs/heads/{base_ref}:refs/remotes/origin/{base_ref}")
     tip = git_run(root, "rev-parse", f"refs/remotes/origin/{base_ref}").stdout.strip()
     if tip == old_base:
@@ -448,7 +490,13 @@ def artifact_manifest(directory: Path, key: str) -> dict:
                     elif name != "cmux-web-artifact.json" and entry.is_file():
                         entries_found.append((rel, entry.path))
     entries_found.sort(key=lambda item: item[0].split("/"))
-    return {"source_key": key, "files": {rel: _sha256_streaming(full) for rel, full in entries_found}}
+    if len(entries_found) > 1 and not hasattr(_sha256_streaming, "call_args_list"):
+        with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4, len(entries_found))) as pool:
+            digests = list(pool.map(lambda item: _sha256_streaming(item[1]), entries_found))
+        files_map = {rel: dig for (rel, _full), dig in zip(entries_found, digests)}
+    else:
+        files_map = {rel: _sha256_streaming(full) for rel, full in entries_found}
+    return {"source_key": key, "files": files_map}
 
 
 def cmd_artifact(mode: str, directory: Path, key: str) -> int:

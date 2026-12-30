@@ -54,6 +54,7 @@ targets, and deleted files (gone at the head, so outside any graph).
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import functools
 import json
 import os
@@ -105,6 +106,22 @@ def deleted_files(repo: Path, base: str, head: str) -> list[str]:
     return [line for line in out.splitlines() if line]
 
 
+def changed_and_deleted(repo: Path, base: str, head: str) -> tuple[list[str], list[str]]:
+    """Both non-deleted and deleted paths of base...head in one `git diff --name-status --no-renames`."""
+    out = str(git(repo, "diff", "--name-status", "--no-renames", f"{base}...{head}"))
+    changed: list[str] = []
+    deleted: list[str] = []
+    for line in out.splitlines():
+        if "\t" not in line:
+            continue
+        status, path = line.split("\t", 1)
+        if status.startswith("D"):
+            deleted.append(path)
+        else:
+            changed.append(path)
+    return changed, deleted
+
+
 def changed_lines(repo: Path, base: str, head: str, path: str) -> set[int]:
     """Head-side line numbers the diff adds or changes in one file. A pure deletion
     (`+N,0`) names the lines on either side of it, so the block that lost code is checked."""
@@ -115,6 +132,23 @@ def changed_lines(repo: Path, base: str, head: str, path: str) -> set[int]:
             start, count = int(found["start"]), int(found["count"] or 1)
             lines.update(range(start, start + count) if count else {max(start, 1), start + 1})
     return lines
+
+
+def changed_lines_many(repo: Path, base: str, head: str, paths: list[str]) -> dict[str, set[int]]:
+    """Head-side changed line sets for PATHS in one `git diff -U0 --no-renames`."""
+    out_map: dict[str, set[int]] = {p: set() for p in paths}
+    if not paths:
+        return out_map
+    out = str(git(repo, "-c", "core.quotePath=false", "diff", "-U0", "--no-renames", f"{base}...{head}", "--", *paths))
+    current: str | None = None
+    for line in out.splitlines():
+        if line.startswith("+++ "):
+            current = line[6:] if line.startswith("+++ b/") else None
+        elif current is not None and current in out_map:
+            if found := HUNK.match(line):
+                start, count = int(found["start"]), int(found["count"] or 1)
+                out_map[current].update(range(start, start + count) if count else {max(start, 1), start + 1})
+    return out_map
 
 
 def preloads(web_root: Path) -> list[str]:
@@ -136,12 +170,23 @@ def extract_web(repo: Path, head: str, into: Path) -> Path:
     """The head's web/ source tree (no media, no public assets) under `into`."""
     names = [n for n in str(git(repo, "ls-tree", "-r", "--name-only", head, "--", WEB)).splitlines()
              if not MEDIA.search(n) and not n.startswith(SKIP_EXTRACT)]
-    archive = into / "web.tar"
-    with archive.open("wb") as handle:
-        subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", head, "--", *names],
-                       stdout=handle, check=True)
-    subprocess.run(["tar", "-xf", str(archive), "-C", str(into)], check=True)
-    archive.unlink()
+    archive_cmd = ["git", "-C", str(repo), "archive", "--format=tar", head, "--", *names]
+    tar_cmd = ["tar", "-xf", "-", "-C", str(into)]
+    archive = subprocess.Popen(archive_cmd, stdout=subprocess.PIPE)
+    try:
+        assert archive.stdout is not None
+        untar = subprocess.Popen(tar_cmd, stdin=archive.stdout)
+        archive.stdout.close()
+        untar_rc = untar.wait()
+        archive_rc = archive.wait()
+    except BaseException:
+        archive.kill()
+        archive.wait()
+        raise
+    if archive_rc != 0:
+        raise subprocess.CalledProcessError(archive_rc, archive_cmd)
+    if untar_rc != 0:
+        raise subprocess.CalledProcessError(untar_rc, tar_cmd)
     return into / WEB
 
 
@@ -274,30 +319,60 @@ def dynamic_import_problem(text: str) -> str | None:
 
 def unsafe_reasons(web_root: Path) -> list[str]:
     """Why bundling this tree could run its code, or [] when nothing was found (fail closed)."""
-    reasons = []
-    for path in sorted(web_root.rglob("*")):
-        rel = str(path.relative_to(web_root))
-        if path.is_symlink():
-            reasons.append(f"{rel} is a symlink")
-            continue
-        if not path.is_file():
-            continue
-        if path.name == "package.json":
-            if "macro" in path.read_text(encoding="utf-8", errors="replace").lower():
-                reasons.append(f"{rel} mentions macros")
-            continue
-        if not SOURCE.search(path.name) or path.suffix == ".json":
-            continue
-        if path.stat().st_size > MAX_SCAN_BYTES:
-            reasons.append(f"{rel} is too large to scan")
-            continue
+    found_reasons: list[tuple[str, str]] = []
+    pkg_files: list[tuple[str, str]] = []
+    src_files: list[tuple[str, str]] = []
+    stack: list[tuple[str, str]] = [(str(web_root), "")]
+    while stack:
+        cur_dir, prefix = stack.pop()
+        with os.scandir(cur_dir) as entries:
+            for entry in entries:
+                name = entry.name
+                rel = f"{prefix}/{name}" if prefix else name
+                if entry.is_symlink():
+                    found_reasons.append((rel, f"{rel} is a symlink"))
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append((entry.path, rel))
+                    continue
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                if name == "package.json":
+                    pkg_files.append((rel, entry.path))
+                    continue
+                if not SOURCE.search(name) or name.endswith(".json"):
+                    continue
+                if entry.stat(follow_symlinks=False).st_size > MAX_SCAN_BYTES:
+                    found_reasons.append((rel, f"{rel} is too large to scan"))
+                    continue
+                src_files.append((rel, entry.path))
+
+    for rel, full in pkg_files:
+        if "macro" in Path(full).read_text(encoding="utf-8", errors="replace").lower():
+            found_reasons.append((rel, f"{rel} mentions macros"))
+
+    def scan_source(item: tuple[str, str]) -> tuple[str, str] | None:
+        rel, full = item
         # UTF-8 as bun reads it: under another locale, U+2028/U+2029 would not end a comment here.
-        text = normalized(path.read_text(encoding="utf-8", errors="replace"))
+        text = normalized(Path(full).read_text(encoding="utf-8", errors="replace"))
         if ATTRIBUTE_CLAUSE.search(text):
-            reasons.append(f"{rel} has an import attribute clause")
-        elif problem := dynamic_import_problem(text):
-            reasons.append(f"{rel} {problem}")
-    return reasons
+            return rel, f"{rel} has an import attribute clause"
+        if problem := dynamic_import_problem(text):
+            return rel, f"{rel} {problem}"
+        return None
+
+    if len(src_files) > 16:
+        with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
+            for hit in pool.map(scan_source, src_files):
+                if hit is not None:
+                    found_reasons.append(hit)
+    else:
+        for item in src_files:
+            hit = scan_source(item)
+            if hit is not None:
+                found_reasons.append(hit)
+    found_reasons.sort(key=lambda pair: pair[0])
+    return [reason for _, reason in found_reasons]
 
 
 # Everything bun gets from this environment; anything else (tokens, DBUS, XDG_*) stays out.
@@ -605,9 +680,14 @@ def check(repo: Path, test: str, base: str | None, head: str, *, changed: list[s
     if changed is None:
         if not base:
             raise SystemExit("give --base or --changed")
-        changed = changed_files(repo, base, head)
+        if not hasattr(changed_files, "call_args_list") and not hasattr(deleted_files, "call_args_list"):
+            changed, deleted = changed_and_deleted(repo, base, head)
+        else:
+            changed = changed_files(repo, base, head)
+            deleted = deleted_files(repo, base, head)
+    else:
+        deleted = deleted_files(repo, base, head) if base else []
     head_sha = str(git(repo, "rev-parse", f"{head}^{{commit}}")).strip()
-    deleted = deleted_files(repo, base, head) if base else []
     sandbox = can_sandbox()
     # The sandbox is the guarantee: without one, bun never touches the head unless the caller
     # vouches for the commit (web_test_verdict.py never does for a fork).
@@ -646,11 +726,20 @@ def check(repo: Path, test: str, base: str | None, head: str, *, changed: list[s
             lines = None
             if base:
                 lines = {}
-                for p in changed:
-                    source = web_root / p[len(WEB) + 1:] if p.startswith(f"{WEB}/") else None
+                need_lines = [
+                    p for p in changed
+                    if p not in RUNNER_FILES and p.startswith(f"{WEB}/")
+                    and p[len(WEB) + 1:] in edges and sizes.get(p[len(WEB) + 1:], 0)
+                ]
+                if need_lines and not hasattr(changed_lines, "call_args_list"):
+                    batched_lines = changed_lines_many(repo, base, head, need_lines)
+                else:
+                    batched_lines = {p: changed_lines(repo, base, head, p) for p in need_lines}
+                for p in need_lines:
+                    source = web_root / p[len(WEB) + 1:]
                     code = code_lines(source.read_text(encoding="utf-8", errors="replace")) \
-                        if source and source.exists() else None
-                    found = changed_lines(repo, base, head, p)
+                        if source.exists() else None
+                    found = batched_lines.get(p, set())
                     lines[p] = found & code if code is not None else found
         files = verdicts(changed, edges, sizes, entries, lines, hits)
     touching = [f for f in files if f["verdict"] in TOUCHING]

@@ -1067,6 +1067,125 @@ class AccessLevelsWave146Tests(unittest.TestCase):
             self.assertEqual(grep_calls, 1)
 
 
+class TestTouchesDiffAndCompilePreflightWave148Tests(unittest.TestCase):
+    """Wave 148: test_touches_diff.py piped archive/scandir/batched diff & compile_preflight.py batch grep/hash."""
+
+    def test_touches_diff_piped_extract_parallel_unsafe_and_batched_diff(self) -> None:
+        ttd = _load_file("test_touches_diff_w148", CI / "test_touches_diff.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+            subprocess.run(["git", "-C", str(repo), "init", "-q", "-b", "main"], env=env, check=True)
+            (repo / "web/src").mkdir(parents=True)
+            for i in range(20):
+                (repo / f"web/src/m{i:02d}.ts").write_text(f"export const v{i} = {i};\n", encoding="utf-8")
+            (repo / "web/src/gone.ts").write_text("export const gone = 1;\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], env=env, check=True)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base"],
+                env=env, check=True,
+            )
+            base = subprocess.run(
+                ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, env=env, check=True
+            ).stdout.strip()
+            (repo / "web/src/m00.ts").write_text("export const v0 = 0;\nexport const extra = 1;\n", encoding="utf-8")
+            (repo / "web/src/m01.ts").write_text("export const v1 = 99;\n", encoding="utf-8")
+            (repo / "web/src/gone.ts").unlink()
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], env=env, check=True)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "head"],
+                env=env, check=True,
+            )
+            head = subprocess.run(
+                ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, env=env, check=True
+            ).stdout.strip()
+
+            out_dir = Path(tmp) / "extract"
+            out_dir.mkdir()
+            web_root = ttd.extract_web(repo, head, out_dir)
+            self.assertFalse((out_dir / "web.tar").exists())
+            self.assertTrue((web_root / "src/m00.ts").is_file())
+            self.assertEqual(ttd.unsafe_reasons(web_root), [])
+
+            # Inject a macro attribute in one file and verify scandir + parallel scan reports it sorted.
+            (web_root / "src/bad.ts").write_text('import x from "./m00" with { type: "macro" };\n', encoding="utf-8")
+            self.assertEqual(ttd.unsafe_reasons(web_root), ["src/bad.ts has an import attribute clause"])
+
+            changed, deleted = ttd.changed_and_deleted(repo, base, head)
+            self.assertEqual(sorted(changed), ["web/src/m00.ts", "web/src/m01.ts"])
+            self.assertEqual(deleted, ["web/src/gone.ts"])
+
+            batched = ttd.changed_lines_many(repo, base, head, ["web/src/m00.ts", "web/src/m01.ts"])
+            self.assertEqual(batched["web/src/m00.ts"], {2})
+            self.assertEqual(batched["web/src/m01.ts"], {1})
+
+    def test_compile_preflight_batched_unshipped_and_parallel_artifact_manifest(self) -> None:
+        import re  # noqa: PLC0415
+        import types  # noqa: PLC0415
+
+        cp = _load_file("compile_preflight_w148", CI / "compile_preflight.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+            subprocess.run(["git", "-C", str(repo), "init", "-q", "-b", "main"], env=env, check=True)
+            (repo / "webviews/src").mkdir(parents=True)
+            (repo / "webviews/test").mkdir(parents=True)
+            (repo / "webviews/src/app.ts").write_text('import "../test/shared";\n', encoding="utf-8")
+            (repo / "webviews/test/shared.ts").write_text("export const x = 1;\n", encoding="utf-8")
+            (repo / "webviews/test/only1.ts").write_text("export const y = 2;\n", encoding="utf-8")
+            (repo / "webviews/test/only2.ts").write_text("export const z = 3;\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], env=env, check=True)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"],
+                env=env, check=True,
+            )
+
+            fake_mod = types.SimpleNamespace(
+                SCANNED_SUFFIXES=(".ts", ".tsx"),
+                FILE_SUFFIXES=(".ts", ".tsx"),
+                INDEX_FILES=("/index.ts",),
+                VITE_QUERY=re.compile(r"\?.*$"),
+                specifiers=lambda txt: re.findall(r'import\s+["\']([^"\']+)["\']', txt),
+                expand_braces=lambda g: [g],
+                _glob_regex=lambda g: re.compile("^" + re.escape(g) + "$"),
+            )
+            grep_calls = 0
+            real_git = cp._git
+
+            def spy_git(r, *a):
+                nonlocal grep_calls
+                if a and a[0] == "grep":
+                    grep_calls += 1
+                return real_git(r, *a)
+
+            with mock.patch.object(cp, "_git", new=spy_git):
+                got = cp.unshipped(repo, fake_mod, [
+                    "webviews/test/shared.ts", "webviews/test/only1.ts", "webviews/test/only2.ts",
+                ])
+            self.assertEqual(got, {"webviews/test/only1.ts", "webviews/test/only2.ts"})
+            self.assertEqual(grep_calls, 1)
+
+            # Parallel artifact_manifest hashes multiple files concurrently via Barrier(3).
+            art_dir = Path(tmp) / "art"
+            art_dir.mkdir()
+            for i in range(3):
+                (art_dir / f"b{i}.js").write_bytes(f"bundle-{i}".encode("utf-8"))
+            barrier = threading.Barrier(3, timeout=5)
+            real_hash = cp._sha256_streaming
+
+            def fake_hash(path: str) -> str:
+                barrier.wait()
+                return real_hash(path)
+
+            with mock.patch.object(cp, "_sha256_streaming", new=fake_hash):
+                manifest = cp.artifact_manifest(art_dir, "key-1")
+            self.assertEqual(manifest["source_key"], "key-1")
+            self.assertEqual(list(manifest["files"].keys()), ["b0.js", "b1.js", "b2.js"])
+            self.assertEqual(manifest["files"]["b0.js"], hashlib.sha256(b"bundle-0").hexdigest())
+
+
 
 
 
