@@ -1,4 +1,5 @@
 export * from "./types.ts"
+export * from "./captivePortal.ts"
 export * from "./canonicalHash.ts"
 export * from "./tailReplay.ts"
 export * from "./promptOutbox.ts"

@@ -13,6 +13,7 @@
  * `resilientTransportEnabled: false`) so existing WebSocket connections have zero regressions.
  */
 
+import { CaptivePortalError, type CaptivePortalInfo } from "./captivePortal.ts"
 import { PromptOutbox, type PromptOutboxOptions, type PromptRpcRequest, type PromptRpcResponse } from "./promptOutbox.ts"
 import { ReadCursorSync, type ReadCursorSyncOptions } from "./readCursorSync.ts"
 import { openSseEventStream, type SseEventStreamHandle } from "./sseClient.ts"
@@ -81,11 +82,21 @@ export interface CloudV3HomeTransportOptions extends CloudV3AuthContext, Resilie
   readonly onFrame?: (frame: HomeTailFrame, source: "wss" | "sse") => void
   readonly onTruncated?: (event: SseTruncatedEvent) => void
   readonly onKeepalive?: (comment: string) => void
+  readonly onCaptivePortal?: (info: CaptivePortalInfo) => void
+  readonly onCaptivePortalCleared?: () => void
   readonly onFencingEpochStale?: (error: StaleFencingEpochError) => void
   readonly onError?: (error: Error) => void
   readonly random?: () => number
   readonly setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>
   readonly clearTimer?: (handle: ReturnType<typeof setTimeout>) => void
+}
+
+export interface CloudV3TransportSnapshot {
+  readonly mode: TransportMode
+  readonly resilientEnabled: boolean
+  readonly lastSeenSeq: number
+  readonly pendingOutboxCount: number
+  readonly captivePortal: CaptivePortalInfo | null
 }
 
 export function computeBackoffWithJitter(
@@ -147,6 +158,8 @@ export class CloudV3HomeTransport {
   private readonly clearTimerFn: (handle: ReturnType<typeof setTimeout>) => void
 
   private _mode: TransportMode = "idle"
+  private _captivePortalInfo: CaptivePortalInfo | null = null
+  private lastNotifiedCaptiveInfo: CaptivePortalInfo | null = null
   private activeWs: WebSocketLike | null = null
   private detachActiveWsListeners: (() => void) | null = null
   private probeWs: WebSocketLike | null = null
@@ -190,12 +203,18 @@ export class CloudV3HomeTransport {
     this.setTimerFn = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
     this.clearTimerFn = options.clearTimer ?? ((handle) => clearTimeout(handle))
 
-    this.tail = new TailReplayClient(options)
+    this.tail = new TailReplayClient(options, {
+      onCaptivePortal: (info) => this.handleCaptivePortalDetected(info, true)
+    })
     this.outbox = new PromptOutbox(options, {
       ...options.outbox,
       onStaleFencingEpoch: (err) => {
         options.outbox?.onStaleFencingEpoch?.(err)
         options.onFencingEpochStale?.(err)
+      },
+      onCaptivePortal: (info) => {
+        options.outbox?.onCaptivePortal?.(info)
+        this.handleCaptivePortalDetected(info, true)
       }
     })
     this.readCursor = new ReadCursorSync(options, {
@@ -205,6 +224,10 @@ export class CloudV3HomeTransport {
       onStaleFencingEpoch: (attempted, active, err) => {
         options.readCursor?.onStaleFencingEpoch?.(attempted, active, err)
         if (err) options.onFencingEpochStale?.(err)
+      },
+      onCaptivePortal: (info) => {
+        options.readCursor?.onCaptivePortal?.(info)
+        this.handleCaptivePortalDetected(info, true)
       }
     })
   }
@@ -213,8 +236,22 @@ export class CloudV3HomeTransport {
     return this._mode
   }
 
+  get captivePortalInfo(): CaptivePortalInfo | null {
+    return this._captivePortalInfo
+  }
+
   get lastSeenSeq(): number {
     return this.tail.getLastSeenSeq()
+  }
+
+  getSnapshot(): CloudV3TransportSnapshot {
+    return {
+      mode: this._mode,
+      resilientEnabled: this.resilientEnabled,
+      lastSeenSeq: this.lastSeenSeq,
+      pendingOutboxCount: this.outbox.pending().length,
+      captivePortal: this._captivePortalInfo
+    }
   }
 
   /**
@@ -230,7 +267,12 @@ export class CloudV3HomeTransport {
     if (this.connectPromise) {
       return this.connectPromise
     }
-    if (this._mode === "wss" || this._mode === "sse_fallback" || this._mode === "reconnecting") {
+    if (
+      this._mode === "wss" ||
+      this._mode === "sse_fallback" ||
+      this._mode === "reconnecting" ||
+      this._mode === "captive_portal"
+    ) {
       return Promise.resolve(this._mode)
     }
     const run = this.connectInternal().finally(() => {
@@ -274,12 +316,17 @@ export class CloudV3HomeTransport {
           this.failClosed("stale_fencing_epoch", error, true)
           throw error
         }
+        if (error instanceof CaptivePortalError) {
+          this.handleCaptivePortalDetected(error.info, true)
+          return this._mode
+        }
         // Tail hydration failure should not block establishing live transport on transient blips.
         this.options.onError?.(error instanceof Error ? error : new Error(String(error)))
       }
     }
 
     if (this.closed) return "closed"
+    if (this.isCaptivePortalMode()) return this._mode
 
     try {
       const ws = await this.dialWebSocket()
@@ -287,13 +334,31 @@ export class CloudV3HomeTransport {
         this.safeCloseWs(ws)
         return "closed"
       }
+      const wasCaptivePortal = this.isCaptivePortalMode()
+      this.clearTimers()
+      this.abortInFlightSseDial("wss_connected")
+      if (this.activeSse) {
+        const prevSse = this.activeSse
+        this.activeSse = null
+        prevSse.close()
+      }
+      if (this.probeWs) {
+        this.safeCloseWs(this.probeWs)
+        this.probeWs = null
+      }
       this.attachActiveWs(ws)
       this.recoveryAttempt = 0
-      this.setMode("wss", "wss_connected")
-      void this.outbox.flush().catch((err) => this.options.onError?.(err instanceof Error ? err : new Error(String(err))))
+      this.sseReconnectAttempt = 0
+      this.clearCaptivePortalState()
+      this.setMode("wss", wasCaptivePortal ? "captive_portal_cleared_wss" : "wss_connected")
+      if (wasCaptivePortal) {
+        this.options.onCaptivePortalCleared?.()
+      }
+      this.flushPendingOutboxAndCursors()
       return this._mode
     } catch (wsError) {
       if (this.closed) return "closed"
+      if (this.isCaptivePortalMode()) return this._mode
       const reason = wsError instanceof Error ? wsError.message : "wss_handshake_failed"
       await this.enterSseFallbackOrRecover(reason)
       return this._mode
@@ -323,6 +388,8 @@ export class CloudV3HomeTransport {
 
   private shutdownResources(): void {
     this.closed = true
+    this._captivePortalInfo = null
+    this.lastNotifiedCaptiveInfo = null
     this.wsCatchUpBuffer = null
     this.abortInFlightSseDial(new Error("CloudV3HomeTransport closed"))
     this.closeController.abort(new Error("CloudV3HomeTransport closed"))
@@ -507,6 +574,54 @@ export class CloudV3HomeTransport {
     return this._mode === "wss" || this.activeWs !== null
   }
 
+  private isCaptivePortalMode(): boolean {
+    return this._mode === "captive_portal"
+  }
+
+  private clearCaptivePortalState(): void {
+    this._captivePortalInfo = null
+    this.lastNotifiedCaptiveInfo = null
+  }
+
+  private flushPendingOutboxAndCursors(): void {
+    void this.outbox.flush().catch((err) => {
+      if (err instanceof CaptivePortalError) return
+      this.options.onError?.(err instanceof Error ? err : new Error(String(err)))
+    })
+    void this.readCursor.flushAll(this.closeController.signal).catch((err) => {
+      if (err instanceof CaptivePortalError || err instanceof StaleFencingEpochError) return
+      this.options.onError?.(err instanceof Error ? err : new Error(String(err)))
+    })
+  }
+
+  private handleCaptivePortalDetected(info: CaptivePortalInfo, scheduleRecovery: boolean): void {
+    if (this.closed) return
+    this._captivePortalInfo = info
+    if (this.lastNotifiedCaptiveInfo !== info) {
+      this.lastNotifiedCaptiveInfo = info
+      this.options.onCaptivePortal?.(info)
+    }
+    if (!this.resilientEnabled) return
+    // Tear down any half-open socket or stale SSE stream so backoff recovery takes over cleanly.
+    this.wsCatchUpBuffer = null
+    this.abortInFlightSseDial("captive_portal_detected")
+    if (this.activeSse) {
+      const prevSse = this.activeSse
+      this.activeSse = null
+      prevSse.close()
+    }
+    if (this.probeWs) {
+      this.safeCloseWs(this.probeWs)
+      this.probeWs = null
+    }
+    this.detachActiveWs(true)
+    this.setMode("captive_portal", `captive_portal_${info.reason}`)
+    if (scheduleRecovery) {
+      this.scheduleSseReconnect(true)
+      this.scheduleWsRecoveryProbe()
+    }
+  }
+
   private async enterSseFallbackOrRecover(reason: string): Promise<void> {
     if (this.closed || this.isWssActive()) return
     try {
@@ -518,12 +633,16 @@ export class CloudV3HomeTransport {
         this.failClosed("stale_fencing_epoch", error, true)
         return
       }
+      if (error instanceof CaptivePortalError) {
+        this.handleCaptivePortalDetected(error.info, true)
+        return
+      }
       if (error instanceof CloudV3HttpError && !error.retryable) {
         this.failClosed(`fatal_sse_${error.status}`, error, false)
         return
       }
       this.options.onError?.(error)
-      this.scheduleSseReconnect()
+      this.scheduleSseReconnect(false)
       this.scheduleWsRecoveryProbe()
     }
   }
@@ -545,9 +664,23 @@ export class CloudV3HomeTransport {
       this.closeController.signal.addEventListener("abort", onTransportClose, { once: true })
     }
 
-    const lastSeen = this.tail.getLastSeenSeq()
     let stream: SseEventStreamHandle
     try {
+      if (this.hydrateOnConnect && !this.tail.getState().hydrated) {
+        try {
+          const page = await this.tail.hydrateTail(this.tailLimit, dialController.signal)
+          if (this.closed || this.isWssActive() || dialController.signal.aborted) return
+          this.options.onTailHydrated?.(page)
+        } catch (hydrateErr) {
+          if (this.closed || this.isWssActive() || dialController.signal.aborted) return
+          if (hydrateErr instanceof StaleFencingEpochError || hydrateErr instanceof CaptivePortalError) {
+            throw hydrateErr
+          }
+          this.options.onError?.(hydrateErr instanceof Error ? hydrateErr : new Error(String(hydrateErr)))
+        }
+      }
+
+      const lastSeen = this.tail.getLastSeenSeq()
       stream = await openSseEventStream(this.options, {
         ...(lastSeen > 0 ? { lastEventId: lastSeen } : {}),
         keepaliveTimeoutMs: this.sseKeepaliveTimeoutMs,
@@ -577,6 +710,9 @@ export class CloudV3HomeTransport {
                 this.failClosed("stale_fencing_epoch", error, true)
                 return
               }
+              if (error instanceof CaptivePortalError) {
+                return
+              }
               this.options.onError?.(error)
             })
         },
@@ -585,9 +721,14 @@ export class CloudV3HomeTransport {
           this.activeSse = null
           if (info.clean || this.isWssActive()) return
           if (info.error) this.options.onError?.(info.error)
-          this.scheduleSseReconnect()
+          this.scheduleSseReconnect(false)
         }
       })
+    } catch (err) {
+      if (dialController.signal.aborted) {
+        return
+      }
+      throw err
     } finally {
       this.closeController.signal.removeEventListener("abort", onTransportClose)
       if (this.sseDialController === dialController) {
@@ -603,16 +744,23 @@ export class CloudV3HomeTransport {
       this.clearTimerFn(this.sseReconnectTimer)
       this.sseReconnectTimer = null
     }
+    const wasCaptivePortal = this._mode === "captive_portal"
+    this.clearCaptivePortalState()
     this.activeSse = stream
     this.sseReconnectAttempt = 0
-    this.setMode("sse_fallback", reason)
-    void this.outbox.flush().catch((err) => this.options.onError?.(err instanceof Error ? err : new Error(String(err))))
+    this.setMode("sse_fallback", wasCaptivePortal ? "captive_portal_cleared" : reason)
+    if (wasCaptivePortal) {
+      this.options.onCaptivePortalCleared?.()
+    }
+    this.flushPendingOutboxAndCursors()
     this.scheduleWsRecoveryProbe()
   }
 
-  private scheduleSseReconnect(): void {
+  private scheduleSseReconnect(preserveCaptivePortalMode: boolean): void {
     if (this.closed || this.isWssActive() || this.sseReconnectTimer !== null) return
-    this.setMode("reconnecting", "sse_stream_lost")
+    if (!preserveCaptivePortalMode || this._mode !== "captive_portal") {
+      this.setMode("reconnecting", "sse_stream_lost")
+    }
     const delayMs = computeBackoffWithJitter(
       this.sseReconnectAttempt,
       this.sseReconnectInitialDelayMs,
@@ -625,13 +773,14 @@ export class CloudV3HomeTransport {
     this.sseReconnectTimer = this.setTimerFn(() => {
       this.sseReconnectTimer = null
       if (this.closed || this.isWssActive()) return
-      void this.enterSseFallbackOrRecover("sse_reconnect")
+      const retryReason = this._mode === "captive_portal" ? "captive_portal_retry" : "sse_reconnect"
+      void this.enterSseFallbackOrRecover(retryReason)
     }, delayMs)
   }
 
   private scheduleWsRecoveryProbe(): void {
     if (this.closed || !this.resilientEnabled) return
-    if (this._mode !== "sse_fallback" && this._mode !== "reconnecting") return
+    if (this._mode !== "sse_fallback" && this._mode !== "reconnecting" && this._mode !== "captive_portal") return
     if (this.recoveryTimer !== null) return
     const delayMs = computeBackoffWithJitter(
       this.recoveryAttempt,
@@ -649,18 +798,24 @@ export class CloudV3HomeTransport {
 
   private async runWsRecoveryProbe(): Promise<void> {
     if (this.closed) return
-    if (this._mode !== "sse_fallback" && this._mode !== "reconnecting") return
+    if (this._mode !== "sse_fallback" && this._mode !== "reconnecting" && this._mode !== "captive_portal") return
     try {
       const ws = await this.dialWebSocket((candidate) => {
         this.probeWs = candidate
       })
-      if (this.closed || (this._mode !== "sse_fallback" && this._mode !== "reconnecting")) {
+      if (
+        this.closed ||
+        (this._mode !== "sse_fallback" && this._mode !== "reconnecting" && this._mode !== "captive_portal")
+      ) {
         this.safeCloseWs(ws)
         if (this.probeWs === ws) this.probeWs = null
         return
       }
       this.probeWs = null
+      const wasCaptivePortal = this._mode === "captive_portal"
+      this.clearCaptivePortalState()
       this.recoveryAttempt = 0
+      this.sseReconnectAttempt = 0
       this.abortInFlightSseDial("wss_recovery_succeeded")
       const oldSse = this.activeSse
       this.activeSse = null
@@ -671,21 +826,64 @@ export class CloudV3HomeTransport {
       // Close SSE and sample lastSeq BEFORE attaching WS so early WS frames cannot skip catch-up.
       oldSse?.close()
       const lastSeq = this.tail.getLastSeenSeq()
-      if (lastSeq > 0) {
+      const needsInitialHydration = lastSeq === 0 && this.hydrateOnConnect && !this.tail.getState().hydrated
+      if (lastSeq > 0 || needsInitialHydration) {
         this.wsCatchUpBuffer = []
       }
       this.attachActiveWs(ws)
-      this.setMode("wss", "wss_recovery_succeeded")
+      this.setMode("wss", wasCaptivePortal ? "captive_portal_cleared_wss" : "wss_recovery_succeeded")
+      if (wasCaptivePortal) {
+        this.options.onCaptivePortalCleared?.()
+      }
       if (lastSeq > 0) {
         void this.runSwitchoverCatchUp(ws, lastSeq)
+      } else if (needsInitialHydration) {
+        void this.runInitialHydrationAfterWsOpen(ws)
       }
-      void this.outbox.flush().catch((err) => this.options.onError?.(err instanceof Error ? err : new Error(String(err))))
+      this.flushPendingOutboxAndCursors()
     } catch {
       this.probeWs = null
       if (this.closed) return
-      if (this._mode !== "sse_fallback" && this._mode !== "reconnecting") return
+      if (this._mode !== "sse_fallback" && this._mode !== "reconnecting" && this._mode !== "captive_portal") return
       this.recoveryAttempt += 1
       this.scheduleWsRecoveryProbe()
+    }
+  }
+
+  private async runInitialHydrationAfterWsOpen(ws: WebSocketLike): Promise<void> {
+    try {
+      const hydrated = await this.tail.hydrateTail(this.tailLimit, this.closeController.signal)
+      if (!this.closed && this.activeWs === ws) {
+        this.options.onTailHydrated?.(hydrated)
+      }
+    } catch (err) {
+      if (!this.closed && this.activeWs === ws) {
+        const error = err instanceof Error ? err : new Error(String(err))
+        if (error instanceof StaleFencingEpochError) {
+          this.failClosed("stale_fencing_epoch", error, true)
+          return
+        }
+        if (error instanceof CaptivePortalError) {
+          return
+        }
+        this.options.onError?.(error)
+      }
+    } finally {
+      this.drainWsCatchUpBuffer(ws)
+    }
+  }
+
+  private drainWsCatchUpBuffer(ws: WebSocketLike): void {
+    if (!this.closed && this.activeWs === ws && this.wsCatchUpBuffer !== null) {
+      const buffered = this.wsCatchUpBuffer
+      this.wsCatchUpBuffer = null
+      buffered.sort((a, b) => a.seq - b.seq)
+      for (const frame of buffered) {
+        if (this.closed || this.activeWs !== ws) break
+        if (this.tail.ingestLiveFrame(frame)) {
+          this.options.onFrame?.(frame, "wss")
+        }
+      }
     }
   }
 
@@ -724,20 +922,13 @@ export class CloudV3HomeTransport {
           this.failClosed("stale_fencing_epoch", error, true)
           return
         }
+        if (error instanceof CaptivePortalError) {
+          return
+        }
         this.options.onError?.(error)
       }
     } finally {
-      if (!this.closed && this.activeWs === ws && this.wsCatchUpBuffer !== null) {
-        const buffered = this.wsCatchUpBuffer
-        this.wsCatchUpBuffer = null
-        buffered.sort((a, b) => a.seq - b.seq)
-        for (const frame of buffered) {
-          if (this.closed || this.activeWs !== ws) break
-          if (this.tail.ingestLiveFrame(frame)) {
-            this.options.onFrame?.(frame, "wss")
-          }
-        }
-      }
+      this.drainWsCatchUpBuffer(ws)
     }
   }
 }

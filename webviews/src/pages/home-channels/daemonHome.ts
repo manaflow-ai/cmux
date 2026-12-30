@@ -551,13 +551,26 @@ export function runStep(raw: Json): HomeRunStep {
 function plain(raw: Json | undefined): string | undefined {
   if (!raw || raw.retracted_at) return undefined;
   const parts = (raw.parts as Json[] | undefined) ?? [];
-  const text = parts
-    .map((item) => (item.type === "text" ? String(item.text ?? "") : ""))
-    .join(" ")
-    .trim();
+  let textRaw = "";
+  for (let i = 0; i < parts.length; i += 1) {
+    if (i > 0) textRaw += " ";
+    const item = parts[i]!;
+    if (item.type === "text") textRaw += String(item.text ?? "");
+  }
+  const text = textRaw.trim();
+  if (text) return text.slice(0, 200);
   // A message of files only previews their names (the page has no wording here).
-  const files = parts.filter((item) => item.type === "attachment").map((item) => String(item.name ?? ""));
-  return (text || files.join(", ")).slice(0, 200);
+  let filesText = "";
+  let fileCount = 0;
+  for (let i = 0; i < parts.length; i += 1) {
+    const item = parts[i]!;
+    if (item.type === "attachment") {
+      if (fileCount > 0) filesText += ", ";
+      filesText += String(item.name ?? "");
+      fileCount += 1;
+    }
+  }
+  return filesText.slice(0, 200);
 }
 
 export function conversation(raw: Json, me: string): HomeConversation {
@@ -661,17 +674,26 @@ function chiefNames(params: Json): HomeChiefNames {
 function scheduledMessage(value: Json): HomeScheduled {
   const op = (value.op ?? {}) as Json;
   const parts = (op.parts as Json[] | undefined) ?? [];
-  const text = parts
-    .filter((part) => part.type === "text")
-    .map((part) => String(part.text ?? ""))
-    .join("\n");
+  let text = "";
+  let textCount = 0;
+  let attachments = 0;
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    if (part.type === "text") {
+      if (textCount > 0) text += "\n";
+      text += String(part.text ?? "");
+      textCount += 1;
+    } else {
+      attachments += 1;
+    }
+  }
   const scheduled: HomeScheduled = {
     id: String(value.id),
     conversation: String(value.conversation),
     text,
     sendAt: num(value.send_at_ms),
     state: value.state === "failed" ? "failed" : "waiting",
-    attachments: parts.filter((part) => part.type !== "text").length,
+    attachments,
   };
   if (typeof value.failure === "string") scheduled.failure = value.failure;
   if (typeof op.thread_root === "string") scheduled.threadRoot = op.thread_root;
@@ -1479,11 +1501,21 @@ export class DaemonHomeClient implements PageClient {
           .catch(() => ({ runs: [] as HomeRun[], hasMore: false })),
       ),
     );
-    const merged = lists.flatMap((list) => list.runs).sort((a, b) => b.startedAt - a.startedAt);
+    const merged: HomeRun[] = [];
+    for (let i = 0; i < lists.length; i += 1) {
+      const listRuns = lists[i]!.runs;
+      for (let j = 0; j < listRuns.length; j += 1) merged.push(listRuns[j]!);
+    }
+    merged.sort((a, b) => b.startedAt - a.startedAt);
     // Keep every run tied at the page boundary. The cursor is timestamp-only and strict, so
     // dropping one of those ties would make it unreachable on the next request.
     const boundary = merged[limit - 1]?.startedAt;
-    const page = boundary === undefined ? merged : merged.filter((entry) => entry.startedAt >= boundary);
+    let page = merged;
+    if (boundary !== undefined) {
+      let end = limit;
+      while (end < merged.length && merged[end]!.startedAt >= boundary) end += 1;
+      if (end < merged.length) page = merged.slice(0, end);
+    }
     // Each agent is paged independently. Merge one global page for Home client and preserve
     // either upstream cursor as `hasMore`; the next `before_started_at` request advances every
     // agent together, so no owner is treated as complete early.

@@ -58,7 +58,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/UpdateInstallPreflight.swift	1	p
 Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/UpdaterService+ReleaseNotes.swift	3	per build: the folder is named after the bundle id (a DEV build has its own)
 Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/UpdaterService+Rollback.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
 Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/WhatsNew/WhatsNewLastUpdate.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
-Packages/macOS/CmuxNext/Sources/CmuxNextWebUpdates/Core/WebUpdateStore.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
 cmux-tui/crates/acpmux/src/agent/command.rs	2	test fixtures only: a made-up /Users/someone path that a test passes through as the app's settings file, never read or written
 cmux-tui/crates/acpmux/src/agent_guidance.rs	2	its default only: a DEV build's launch sets the variable that names its own file (BuildStatePaths.environment)
 cmux-tui/crates/acpmux/src/agent_login.rs	3	a Cloud or SSH machine's file (written there over SSH or read by acpmux on that machine), not this Mac's state
@@ -72,7 +71,7 @@ cmux-tui/crates/acpmux/src/login_env/machine.rs	2	a Cloud or SSH machine's file 
 cmux-tui/crates/acpmux/src/named_files_watch.rs	2	an inline test module's temporary home, not product state
 cmux-tui/crates/acpmux/src/provider_cloud_auth.rs	1	a Cloud or SSH machine's file (written there over SSH or read by acpmux on that machine), not this Mac's state
 cmux-tui/crates/acpmux/src/server/secrets.rs	1	text only (help, a description, an error message), no path is read
-cmux-tui/crates/acpmux/src/user_settings.rs	4	its default only: a DEV build's launch sets the variable that names its own file (BuildStatePaths.environment)
+cmux-tui/crates/acpmux-placement/src/user_settings.rs	4	its default only: a DEV build's launch sets the variable that names its own file (BuildStatePaths.environment)
 cmux-tui/crates/cmux-action-catalog/src/catalog/cloud.rs	1	text only (help, a description, an error message), no path is read
 cmux-tui/crates/cmux-automations/src/store.rs	1	its default only: a DEV build's launch sets the variable that names its own file (BuildStatePaths.environment)
 cmux-tui/crates/cmux-cloud-codex-holder/src/broker_files.rs	5	a Cloud or SSH machine's file (written there over SSH or read by acpmux on that machine), not this Mac's state
@@ -99,3 +98,4 @@ cmux-tui/crates/cmux-tui/src/link/access_cli.rs	1	not a read or write: a deny-li
 cmux-tui/crates/cmux-tui/src/link/mod.rs	1	the user-mode server (cmux host run, ~/.config/cmux/server.json): one per Mac, a DEV build never registers it (ServerLaunchAgent)
 cmux-tui/crates/cmux-tui/src/localization/app_control.rs	4	text only (help, a description, an error message), no path is read
 cmux-tui/crates/cmux-tui/src/machine_identity.rs	1	a Cloud or SSH machine's file (written there over SSH or read by acpmux on that machine), not this Mac's state
+Packages/macOS/CmuxNext/Sources/CmuxNextWebUpdates/Core/WebUpdateStore.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)

@@ -103,7 +103,8 @@ function normalizeCollectionTitle(collection: string, title?: string): string {
 function shortShelfTitle(item: BackdropChoice): string {
   if (item.special === "desktop" || item.id === DESKTOP_ID) return "Desktop";
   if (item.special === "daily" || item.id === DAILY_ID) return "Shuffle";
-  return item.title.split(" — ")[0] || item.title;
+  const dash = item.title.indexOf(" — ");
+  return (dash < 0 ? item.title : item.title.slice(0, dash)) || item.title;
 }
 
 function thumbSrc(id: string): string {
@@ -282,7 +283,14 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
       }));
   }, [hostBackdrops, hasHostBackdrops]);
 
-  const byId = useMemo(() => new Map(catalog.map((item) => [item.id, item])), [catalog]);
+  const byId = useMemo(() => {
+    const map = new Map<string, BackdropChoice>();
+    for (let i = 0; i < catalog.length; i += 1) {
+      const item = catalog[i]!;
+      map.set(item.id, item);
+    }
+    return map;
+  }, [catalog]);
 
   // The tile a shelf id draws. The host catalog lists the person's own pictures too, so an id not
   // in it (a deleted file) has no tile.
@@ -356,7 +364,13 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
       special: "daily",
     };
 
-    return [noneTile, desktopTile, ...shelfIds.map(choiceFor).filter((item) => item !== null), dailyTile];
+    const out: BackdropChoice[] = [noneTile, desktopTile];
+    for (let i = 0; i < shelfIds.length; i += 1) {
+      const item = choiceFor(shelfIds[i]!);
+      if (item !== null) out.push(item);
+    }
+    out.push(dailyTile);
+    return out;
   }, [byId, choiceFor, shelfIds]);
 
   const galleryPool = useMemo(

@@ -21,12 +21,15 @@ it cannot read, refuses nothing.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 import shlex
 import subprocess
 import sys
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 BASE = "feat-cmux-next"
 TIMEOUT = 15  # seconds for one gh or git call
@@ -42,7 +45,7 @@ CREATE = re.compile(r"\bgh\s+pr\s+create\b")
 
 def run(*args: str, cwd: str | None = None) -> str | None:
     try:
-        done = subprocess.run(args, capture_output=True, text=True, timeout=TIMEOUT, cwd=cwd)
+        done = run_bounded(list(args), capture_output=True, text=True, timeout=TIMEOUT, cwd=cwd)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return done.stdout if done.returncode == 0 else None
@@ -91,7 +94,7 @@ def duplicates(mine: dict, fixes: list[dict]) -> list[dict]:
             if f["number"] != mine.get("number") and f["branch"] != mine.get("branch") and same_break(mine, f)]
 
 
-def parse_create(command: str, cwd: str) -> dict | None:
+def parse_create(command: str, cwd: str, *, skip_git_if_non_fix: bool = False) -> dict | None:
     """Title, body, branch, repo and changed files of a `gh pr create` command, or None."""
     found = CREATE.search(command)
     if not found:
@@ -134,13 +137,27 @@ def parse_create(command: str, cwd: str) -> dict | None:
             break
     if base != BASE:
         return None
+    text = f"{title}\n{body}"
+    if skip_git_if_non_fix and (not is_fix(text) or OVERRIDE.search(text)):
+        return None
+    branch_from_flag = head.split(":")[-1]
+    tasks: dict[str, tuple[str, ...]] = {"diff": ("git", "diff", "--name-only", f"origin/{BASE}...HEAD")}
     if not repo:
-        url = run("git", "remote", "get-url", "origin", cwd=cwd) or ""
+        tasks["remote"] = ("git", "remote", "get-url", "origin")
+    if not branch_from_flag:
+        tasks["branch"] = ("git", "rev-parse", "--abbrev-ref", "HEAD")
+    if len(tasks) > 1:
+        with ThreadPoolExecutor(max_workers=len(tasks)) as pool:
+            futures = {k: pool.submit(run, *cmd, cwd=cwd) for k, cmd in tasks.items()}
+            results = {k: fut.result() for k, fut in futures.items()}
+    else:
+        results = {k: run(*cmd, cwd=cwd) for k, cmd in tasks.items()}
+    if not repo:
+        url = results.get("remote") or ""
         m = re.search(r"github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?\s*$", url)
         repo = m.group(1) if m else ""
-    branch = head.split(":")[-1] or (run("git", "rev-parse", "--abbrev-ref", "HEAD", cwd=cwd) or "").strip()
-    diff = run("git", "diff", "--name-only", f"origin/{BASE}...HEAD", cwd=cwd) or ""
-    text = f"{title}\n{body}"
+    branch = branch_from_flag or (results.get("branch") or "").strip()
+    diff = results.get("diff") or ""
     return {"repo": repo, "branch": branch, "text": text, "refs": refs(text),
             "files": [line for line in diff.splitlines() if line]}
 
@@ -156,7 +173,7 @@ def claude_hook(payload: dict, fixes_of=open_fixes) -> dict | None:
     if payload.get("tool_name") not in (None, "Bash"):
         return None
     command = (payload.get("tool_input") or {}).get("command") or ""
-    mine = parse_create(command, payload.get("cwd") or ".")
+    mine = parse_create(command, payload.get("cwd") or ".", skip_git_if_non_fix=True)
     if not mine or not mine["repo"] or not is_fix(mine["text"]) or OVERRIDE.search(mine["text"]):
         return None
     fixes = fixes_of(mine["repo"])

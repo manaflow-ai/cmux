@@ -208,20 +208,27 @@ function withProfileRows(
 /// Last, a new profile for `url`: named `query` if unused, else the host's default name.
 export function profileRows(query: string, url: string, profiles: readonly OmnibarProfile[]): ScreenRow[] {
   const needle = query.trim();
-  const matched = profiles
-    .map((profile, index) => ({ profile, index, score: needle ? profileScore(needle, profile.name) : 1 }))
-    .filter((entry) => entry.score > 0)
-    .sort((a, b) => b.score - a.score || a.index - b.index)
-    .map(({ profile }): ScreenRow => ({
-      type: "profile",
-      url,
-      id: profile.id,
-      name: profile.name,
-      ...(profile.color ? { color: profile.color } : {}),
-    }));
   const folded = needle.toLocaleLowerCase();
-  const taken = profiles.some((profile) => profile.name.trim().toLocaleLowerCase() === folded);
-  return [...matched, { type: "newProfile", url, ...(needle && !taken ? { name: needle } : {}) }];
+  let taken = false;
+  const scored: { profile: OmnibarProfile; index: number; score: number }[] = [];
+  for (let i = 0; i < profiles.length; i += 1) {
+    const profile = profiles[i]!;
+    if (!taken && profile.name.trim().toLocaleLowerCase() === folded) taken = true;
+    const score = needle ? profileScore(needle, profile.name) : 1;
+    if (score > 0) scored.push({ profile, index: i, score });
+  }
+  scored.sort((a, b) => b.score - a.score || a.index - b.index);
+  const out: ScreenRow[] = [];
+  for (let i = 0; i < scored.length; i += 1) {
+    const profile = scored[i]!.profile;
+    out.push(
+      profile.color
+        ? { type: "profile", url, id: profile.id, name: profile.name, color: profile.color }
+        : { type: "profile", url, id: profile.id, name: profile.name },
+    );
+  }
+  out.push(needle && !taken ? { type: "newProfile", url, name: needle } : { type: "newProfile", url });
+  return out;
 }
 
 /// How well `needle` names profile `name`: 3 prefix, 2 word start, 1 inside a word, 0.5 letters in
@@ -389,7 +396,8 @@ function typedRows(
 
 /// Up to `room` rows from `sections`, one per section in turn, listed section by section.
 function share(sections: readonly (readonly ScreenRow[])[], room: number): ScreenRow[] {
-  const counts = sections.map(() => 0);
+  const counts: number[] = [];
+  for (let i = 0; i < sections.length; i += 1) counts.push(0);
   for (let taken = 0, more = true; more && taken < room;) {
     more = false;
     for (let index = 0; index < sections.length && taken < room; index += 1) {
@@ -1046,10 +1054,16 @@ function ranked(rows: ScreenRow[], uses?: Record<string, number>): ScreenRow[] {
         : row.type === "workspace"
           ? (uses[`workspace:${row.id}`] ?? 0)
           : 0;
-  return rows
-    .map((row, index) => ({ row, index, used: used(row) }))
-    .sort((a, b) => rank(a.row) - rank(b.row) || b.used - a.used || a.index - b.index)
-    .map((entry) => entry.row);
+  if (rows.length <= 1) return rows.slice();
+  const decorated: { row: ScreenRow; index: number; used: number }[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    decorated.push({ row, index: i, used: used(row) });
+  }
+  decorated.sort((a, b) => rank(a.row) - rank(b.row) || b.used - a.used || a.index - b.index);
+  const out: ScreenRow[] = [];
+  for (let i = 0; i < decorated.length; i += 1) out.push(decorated[i]!.row);
+  return out;
 }
 
 /// A browser tab by its page (clean title, host); another tab by its workspace and detail.
@@ -1239,12 +1253,17 @@ export function needsYouCards(
 ): ChatCard[] {
   // One pass keeps waiting chats (sessionCard's state, without building a card); only those are
   // sorted and carded (greptile on #22119).
-  const waiting = sessions.filter((raw) => {
+  const waiting: AcpmuxSnapshot["sessions"][number][] = [];
+  for (let i = 0; i < sessions.length; i += 1) {
+    const raw = sessions[i]!;
     const session = normalizedSessionEntry(raw as Parameters<typeof normalizedSessionEntry>[0]);
-    if (session.indicator === "failed") return true;
+    if (session.indicator === "failed") {
+      waiting.push(raw);
+      continue;
+    }
     const mark = sessionMark(session, false);
-    return mark === "input" || mark === "error";
-  });
+    if (mark === "input" || mark === "error") waiting.push(raw);
+  }
   return liveChatCards(waiting, now, t, count, false);
 }
 
@@ -1255,7 +1274,10 @@ function liveChatCards(
   count: number,
   fold: boolean,
 ): ChatCard[] {
-  return recentSessions(sessions, count, fold).map((session) => sessionCard(session, now, t));
+  const recent = recentSessions(sessions, count, fold);
+  const out: ChatCard[] = [];
+  for (let i = 0; i < recent.length; i += 1) out.push(sessionCard(recent[i]!, now, t));
+  return out;
 }
 
 function sessionCard(session: AcpmuxSessionEntry, now: number, t: Translate): ChatCard {
