@@ -50,16 +50,35 @@ queued entries older than OWNED_QUEUED_MAX_AGE are ghosts, not load.
 
 from __future__ import annotations
 
+import concurrent.futures
 import datetime as dt
 import json
 import math
 import re
 import statistics
 import sys
+import threading
 import urllib.parse
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, Callable
+
+_CONTROLLER_POOL = None
+_CONTROLLER_POOL_LOCK = threading.Lock()
+
+
+def _controller_pool():
+    global _CONTROLLER_POOL
+    if _CONTROLLER_POOL is None:
+        with _CONTROLLER_POOL_LOCK:
+            if _CONTROLLER_POOL is None:
+                ci_dir = str(Path(__file__).resolve().parent)
+                if ci_dir not in sys.path:
+                    sys.path.insert(0, ci_dir)
+                import deadline_http  # noqa: PLC0415
+
+                _CONTROLLER_POOL = deadline_http.ConnectionPool(max_per_host=4)
+    return _CONTROLLER_POOL
 
 UTC = dt.timezone.utc
 TARGET_SECONDS = 300
@@ -409,41 +428,48 @@ def read_feeds(controller: str, repo: str, now: dt.datetime, *,
                ) -> tuple[dict[str, Any] | None, list[dict[str, Any]] | None]:
     """(actions feed, timing records) from the controller; None for one that could not be read."""
     if request is None:
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
-        import deadline_http  # noqa: PLC0415
-
-        request = deadline_http.request
+        pool = _controller_pool()
+        request = lambda url, timeout: pool.request(url, timeout)
     base = controller.rstrip("/")
     query = urllib.parse.urlencode({"repo": repo})
-    feed: dict[str, Any] | None = None
-    try:
-        status, body, _ = request(f"{base}/v1/github/actions?{query}", 60)
-        parsed = json.loads(body) if status == 200 else None
-        feed = parsed if isinstance(parsed, dict) else None
-    except Exception as error:  # noqa: BLE001 - no feed is no verdict
-        print(f"::warning title=Expected-wait admission::could not read the actions feed ({error})")
-    records: list[dict[str, Any]] | None = []
-    seen: set[tuple[Any, Any]] = set()
-    cursor = int((now - RECORD_WINDOW).timestamp())
-    try:
-        for _ in range(MAX_RECORD_PAGES):
-            page_query = urllib.parse.urlencode({"repo": repo, "since": cursor, "limit": 20000})
-            status, body, _ = request(f"{base}/v1/github/timing/records?{page_query}", 60)
-            if status != 200:
-                raise ValueError(f"timing feed answered {status}")
-            page = json.loads(body)
-            batch = [item for item in page.get("records") or () if isinstance(item, dict)]
-            # A page starts at the last one's final second, so the records of that second come twice.
-            records += [item for item in batch if (key := (item.get("id"), item.get("attempt"))) not in seen
-                        and not seen.add(key)]
-            last = parse_time(batch[-1].get("at")) if batch else None
-            if not page.get("more") or last is None:
-                break
-            cursor = max(cursor + 1, int(last.timestamp()))
-    except Exception as error:  # noqa: BLE001 - no run times is no verdict
-        print(f"::warning title=Expected-wait admission::could not read the timing feed ({error})")
-        records = None
-    return feed, records
+
+    def _read_actions() -> dict[str, Any] | None:
+        try:
+            status, body, _ = request(f"{base}/v1/github/actions?{query}", 60)
+            parsed = json.loads(body) if status == 200 else None
+            return parsed if isinstance(parsed, dict) else None
+        except Exception as error:  # noqa: BLE001 - no feed is no verdict
+            print(f"::warning title=Expected-wait admission::could not read the actions feed ({error})")
+            return None
+
+    def _read_timing() -> list[dict[str, Any]] | None:
+        found: list[dict[str, Any]] = []
+        seen: set[tuple[Any, Any]] = set()
+        cursor = int((now - RECORD_WINDOW).timestamp())
+        try:
+            for _ in range(MAX_RECORD_PAGES):
+                page_query = urllib.parse.urlencode({"repo": repo, "since": cursor, "limit": 20000})
+                status, body, _ = request(f"{base}/v1/github/timing/records?{page_query}", 60)
+                if status != 200:
+                    raise ValueError(f"timing feed answered {status}")
+                page = json.loads(body)
+                batch = [item for item in page.get("records") or () if isinstance(item, dict)]
+                # A page starts at the last one's final second, so the records of that second come twice.
+                found += [item for item in batch if (key := (item.get("id"), item.get("attempt"))) not in seen
+                          and not seen.add(key)]
+                last = parse_time(batch[-1].get("at")) if batch else None
+                if not page.get("more") or last is None:
+                    break
+                cursor = max(cursor + 1, int(last.timestamp()))
+        except Exception as error:  # noqa: BLE001 - no run times is no verdict
+            print(f"::warning title=Expected-wait admission::could not read the timing feed ({error})")
+            return None
+        return found
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+        actions_fut = executor.submit(_read_actions)
+        timing_fut = executor.submit(_read_timing)
+        return actions_fut.result(), timing_fut.result()
 
 
 def read_runners(token: str, repo: str, *, github: Callable[[str, str], Any] | None = None
@@ -530,12 +556,20 @@ def admission(env: Mapping[str, str], now: dt.datetime, *,
     repo = (env.get("GH_REPO") or env.get("GITHUB_REPOSITORY") or "").strip()
     if not controller or not repo:
         return {}
-    feed, records = read_feeds(controller, repo, now, request=request)
+    runners_token = (env.get("RUNNER_ADMISSION_RUNNERS_TOKEN") or "").strip()
+    if runners_token and "/" in repo:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+            feeds_fut = executor.submit(read_feeds, controller, repo, now, request=request)
+            runners_fut = executor.submit(read_runners, runners_token, repo, github=github)
+            feed, records = feeds_fut.result()
+            runners = runners_fut.result()
+    else:
+        feed, records = read_feeds(controller, repo, now, request=request)
+        runners = None
     for name, entry in workflow_budget(records, now, budgets(env.get(BUDGET_VAR))).items():
         print(f"::notice title=Workflow hour budget (observe-only)::{name}: {entry['min']:.0f} of "
               f"{entry['budget']:.0f} runner-min in the hour from {entry['hour']}"
               + (f"; over: a hold would queue {entry['would_hold_min']:.0f}" if entry["over"] else ""))
-    runners = read_runners((env.get("RUNNER_ADMISSION_RUNNERS_TOKEN") or "").strip(), repo, github=github)
     found = verdicts(feed, records, now=now, slots_raw=env.get("CI_OWNED_POOL_SLOTS"), previous=previous,
                      runners=runners)
     return record(found, now, previous=previous)

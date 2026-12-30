@@ -12,11 +12,12 @@
 //! Every name is a content id, so every object is write-once and cacheable for good; what is
 //! current is said only by the signed pointer that names the manifest and the pack.
 
+use crate::id::IdHashMap;
 use crate::manifest::{Manifest, read_tree};
 use crate::pack::{Index, Writer};
 use crate::store::{self, write_atomic};
 use crate::{Id, Result, patch};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// What [`publish`] wrote.
@@ -62,7 +63,7 @@ pub fn publish(tree: &Path, out: &Path) -> Result<Published> {
 /// each changed file against the file it pairs with in each base, and their list.
 pub fn publish_with_bases(tree: &Path, bases: &[&Path], out: &Path) -> Result<Published> {
     let read = read_tree(tree)?;
-    let mut files: HashMap<Id, Vec<u8>> = HashMap::new();
+    let mut files: IdHashMap<Vec<u8>> = IdHashMap::default();
     let manifest = Manifest::build(&read, |id, bytes| {
         if let std::collections::hash_map::Entry::Vacant(e) = files.entry(id) {
             e.insert(store::encode(bytes, store::LEVEL)?);
@@ -115,7 +116,7 @@ pub fn parse_index(bytes: &[u8], pack: &Id) -> Result<Index> {
         if e.offset != end {
             return Err(format!("pack {pack}'s index has a hole or overlap at {}", e.offset).into());
         }
-        end += u64::from(e.len);
+        end = end.saturating_add(u64::from(e.len));
     }
     Ok(index)
 }

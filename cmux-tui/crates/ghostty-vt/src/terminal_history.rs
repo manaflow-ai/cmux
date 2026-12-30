@@ -98,13 +98,13 @@ impl HistorySnapshot {
         let mut bytes = 0usize;
         let mut oldest_first_row = None;
         for page in all.into_iter().filter(|page| page.first_row < self.before_row) {
-            if !pages.is_empty() && bytes + page.record.len() > max_bytes {
+            if !pages.is_empty() && bytes.saturating_add(page.record.len()) > max_bytes {
                 break;
             }
-            bytes += page.record.len();
+            bytes = bytes.saturating_add(page.record.len());
             oldest_first_row = Some(page.first_row);
             pages.push(HistoryPage {
-                marker: self.evicted_rows + page.first_row,
+                marker: self.evicted_rows.saturating_add(page.first_row),
                 rows: page.rows,
                 record: page.record,
             });
@@ -142,7 +142,7 @@ impl Terminal {
                 value: sys::GhosttyPointValue {
                     coordinate: sys::GhosttyPointCoordinate {
                         x: 0,
-                        y: u32::try_from(rows - 1).unwrap_or(u32::MAX),
+                        y: u32::try_from(rows.saturating_sub(1)).unwrap_or(u32::MAX),
                     },
                 },
             };
@@ -179,8 +179,14 @@ impl Terminal {
                         )
                     })
                     .is_ok();
-                match located.then(|| (rows_before - 1).checked_sub(u64::from(y.y))).flatten() {
-                    Some(evicted) => self.history_markers.evicted_rows += evicted,
+                match located
+                    .then(|| rows_before.saturating_sub(1).checked_sub(u64::from(y.y)))
+                    .flatten()
+                {
+                    Some(evicted) => {
+                        self.history_markers.evicted_rows =
+                            self.history_markers.evicted_rows.saturating_add(evicted);
+                    }
                     None => self.history_markers.new_epoch(),
                 }
             }
@@ -212,7 +218,7 @@ impl Terminal {
 
     /// Marker of primary screen row `screen_row` (0 = oldest retained row).
     pub fn history_marker(&self, screen_row: u64) -> u64 {
-        self.history_markers.evicted_rows + screen_row
+        self.history_markers.evicted_rows.saturating_add(screen_row)
     }
 
     /// Screen row of a marker in the current epoch.
@@ -284,7 +290,7 @@ impl Terminal {
         if start >= total || (end, to.1) < (start, from.1) {
             return Err(MarkerError::Invalid);
         }
-        let end = end.min(total - 1);
+        let end = end.min(total.saturating_sub(1));
         let tag = sys::GHOSTTY_POINT_TAG_SCREEN;
         let selection = sys::GhosttySelection {
             start: self.grid_ref(tag, from.1, start).ok_or(MarkerError::Invalid)?,

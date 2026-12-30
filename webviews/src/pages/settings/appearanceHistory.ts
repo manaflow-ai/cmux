@@ -208,7 +208,11 @@ export class AppearanceHistory {
   private emit(): void {
     this.version += 1;
     if (this.listeners.size === 0) return;
-    this.listenersSnapshot ??= Array.from(this.listeners);
+    if (this.listeners.size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    if (this.listenersSnapshot === null) this.listenersSnapshot = Array.from(this.listeners);
     const snapshot = this.listenersSnapshot;
     for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
   }

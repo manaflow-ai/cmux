@@ -102,24 +102,26 @@ export function changesStatus(answer: PullRequestAnswer | undefined): SessionInf
       kindCount += 1;
     }
   }
-  return {
-    ...(pr.title ? { title: pr.title } : {}),
-    ...(pr.state ? { state: pr.state } : {}),
-    ...(pr.mergeable ? { mergeable: pr.mergeable } : {}),
-    ...(typeof pr.additions === "number" && typeof pr.deletions === "number"
-      ? { additions: pr.additions, deletions: pr.deletions }
-      : {}),
-    // One kind is the totals again: the hover only helps with two or more.
-    ...(kindCount > 1 ? { breakdown } : {}),
-    ...(typeof pr.comments === "number" ? { comments: pr.comments } : {}),
-    checks: pr.checks.state,
-    ...(failing > 0 ? { failing } : {}),
+  const out: SessionInfoPullRequestStatus = { checks: pr.checks.state };
+  if (pr.title) out.title = pr.title;
+  if (pr.state) out.state = pr.state;
+  if (pr.mergeable) out.mergeable = pr.mergeable;
+  if (typeof pr.additions === "number" && typeof pr.deletions === "number") {
+    out.additions = pr.additions;
+    out.deletions = pr.deletions;
+  }
+  // One kind is the totals again: the hover only helps with two or more.
+  if (kindCount > 1) out.breakdown = breakdown;
+  if (typeof pr.comments === "number") out.comments = pr.comments;
+  if (failing > 0) {
+    out.failing = failing;
     // The host's count of those that fail at the base branch's tip too (dimmed on the row).
-    ...(failing > 0 && (pr.checks.failingOnBase ?? 0) > 0 ? { failingOnBase: pr.checks.failingOnBase } : {}),
-    // What the answer says was true when its read began (the host's `readFrom`): a row the chat
-    // closed reopens only for a read that began after the close, however long its batch took.
-    ...(pr.state && typeof answer.readFrom === "number" ? { since: answer.readFrom * 1_000 } : {}),
-  };
+    if ((pr.checks.failingOnBase ?? 0) > 0) out.failingOnBase = pr.checks.failingOnBase;
+  }
+  // What the answer says was true when its read began (the host's `readFrom`): a row the chat
+  // closed reopens only for a read that began after the close, however long its batch took.
+  if (pr.state && typeof answer.readFrom === "number") out.since = answer.readFrom * 1_000;
+  return out;
 }
 
 export type ChangesStatuses = {
@@ -143,8 +145,19 @@ export function stableUrls(
 ): readonly string[] {
   const list = pullRequests ?? [];
   if (!list.length) return NO_URLS;
-  if (held && held.length === list.length && list.every((pr, index) => pr.url === held[index])) return held;
-  return list.map((pr) => pr.url);
+  if (held && held.length === list.length) {
+    let same = true;
+    for (let i = 0; i < list.length; i += 1) {
+      if (list[i]!.url !== held[i]) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return held;
+  }
+  const out: string[] = [];
+  for (let i = 0; i < list.length; i += 1) out.push(list[i]!.url);
+  return out;
 }
 
 class UrlsHolder {
@@ -178,9 +191,15 @@ function statusesOf(key: string): ChangesStatuses {
   const version = pullRequestsVersion();
   if (key === cache.key && version === cache.version) return cache.value;
   const urls = key.split("\n");
-  const answers = urls.map(pullRequestAnswer);
-  if (key === cache.key && answers.every((answer, index) => answer === cache.answers[index])) {
-    cache = { ...cache, version };
+  const answers: (PullRequestAnswer | undefined)[] = [];
+  let sameAnswers = key === cache.key && urls.length === cache.answers.length;
+  for (let i = 0; i < urls.length; i += 1) {
+    const answer = pullRequestAnswer(urls[i]!);
+    answers.push(answer);
+    if (sameAnswers && answer !== cache.answers[i]) sameAnswers = false;
+  }
+  if (sameAnswers) {
+    cache.version = version;
     return cache.value;
   }
   const statuses: Record<string, SessionInfoPullRequestStatus> = {};

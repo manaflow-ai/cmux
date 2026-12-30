@@ -19,15 +19,15 @@ test-support = []
 [dependencies]
 anyhow.workspace = true
 base64.workspace = true
-cmux-conductor-import.workspace = true
-cmux-config.workspace = true
+cmux-conductor-import = { path = "../cmux-conductor-import", default-features = false }
+cmux-config = { path = "../cmux-config", default-features = false }
 cmux-file-lock.workspace = true
 cmux-git.workspace = true
 cmux-json.workspace = true
 cmux-process.workspace = true
 cmux-tag-cache.workspace = true
-cmux-tui-platform.workspace = true
-cmux-tui-util.workspace = true
+cmux-tui-platform = { path = "../cmux-tui-platform", default-features = false }
+cmux-tui-util = { path = "../cmux-tui-util", default-features = false }
 flate2.workspace = true
 getrandom.workspace = true
 libc.workspace = true
@@ -40,7 +40,7 @@ wait-timeout.workspace = true
 zstd.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-cmux-egress.workspace = true
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["http"] }
 cmux-live-sync.workspace = true
 cmux-projection.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
@@ -50,5 +50,5 @@ rustls.workspace = true
 tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
 
 [target.'cfg(unix)'.dev-dependencies]
-cmux-egress = { workspace = true, features = ["capture"] }
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }
 cmux-unix-socket = { workspace = true, features = ["test-support"] }

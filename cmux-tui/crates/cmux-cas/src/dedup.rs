@@ -181,7 +181,7 @@ fn read_into(file: &mut File, hint: u64, buf: &mut Vec<u8>) -> std::io::Result<(
         let Some(tail) = buf.get_mut(len..) else { break };
         match file.read(tail) {
             Ok(0) => break,
-            Ok(n) => len += n,
+            Ok(n) => len = len.saturating_add(n),
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(e),
         }
@@ -206,7 +206,8 @@ fn chunk_file(path: &Path, expected_len: u64, buf: &mut Vec<u8>) -> std::io::Res
             let len = u32::try_from(buf.len()).unwrap_or(u32::MAX);
             return Ok(Cut { chunks: vec![(k, len)], whole: k, first: buf.clone() });
         }
-        let mut out = Vec::with_capacity(buf.len() / cdc::AVG + 1);
+        let mut out =
+            Vec::with_capacity((buf.len() >> cdc::AVG.trailing_zeros()).saturating_add(1));
         let mut rest: &[u8] = buf;
         let mut first = Vec::new();
         while !rest.is_empty() {

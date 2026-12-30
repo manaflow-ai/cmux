@@ -41,7 +41,7 @@ pub enum Seen {
 impl InboxOpsOnce {
     /// The id's first result, if `op` is the op it ran.
     pub fn seen(&mut self, key: &str, op: &str) -> Seen {
-        self.touch += 1;
+        self.touch = self.touch.saturating_add(1);
         let touch = self.touch;
         let Some((at, first, result)) = self.slots.get_mut(key) else { return Seen::New };
         if first != op {
@@ -60,7 +60,7 @@ impl InboxOpsOnce {
 
     /// Keep `result` as the id's first.
     pub fn keep(&mut self, key: String, op: String, result: Value) {
-        self.touch += 1;
+        self.touch = self.touch.saturating_add(1);
         let touch = self.touch;
         self.slots.insert(key.clone(), (touch, op, result));
         self.order.push_back((touch, key));

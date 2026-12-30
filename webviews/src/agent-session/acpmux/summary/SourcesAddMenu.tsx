@@ -37,6 +37,9 @@ const REFUSALS: Record<string, StringKey> = {
 /// What a row says after its last change: when it applies, or why it was refused.
 type Note = { kind: "afterTurn" | "nextStart" } | { kind: "error"; text: StringKey };
 
+const EMPTY_PENDING: ReadonlyMap<string, boolean> = new Map();
+const EMPTY_NOTES: ReadonlyMap<string, Note> = new Map();
+
 export type ChatToolsControl = {
   rows: readonly ChatTool[];
   /// `_acpmux/set_tools` for the chat; resolves with when the change applies.
@@ -52,8 +55,8 @@ export function SourcesAddMenu({ attach, tools }: { attach?: () => void; tools: 
   const t = useT();
   const [query, setQuery] = useState("");
   // A toggle waiting for acpmux, shown as it will be; then its note.
-  const [pending, setPending] = useState<ReadonlyMap<string, boolean>>(new Map());
-  const [notes, setNotes] = useState<ReadonlyMap<string, Note>>(new Map());
+  const [pending, setPending] = useState<ReadonlyMap<string, boolean>>(EMPTY_PENDING);
+  const [notes, setNotes] = useState<ReadonlyMap<string, Note>>(EMPTY_NOTES);
   const label = t("summary.sources.add");
   const toggle = (tool: ChatTool, enabled: boolean) => {
     setPending((current) => new Map(current).set(tool.id, enabled));
@@ -85,9 +88,19 @@ export function SourcesAddMenu({ attach, tools }: { attach?: () => void; tools: 
       );
   };
   const needle = query.trim().toLowerCase();
-  const shown = needle
-    ? tools.rows.filter((tool) => `${tool.name} ${tool.source}`.toLowerCase().includes(needle))
-    : tools.rows;
+  const byKind: Partial<Record<ChatToolKind, ChatTool[]>> = {};
+  let shownCount = 0;
+  for (let i = 0; i < tools.rows.length; i += 1) {
+    const tool = tools.rows[i]!;
+    if (needle && !`${tool.name} ${tool.source}`.toLowerCase().includes(needle)) continue;
+    shownCount += 1;
+    let bucket = byKind[tool.kind];
+    if (!bucket) {
+      bucket = [];
+      byKind[tool.kind] = bucket;
+    }
+    bucket.push(tool);
+  }
   const noteText = (note: Note) =>
     note.kind === "error"
       ? t(note.text)
@@ -117,10 +130,10 @@ export function SourcesAddMenu({ attach, tools }: { attach?: () => void; tools: 
           {tools.rows.length > SEARCH_FROM && (
             <MenuSearchField value={query} onChange={setQuery} label={t("summary.tools.search")} />
           )}
-          {shown.length === 0 && <div className="acpmux-tools-empty">{t("summary.tools.noMatch")}</div>}
+          {shownCount === 0 && <div className="acpmux-tools-empty">{t("summary.tools.noMatch")}</div>}
           {TOOL_KINDS.map((kind) => {
-            const rows = shown.filter((tool) => tool.kind === kind);
-            if (rows.length === 0) return null;
+            const rows = byKind[kind];
+            if (!rows || rows.length === 0) return null;
             return (
               <MenuGroup key={kind} label={t(GROUPS[kind])}>
                 {rows.map((tool) => {

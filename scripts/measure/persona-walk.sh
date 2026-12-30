@@ -28,6 +28,13 @@
 # Each task is judged by its effect, not by the keys sent: the command typed writes a marker file, and a task whose
 # marker never appears is a STUCK line (a person would have been stuck there too).
 set -uo pipefail
+_cmux_measure_dmg_cache="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/measure/nightly-dmg-cache.sh"
+if [[ -f "$_cmux_measure_dmg_cache" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$_cmux_measure_dmg_cache"
+else
+  measure_download_nightly_dmg() { curl -fsSL --proto "=https" --retry 3 --retry-all-errors -A "${3:-cmux-measure/1}" -o "$2" "$1"; }
+fi
 cd "$(git rev-parse --show-toplevel)"
 
 mode=probe
@@ -97,7 +104,7 @@ install_nightly() {
   url=$(curl -fsSL "$appcast" | python3 -c 'import re,sys;m=re.findall(r"url=\"([^\"]+\.dmg)\"",sys.stdin.read());print(m[0] if m else "")')
   [ -n "$url" ] || { note "FAIL no dmg in appcast"; return 1; }
   note "dmg $url"
-  curl -fsSL -o "$work/n.dmg" "$url" || { note "FAIL download"; return 1; }
+  measure_download_nightly_dmg "$url" "$work/n.dmg" "cmux-measure/1" "PERSONA" || { note "FAIL download"; return 1; }
   hdiutil attach -nobrowse -readonly -mountpoint "$work/mnt" "$work/n.dmg" >/dev/null || { note "FAIL attach"; return 1; }
   local app; app=$(ls -d "$work"/mnt/*.app | head -1)
   mkdir -p "$work/Applications"; ditto "$app" "$work/Applications/$(basename "$app")"

@@ -12,6 +12,8 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
@@ -105,8 +107,11 @@ class LocalCompareTests(unittest.TestCase):
             root = Path(tmp)
 
             def git(*args):
-                return subprocess.check_output(["git", "-C", str(root), *args],
-                                               stderr=subprocess.DEVNULL).decode().strip()
+                return subprocess.check_output(
+                    ["git", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+                     "-c", "maintenance.auto=false", "-c", "gc.auto=0", "-C", str(root), *args],
+                    stderr=subprocess.DEVNULL,
+                ).decode().strip()
 
             git("init", "-q")
             git("config", "user.name", "fixture")
@@ -144,6 +149,50 @@ class LocalCompareTests(unittest.TestCase):
         self.assertIsNone(gbv.compared_paths({"files": [{"filename": ""}]}))
         self.assertEqual(gbv.compared_paths({"files": []}), [])
 
+    def test_local_compare_rejects_blob_and_reduces_git_subprocesses(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+                     "-c", "maintenance.auto=false", "-c", "gc.auto=0", "-C", str(root), *args],
+                    stderr=subprocess.DEVNULL,
+                ).decode().strip()
+
+            git("init", "-q")
+            git("config", "user.name", "fixture")
+            git("config", "user.email", "fixture@example.invalid")
+            (root / "a.txt").write_text("one\n")
+            git("add", ".")
+            git("commit", "-qm", "c1")
+            ancestor = git("rev-parse", "HEAD")
+            blob = git("rev-parse", "HEAD:a.txt")
+            (root / "a.txt").write_text("two\n")
+            git("commit", "-am", "c2")
+            base = git("rev-parse", "HEAD")
+
+            self.assertIsNone(gbv.local_compare(root, blob, base))
+
+            real_run = subprocess.run
+            calls: list[list[str]] = []
+
+            def counting_run(cmd, *args, **kwargs):
+                calls.append(list(cmd))
+                return real_run(cmd, *args, **kwargs)
+
+            with mock.patch.object(gbv.subprocess, "run", side_effect=counting_run):
+                ahead = gbv.local_compare(root, ancestor, base)
+            self.assertEqual(ahead, {"status": "ahead", "ahead_by": 1, "behind_by": 0,
+                                     "files": [{"filename": "a.txt"}]})
+            self.assertLessEqual(len(calls), 4)
+
+            calls.clear()
+            with mock.patch.object(gbv.subprocess, "run", side_effect=counting_run):
+                diverged = gbv.local_compare(root, base, ancestor)
+            self.assertEqual(diverged, {"status": "diverged"})
+            self.assertLessEqual(len(calls), 2)
+
 
 class DownloadTests(unittest.TestCase):
     def test_reads_results_and_failures(self) -> None:
@@ -157,6 +206,54 @@ class DownloadTests(unittest.TestCase):
     def test_no_artifact(self) -> None:
         run = {"id": 7, "head_sha": BASE}
         self.assertIsNone(gbv.download_results(REPO, run, "t", get=fake_get([], {}, {}), fetch=lambda *_: b""))
+
+    def test_request_uses_keepalive_pool_and_strips_auth_on_redirect(self) -> None:
+        import http.server
+        import threading
+
+        blob_auths: list[str | None] = []
+
+        class BlobHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                blob_auths.append(self.headers.get("Authorization"))
+                body = b"PK-zip-payload"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args):
+                pass
+
+        blob_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), BlobHandler)
+        blob_thread = threading.Thread(target=blob_srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        blob_thread.start()
+        self.addCleanup(lambda: (blob_srv.shutdown(), blob_srv.server_close()))
+        blob_url = f"http://127.0.0.1:{blob_srv.server_address[1]}/signed"
+
+        api_auths: list[str | None] = []
+
+        class ApiHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                api_auths.append(self.headers.get("Authorization"))
+                self.send_response(302)
+                self.send_header("Location", blob_url)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *_args):
+                pass
+
+        api_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), ApiHandler)
+        api_thread = threading.Thread(target=api_srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        api_thread.start()
+        self.addCleanup(lambda: (api_srv.shutdown(), api_srv.server_close()))
+        api_url = f"http://127.0.0.1:{api_srv.server_address[1]}/repos/o/r/actions/artifacts/1/zip"
+
+        got = gbv._request(api_url, "secret-token")
+        self.assertEqual(got, b"PK-zip-payload")
+        self.assertEqual(api_auths, ["Bearer secret-token"])
+        self.assertEqual(blob_auths, [None])
 
 
 class ReuseTests(unittest.TestCase):

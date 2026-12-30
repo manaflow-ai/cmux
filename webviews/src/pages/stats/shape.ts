@@ -262,7 +262,7 @@ export function usageGroups(counts: Record<string, Record<string, number>>, limi
         const last = top[maxRows - 1]!;
         if (count < last.count) continue;
         if (count === last.count) {
-          collator ??= intl.Collator();
+          if (!collator) collator = intl.Collator();
           if (collator.compare(key, last.key) >= 0) continue;
         }
       }
@@ -271,7 +271,7 @@ export function usageGroups(counts: Record<string, Record<string, number>>, limi
         const prev = top[at - 1]!;
         if (count < prev.count) break;
         if (count === prev.count) {
-          collator ??= intl.Collator();
+          if (!collator) collator = intl.Collator();
           if (collator.compare(key, prev.key) >= 0) break;
         }
         top[at] = prev;

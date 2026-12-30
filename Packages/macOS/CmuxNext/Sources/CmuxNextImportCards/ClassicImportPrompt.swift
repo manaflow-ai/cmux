@@ -1,6 +1,5 @@
-public import AppKit
 public import CmuxNextCompat
-public import CmuxNextDesign
+public import CmuxNextDesignTokens
 import CmuxNextImportSuggestions
 import Foundation
 
@@ -20,7 +19,7 @@ extension ClassicImportPreview {
             title: counts.map { ClassicImportPreviewStrings.countTitle($0.workspaces) } ?? ClassicImportPreviewStrings.consentTitle,
             lines: promptLines(),
             buttons: [
-                .cancel(ClassicImportPreviewStrings.notNow),
+                CmuxDialogButton(id: "cancel", title: ClassicImportPreviewStrings.notNow, role: .cancel),
                 CmuxDialogButton(id: Self.importButton, title: ClassicImportPreviewStrings.importButton, role: .default),
             ],
             leadsWithIcon: false,
@@ -39,14 +38,13 @@ extension ClassicImportPreview {
     }
 }
 
-extension CmuxToastCenter {
-    /// The classic import's toast; `importAgain` adds Import… (after the launch's Not Now: one short line and a
+extension ClassicImportPreview {
+    /// The classic import's toast; `withAction` adds Import… (after the launch's Not Now: one short line and a
     /// button, never two sentences beside Don't Show Again; Leo 2026-11-15: "the styling for that + this is just
     /// kinda awkward"), which runs it.
-    @MainActor public func showClassicImport(_ message: String, in window: NSWindow, importAgain: (() -> Void)? = nil) {
-        let action = importAgain.map { _ in CmuxToast.Action(title: ClassicImportPreviewStrings.importAgain) }
-        let handle = show(CmuxToast(id: "classicImport", message: message, action: action), in: window)
-        if let importAgain { handle.onAction = importAgain }
+    public static func toast(_ message: String, withAction: Bool) -> CmuxToast {
+        let action = withAction ? CmuxToast.Action(title: ClassicImportPreviewStrings.importAgain) : nil
+        return CmuxToast(id: "classicImport", message: message, action: action)
     }
 }
 
@@ -92,20 +90,20 @@ extension CmuxDialogSpec {
                         "SSH workspaces: 0", "Agent chats: 1", "Cloud VM workspaces skipped: 0",
                         "Importing loads saved browser pages, connects to saved SSH hosts, and resumes saved agent chats.",
                         "Interrupted workspaces to replace (their terminals will end): 0"],
-                buttons: [.cancel(), importButton], identifier: identifier),
+                buttons: [CmuxDialogButton(id: "cancel", title: "Cancel", role: .cancel), importButton], identifier: identifier),
             // Variant: the headline number in the title, the rest one line under it.
             "classicImportCountTitle": CmuxDialogSpec(
                 title: "Import 8 workspaces from classic cmux?",
                 lines: ["With 2 browser tabs and 1 agent chat, as cmux saved them today at 1:47 PM.",
                         "Pages load and the agent chat resumes where it left off.",
                         "You can import them later from Settings › Import."],
-                buttons: [.cancel("Not Now"), importButton], identifier: identifier),
+                buttons: [CmuxDialogButton(id: "cancel", title: "Not Now", role: .cancel), importButton], identifier: identifier),
             // Variant: a short list of what comes over, nonzero rows only.
             "classicImportList": CmuxDialogSpec(
                 title: "Import from classic cmux?",
                 lines: ["cmux saved these today at 1:47 PM:", "•  8 workspaces", "•  2 browser tabs", "•  1 agent chat",
                         "They open exactly as saved: pages load and the agent chat resumes."],
-                buttons: [.cancel("Not Now"), importButton], identifier: identifier),
+                buttons: [CmuxDialogButton(id: "cancel", title: "Not Now", role: .cancel), importButton], identifier: identifier),
         ]
     }
 

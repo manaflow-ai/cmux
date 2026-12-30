@@ -706,11 +706,11 @@ pub fn percentiles(samples: &[f64]) -> (f64, f64) {
     }
     let mut sorted = samples.to_vec();
     sorted.sort_by(f64::total_cmp);
-    let rank = |q: f64| {
-        let nth = ((q * sorted.len() as f64).ceil() as usize).clamp(1, sorted.len());
+    let rank = |percent: usize| {
+        let nth = sorted.len().saturating_mul(percent).div_ceil(100).clamp(1, sorted.len());
         sorted.get(nth.saturating_sub(1)).copied().unwrap_or_default()
     };
-    (rank(0.50), rank(0.95))
+    (rank(50), rank(95))
 }
 
 /// `live-auto {op:"status"}`: the watched checkouts, what runs for each,
@@ -742,7 +742,10 @@ pub fn status() -> Value {
         "trees": trees,
         "pending": pending,
         "recent": lock(&router.recent).iter().cloned().collect::<Vec<_>>(),
-        "debounce_ms": {"quiet": QUIET.as_millis() as u64, "max": MAX_BURST.as_millis() as u64},
+        "debounce_ms": {
+            "quiet": u64::try_from(QUIET.as_millis()).unwrap_or(u64::MAX),
+            "max": u64::try_from(MAX_BURST.as_millis()).unwrap_or(u64::MAX),
+        },
     })
 }
 
