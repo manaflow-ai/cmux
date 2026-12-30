@@ -1332,8 +1332,26 @@ def _write_verified_stat(blob: Path, checksum: str) -> None:
         pass
 
 
-def stored_artifact(url: str, checksum: str, store: Path, download=curl_download) -> Path:
-    """The store's file for `checksum`, downloaded from `url` when missing; ValueError on a mismatch."""
+def _load_prism_cache():
+    script_dir = str(Path(__file__).resolve().parent)
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    try:
+        import swiftpm_binary_artifacts_prism_cache  # noqa: E402
+        return swiftpm_binary_artifacts_prism_cache
+    except Exception:
+        return None
+
+
+def stored_artifact(
+    url: str,
+    checksum: str,
+    store: Path,
+    download=curl_download,
+    *,
+    use_prism: bool | None = None,
+) -> Path:
+    """The store's file for `checksum`, restored from Prism CAS or downloaded from `url` when missing; ValueError on a mismatch."""
     blob = store / "sha256" / f"{checksum}.zip"
     if blob.is_file():
         verified_st = _blob_matches_verified_stat(blob, checksum)
@@ -1355,6 +1373,27 @@ def stored_artifact(url: str, checksum: str, store: Path, download=curl_download
             _verified_stat_path(blob).unlink(missing_ok=True)
         blob.unlink()
     blob.parent.mkdir(parents=True, exist_ok=True)
+
+    prism_enabled = (download is curl_download) if use_prism is None else bool(use_prism)
+    prism = _load_prism_cache() if prism_enabled else None
+    if prism is not None and not prism.is_cache_disabled():
+        try:
+            restored = prism.restore_artifact(
+                checksum=checksum,
+                dest_blob=blob,
+                swiftpm_store=store,
+            )
+            if restored.get("hit") and blob.is_file():
+                _write_verified_stat(blob, checksum)
+                cutoff_note = ", early_cutoff=true" if restored.get("early_cutoff") else ""
+                say(
+                    f"restored {checksum[:12]} from Prism CAS "
+                    f"({restored['source']}{cutoff_note}, {restored.get('elapsed_ms', 0.0):.1f}ms)"
+                )
+                return blob
+        except Exception:
+            pass
+
     partial = blob.with_name(f".{checksum}.{os.getpid()}.partial")
     try:
         download(url, partial)
@@ -1365,6 +1404,13 @@ def stored_artifact(url: str, checksum: str, store: Path, download=curl_download
         _write_verified_stat(blob, checksum)
     finally:
         partial.unlink(missing_ok=True)
+    if prism is not None and not prism.is_cache_disabled():
+        with contextlib.suppress(Exception):
+            prism.store_artifact(
+                checksum=checksum,
+                src_blob=blob,
+                swiftpm_store=store,
+            )
     return blob
 
 
@@ -1395,6 +1441,14 @@ def install_built_zip(url: str, blob: Path, checksum: str, cache: Path, store: P
                 partial.replace(stored)
             finally:
                 partial.unlink(missing_ok=True)
+        prism = _load_prism_cache()
+        if prism is not None and not prism.is_cache_disabled():
+            with contextlib.suppress(Exception):
+                prism.store_artifact(
+                    checksum=checksum,
+                    src_blob=stored,
+                    swiftpm_store=store,
+                )
     named = blob.with_name(f"{checksum}.zip")
     if named != blob:
         # A shared toolchain-store entry (read only to this user: the NIGHTLY publisher is not its owner) already
@@ -1575,8 +1629,12 @@ def seed(packages: list[Path], store: Path, cache: Path, swift: str = "swift", d
                 )
 
             worker_download = _batch_download
+        seed_use_prism = download is curl_download
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(SEED_DOWNLOAD_WORKERS, len(items)))) as pool:
-            futures = [pool.submit(stored_artifact, url, checksum, store, worker_download) for url, checksum in items]
+            futures = [
+                pool.submit(stored_artifact, url, checksum, store, worker_download, use_prism=seed_use_prism)
+                for url, checksum in items
+            ]
         report_timing("archive_store", started)
         started = time.monotonic()
         for (url, checksum), future in zip(items, futures):
