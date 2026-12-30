@@ -112,12 +112,12 @@ export function peerStatusFromStatus(status: unknown): Record<string, PeerStatus
   for (const peer of peers) {
     const { name, connected, state, lastSeen, attempts } = (peer ?? {}) as Record<string, unknown>;
     if (typeof name !== "string" || !name) continue;
-    out[name] = {
-      ...(typeof connected === "boolean" ? { connected } : {}),
-      ...(typeof state === "string" && state ? { state } : {}),
-      ...(typeof lastSeen === "number" && Number.isFinite(lastSeen) && lastSeen > 0 ? { lastSeen } : {}),
-      ...(typeof attempts === "number" && Number.isFinite(attempts) ? { attempts } : {}),
-    };
+    const status: PeerStatus = {};
+    if (typeof connected === "boolean") status.connected = connected;
+    if (typeof state === "string" && state) status.state = state;
+    if (typeof lastSeen === "number" && Number.isFinite(lastSeen) && lastSeen > 0) status.lastSeen = lastSeen;
+    if (typeof attempts === "number" && Number.isFinite(attempts)) status.attempts = attempts;
+    out[name] = status;
   }
   return out;
 }

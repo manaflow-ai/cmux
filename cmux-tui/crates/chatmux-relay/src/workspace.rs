@@ -126,11 +126,7 @@ impl Refusal {
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(64);
-    for byte in digest {
-        out.push_str(&format!("{byte:02x}"));
-    }
-    out
+    crate::perf_util::hex_encode_lower(digest.as_slice())
 }
 
 fn home_dir() -> PathBuf {
@@ -174,9 +170,9 @@ fn relative_path_escapes(raw: &str) -> bool {
                 if depth == 0 {
                     return true;
                 }
-                depth -= 1;
+                depth = depth.saturating_sub(1);
             }
-            _ => depth += 1,
+            _ => depth = depth.saturating_add(1),
         }
     }
     false
@@ -600,7 +596,7 @@ fn open_descriptor_dir(path: &Path, create_missing: bool) -> Result<std::fs::Fil
     use std::os::fd::{AsRawFd as _, FromRawFd as _};
     use std::os::unix::ffi::OsStrExt as _;
 
-    let root = std::ffi::CString::new("/").expect("root has no NUL");
+    let root = c"/";
     let root_fd =
         unsafe { libc::open(root.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC) };
     if root_fd < 0 {
@@ -697,7 +693,7 @@ fn descriptor_parent(
         .anchor
         .try_clone()
         .map_err(|error| Refusal::failed(format!("could not clone descriptor anchor: {error}")))?;
-    for name in &parts[..parts.len() - 1] {
+    for name in parts.get(..parts.len().saturating_sub(1)).unwrap_or_default() {
         let name = std::ffi::CString::new(name.as_bytes())
             .map_err(|_| Refusal::path_forbidden("path contains an embedded NUL byte"))?;
         let mut fd = unsafe {
@@ -1133,7 +1129,8 @@ fn run_read(scope: &Scope, op: &wire::FsReadOp) -> Result<wire::WorkspaceResultB
             // The byte cap cut a multi-byte character; trim to the last
             // whole character instead of downgrading the file to base64.
             let valid = error.valid_up_to();
-            match std::str::from_utf8(&bytes[..valid]) {
+            match bytes.get(..valid).ok_or(()).and_then(|s| std::str::from_utf8(s).map_err(|_| ()))
+            {
                 Ok(text) => (text.to_owned(), wire::FsContentEncoding::Utf8),
                 Err(_) => (base64_encode(&bytes), wire::FsContentEncoding::Base64),
             }
@@ -1324,17 +1321,25 @@ pub(crate) fn run_delete(
     }))
 }
 
+#[inline]
 fn utf16_units(text: &str) -> usize {
+    if text.is_ascii() {
+        return text.len();
+    }
     text.chars().map(char::len_utf16).sum()
 }
 
 /// Truncate to at most `max` UTF-16 code units on a char boundary.
 pub(crate) fn cap_utf16(text: &str, max: usize) -> (&str, usize) {
-    let mut units = 0;
+    if text.is_ascii() {
+        let take = text.len().min(max);
+        return (text.get(..take).unwrap_or(text), take);
+    }
+    let mut units = 0_usize;
     for (byte_index, character) in text.char_indices() {
-        let next = units + character.len_utf16();
+        let next = units.saturating_add(character.len_utf16());
         if next > max {
-            return (&text[..byte_index], units);
+            return (text.get(..byte_index).unwrap_or(text), units);
         }
         units = next;
     }
@@ -1347,6 +1352,7 @@ fn run_search(scope: &Scope, op: &wire::FsSearchOp) -> Result<wire::WorkspaceRes
         None => scope.existing_workdir()?,
     };
     let cap = usize::try_from(clamp_i64(op.max_results, 1, SEARCH_MAX_RESULTS)).unwrap_or(1);
+    let read_cap = usize::try_from(READ_MAX_BYTES).unwrap_or(usize::MAX);
     let query = op.query.as_str();
     let query_units = utf16_units(query);
     let mut matches: Vec<wire::FsSearchMatch> = Vec::new();
@@ -1356,12 +1362,15 @@ fn run_search(scope: &Scope, op: &wire::FsSearchOp) -> Result<wire::WorkspaceRes
             continue;
         }
         let Ok(relative) = entry.path().strip_prefix(&root) else { continue };
-        let Ok(bytes) = read_bytes_no_follow(entry.path(), READ_MAX_BYTES as usize) else {
+        let Ok(bytes) = read_bytes_no_follow(entry.path(), read_cap) else {
             continue;
         };
         // Binary files are skipped (ripgrep's default behavior).
         let Ok(text) = std::str::from_utf8(&bytes) else { continue };
-        let path = slash_path(relative);
+        if !query.is_empty() && !text.contains(query) {
+            continue;
+        }
+        let mut path_cache: Option<String> = None;
         for (index, line) in text.lines().enumerate() {
             if matches.len() >= cap {
                 break 'files;
@@ -1369,23 +1378,28 @@ fn run_search(scope: &Scope, op: &wire::FsSearchOp) -> Result<wire::WorkspaceRes
             if !line.contains(query) {
                 continue;
             }
+            let path = path_cache.get_or_insert_with(|| slash_path(relative));
             let (capped, capped_units) = cap_utf16(line, SEARCH_MAX_TEXT_UNITS);
             let mut spans = Vec::new();
+            let mut prev_byte = 0_usize;
+            let mut prev_units = 0_usize;
             for (byte_index, _) in line.match_indices(query) {
-                let start = utf16_units(&line[..byte_index]);
-                let end = start + query_units;
-                // Spans that truncation pushed past the capped text are
-                // dropped rather than pointing outside `text`.
-                if end <= capped_units {
-                    spans.push(wire::FsSearchSpan {
-                        start: i64::try_from(start).unwrap_or(0),
-                        end: i64::try_from(end).unwrap_or(0),
-                    });
+                if let Some(delta) = line.get(prev_byte..byte_index) {
+                    prev_units = prev_units.saturating_add(utf16_units(delta));
                 }
+                prev_byte = byte_index;
+                let end = prev_units.saturating_add(query_units);
+                if end > capped_units {
+                    break;
+                }
+                spans.push(wire::FsSearchSpan {
+                    start: i64::try_from(prev_units).unwrap_or(0),
+                    end: i64::try_from(end).unwrap_or(0),
+                });
             }
             matches.push(wire::FsSearchMatch {
                 path: path.clone(),
-                line: i64::try_from(index + 1).unwrap_or(i64::MAX),
+                line: i64::try_from(index.saturating_add(1)).unwrap_or(i64::MAX),
                 text: capped.to_owned(),
                 spans,
             });
@@ -1750,7 +1764,8 @@ async fn execute(
     // the timeout an honest response-time diagnostic and preserves operation
     // ordering and permit ownership.
     let started = std::time::Instant::now();
-    let deadline = started + Duration::from_millis(timeout_ms as u64);
+    let deadline =
+        started.checked_add(Duration::from_millis(timeout_ms.unsigned_abs())).unwrap_or(started);
     let outcome = run_op(runtime, request, permit, cancellation, deadline).await;
     if started.elapsed() > Duration::from_millis(timeout_ms.unsigned_abs()) {
         Err(Refusal::new(

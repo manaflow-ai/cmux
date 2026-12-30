@@ -105,6 +105,7 @@ gv_window_view() {
   window=$(gv_wait_window "$name" 60) || { echo "gui-viewer: $name has no window" >&2; touch "$go"; return 1; }
   touch "$go"
   python3 -I - "$pid" "$window" "$seconds" "$snapshot" "$raw" "$EVAL_STATE" <<'EOF'
+from __future__ import annotations
 import hashlib, json, subprocess, sys, time
 pid, window, seconds, snapshot, raw, state = sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4], sys.argv[5], sys.argv[6]
 

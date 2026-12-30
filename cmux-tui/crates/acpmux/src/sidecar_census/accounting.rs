@@ -7,6 +7,7 @@ use super::*;
 mod npm_title;
 #[path = "tool_pack.rs"]
 mod tool_pack;
+pub(super) use tool_pack::display_comm;
 
 /// Whether `who` is server `s` (`runs`), or an `npx` server npm renamed (`npm_title.rs`).
 fn is_server(who: &crate::agent_host::tree::Identity, s: &Sidecar) -> bool {
@@ -138,17 +139,17 @@ pub(super) fn unaccounted<'a>(
                 harness.push(p.pid);
                 harness_programs.extend(who.argv.first().cloned());
             } else if p.ppid == leader
+                && let Some(leader_who) = &leader_identity
+                && tool_pack::relays(who, leader_who, path, runs_file, first_on_path)
+            {
+                // `cmux` invoked via a `bin/<tool>` link (`tool_packs::run_as`): its downloaded
+                // tool-pack child is the harness itself.
+                harness.push(p.pid);
+            } else if p.ppid == leader
                 && let (Some(l), Some(leader_who)) = (&launched, &leader_identity)
                 && relaunches(who, leader_who, l)
             {
                 // The launcher again with interpreter options (gemini-cli's relaunch): the agent.
-                harness.push(p.pid);
-            } else if p.ppid == leader
-                && let Some(leader_who) = &leader_identity
-                && tool_pack::relay(who, leader_who, path)
-            {
-                // A bundled `cmux` tool-pack stub (`cmux-cloud-v2-bridge`) running its cached
-                // tool-pack binary as a child (`cmux_tui_runtime::tool_packs::run_as`).
                 harness.push(p.pid);
             } else if let Some(w) =
                 wrapped.as_ref().filter(|w| p.ppid == leader && relays_for(who, w, path))

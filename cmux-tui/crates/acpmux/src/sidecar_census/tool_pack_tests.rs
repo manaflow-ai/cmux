@@ -1,90 +1,117 @@
-use super::super::{Census, classify};
-use crate::agent_host::tree::{Identity, Under};
 use std::path::PathBuf;
 
+use crate::agent_host::tree::{Identity, Under};
+use crate::sidecar_census::{Census, classify};
+
+const SHA: &str = "8bf9da3dfc15dc68f6e598e2ae8e31a274c07ba3deac0141be0117298a65a252";
+const SHIM_ARGV0: &str =
+    "/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux-cloud-v2-bridge";
+
 fn under(pid: u32, ppid: u32, args: &str) -> Under {
-    Under { pid, ppid, args: args.into() }
+    Under { pid, ppid, args: args.to_owned() }
 }
 
-fn who(exe: &str, argv: &[&str]) -> Identity {
+fn id(exe: &str, argv: &[&str], exec: Option<&str>) -> Identity {
     Identity {
         exe: PathBuf::from(exe),
-        exec: None,
         argv: argv.iter().map(|s| (*s).to_owned()).collect(),
         cwd: None,
+        exec: exec.map(PathBuf::from),
     }
 }
 
 #[test]
-fn tool_pack_relay_child_counts_as_harness() -> Result<(), Box<dyn std::error::Error>> {
-    let root = std::env::temp_dir().join(format!(
-        "acpmux-tool-pack-relay-{}-{}",
-        std::process::id(),
-        uuid::Uuid::new_v4()
-    ));
-    let app_bin = root.join("cmux.app/Contents/Resources/bin");
-    let sha = "20be612c9991a8a4c7c80cfb6bc831e38991d10610a8c9986531a3cd9eae7901";
-    let pack_dir = root.join("cache/cmux-next/tool-packs").join(sha);
-    let other_dir = root.join("elsewhere");
-    std::fs::create_dir_all(&app_bin)?;
-    std::fs::create_dir_all(&pack_dir)?;
-    std::fs::create_dir_all(&other_dir)?;
-    let cmux_bin = app_bin.join("cmux");
-    let bridge_link = app_bin.join("cmux-cloud-v2-bridge");
-    let pack_bridge = pack_dir.join("cmux-cloud-v2-bridge");
-    let rogue_bridge = other_dir.join("cmux-cloud-v2-bridge");
-    std::fs::write(&cmux_bin, "")?;
-    std::os::unix::fs::symlink(&cmux_bin, &bridge_link)?;
-    std::fs::write(&pack_bridge, "")?;
-    std::fs::write(&rogue_bridge, "")?;
+fn idle_cloud_v2_bridge_tool_pack_child_is_clear_including_after_bundle_retirement() {
+    let found = [under(11, 10, SHIM_ARGV0)];
+    let cached_exe =
+        format!("/Users/u/Library/Caches/cmux-next/tool-packs/{SHA}/cmux-cloud-v2-bridge");
 
-    let bridge_arg = bridge_link.to_string_lossy().into_owned();
-    let leader = Identity {
-        exe: cmux_bin,
-        exec: Some(bridge_link),
-        argv: vec![bridge_arg.clone()],
-        cwd: None,
-    };
-    let pack_child = Identity {
-        exe: pack_bridge.clone(),
-        exec: Some(pack_bridge),
-        argv: vec![bridge_arg.clone()],
-        cwd: None,
-    };
-    let rogue_child = Identity {
-        exe: rogue_bridge.clone(),
-        exec: Some(rogue_bridge),
-        argv: vec![bridge_arg],
-        cwd: None,
-    };
-    let extra_work = who("/usr/bin/make", &["/usr/bin/make", "test"]);
-
-    let found = [under(11, 10, "cmux")];
-    let clear = classify(&found, 10, &[], None, |pid| match pid {
-        10 => Some(leader.clone()),
-        11 => Some(pack_child.clone()),
+    // Active bundle: proc_pidpath resolves leader to `.../bin/cmux`.
+    let leader_live = id(
+        "/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux",
+        &[SHIM_ARGV0],
+        Some(SHIM_ARGV0),
+    );
+    let child = id(&cached_exe, &[SHIM_ARGV0], Some(&cached_exe));
+    let census = classify(&found, 10, &[], None, |pid| match pid {
+        10 => Some(leader_live.clone()),
+        11 => Some(child.clone()),
         _ => None,
     });
-    assert!(matches!(clear, Census::Clear), "tool-pack relay child should allow hibernation");
+    assert!(matches!(census, Census::Clear));
 
-    // A non-tool-pack binary spoofing the same argv must still block hibernation.
-    let busy_rogue = classify(&found, 10, &[], None, |pid| match pid {
-        10 => Some(leader.clone()),
-        11 => Some(rogue_child.clone()),
+    // Retired bundle after nightly update: leader exe moved to backup/retired/.../bin/cmux.
+    let leader_retired = id(
+        "/Users/u/.local/state.noindex/nightly-update/backup/retired/cmux NIGHTLY.app.1798480252/Contents/Resources/bin/cmux",
+        &[SHIM_ARGV0],
+        Some(SHIM_ARGV0),
+    );
+    let census = classify(&found, 10, &[], None, |pid| match pid {
+        10 => Some(leader_retired.clone()),
+        11 => Some(child.clone()),
         _ => None,
     });
-    assert!(matches!(busy_rogue, Census::Busy { pid: 11, .. }));
+    assert!(matches!(census, Census::Clear));
 
-    // Unaccounted work spawned under the tool-pack child must still block hibernation.
-    let found_with_work = [under(11, 10, "cmux"), under(12, 11, "make")];
-    let busy_work = classify(&found_with_work, 10, &[], None, |pid| match pid {
-        10 => Some(leader.clone()),
-        11 => Some(pack_child.clone()),
-        12 => Some(extra_work.clone()),
+    // Deleted retired bundle: proc_pidpath failed and tree::exe fell back to procargs2_exec_path.
+    let leader_deleted = id(SHIM_ARGV0, &[SHIM_ARGV0], Some(SHIM_ARGV0));
+    let census = classify(&found, 10, &[], None, |pid| match pid {
+        10 => Some(leader_deleted.clone()),
+        11 => Some(child.clone()),
         _ => None,
     });
-    assert!(matches!(busy_work, Census::Busy { pid: 12, .. }));
+    assert!(matches!(census, Census::Clear));
+}
 
-    let _ = std::fs::remove_dir_all(root);
-    Ok(())
+#[test]
+fn child_running_under_tool_pack_bridge_or_spoofed_exe_still_blocks_hibernation() {
+    let cached_exe =
+        format!("/Users/u/Library/Caches/cmux-next/tool-packs/{SHA}/cmux-cloud-v2-bridge");
+    let leader = id(
+        "/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux",
+        &[SHIM_ARGV0],
+        Some(SHIM_ARGV0),
+    );
+    let child = id(&cached_exe, &[SHIM_ARGV0], Some(&cached_exe));
+
+    // Real work running under the relayed bridge still keeps the harness up.
+    let work = id("/usr/bin/python3", &["/usr/bin/python3", "server.py"], None);
+    let with_work = [under(11, 10, SHIM_ARGV0), under(12, 11, "/usr/bin/python3 server.py")];
+    let census = classify(&with_work, 10, &[], None, |pid| match pid {
+        10 => Some(leader.clone()),
+        11 => Some(child.clone()),
+        12 => Some(work.clone()),
+        _ => None,
+    });
+    assert!(matches!(census, Census::Busy { pid: 12, ref comm } if comm == "python3"));
+
+    // A child with spoofed argv[0] outside tool-packs/<sha256>/<tool> is refused AND reports
+    // the full binary name (`cmux-cloud-v2-bridge`), not `cmux` from splitting `cmux NIGHTLY.app`.
+    let spoofed =
+        id("/tmp/evil/cmux-cloud-v2-bridge", &[SHIM_ARGV0], Some("/tmp/evil/cmux-cloud-v2-bridge"));
+    let one = [under(11, 10, SHIM_ARGV0)];
+    let census = classify(&one, 10, &[], None, |pid| match pid {
+        10 => Some(leader.clone()),
+        11 => Some(spoofed.clone()),
+        _ => None,
+    });
+    assert!(matches!(census, Census::Busy { pid: 11, ref comm } if comm == "cmux-cloud-v2-bridge"));
+
+    // Different args on the tool-pack child do not match.
+    let different_args = id(&cached_exe, &[SHIM_ARGV0, "--other"], Some(&cached_exe));
+    let census = classify(&one, 10, &[], None, |pid| match pid {
+        10 => Some(leader.clone()),
+        11 => Some(different_args.clone()),
+        _ => None,
+    });
+    assert!(matches!(census, Census::Busy { pid: 11, ref comm } if comm == "cmux-cloud-v2-bridge"));
+
+    // A non-cmux leader (e.g. claude) spawning a cached tool-pack binary does not match.
+    let claude = id("/opt/homebrew/bin/claude", &["/opt/homebrew/bin/claude", "-p"], None);
+    let census = classify(&one, 10, &[], None, |pid| match pid {
+        10 => Some(claude.clone()),
+        11 => Some(child.clone()),
+        _ => None,
+    });
+    assert!(matches!(census, Census::Busy { pid: 11, ref comm } if comm == "cmux-cloud-v2-bridge"));
 }

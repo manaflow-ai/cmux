@@ -6,6 +6,25 @@ import { reviewedContinuation, type HandoffReviewInput } from "./review";
 import { formatHandoff, type HandoffStrings } from "./strings";
 import "./styles.css";
 
+function uniqueMemoryLines(memory: string): string[] {
+  const out: string[] = [];
+  if (!memory) return out;
+  const seen = new Set<string>();
+  let start = 0;
+  while (true) {
+    const nl = memory.indexOf("\n", start);
+    const end = nl < 0 ? memory.length : nl;
+    const trimmed = memory.slice(start, end).trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      out.push(trimmed);
+    }
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  return out;
+}
+
 /** Review is the target's first message. Only Start delivers context to the agent. */
 export function HandoffReviewMessage({
   record,
@@ -39,14 +58,7 @@ export function HandoffReviewMessage({
   const input = (): HandoffReviewInput => ({
     capsule,
     checkpoint: { reference: checkpoint, confirmed },
-    approvedMemoryReferences: [
-      ...new Set(
-        memory
-          .split(/\r?\n/)
-          .map((v) => v.trim())
-          .filter(Boolean),
-      ),
-    ],
+    approvedMemoryReferences: uniqueMemoryLines(memory),
     revision: base.current,
   });
   const save = async () => {

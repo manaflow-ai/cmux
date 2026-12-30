@@ -76,7 +76,7 @@ export function Tick({
     <TextRoll
       cellRef={cell}
       // With steady counts the words alone name the label: a count changing rolls only itself.
-      turn={steadyCounts ? text.replace(/\d+/g, "#") : text}
+      turn={steadyCounts ? text.replace(DIGITS_RE, "#") : text}
       name="acpmux-tick"
       className={className}
       attributes={{ "data-slide": slide || undefined }}
@@ -89,10 +89,13 @@ export function Tick({
 /// `text` with each number that differs from the same number in `from` rolling: the old one leaves up
 /// as the new one rises, in one cell sized by tabular figures. The words between never move. `done`
 /// runs on the first roll's end (they share one clock).
+const DIGITS_RE = /\d+/g;
+const DIGITS_CAPTURE_RE = /(\d+)/;
+
 function rolling(from: string, text: string, done: () => void): ReactNode {
-  const before = from.split(/(\d+)/);
+  const before = from.split(DIGITS_CAPTURE_RE);
   let first = true;
-  const parts = text.split(/(\d+)/);
+  const parts = text.split(DIGITS_CAPTURE_RE);
   return parts.map((part, index) => {
     const old = before[index];
     // Words; a "+" that ends them signs the number after (Typography.tsx `Sign`).
