@@ -1787,11 +1787,85 @@ run_compile_tests() {
     local compile_pkgdir="${pkg_words[0]}"
     local compile_scratch="$compile_pkgdir/.build"
     local debug_args=(${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"})
+    local collapse_threshold="${CMUX_COMPILE_TESTS_ALL_THRESHOLD:-8}"
     local log pkg_failed=0 pkg_rows=() target status started refused builds
+    local planned_targets=()
+    if [ "${#pkg_words[@]}" -gt 1 ]; then
+      planned_targets=("${pkg_words[@]:1}")
+    else
+      planned_targets=(--build-tests)
+    fi
+
+    # Fail-open cross-commit prismd L1 AC check (1-RTT POST /v1/ac/has via reuse_package_results.py)
+    # BEFORE GhosttyKit, web bundle builds, submodule init, binary-module guard, and swift build.
+    local ct_prism_state="" ct_prism_hits="" ct_prism_hit_rows=() ct_prism_record_filters=()
+    if [ -f scripts/ci/reuse_package_results.py ] && [ "${CMUX_PRISMD_DISABLE:-0}" != 1 ] && [ "${CMUX_PACKAGE_REUSE_NO_PRISM_CACHE:-0}" != 1 ]; then
+      ct_prism_state="$(mktemp -t swift-compile-tests-prism-state.XXXXXX)"
+      ct_prism_hits="$(mktemp -t swift-compile-tests-prism-hits.XXXXXX)"
+      local ct_prism_filter_args=(--filter "compile-tests:build-tests") ct_t
+      for ct_t in "${planned_targets[@]}"; do
+        if [ "$ct_t" != --build-tests ]; then
+          ct_prism_filter_args+=(--filter "compile-tests:target:$ct_t")
+        fi
+      done
+      local ct_prism_cmd=(python3 -I scripts/ci/reuse_package_results.py --suite-check
+        --repo . --package "$compile_pkgdir"
+        --state "$ct_prism_state" --hits-out "$ct_prism_hits"
+        --suite-config debug
+        --suite-debug-info "${CMUX_SWIFT_TEST_DEBUG_INFO:-}"
+        --suite-index-store "${CMUX_SWIFT_TEST_INDEX_STORE:-}"
+        --suite-sanitize "${CMUX_SWIFT_SANITIZE:-}"
+        "${ct_prism_filter_args[@]}")
+      if [ -f scripts/ci/run_with_timeout.py ]; then
+        CMUX_CI_DISPLAY_ROUTED=0 python3 scripts/ci/run_with_timeout.py --timeout-seconds 15 -- "${ct_prism_cmd[@]}" >/dev/null 2>&1 || : > "$ct_prism_hits"
+      else
+        CMUX_CI_DISPLAY_ROUTED=0 "${ct_prism_cmd[@]}" >/dev/null 2>&1 || : > "$ct_prism_hits"
+      fi
+      if [ -s "$ct_prism_hits" ]; then
+        if grep -qxF -- "compile-tests:build-tests" "$ct_prism_hits"; then
+          if [ "${#planned_targets[@]}" -eq 1 ] && [ "${planned_targets[0]}" = --build-tests ]; then
+            pkg_rows+=("$(printf '%-34s %-30s %-10s %6ss' "${compile_pkgdir##*/}" "build-tests" "compiled (prismd)" 0)")
+          elif [[ "$collapse_threshold" =~ ^[1-9][0-9]*$ ]] && [ "${#planned_targets[@]}" -ge "$collapse_threshold" ]; then
+            pkg_rows+=("$(printf '%-34s %-30s %-10s %6ss' "${compile_pkgdir##*/}" "build-tests (${#planned_targets[@]} targets)" "compiled (prismd)" 0)")
+          else
+            for ct_t in "${planned_targets[@]}"; do
+              pkg_rows+=("$(printf '%-34s %-30s %-10s %6ss' "${compile_pkgdir##*/}" "${ct_t#--}" "compiled (prismd)" 0)")
+            done
+          fi
+          echo "compile-tests: $compile_pkgdir reused from prismd L1 AC (compile-tests:build-tests)"
+          rm -f "$ct_prism_state" "$ct_prism_hits"
+          printf '%s\n' "${pkg_rows[@]}" > "$row_file"
+          printf '0\n' > "$fail_file"
+          return 0
+        fi
+        local ct_remaining=()
+        for ct_t in "${planned_targets[@]}"; do
+          if [ "$ct_t" != --build-tests ] && grep -qxF -- "compile-tests:target:$ct_t" "$ct_prism_hits"; then
+            ct_prism_hit_rows+=("$(printf '%-34s %-30s %-10s %6ss' "${compile_pkgdir##*/}" "${ct_t#--}" "compiled (prismd)" 0)")
+          else
+            ct_remaining+=("$ct_t")
+          fi
+        done
+        if [ "${#ct_remaining[@]}" -eq 0 ] && [ "${#ct_prism_hit_rows[@]}" -gt 0 ]; then
+          pkg_rows+=("${ct_prism_hit_rows[@]}")
+          echo "compile-tests: $compile_pkgdir (${#ct_prism_hit_rows[@]} target(s)) reused from prismd L1 AC"
+          rm -f "$ct_prism_state" "$ct_prism_hits"
+          printf '%s\n' "${pkg_rows[@]}" > "$row_file"
+          printf '0\n' > "$fail_file"
+          return 0
+        fi
+        if [ "${#ct_prism_hit_rows[@]}" -gt 0 ]; then
+          echo "compile-tests: $compile_pkgdir reused ${#ct_prism_hit_rows[@]} target(s) from prismd L1 AC; compiling ${#ct_remaining[@]} remaining"
+          planned_targets=("${ct_remaining[@]}")
+        fi
+      fi
+      rm -f "$ct_prism_hits"
+    fi
+
     log="$(mktemp -t swift-compile-tests.XXXXXX)"
     if [ "$skip_shared_prereqs" != 1 ]; then
       if grep -q 'GhosttyKit\.xcframework' "$compile_pkgdir/Package.swift"; then
-        ensure_ghosttykit || { rm -f "$log"; return $?; }
+        ensure_ghosttykit || { rm -f "$log" ${ct_prism_state:+"$ct_prism_state"}; return $?; }
       fi
     fi
     local compile_web_pid="" compile_web_log=""
@@ -1801,7 +1875,7 @@ run_compile_tests() {
         ( ensure_web_bundles ) >"$compile_web_log" 2>&1 &
         compile_web_pid=$!
       else
-        ensure_web_bundles || { rm -f "$log"; return $?; }
+        ensure_web_bundles || { rm -f "$log" ${ct_prism_state:+"$ct_prism_state"}; return $?; }
       fi
     fi
     if [ "$skip_shared_prereqs" != 1 ]; then
@@ -1815,7 +1889,7 @@ run_compile_tests() {
         git submodule update --init --depth 1 -- "${submodules[@]}" || {
           local sm_rc=$?
           if [ -n "$compile_web_pid" ]; then kill "$compile_web_pid" 2>/dev/null || true; wait "$compile_web_pid" 2>/dev/null || true; rm -f "$compile_web_log"; fi
-          rm -f "$log"
+          rm -f "$log" ${ct_prism_state:+"$ct_prism_state"}
           return "$sm_rc"
         }
       fi
@@ -1823,7 +1897,7 @@ run_compile_tests() {
     swiftpm_binary_module_guard "$compile_pkgdir" "$compile_scratch" || {
       local rc=$?
       if [ -n "$compile_web_pid" ]; then kill "$compile_web_pid" 2>/dev/null || true; wait "$compile_web_pid" 2>/dev/null || true; rm -f "$compile_web_log"; fi
-      rm -f "$log"
+      rm -f "$log" ${ct_prism_state:+"$ct_prism_state"}
       return "$rc"
     } # 75: fetch failed, nothing compiled
     if [ -n "$compile_web_pid" ]; then
@@ -1831,12 +1905,14 @@ run_compile_tests() {
       wait "$compile_web_pid" || web_rc=$?
       [ ! -s "$compile_web_log" ] || cat "$compile_web_log"
       rm -f "$compile_web_log"
-      if [ "$web_rc" -ne 0 ]; then rm -f "$log"; return "$web_rc"; fi
+      if [ "$web_rc" -ne 0 ]; then rm -f "$log" ${ct_prism_state:+"$ct_prism_state"}; return "$web_rc"; fi
     fi
-    local collapse_threshold="${CMUX_COMPILE_TESTS_ALL_THRESHOLD:-8}"
+    if [ "${#ct_prism_hit_rows[@]}" -gt 0 ]; then
+      pkg_rows+=("${ct_prism_hit_rows[@]}")
+    fi
     local collapsed_targets=()
-    if [ "${#pkg_words[@]}" -gt 1 ]; then
-      builds=("${pkg_words[@]:1}")
+    if [ "${#planned_targets[@]}" -gt 1 ] || [ "${planned_targets[0]}" != --build-tests ]; then
+      builds=("${planned_targets[@]}")
       if [[ "$collapse_threshold" =~ ^[1-9][0-9]*$ ]] && [ "${#builds[@]}" -ge "$collapse_threshold" ]; then
         collapsed_targets=("${builds[@]}")
         echo "compile-tests: $compile_pkgdir has ${#collapsed_targets[@]} planned test targets (>= $collapse_threshold); compiling via single swift build --build-tests pass"
@@ -1847,6 +1923,11 @@ run_compile_tests() {
         echo "::endgroup::"
         if [ "$status" -eq 0 ]; then
           pkg_rows+=("$(printf '%-34s %-30s %-10s %6ss' "${compile_pkgdir##*/}" "build-tests (${#collapsed_targets[@]} targets)" compiled "$((SECONDS - started))")")
+          ct_prism_record_filters+=("compile-tests:build-tests")
+          local ct_rec_t
+          for ct_rec_t in "${collapsed_targets[@]}"; do
+            ct_prism_record_filters+=("compile-tests:target:$ct_rec_t")
+          done
           builds=()
         else
           echo "::warning title=compile-tests::swift build --build-tests failed for $compile_pkgdir (exit $status); verifying the ${#collapsed_targets[@]} planned targets individually to isolate planned-target errors"
@@ -1879,6 +1960,17 @@ run_compile_tests() {
       echo "::endgroup::"
       if [ "$status" -eq 0 ]; then
         pkg_rows+=("$(printf '%-34s %-30s %-10s %6ss' "${compile_pkgdir##*/}" "${target#--}" compiled "$((SECONDS - started))")")
+        if [ "$target" = --build-tests ]; then
+          ct_prism_record_filters+=("compile-tests:build-tests")
+          if [ "$refused" -eq 1 ]; then
+            local ct_ref_t
+            for ct_ref_t in "${builds[@]}"; do
+              [ "$ct_ref_t" = --build-tests ] || ct_prism_record_filters+=("compile-tests:target:$ct_ref_t")
+            done
+          fi
+        else
+          ct_prism_record_filters+=("compile-tests:target:$target")
+        fi
       else
         pkg_failed=$((pkg_failed + 1))
         pkg_rows+=("$(printf '%-34s %-30s %-10s %6ss' "${compile_pkgdir##*/}" "${target#--}" FAILED "$((SECONDS - started))")")
@@ -1888,6 +1980,11 @@ run_compile_tests() {
       fi
       [ "$refused" -eq 0 ] || break
     done
+    # Record cleanly compiled targets/build-tests in local prismd L1 AC (fail-open).
+    if [ -n "$ct_prism_state" ] && [ -s "$ct_prism_state" ] && [ "${#ct_prism_record_filters[@]}" -gt 0 ] && [ -f scripts/ci/reuse_package_results.py ]; then
+      CMUX_CI_DISPLAY_ROUTED=0 python3 -I scripts/ci/reuse_package_results.py         --repo . --state "$ct_prism_state" --suite-record "${ct_prism_record_filters[@]}" >/dev/null 2>&1 || true
+    fi
+    [ -z "$ct_prism_state" ] || rm -f "$ct_prism_state"
     # Record built-ref per package so a failure in another package never leaves this clean .build unverified.
     [ "$pkg_failed" -ne 0 ] || record_built_ref "$compile_pkgdir"
     rm -f "$log"
