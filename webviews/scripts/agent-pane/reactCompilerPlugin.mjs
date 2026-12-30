@@ -37,11 +37,39 @@ function lineOf(source, offset) {
 // Self-contained CJS worker script: loads @babel/core and babel-plugin-react-compiler once per
 // worker and compiles files in parallel across CPU cores instead of serializing Babel on the
 // single JS event loop while esbuild dispatches concurrent onLoad callbacks.
+//
+// Babel + babel-plugin-react-compiler allocate tens of megabytes of short-lived AST/HIR objects
+// per file (and multi-gigabyte dataflow maps on very large components). Under Bun's JavaScriptCore,
+// each worker thread has an independent JSC VM whose default GC threshold scales with total host
+// RAM, allowing 4 workers compiling ~1,500+ files to retain 8-12+ GiB of dead garbage when live
+// heap is ~40-60 MiB/worker. We:
+//   1. Serialize "heavy" files (>= 64 KiB) one at a time across the worker pool so multiple huge
+//      components never stack InferMutationAliasingEffects peaks concurrently, while remaining
+//      workers stay busy on normal files.
+//   2. Run periodic Bun.gc(true) on normal files and mid-pipeline + post-file Bun.gc(true) +
+//      Bun.shrink() on heavy files (no-op under Node).
+const HEAVY_FILE_BYTES = 64 * 1024;
+const BUN_GC_FILE_INTERVAL = 32;
+const BUN_GC_BYTE_INTERVAL = 768 * 1024;
+const BUN_MAIN_GC_FILE_INTERVAL = 64;
+const BUN_MAIN_GC_BYTE_INTERVAL = 4 * 1024 * 1024;
+
+function reclaimBunHeap(shrink = false) {
+  if (typeof globalThis.Bun?.gc === "function") {
+    globalThis.Bun.gc(true);
+    if (shrink && typeof globalThis.Bun?.shrink === "function") globalThis.Bun.shrink();
+  }
+}
+
 const WORKER_SCRIPT = String.raw`"use strict";
 const { parentPort, workerData } = require("node:worker_threads");
 const babel = require(workerData.babelPath);
 const compilerMod = require(workerData.compilerPath);
 const compilerPlugin = compilerMod.default ?? compilerMod;
+const bunGc = typeof globalThis.Bun?.gc === "function" ? () => globalThis.Bun.gc(true) : null;
+const bunShrink = typeof globalThis.Bun?.shrink === "function" ? () => globalThis.Bun.shrink() : null;
+let filesSinceGc = 0;
+let bytesSinceGc = 0;
 let active = null;
 const pluginItem = babel.createConfigItem(
   [
@@ -69,13 +97,23 @@ const pluginItem = babel.createConfigItem(
             });
           }
         },
+        debugLogIRs(event) {
+          if (
+            bunGc &&
+            active?.heavy &&
+            (event.name === "InferMutationAliasingEffects" || event.name === "InferReactivePlaces")
+          ) {
+            bunGc();
+            if (bunShrink) bunShrink();
+          }
+        },
       },
     },
   ],
   { type: "plugin" },
 );
-parentPort.on("message", ({ seq, file, relative, source }) => {
-  const state = { relative, compiled: [], diagnostics: [] };
+parentPort.on("message", ({ seq, file, relative, source, heavy }) => {
+  const state = { relative, heavy: Boolean(heavy), compiled: [], diagnostics: [] };
   active = state;
   try {
     const result = babel.transformSync(source, {
@@ -109,6 +147,22 @@ parentPort.on("message", ({ seq, file, relative, source }) => {
     });
   } finally {
     active = null;
+    if (bunGc) {
+      if (state.heavy) {
+        filesSinceGc = 0;
+        bytesSinceGc = 0;
+        bunGc();
+        if (bunShrink) bunShrink();
+      } else {
+        filesSinceGc += 1;
+        bytesSinceGc += source.length;
+        if (filesSinceGc >= ${BUN_GC_FILE_INTERVAL} || bytesSinceGc >= ${BUN_GC_BYTE_INTERVAL}) {
+          filesSinceGc = 0;
+          bytesSinceGc = 0;
+          bunGc();
+        }
+      }
+    }
   }
 });
 `;
@@ -138,31 +192,53 @@ function createBabelWorkerPool(target, maxWorkers) {
     return null;
   }
 
-  /** @type {Array<{ worker: Worker, busy: boolean, task: null | { resolve: Function, reject: Function } }>} */
+  /** @type {Array<{ worker: Worker, busy: boolean, heavy: boolean, task: null | { resolve: Function, reject: Function } }>} */
   const slots = [];
-  /** @type {Array<{ file: string, relative: string, source: string, resolve: Function, reject: Function }>} */
-  const queue = [];
+  /** @type {Array<{ file: string, relative: string, source: string, heavy: boolean, resolve: Function, reject: Function }>} */
+  const normalQueue = [];
+  /** @type {Array<{ file: string, relative: string, source: string, heavy: boolean, resolve: Function, reject: Function }>} */
+  const heavyQueue = [];
+  let heavyBusy = false;
   let seq = 0;
   let closed = false;
 
+  const takeNext = () => {
+    if (!heavyBusy && heavyQueue.length > 0) return heavyQueue.shift();
+    if (normalQueue.length > 0) return normalQueue.shift();
+    return null;
+  };
+
+  const hasRunnable = () => (!heavyBusy && heavyQueue.length > 0) || normalQueue.length > 0;
+
   const dispatch = (slot) => {
-    const next = queue.shift();
+    const next = takeNext();
     if (!next) {
       slot.busy = false;
+      slot.heavy = false;
       slot.task = null;
       slot.worker.unref();
       return;
     }
     slot.busy = true;
+    slot.heavy = next.heavy;
+    if (next.heavy) heavyBusy = true;
     slot.task = { resolve: next.resolve, reject: next.reject };
     slot.worker.ref();
-    slot.worker.postMessage({ seq: ++seq, file: next.file, relative: next.relative, source: next.source });
+    slot.worker.postMessage({
+      seq: ++seq,
+      file: next.file,
+      relative: next.relative,
+      source: next.source,
+      heavy: next.heavy,
+    });
   };
 
   const failSlot = (slot, err) => {
     const task = slot.task;
+    if (slot.heavy) heavyBusy = false;
     slot.task = null;
     slot.busy = false;
+    slot.heavy = false;
     const index = slots.indexOf(slot);
     if (index !== -1) slots.splice(index, 1);
     if (task) task.reject(err);
@@ -174,10 +250,12 @@ function createBabelWorkerPool(target, maxWorkers) {
       eval: true,
       workerData: { babelPath, compilerPath, target },
     });
-    const slot = { worker, busy: false, task: null };
+    const slot = { worker, busy: false, heavy: false, task: null };
     worker.on("message", (msg) => {
       const task = slot.task;
+      if (slot.heavy) heavyBusy = false;
       slot.task = null;
+      slot.heavy = false;
       if (task) {
         if (msg.error) {
           const err = new Error(msg.error.message);
@@ -192,7 +270,10 @@ function createBabelWorkerPool(target, maxWorkers) {
           task.resolve(msg);
         }
       }
-      if (!closed) dispatch(slot);
+      if (!closed) {
+        dispatch(slot);
+        drain();
+      }
     });
     worker.on("error", (err) => failSlot(slot, err));
     worker.on("exit", (code) => {
@@ -206,7 +287,7 @@ function createBabelWorkerPool(target, maxWorkers) {
   };
 
   const drain = () => {
-    while (queue.length > 0) {
+    while (hasRunnable()) {
       const idle = slots.find((slot) => !slot.busy);
       if (idle) {
         dispatch(idle);
@@ -221,12 +302,16 @@ function createBabelWorkerPool(target, maxWorkers) {
   return {
     transform(file, relative, source) {
       return new Promise((resolve, reject) => {
-        queue.push({ file, relative, source, resolve, reject });
+        const heavy = source.length >= HEAVY_FILE_BYTES;
+        (heavy ? heavyQueue : normalQueue).push({ file, relative, source, heavy, resolve, reject });
         drain();
       });
     },
     close() {
       closed = true;
+      heavyBusy = false;
+      normalQueue.length = 0;
+      heavyQueue.length = 0;
       for (const slot of slots.splice(0)) {
         slot.worker.terminate().catch(() => {});
       }
@@ -264,15 +349,26 @@ function getInProcessBabel() {
               });
             }
           },
+          debugLogIRs(event) {
+            if (
+              active?.heavy &&
+              (event.name === "InferMutationAliasingEffects" || event.name === "InferReactivePlaces")
+            ) {
+              reclaimBunHeap(true);
+            }
+          },
         },
       },
     ],
     { type: "plugin" },
   );
+  let inProcessFilesSinceGc = 0;
+  let inProcessBytesSinceGc = 0;
   inProcessBabel = {
     transform(file, relative, source, onCompiled, onDiagnostic) {
       const previous = active;
-      active = { relative, onCompiled, onDiagnostic };
+      const heavy = source.length >= HEAVY_FILE_BYTES;
+      active = { relative, heavy, onCompiled, onDiagnostic };
       try {
         const result = babel.transformSync(source, {
           filename: file,
@@ -287,6 +383,19 @@ function getInProcessBabel() {
         return { contents: result?.code ?? source, loader: file.endsWith(".tsx") ? "tsx" : "ts" };
       } finally {
         active = previous;
+        if (heavy) {
+          inProcessFilesSinceGc = 0;
+          inProcessBytesSinceGc = 0;
+          reclaimBunHeap(true);
+        } else {
+          inProcessFilesSinceGc += 1;
+          inProcessBytesSinceGc += source.length;
+          if (inProcessFilesSinceGc >= BUN_GC_FILE_INTERVAL || inProcessBytesSinceGc >= BUN_GC_BYTE_INTERVAL) {
+            inProcessFilesSinceGc = 0;
+            inProcessBytesSinceGc = 0;
+            reclaimBunHeap(false);
+          }
+        }
       }
     },
   };
@@ -377,6 +486,8 @@ export function reactCompilerPlugin({
   };
   const uncached = mode === "oxc" ? compileWithOxc : compileWithBabel;
   const compile = cacheDir ? cachedCompile(uncached, mode, srcRoot, cacheDir) : uncached;
+  let mainFilesSinceGc = 0;
+  let mainBytesSinceGc = 0;
   return {
     name: "react-compiler",
     setup(context) {
@@ -386,11 +497,20 @@ export function reactCompilerPlugin({
         if (mode === "babel" && shouldSkipBabelTransform(args.path, source)) {
           return { contents: source, loader: "ts" };
         }
-        return compile(args.path, path.relative(srcRoot, args.path), source, onCompiled, onDiagnostic);
+        const out = await compile(args.path, path.relative(srcRoot, args.path), source, onCompiled, onDiagnostic);
+        mainFilesSinceGc += 1;
+        mainBytesSinceGc += source.length + (out?.contents?.length ?? 0);
+        if (mainFilesSinceGc >= BUN_MAIN_GC_FILE_INTERVAL || mainBytesSinceGc >= BUN_MAIN_GC_BYTE_INTERVAL) {
+          mainFilesSinceGc = 0;
+          mainBytesSinceGc = 0;
+          reclaimBunHeap(false);
+        }
+        return out;
       });
       if (typeof context.onEnd === "function") {
         context.onEnd(() => {
           closePool();
+          reclaimBunHeap(true);
         });
       }
     },

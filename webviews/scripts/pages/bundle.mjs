@@ -185,13 +185,16 @@ const rawStyleValues = await mapConcurrent(pages, resolveCssConcurrency(pages.le
 // receive exactly one pass; shared top-level `:focus-visible` blocks are memoized across pages.
 const styleValues = [];
 for (let index = 0; index < pages.length; index += 1) {
+  const raw = rawStyleValues[index];
+  rawStyleValues[index] = "";
   styleValues.push(
-    await gateCssFocusVisible(rawStyleValues[index], {
+    await gateCssFocusVisible(raw, {
       from: path.join(outdir, pages[index], "app.css"),
       blockCache: focusRingBlockCache,
     }),
   );
 }
+focusRingBlockCache.clear();
 
 // Every page imports the same first-party chrome layer before its page rules. Factor only an
 // exact common prefix ending at a complete rule: this preserves both import order and the
