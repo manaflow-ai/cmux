@@ -95,6 +95,9 @@ function wrappedRows(widths: number[], room: number, gap: number): number {
   return rows;
 }
 
+const FIRST_OPTION_INDEX = [0];
+const FLEX_SPLIT = [220, 2, 280, 3] as const;
+const FLEX_EVEN = [260, 1, 280, 1] as const;
 const estimates = new WeakMap<AcpmuxPermission, { key: string; height: number }>();
 
 export function permissionCardHeight(permission: AcpmuxPermission | undefined, width: number, scale = 1): number {
@@ -102,7 +105,8 @@ export function permissionCardHeight(permission: AcpmuxPermission | undefined, w
   // Immutable permission snapshots retain their estimate while unrelated reply tokens stream.
   // Keep only the current width per ask; old asks are released with their snapshot.
   // The font's stack and its name: two fonts that share a stack track differently.
-  const key = `${width}/${scale}/${currentLanguage()}/${cardFont()}/${chatDisplay().uiFont}/${chatDisplay().font}/${drawnFontSize(chatDisplay())}/${chatDisplay().lineHeight}`;
+  const display = chatDisplay();
+  const key = `${width}/${scale}/${currentLanguage()}/${chatUiMeasureStack(display.uiFont, display.uiFamily)}/${display.uiFont}/${display.font}/${drawnFontSize(display)}/${display.lineHeight}`;
   const cached = estimates.get(permission);
   if (cached?.key === key) return cached.height;
   const height = estimatePermission(permission, width, scale);
@@ -196,32 +200,40 @@ function questionHeight(question: AgentQuestion, width: number, bubbleScale = 1)
   const text = (value: string, available = room, line = body.lineHeight, size = body.size, weight = 400) =>
     textHeight(plainText(value), available, size, line, false, weight);
   if (question.state.kind === "cancelled") {
-    return 16 + 1 + question.items.reduce((sum, item) => sum + text(item.prompt) + 2, 0) + body.lineHeight;
+    let sum = 0;
+    for (let i = 0; i < question.items.length; i += 1) sum += text(question.items[i]!.prompt) + 2;
+    return 16 + 1 + sum + body.lineHeight;
   }
   if (question.state.kind === "answered") {
     const answer = question.state.answer;
     const by = answer.respondent;
     const display = chatDisplay();
+    const fontSize = drawnFontSize(display);
     const metrics = chatMetrics(display);
     const tracking = chatUiFontVariables(display.uiFont, display.uiFamily)["--cv-tracking"];
     let letterSpacing = tracking ? Number.parseFloat(tracking) : 0;
-    if (tracking?.endsWith("em")) letterSpacing *= drawnFontSize(display);
+    if (tracking?.endsWith("em")) letterSpacing *= fontSize;
     // The bubble's 16 px sides and 10 px block padding (conversation.css .cv-user__bubble).
     const bubbleRoom = Math.max(1, width * 0.7 - 32 * bubbleScale);
-    const bubbleText = (value: string) =>
-      textHeight(plainText(value), bubbleRoom, drawnFontSize(display), metrics.lineHeight, false, 400, {
-        font: metrics.measureFont,
-        letterSpacing,
-        preserveWhitespace: true,
-      });
-    return (
-      20 * bubbleScale +
-      question.items.reduce(
-        (sum, item) => sum + bubbleText(item.prompt) + 2 + bubbleText(itemAnswerText(item, answer)) + 8,
-        -8,
-      ) +
-      (by && (by.displayName || by.device || by.isRemote) ? 8 + detail.lineHeight : 0)
-    );
+    const bubbleTypography = { font: metrics.measureFont, letterSpacing, preserveWhitespace: true };
+    let sum = -8;
+    for (let i = 0; i < question.items.length; i += 1) {
+      const q = question.items[i]!;
+      sum +=
+        textHeight(plainText(q.prompt), bubbleRoom, fontSize, metrics.lineHeight, false, 400, bubbleTypography) +
+        2 +
+        textHeight(
+          plainText(itemAnswerText(q, answer)),
+          bubbleRoom,
+          fontSize,
+          metrics.lineHeight,
+          false,
+          400,
+          bubbleTypography,
+        ) +
+        8;
+    }
+    return 20 * bubbleScale + sum + (by && (by.displayName || by.device || by.isRemote) ? 8 + detail.lineHeight : 0);
   }
   const item = question.items[0];
   if (!item) return 24;
@@ -255,28 +267,28 @@ function questionHeight(question: AgentQuestion, width: number, bubbleScale = 1)
   // preview a page opens with is its first row's, else the first one (QuestionCard `shownPreview`).
   const box = width - 16;
   const bodyHeight = (each: (typeof question.items)[number]) => {
-    const preview = hasPreviews(each) ? shownPreview(each.options, [0]) : undefined;
+    const preview = hasPreviews(each) ? shownPreview(each.options, FIRST_OPTION_INDEX) : undefined;
     const layout = preview ? experimentArm(questionPreviewLayout) : undefined;
     // Split and even put the preview beside the rows, by their flex basis and grow (styles.css), 8 px
     // apart, until the body is too narrow for both bases and the preview wraps under the rows.
-    const flex = layout === "split" ? [220, 2, 280, 3] : layout === "even" ? [260, 1, 280, 1] : undefined;
-    const beside = flex !== undefined && box >= flex[0]! + 8 + flex[2]!;
-    const rowsWidth = beside ? flex[0]! + ((box - flex[0]! - 8 - flex[2]!) * flex[1]!) / (flex[1]! + flex[3]!) : box;
+    const flex = layout === "split" ? FLEX_SPLIT : layout === "even" ? FLEX_EVEN : undefined;
+    const beside = flex !== undefined && box >= flex[0] + 8 + flex[2];
+    const rowsWidth = beside ? flex[0] + ((box - flex[0] - 8 - flex[2]) * flex[1]) / (flex[1] + flex[3]) : box;
     // A row's label: the row's 8 px padding each side, the 20 px mark and its 10 px gap. Rows sit
     // 4 px apart (questionCard.css .acpmux-question-rows).
     const rowRoom = Math.max(1, rowsWidth - 46);
-    let rows = each.options.reduce(
-      (sum, option, index) =>
-        sum +
+    let rows = 0;
+    for (let index = 0; index < each.options.length; index += 1) {
+      const option = each.options[index]!;
+      rows +=
         (index ? ROW_GAP : 0) +
         Math.max(
           36,
           16 +
             text(option.label, rowRoom, body.lineHeight, body.size) +
             (option.detail ? text(option.detail, rowRoom, detail.lineHeight, detail.size) : 0),
-        ),
-      0,
-    );
+        );
+    }
     if (preview) {
       // Inline opens under its row, a row gap below it, past the mark; beside, the taller column sets the
       // height; under the rows, 8 px below them, the body's width.
@@ -336,7 +348,14 @@ export function nextStepCardHeight(
   const prose = (value: string, available = room) => textHeight(plainText(value), available, bodySize, bodyLine);
   if (!ask.question) return 0;
   if (settled && (settled.answer !== undefined || settled.superseded)) {
-    const made = ask.options.find((option) => option.key && option.label === settled.answer)?.key;
+    let made: NextStepAsk["options"][number]["key"];
+    for (let i = 0; i < ask.options.length; i += 1) {
+      const option = ask.options[i]!;
+      if (option.key && option.label === settled.answer) {
+        made = option.key;
+        break;
+      }
+    }
     return (
       24 + prose(ask.question) + (settled.answer !== undefined ? 2 + prose(made ? translate(made) : settled.answer) : 0)
     );
@@ -353,10 +372,11 @@ export function nextStepCardHeight(
   // A row's label: the row's 8 px padding each side, the 20 px number, the 12 px arrow, 10 px apart
   // (a read-only row keeps the arrow's room, hidden, so its label wraps where a live row's does).
   const labelRoom = Math.max(1, width - (16 + 16 + 20 + 12 + 2 * 10));
-  ask.options.forEach((option, index) => {
+  for (let index = 0; index < ask.options.length; index += 1) {
+    const option = ask.options[index]!;
     const label = option.key ? translate(option.key) : plainText(option.label);
     height += (index ? ROW_GAP : 0) + Math.max(36, 16 + textHeight(label, labelRoom, bodySize, bodyLine));
-  });
+  }
   return height + (ask.options.length ? 8 + 36 : 0);
 }
 

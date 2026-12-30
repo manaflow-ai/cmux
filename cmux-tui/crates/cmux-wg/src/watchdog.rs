@@ -72,12 +72,12 @@ impl Watchdog {
     }
 
     fn wait(srtt: Option<Duration>) -> Duration {
-        srtt.map_or(MIN_WAIT, |srtt| (srtt * 2).max(MIN_WAIT))
+        srtt.map_or(MIN_WAIT, |srtt| srtt.saturating_mul(2).max(MIN_WAIT))
     }
 
     /// When the watchdog fires, if it is armed.
     pub(crate) fn deadline(&self, srtt: Option<Duration>) -> Option<Instant> {
-        self.armed.map(|armed| armed + Self::wait(srtt))
+        self.armed.and_then(|armed| armed.checked_add(Self::wait(srtt)))
     }
 
     /// Whether to force a handshake now. True at most once until data

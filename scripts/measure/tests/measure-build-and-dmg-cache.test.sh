@@ -27,7 +27,7 @@ fail() { echo "FAIL measure-build-and-dmg-cache: $*" >&2; exit 1; }
   [[ "$CMUX_NEXT_MOBILE_HOST_TARGET_DIR" == "$CI_SHARED_CACHE_DIR/measure-cargo/unit-test/cmux-mobile-host" ]] || fail "unexpected mobile cargo dir: $CMUX_NEXT_MOBILE_HOST_TARGET_DIR"
   [[ "$CMUX_NEXT_SCREEN_HELPER_TARGET_DIR" == "$CI_SHARED_CACHE_DIR/measure-cargo/unit-test/screen-sharing-helper" ]] || fail "unexpected screen cargo dir: $CMUX_NEXT_SCREEN_HELPER_TARGET_DIR"
   [[ "$CMUX_TUI_CLIENT_TARGET_DIR" == "$CI_SHARED_CACHE_DIR/cmux-tui-client-target" ]] || fail "unexpected tui cargo dir: $CMUX_TUI_CLIENT_TARGET_DIR"
-  [[ "$CMUX_RELOAD_COMPILATION_CACHE" == "1" ]] || fail "expected CMUX_RELOAD_COMPILATION_CACHE=1"
+  [[ -z "${CMUX_RELOAD_COMPILATION_CACHE:-}" ]] || fail "expected CMUX_RELOAD_COMPILATION_CACHE unset (reload.sh auto)"
   [[ "$CMUX_NEXT_ACPMUX_TARGET_DIR" == "$CI_SHARED_CACHE_DIR/measure-cargo/unit-test/acpmux" ]] || fail "unexpected acpmux cargo dir: $CMUX_NEXT_ACPMUX_TARGET_DIR"
   [[ "$CMUX_RELOAD_XCODEBUILD_SETTINGS" == *"DEBUG_INFORMATION_FORMAT=dwarf"* ]] || fail "dsymutil skip missing"
   [[ "$CMUX_RELOAD_XCODEBUILD_SETTINGS" == *"DWARF_DSYM_FILE_SHOULD_ACCOMPANY_PRODUCT=NO"* ]] || fail "dsym accompany flag missing"

@@ -416,8 +416,7 @@ fn merge_disabled_features(args: Vec<String>) -> Vec<String> {
     let mut first_slot: Option<usize> = None;
     let mut i = 0;
     let mut after_terminator = false;
-    while i < args.len() {
-        let arg = &args[i];
+    while let Some(arg) = args.get(i) {
         if !after_terminator && arg == "--" {
             after_terminator = true;
             kept_indices.push(Some(arg.clone()));
@@ -451,8 +450,10 @@ fn merge_disabled_features(args: Vec<String>) -> Vec<String> {
         kept_indices.push(Some(arg.clone()));
         i += 1;
     }
-    if let Some(slot) = first_slot {
-        kept_indices[slot] = Some(format!("{SWITCH}{}", features.join(",")));
+    if let Some(slot) = first_slot
+        && let Some(entry) = kept_indices.get_mut(slot)
+    {
+        *entry = Some(format!("{SWITCH}{}", features.join(",")));
     }
     kept_indices.into_iter().flatten().collect()
 }

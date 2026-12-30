@@ -21,7 +21,7 @@ source "$repo/scripts/measure/tab-switch.sh"
   [[ "$CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR" == "$tmp/shared/tab-switch-cargo/optchat-chief" ]]
   [[ "$CMUX_NEXT_MOBILE_HOST_TARGET_DIR" == "$tmp/shared/tab-switch-cargo/cmux-mobile-host" ]]
   [[ "$CMUX_TUI_CLIENT_TARGET_DIR" == "$tmp/shared/cmux-tui-client-target" ]]
-  [[ "$CMUX_RELOAD_COMPILATION_CACHE" == "1" ]]
+  [[ -z "${CMUX_RELOAD_COMPILATION_CACHE:-}" ]]
   [[ "$CARGO_PROFILE_RELEASE_LTO" == "thin" ]]
   [[ "$CARGO_PROFILE_RELEASE_CODEGEN_UNITS" == "16" ]]
   [[ "$CMUX_RELOAD_XCODEBUILD_SETTINGS" == *"DEBUG_INFORMATION_FORMAT=dwarf"* ]]

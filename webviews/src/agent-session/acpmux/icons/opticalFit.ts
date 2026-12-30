@@ -238,7 +238,7 @@ export function opticalRowFit(layers: IconLayer[]): { viewBox: string; layers: I
     const cy = (ink.y0 + ink.y1) / 2;
     const round = (v: number) => Math.round(v * 1000) / 1000;
     fit = {
-      viewBox: [cx - span / 2, cy - span / 2, span, span].map(round).join(" "),
+      viewBox: `${round(cx - span / 2)} ${round(cy - span / 2)} ${round(span)} ${round(span)}`,
       layers: layers.map((layer) =>
         layer.op === "stroke" || layer.op === "clearStroke"
           ? { ...layer, w: round((layer.w ?? DEFAULT_STROKE) * scale) }

@@ -38,6 +38,12 @@ export function liveUrl(o: Pick<ClientOpts, "baseUrl" | "token" | "team" | "spac
   return u;
 }
 
+/**
+ * Return synchronously from a live handler when a snapshot or event could not
+ * be applied. Other return values (including void) accept the frame as usual.
+ */
+export const KEEP_CURSOR = Symbol("keep live subscription cursor");
+
 export class CloudClient {
   constructor(readonly o: ClientOpts) {}
 
@@ -139,7 +145,7 @@ export class CloudClient {
   }
 
   /** One live socket; reconnects and re-subscribes with `since` so nothing is lost. */
-  live(onMessage: (m: FromControl) => void, onState?: (state: "open" | "closed") => void, watch?: LineWatch): LiveSocket {
+  live(onMessage: (m: FromControl) => unknown, onState?: (state: "open" | "closed") => void, watch?: LineWatch): LiveSocket {
     return new LiveSocket(this.o, onMessage, onState, watch);
   }
 }
@@ -225,7 +231,7 @@ export class LiveSocket {
 
   constructor(
     private readonly o: ClientOpts,
-    private readonly onMessage: (m: FromControl) => void,
+    private readonly onMessage: (m: FromControl) => unknown,
     /** Told each time the socket opens and each time it closes without `close()`: what rode on it alone (a terminal) is gone. */
     private readonly onState?: (state: "open" | "closed") => void,
     private readonly watch?: LineWatch,
@@ -242,7 +248,9 @@ export class LiveSocket {
   private open(ws = this.dial()) {
     this.ws = ws;
     if (this.watch) (ws as unknown as EventTarget).addEventListener?.("pong", () => this.heard(ws, true));
+    const repairing = new Set<string>();
     const opened = () => {
+      if (ws !== this.ws || this.closed) return;
       for (const [threadId, since] of this.subs) ws.send(JSON.stringify({ op: "sub", threadId, since } satisfies ToControl));
       for (const q of this.queue.splice(0)) ws.send(q);
       this.onState?.("open");
@@ -251,13 +259,30 @@ export class LiveSocket {
     };
     ws.onopen = opened;
     ws.onmessage = (e) => {
+      if (ws !== this.ws || this.closed) return;
       this.heard(ws);
       const m = JSON.parse(String(e.data)) as FromControl;
       // Only advance seq for threads we are still subscribed to: an in-flight frame arriving after
       // `unsub` must not re-subscribe this thread on the next reconnect.
-      if (m.op === "event" && this.subs.has(m.threadId)) this.subs.set(m.threadId, m.e.seq);
-      if (m.op === "snapshot" && this.subs.has(m.threadId)) {
-        this.subs.set(m.threadId, m.events.at(-1)?.seq ?? m.thread.lastSeq ?? this.subs.get(m.threadId) ?? 0);
+      // A rewind can repeat text: a snapshot compacts adjacent deltas under their final seq.
+      if (m.op === "event" || m.op === "snapshot") {
+        const since = this.subs.get(m.threadId);
+        // Only snapshots are compacted. If the live tail jumps, let Control replay
+        // the whole missing range before applying any more deltas for this thread.
+        if (m.op === "snapshot" || since === undefined) repairing.delete(m.threadId);
+        else if (repairing.has(m.threadId)) return;
+        else if (m.e.seq > since + 1) {
+          repairing.add(m.threadId);
+          ws.send(JSON.stringify({ op: "sub", threadId: m.threadId, since } satisfies ToControl));
+          return;
+        }
+        const seq = m.op === "event" ? m.e.seq : m.events.at(-1)?.seq;
+        // Only resume past what the consumer applied. It can also unsubscribe
+        // or change its cursor while handling the message.
+        if (this.onMessage(m) === KEEP_CURSOR) return;
+        if (since !== undefined && seq !== undefined && seq > since && this.subs.get(m.threadId) === since)
+          this.subs.set(m.threadId, seq);
+        return;
       }
       if (m.op === "ext" && m.id && this.extWaiters.has(m.id)) {
         this.extWaiters.get(m.id)!(m);
@@ -267,11 +292,14 @@ export class LiveSocket {
       this.onMessage(m);
     };
     ws.onclose = () => {
-      if (this.closed) return;
+      if (ws !== this.ws || this.closed) return;
+      this.ws = null;
       this.settle();
       this.stopIdle?.();
       this.onState?.("closed");
-      this.after(300, () => this.open());
+      this.after(300, () => {
+        if (!this.closed) this.open();
+      });
     };
     // The second socket of a silent one is open already.
     if (ws.readyState === WebSocket.OPEN) opened();
@@ -378,6 +406,11 @@ export class LiveSocket {
       if (this.lost) take();
       else this.take = take;
     };
+  }
+
+  /** Whether a write can go onto this socket now, rather than queue for a new one. */
+  get connected(): boolean {
+    return !this.closed && this.ws?.readyState === WebSocket.OPEN;
   }
 
   send(m: ToControl) {

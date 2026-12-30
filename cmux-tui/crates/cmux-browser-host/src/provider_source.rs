@@ -196,7 +196,7 @@ impl ProviderDriver {
                 return Some(Err(DriverError::invalid(format!("cookies.restore: {message}"))));
             }
         };
-        let target = record["relayTarget"].as_str()?.to_owned();
+        let target = record.get("relayTarget").and_then(Value::as_str)?.to_owned();
         let tab = self
             .cef_tabs
             .lock()

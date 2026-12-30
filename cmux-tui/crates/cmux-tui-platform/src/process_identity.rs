@@ -76,9 +76,9 @@ fn boot_seconds() -> Option<u64> {
 pub(crate) fn identity(pid: u32) -> Option<ProcessIdentity> {
     let stat = crate::process_resources::read_proc_stat_for_pid(pid)?;
     let boot_seconds = boot_seconds()?;
-    let started_ms = boot_seconds
-        .saturating_mul(1000)
-        .saturating_add(stat.start_ticks.saturating_mul(1000) / ticks_per_second());
+    let started_ms = boot_seconds.saturating_mul(1000).saturating_add(
+        stat.start_ticks.saturating_mul(1000).checked_div(ticks_per_second()).unwrap_or(0),
+    );
     Some(ProcessIdentity { name: stat.name, ppid: stat.ppid, started_ms })
 }
 

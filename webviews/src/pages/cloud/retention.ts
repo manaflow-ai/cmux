@@ -17,6 +17,20 @@ export const DAY_MS = 86_400_000;
 /** When a row's machine is deleted automatically, as the row says it. */
 export type DeleteDate = { kind: "today" } | { kind: "tomorrow" } | { kind: "days"; days: number };
 
+const DELETE_TODAY: DeleteDate = { kind: "today" };
+const DELETE_TOMORROW: DeleteDate = { kind: "tomorrow" };
+const EMPTY_DISMISSED: readonly string[] = [];
+const EMPTY_DETAILS: Record<string, unknown> = {};
+const HOURS_LIMIT = { min: 1, max: 168 };
+const WORKED_DAYS_LIMIT = { min: 2, max: 3650 };
+const HEADS_UP_LIMIT = { min: 1, max: 365 };
+const ARCHIVE_DAYS_LIMIT = { min: 1, max: 3650 };
+
+function utcDayStart(ms: number): number {
+  const date = new Date(ms);
+  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+}
+
 /** The machine's automatic delete date, or undefined when nothing deletes it (or it is kept). */
 export function deleteDate(machine: CloudMachine | undefined, now: number): DeleteDate | undefined {
   const at = machine?.evict_at;
@@ -24,18 +38,14 @@ export function deleteDate(machine: CloudMachine | undefined, now: number): Dele
   if (machine.delete_reason === "requested") return undefined;
   // Calendar days in the viewer's time zone: a delete at 23:00 tonight is "today".
   const days = calendarDays(now, at);
-  if (days <= 0) return { kind: "today" };
-  if (days === 1) return { kind: "tomorrow" };
+  if (days <= 0) return DELETE_TODAY;
+  if (days === 1) return DELETE_TOMORROW;
   return { kind: "days", days };
 }
 
 /** Whole local calendar days from `from` to `to` (0: the same day). */
 export function calendarDays(from: number, to: number): number {
-  const day = (ms: number) => {
-    const date = new Date(ms);
-    return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
-  };
-  return Math.round((day(to) - day(from)) / DAY_MS);
+  return Math.round((utcDayStart(to) - utcDayStart(from)) / DAY_MS);
 }
 
 /** The machine is being archived before its delete (a person's archive and delete). */
@@ -88,8 +98,18 @@ export function readDismissed(storage: Pick<Storage, "getItem"> | undefined = sa
     const raw = storage.getItem(DISMISSED_KEY);
     const cached = dismissedCache.get(storage);
     if (cached && cached.raw === raw) return new Set(cached.list);
-    const parsed: unknown = raw ? JSON.parse(raw) : [];
-    const list = Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+    let list: readonly string[] = EMPTY_DISMISSED;
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const clean: string[] = [];
+        for (let i = 0; i < parsed.length; i += 1) {
+          const item = parsed[i];
+          if (typeof item === "string") clean.push(item);
+        }
+        if (clean.length > 0) list = clean;
+      }
+    }
     dismissedCache.set(storage, { raw, list });
     return new Set(list);
   } catch {
@@ -103,7 +123,15 @@ export function writeDismissed(
 ): void {
   if (!storage) return;
   try {
-    const list = [...dismissed].slice(-DISMISSED_MAX);
+    let skip = dismissed.size > DISMISSED_MAX ? dismissed.size - DISMISSED_MAX : 0;
+    const list: string[] = [];
+    for (const item of dismissed) {
+      if (skip > 0) {
+        skip -= 1;
+        continue;
+      }
+      list.push(item);
+    }
     const raw = JSON.stringify(list);
     writeStorageIfChanged(storage, DISMISSED_KEY, raw);
     dismissedCache.set(storage, { raw, list });
@@ -133,6 +161,14 @@ export type CapOffer =
  * read only to know the cap refused; the machine to delete is only ever the id in `free_up`. */
 const HELD_CAP = "machines (paused ones count)";
 
+function findMachineById(machines: readonly CloudMachine[], id: string): CloudMachine | undefined {
+  for (let i = 0; i < machines.length; i += 1) {
+    const machine = machines[i]!;
+    if (machine.id === id) return machine;
+  }
+  return undefined;
+}
+
 /**
  * The offer of a create refusal at a machines cap: the plan's (`cloud.quota.exceeded` with
  * `details.resource: "machines"` and `details.free_up`) or the provider's ("limit of 20 machines
@@ -143,14 +179,17 @@ const HELD_CAP = "machines (paused ones count)";
  */
 export function capOffer(error: unknown, machines: readonly CloudMachine[]): CapOffer | undefined {
   if (!isPageError(error)) return undefined;
-  const details = (error.details && typeof error.details === "object" ? error.details : {}) as Record<string, unknown>;
+  const details = (error.details && typeof error.details === "object" ? error.details : EMPTY_DETAILS) as Record<
+    string,
+    unknown
+  >;
   const planCap = error.code === CloudErrors.quotaExceeded && details.resource === "machines";
   const heldCap = (error.message ?? "").includes(HELD_CAP);
   if (error.code === CloudErrors.quotaExceeded && !planCap && !heldCap) return pauseOffer(details.busy, machines);
   if (!planCap && !heldCap) return undefined;
   const free = details.free_up as { machine?: unknown; name?: unknown } | null | undefined;
   if (free && typeof free.machine === "string") {
-    const known = machines.find((machine) => machine.id === free.machine);
+    const known = findMachineById(machines, free.machine);
     const name = typeof free.name === "string" && free.name ? free.name : (known?.name ?? free.machine);
     return { kind: "delete", machine: free.machine, name };
   }
@@ -177,7 +216,7 @@ function pauseOffer(busy: unknown, machines: readonly CloudMachine[]): CapOffer 
     }
   }
   if (!best) return undefined;
-  const known = machines.find((machine) => machine.id === best.machine);
+  const known = findMachineById(machines, best.machine);
   const name = typeof best.name === "string" && best.name ? best.name : known?.name || best.machine;
   return { kind: "pause", machine: best.machine, name };
 }
@@ -200,9 +239,13 @@ export function oldestPaused(machines: readonly CloudMachine[]): CloudMachine | 
 
 /** The archive snapshots (`archive_of`), newest first. */
 export function archives(snapshots: readonly CloudSnapshot[]): CloudSnapshot[] {
-  return snapshots
-    .filter((snapshot) => !!snapshot.archive_of && snapshot.status !== "deleting")
-    .sort((a, b) => b.created_at - a.created_at);
+  const out: CloudSnapshot[] = [];
+  for (let i = 0; i < snapshots.length; i += 1) {
+    const snapshot = snapshots[i]!;
+    if (snapshot.archive_of && snapshot.status !== "deleting") out.push(snapshot);
+  }
+  if (out.length > 1) out.sort((a, b) => b.created_at - a.created_at);
+  return out;
 }
 
 /** The cleanup numbers a team admin may set, in the order the settings show them. */
@@ -221,12 +264,12 @@ export function retentionLimit(field: RetentionField): { min: number; max: numbe
   switch (field) {
     case "never_used_hours":
     case "failed_create_hours":
-      return { min: 1, max: 168 };
+      return HOURS_LIMIT;
     case "worked_in_days":
-      return { min: 2, max: 3650 };
+      return WORKED_DAYS_LIMIT;
     case "heads_up_days":
-      return { min: 1, max: 365 };
+      return HEADS_UP_LIMIT;
     case "archive_days":
-      return { min: 1, max: 3650 };
+      return ARCHIVE_DAYS_LIMIT;
   }
 }

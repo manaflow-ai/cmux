@@ -7,11 +7,11 @@
 //! before its id is checked: the manifest against the id the pointer named, every chunk file
 //! against its BLAKE3, the assembled files against the manifest's file hashes.
 
+use crate::id::{IdHashMap, IdHashSet};
 use crate::manifest::{File, Manifest};
 use crate::patch::{self, List};
 use crate::publish::{index_path, manifest_path, pack_path, parse_index};
 use crate::{Id, Result, Store, assemble, pack, plan};
-use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// A manifest is a few hundred KiB for a 50 MB tree; reading more is refused.
@@ -40,11 +40,21 @@ impl Source for DirSource {
     }
 
     fn range(&mut self, path: &str, start: u64, end: u64) -> Result<Vec<u8>> {
-        use std::io::{Read as _, Seek as _};
-        let mut f = std::fs::File::open(self.0.join(path))?;
-        f.seek(std::io::SeekFrom::Start(start))?;
-        let mut out = vec![0; usize::try_from(end - start)?];
-        f.read_exact(&mut out)?;
+        let len = end.checked_sub(start).ok_or("reversed range")?;
+        let mut out = vec![0; usize::try_from(len)?];
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::FileExt as _;
+            let f = std::fs::File::open(self.0.join(path))?;
+            f.read_exact_at(&mut out, start)?;
+        }
+        #[cfg(not(unix))]
+        {
+            use std::io::{Read as _, Seek as _};
+            let mut f = std::fs::File::open(self.0.join(path))?;
+            f.seek(std::io::SeekFrom::Start(start))?;
+            f.read_exact(&mut out)?;
+        }
         Ok(out)
     }
 }
@@ -91,15 +101,15 @@ pub fn fetch(
         ..Report::default()
     };
     let mut want = plan::want(&m, |id| store.has(id));
-    let mut held = HashMap::new();
+    let mut held = IdHashMap::default();
     if !want.is_empty() && !have.is_empty() {
         held = seed(store, have, &want.iter().map(|c| c.id).collect())?;
         want.retain(|c| !store.has(&c.id));
     }
-    report.reused = report.chunks - want.len();
+    report.reused = report.chunks.saturating_sub(want.len());
     if !want.is_empty() {
         let idx_bytes = source.get(&index_path(pack_id), MAX_INDEX)?;
-        report.meta_bytes += idx_bytes.len() as u64;
+        report.meta_bytes = report.meta_bytes.saturating_add(idx_bytes.len() as u64);
         let index = parse_index(&idx_bytes, pack_id)?;
         if !held.is_empty() {
             patch_in(source, store, &m, manifest, &index, &held, &mut report)?;
@@ -112,8 +122,8 @@ pub fn fetch(
         for r in &ranges {
             let got = source.range(&pack_path(&r.pack), r.start, r.end)?;
             pack::receive(store, r, &got)?;
-            report.ranges += 1;
-            report.range_bytes += r.len();
+            report.ranges = report.ranges.saturating_add(1);
+            report.range_bytes = report.range_bytes.saturating_add(r.len());
         }
     }
     assemble::assemble(store, &m, out)?;
@@ -123,9 +133,9 @@ pub fn fetch(
 /// Put into `store` every chunk of `want` that a file under one of the `have` trees holds, and
 /// say where each file held is, by its hash. The trees are cut with the same FastCDC, so an
 /// unchanged run of bytes yields the same chunk.
-fn seed(store: &Store, have: &[PathBuf], want: &HashSet<Id>) -> Result<HashMap<Id, PathBuf>> {
-    let mut found = HashSet::new();
-    let mut held = HashMap::new();
+fn seed(store: &Store, have: &[PathBuf], want: &IdHashSet) -> Result<IdHashMap<PathBuf>> {
+    let mut found = IdHashSet::default();
+    let mut held = IdHashMap::default();
     for root in have {
         if !root.is_dir() {
             continue;
@@ -152,23 +162,23 @@ fn patch_in(
     m: &Manifest,
     manifest: &Id,
     index: &pack::Index,
-    held: &HashMap<Id, PathBuf>,
+    held: &IdHashMap<PathBuf>,
     report: &mut Report,
 ) -> Result<()> {
     let Ok(bytes) = source.get(&patch::list_path(manifest), patch::MAX_LIST) else {
         return Ok(());
     };
-    report.meta_bytes += bytes.len() as u64;
+    report.meta_bytes = report.meta_bytes.saturating_add(bytes.len() as u64);
     let Ok(list) = List::from_bytes(&bytes) else {
         return Ok(());
     };
-    let cost: HashMap<Id, u64> = index.entries.iter().map(|e| (e.id, u64::from(e.len))).collect();
-    let mut done = HashSet::new();
+    let cost: IdHashMap<u64> = index.entries.iter().map(|e| (e.id, u64::from(e.len))).collect();
+    let mut done = IdHashSet::default();
     for f in &m.files {
         if !done.insert(f.hash) {
             continue;
         }
-        let missing: HashSet<Id> =
+        let missing: IdHashSet =
             f.chunks.iter().map(|c| c.id).filter(|id| !store.has(id)).collect();
         let by_chunks: u64 = missing.iter().filter_map(|id| cost.get(id)).sum();
         let best = list
@@ -180,10 +190,10 @@ fn patch_in(
         let Some(base_path) = held.get(&p.from) else { continue };
         match patch_file(source, store, f, p, base_path) {
             Ok(()) => {
-                report.patches += 1;
-                report.patch_bytes += p.len;
+                report.patches = report.patches.saturating_add(1);
+                report.patch_bytes = report.patch_bytes.saturating_add(p.len);
             }
-            Err(_) => report.patch_misses += 1,
+            Err(_) => report.patch_misses = report.patch_misses.saturating_add(1),
         }
     }
     Ok(())

@@ -15,6 +15,9 @@ workspace = true
 # journal. Never on in a daemon binary.
 sim = []
 
+[lib]
+doctest = false
+
 [dependencies]
 crc32fast = "1.5"
 

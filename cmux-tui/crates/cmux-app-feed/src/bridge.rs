@@ -149,8 +149,12 @@ pub fn post_body(
     if truncated {
         action.insert("truncated".into(), true.into());
     }
-    let key = format!("acpmux:{permission}");
-    let thread = format!("acpmux:{session}");
+    let mut key = String::with_capacity(7usize.saturating_add(permission.len()));
+    key.push_str("acpmux:");
+    key.push_str(permission);
+    let mut thread = String::with_capacity(7usize.saturating_add(session.len()));
+    thread.push_str("acpmux:");
+    thread.push_str(session);
     let name_src = if title.is_empty() { kind.as_ref() } else { title.as_ref() };
     let (name, _) = cut_cow(name_src, 120);
     let filled_title = fill(&strings.title, &[("name", name.as_ref())]);
@@ -200,8 +204,12 @@ pub fn question_body(
         })
         .filter(|agent| !agent.is_empty())
         .map_or_else(|| Cow::Borrowed(strings.question_agent.as_str()), Cow::Owned);
-    let key = format!("acpmux:{permission}");
-    let thread = format!("acpmux:{session}");
+    let mut key = String::with_capacity(7usize.saturating_add(permission.len()));
+    key.push_str("acpmux:");
+    key.push_str(permission);
+    let mut thread = String::with_capacity(7usize.saturating_add(session.len()));
+    thread.push_str("acpmux:");
+    thread.push_str(session);
     let heading = if text.is_empty() {
         fill(&strings.question_untitled, &[("agent", agent.as_ref())])
     } else {

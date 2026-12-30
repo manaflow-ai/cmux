@@ -19,17 +19,37 @@ public struct WorkspaceFileApps: FileAppsProviding {
             var refreshing = false
         }
 
-        private let state = Mutex<[String: Entry]>([:])
+        private struct Store {
+            var map: [String: Entry] = [:]
+            var order: [String] = []
+
+            mutating func insert(_ entry: Entry, for key: String, maxEntries: Int) {
+                if map[key] == nil {
+                    if order.count >= maxEntries {
+                        let evicted = order.removeFirst()
+                        map.removeValue(forKey: evicted)
+                    }
+                    order.append(key)
+                }
+                map[key] = entry
+            }
+        }
+
+        private let maxEntries: Int
+        private let state = Mutex<Store>(Store())
         private let ttl: Duration
         private let now: @Sendable () -> ContinuousClock.Instant
         private let compute: @Sendable (UTType) -> OpenWithList
+        var count: Int { state.withLock { $0.map.count } }
 
         init(
             ttl: Duration = Cache.defaultTTL,
+            maxEntries: Int = Cache.maxEntries,
             now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
             compute: @escaping @Sendable (UTType) -> OpenWithList
         ) {
             self.ttl = ttl
+            self.maxEntries = max(1, maxEntries)
             self.now = now
             self.compute = compute
         }
@@ -43,15 +63,15 @@ public struct WorkspaceFileApps: FileAppsProviding {
 
             let key = type.identifier
             let current = now()
-            let decision = state.withLock { entries -> Decision in
-                guard var entry = entries[key] else { return .missing }
+            let decision = state.withLock { store -> Decision in
+                guard var entry = store.map[key] else { return .missing }
                 if entry.refreshedAt.duration(to: current) < ttl {
                     return .fresh(entry.list)
                 }
                 let shouldRefresh = !entry.refreshing
                 if shouldRefresh {
                     entry.refreshing = true
-                    entries[key] = entry
+                    store.map[key] = entry
                 }
                 return .stale(entry.list, shouldRefresh: shouldRefresh)
             }
@@ -65,11 +85,8 @@ public struct WorkspaceFileApps: FileAppsProviding {
                     Task.detached(priority: .utility) { [self] in
                         let fresh = compute(type)
                         let stamp = now()
-                        state.withLock { entries in
-                            if entries[key] == nil, entries.count >= Self.maxEntries {
-                                entries.removeAll(keepingCapacity: true)
-                            }
-                            entries[key] = Entry(list: fresh, refreshedAt: stamp, refreshing: false)
+                        state.withLock { store in
+                            store.insert(Entry(list: fresh, refreshedAt: stamp, refreshing: false), for: key, maxEntries: maxEntries)
                         }
                     }
                 }
@@ -79,11 +96,8 @@ public struct WorkspaceFileApps: FileAppsProviding {
                     compute(type)
                 }.value
                 let stamp = now()
-                state.withLock { entries in
-                    if entries[key] == nil, entries.count >= Self.maxEntries {
-                        entries.removeAll(keepingCapacity: true)
-                    }
-                    entries[key] = Entry(list: resolved, refreshedAt: stamp, refreshing: false)
+                state.withLock { store in
+                    store.insert(Entry(list: resolved, refreshedAt: stamp, refreshing: false), for: key, maxEntries: maxEntries)
                 }
                 return resolved
             }
@@ -91,6 +105,7 @@ public struct WorkspaceFileApps: FileAppsProviding {
     }
 
     private let cache: Cache
+    var cachedTypeCount: Int { cache.count }
 
     /// The system's apps.
     public init() {
@@ -99,10 +114,11 @@ public struct WorkspaceFileApps: FileAppsProviding {
 
     init(
         ttl: Duration = Cache.defaultTTL,
+        maxEntries: Int = Cache.maxEntries,
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
         compute: @escaping @Sendable (UTType) -> OpenWithList
     ) {
-        self.cache = Cache(ttl: ttl, now: now, compute: compute)
+        self.cache = Cache(ttl: ttl, maxEntries: maxEntries, now: now, compute: compute)
     }
 
     public func openWithList(forFileNamed name: String, isDirectory: Bool) async -> OpenWithList {

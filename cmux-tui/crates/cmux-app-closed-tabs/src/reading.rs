@@ -48,9 +48,10 @@ pub fn shown_tab(item: &ClosedItem) -> Option<&Tab> {
 
 /// The History kind: a tab by its shown tab's kind (`conversation`, `browser`, else a
 /// terminal, a tab without tabs too); a window reads as a workspace.
-pub fn closed_kind(item: &ClosedItem) -> HistoryKind {
+#[inline]
+pub(crate) fn closed_kind_with_tab(item: &ClosedItem, tab: Option<&Tab>) -> HistoryKind {
     match item.kind {
-        Kind::Tab => match shown_tab(item).map(|tab| tab.kind.as_str()) {
+        Kind::Tab => match tab.map(|tab| tab.kind.as_str()) {
             Some("conversation") => HistoryKind::ConversationTab,
             Some("browser") => HistoryKind::BrowserTab,
             _ => HistoryKind::TerminalTab,
@@ -60,14 +61,30 @@ pub fn closed_kind(item: &ClosedItem) -> HistoryKind {
     }
 }
 
+pub fn closed_kind(item: &ClosedItem) -> HistoryKind {
+    let tab = if item.kind == Kind::Tab { shown_tab(item) } else { None };
+    closed_kind_with_tab(item, tab)
+}
+
+#[inline]
+pub(crate) fn closed_agent_session_with_tab(
+    item: &ClosedItem,
+    tab: Option<&Tab>,
+) -> Option<HistoryAgentSession> {
+    if item.kind != Kind::Tab {
+        return None;
+    }
+    let agent = tab?.agent_session.as_ref()?;
+    Some(HistoryAgentSession { session_id: agent.session.clone(), harness: agent.harness.clone() })
+}
+
 /// A closed tab can be an agent chat. A screen or workspace remains its container kind, even
 /// when the first tab it would reopen is an agent chat.
 pub fn closed_agent_session(item: &ClosedItem) -> Option<HistoryAgentSession> {
     if item.kind != Kind::Tab {
         return None;
     }
-    let agent = shown_tab(item)?.agent_session.as_ref()?;
-    Some(HistoryAgentSession { session_id: agent.session.clone(), harness: agent.harness.clone() })
+    closed_agent_session_with_tab(item, shown_tab(item))
 }
 
 /// Whether reopening `item` gives something back (Leo 2026-10-11: Recently Closed was full of

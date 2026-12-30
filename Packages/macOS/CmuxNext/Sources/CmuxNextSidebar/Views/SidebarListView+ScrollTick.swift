@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDesign
 import CmuxNextWakeups
 
 /// What the list keeps between the two calls AppKit makes for one clip move, so a scroll tick does its work once.
@@ -13,6 +14,27 @@ struct SidebarScrollTick {
     let pointerRest = DemandTimer(owner: "SidebarListView.pointerRest")
     /// The list's one tracking area (`keepHoverArea`).
     var hoverArea: NSTrackingArea?
+    /// True while a scroll moved rows under a still pointer and `scrollHoverSettle` has not yet rested:
+    /// hover action buttons (close, more, pin, trailing fade masks) defer until scroll rests or pointer moves.
+    var hoverControlsSuppressed = false
+    struct TitleInkKey: Equatable {
+        let archived: Bool
+        let isDark: Bool
+        let windowBackground: ThemeRGB
+        let textPrimary: ThemeRGB
+        let selectionFill: ThemeRGB
+        let pressedFill: ThemeRGB
+        let backgroundOpacity: Double
+        let titleOpacity: Double
+    }
+    var cachedTitleInk: (key: TitleInkKey, color: NSColor)?
+}
+
+/// Leaving row views freed by the current scroll tick, handed straight to entering rows of the same kind
+/// without flipping `isHidden`.
+struct SidebarScrollLeavers {
+    var workspaces: [WorkspaceRowView] = []
+    var groups: [GroupHeaderRowView] = []
 }
 
 // One scroll tick: AppKit's ask for the move's content, then the clip's bounds notification.
@@ -53,12 +75,21 @@ extension SidebarListViewComponents {
     /// The row's own parked view still wins (a scroll that turns back shows it with its content), and with no leaving
     /// row the pool serves as before (`dequeue`). Not during a drag or a drop: their rows are lifted, suppressed or
     /// springing, and the pool's path already handles each of those.
-    func scrollView(for key: SidebarRowKey, leavers: inout [WorkspaceRowView]?) -> SidebarRowView {
-        guard case .workspace = key, !rowPool.parks(key), drag == nil, settling == nil, landing == nil, external == nil else {
+    func scrollView(for key: SidebarRowKey, leavers: inout SidebarScrollLeavers?, keepingStuck: SidebarRowKey?? = nil) -> SidebarRowView {
+        let supportsHandover: Bool = switch key {
+        case .workspace, .group: true
+        default: false
+        }
+        guard supportsHandover, !rowPool.parks(key), drag == nil, settling == nil, landing == nil, external == nil else {
             return dequeue(key, rebinding: true)
         }
-        if leavers == nil { leavers = scrollLeavers() }
-        guard let view = leavers?.popLast() else { return dequeue(key, rebinding: true) }
+        if leavers == nil { leavers = scrollLeavers(keepingStuck: keepingStuck) }
+        let reused: SidebarRowView? = switch key {
+        case .workspace: leavers?.workspaces.popLast()
+        case .group: leavers?.groups.popLast()
+        default: nil
+        }
+        guard let view = reused else { return dequeue(key, rebinding: true) }
         rowViews[view.key] = nil
         release(view)
         view.prepareForReuse(key: key)
@@ -67,14 +98,16 @@ extension SidebarListViewComponents {
         return view
     }
 
-    /// The realized workspace rows a scroll to the clip's bounds now pushes out of the keep rect, in this list: the
-    /// views `pruneOffscreen` would park at the end of this pass.
-    private func scrollLeavers() -> [WorkspaceRowView] {
+    /// The realized workspace and group header rows a scroll to the clip's bounds now pushes out of the keep rect,
+    /// in this list: the views `pruneOffscreen` would park at the end of this pass.
+    private func scrollLeavers(keepingStuck: SidebarRowKey?? = nil) -> SidebarScrollLeavers {
         let keepRect = realizationRect().insetBy(dx: 0, dy: -SidebarStyle.pruneMargin)
-        return rowViews.compactMap { key, view in
-            guard let view = view as? WorkspaceRowView, view.superview === self, leaves(key, keepRect) else { return nil }
-            return view
+        var result = SidebarScrollLeavers()
+        for (key, view) in rowViews where view.superview === self && leaves(key, keepRect, keepingStuck: keepingStuck) {
+            if let ws = view as? WorkspaceRowView { result.workspaces.append(ws) }
+            else if let group = view as? GroupHeaderRowView { result.groups.append(group) }
         }
+        return result
     }
 
     // MARK: - A still pointer while the rows move
@@ -120,6 +153,22 @@ extension SidebarListViewComponents {
     /// calls `updateTrackingAreas` on every scroll tick (the clip's move dirties every view under it), and making the
     /// area again each time had AppKit send its entered event again under a still pointer, the hover path above. Any
     /// other area on the list goes, as before.
+    /// Cached `SidebarStyle.nameInk(.title, archived:)` for this list instance: avoids re-running
+    /// `ThemeTokens.sidebarTitle`s WCAG contrast search on every scrolled rows `updateLayer()`.
+    func cachedRowTitleInk(archived: Bool) -> NSColor {
+        let tokens = themeTokens
+        let key = SidebarScrollTick.TitleInkKey(
+            archived: archived, isDark: tokens.isDark, windowBackground: tokens.windowBackground,
+            textPrimary: tokens.textPrimary, selectionFill: tokens.selectionFill,
+            pressedFill: tokens.pressedFill, backgroundOpacity: tokens.backgroundOpacity,
+            titleOpacity: SidebarRowTuning.titleOpacity.value
+        )
+        if let cached = scrollTick.cachedTitleInk, cached.key == key { return cached.color }
+        let color = SidebarStyle.nameInk(.title, archived: archived)
+        scrollTick.cachedTitleInk = (key, color)
+        return color
+    }
+
     func keepHoverArea() {
         var kept = false
         for area in trackingAreas {

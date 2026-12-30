@@ -122,7 +122,7 @@ const EMPTY_ANNOTATIONS: readonly never[] = Object.freeze([]);
 export function createViewerAnnotationStore<A extends ViewerAnnotation<{ kind: string; path: string }>, S>(
   accept: (value: unknown, scope: S | undefined) => A | undefined,
 ): ViewerAnnotationStore<A, S> {
-  let fromChat: A[] = [];
+  let fromChat: readonly A[] = EMPTY_ANNOTATIONS;
   let shownScope: S | undefined;
   const pending = new Map<string, A | null>();
   const listeners = new Set<() => void>();
@@ -154,12 +154,15 @@ export function createViewerAnnotationStore<A extends ViewerAnnotation<{ kind: s
         snapshot = nextSnapshot;
       }
     }
-    if (listeners.size === 0) return;
-    if (listenersSnapshot === null) {
-      const snap: (() => void)[] = [];
-      for (const listener of listeners) snap.push(listener);
-      listenersSnapshot = snap;
+    const size = listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      for (const listener of listeners) {
+        listener();
+        return;
+      }
     }
+    if (listenersSnapshot === null) listenersSnapshot = Array.from(listeners);
     const snap = listenersSnapshot;
     for (let i = 0; i < snap.length; i += 1) snap[i]!();
   };
@@ -167,12 +170,14 @@ export function createViewerAnnotationStore<A extends ViewerAnnotation<{ kind: s
   return {
     receive(value, scope) {
       const list = (value as { annotations?: unknown } | null)?.annotations;
-      const items: A[] = [];
-      const byId = new Map<string, A>();
-      if (Array.isArray(list)) {
+      let items: A[] | undefined;
+      let byId: Map<string, A> | undefined;
+      if (Array.isArray(list) && list.length > 0) {
         for (let i = 0; i < list.length; i += 1) {
           const accepted = accept(list[i], scope);
           if (accepted !== undefined) {
+            if (!items) items = [];
+            if (!byId) byId = new Map<string, A>();
             items.push(accepted);
             if (!byId.has(accepted.id)) byId.set(accepted.id, accepted);
           }
@@ -180,11 +185,11 @@ export function createViewerAnnotationStore<A extends ViewerAnnotation<{ kind: s
       }
       if (scope !== shownScope) pending.clear();
       shownScope = scope;
-      fromChat = items;
+      fromChat = items ?? EMPTY_ANNOTATIONS;
       // An echo that agrees with a pending change settles it.
       if (pending.size > 0) {
         for (const [id, item] of pending) {
-          const echoed = byId.get(id);
+          const echoed = byId?.get(id);
           if (item ? echoed !== undefined && sameViewerAnnotation(echoed, item) : echoed === undefined) {
             pending.delete(id);
           }
@@ -192,7 +197,7 @@ export function createViewerAnnotationStore<A extends ViewerAnnotation<{ kind: s
       }
       // Rebuild `byId` with last-wins semantics matching `new Map(fromChat.map(i => [i.id, i]))`
       // only if duplicate ids were present in `items`.
-      if (byId.size < items.length) {
+      if (byId && items && byId.size < items.length) {
         for (let i = 0; i < items.length; i += 1) {
           const item = items[i]!;
           byId.set(item.id, item);

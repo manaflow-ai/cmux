@@ -4,6 +4,7 @@
 
 use crate::reading::{HistoryAgentSession, HistoryKind};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 
 /// The most rows one push carries (`AgentPaneClosedItem.maximumPushed`).
 pub const MAXIMUM_PUSHED: usize = 8;
@@ -129,12 +130,31 @@ pub fn items(sources: &[Source], home: &str) -> Vec<PageItem> {
 
 /// A title that is only the address or folder (a daemon record keeps no page title) reads as
 /// host and path, or the folder's name, so the row does not repeat its detail (`title`).
+#[inline]
+const fn hex_nibble(b: u8) -> u8 {
+    let d = b.wrapping_sub(b'0');
+    if d < 10 {
+        return d;
+    }
+    let a = (b | 0x20).wrapping_sub(b'a');
+    if a < 6 {
+        return a.wrapping_add(10);
+    }
+    0xFF
+}
+
 pub fn title(title: &str, url: Option<&str>, cwd: Option<&str>) -> String {
     if let Some(url) = url
         && title == url
-        && let Some((host, path)) = host_and_path(url)
+        && let Some((host, path)) = host_and_path_cow(url)
     {
-        return if path == "/" { host } else { host + &path };
+        if path == "/" {
+            return host.into_owned();
+        }
+        let mut out = String::with_capacity(host.len().saturating_add(path.len()));
+        out.push_str(&host);
+        out.push_str(&path);
+        return out;
     }
     if let Some(cwd) = cwd
         && title == cwd
@@ -144,14 +164,11 @@ pub fn title(title: &str, url: Option<&str>, cwd: Option<&str>) -> String {
     title.to_owned()
 }
 
-/// A URL's host and path as Foundation reads them (`URL.host()`, `URL.path()`, both
-/// percent-decoded): None without an authority (`about:blank`, `mailto:`) or without a host.
-/// The host drops any user info, port and IPv6 brackets; the path runs to the query or
-/// fragment and may be empty.
-pub fn host_and_path(url: &str) -> Option<(String, String)> {
+fn host_and_path_cow(url: &str) -> Option<(Cow<'_, str>, Cow<'_, str>)> {
     let (scheme, after_colon) = url.split_once(':')?;
-    let scheme_ok = scheme.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
-        && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    let sb = scheme.as_bytes();
+    let scheme_ok = sb.first().is_some_and(u8::is_ascii_alphabetic)
+        && sb.iter().all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'));
     if !scheme_ok {
         return None;
     }
@@ -168,32 +185,64 @@ pub fn host_and_path(url: &str) -> Option<(String, String)> {
         return None;
     }
     let path = after.split(['?', '#']).next().unwrap_or_default();
-    Some((percent_decode(host), percent_decode(path)))
+    Some((percent_decode_cow(host), percent_decode_cow(path)))
+}
+
+/// A URL's host and path as Foundation reads them (`URL.host()`, `URL.path()`, both
+/// percent-decoded): None without an authority (`about:blank`, `mailto:`) or without a host.
+/// The host drops any user info, port and IPv6 brackets; the path runs to the query or
+/// fragment and may be empty.
+pub fn host_and_path(url: &str) -> Option<(String, String)> {
+    let (host, path) = host_and_path_cow(url)?;
+    Some((host.into_owned(), path.into_owned()))
+}
+
+fn percent_decode_cow(text: &str) -> Cow<'_, str> {
+    let bytes = text.as_bytes();
+    let Some(first_pct) = bytes.iter().position(|&b| b == b'%') else {
+        return Cow::Borrowed(text);
+    };
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut copied = 0usize;
+    let mut index = first_pct;
+    while index < bytes.len() {
+        if let (Some(&hi_b), Some(&lo_b)) =
+            (bytes.get(index.saturating_add(1)), bytes.get(index.saturating_add(2)))
+        {
+            let hi = hex_nibble(hi_b);
+            let lo = hex_nibble(lo_b);
+            if hi != 0xFF && lo != 0xFF {
+                if let Some(span) = bytes.get(copied..index) {
+                    out.extend_from_slice(span);
+                }
+                out.push((hi << 4) | lo);
+                index = index.saturating_add(3);
+                copied = index;
+                match bytes.get(index..).and_then(|rest| rest.iter().position(|&b| b == b'%')) {
+                    Some(rel) => index = index.saturating_add(rel),
+                    None => break,
+                }
+                continue;
+            }
+        }
+        index = index.saturating_add(1);
+        match bytes.get(index..).and_then(|rest| rest.iter().position(|&b| b == b'%')) {
+            Some(rel) => index = index.saturating_add(rel),
+            None => break,
+        }
+    }
+    if let Some(tail) = bytes.get(copied..) {
+        out.extend_from_slice(tail);
+    }
+    match String::from_utf8(out) {
+        Ok(decoded) => Cow::Owned(decoded),
+        Err(_) => Cow::Borrowed(text),
+    }
 }
 
 /// `%XX` decoded; text that does not decode to UTF-8 stays as it was.
 pub fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    if !bytes.contains(&b'%') {
-        return text.to_owned();
-    }
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while let Some(&byte) = bytes.get(index) {
-        if byte == b'%'
-            && let (Some(high), Some(low)) = (
-                bytes.get(index + 1).and_then(|b| (*b as char).to_digit(16)),
-                bytes.get(index + 2).and_then(|b| (*b as char).to_digit(16)),
-            )
-        {
-            out.push((high * 16 + low) as u8);
-            index += 3;
-            continue;
-        }
-        out.push(byte);
-        index += 1;
-    }
-    String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
+    percent_decode_cow(text).into_owned()
 }
 
 /// `NSString.lastPathComponent`: the last piece after trailing slashes go; `/` for only
@@ -218,7 +267,12 @@ pub fn abbreviate_tilde(path: &str, home: &str) -> String {
     }
     match path.strip_prefix(home) {
         Some("") => "~".to_owned(),
-        Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+        Some(rest) if rest.starts_with('/') => {
+            let mut out = String::with_capacity(1usize.saturating_add(rest.len()));
+            out.push('~');
+            out.push_str(rest);
+            out
+        }
         _ => path.to_owned(),
     }
 }

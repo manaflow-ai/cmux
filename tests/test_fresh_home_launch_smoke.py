@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """scripts/ci/fresh_home_launch_smoke.py, the nightly-next fresh-home launch gate, against stub apps.
 
-A stub that aborts at launch fails it, a healthy stub (it serves snapshot.get with Home selected
-in a visible window and streams the launch marks) passes it, a stub that stays up but never shows
-Home fails it, and every run leaves no process and no private root behind. The healthy stub also
+A stub that aborts at launch fails it, a healthy stub (its visible window shows the first workspace's
+new chat tab, whose composer takes a picture, home.show then shows Home, and it streams the launch
+marks) passes it, a stub that stays up but shows anything less fails it, and every run leaves no
+process and no private root behind. The healthy stub also
 checks what the gate promises the app: an empty HOME, no runner variables, and its defaults set
 aside and put back.
 
@@ -27,7 +28,9 @@ from __future__ import annotations
 import importlib
 from datetime import datetime, timezone
 import importlib.util
+import io
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import plistlib
@@ -37,6 +40,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -91,9 +95,13 @@ resources = os.path.join(os.path.dirname(here), "Resources")
 if daemon.endswith("other"):
     daemon = daemon[:-len("other")].rstrip("-")
 else:
-    subprocess.Popen([os.path.join(resources, "bin", "cmux-tui"), "-c", "import time; time.sleep(600)", "--headless",
-                      "--session", open(os.path.join(resources, "session")).read(), "--socket", "s"],
-                     start_new_session=True)
+    own = subprocess.Popen([os.path.join(resources, "bin", "cmux-tui"), "-c", "import time; time.sleep(600)", "--headless",
+                            "--session", open(os.path.join(resources, "session")).read(), "--socket", "s"],
+                           start_new_session=True)
+    # Linux lets the parent go on before it sets the new program's command line, so /proc shows none for a moment and
+    # the smoke would read a "connected" app with no daemon of this launch. A real app connects to it much later.
+    while os.path.exists("/proc/self/cmdline") and own.poll() is None and not open(f"/proc/{own.pid}/cmdline", "rb").read():
+        time.sleep(0.001)
 # A terminal host, as the real app's are: detached, its command line never names the root, its cwd is /. Only its
 # record under HOME names it, so cleanup must stop it by that record's host_pid.
 host = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)", "__terminal-host"], cwd="/",
@@ -227,17 +235,41 @@ if mode in ("own-report", "quit-report", "helper-report", "first-report", "other
             time.sleep(0.05)
     mode = "healthy"
 # new-tab: what a fresh launch of feat shows (2026-11-04): its first frame, a New Tab tab selected, Home not.
-page = {"healthy": "home-dock", "new-tab": "new-tab", "first-run": "home-dock", "first-run-unmarked": "home-dock"}.get(mode, "terminal")
+page = {"home-first": "home-dock", "new-tab": "new-tab", "first-run": "home-dock", "first-run-unmarked": "home-dock"}.get(mode, "terminal")
 selected = None if mode.startswith("first-run") else "tab_1"
 topology = {"windows": [{"id": "win_1", "visible": True, "workspace": "ws_1"}],
             "workspaces": [{"id": "ws_1", "name": "Home", "screens": [{"panes": [
                 {"id": "pane_1", "selected_tab": selected, "tabs": [{"id": "tab_1", "kind": "page", "page": page}]}]}]}]}
-# first-chat: a fresh NEXT Nightly since #48416. The app opens the first agent chat in its own workspace on the
-# window's stage, so Home's tab is not selected and no first-run mark is written.
-if mode == "first-chat":
-    topology["windows"][0]["workspace"] = "ws_2"
-    topology["workspaces"].append({"id": "ws_2", "name": "Chat", "screens": [{"panes": [
-        {"id": "pane_2", "selected_tab": "tab_2", "tabs": [{"id": "tab_2", "kind": "agent", "page": None}]}]}]})
+# A fresh launch since cmux#86725 (healthy): a workspace with a new chat tab on the window's stage, Home beside it.
+# first-chat: the agent chat of #48416 there instead. blank-chat: the page never drew. dead-composer: the page
+# reported its paint (an error does that too) and its composer takes nothing. blank-home, stuck-home: home.show
+# selects Home's tab and its page never draws, or does nothing.
+LANDED = ("healthy", "blank-chat", "dead-composer", "blank-home", "stuck-home")
+if mode in LANDED or mode == "first-chat":
+    topology["windows"][0].update(workspace="ws_2", focused_pane="pane_2")
+    topology["workspaces"][0]["screens"][0]["panes"][0].update(selected_tab=None)
+    topology["workspaces"][0]["screens"][0]["panes"][0]["tabs"][0].update(page="home-dock")
+    topology["workspaces"].append({"id": "ws_2", "name": "workspace-1", "screens": [{"panes": [
+        {"id": "pane_2", "selected_tab": "tab_2", "tabs": [
+            {"id": "tab_2", "kind": "conversation" if mode in LANDED else "agent", "page": None}]}]}]})
+held = []
+def answer(request):
+    """action.run and chat.composer.get, as a release build answers them; None for the rest."""
+    if request["method"] == "chat.composer.get":
+        return {"session": None, "text": "", "attachments": held, "start_refused": None}
+    if request["method"] != "action.run":
+        return None
+    asked = request["params"]
+    if asked["action"] == "insertPhoto" and mode != "dead-composer":
+        path = asked["args"]["path"]
+        assert open(path, "rb").read(8) == b"\x89PNG\r\n\x1a\n"
+        held.append({"name": os.path.basename(path), "mimeType": "image/png", "bytes": os.path.getsize(path), "source": ""})
+    if asked["action"] == "home.show" and mode != "stuck-home":
+        topology["windows"][0].update(workspace="ws_1", focused_pane="pane_1")
+        topology["workspaces"][0]["screens"][0]["panes"][0]["selected_tab"] = "tab_1"
+        if mode != "blank-home":
+            os.write(marks, b"home.first_page 900.0\n")
+    return {"ran": True}
 def daemon_facts(read):
     kind = ("down" if seeded else "") if daemon == "seeded-down" else daemon
     if kind == "none":
@@ -255,8 +287,10 @@ server.listen(8)
 # together, after the fixture has completed its setup, as one pipe write.
 marks = int(os.environ["CMUX_NEXT_LAUNCH_MARKS_FD"])
 ready_marks = b"main_start 10.0\n"
-if mode in ("healthy", "new-tab", "first-run", "first-run-unmarked", "first-chat"):
+if mode in (*LANDED, "home-first", "new-tab", "first-run", "first-run-unmarked", "first-chat"):
     ready_marks += b"first_window_frame_committed 120.5\n"
+if mode in (*LANDED, "home-first", "first-chat") and mode != "blank-chat":
+    ready_marks += b"agent_pane.newtab_painted 280.0\n"
 # The first-run page covers Home; first-run-unmarked has the same topology without its mark.
 if mode == "first-run":
     ready_marks += b"first_run.history_import_shown 300.0\n"
@@ -275,7 +309,7 @@ while True:
             tabs = topology["workspaces"][0]["screens"][0]["panes"][0]["tabs"]
             tabs[1:] = [{"id": "private-new-tab-id", "kind": "page", "page": "new-tab"}]
         said = {**topology, **daemon_facts(request["id"])}
-        reply = {"id": request["id"], "ok": True, "result": {"topology": said}}
+        reply = {"id": request["id"], "ok": True, "result": answer(request) or {"topology": said}}
         if request["params"].get("after") == "sync":
             assert request["method"] == "snapshot.get" and not seeded
             if daemon == "sync-refused":
@@ -387,6 +421,8 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
+        self.root_dir = Path(tempfile.mkdtemp(prefix="cfh-", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, self.root_dir, True)
         self.defaults_dir = self.dir / "defaults-store"
         self.defaults_dir.mkdir()
         write_executable(self.dir / "defaults", DEFAULTS)
@@ -395,19 +431,21 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
             "CMUX_FRESH_SMOKE_DEFAULTS_TOOL": str(self.dir / "defaults"),
             "CMUX_FRESH_SMOKE_LOCK_DIR": str(self.dir),
             "CMUX_FRESH_SMOKE_DIAGNOSTIC_DIR": str(self.dir / "diagnostics"),
+            "CMUX_FRESH_SMOKE_ROOT_DIR": str(self.root_dir),
             "CMUX_FRESH_SMOKE_SKIP_SESSION_CHECK": "1",
             "CMUX_FRESH_SMOKE_CRASH_REPORT_WAIT_SECONDS": "0",  # short knob: 0: one look for a crash report, no wait; the fixture app never crashes
             "CMUX_FRESH_SMOKE_CRASH_EVIDENCE_WAIT_SECONDS": "0",  # short knob: 0: one look for crash evidence, no wait; the fixture app never crashes
             "CMUX_FRESH_SMOKE_SEEDED_SCAN_WAIT_SECONDS": "4",
             "CMUX_FRESH_SMOKE_DAEMON_REREAD_SECONDS": "0.2",
             "CMUX_FRESH_SMOKE_LAUNCH_TIMES_WAIT": "0",
+            "CMUX_CAPTURE_ATTENDED": "1",  # a person watches: the stub app's computer-use status runs, as on a dev Mac; a runner is "unattended" and would skip it
             "FAKE_DEFAULTS_DIR": str(self.defaults_dir),
             "FRESH_SMOKE_SECRET": "must-not-reach-the-app",
             "GH_TOKEN": "must-not-reach-the-app",
         }
         self.env.pop("RUNNER_TEMP", None)
         self.env.pop("CMUX_SIGNING_KEYCHAIN_STATE_DIR", None)
-        self.roots_before = set(Path("/tmp").glob("cmux-fresh-*"))
+        self.roots_before = set(self.root_dir.glob("cmux-fresh-*"))
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -461,7 +499,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
     def assert_cleaned_up(self, report: dict) -> None:
         root = Path(report["root"])
         self.assertFalse(root.exists(), f"{root} was left behind")
-        self.assertEqual(set(Path("/tmp").glob("cmux-fresh-*")) - self.roots_before, set())
+        self.assertEqual(set(self.root_dir.glob("cmux-fresh-*")) - self.roots_before, set())
         if report.get("pid"):
             self.assertFalse(smoke.alive(report["pid"]), "the app outlived the run")
 
@@ -575,7 +613,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         """A copy of an older build must never update itself on an unattended Mac (Sparkle's installer then asks
         for an administrator password): fresh_env sets CMUX_DISABLE_AUTO_UPDATE=1, the app's forced
         DisableAutoUpdate (ManagedUpdatePolicy.environmentKey), unless a harness that measures a real update asks."""
-        root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir="/tmp"))
+        root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir=str(self.root_dir)))
         try:
             self.assertEqual(smoke.UPDATER_OFF_VARIABLE, "CMUX_DISABLE_AUTO_UPDATE")
             self.assertEqual(smoke.fresh_env(root, root / "s.sock", 3)["CMUX_DISABLE_AUTO_UPDATE"], "1")
@@ -586,7 +624,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
     def test_a_bench_arm_sets_only_allowlisted_app_variables(self):
         """A bench arm (beachball-long-chat.sh arm-env=) names app variables in CMUX_FRESH_HOME_ARM_ENV: an
         allowlisted one reaches the app, any other name is refused rather than passed or dropped."""
-        root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir="/tmp"))
+        root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir=str(self.root_dir)))
         try:
             with mock.patch.dict(os.environ, {smoke.ARM_ENV_VARIABLE: "CMUX_NEXT_LARGE_CHAT_RENDERERS=0"}):
                 self.assertEqual(smoke.fresh_env(root, root / "s.sock", 3)["CMUX_NEXT_LARGE_CHAT_RENDERERS"], "0")
@@ -602,7 +640,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         """Stage 0 (the saved image of the last window) runs in a no-activate launch only when the harness asks
         (CMUX_NEXT_LAUNCH_SHELL, AppEnvironment.launchShellKey): the warm launches do, so the board's saved-image row
         fills; every other harness's copy keeps the no-activate launch with no stage 0."""
-        root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir="/tmp"))
+        root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir=str(self.root_dir)))
         try:
             self.assertEqual(smoke.LAUNCH_SHELL_VARIABLE, "CMUX_NEXT_LAUNCH_SHELL")
             self.assertNotIn(smoke.LAUNCH_SHELL_VARIABLE, smoke.fresh_env(root, root / "s.sock", 3))
@@ -614,7 +652,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
 
     def test_the_app_sees_an_empty_home_and_none_of_the_runner_environment(self):
         app = make_app(self.dir, "healthy")
-        root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir="/tmp"))
+        root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir=str(self.root_dir)))
         try:
             fd_r, fd_w = os.pipe()
             env = smoke.fresh_env(root, root / "s.sock", fd_w)
@@ -784,7 +822,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
                  "def counted(fd, seconds):\n    count[0] += 1\n    nap(fd, seconds)\n"
                  "def said(message):\n"
                  "    say(message)\n"
-                 "    if 'Home rendered' in message:\n        say(f'polls at Home: {count[0]}')\n"
+                 "    if 'Home rendered' in message or 'took a picture' in message:\n        say(f'polls at Home: {count[0]}')\n"
                  "smoke.wait_for_marks, smoke.log, smoke.host_load = counted, said, lambda: float(count[0])")
         status, output, report, _out = self.seeded("healthy", "--seconds", "2", "--seeded-seconds", "2", setup=polls)
         self.assertEqual(status, smoke.PASS, output)
@@ -1514,7 +1552,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         status, output, report, _out = self.seeded("seeded-no-home")
         self.assertEqual(status, smoke.FAIL, output)
         self.assertEqual((report["verdict"], report["arm"], report["exit"]), ("fail", "seeded", None))
-        self.assertRegex(report["failures"][0], r"^seeded home: Home did not render within \d+s")
+        self.assertRegex(report["failures"][0], r"^seeded home: the first workspace did not show within \d+s")
         self.assertEqual(report["arms"]["empty"]["verdict"], "pass")
         # A live app is not a launch crash: the publish gate calls this attempt cannot-run and holds nothing.
         verdicts = gate_verdicts()
@@ -1876,7 +1914,7 @@ time.sleep(60)
         # (Home's render is the proof that it was connected one time).
         status, output, report = self.run_smoke("no-home@down", "--seconds", "0", "--startup-timeout", "3", "--daemon")
         self.assertEqual(status, smoke.FAIL, output)
-        self.assertIn("Home did not render", report["failures"][0])
+        self.assertIn("the first workspace was not ready to type in", report["failures"][0])
         self.assertEqual(len(report["failures"]), 1)
         self.assertFalse(report.get("daemon") or report.get("daemon_down"), report)
         self.assertEqual(verdicts.attempt_result(1, report, True), verdicts.CANNOT_RUN)
@@ -1978,7 +2016,7 @@ time.sleep(60)
     def test_a_stub_that_stays_up_without_home_fails(self):
         status, output, report = self.run_smoke("no-home", "--seconds", "0", "--startup-timeout", "3")
         self.assertEqual(status, smoke.FAIL, output)
-        self.assertIn("Home did not render", report["failures"][0])
+        self.assertIn("the first workspace was not ready to type in", report["failures"][0])
         # The load at Home is of a Home that rendered: none here.
         self.assertIsInstance(report["host"]["load_at_launch"], float)
         self.assertIsNone(report["host"]["load_at_home"])
@@ -1989,7 +2027,7 @@ time.sleep(60)
         # 857451d6: "Home did not render"). A caller's READY decides the window part; the nightly smoke keeps Home.
         status, output, report = self.run_smoke("new-tab", "--seconds", "0", "--startup-timeout", "3")
         self.assertEqual(status, smoke.FAIL, output)
-        self.assertIn("Home did not render", report["failures"][0])
+        self.assertIn("the first workspace was not ready to type in", report["failures"][0])
         visible = "lambda snap: smoke.visible_windows(snap) > 0"
         status, output, report = self.run_smoke("new-tab", "--seconds", "0", "--startup-timeout", "10", ready=visible)
         self.assertEqual(status, smoke.PASS, output)
@@ -1999,27 +2037,43 @@ time.sleep(60)
         self.assertEqual(status, smoke.FAIL, output)
         self.assert_cleaned_up(report)
 
-    def test_a_fresh_launch_with_the_first_run_page_over_home_passes(self):
-        # Every NEXT Nightly since #33215 failed here as "Home did not render ... Home tab not selected" (cannot-run in
-        # nightly_next_launch_smoke.py, so the job stayed green): the page covers Home and Home's pane has no selection.
-        status, output, report = self.run_smoke("first-run", "--seconds", "0", "--startup-timeout", "10")
+    def test_the_first_workspace_with_a_working_composer_then_home_passes(self):
+        # Every fresh launch since cmux#86725 failed here as "Home did not render": the app opens a workspace with a
+        # new chat tab, and setup over it.
+        status, output, report = self.run_smoke("healthy", "--seconds", "0", "--startup-timeout", "10")
         self.assertEqual(status, smoke.PASS, output)
-        self.assertEqual(report["verdict"], "pass")
-        self.assert_cleaned_up(report)
-        # Without the app's mark the same parked pane is not a healthy launch.
-        status, output, report = self.run_smoke("first-run-unmarked", "--seconds", "0", "--startup-timeout", "3")
-        self.assertEqual(status, smoke.FAIL, output)
-        self.assertIn("Home did not render", report["failures"][0])
-        self.assertIn("first_run.history_import_shown missing", report["failures"][0])
+        said = report["first_session"]
+        self.assertEqual(said["chat_tab"]["kind"], "conversation")
+        self.assertEqual([chip["name"] for chip in said["composer"]["attachments"]], [smoke.FirstSession.PICTURE])
+        self.assertGreaterEqual(said["home_at"], report["rendered_at"])
+        self.assertEqual(report["home_tab"]["page"], "home-dock")
         self.assert_cleaned_up(report)
 
-    def test_a_fresh_launch_with_the_first_agent_chat_passes(self):
-        # Every fresh launch failed here as "Home did not render ... first_run.history_import_shown missing": it opens
-        # the first agent chat (#48416), not Home or Bring your history.
-        status, output, report = self.run_smoke("first-chat", "--seconds", "0", "--startup-timeout", "10")
-        self.assertEqual(status, smoke.PASS, output)
-        self.assertEqual(report["verdict"], "pass")
-        self.assert_cleaned_up(report)
+    def test_a_launch_that_shows_anything_less_than_the_first_workspace_fails(self):
+        for mode, why in (("home-first", "chat tab not selected, Home tab selected"),
+                          ("first-chat", "chat tab not selected"),   # a tab of another kind
+                          ("first-run", "chat tab not selected"),
+                          ("blank-chat", "agent_pane.newtab_painted missing"),   # an empty tab of the right kind
+                          ("dead-composer", "its composer does not hold the picture")):   # a broken one
+            with self.subTest(mode):
+                status, output, report = self.run_smoke(mode, "--seconds", "0", "--startup-timeout", "2")
+                self.assertEqual(status, smoke.FAIL, output)
+                self.assertIn("the first workspace was not ready to type in", report["failures"][0])
+                self.assertIn(why, report["failures"][0])
+                self.assertIsNone(report["rendered_at"])
+                self.assert_cleaned_up(report)
+
+    def test_home_must_open_and_draw_from_the_first_workspace(self):
+        for mode, why in (("blank-home", "Home tab selected, home.first_page missing"),
+                          ("stuck-home", "Home tab not selected")):
+            with self.subTest(mode):
+                status, output, report = self.run_smoke(mode, "--seconds", "0", "--startup-timeout", "10",
+                                                        setup="smoke.HOME_OPEN_SECONDS = 1.0")
+                self.assertEqual(status, smoke.FAIL, output)
+                self.assertIn("Home did not open from the first workspace", report["failures"][0])
+                self.assertIn(why, report["failures"][0])
+                self.assertIsNotNone(report["rendered_at"])
+                self.assert_cleaned_up(report)
 
     def test_the_detached_helper_is_stopped_by_the_runs_root(self):
         status, output, report = self.run_smoke("healthy", "--seconds", "0", "--startup-timeout", "10")
@@ -2039,7 +2093,7 @@ time.sleep(60)
     def earlier_root(self, bundle_id: str, lock_path: str | None) -> tuple[Path, subprocess.Popen, subprocess.Popen]:
         """A /tmp/cmux-fresh-* root an earlier smoke was cut off in: its app copy of BUNDLE_ID, the lock it held
         (None: a root from before the note), a process naming the root and a terminal host only its record names."""
-        root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir="/tmp"))
+        root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir=str(self.root_dir)))
         self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(root)], check=False))
         contents = root / "app" / "Stub.app" / "Contents"
         contents.mkdir(parents=True)
@@ -2182,6 +2236,24 @@ time.sleep(60)
         self.assertEqual(smoke.home_tab(snap), tab)
         snap["topology"]["workspaces"][0]["screens"][0]["panes"][0]["selected_tab"] = "tab_2"
         self.assertIsNone(smoke.home_tab(snap))
+
+    def test_the_first_workspace_is_the_one_shown_with_its_chat_tab_selected_and_focused(self):
+        chat = {"id": "tab_2", "kind": "conversation", "page": None}
+        pane = {"id": "pane_2", "selected_tab": "tab_2", "tabs": [chat]}
+        window = {"visible": True, "workspace": "ws_2", "focused_pane": "pane_2"}
+        shown = {"id": "ws_2", "key": "K2", "screens": [{"panes": [pane]}]}
+        snap = {"topology": {"windows": [window], "workspaces": [shown]}}
+        marks = {smoke.RENDER_MARK: 1.0, smoke.CHAT_MARK: 2.0}
+        self.assertEqual(smoke.first_workspace_chat(snap), chat)
+        self.assertTrue(smoke.first_workspace_shown(snap, marks))
+        for missing in marks:
+            self.assertFalse(smoke.first_workspace_shown(snap, {k: v for k, v in marks.items() if k != missing}))
+        for changed, key, value in ((window, "visible", False), (window, "workspace", "ws_1"), (window, "focused_pane", None),
+                                    (pane, "selected_tab", None), (chat, "kind", "agent"), (chat, "kind", "terminal"),
+                                    (pane, "tabs", [chat, {"id": "tab_1", "kind": "page", "page": "home-dock"}])):
+            with self.subTest(key=key, value=value), mock.patch.dict(changed, {key: value}):
+                self.assertIsNone(smoke.first_workspace_chat(snap))
+        self.assertEqual(smoke.first_workspace_chat(snap), chat)
 
     def test_the_first_agent_chat_counts_once_its_window_shows_it_selected(self):
         tab = {"id": "tab_2", "kind": "agent", "page": None}
@@ -2326,6 +2398,37 @@ class ScreenshotTest(unittest.TestCase):
         self.assertIsNone(self.shoot({}, refusal=lambda: smoke.screenshot_refusal(self.dir / "absent.py")))
         self.assertFalse(self.ran.exists())
 
+class ComputerUseStatusTest(unittest.TestCase):
+    """`cmux computer-use status` starts the app's Screen Sharing helper from the fresh HOME, a new executable path each
+    run, so macOS asks for Screen Recording again on a screen nobody answers. An unattended run never starts it."""
+
+    def run_status(self, environ):
+        with mock.patch.dict(os.environ, environ, clear=False), \
+                mock.patch.object(smoke, "run_bounded") as run:
+            run.return_value = mock.Mock(returncode=0, stdout='{"mode": "full"}', stderr="")
+            return smoke.computer_use_at_end(Path("/nonexistent.app"), {"HOME": "/nonexistent"}), run
+
+    def test_an_unattended_run_does_not_start_the_worker(self):
+        for name, value in (("GITHUB_ACTIONS", "true"), ("CI", "true"), ("CMUX_CI_JOB_ID", "abc")):
+            with self.subTest(name):
+                got, run = self.run_status({name: value, "CMUX_CAPTURE_ATTENDED": ""})
+                self.assertEqual(got["state"], "skipped")
+                run.assert_not_called()
+                self.assertIsNone(smoke.computer_use_failure(got))
+
+    def test_a_missing_gate_does_not_start_the_worker(self):
+        with mock.patch.object(smoke, "run_bounded") as run:
+            got = smoke.computer_use_at_end(Path("/nonexistent.app"), {"HOME": "/x"}, Path("/nonexistent/gate.py"))
+        self.assertEqual(got["state"], "skipped")
+        run.assert_not_called()
+
+    def test_an_attended_run_asks_for_status(self):
+        env = {name: "" for name in ("GITHUB_ACTIONS", "CI", "CMUX_CI_JOB_ID")}
+        with mock.patch.object(smoke, "screenshot_refusal", return_value=None):
+            _, run = self.run_status({**env, "CMUX_CAPTURE_ATTENDED": "1"})
+        run.assert_called_once()
+
+
 class TimedResult(unittest.TextTestResult):
     """Report slow individual cases without extra subprocesses or wall-clock assertions."""
 
@@ -2351,5 +2454,97 @@ class TimedRunner(unittest.TextTestRunner):
         return result
 
 
+_SERIAL_TESTS = frozenset({
+    # Reads host-wide cmux-app* daemons when a launch has no daemon of its own; run after parallel workers end.
+    "FreshHomeLaunchSmokeTest.test_a_daemon_failure_names_the_daemons_of_its_session_that_are_not_of_this_launch_or_none",
+})
+
+
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+def _run_case_worker(spec: tuple[str, str]) -> tuple[str, float, bool, str]:
+    cls_name, method_name = spec
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    stream = io.StringIO()
+    started = time.monotonic()
+    result = unittest.TextTestRunner(stream=stream, verbosity=1).run(suite)
+    elapsed = time.monotonic() - started
+    return f"{cls_name}.{method_name}", elapsed, result.wasSuccessful(), stream.getvalue()
+
+
+def _maybe_run_parallel() -> None:
+    if (
+        len(sys.argv) != 1
+        or os.environ.get("TEST_FRESH_HOME_LAUNCH_SMOKE_SERIAL") == "1"
+        or sys.platform == "win32"
+        or threading.active_count() != 1
+        or multiprocessing.current_process().daemon
+    ):
+        return
+    test_classes = (FreshHomeLaunchSmokeTest, LiveCopyTest, ScreenshotTest, ComputerUseStatusTest)
+    parallel_cases: list[tuple[str, str]] = []
+    serial_cases: list[tuple[str, str]] = []
+    for cls in test_classes:
+        for method_name in sorted(unittest.defaultTestLoader.getTestCaseNames(cls)):
+            key = f"{cls.__name__}.{method_name}"
+            if key in _SERIAL_TESTS:
+                serial_cases.append((cls.__name__, method_name))
+            else:
+                parallel_cases.append((cls.__name__, method_name))
+    # Most cases spend their time waiting on stub app launches/timeouts/sleeps, so 2x vCPU (capped at 8) overlaps waits.
+    workers = min(len(parallel_cases), 8, max(4, _available_cpus() * 2))
+    if workers < 2:
+        return
+    try:
+        ctx = multiprocessing.get_context("fork")
+    except ValueError:
+        return
+    started = time.monotonic()
+    pool = ctx.Pool(processes=workers)
+    try:
+        results = pool.map(_run_case_worker, parallel_cases, chunksize=1)
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: pool workers terminated
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: all map tasks completed and pool closed
+    for spec in serial_cases:
+        results.append(_run_case_worker(spec))
+    failed = [(name, output) for name, _, ok, output in results if not ok]
+    elapsed = time.monotonic() - started
+    for name, output in failed:
+        sys.stderr.write(f"=== FAIL {name} ===\n{output}\n")
+    sys.stderr.write(f"Ran {len(results)} tests in {elapsed:.3f}s (parallel x{workers})\n\n")
+    sys.stderr.write("Slowest fresh-home smoke cases:\n")
+    for name, secs, _, _ in sorted(results, key=lambda row: row[1], reverse=True)[:10]:
+        sys.stderr.write(f"  {secs:7.3f}s  {name}\n")
+    sys.stderr.write("OK\n" if not failed else f"FAILED (failures={len(failed)})\n")
+    raise SystemExit(0 if not failed else 1)
+
+
 if __name__ == "__main__":
+    _maybe_run_parallel()
     unittest.main(testRunner=TimedRunner)

@@ -58,7 +58,7 @@ const fn build_inv_table() -> [u8; 256] {
     let mut table = [0u8; 256];
     let mut i = 1usize;
     while i < 256 {
-        table[i] = inv_slow(i as u8);
+        table[i] = inv_slow(i.to_le_bytes()[0]);
         i = i.saturating_add(1);
     }
     table
@@ -74,8 +74,9 @@ const fn build_nibble_tables(high: bool) -> [[u8; 16]; 256] {
     while c < 256 {
         let mut n = 0usize;
         while n < 16 {
-            let operand = if high { (n as u8) << 4 } else { n as u8 };
-            tables[c][n] = mul_slow(c as u8, operand);
+            let n_u8 = n.to_le_bytes()[0];
+            let operand = if high { n_u8 << 4 } else { n_u8 };
+            tables[c][n] = mul_slow(c.to_le_bytes()[0], operand);
             n = n.saturating_add(1);
         }
         c = c.saturating_add(1);
@@ -251,7 +252,7 @@ pub(crate) fn mul_add(out: &mut [u8], c: u8, src: &[u8]) {
 }
 
 fn x(parity: usize) -> u8 {
-    u8::try_from(MAX_MEMBERS + parity).unwrap_or(u8::MAX)
+    u8::try_from(MAX_MEMBERS.saturating_add(parity)).unwrap_or(u8::MAX)
 }
 
 fn y(member: usize) -> u8 {

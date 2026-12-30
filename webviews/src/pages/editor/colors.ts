@@ -70,10 +70,10 @@ export function parseHexRgba(hex: string): [number, number, number, number] | nu
   if (!match) return null;
   const digits = match[1];
   if (digits.length === 3 || digits.length === 4) {
-    const r = Number.parseInt(digits[0] + digits[0], 16);
-    const g = Number.parseInt(digits[1] + digits[1], 16);
-    const b = Number.parseInt(digits[2] + digits[2], 16);
-    const a = digits.length === 4 ? Number.parseInt(digits[3] + digits[3], 16) : 255;
+    const r = Number.parseInt(digits[0]!, 16) * 17;
+    const g = Number.parseInt(digits[1]!, 16) * 17;
+    const b = Number.parseInt(digits[2]!, 16) * 17;
+    const a = digits.length === 4 ? Number.parseInt(digits[3]!, 16) * 17 : 255;
     return [r, g, b, a];
   }
   if (digits.length === 6 || digits.length === 8) {
@@ -91,9 +91,12 @@ export function hexAlpha(hex: string): number | null {
   return parseHexRgba(hex)?.[3] ?? null;
 }
 
+function clampByte(value: number): number {
+  return Math.max(0, Math.min(255, Math.round(value)));
+}
+
 function formatOpaqueHex(r: number, g: number, b: number): string {
-  const clamp = (value: number) => Math.max(0, Math.min(255, Math.round(value)));
-  return `#${[clamp(r), clamp(g), clamp(b), 255].map((part) => part.toString(16).padStart(2, "0")).join("")}`;
+  return `#${hexByte(clampByte(r))}${hexByte(clampByte(g))}${hexByte(clampByte(b))}ff`;
 }
 
 /**

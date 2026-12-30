@@ -18,12 +18,17 @@ pub enum KeyAction {
 pub struct Mods(pub u16);
 
 impl Mods {
-    pub const SHIFT: Mods = Mods(sys::GHOSTTY_MODS_SHIFT as u16);
-    pub const CTRL: Mods = Mods(sys::GHOSTTY_MODS_CTRL as u16);
-    pub const ALT: Mods = Mods(sys::GHOSTTY_MODS_ALT as u16);
-    pub const SUPER: Mods = Mods(sys::GHOSTTY_MODS_SUPER as u16);
-    pub const CAPS_LOCK: Mods = Mods(sys::GHOSTTY_MODS_CAPS_LOCK as u16);
-    pub const NUM_LOCK: Mods = Mods(sys::GHOSTTY_MODS_NUM_LOCK as u16);
+    const fn from_sys(raw: u32) -> Mods {
+        let [lo, hi, _, _] = raw.to_le_bytes();
+        Mods(u16::from_le_bytes([lo, hi]))
+    }
+
+    pub const SHIFT: Mods = Self::from_sys(sys::GHOSTTY_MODS_SHIFT);
+    pub const CTRL: Mods = Self::from_sys(sys::GHOSTTY_MODS_CTRL);
+    pub const ALT: Mods = Self::from_sys(sys::GHOSTTY_MODS_ALT);
+    pub const SUPER: Mods = Self::from_sys(sys::GHOSTTY_MODS_SUPER);
+    pub const CAPS_LOCK: Mods = Self::from_sys(sys::GHOSTTY_MODS_CAPS_LOCK);
+    pub const NUM_LOCK: Mods = Self::from_sys(sys::GHOSTTY_MODS_NUM_LOCK);
 
     pub fn contains(self, other: Mods) -> bool {
         self.0 & other.0 == other.0
@@ -155,11 +160,12 @@ pub fn key_input_from_chord(chord: &str) -> Option<KeyInput> {
             }
         }
         name if name.starts_with('f') => {
-            let n = name[1..].parse::<u32>().ok()?;
+            let n = name.strip_prefix('f')?.parse::<u32>().ok()?;
             if !(1..=24).contains(&n) {
                 return None;
             }
-            input.key = sys::GHOSTTY_KEY_F1 + (n as sys::GhosttyKey - 1);
+            let offset = sys::GhosttyKey::try_from(n.saturating_sub(1)).ok()?;
+            input.key = sys::GHOSTTY_KEY_F1.saturating_add(offset);
         }
         _ => return None,
     }
@@ -284,7 +290,7 @@ impl KeyEncoder {
             )
         };
         if result == sys::GHOSTTY_OUT_OF_SPACE {
-            let mut big = vec![0u8; written.max(buf.len() * 2)];
+            let mut big = vec![0u8; written.max(buf.len().saturating_mul(2))];
             let mut written2: usize = 0;
             check(unsafe {
                 sys::ghostty_key_encoder_encode(
@@ -295,11 +301,11 @@ impl KeyEncoder {
                     &mut written2,
                 )
             })?;
-            append_encoded_key(input, &big[..written2], out);
+            append_encoded_key(input, big.get(..written2).unwrap_or_default(), out);
             return Ok(());
         }
         check(result)?;
-        append_encoded_key(input, &buf[..written], out);
+        append_encoded_key(input, buf.get(..written).unwrap_or_default(), out);
         Ok(())
     }
 }
@@ -317,8 +323,12 @@ fn append_encoded_key(input: &KeyInput, encoded: &[u8], out: &mut Vec<u8>) {
         out.extend_from_slice(encoded);
         return;
     }
-    let key_field_end = encoded.iter().position(|byte| *byte == b';').unwrap_or(encoded.len() - 1);
-    let key_field = &encoded[2..key_field_end];
+    let key_field_end =
+        memchr::memchr(b';', encoded).unwrap_or_else(|| encoded.len().saturating_sub(1));
+    let Some(key_field) = encoded.get(2..key_field_end) else {
+        out.extend_from_slice(encoded);
+        return;
+    };
     let colon_count = key_field.iter().filter(|byte| **byte == b':').count();
     if !(1..=2).contains(&colon_count)
         || !key_field.iter().all(|byte| byte.is_ascii_digit() || *byte == b':')
@@ -328,17 +338,17 @@ fn append_encoded_key(input: &KeyInput, encoded: &[u8], out: &mut Vec<u8>) {
     }
 
     // colon_count >= 1 above, so the key field has a separator.
-    let Some(shifted_separator) = key_field.iter().position(|byte| *byte == b':') else {
+    let Some(shifted_separator) = memchr::memchr(b':', key_field) else {
         out.extend_from_slice(encoded);
         return;
     };
-    let shifted_start = shifted_separator + 1;
-    let base_separator = key_field[shifted_start..]
-        .iter()
-        .position(|byte| *byte == b':')
-        .map(|index| shifted_start + index);
+    let shifted_start = shifted_separator.saturating_add(1);
+    let base_separator = key_field
+        .get(shifted_start..)
+        .and_then(|rest| memchr::memchr(b':', rest))
+        .map(|index| shifted_start.saturating_add(index));
     let shifted_end = base_separator.unwrap_or(key_field.len());
-    let reported_shifted = &key_field[shifted_start..shifted_end];
+    let reported_shifted = key_field.get(shifted_start..shifted_end).unwrap_or_default();
     let mut shifted_decimal = [0u8; 10];
     let shifted_digits = (reported_shifted.is_empty() && input.shifted_codepoint != 0)
         .then(|| decimal_u32(input.shifted_codepoint, &mut shifted_decimal));
@@ -346,33 +356,43 @@ fn append_encoded_key(input: &KeyInput, encoded: &[u8], out: &mut Vec<u8>) {
     let base_digits = (base_separator.is_none() && input.base_layout_codepoint != 0)
         .then(|| decimal_u32(input.base_layout_codepoint, &mut base_decimal));
     out.reserve(
-        encoded.len()
-            + shifted_digits.map_or(0, <[u8]>::len)
-            + base_digits.map_or(0, |digits| 1 + digits.len()),
+        encoded
+            .len()
+            .saturating_add(shifted_digits.map_or(0, <[u8]>::len))
+            .saturating_add(base_digits.map_or(0, |digits| digits.len().saturating_add(1))),
     );
-    out.extend_from_slice(&encoded[..2 + shifted_start]);
+    if let Some(prefix) = encoded.get(..shifted_start.saturating_add(2)) {
+        out.extend_from_slice(prefix);
+    }
     if let Some(digits) = shifted_digits {
         out.extend_from_slice(digits);
     } else {
         out.extend_from_slice(reported_shifted);
     }
     if let Some(separator) = base_separator {
-        out.extend_from_slice(&key_field[separator..]);
+        if let Some(rest) = key_field.get(separator..) {
+            out.extend_from_slice(rest);
+        }
     } else if let Some(digits) = base_digits {
         out.push(b':');
         out.extend_from_slice(digits);
     }
-    out.extend_from_slice(&encoded[key_field_end..]);
+    if let Some(suffix) = encoded.get(key_field_end..) {
+        out.extend_from_slice(suffix);
+    }
 }
 
 fn decimal_u32(mut value: u32, buffer: &mut [u8; 10]) -> &[u8] {
     let mut start = buffer.len();
     loop {
-        start -= 1;
-        buffer[start] = b'0' + (value % 10) as u8;
+        start = start.saturating_sub(1);
+        let digit = u8::try_from(value % 10).unwrap_or(0);
+        if let Some(slot) = buffer.get_mut(start) {
+            *slot = b'0'.saturating_add(digit);
+        }
         value /= 10;
         if value == 0 {
-            return &buffer[start..];
+            return buffer.get(start..).unwrap_or_default();
         }
     }
 }

@@ -166,67 +166,89 @@ fn inspect_transcript_with_roots(
     roots: &[(usize, super::super::media_read::VerifiedRoot)],
     conv_id: &str,
     parent_id: Option<&str>,
-) -> Snapshot {
+) -> (Snapshot, bool, Option<u64>) {
     if !super::super::subagent_transcript::plain_id(conv_id) {
-        return Snapshot::default();
+        return (Snapshot::default(), false, None);
     }
     let Some((_, mut file)) = open_child_transcript_from(roots, None, conv_id) else {
-        return Snapshot::default();
+        return (Snapshot::default(), false, None);
     };
     let mut tail = TranscriptTail::default();
     for _ in 0..MAX_RECONCILE_CHUNKS {
+        let before = tail.offset();
         match tail.poll_file(&mut file, parent_id) {
             Ok(true) => {}
+            Ok(false) if tail.offset() > before => {}
             Ok(false) | Err(_) => break,
         }
     }
-    tail.snapshot().clone()
+    let meta = file.metadata().ok();
+    let caught_up = meta.as_ref().is_some_and(|m| tail.offset() >= m.len());
+    let mtime_ms = meta
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64);
+    (tail.snapshot().clone(), caught_up, mtime_ms)
 }
 
 fn reconcile_children(
     homes: &[PathBuf],
     parent_id: Option<&str>,
     children: Vec<(String, String, Option<u64>)>,
-) -> (Vec<Ended>, bool) {
+    now_ms: u64,
+) -> (Vec<Ended>, Vec<(String, u64)>, bool) {
     let roots = open_verified_roots(homes);
     let mut ended = Vec::new();
+    let mut refreshed = Vec::new();
     let mut still_running = false;
     for (id, conv_id, started_at) in children {
-        let snap = inspect_transcript_with_roots(&roots, &conv_id, parent_id);
-        match snap.state {
-            ChildState::Running => {
-                still_running = true;
+        let (snap, caught_up, mtime_ms) =
+            inspect_transcript_with_roots(&roots, &conv_id, parent_id);
+        let terminal_state = match snap.state {
+            ChildState::Completed => Some("completed"),
+            ChildState::Failed(_) => Some("failed"),
+            ChildState::Cancelled => Some("cancelled"),
+            ChildState::Running => None,
+        };
+        if let Some(state) = terminal_state {
+            ended.push(Ended {
+                id,
+                state,
+                reason: "antigravity_transcript",
+                ended_at: snap.last_activity_ms,
+                started_at,
+            });
+            continue;
+        }
+        // At EOF trust parsed transcript timestamps; if unread tail bytes remain (partial trailing
+        // line or chunk cap), bound deferral by file mtime so a crashed partial write still ages
+        // out after AGE_OUT_MS instead of staying alive forever.
+        let activity_ms = if caught_up {
+            snap.last_activity_ms
+        } else {
+            match (snap.last_activity_ms, mtime_ms) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (a, b) => a.or(b),
             }
-            ChildState::Completed => {
-                ended.push(Ended {
-                    id,
-                    state: "completed",
-                    reason: "antigravity_transcript",
-                    ended_at: snap.last_activity_ms,
-                    started_at,
-                });
+        };
+        if let Some(last) = activity_ms
+            && now_ms.saturating_sub(last) >= crate::subagents::expiry::AGE_OUT_MS
+        {
+            ended.push(Ended {
+                id,
+                state: "disconnected",
+                reason: "aged_out",
+                ended_at: Some(last),
+                started_at,
+            });
+        } else {
+            if let Some(last) = activity_ms.filter(|&at| at > 0) {
+                refreshed.push((id, last.min(now_ms)));
             }
-            ChildState::Failed(_) => {
-                ended.push(Ended {
-                    id,
-                    state: "failed",
-                    reason: "antigravity_transcript",
-                    ended_at: snap.last_activity_ms,
-                    started_at,
-                });
-            }
-            ChildState::Cancelled => {
-                ended.push(Ended {
-                    id,
-                    state: "cancelled",
-                    reason: "antigravity_transcript",
-                    ended_at: snap.last_activity_ms,
-                    started_at,
-                });
-            }
+            still_running = true;
         }
     }
-    (ended, still_running)
+    (ended, refreshed, still_running)
 }
 
 impl Hub {
@@ -432,8 +454,9 @@ impl Hub {
         let parent_for_tail = parent_id.clone();
         // Sample Tokio's clock on the async thread so paused-time tests are deterministic.
         let poll_now = tokio::time::Instant::now();
-        let (updated_tails, deltas) = tokio::task::spawn_blocking(move || {
+        let (updated_tails, deltas, refreshed_activity) = tokio::task::spawn_blocking(move || {
             let mut deltas = Vec::new();
+            let mut refreshed_activity: Vec<(String, u64)> = Vec::new();
             let mut cached_files = work.values().filter(|e| e.open_file.is_some()).count();
             let mut verified_roots: Option<Vec<(usize, super::super::media_read::VerifiedRoot)>> =
                 None;
@@ -460,6 +483,12 @@ impl Hub {
                     continue;
                 }
                 let snap = entry.tail.snapshot().clone();
+                if snap.state == ChildState::Running
+                    && let Some(at) = snap.last_activity_ms
+                    && at > 0
+                {
+                    refreshed_activity.push((subagent_id.clone(), at));
+                }
                 if snap.tokens == 0
                     && snap.tool_uses == 0
                     && snap.action.is_none()
@@ -509,12 +538,19 @@ impl Hub {
                     entry.pending_telemetry = true;
                 }
             }
-            (work, deltas)
+            (work, deltas, refreshed_activity)
         })
         .await
         .unwrap_or_default();
         *tails = updated_tails;
 
+        if !refreshed_activity.is_empty() {
+            let now = crate::store::now_ms();
+            let mut tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
+            for (id, at) in refreshed_activity {
+                tree.refresh_expiry_activity(&id, at.min(now));
+            }
+        }
         if !newly_bound.is_empty() {
             let covered: HashSet<&str> = deltas.iter().map(|d| d.subagent_id.as_str()).collect();
             let remaining: Vec<(String, String)> =
@@ -549,11 +585,18 @@ impl Hub {
         }
         let homes = self.antigravity_homes_for(session).await;
         let parent_id = session.read_meta(|m| m.agent_session_id.clone());
-        let (ended, still_running) = tokio::task::spawn_blocking(move || {
-            reconcile_children(&homes, parent_id.as_deref(), children)
+        let now_ms = crate::store::now_ms();
+        let (ended, refreshed, still_running) = tokio::task::spawn_blocking(move || {
+            reconcile_children(&homes, parent_id.as_deref(), children, now_ms)
         })
         .await
-        .unwrap_or((Vec::new(), true));
+        .unwrap_or((Vec::new(), Vec::new(), true));
+        if !refreshed.is_empty() {
+            let mut tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
+            for (id, at) in refreshed {
+                tree.refresh_expiry_activity(&id, at);
+            }
+        }
         if !ended.is_empty() {
             self.end_subagents(session, ended);
         }
@@ -579,7 +622,14 @@ impl Hub {
             return false;
         }
         let parent_id = session.read_meta(|m| m.agent_session_id.clone());
-        let (ended, still_running) = reconcile_children(homes, parent_id.as_deref(), children);
+        let (ended, refreshed, still_running) =
+            reconcile_children(homes, parent_id.as_deref(), children, crate::store::now_ms());
+        if !refreshed.is_empty() {
+            let mut tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
+            for (id, at) in refreshed {
+                tree.refresh_expiry_activity(&id, at);
+            }
+        }
         if !ended.is_empty() {
             self.end_subagents(session, ended);
         }
@@ -611,10 +661,11 @@ impl Hub {
             if hub.stopping.load(Ordering::SeqCst) || session.purged.load(Ordering::SeqCst) {
                 return;
             }
-            if hub.reconcile_antigravity_subagents(&session).await {
+            let still_running = hub.reconcile_antigravity_subagents(&session).await;
+            hub.finish_sweep_aged_subagents(&session, force);
+            if still_running {
                 hub.ensure_antigravity_subagent_tailer(&session);
             }
-            hub.finish_sweep_aged_subagents(&session, force);
         });
     }
 
@@ -682,9 +733,20 @@ impl Hub {
         let (records, before, after) = {
             let mut tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
             let before = tree.running_count();
-            tree.set_clock(now);
             let mut records = Vec::with_capacity(deltas.len());
             for delta in deltas {
+                // Keep expiry's last_event anchored to the transcript's own last activity while
+                // Running so re-reading an old silent transcript after restart never resets AGE_OUT_MS.
+                let clock = if delta.snapshot.state == ChildState::Running {
+                    delta
+                        .snapshot
+                        .last_activity_ms
+                        .filter(|&at| at > 0)
+                        .map_or(now, |at| at.min(now))
+                } else {
+                    now
+                };
+                tree.set_clock(clock);
                 let (kind, update) = build_update(&delta, now);
                 let mut params = json!({"sessionId": session.id, "update": update});
                 tree.annotate_live(&mut params, true);

@@ -226,39 +226,40 @@ impl WgConfig {
         let mut peer_addresses: Vec<IpAddr> = Vec::new();
 
         for (index, raw) in text.lines().enumerate() {
-            let line_number = index + 1;
+            let line_number = index.saturating_add(1);
             let line = strip_comment(raw).trim();
             if line.is_empty() {
                 continue;
             }
             if let Some(name) = line.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
-                section = match name.trim().to_ascii_lowercase().as_str() {
-                    "interface" => Section::Interface,
-                    "peer" => {
-                        if saw_peer {
-                            return Err(ConfigError::MultiplePeers);
-                        }
-                        saw_peer = true;
-                        Section::Peer
+                let name = name.trim();
+                section = if name.eq_ignore_ascii_case("interface") {
+                    Section::Interface
+                } else if name.eq_ignore_ascii_case("peer") {
+                    if saw_peer {
+                        return Err(ConfigError::MultiplePeers);
                     }
-                    other => return Err(ConfigError::UnexpectedSection(other.to_owned())),
+                    saw_peer = true;
+                    Section::Peer
+                } else {
+                    return Err(ConfigError::UnexpectedSection(name.to_ascii_lowercase()));
                 };
                 continue;
             }
             let (key, value) =
                 line.split_once('=').ok_or(ConfigError::MalformedLine(line_number))?;
-            let key = key.trim().to_ascii_lowercase();
+            let key = key.trim();
             let value = value.trim();
             match section {
                 Section::None => return Err(ConfigError::MalformedLine(line_number)),
-                Section::Interface => match key.as_str() {
-                    "privatekey" => private_key = Some(parse_key(value, "PrivateKey")?),
-                    "address" => {
+                Section::Interface => {
+                    if key.eq_ignore_ascii_case("privatekey") {
+                        private_key = Some(parse_key(value, "PrivateKey")?);
+                    } else if key.eq_ignore_ascii_case("address") {
                         for entry in comma_separated(value) {
                             addresses.push(parse_interface_address(entry)?);
                         }
-                    }
-                    "mtu" => {
+                    } else if key.eq_ignore_ascii_case("mtu") {
                         mtu = value.parse::<u16>().ok().filter(|mtu| *mtu >= MIN_MTU).ok_or_else(
                             || ConfigError::InvalidValue {
                                 key: "MTU",
@@ -266,19 +267,19 @@ impl WgConfig {
                             },
                         )?;
                     }
-                    // System-interface concerns; irrelevant to an in-process peer.
-                    _ => {}
-                },
-                Section::Peer => match key.as_str() {
-                    "publickey" => peer_public_key = Some(*parse_key(value, "PublicKey")?),
-                    "presharedkey" => preshared_key = Some(parse_key(value, "PresharedKey")?),
-                    "allowedips" => {
+                }
+                Section::Peer => {
+                    if key.eq_ignore_ascii_case("publickey") {
+                        peer_public_key = Some(*parse_key(value, "PublicKey")?);
+                    } else if key.eq_ignore_ascii_case("presharedkey") {
+                        preshared_key = Some(parse_key(value, "PresharedKey")?);
+                    } else if key.eq_ignore_ascii_case("allowedips") {
                         for entry in comma_separated(value) {
                             allowed_ips.push(parse_allowed_network(entry)?);
                         }
-                    }
-                    "endpoint" => endpoint = Some(parse_endpoint(value)?),
-                    "peeraddress" => {
+                    } else if key.eq_ignore_ascii_case("endpoint") {
+                        endpoint = Some(parse_endpoint(value)?);
+                    } else if key.eq_ignore_ascii_case("peeraddress") {
                         for entry in comma_separated(value) {
                             let (address, _) = split_prefix(entry, "PeerAddress")?;
                             if peer_addresses
@@ -294,8 +295,7 @@ impl WgConfig {
                             }
                             peer_addresses.push(address);
                         }
-                    }
-                    "persistentkeepalive" => {
+                    } else if key.eq_ignore_ascii_case("persistentkeepalive") {
                         let seconds =
                             value.parse::<u16>().map_err(|_| ConfigError::InvalidValue {
                                 key: "PersistentKeepalive",
@@ -303,8 +303,7 @@ impl WgConfig {
                             })?;
                         persistent_keepalive = (seconds > 0).then_some(seconds);
                     }
-                    _ => {}
-                },
+                }
             }
         }
 

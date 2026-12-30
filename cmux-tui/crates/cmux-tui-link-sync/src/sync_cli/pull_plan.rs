@@ -204,11 +204,16 @@ pub(crate) fn plan_scope(
             // A link at a hooks folder or above one would hand git hooks
             // the machine chose.
             Some(Found::Link)
-                if hooks.iter().any(|folder| {
-                    names::folded_path(folder) == names::folded_path(relative)
-                        || names::folded_path(folder)
-                            .starts_with(&format!("{}/", names::folded_path(relative)))
-                }) =>
+                if !hooks.is_empty() && {
+                    let folded_rel = names::folded_path(relative);
+                    hooks.iter().any(|folder| {
+                        let folded_hook = names::folded_path(folder);
+                        folded_hook == folded_rel
+                            || folded_hook
+                                .strip_prefix(folded_rel.as_str())
+                                .is_some_and(|rest| rest.starts_with('/'))
+                    })
+                } =>
             {
                 skips.note(
                     &format!("{prefix}{relative}"),

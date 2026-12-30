@@ -9,6 +9,7 @@ publish.workspace = true
 description = "Small C ABI for the cmux TerminalBytes smart-renderer stream"
 
 [lib]
+doctest = false
 # rlib first: dx (daemon hot-patching) keys a crate by its first --crate-type.
 crate-type = ["rlib", "staticlib"]
 

@@ -10,17 +10,38 @@ import { t } from "../strings";
 
 const SYNCED_KINDS = new Set(["claudeCode", "codex", "ghostty"]);
 const CHAT_HISTORY_KINDS = new Set(["claudeCode", "codex"]);
+const EMPTY_SECONDARY: readonly ImportCardButton[] = [];
+const OPEN_CHATS_PRIMARY: ImportCardButton = { action: "open", title: "Open Chats" };
 
 function isSyncedSource(card: ImportCardData): boolean {
   return !card.requestedBy && SYNCED_KINDS.has(card.kind);
 }
 
-function visibleSecondaryActions(card: ImportCardData): ImportCardButton[] {
-  if (isSyncedSource(card)) return [];
+function visibleSecondaryActions(card: ImportCardData): readonly ImportCardButton[] {
+  if (isSyncedSource(card) || card.secondary.length === 0) return EMPTY_SECONDARY;
+  const secondary = card.secondary;
+  let out: ImportCardButton[] | undefined;
   if (card.requestedBy) {
-    return card.secondary.map((btn) => (btn.action === "dismiss" ? { ...btn, title: "Dismiss" } : btn));
+    for (let i = 0; i < secondary.length; i += 1) {
+      const btn = secondary[i]!;
+      if (btn.action === "dismiss" && btn.title !== "Dismiss") {
+        if (!out) out = secondary.slice(0, i);
+        out.push({ ...btn, title: "Dismiss" });
+      } else if (out) {
+        out.push(btn);
+      }
+    }
+    return out ?? secondary;
   }
-  return card.secondary.filter((btn) => btn.action !== "dismiss" && btn.action !== "restore");
+  for (let i = 0; i < secondary.length; i += 1) {
+    const btn = secondary[i]!;
+    if (btn.action === "dismiss" || btn.action === "restore") {
+      if (!out) out = secondary.slice(0, i);
+    } else if (out) {
+      out.push(btn);
+    }
+  }
+  return out ?? secondary;
 }
 
 function SyncedCheck() {
@@ -54,7 +75,7 @@ function ImportRow({ card, onAction }: { card: ImportCardData; onAction: (id: st
           title: isChatHistory ? "Open Chats" : card.primary.title,
         }
       : isChatHistory
-        ? { action: "open", title: "Open Chats" }
+        ? OPEN_CHATS_PRIMARY
         : undefined
     : card.primary;
   const facts = card.kind === "ghostty" ? "" : card.facts;
@@ -162,11 +183,13 @@ function groupImportCards(cards: ImportCardData[]): ImportSectionGroup[] {
   const requests: ImportCardData[] = [];
   const browsers: ImportCardData[] = [];
   const workspaces: ImportCardData[] = [];
+  let hasThemes = false;
   // Other cmux builds on this Mac (`cmux import`): Import adds only; Replace Differing… asks natively first.
   const installs: ImportCardData[] = [];
   const synced: ImportCardData[] = [];
 
-  for (const card of cards) {
+  for (let i = 0; i < cards.length; i += 1) {
+    const card = cards[i]!;
     if (card.requestedBy) {
       requests.push(card);
     } else if (SYNCED_KINDS.has(card.kind)) {
@@ -177,6 +200,7 @@ function groupImportCards(cards: ImportCardData[]): ImportSectionGroup[] {
       browsers.push(card);
     } else {
       workspaces.push(card);
+      if (card.kind === "iterm2") hasThemes = true;
     }
   }
 
@@ -188,7 +212,6 @@ function groupImportCards(cards: ImportCardData[]): ImportSectionGroup[] {
     groups.push({ id: "browsers", title: "Browsers", cards: browsers });
   }
   if (workspaces.length > 0) {
-    const hasThemes = workspaces.some((c) => c.kind === "iterm2");
     groups.push({
       id: "workspaces",
       title: hasThemes ? "Workspaces & Themes" : "Workspaces",

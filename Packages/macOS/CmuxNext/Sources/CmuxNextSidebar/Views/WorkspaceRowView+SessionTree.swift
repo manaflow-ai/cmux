@@ -25,10 +25,10 @@ extension WorkspaceRowView {
     }
 
     func tintSessionTree() {
-        treeLine.layer?.backgroundColor = Palette.separator.cgColor
-        pullRequests.tint()
-        keycap.tint()
-        rollUp.tint()
+        if !treeLine.isHidden { treeLine.layer?.backgroundColor = Palette.separator.cgColor }
+        if !pullRequests.isHidden { pullRequests.tint() }
+        if !keycap.isHidden { keycap.tint() }
+        if !rollUp.isHidden { rollUp.tint() }
     }
 
     /// The guide line, in the indent a started workspace moves in by. It runs the row's full

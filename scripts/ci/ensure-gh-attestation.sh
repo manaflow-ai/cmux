@@ -13,7 +13,7 @@
 # and put first on PATH for this step and, through GITHUB_PATH, for the job's later steps.
 
 ensure_gh_attestation() {
-  local version=2.105.0 arch sha dir tarball
+  local version=2.105.0 arch sha dir tarball script_dir prism_helper
   if gh attestation verify --help >/dev/null 2>&1; then
     return 0
   fi
@@ -26,7 +26,12 @@ ensure_gh_attestation() {
     echo "::error::gh has no attestation command and no pinned gh is listed for $(uname -s) $(uname -m)" >&2
     return 1
   fi
+  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  prism_helper="$script_dir/gh_attestation_prism_cache.py"
   dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gh-$version-$arch"
+  if [[ ! -x "$dir/bin/gh" && -f "$prism_helper" ]] && command -v python3 >/dev/null 2>&1; then
+    python3 -I "$prism_helper" restore --version "$version" --arch "$arch" --sha256 "$sha" --dest "$dir" >/dev/null 2>&1 || true
+  fi
   if [[ ! -x "$dir/bin/gh" ]]; then
     tarball="$dir.tar.gz"
     curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 -o "$tarball" \
@@ -39,6 +44,9 @@ ensure_gh_attestation() {
     mkdir -p "$dir"
     tar -xzf "$tarball" -C "$dir" --strip-components=1 || return 1
     rm -f "$tarball"
+    if [[ -f "$prism_helper" ]] && command -v python3 >/dev/null 2>&1; then
+      python3 -I "$prism_helper" store --version "$version" --arch "$arch" --sha256 "$sha" --src "$dir" >/dev/null 2>&1 || true
+    fi
   fi
   export PATH="$dir/bin:$PATH"
   if [[ -n "${GITHUB_PATH:-}" ]]; then

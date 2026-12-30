@@ -21,11 +21,17 @@ reason "hybrid". Tests, fixtures, docs, vendored and generated code are exempt.
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import json
+import multiprocessing
+import os
 import re
+import shutil
+import stat
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -57,36 +63,213 @@ PATTERNS = {
            r"|generateKeyPair(?:Sync)?\(\s*[\"']rsa[\"']|ssh-keygen\b[^#\n]*-t\s+rsa\b|openssl\s+genrsa\b",
 }
 COMPILED = re.compile("|".join(f"(?P<{name.replace('-', '_')}>{p})" for name, p in PATTERNS.items()))
-# Exact literal superset of every branch in PATTERNS: C-level substring check skips non-matching files fast.
+# Exact literal superset of every branch in PATTERNS (avoiding short substrings like "rsa" that match
+# unrelated words such as "conversation"): used for git-grep prefiltering and fast fallback filtering.
 FAST_TOKENS = (
-    "25519", "ED25519", "EdDSA", "P256", "P384", "P521", "ECDSA", "ecdsa", "::ec",
-    "ES256", "ES384", "ES512", "P-256", "P-384", "P-521", "SecKey", "SecAttrKeyType",
-    "SECP", "secp", "prime256v1", "elliptic.P", "KeyAgreement", "ECDH", "ecdh",
-    "ring::agreement", "-algorithm", "snow::", "hpke::", "boringtun", "RSA", "rsa",
-    "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "RsaPrivateKey",
-    "generateKeyPair", "ssh-keygen", "openssl",
+    "25519", "ED25519", "EdDSA",
+    "P256.", "P384.", "P521.", "ECDSA_P", "::ecdsa", "::ecdh",
+    "ES256", "ES384", "ES512", "P-256", "P-384", "P-521",
+    "SecKeyCreateSignature", "SecKeyVerifySignature", "SecAttrKeyType",
+    "SECP", "secp", "prime256v1", "ecdsa.Sign", "elliptic.P",
+    "ecdsaSignatureMessageX962", "crypto/ecdsa", "crypto/ecdh",
+    "ECDH", "ring::agreement", "ecdhKeyExchange", "-algorithm",
+    "snow::", "hpke::", "boringtun",
+    "RSASSA-PKCS1", "RSA-PSS", "RSA-OAEP",
+    "RS256", "RS384", "RS512", "PS256", "PS384", "PS512",
+    "rsa::", "RsaPrivateKey", "ring::signature::RSA_",
+    "rsaSignatureMessage", "crypto/rsa",
+    "generateKeyPair", "ssh-keygen", "ecparam", "genrsa",
 )
+_SOURCE_EXTS = frozenset((
+    "rs", "swift", "ts", "tsx", "js", "mjs", "cjs", "py", "go", "sh",
+    "kt", "java", "c", "cc", "cpp", "m", "mm", "h",
+))
+_SOURCE_PATHSPECS = tuple(f"*.{ext}" for ext in sorted(_SOURCE_EXTS))
+_FAST_TOKENS_BYTES_RE = re.compile(b"|".join(re.escape(tok.encode("ascii")) for tok in FAST_TOKENS))
+_POOL_ROOT = ""
+_POOL_PREFILTERED = True
+
+
+def _usable_cpus() -> int:
+    try:
+        _ci_dir = os.path.dirname(os.path.abspath(__file__))
+        if _ci_dir not in sys.path:
+            sys.path.insert(0, _ci_dir)
+        from ci_process_tree import usable_cpus as _slot_usable_cpus
+        cpus = _slot_usable_cpus()
+    except ImportError:
+        try:
+            cpus = len(os.sched_getaffinity(0))
+        except (AttributeError, OSError):
+            cpus = os.cpu_count() or 1
+    raw = (os.environ.get("CMUX_CI_CPU_BUDGET") or "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        cpus = min(cpus, int(raw))
+    return max(1, cpus)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: pool workers terminated above
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: pool closed after all chunks finished
+
+
+def _rg_candidate_files(root_str: str) -> list[str] | None:
+    if shutil.which("rg") is None:
+        return None
+    try:
+        ls = subprocess.run(
+            ["git", "-C", root_str, "-c", "core.quotePath=false", "ls-files", "-s", "-z", "--", *_SOURCE_PATHSPECS],
+            check=False,
+            capture_output=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if ls.returncode != 0:
+        return None
+    tracked_regular: set[str] = set()
+    for entry in ls.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
+        if not entry:
+            continue
+        meta, sep, rel = entry.partition("\t")
+        if not sep or not rel:
+            continue
+        if meta.split(" ", 1)[0] in ("100644", "100755"):
+            tracked_regular.add(rel)
+    if not tracked_regular:
+        return []
+    cmd = ["rg", "--no-config", "--no-ignore", "--hidden", "--case-sensitive", "-a", "-l", "-F", "-0", "-g", "!.git/**"]
+    for spec in _SOURCE_PATHSPECS:
+        cmd.extend(["-g", spec])
+    for tok in FAST_TOKENS:
+        cmd.extend(["-e", tok])
+    cmd.extend(["--", "."])
+    try:
+        res = subprocess.run(
+            cmd,
+            cwd=root_str,
+            check=False,
+            capture_output=True,
+            timeout=60,
+            env=dict(os.environ, LC_ALL="C"),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if res.returncode not in (0, 1):
+        return None
+    hits: list[str] = []
+    for raw_rel in res.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
+        if not raw_rel:
+            continue
+        rel = raw_rel[2:] if raw_rel.startswith("./") else raw_rel
+        if rel in tracked_regular:
+            hits.append(rel)
+    hits.sort()
+    return hits
+
+
+def _candidate_files(root_str: str) -> tuple[list[str], bool]:
+    """Return tracked candidate paths and whether prefiltering by FAST_TOKENS already ran."""
+    rg_hits = _rg_candidate_files(root_str)
+    if rg_hits is not None:
+        return rg_hits, True
+    cmd = ["git", "-C", root_str, "grep", "-a", "-l", "-z", "-F", "--no-textconv"]
+    for tok in FAST_TOKENS:
+        cmd.extend(["-e", tok])
+    cmd.append("--")
+    cmd.extend(_SOURCE_PATHSPECS)
+    try:
+        res = subprocess.run(cmd, check=False, capture_output=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired):
+        res = None
+    if res is not None and res.returncode in (0, 1):
+        return [rel for rel in res.stdout.decode("utf-8", errors="replace").split("\0") if rel], True
+    out = subprocess.run(["git", "-C", root_str, "ls-files", "-z"], check=True, capture_output=True, timeout=120).stdout
+    return [rel for rel in out.decode("utf-8", errors="replace").split("\0") if rel], False
+
+
+def _count_chunk(rels: list[str]) -> list[tuple[str, int]]:
+    root_str = _POOL_ROOT
+    prefiltered = _POOL_PREFILTERED
+    join = os.path.join
+    lstat = os.lstat
+    isreg = stat.S_ISREG
+    fast_re = _FAST_TOKENS_BYTES_RE
+    compiled = COMPILED
+    out: list[tuple[str, int]] = []
+    for rel in rels:
+        full = join(root_str, rel)
+        try:
+            st = lstat(full)
+        except OSError:
+            continue
+        if not isreg(st.st_mode):
+            continue
+        try:
+            with open(full, "rb") as handle:
+                raw = handle.read()
+        except OSError:
+            continue
+        if not prefiltered and fast_re.search(raw) is None:
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        n = sum(1 for _ in compiled.finditer(text))
+        if n:
+            out.append((rel, n))
+    return out
 
 
 def counts(root: Path = ROOT) -> dict[str, int]:
-    out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], check=True, capture_output=True).stdout
-    found: dict[str, int] = {}
-    for rel in filter(None, out.decode().split("\0")):
-        if not SOURCE.search(rel) or EXEMPT.search(rel):
+    global _POOL_ROOT, _POOL_PREFILTERED
+    root_str = str(root)
+    rels, prefiltered = _candidate_files(root_str)
+    filtered: list[str] = []
+    for rel in rels:
+        dot = rel.rfind(".")
+        if dot == -1 or rel[dot + 1:] not in _SOURCE_EXTS:
             continue
-        path = root / rel
-        if path.is_symlink() or not path.is_file():
+        if EXEMPT.search(rel):
             continue
-        try:
-            text = path.read_text(errors="replace")
-        except FileNotFoundError:
-            continue
-        if not any(tok in text for tok in FAST_TOKENS):
-            continue
-        n = sum(1 for _ in COMPILED.finditer(text))
-        if n:
-            found[rel] = n
-    return found
+        filtered.append(rel)
+    if not filtered:
+        return {}
+    workers = min(_usable_cpus(), 8)
+    _POOL_ROOT = root_str
+    _POOL_PREFILTERED = prefiltered
+    try:
+        if (
+            len(filtered) >= 64
+            and workers >= 2
+            and sys.platform != "win32"
+            and threading.active_count() == 1
+            and not multiprocessing.current_process().daemon
+            and getattr(sys.modules.get(__name__), "_count_chunk", None) is _count_chunk
+        ):
+            # Round-robin striping balances large generated files evenly across workers.
+            chunks = [filtered[i::workers] for i in range(workers)]
+            try:
+                with _managed_fork_pool(workers) as pool:
+                    batches = pool.map(_count_chunk, chunks)
+                pairs = [pair for batch in batches for pair in batch]
+            except (OSError, ValueError):
+                pairs = _count_chunk(filtered)
+        else:
+            pairs = _count_chunk(filtered)
+    finally:
+        _POOL_ROOT = ""
+        _POOL_PREFILTERED = True
+    return dict(pairs)
 
 
 def load(path: Path = ALLOWLIST) -> dict[str, dict]:
@@ -135,6 +318,17 @@ def overdue(allow: dict[str, dict], today: dt.date) -> list[str]:
             for rel, entry in sorted(allow.items()) if dt.date.fromisoformat(entry["deadline"]) < today]
 
 
+def _load_prism_cache():
+    try:
+        ci_dir = os.path.dirname(os.path.abspath(__file__))
+        if ci_dir not in sys.path:
+            sys.path.insert(0, ci_dir)
+        import classical_crypto_prism_cache as _pc
+        return _pc
+    except Exception:
+        return None
+
+
 def main(argv: list[str]) -> int:
     doc = json.loads(ALLOWLIST.read_text()) if ALLOWLIST.exists() else {"files": {}}
     allow = doc["files"]
@@ -143,6 +337,25 @@ def main(argv: list[str]) -> int:
         for line in invalid:
             print(f"::error::{line}")
         return 1
+
+    today = dt.date.today()
+    prism_cache = None
+    probe = None
+    if "--update" not in argv:
+        prism_cache = _load_prism_cache()
+        if prism_cache is not None:
+            probe = prism_cache.probe_verdict(
+                repo_root=ROOT,
+                script_path=Path(os.path.abspath(__file__)),
+                allowlist_path=ALLOWLIST,
+                deadlines=("--deadlines" in argv),
+                today_iso=today.isoformat(),
+            )
+            if probe.get("hit"):
+                for line in probe["lines"]:
+                    print(line)
+                return 0
+
     found = counts()
     if "--update" in argv:
         doc["files"] = {rel: {**entry, "count": min(entry["count"], found[rel])}
@@ -150,20 +363,32 @@ def main(argv: list[str]) -> int:
         ALLOWLIST.write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n")
         return 0
     bad = problems(found, allow)
-    late = overdue(allow, dt.date.today())
+    late = overdue(allow, today)
+    out_lines: list[str] = []
     for line in bad:
         print(f"::error::{line}")
     for line in late:
-        print(("::error::" if "--deadlines" in argv else "::warning::") + line)
+        rendered = ("::error::" if "--deadlines" in argv else "::warning::") + line
+        print(rendered)
+        out_lines.append(rendered)
     stale = sorted(rel for rel in allow if rel not in found)
     if stale:
-        print(f"::notice::{len(stale)} allowlisted file(s) no longer match; run with --update: {', '.join(stale[:5])}")
+        rendered = f"::notice::{len(stale)} allowlisted file(s) no longer match; run with --update: {', '.join(stale[:5])}"
+        print(rendered)
+        out_lines.append(rendered)
     if bad or ("--deadlines" in argv and late):
         return 1
-    print(f"classical crypto: {len(found)} files, {sum(found.values())} uses, all on the allowlist"
-          + (f"; {len(late)} past deadline" if late else ""))
+    summary = (
+        f"classical crypto: {len(found)} files, {sum(found.values())} uses, all on the allowlist"
+        + (f"; {len(late)} past deadline" if late else "")
+    )
+    print(summary)
+    out_lines.append(summary)
+    if prism_cache is not None and probe and probe.get("digest"):
+        prism_cache.publish_pass(digest=probe["digest"], lines=out_lines)
     return 0
 
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
+

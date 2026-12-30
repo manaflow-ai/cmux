@@ -10,7 +10,11 @@
 mod codec;
 /// The stream's colour: the hosts' matrix and range, its VUI tag, and the viewers' conversion.
 pub mod color;
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+mod color_simd;
 mod picture;
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+mod picture_simd;
 
 /// Which H.264 profiles an OpenH264 viewer decodes, and the gate that refuses the rest.
 pub mod h264_profile;

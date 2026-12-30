@@ -316,6 +316,47 @@ def meta_graph(meta: dict) -> dict[str, set[str]]:
     return {name: {d["name"] for d in pkg["dependencies"] if d["name"] in members} for name, pkg in members.items()}
 
 
+def _git_show_many(specs: list[str]) -> dict[str, str | None] | None:
+    """Read many `<ref>:<path>` blobs in one `git cat-file --batch` call."""
+    unique = list(dict.fromkeys(specs))
+    if not unique:
+        return {}
+    if any("\n" in s or "\r" in s for s in unique):
+        return None
+    payload = "".join(f"{s}\n" for s in unique).encode("utf-8")
+    proc = subprocess.run(["git", "-C", str(ROOT), "cat-file", "--batch"], input=payload, capture_output=True)
+    if proc.returncode != 0:
+        return None
+    stdout = proc.stdout
+    pos = 0
+    n = len(stdout)
+    obj_types = (b"blob", b"tree", b"commit", b"tag")
+    out: dict[str, str | None] = {}
+    for spec in unique:
+        if pos >= n:
+            out[spec] = None
+            continue
+        nl = stdout.find(b"\n", pos)
+        if nl < 0:
+            out[spec] = None
+            pos = n
+            continue
+        header = stdout[pos:nl]
+        pos = nl + 1
+        parts = header.split(b" ")
+        if len(parts) == 3 and parts[1] in obj_types and parts[2].isdigit():
+            size = int(parts[2])
+            body = stdout[pos:pos + size]
+            pos += size + 1
+            out[spec] = body.decode("utf-8", errors="replace") if parts[1] == b"blob" else None
+        else:
+            out[spec] = None
+    return out
+
+
+_DEFAULT_GIT = git
+
+
 def head_graph(head: str, ws: str = cargo_affected.WORKSPACE) -> dict[str, set[str]] | None:
     """The same graph read from the head's own Cargo.toml files (no cargo), or None when they do not parse."""
     def toml_at(path: str) -> dict | None:
@@ -331,8 +372,21 @@ def head_graph(head: str, ws: str = cargo_affected.WORKSPACE) -> dict[str, set[s
     workspace = root.get("workspace", {})
     shared = workspace.get("dependencies", {})
     manifests = {".": root} if "package" in root else {}
-    for member in workspace.get("members", []):
-        manifests[member] = toml_at(f"{ws}/{member}/Cargo.toml")
+    members = list(workspace.get("members", []))
+    batched = (
+        _git_show_many([f"{head}:{ws}/{member}/Cargo.toml" for member in members])
+        if git is _DEFAULT_GIT and len(members) > 1
+        else None
+    )
+    for member in members:
+        if batched is not None:
+            text = batched.get(f"{head}:{ws}/{member}/Cargo.toml")
+            try:
+                manifests[member] = tomllib.loads(text) if text is not None else None
+            except tomllib.TOMLDecodeError:
+                manifests[member] = None
+        else:
+            manifests[member] = toml_at(f"{ws}/{member}/Cargo.toml")
     if any(m is None or "package" not in m for m in manifests.values()):
         return None
 

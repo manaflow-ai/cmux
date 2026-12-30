@@ -95,8 +95,20 @@ pub fn cancel(params: &Value) -> Result<Value, ControlError> {
     if let Some(note) = str_at(params, "note") {
         body.insert("note".into(), note.into());
     }
-    let key = str_at(params, "idempotency_key")
-        .map_or_else(|| format!("cancel:{item}:{}", reason.unwrap_or("poster")), str::to_owned);
+    let key = match str_at(params, "idempotency_key") {
+        Some(k) => k.to_owned(),
+        None => {
+            let suffix = reason.unwrap_or("poster");
+            let mut k = String::with_capacity(
+                8usize.saturating_add(item.len()).saturating_add(suffix.len()),
+            );
+            k.push_str("cancel:");
+            k.push_str(item);
+            k.push(':');
+            k.push_str(suffix);
+            k
+        }
+    };
     Ok(json!({"op": "feed.cancel", "params": body, "idempotency_key": key, "origin": "cli"}))
 }
 
@@ -151,11 +163,19 @@ pub fn debug_matches(items: &[Value], text: &str) -> Vec<Value> {
 pub fn connection_line(connection: Option<&Value>) -> String {
     match connection {
         Some(connection) if connection.is_object() => {
-            [str_at(connection, "state"), str_at(connection, "reason")]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(": ")
+            match (str_at(connection, "state"), str_at(connection, "reason")) {
+                (Some(state), Some(reason)) => {
+                    let mut out = String::with_capacity(
+                        state.len().saturating_add(2).saturating_add(reason.len()),
+                    );
+                    out.push_str(state);
+                    out.push_str(": ");
+                    out.push_str(reason);
+                    out
+                }
+                (Some(only), None) | (None, Some(only)) => only.to_owned(),
+                (None, None) => String::new(),
+            }
         }
         _ => "unavailable".into(),
     }

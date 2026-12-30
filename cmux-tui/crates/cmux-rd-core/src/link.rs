@@ -41,7 +41,7 @@ impl ViewerLinkState {
     /// threshold passes, but everything late in it was late for the outage.
     pub fn away_total_us_at(&self, now_us: u64, rtt_us: Option<u64>) -> u64 {
         let current = match (self.last_arrival_us, self.away_from_us(rtt_us)) {
-            (Some(at), Some(from)) if now_us > from => now_us - at,
+            (Some(at), Some(from)) if now_us > from => now_us.saturating_sub(at),
             _ => 0,
         };
         self.away_total_us.saturating_add(current)

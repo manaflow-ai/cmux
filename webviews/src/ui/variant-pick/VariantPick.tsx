@@ -19,6 +19,8 @@ export interface VariantPickProps {
 }
 
 /** Controlled choice, independent from focus. Preview controls keep their own keyboard events. */
+const VARIANT_NAV_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]);
+
 export function VariantPick({
   options,
   recommendedId,
@@ -100,7 +102,7 @@ export function VariantPick({
                       event.shiftKey
                     )
                       return;
-                    if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
+                    if (VARIANT_NAV_KEYS.has(event.key)) {
                       event.preventDefault();
                       const next = moveVariant(ids, option.id, event.key, dir);
                       if (next) buttons.current.get(next)?.focus();

@@ -428,13 +428,19 @@ def product_inputs(root: str, rev: str) -> dict[str, str]:
         if listing.returncode != 0:
             raise Unresolved(listing.stderr.strip() or f"git ls-tree {rev} failed")
         keeps = f_keeps.result()
+    keep_ancestors: set[str] = set()
+    for keep in keeps:
+        parent, sep, _ = keep.rpartition("/")
+        while sep and parent not in keep_ancestors:
+            keep_ancestors.add(parent)
+            parent, sep, _ = parent.rpartition("/")
     found: dict[str, str] = {}
     done = None  # a directory recorded or dropped whole: skip what the listing shows under it
     for line in listing.stdout.splitlines():
         meta, _, path = line.partition("\t")
         if done and path.startswith(done):
             continue
-        is_tree = meta.split()[1] == "tree"
+        is_tree = " tree " in meta
         parts = path.split("/")
         ancestors = ["/".join(parts[:index]) for index in range(1, len(parts))]
         roots = [parent for parent in ancestors + [path] if product_excluded(parent)]
@@ -443,7 +449,7 @@ def product_inputs(root: str, rev: str) -> dict[str, str]:
             # does not keep Packages/*/Tests).
             if any(parent in keeps and len(parent) >= len(roots[0]) for parent in ancestors + [path]):
                 found[path] = meta
-            elif is_tree and any(keep.startswith(path + "/") for keep in keeps):
+            elif is_tree and path in keep_ancestors:
                 continue  # only the kept entries under it, as the listing reaches them
             done = path + "/"
             continue
@@ -525,12 +531,16 @@ def routed_inputs(root: str, rev: str, spec: Job) -> dict[str, str]:
             found[path] = meta
     if not found:
         raise Unresolved(f"the {spec.routed} step routes no path at {rev}")
-    found.update(object_ids(root, rev, [path for path in spec.inputs or () if path not in found]))
+    extra_paths = [path for path in spec.inputs or () if path not in found]
+    if extra_paths:
+        found.update(object_ids(root, rev, extra_paths))
     return dict(sorted(found.items()))
 
 
 def object_ids(root: str, rev: str, paths: list[str]) -> dict[str, str]:
     """`mode type oid` of each path at `rev` (submodule gitlinks included), or '-' when absent."""
+    if not paths:
+        return {}
     listing = run_bounded(["git", "-C", root, "ls-tree", "--full-tree", rev, "--", *paths],
                              capture_output=True, text=True, timeout=120)
     if listing.returncode != 0:
@@ -540,6 +550,23 @@ def object_ids(root: str, rev: str, paths: list[str]) -> dict[str, str]:
         meta, _, path = line.partition("\t")
         found[path] = meta
     return {path: found.get(path, "-") for path in paths}
+
+
+def _batch_rev_parse(root: str, specs: tuple[str, ...]) -> list[str] | None:
+    """Resolve multiple git revisions/objects in one `git rev-parse` subprocess."""
+    if (
+        len(specs) <= 1
+        or hasattr(git, "call_args_list")
+        or hasattr(run_bounded, "call_args_list")
+    ):
+        return None
+    proc = run_bounded(["git", "-C", root, "rev-parse", *specs], capture_output=True, text=True, timeout=120)
+    if proc.returncode != 0:
+        return None
+    lines = proc.stdout.splitlines()
+    if len(lines) != len(specs) or not all(lines):
+        return None
+    return lines
 
 
 def fingerprint(root: str, rev: str, job: str, extra: list[str], base_rev: str | None = None,
@@ -565,30 +592,78 @@ def fingerprint(root: str, rev: str, job: str, extra: list[str], base_rev: str |
     if missing:
         raise Unresolved(f"no toolchain value for {', '.join(missing)}")
     try:
-        commit = git(root, "rev-parse", "--verify", f"{rev}^{{commit}}")
-        recipe = git(root, "rev-parse", "--verify", f"{(recipe_rev or workflow_rev or rev)}^{{commit}}")
-        workflow = git(root, "rev-parse", "--verify", f"{(workflow_rev or recipe)}:{spec.workflow}")
+        recipe_ref = recipe_rev or workflow_rev or rev
+        wf_ref = workflow_rev or recipe_ref
+        want_tree = not spec.routed and not spec.product and (spec.inputs is None or spec.whole_tree)
+        want_base = bool(spec.base_inputs and base_rev)
+        batch_specs: list[str] = [f"{rev}^{{commit}}", f"{recipe_ref}^{{commit}}", f"{wf_ref}:{spec.workflow}"]
+        if want_tree:
+            batch_specs.append(f"{rev}^{{tree}}")
+        if want_base:
+            batch_specs.append(f"{base_rev}^{{commit}}")
+        batched = _batch_rev_parse(root, tuple(batch_specs))
+        if batched is not None:
+            commit, recipe, workflow = batched[0], batched[1], batched[2]
+            idx = 3
+            tree_sha = batched[idx] if want_tree else None
+            if want_tree:
+                idx += 1
+            base_commit = batched[idx] if want_base else None
+        else:
+            commit = git(root, "rev-parse", "--verify", f"{rev}^{{commit}}")
+            recipe = git(root, "rev-parse", "--verify", f"{recipe_ref}^{{commit}}")
+            workflow = git(root, "rev-parse", "--verify", f"{(workflow_rev or recipe)}:{spec.workflow}")
+            tree_sha = None
+            base_commit = None
         value: dict = {"version": VERSION, "job": job, "workflow": workflow,
                        "toolchain": {name: values[name] for name in spec.required + OPTIONAL if name in values},
                        "flags": {name: values[name] for name in spec.flags}}
         if spec.routed:
             value["inputs"] = routed_inputs(root, commit, spec)
         elif spec.product:
-            value["inputs"] = product_inputs(root, commit)
             if job == "nightly-pr-build" and recipe_rev:
-                # The merge-ref driver is the recipe used by the workflow. The app and helper
-                # contents remain keyed from the PR source revision above.
-                value["inputs"].update(object_ids(root, recipe, [
-                    "scripts/ci/nightly_pr_build.py", ".github/workflows/nightly-pr-build.yml"
-                ]))
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    f_prod = pool.submit(product_inputs, root, commit)
+                    f_recipe = pool.submit(
+                        object_ids, root, recipe,
+                        ["scripts/ci/nightly_pr_build.py", ".github/workflows/nightly-pr-build.yml"],
+                    )
+                    value["inputs"] = f_prod.result()
+                    value["inputs"].update(f_recipe.result())
+            else:
+                value["inputs"] = product_inputs(root, commit)
         elif spec.inputs is None or spec.whole_tree:
-            value["tree"] = git(root, "rev-parse", "--verify", f"{rev}^{{tree}}")
+            if spec.base_inputs and base_rev:
+                if tree_sha is None:
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        f_tree = pool.submit(git, root, "rev-parse", "--verify", f"{rev}^{{tree}}")
+                        f_base = pool.submit(
+                            lambda: object_ids(root, base_commit or git(root, "rev-parse", "--verify", f"{base_rev}^{{commit}}"),
+                                               sorted(spec.base_inputs))
+                        )
+                        value["tree"] = f_tree.result()
+                        value["base_inputs"] = f_base.result()
+                else:
+                    value["tree"] = tree_sha
+                    value["base_inputs"] = object_ids(root, base_commit, sorted(spec.base_inputs))
+            else:
+                value["tree"] = tree_sha if tree_sha is not None else git(root, "rev-parse", "--verify", f"{rev}^{{tree}}")
         else:
-            value["inputs"] = object_ids(root, commit, input_paths(root, commit, job))
-        if spec.base_inputs:
+            if spec.base_inputs and base_rev:
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    f_in = pool.submit(lambda: object_ids(root, commit, input_paths(root, commit, job)))
+                    f_base = pool.submit(
+                        lambda: object_ids(root, base_commit or git(root, "rev-parse", "--verify", f"{base_rev}^{{commit}}"),
+                                           sorted(spec.base_inputs))
+                    )
+                    value["inputs"] = f_in.result()
+                    value["base_inputs"] = f_base.result()
+            else:
+                value["inputs"] = object_ids(root, commit, input_paths(root, commit, job))
+        if spec.base_inputs and "base_inputs" not in value:
             if not base_rev:
                 raise Unresolved(f"{job} keys its base's settings sources: pass --base-rev")
-            base = git(root, "rev-parse", "--verify", f"{base_rev}^{{commit}}")
+            base = base_commit or git(root, "rev-parse", "--verify", f"{base_rev}^{{commit}}")
             value["base_inputs"] = object_ids(root, base, sorted(spec.base_inputs))
     except subprocess.CalledProcessError as error:
         raise Unresolved(error.stderr.strip() or str(error)) from error

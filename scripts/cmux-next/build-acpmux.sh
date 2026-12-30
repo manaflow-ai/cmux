@@ -316,6 +316,23 @@ if [[ ! -x "$cache_bin" && -n "$own_tree_dir" ]]; then
   fi
 fi
 
+prism_hydrate="$repo_root/scripts/dev/prism-hydrate-artifacts.py"
+prism_acpmux_key="in-tree-${source_commit}${profile_suffix}-${arch_key}"
+if [[ ! -x "$cache_bin" && "${CMUX_ACPMUX_NO_PRISM_CACHE:-0}" != 1 && -f "$prism_hydrate" ]] && command -v python3 >/dev/null 2>&1; then
+  prism_stage="$(mktemp -d "${TMPDIR:-/tmp}/acpmux-prism-hydrate.XXXXXX")"
+  if python3 -I "$prism_hydrate" hydrate --artifact acpmux --repo "$repo_root" --key "$prism_acpmux_key" --dest "$prism_stage" --strict --json >/dev/null 2>&1       && [[ -f "$prism_stage/acpmux" && ! -L "$prism_stage/acpmux" ]]; then
+    mkdir -p "$cache_dir"
+    chmod 755 "$prism_stage/acpmux"
+    staged_prism="$cache_bin.prism.$$"
+    copy_cow "$prism_stage/acpmux" "$staged_prism"
+    chmod 755 "$staged_prism"
+    mv -f "$staged_prism" "$cache_bin"
+    write_acpmux_ref "$cache_bin" "commit=$source_commit" "source=prism-cas" "profile=${profile_spec:-release}" "archs=$archs"
+    echo "acpmux from prism-cas (no Cargo build)" >&2
+  fi
+  rm -rf "$prism_stage"
+fi
+
 if [[ -x "$cache_bin" ]]; then
   if [[ "$print_path" -eq 1 ]]; then
     printf '%s\n' "$cache_bin"
@@ -515,6 +532,13 @@ fi
 chmod 755 "$staged"
 mv -f "$staged" "$cache_bin"
 write_acpmux_ref "$cache_bin" "commit=$source_commit" "source=$source_mode" "profile=${profile_spec:-release}" "archs=$archs"
+if [[ "${CMUX_ACPMUX_NO_PRISM_CACHE:-0}" != 1 && -f "$prism_hydrate" ]] && command -v python3 >/dev/null 2>&1; then
+  prism_pub_dir="$(mktemp -d "${TMPDIR:-/tmp}/acpmux-prism-pub.XXXXXX")"
+  copy_cow "$cache_bin" "$prism_pub_dir/acpmux" 2>/dev/null || cp -f "$cache_bin" "$prism_pub_dir/acpmux" || true
+  chmod 755 "$prism_pub_dir/acpmux" 2>/dev/null || true
+  python3 -I "$prism_hydrate" publish --artifact acpmux --repo "$repo_root" --key "$prism_acpmux_key" --src "$prism_pub_dir" --json >/dev/null 2>&1 || true
+  rm -rf "$prism_pub_dir"
+fi
 
 if [[ -n "$output" && "$output" != "$cache_bin" ]]; then
   deliver_acpmux_output "$cache_bin" "$output"

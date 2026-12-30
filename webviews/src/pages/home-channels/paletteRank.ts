@@ -203,13 +203,11 @@ export async function rankPalette(
   const ask = (typoPass?: boolean) =>
     Promise.all(
       runs.map((run) =>
-        rankOne({
-          ...bounded,
-          entries: run.entries,
-          rowLimit: ROW_LIMIT,
-          highlightLimit: HIGHLIGHT_LIMIT,
-          ...(typoPass === undefined ? {} : { typoPass }),
-        }),
+        rankOne(
+          typoPass === undefined
+            ? { ...bounded, entries: run.entries, rowLimit: ROW_LIMIT, highlightLimit: HIGHLIGHT_LIMIT }
+            : { ...bounded, entries: run.entries, rowLimit: ROW_LIMIT, highlightLimit: HIGHLIGHT_LIMIT, typoPass },
+        ),
       ),
     );
   if (runs.length === 1) {

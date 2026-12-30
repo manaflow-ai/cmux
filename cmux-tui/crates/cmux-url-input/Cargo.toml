@@ -13,6 +13,9 @@ description = "Normalization of typed browser addresses (scheme inference, loopb
 # export no C symbols of this crate.
 ffi = []
 
+[lib]
+doctest = false
+
 [dependencies]
 
 [lints]

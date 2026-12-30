@@ -295,8 +295,9 @@ impl Signer {
     /// The glyph of `session_id`. Any string works, the empty one too.
     pub fn glyph(&self, session_id: &str) -> Glyph {
         let seed64 = fnv1a64(session_id.as_bytes());
-        let len = self.looks.len().max(1) as u64;
-        let (variant, accent, size, drift) = match self.looks.get((seed64 % len) as usize) {
+        let len = u64::try_from(self.looks.len()).unwrap_or(1).max(1);
+        let idx = usize::try_from(seed64.checked_rem(len).unwrap_or(0)).unwrap_or(0);
+        let (variant, accent, size, drift) = match self.looks.get(idx) {
             Some(look) => (look.name.as_str(), look.accent.as_str(), look.size, look.drift),
             None => ("", FALLBACK_ACCENT, 1.0, 1.0),
         };
@@ -367,7 +368,9 @@ impl Rng {
 /// The dots: radii from `size`, then each placed by best candidate, the
 /// largest first.
 fn dots(rng: &mut Rng, size: f32) -> Vec<Dot> {
-    let count = MIN_DOTS.saturating_add((rng.next() % (MAX_DOTS - MIN_DOTS + 1) as u64) as usize);
+    const DOT_SPAN: u64 = MAX_DOTS.saturating_sub(MIN_DOTS).saturating_add(1) as u64;
+    let extra = usize::try_from(rng.next() % DOT_SPAN).unwrap_or(0);
+    let count = MIN_DOTS.saturating_add(extra);
     let mut radii_buf = [0.0_f32; MAX_DOTS];
     let Some(radii) = radii_buf.get_mut(..count) else {
         return Vec::new();
@@ -438,6 +441,9 @@ fn best_candidate(rng: &mut Rng, placed: &[Placed], r: f32) -> Option<(f32, f32)
             let dy = c.1 - d.y;
             let d_gap = (dx * dx + dy * dy).sqrt() - r - d.r;
             gap = gap.min(d_gap);
+            if gap < MIN_GAP || (has_best && gap <= best_gap) {
+                break;
+            }
         }
         if !has_best || gap > best_gap {
             best_pt = c;

@@ -493,7 +493,7 @@ pub(crate) fn slim_digest(workspace: &Value) -> u64 {
         for field in fields.iter().filter(|field| **field != children) {
             if let Some(value) = object.get(*field) {
                 field.hash(hasher);
-                value.to_string().hash(hasher);
+                crate::workspace_delta::hash_json_value(value, hasher);
             }
         }
         let items = object.get(children).and_then(Value::as_array).map_or(&[][..], Vec::as_slice);

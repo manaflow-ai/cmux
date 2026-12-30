@@ -5,11 +5,24 @@ import CmuxNextDesign
 /// query, in the scope chips' token look. A click takes one out. When they do not all fit, the
 /// newest stay and the oldest scroll off the front.
 final class PaletteTokenChipsView: NSView {
+    struct TokenKey: Equatable {
+        let title: String
+        let symbol: String
+    }
+
+    struct LayoutKey: Equatable {
+        let bounds: CGRect
+        let tokens: [TokenKey]
+        let space2: CGFloat
+        let chipSizes: [CGSize]
+    }
+
     /// Takes out token `index` (a click on its chip).
     var onRemove: ((Int) -> Void)?
 
-    private var titles: [String] = []
+    private var tokens: [TokenKey] = []
     private var chipViews: [PaletteScopeChipView] = []
+    private(set) var appliedLayoutKey: LayoutKey?
 
     nonisolated override var isFlipped: Bool { true }
 
@@ -19,9 +32,10 @@ final class PaletteTokenChipsView: NSView {
 
     /// The chips' titles and symbols: a page's chosen values, then the v2 scope bar's typed tokens.
     func update(chips tokens: [(title: String, symbol: String)]) {
-        let titles = tokens.map { $0.title }
-        guard titles != self.titles else { return }
-        self.titles = titles
+        let nextTokens = tokens.map { TokenKey(title: $0.title, symbol: $0.symbol) }
+        guard nextTokens != self.tokens else { return }
+        self.tokens = nextTokens
+        appliedLayoutKey = nil
         chipViews.forEach { $0.removeFromSuperview() }
         chipViews = tokens.enumerated().map { index, token in
             let chip = PaletteScopeChip(levelIndex: index, scope: PaletteScopeID(rawValue: "token.\(index)"),
@@ -33,7 +47,8 @@ final class PaletteTokenChipsView: NSView {
             addSubview(view)
             return view
         }
-        isHidden = chipViews.isEmpty
+        let shouldHide = chipViews.isEmpty
+        if isHidden != shouldHide { isHidden = shouldHide }
         needsLayout = true
     }
 
@@ -45,15 +60,23 @@ final class PaletteTokenChipsView: NSView {
 
     override func layout() {
         super.layout()
+        let space2 = Metrics.space2
+        let chipSizes = chipViews.map { CGSize(width: $0.fittingWidth, height: $0.preferredHeight) }
+        let key = LayoutKey(bounds: bounds, tokens: tokens, space2: space2, chipSizes: chipSizes)
+        if appliedLayoutKey == key { return }
         // Newest last: place from the right edge leftward, hiding what does not fit.
         var right = bounds.width
-        for view in chipViews.reversed() {
-            let width = view.fittingWidth
-            let height = view.preferredHeight
-            let x = right - width
-            view.isHidden = x < 0 && view !== chipViews.last
-            view.frame = NSRect(x: max(0, x), y: (bounds.height - height) / 2, width: min(width, bounds.width), height: height)
-            right = x - Metrics.space2
+        for index in chipViews.indices.reversed() {
+            let view = chipViews[index]
+            let size = chipSizes[index]
+            let x = right - size.width
+            let shouldHide = x < 0 && index != chipViews.count - 1
+            if view.isHidden != shouldHide { view.isHidden = shouldHide }
+            let nextFrame = NSRect(x: max(0, x), y: (bounds.height - size.height) / 2,
+                                   width: min(size.width, bounds.width), height: size.height)
+            if view.frame != nextFrame { view.frame = nextFrame }
+            right = x - space2
         }
+        appliedLayoutKey = key
     }
 }

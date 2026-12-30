@@ -38,8 +38,13 @@ export function TextSizeRail({ label, steps, body, value, onSize, disabled, show
   const points = value ?? base;
   const presets = textSizeChoices(body);
   const shown = drag ?? points;
-  const smaller = [...sizes].reverse().find((size) => size < points);
-  const larger = sizes.find((size) => size > points);
+  let smaller: number | undefined;
+  let larger: number | undefined;
+  for (let i = 0; i < sizes.length; i += 1) {
+    const size = sizes[i]!;
+    if (size < points) smaller = size;
+    else if (size > points && larger === undefined) larger = size;
+  }
   const choose = (size: number) => onSize(size === base ? null : size);
 
   function slide(event: PointerEvent<HTMLDivElement>) {

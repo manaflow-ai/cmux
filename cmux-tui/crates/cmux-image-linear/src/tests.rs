@@ -677,3 +677,28 @@ fn bench_downscale_workloads() {
         || downscale(black_box(&rgb_prime), 3, 2503, 1709, 1009, 683),
     );
 }
+
+#[test]
+fn fast_downscale_identity_2x2_and_integer_box_bit_exact() {
+    let cases = [
+        (16u32, 12u32, 16u32, 12u32), // 1:1 identity
+        (16, 12, 8, 6),               // 2x2 exact
+        (24, 18, 8, 6),               // 3x3 exact
+        (32, 24, 8, 6),               // 4x4 exact
+        (36, 24, 6, 4),               // 6x6 exact
+        (24, 16, 6, 8),               // 4x2 asymmetric integer
+    ];
+    for (w, h, ow, oh) in cases {
+        for channels in [1usize, 2, 3, 4] {
+            for alpha_mode in 0u8..=2 {
+                let pixels = synth_pixels(w, h, channels, alpha_mode);
+                let expected = reference::downscale(&pixels, channels, w, h, ow, oh);
+                let actual = downscale(&pixels, channels, w, h, ow, oh);
+                assert_eq!(
+                    actual, expected,
+                    "mismatch for {w}x{h}->{ow}x{oh} ch={channels} alpha_mode={alpha_mode}"
+                );
+            }
+        }
+    }
+}

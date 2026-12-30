@@ -435,7 +435,7 @@ pub(super) fn row(item: &Value, installed: &Installed) -> Option<CommunityRow> {
         .or_else(|| item["versions"].as_array().and_then(|v| v.first()).and_then(release));
     let downloads = item["downloads"].as_u64().or_else(|| item["installs"].as_u64()).unwrap_or(0);
     let is_installed = app.as_ref().is_some_and(|a| installed.apps.contains(a))
-        || installed.refs.contains(&reference.to_lowercase());
+        || crate::apps::set_contains_ignore_case(&installed.refs, &reference);
     Some(CommunityRow {
         source: "community",
         install_app: format!("{reference}@{commit}"),

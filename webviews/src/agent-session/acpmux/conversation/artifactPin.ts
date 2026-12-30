@@ -35,7 +35,7 @@ export function changeArtifactPin(
   return {
     ...opened,
     pinned,
-    pinVersions: pinned ? [...(versions?.length ? versions : [opened])] : undefined,
+    pinVersions: pinned ? (versions?.length ? versions.slice() : [opened]) : undefined,
   };
 }
 
@@ -50,9 +50,31 @@ export function artifactVersionsForSession(
   if (opened.sessionId !== activeSession) return snapshot;
   // Paged or reconnecting transcripts may temporarily contain only some of the original
   // revisions. Keep the pinned snapshot until every captured revision has reappeared.
-  if (snapshot) {
-    const liveCodes = new Set(liveVersions?.map((version) => version.code) ?? []);
-    if (snapshot.some((version) => !liveCodes.has(version.code))) return snapshot;
+  if (snapshot && snapshot.length > 0) {
+    if (!liveVersions || liveVersions.length === 0) return snapshot;
+    const snapLen = snapshot.length;
+    const liveLen = liveVersions.length;
+    if (snapLen * liveLen <= 64) {
+      for (let index = 0; index < snapLen; index += 1) {
+        const code = snapshot[index]!.code;
+        let found = false;
+        for (let liveIndex = 0; liveIndex < liveLen; liveIndex += 1) {
+          if (liveVersions[liveIndex]!.code === code) {
+            found = true;
+            break;
+          }
+        }
+        if (!found) return snapshot;
+      }
+    } else {
+      const liveCodes = new Set<string>();
+      for (let liveIndex = 0; liveIndex < liveLen; liveIndex += 1) {
+        liveCodes.add(liveVersions[liveIndex]!.code);
+      }
+      for (let index = 0; index < snapLen; index += 1) {
+        if (!liveCodes.has(snapshot[index]!.code)) return snapshot;
+      }
+    }
   }
   return liveVersions ?? snapshot;
 }

@@ -37,7 +37,9 @@ pub fn birth_ns(file: &std::fs::File) -> Option<u64> {
     if result != 0 || buf.mask & STATX_BTIME == 0 || buf.btime_sec < 0 {
         return None;
     }
-    Some(buf.btime_sec as u64 * 1_000_000_000 + u64::from(buf.btime_nsec))
+    u64::try_from(buf.btime_sec)
+        .ok()
+        .and_then(|s| s.checked_mul(1_000_000_000)?.checked_add(u64::from(buf.btime_nsec)))
 }
 
 /// None off Linux: no caller needs it there.

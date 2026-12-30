@@ -115,35 +115,30 @@ export function subagentSummary(
   rows: readonly AcpmuxRow[],
 ): Summary | undefined {
   if (!chat) return undefined;
-  const base: Summary = {
-    sessionId: `${chat.sessionId}:subagent:${agent.id}`,
-    ...(chat.host !== undefined ? { host: chat.host } : {}),
-    ...(chat.peer !== undefined ? { peer: chat.peer } : {}),
-    ...(chat.hostKind !== undefined ? { hostKind: chat.hostKind } : {}),
-  };
+  const out: Summary = { sessionId: `${chat.sessionId}:subagent:${agent.id}` };
+  if (chat.host !== undefined) out.host = chat.host;
+  if (chat.peer !== undefined) out.peer = chat.peer;
+  if (chat.hostKind !== undefined) out.hostKind = chat.hostKind;
   // A worktree its calls work in is its own only when the chat is not in that worktree already.
   const seen = worktreeOfRows(rows);
   const chatTree = chat.worktree ?? chat.cwd;
   const shared = seen !== undefined && chatTree !== undefined && (chatTree === seen || chatTree.startsWith(`${seen}/`));
   const worktree = agent.worktree?.path ?? (shared ? undefined : seen);
-  if (worktree)
-    return {
-      ...base,
-      // The folder it was given, when that is inside its worktree; else the worktree.
-      cwd: agent.cwd && (agent.cwd === worktree || agent.cwd.startsWith(`${worktree}/`)) ? agent.cwd : worktree,
-      worktree,
-      ...(agent.worktree?.branch ? { branch: agent.worktree.branch } : {}),
-    };
+  if (worktree) {
+    // The folder it was given, when that is inside its worktree; else the worktree.
+    out.cwd = agent.cwd && (agent.cwd === worktree || agent.cwd.startsWith(`${worktree}/`)) ? agent.cwd : worktree;
+    out.worktree = worktree;
+    if (agent.worktree?.branch) out.branch = agent.worktree.branch;
+    return out;
+  }
   const cwd = agent.cwd ?? chat.cwd;
+  if (cwd) out.cwd = cwd;
   // Asked for a worktree it has not reported yet: its folder is the chat's until it does, its branch
   // unknown.
-  if (agent.isolated) return { ...base, ...(cwd ? { cwd } : {}) };
-  return {
-    ...base,
-    ...(cwd ? { cwd } : {}),
-    ...(chat.branch ? { branch: chat.branch } : {}),
-    ...(chat.worktree ? { worktree: chat.worktree } : {}),
-  };
+  if (agent.isolated) return out;
+  if (chat.branch) out.branch = chat.branch;
+  if (chat.worktree) out.worktree = chat.worktree;
+  return out;
 }
 
 /// The tool calls in `rows`: a subagent view's, whose processes the registry reads (App.tsx `registryWindow`).

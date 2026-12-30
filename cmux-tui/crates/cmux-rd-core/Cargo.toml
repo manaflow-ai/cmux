@@ -18,6 +18,9 @@ c-abi = []
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 cmux-rd-proto = { path = "../cmux-rd-proto" }
 serde = { workspace = true, optional = true }

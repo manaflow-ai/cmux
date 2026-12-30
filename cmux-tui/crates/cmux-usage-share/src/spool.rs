@@ -42,44 +42,59 @@ pub(crate) fn open_private(path: &Path, append: bool) -> std::io::Result<File> {
     options.open(path)
 }
 
-/// Howard Hinnant's proleptic Gregorian civil date from days since 1970-01-01.
+/// Howard Hinnant's proleptic Gregorian civil date from non-negative days since 1970-01-01.
 #[inline]
-fn civil_from_days(days: i64) -> (u32, u32, u32) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    (y as u32, m as u32, d as u32)
+fn civil_from_days(days: u64) -> (u32, u32, u32) {
+    let z = days.saturating_add(719_468);
+    let era = z / 146_097;
+    let doe = z % 146_097;
+    let yoe =
+        doe.saturating_sub(doe / 1460).saturating_add(doe / 36_524).saturating_sub(doe / 146_096)
+            / 365;
+    let y = yoe.saturating_add(era.saturating_mul(400));
+    let doy = doe
+        .saturating_sub(yoe.saturating_mul(365).saturating_add(yoe / 4).saturating_sub(yoe / 100));
+    let mp = doy.saturating_mul(5).saturating_add(2) / 153;
+    let d = doy.saturating_sub(mp.saturating_mul(153).saturating_add(2) / 5).saturating_add(1);
+    let m = if mp < 10 { mp.saturating_add(3) } else { mp.saturating_sub(9) };
+    let y = if m <= 2 { y.saturating_add(1) } else { y };
+    (u32::try_from(y).unwrap_or(0), u32::try_from(m).unwrap_or(0), u32::try_from(d).unwrap_or(0))
+}
+
+#[inline]
+fn digit_byte(v: u32) -> u8 {
+    b'0'.saturating_add(u8::try_from(v % 10).unwrap_or(0))
+}
+
+#[inline]
+fn day_file_buf(at_ms: u64) -> Option<[u8; 16]> {
+    if at_ms >= YEAR_10000_MS {
+        return None;
+    }
+    let (y, m, d) = civil_from_days(at_ms / MS_PER_DAY);
+    Some([
+        digit_byte(y / 1000),
+        digit_byte(y / 100),
+        digit_byte(y / 10),
+        digit_byte(y),
+        b'-',
+        digit_byte(m / 10),
+        digit_byte(m),
+        b'-',
+        digit_byte(d / 10),
+        digit_byte(d),
+        b'.',
+        b'j',
+        b's',
+        b'o',
+        b'n',
+        b'l',
+    ])
 }
 
 /// The spool file name of the UTC day holding `at_ms`.
 pub fn day_file(at_ms: u64) -> String {
-    if at_ms < YEAR_10000_MS {
-        let (y, m, d) = civil_from_days((at_ms / MS_PER_DAY) as i64);
-        let buf = [
-            b'0' + (y / 1000) as u8,
-            b'0' + ((y / 100) % 10) as u8,
-            b'0' + ((y / 10) % 10) as u8,
-            b'0' + (y % 10) as u8,
-            b'-',
-            b'0' + (m / 10) as u8,
-            b'0' + (m % 10) as u8,
-            b'-',
-            b'0' + (d / 10) as u8,
-            b'0' + (d % 10) as u8,
-            b'.',
-            b'j',
-            b's',
-            b'o',
-            b'n',
-            b'l',
-        ];
+    if let Some(buf) = day_file_buf(at_ms) {
         return std::str::from_utf8(&buf).unwrap_or("1970-01-01.jsonl").to_owned();
     }
     let day = i64::try_from(at_ms)
@@ -94,7 +109,12 @@ pub fn append(dir: &Path, record: &Record) -> std::io::Result<()> {
     let mut line = serde_json::to_vec(record).map_err(std::io::Error::other)?;
     line.push(b'\n');
     private_dir(dir)?;
-    let mut file = open_private(&dir.join(day_file(record.at)), true)?;
+    let path = if let Some(buf) = day_file_buf(record.at) {
+        dir.join(std::str::from_utf8(&buf).unwrap_or("1970-01-01.jsonl"))
+    } else {
+        dir.join(day_file(record.at))
+    };
+    let mut file = open_private(&path, true)?;
     file.write_all(&line)
 }
 
@@ -107,13 +127,13 @@ pub fn files(dir: &Path) -> Vec<String> {
         .filter_map(|e| e.file_name().into_string().ok())
         .filter(|n| is_day_file(n))
         .collect();
-    names.sort();
+    names.sort_unstable();
     names
 }
 
 #[inline]
 fn digit(b: u8) -> Option<u32> {
-    b.is_ascii_digit().then(|| u32::from(b - b'0'))
+    b.is_ascii_digit().then(|| u32::from(b.saturating_sub(b'0')))
 }
 
 #[inline]
@@ -143,9 +163,13 @@ pub(crate) fn is_day_file(name: &str) -> bool {
     else {
         return false;
     };
-    let y = y0 * 1000 + y1 * 100 + y2 * 10 + y3;
-    let m = m0 * 10 + m1;
-    let da = da0 * 10 + da1;
+    let y = y0
+        .saturating_mul(1000)
+        .saturating_add(y1.saturating_mul(100))
+        .saturating_add(y2.saturating_mul(10))
+        .saturating_add(y3);
+    let m = m0.saturating_mul(10).saturating_add(m1);
+    let da = da0.saturating_mul(10).saturating_add(da1);
     (1..=12).contains(&m) && da >= 1 && da <= days_in_month(y, m)
 }
 

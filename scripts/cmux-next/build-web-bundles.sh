@@ -91,6 +91,10 @@ copy_tree() {
 local_cache_dir() {
   if [ -n "${CMUX_WEB_BUNDLES_CACHE_DIR:-}" ]; then
     printf '%s' "$CMUX_WEB_BUNDLES_CACHE_DIR"
+  elif [ -n "${CI_SHARED_CACHE_DIR:-}" ]; then
+    printf '%s' "${CI_SHARED_CACHE_DIR%/}/cmux-web-bundles"
+  elif [ -n "${CMUX_CI_CACHE_DIR:-}" ]; then
+    printf '%s' "${CMUX_CI_CACHE_DIR%/}/cmux-web-bundles"
   elif [ "$(uname -s)" = "Darwin" ]; then
     printf '%s' "$HOME/Library/Caches/cmux-web-bundles"
   else
@@ -169,6 +173,50 @@ entries.sort(reverse=True)
 for _, old in entries[keep:]:
     shutil.rmtree(old, ignore_errors=True)
 PYPRUNE
+}
+
+restore_prism_cache() {
+  [ "${CMUX_WEB_BUNDLES_PRISM_CACHE:-1}" != 0 ] || return 1
+  [ "${CMUX_PRISMD_DISABLE:-0}" != 1 ] || return 1
+  [ -f "$ROOT/scripts/dev/prism-hydrate-artifacts.py" ] || return 1
+  _pc_bun="$(bun --version 2>/dev/null || echo none)"
+  _pc_tmp="$(mktemp -d "${TMPDIR:-/tmp}/cmux-wb-prism.XXXXXX")" || return 1
+  if ! python3 -I "$ROOT/scripts/dev/prism-hydrate-artifacts.py" hydrate \
+      --artifact web-bundles --repo "$ROOT" --key "$1" --dest "$_pc_tmp/entry" --strict >/dev/null 2>&1; then
+    rm -rf "$_pc_tmp"
+    return 1
+  fi
+  for _pc_path in "$PANE" "$PAGES" "$ACTIVITY" "$APP" "$INSPECTOR/index.html"; do
+    if [ ! -e "$_pc_tmp/entry/$_pc_path" ]; then
+      rm -rf "$_pc_tmp"
+      return 1
+    fi
+  done
+  if ! inspector_page_current "$_pc_tmp/entry/$INSPECTOR/index.html"; then
+    rm -rf "$_pc_tmp"
+    return 1
+  fi
+  rm -f "$STAMP"
+  for _pc_path in "$PANE" "$PAGES" "$ACTIVITY" "$APP"; do
+    mkdir -p "${ROOT:?}/$_pc_path"
+    git -C "$ROOT" clean -fdqx -- "$_pc_path"
+    copy_tree "$_pc_tmp/entry/$_pc_path/." "$ROOT/$_pc_path/"
+  done
+  _pc_out="$(python3 "$KEY" "$ROOT" --outputs)"
+  printf '%s %s bun-%s\n' "$1" "$_pc_out" "$_pc_bun" > "$STAMP.tmp"
+  mv "$STAMP.tmp" "$STAMP"
+  rm -rf "$_pc_tmp"
+  echo "web bundles restored from Prism CAS ($(cut -c1-12 "$STAMP"))"
+  return 0
+}
+
+save_prism_cache() {
+  [ "${CMUX_WEB_BUNDLES_PRISM_CACHE:-1}" != 0 ] || return 0
+  [ "${CMUX_PRISMD_DISABLE:-0}" != 1 ] || return 0
+  [ -f "$ROOT/scripts/dev/prism-hydrate-artifacts.py" ] || return 0
+  [ -f "$ROOT/$INSPECTOR/index.html" ] || return 0
+  python3 -I "$ROOT/scripts/dev/prism-hydrate-artifacts.py" publish \
+    --artifact web-bundles --repo "$ROOT" --key "$1" >/dev/null 2>&1 || true
 }
 
 # CMUX_WEB_BUNDLES_TOOLS_OPTIONAL=1 (scripts/reload.sh while the bundles are
@@ -290,6 +338,9 @@ if [ "$MODE" = from ]; then
   done
   python3 "$KEY" "$ROOT" --stamp > "$STAMP.tmp"
   mv "$STAMP.tmp" "$STAMP"
+  if [ ! -s "$FROM_ROOT/$PAGES/__oops-dropped" ] && command -v bun >/dev/null 2>&1; then
+    save_local_cache "$(cut -d' ' -f1 "$STAMP")"
+  fi
   echo "web bundles restored ($(cut -c1-12 "$STAMP"))"
   exit 0
 fi
@@ -308,6 +359,9 @@ LOCAL_SOURCE_KEY=""
 if [ -z "$OUT_ROOT" ] && [ -z "$REPORT_DIR" ] && [ "$MODE" = build ] && [ "${CMUX_WEB_BUNDLES_LOCAL_CACHE:-1}" != 0 ]; then
   LOCAL_SOURCE_KEY="$(python3 "$KEY" "$ROOT" --source)"
   if restore_local_cache "$LOCAL_SOURCE_KEY"; then
+    exit 0
+  fi
+  if restore_prism_cache "$LOCAL_SOURCE_KEY"; then
     exit 0
   fi
 fi
@@ -388,7 +442,7 @@ fi
 # hash and write atomically via temp-file + rename. An explicit caller setting (including empty string to
 # opt out) is preserved.
 if [ "${CMUX_VITE_TRANSFORM_CACHE+set}" != set ]; then
-  export CMUX_VITE_TRANSFORM_CACHE="${CMUX_CI_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/cmux}/webviews-transform-cache"
+  export CMUX_VITE_TRANSFORM_CACHE="${CMUX_CI_CACHE_DIR:-${CI_SHARED_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/cmux}}/webviews-transform-cache"
 fi
 export CMUX_WEB_BUNDLES_PREPARED=1
 LOGS="$(mktemp -d)"
@@ -455,5 +509,6 @@ elif [ -z "$OUT_ROOT" ]; then
   mv "$STAMP.tmp" "$STAMP"
   _built_key="$(cut -d' ' -f1 "$STAMP")"
   save_local_cache "${LOCAL_SOURCE_KEY:-$_built_key}"
+  save_prism_cache "${LOCAL_SOURCE_KEY:-$_built_key}"
   echo "web bundles built ($(cut -c1-12 "$STAMP"))"
 fi
