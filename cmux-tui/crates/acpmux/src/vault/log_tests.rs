@@ -66,9 +66,9 @@ fn steady_off_and_unchanged_ok_log_on_transition_or_change_only() {
     });
     let lines: Vec<&str> = info_log.lines().collect();
     assert_eq!(lines.len(), 3, "expected off, initial ok, and changed ok only:\n{info_log}");
-    assert!(lines[0].contains("result="off""), "{info_log}");
-    assert!(lines[1].contains("result="ok""), "{info_log}");
-    assert!(lines[2].contains("result="ok""), "{info_log}");
+    assert!(lines[0].contains(r#"result="off""#), "{info_log}");
+    assert!(lines[1].contains(r#"result="ok""#), "{info_log}");
+    assert!(lines[2].contains(r#"result="ok""#), "{info_log}");
 }
 
 #[test]
