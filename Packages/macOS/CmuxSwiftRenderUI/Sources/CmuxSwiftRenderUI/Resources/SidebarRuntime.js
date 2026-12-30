@@ -97,15 +97,13 @@
 
   // Scopes own effects and child nodes for disposal (row unmount).
   function createScope(parent) {
-    return { effects: [], nodes: [], children: [], parent };
+    const scope = { effects: [], nodes: [], children: [], parent };
+    if (parent) parent.children.push(scope);
+    return scope;
   }
 
   function runInScope(scope, fn) {
     const prev = currentScope;
-    if (prev) {
-      prev.children.push(scope);
-      scope.parent = prev;
-    }
     currentScope = scope;
     try {
       return fn();
