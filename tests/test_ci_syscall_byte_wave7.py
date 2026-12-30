@@ -367,5 +367,174 @@ class LegacyUrlopenDrainWave7Tests(unittest.TestCase):
         self.assertEqual(mock_u.call_count, 1)
 
 
+class Wave152MediaSupersedeRequeueAndSyncParallelTests(unittest.TestCase):
+    def test_prune_pr_media_batches_and_prune_overlap_concurrently(self):
+        import subprocess
+
+        ppm = _load("wave152_prune_pr_media", "prune_pr_media.py")
+
+        # 1. pull_states overlaps 2 GraphQL batches concurrently.
+        states_barrier = threading.Barrier(2)
+
+        def fake_gql_states(_repo: str, fields: str) -> dict:
+            states_barrier.wait(timeout=5.0)
+            if "p1:" in fields:
+                return {"p1": {"state": "MERGED", "closedAt": "2026-01-01T00:00:00Z"}}
+            return {"p51": {"state": "OPEN", "closedAt": None}}
+
+        with mock.patch.object(ppm, "_graphql", side_effect=fake_gql_states):
+            got = ppm.pull_states("o/r", list(range(1, ppm.GRAPHQL_BATCH + 2)))
+        self.assertEqual(got[1]["state"], "MERGED")
+        self.assertEqual(got[51]["state"], "OPEN")
+
+        # 2. pull_details overlaps 2 GraphQL batches concurrently.
+        details_barrier = threading.Barrier(2)
+
+        def fake_gql_details(_repo: str, fields: str) -> dict:
+            details_barrier.wait(timeout=5.0)
+            if "p1:" in fields:
+                return {"p1": {"state": "OPEN", "comments": {"nodes": [], "pageInfo": {"hasNextPage": False}}}}
+            return {"p21": {"state": "CLOSED", "comments": {"nodes": [], "pageInfo": {"hasNextPage": False}}}}
+
+        with mock.patch.object(ppm, "_graphql", side_effect=fake_gql_details):
+            got_details = ppm.pull_details("o/r", list(range(1, ppm.DETAILS_GRAPHQL_BATCH + 2)))
+        self.assertTrue(got_details[1]["commentsComplete"])
+        self.assertEqual(got_details[21]["state"], "CLOSED")
+
+        # 3. prune() overlaps pull_details with recent_revision_groups.
+        overlap_barrier = threading.Barrier(2)
+
+        def fake_git(*args, **_kw):
+            if args[:2] == ("rev-parse", "--is-shallow-repository"):
+                return "false\n"
+            if args[:1] == ("rev-parse",):
+                return "a" * 40 + "\n"
+            if args[:1] == ("ls-tree",):
+                return "100644 blob " + "b" * 40 + "\t1/a.png\0"
+            if args[:2] == ("rev-list", "--count"):
+                return "1\n"
+            return ""
+
+        def fake_pull_details(_repo, _nums):
+            overlap_barrier.wait(timeout=5.0)
+            return {1: {"state": "OPEN", "commentsComplete": True}}
+
+        def fake_recent(_checkout, _tip, _now):
+            overlap_barrier.wait(timeout=5.0)
+            return {"1": 1000}
+
+        with mock.patch.object(ppm, "git", side_effect=fake_git), \
+                mock.patch.object(ppm, "pull_details", side_effect=fake_pull_details), \
+                mock.patch.object(ppm, "recent_revision_groups", side_effect=fake_recent), \
+                mock.patch("builtins.print"):
+            rc = ppm.prune("o/r", Path("/tmp"), apply=False, now=datetime(2026, 12, 30, tzinfo=timezone.utc))
+        self.assertEqual(rc, 0)
+
+    def test_nightly_next_supersede_queued_open_runs_queries_all_statuses_concurrently(self):
+        sq = _load("wave152_nightly_supersede", "nightly_next_supersede_queued.py")
+        barrier = threading.Barrier(len(sq.OPEN))
+
+        def fake_call(args, token=None):
+            barrier.wait(timeout=5.0)
+            status = args[0].split("status=", 1)[1].split("&", 1)[0]
+            return {"workflow_runs": [{"id": sq.OPEN.index(status) + 1, "status": status}]}
+
+        api = sq.Api("o/r", call=fake_call)
+        runs = api.open_runs()
+        self.assertEqual([r["id"] for r in runs], list(range(1, len(sq.OPEN) + 1)))
+
+    def test_ios_verify_requeue_step_states_and_live_heads_run_concurrently(self):
+        import subprocess
+
+        rq = _load("wave152_ios_verify_requeue", "ios_verify_requeue.py")
+        now = datetime(2026, 12, 30, 12, 0, tzinfo=timezone.utc)
+        sha = "a" * 40
+        entry = {
+            "key": f"ios-verify-parked-123-{sha}-deadbeef.cafebabe",
+            "created_at": "2026-12-30T10:00:00Z",
+        }
+        step_barrier = threading.Barrier(2)
+
+        def fake_gh(*cmd, **_kw):
+            return subprocess.CompletedProcess(cmd, 0, f"open\t{sha}\n", "")
+
+        def fake_ci(*cmd, **_kw):
+            step_barrier.wait(timeout=5.0)
+            state = "queued" if cmd[-1] == "cafebabe" else "done"
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"state": state}), "")
+
+        verdict, why = rq.decide(entry, "o/r", now, gh=fake_gh, ci=fake_ci)
+        self.assertEqual(verdict, "wait")
+        self.assertEqual(why, "cafebabe queued")
+
+        live_barrier = threading.Barrier(2)
+        sha_b = "b" * 40
+
+        def fake_runs_gh(*cmd, **_kw):
+            live_barrier.wait(timeout=5.0)
+            if "status=queued" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, f"cmux ios verify #1 at {sha}\n", "")
+            return subprocess.CompletedProcess(cmd, 0, f"cmux ios verify #2 at {sha_b}\n", "")
+
+        self.assertEqual(rq.live_heads("o/r", gh=fake_runs_gh), {sha, sha_b})
+
+    def test_sync_labels_executes_label_mutations_concurrently(self):
+        sl = _load("wave152_sync_labels", "sync_labels.py")
+        write_barrier = threading.Barrier(2)
+        seen = []
+        seen_lock = threading.Lock()
+
+        def fake_request(method, url, token, payload=None):
+            if method in ("POST", "PATCH"):
+                write_barrier.wait(timeout=5.0)
+                with seen_lock:
+                    seen.append((method, payload))
+                return {}
+            return [{"name": "existing", "color": "000000", "description": "old"}]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "labels.json"
+            manifest.write_text(json.dumps({
+                "labels": [
+                    {"name": "existing", "color": "ffffff", "description": "new"},
+                    {"name": "brand-new", "color": "123456", "description": "desc"},
+                ]
+            }))
+            with mock.patch.dict(os.environ, {"GH_TOKEN": "tok"}), \
+                    mock.patch.object(sl, "request", side_effect=fake_request), \
+                    mock.patch("builtins.print"):
+                rc = sl.main(["--manifest", str(manifest), "--repo", "o/r"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(sorted(m for m, _ in seen), ["PATCH", "POST"])
+
+    def test_last_green_base_fetches_all_skipped_subjects_in_single_git_call(self):
+        lgb = _load("wave152_last_green_base", "last_green_base.py")
+        sha1, sha2, sha3 = "1" * 40, "2" * 40, "3" * 40
+        calls = []
+
+        def fake_git(repo, *args):
+            calls.append(args)
+            if args[:2] == ("log", "--no-walk"):
+                return f"{sha1}\0first bad\n{sha2}\0second pending\n"
+            raise AssertionError(f"unexpected git call: {args}")
+
+        selection = lgb.Selection(
+            tip=sha1,
+            chosen=sha3,
+            skipped=[(sha1, "failure"), (sha2, "pending")],
+            candidates=3,
+        )
+        with mock.patch.object(lgb, "select", return_value=selection), \
+                mock.patch.object(lgb, "git", side_effect=fake_git), \
+                mock.patch("builtins.print") as mock_print:
+            rc = lgb.main(["--repo", "/tmp/repo"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][:3], ("log", "--no-walk", "--format=%H%x00%s"))
+        output = mock_print.call_args[0][0]
+        self.assertIn("first bad", output)
+        self.assertIn("second pending", output)
+
+
 if __name__ == "__main__":
     unittest.main()

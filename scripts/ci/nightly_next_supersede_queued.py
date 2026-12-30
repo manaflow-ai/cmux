@@ -43,6 +43,7 @@ NIGHTLY_NEXT_SUPERSEDE_QUEUED=off does nothing; =dry logs the decisions and canc
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -116,12 +117,16 @@ class Api:
         return self._call(args)
 
     def open_runs(self):
-        runs = {}
-        for status in OPEN:
+        def _fetch(status):
             data = self.call([f"repos/{self.repo}/actions/workflows/nightly.yml/runs?branch=nightly-next"
                               f"&status={status}&per_page=100"])
-            for run in (data or {}).get("workflow_runs", []):
-                runs[run["id"]] = run
+            return (data or {}).get("workflow_runs", [])
+
+        runs = {}
+        with ThreadPoolExecutor(max_workers=len(OPEN)) as pool:
+            for batch in pool.map(_fetch, OPEN):
+                for run in batch:
+                    runs[run["id"]] = run
         return list(runs.values())
 
     def run(self, run_id):

@@ -14,6 +14,7 @@ Prints one line per label with what it did, so a workflow log shows the diff.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import sys
@@ -132,6 +133,7 @@ def main(argv: list[str]) -> int:
 
     existing = fetch_existing(args.repo, token)
     created = updated = unchanged = 0
+    writes: list[tuple[str, str, dict[str, Any]]] = []
     for entry in labels:
         name = str(entry["name"])
         color = str(entry["color"]).lower()
@@ -141,12 +143,11 @@ def main(argv: list[str]) -> int:
             print(f"create  {name}")
             created += 1
             if not args.dry_run:
-                request(
+                writes.append((
                     "POST",
                     f"{API}/repos/{args.repo}/labels",
-                    token,
                     {"name": name, "color": color, "description": description},
-                )
+                ))
             continue
         drift = []
         if str(current.get("name", "")) != name:
@@ -161,12 +162,18 @@ def main(argv: list[str]) -> int:
         print(f"update  {name}  ({', '.join(drift)})")
         updated += 1
         if not args.dry_run:
-            request(
+            writes.append((
                 "PATCH",
                 f"{API}/repos/{args.repo}/labels/{urllib.parse.quote(str(current['name']))}",
-                token,
                 {"new_name": name, "color": color, "description": description},
-            )
+            ))
+
+    if len(writes) == 1:
+        method, url, payload = writes[0]
+        request(method, url, token, payload)
+    elif len(writes) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(writes))) as pool:
+            list(pool.map(lambda op: request(op[0], op[1], token, op[2]), writes))
 
     verb = "would be" if args.dry_run else "were"
     print(f"{created} created, {updated} updated, {unchanged} already matching ({verb} applied)")
