@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52661898727",
+  "recorded_at": "2026-12-30T02:47:06Z",
+  "reason": "cmux-tui dbc96f658014 changes the image's cmux-tui (pinned f5e8de3b5dcf)",
+  "dry_run": false,
+  "cmux_tui": "dbc96f6580140d702162f84c6a6e1e18b909e86c",
+  "fixes": [
+    {
+      "sha": "dbc96f6580140d702162f84c6a6e1e18b909e86c",
+      "mergedAt": "2026-12-29T21:58:29Z",
+      "subject": "perf(acpmux): SWAR escaped JSON tails, LUT hex decode, and panic-ratchet zero across screenshots & proxy (PR #2n) (#91475)"
+    },
+    {
+      "sha": "5f9c0997831fb6c096d72c2329738a8969b2ce20",
+      "mergedAt": "2026-12-29T13:35:35-08:00",
+      "subject": "perf(acpmux): zero-DOM CDP wire, 64x smaller write_frame stack, and panic-ratchet zero across cdp & terminal-host-protocol (PR #2l) (#91462)"
+    },
+    {
+      "sha": "8ff06ba80c4378c841e302534b7c1c20950ac654",
+      "mergedAt": "2026-12-29T13:26:54-08:00",
+      "subject": "perf(acpmux): infallible HMAC-SHA256 in cmux-local-auth and UTF-8-safe SIMD search in cmux-terminal-find (PR #2k) (#91458)"
+    },
+    {
+      "sha": "1771f6b480f45e51a575e152e4d3f45bace5e466",
+      "mergedAt": "2026-12-29T21:26:30Z",
+      "subject": "perf(cmux-projection): 10.7x in-place & 3.9x structural Manifest::patched, zero-dup upper DirFd (-36% syscalls), pooled zstd wire (1.60x), parallel leaf revision::split, and 301->0 panic-ratchet (Wave 97) (#91437)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-30T02:47:06Z",
+    "snapshot_id": "sh-64c2f23b9e60418f949b0e2e16ad647f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52661898727): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "2b94ba1da160461d9f6a8f0279bc5ad7cf8aa6ac",
+    "image": "cloud-native-auto-dbc96f65-52661898727-1",
+    "revision": "ci-52661898727-1",
+    "at": "2026-12-30T02:47:06Z"
+  },
+  "rolled_back": false
+}
