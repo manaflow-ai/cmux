@@ -1031,7 +1031,8 @@ async fn reconcile_expires_silent_running_antigravity_transcript_past_age_out()
     assert!(!hub.idle_eligible(&session), "running background subagent holds harness awake");
 
     // Reconcile against the stale transcript: must expire as aged_out and unblock hibernation.
-    let still_running = hub.reconcile_antigravity_subagents_in(&session, &[home.clone()]);
+    let still_running =
+        hub.reconcile_antigravity_subagents_in(&session, std::slice::from_ref(&home));
     assert!(!still_running, "stale silent transcript must not remain running");
     assert_eq!(session.subagents.lock().unwrap_or_else(|e| e.into_inner()).background_running(), 0);
     assert!(hub.idle_eligible(&session), "expired subagent must unblock idle hibernation");
@@ -1102,7 +1103,8 @@ async fn reconcile_refreshes_expiry_activity_for_active_child_with_stale_last_ev
     hub.refresh_work_below(&session);
 
     // Reconcile followed immediately by aged-out sweep must keep the active child running.
-    let still_running = hub.reconcile_antigravity_subagents_in(&session, &[home.clone()]);
+    let still_running =
+        hub.reconcile_antigravity_subagents_in(&session, std::slice::from_ref(&home));
     assert!(still_running, "child with recent transcript activity must remain running");
     hub.finish_sweep_aged_subagents(&session, true);
     assert_eq!(
@@ -1207,7 +1209,8 @@ async fn reconcile_reads_past_unparsed_chunk_and_defers_expiry_on_unread_tail()
     }
     hub.refresh_work_below(&session);
 
-    let still_running = hub.reconcile_antigravity_subagents_in(&session, &[home.clone()]);
+    let still_running =
+        hub.reconcile_antigravity_subagents_in(&session, std::slice::from_ref(&home));
     assert!(still_running, "both active/unread children must remain running");
     hub.finish_sweep_aged_subagents(&session, true);
     assert_eq!(
@@ -1223,7 +1226,8 @@ async fn reconcile_reads_past_unparsed_chunk_and_defers_expiry_on_unread_tail()
         .write(true)
         .open(dir2.join("transcript.jsonl"))?
         .set_modified(stale_mtime)?;
-    let still_running_after = hub.reconcile_antigravity_subagents_in(&session, &[home.clone()]);
+    let still_running_after =
+        hub.reconcile_antigravity_subagents_in(&session, std::slice::from_ref(&home));
     assert!(still_running_after, "chunk child with recent activity must remain running");
     assert_eq!(
         session.subagents.lock().unwrap_or_else(|e| e.into_inner()).background_running(),
