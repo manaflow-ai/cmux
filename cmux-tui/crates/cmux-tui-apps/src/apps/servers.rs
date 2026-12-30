@@ -582,6 +582,7 @@ impl Supervisor {
                 Err(error) => {
                     let mut outs = outs;
                     outs.push(Out::Respond(respond, Err(error)));
+                    outs.extend(self.server_idle_check_locked(inner, app));
                     return outs;
                 }
             }
