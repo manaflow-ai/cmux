@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52734487652",
+  "recorded_at": "2026-12-30T11:04:42Z",
+  "reason": "cmux-tui 26a649fae384 changes the image's cmux-tui (pinned 83df9bed2bff)",
+  "dry_run": false,
+  "cmux_tui": "26a649fae3841f5671c178da77dc3a5b7b8d3a68",
+  "fixes": [
+    {
+      "sha": "6fcfbf1e0032e98b7de5bed6711550cb67b977ca",
+      "mergedAt": "2026-12-30T04:33:18Z",
+      "subject": "perf(cmux-agent-cli-render): 26.61x AVX2/NEON/SWAR FullScreenScan, 7.20x/2.86x streaming vt::frame_bytes, 4.04x SWAR LeanDecoder, 1.66x LeanEncoder, and 79->0 panic-ratchet (Wave 114) (#91744)"
+    },
+    {
+      "sha": "3145badc95c6f24cc785caa407e03b5b3b47f08f",
+      "mergedAt": "2026-12-29T20:31:03-08:00",
+      "subject": "perf(cmux-tui-core,cmux-tui-stores): streaming params_sha256, LUT hex_lower, zero-alloc ASCII checks & fail-closed CSPRNG (Wave 176) (#91734)"
+    },
+    {
+      "sha": "0526536ceac03edff79830dc83ee3369a6c4a557",
+      "mergedAt": "2026-12-29T20:21:57-08:00",
+      "subject": "build(rust): extract acpmux-placement (38.9k LOC) from acpmux for parallel builds (Wave 56B) (#91333)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-30T11:04:42Z",
+    "snapshot_id": "sh-bf34b97900ba4b9d812c7b32eb65be6f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52734487652): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f5d45be89d690ff8b41d2778d325363f9c4e1ea6",
+    "image": "cloud-native-auto-26a649fa-52734487652-1",
+    "revision": "ci-52734487652-1",
+    "at": "2026-12-30T11:04:42Z"
+  },
+  "rolled_back": false
+}
