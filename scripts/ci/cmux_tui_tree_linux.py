@@ -17,6 +17,7 @@ before the Linux targets and stays "ok" (as the macOS-only completeness check al
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import importlib.util
 import json
@@ -64,18 +65,39 @@ def _publisher():
     return module
 
 
+def _sha256_file(path: Path) -> str:
+    """Stream SHA-256 without buffering multi-megabyte binaries wholly in RAM."""
+    with path.open("rb") as handle:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        buf = bytearray(256 * 1024)
+        view = memoryview(buf)
+        while True:
+            n = handle.readinto(buf)
+            if not n:
+                break
+            digest.update(view[:n])
+        return digest.hexdigest()
+
+
 def addon_manifest(assets: Path, commit: str) -> dict:
     """A manifest naming the digest of each aarch64 Linux binary the publisher knows that `assets` holds."""
     publisher = _publisher()
-    names = [
+    names = sorted(
         name
         for name in (*publisher.companion_names("aarch64"), *publisher.ACPMUX_NAMES, *publisher.RELEASE_NAMES)
         if "-aarch64-unknown-linux-" in name and (assets / name).is_file()
-    ]
+    )
     missing = [name for name in ARM64_REQUIRED if name not in names]
     if missing:
         raise SystemExit(f"the aarch64 build left no {', '.join(missing)} in {assets}")
-    binaries = {name: hashlib.sha256((assets / name).read_bytes()).hexdigest() for name in sorted(names)}
+    if len(names) <= 1:
+        digests = [_sha256_file(assets / name) for name in names]
+    else:
+        with ThreadPoolExecutor(max_workers=min(4, len(names))) as pool:
+            digests = list(pool.map(lambda name: _sha256_file(assets / name), names))
+    binaries = dict(zip(names, digests))
     return {"commit": commit, "sourceCommit": commit, "binaries": binaries}
 
 

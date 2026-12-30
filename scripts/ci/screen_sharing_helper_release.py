@@ -43,11 +43,25 @@ import json
 import os
 import plistlib
 import re
+import shutil
 import subprocess
 import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        script_dir = str(Path(__file__).resolve().parent)
+        if script_dir not in sys.path:
+            sys.path.insert(0, script_dir)
+        import deadline_http  # noqa: PLC0415 - lazy so minimal checkouts importing helper constants do not need deadline_http
+        _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+    return _HTTP_POOL
 
 BASE = os.environ.get("CMUX_SCREEN_HELPER_FILES_BASE") or "https://files.cmux.com"
 PREFIX = "cmux-tui/screen-sharing-helper"
@@ -94,11 +108,18 @@ class Refused(Exception):
 
 
 def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
     with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(f, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        buf = bytearray(256 * 1024)
+        view = memoryview(buf)
+        while True:
+            n = f.readinto(buf)
+            if not n:
+                break
+            digest.update(view[:n])
+        return digest.hexdigest()
 
 
 def key_plan(args) -> int:
@@ -108,8 +129,8 @@ def key_plan(args) -> int:
     try:
         # files.cmux.com answers urllib's default User-Agent with 403, which read as "needed" on every run.
         request = urllib.request.Request(f"{url}?plan=1", headers={"User-Agent": "cmux-ci screen_sharing_helper_release"})
-        with urllib.request.urlopen(request, timeout=30):
-            needed = False
+        _http_pool().request(request, 30.0, follow_redirects=True, raise_errors=True)
+        needed = False
     except urllib.error.HTTPError as error:
         if error.code not in (403, 404):
             raise
@@ -127,7 +148,7 @@ def stub_icon(icon_set: Path, out: Path) -> None:
             src = icon_set / f"{size}{suffix}.png"
             if not src.is_file():
                 raise Refused(f"the icon set {icon_set} has no {src.name}")
-            (iconset / f"icon_{size}x{size}{suffix}.png").write_bytes(src.read_bytes())
+            shutil.copyfile(src, iconset / f"icon_{size}x{size}{suffix}.png")
     tool = os.environ.get("CMUX_ICONUTIL_TOOL") or "/usr/bin/iconutil"
     done = subprocess.run([tool, "-c", "icns", str(iconset), "-o", str(out)], capture_output=True, text=True)
     for path in iconset.iterdir():
@@ -192,7 +213,8 @@ def record(args) -> int:
     value = {"schema": SCHEMA, "key": args.key, "commit": args.commit, "zip": ZIP,
              "sha256": sha256_file(zip_path), "size": zip_path.stat().st_size,
              "bundle_id": BUNDLE_ID, "team": args.team, "designated_requirement": got}
-    verify_value(value, args.key, zip_path)
+    # sha256 and size were just computed directly from zip_path; validate record fields without re-hashing up to 128 MB.
+    verify_value(value, args.key)
     Path(args.out).write_text(json.dumps(value, sort_keys=True, indent=1) + "\n")
     return 0
 

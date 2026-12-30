@@ -41,6 +41,7 @@ which only grows; Sparkle compares it, never the marketing version.
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import http.client
 import os
 import re
@@ -246,14 +247,27 @@ def check_build(build, feeds, optional_feeds=(), already_published_ok=False, sup
     above = None
     if not BUILD.match(build):
         raise Refused(f"build {build!r} is not a number")
-    for source in [*feeds, *optional_feeds]:
+    all_feeds = [*feeds, *optional_feeds]
+
+    def _read_one(source):
         try:
-            root = read_feed(source)
-        except Missing:
-            if source not in optional_feeds:
-                raise
-            print(f"build {build}: {source} does not exist yet")
-            continue
+            return read_feed(source), None
+        except Exception as err:  # noqa: BLE001 - re-raised in deterministic source order below
+            return None, err
+
+    if len(all_feeds) <= 1:
+        fetched = [_read_one(source) for source in all_feeds]
+    else:
+        with ThreadPoolExecutor(max_workers=min(6, len(all_feeds))) as pool:
+            fetched = list(pool.map(_read_one, all_feeds))
+
+    optional_set = set(optional_feeds)
+    for source, (root, err) in zip(all_feeds, fetched):
+        if err is not None:
+            if isinstance(err, Missing) and source in optional_set:
+                print(f"build {build}: {source} does not exist yet")
+                continue
+            raise err
         builds = feed_builds(root)
         highest = max(builds, default=None)
         if highest is not None and int(build) == highest and already_published_ok:

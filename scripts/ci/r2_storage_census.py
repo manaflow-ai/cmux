@@ -17,15 +17,19 @@ AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY, matching r2_cache_census.py.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import functools
 import hashlib
 import hmac
+import http.client
+import io
 import json
 import os
 from pathlib import Path
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -33,6 +37,21 @@ import xml.etree.ElementTree as ElementTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import r2_cache_census as census  # noqa: E402
+
+_STDLIB_BUILD_OPENER = urllib.request.build_opener
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        try:
+            import deadline_http  # noqa: PLC0415
+            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=8)
+        except ImportError:
+            return None
+    return _HTTP_POOL
 
 # R2 Standard storage, per GB-month (https://developers.cloudflare.com/r2/pricing/).
 USD_PER_GB_MONTH = 0.015
@@ -187,14 +206,55 @@ def signed_get(endpoint_url: str, path: str, query: dict[str, str], *, timeout: 
         "SignedHeaders=host;x-amz-content-sha256;x-amz-date, "
         f"Signature={signature}",
     )
+    pool = (
+        _http_pool()
+        if urllib.request.build_opener is _STDLIB_BUILD_OPENER and urllib.request.urlopen is _STDLIB_URLOPEN
+        else None
+    )
+    if pool is not None:
+        # Never follow redirects: SigV4 is bound to its original host and path.
+        status, raw, headers = pool.request(request, timeout, follow_redirects=False)
+        if status >= 300:
+            raise urllib.error.HTTPError(url, status, f"HTTP {status}", headers, io.BytesIO(raw))
+        return raw.decode("utf-8")
     with urllib.request.build_opener(census._RejectRedirects()).open(request, timeout=timeout) as response:
         return response.read().decode("utf-8")
+
+
+GET_ATTEMPTS = 4
+
+
+def _transient(error: BaseException) -> bool:
+    """A dropped or overloaded R2 read: worth asking again, not a census failure."""
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code == 429 or error.code >= 500
+    return isinstance(error, (http.client.IncompleteRead, http.client.RemoteDisconnected,
+                              urllib.error.URLError, ConnectionError, TimeoutError))
+
+
+def get_with_retry(getter, endpoint_url: str, path: str, query: dict[str, str], *,
+                   attempts: int = GET_ATTEMPTS, sleep=time.sleep) -> str:
+    """One GET that survives a transient drop (IncompleteRead mid-body, reset, 5xx).
+
+    A walk of a large bucket makes thousands of page reads; one connection cut
+    must not void the whole census (Census (binaries), 2026-11-30 07:24Z).
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            return getter(endpoint_url, path, query)
+        except Exception as error:  # noqa: BLE001 - filtered by _transient
+            if attempt == attempts or not _transient(error):
+                raise
+            print(f"warning: R2 GET {path} attempt {attempt}/{attempts} failed "
+                  f"({type(error).__name__}: {error}); retrying", file=sys.stderr)
+            sleep(2 ** attempt)
+    raise AssertionError("unreachable")
 
 
 def list_buckets(endpoint_url: str, *, getter=signed_get) -> list[str] | None:
     """Every bucket the key can list, or None when the key may not list buckets."""
     try:
-        text = getter(endpoint_url, "/", {})
+        text = get_with_retry(getter, endpoint_url, "/", {})
     except urllib.error.HTTPError as error:
         if error.code in (401, 403):
             return None
@@ -207,7 +267,7 @@ def list_page(endpoint_url: str, bucket: str, token: str | None, *, getter=signe
     query = {"list-type": "2", "max-keys": "1000"}
     if token:
         query["continuation-token"] = token
-    return getter(endpoint_url, "/" + urllib.parse.quote(bucket, safe="~"), query)
+    return get_with_retry(getter, endpoint_url, "/" + urllib.parse.quote(bucket, safe="~"), query)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -227,12 +287,24 @@ def main(argv: list[str] | None = None) -> int:
     now = dt.datetime.now(dt.timezone.utc)
     report: dict[str, dict] = {}
     all_complete = True
-    for bucket in buckets:
+
+    def _collect_bucket(bucket: str):
         try:
             objects, complete = census.collect(args.endpoint_url, bucket, lister=list_page)
+            return bucket, objects, complete, None
         except urllib.error.HTTPError as error:
-            print(f"### {bucket}: not readable with this key (HTTP {error.code})\n")
-            report[bucket] = {"error": error.code}
+            return bucket, None, False, error.code
+
+    if len(buckets) <= 1:
+        results = [_collect_bucket(bucket) for bucket in buckets]
+    else:
+        with ThreadPoolExecutor(max_workers=min(4, len(buckets))) as pool:
+            results = list(pool.map(_collect_bucket, buckets))
+
+    for bucket, objects, complete, err_code in results:
+        if err_code is not None:
+            print(f"### {bucket}: not readable with this key (HTTP {err_code})\n")
+            report[bucket] = {"error": err_code}
             continue
         all_complete &= complete
         summary = summarize(objects, now)

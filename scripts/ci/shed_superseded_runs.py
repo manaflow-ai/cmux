@@ -376,6 +376,7 @@ class GitHub:
             # results and make the rest of that queue invisible to the policy.
             print(f"::warning::{error}; skipping this sweep", file=sys.stderr)
             return [], 1
+        rest_tasks: list[tuple[dt.datetime, dt.datetime, int]] = []
         for lo, hi in pieces:
             with self._lock:
                 first = self._totals.pop(f"{status}|{lo}|{hi}", None)
@@ -384,16 +385,27 @@ class GitHub:
             batch = first.get("workflow_runs") or []
             runs += batch
             pages = min(LIST_CAP // 100, (int(first.get("total_count") or 0) + 99) // 100)
-            for page in range(2, pages + 1):
-                try:
-                    batch = self._page(lo, hi, page, status).get("workflow_runs") or []
-                except RuntimeError as error:
-                    print(f"::warning::{error}", file=sys.stderr)
-                    failed += 1
-                    break
-                runs += batch
-                if len(batch) < 100:
-                    break
+            if len(batch) >= 100 and pages > 1:
+                for page in range(2, pages + 1):
+                    rest_tasks.append((lo, hi, page))
+
+        def _fetch_rest(task: tuple[dt.datetime, dt.datetime, int]) -> tuple[list[dict[str, Any]], int]:
+            lo, hi, page = task
+            try:
+                return (self._page(lo, hi, page, status).get("workflow_runs") or []), 0
+            except RuntimeError as error:
+                print(f"::warning::{error}", file=sys.stderr)
+                return [], 1
+
+        if len(rest_tasks) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(rest_tasks))) as pool:
+                for batch, err in pool.map(_fetch_rest, rest_tasks):
+                    runs += batch
+                    failed += err
+        elif rest_tasks:
+            batch, err = _fetch_rest(rest_tasks[0])
+            runs += batch
+            failed += err
         return runs, failed
 
     def cancel(self, run_id: int) -> None:

@@ -17,12 +17,16 @@ Why: 2026-12-10, source 3422f101ec28. Owner run 48591556095's signer job was ref
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
 import subprocess
 import time
 import urllib.parse
+import sys  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 ADMIT = "admit-nightly-next-source"
 SIGNER = "nightly-next-one"
@@ -33,7 +37,7 @@ DEAD = 3
 
 
 def api(path):
-    output = subprocess.run(
+    output = run_bounded(
         ["gh", "api", path],
         env={**os.environ, "GH_BUDGET_WAIT_MAX_SECONDS": "0"},
         check=True, capture_output=True, text=True, timeout=API_TIMEOUT_SECONDS,
@@ -75,7 +79,11 @@ def find(repo, head, wait, poll, sleep=time.sleep, clock=time.monotonic):
         return None
     deadline = clock() + wait
     while True:
-        states = {run_id: run_state(repo, run_id) for run_id in runs}
+        if len(runs) == 1:
+            states = {runs[0]: run_state(repo, runs[0])}
+        else:
+            with ThreadPoolExecutor(max_workers=min(6, len(runs))) as pool:
+                states = dict(zip(runs, pool.map(lambda rid: run_state(repo, rid), runs)))
         if "live" in states.values():
             return None
         if all(state == "duplicate" for state in states.values()):

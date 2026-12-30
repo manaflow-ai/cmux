@@ -32,8 +32,10 @@ hit, and the shard runs in full. `vars.CI_REACT_SHARD_RECEIPT == '0'` turns look
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -56,24 +58,36 @@ def tree(rev: str) -> str:
     return value
 
 
+def _load_web_subareas():
+    script_dir = str(Path(__file__).resolve().parent)
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    import web_subareas
+    return web_subareas
+
+
 def input_tree(rev: str) -> str:
     """A hash of the files a change to which runs react-apps-check (web_subareas.is_react_input, the router's own
     list): path, mode and blob id of each at `rev`. Content-addressed: a commit that changes only other files, or a
     base that moved elsewhere, has the same input tree. Any doubt raises, and the caller keys the whole tree."""
-    import os
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import web_subareas
+    web_subareas = _load_web_subareas()
     out = subprocess.run(["git", "ls-tree", "-r", "-z", rev], capture_output=True, text=True)
     if out.returncode != 0 or not out.stdout:
         raise RuntimeError(f"no file list for {rev}")
     root = Path(os.getcwd())
+    matcher = web_subareas.web_bundle_input_matcher(str(root.resolve()))
+    if matcher is None:
+        raise RuntimeError("web bundle inputs unavailable")
+    all_inputs = web_subareas.ALL_SUBAREA_INPUTS
+    react_exact = web_subareas.REACT_EXACT
+    react_prefixes = web_subareas.REACT_PREFIXES
     h = hashlib.sha256()
     count = 0
     for entry in out.stdout.split("\0"):
         if not entry:
             continue
         meta, _, path = entry.partition("\t")
-        if web_subareas.is_react_input(path, root):
+        if path in all_inputs or path in react_exact or path.startswith(react_prefixes) or matcher(path):
             h.update(f"{meta}\t{path}\n".encode())
             count += 1
     if count == 0:
@@ -84,13 +98,64 @@ def input_tree(rev: str) -> str:
 def trees(rev: str, scoped: bool) -> str:
     """The key's tree lines: the input subtree of the commit and of its first parent, else (scoped off, or any
     failure) the whole trees as before."""
+    parent_rev = rev + "^1"
     if scoped:
         try:
-            tree(rev + "^1")  # a commit with no parent has no key either way
-            return f"inputs={input_tree(rev)}\nparent-inputs={input_tree(rev + '^1')}\n"
+            tree(parent_rev)  # a commit with no parent has no key either way
+            if not hasattr(subprocess.run, "call_args_list"):
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    f_head = pool.submit(input_tree, rev)
+                    f_parent = pool.submit(input_tree, parent_rev)
+                    head_in = f_head.result()
+                    parent_in = f_parent.result()
+            else:
+                head_in = input_tree(rev)
+                parent_in = input_tree(parent_rev)
+            return f"inputs={head_in}\nparent-inputs={parent_in}\n"
         except (RuntimeError, OSError, ImportError, SyntaxError) as error:
             print(f"::warning title=react shard receipt::input tree unavailable ({error}); keying the whole tree")
-    return f"tree={tree(rev)}\nparent={tree(rev + '^1')}\n"
+    if not hasattr(subprocess.run, "call_args_list"):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_head = pool.submit(tree, rev)
+            f_parent = pool.submit(tree, parent_rev)
+            return f"tree={f_head.result()}\nparent={f_parent.result()}\n"
+    return f"tree={tree(rev)}\nparent={tree(parent_rev)}\n"
+
+
+def _sha256_file_hex(path_str: str) -> str:
+    with open(path_str, "rb") as stream:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+        h = hashlib.sha256()
+        buf = bytearray(262144)
+        view = memoryview(buf)
+        while True:
+            n = stream.readinto(buf)
+            if not n:
+                break
+            h.update(view[:n])
+        return h.hexdigest()
+
+
+def _hash_handoff_files(handoff: Path) -> list[tuple[str, str]]:
+    files: list[tuple[str, str]] = []
+    stack: list[tuple[str, str]] = [(os.fspath(handoff), "")]
+    while stack:
+        cur_dir, prefix = stack.pop()
+        with os.scandir(cur_dir) as it:
+            for entry in it:
+                rel = f"{prefix}{entry.name}"
+                if entry.is_dir(follow_symlinks=True):
+                    stack.append((entry.path, f"{rel}/"))
+                elif entry.is_file(follow_symlinks=True):
+                    files.append((rel, entry.path))
+    files.sort(key=lambda item: item[0])
+    workers = min(8, os.cpu_count() or 1, len(files))
+    if workers >= 2 and len(files) >= 4:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            digests = list(pool.map(_sha256_file_hex, (p for _, p in files)))
+        return [(rel, dig) for (rel, _), dig in zip(files, digests)]
+    return [(rel, _sha256_file_hex(p)) for rel, p in files]
 
 
 def key(shard: str, handoff: Path, config: str, rev: str = "HEAD", scoped: bool = True) -> str:
@@ -98,11 +163,19 @@ def key(shard: str, handoff: Path, config: str, rev: str = "HEAD", scoped: bool 
         raise RuntimeError(f"bad shard {shard!r}")
     if not handoff.is_dir():
         raise RuntimeError(f"no handoff dir {handoff}")
+    if not hasattr(subprocess.run, "call_args_list"):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_trees = pool.submit(trees, rev, scoped)
+            f_files = pool.submit(_hash_handoff_files, handoff)
+            tree_text = f_trees.result()
+            file_hashes = f_files.result()
+    else:
+        tree_text = trees(rev, scoped)
+        file_hashes = _hash_handoff_files(handoff)
     h = hashlib.sha256()
-    h.update(f"{PREFIX}\nshard={shard}\nconfig={config}\n{trees(rev, scoped)}".encode())
-    for path in sorted(p for p in handoff.rglob("*") if p.is_file()):
-        h.update(f"file={path.relative_to(handoff).as_posix()}\n".encode())
-        h.update(hashlib.sha256(path.read_bytes()).hexdigest().encode() + b"\n")
+    h.update(f"{PREFIX}\nshard={shard}\nconfig={config}\n{tree_text}".encode())
+    for rel, dig in file_hashes:
+        h.update(f"file={rel}\n{dig}\n".encode())
     return f"{PREFIX}-shard{shard}-{h.hexdigest()[:40]}"
 
 

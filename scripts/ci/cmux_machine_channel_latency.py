@@ -15,7 +15,9 @@ Read-only, stdlib only. GH_TOKEN, or `gh api` when it is unset (a lane VM's brok
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
+import math
 import os
 import statistics
 import subprocess
@@ -23,6 +25,9 @@ import sys
 import time
 import urllib.request
 from datetime import datetime
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
+import gh_http  # noqa: E402
 
 REPO = "manaflow-ai/cmux"
 BRANCH = "feat-cmux-next"
@@ -35,7 +40,7 @@ def api(path: str) -> object:
     if not token:
         # A lane VM's broker sheds reads when busy ("retry after Ns"): back off, bounded.
         for wait in (15, 30, 60, 120, 0):
-            out = subprocess.run(["gh", "api", f"repos/{REPO}/{path}"], capture_output=True, text=True, timeout=180)
+            out = run_bounded(["gh", "api", f"repos/{REPO}/{path}"], capture_output=True, text=True, timeout=180)
             if out.returncode == 0:
                 return json.loads(out.stdout)
             if "HTTP 404" in out.stderr:
@@ -48,8 +53,11 @@ def api(path: str) -> object:
             time.sleep(wait)
     req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/{path}",
                                  headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
+    _, body, _ = gh_http.request(req, 30, raise_errors=True)
+    return json.loads(body)
+
+
+_ORIG_API = api
 
 
 def ts(s: str) -> datetime:
@@ -67,18 +75,40 @@ def is_build(name: str) -> bool:
 def workflow_ids() -> dict[int, str]:
     """Numeric ids of WORKFLOWS (by file name a workflow absent from main 404s; by id it lists)."""
     ids: dict[int, str] = {}
-    for page in range(1, 11):
-        wfs = api(f"actions/workflows?per_page=100&page={page}").get("workflows", [])
+    first = api("actions/workflows?per_page=100&page=1") or {}
+    wfs = first.get("workflows", [])
+    ids.update({w["id"]: w["path"].rsplit("/", 1)[-1] for w in wfs if w["path"].rsplit("/", 1)[-1] in WORKFLOWS})
+    if len(wfs) < 100 or len(ids) == len(WORKFLOWS):
+        return ids
+    total = first.get("total_count")
+    if isinstance(total, int) and total > 100:
+        last_page = min(10, math.ceil(total / 100))
+        pages = list(range(2, last_page + 1))
+        if len(pages) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(pages))) as pool:
+                rest = list(pool.map(lambda p: (api(f"actions/workflows?per_page=100&page={p}") or {}).get("workflows", []), pages))
+        else:
+            rest = [(api(f"actions/workflows?per_page=100&page={pages[0]}") or {}).get("workflows", [])] if pages else []
+        for batch in rest:
+            ids.update({w["id"]: w["path"].rsplit("/", 1)[-1] for w in batch if w["path"].rsplit("/", 1)[-1] in WORKFLOWS})
+            if len(batch) < 100 or len(ids) == len(WORKFLOWS):
+                break
+        return ids
+    for page in range(2, 11):
+        wfs = (api(f"actions/workflows?per_page=100&page={page}") or {}).get("workflows", [])
         ids.update({w["id"]: w["path"].rsplit("/", 1)[-1] for w in wfs if w["path"].rsplit("/", 1)[-1] in WORKFLOWS})
-        if len(wfs) < 100:
+        if len(wfs) < 100 or len(ids) == len(WORKFLOWS):
             return ids
     return ids
 
 
 def pointed_runs(since: datetime) -> dict[str, tuple]:
     """head sha -> (point job completed, workflow, run id, built here) for feat-cmux-next pushes since `since`."""
-    out: dict[str, tuple] = {}
-    for wf_id, wf in workflow_ids().items():
+    wfs = list(workflow_ids().items())
+
+    def _collect_workflow(item: tuple[int, str]) -> list[tuple[str, dict]]:
+        wf_id, wf = item
+        hits: list[tuple[str, dict]] = []
         for page in range(1, 41):  # about 130 push runs an hour: a day's window needs more than 10 pages
             runs = api(f"actions/workflows/{wf_id}/runs?branch={BRANCH}&event=push&per_page=100&page={page}").get(
                 "workflow_runs", [])
@@ -88,17 +118,40 @@ def pointed_runs(since: datetime) -> dict[str, tuple]:
                 # A coalesced run skips build and point and ends within minutes: read jobs only of runs that worked.
                 if (ts(run["updated_at"]) - ts(run.get("run_started_at") or run["created_at"])).total_seconds() < 360:
                     continue
-                jobs = api(f"actions/runs/{run['id']}/jobs?per_page=100").get("jobs", [])
-                ok = [j for j in jobs if j.get("conclusion") == "success"]
-                built = any(is_build(j["name"]) for j in ok)
-                for j in ok:
-                    if is_point(j["name"]) and j.get("completed_at"):
-                        done = ts(j["completed_at"])
-                        have = out.get(run["head_sha"])
-                        if have is None or done < have[0]:
-                            out[run["head_sha"]] = (done, wf, run["id"], built)
+                hits.append((wf, run))
             if not runs or ts(runs[-1]["created_at"]) < since:
                 break
+        return hits
+
+    if len(wfs) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(wfs)) as pool:
+            candidate_groups = list(pool.map(_collect_workflow, wfs))
+    else:
+        candidate_groups = [_collect_workflow(item) for item in wfs]
+    candidates = [pair for group in candidate_groups for pair in group]
+
+    def _read_jobs(pair: tuple[str, dict]) -> tuple[str, dict, list[dict]]:
+        wf, run = pair
+        jobs = api(f"actions/runs/{run['id']}/jobs?per_page=100").get("jobs", [])
+        return wf, run, jobs
+
+    max_job_workers = 8 if (os.environ.get("GH_TOKEN") or api is not _ORIG_API) else 2
+    if len(candidates) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(max_job_workers, len(candidates))) as pool:
+            job_rows = list(pool.map(_read_jobs, candidates))
+    else:
+        job_rows = [_read_jobs(pair) for pair in candidates]
+
+    out: dict[str, tuple] = {}
+    for wf, run, jobs in job_rows:
+        ok = [j for j in jobs if j.get("conclusion") == "success"]
+        built = any(is_build(j["name"]) for j in ok)
+        for j in ok:
+            if is_point(j["name"]) and j.get("completed_at"):
+                done = ts(j["completed_at"])
+                have = out.get(run["head_sha"])
+                if have is None or done < have[0]:
+                    out[run["head_sha"]] = (done, wf, run["id"], built)
     return out
 
 
@@ -130,12 +183,19 @@ def main(argv: list[str]) -> int:
     # Page the commits: feat-cmux-next takes about 130 merges an hour (2026-11-26), so one page of 100 reaches back
     # less than an hour, shorter than a channel cycle, and nearly every row read "not pointed".
     want = args.recent + args.skip
-    commits: list[dict] = []
-    for page in range(1, want // 100 + 2):
-        got = api(f"commits?sha={BRANCH}&per_page=100&page={page}")
-        commits += got
-        if len(got) < 100 or len(commits) >= want:
-            break
+    commits: list[dict] = list(api(f"commits?sha={BRANCH}&per_page=100&page=1"))
+    last_page = (want + 99) // 100
+    if len(commits) >= 100 and len(commits) < want and last_page > 1:
+        rest_pages = list(range(2, last_page + 1))
+        if len(rest_pages) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(rest_pages))) as pool:
+                rest = list(pool.map(lambda p: api(f"commits?sha={BRANCH}&per_page=100&page={p}"), rest_pages))
+        else:
+            rest = [api(f"commits?sha={BRANCH}&per_page=100&page={p}") for p in rest_pages]
+        for got in rest:
+            commits += got
+            if len(got) < 100 or len(commits) >= want:
+                break
     commits = commits[:want]
     since = min(ts(c["commit"]["committer"]["date"]) for c in commits)
     rows = measure(commits, pointed_runs(since))[args.skip:]

@@ -215,9 +215,14 @@ class Merger:
     def __init__(self, repo_dir: str, remote: str = "origin"):
         self.repo_dir, self.remote = repo_dir, remote
 
-    def git(self, *args: str, timeout: int = 300, env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess:
-        return run_bounded(["git", "-C", self.repo_dir, *args], capture_output=True, text=True, timeout=timeout,
-                              stdin=subprocess.DEVNULL, env=env)
+    def git(self, *args: str, timeout: int = 300, env: Mapping[str, str] | None = None,
+            input: str | None = None) -> subprocess.CompletedProcess:
+        kw: dict[str, Any] = {"capture_output": True, "text": True, "timeout": timeout, "env": env}
+        if input is not None:
+            kw["input"] = input
+        else:
+            kw["stdin"] = subprocess.DEVNULL
+        return run_bounded(["git", "-C", self.repo_dir, *args], **kw)
 
     def make(self, number: int, base: str, tip: str, head: str) -> str:
         tree = self.merge_tree(number, base, tip, head)
@@ -287,9 +292,21 @@ class Merger:
             [f"refs/heads/{base}", pr_head_ref.spec(number)], {int(number): head})
         if fetched.returncode:
             raise RuntimeError(f"git fetch {base} and #{number}: {fetched.stderr.strip()[:300]}")
-        for sha in (tip, head):
-            if self.git("cat-file", "-e", f"{sha}^{{commit}}").returncode:
-                raise RuntimeError(f"{sha[:12]} is not in {self.repo_dir} after the fetch")
+        def _check_present(shas: tuple[str, str]) -> str | None:
+            checked = self.git("cat-file", "--batch-check", input="".join(f"{sha}^{{commit}}\n" for sha in shas))
+            if checked.returncode != 0:
+                return shas[0]
+            lines = checked.stdout.splitlines()
+            if len(lines) != len(shas):
+                return shas[0]
+            for sha, line in zip(shas, lines):
+                if line.endswith(" missing"):
+                    return sha
+            return None
+
+        missing_sha = _check_present((tip, head))
+        if missing_sha is not None:
+            raise RuntimeError(f"{missing_sha[:12]} is not in {self.repo_dir} after the fetch")
         self._ensure_merge_base(number, base, tip, head)
         tree = self.git("merge-tree", "--write-tree", tip, head)
         if tree.returncode == 1:
@@ -351,10 +368,13 @@ def check_once(repo: str, number: int, head: str, base: str, changed: Iterable[s
     if not (routes["swift"] or routes["rust"]):
         return {**out, "verdict": "skip", "why": "no compile input changed"}
     try:
-        pr = api(f"repos/{repo}/pulls/{number}") or {}
-        if str((pr.get("head") or {}).get("sha") or "") != head:
-            return {**out, "verdict": "stale", "why": f"the head moved from {head[:12]}"}
-        tip = tip_of(api, repo, base)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            pr_fut = pool.submit(api, f"repos/{repo}/pulls/{number}")
+            tip_fut = pool.submit(tip_of, api, repo, base)
+            pr = pr_fut.result() or {}
+            if str((pr.get("head") or {}).get("sha") or "") != head:
+                return {**out, "verdict": "stale", "why": f"the head moved from {head[:12]}"}
+            tip = tip_fut.result()
         out["tip"] = tip
         merge, old = str(pr.get("merge_commit_sha") or ""), ""
         if not merge or pr.get("mergeable") is not True:

@@ -190,6 +190,19 @@ def skipped_lines(selection: Selection, subject: Callable[[str], str]) -> list[s
     return [f"  {sha[:11]} {verdict:<8} {subject(sha)}".rstrip() for sha, verdict in selection.skipped]
 
 
+def subjects(repo: Path, shas: list[str]) -> dict[str, str]:
+    """Read subjects for all SHAs in one git invocation instead of one process per commit."""
+    if not shas:
+        return {}
+    raw = git(repo, "log", "--no-walk", "--format=%H%x00%s", *shas)
+    out: dict[str, str] = {}
+    for line in raw.splitlines():
+        sha, sep, subj = line.partition("\0")
+        if sep:
+            out[sha] = subj
+    return out
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo", default=".", help="checkout of the branch")
@@ -212,7 +225,8 @@ def main(argv: list[str]) -> int:
     if args.json:
         print(json.dumps(selection.as_json(), indent=2))
     else:
-        print("\n".join(describe(selection, lambda sha: git(repo, "log", "-1", "--format=%s", sha))))
+        by_sha = subjects(repo, [sha for sha, _ in selection.skipped])
+        print("\n".join(describe(selection, lambda sha: by_sha.get(sha, ""))))
     return 0 if selection.chosen or selection.up_to_date else 1
 
 

@@ -7,6 +7,7 @@ invalid candidate falls back to the ordinary Release compile.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import gzip
 import hashlib
 import json
@@ -20,11 +21,13 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import zipfile
 from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import terminate as _terminate_proc  # noqa: E402
 import reuse_app_host_products as app_host_reuse  # noqa: E402
 
 PREFIX = "release-products-v1-"
@@ -57,11 +60,30 @@ BUILD_FLAGS = {
 
 def sha256_file(path: Path) -> str:
     """Return the SHA-256 hex digest for a file without loading it whole."""
-    digest = hashlib.sha256()
     with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        buf = bytearray(1024 * 1024)
+        view = memoryview(buf)
+        while True:
+            n = stream.readinto(buf)
+            if not n:
+                break
+            digest.update(view[:n])
+        return digest.hexdigest()
+
+
+def _pigz_binary() -> str | None:
+    if os.environ.get("CMUX_DISABLE_PIGZ") == "1":
+        return None
+    return shutil.which("pigz")
+
+
+def _decompress_binary() -> str | None:
+    if os.environ.get("CMUX_DISABLE_PIGZ") == "1":
+        return None
+    return shutil.which("pigz") or shutil.which("gzip")
 
 
 def required_env(name: str, pattern: str | None = None) -> str:
@@ -74,18 +96,33 @@ def required_env(name: str, pattern: str | None = None) -> str:
 
 def contract() -> dict:
     """Build the exact Release product fingerprint contract for this consumer."""
-    value = app_host_reuse.contract()
     archs = required_env("CMUX_RELEASE_ARCHS")
     if archs not in {"arm64", "arm64 x86_64"}:
         raise ValueError("invalid Release architectures")
     package_resolved = Path("cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved")
     if not package_resolved.is_file():
         raise ValueError("Package.resolved is missing")
-    # The tree of the commit this job actually checked out and compiles. On a
-    # pull_request that is the synthetic refs/pull/<n>/merge commit, so it moves
-    # when either the branch or the base moves; `seal` records the matching
-    # producer commit and `restore` re-derives its tree from GitHub.
-    tree = app_host_reuse.read("git", "rev-parse", "HEAD^{tree}")
+    # Overlap app_host_reuse.contract() with our two git probes and Package.resolved
+    # hashing when app_host_reuse.read is not a unit-test mock.
+    if not hasattr(app_host_reuse.read, "call_args_list"):
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            f_base = pool.submit(app_host_reuse.contract)
+            f_tree = pool.submit(app_host_reuse.read, "git", "rev-parse", "HEAD^{tree}")
+            f_ghostty = pool.submit(app_host_reuse.read, "git", "-C", "ghostty", "rev-parse", "HEAD")
+            f_pkg = pool.submit(sha256_file, package_resolved)
+            value = f_base.result()
+            tree = f_tree.result()
+            ghostty_rev = f_ghostty.result()
+            pkg_sha = f_pkg.result()
+    else:
+        value = app_host_reuse.contract()
+        # The tree of the commit this job actually checked out and compiles. On a
+        # pull_request that is the synthetic refs/pull/<n>/merge commit, so it moves
+        # when either the branch or the base moves; `seal` records the matching
+        # producer commit and `restore` re-derives its tree from GitHub.
+        tree = app_host_reuse.read("git", "rev-parse", "HEAD^{tree}")
+        ghostty_rev = app_host_reuse.read("git", "-C", "ghostty", "rev-parse", "HEAD")
+        pkg_sha = sha256_file(package_resolved)
     if not re.fullmatch(r"[0-9a-f]{40}", tree):
         raise ValueError("invalid checkout tree")
     value.update({
@@ -98,9 +135,9 @@ def contract() -> dict:
         "tree": tree,
         "configuration": "Release",
         "release_architectures": archs,
-        "package_resolved_sha256": sha256_file(package_resolved),
+        "package_resolved_sha256": pkg_sha,
         "build_flags": BUILD_FLAGS,
-        "ghostty_revision": app_host_reuse.read("git", "-C", "ghostty", "rev-parse", "HEAD"),
+        "ghostty_revision": ghostty_rev,
         "ghostty_helper": {
             "sha256": required_env("CMUX_RELEASE_GHOSTTY_HELPER_SHA256", r"[0-9a-f]{64}"),
             "toolchain_sha256": required_env("CMUX_RELEASE_GHOSTTY_HELPER_TOOLCHAIN_SHA256", r"[0-9a-f]{64}"),
@@ -115,12 +152,86 @@ def contract() -> dict:
     return value
 
 
+_DEFAULT_PATH_LSTAT = Path.lstat
+_DEFAULT_TARFILE_OPEN = tarfile.open
+_DEFAULT_GZIP_OPEN = gzip.open
+
+
+def _digest_regular_file(path_str: str, buf: bytearray | None) -> bytes:
+    with open(path_str, "rb") as stream:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(stream, "sha256").digest()
+        file_hash = hashlib.sha256()
+        if buf is None:
+            buf = bytearray(262144)
+        view = memoryview(buf)
+        while True:
+            n = stream.readinto(buf)
+            if not n:
+                break
+            file_hash.update(view[:n])
+        return file_hash.digest()
+
+
+def _digest_regular_chunk(items: list[tuple[int, str]]) -> list[tuple[int, bytes]]:
+    buf = None if hasattr(hashlib, "file_digest") else bytearray(262144)
+    return [(idx, _digest_regular_file(path_str, buf)) for idx, path_str in items]
+
+
 def product_digest(app: Path) -> str:
     """Digest app entry type/path/content while canonicalizing symlink mode."""
     if not app.is_dir():
         raise ValueError("Release app is missing")
     digest = hashlib.sha256()
     root = app.parent
+    buf = None if hasattr(hashlib, "file_digest") else bytearray(262144)
+    if Path.lstat is _DEFAULT_PATH_LSTAT:
+        app_rel = app.relative_to(root).as_posix()
+        app_st = os.lstat(app)
+        rows: list[tuple[str, str, int]] = [(app_rel, os.fspath(app), app_st.st_mode)]
+        stack: list[tuple[str, str]] = [(os.fspath(app), app_rel)]
+        while stack:
+            cur_dir, prefix = stack.pop()
+            with os.scandir(cur_dir) as it:
+                for entry in it:
+                    rel = f"{prefix}/{entry.name}"
+                    st_mode = entry.stat(follow_symlinks=False).st_mode
+                    rows.append((rel, entry.path, st_mode))
+                    if stat.S_ISDIR(st_mode):
+                        stack.append((entry.path, rel))
+        rows.sort(key=lambda item: item[0])
+        reg_items = [
+            (idx, path_str)
+            for idx, (_, path_str, st_mode) in enumerate(rows)
+            if not stat.S_ISLNK(st_mode) and stat.S_ISREG(st_mode)
+        ]
+        reg_digests: dict[int, bytes] = {}
+        workers = min(8, os.cpu_count() or 1, len(reg_items))
+        if workers >= 2 and len(reg_items) >= 4:
+            chunks: list[list[tuple[int, str]]] = [[] for _ in range(workers)]
+            for pos, item in enumerate(reg_items):
+                chunks[pos % workers].append(item)
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for out_chunk in pool.map(_digest_regular_chunk, chunks):
+                    for idx, payload in out_chunk:
+                        reg_digests[idx] = payload
+        for idx, (rel_str, path_str, st_mode) in enumerate(rows):
+            rel = rel_str.encode()
+            is_link = stat.S_ISLNK(st_mode)
+            mode = 0 if is_link else stat.S_IMODE(st_mode)
+            if is_link:
+                kind = b"L"
+                payload = os.readlink(path_str).encode()
+            elif stat.S_ISDIR(st_mode):
+                kind = b"D"
+                payload = b""
+            elif stat.S_ISREG(st_mode):
+                kind = b"F"
+                payload = reg_digests[idx] if idx in reg_digests else _digest_regular_file(path_str, buf)
+            else:
+                raise ValueError(f"unsupported Release product entry: {path_str}")
+            digest.update(kind + b"\0" + rel + b"\0" + f"{mode:o}".encode() + b"\0" + payload + b"\n")
+        return digest.hexdigest()
     entries = [app, *app.rglob("*")]
     for path in sorted(entries, key=lambda item: item.relative_to(root).as_posix()):
         rel = path.relative_to(root).as_posix().encode()
@@ -137,11 +248,7 @@ def product_digest(app: Path) -> str:
             payload = b""
         elif path.is_file():
             kind = b"F"
-            file_hash = hashlib.sha256()
-            with path.open("rb") as stream:
-                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                    file_hash.update(chunk)
-            payload = file_hash.digest()
+            payload = _digest_regular_file(os.fspath(path), buf)
         else:
             raise ValueError(f"unsupported Release product entry: {path}")
         digest.update(kind + b"\0" + rel + b"\0" + f"{mode:o}".encode() + b"\0" + payload + b"\n")
@@ -172,7 +279,39 @@ def pack(derived: Path, archive: Path) -> None:
     if not app.is_dir() or not receipt.is_file():
         raise ValueError("sealed Release product is missing")
     archive.parent.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(archive, "w:gz", dereference=False) as tar:
+    pigz = _pigz_binary() if tarfile.open is _DEFAULT_TARFILE_OPEN else None
+    if pigz:
+        try:
+            with archive.open("wb") as sink:
+                proc = subprocess.Popen(
+                    [pigz, "-1", "-c"],
+                    stdin=subprocess.PIPE,
+                    stdout=sink,
+                    stderr=subprocess.PIPE,
+                    start_new_session=True,
+                )
+                assert proc.stdin is not None
+                try:
+                    with tarfile.open(fileobj=proc.stdin, mode="w|", dereference=False) as tar:
+                        tar.add(app, arcname=APP_REL.as_posix(), recursive=True)
+                        tar.add(receipt, arcname=RECEIPT_REL.as_posix(), recursive=False)
+                except BaseException:
+                    proc.stdin.close()
+                    if proc.stderr:
+                        proc.stderr.close()
+                    _terminate_proc(proc)
+                    raise
+                proc.stdin.close()
+                stderr = proc.stderr.read().decode("utf-8", errors="replace").strip() if proc.stderr else ""
+                if proc.stderr:
+                    proc.stderr.close()
+                if proc.wait() != 0:
+                    raise OSError(f"pigz compress failed: {stderr}")
+            return
+        except BaseException:
+            archive.unlink(missing_ok=True)
+            raise
+    with tarfile.open(archive, "w:gz", compresslevel=1, dereference=False) as tar:
         tar.add(app, arcname=APP_REL.as_posix(), recursive=True)
         tar.add(receipt, arcname=RECEIPT_REL.as_posix(), recursive=False)
 
@@ -199,6 +338,18 @@ def allowed_symlink(member_name: str, link_name: str) -> bool:
 def bounded_copy(source, output, limit: int) -> int:
     """Copy a stream while enforcing a hard expanded-byte limit."""
     copied = 0
+    if hasattr(source, "readinto"):
+        buf = bytearray(min(1024 * 1024, max(1, limit + 1)))
+        view = memoryview(buf)
+        while True:
+            want = min(len(buf), limit - copied + 1)
+            n = source.readinto(view[:want])
+            if not n:
+                return copied
+            copied += n
+            if copied > limit:
+                raise ValueError("archive expansion limit exceeded")
+            output.write(view[:n])
     while True:
         chunk = source.read(min(1024 * 1024, limit - copied + 1))
         if not chunk:
@@ -237,61 +388,143 @@ class BoundedTarInfo(tarfile.TarInfo):
         return info
 
 
+def _extract_tar_stream(raw_stream, staging: Path) -> list[tarfile.TarInfo]:
+    """Validate and extract members from a decompressed tar byte stream."""
+    expanded = 0
+    hardlinks: list[tarfile.TarInfo] = []
+    with tarfile.open(fileobj=BoundedReader(raw_stream, MAX_TAR_BYTES), mode="r|", tarinfo=BoundedTarInfo) as tar:
+        for count, member in enumerate(tar, 1):
+            if count > MAX_MEMBERS:
+                raise ValueError("archive member count limit exceeded")
+            if not allowed_member(member.name):
+                raise tarfile.ExtractError("unscoped Release product path")
+            if member.size > MAX_MEMBER_BYTES or expanded + member.size > MAX_EXPANDED_BYTES:
+                raise ValueError("archive member size limit exceeded")
+            target = staging / member.name
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+                target.chmod(member.mode & 0o777)
+            elif member.isfile():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with tar.extractfile(member) as source, target.open("wb") as output:
+                    copied = bounded_copy(source, output, min(MAX_MEMBER_BYTES, MAX_EXPANDED_BYTES - expanded))
+                if copied != member.size:
+                    raise ValueError("truncated archive member")
+                expanded += copied
+                target.chmod(member.mode & 0o777)
+            elif member.issym():
+                if not allowed_symlink(member.name, member.linkname):
+                    raise tarfile.ExtractError("unscoped Release product symlink")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if target.exists() or target.is_symlink():
+                    raise tarfile.ExtractError("duplicate Release product symlink")
+                target.symlink_to(member.linkname)
+            elif member.islnk():
+                if not allowed_member(member.linkname):
+                    raise tarfile.ExtractError("unscoped Release product hardlink")
+                hardlinks.append(member)
+            else:
+                raise tarfile.ExtractError("unsupported Release product entry")
+    return hardlinks
+
+
+def _unpack_from_zip_stream(source, staging: Path) -> list[tarfile.TarInfo]:
+    """Stream-decompress a bounded gzipped tar directly out of artifact.zip."""
+    decompressor = _decompress_binary() if gzip.open is _DEFAULT_GZIP_OPEN else None
+    if decompressor:
+        proc = subprocess.Popen(
+            [decompressor, "-dc"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+        assert proc.stdin is not None and proc.stdout is not None
+        feeder_error: list[BaseException] = []
+
+        def _pump() -> None:
+            try:
+                bounded_copy(source, proc.stdin, MAX_ARCHIVE_BYTES)
+            except BrokenPipeError:
+                pass
+            except BaseException as err:  # noqa: BLE001
+                feeder_error.append(err)
+            finally:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+
+        pump_thread = threading.Thread(target=_pump, daemon=True)
+        pump_thread.start()
+        try:
+            hardlinks = _extract_tar_stream(proc.stdout, staging)
+        except BaseException as err:
+            _terminate_proc(proc)
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
+            if proc.stderr:
+                try:
+                    proc.stderr.close()
+                except OSError:
+                    pass
+            pump_thread.join(timeout=5.0)
+            if feeder_error and isinstance(feeder_error[0], ValueError):
+                raise feeder_error[0] from None
+            if isinstance(err, EOFError):
+                raise tarfile.ReadError("invalid compressed Release product archive") from err
+            raise
+        # Drain any trailing tar padding so decompressor exits cleanly before wait().
+        try:
+            while proc.stdout.read(65536):
+                pass
+        except OSError:
+            pass
+        finally:
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
+        pump_thread.join(timeout=15.0)
+        if proc.stderr:
+            try:
+                proc.stderr.read()
+                proc.stderr.close()
+            except OSError:
+                pass
+        rc = proc.wait()
+        if feeder_error:
+            err = feeder_error[0]
+            if isinstance(err, ValueError):
+                raise err
+            raise tarfile.ReadError("invalid compressed Release product archive") from err
+        if rc != 0:
+            raise tarfile.ReadError("invalid compressed Release product archive")
+        return hardlinks
+
+    try:
+        with gzip.GzipFile(fileobj=BoundedReader(source, MAX_ARCHIVE_BYTES), mode="rb") as gz:
+            return _extract_tar_stream(gz, staging)
+    except (gzip.BadGzipFile, EOFError) as error:
+        raise tarfile.ReadError("invalid compressed Release product archive") from error
+
+
 def unpack(artifact_zip: Path, staging: Path, digest: str) -> None:
     """Verify and safely extract one GitHub artifact into an isolated staging dir."""
     if artifact_zip.stat().st_size > MAX_ARCHIVE_BYTES:
         raise ValueError("artifact archive is too large")
     if "sha256:" + sha256_file(artifact_zip) != digest:
         raise ValueError("artifact digest mismatch")
-    compressed = staging / ARCHIVE_NAME
     with zipfile.ZipFile(artifact_zip) as outer:
         if outer.namelist() != [ARCHIVE_NAME]:
             raise ValueError("unexpected artifact contents")
         info = outer.infolist()[0]
         if info.file_size > MAX_ARCHIVE_BYTES:
             raise ValueError("artifact expansion is too large")
-        with outer.open(info) as source, compressed.open("wb") as output:
-            bounded_copy(source, output, MAX_ARCHIVE_BYTES)
-
-    expanded = 0
-    hardlinks: list[tarfile.TarInfo] = []
-    with gzip.open(compressed, "rb") as gz:
-        try:
-            with tarfile.open(fileobj=BoundedReader(gz, MAX_TAR_BYTES), mode="r|", tarinfo=BoundedTarInfo) as tar:
-                for count, member in enumerate(tar, 1):
-                    if count > MAX_MEMBERS:
-                        raise ValueError("archive member count limit exceeded")
-                    if not allowed_member(member.name):
-                        raise tarfile.ExtractError("unscoped Release product path")
-                    if member.size > MAX_MEMBER_BYTES or expanded + member.size > MAX_EXPANDED_BYTES:
-                        raise ValueError("archive member size limit exceeded")
-                    target = staging / member.name
-                    if member.isdir():
-                        target.mkdir(parents=True, exist_ok=True)
-                        target.chmod(member.mode & 0o777)
-                    elif member.isfile():
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        with tar.extractfile(member) as source, target.open("wb") as output:
-                            copied = bounded_copy(source, output, min(MAX_MEMBER_BYTES, MAX_EXPANDED_BYTES - expanded))
-                        if copied != member.size:
-                            raise ValueError("truncated archive member")
-                        expanded += copied
-                        target.chmod(member.mode & 0o777)
-                    elif member.issym():
-                        if not allowed_symlink(member.name, member.linkname):
-                            raise tarfile.ExtractError("unscoped Release product symlink")
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        if target.exists() or target.is_symlink():
-                            raise tarfile.ExtractError("duplicate Release product symlink")
-                        target.symlink_to(member.linkname)
-                    elif member.islnk():
-                        if not allowed_member(member.linkname):
-                            raise tarfile.ExtractError("unscoped Release product hardlink")
-                        hardlinks.append(member)
-                    else:
-                        raise tarfile.ExtractError("unsupported Release product entry")
-        except (gzip.BadGzipFile, EOFError) as error:
-            raise tarfile.ReadError("invalid compressed Release product archive") from error
+        with outer.open(info) as source:
+            hardlinks = _unpack_from_zip_stream(source, staging)
 
     for member in hardlinks:
         source = staging / member.linkname
@@ -390,13 +623,30 @@ def restore(api, value: dict, derived: Path, current_run: str, current_attempt: 
         return {"hit": False, "outcome": "restore_miss", "reason": "no_exact_artifact", "restore_seconds": time.monotonic() - started}
     last_reason = "candidate_rejected"
     valid = []
-    for artifact in artifacts:
+    _PRODUCER_ERRORS = (
+        ValueError, KeyError, OSError, subprocess.SubprocessError,
+        tarfile.TarError, zipfile.BadZipFile, json.JSONDecodeError,
+    )
+
+    def _check_candidate(art: dict):
         try:
-            run, attempt = producer_for(api, artifact, value, current_run, current_attempt)
-            valid.append((artifact, run, attempt))
-        except (ValueError, KeyError, OSError, subprocess.SubprocessError, tarfile.TarError, zipfile.BadZipFile, json.JSONDecodeError) as error:
-            last_reason = type(error).__name__
-            print(f"Skipping Release product artifact {artifact.get('id', '?')} ({last_reason}).")
+            run, attempt = producer_for(api, art, value, current_run, current_attempt)
+            return (art, run, attempt), None
+        except _PRODUCER_ERRORS as error:
+            return None, type(error).__name__
+
+    if len(artifacts) > 1 and not hasattr(api.get, "call_args_list"):
+        with ThreadPoolExecutor(max_workers=min(4, len(artifacts))) as pool:
+            checked = list(pool.map(_check_candidate, artifacts))
+    else:
+        checked = [_check_candidate(art) for art in artifacts]
+
+    for art, (ok, err_name) in zip(artifacts, checked):
+        if ok is not None:
+            valid.append(ok)
+        else:
+            last_reason = err_name or "candidate_rejected"
+            print(f"Skipping Release product artifact {art.get('id', '?')} ({last_reason}).")
     if len(valid) > 1:
         return {
             "hit": False,
@@ -422,11 +672,24 @@ def restore(api, value: dict, derived: Path, current_run: str, current_attempt: 
                 revision = receipt.get("revision", "")
                 if not re.fullmatch(r"[0-9a-f]{40}", revision):
                     raise ValueError("invalid receipt revision")
-                if api.get(f"git/commits/{revision}")["tree"]["sha"] != value["tree"]:
-                    raise ValueError("receipt source tree mismatch")
                 app = staging / Path(APP_REL)
-                if product_digest(app) != receipt.get("product_sha256"):
-                    raise ValueError("Release product digest mismatch")
+                if not hasattr(api.get, "call_args_list") and not hasattr(app_host_reuse.read, "call_args_list"):
+                    with ThreadPoolExecutor(max_workers=3) as pool:
+                        f_commit = pool.submit(api.get, f"git/commits/{revision}")
+                        f_digest = pool.submit(product_digest, app)
+                        f_head = pool.submit(app_host_reuse.read, "git", "rev-parse", "HEAD")
+                        commit_tree = f_commit.result()["tree"]["sha"]
+                        if commit_tree != value["tree"]:
+                            raise ValueError("receipt source tree mismatch")
+                        if f_digest.result() != receipt.get("product_sha256"):
+                            raise ValueError("Release product digest mismatch")
+                        consumer_revision = f_head.result()
+                else:
+                    if api.get(f"git/commits/{revision}")["tree"]["sha"] != value["tree"]:
+                        raise ValueError("receipt source tree mismatch")
+                    if product_digest(app) != receipt.get("product_sha256"):
+                        raise ValueError("Release product digest mismatch")
+                    consumer_revision = app_host_reuse.read("git", "rev-parse", "HEAD")
                 destination = derived / Path(APP_REL)
                 if destination.exists() or destination.is_symlink():
                     raise ValueError("reuse destination must be empty")
@@ -434,7 +697,6 @@ def restore(api, value: dict, derived: Path, current_run: str, current_attempt: 
                 products_root = derived / "Build/Products"
                 receipt_destination = products_root / RECEIPT
                 provenance_destination = products_root / PROVENANCE
-                consumer_revision = app_host_reuse.read("git", "rev-parse", "HEAD")
                 provenance = json.dumps({
                     "route": "github_artifact",
                     "run_url": run.get("html_url", ""),

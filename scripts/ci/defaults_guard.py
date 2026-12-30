@@ -43,8 +43,10 @@ and workflows call it by path.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -118,21 +120,26 @@ class Tree:
                                 capture_output=True, text=True)
         return result.stdout if result.returncode == 0 else None
 
-    def read_bytes(self, paths: list[str]) -> dict[str, bytes]:
+    def read_bytes(self, paths: list[str], *, _blobs: Mapping[str, str] | None = None) -> dict[str, bytes]:
         """The exact bytes of each file (a link is refused; a missing file raises)."""
         if self.ref is None:
-            found = {}
-            for path in paths:
+            def _read_one(path: str) -> tuple[str, bytes]:
                 file = self.root / path
                 self.refuse_links(file)
                 if not file.is_file():
                     raise SystemExit(f"DEFAULTS tree: {path} is missing")
-                found[path] = file.read_bytes()
-            return found
-        listing = self.blobs(paths)
+                return path, file.read_bytes()
+
+            if len(paths) >= 16:
+                with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1, len(paths))) as pool:
+                    return dict(pool.map(_read_one, paths))
+            return dict(_read_one(path) for path in paths)
+        listing = dict(_blobs) if _blobs is not None else self.blobs(paths)
         missing = [path for path in paths if path not in listing]
         if missing:
             raise SystemExit(f"DEFAULTS tree: {', '.join(missing)} is not in {self.ref}")
+        if not paths:
+            return {}
         request = "".join(f"{listing[path]}\n" for path in paths).encode()
         result = subprocess.run(["git", "-C", str(self.root), "cat-file", "--batch"],
                                 input=request, capture_output=True, check=True)
@@ -164,6 +171,27 @@ class Tree:
                 listing[path] = oid
         return listing
 
+    def _scan_no_links(self, top: Path, rel_top: str, *, collect_files: bool) -> list[str]:
+        self.refuse_links(top)
+        found: list[str] = []
+        if not top.is_dir():
+            if collect_files and rel_top and top.is_file():
+                found.append(rel_top)
+            return found
+        stack: list[tuple[str, str]] = [(os.fspath(top), rel_top)]
+        while stack:
+            cur_dir, prefix = stack.pop()
+            with os.scandir(cur_dir) as it:
+                for entry in it:
+                    rel = f"{prefix}/{entry.name}" if prefix else entry.name
+                    if entry.is_symlink():
+                        raise SystemExit(f"DEFAULTS tree: {rel} is a symbolic link; this tool reads no links")
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append((entry.path, rel))
+                    elif collect_files and entry.is_file(follow_symlinks=False):
+                        found.append(rel)
+        return found
+
     def files(self, path: str) -> list[str]:
         """Repository-relative paths of the regular files under `path` (a link is refused)."""
         if self.ref is not None:
@@ -171,13 +199,8 @@ class Tree:
         top = self.root / path
         if not top.exists():
             return []
-        self.refuse_links(top)
-        found = []
-        for file in top.rglob("*"):
-            self.refuse_links(file)
-            if file.is_file():
-                found.append(file.relative_to(self.root).as_posix())
-        return found
+        rel_top = top.relative_to(self.root).as_posix()
+        return self._scan_no_links(top, "" if rel_top == "." else rel_top, collect_files=True)
 
     def refuse_links(self, file: Path) -> None:
         """A checked-out head is data: a link in it could read the runner's own files."""
@@ -187,14 +210,15 @@ class Tree:
                 raise SystemExit(f"DEFAULTS tree: {part.relative_to(self.root)} is a symbolic link; this tool reads no links")
             part = part.parent
 
-    def grep(self, pattern: str, path: str) -> list[tuple[str, str]]:
+    def grep(self, pattern: str, path: str, *, _links_checked: bool = False) -> list[tuple[str, str]]:
         """(file, line) for every line under `path` matching the extended regex `pattern`."""
         if self.ref is None:
-            if not (self.root / path).exists():
+            top = self.root / path
+            if not top.exists():
                 return []
-            self.refuse_links(self.root / path)
-            for found in (self.root / path).rglob("*"):
-                self.refuse_links(found)
+            if not _links_checked:
+                rel_top = top.relative_to(self.root).as_posix()
+                self._scan_no_links(top, "" if rel_top == "." else rel_top, collect_files=False)
             args = ["git", "-C", str(self.root), "grep", "--no-index", "-I", "-E", "-e", pattern, "--", path]
         else:
             args = ["git", "-C", str(self.root), "grep", "-I", "-E", "-e", pattern, self.ref, "--", path]
@@ -252,39 +276,107 @@ def action_keys(action: Mapping[str, object]) -> list[str]:
     return sorted(keys)
 
 
+_KEYBIND_GREP = r'"keybind *= *[^"]+=.*'
+_FLAG_GREP = r"static +(let|var) +[A-Za-z0-9_]*Enabled *(: *Bool *)?= *(true|false)"
+
+
 def defaults(tree: Tree) -> dict[str, object]:
     """Every default of the app in `tree`, by stable id."""
     found: dict[str, object] = {}
-    surfaces = tree.read(ACTION_SURFACES)
-    if surfaces is None:
-        raise SystemExit(f"{ACTION_SURFACES} is missing")
+    can_parallel = not hasattr(subprocess.run, "call_args_list")
+
+    if tree.ref is not None:
+        def _load_git_batch():
+            blobs = tree.blobs([ACTION_SURFACES, SETTINGS_SCHEMA, KEY_BINDING_DEFAULTS, RUST_KEY_BINDING_DEFAULTS, SWIFT_SOURCES])
+            if ACTION_SURFACES not in blobs:
+                raise SystemExit(f"{ACTION_SURFACES} is missing")
+            if SETTINGS_SCHEMA not in blobs:
+                raise SystemExit(f"{SETTINGS_SCHEMA} is missing")
+            swift_prefix = SWIFT_SOURCES + "/"
+            sources = sorted(p for p in blobs if (p == SWIFT_SOURCES or p.startswith(swift_prefix)) and p.endswith(".swift"))
+            wanted = [ACTION_SURFACES, SETTINGS_SCHEMA]
+            if KEY_BINDING_DEFAULTS in blobs:
+                wanted.append(KEY_BINDING_DEFAULTS)
+            if RUST_KEY_BINDING_DEFAULTS in blobs:
+                wanted.append(RUST_KEY_BINDING_DEFAULTS)
+            wanted.extend(sources)
+            raw_map = tree.read_bytes(wanted, _blobs=blobs)
+            return (
+                raw_map[ACTION_SURFACES].decode("utf-8"),
+                raw_map[SETTINGS_SCHEMA].decode("utf-8"),
+                raw_map[KEY_BINDING_DEFAULTS].decode("utf-8") if KEY_BINDING_DEFAULTS in raw_map else "",
+                raw_map[RUST_KEY_BINDING_DEFAULTS].decode("utf-8") if RUST_KEY_BINDING_DEFAULTS in raw_map else "",
+                {name: raw_map[name].decode("utf-8") for name in sources},
+            )
+
+        if can_parallel:
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                f_batch = pool.submit(_load_git_batch)
+                f_kb = pool.submit(tree.grep, r'"keybind *= *[^"]+=', SWIFT_SOURCES)
+                f_fl = pool.submit(tree.grep, _FLAG_GREP, SWIFT_SOURCES)
+                surfaces, schema, kb_defaults, rust_kb_defaults, swift = f_batch.result()
+                keybind_hits = f_kb.result()
+                flag_hits = f_fl.result()
+        else:
+            surfaces, schema, kb_defaults, rust_kb_defaults, swift = _load_git_batch()
+            keybind_hits = tree.grep(r'"keybind *= *[^"]+=', SWIFT_SOURCES)
+            flag_hits = tree.grep(_FLAG_GREP, SWIFT_SOURCES)
+    else:
+        sources = sorted(name for name in tree.files(SWIFT_SOURCES) if name.endswith(".swift"))
+        if can_parallel:
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                f_kb = pool.submit(tree.grep, r'"keybind *= *[^"]+=', SWIFT_SOURCES, _links_checked=True)
+                f_fl = pool.submit(tree.grep, _FLAG_GREP, SWIFT_SOURCES, _links_checked=True)
+                f_swift = pool.submit(tree.read_bytes, sources)
+                surfaces = tree.read(ACTION_SURFACES)
+                schema = tree.read(SETTINGS_SCHEMA)
+                kb_defaults = tree.read(KEY_BINDING_DEFAULTS) or ""
+                rust_kb_defaults = tree.read(RUST_KEY_BINDING_DEFAULTS) or ""
+                if surfaces is None:
+                    raise SystemExit(f"{ACTION_SURFACES} is missing")
+                if schema is None:
+                    raise SystemExit(f"{SETTINGS_SCHEMA} is missing")
+                swift = {name: text.decode("utf-8") for name, text in f_swift.result().items()}
+                keybind_hits = f_kb.result()
+                flag_hits = f_fl.result()
+        else:
+            surfaces = tree.read(ACTION_SURFACES)
+            if surfaces is None:
+                raise SystemExit(f"{ACTION_SURFACES} is missing")
+            schema = tree.read(SETTINGS_SCHEMA)
+            if schema is None:
+                raise SystemExit(f"{SETTINGS_SCHEMA} is missing")
+            kb_defaults = tree.read(KEY_BINDING_DEFAULTS) or ""
+            rust_kb_defaults = tree.read(RUST_KEY_BINDING_DEFAULTS) or ""
+            swift = {name: text.decode("utf-8") for name, text in tree.read_bytes(sources).items()}
+            keybind_hits = tree.grep(r'"keybind *= *[^"]+=', SWIFT_SOURCES, _links_checked=True)
+            flag_hits = tree.grep(_FLAG_GREP, SWIFT_SOURCES, _links_checked=True)
+
     for action in json.loads(surfaces)["actions"]:
         keys = action_keys(action)
         if keys:
             found[f"key.{action['id']}"] = keys
-    schema = tree.read(SETTINGS_SCHEMA)
-    if schema is None:
-        raise SystemExit(f"{SETTINGS_SCHEMA} is missing")
     for row in json.loads(schema)["rows"]:
         found[f"setting.{row['key']}"] = row.get("default")
-    for _, line in tree.grep(r'"keybind *= *[^"]+=', SWIFT_SOURCES):
+    for _, line in keybind_hits:
         for trigger, action in KEYBIND_RE.findall(line):
             # An interpolated line (`\(trigger)`) is built at run time from the user's config, not a default.
             if "\\(" not in trigger + action:
                 found[f"ghostty.{trigger.strip()}"] = action.strip()
-    for name, block in YIELDS_RE.findall(tree.read(KEY_BINDING_DEFAULTS) or ""):
+    for name, block in YIELDS_RE.findall(kb_defaults):
         found[f"steps-aside.{name}"] = sorted(re.findall(r'"([^"]+)"', block))
-    for name, block in RUST_YIELDS_RE.findall(tree.read(RUST_KEY_BINDING_DEFAULTS) or ""):
+    for name, block in RUST_YIELDS_RE.findall(rust_kb_defaults):
         # YIELDS_TO_CODE_EDITOR -> yieldsToCodeEditor, the name the Swift list had.
         first, *rest = name.lower().split("_")
         found[f"steps-aside.{first}{''.join(word.title() for word in rest)}"] = sorted(re.findall(r'"([^"]+)"', block))
-    sources = sorted(name for name in tree.files(SWIFT_SOURCES) if name.endswith(".swift"))
-    swift = {name: text.decode("utf-8") for name, text in tree.read_bytes(sources).items()}
-    found.update(tunable_source_defaults(swift))
-    for text in swift.values():
-        for key, value in tunables(text):
-            found[f"tunable.{key}"] = value
-    for name, line in tree.grep(r"static +(let|var) +[A-Za-z0-9_]*Enabled *(: *Bool *)?= *(true|false)", SWIFT_SOURCES):
+
+    stripped_swift = {name: strip_swift_comments(text) for name, text in swift.items()}
+    found.update(tunable_source_defaults(swift, stripped_sources=stripped_swift))
+    for code in stripped_swift.values():
+        if "Tunable<" in code:
+            for key, value in tunables(code, stripped=True):
+                found[f"tunable.{key}"] = value
+    for name, line in flag_hits:
         for flag, value in FLAG_RE.findall(line):
             # The file's path under the sources keeps two `isEnabled` flags apart; a second one in
             # the same file gets a number, in file order.
@@ -324,6 +416,16 @@ def call_arguments(text: str, start: int) -> list[str]:
     return [argument.strip() for argument in [*args, "".join(current)]]
 
 
+_OUTSIDE_COMMENT_RE = re.compile(r'"(?:\\.|[^"\\])*(?:"|$)|//[^\n]*|/\*', re.S)
+_INSIDE_BLOCK_RE = re.compile(r'/\*|\*/')
+
+
+def _mask_non_newlines(text: str) -> str:
+    if "\n" not in text:
+        return " " * len(text)
+    return "\n".join(" " * len(part) for part in text.split("\n"))
+
+
 def strip_swift_comments(text: str) -> str:
     """Replace Swift comments with spaces while preserving literals and newlines.
 
@@ -331,49 +433,50 @@ def strip_swift_comments(text: str) -> str:
     live Tunable. Keeping string bytes and line breaks intact also means a quoted default retains
     its exact contents when it is reported.
     """
-    output, i, block_depth = [], 0, 0
-    while i < len(text):
-        if block_depth:
-            if text.startswith("/*", i):
-                block_depth += 1
-                output.extend("  ")
-                i += 2
-            elif text.startswith("*/", i):
-                block_depth -= 1
-                output.extend("  ")
-                i += 2
+    if "//" not in text and "/*" not in text:
+        return text
+    if "/*" not in text:
+        return _OUTSIDE_COMMENT_RE.sub(
+            lambda m: " " * len(m.group()) if m.group().startswith("//") else m.group(),
+            text,
+        )
+    parts: list[str] = []
+    pos = 0
+    n = len(text)
+    block_depth = 0
+    while pos < n:
+        if block_depth == 0:
+            m = _OUTSIDE_COMMENT_RE.search(text, pos)
+            if m is None:
+                parts.append(text[pos:])
+                break
+            start, end = m.span()
+            if start > pos:
+                parts.append(text[pos:start])
+            tok = m.group()
+            if tok == "/*":
+                block_depth = 1
+                parts.append("  ")
+            elif tok.startswith("//"):
+                parts.append(" " * (end - start))
             else:
-                output.append("\n" if text[i] == "\n" else " ")
-                i += 1
-            continue
-        if text.startswith("//", i):
-            output.extend("  ")
-            i += 2
-            while i < len(text) and text[i] != "\n":
-                output.append(" ")
-                i += 1
-            continue
-        if text.startswith("/*", i):
-            block_depth = 1
-            output.extend("  ")
-            i += 2
-            continue
-        if text[i] == '"':
-            end = i + 1
-            while end < len(text):
-                if text[end] == "\\":
-                    end += 2
-                elif text[end] == '"':
-                    end += 1
-                    break
-                else:
-                    end += 1
-            output.append(text[i:end])
-            i = end
-            continue
-        output.append(text[i])
-        i += 1
-    return "".join(output)
+                parts.append(tok)
+            pos = end
+        else:
+            m = _INSIDE_BLOCK_RE.search(text, pos)
+            if m is None:
+                parts.append(_mask_non_newlines(text[pos:]))
+                break
+            start, end = m.span()
+            if start > pos:
+                parts.append(_mask_non_newlines(text[pos:start]))
+            if m.group() == "/*":
+                block_depth += 1
+            else:
+                block_depth -= 1
+            parts.append("  ")
+            pos = end
+    return "".join(parts)
 
 
 # Source fingerprints complement the readable literal values. Swift defaults may be built by a
@@ -383,9 +486,12 @@ SWIFT_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|[A-Za-z_]\w*|[^\s]', re.S)
 STATIC_DECL = re.compile(r"\bstatic\s+(let|var|func)\s+(`?\w+`?)")
 
 
-def static_declarations(text: str) -> list[tuple[str, str, list[str]]]:
+def static_declarations(text: str, *, stripped: bool = False) -> list[tuple[str, str, list[str]]]:
     """Static initializer/function tokens; comments and formatting do not change a stamp."""
-    text = strip_swift_comments(text)
+    if not stripped:
+        text = strip_swift_comments(text)
+    if "static" not in text:
+        return []
     found = []
     # A help string may contain a Swift example; only actual declarations count.
     syntax = SWIFT_TOKEN.sub(lambda match: " " * len(match.group())
@@ -447,7 +553,15 @@ def calls_helper(path: str, tokens: list[str], helper_files: Mapping[str, set[st
     return False
 
 
-def tunable_source_defaults(sources: Mapping[str, str]) -> dict[str, object]:
+_TYPE_DECL_RE = re.compile(r"\b(?:enum|struct|class|extension|protocol)\s+(?!(?:func|var|let|subscript|init)\b)(\w+)")
+_WORD_RE = re.compile(r"\w+")
+
+
+def tunable_source_defaults(
+    sources: Mapping[str, str],
+    *,
+    stripped_sources: Mapping[str, str] | None = None,
+) -> dict[str, object]:
     """Fingerprint tunable initializers, their helpers and symbolic source dependencies.
 
     This is conservative source tracking, not a Swift interpreter: editing a selected declaration's
@@ -461,14 +575,16 @@ def tunable_source_defaults(sources: Mapping[str, str]) -> dict[str, object]:
     aliases: dict[str, list[str]] = {}  # typealias name -> the names on its right-hand side
     inherits: dict[str, set[str]] = {}  # file -> the superclasses and protocols its types name
     for path, text in sources.items():
-        code = strip_swift_comments(text)
-        for type_name in re.findall(r"\b(?:enum|struct|class|extension|protocol)\s+(?!(?:func|var|let|subscript|init)\b)(\w+)", code):
+        code = stripped_sources[path] if (stripped_sources is not None and path in stripped_sources) else strip_swift_comments(text)
+        for type_name in _TYPE_DECL_RE.findall(code):
             types.setdefault(type_name, set()).add(path)
-        for clause in TYPE_INHERITANCE.findall(code):
-            inherits.setdefault(path, set()).update(re.findall(r"\w+", clause.split(" where ")[0]))
-        for alias, target in TYPEALIAS.findall(code):
-            aliases.setdefault(alias, []).extend(re.findall(r"\w+", target))
-        for kind, name, tokens in static_declarations(text):
+        if ":" in code:
+            for clause in TYPE_INHERITANCE.findall(code):
+                inherits.setdefault(path, set()).update(_WORD_RE.findall(clause.split(" where ")[0]))
+        if "typealias" in code:
+            for alias, target in TYPEALIAS.findall(code):
+                aliases.setdefault(alias, []).extend(_WORD_RE.findall(target))
+        for kind, name, tokens in static_declarations(code, stripped=True):
             key = f"tunable-source.{path.removeprefix(SWIFT_SOURCES + '/')}:{name}"
             while key in nodes:
                 key += "#"
@@ -524,9 +640,12 @@ def tunable_source_defaults(sources: Mapping[str, str]) -> dict[str, object]:
             for key in sorted(selected)}
 
 
-def tunables(text: str) -> list[tuple[str, object]]:
+def tunables(text: str, *, stripped: bool = False) -> list[tuple[str, object]]:
     """Return (key, default) for Tunables with a literal default value."""
-    text = strip_swift_comments(text)
+    if not stripped:
+        text = strip_swift_comments(text)
+    if "Tunable<" not in text:
+        return []
     found = []
     for match in TUNABLE_RE.finditer(text):
         kind, key = match.groups()
@@ -625,8 +744,9 @@ def freshness(tree: Tree) -> list[str]:
     committed = tree.read(SNAPSHOT)
     if committed is None:
         return [f"DEFAULTS snapshot: {SNAPSHOT} is missing; run `{REGENERATE}`"]
-    if committed != render_snapshot(defaults(tree)):
-        stale = changes(dict(json.loads(committed)["defaults"]), defaults(tree))
+    current = defaults(tree)
+    if committed != render_snapshot(current):
+        stale = changes(dict(json.loads(committed)["defaults"]), current)
         return [f"DEFAULTS snapshot: {SNAPSHOT} does not match the sources; run `{REGENERATE}` and commit it"] + \
             [f"  {c.line}" for c in stale]
     return []
@@ -637,12 +757,27 @@ def settings_source_stamp(tree: Tree) -> str:
     (lowercase hex of the file's bytes, two spaces, the repository-relative path) in UTF-8 path
     order, with a blank line between entries and a newline at the end. It is derived for a
     commit, never committed."""
-    paths = list(SETTINGS_EXPORTER_FILES) + [
-        path for path in tree.files(SETTINGS_SOURCE_DIR) if PurePosixPath(path).suffix in SETTINGS_SOURCE_SUFFIXES] + [
-        # The settings Swift the build generates (SettingsSchemaPlugin, RFD 0048) is not in git: its inputs.
-        path for top in SETTINGS_GENERATOR_INPUTS for path in tree.files(top)]
-    paths.sort(key=lambda path: path.encode("utf-8"))
-    contents = tree.read_bytes(paths)
+    if tree.ref is not None:
+        all_blobs = tree.blobs([*SETTINGS_EXPORTER_FILES, SETTINGS_SOURCE_DIR, *SETTINGS_GENERATOR_INPUTS])
+        src_prefix = SETTINGS_SOURCE_DIR + "/"
+        gen_prefixes = tuple(top + "/" for top in SETTINGS_GENERATOR_INPUTS)
+        gen_exact = frozenset(SETTINGS_GENERATOR_INPUTS)
+        paths = list(SETTINGS_EXPORTER_FILES)
+        for p in all_blobs:
+            if p == SETTINGS_SOURCE_DIR or p.startswith(src_prefix):
+                if PurePosixPath(p).suffix in SETTINGS_SOURCE_SUFFIXES:
+                    paths.append(p)
+            elif p in gen_exact or p.startswith(gen_prefixes):
+                paths.append(p)
+        paths.sort(key=lambda path: path.encode("utf-8"))
+        contents = tree.read_bytes(paths, _blobs=all_blobs)
+    else:
+        paths = list(SETTINGS_EXPORTER_FILES) + [
+            path for path in tree.files(SETTINGS_SOURCE_DIR) if PurePosixPath(path).suffix in SETTINGS_SOURCE_SUFFIXES] + [
+            # The settings Swift the build generates (SettingsSchemaPlugin, RFD 0048) is not in git: its inputs.
+            path for top in SETTINGS_GENERATOR_INPUTS for path in tree.files(top)]
+        paths.sort(key=lambda path: path.encode("utf-8"))
+        contents = tree.read_bytes(paths)
     return "\n\n".join(f"{hashlib.sha256(contents[path]).hexdigest()}  {path}" for path in paths) + "\n"
 
 

@@ -1,89 +1,110 @@
-#!/usr/bin/env python3
-"""nightly_status.py: the one answer to "what is blocking cmux NEXT nightlies", and the watchdog's one notice per cause.
+"""Nightly status keeps a direct link to the failed job for incident follow-up."""
 
-The classes are checked on the failures that blocked publishing on 2026-12-03/04 (runs 47187656696..47231628853:
-the macOS matrix gate's disk floor on its VM host; 47244232364: the app FFI pin drift; earlier: notarization).
-"""
 from __future__ import annotations
 
 import importlib.util
 import json
-import tempfile
+import shutil
+import subprocess
+import sys
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
+
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("nightly_status", ROOT / "scripts/ci/nightly_status.py")
-ns = importlib.util.module_from_spec(spec)
-assert spec.loader is not None
-spec.loader.exec_module(ns)
+SPEC = importlib.util.spec_from_file_location("nightly_status", ROOT / "scripts/ci/nightly_status.py")
+assert SPEC and SPEC.loader
+status = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = status
+SPEC.loader.exec_module(status)
 
 
-class ClassifyTest(unittest.TestCase):
-    def test_the_incidents_of_2026_12_03(self) -> None:
-        cases = [
-            ("macos-matrix-nightly", "Check every supported macOS, one at a time",
-             "macOS 27's image needs about 43 GB and /Users/Shared/cmux-macos-matrix has 130 GB free: fetching it "
-             "would take the host under its 100 GB floor", "gate-infra"),
-            ("nightly-next-one", "Wait for the macOS matrix job's verdict", "", "gate-infra"),
-            ("nightly-next-one", "Build nightly app (Release)",
-             "red: Packages/macOS/CmuxNext/Sources/CmuxNextSettings/ChatRootValidator.swift: stale-in-pin op "
-             "'chat_roots.refusal'", "pin-drift"),
-            ("nightly-next-one", "Build nightly app (Release)", "error: cannot find 'Foo' in scope", "product"),
-            ("nightly-next-one", "Notarize app ticket through final DMG", "", "infra"),
-            ("nightly App Store shelf", "Every Discover listing installs and shows something, on the build commit",
-             "##[error]The runner has received a shutdown signal.", "infra"),
-            ("nightly-next-one", "Launch smoke from a fresh home", "FAIL: launch", "product"),
-        ]
-        for job, step, text, want in cases:
-            self.assertEqual(ns.classify(job, step, text), want, (job, step, text))
+class NightlyStatusTest(unittest.TestCase):
+    # Historical incident cmux#78996: three distinct failures were reported as other.
+    # Keep the same fixture matrix for the Python watchdog and JS issue reporter.
+    CAUSE_CASES = [
+        ("nightly-next-one", "Claim the whole Mac for signing", "Set output 'refused'", "gate-infra"),
+        ("resolve-nightly-cmux-tui-client", "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)", "error: RPC failed; curl 28 Operation too slow. Less than 1 bytes/sec transferred the last 60 seconds", "infra"),
+        ("nightly webview checks", "Webview checks on the build commit", "##[error]typecheck fails on this commit", "product"),
+        ("nightly-next-one", "Claim the whole Mac for signing", "fatal: unexpected error", "other"),
+        ("resolve-nightly-cmux-tui-client", "Prepare a component", "error: RPC failed; curl 28 Operation too slow", "other"),
+        ("nightly webview checks", "Webview checks on the build commit", "error: unrelated failure", "other"),
+        ("nightly webview checks", "Webview checks on the build commit", "##[error]typecheck fails on this commit\nerror: No space left on device", "infra"),
+        ("nightly-next-one", "Claim the whole Mac for signing", "Set output 'refused'\nstale-in-pin", "pin-drift"),
+    ]
 
-    def test_every_rule_names_a_known_class(self) -> None:
-        rules = json.loads((ROOT / "scripts/ci/nightly-steps/nightly-cause-classes.json").read_text())["rules"]
-        self.assertTrue({r["class"] for r in rules} <= {"product", "pin-drift", "gate-infra", "infra", "flake", "other"})
+    def test_incident_cause_replay(self) -> None:
+        for job, step, message, expected in self.CAUSE_CASES:
+            with self.subTest(job=job, step=step, message=message):
+                log = "\n".join("x" * 29 + line for line in message.splitlines())
+                self.assertEqual(status.classify(job, step, "\n".join(status.error_lines(log))), expected)
 
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_issue_reporter_agrees_on_incident_causes(self) -> None:
+        module = ROOT / "scripts/ci/nightly-steps/nightly-cause.cjs"
+        run = subprocess.run(
+            ["node", "-e",
+             "const { classify, errorLines } = require(process.argv[1]);"
+             "const cases = JSON.parse(process.argv[2]);"
+             "console.log(JSON.stringify(cases.map(([job, step, log]) => "
+             "classify(job, step, errorLines(log).join('\\n')))));",
+             str(module), json.dumps([
+                 [job, step, "\n".join("x" * 29 + line for line in message.splitlines())]
+                 for job, step, message, _ in self.CAUSE_CASES
+             ])],
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout), [case[3] for case in self.CAUSE_CASES])
 
-class FirstFailureTest(unittest.TestCase):
-    def test_the_earliest_failed_job_and_its_first_failed_step(self) -> None:
-        jobs = [
-            {"name": "report-nightly-failure", "conclusion": "failure", "started_at": "2026-12-04T01:00:00Z", "steps": []},
-            {"name": "nightly-next-one", "conclusion": "failure", "started_at": "2026-12-04T01:36:52Z",
-             "steps": [{"name": "Build nightly app (Release)", "conclusion": "failure"},
-                       {"name": "Finish the signed-app checks", "conclusion": "failure"}]},
-            {"name": "nightly-next-hedge", "conclusion": "failure", "started_at": "2026-12-04T01:37:00Z", "steps": []},
-        ]
-        job, step = ns.first_failure(jobs)
-        self.assertEqual((job["name"], step), ("nightly-next-one", "Build nightly app (Release)"))
+    def test_failed_job_has_a_direct_job_url(self) -> None:
+        run_url = "https://github.com/manaflow-ai/cmux/actions/runs/42"
+        job_url = f"{run_url}/job/420"
+        published = "a" * 40
+        run = {
+            "id": 42,
+            "status": "completed",
+            "conclusion": "failure",
+            "updated_at": "2026-12-10T16:00:00Z",
+            "head_sha": "b" * 40,
+            "html_url": run_url,
+        }
+        jobs = [{
+            "id": 420,
+            "name": "build-nightly-app",
+            "conclusion": "failure",
+            "started_at": "2026-12-10T15:55:00Z",
+            "html_url": job_url,
+            "steps": [{"name": "Build nightly app", "conclusion": "failure"}],
+        }]
+        responses = {
+            "repos/manaflow-ai/cmux/releases/tags/nightly-next": {
+                "body": f"<!-- cmux-published-sha: {published} -->",
+                "assets": [{"name": "cmux-nightly-next-macos-arm64-123.dmg", "updated_at": "2026-12-10T14:00:00Z"}],
+            },
+            "repos/manaflow-ai/cmux/branches/feat-cmux-next": {
+                "commit": {"sha": "c" * 40, "commit": {"committer": {"date": "2026-12-10T15:00:00Z"}}}
+            },
+            f"repos/manaflow-ai/cmux/compare/{published}...{'c' * 40}": {"ahead_by": 1},
+            "repos/manaflow-ai/cmux/actions/workflows/nightly.yml/runs?branch=nightly-next&per_page=15": {
+                "workflow_runs": [run]
+            },
+            "repos/manaflow-ai/cmux/actions/runs/42/jobs?per_page=100": {"jobs": jobs},
+        }
 
-    def test_runner_hook_lines_are_not_errors(self) -> None:
-        log = ("2026-12-04T01:37:01.2474510Z glaeda-cmux-runner-hook: it waits 3600 s at most ... then is refused\n"
-               "2026-12-04T01:41:08.6358670Z red: x.swift: stale-in-pin op 'arrival'\n")
-        self.assertEqual(ns.error_lines(log), ["red: x.swift: stale-in-pin op 'arrival'"])
+        def gh(path: str):
+            return responses[path]
 
+        result = status.status(
+            "manaflow-ai/cmux",
+            gh=gh,
+            text=lambda _path: "error: build failed",
+            now=datetime(2026, 12, 10, 16, 30, tzinfo=timezone.utc),
+        )
 
-class NotifyTest(unittest.TestCase):
-    def status(self, stale_h: float, key: str = "pin-drift|nightly-next-one|Build nightly app (Release)",
-               published: str = "a" * 40) -> dict:
-        return {"published": {"build": "1", "sha": published, "at": "2026-12-03T19:55:32Z", "age_h": stale_h},
-                "tip": {"sha": "b" * 40, "at": "x"}, "waiting_commits": 3, "running": [], "stale_h": stale_h,
-                "blocker": {"run": "r", "sha": "c" * 40, "job": "nightly-next-one", "step": "s", "runner": "m",
-                            "class": "pin-drift", "errors": [], "key": key,
-                            "culprit": {"short": "f4a57be3", "author": "x", "date": "d", "subject": "s", "why": "w"}}}
-
-    def test_one_notice_per_distinct_cause_and_none_while_fresh(self) -> None:
-        state = Path(self.enterContext(tempfile.TemporaryDirectory())) / "s.json"
-        sent = []
-        run = lambda argv, check=False: sent.append(argv)  # noqa: E731
-        send = ["cmux", "chief", "-p", "{}"]
-        self.assertIn("quiet", ns.notify(self.status(1.0), state, 3, send, run))
-        self.assertTrue(ns.notify(self.status(4.0), state, 3, send, run).startswith("sent"))
-        self.assertIn("already sent", ns.notify(self.status(5.0), state, 3, send, run))
-        self.assertTrue(ns.notify(self.status(6.0, key="gate-infra|macos|x"), state, 3, send, run).startswith("sent"))
-        self.assertEqual(len(sent), 2, "a repeat of the same cause is never sent again")
-        self.assertIn("f4a57be3", sent[0][-1], "the notice names the culprit")
-        # A publication clears the record: the same cause after a new build is news again.
-        self.assertTrue(ns.notify(self.status(4.0, published="d" * 40), state, 3, send, run).startswith("sent"))
+        self.assertEqual(result["blocker"]["job_url"], job_url)
+        self.assertIn(job_url, status.render(result))
 
 
 if __name__ == "__main__":

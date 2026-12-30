@@ -16,6 +16,7 @@ pairs are decoded. Exit 0 always: a visual change is information for the reviewe
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import shutil
@@ -116,7 +117,18 @@ def compare(base: Path, head: Path, tolerance: int) -> tuple[float, int, int, by
 
 
 def digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as handle:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+        h = hashlib.sha256()
+        buf = bytearray(256 * 1024)
+        view = memoryview(buf)
+        while True:
+            n = handle.readinto(buf)
+            if not n:
+                break
+            h.update(view[:n])
+        return h.hexdigest()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -133,25 +145,36 @@ def main(argv: list[str] | None = None) -> int:
     head = {p.name: p for p in args.head.glob("*.png")}
     result = {"changed": [], "added": sorted(set(head) - set(base)), "removed": sorted(set(base) - set(head)),
               "unchanged": 0, "errors": []}
-    for name in sorted(set(base) & set(head)):
+    common = sorted(set(base) & set(head))
+
+    def _compare_one(name: str):
         if digest(base[name]) == digest(head[name]):
-            result["unchanged"] += 1
-            continue
+            return ("unchanged", None)
         try:
             fraction, width, height, diff = compare(base[name], head[name], args.tolerance)
         except (ValueError, zlib.error) as error:
-            result["errors"].append(f"{name}: {error}")
-            continue
+            return ("error", f"{name}: {error}")
         if fraction <= args.threshold:
-            result["unchanged"] += 1
-            continue
+            return ("unchanged", None)
         stem = name.removesuffix(".png")
         if diff is not None:
             write_png(args.out / f"{stem}.diff.png", width, height, bytes(diff))
         shutil.copy(head[name], args.out / f"{stem}.head.png")
         shutil.copy(base[name], args.out / f"{stem}.base.png")
-        result["changed"].append({"shot": name, "changed_fraction": round(fraction, 5),
-                                  "size_changed": diff is None})
+        return ("changed", {"shot": name, "changed_fraction": round(fraction, 5), "size_changed": diff is None})
+
+    if len(common) <= 1:
+        outcomes = [_compare_one(name) for name in common]
+    else:
+        with ThreadPoolExecutor(max_workers=min(8, len(common))) as pool:
+            outcomes = list(pool.map(_compare_one, common))
+    for kind, payload in outcomes:
+        if kind == "unchanged":
+            result["unchanged"] += 1
+        elif kind == "error":
+            result["errors"].append(payload)
+        else:
+            result["changed"].append(payload)
     for name in result["added"]:
         shutil.copy(head[name], args.out / f"{name.removesuffix('.png')}.head.png")
     (args.out / "diff.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
