@@ -258,7 +258,14 @@ export function VaultLists({
   // A refused variable's name and value move into the Secrets add row as they were: nothing is retyped.
   const [carried, setCarried] = useState<{ name: string; value: string; at: number } | null>(null);
   const [lastDraft, setLastDraft] = useState<{ name: string; value: string } | null>(null);
-  const names = useMemo(() => new Map(entries.map((entry) => [entry.name, entry])), [entries]);
+  const names = useMemo(() => {
+    const map = new Map<string, (typeof entries)[number]>();
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i]!;
+      map.set(entry.name, entry);
+    }
+    return map;
+  }, [entries]);
   const add = async (draft: { name: string; value: string; delivery: VaultDelivery; hosts: string[] }) => {
     const name = draft.name.trim();
     setLastDraft({ name, value: draft.value });
@@ -747,7 +754,11 @@ export function DotenvImport({
     const failed = await runMany(gestures);
     if (failed === null) return;
     if (failed.length === 0) return onDone();
-    const byName = new Map(failed.map((failure) => [failure.name, failure.message]));
+    const byName = new Map<string, string>();
+    for (let i = 0; i < failed.length; i += 1) {
+      const failure = failed[i]!;
+      byName.set(failure.name, failure.message);
+    }
     // What was saved leaves the list; what was refused stays, with its reason.
     setRows(
       (now) =>
