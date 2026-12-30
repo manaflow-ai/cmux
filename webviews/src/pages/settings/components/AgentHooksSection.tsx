@@ -44,6 +44,9 @@ const ADD_EVENTS = {
 } as const;
 
 type Agent = keyof typeof AGENT_NAMES;
+const AGENT_IDS: readonly Agent[] = ["claude", "codex"];
+const FILTER_AGENTS = ["all", "claude", "codex"] as const;
+const EMPTY_HOOKS: readonly AgentHookRow[] = [];
 
 function HookRow({
   hook,
@@ -57,13 +60,18 @@ function HookRow({
   const titleId = useId();
   const commandId = useId();
   const [confirming, setConfirming] = useState(false);
-  const tags = [
-    AGENT_NAMES[hook.agent],
-    t(`settingsWindow.agentHooks.scope.${hook.scope}`),
-    hook.owner === "cmux" ? t("settingsWindow.agentHooks.owner.cmux") : null,
-    hook.owner === "plugin" ? (hook.plugin ?? t("settingsWindow.agentHooks.owner.plugin")) : null,
-    hook.trust && hook.trust !== "trusted" ? t(`settingsWindow.agentHooks.trust.${hook.trust}`) : null,
-  ].filter((part): part is string => !!part);
+  let tagsText = `${AGENT_NAMES[hook.agent]} · ${t(`settingsWindow.agentHooks.scope.${hook.scope}`)}`;
+  if (hook.owner === "cmux") {
+    const ownerTag = t("settingsWindow.agentHooks.owner.cmux");
+    if (ownerTag) tagsText += ` · ${ownerTag}`;
+  } else if (hook.owner === "plugin") {
+    const ownerTag = hook.plugin ?? t("settingsWindow.agentHooks.owner.plugin");
+    if (ownerTag) tagsText += ` · ${ownerTag}`;
+  }
+  if (hook.trust && hook.trust !== "trusted") {
+    const trustTag = t(`settingsWindow.agentHooks.trust.${hook.trust}`);
+    if (trustTag) tagsText += ` · ${trustTag}`;
+  }
   return (
     // One group per hook, named by its event, matcher and command (VoiceOver and the accessibility tree).
     <div
@@ -94,7 +102,7 @@ function HookRow({
               </div>
             )}
           </WithFacts>
-          <div className="row-help">{tags.join(" · ")}</div>
+          <div className="row-help">{tagsText}</div>
         </div>
         <span className="row-control keys-control">
           <span
@@ -185,7 +193,7 @@ function AddHookForm({ busy, onAdd }: { busy: boolean; onAdd: (run: AgentHooksRu
             if (!(ADD_EVENTS[next] as readonly string[]).includes(event)) setEvent("PreToolUse");
           }}
         >
-          {(Object.keys(AGENT_NAMES) as Agent[]).map((id) => (
+          {AGENT_IDS.map((id) => (
             <option key={id} value={id}>
               {AGENT_NAMES[id]}
             </option>
@@ -228,19 +236,17 @@ function AddHookForm({ busy, onAdd }: { busy: boolean; onAdd: (run: AgentHooksRu
           className="button"
           data-hook-action="confirmAdd"
           disabled={busy || command.trim() === ""}
-          onClick={() =>
-            void onAdd({
-              action: "add",
-              agent,
-              event,
-              command: command.trim(),
-              ...(matcher.trim() ? { matcher: matcher.trim() } : {}),
-            }).then(() => {
+          onClick={() => {
+            const trimmedMatcher = matcher.trim();
+            const payload: AgentHooksRun = trimmedMatcher
+              ? { action: "add", agent, event, command: command.trim(), matcher: trimmedMatcher }
+              : { action: "add", agent, event, command: command.trim() };
+            void onAdd(payload).then(() => {
               setOpen(false);
               setCommand("");
               setMatcher("");
-            })
-          }
+            });
+          }}
         >
           {t("settingsWindow.agentHooks.addConfirm")}
         </Button>
@@ -271,10 +277,11 @@ export function AgentHooksSection() {
     void run({ action: "refresh" });
   }, [run]);
   const listing = state?.available ? state.listing : null;
-  const shown = useMemo(
-    () => (listing?.hooks ?? []).filter((hook) => agent === "all" || hook.agent === agent),
-    [listing, agent],
-  );
+  const shown = useMemo(() => {
+    const hooks = listing?.hooks;
+    if (!hooks || hooks.length === 0) return EMPTY_HOOKS;
+    return agent === "all" ? hooks : hooks.filter((hook) => hook.agent === agent);
+  }, [listing, agent]);
   // A host without the part: nothing (the shell already draws nothing while Labs is off).
   if (!state || !state.available) return null;
   return (
@@ -289,7 +296,7 @@ export function AgentHooksSection() {
         )}
         {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role */}
         <span role="group" aria-label={t("settingsWindow.agentHooks.agent")}>
-          {(["all", "claude", "codex"] as const).map((id) => (
+          {FILTER_AGENTS.map((id) => (
             <Button
               key={id}
               className="button"

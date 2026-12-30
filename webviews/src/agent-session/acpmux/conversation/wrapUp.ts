@@ -179,13 +179,14 @@ function askOf(args: Record<string, unknown>): NextStepAsk | undefined {
         { label: "Yes", key: "recap.yes" }, // l10n-allow: a prompt to the agent, not UI
         { label: "Not now", key: "recap.notNow" }, // l10n-allow: a prompt to the agent, not UI
       ];
-  return {
+  const ask: NextStepAsk = {
     tag: WRAP_UP,
-    ...(label && { label }),
     question,
     options,
     rest: "",
   };
+  if (label) ask.label = label;
+  return ask;
 }
 
 /// The last wrap-up call among a turn's rows, read as its card.
