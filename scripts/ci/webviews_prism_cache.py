@@ -46,6 +46,7 @@ import re
 import socket
 import stat
 import subprocess
+import threading
 import sys
 from typing import Collection, Iterable, Mapping
 import zlib
@@ -121,6 +122,105 @@ class _PrismUnixConn(http.client.HTTPConnection):
         sock.settimeout(self.timeout)
         sock.connect(self._sock_path)
         self.sock = sock
+
+
+class _PrismUnixSession:
+    """Reusable HTTP/1.1 keep-alive connection over AF_UNIX to prismd (auto-reconnects once on EOF)."""
+
+    def __init__(self, sock_path: str, timeout: float = PRISM_IO_TIMEOUT_S) -> None:
+        self._sock_path = sock_path
+        self._timeout = timeout
+        self._conn: _PrismUnixConn | None = None
+
+    def close(self) -> None:
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+            self._conn = None
+
+    def __enter__(self) -> "_PrismUnixSession":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: bytes | None = None,
+        headers: dict[str, str] | None = None,
+        max_read: int = 65536,
+    ) -> tuple[int, bytes] | None:
+        req_headers = dict(headers) if headers else {}
+        req_headers.setdefault("Connection", "keep-alive")
+        for attempt in range(2):
+            conn = self._conn
+            reused = conn is not None
+            if conn is None:
+                conn = _PrismUnixConn(self._sock_path, timeout=self._timeout)
+                self._conn = conn
+            try:
+                conn.request(method, path, body=body, headers=req_headers)
+                resp = conn.getresponse()
+                raw = resp.read(max_read + 1)
+                if len(raw) > max_read or resp.will_close:
+                    self.close()
+                return resp.status, raw[:max_read]
+            except (
+                http.client.RemoteDisconnected,
+                http.client.BadStatusLine,
+                http.client.CannotSendRequest,
+                http.client.ResponseNotReady,
+                BrokenPipeError,
+                ConnectionResetError,
+                EOFError,
+            ):
+                self.close()
+                if reused and attempt == 0:
+                    continue
+                return None
+            except Exception:  # noqa: BLE001
+                self.close()
+                return None
+        return None
+
+
+class _PrismUnixSessionPool:
+    """Thread-safe pool of per-thread HTTP/1.1 keep-alive sessions over AF_UNIX."""
+
+    def __init__(self, sock_path: str, timeout: float = PRISM_IO_TIMEOUT_S) -> None:
+        self._sock_path = sock_path
+        self._timeout = timeout
+        self._local = threading.local()
+        self._lock = threading.Lock()
+        self._sessions: list[_PrismUnixSession] = []
+
+    def get(self) -> _PrismUnixSession:
+        sess = getattr(self._local, "session", None)
+        if sess is None:
+            sess = _PrismUnixSession(self._sock_path, timeout=self._timeout)
+            self._local.session = sess
+            with self._lock:
+                self._sessions.append(sess)
+        return sess
+
+    def close_all(self) -> None:
+        with self._lock:
+            sessions = list(self._sessions)
+            self._sessions.clear()
+        for sess in sessions:
+            sess.close()
+
+    def __enter__(self) -> "_PrismUnixSessionPool":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close_all()
+
 
 
 def _run_cmd(args: list[str], *, cwd: Path | None = None, input_text: str | None = None, timeout: float = 15.0) -> subprocess.CompletedProcess[str] | None:
@@ -573,27 +673,35 @@ def _compute_file_entries(
     return entries
 
 
-def _prism_ac_has(sock_path: str, digests: list[str]) -> set[str]:
+def _prism_ac_has(
+    sock_path: str,
+    digests: list[str],
+    *,
+    session: _PrismUnixSession | None = None,
+) -> set[str]:
     present: set[str] = set()
     if not digests:
         return present
-    for start in range(0, len(digests), PRISM_HAS_BATCH_SIZE):
-        chunk = digests[start : start + PRISM_HAS_BATCH_SIZE]
-        keys = [f"{PRISM_AC_SCOPE}/{d}" for d in chunk]
-        body = json.dumps({"keys": keys}, separators=(",", ":")).encode("utf-8")
-        conn = _PrismUnixConn(sock_path, timeout=PRISM_IO_TIMEOUT_S)
-        try:
-            conn.request(
+    own_session = _PrismUnixSession(sock_path, timeout=PRISM_IO_TIMEOUT_S) if session is None else None
+    active = session if session is not None else own_session
+    try:
+        for start in range(0, len(digests), PRISM_HAS_BATCH_SIZE):
+            chunk = digests[start : start + PRISM_HAS_BATCH_SIZE]
+            keys = [f"{PRISM_AC_SCOPE}/{d}" for d in chunk]
+            body = json.dumps({"keys": keys}, separators=(",", ":")).encode("utf-8")
+            res = active.request(
                 "POST",
                 "/v1/ac/has",
                 body=body,
-                headers={"Content-Type": "application/json", "Connection": "close"},
+                headers={"Content-Type": "application/json", "Content-Length": str(len(body))},
+                max_read=2 * 1024 * 1024,
             )
-            resp = conn.getresponse()
-            raw = resp.read(2 * 1024 * 1024)
-            if resp.status != 200:
+            if res is None or res[0] != 200:
                 continue
-            data = json.loads(raw.decode("utf-8"))
+            try:
+                data = json.loads(res[1].decode("utf-8"))
+            except ValueError:
+                continue
             found = data.get("present") if isinstance(data, dict) else None
             if not isinstance(found, list):
                 continue
@@ -601,14 +709,10 @@ def _prism_ac_has(sock_path: str, digests: list[str]) -> set[str]:
             for item in found:
                 if isinstance(item, str) and item.startswith(prefix):
                     present.add(item[len(prefix) :])
-        except (OSError, http.client.HTTPException, ValueError):
-            continue
-        finally:
-            try:
-                conn.close()
-            except OSError:
-                pass
-    return present
+        return present
+    finally:
+        if own_session is not None:
+            own_session.close()
 
 
 def _decompress_bounded(b64_text: str) -> str | None:
@@ -632,15 +736,20 @@ def _prism_ac_get(
     expected_test: str,
     expected_tier: str,
     expected_overlay: str,
+    *,
+    session: _PrismUnixSession | None = None,
 ) -> str | None:
-    conn = _PrismUnixConn(sock_path, timeout=PRISM_IO_TIMEOUT_S)
+    own_session = _PrismUnixSession(sock_path, timeout=PRISM_IO_TIMEOUT_S) if session is None else None
+    active = session if session is not None else own_session
     try:
-        conn.request("GET", f"/v1/ac/{PRISM_AC_SCOPE}/{digest_hex}", headers={"Connection": "close"})
-        resp = conn.getresponse()
-        raw = resp.read(PRISM_MAX_PAYLOAD_BYTES + 8192)
-        if resp.status != 200:
+        res = active.request(
+            "GET",
+            f"/v1/ac/{PRISM_AC_SCOPE}/{digest_hex}",
+            max_read=PRISM_MAX_PAYLOAD_BYTES + 8192,
+        )
+        if res is None or res[0] != 200:
             return None
-        data = json.loads(raw.decode("utf-8"))
+        data = json.loads(res[1].decode("utf-8"))
         if not isinstance(data, dict):
             return None
         if (
@@ -658,10 +767,8 @@ def _prism_ac_get(
     except (OSError, http.client.HTTPException, ValueError):
         return None
     finally:
-        try:
-            conn.close()
-        except OSError:
-            pass
+        if own_session is not None:
+            own_session.close()
 
 
 def _prism_ac_put(
@@ -671,6 +778,8 @@ def _prism_ac_put(
     tier: str,
     overlay_digest: str,
     canonical_log: str,
+    *,
+    session: _PrismUnixSession | None = None,
 ) -> bool:
     comp = zlib.compress(canonical_log.encode("utf-8"), level=6)
     payload = {
@@ -684,28 +793,26 @@ def _prism_ac_put(
     body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     if len(body) > PRISM_MAX_PAYLOAD_BYTES:
         return False
-    conn = _PrismUnixConn(sock_path, timeout=PRISM_IO_TIMEOUT_S)
+    own_session = _PrismUnixSession(sock_path, timeout=PRISM_IO_TIMEOUT_S) if session is None else None
+    active = session if session is not None else own_session
     try:
-        conn.request(
+        res = active.request(
             "PUT",
             f"/v1/ac/{PRISM_AC_SCOPE}/{digest_hex}",
             body=body,
             headers={
                 "Content-Type": "application/json",
+                "Content-Length": str(len(body)),
                 "X-Prism-TTL-Seconds": str(PRISM_AC_TTL_S),
-                "Connection": "close",
             },
+            max_read=4096,
         )
-        resp = conn.getresponse()
-        resp.read(4096)
-        return 200 <= resp.status < 300
+        return res is not None and 200 <= res[0] < 300
     except (OSError, http.client.HTTPException):
         return False
     finally:
-        try:
-            conn.close()
-        except OSError:
-            pass
+        if own_session is not None:
+            own_session.close()
 
 
 def extract_canonical_pass_log(log_path: Path, test_rel: str) -> str | None:
@@ -841,28 +948,31 @@ def cmd_check(
         pass
 
     digests = [entries[rel]["digest"] for rel in listed if rel in entries]
-    present = _prism_ac_has(sock_path, digests)
-    if not present:
-        return 0
-
-    hit_candidates = [rel for rel in listed if rel in entries and entries[rel]["digest"] in present]
-    if not hit_candidates:
-        return 0
-
-    def _fetch(rel: str) -> tuple[str, str | None]:
-        info = entries[rel]
-        return rel, _prism_ac_get(sock_path, info["digest"], rel, info["tier"], overlay_digest)
-
     verified: dict[str, str] = {}
-    if len(hit_candidates) > 1:
-        with ThreadPoolExecutor(max_workers=min(8, len(hit_candidates))) as pool:
-            for rel, log_text in pool.map(_fetch, hit_candidates):
-                if log_text:
-                    verified[rel] = log_text
-    else:
-        rel, log_text = _fetch(hit_candidates[0])
-        if log_text:
-            verified[rel] = log_text
+    with _PrismUnixSessionPool(sock_path, timeout=PRISM_IO_TIMEOUT_S) as session_pool:
+        present = _prism_ac_has(sock_path, digests, session=session_pool.get())
+        if not present:
+            return 0
+
+        hit_candidates = [rel for rel in listed if rel in entries and entries[rel]["digest"] in present]
+        if not hit_candidates:
+            return 0
+
+        def _fetch(rel: str) -> tuple[str, str | None]:
+            info = entries[rel]
+            return rel, _prism_ac_get(
+                sock_path, info["digest"], rel, info["tier"], overlay_digest, session=session_pool.get()
+            )
+
+        if len(hit_candidates) > 1:
+            with ThreadPoolExecutor(max_workers=min(8, len(hit_candidates))) as pool:
+                for rel, log_text in pool.map(_fetch, hit_candidates):
+                    if log_text:
+                        verified[rel] = log_text
+        else:
+            rel, log_text = _fetch(hit_candidates[0])
+            if log_text:
+                verified[rel] = log_text
 
     if not verified:
         return 0
@@ -984,15 +1094,18 @@ def cmd_record(
     if not to_put:
         return 0
 
-    def _put_one(item: tuple[str, str, str, str]) -> bool:
-        dig, rel, tier, canonical = item
-        return _prism_ac_put(sock_path, dig, rel, tier, expected_overlay, canonical)
+    with _PrismUnixSessionPool(sock_path, timeout=PRISM_IO_TIMEOUT_S) as session_pool:
+        def _put_one(item: tuple[str, str, str, str]) -> bool:
+            dig, rel, tier, canonical = item
+            return _prism_ac_put(
+                sock_path, dig, rel, tier, expected_overlay, canonical, session=session_pool.get()
+            )
 
-    if len(to_put) > 1:
-        with ThreadPoolExecutor(max_workers=min(8, len(to_put))) as pool:
-            list(pool.map(_put_one, to_put))
-    else:
-        _put_one(to_put[0])
+        if len(to_put) > 1:
+            with ThreadPoolExecutor(max_workers=min(8, len(to_put))) as pool:
+                list(pool.map(_put_one, to_put))
+        else:
+            _put_one(to_put[0])
     return 0
 
 
