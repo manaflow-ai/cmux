@@ -27,8 +27,19 @@ const MAX = 128;
 
 function field(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
-  const text = value.trim();
-  return text && text.length <= MAX && !/\p{Cc}/u.test(text) ? text : undefined;
+  let len = value.length;
+  if (len === 0) return undefined;
+  const first = value.charCodeAt(0);
+  const last = value.charCodeAt(len - 1);
+  const text = first > 32 && first < 127 && last > 32 && last < 127 ? value : value.trim();
+  len = text.length;
+  if (len === 0 || len > MAX) return undefined;
+  // Unicode General Category Cc is exclusively U+0000..U+001F and U+007F..U+009F.
+  for (let index = 0; index < len; index += 1) {
+    const cc = text.charCodeAt(index);
+    if (cc <= 0x1f || (cc >= 0x7f && cc <= 0x9f)) return undefined;
+  }
+  return text;
 }
 
 function label(harness: string, entrypoint: string | undefined, app: string | undefined): string {
@@ -47,15 +58,23 @@ export function sentFrom(msg: unknown): SentFrom | undefined {
   if (typeof msg !== "object" || msg === null) return undefined;
   const record = msg as { promptId?: unknown; claimed?: Record<string, unknown>; checked?: Record<string, unknown> };
   const promptId = field(record.promptId);
+  if (!promptId) return undefined;
   const claimed = typeof record.claimed === "object" && record.claimed !== null ? record.claimed : undefined;
   const harness = field(claimed?.harness);
-  if (!promptId || !harness) return undefined;
+  if (!harness) return undefined;
   const raw = typeof record.checked === "object" && record.checked !== null ? record.checked : undefined;
-  const checked = raw && {
-    ...(field(raw.harness) && { harness: field(raw.harness) }),
-    ...(field(raw.app) && { app: field(raw.app) }),
-    ...(field(raw.signedBy) && { signedBy: field(raw.signedBy) }),
-  };
+  let checked: { harness?: string; app?: string; signedBy?: string } | undefined;
+  if (raw) {
+    const checkedHarness = field(raw.harness);
+    const checkedApp = field(raw.app);
+    const checkedSignedBy = field(raw.signedBy);
+    if (checkedHarness || checkedApp || checkedSignedBy) {
+      checked = {};
+      if (checkedHarness) checked.harness = checkedHarness;
+      if (checkedApp) checked.app = checkedApp;
+      if (checkedSignedBy) checked.signedBy = checkedSignedBy;
+    }
+  }
   const entrypoint = field(claimed?.entrypoint);
   const app = field(claimed?.app);
   // A Claude desktop claim, by its entrypoint or by the app it names, holds only under Claude.app,
@@ -67,13 +86,16 @@ export function sentFrom(msg: unknown): SentFrom | undefined {
     (checked.harness === harness || (!!app && checked.app === app) || (desktop && checked.app === "Claude.app")) &&
     (!app || checked.app === app) &&
     (!desktop || checked.app === "Claude.app");
-  return {
+  const out: SentFrom = {
     promptId,
     harness,
     label: label(harness, entrypoint, app ?? (confirmed ? checked?.app : undefined)),
-    ...(field(claimed?.sessionId) && { sessionId: field(claimed?.sessionId) }),
-    ...(field(claimed?.hostSessionId) && { hostSessionId: field(claimed?.hostSessionId) }),
-    ...(checked && Object.keys(checked).length > 0 && { checked }),
     confirmed,
   };
+  const sessionId = field(claimed?.sessionId);
+  if (sessionId) out.sessionId = sessionId;
+  const hostSessionId = field(claimed?.hostSessionId);
+  if (hostSessionId) out.hostSessionId = hostSessionId;
+  if (checked) out.checked = checked;
+  return out;
 }
