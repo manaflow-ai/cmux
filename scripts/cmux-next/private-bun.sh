@@ -38,6 +38,8 @@ if [[ -n "${TOOLCHAIN_BUN_STORE:-}" ]]; then
   store_root="$TOOLCHAIN_BUN_STORE"
 elif [[ -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
   store_root="${CI_SHARED_CACHE_DIR%/}/cmux-toolchains/bun"
+elif [[ -n "${CMUX_CI_CACHE_DIR:-}" ]]; then
+  store_root="${CMUX_CI_CACHE_DIR%/}/cmux-toolchains/bun"
 else
   store_root="$HOME/.cache/cmux-toolchains/bun"
 fi

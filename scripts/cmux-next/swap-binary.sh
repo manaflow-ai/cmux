@@ -242,6 +242,8 @@ default_swap_binary_root() {
     printf '%s\n' "$CMUX_SWAP_BINARY_ROOT"
   elif [[ -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
     printf '%s\n' "${CI_SHARED_CACHE_DIR%/}/cmux-next/swap-binary${suffix}"
+  elif [[ -n "${CMUX_CI_CACHE_DIR:-}" ]]; then
+    printf '%s\n' "${CMUX_CI_CACHE_DIR%/}/cmux-next/swap-binary${suffix}"
   else
     printf '%s\n' "$HOME/Library/Caches/cmux-next/swap-binary${suffix}"
   fi
