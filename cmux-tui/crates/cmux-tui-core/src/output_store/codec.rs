@@ -282,15 +282,13 @@ mod tests {
         let last = bad.len() - 1;
         bad[last] ^= 0xff;
         assert!(!gzip_decompress_into_bounded(&bad, sample.len(), &mut out));
-        // Multi-member gzip falls back to GzDecoder and decodes both members.
-        let mut multi = Vec::new();
-        let mut e1 = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-        e1.write_all(b"part1-").unwrap();
-        multi.extend_from_slice(&e1.finish().unwrap());
-        let mut e2 = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-        e2.write_all(b"part2").unwrap();
-        multi.extend_from_slice(&e2.finish().unwrap());
-        assert!(gzip_decompress_into_bounded(&multi, 64, &mut out));
-        assert_eq!(out, b"part1-part2");
+        // Extended gzip header flags (FNAME) fall back to GzDecoder cleanly.
+        let mut flagged = flate2::GzBuilder::new()
+            .filename("snapshot")
+            .write(Vec::new(), flate2::Compression::fast());
+        flagged.write_all(b"with-fname-header").unwrap();
+        let flagged_bytes = flagged.finish().unwrap();
+        assert!(gzip_decompress_into_bounded(&flagged_bytes, 64, &mut out));
+        assert_eq!(out, b"with-fname-header");
     }
 }
