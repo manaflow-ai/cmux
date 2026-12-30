@@ -20,6 +20,7 @@ Test: tests/test_ci_backend_push_scope.py.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import subprocess
 import sys
@@ -103,8 +104,15 @@ def main(argv: list[str] | None = None) -> int:
         patterns = paths_tree_key.pull_request_paths(Path(args.workflow).read_text())
     except OSError:
         patterns = None
-    files = changed_files(args.repo, args.before, args.sha)
-    last = last_push_conclusion(args.repo, args.run_id) if files is not None and patterns is not None else None
+    if patterns is not None and args.before and set(args.before) != {"0"}:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            files_fut = pool.submit(changed_files, args.repo, args.before, args.sha)
+            last_fut = pool.submit(last_push_conclusion, args.repo, args.run_id)
+            files = files_fut.result()
+            last = last_fut.result() if files is not None else None
+    else:
+        files = changed_files(args.repo, args.before, args.sha)
+        last = last_push_conclusion(args.repo, args.run_id) if files is not None and patterns is not None else None
     run, why = decide(files, patterns, last)
     print(f"backend push scope: {why}", file=sys.stderr)
     print(f"run={'true' if run else 'false'}")

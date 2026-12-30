@@ -27,6 +27,7 @@ import urllib.request
 from pathlib import Path
 
 import yaml
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -1497,6 +1498,155 @@ class Workflows(unittest.TestCase):
         text = step_run(route_step())
         self.assertTrue(re.search(r'"\$EVENT_NAME" == push && "\$GITHUB_REF" == refs/heads/feat-cmux-next && '
                                   r'"\$BASE_TIER_COALESCE" == true', text))
+
+
+class Wave156BaseTierPushScopeAndGalleryParallelTests(unittest.TestCase):
+    @staticmethod
+    def _load(name: str, filename: str):
+        import importlib.util as _iu
+
+        spec = _iu.spec_from_file_location(name, ROOT / "scripts" / "ci" / filename)
+        assert spec and spec.loader
+        mod = _iu.module_from_spec(spec)
+        sys.modules[name] = mod
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_cmux_next_base_tier_parallelizes_previous_green_waiting_and_cancel_reads(self):
+        # 1. previous_green reads lookback run job lists concurrently.
+        pg_barrier = threading.Barrier(2)
+
+        class ParallelApi(FakeApi):
+            def get(self, path: str):
+                if "/jobs?" in path:
+                    pg_barrier.wait(timeout=5.0)
+                return super().get(path)
+
+        api = ParallelApi([], TIP)
+        api.runs = []
+        api.open_run(1, OLD, T0, "completed", [{"name": tier.CHECKS_JOB, "conclusion": "success"}])
+        api.open_run(2, MID, T0 + 900, "completed", [{"name": tier.CHECKS_JOB, "conclusion": "failure"}])
+        self.assertEqual(tier.previous_green(api, REPO, TIP, lookback=2), OLD)
+
+        # 2. waiting_in_mac_queue reads open run mac_states concurrently.
+        wait_barrier = threading.Barrier(2)
+
+        class WaitApi(FakeApi):
+            def get(self, path: str):
+                if "/jobs?" in path:
+                    wait_barrier.wait(timeout=5.0)
+                return super().get(path)
+
+        wapi = WaitApi([], TIP)
+        wapi.runs = []
+        wapi.open_run(10, OLD, T0, "queued", QUEUED_MAC)
+        wapi.open_run(20, MID, T0 + 60, "in_progress", [job("cmux-next path routing", "in_progress")])
+        self.assertEqual(tier.waiting_in_mac_queue(wapi, REPO), (10, OLD))
+
+        # 3. cancel_superseded reads eligible run mac_states concurrently.
+        cancel_barrier = threading.Barrier(2)
+
+        class CancelApi(FakeApi):
+            def get(self, path: str):
+                if "/jobs?" in path:
+                    cancel_barrier.wait(timeout=5.0)
+                return super().get(path)
+
+        capi = CancelApi([(TIP, T0 + 1800)], TIP)
+        capi.open_run(31, OLD, T0, "in_progress", [job("cmux-next path routing", "in_progress")])
+        capi.open_run(32, MID, T0 + 60, "in_progress", [job("cmux-next path routing", "in_progress")])
+        self.assertEqual(sorted(tier.cancel_superseded(capi, REPO, TIP, log=lambda _: None)), [31, 32])
+
+    def test_backend_push_scope_overlaps_changed_files_and_last_push_conclusion(self):
+        from unittest import mock
+
+        bps = self._load("wave156_backend_push_scope", "backend_push_scope.py")
+        barrier = threading.Barrier(2)
+
+        def fake_changed(_repo, _before, _sha):
+            barrier.wait(timeout=5.0)
+            return ["docs/readme.md"]
+
+        def fake_last(_repo, _run_id):
+            barrier.wait(timeout=5.0)
+            return "success"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wf = Path(tmp) / "backend.yml"
+            wf.write_text("on:\n  pull_request:\n    paths:\n      - backend/**\n")
+            with mock.patch.object(bps, "changed_files", side_effect=fake_changed), \
+                    mock.patch.object(bps, "last_push_conclusion", side_effect=fake_last), \
+                    mock.patch("builtins.print") as mp:
+                rc = bps.main(["--workflow", str(wf), "--repo", "o/r", "--before", "1" * 40, "--sha", "2" * 40, "--run-id", "5"])
+        self.assertEqual(rc, 0)
+        self.assertIn("run=false", [c.args[0] for c in mp.call_args_list])
+
+    def test_ui_gallery_diff_streams_digests_and_compares_shots_concurrently(self):
+        from unittest import mock
+
+        ugd = self._load("wave156_ui_gallery_diff", "ui-gallery-diff.py")
+        barrier = threading.Barrier(2)
+        real_compare = ugd.compare
+
+        def synced_compare(b, h, tol):
+            barrier.wait(timeout=5.0)
+            return real_compare(b, h, tol)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bdir, hdir, odir = root / "base", root / "head", root / "out"
+            bdir.mkdir()
+            hdir.mkdir()
+            for name in ("shot1.png", "shot2.png"):
+                ugd.write_png(bdir / name, 2, 2, b"\x00\x00\x00\xff" * 4)
+                ugd.write_png(hdir / name, 2, 2, b"\xff\xff\xff\xff" * 4)
+            with mock.patch.object(ugd, "compare", side_effect=synced_compare), mock.patch("builtins.print"):
+                rc = ugd.main([str(bdir), str(hdir), str(odir)])
+            self.assertEqual(rc, 0)
+            diff = json.loads((odir / "diff.json").read_text())
+            self.assertEqual([c["shot"] for c in diff["changed"]], ["shot1.png", "shot2.png"])
+            self.assertTrue((odir / "shot1.diff.png").is_file())
+            self.assertTrue((odir / "shot2.diff.png").is_file())
+
+    def test_cmux_tui_rerun_daemon_policy_reuses_keepalive_socket(self):
+        import http.server
+
+        rdp = self._load("wave156_rerun_daemon_policy", "cmux_tui_rerun_daemon_policy.py")
+        stats = {"accepts": 0, "requests": 0}
+
+        class KeepAliveServer(http.server.ThreadingHTTPServer):
+            def get_request(self):
+                conn, addr = super().get_request()
+                stats["accepts"] += 1
+                return conn, addr
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *_args):
+                pass
+
+            def do_GET(self):
+                stats["requests"] += 1
+                body = b'{"commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","committed_at":"2026-12-30T00:00:00Z"}'
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        srv = KeepAliveServer(("127.0.0.1", 0), Handler)
+        t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        t.start()
+        self.addCleanup(srv.shutdown)
+        self.addCleanup(srv.server_close)
+        rdp._HTTP_POOL.close()
+        self.addCleanup(rdp._HTTP_POOL.close)
+
+        url = f"http://127.0.0.1:{srv.server_address[1]}/channel.json"
+        for _ in range(4):
+            self.assertEqual(rdp.read_channel(url)["commit"], "a" * 40)
+        self.assertEqual(stats["requests"], 4)
+        self.assertEqual(stats["accepts"], 1)
 
 
 if __name__ == "__main__":

@@ -35,13 +35,19 @@ from typing import Callable
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import deadline_http  # noqa: E402
 
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+
 CHANNEL_URL = "https://files.cmux.com/cmux-tui/channels/feat-cmux-next.json"
 DEFAULT_BEHIND_MINUTES = 120
 
 
 def read_channel(url: str) -> dict:
     request = urllib.request.Request(url, headers={"User-Agent": "cmux-ci-rerun-daemon-policy/1", "Cache-Control": "no-cache"})
-    status, body, _ = deadline_http.request(request, 15, raise_errors=True)
+    if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+        status, body, _ = _HTTP_POOL.request(request, 15, raise_errors=True)
+    else:
+        status, body, _ = deadline_http.request(request, 15, raise_errors=True)
     return json.loads(body)
 
 
