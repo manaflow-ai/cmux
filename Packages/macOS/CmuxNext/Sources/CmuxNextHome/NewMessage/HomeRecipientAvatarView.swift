@@ -103,12 +103,17 @@ final class HomeRecipientAvatarView: NSView {
                 }
                 return
             }
-            let image = NSImage(cgImage: decoded, size: .zero)
-            while Self.pictures.entries.count >= Self.maxCachedPictures, Self.pictures.head < Self.pictures.order.count {
-                Self.pictures.entries.removeValue(forKey: Self.pictures.order[Self.pictures.head]); Self.pictures.head += 1
+            let image: NSImage
+            if let existing = Self.pictures.entries[url] {
+                image = existing
+            } else {
+                image = NSImage(cgImage: decoded, size: .zero)
+                while Self.pictures.entries.count >= Self.maxCachedPictures, Self.pictures.head < Self.pictures.order.count {
+                    Self.pictures.entries.removeValue(forKey: Self.pictures.order[Self.pictures.head]); Self.pictures.head += 1
+                }
+                if Self.pictures.head >= Self.maxCachedPictures { Self.pictures.order.removeFirst(Self.pictures.head); Self.pictures.head = 0 }
+                Self.pictures.entries[url] = image; Self.pictures.order.append(url)
             }
-            if Self.pictures.head >= Self.maxCachedPictures { Self.pictures.order.removeFirst(Self.pictures.head); Self.pictures.head = 0 }
-            Self.pictures.entries[url] = image; Self.pictures.order.append(url)
             guard let self, loading == url else { return }
             loading = nil
             picture = image
