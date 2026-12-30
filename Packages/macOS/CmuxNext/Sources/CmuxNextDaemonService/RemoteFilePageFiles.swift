@@ -115,6 +115,9 @@ public final class RemoteFilePageFiles: FilePageFiles {
     /// after that check reads or writes nothing through it. A machine whose daemon lacks those ops
     /// reads with the check alone, as before they existed; it never saves through a link.
     public let noFollow: Bool
+    /// Last settled regular-file `(hash, revision)` per canonical path, so `fs.watch` attach can
+    /// detect edits that landed between the initial `read` and watch registration.
+    private var loadedRevisions: [String: (hash: String, revision: String)] = [:]
 
     /// The files of the machine named `machine`, through `client`.
     public init(client: any RemoteFileClient, machine: String, noFollow: Bool = false) {
@@ -162,7 +165,13 @@ public final class RemoteFilePageFiles: FilePageFiles {
             guard let snapshot = await Self.snapshot(URL(fileURLWithPath: path), reply: reply, inWorkspace: inWorkspace) else {
                 throw .notFile
             }
-            return (snapshot, settled && after.kind == "file" ? after.revision : nil)
+            let revision = settled && after.kind == "file" ? after.revision : nil
+            if let revision {
+                loadedRevisions[path] = (snapshot.hash, revision)
+            } else {
+                loadedRevisions.removeValue(forKey: path)
+            }
+            return (snapshot, revision)
         }
         throw .notFile
     }
@@ -286,6 +295,12 @@ public final class RemoteFilePageFiles: FilePageFiles {
 
     @concurrent private nonisolated static func hash(_ text: String) async -> String {
         FileDocument().hash(Data(text.utf8))
+    }
+
+    /// The revision last loaded for `path` when its content hash still matches `hash`.
+    func loadedRevision(for path: String, matchingHash hash: String?) -> String? {
+        guard let hash, let cached = loadedRevisions[path], cached.hash == hash else { return nil }
+        return cached.revision
     }
 
     public func watch(_ url: URL, inWorkspace: @escaping () -> Bool, clock: any Clock<Duration>,

@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use super::super::MessageWriter;
 use crate::fs_ops::stream;
-use crate::fs_ops::{FsError, FsService};
+use crate::fs_ops::{EntryKind, FsError, FsService};
 
 /// Maximum concurrent file watches per control connection.
 const MAX_WATCHES_PER_CLIENT: usize = 64;
@@ -116,10 +116,13 @@ fn start_watch(
     let Some(path) = request.get("path").and_then(Value::as_str).filter(|p| !p.is_empty()) else {
         return stream::answer(id, Err(FsError::ParamsInvalid("path is required".into())));
     };
-    let initial = match service.stat(path) {
+    let pre = match service.stat(path) {
         Ok(stat) => stat,
         Err(error) => return stream::answer(id, Err(error)),
     };
+    if pre.entry.kind == EntryKind::Symlink {
+        return stream::answer(id, Err(FsError::SymlinkInPath));
+    }
     let target = PathBuf::from(path);
     let Some(parent) = target.parent().map(PathBuf::from) else {
         return stream::answer(
@@ -149,7 +152,7 @@ fn start_watch(
     let cb_watch_id = watch_id.clone();
     let cb_path = path.to_string();
     let cb_writer = writer.clone();
-    let cb_service = service;
+    let cb_service = service.clone();
 
     let watcher_result = notify::recommended_watcher(move |result: notify::Result<Event>| {
         let Ok(event) = result else {
@@ -207,6 +210,15 @@ fn start_watch(
     if let Err(error) = watcher.watch(&parent, RecursiveMode::NonRecursive) {
         return stream::answer(id, Err(FsError::Failure(format!("fs.watch failed: {error}"))));
     }
+    // Stat after installing the watcher so edits between initial validation and watch
+    // registration are reflected in the returned revision (and a swapped-in symlink is refused).
+    let initial = match service.stat(path) {
+        Ok(stat) if stat.entry.kind == EntryKind::Symlink => {
+            return stream::answer(id, Err(FsError::SymlinkInPath));
+        }
+        Ok(stat) => stat,
+        Err(error) => return stream::answer(id, Err(error)),
+    };
 
     let Ok(mut map) = registry().lock() else {
         return stream::answer(id, Err(FsError::Unavailable));
