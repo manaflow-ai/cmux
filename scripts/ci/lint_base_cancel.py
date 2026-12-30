@@ -573,8 +573,44 @@ def lint_files(files: list[pathlib.Path], calls: dict[str, list[dict]]) -> list[
         _POOL_CALLERS = prev_callers
 
 
+def _load_prism_cache():
+    try:
+        import lint_base_cancel_prism_cache  # noqa: E402
+        return lint_base_cancel_prism_cache
+    except Exception:
+        return None
+
+
 def main(argv):
     targets = [pathlib.Path(a) for a in argv] or [pathlib.Path(".github/workflows")]
+    prism = _load_prism_cache()
+    prism_sock = ""
+    prism_digest = None
+    prism_meta = None
+    if prism is not None and not prism.is_cache_disabled():
+        try:
+            prism_sock = prism.resolve_prismd_socket()
+            if prism_sock:
+                this_file = pathlib.Path(__file__).resolve()
+                prism_digest, prism_meta = prism.compute_ac_key(
+                    targets=targets,
+                    base_branches=BASE_BRANCHES,
+                    script_path=this_file,
+                    gh_expressions_path=this_file.with_name("gh_expressions.py"),
+                )
+                if prism_digest and prism_meta is not None:
+                    cached = prism.ac_get_verdict(prism_sock, prism_digest, prism_meta)
+                    if cached is not None:
+                        print(
+                            f"lint_base_cancel: {cached['file_count']} workflow(s), 0 cancel a running base build",
+                            file=sys.stderr,
+                        )
+                        return 0
+        except Exception:
+            prism_sock = ""
+            prism_digest = None
+            prism_meta = None
+
     files = []
     for t in targets:
         files += sorted(list(t.glob("*.yml")) + list(t.glob("*.yaml"))) if t.is_dir() else [t]
@@ -583,6 +619,9 @@ def main(argv):
     for p in problems:
         print(p)
     print(f"lint_base_cancel: {len(files)} workflow(s), {len(problems)} cancel a running base build", file=sys.stderr)
+    if not problems and prism is not None and prism_sock and prism_digest and prism_meta is not None:
+        with contextlib.suppress(Exception):
+            prism.ac_put_verdict(prism_sock, prism_digest, prism_meta, len(files))
     return 1 if problems else 0
 
 

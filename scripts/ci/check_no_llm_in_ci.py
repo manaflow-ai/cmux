@@ -259,11 +259,46 @@ def scan(root: Path) -> list[str]:
     return findings
 
 
+def _load_prism_cache():
+    script_dir = str(Path(__file__).resolve().parent)
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    try:
+        import no_llm_in_ci_prism_cache  # noqa: E402
+        return no_llm_in_ci_prism_cache
+    except Exception:
+        return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     args = parser.parse_args()
-    findings = scan(args.root.resolve())
+    root = args.root.resolve()
+
+    prism = _load_prism_cache()
+    prism_sock = ""
+    prism_digest = None
+    prism_meta = None
+    if prism is not None and not prism.is_cache_disabled():
+        try:
+            prism_sock = prism.resolve_prismd_socket()
+            if prism_sock:
+                prism_digest, prism_meta = prism.compute_ac_key(
+                    root=root,
+                    script_path=Path(__file__).resolve(),
+                )
+                if prism_digest and prism_meta is not None and prism.ac_get_verdict(
+                    prism_sock, prism_digest, prism_meta
+                ):
+                    print("no language-model call in workflows, composite actions or CI scripts")
+                    return 0
+        except Exception:
+            prism_sock = ""
+            prism_digest = None
+            prism_meta = None
+
+    findings = scan(root)
     if findings:
         print("CI/CD must never call a language model (no claude -p, codex exec, LLM actions, model keys or")
         print("model hosts). Use a local fake model server, or remove the step. Findings:")
@@ -271,6 +306,11 @@ def main() -> int:
             print(f"  {finding}")
         return 1
     print("no language-model call in workflows, composite actions or CI scripts")
+    if prism is not None and prism_sock and prism_digest and prism_meta is not None:
+        try:
+            prism.ac_put_verdict(prism_sock, prism_digest, prism_meta)
+        except Exception:
+            pass
     return 0
 
 
