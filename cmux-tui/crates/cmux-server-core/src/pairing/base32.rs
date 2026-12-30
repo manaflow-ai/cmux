@@ -29,13 +29,13 @@ pub fn decode_symbol(c: char) -> Option<u8> {
 /// significant bit first, into `out`. Panics when `bytes` holds fewer than
 /// `5 * out.len()` bits.
 pub(crate) fn encode_bits_into(bytes: &[u8], out: &mut [u8]) {
-    assert!(bytes.len() * 8 >= out.len() * 5, "not enough input bits");
+    assert!(bytes.len().saturating_mul(8) >= out.len().saturating_mul(5), "not enough input bits");
     for (i, slot) in out.iter_mut().enumerate() {
-        let bit = i * 5;
+        let bit = i.saturating_mul(5);
         let (byte, shift) = (bit / 8, bit % 8);
         let hi = u16::from(bytes.get(byte).copied().unwrap_or(0)) << 8;
-        let lo = bytes.get(byte + 1).copied().map_or(0, u16::from);
-        let value = ((hi | lo) >> (11 - shift)) & 0x1f;
+        let lo = bytes.get(byte.saturating_add(1)).copied().map_or(0, u16::from);
+        let value = ((hi | lo) >> 11usize.saturating_sub(shift)) & 0x1f;
         *slot = ALPHABET.get(usize::from(value)).copied().unwrap_or(b'0');
     }
 }
@@ -43,15 +43,8 @@ pub(crate) fn encode_bits_into(bytes: &[u8], out: &mut [u8]) {
 /// The first `symbols` symbols of `bytes`, 5 bits each, most significant
 /// bit first. Panics when `bytes` holds fewer than `5 * symbols` bits.
 pub fn encode_bits(bytes: &[u8], symbols: usize) -> String {
-    assert!(bytes.len() * 8 >= symbols * 5, "not enough input bits");
-    let mut out = String::with_capacity(symbols);
-    for i in 0..symbols {
-        let bit = i * 5;
-        let (byte, shift) = (bit / 8, bit % 8);
-        let hi = u16::from(bytes.get(byte).copied().unwrap_or(0)) << 8;
-        let lo = bytes.get(byte + 1).copied().map_or(0, u16::from);
-        let value = ((hi | lo) >> (11 - shift)) & 0x1f;
-        out.push(char::from(ALPHABET.get(usize::from(value)).copied().unwrap_or(b'0')));
-    }
-    out
+    let mut buf = vec![0u8; symbols];
+    encode_bits_into(bytes, &mut buf);
+    // `encode_bits_into` writes only ASCII bytes from `ALPHABET`.
+    String::from_utf8(buf).unwrap_or_default()
 }
