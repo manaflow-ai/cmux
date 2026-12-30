@@ -1436,6 +1436,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var visibleFrameFitTopologyRetryBudget = 0
     var screenChangeReconcileRetryBudget = 0
     var isScreenChangeCaptureSuppressed = false
+    /// The lock/sleep episode during which window frames are not remembered.
+    var inactiveDisplayRecovery = InactiveDisplayRecovery()
+    var inactiveDisplayRecoveryInteractionMonitor: Any?
     var screenChangeCaptureSuppressionSignature: String?
     var screenChangeCaptureSuppressionSignatureGeneration: Int?
     var displayReconfigurationGeneration = 0
@@ -4509,7 +4512,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         )
     }
 
-    private nonisolated static func display(
+    nonisolated static func display(
         for snapshot: SessionDisplaySnapshot?,
         in displays: [SessionDisplayGeometry]
     ) -> SessionDisplayGeometry? {
@@ -4661,6 +4664,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             object: nil,
             queue: .main
         ) { [weak self] _ in
+            // Not deferred: a quick return to the session must find the episode open.
+            MainActor.assumeIsolated { self?.beginInactiveDisplayTransition() }
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if self.isTerminatingApp {
@@ -4683,49 +4688,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         )
         lifecycleSnapshotObservers.append(contentsOf: remotePowerObservers)
 
-        registerDisplayReconfigurationCallbackIfNeeded()
-        let displayReconfigurationObserver = NotificationCenter.default.addObserver(
-            forName: Self.displayReconfigurationNotification,
-            object: self,
-            queue: .main
-        ) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let isBeginning = note.userInfo?["isBeginning"] as? Bool ?? false
-                self.handleDisplayReconfiguration(isBeginning: isBeginning)
-            }
-        }
-        lifecycleSnapshotObservers.append(displayReconfigurationObserver)
-
-        let screenReconcileObserver = NotificationCenter.default.addObserver(
-            forName: Self.screenChangeReconcileNotification,
-            object: self,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.reconcileMainWindowFramesAfterScreenChange()
-            }
-        }
-        lifecycleSnapshotObservers.append(screenReconcileObserver)
-
-        let screenParamsObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-#if DEBUG
-                let names = NSScreen.screens.map(\.localizedName).joined(separator: ", ")
-                cmuxDebugLog(
-                    "monitorMemory.screenChange displays=\(NSScreen.screens.count) [\(names)]"
-                )
-#endif
-                self.handleScreenParametersDidChange()
-            }
-        }
-        lifecycleSnapshotObservers.append(screenParamsObserver)
+        lifecycleSnapshotObservers.append(contentsOf: makeMonitorMemoryLifecycleObservers())
     }
 
     private func disableSuddenTerminationIfNeeded() {
@@ -10896,6 +10859,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let controller = MainWindowController(window: window)
         controller.onFrameRestorationCheckpoint = { [weak self] restoredWindow in self?.fitRestoredMainWindowFramesIfNeeded(windows: [restoredWindow]) }
         controller.onGeometryChanged = { [weak self] changedWindow in self?.handleMainWindowGeometryChange(changedWindow) }
+        controller.onUserPlacement = { [weak self] in self?.finishInactiveDisplayRecoveryAfterUserPlacement() }
         controller.shouldRetireZoomIntentForProgrammaticResize = { [weak self] _ in
             guard let self else { return false }
             // Capture suppression remains armed until a later persistence write.

@@ -353,6 +353,14 @@ extension AppDelegate {
             logCaptureSkipped(window, reason: reason, guardName: "restore/teardown")
             return
         }
+        // 1b. Never capture while the session is locked or asleep, nor before
+        //     the windows macOS moved in the meantime are back (issue #1620).
+        //     A placement cmux applied itself is the user's intent either way.
+        expireInactiveDisplayRecoveryIfDue()
+        guard !inactiveDisplayRecovery.blocksFrameCapture || reason == "displayPlacement" else {
+            logCaptureSkipped(window, reason: reason, guardName: "sessionInactive")
+            return
+        }
         // 2. Fullscreen windows have no meaningful per-config frame to remember.
         guard !window.styleMask.contains(.fullScreen) else {
             logCaptureSkipped(window, reason: reason, guardName: "fullscreen")
