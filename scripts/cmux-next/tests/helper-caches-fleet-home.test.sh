@@ -63,3 +63,19 @@ fail() { echo "FAIL helper-caches-fleet-home: $*" >&2; exit 1; }
 )
 
 echo "PASS helper-caches-fleet-home"
+
+# 5. Fleet step with only CMUX_CI_CACHE_DIR set (ci-step worker convention) gets the same host cache & Cargo targets.
+(
+  unset CI_SHARED_CACHE_DIR CMUX_HOST_HELPER_CACHE_ROOT CMUX_NEXT_OPTCHAT_CHIEF_CACHE     CMUX_NEXT_MOBILE_HOST_CACHE CMUX_NEXT_SCREEN_HELPER_CACHE CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR     CMUX_NEXT_MOBILE_HOST_TARGET_DIR CMUX_NEXT_SCREEN_HELPER_TARGET_DIR CMUX_NEXT_ACPMUX_TARGET_DIR     CMUX_TUI_CLIENT_TARGET_DIR
+  export CMUX_HELPER_CACHE_UNAME_S=Darwin
+  export HOME="$tmp/ephemeral-cmux-ci"
+  export CMUX_HELPER_CACHE_ACCOUNT_HOME="$tmp/nonexistent-account"
+  export CMUX_CI_CACHE_DIR="$tmp/fleet-cmux-ci/"
+  mkdir -p "$HOME" "$tmp/fleet-cmux-ci"
+  # shellcheck source=scripts/lib/helper-caches.sh
+  source "$lib"
+  cmux_export_shared_helper_caches
+  [[ "$CMUX_NEXT_OPTCHAT_CHIEF_CACHE" == "$tmp/fleet-cmux-ci/host-helper-caches/optchat-chief" ]] || fail "cmux-ci chief cache: $CMUX_NEXT_OPTCHAT_CHIEF_CACHE"
+  [[ "$CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR" == "$tmp/fleet-cmux-ci/helper-cargo-targets/optchat-chief" ]] || fail "cmux-ci chief target: $CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR"
+  [[ "$CMUX_TUI_CLIENT_TARGET_DIR" == "$tmp/fleet-cmux-ci/cmux-tui-client-target" ]] || fail "cmux-ci tui target: $CMUX_TUI_CLIENT_TARGET_DIR"
+)

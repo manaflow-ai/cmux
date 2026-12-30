@@ -19,11 +19,12 @@ function typedAt(t: TypedAt | undefined): TypedAt | undefined {
 
 /** Handle one client socket message. Runtime-neutral: the Bun server and the edge object both call it. */
 export function handleLive(control: Control, sub: Subscriber, m: ToControl) {
+  const refusal = m.op === "prompt" && typeof m.submissionId === "string" ? { threadId: m.threadId, submissionId: m.submissionId } : {};
   // Every thread op is scoped to the principal's team, and a terminal to the socket that opened it.
   const mine = (threadId: string) => {
     const t = control.getThread(threadId);
     if (t && visibleTo(sub.principal, t.teamId)) return true;
-    sub.send({ op: "error", message: `no thread ${threadId}` });
+    sub.send({ op: "error", message: `no thread ${threadId}`, ...refusal });
     return false;
   };
   const myTerm = (termId: string) => control.termOwner(termId) === sub;
@@ -35,7 +36,9 @@ export function handleLive(control: Control, sub: Subscriber, m: ToControl) {
       return control.unsubscribe(m.threadId, sub);
     case "prompt":
       if (!mine(m.threadId)) return;
-      return void control.prompt(m.threadId, m.text, { content: m.content, steer: m.steer }).catch((e) => sub.send({ op: "error", message: e.message }));
+      return void control.prompt(m.threadId, m.text, {
+        content: m.content, steer: m.steer, submissionId: m.submissionId, echoSubmissionId: true,
+      }).catch((e) => sub.send({ op: "error", message: e.message, ...refusal }));
     case "cancel":
       if (!mine(m.threadId)) return;
       return control.cancel(m.threadId);

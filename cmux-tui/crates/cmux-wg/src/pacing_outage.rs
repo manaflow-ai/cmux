@@ -86,7 +86,7 @@ pub(super) struct Resends {
 
 impl Resends {
     pub(super) fn count(&mut self, now: Instant) {
-        self.pending += 1;
+        self.pending = self.pending.saturating_add(1);
         self.since.get_or_insert(now);
     }
 
@@ -95,11 +95,11 @@ impl Resends {
     /// the rest are taken back ([`Resends::take_spurious`]).
     pub(super) fn spurious(&mut self, count: u64) {
         let waiting = self.pending.min(count);
-        self.pending -= waiting;
+        self.pending = self.pending.saturating_sub(waiting);
         if self.pending == 0 {
             self.since = None;
         }
-        self.disproved += count - waiting;
+        self.disproved = self.disproved.saturating_add(count.saturating_sub(waiting));
     }
 
     /// Resends handed to Auto as loss that were not, since the last call.
@@ -188,7 +188,7 @@ impl Connection {
     pub(super) fn note_resent(&mut self, end: u32, now: Instant) {
         self.resent_mark = Some(match self.resent_mark {
             Some((mark, since, count)) => {
-                (if after(end, mark) { end } else { mark }, since, count + 1)
+                (if after(end, mark) { end } else { mark }, since, count.saturating_add(1))
             }
             None => (end, now, 1),
         });
@@ -214,6 +214,6 @@ impl Connection {
     /// About one timeout of the stack's: its timer runs on the smoothed round trip, of which
     /// the pacer has its own sample.
     pub(super) fn timeout(&self) -> Duration {
-        self.srtt.map_or(RECOVERY_TAIL, |srtt| (srtt * 2).max(RECOVERY_TAIL))
+        self.srtt.map_or(RECOVERY_TAIL, |srtt| srtt.saturating_mul(2).max(RECOVERY_TAIL))
     }
 }

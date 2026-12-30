@@ -10,6 +10,9 @@ description = "Shared agent list records and their bounds"
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 serde = { workspace = true, features = ["rc"] }
 serde_json = { workspace = true, features = ["raw_value"] }

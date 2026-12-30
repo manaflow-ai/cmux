@@ -9,6 +9,7 @@ pub mod bulk;
 pub mod cc;
 pub mod clock;
 pub mod fec;
+mod fec_simd;
 pub mod flow;
 pub mod input;
 pub mod ledger;
@@ -16,6 +17,7 @@ pub mod link;
 pub mod loss;
 #[cfg(feature = "app")]
 pub mod mac_screen;
+mod num;
 pub mod pacer;
 pub mod packetize;
 pub mod policy;
@@ -26,6 +28,7 @@ pub mod rd_devices;
 #[cfg(feature = "app")]
 pub mod rd_hub;
 pub mod reassembly;
+mod reassembly_store;
 pub mod resolution;
 pub mod screen_kit;
 pub mod scroll_phase;

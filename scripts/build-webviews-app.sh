@@ -100,7 +100,7 @@ fi
 # web-bundle-matrix.sh, and warm rebuilds on the same host (matching build-web-bundles.sh). An
 # explicit caller setting (including empty string to opt out) is preserved.
 if [ "${CMUX_VITE_TRANSFORM_CACHE+set}" != set ]; then
-  export CMUX_VITE_TRANSFORM_CACHE="${CMUX_CI_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/cmux}/webviews-transform-cache"
+  export CMUX_VITE_TRANSFORM_CACHE="${CMUX_CI_CACHE_DIR:-${CI_SHARED_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/cmux}}/webviews-transform-cache"
 fi
 if [ "$MODE" = "--check" ]; then
   tmp_dir="$(mktemp -d)"

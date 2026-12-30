@@ -17,6 +17,9 @@ workspace = true
 default = ["sqlite"]
 sqlite = ["dep:rusqlite"]
 
+[lib]
+doctest = false
+
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
