@@ -8,6 +8,7 @@ Pass --split-tests to review common test declarations moving between changed fil
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import json
 import os
@@ -75,16 +76,22 @@ def manifest_owners(repo: Path, rev: str, paths: set[str]) -> dict[str, dict]:
     return owners
 
 
-def routes(repo: Path, rev: str) -> tuple[list[dict], set[str]]:
-    tier = json.loads(MOVE.git(repo, "show", f"{rev}:{TIER}"))["entries"]
+def _parse_routes(tier_bytes: bytes, linux_bytes: bytes) -> tuple[list[dict], set[str]]:
+    tier = json.loads(tier_bytes)["entries"]
     linux = set()
-    for line in MOVE.git(repo, "show", f"{rev}:{LINUX}").decode().splitlines():
+    for line in linux_bytes.decode().splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         package, targets, _ = line.split()
         if package == SWIFT.rstrip("/"):
             linux.update(targets.split(","))
     return tier, linux
+
+
+def routes(repo: Path, rev: str) -> tuple[list[dict], set[str]]:
+    specs = [f"{rev}:{TIER}", f"{rev}:{LINUX}"]
+    blobs = MOVE._read_git_blobs(repo, specs)
+    return _parse_routes(blobs[specs[0]], blobs[specs[1]])
 
 
 def explicit_routes(owner: dict | None, tier: list[dict], linux: set[str]) -> dict:
@@ -142,13 +149,14 @@ def declarations(path: str, text: str, mask) -> list[dict]:
 
 
 def declaration_report(repo: Path, base: str, head: str, pairs: list, old_tier: list,
-                       old_linux: set, new_tier: list, new_linux: set) -> dict:
+                       old_linux: set, new_tier: list, new_linux: set, *, changes_list=None) -> dict:
     """Review test declarations moving between changed files, not just renames."""
     spec = importlib.util.spec_from_file_location("relocation_test_mask", Path(__file__).with_name("check_short_timeouts.py"))
     scanner = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(scanner)
     changes = {}
-    for path, old_mode, new_mode, old_sha, new_sha, _ in MOVE.source_changes(repo, base, head):
+    it = changes_list if changes_list is not None else MOVE.source_changes(repo, base, head)
+    for path, old_mode, new_mode, old_sha, new_sha, _ in it:
         if in_scope(path):
             old = old_sha if old_mode in MOVE.REGULAR else None
             new = new_sha if new_mode in MOVE.REGULAR else None
@@ -187,8 +195,14 @@ def declaration_report(repo: Path, base: str, head: str, pairs: list, old_tier: 
                 status = "candidate_declaration_move"
         findings.append({"language": "rust" if suffix == ".rs" else "swift", "name": name,
                          "status": status, "before": before, "after": after})
-    for side, rev, tier, linux in (("before", base, old_tier, old_linux), ("after", head, new_tier, new_linux)):
-        owners = manifest_owners(repo, rev, {site["path"] for row in findings for site in row[side]})
+    before_paths = {site["path"] for row in findings for site in row["before"]}
+    after_paths = {site["path"] for row in findings for site in row["after"]}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_before = pool.submit(manifest_owners, repo, base, before_paths)
+        f_after = pool.submit(manifest_owners, repo, head, after_paths)
+        owners_by_side = {"before": f_before.result(), "after": f_after.result()}
+    for side, tier, linux in (("before", old_tier, old_linux), ("after", new_tier, new_linux)):
+        owners = owners_by_side[side]
         for row in findings:
             for site in row[side]:
                 site["owner"] = owners.get(site["path"])
@@ -198,8 +212,17 @@ def declaration_report(repo: Path, base: str, head: str, pairs: list, old_tier: 
 
 
 def audit(repo: Path, base_ref: str, head_ref: str, *, split_tests: bool = False) -> dict:
-    base, head = MOVE.revision(repo, base_ref), MOVE.revision(repo, head_ref)
-    deleted, added = MOVE.changed_blobs(repo, base, head)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_base = pool.submit(MOVE.revision, repo, base_ref)
+        f_head = pool.submit(MOVE.revision, repo, head_ref)
+        base, head = f_base.result(), f_head.result()
+    route_specs = [f"{base}:{TIER}", f"{base}:{LINUX}", f"{head}:{TIER}", f"{head}:{LINUX}"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_changes = pool.submit(lambda: list(MOVE.source_changes(repo, base, head)))
+        f_routes = pool.submit(MOVE._read_git_blobs, repo, route_specs)
+        changes_list = f_changes.result()
+        route_blobs = f_routes.result()
+    deleted, added = MOVE.changed_blobs(repo, base, head, changes_list=changes_list)
     pairs = [(identity[0], old[0], added[identity][0]) for identity, old in sorted(deleted.items())
              if len(old) == 1 and len(added.get(identity, [])) == 1
              and in_scope(old[0]) and in_scope(added[identity][0])]
@@ -207,11 +230,15 @@ def audit(repo: Path, base_ref: str, head_ref: str, *, split_tests: bool = False
                  for identity, old in sorted(deleted.items()) if identity in added
                  and (len(old) != 1 or len(added[identity]) != 1)
                  and any(in_scope(path) for path in old + added[identity])]
-    old_owners = manifest_owners(repo, base, {old for _, old, _ in pairs})
-    new_owners = manifest_owners(repo, head, {new for _, _, new in pairs})
-    blobs = MOVE.read_source_blobs(repo, {sha for sha, _, _ in pairs})
-    old_tier, old_linux = routes(repo, base)
-    new_tier, new_linux = routes(repo, head)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_old_owners = pool.submit(manifest_owners, repo, base, {old for _, old, _ in pairs})
+        f_new_owners = pool.submit(manifest_owners, repo, head, {new for _, _, new in pairs})
+        f_blobs = pool.submit(MOVE.read_source_blobs, repo, {sha for sha, _, _ in pairs})
+        old_owners = f_old_owners.result()
+        new_owners = f_new_owners.result()
+        blobs = f_blobs.result()
+    old_tier, old_linux = _parse_routes(route_blobs[f"{base}:{TIER}"], route_blobs[f"{base}:{LINUX}"])
+    new_tier, new_linux = _parse_routes(route_blobs[f"{head}:{TIER}"], route_blobs[f"{head}:{LINUX}"])
     findings = []
     for sha, old, new in pairs:
         was, now = old_owners.get(old), new_owners.get(new)
@@ -232,7 +259,9 @@ def audit(repo: Path, base_ref: str, head_ref: str, *, split_tests: bool = False
             "scope": "unique byte-identical moves; Cargo manifest or committed Swift graph ownership; explicit named filters only, not executed test coverage",
             "verify": ["cargo test -p <destination crate>", "python3 scripts/ci/swift_test_coverage.py"]}
     if split_tests:
-        report["declaration_sites"] = declaration_report(repo, base, head, pairs, old_tier, old_linux, new_tier, new_linux)
+        report["declaration_sites"] = declaration_report(
+            repo, base, head, pairs, old_tier, old_linux, new_tier, new_linux, changes_list=changes_list
+        )
     return report
 
 

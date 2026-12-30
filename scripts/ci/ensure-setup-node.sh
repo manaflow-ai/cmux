@@ -50,20 +50,32 @@ if [ ! -f "$tool.complete" ] || [ "$(version_of "$tool")" != "v$want" ]; then
     curl -fsSL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 600 \
       --speed-limit 1024 --speed-time 60 -o "$2" "$1"
   }
-  get "$base/$name.tar.gz" "$tmp/$name.tar.gz"
-  get "$base/SHASUMS256.txt" "$tmp/SHASUMS256.txt"
-  expected="$(awk -v f="$name.tar.gz" '$2 == f { print $1 }' "$tmp/SHASUMS256.txt")"
-  if command -v sha256sum >/dev/null 2>&1; then actual="$(sha256sum "$tmp/$name.tar.gz" | awk '{ print $1 }')"
-  else actual="$(shasum -a 256 "$tmp/$name.tar.gz" | awk '{ print $1 }')"; fi
-  if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
-    echo "::error::ensure-setup-node: $name.tar.gz does not match SHASUMS256.txt (${expected:-no entry} vs $actual)"
-    exit 1
+  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  node_prism="$script_dir/node_prism_cache.py"
+  from_prism=0
+  actual=""
+  if [ -f "$node_prism" ] && command -v python3 >/dev/null 2>&1       && python3 -I "$node_prism" restore --version "$want" --os "$os" --arch "$arch" --dest "$tmp/$name.tar.gz" >/dev/null 2>&1       && [ -f "$tmp/$name.tar.gz" ]; then
+    from_prism=1
+    echo "node v$want tarball from prism-cas"
+  else
+    get "$base/$name.tar.gz" "$tmp/$name.tar.gz"
+    get "$base/SHASUMS256.txt" "$tmp/SHASUMS256.txt"
+    expected="$(awk -v f="$name.tar.gz" '$2 == f { print $1 }' "$tmp/SHASUMS256.txt")"
+    if command -v sha256sum >/dev/null 2>&1; then actual="$(sha256sum "$tmp/$name.tar.gz" | awk '{ print $1 }')"
+    else actual="$(shasum -a 256 "$tmp/$name.tar.gz" | awk '{ print $1 }')"; fi
+    if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
+      echo "::error::ensure-setup-node: $name.tar.gz does not match SHASUMS256.txt (${expected:-no entry} vs $actual)"
+      exit 1
+    fi
   fi
   tar -xzf "$tmp/$name.tar.gz" -C "$stage"
   got="$(version_of "$stage/$name")"
   if [ "$got" != "v$want" ]; then
     echo "::error::ensure-setup-node: the downloaded node reports '${got:-nothing}', not v$want"
     exit 1
+  fi
+  if [ "$from_prism" = 0 ] && [ -f "$node_prism" ] && command -v python3 >/dev/null 2>&1; then
+    python3 -I "$node_prism" store --version "$want" --os "$os" --arch "$arch" --src "$tmp/$name.tar.gz" --sha256 "$actual" >/dev/null 2>&1 || true
   fi
   # Check-and-replace runs under a lock: unlocked, a job could move aside an entry another job had just
   # renamed in and was about to run. A holder takes milliseconds; a killed one's lock is taken after a minute.

@@ -25,6 +25,7 @@ It exits 0 on every path. Any error becomes a warning: the check fails open.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import fnmatch
 import json
 import os
@@ -90,10 +91,12 @@ def line_of(text: str, needle: str) -> int:
     return 1
 
 
-def settings(ref: str) -> dict[str, Value]:
+def _parse_settings(blobs: dict[str, str], paths: list[str]) -> dict[str, Value]:
     found: dict[str, Value] = {}
-    paths = [p for p in files_at(ref, SETTINGS_SOURCE) if p.endswith(".json")]
-    for path, text in show_many(ref, paths).items():
+    for path in paths:
+        text = blobs.get(path)
+        if text is None:
+            continue
         try:
             data = json.loads(text)
         except json.JSONDecodeError:
@@ -111,8 +114,7 @@ def settings(ref: str) -> dict[str, Value]:
     return found
 
 
-def shortcuts(ref: str) -> dict[str, Value]:
-    text = show(ref, guard.ACTION_SURFACES)
+def _parse_shortcuts(text: str | None) -> dict[str, Value]:
     if text is None:
         return {}
     found: dict[str, Value] = {}
@@ -123,9 +125,12 @@ def shortcuts(ref: str) -> dict[str, Value]:
     return found
 
 
-def swift(ref: str, paths: list[str]) -> dict[str, Value]:
+def _parse_swift(blobs: dict[str, str], paths: list[str]) -> dict[str, Value]:
     found: dict[str, Value] = {}
-    for path, text in show_many(ref, paths).items():
+    for path in paths:
+        text = blobs.get(path)
+        if text is None:
+            continue
         for key, value in guard.tunables(text):
             found[f"tunable.{key}"] = Value(value, path, line_of(text, f'"{key}"'))
         for number, line in enumerate(text.splitlines(), 1):
@@ -135,8 +140,35 @@ def swift(ref: str, paths: list[str]) -> dict[str, Value]:
     return found
 
 
+def settings(ref: str) -> dict[str, Value]:
+    paths = [p for p in files_at(ref, SETTINGS_SOURCE) if p.endswith(".json")]
+    return _parse_settings(show_many(ref, paths), paths)
+
+
+def shortcuts(ref: str) -> dict[str, Value]:
+    return _parse_shortcuts(show(ref, guard.ACTION_SURFACES))
+
+
+def swift(ref: str, paths: list[str]) -> dict[str, Value]:
+    return _parse_swift(show_many(ref, paths), paths)
+
+
+def _defaults_from_paths(ref: str, setting_paths: list[str], swift_paths: list[str],
+                         extra_paths: list[str] | None = None) -> tuple[dict[str, Value], dict[str, str]]:
+    want = list(dict.fromkeys([*setting_paths, guard.ACTION_SURFACES, *swift_paths, *(extra_paths or [])]))
+    blobs = show_many(ref, want)
+    merged = {
+        **_parse_settings(blobs, setting_paths),
+        **_parse_shortcuts(blobs.get(guard.ACTION_SURFACES)),
+        **_parse_swift(blobs, swift_paths),
+    }
+    return merged, blobs
+
+
 def defaults(ref: str, swift_paths: list[str]) -> dict[str, Value]:
-    return {**settings(ref), **shortcuts(ref), **swift(ref, swift_paths)}
+    setting_paths = [p for p in files_at(ref, SETTINGS_SOURCE) if p.endswith(".json")]
+    merged, _ = _defaults_from_paths(ref, setting_paths, swift_paths)
+    return merged
 
 
 @dataclass(frozen=True)
@@ -197,10 +229,21 @@ def summary(found: list[Flag]) -> str:
 
 
 def run(base: str, head: str) -> list[Flag]:
-    changed = [p for p in git("diff", "--name-only", "--no-renames", base, head).splitlines()
-               if p.startswith(SWIFT_SOURCES + "/") and p.endswith(".swift")]
-    watch = show(head, WATCH) or (ROOT / WATCH).read_text()
-    return flags(defaults(base, changed), defaults(head, changed), rules(watch))
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_diff = pool.submit(git, "diff", "--name-only", "--no-renames", base, head)
+        f_base_files = pool.submit(files_at, base, SETTINGS_SOURCE)
+        f_head_files = pool.submit(files_at, head, SETTINGS_SOURCE)
+        changed = [p for p in f_diff.result().splitlines()
+                   if p.startswith(SWIFT_SOURCES + "/") and p.endswith(".swift")]
+        base_settings = [p for p in f_base_files.result() if p.endswith(".json")]
+        head_settings = [p for p in f_head_files.result() if p.endswith(".json")]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_base = pool.submit(_defaults_from_paths, base, base_settings, changed)
+        f_head = pool.submit(_defaults_from_paths, head, head_settings, changed, [WATCH])
+        old_defaults, _ = f_base.result()
+        new_defaults, head_blobs = f_head.result()
+    watch = head_blobs.get(WATCH) or (ROOT / WATCH).read_text()
+    return flags(old_defaults, new_defaults, rules(watch))
 
 
 def main(argv: list[str]) -> int:
