@@ -30,8 +30,13 @@ const agent = (name: string, task: string, fields: Partial<Subagent> = {}): Suba
   ...fields,
 });
 
-/// Leo's row: a failed run acpmux can retry, its reason long enough to reach the time.
-const LEO = agent("Auth daemon", "Laptop daemon auth handoff", { retryable: true, error: API_ERROR });
+/// Leo's row: a failed run acpmux can retry, its words long enough to reach the time at every width
+/// the gallery draws (the line shows a short reason, SubagentDoneLine `shortReason`, so its task is long).
+const LEO = agent(
+  "Auth daemon",
+  "Laptop daemon auth handoff across every paired machine, with the keychain migration and its rollback plan",
+  { retryable: true, error: API_ERROR },
+);
 const LINES = [
   LEO,
   agent("Folder sync", "Speed up Cloud folder sync", { retryable: true, error: "503: no accounts available" }),
