@@ -28,6 +28,7 @@ import re
 import subprocess
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 _SCRIPT_DIR = str(Path(__file__).resolve().parent)
@@ -311,20 +312,65 @@ def scan(root: Path) -> list[dict]:
     return caps
 
 
+def _read_base_blobs(root: Path, base: str, rels: list[str]) -> dict[str, str | None]:
+    """Read `{base}:{rel}` blobs for all unique `rels` in one `git cat-file --batch` fork."""
+    unique = list(dict.fromkeys(rels))
+    if not unique:
+        return {}
+    batch = [rel for rel in unique if "\n" not in rel and "\r" not in rel]
+    out: dict[str, str | None] = {}
+    if batch:
+        payload = "".join(f"{base}:{rel}\n" for rel in batch).encode("utf-8")
+        proc = subprocess.run(["git", "-C", str(root), "cat-file", "--batch"], input=payload, capture_output=True)
+        if proc.returncode == 0:
+            buf = proc.stdout
+            pos = 0
+            n = len(buf)
+            for rel in batch:
+                if pos >= n:
+                    out[rel] = None
+                    continue
+                nl = buf.find(b"\n", pos)
+                if nl < 0:
+                    out[rel] = None
+                    pos = n
+                    continue
+                parts = buf[pos:nl].split(b" ")
+                pos = nl + 1
+                if len(parts) == 3 and parts[1] in (b"blob", b"tree", b"commit", b"tag") and parts[2].isdigit():
+                    size = int(parts[2])
+                    out[rel] = buf[pos : pos + size].decode("utf-8", errors="replace")
+                    pos += size + 1
+                else:
+                    out[rel] = None
+    for rel in unique:
+        if rel not in out:
+            old = subprocess.run(["git", "-C", str(root), "show", f"{base}:{rel}"], capture_output=True, text=True)
+            out[rel] = old.stdout if old.returncode == 0 else None
+    return out
+
+
 def new_since(root: Path, base: str, caps: list[dict]) -> list[dict]:
     """The caps not in `base`'s copy of their file: what a branch adds (a review reads these)."""
+    if not caps:
+        return []
     run = lambda *a: subprocess.run(["git", "-C", str(root), *a], capture_output=True, text=True)
-    changed = set(run("diff", "--name-only", f"{base}...HEAD").stdout.split())
-    changed |= set(run("diff", "--name-only").stdout.split())
-    out = []
-    for cap in caps:
-        if cap["file"] not in changed:
-            continue
-        old = run("show", f"{base}:{cap['file']}")
-        before = {c["name"] for c in caps_in(Path(cap["file"]), old.stdout)} if old.returncode == 0 else set()
-        if cap["name"] not in before:
-            out.append(cap)
-    return out
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_branch = pool.submit(run, "diff", "--name-only", f"{base}...HEAD")
+        f_dirty = pool.submit(run, "diff", "--name-only")
+        changed = set(f_branch.result().stdout.split()) | set(f_dirty.result().stdout.split())
+    candidate_files = list(dict.fromkeys(cap["file"] for cap in caps if cap["file"] in changed))
+    if not candidate_files:
+        return []
+    base_texts = _read_base_blobs(root, base, candidate_files)
+    before_by_file: dict[str, set[str]] = {}
+    for rel in candidate_files:
+        text = base_texts.get(rel)
+        before_by_file[rel] = {c["name"] for c in caps_in(Path(rel), text)} if text is not None else set()
+    return [
+        cap for cap in caps
+        if cap["file"] in changed and cap["name"] not in before_by_file.get(cap["file"], ())
+    ]
 
 
 def self_test() -> int:

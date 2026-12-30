@@ -27,6 +27,7 @@ import json
 import re
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 import tomllib
 
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -46,6 +47,45 @@ def git(repo: str, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
 
 
+_ORIG_GIT = git
+
+
+def _batch_objects(repo: str, specs: list[str]) -> dict[str, tuple[str | None, bytes | None]]:
+    """Resolve many git object specs in one `git cat-file --batch` fork -> {spec: (type, bytes) or (None, None)}."""
+    unique = [s for s in dict.fromkeys(specs) if s and "\n" not in s and "\r" not in s]
+    if not unique or git is not _ORIG_GIT:
+        return {}
+    proc = subprocess.run(
+        ["git", "-C", repo, "cat-file", "--batch"],
+        input="".join(f"{s}\n" for s in unique).encode("utf-8"),
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        return {}
+    buf = proc.stdout
+    pos = 0
+    n = len(buf)
+    out: dict[str, tuple[str | None, bytes | None]] = {}
+    for spec in unique:
+        if pos >= n:
+            out[spec] = (None, None)
+            continue
+        nl = buf.find(b"\n", pos)
+        if nl < 0:
+            out[spec] = (None, None)
+            pos = n
+            continue
+        parts = buf[pos:nl].split(b" ")
+        pos = nl + 1
+        if len(parts) == 3 and parts[1] in (b"blob", b"tree", b"commit", b"tag") and parts[2].isdigit():
+            size = int(parts[2])
+            out[spec] = (parts[1].decode("ascii"), buf[pos : pos + size])
+            pos += size + 1
+        else:
+            out[spec] = (None, None)
+    return out
+
+
 def known(repo: str, rev: str) -> bool:
     return bool(SHA.fullmatch(rev or "")) and git(repo, "cat-file", "-e", f"{rev}^{{commit}}").returncode == 0
 
@@ -54,11 +94,15 @@ def ancestor(repo: str, older: str, newer: str) -> bool:
     return git(repo, "merge-base", "--is-ancestor", older, newer).returncode == 0
 
 
+def _parse_migrations(text: str) -> str:
+    return json.dumps(tomllib.loads(text).get("migrations", []), sort_keys=True)
+
+
 def migrations(repo: str, rev: str) -> str | None:
     shown = git(repo, "show", f"{rev}:{WRANGLER}")
     if shown.returncode != 0:
         return None
-    return json.dumps(tomllib.loads(shown.stdout).get("migrations", []), sort_keys=True)
+    return _parse_migrations(shown.stdout)
 
 
 def has_version_route(repo: str, rev: str) -> bool:
@@ -96,17 +140,63 @@ def plan(args: argparse.Namespace) -> dict[str, str]:
     served = {"staging": args.served_staging, "production": args.served_production}
     out = {"mode": "deploy", "sha": tip, "version": "", "journeys": "true", "migrations_changed": "false"}
     rollback = args.event == "workflow_dispatch" and args.action == "rollback"
+    # Pre-resolve all candidate commit/blob checks in one `git cat-file --batch` fork.
+    batch_specs: list[str] = []
+    if rollback and SHA.fullmatch(args.rollback_to):
+        batch_specs.extend((f"{args.rollback_to}^{{commit}}", f"{args.rollback_to}:{WRANGLER}", f"{args.rollback_to}:{ROUTING}"))
+    elif not rollback:
+        batch_specs.append(f"{tip}:{WRANGLER}")
+    for rev in served.values():
+        if SHA.fullmatch(rev or ""):
+            batch_specs.extend((f"{rev}^{{commit}}", f"{rev}:{WRANGLER}"))
+    objects = _batch_objects(repo, batch_specs)
+    known_cache: dict[str, bool] = {}
+    mig_cache: dict[str, str | None] = {}
+
+    def is_known(rev: str) -> bool:
+        if rev in known_cache:
+            return known_cache[rev]
+        if not SHA.fullmatch(rev or ""):
+            known_cache[rev] = False
+            return False
+        spec = f"{rev}^{{commit}}"
+        if spec in objects:
+            ans = objects[spec][0] == "commit"
+        else:
+            ans = known(repo, rev)
+        known_cache[rev] = ans
+        return ans
+
+    def get_migrations(rev: str) -> str | None:
+        if rev in mig_cache:
+            return mig_cache[rev]
+        spec = f"{rev}:{WRANGLER}"
+        if spec in objects:
+            kind, raw = objects[spec]
+            ans = _parse_migrations(raw.decode("utf-8")) if kind == "blob" and raw is not None else None
+        else:
+            ans = migrations(repo, rev)
+        mig_cache[rev] = ans
+        return ans
+
+    def get_has_version_route(rev: str) -> bool:
+        spec = f"{rev}:{ROUTING}"
+        if spec in objects:
+            kind, raw = objects[spec]
+            return kind == "blob" and raw is not None and VERSION_ROUTE in raw.decode("utf-8", errors="replace")
+        return has_version_route(repo, rev)
+
     if rollback:
         out["journeys"] = "false"
         if SHA.fullmatch(args.rollback_to):
             sha = args.rollback_to
-            if not known(repo, sha):
+            if not is_known(sha):
                 raise Refused(f"commit {sha} is not in this repository")
             if not ancestor(repo, sha, tip):
                 raise Refused(f"commit {sha} is not on feat-cmux-next")
-            if migrations(repo, sha) is None:
+            if get_migrations(sha) is None:
                 raise Refused(f"commit {sha} has no relay")
-            if not has_version_route(repo, sha):
+            if not get_has_version_route(sha):
                 raise Refused(
                     f"the relay at {sha} predates GET /version, so its deploy cannot be verified; roll back to the "
                     "Worker version that served it instead: rollback_to=<version id> (a deploy run's summary, or "
@@ -125,26 +215,43 @@ def plan(args: argparse.Namespace) -> dict[str, str]:
         raise Refused("a deploy reaches production only through staging (target both); roll back with action=rollback")
 
     if out["mode"] == "deploy":
-        for env in targets:
-            # Unknown here only requires the approval (below); the deploy job's guard enforces it.
-            check_order(repo, env, served[env], out["sha"], bootstrap_approved=True)
-        unchanged = all(
-            known(repo, served[env])
-            and git(repo, "diff", "--quiet", served[env], out["sha"], "--", *SOURCE).returncode == 0
-            for env in ("staging", "production")
-        )
-        if args.event == "push" and unchanged:
-            print("both relays already serve this relay source; nothing to deploy", file=sys.stderr)
-            out.update(mode="skip", journeys="false")
-            targets = ()
+        known_targets = [env for env in targets if is_known(served[env])]
+        if len(known_targets) > 1:
+            with ThreadPoolExecutor(max_workers=len(known_targets)) as pool:
+                anc_futs = {env: pool.submit(ancestor, repo, served[env], out["sha"]) for env in known_targets}
+                for env in known_targets:
+                    if not anc_futs[env].result():
+                        raise Refused(
+                            f"{env} serves {served[env]}, which {out['sha']} does not descend from: an older or unrelated source "
+                            "is refused (a re-run of an old push?); go back only with action=rollback"
+                        )
+        else:
+            for env in known_targets:
+                if not ancestor(repo, served[env], out["sha"]):
+                    raise Refused(
+                        f"{env} serves {served[env]}, which {out['sha']} does not descend from: an older or unrelated source "
+                        "is refused (a re-run of an old push?); go back only with action=rollback"
+                    )
+        if args.event == "push" and all(is_known(served[env]) for env in ("staging", "production")):
+            unique_revs = list(dict.fromkeys((served["staging"], served["production"])))
+            if len(unique_revs) > 1:
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    diff_futs = [pool.submit(git, repo, "diff", "--quiet", rev, out["sha"], "--", *SOURCE) for rev in unique_revs]
+                    unchanged = all(f.result().returncode == 0 for f in diff_futs)
+            else:
+                unchanged = git(repo, "diff", "--quiet", unique_revs[0], out["sha"], "--", *SOURCE).returncode == 0
+            if unchanged:
+                print("both relays already serve this relay source; nothing to deploy", file=sys.stderr)
+                out.update(mode="skip", journeys="false")
+                targets = ()
 
     if out["mode"] in ("deploy", "sha") and targets:
-        want = migrations(repo, out["sha"])
+        want = get_migrations(out["sha"])
         for env in targets:
-            if not known(repo, served[env]):
+            if not is_known(served[env]):
                 print(f"relay migrations: {env} reports no known commit; approval required", file=sys.stderr)
                 out["migrations_changed"] = "true"
-            elif migrations(repo, served[env]) != want:
+            elif get_migrations(served[env]) != want:
                 print(f"relay migrations: differ from {env}'s {served[env]}; approval required", file=sys.stderr)
                 out["migrations_changed"] = "true"
 
