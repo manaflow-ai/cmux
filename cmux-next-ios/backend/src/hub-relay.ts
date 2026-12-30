@@ -38,6 +38,7 @@ export type HubSocketRole = HubRole | "viewer"
 interface HubAttachment {
   readonly device: string
   readonly role: HubSocketRole
+  readonly epoch: number
   /** The room's session id (a UUID), from the Worker. */
   readonly session: string
 }
@@ -60,6 +61,15 @@ export class HubRelay extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(APP_PING, APP_PONG))
+    // Hibernated sockets from an older Worker have no room registration in TeamHub. On their
+    // first wake after this upgrade, close them before a source frame can reach an old viewer.
+    ctx.blockConcurrencyWhile(async () => {
+      if (await ctx.storage.get("revocation_schema") === 1) return
+      for (const ws of ctx.getWebSockets()) {
+        try { ws.close(1012, "reconnect") } catch {}
+      }
+      await ctx.storage.put("revocation_schema", 1)
+    })
   }
 
   override async fetch(req: Request): Promise<Response> {
@@ -67,7 +77,13 @@ export class HubRelay extends DurableObject<Env> {
     const device = req.headers.get("x-cmux-hub-device") ?? ""
     const role = (req.headers.get("x-cmux-hub-role") ?? "") as HubSocketRole
     const session = req.headers.get("x-cmux-hub-session") ?? ""
-    if (!device || !session || !["mac", "vm", "viewer"].includes(role)) return new Response("bad hub join", { status: 400 })
+    const epoch = Number(req.headers.get("x-cmux-hub-epoch"))
+    if (!device || !session || !["mac", "vm", "viewer"].includes(role) || !Number.isSafeInteger(epoch) || epoch < 1)
+      return new Response("bad hub join", { status: 400 })
+    const closed = await this.ctx.storage.get<number>("closed") ?? 0
+    const revoked = await this.ctx.storage.get<number>(`revoked:${device}`) ?? 0
+    if (epoch <= closed || epoch <= revoked)
+      return new Response("hub access revoked", { status: 403 })
     // One socket per source role and per viewer device: a newer join (a redial, a roam) replaces the older.
     const tag = tagOf(role, device)
     for (const old of this.ctx.getWebSockets(tag)) {
@@ -78,7 +94,7 @@ export class HubRelay extends DurableObject<Env> {
     const pair = new WebSocketPair()
     const [client, server] = [pair[0], pair[1]]
     this.ctx.acceptWebSocket(server, [tag, role === "viewer" ? "viewer" : "source", `device:${device}`])
-    const att: HubAttachment = { device, role, session }
+    const att: HubAttachment = { device, role, session, epoch }
     server.serializeAttachment(att)
     this.attachments.set(server, att)
     server.send(JSON.stringify({ type: "joined", hub: HUB_VERSION, sources: { mac: this.source("mac") !== undefined, vm: this.source("vm") !== undefined } }))
@@ -86,6 +102,25 @@ export class HubRelay extends DurableObject<Env> {
     const headers = new Headers()
     if (req.headers.get("x-cmux-hub-subprotocol")) headers.set("sec-websocket-protocol", HUB_SUBPROTOCOL)
     return new Response(null, { status: 101, webSocket: client, headers })
+  }
+
+  /** Close the removed registration while allowing a later registration of the same device id. */
+  async closeDevice(device: string, cutoff: number, code: number, reason: string): Promise<void> {
+    const key = `revoked:${device}`
+    await this.ctx.storage.put(key, Math.max(cutoff, await this.ctx.storage.get<number>(key) ?? 0))
+    for (const ws of this.ctx.getWebSockets(`device:${device}`)) {
+      if ((this.attachment(ws)?.epoch ?? 0) > cutoff) continue
+      try { ws.close(code, reason) } catch {}
+    }
+  }
+
+  /** Account deletion closes every participant in this room and rejects late joins. */
+  async closeAll(cutoff: number, code: number, reason: string): Promise<void> {
+    await this.ctx.storage.put("closed", Math.max(cutoff, await this.ctx.storage.get<number>("closed") ?? 0))
+    for (const ws of this.ctx.getWebSockets()) {
+      if ((this.attachment(ws)?.epoch ?? 0) > cutoff) continue
+      try { ws.close(code, reason) } catch {}
+    }
   }
 
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
