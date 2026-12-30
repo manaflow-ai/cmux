@@ -50,7 +50,14 @@ export function createCloudPlanSubscribe({
   /// Each read's turn: an answer to an older read than the latest, or one after a reset, changes nothing.
   let turn = 0;
   const notifyListeners = () => {
-    if (listeners.size === 0) return;
+    const size = listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      for (const listener of listeners) {
+        listener();
+        return;
+      }
+    }
     if (listenersSnapshot === null) {
       listenersSnapshot = Array.from(listeners);
     }
@@ -84,8 +91,7 @@ export function createCloudPlanSubscribe({
       listeners.add(listener);
       listenersSnapshot = null;
       return () => {
-        listeners.delete(listener);
-        listenersSnapshot = null;
+        if (listeners.delete(listener)) listenersSnapshot = null;
       };
     },
     /// Subscribe to `plan`; `ready` says whether a plan read later admits the held start.

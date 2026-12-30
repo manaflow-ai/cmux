@@ -719,7 +719,7 @@ test("compaction merges deltas of one message only, and replaces superseded stat
     { t: "text", text: "c" },
     { t: "tool_output", id: "b1", data: "xy" },
     { t: "usage", usage: { used: 2, size: 9 } },
-    { t: "queue", items: [] },
+    { t: "queue", items: [], leftIds: ["p"] },
     { t: "plan", entries: [{ content: "x", status: "completed" }] },
     { t: "tool", id: "e1", title: "Edit a", status: "done", output: "ok" },
   ]);

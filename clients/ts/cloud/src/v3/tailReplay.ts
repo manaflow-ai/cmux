@@ -7,6 +7,11 @@
  */
 
 import {
+  CaptivePortalError,
+  readJsonResponseOrThrowCaptivePortal,
+  type CaptivePortalInfo
+} from "./captivePortal.ts"
+import {
   assertNonNegativeSafeInt,
   assertValidV3Id,
   buildV3Headers,
@@ -22,6 +27,11 @@ import {
   type HomeTailFrame,
   type HomeTailPage
 } from "./types.ts"
+
+export interface TailReplayClientOptions {
+  /** Called when a `/tail` response is intercepted by a captive portal or corporate proxy wall. */
+  readonly onCaptivePortal?: (info: CaptivePortalInfo) => void
+}
 
 export interface TailFetchOptions {
   readonly limit?: number
@@ -136,7 +146,10 @@ export class TailReplayClient {
   private inFlightOlder: Promise<HomeTailPage | null> | null = null
   private readonly activeHydrateBuffers = new Set<Array<HomeTailFrame>>()
 
-  constructor(private readonly ctx: CloudV3AuthContext) {
+  constructor(
+    private readonly ctx: CloudV3AuthContext,
+    private readonly options: TailReplayClientOptions = {}
+  ) {
     assertValidV3Id(ctx.vmId, "vmId")
     assertValidV3Id(ctx.tenantId, "tenantId")
     this.baseUrl = normalizeBaseUrl(ctx.baseUrl)
@@ -165,8 +178,16 @@ export class TailReplayClient {
       extra: { accept: "application/json" }
     })
     const url = `${this.baseUrl}/v1/homes/${encodeURIComponent(this.ctx.vmId)}/tail?${query.toString()}`
-    const res = await this.doFetch(url, { method: "GET", headers, signal: options.signal })
-    const body: unknown = await res.json().catch(() => undefined)
+    const res = await this.doFetch(url, { method: "GET", headers, redirect: "manual", signal: options.signal })
+    let body: unknown
+    try {
+      body = await readJsonResponseOrThrowCaptivePortal(res, { requestUrl: url, endpoint: "tail" })
+    } catch (error) {
+      if (error instanceof CaptivePortalError) {
+        this.options.onCaptivePortal?.(error.info)
+      }
+      throw error
+    }
     if (!res.ok) {
       if (res.status === 409 || isFencingEpochErrorBody(body)) {
         throw new StaleFencingEpochError(epoch, body)

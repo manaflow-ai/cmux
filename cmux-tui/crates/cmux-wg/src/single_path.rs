@@ -19,7 +19,7 @@ pub const MIN_SEND_BUFFER: usize = 16 * 1024;
 /// the packet, so rounding it up to 16 bytes here errs large, which is safe for
 /// a send buffer floor.
 fn largest_underlay_datagram(mtu: u16) -> usize {
-    usize::from(mtu).next_multiple_of(16) + 32
+    usize::from(mtu).next_multiple_of(16).saturating_add(32)
 }
 
 /// A fresh UDP socket aimed at the configured endpoint, in its family, with
@@ -71,7 +71,7 @@ fn set_send_buffer(socket: &UdpSocket, bytes: usize) -> std::io::Result<()> {
             libc::SOL_SOCKET,
             libc::SO_SNDBUF,
             (&raw const size).cast(),
-            size_of_val(&size) as libc::socklen_t,
+            libc::socklen_t::try_from(size_of_val(&size)).unwrap_or(0),
         )
     };
     if result == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }

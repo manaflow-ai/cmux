@@ -36,8 +36,9 @@ pub fn own_scope(stream: &str) -> Option<&'static str> {
 
 #[allow(clippy::type_complexity)]
 fn declared_event(stream: &str) -> Option<(&'static str, &'static Value, Option<&'static str>)> {
-    static TABLE: std::sync::OnceLock<Vec<(String, String, Value, Option<String>)>> =
-        std::sync::OnceLock::new();
+    static TABLE: std::sync::OnceLock<
+        std::collections::HashMap<String, (String, Value, Option<String>)>,
+    > = std::sync::OnceLock::new();
     TABLE
         .get_or_init(|| {
             let table: Value = serde_json::from_str(
@@ -47,26 +48,31 @@ fn declared_event(stream: &str) -> Option<(&'static str, &'static Value, Option<
                 .inflate(),
             )
             .unwrap_or_default();
-            table["events"]
-                .as_object()
+            table
+                .get("events")
+                .and_then(Value::as_object)
                 .map(|events| {
                     events
                         .iter()
                         .filter_map(|(name, event)| {
                             Some((
                                 name.clone(),
-                                event["reads"].as_str()?.to_string(),
-                                event.get("readsParams").cloned().unwrap_or(Value::Null),
-                                event.get("body").and(event["scope"].as_str()).map(str::to_string),
+                                (
+                                    event.get("reads").and_then(Value::as_str)?.to_string(),
+                                    event.get("readsParams").cloned().unwrap_or(Value::Null),
+                                    event
+                                        .get("body")
+                                        .and(event.get("scope").and_then(Value::as_str))
+                                        .map(str::to_string),
+                                ),
                             ))
                         })
                         .collect()
                 })
                 .unwrap_or_default()
         })
-        .iter()
-        .find(|(name, _, _, _)| name == stream)
-        .map(|(_, reads, params, own)| (reads.as_str(), params, own.as_deref()))
+        .get(stream)
+        .map(|(reads, params, own)| (reads.as_str(), params, own.as_deref()))
 }
 
 /// A sequence belongs to this supervisor boot and its current provider connection.

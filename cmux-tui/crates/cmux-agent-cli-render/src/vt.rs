@@ -18,6 +18,20 @@ use crate::{
 
 const V1_EMPTY: u8 = 2;
 
+/// Two-digit decimal lookup table for `00..=99` (zero divisions for all terminal rows/cols `< 100`
+/// and SGR codes `< 100`).
+const DEC_PAIRS: &[u8; 200] = b"\
+00010203040506070809\
+10111213141516171819\
+20212223242526272829\
+30313233343536373839\
+40414243444546474849\
+50515253545556575859\
+60616263646566676869\
+70717273747576777879\
+80818283848586878889\
+90919293949596979899";
+
 /// Where the viewer's cursor goes after a frame.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Cursor {
@@ -26,90 +40,118 @@ pub struct Cursor {
     pub visible: bool,
 }
 
-fn push_u16(out: &mut String, mut value: u16) {
+#[inline]
+fn push_u16(out: &mut Vec<u8>, value: u16) {
     if value < 10 {
-        out.push(char::from(b'0' + value as u8));
+        out.push(b'0'.wrapping_add(u8::try_from(value).unwrap_or(0)));
+        return;
+    }
+    if value < 100 {
+        let idx = usize::from(value).saturating_mul(2);
+        if let Some(pair) = DEC_PAIRS.get(idx..idx.saturating_add(2)) {
+            out.extend_from_slice(pair);
+        }
         return;
     }
     let mut buf = [0u8; 5];
-    let mut len = 0usize;
-    while value > 0 {
-        if let Some(slot) = buf.get_mut(len) {
-            *slot = b'0' + (value % 10) as u8;
-            len += 1;
+    let mut n = value;
+    let mut pos = buf.len();
+    while n >= 100 {
+        let rem = usize::from(n % 100).saturating_mul(2);
+        n /= 100;
+        pos = pos.saturating_sub(2);
+        if let (Some(dst), Some(src)) =
+            (buf.get_mut(pos..pos.saturating_add(2)), DEC_PAIRS.get(rem..rem.saturating_add(2)))
+        {
+            dst.copy_from_slice(src);
         }
-        value /= 10;
     }
-    for &b in buf.get(..len).unwrap_or_default().iter().rev() {
-        out.push(char::from(b));
+    if n < 10 {
+        pos = pos.saturating_sub(1);
+        if let Some(slot) = buf.get_mut(pos) {
+            *slot = b'0'.wrapping_add(u8::try_from(n).unwrap_or(0));
+        }
+    } else {
+        let idx = usize::from(n).saturating_mul(2);
+        pos = pos.saturating_sub(2);
+        if let (Some(dst), Some(src)) =
+            (buf.get_mut(pos..pos.saturating_add(2)), DEC_PAIRS.get(idx..idx.saturating_add(2)))
+        {
+            dst.copy_from_slice(src);
+        }
     }
+    out.extend_from_slice(buf.get(pos..).unwrap_or_default());
 }
 
-fn push_cup(out: &mut String, row1: u16, col1: u16) {
-    out.push_str("\x1b[");
+#[inline]
+fn push_cup(out: &mut Vec<u8>, row1: u16, col1: u16) {
+    out.extend_from_slice(b"\x1b[");
     push_u16(out, row1);
-    out.push(';');
+    out.push(b';');
     push_u16(out, col1);
-    out.push('H');
+    out.push(b'H');
 }
 
-fn sgr(out: &mut String, style: Style) {
-    out.push_str("\x1b[0");
-    for (bit, code) in [
-        (BOLD, ";1"),
-        (FAINT, ";2"),
-        (ITALIC, ";3"),
-        (BLINK, ";5"),
-        (INVERSE, ";7"),
-        (INVISIBLE, ";8"),
-        (STRIKETHROUGH, ";9"),
-    ] {
-        if style.attrs & bit != 0 {
-            out.push_str(code);
+fn sgr(out: &mut Vec<u8>, style: Style) {
+    out.extend_from_slice(b"\x1b[0");
+    if style.attrs != 0 {
+        for (bit, code) in [
+            (BOLD, b";1".as_slice()),
+            (FAINT, b";2"),
+            (ITALIC, b";3"),
+            (BLINK, b";5"),
+            (INVERSE, b";7"),
+            (INVISIBLE, b";8"),
+            (STRIKETHROUGH, b";9"),
+        ] {
+            if style.attrs & bit != 0 {
+                out.extend_from_slice(code);
+            }
         }
-    }
-    if style.attrs & UNDERLINE != 0 {
-        // `4` alone for a single line, `4:2` to `4:5` for double, curly, dotted and dashed.
-        match (style.attrs & UNDERLINE_STYLE) >> 9 {
-            0 => out.push_str(";4"),
-            kind => {
-                out.push_str(";4:");
-                push_u16(out, kind + 1);
+        if style.attrs & UNDERLINE != 0 {
+            // `4` alone for a single line, `4:2` to `4:5` for double, curly, dotted and dashed.
+            match (style.attrs & UNDERLINE_STYLE) >> 9 {
+                0 => out.extend_from_slice(b";4"),
+                kind => {
+                    out.extend_from_slice(b";4:");
+                    push_u16(out, kind.saturating_add(1));
+                }
             }
         }
     }
-    let color = |out: &mut String, color: Color, base: u16, bright: u16, extended: &str| match color
-    {
-        Color::Default => {}
-        Color::Palette(i) if i < 8 => {
-            out.push(';');
-            push_u16(out, base + u16::from(i));
-        }
-        Color::Palette(i) if i < 16 => {
-            out.push(';');
-            push_u16(out, bright + u16::from(i - 8));
-        }
-        Color::Palette(i) => {
-            out.push_str(extended);
-            out.push_str(";5;");
-            push_u16(out, u16::from(i));
-        }
-        Color::Rgb(r, g, b) => {
-            out.push_str(extended);
-            out.push_str(";2;");
-            push_u16(out, u16::from(r));
-            out.push(';');
-            push_u16(out, u16::from(g));
-            out.push(';');
-            push_u16(out, u16::from(b));
-        }
-    };
-    color(out, style.fg, 30, 90, ";38");
-    color(out, style.bg, 40, 100, ";48");
-    out.push('m');
+    let color =
+        |out: &mut Vec<u8>, color: Color, base: u16, bright: u16, extended: &[u8]| match color {
+            Color::Default => {}
+            Color::Palette(i) if i < 8 => {
+                out.push(b';');
+                push_u16(out, base.saturating_add(u16::from(i)));
+            }
+            Color::Palette(i) if i < 16 => {
+                out.push(b';');
+                push_u16(out, bright.saturating_add(u16::from(i.wrapping_sub(8))));
+            }
+            Color::Palette(i) => {
+                out.extend_from_slice(extended);
+                out.extend_from_slice(b";5;");
+                push_u16(out, u16::from(i));
+            }
+            Color::Rgb(r, g, b) => {
+                out.extend_from_slice(extended);
+                out.extend_from_slice(b";2;");
+                push_u16(out, u16::from(r));
+                out.push(b';');
+                push_u16(out, u16::from(g));
+                out.push(b';');
+                push_u16(out, u16::from(b));
+            }
+        };
+    color(out, style.fg, 30, 90, b";38");
+    color(out, style.bg, 40, 100, b";48");
+    out.push(b'm');
 }
 
-fn set_style(out: &mut String, style: &mut Option<Style>, want: Style) {
+#[inline]
+fn set_style(out: &mut Vec<u8>, style: &mut Option<Style>, want: Style) {
     if *style != Some(want) {
         sgr(out, want);
         *style = Some(want);
@@ -117,150 +159,177 @@ fn set_style(out: &mut String, style: &mut Option<Style>, want: Style) {
 }
 
 #[derive(Clone, Copy)]
-struct CellRef<'a> {
+struct PendingWide<'a> {
+    row: u16,
+    col: u16,
     text: &'a str,
     style: Style,
 }
 
-enum SpanRef<'a> {
-    Set { row: u16, col: u16, cells: Vec<CellRef<'a>> },
-    Clear { row: u16, col: u16, len: u16 },
-}
-
-/// Decodes `bytes` directly into borrowed spans with contiguous `Set` spans on the same row
-/// coalesced in place (no per-cell `String` allocation and no second cloning pass).
-fn decode_joined_runs(bytes: &[u8]) -> Option<(i16, Vec<SpanRef<'_>>)> {
-    let mut r = Reader::new(bytes);
-    let _seq = r.varint()?;
-    let _at_ms = r.varint()?;
-    let shift = r.shift()?;
-    let count = r.varint()?;
-    let cap = usize::try_from(count).unwrap_or(0).min(1024);
-    let mut out: Vec<SpanRef<'_>> = Vec::with_capacity(cap);
-    for _ in 0..count {
-        let row = r.u16()?;
-        let col = r.u16()?;
-        let len = r.varint()?;
-        let n = u16::try_from(len >> 1).ok()?;
-        if len & 1 == 0 {
-            out.push(SpanRef::Clear { row, col, len: n });
-            continue;
+#[inline]
+fn flush_pending_wide(
+    out: &mut Vec<u8>,
+    cur_style: &mut Option<Style>,
+    placed: &mut bool,
+    pending: &mut Option<PendingWide<'_>>,
+) {
+    if let Some(pw) = pending.take() {
+        if !*placed {
+            push_cup(out, pw.row.saturating_add(1), pw.col.saturating_add(1));
         }
-        let style = r.style()?;
-        let join = matches!(
-            out.last(),
-            Some(SpanRef::Set { row: prev_row, col: prev_col, cells })
-                if *prev_row == row && usize::from(*prev_col) + cells.len() == usize::from(col)
-        );
-        if join && let Some(SpanRef::Set { cells, .. }) = out.last_mut() {
-            cells.reserve(usize::from(n));
-            for _ in 0..n {
-                cells.push(CellRef { text: r.text_slice(V1_EMPTY)?, style });
-            }
-        } else {
-            let mut cells = Vec::with_capacity(usize::from(n));
-            for _ in 0..n {
-                cells.push(CellRef { text: r.text_slice(V1_EMPTY)?, style });
-            }
-            out.push(SpanRef::Set { row, col, cells });
-        }
+        set_style(out, cur_style, pw.style);
+        out.extend_from_slice(pw.text.as_bytes());
+        *placed = false;
     }
-    r.is_at_end().then_some((shift, out))
 }
 
 /// The bytes that apply `frame` to a terminal of `rows` rows showing the frame's base (a
 /// blank one for a keyframe), then put the cursor at `cursor`. `None` when `frame.data` is
 /// not a delta.
+///
+/// Decodes and emits directly in one allocation-free streaming pass over `frame.data` with
+/// SWAR printable-ASCII run batching and 1-cell wide-glyph lookahead across contiguous `Set`
+/// spans.
 pub fn frame_bytes(frame: &Frame, rows: u16, cursor: Cursor) -> Option<Vec<u8>> {
-    let (shift, spans) = decode_joined_runs(&frame.data)?;
+    let mut r = Reader::new(&frame.data);
+    let _seq = r.varint()?;
+    let _at_ms = r.varint()?;
+    let shift = r.shift()?;
+    let count = r.varint()?;
+
     // Synchronized output (mode 2026): the viewer draws the frame as one update.
-    let mut out = String::with_capacity(frame.data.len().saturating_mul(3).saturating_add(64));
-    out.push_str("\x1b[?2026h\x1b[?25l\x1b[0m");
+    let mut out = Vec::with_capacity(frame.data.len().saturating_mul(3).saturating_add(64));
+    out.extend_from_slice(b"\x1b[?2026h\x1b[?25l\x1b[0m");
     if frame.base.is_none() {
-        out.push_str("\x1b[H\x1b[2J");
+        out.extend_from_slice(b"\x1b[H\x1b[2J");
     }
     match shift {
         0 => {}
         up if up > 0 => {
             // Line feeds on the last row: the rows that leave the top go to scrollback.
             push_cup(&mut out, rows, 1);
-            for _ in 0..up {
-                out.push('\n');
-            }
+            out.resize(out.len().saturating_add(usize::from(up.unsigned_abs())), b'\n');
         }
         down => {
-            out.push_str("\x1b[");
+            out.extend_from_slice(b"\x1b[");
             push_u16(&mut out, down.unsigned_abs());
-            out.push('T');
+            out.push(b'T');
         }
     }
-    let mut style: Option<Style> = None;
-    for span in &spans {
-        match span {
-            SpanRef::Set { row, col, cells } => {
-                push_cup(&mut out, row + 1, col + 1);
-                // Whether the cursor stands at the next cell's column. After a glyph that is
-                // not one ASCII character it may not: the viewer's terminal gives it the width
-                // its own Unicode tables say (🚀 and ✅ are wide in Ghostty), so the next
-                // cell is placed by column.
-                let mut placed = true;
-                let mut skip = false;
-                for (i, cell) in cells.iter().enumerate() {
-                    let x = col.saturating_add(u16::try_from(i).unwrap_or(u16::MAX));
-                    if std::mem::take(&mut skip) {
-                        continue;
-                    }
-                    let ascii = matches!(cell.text.as_bytes(), [b] if (0x20..=0x7e).contains(b));
-                    let next = cells.get(i + 1).filter(|next| next.text.is_empty());
-                    if !ascii
-                        && !cell.text.is_empty()
-                        && let Some(next) = next
-                    {
-                        // The empty cell right of a glyph first: a wide glyph then covers it,
-                        // a narrow one leaves it blank. Which it is is the viewer's to say.
-                        push_cup(&mut out, row + 1, x.saturating_add(2));
-                        set_style(&mut out, &mut style, next.style);
-                        out.push(' ');
-                        push_cup(&mut out, row + 1, x.saturating_add(1));
-                        set_style(&mut out, &mut style, cell.style);
-                        out.push_str(cell.text);
-                        skip = true;
-                        placed = false;
-                        continue;
-                    }
+
+    let mut cur_style: Option<Style> = None;
+    // End `(row, col)` of the currently active coalesced `Set` run.
+    let mut active_set_end: Option<(u16, usize)> = None;
+    let mut placed = true;
+    let mut pending_wide: Option<PendingWide<'_>> = None;
+
+    for _ in 0..count {
+        let row = r.u16()?;
+        let col = r.u16()?;
+        let len = r.varint()?;
+        let n = u16::try_from(len >> 1).ok()?;
+        if len & 1 == 0 {
+            flush_pending_wide(&mut out, &mut cur_style, &mut placed, &mut pending_wide);
+            active_set_end = None;
+            // The drawn screen under the overlay is blank: these cells go back to blank.
+            if cur_style != Some(Style::PLAIN) {
+                out.extend_from_slice(b"\x1b[0m");
+                cur_style = Some(Style::PLAIN);
+            }
+            push_cup(&mut out, row.saturating_add(1), col.saturating_add(1));
+            out.extend_from_slice(b"\x1b[");
+            push_u16(&mut out, n);
+            out.push(b'X');
+            continue;
+        }
+
+        let span_style = r.style()?;
+        let joined = active_set_end == Some((row, usize::from(col)));
+        if !joined {
+            flush_pending_wide(&mut out, &mut cur_style, &mut placed, &mut pending_wide);
+            push_cup(&mut out, row.saturating_add(1), col.saturating_add(1));
+            placed = true;
+        }
+
+        let mut i = 0usize;
+        let total = usize::from(n);
+        while i < total {
+            // Fast path: no pending wide glyph, bulk-copy consecutive printable ASCII bytes
+            // straight from the wire buffer in one SWAR-accelerated memcpy.
+            if pending_wide.is_none() {
+                let run = r.take_ascii_run(total.saturating_sub(i));
+                if !run.is_empty() {
                     if !placed {
-                        push_cup(&mut out, row + 1, x.saturating_add(1));
+                        let x = col.saturating_add(u16::try_from(i).unwrap_or(u16::MAX));
+                        push_cup(&mut out, row.saturating_add(1), x.saturating_add(1));
                     }
-                    set_style(&mut out, &mut style, cell.style);
-                    if cell.text.is_empty() {
-                        out.push(' ');
-                        placed = true;
-                        continue;
-                    }
-                    out.push_str(cell.text);
-                    placed = ascii;
+                    set_style(&mut out, &mut cur_style, span_style);
+                    out.extend_from_slice(run);
+                    placed = true;
+                    i = i.saturating_add(run.len());
+                    continue;
                 }
             }
-            SpanRef::Clear { row, col, len } => {
-                // The drawn screen under the overlay is blank: these cells go back to blank.
-                if style != Some(Style::PLAIN) {
-                    out.push_str("\x1b[0m");
-                    style = Some(Style::PLAIN);
+
+            let text = r.text_slice(V1_EMPTY)?;
+            let x = col.saturating_add(u16::try_from(i).unwrap_or(u16::MAX));
+            i = i.saturating_add(1);
+
+            if let Some(pw) = pending_wide.take() {
+                if text.is_empty() {
+                    // The empty cell right of a glyph first: a wide glyph then covers it,
+                    // a narrow one leaves it blank. Which it is is the viewer's to say.
+                    push_cup(&mut out, pw.row.saturating_add(1), pw.col.saturating_add(2));
+                    set_style(&mut out, &mut cur_style, span_style);
+                    out.push(b' ');
+                    push_cup(&mut out, pw.row.saturating_add(1), pw.col.saturating_add(1));
+                    set_style(&mut out, &mut cur_style, pw.style);
+                    out.extend_from_slice(pw.text.as_bytes());
+                    placed = false;
+                    continue;
                 }
-                push_cup(&mut out, row + 1, col + 1);
-                out.push_str("\x1b[");
-                push_u16(&mut out, *len);
-                out.push('X');
+                if !placed {
+                    push_cup(&mut out, pw.row.saturating_add(1), pw.col.saturating_add(1));
+                }
+                set_style(&mut out, &mut cur_style, pw.style);
+                out.extend_from_slice(pw.text.as_bytes());
+                placed = false;
+            }
+
+            let ascii = matches!(text.as_bytes(), [b] if (0x20..=0x7e).contains(b));
+            if !ascii && !text.is_empty() {
+                // Hold one cell to see if the next cell in this coalesced run is its empty half.
+                pending_wide = Some(PendingWide { row, col: x, text, style: span_style });
+                continue;
+            }
+
+            if !placed {
+                push_cup(&mut out, row.saturating_add(1), x.saturating_add(1));
+            }
+            set_style(&mut out, &mut cur_style, span_style);
+            if text.is_empty() {
+                out.push(b' ');
+                placed = true;
+            } else {
+                out.extend_from_slice(text.as_bytes());
+                placed = ascii;
             }
         }
+        active_set_end = Some((row, usize::from(col).saturating_add(total)));
     }
-    out.push_str("\x1b[0m");
-    push_cup(&mut out, cursor.y + 1, cursor.x + 1);
+
+    flush_pending_wide(&mut out, &mut cur_style, &mut placed, &mut pending_wide);
+    if !r.is_at_end() {
+        return None;
+    }
+
+    out.extend_from_slice(b"\x1b[0m");
+    push_cup(&mut out, cursor.y.saturating_add(1), cursor.x.saturating_add(1));
     if cursor.visible {
-        out.push_str("\x1b[?25h");
+        out.extend_from_slice(b"\x1b[?25h");
     }
-    out.push_str("\x1b[?2026l");
-    Some(out.into_bytes())
+    out.extend_from_slice(b"\x1b[?2026l");
+    Some(out)
 }
 
 #[cfg(test)]

@@ -79,9 +79,14 @@ export type AttachmentRefusal = "limit" | "duplicate" | "size" | "unsupported" |
 
 /** The characters one file carries (its base64 bytes, text, or video poster/frames). */
 export function attachmentChars(attachment: Pick<AnnotationAttachment, "data" | "text" | "poster" | "video">): number {
-  const videoChars = attachment.video
-    ? attachment.video.poster.length + attachment.video.frames.reduce((sum, frame) => sum + frame.data.length, 0)
-    : (attachment.poster?.length ?? 0);
+  let videoChars = 0;
+  if (attachment.video) {
+    videoChars = attachment.video.poster.length;
+    const frames = attachment.video.frames;
+    for (let i = 0; i < frames.length; i += 1) videoChars += frames[i]!.data.length;
+  } else {
+    videoChars = attachment.poster?.length ?? 0;
+  }
   return (attachment.data?.length ?? 0) + (attachment.text?.length ?? 0) + videoChars;
 }
 
@@ -136,7 +141,13 @@ export function annotationTag(annotation: Pick<ResponseAnnotation, "where">): st
   const where = annotation.where;
   if (!where) return null;
   if (where.kind === "browser") return where.selector || null;
-  const name = where.path.split("/").filter(Boolean).pop() ?? where.path;
+  let end = where.path.length;
+  while (end > 0 && where.path.charCodeAt(end - 1) === 47) end -= 1;
+  let name = where.path;
+  if (end > 0) {
+    const start = where.path.lastIndexOf("/", end - 1) + 1;
+    name = where.path.slice(start, end);
+  }
   const { startLine, endLine } = where;
   if (startLine === undefined) return name;
   return endLine !== undefined && endLine !== startLine ? `${name}:${startLine}-${endLine}` : `${name}:${startLine}`;
@@ -516,17 +527,24 @@ export function removeAnnotation(session: string, id: string) {
  *  files past it are left out, first come first kept. */
 export function withinDraftCap(annotations: ResponseAnnotation[]): ResponseAnnotation[] {
   let others = 0;
-  let changed = false;
-  const out = annotations.map((item) => {
-    if (!item.attachments?.length) return item;
+  let out: ResponseAnnotation[] | undefined;
+  for (let i = 0; i < annotations.length; i += 1) {
+    const item = annotations[i]!;
+    if (!item.attachments?.length) {
+      if (out) out.push(item);
+      continue;
+    }
     const { kept } = fittingAttachments([], item.attachments, others);
-    others += kept.reduce((sum, file) => sum + attachmentChars(file), 0);
-    if (kept.length === item.attachments.length) return item;
-    changed = true;
+    for (let j = 0; j < kept.length; j += 1) others += attachmentChars(kept[j]!);
+    if (kept.length === item.attachments.length) {
+      if (out) out.push(item);
+      continue;
+    }
+    if (!out) out = annotations.slice(0, i);
     const { attachments: _, ...rest } = item;
-    return kept.length ? { ...rest, attachments: kept } : rest;
-  });
-  return changed ? out : annotations;
+    out.push(kept.length ? { ...rest, attachments: kept } : rest);
+  }
+  return out ?? annotations;
 }
 
 /** Adds files to annotation `id`'s comment, as many as fit (`fittingAttachments`); the names of those
@@ -546,11 +564,12 @@ export function addAnnotationAttachments(
       reasons: attachments.map(() => "gone"),
       saved: true,
     };
-  const others = draft.annotations.reduce(
-    (sum, item) =>
-      item.id === id ? sum : sum + (item.attachments ?? []).reduce((total, file) => total + attachmentChars(file), 0),
-    0,
-  );
+  let others = 0;
+  for (let i = 0; i < draft.annotations.length; i += 1) {
+    const item = draft.annotations[i]!;
+    if (item.id === id || !item.attachments) continue;
+    for (let j = 0; j < item.attachments.length; j += 1) others += attachmentChars(item.attachments[j]!);
+  }
   const { kept, refused, reasons } = fittingAttachments(target.attachments ?? [], attachments, others);
   if (!kept.length) return { added: 0, refused, reasons, saved: true };
   const annotations = draft.annotations.map((item) =>
@@ -559,10 +578,10 @@ export function addAnnotationAttachments(
   write(session, { ...draft, annotations }, true);
   unheld.delete(id);
   // Whether the files will be in the record after a reload (past the storage budget the largest go out).
-  const stored = [...drafts.values()].reduce(
-    (sum, one) => sum + one.annotations.reduce((total, item) => total + bytesOf(item) + 400, 0),
-    0,
-  );
+  let stored = 0;
+  drafts.forEach((one) => {
+    for (let i = 0; i < one.annotations.length; i += 1) stored += bytesOf(one.annotations[i]!) + 400;
+  });
   return { added: kept.length, refused, reasons, saved: stored <= STORAGE_BUDGET_CHARS };
 }
 
@@ -619,7 +638,12 @@ export const MAX_MESSAGE_FILE_CHARS = 30 * 1024 * 1024;
 export function filesTooLargeForMessage(
   files: readonly Partial<Pick<AnnotationAttachment, "data" | "text">>[],
 ): boolean {
-  return files.reduce((sum, file) => sum + attachmentChars(file), 0) > MAX_MESSAGE_FILE_CHARS;
+  let total = 0;
+  for (let i = 0; i < files.length; i += 1) {
+    total += attachmentChars(files[i]!);
+    if (total > MAX_MESSAGE_FILE_CHARS) return true;
+  }
+  return false;
 }
 
 /** Takes file `attachmentId` off annotation `id`'s comment. */

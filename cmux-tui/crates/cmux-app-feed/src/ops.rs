@@ -48,10 +48,6 @@ fn items_slice<'a>(request: &'a Value, key: &str) -> &'a [Value] {
     arr_at(request, key).map_or(&[], Vec::as_slice)
 }
 
-fn items_at(request: &Value, key: &str) -> Vec<Value> {
-    arr_at(request, key).cloned().unwrap_or_default()
-}
-
 fn to_value<T: serde::Serialize>(value: T) -> Result<Value, OpError> {
     serde_json::to_value(value).map_err(|error| OpError::Invalid(error.to_string()))
 }
@@ -330,12 +326,34 @@ impl AppFeed {
                     Err(error) => error_value(error),
                 }
             }
-            "desk_app_choice" => Ok(
-                json!({"choice": desk::app_ask_choice(&selections(items_slice(&request, "selections")))}),
-            ),
+            "desk_app_choice" => {
+                let mut iter = items_slice(&request, "selections").iter().filter_map(Value::as_str);
+                let choice = match (iter.next(), iter.next()) {
+                    (Some(only), None) => only
+                        .splitn(2, '=')
+                        .filter(|part| !part.is_empty())
+                        .last()
+                        .unwrap_or_default()
+                        .to_owned(),
+                    _ => String::new(),
+                };
+                Ok(json!({"choice": choice}))
+            }
             "desk_remember" => {
-                let entry = request.get("entry").cloned().unwrap_or(Value::Null);
-                Ok(json!({"answered": desk::remember(items_at(&request, "answered"), entry)}))
+                let (answered, entry) = match request {
+                    Value::Object(mut map) => {
+                        let answered = match map.remove("answered") {
+                            Some(Value::Array(items)) => items,
+                            _ => Vec::new(),
+                        };
+                        let entry = map.remove("entry").unwrap_or(Value::Null);
+                        (answered, entry)
+                    }
+                    _ => (Vec::new(), Value::Null),
+                };
+                let mut out = Map::new();
+                out.insert("answered".to_owned(), Value::Array(desk::remember(answered, entry)));
+                Ok(Value::Object(out))
             }
             "desk_app_answered" => {
                 let id = text_at(&request, "id")?;
@@ -354,8 +372,27 @@ impl AppFeed {
                 }
             }
             "control_result" => {
-                let wait = request.get("wait").and_then(Value::as_i64).unwrap_or(0);
-                Ok(control::request_result(request.get("read").unwrap_or(&Value::Null), wait))
+                let (wait, item) = match request {
+                    Value::Object(mut map) => {
+                        let wait = map.get("wait").and_then(Value::as_i64).unwrap_or(0);
+                        let item = match map.remove("read") {
+                            Some(Value::Object(mut read)) => match read.remove("value") {
+                                Some(Value::Object(mut val)) => {
+                                    val.remove("item").unwrap_or_else(crate::json::empty)
+                                }
+                                _ => crate::json::empty(),
+                            },
+                            _ => crate::json::empty(),
+                        };
+                        (wait, item)
+                    }
+                    _ => (0, crate::json::empty()),
+                };
+                let open = str_at(&item, "state") == Some("open");
+                let mut out = Map::new();
+                out.insert("item".to_owned(), item);
+                out.insert("timed_out".to_owned(), Value::Bool(wait > 0 && open));
+                Ok(Value::Object(out))
             }
             "control_cancel" => {
                 match control::cancel(request.get("params").unwrap_or(&Value::Null)) {

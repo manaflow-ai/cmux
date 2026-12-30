@@ -1036,34 +1036,46 @@ const DELIMITER: Record<string, string> = { left: "---", center: ":---:", right:
  * A cell selection as a Markdown table: the first selected row is the header, each cell's text
  * is its inline Markdown (`inline`) with `|` escaped.
  */
+const TABLE_NEWLINE_RE = /\n+/g;
+const TABLE_PIPE_RE = /(?<!\\)\|/g;
+const TABLE_HTML_ESCAPE_RE = /[&<>"]/g;
+const TABLE_HTML_ENTITIES: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+};
+const escapeTableHtml = (value: string) => value.replace(TABLE_HTML_ESCAPE_RE, (ch) => TABLE_HTML_ENTITIES[ch]!);
+
 export function cellSelectionMarkdown(state: EditorState, inline: (cell: ProseNode) => string): string | null {
   const grid = selectedGrid(state);
   if (!grid || grid.rows.length === 0) return null;
   const line = (cells: string[]) => `| ${cells.join(" | ")} |`;
-  const text = (cell: ProseNode) =>
-    inline(cell)
-      .replace(/\n+/g, " ")
-      .replace(/(?<!\\)\|/g, "\\|")
-      .trim();
+  const text = (cell: ProseNode) => inline(cell).replace(TABLE_NEWLINE_RE, " ").replace(TABLE_PIPE_RE, "\\|").trim();
   const [header, ...body] = grid.rows;
-  return [
+  const out: string[] = [
     line(header!.map(text)),
     line(grid.alignments.map((alignment) => DELIMITER[alignment] ?? "---")),
-    ...body.map((row) => line(row.map(text))),
-  ].join("\n");
+  ];
+  for (let i = 0; i < body.length; i += 1) out.push(line(body[i]!.map(text)));
+  return out.join("\n");
 }
 
 /** A cell selection as an HTML table (for spreadsheets and rich paste targets). */
 export function cellSelectionHTML(state: EditorState): string | null {
   const grid = selectedGrid(state);
   if (!grid) return null;
-  const escape = (value: string) =>
-    value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-  const rows = grid.rows.map(
-    (row, index) =>
-      `<tr>${row.map((cell) => (index === 0 ? `<th>${escape(cell.textContent)}</th>` : `<td>${escape(cell.textContent)}</td>`)).join("")}</tr>`,
-  );
-  return `<table>${rows.join("")}</table>`;
+  let out = "<table>";
+  for (let r = 0; r < grid.rows.length; r += 1) {
+    const row = grid.rows[r]!;
+    const tag = r === 0 ? "th" : "td";
+    out += "<tr>";
+    for (let c = 0; c < row.length; c += 1) {
+      out += `<${tag}>${escapeTableHtml(row[c]!.textContent)}</${tag}>`;
+    }
+    out += "</tr>";
+  }
+  return `${out}</table>`;
 }
 
 /** Copy and cut of a cell selection: a Markdown table and an HTML table. Returns true when handled. */

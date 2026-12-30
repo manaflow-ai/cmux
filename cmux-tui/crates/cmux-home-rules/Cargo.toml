@@ -8,6 +8,9 @@ license.workspace = true
 publish.workspace = true
 description = "The rules and projection behind the Mac Home, chat list and Chief (inbox order, compose, Chief homes, brain host, cloud link, dock, welcome) as JSON ops the app asks through cmux_home_call"
 
+[lib]
+doctest = false
+
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

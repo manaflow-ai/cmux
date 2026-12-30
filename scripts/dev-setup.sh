@@ -240,6 +240,11 @@ apply_profile() {
 }
 
 # --- orchestrate ------------------------------------------------------------
+if [[ "${CMUX_DEV_SETUP_NO_PRISM_HYDRATE:-0}" != "1" && "${CMUX_PRISM_HYDRATE_DISABLE:-0}" != "1" && -x "$REPO_ROOT/scripts/dev/prism-hydrate-artifacts.sh" ]]; then
+  echo "==> hydrating warm build artifacts from local Prism CAS (fail-open)"
+  "$REPO_ROOT/scripts/dev/prism-hydrate-artifacts.sh" hydrate --artifact all --repo "$REPO_ROOT" || true
+fi
+
 if [[ "$SURFACE" == "mac" || "$SURFACE" == "both" ]]; then
   build_and_launch_mac
 fi
