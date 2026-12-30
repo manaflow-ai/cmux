@@ -25,6 +25,7 @@ and is never written into this repository.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -88,13 +89,34 @@ def _rg_candidate_paths(root: Path) -> list[str] | None:
     """Tracked files under `root` that can possibly match `GREP`, using `rg` as a SIMD superset filter."""
     if shutil.which("rg") is None:
         return None
-    try:
-        ls = subprocess.run(
+    cmd = [
+        "rg", "--no-config", "--no-ignore", "--hidden", "--case-sensitive",
+        "-a", "-l", "-0", "-e", _RG_SUPERSET, "--", ".",
+    ]
+
+    def _run_ls():
+        return subprocess.run(
             ["git", "-C", str(root), "-c", "core.quotePath=false", "ls-files", "-s", "-z"],
             capture_output=True,
             check=False,
             timeout=30,
         )
+
+    def _run_rg():
+        return subprocess.run(
+            cmd,
+            cwd=str(root),
+            capture_output=True,
+            timeout=60,
+            env=dict(os.environ, LC_ALL="C"),
+        )
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_ls = pool.submit(_run_ls)
+            f_rg = pool.submit(_run_rg)
+            ls = f_ls.result()
+            res = f_rg.result()
     except (OSError, subprocess.TimeoutExpired):
         return None
     if ls.returncode != 0:
@@ -114,20 +136,6 @@ def _rg_candidate_paths(root: Path) -> list[str] | None:
             tracked_regular.add(rel)
     if not tracked_regular and not tracked_special:
         return []
-    cmd = [
-        "rg", "--no-config", "--no-ignore", "--hidden", "--case-sensitive",
-        "-a", "-l", "-0", "-e", _RG_SUPERSET, "--", ".",
-    ]
-    try:
-        res = subprocess.run(
-            cmd,
-            cwd=str(root),
-            capture_output=True,
-            timeout=60,
-            env=dict(os.environ, LC_ALL="C"),
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
     if res.returncode not in (0, 1):
         return None
     candidates: set[str] = set(tracked_special)
@@ -146,15 +154,22 @@ def _git_grep_counts(root: Path, paths: list[str] | None) -> dict[str, int]:
         batches: list[list[str] | None] = [None]
     else:
         batches = [paths[i : i + _GIT_GREP_CHUNK] for i in range(0, len(paths), _GIT_GREP_CHUNK)]
-    for batch in batches:
+    def _grep_one(batch: list[str] | None):
         spec = ["--", *(f":(literal){p}" for p in batch)] if batch is not None else []
-        done = subprocess.run(
+        return subprocess.run(
             ["git", "-C", str(root), "-c", "core.quotePath=false", "grep", "-I", "-o", "-P", GREP, *spec],
             capture_output=True,
             text=True,
             check=False,
             timeout=120,
         )
+
+    if len(batches) <= 1:
+        results = [_grep_one(b) for b in batches]
+    else:
+        with ThreadPoolExecutor(max_workers=min(8, len(batches))) as pool:
+            results = list(pool.map(_grep_one, batches))
+    for done in results:
         if done.returncode not in (0, 1):
             raise SystemExit(f"check_tailnet_names: git grep failed: {done.stderr.strip()[:300]}")
         for row in done.stdout.splitlines():
