@@ -3,8 +3,10 @@
 import importlib.util
 import json
 import sys
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "ci" / "app_pointer_publisher.py"
 spec = importlib.util.spec_from_file_location("app_pointer_publisher", SCRIPT)
@@ -215,6 +217,58 @@ class FetchTest(unittest.TestCase):
         finally:
             pointer.deadline_http.request = real
         self.assertEqual(len(calls), 3)
+
+
+class Wave159AppPointerPerfTest(unittest.TestCase):
+    def test_http_get_uses_keepalive_pool_and_respects_monkeypatch(self):
+        with mock.patch.object(pointer._HTTP_POOL, "request", return_value=(200, b"pooled", {})) as pooled:
+            self.assertEqual(pointer.http_get("https://files.cmux.com/x"), b"pooled")
+        pooled.assert_called_once()
+
+        with mock.patch.object(pointer.deadline_http, "request", return_value=(200, b"patched", {})) as patched, \
+                mock.patch.object(pointer._HTTP_POOL, "request", side_effect=AssertionError("should honor monkeypatch")):
+            self.assertEqual(pointer.http_get("https://files.cmux.com/x"), b"patched")
+        patched.assert_called_once()
+
+    def test_run_overlaps_row_day_and_commit_manifest_r2_writes_concurrently(self):
+        barrier = threading.Barrier(3, timeout=5)
+        puts: list[str] = []
+        lock = threading.Lock()
+        chosen = {
+            "commit": sha(2), "behind": 0, "digest": dig(2), "store": "commit",
+            "built_commit": sha(2), "bundle_sha256": "e" * 64, "bundle_name": "cmux.dmg",
+            "identity": "id", "notarization_submission_id": "sub", "built_at": "2026-12-30T00:00:00Z",
+            "reused_build": False,
+        }
+
+        class FakeStore:
+            def __init__(self, _env):
+                pass
+
+            def get(self, _key):
+                return b"[]", "etag-1"
+
+            def put(self, key, _body, _ctype, **_kw):
+                if key.endswith((f"rows/{sha(2)}.json", f"builds/app/{dig(2)}/manifest.json")) or "/days/" in key:
+                    barrier.wait()
+                with lock:
+                    puts.append(key)
+                return True
+
+        with mock.patch.object(pointer, "git", return_value=sha(2) + "\n"), \
+                mock.patch.object(pointer, "first_parent", return_value=[sha(2)]), \
+                mock.patch.object(pointer, "digests_for_commits", return_value={sha(2): dig(2)}), \
+                mock.patch.object(pointer, "pick", return_value=(chosen, [])), \
+                mock.patch.object(pointer, "http_get", return_value=None), \
+                mock.patch.object(pointer, "is_ancestor", return_value=True), \
+                mock.patch.object(pointer, "Store", FakeStore), \
+                mock.patch.object(pointer, "log"):
+            row = pointer.run({"R2_ENDPOINT": "https://r2.example.invalid"}, dry_run=False)
+        self.assertTrue(row["moved"])
+        self.assertIn(f"{pointer.PREFIX}rows/{sha(2)}.json", puts)
+        self.assertIn(f"{pointer.PREFIX}builds/app/{dig(2)}/manifest.json", puts)
+        self.assertTrue(any("/days/" in k for k in puts), puts)
+        self.assertEqual(puts[-2:], [f"{pointer.PREFIX}{pointer.FEED_NAME}", f"{pointer.PREFIX}latest.json"])
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ always do it if it's proven useless builds")."""
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 from pathlib import Path
@@ -79,15 +80,33 @@ def is_ancestor(sha, published, *, run=subprocess.run):
 
 def covered(sha, base, feeds, *, or_ancestor=False, ancestor=is_ancestor):
     """"published", "ancestor" or "" (no proof) for `sha` against every feed."""
+    feed_list = list(feeds)
+    if not feed_list:
+        return "published"
+    if len(feed_list) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(feed_list))) as pool:
+            published_list = [fut.result() for fut in [pool.submit(published_source, f"{base}/{feed}") for feed in feed_list]]
+    else:
+        published_list = [published_source(f"{base}/{feed_list[0]}")]
     reasons = set()
-    for feed in feeds:
-        published = published_source(f"{base}/{feed}")
+    to_check = []
+    for published in published_list:
         if published == sha:
             reasons.add("published")
-        elif or_ancestor and SOURCE.fullmatch(published or "") and ancestor(sha, published):
-            reasons.add("ancestor")
+        elif or_ancestor and SOURCE.fullmatch(published or ""):
+            if published not in to_check:
+                to_check.append(published)
         else:
             return ""
+    if to_check:
+        if len(to_check) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(to_check))) as pool:
+                ok_list = [fut.result() for fut in [pool.submit(ancestor, sha, pub) for pub in to_check]]
+        else:
+            ok_list = [ancestor(sha, to_check[0])]
+        if not all(ok_list):
+            return ""
+        reasons.add("ancestor")
     return "ancestor" if "ancestor" in reasons else "published"
 
 

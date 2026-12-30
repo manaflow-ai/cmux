@@ -50,6 +50,7 @@ usage: nightly_next_delta_check.py newest --feed-url URL --build N   (exit 0 onl
 from __future__ import annotations
 
 import argparse
+import atexit
 import concurrent.futures
 import http.client
 import re
@@ -65,6 +66,10 @@ from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
+
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=6)
+atexit.register(_HTTP_POOL.close)
 
 SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 S = f"{{{SPARKLE_NS}}}"
@@ -195,7 +200,10 @@ def http_length(
     max_attempts = max(1, attempts)
     for attempt in range(1, max_attempts + 1):
         try:
-            status, _, headers = deadline_http.request(request, timeout)
+            if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+                status, _, headers = _HTTP_POOL.request(request, timeout)
+            else:
+                status, _, headers = deadline_http.request(request, timeout)
             if status == 200:
                 length = headers.get("Content-Length")
                 return int(length) if length and length.isdigit() else None
@@ -232,7 +240,10 @@ def fetch(
     max_attempts = max(1, attempts)
     for attempt in range(1, max_attempts + 1):
         try:
-            _, body, _ = deadline_http.request(request, timeout, raise_errors=True)
+            if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+                _, body, _ = _HTTP_POOL.request(request, timeout, raise_errors=True)
+            else:
+                _, body, _ = deadline_http.request(request, timeout, raise_errors=True)
             return body
         except Exception as error:
             if attempt >= max_attempts or not _is_transient_http_error(error):
