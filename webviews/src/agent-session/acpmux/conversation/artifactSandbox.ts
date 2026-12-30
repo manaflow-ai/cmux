@@ -9,21 +9,37 @@ export const SHARED_ARTIFACT_FRAME_URL = "cmux-page://cmux.agent/__artifact";
 let cachedArtifactHref: string | undefined;
 let cachedArtifactEndpoint: string | undefined;
 
+function fastArtifactEndpoint(href: string): string | undefined {
+  if (href.startsWith("cmux-agent://pane")) {
+    const next = href.charCodeAt(17);
+    if (Number.isNaN(next) || next === 47 || next === 63 || next === 35) return ARTIFACT_FRAME_URL;
+  } else if (href.startsWith("cmux-page://cmux.agent")) {
+    const next = href.charCodeAt(22);
+    if (Number.isNaN(next) || next === 47 || next === 63 || next === 35) return SHARED_ARTIFACT_FRAME_URL;
+  } else if (href.startsWith("cmux-page://cmux.artifacts")) {
+    const next = href.charCodeAt(26);
+    if (Number.isNaN(next) || next === 47 || next === 63 || next === 35) return SHARED_ARTIFACT_FRAME_URL;
+  }
+  return undefined;
+}
+
 export function artifactFrameURL(): string | undefined {
   if (typeof location === "undefined") return undefined;
   const href = location.href;
   if (href === cachedArtifactHref) return cachedArtifactEndpoint;
-  let endpoint: string | undefined;
-  try {
-    const page = new URL(href);
-    if (!page.username && !page.password && !page.port) {
-      const host = page.hostname.toLowerCase();
-      if (page.protocol === "cmux-agent:" && host === "pane") endpoint = ARTIFACT_FRAME_URL;
-      else if (page.protocol === "cmux-page:" && (host === "cmux.agent" || host === "cmux.artifacts"))
-        endpoint = SHARED_ARTIFACT_FRAME_URL;
+  let endpoint = fastArtifactEndpoint(href);
+  if (endpoint === undefined) {
+    try {
+      const page = new URL(href);
+      if (!page.username && !page.password && !page.port) {
+        const host = page.hostname.toLowerCase();
+        if (page.protocol === "cmux-agent:" && host === "pane") endpoint = ARTIFACT_FRAME_URL;
+        else if (page.protocol === "cmux-page:" && (host === "cmux.agent" || host === "cmux.artifacts"))
+          endpoint = SHARED_ARTIFACT_FRAME_URL;
+      }
+    } catch {
+      // A page with no usable URL has no native artifact endpoint.
     }
-  } catch {
-    // A page with no usable URL has no native artifact endpoint.
   }
   cachedArtifactHref = href;
   cachedArtifactEndpoint = endpoint;
@@ -34,6 +50,7 @@ export const artifactCanRender = () => artifactFrameURL() !== undefined;
 export const artifactGallery = () =>
   typeof location !== "undefined" &&
   location.pathname.endsWith("/frame.html") &&
+  (location.search.includes("entry") || location.search.includes("%")) &&
   new URLSearchParams(location.search).has("entry");
 export const ARTIFACT_POLICY =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
@@ -77,10 +94,12 @@ const NUMERIC_ENTITY_RE = /&#x([\da-f]+);?|&#(\d+);?/gi;
 const NAMED_ENTITIES: Record<string, string> = { colon: ":", tab: "\t", newline: "\n" };
 
 function isJavaScriptURL(value: string): boolean {
+  if (!value.includes(":")) return false;
   return value.replace(CONTROL_CHARS_RE, "").toLowerCase().startsWith("javascript:");
 }
 
 function decodeEntities(value: string): string {
+  if (!value.includes("&")) return value;
   return value
     .replace(NAMED_ENTITY_RE, (_, name: string) => NAMED_ENTITIES[name.toLowerCase()]!)
     .replace(NUMERIC_ENTITY_RE, (_, hex: string | undefined, decimal: string | undefined) => {

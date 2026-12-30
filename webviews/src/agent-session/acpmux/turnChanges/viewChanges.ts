@@ -12,7 +12,11 @@ import { readTurnCheckpoint, turnDisplay } from "../changes/turnCheckpoint";
 import { readTurnFromRows, turnCheckpointPair, type CheckpointDiff } from "../changes/turnCheckpointSource";
 import { currentLanguage, translatorFor } from "../i18n";
 
-const TRAILING_SLASH_RE = /\/+$/;
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
+  return end === value.length ? value : value.slice(0, end);
+}
 
 /// The top level of the repository holding `folder`, from the host's `git.status` for it
 /// (GitStatusResult `root`); undefined when the folder is not in one or the read fails.
@@ -22,7 +26,7 @@ export async function repositoryRoot(
 ): Promise<string | undefined> {
   const status = await readStatus(folder).catch(() => undefined);
   const root = status && typeof status === "object" ? (status as { root?: unknown }).root : undefined;
-  return typeof root === "string" && root.startsWith("/") ? root.replace(TRAILING_SLASH_RE, "") || "/" : undefined;
+  return typeof root === "string" && root.startsWith("/") ? trimTrailingSlashes(root) || "/" : undefined;
 }
 
 /// Whether the chat header's Changes opens the last turn's own changes (its patch tab, or the page's
@@ -74,17 +78,24 @@ export function viewChangesTurn(
 /// `path` as a path in the repository at `root`: an absolute path under it, or a path from the
 /// agent's folder `cwd`; undefined for a path outside it or written from `~`.
 export function repositoryFile(path: string, root: string, cwd: string): string | undefined {
-  const top = root === "/" ? "" : root.replace(TRAILING_SLASH_RE, "");
+  const top = root === "/" ? "" : trimTrailingSlashes(root);
   if (path.startsWith("~")) return undefined;
   let absolute = path;
-  if (!path.startsWith("/")) absolute = `${cwd.replace(TRAILING_SLASH_RE, "")}/${path}`;
+  if (!path.startsWith("/")) absolute = `${trimTrailingSlashes(cwd)}/${path}`;
   const parts: string[] = [];
-  for (const part of absolute.split("/")) {
-    if (part === "" || part === ".") continue;
+  let start = 0;
+  const len = absolute.length;
+  while (start <= len) {
+    const end = absolute.indexOf("/", start);
+    const part = end < 0 ? absolute.slice(start) : absolute.slice(start, end);
     if (part === "..") {
       if (parts.length === 0) return undefined;
       parts.pop();
-    } else parts.push(part);
+    } else if (part !== "" && part !== ".") {
+      parts.push(part);
+    }
+    if (end < 0) break;
+    start = end + 1;
   }
   const normal = `/${parts.join("/")}`;
   // git names the root with links resolved: a chat in /tmp/app has its repository at /private/tmp/app.
@@ -155,21 +166,21 @@ export function viewChangesPatch(
 /// A file's git header with no hunks: its name, whether it was made or removed, and git's line for
 /// a binary file.
 function headerPatch(file: TurnFile, name: string): string {
-  const lines = [`diff --git a/${name} b/${name}`];
-  if (file.created) lines.push("new file mode 100644");
-  else if (file.deleted) lines.push("deleted file mode 100644");
+  let out = `diff --git a/${name} b/${name}\n`;
+  if (file.created) out += "new file mode 100644\n";
+  else if (file.deleted) out += "deleted file mode 100644\n";
   if (file.binary) {
     const from = file.created ? "/dev/null" : `a/${name}`;
     const to = file.deleted ? "/dev/null" : `b/${name}`;
-    lines.push(`Binary files ${from} and ${to} differ`);
+    out += `Binary files ${from} and ${to} differ\n`;
   }
-  return `${lines.join("\n")}\n`;
+  return out;
 }
 
 /// `path` as the patch names it: from the chat's folder when it is under it, else the full path
 /// (a leading `/` kept, so `/tmp/x` reads as itself); `~` paths as the agent wrote them.
 export function patchName(path: string, cwd: string | undefined): string {
-  const top = cwd?.replace(TRAILING_SLASH_RE, "");
+  const top = cwd ? trimTrailingSlashes(cwd) : "";
   if (top && path.startsWith(`${top}/`) && path.length > top.length + 1) return path.slice(top.length + 1);
   return path;
 }

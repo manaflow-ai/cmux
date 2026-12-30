@@ -12,15 +12,43 @@ import { formatDuration } from "../conversation/turns";
 import { ElapsedUnits } from "./elapsedUnits";
 import { useNow } from "./subagentGroupModel";
 
-const ELAPSED_DIGIT_RE = /[\d.]+/g;
+function unitKey(part: string): string {
+  let out = "";
+  for (let i = 0; i < part.length; i += 1) {
+    const code = part.charCodeAt(i);
+    if ((code >= 48 && code <= 57) || code === 46) continue;
+    out += part[i]!;
+  }
+  return out;
+}
 
 /// A duration's units, each its own span (elapsedUnits.ts).
 function DurationUnits({ text }: { text: string }): ReactNode {
-  return text.split(" ").map((part, place) => (
-    <span key={part.replace(ELAPSED_DIGIT_RE, "")} data-elapsed-place={place}>
-      {place === 0 ? part : ` ${part}`}
-    </span>
-  ));
+  const firstSpace = text.indexOf(" ");
+  if (firstSpace < 0) {
+    return (
+      <span key={unitKey(text)} data-elapsed-place={0}>
+        {text}
+      </span>
+    );
+  }
+  const spans: ReactNode[] = [];
+  let start = 0;
+  let place = 0;
+  const len = text.length;
+  while (start <= len) {
+    const next = text.indexOf(" ", start);
+    const part = next < 0 ? text.slice(start) : text.slice(start, next);
+    spans.push(
+      <span key={unitKey(part)} data-elapsed-place={place}>
+        {place === 0 ? part : ` ${part}`}
+      </span>,
+    );
+    if (next < 0) break;
+    start = next + 1;
+    place += 1;
+  }
+  return spans;
 }
 
 /// How long something has run, as formatDuration writes it: from `since` to `until`, or to now while

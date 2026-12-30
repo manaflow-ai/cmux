@@ -6,38 +6,42 @@ import type { PageCommand } from "../shared/pageStreams";
 
 type Chord = string;
 
+const DEV_KEY_CODE_MAP: Record<string, string> = {
+  BracketLeft: "[",
+  BracketRight: "]",
+  Equal: "=",
+  Minus: "-",
+  Slash: "/",
+  Backslash: "\\",
+  Enter: "enter",
+  ArrowUp: "up",
+  ArrowDown: "down",
+  ArrowLeft: "left",
+  ArrowRight: "right",
+};
+
 /** `cmd+shift+k` style key of a keydown (modifiers in a fixed order, the key lowercased). */
 export function chordOf(
   event: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "key" | "code">,
 ): Chord {
-  const parts: string[] = [];
-  if (event.ctrlKey) parts.push("ctrl");
-  if (event.altKey) parts.push("alt");
-  if (event.shiftKey) parts.push("shift");
-  if (event.metaKey) parts.push("cmd");
+  let prefix = "";
+  if (event.ctrlKey) prefix += "ctrl+";
+  if (event.altKey) prefix += "alt+";
+  if (event.shiftKey) prefix += "shift+";
+  if (event.metaKey) prefix += "cmd+";
   // Option and Shift change `key` on macOS (Opt-G is "©"); the physical key decides.
   const code = event.code;
-  const key = /^Key[A-Z]$/.test(code)
-    ? code.slice(3).toLowerCase()
-    : /^Digit\d$/.test(code)
-      ? code.slice(5)
-      : ((
-          {
-            BracketLeft: "[",
-            BracketRight: "]",
-            Equal: "=",
-            Minus: "-",
-            Slash: "/",
-            Backslash: "\\",
-            Enter: "enter",
-            ArrowUp: "up",
-            ArrowDown: "down",
-            ArrowLeft: "left",
-            ArrowRight: "right",
-          } as Record<string, string>
-        )[code] ?? event.key.toLowerCase());
-  parts.push(key);
-  return parts.join("+");
+  let key: string;
+  if (code.length === 4 && code.startsWith("Key")) {
+    const c = code.charCodeAt(3);
+    key = c >= 65 && c <= 90 ? String.fromCharCode(c + 32) : (DEV_KEY_CODE_MAP[code] ?? event.key.toLowerCase());
+  } else if (code.length === 6 && code.startsWith("Digit")) {
+    const c = code.charCodeAt(5);
+    key = c >= 48 && c <= 57 ? code.slice(5) : (DEV_KEY_CODE_MAP[code] ?? event.key.toLowerCase());
+  } else {
+    key = DEV_KEY_CODE_MAP[code] ?? event.key.toLowerCase();
+  }
+  return prefix + key;
 }
 
 /** App actions that reach the editor as page commands. */

@@ -1,4 +1,6 @@
 const GITHUB_REF = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\/(\d+)\/?(?:[?#].*)?$/;
+const GITHUB_AUTHOR_SUFFIX_RE = / by [\w-]+$/;
+const GITHUB_GENERIC_TITLE_RE = /^(GitHub|Pull Request|Issue)\b/;
 
 /// `owner/repo#N` for a GitHub pull request or issue address, else undefined.
 export function githubRefLabel(href: string): string | undefined {
@@ -11,9 +13,8 @@ export function githubRefLabel(href: string): string | undefined {
 /// title for it.
 export function githubRefTitle(page: string | undefined): string | undefined {
   if (!page) return undefined;
-  const title = page
-    .split(" · ")[0]!
-    .replace(/ by [\w-]+$/, "")
-    .trim();
-  return title && !/^(GitHub|Pull Request|Issue)\b/.test(title) ? title : undefined;
+  const sep = page.indexOf(" · ");
+  const head = sep < 0 ? page : page.slice(0, sep);
+  const title = head.replace(GITHUB_AUTHOR_SUFFIX_RE, "").trim();
+  return title && !GITHUB_GENERIC_TITLE_RE.test(title) ? title : undefined;
 }
