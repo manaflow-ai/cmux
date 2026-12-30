@@ -466,7 +466,7 @@ for (const working of [true, false]) {
     const cache = oldCache(working);
     const before = cache.get(legacyKey);
     const p = page(cache);
-    const sub = { op: "sub", threadId: thread.id, since: 0 };
+    const sub: ToControl = { op: "sub", threadId: thread.id, since: 0 };
     expect(p.wire).toEqual([sub]);
     expect(p.view().items).toMatchObject([{ text: "continue" }, { text: "adjust" }]);
     expect(p.view().queue).toEqual(working ? [{ id: "p2", text: "later" }] : []);
