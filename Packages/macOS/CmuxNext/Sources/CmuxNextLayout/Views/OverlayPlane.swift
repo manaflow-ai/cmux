@@ -13,8 +13,16 @@ public import AppKit
 /// The plane never takes hits; overlays that need the mouse are reported as
 /// ``LayoutRootView/interactiveOverlayRects`` instead.
 public final class OverlayPlane: NSView {
+    private struct AppliedClipKey: Equatable {
+        let bounds: CGRect
+        let rect: CGRect
+        let radius: CGFloat
+    }
+
     /// The view whose bounds the plane mirrors (the layout root).
     public private(set) weak var home: NSView?
+    private var appliedClipKey: AppliedClipKey?
+    var onApplyClip: (@MainActor () -> Void)?
     init(home: NSView) {
         self.home = home
         super.init(frame: home.bounds)
@@ -83,11 +91,14 @@ public final class OverlayPlane: NSView {
     private func syncClip() {
         guard let home, let superview, superview !== home, home.window != nil,
               let clip = Self.roundedClip(around: home) else {
+            appliedClipKey = nil
             if layer?.mask != nil { layer?.mask = nil }
             return
         }
         let rect = convert(superview.convert(clip.rect, from: nil), from: superview)
         let radius = min(clip.radius, rect.width / 2, rect.height / 2)
+        let key = AppliedClipKey(bounds: bounds, rect: rect, radius: radius)
+        if appliedClipKey == key, layer?.mask is CAShapeLayer { return }
         let mask = (layer?.mask as? CAShapeLayer) ?? CAShapeLayer()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -95,6 +106,8 @@ public final class OverlayPlane: NSView {
         mask.path = rect.isEmpty ? nil : CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
         if layer?.mask !== mask { layer?.mask = mask }
         CATransaction.commit()
+        appliedClipKey = key
+        onApplyClip?()
     }
 
     /// The nearest view at or above `view` whose layer clips with a corner
