@@ -1,4 +1,4 @@
-import CmuxNextPages
+public import CmuxNextPages
 import CmuxNextRemoteFetch
 import Foundation
 
@@ -13,7 +13,7 @@ extension FilePageProvider {
     ]
     nonisolated static let localImageLimit = 50 * 1024 * 1024
 
-    func resource(for request: PageResourceRequest) async -> PageResource? {
+    public func resource(for request: PageResourceRequest) async -> PageResource? {
         guard kind == .markdown, !isClosed else { return nil }
         switch request.prefix {
         case MarkdownPageResource.asset:

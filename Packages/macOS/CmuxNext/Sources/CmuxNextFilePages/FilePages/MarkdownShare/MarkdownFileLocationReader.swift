@@ -1,21 +1,21 @@
-import CmuxNextFiles
+public import CmuxNextFiles
 import CmuxNextAgentPane
-import CmuxNextPages
-import Foundation
+public import CmuxNextPages
+public import Foundation
 
 /// Reads a Markdown file's ``MarkdownFileLocation``: its `~` form and, in a git repository, the
 /// branch, upstream, GitHub repository and the file's state
 /// (plans/cmux-next/markdown-omnibar-DESIGN.md section 3). Every git command is read-only.
-nonisolated struct MarkdownFileLocationReader: Sendable {
-    let runner: any MarkdownGitRunning
-    let home: String
+public nonisolated struct MarkdownFileLocationReader: Sendable {
+    public let runner: any MarkdownGitRunning
+    public let home: String
 
-    init(runner: any MarkdownGitRunning = ProcessMarkdownGitRunner(), home: String = NSHomeDirectory()) {
+    public init(runner: any MarkdownGitRunning = ProcessMarkdownGitRunner(), home: String = NSHomeDirectory()) {
         self.runner = runner
         self.home = home
     }
 
-    func read(_ file: URL) async -> MarkdownFileLocation {
+    public func read(_ file: URL) async -> MarkdownFileLocation {
         let path = file.standardizedFileURL.resolvingSymlinksInPath().path
         let display = MarkdownFileLocation.tildePath(path, home: home)
         return MarkdownFileLocation(path: path, displayPath: display, git: await git(path))

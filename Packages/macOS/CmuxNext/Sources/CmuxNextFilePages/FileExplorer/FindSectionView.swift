@@ -1,29 +1,29 @@
-import AppKit
+public import AppKit
 import CmuxNextCompat
-import CmuxNextDesign
-import CmuxNextFilesUI
+public import CmuxNextDesign
+package import CmuxNextFilesUI
 
 /// The right sidebar's Find section and the Find pane's view: a search field
 /// over the focused terminal's folder and one row per matching line. Return
 /// in the field searches; double-click or Return on a row opens its file in
 /// cmux; the right-click menu reveals or copies the path. Typing searches
 /// live once typing pauses (``FindSectionModel/type(_:)``).
-final class FindSectionView: NSView, RightSidebarRefreshing, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
-    let model: FindSectionModel
+public final class FindSectionView: NSView, RightSidebarRefreshing, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
+    public let model: FindSectionModel
     private let rootFolder: @MainActor () -> URL
     private let effects: any FileExplorerEffects
-    let field = NSSearchField() // text-focus-allow: no rounded control owns this sidebar field; its ring is the only focus cue (accessibility).
+    public let field = NSSearchField() // text-focus-allow: no rounded control owns this sidebar field; its ring is the only focus cue (accessibility).
     private let status = NSTextField(labelWithString: "")
-    let table = FindResultsTableView()
+    package let table = FindResultsTableView()
     private let scroll = OverlayScrollView()
-    let results = TableRows<RipgrepMatch, RipgrepMatch.ID>(id: \.id)
+    package let results = TableRows<RipgrepMatch, RipgrepMatch.ID>(id: \.id)
     private var observation: Task<Void, Never>?
 
     /// - Parameters:
     ///   - model: The search (one per section or pane).
     ///   - rootFolder: The folder to search now (the focused terminal's, else home).
     ///   - effects: How a result opens, reveals and copies (the file explorer's).
-    init(model: FindSectionModel, rootFolder: @escaping @MainActor () -> URL, effects: any FileExplorerEffects) {
+    public init(model: FindSectionModel, rootFolder: @escaping @MainActor () -> URL, effects: any FileExplorerEffects) {
         self.model = model
         self.rootFolder = rootFolder
         self.effects = effects
@@ -48,7 +48,7 @@ final class FindSectionView: NSView, RightSidebarRefreshing, NSTableViewDataSour
     }
 
     /// Searches the focused terminal's folder each time the section shows (again, when it changed).
-    func refresh() {
+    public func refresh() {
         let before = model.root
         model.setRoot(rootFolder())
         if model.root != before, !field.stringValue.isEmpty { submit() }
@@ -100,7 +100,7 @@ final class FindSectionView: NSView, RightSidebarRefreshing, NSTableViewDataSour
         ])
     }
 
-    func controlTextDidChange(_ notification: Notification) {
+    public func controlTextDidChange(_ notification: Notification) {
         model.type(field.stringValue)
     }
 
@@ -110,7 +110,7 @@ final class FindSectionView: NSView, RightSidebarRefreshing, NSTableViewDataSour
         Task { await model.search(text) }
     }
 
-    func render() {
+    public func render() {
         results.show(model.results, in: table)
         let root = model.root.map { ($0.path as NSString).abbreviatingWithTildeInPath } ?? FileExplorerStrings.noFolder
         switch model.state {
@@ -157,9 +157,9 @@ final class FindSectionView: NSView, RightSidebarRefreshing, NSTableViewDataSour
 
     // MARK: NSTableViewDataSource, NSTableViewDelegate
 
-    func numberOfRows(in tableView: NSTableView) -> Int { results.count }
+    public func numberOfRows(in tableView: NSTableView) -> Int { results.count }
 
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+    public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         results.cell(row, in: tableView, id: "find.row", as: FindResultCell.self)
     }
 }

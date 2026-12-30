@@ -1,16 +1,16 @@
-import AppKit
-import CmuxNextActions
+public import AppKit
+public import CmuxNextActions
 import CmuxNextCompat
-import CmuxNextDesign
-import CmuxNextFiles
-import CmuxNextFilesUI
+public import CmuxNextDesign
+public import CmuxNextFiles
+package import CmuxNextFilesUI
 
 /// The right sidebar's Files section (classic's file explorer): the focused
 /// terminal's folder as a tree. Click selects, double-click, Return and
 /// Cmd-Down open, the right-click menu runs the explorer actions. Every row
 /// runs through the registry, the path the palette, keys and CLI take.
-final class FileExplorerSectionView: NSView, RightSidebarRefreshing, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
-    let model: FileExplorerModel
+public final class FileExplorerSectionView: NSView, RightSidebarRefreshing, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
+    public let model: FileExplorerModel
     private let rootFolder: @MainActor @Sendable () -> URL?
     private let perform: @MainActor (String) -> Void
     private let rowMenu: @MainActor (_ hasSelection: Bool) -> NSMenu?
@@ -24,9 +24,9 @@ final class FileExplorerSectionView: NSView, RightSidebarRefreshing, NSTableView
     private let header = NSTextField(labelWithString: "")
     /// Shown while the root is a protected folder the person has not asked to see (``FileExplorerModel/held``).
     private let showContents = NSButton(title: FileExplorerStrings.showProtectedContents, target: nil, action: nil)
-    let table = FileExplorerTableView()
+    package let table = FileExplorerTableView()
     private let scroll = OverlayScrollView()
-    let rows = TableRows<FileExplorerRow, URL>(id: \.url)
+    package let rows = TableRows<FileExplorerRow, URL>(id: \.url)
     private var observation: Task<Void, Never>?
     private var following: Task<Void, Never>?
 
@@ -41,7 +41,7 @@ final class FileExplorerSectionView: NSView, RightSidebarRefreshing, NSTableView
     ///   - apps: The apps that open a file (LaunchServices; a fake in tests).
     ///   - effects: What a rename typed in a row uses besides the file system.
     ///   - showError: Shows why a rename typed in a row failed.
-    init(model: FileExplorerModel, rootFolder: @escaping @MainActor @Sendable () -> URL?, perform: @escaping @MainActor (String) -> Void,
+    package init(model: FileExplorerModel, rootFolder: @escaping @MainActor @Sendable () -> URL?, perform: @escaping @MainActor (String) -> Void,
          rowMenu: @escaping @MainActor (_ hasSelection: Bool) -> NSMenu?, openWith: FileExplorerOpenWithMenu? = nil,
          apps: any FileAppsProviding = WorkspaceFileApps(),
          effects: any FileExplorerEffects = NullFileExplorerEffects(), showError: @escaping @MainActor (String) -> Void = { _ in }) {
@@ -84,13 +84,13 @@ final class FileExplorerSectionView: NSView, RightSidebarRefreshing, NSTableView
 
     /// Roots the tree at the focused terminal's folder each time the section shows (home before
     /// any terminal had focus).
-    func refresh() {
+    public func refresh() {
         show(rootFolder() ?? model.root ?? FileManager.default.homeDirectoryForCurrentUser, relist: true)
     }
 
     /// Focus moved: the tree roots at the newly focused terminal's folder; a tab with no local
     /// folder keeps the tree where it is.
-    func follow() {
+    public func follow() {
         if let folder = rootFolder() { show(folder) }
     }
 
@@ -149,7 +149,7 @@ final class FileExplorerSectionView: NSView, RightSidebarRefreshing, NSTableView
         ])
     }
 
-    func render() {
+    public func render() {
         header.stringValue = model.failure ?? model.root.map { ($0.path as NSString).abbreviatingWithTildeInPath } ?? FileExplorerStrings.noFolder
         rows.show(model.rows, in: table)
         showContents.isHidden = !model.held
@@ -198,12 +198,12 @@ final class FileExplorerSectionView: NSView, RightSidebarRefreshing, NSTableView
     }
 
     /// What an explorer action run on this tree needs: its model, its window's undo stack, its rename field.
-    var runTarget: FileExplorerRunTarget {
+    public var runTarget: FileExplorerRunTarget {
         FileExplorerRunTarget(model: model, undoManager: window?.undoManager, rename: { [weak self] in self?.beginRename($0) })
     }
 
     /// Edits `item`'s name in its row (Rename, and a new item's first name, as Finder does).
-    func beginRename(_ item: URL) {
+    public func beginRename(_ item: URL) {
         let item = item.standardizedFileURL
         render()
         guard let index = rows.all.firstIndex(where: { $0.url == item }) else { return }
@@ -214,7 +214,7 @@ final class FileExplorerSectionView: NSView, RightSidebarRefreshing, NSTableView
         cell.beginEditing(delegate: self)
     }
 
-    func controlTextDidEndEditing(_ notification: Notification) {
+    public func controlTextDidEndEditing(_ notification: Notification) {
         guard let field = notification.object as? NSTextField, let item = renaming else { return }
         renaming = nil
         (field.superview as? FileExplorerCell)?.endEditing()
@@ -229,13 +229,13 @@ final class FileExplorerSectionView: NSView, RightSidebarRefreshing, NSTableView
 
     // MARK: NSTableViewDataSource, NSTableViewDelegate
 
-    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+    public func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+    public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         rows.cell(row, in: tableView, id: "fileExplorer.row", as: FileExplorerCell.self)
     }
 
-    func tableViewSelectionDidChange(_ notification: Notification) {
+    public func tableViewSelectionDidChange(_ notification: Notification) {
         let index = table.selectedRow
         model.selection = index >= 0 && index < rows.count ? rows[index].url : nil
     }

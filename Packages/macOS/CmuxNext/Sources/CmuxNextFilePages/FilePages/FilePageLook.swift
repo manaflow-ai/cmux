@@ -1,8 +1,8 @@
 import AppKit
 import CmuxNextCompat
-import CmuxNextDiff
-import CmuxNextSettings
-import Foundation
+public import CmuxNextDiff
+public import CmuxNextSettings
+public import Foundation
 import Observation
 
 /// One file page's look, shared by its tabs (diff-host.md, `cmux.markdown.look`,
@@ -11,7 +11,7 @@ import Observation
 /// user language pack and whether VoiceOver runs. A change of any is pushed to every listener with
 /// only the keys that changed; preference writes (PAGE-PREFS) go to the settings file and show at
 /// once, before the file watcher reloads.
-final class FilePageLook {
+public final class FilePageLook {
     private let kind: FilePageKind
     private let settings: () -> SettingsController?
     private let fixedConfigDirectory: URL?
@@ -30,14 +30,14 @@ final class FilePageLook {
     /// mapped section, which editor it came from, and the files watched for a change.
     private let importSources: EditorSettingsSources
     private var imported: JSONValue = .object([:])
-    private(set) var importedFrom: String? // the editor's name
+    public private(set) var importedFrom: String? // the editor's name
     private var importChoice: String?
     private var importWatchers: [ConfigFileWatcher] = []
     private var importRead: Task<Void, Never>?
 
     /// `configDirectory`: where `<section>/theme.css` lives; nil uses the settings file's folder.
     /// `importSources`: where the code editor reads another editor's settings (the home folder).
-    init(kind: FilePageKind, settings: @escaping () -> SettingsController?, configDirectory: URL? = nil,
+    public init(kind: FilePageKind, settings: @escaping () -> SettingsController?, configDirectory: URL? = nil,
          importSources: EditorSettingsSources = EditorSettingsSources(home: FileManager.default.homeDirectoryForCurrentUser)) {
         self.kind = kind
         self.settings = settings
@@ -47,14 +47,14 @@ final class FilePageLook {
 
     /// `markdown.remoteImages`: whether documents load web images without a click (default false).
     /// A false value still permits the current document after its visible load control is clicked.
-    var remoteImages: Bool {
+    public var remoteImages: Bool {
         settings()?.fileRoot["markdown"]?["remoteImages"]?.boolValue ?? false
     }
 
     private var configDirectory: URL? { fixedConfigDirectory ?? settings()?.file.url.deletingLastPathComponent() }
 
     /// The look now (the page config carries it).
-    func current() -> JSONValue {
+    public func current() -> JSONValue {
         start()
         var look: [String: JSONValue] = ["settings": section(), "themeCSS": .string(themeCSS)]
         if kind == .editor {
@@ -65,7 +65,7 @@ final class FilePageLook {
         return .object(look)
     }
 
-    func listen(_ onLook: @escaping @MainActor (JSONValue) -> Void) -> () -> Void {
+    public func listen(_ onLook: @escaping @MainActor (JSONValue) -> Void) -> () -> Void {
         start()
         let id = UUID()
         listeners[id] = onLook
@@ -90,7 +90,7 @@ final class FilePageLook {
     /// Writes one validated `<section>.<key>` through the one settings write path
     /// (`SettingsController.setSetting(at:to:by:)`): a key the schema does not list is refused, a
     /// user-only key needs `.user` (a call backed by a real gesture). Never a raw file write.
-    func setPreference(key: String, value: JSONValue, by writer: SettingWriter) async throws {
+    public func setPreference(key: String, value: JSONValue, by writer: SettingWriter) async throws {
         guard let settings = settings() else { throw SettingsDiffPrefs.Unavailable() }
         let path = key.split(separator: ".").map(String.init)
         try await settings.setSetting(at: path, to: value == .null ? nil : value, by: writer)
@@ -171,7 +171,7 @@ final class FilePageLook {
     }
 
     /// The defaults taken from another editor now (the Import Settings action copies them).
-    var importedSection: JSONValue { imported }
+    public var importedSection: JSONValue { imported }
 
     private func readTheme(_ file: URL) {
         themeRead?.cancel()
@@ -200,7 +200,7 @@ final class FilePageLook {
         for id in listeners.keys.sorted(by: { $0.uuidString < $1.uuidString }) { listeners[id]?(.object(changed)) }
     }
 
-    func stop() {
+    public func stop() {
         settingsTask?.cancel()
         settingsTask = nil
         themeWatcher?.stop()
@@ -217,7 +217,7 @@ final class FilePageLook {
 
     // MARK: Paths
 
-    static func value(at path: [String], in root: JSONValue) -> JSONValue? {
+    public static func value(at path: [String], in root: JSONValue) -> JSONValue? {
         var node: JSONValue? = root
         for part in path { node = node?[part] }
         return node
@@ -225,7 +225,7 @@ final class FilePageLook {
 
     /// `root` with `value` at `path`; a boolean shorthand on the way (`minimap: false`) becomes
     /// the object it stands for (`{enabled: false}`), as the page reads it.
-    static func setting(_ value: JSONValue, at path: [String], in root: JSONValue) -> JSONValue {
+    public static func setting(_ value: JSONValue, at path: [String], in root: JSONValue) -> JSONValue {
         guard let first = path.first else { return value }
         var members = root.objectValue ?? [:]
         let child: JSONValue = switch members[first] {

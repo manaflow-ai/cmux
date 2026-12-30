@@ -2,6 +2,6 @@
 /// may show another workspace since). The right sidebar that showed sections
 /// is gone; the kept sections still conform.
 @MainActor
-protocol RightSidebarRefreshing: AnyObject {
+public protocol RightSidebarRefreshing: AnyObject {
     func refresh()
 }

@@ -1,14 +1,14 @@
-import Foundation
+public import Foundation
 import Observation
-import CmuxNextFilesUI
+package import CmuxNextFilesUI
 
 /// The right sidebar's Find section and the Find pane (classic's project-wide
 /// find): ripgrep over a folder (``RipgrepSearch``, the flags classic ran),
 /// one result per matching line. A newer search drops an older one's answer.
 @MainActor
 @Observable
-final class FindSectionModel {
-    enum State: Equatable, Sendable {
+public final class FindSectionModel {
+    public enum State: Equatable, Sendable {
         case idle
         case searching
         /// `limited`: ripgrep stopped at ``RipgrepSearch/limit`` matches.
@@ -17,13 +17,13 @@ final class FindSectionModel {
     }
 
     /// Runs one search; nil when ripgrep is not installed.
-    typealias Search = @MainActor (_ query: String, _ root: String) async -> RipgrepSearch.Outcome?
+    package typealias Search = @MainActor (_ query: String, _ root: String) async -> RipgrepSearch.Outcome?
 
     /// The folder searched; nil before ``setRoot(_:)``.
-    private(set) var root: URL?
-    private(set) var query = ""
-    private(set) var results: [RipgrepMatch] = []
-    private(set) var state: State = .idle
+    public private(set) var root: URL?
+    public private(set) var query = ""
+    package private(set) var results: [RipgrepMatch] = []
+    public private(set) var state: State = .idle
 
     @ObservationIgnored private let run: Search
     @ObservationIgnored private let clock: any Clock<Duration>
@@ -32,10 +32,10 @@ final class FindSectionModel {
     @ObservationIgnored private(set) var pendingSearch: Task<Void, Never>?
 
     /// How long typing pauses before a live search starts.
-    static let debounce: Duration = .milliseconds(250)
+    public static let debounce: Duration = .milliseconds(250)
 
     /// - Parameter clock: times the typing pause; tests pass a manual clock.
-    init(search: @escaping Search = FindSectionModel.ripgrep, clock: any Clock<Duration> = ContinuousClock()) {
+    package init(search: @escaping Search = FindSectionModel.ripgrep, clock: any Clock<Duration> = ContinuousClock()) {
         run = search
         self.clock = clock
     }
@@ -48,7 +48,7 @@ final class FindSectionModel {
 
     /// The search field's text changed: cancels the waiting or running search (ripgrep stops)
     /// and searches for `text` once typing pauses for ``debounce``.
-    func type(_ text: String) {
+    public func type(_ text: String) {
         pendingSearch?.cancel()
         query = text
         let clock = clock
@@ -65,13 +65,13 @@ final class FindSectionModel {
     }
 
     /// The App's search: the installed `rg`, off the main actor.
-    static let ripgrep: Search = { query, root in
+    package static let ripgrep: Search = { query, root in
         guard let rg = RipgrepSearch.executable() else { return nil }
         return await RipgrepSearch.run(rg, query: query, root: root)
     }
 
     /// Searches `folder` from now on; a new folder clears the old results.
-    func setRoot(_ folder: URL) {
+    public func setRoot(_ folder: URL) {
         let folder = folder.standardizedFileURL
         guard folder != root else { return }
         pendingSearch?.cancel()
@@ -83,7 +83,7 @@ final class FindSectionModel {
     }
 
     /// Searches the root for `text` (fixed string, smart case); blank text clears the results.
-    func search(_ text: String) async {
+    public func search(_ text: String) async {
         pendingSearch?.cancel()
         pendingSearch = nil
         await perform(text)
@@ -118,7 +118,7 @@ final class FindSectionModel {
 
     /// Opens a result's file in cmux at the matching line and column when cmux shows its kind,
     /// else in its default app.
-    static func open(_ match: RipgrepMatch, effects: any FileExplorerEffects) {
+    package static func open(_ match: RipgrepMatch, effects: any FileExplorerEffects) {
         let file = URL(fileURLWithPath: match.path)
         if !effects.openInCmux(file, at: FilePosition(line: match.line, column: match.column)) { effects.openInDefaultApp(file) }
     }

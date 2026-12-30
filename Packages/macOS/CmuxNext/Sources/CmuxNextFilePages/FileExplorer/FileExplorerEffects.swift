@@ -1,10 +1,10 @@
-import Foundation
+public import Foundation
 
 /// What the file explorer's actions do outside the explorer: open in cmux or
 /// another app, reveal in Finder, copy text. ``AppFileExplorerEffects`` in the
 /// App, a recorder in tests.
 @MainActor
-protocol FileExplorerEffects: AnyObject, Sendable {
+public protocol FileExplorerEffects: AnyObject, Sendable {
     /// Opens `file` in cmux beside the focused pane, the code editor's cursor at `position` (a Find
     /// result; nil: the top); false when cmux shows no viewer for its kind.
     func openInCmux(_ file: URL, at position: FilePosition?) -> Bool
@@ -21,7 +21,7 @@ protocol FileExplorerEffects: AnyObject, Sendable {
     func open(_ item: URL, withApp app: String) async throws
 }
 
-extension FileExplorerEffects {
+public extension FileExplorerEffects {
     /// Opens `file` in cmux at its top (``openInCmux(_:at:)``).
     func openInCmux(_ file: URL) -> Bool { openInCmux(file, at: nil) }
 }

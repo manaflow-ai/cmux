@@ -1,8 +1,8 @@
 import AppKit
 import CmuxNextDesign
-import CmuxNextFiles
-import CmuxNextFilesUI
-import Foundation
+public import CmuxNextFiles
+package import CmuxNextFilesUI
+public import Foundation
 
 /// The seven file explorer actions on the explorer's selection (classic's
 /// FileExplorerKeyboardShortcuts and its context menu). Open Selection
@@ -11,16 +11,23 @@ import Foundation
 /// New File, New Folder, Rename and Move to Trash (the explorer's menu) change
 /// the folder through ``FileOperating`` and list it again.
 @MainActor
-struct FileExplorerCommands {
-    let model: FileExplorerModel
-    let effects: any FileExplorerEffects
-    var files: any FileOperating = FileOperator(namer: FileNamer(copyWord: FilesPaneView.copyWord, aliasWord: FilesPaneView.aliasWord))
+public struct FileExplorerCommands {
+    public let model: FileExplorerModel
+    public let effects: any FileExplorerEffects
+    public var files: any FileOperating = FileOperator(namer: FileNamer(copyWord: FilesPaneView.copyWord, aliasWord: FilesPaneView.aliasWord))
     /// The window's undo stack: Move to Trash puts its Put Back there (Edit > Undo, Cmd-Z).
-    var undoManager: UndoManager?
+    public var undoManager: UndoManager?
+
+    package init(model: FileExplorerModel, effects: any FileExplorerEffects, files: any FileOperating = FileOperator(namer: FileNamer(copyWord: FilesPaneView.copyWord, aliasWord: FilesPaneView.aliasWord)), undoManager: UndoManager? = nil) {
+        self.model = model
+        self.effects = effects
+        self.files = files
+        self.undoManager = undoManager
+    }
 
     /// Makes an empty "untitled" file (numbered when taken) where the selection is and selects it.
     @discardableResult
-    func newFile() async throws -> URL {
+    public func newFile() async throws -> URL {
         let folder = await targetFolder()
         let file = try await Self.makeFile(in: folder, named: FileExplorerStrings.untitledFile)
         await model.reload()
@@ -30,7 +37,7 @@ struct FileExplorerCommands {
 
     /// Makes an "untitled folder" (numbered when taken) where the selection is and selects it.
     @discardableResult
-    func newFolder() async throws -> URL {
+    public func newFolder() async throws -> URL {
         let folder = await targetFolder()
         let made = try await files.newFolder(in: folder, named: FileExplorerStrings.untitledFolder)
         await model.reload()
@@ -40,7 +47,7 @@ struct FileExplorerCommands {
 
     /// Renames `item` to `name` in its folder and keeps it selected.
     @discardableResult
-    func rename(_ item: URL, to name: String) async throws -> URL {
+    public func rename(_ item: URL, to name: String) async throws -> URL {
         let renamed = try await files.rename(item, to: name)
         await model.reload()
         model.selection = renamed.standardizedFileURL
@@ -48,7 +55,7 @@ struct FileExplorerCommands {
     }
 
     /// Moves the selected item to the Trash.
-    func moveToTrash() async throws {
+    public func moveToTrash() async throws {
         let row = try selected()
         let trashed = try await files.trash([row.url])
         model.selection = nil
@@ -88,7 +95,7 @@ struct FileExplorerCommands {
     }
 
     /// Return and Cmd-Down (Finder's Open): a folder expands or collapses, a file opens.
-    func openSelection() async throws {
+    public func openSelection() async throws {
         let row = try selected()
         if row.isFolder {
             await model.toggle(row.url)
@@ -98,30 +105,30 @@ struct FileExplorerCommands {
     }
 
     /// Open in cmux: a file cmux shows opens beside the focused pane.
-    func openInCmux() throws {
+    public func openInCmux() throws {
         let row = try selected()
         guard !row.isFolder, effects.openInCmux(row.url) else { throw FileExplorerError.notViewable(row.name) }
     }
 
     /// Open as Text: the selected file's source in the code editor.
-    func openAsText() throws {
+    public func openAsText() throws {
         let row = try selected()
         guard !row.isFolder, effects.openAsText(row.url) else { throw FileExplorerError.notViewable(row.name) }
     }
 
-    func revealInFinder() throws {
+    public func revealInFinder() throws {
         effects.revealInFinder(try selected().url)
     }
 
-    func copyPath() throws {
+    public func copyPath() throws {
         effects.copy(try selected().url.path)
     }
 
-    func copyRelativePath() throws {
+    public func copyRelativePath() throws {
         effects.copy(model.relativePath(of: try selected().url))
     }
 
-    func open(withApp app: String) async throws {
+    public func open(withApp app: String) async throws {
         try await effects.open(try selected().url, withApp: app)
     }
 

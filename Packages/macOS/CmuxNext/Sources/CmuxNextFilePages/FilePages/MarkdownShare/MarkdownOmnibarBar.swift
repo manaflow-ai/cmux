@@ -1,24 +1,34 @@
-import AppKit
-import CmuxNextBrowser
+public import AppKit
+public import CmuxNextBrowser
 import CmuxNextCompat
 import CmuxNextDesign
 
 /// What the Markdown omnibar asks of its tab's owner (``FilePageService``).
-struct MarkdownOmnibarActions {
+public struct MarkdownOmnibarActions {
     /// Opens a committed URL: `disposition` nil loads it in this tab (a Markdown file in place,
     /// anything else beside it), else in a new tab or window.
-    var open: (URL, OmnibarDisposition?) -> Void
+    public var open: (URL, OmnibarDisposition?) -> Void
     /// Gives the keyboard back to the page (after a commit or Escape).
-    var returnFocus: () -> Void
+    public var returnFocus: () -> Void
     /// The local live link of a file (``MarkdownLiveShareServer``).
-    var liveLink: (URL) async -> URL?
+    public var liveLink: (URL) async -> URL?
     /// Opens a web URL in a cmux browser tab beside the page.
-    var openInBrowser: (URL) -> Void
+    public var openInBrowser: (URL) -> Void
     /// Back, Forward and Reload (Cmd-[, Cmd-], Cmd-R): the page's link history and the file again
     /// from disk (the page's `back`, `forward` and `reload` commands).
-    var back: () -> Void
-    var forward: () -> Void
-    var reload: () -> Void
+    public var back: () -> Void
+    public var forward: () -> Void
+    public var reload: () -> Void
+
+    public init(open: @escaping (URL, OmnibarDisposition?) -> Void, returnFocus: @escaping () -> Void, liveLink: @escaping (URL) async -> URL?, openInBrowser: @escaping (URL) -> Void, back: @escaping () -> Void = {}, forward: @escaping () -> Void = {}, reload: @escaping () -> Void = {}) {
+        self.open = open
+        self.returnFocus = returnFocus
+        self.liveLink = liveLink
+        self.openInBrowser = openInBrowser
+        self.back = back
+        self.forward = forward
+        self.reload = reload
+    }
 }
 
 /// The Markdown tab's top bar (plans/cmux-next/markdown-omnibar-DESIGN.md sections 2 and 2b): the
@@ -27,17 +37,17 @@ struct MarkdownOmnibarActions {
 /// menu on the page-info chip. The bar shows no repo chip at its end (Lucas 2026-12-05: "for files in
 /// the omnibar we should not display this"): the Share menu's first row names the path in its repo.
 /// It only uses the omnibar's public API.
-final class MarkdownOmnibarBar: NSView {
-    let toolbar: OmnibarToolbarView
+public final class MarkdownOmnibarBar: NSView {
+    public let toolbar: OmnibarToolbarView
     private let reader: MarkdownFileLocationReader
     private let actions: MarkdownOmnibarActions
     private var file: URL?
-    private(set) var location: MarkdownFileLocation?
+    public private(set) var location: MarkdownFileLocation?
     private var reading: Task<Void, Never>?
     private var canBack = false
     private var canForward = false
 
-    init(suggestionEngine: OmniboxSuggestionEngine, reader: MarkdownFileLocationReader = MarkdownFileLocationReader(),
+    public init(suggestionEngine: OmniboxSuggestionEngine, reader: MarkdownFileLocationReader = MarkdownFileLocationReader(),
          actions: MarkdownOmnibarActions) {
         toolbar = OmnibarToolbarView(suggestionEngine: suggestionEngine, navigation: true)
         self.reader = reader
@@ -65,7 +75,7 @@ final class MarkdownOmnibarBar: NSView {
 
     /// The tab shows `file` (nil: the empty state): the field shows its path; the Share menu's git
     /// rows follow once git answers.
-    func show(_ file: URL?) {
+    public func show(_ file: URL?) {
         let file = file?.standardizedFileURL
         guard file != self.file else { return }
         self.file = file
@@ -101,7 +111,7 @@ final class MarkdownOmnibarBar: NSView {
     }
 
     /// Focus Location Bar (Cmd-L) on a Markdown tab: the field takes the keyboard, path selected.
-    func focusLocation() {
+    public func focusLocation() {
         toolbar.addressBar.focus()
     }
 
@@ -132,7 +142,7 @@ final class MarkdownOmnibarBar: NSView {
 
     /// The Share menu (design section 4): path, GitHub link, local live link, Finder, and the
     /// hosted live share, shown but not built yet.
-    func shareMenu() -> NSMenu {
+    public func shareMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         guard let file else { return menu }

@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 import CmuxNextWakeups
 import CmuxNextCompat
 import CmuxNextPages; import CmuxNextFilesUI
@@ -12,8 +12,8 @@ import Network
 ///
 /// Connections and the listener deliver their events on the main queue (event delivery only), so
 /// all state stays on the main actor.
-final class MarkdownLiveShareServer {
-    enum Failure: Error, Equatable {
+public final class MarkdownLiveShareServer {
+    public enum Failure: Error, Equatable {
         case listenerFailed(String)
     }
 
@@ -39,14 +39,14 @@ final class MarkdownLiveShareServer {
     static let headLimit = 16 * 1024
 
     /// - Parameter work: the app's blocking-work lanes (`AppServices.work`); tests get lanes of their own.
-    init(clock: any Clock<Duration> = ContinuousClock(),
+    public init(clock: any Clock<Duration> = ContinuousClock(),
          work: BackgroundWork = BackgroundWork(label: "com.cmuxterm.next.work.live-share")) {
         self.clock = clock
         self.work = work
     }
 
     /// The live link of `file`: the same link for the same file while the server runs.
-    func link(for file: URL) async throws -> URL {
+    public func link(for file: URL) async throws -> URL {
         let file = file.standardizedFileURL.resolvingSymlinksInPath()
         let port = try await start()
         let token: String
@@ -69,7 +69,7 @@ final class MarkdownLiveShareServer {
     }
 
     /// Ends every link and connection.
-    func stop() {
+    public func stop() {
         for share in shares.values {
             share.watch?.stop()
             share.streams.values.forEach { $0.cancel() }

@@ -1,6 +1,6 @@
 import CmuxNextFiles
 import CmuxNextPages
-import CmuxNextSettings
+public import CmuxNextSettings
 import Foundation
 
 /// The markdown page's table column widths (plans/cmux-next/MARKDOWN-TABLE-WIDTHS-DESIGN.md): the
@@ -16,7 +16,7 @@ extension FilePageProvider {
     }
 
     /// `cmux.markdown.setTableWidths {path, value}`: answers where the value landed.
-    func setTableWidths(_ params: JSONValue) async throws -> JSONValue {
+    public func setTableWidths(_ params: JSONValue) async throws -> JSONValue {
         let url = try path(params["path"])
         guard let file, canonical(url) == file else { throw PageError.invalidParams("path is not this page's file") }
         let data: Data?

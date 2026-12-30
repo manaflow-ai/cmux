@@ -1,8 +1,8 @@
-import AppKit
-import CmuxNextActions
-import CmuxNextFiles
+public import AppKit
+public import CmuxNextActions
+public import CmuxNextFiles
 import UniformTypeIdentifiers
-import CmuxNextFilesUI
+package import CmuxNextFilesUI
 
 /// The file explorer's Open With submenu, as Finder shows it: every app the
 /// system reports for the file's type, the default first and marked, the
@@ -10,16 +10,16 @@ import CmuxNextFilesUI
 /// Each row is a registry row of the `fileExplorerRow` menu running Open With
 /// (`fileExplorerOpenWith`) with the app's path (Other… without one: the person
 /// picks it), so the menu, the palette and the CLI share one path.
-final class FileExplorerOpenWithMenu: NSObject {
+public final class FileExplorerOpenWithMenu: NSObject {
     private let registry: ActionRegistry
 
-    init(registry: ActionRegistry) {
+    public init(registry: ActionRegistry) {
         self.registry = registry
     }
 
     /// Turns `menu`'s Open With row (the registry's `fileExplorerOpenWith`) into the apps
     /// submenu for `row`'s item, in the same place.
-    func attach(to root: NSMenu, for row: FileExplorerRow, apps: any FileAppsProviding) {
+    package func attach(to root: NSMenu, for row: FileExplorerRow, apps: any FileAppsProviding) {
         // Wherever the person placed it (Settings > Menus can move it into More).
         guard let (menu, index) = ActionRegistry.locate("fileExplorerOpenWith", in: root) else { return }
         let image = menu.items[index].image
@@ -33,7 +33,7 @@ final class FileExplorerOpenWithMenu: NSObject {
 
     /// The Open With row for `row`'s item; its submenu fills when LaunchServices answers
     /// (off the main thread, usually before the pointer reaches it).
-    func item(for row: FileExplorerRow, apps: any FileAppsProviding, arguments: [String: ActionValue] = [:]) -> NSMenuItem {
+    package func item(for row: FileExplorerRow, apps: any FileAppsProviding, arguments: [String: ActionValue] = [:]) -> NSMenuItem {
         let item = NSMenuItem(title: FileExplorerStrings.openWithSubmenu, action: nil, keyEquivalent: "")
         let submenu = NSMenu(title: FileExplorerStrings.openWithSubmenu)
         let loading = NSMenuItem(title: FileExplorerStrings.loadingApps, action: nil, keyEquivalent: "")
@@ -51,7 +51,7 @@ final class FileExplorerOpenWithMenu: NSObject {
     }
 
     /// Puts `list`'s rows into `submenu`: the default app, a separator, the others, a separator, Other….
-    func fill(_ submenu: NSMenu, with list: OpenWithList, arguments: [String: ActionValue] = [:]) {
+    public func fill(_ submenu: NSMenu, with list: OpenWithList, arguments: [String: ActionValue] = [:]) {
         submenu.removeAllItems()
         for (index, app) in list.apps.enumerated() {
             let title = app.isDefault ? FileExplorerStrings.defaultApp(app.name) : app.name
@@ -73,7 +73,7 @@ final class FileExplorerOpenWithMenu: NSObject {
     }
 
     /// Other…: an open panel on Applications that picks one app for `item`.
-    static func chooseApp(for item: URL, then open: @escaping @MainActor (String) -> Void) {
+    public static func chooseApp(for item: URL, then open: @escaping @MainActor (String) -> Void) {
         let panel = NSOpenPanel()
         panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
         panel.allowedContentTypes = [.application]

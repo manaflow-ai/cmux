@@ -1,4 +1,4 @@
-import CmuxNextFiles; import CmuxNextFilesUI; import CmuxNextOnboarding; import CmuxNextPages; import Foundation; import Observation
+public import CmuxNextFiles; package import CmuxNextFilesUI; import CmuxNextOnboarding; public import CmuxNextPages; public import Foundation; import Observation
 
 /// The right sidebar's file explorer (classic's Files mode): a folder tree
 /// rooted at the focused terminal's folder, folders first, hidden items left
@@ -9,19 +9,19 @@ import CmuxNextFiles; import CmuxNextFilesUI; import CmuxNextOnboarding; import 
 /// (``FileTreeWatching``) lists the tree again after a change made outside cmux.
 @MainActor
 @Observable
-final class FileExplorerModel {
+public final class FileExplorerModel {
     /// The folder the tree shows; nil before the first ``setRoot(_:)``.
-    private(set) var root: URL?
+    public private(set) var root: URL?
     /// The visible rows, in display order.
-    private(set) var rows: [FileExplorerRow] = []
+    package private(set) var rows: [FileExplorerRow] = []
     /// The selected row's item.
-    var selection: URL?
+    public var selection: URL?
     /// The root could not be read (the system's message); nil while it lists.
-    private(set) var failure: String?
+    public private(set) var failure: String?
     /// The root is in a privacy-protected folder the person has not asked to see this session
     /// (LAUNCH-NO-TCC-PROMPTS): nothing is listed or watched there until ``setRoot(_:asked:)``
     /// with `asked`, the section's Show Contents button.
-    private(set) var held = false
+    public private(set) var held = false
 
     @ObservationIgnored private let lister: any DirectoryListing
     @ObservationIgnored private let git: any MarkdownGitRunning
@@ -45,13 +45,13 @@ final class FileExplorerModel {
 
     /// - Parameter isProtected: Whether a folder is privacy-protected; by default the one
     ///   protected-folder list, by the folder's spelling.
-    init(lister: any DirectoryListing = DirectoryLister(), git: any MarkdownGitRunning = ProcessMarkdownGitRunner(),
+    public init(lister: any DirectoryListing = DirectoryLister(), git: any MarkdownGitRunning = ProcessMarkdownGitRunner(),
          watcher: any FileTreeWatching = FileTreeWatcher(), isProtected: @escaping @MainActor (URL) -> Bool = { FileExplorerModel.inProtectedFolder($0) }) {
         self.lister = lister; self.git = git; self.watcher = watcher; self.isProtected = isProtected
     }
     /// Whether `folder` is in a privacy-protected folder (~/Downloads, ~/Desktop, iCloud Drive,
     /// another volume), by its spelling: resolving it would read inside.
-    nonisolated static func inProtectedFolder(_ folder: URL) -> Bool { PrivacyFolder.containing(folder.standardizedFileURL.path, homePath: NSHomeDirectory()) != nil }
+    public nonisolated static func inProtectedFolder(_ folder: URL) -> Bool { PrivacyFolder.containing(folder.standardizedFileURL.path, homePath: NSHomeDirectory()) != nil }
     // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
     // Each handle here is Sendable and stops from any thread: a release off main cleans up too.
     nonisolated deinit { watching?.cancel() }
@@ -68,7 +68,7 @@ final class FileExplorerModel {
     /// Shows the tree of `folder`; the same folder only re-reads it. A privacy-protected folder
     /// the person has not asked for is held (``held``): it is not read.
     /// - Parameter asked: The person asked to see this folder (Show Contents).
-    func setRoot(_ folder: URL, asked: Bool = false) async {
+    public func setRoot(_ folder: URL, asked: Bool = false) async {
         let folder = folder.standardizedFileURL
         if folder != root { root = folder; children = [:]; expanded = []; selection = nil }
         if asked { self.asked.insert(folder) }
@@ -80,7 +80,7 @@ final class FileExplorerModel {
     }
 
     /// Lists the root and every expanded folder again (the folder may have changed since).
-    func reload() async {
+    public func reload() async {
         guard let root, !held else { return }
         generation += 1; let mine = generation; var listed: [URL: [FileEntry]] = [:]
         do { listed[root] = try await lister.list(root) } catch {
@@ -95,7 +95,7 @@ final class FileExplorerModel {
     }
 
     /// Expands `folder` when it is collapsed (a new item goes inside it).
-    func expand(_ folder: URL) async { if !expanded.contains(folder) { await toggle(folder) } }
+    public func expand(_ folder: URL) async { if !expanded.contains(folder) { await toggle(folder) } }
 
     /// `git status` of the repository holding `root` (read-only, no optional locks): nothing outside one.
     private func readGit(_ root: URL) async -> (root: String, states: [String: FileGitState], folders: Set<String>, top: String?) {
@@ -106,7 +106,7 @@ final class FileExplorerModel {
         let indexed = Self.buildGitIndex(topPath: topPath, parsed: FileGitState.parse(output.output)); return (resolved, indexed.states, indexed.folders, topPath)
     }
 
-    nonisolated static func buildGitIndex(topPath: String, parsed: [String: FileGitState]) -> (states: [String: FileGitState], folders: Set<String>) {
+    public nonisolated static func buildGitIndex(topPath: String, parsed: [String: FileGitState]) -> (states: [String: FileGitState], folders: Set<String>) {
         guard !parsed.isEmpty else { return ([:], []) }
         var states = [String: FileGitState](minimumCapacity: parsed.count), folders = Set<String>()
         let topPrefix = topPath == "/" ? "/" : (topPath.hasSuffix("/") ? topPath : (topPath + "/")), topCount = topPath.count
@@ -151,20 +151,20 @@ final class FileExplorerModel {
     }
 
     /// Expands a collapsed folder (listing it) or collapses an expanded one.
-    func toggle(_ folder: URL) async {
+    public func toggle(_ folder: URL) async {
         if expanded.remove(folder) != nil { rebuild(); return }
         let entries = (try? await lister.list(folder)) ?? []
         expanded.insert(folder); children[folder] = entries; rebuild()
     }
 
     /// The row of `url`, if it shows.
-    func row(_ url: URL) -> FileExplorerRow? { rows.first { $0.url == url } }
+    package func row(_ url: URL) -> FileExplorerRow? { rows.first { $0.url == url } }
 
     /// The selected row, if it still shows.
-    var selectedRow: FileExplorerRow? { selection.flatMap(row) }
+    package var selectedRow: FileExplorerRow? { selection.flatMap(row) }
 
     /// `url`'s path under the root ("Sources/App.swift"); the full path outside it.
-    func relativePath(of url: URL) -> String {
+    public func relativePath(of url: URL) -> String {
         guard let root else { return url.path }
         let base = root.path.hasSuffix("/") ? root.path : root.path + "/"; return url.path.hasPrefix(base) ? String(url.path.dropFirst(base.count)) : url.path
     }

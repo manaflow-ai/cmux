@@ -1,13 +1,13 @@
-import CmuxNextPages
-import CmuxNextSettings
-import Foundation
+public import CmuxNextPages
+public import CmuxNextSettings
+public import Foundation
 
 /// The markdown page's viewer comments (viewer-comments-DESIGN.md "Comments in the viewer"): kept
 /// with the file through ``comments`` (its extended attribute and an app-side copy, like table
 /// widths), sent in the config as `comments`, and again on every change.
 extension FilePageProvider {
     /// The saved comments of `url` as the page's JSON object, or nil.
-    func savedComments(_ url: URL) async -> JSONValue? {
+    public func savedComments(_ url: URL) async -> JSONValue? {
         guard let comments, let data = await comments.read(url.path) else { return nil }
         return await Self.commentJSON(data, keepEmpty: false)
     }
@@ -15,7 +15,7 @@ extension FilePageProvider {
     /// Keeps `quote`'s comment with this tab's file and shows it in the page; false when the quote
     /// is not this file's, has no lines or no comment, or nothing could store it.
     @discardableResult
-    func addComment(_ quote: ChatQuote, id: String = UUID().uuidString) async -> Bool {
+    public func addComment(_ quote: ChatQuote, id: String = UUID().uuidString) async -> Bool {
         guard kind == .markdown, let file, canonical(URL(fileURLWithPath: quote.source)) == file else { return false }
         guard let comments, let result = await comments.add(quote, id: id, at: file.path) else { return false }
         await publishComments(result, for: file)

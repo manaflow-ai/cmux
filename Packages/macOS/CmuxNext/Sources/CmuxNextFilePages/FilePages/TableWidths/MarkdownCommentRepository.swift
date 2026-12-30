@@ -1,20 +1,20 @@
-import CmuxNextFiles
-import CmuxNextPages
-import Foundation
+public import CmuxNextFiles
+public import CmuxNextPages
+public import Foundation
 
 /// The result of a comment mutation. The encoded list is returned even when the underlying
 /// attribute and fallback writes both fail so the page keeps the same best-effort update behavior.
-nonisolated struct MarkdownCommentPersistenceResult: Sendable {
-    let data: Data
-    let written: MarkdownTableWidthWrite
+public nonisolated struct MarkdownCommentPersistenceResult: Sendable {
+    public let data: Data
+    public let written: MarkdownTableWidthWrite
     /// Monotonic mutation order for suppressing a late UI publication from an older request.
-    let sequence: Int
+    public let sequence: Int
 }
 
 /// The comment-specific operations that a Markdown file page needs. Keeping list decoding,
 /// mutation, trimming and encoding in this boundary means none of that work runs on the page's
 /// main actor.
-nonisolated protocol MarkdownCommentStoring: Sendable {
+public nonisolated protocol MarkdownCommentStoring: Sendable {
     func read(_ path: String) async -> Data?
     func add(_ quote: ChatQuote, id: String, at path: String) async -> MarkdownCommentPersistenceResult?
     func remove(_ id: String, at path: String) async -> MarkdownCommentPersistenceResult?
@@ -59,24 +59,24 @@ private actor MarkdownCommentMutationQueue {
 /// Serializes comment mutations and delegates the actual attribute/fallback I/O to the existing
 /// repository actor. A single actor is shared by the Markdown service, so overlapping add/delete
 /// calls read, mutate and write in request order instead of losing one caller's update.
-actor MarkdownCommentRepository: MarkdownCommentStoring {
+public actor MarkdownCommentRepository: MarkdownCommentStoring {
     private let storage: any MarkdownTableWidthStoring
     private let mutationQueue = MarkdownCommentMutationQueue()
     private var nextSequence = 0
 
-    init(storage: any MarkdownTableWidthStoring) {
+    public init(storage: any MarkdownTableWidthStoring) {
         self.storage = storage
     }
 
-    func read(_ path: String) async -> Data? {
+    public func read(_ path: String) async -> Data? {
         await mutationQueue.enqueue { [self] in await self.readNow(path) }
     }
 
-    func add(_ quote: ChatQuote, id: String, at path: String) async -> MarkdownCommentPersistenceResult? {
+    public func add(_ quote: ChatQuote, id: String, at path: String) async -> MarkdownCommentPersistenceResult? {
         await mutationQueue.enqueue { [self] in await self.addNow(quote, id: id, at: path) }
     }
 
-    func remove(_ id: String, at path: String) async -> MarkdownCommentPersistenceResult? {
+    public func remove(_ id: String, at path: String) async -> MarkdownCommentPersistenceResult? {
         await mutationQueue.enqueue { [self] in await self.removeNow(id, at: path) }
     }
 

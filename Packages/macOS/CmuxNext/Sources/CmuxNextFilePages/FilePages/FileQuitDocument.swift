@@ -1,6 +1,6 @@
-import CmuxNextFiles
-import CmuxNextDesign
-import Foundation
+public import CmuxNextFiles
+public import CmuxNextDesign
+public import Foundation
 
 /// One file page document in the R96 quit hook: shared by every tab that shows the file, unsaved
 /// from the first edit a page reports (`cmux.<page>.edited`), with a recovery draft written on
@@ -8,15 +8,15 @@ import Foundation
 /// (`cmux.<page>.flush`); a document still unsaved after that is written by the host from the last
 /// text a page reported, on the base hash that text was edited from, so a quit never writes over a
 /// change made on disk.
-final class FileQuitDocument: QuitUnsavedParticipant {
-    let url: URL
-    let quitParticipantID: String
+public final class FileQuitDocument: QuitUnsavedParticipant {
+    public let url: URL
+    public let quitParticipantID: String
     private let drafts: RecoveryDraftStore
     private let writable: () -> Bool
-    private(set) var hasUnsavedChanges = false
+    public private(set) var hasUnsavedChanges = false
     /// The last text a page reported, and the file hash it was edited from.
-    private(set) var latestText: String?
-    private(set) var baseHash: String?
+    public private(set) var latestText: String?
+    public private(set) var baseHash: String?
     /// `FileDocument().hash` of `latestText`, taken once per edit so a save does not hash it again;
     /// nil when no edit compared it (an edit with no base hash).
     private var latestHash: String?
@@ -27,10 +27,10 @@ final class FileQuitDocument: QuitUnsavedParticipant {
     /// How long the quit waits for the pages' flushes (all pages together). A crashed page never
     /// answers; after this the host writes the last reported text itself, inside the registry's
     /// own deadline (`quitFlushDeadline`, 3 s; the registry does not cancel a timed-out flush).
-    static let pageFlushTimeout: Duration = .seconds(2)
+    public static let pageFlushTimeout: Duration = .seconds(2)
 
     /// `id` defaults to `QuitParticipantID.file(path:)` (host "local"); tests pass a malformed one.
-    init(url: URL, id: String? = nil, drafts: RecoveryDraftStore, writable: @escaping () -> Bool,
+    public init(url: URL, id: String? = nil, drafts: RecoveryDraftStore, writable: @escaping () -> Bool,
          clock: any Clock<Duration> = ContinuousClock(), pageFlushTimeout: Duration = FileQuitDocument.pageFlushTimeout) {
         self.url = url
         self.clock = clock
@@ -40,12 +40,12 @@ final class FileQuitDocument: QuitUnsavedParticipant {
         self.writable = writable
     }
 
-    var quitTitle: String { "\(url.lastPathComponent) (\(url.deletingLastPathComponent().lastPathComponent))" }
-    var quitFlushDeadline: Duration { .seconds(3) }
+    public var quitTitle: String { "\(url.lastPathComponent) (\(url.deletingLastPathComponent().lastPathComponent))" }
+    public var quitFlushDeadline: Duration { .seconds(3) }
 
     /// A page's edit: unsaved unless the text is the file's again; the draft follows.
     @discardableResult
-    func edited(text: String, baseHash: String?) -> RecoveryDraftAcceptance {
+    public func edited(text: String, baseHash: String?) -> RecoveryDraftAcceptance {
         latestText = text
         self.baseHash = baseHash
         let contents = Data(text.utf8)
@@ -63,26 +63,26 @@ final class FileQuitDocument: QuitUnsavedParticipant {
     }
 
     /// A normal save wrote `hash`: clean when it is the last reported text.
-    func saved(hash: String) {
+    public func saved(hash: String) {
         baseHash = hash
         if let latestText, (latestHash ?? FileDocument().hash(Data(latestText.utf8))) != hash { return }
         markClean()
     }
 
     /// The last tab closed with edits that did not save: they are dropped, and so is the draft.
-    func closedWithoutSaving() {
+    public func closedWithoutSaving() {
         markClean()
     }
 
     /// A page that can save the document now; returns whether edits are still unsaved.
-    func addFlusher(_ flush: @escaping @MainActor @Sendable () async -> Bool) -> () -> Void {
+    public func addFlusher(_ flush: @escaping @MainActor @Sendable () async -> Bool) -> () -> Void {
         let id = UUID()
         flushers[id] = flush
         return { [weak self] in self?.flushers[id] = nil }
     }
 
     /// Draft removals still running (tests await them).
-    func settled() async {
+    public func settled() async {
         let running = work
         work.removeAll()
         for task in running { await task.value }
@@ -90,7 +90,7 @@ final class FileQuitDocument: QuitUnsavedParticipant {
 
     // MARK: QuitUnsavedParticipant
 
-    func flushForQuit() async throws {
+    public func flushForQuit() async throws {
         // Each page saves through the host first (a save marks the document clean).
         if hasUnsavedChanges, !flushers.isEmpty { await askPages(Array(flushers.values)) }
         // After the wait: a Don't Save (discardForQuit) or a page's own save cleared the state.
@@ -130,7 +130,7 @@ final class FileQuitDocument: QuitUnsavedParticipant {
         }
     }
 
-    func discardForQuit() async {
+    public func discardForQuit() async {
         hasUnsavedChanges = false
         latestText = nil
         latestHash = nil
@@ -173,7 +173,7 @@ private final class FlushAnswer {
 /// The file pages' quit documents, one per canonical path, registered with the quit hook while a
 /// tab that edited the file still shows it. Each such tab is a holder; the document leaves with
 /// the last one.
-final class FileQuitDocuments {
+public final class FileQuitDocuments {
     private let drafts: RecoveryDraftStore
     private let registry: QuitUnsavedRegistry
     private let participantID: (URL) -> String
@@ -181,7 +181,7 @@ final class FileQuitDocuments {
 
     /// The app's (`AppServices.fileQuitDocuments`) is shared by both file pages, so a markdown tab
     /// and an editor tab on one file are one document.
-    init(drafts: RecoveryDraftStore, registry: QuitUnsavedRegistry,
+    public init(drafts: RecoveryDraftStore, registry: QuitUnsavedRegistry,
          participantID: @escaping (URL) -> String = { QuitParticipantID.file(path: $0.path) }) {
         self.drafts = drafts
         self.registry = registry
@@ -190,7 +190,7 @@ final class FileQuitDocuments {
 
     /// The document of `url`, held by `holder`; nil when the quit hook refused its id (an inactive
     /// registration), which the caller reports as `invalidID`.
-    func document(for url: URL, holder: String, writable: @escaping () -> Bool) -> FileQuitDocument? {
+    public func document(for url: URL, holder: String, writable: @escaping () -> Bool) -> FileQuitDocument? {
         let path = url.standardizedFileURL.resolvingSymlinksInPath().path
         if let existing = documents[path] {
             documents[path]?.holders.insert(holder)
@@ -204,13 +204,13 @@ final class FileQuitDocuments {
         return document
     }
 
-    func existing(_ url: URL) -> FileQuitDocument? {
+    public func existing(_ url: URL) -> FileQuitDocument? {
         documents[url.standardizedFileURL.resolvingSymlinksInPath().path]?.document
     }
 
     /// `holder` no longer shows `url`. With no holder left, edits that did not save are dropped and
     /// the draft goes.
-    func release(_ url: URL, holder: String) {
+    public func release(_ url: URL, holder: String) {
         let path = url.standardizedFileURL.resolvingSymlinksInPath().path
         documents[path]?.holders.remove(holder)
         guard documents[path]?.holders.isEmpty == true, let entry = documents.removeValue(forKey: path) else { return }

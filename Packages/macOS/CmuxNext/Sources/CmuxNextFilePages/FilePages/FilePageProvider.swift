@@ -1,15 +1,15 @@
-import CmuxNextFiles; import CmuxNextFilesUI
+public import CmuxNextFiles; public import CmuxNextFilesUI
 import AppKit
 import CmuxNextDesign
-import CmuxNextAgentPane
-import CmuxNextPages
-import CmuxNextSettings
-import Foundation
+public import CmuxNextAgentPane
+public import CmuxNextPages
+public import CmuxNextSettings
+public import Foundation
 
 /// What a file page tab asks of its owner (``FilePageService``): the workspace roots, the
 /// recents and picker, the look (settings section, theme.css), preference writes, and where a
 /// followed link opens.
-protocol FilePageHosting: AnyObject {
+public protocol FilePageHosting: AnyObject {
     var roots: FileWorkspaceRoots { get }
     /// `markdown.remoteImages`: load web images without a per-document click (default false).
     var remoteImages: Bool { get }
@@ -50,7 +50,7 @@ protocol FilePageHosting: AnyObject {
     func run(_ run: RunbookRun, cwd: String) -> Bool
 }
 
-extension FilePageHosting {
+public extension FilePageHosting {
     func read(_ text: String, of url: URL) {}
     var showsOmnibar: Bool { false }
     func historyChanged(canBack: Bool, canForward: Bool) {}
@@ -62,14 +62,14 @@ extension FilePageHosting {
 /// provider reads, saves and watches it through ``files`` (this Mac's disk, or the machine of the
 /// tab's pane, #25581) for the `changes` stream, and serves the markdown page's images and
 /// libraries (``PageDynamicResourceSource``).
-final class FilePageProvider: PageProvider, PageDynamicResourceSource {
-    let kind: FilePageKind
+public final class FilePageProvider: PageProvider, PageDynamicResourceSource {
+    public let kind: FilePageKind
     /// Where the tab's file lives. A file of another machine gets no local extras: no folder
     /// images, file links, git remote, comments or table widths read beside it on this Mac.
-    let files: any FilePageFiles
-    private(set) var file: URL?
+    public let files: any FilePageFiles
+    public private(set) var file: URL?
     /// Strong: the tab host holds its service weakly, so no cycle.
-    private(set) var host: (any FilePageHosting)?
+    public private(set) var host: (any FilePageHosting)?
     private let clock: any Clock<Duration>
     let libraries: URL?
     let images: any RemoteImageFetching
@@ -97,21 +97,21 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
     private var linked: Set<String> = []
     /// A recovered crash draft of the tab's file: the next config carries it once (the markdown and
     /// editor pages load it as an unsaved edit).
-    var recoveredText: String?
+    public var recoveredText: String?
     /// Where the editor puts the cursor on the tab's file (a Find result's line and column): the
     /// next config of that file carries it once as `reveal`. The markdown page ignores it.
-    var reveal: FilePosition?
+    public var reveal: FilePosition?
     /// The page reported an edit no save has covered yet (app health's hold; ``ReportedEdits``).
     let reportedEdits = ReportedEdits()
     /// Whether the tab's file may be saved (the last config's answer).
     private var writable = false
-    var isWritable: Bool { writable }
+    public var isWritable: Bool { writable }
     /// The page shows its file read only (the last config said `readOnly`): bare keys are the
     /// user's bindings there, not typing (`markdownReadOnlyFocused`, K1).
-    private(set) var showsReadOnly = false
+    public private(set) var showsReadOnly = false
     /// Documents this tab has shown (it may reopen them, its own back and forward).
     private var shown: Set<String> = []
-    private(set) var isClosed = false
+    public private(set) var isClosed = false
     /// Where the markdown page keeps table column widths between opens (nil: the page keeps
     /// none past the tab). ``FilePageProvider+TableWidths.swift``.
     let tableWidths: (any MarkdownTableWidthStoring)?
@@ -119,13 +119,13 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
     /// ``FilePageProvider+Comments.swift``.
     let comments: (any MarkdownCommentStoring)?
     /// Sends the page a changed comment list (the service sets it: the `comments` page command).
-    var onCommentsChanged: ((JSONValue) -> Void)?
+    public var onCommentsChanged: ((JSONValue) -> Void)?
     /// The newest persisted comment mutation already published to this page. A later callback can
     /// finish parsing before an older one, so stale mutations must not overwrite the page.
     var latestCommentsSequence = 0
     /// The table the page last reported under a right-click (its index), for the native menu's
     /// Reset Column Widths; nil when the right-click was outside every table.
-    var contextTable: Int?
+    public var contextTable: Int?
 
     static let preferenceValueLimit = 2048
     nonisolated static let listLimit = 50
@@ -134,7 +134,7 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
     /// is granted and writable; in the code editor, a document an agent or script opened is the
     /// page's to show, and writable only inside a root the user chose. `readOnly`: the host opens
     /// the document read only whoever opened it (a chat transcript).
-    init(kind: FilePageKind, file: URL?, userChose: Bool = true, readOnly: Bool = false, host: any FilePageHosting,
+    public init(kind: FilePageKind, file: URL?, userChose: Bool = true, readOnly: Bool = false, host: any FilePageHosting,
          clock: any Clock<Duration> = ContinuousClock(), libraries: URL?, images: any RemoteImageFetching,
          tableWidths: (any MarkdownTableWidthStoring)? = nil, comments: (any MarkdownCommentStoring)? = nil,
          files: any FilePageFiles = LocalFilePageFiles()) {
@@ -157,7 +157,7 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
     }
 
     /// The tab shows the empty state.
-    var isPicking: Bool { file == nil && !isClosed }
+    public var isPicking: Bool { file == nil && !isClosed }
 
     /// When the editor reported that Monaco waits for the second key of a sequence
     /// (`cmux.editor.keySequence`), in `uptime()` seconds; nil when none is pending.
@@ -169,14 +169,14 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
 
     /// The editor waits for the second key of a key sequence: the app's key dispatcher lets the
     /// next key reach it. A report older than ``keySequenceLimit`` no longer counts.
-    var keySequencePending: Bool {
+    public var keySequencePending: Bool {
         guard let started = keySequenceStarted else { return false }
         return uptime() - started < Self.keySequenceLimit
     }
 
     private var origin: String { kind.descriptor.origin }
 
-    func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
+    public func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
         guard !isClosed, let host else { throw PageError.closed }
         switch op {
         case kind.op("config"): guard let file else { return merged(["pick": true], host.look()) }; return try await config(for: file)
@@ -232,7 +232,7 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
         }
     }
 
-    func subscribe(_ stream: String, filter: JSONValue, context: PageCallContext,
+    public func subscribe(_ stream: String, filter: JSONValue, context: PageCallContext,
                    onEvent: @escaping @MainActor (JSONValue) -> Void) async throws -> PageSubscription {
         guard !isClosed, let host else { throw PageError.closed }
         switch stream {
@@ -250,7 +250,7 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
 
     // MARK: Files
 
-    func path(_ value: JSONValue?) throws -> URL {
+    public func path(_ value: JSONValue?) throws -> URL {
         guard let path = value?.stringValue, path.hasPrefix("/"), !path.contains("\u{0}") else {
             throw PageError.invalidParams("path must be absolute")
         }
@@ -270,11 +270,11 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
 
     /// The path every grant check compares, `.` and `..` removed: links resolved on this Mac,
     /// never for another machine's file (``FilePageFiles/canonical(_:)``).
-    func canonical(_ url: URL) -> URL { files.canonical(url) }
+    public func canonical(_ url: URL) -> URL { files.canonical(url) }
 
     /// The user chose `url` for this tab (a picker result, or Open File... of the file it shows):
     /// a document of the tab, and writable.
-    func userChose(_ url: URL) {
+    public func userChose(_ url: URL) {
         let path = canonical(url).path
         documents.insert(path)
         granted.insert(path)
@@ -313,7 +313,7 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
     }
 
     /// `cmux.<page>.open {path}`: the tab's file from now on (empty state, a followed link).
-    func open(_ url: URL) async throws -> JSONValue {
+    public func open(_ url: URL) async throws -> JSONValue {
         // The grant comes first, so a refused path says nothing about the file.
         guard mayOpen(canonical(url)) else { throw PageError(code: kind.op("forbidden"), message: url.path) }
         guard kind.accepts(url) else { throw PageError(code: kind.op("not_markdown"), message: url.path) }
@@ -543,7 +543,7 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
 
     // MARK: Teardown
 
-    func close() {
+    public func close() {
         isClosed = true; watch?.stop(); watch = nil; changeListeners.removeAll(); host = nil
     }
 }
