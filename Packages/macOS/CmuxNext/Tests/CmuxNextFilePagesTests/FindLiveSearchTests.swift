@@ -1,5 +1,5 @@
 import AppKit
-@testable import CmuxNextApp
+@testable import CmuxNextFilePages
 import Foundation
 import Testing
 import CmuxNextFilesUI

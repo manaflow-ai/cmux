@@ -1,16 +1,8 @@
+import CmuxNextFilePages
 import CmuxNextActions
 import Foundation
 import CmuxNextFilesUI
 import CmuxNextWindowRules
-
-/// The tree an explorer action runs on, and what the run needs from its window.
-struct FileExplorerRunTarget {
-    let model: FileExplorerModel
-    /// The window's undo stack (Move to Trash puts its Put Back there).
-    var undoManager: UndoManager?
-    /// Edits an item's name in its row (Rename, and a new item's first name).
-    var rename: @MainActor (URL) -> Void = { _ in }
-}
 
 /// The file explorer's actions (Open Selection, Open Selection (Finder Style),
 /// Open in cmux, Open as Text, Reveal in Finder, Copy Path, Copy Relative Path, Open With…,

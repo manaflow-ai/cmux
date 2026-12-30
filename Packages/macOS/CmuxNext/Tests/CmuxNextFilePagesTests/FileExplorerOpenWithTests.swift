@@ -1,6 +1,6 @@
 import AppKit
 import CmuxNextActions
-@testable import CmuxNextApp
+@testable import CmuxNextFilePages
 import CmuxNextFiles
 import Foundation
 import Testing

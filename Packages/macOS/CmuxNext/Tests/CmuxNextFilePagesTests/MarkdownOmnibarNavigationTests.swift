@@ -1,5 +1,5 @@
 import CmuxNextFiles
-@testable import CmuxNextApp
+@testable import CmuxNextFilePages
 import AppKit
 @testable import CmuxNextBrowser
 import CmuxNextDesign

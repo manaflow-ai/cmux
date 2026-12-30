@@ -1,5 +1,5 @@
 import CmuxNextFiles
-@testable import CmuxNextApp
+@testable import CmuxNextFilePages
 // Only the daemon types the fake answers with: CmuxNextDaemon's JSONValue would shadow the pages' one.
 import enum CmuxNextDaemon.DaemonError
 import struct CmuxNextDaemonService.FileSystemReadRequest

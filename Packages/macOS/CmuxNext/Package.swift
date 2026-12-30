@@ -441,6 +441,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextFavicons",
                 "CmuxNextFeedClient",
                 "CmuxNextFeedback",
+                "CmuxNextFilePages",
                 "CmuxNextFiles",
                 "CmuxNextFilesUI",
                 "CmuxNextFloating",
@@ -1498,6 +1499,34 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextTestSupport",
             ],
             swiftSettings: daemonSwiftSettings
+        ),
+        // The Markdown and Code Editor file pages' providers, live share, comment repository,
+        // viewer recents, and the right-sidebar File Explorer / Find-in-Directory models, views
+        // and handlers; no daemon; the App supplies FilePageService and window/pane wiring.
+        .target(
+            name: "CmuxNextFilePages",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextActions",
+                "CmuxNextAgentPane",
+                "CmuxNextBrowser",
+                "CmuxNextCompat",
+                "CmuxNextDesign",
+                "CmuxNextDiff",
+                "CmuxNextFiles",
+                "CmuxNextFilesUI",
+                "CmuxNextIcons",
+                "CmuxNextOnboarding",
+                "CmuxNextPages",
+                "CmuxNextPalette",
+                "CmuxNextRemoteFetch",
+                "CmuxNextSettings",
+                "CmuxNextWakeups",
+                "CmuxNextWindowRules",
+            ],
+            resources: [
+                .process("Resources"),
+            ],
+            swiftSettings: uiSwiftSettings
         ),
         // The Files pane's AppKit views over CmuxNextFiles: list (NSTableView), icons
         // (NSCollectionView), columns (NSBrowser), path bar, Quick Look, drag in and out,
@@ -3323,6 +3352,29 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             swiftSettings: uiSwiftSettings
         ),
         .testTarget(
+            name: "CmuxNextFilePagesTests",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextActions",
+                "CmuxNextBrowser",
+                "CmuxNextCompat",
+                "CmuxNextDaemon",
+                "CmuxNextDaemonService",
+                "CmuxNextDesign",
+                "CmuxNextDesignTokens",
+                "CmuxNextFilePages",
+                "CmuxNextFiles",
+                "CmuxNextFilesUI",
+                "CmuxNextPages",
+                "CmuxNextRemoteFetch",
+                "CmuxNextSettings",
+                "CmuxNextTestSupport",
+                "CmuxNextWakeupsTestSupport",
+                .product(name: "CmuxVisibleRows", package: "CmuxVisibleRows"),
+                .product(name: "CmuxVisibleRowsTesting", package: "CmuxVisibleRows"),
+            ],
+            swiftSettings: uiSwiftSettings
+        ),
+        .testTarget(
             name: "CmuxNextFilesUITests",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextCompat",
@@ -3645,6 +3697,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextFavicons",
                 "CmuxNextFeedClient",
                 "CmuxNextFileGrid",
+                "CmuxNextFilePages",
                 "CmuxNextFiles",
                 "CmuxNextFilesUI",
                 "CmuxNextFloating",

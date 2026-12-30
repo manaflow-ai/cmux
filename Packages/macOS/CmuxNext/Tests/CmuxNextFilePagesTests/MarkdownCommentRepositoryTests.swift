@@ -1,5 +1,5 @@
 import CmuxNextFiles
-@testable import CmuxNextApp
+@testable import CmuxNextFilePages
 import CmuxNextDesign
 import CmuxNextDesignTokens
 import CmuxNextPages

@@ -1,5 +1,5 @@
 import CmuxNextFilesUI
-@testable import CmuxNextApp
+@testable import CmuxNextFilePages
 import Foundation
 import Testing
 import CmuxNextWakeupsTestSupport

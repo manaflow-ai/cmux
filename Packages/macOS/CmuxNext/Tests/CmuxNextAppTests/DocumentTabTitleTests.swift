@@ -1,3 +1,4 @@
+@testable import CmuxNextFilePages
 import AppKit
 @testable import CmuxNextApp
 import CmuxNextDaemon

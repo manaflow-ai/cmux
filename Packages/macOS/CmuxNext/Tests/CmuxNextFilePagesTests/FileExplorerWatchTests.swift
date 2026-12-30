@@ -1,5 +1,5 @@
 import AppKit
-@testable import CmuxNextApp
+@testable import CmuxNextFilePages
 import CmuxNextCompat
 import CmuxNextPages
 import Foundation
@@ -41,7 +41,7 @@ struct FileExplorerWatchTests {
     }
 
     @Test func aChangeOutsideCmuxListsTheTreeAndItsGitStatesAgain() async throws {
-        let root = try FileExplorerTests.folder()
+        let root = try FileExplorerTestFixtures.folder()
         let git = ChangingGit(top: root.resolvingSymlinksInPath().path)
         let watch = ManualWatch()
         let model = FileExplorerModel(git: git, watcher: watch)
@@ -58,7 +58,7 @@ struct FileExplorerWatchTests {
 
     /// The App's watch reports a file made in the folder (FSEvents, no polling).
     @Test func theFileSystemWatchReportsAFileMadeInTheFolder() async throws {
-        let root = try FileExplorerTests.folder()
+        let root = try FileExplorerTestFixtures.folder()
         let (started, didStart) = AsyncStream.makeStream(of: Void.self)
         let changes = FileTreeWatcher(latency: 0.05, started: { didStart.yield() }).changes(under: [root])
         var iterator = changes.makeAsyncIterator()

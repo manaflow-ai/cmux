@@ -1,3 +1,4 @@
+import CmuxNextFilePages
 import AppKit
 import CmuxNextAgentPane
 import CmuxNextCompat

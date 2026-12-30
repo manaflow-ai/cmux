@@ -1,3 +1,4 @@
+import CmuxNextFilePages
 import AppKit
 import CmuxNextActions
 import CmuxNextBridge

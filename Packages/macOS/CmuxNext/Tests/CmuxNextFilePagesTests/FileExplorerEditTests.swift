@@ -1,5 +1,5 @@
 import AppKit
-@testable import CmuxNextApp
+@testable import CmuxNextFilePages
 import CmuxNextCompat
 import CmuxNextFiles
 import CmuxNextPages
@@ -57,11 +57,11 @@ struct FileExplorerEditTests {
     static func names(_ model: FileExplorerModel) -> [String] { model.rows.map(\.name) }
 
     static func setUp() async throws -> (FileExplorerModel, FileExplorerCommands, DeletingTrash) {
-        let root = try FileExplorerTests.folder()
+        let root = try FileExplorerTestFixtures.folder()
         let model = FileExplorerModel(git: FakeGit(top: "/nowhere", porcelain: ""))
         await model.setRoot(root)
         let files = DeletingTrash()
-        return (model, FileExplorerCommands(model: model, effects: FileExplorerTests.Recorder(), files: files), files)
+        return (model, FileExplorerCommands(model: model, effects: FileExplorerTestFixtures.Recorder(), files: files), files)
     }
 
     @Test func newFileAndNewFolderMakeUntitledItemsAndSelectThem() async throws {
@@ -129,7 +129,7 @@ struct FileExplorerEditTests {
 
     /// Cmd-Z (Edit > Undo on the window's undo stack) after Move to Trash puts the file back.
     @Test(.timeLimit(.minutes(1))) func undoPutsATrashedFileBack() async throws {
-        let root = try FileExplorerTests.folder()
+        let root = try FileExplorerTestFixtures.folder()
         let bin = FileManager.default.temporaryDirectory.appendingPathComponent("bin-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         let model = FileExplorerModel(git: FakeGit(top: "/nowhere", porcelain: ""))
@@ -137,7 +137,7 @@ struct FileExplorerEditTests {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: true)
         defer { window.closeAfterTest() }
         let undo = try #require(window.undoManager)
-        let commands = FileExplorerCommands(model: model, effects: FileExplorerTests.Recorder(), files: FolderTrash(bin: bin), undoManager: undo)
+        let commands = FileExplorerCommands(model: model, effects: FileExplorerTestFixtures.Recorder(), files: FolderTrash(bin: bin), undoManager: undo)
         let b = try #require(model.rows.first { $0.name == "b.txt" }).url
         model.selection = b
         try await commands.moveToTrash()
@@ -150,7 +150,7 @@ struct FileExplorerEditTests {
     }
 
     @Test func eachRowShowsItsGitStateAndAFolderShowsChangesInside() async throws {
-        let root = try FileExplorerTests.folder()
+        let root = try FileExplorerTestFixtures.folder()
         let top = root.resolvingSymlinksInPath().path
         let model = FileExplorerModel(git: FakeGit(top: top, porcelain: " M Sources/App.swift\0?? b.txt\0A  README.md\0"))
         await model.setRoot(root)
@@ -163,7 +163,7 @@ struct FileExplorerEditTests {
     }
 
     @Test func outsideARepositoryNoRowHasAGitState() async throws {
-        let root = try FileExplorerTests.folder()
+        let root = try FileExplorerTestFixtures.folder()
         struct NoRepo: MarkdownGitRunning {
             func run(_ arguments: [String], in folder: String) async -> MarkdownGitOutput? { MarkdownGitOutput(status: 128, output: "") }
         }

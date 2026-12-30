@@ -1,4 +1,4 @@
-@testable import CmuxNextApp
+@testable import CmuxNextFilePages
 import CmuxNextDesign
 import CmuxNextFiles
 import CmuxNextPages

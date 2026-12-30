@@ -3,13 +3,6 @@ import CmuxNextIcons
 import CmuxNextPages
 import Foundation
 
-extension InternalPageID {
-    /// The markdown page (diff-host S6), a pane tab.
-    nonisolated static let markdown = InternalPageID(rawValue: "markdown")
-    /// The code editor page (diff-host S7), a pane tab.
-    nonisolated static let editor = InternalPageID(rawValue: "editor")
-}
-
 /// The two file pages. They share one host (``FilePageService``, ``FilePageProvider``): open,
 /// watch, save, links and recents; this says where they differ.
 nonisolated enum FilePageKind: String, Sendable, CaseIterable {
@@ -17,8 +10,6 @@ nonisolated enum FilePageKind: String, Sendable, CaseIterable {
     case editor
 
     @MainActor var descriptor: PageDescriptor { self == .markdown ? .markdown : .editor }
-
-    var page: InternalPageID { self == .markdown ? .markdown : .editor }
 
     /// The page's theme surface (`appearance.surfaces.markdown`, `.editor`).
     var surface: SurfaceKind { self == .markdown ? .markdown : .editor }
@@ -101,7 +92,11 @@ nonisolated enum FilePageStrings {
                from, count)
     }
 
-    static var noPane: String {
+    public static var noPane: String {
         String(localized: "filePages.noPane", defaultValue: "No pane is open to show the file.", table: "FilePages", bundle: .module.inAppLanguage)
+    }
+
+    public static var resetColumnWidths: String {
+        String(localized: "filePages.markdown.resetColumnWidths", defaultValue: "Reset Column Widths", table: "FilePages", bundle: .module.inAppLanguage)
     }
 }
