@@ -455,10 +455,35 @@ def check(root: Path) -> list[str]:
     return problems
 
 
+def _load_prism_cache():
+    script_dir = str(Path(__file__).resolve().parent)
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    try:
+        import swift_acpmux_protocol_prism_cache  # noqa: E402
+        return swift_acpmux_protocol_prism_cache
+    except Exception:
+        return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     args = parser.parse_args()
+    prism = _load_prism_cache()
+    prism_probe: dict | None = None
+    if prism is not None:
+        try:
+            prism_probe = prism.check_cached_pass(args.root)
+            if prism_probe.get("hit"):
+                print(
+                    f"swift-acpmux-protocol: reused verified pass from prismd L1 AC "
+                    f"(key={prism_probe['input_key'][:12]}, {prism_probe.get('elapsed_ms', 0.0):.1f}ms)"
+                )
+                return 0
+        except Exception:
+            prism_probe = None
+
     problems = check(args.root)
     if problems:
         print("The Swift app names acpmux methods or params the protocol does not define:", file=sys.stderr)
@@ -470,6 +495,16 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
+    if prism is not None and prism_probe and prism_probe.get("input_key") and prism_probe.get("socket"):
+        try:
+            prism.record_pass(
+                args.root,
+                expected_input_key=prism_probe["input_key"],
+                expected_protocol_sha=prism_probe["protocol_sha256"],
+                sock_path=prism_probe["socket"],
+            )
+        except Exception:
+            pass
     print("swift-acpmux-protocol: every Swift method and param is in the protocol (or listed)")
     return 0
 
