@@ -20,11 +20,13 @@ export type HunkAnchor = {
  */
 export function buildHunkAnchors(items: readonly HunkNavItem[]): HunkAnchor[] {
   const anchors: HunkAnchor[] = [];
-  for (const item of items) {
-    if (item.collapsed) {
-      continue;
-    }
-    for (const hunk of item.fileDiff?.hunks ?? []) {
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (item.collapsed) continue;
+    const hunks = item.fileDiff?.hunks;
+    if (!hunks || hunks.length === 0) continue;
+    for (let j = 0; j < hunks.length; j += 1) {
+      const hunk = hunks[j]!;
       if (hunk.additionCount > 0) {
         anchors.push({ itemId: item.id, lineNumber: hunk.additionStart, side: "additions" });
       } else if (hunk.deletionCount > 0) {
@@ -55,7 +57,13 @@ export function nextHunkIndex(
   }
   const current = currentIndex >= 0 && currentIndex < anchors.length ? anchors[currentIndex] : null;
   if (current == null || (activeItemId !== "" && current.itemId !== activeItemId)) {
-    const seeded = anchors.findIndex((anchor) => anchor.itemId === activeItemId);
+    let seeded = -1;
+    for (let i = 0; i < anchors.length; i += 1) {
+      if (anchors[i]!.itemId === activeItemId) {
+        seeded = i;
+        break;
+      }
+    }
     if (seeded >= 0) {
       return direction === 1 ? seeded : Math.max(0, seeded - 1);
     }
@@ -65,8 +73,11 @@ export function nextHunkIndex(
         const posById = new Map<string, number>();
         for (let i = 0; i < itemOrder.length; i += 1) posById.set(itemOrder[i]!, i);
         if (direction === 1) {
-          const after = anchors.findIndex((anchor) => (posById.get(anchor.itemId) ?? -1) > activePos);
-          return after >= 0 ? after : anchors.length - 1;
+          for (let i = 0; i < anchors.length; i += 1) {
+            const pos = posById.get(anchors[i]!.itemId);
+            if (pos !== undefined && pos > activePos) return i;
+          }
+          return anchors.length - 1;
         }
         for (let i = anchors.length - 1; i >= 0; i -= 1) {
           const pos = posById.get(anchors[i]!.itemId);

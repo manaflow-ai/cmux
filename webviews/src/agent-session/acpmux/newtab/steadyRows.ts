@@ -8,6 +8,7 @@
 import { sameJson } from "../../../sameJson";
 
 export const ROW_HOLD_MS = 1000;
+const EMPTY_MISSING: ReadonlyMap<string, number> = new Map();
 
 export type SteadyState<T> = {
   /// The text (and mode) the rows are for; another resets them.
@@ -38,85 +39,107 @@ export function steadyRows<T>(
     // The page makes its rows again on every render: rows equal to those shown keep the shown list.
     if (previous && previous.query === query && previous.missing.size === 0 && sameRows(previous.rows, next))
       return previous;
-    return { query, rows: next, missing: new Map() };
+    return { query, rows: next, missing: EMPTY_MISSING };
   }
   const fresh = new Map<string, T>();
-  for (const row of next) if (!fresh.has(keyOf(row))) fresh.set(keyOf(row), row);
-  const missing = new Map<string, number>();
-  // A shown row: its new copy, else itself while held.
-  const kept = (row: T): T | undefined => {
+  const nextKeys: string[] = [];
+  for (let i = 0; i < next.length; i += 1) {
+    const row = next[i]!;
     const key = keyOf(row);
+    nextKeys.push(key);
+    if (!fresh.has(key)) fresh.set(key, row);
+  }
+  const prevRows = previous.rows;
+  const prevKeys: string[] = [];
+  const shownByKey = new Map<string, T>();
+  const lit = typeof highlight === "function" ? highlight(prevRows) : highlight;
+  let at = -1;
+  for (let i = 0; i < prevRows.length; i += 1) {
+    const row = prevRows[i]!;
+    const key = keyOf(row);
+    prevKeys.push(key);
+    shownByKey.set(key, row);
+    if (at < 0 && lit !== undefined && key === lit) at = i;
+  }
+  let missing: Map<string, number> | undefined;
+  // A shown row: its new copy, else itself while held.
+  const kept = (row: T, key: string): T | undefined => {
     const listed = fresh.get(key);
     if (listed !== undefined) return listed;
     const since = previous.missing.get(key) ?? now;
     if (now - since >= ROW_HOLD_MS) return undefined;
+    if (!missing) missing = new Map<string, number>();
     missing.set(key, since);
     return row;
   };
-  // The highlighted row's key, or a function naming the row Return takes among the shown rows.
-  const lit = typeof highlight === "function" ? highlight(previous.rows) : highlight;
-  const at = lit === undefined ? -1 : previous.rows.findIndex((row) => keyOf(row) === lit);
-  const prevRows = previous.rows;
   const head: T[] = [];
+  const headKeyList: string[] = [];
   const headKeys = new Set<string>();
   const headEnd = Math.min(at + 1, prevRows.length);
   for (let i = 0; i < headEnd; i += 1) {
-    const shown = kept(prevRows[i]!);
+    const key = prevKeys[i]!;
+    const shown = kept(prevRows[i]!, key);
     if (shown === undefined) continue;
     head.push(shown);
-    headKeys.add(keyOf(shown));
+    headKeyList.push(key);
+    headKeys.add(key);
   }
   // Below the highlight: `next`'s order, each held row after the shown row it followed.
   const tail: T[] = [];
+  const tailKeys: string[] = [];
   const placed = new Set<string>();
   for (let i = 0; i < next.length; i += 1) {
-    const row = next[i]!;
-    const key = keyOf(row);
+    const key = nextKeys[i]!;
     if (headKeys.has(key)) continue;
-    tail.push(row);
+    tail.push(next[i]!);
+    tailKeys.push(key);
     placed.add(key);
   }
   let after: string | undefined;
   for (let i = at + 1; i < prevRows.length; i += 1) {
-    const row = prevRows[i]!;
-    const key = keyOf(row);
+    const key = prevKeys[i]!;
     if (placed.has(key)) {
       after = key;
       continue;
     }
     if (headKeys.has(key)) continue;
-    const shown = kept(row);
+    const shown = kept(prevRows[i]!, key);
     if (shown === undefined) continue;
-    const index = after === undefined ? 0 : tail.findIndex((other) => keyOf(other) === after) + 1;
+    let index = 0;
+    if (after !== undefined) {
+      for (let j = 0; j < tailKeys.length; j += 1) {
+        if (tailKeys[j] === after) {
+          index = j + 1;
+          break;
+        }
+      }
+    }
     tail.splice(index, 0, shown);
+    tailKeys.splice(index, 0, key);
     placed.add(key);
     after = key;
   }
   // A row equal to the one shown keeps the shown object, so an update that changes nothing is the same list.
-  const shownByKey = new Map<string, T>();
-  for (let i = 0; i < prevRows.length; i += 1) {
-    const row = prevRows[i]!;
-    shownByKey.set(keyOf(row), row);
-  }
   const rows: T[] = [];
   let same = head.length + tail.length === prevRows.length;
   for (let i = 0; i < head.length; i += 1) {
     const row = head[i]!;
-    const shown = shownByKey.get(keyOf(row));
+    const shown = shownByKey.get(headKeyList[i]!);
     const settled = shown !== undefined && sameRow(shown, row) ? shown : row;
     if (same && settled !== prevRows[rows.length]) same = false;
     rows.push(settled);
   }
   for (let i = 0; i < tail.length; i += 1) {
     const row = tail[i]!;
-    const shown = shownByKey.get(keyOf(row));
+    const shown = shownByKey.get(tailKeys[i]!);
     const settled = shown !== undefined && sameRow(shown, row) ? shown : row;
     if (same && settled !== prevRows[rows.length]) same = false;
     rows.push(settled);
   }
   // Nothing changed: the same state, so the hook that keeps it settles.
-  let sameMissing = missing.size === previous.missing.size;
-  if (sameMissing) {
+  const nextMissing: ReadonlyMap<string, number> = missing ?? EMPTY_MISSING;
+  let sameMissing = nextMissing.size === previous.missing.size;
+  if (sameMissing && missing) {
     for (const [key, since] of missing) {
       if (previous.missing.get(key) !== since) {
         sameMissing = false;
@@ -125,7 +148,7 @@ export function steadyRows<T>(
     }
   }
   if (same && sameMissing) return previous;
-  return { query, rows: same ? prevRows : rows, missing };
+  return { query, rows: same ? prevRows : rows, missing: nextMissing };
 }
 
 /// When the next held row expires (ms from `now`), or undefined when none is held.

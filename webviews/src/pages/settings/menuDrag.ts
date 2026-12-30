@@ -39,12 +39,21 @@ export const DRAG_THRESHOLD = 4;
 /** How far one level of submenu indents a row, in CSS pixels; also how far sideways the pointer
  * goes to move a drop one level in or out. */
 export const INDENT = 18;
+const EMPTY_PATH: Path = [];
 
 /** The drawn rows the node at `path` covers: itself and what an open submenu shows under it. */
 export function block(rows: RowBox[], path: Path): { first: number; last: number } {
-  const first = rows.findIndex((row) => samePath(row.path, path));
+  let first = -1;
+  for (let i = 0; i < rows.length; i += 1) {
+    if (samePath(rows[i]!.path, path)) {
+      first = i;
+      break;
+    }
+  }
   let last = first;
-  while (last + 1 < rows.length && within(rows[last + 1]!.path, path)) last += 1;
+  if (first >= 0) {
+    while (last + 1 < rows.length && within(rows[last + 1]!.path, path)) last += 1;
+  }
   return { first, last };
 }
 
@@ -100,7 +109,8 @@ export function dropTarget(rows: RowBox[], dragged: Path, height: number, y: num
   const draggedLast = dragged[dragged.length - 1]!;
   const unmoved = (parent: Path, index: number) =>
     (index === draggedLast || index === draggedLast + 1) && sameParentPath(parent, dragged);
-  for (const row of rest) {
+  for (let i = 0; i < rest.length; i += 1) {
+    const row = rest[i]!;
     if (!row.folder || row.open) continue;
     const quarter = (row.bottom - row.top) / 4;
     if (y >= row.top + quarter && y <= row.bottom - quarter) {
@@ -109,14 +119,22 @@ export function dropTarget(rows: RowBox[], dragged: Path, height: number, y: num
         : { parent: row.path, index: row.children, depth: row.depth + 1, slot: null, into: row.path };
     }
   }
-  let slot = rest.findIndex((row) => (row.top + row.bottom) / 2 >= y);
-  if (slot < 0) slot = rest.length;
+  // `rest` is ordered top-to-bottom: binary search for the first row whose midpoint >= y.
+  let lo = 0;
+  let hi = rest.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const r = rest[mid]!;
+    if ((r.top + r.bottom) * 0.5 < y) lo = mid + 1;
+    else hi = mid;
+  }
+  const slot = lo;
   const prev = rest[slot - 1];
   const next = rest[slot];
   const deepest = prev ? prev.depth + (prev.folder && prev.open ? 1 : 0) : 0;
   const shallowest = Math.min(next ? next.depth : 0, deepest);
   const depth = Math.max(shallowest, Math.min(deepest, startDepth + Math.round(dx / INDENT)));
-  let parent: Path = [];
+  let parent: Path = EMPTY_PATH;
   let index = 0;
   if (prev && depth === prev.depth + 1) {
     parent = prev.path;
@@ -142,7 +160,8 @@ export function shifts(
   const result = new Map<number, number>();
   if (slot === undefined) return result;
   let index = 0;
-  for (const row of rows) {
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
     if (row.flat >= first && row.flat <= last) continue;
     const by = (row.flat > last ? -height : 0) + (slot !== null && index >= slot ? height : 0);
     if (by) result.set(row.flat, by);

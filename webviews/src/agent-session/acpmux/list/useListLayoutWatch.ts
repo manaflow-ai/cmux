@@ -11,6 +11,8 @@ import { expect, layoutWatchWanted, startLayoutWatch } from "../conversation/lay
 import type { AcpmuxRow } from "../model";
 import { acpmuxPerf } from "../perf";
 
+const EMPTY_IDS: string[] = [];
+
 export function useListLayoutWatch(
   scroller: React.RefObject<HTMLElement | null>,
   view: { rows: readonly AcpmuxRow[]; working: boolean },
@@ -39,9 +41,20 @@ export function useListLayoutWatch(
   return useCallback((anchorRow: string) => {
     if (!watching.current) return;
     const rows = now.current.rows;
-    const at = rows.findIndex((row) => row.id === anchorRow);
+    let at = -1;
+    for (let i = 0; i < rows.length; i += 1) {
+      if (rows[i]!.id === anchorRow) {
+        at = i;
+        break;
+      }
+    }
+    let afterIds: string[] = EMPTY_IDS;
+    if (at >= 0 && at + 1 < rows.length) {
+      afterIds = [];
+      for (let i = at + 1; i < rows.length; i += 1) afterIds.push(rows[i]!.id);
+    }
     expect("disclosure", {
-      rows: at < 0 ? [] : rows.slice(at + 1).map((row) => row.id),
+      rows: afterIds,
       anchorRow,
       ms: FOLD_HOLD_MIN_MS + FOLD_SETTLE_MS,
     });

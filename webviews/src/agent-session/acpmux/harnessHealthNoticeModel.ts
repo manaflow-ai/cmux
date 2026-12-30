@@ -89,7 +89,11 @@ export function skip(id: string, version: string): boolean {
   } catch {
     // No storage (a private window): skipped for this chat only.
   }
-  for (const listener of skipListeners) listener();
+  if (skipListeners.size === 1) {
+    skipListeners.values().next().value!();
+  } else if (skipListeners.size > 1) {
+    for (const listener of skipListeners) listener();
+  }
   return stored;
 }
 

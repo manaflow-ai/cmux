@@ -10,6 +10,8 @@ export const MAX_REMEMBERED = 8;
 
 /** Values of `appearance.background` that are not one picture a person picked. */
 const NOT_PICTURES = new Set(["none", "desktop", "daily", "appearance", "schedule"]);
+const ALWAYS_TRUE = () => true;
+const EMPTY_RECENTS: readonly string[] = [];
 
 /** Whether `id` is one picture the person picked (not none, Desktop, a mode or a shuffle). */
 export function isPickedPicture(id: string): boolean {
@@ -24,12 +26,14 @@ export function shelfMiddle(
 ): string[] {
   const out: string[] = [];
   if (slots <= 0) return out;
-  for (const id of recents) {
+  for (let i = 0; i < recents.length; i += 1) {
     if (out.length >= slots) return out;
+    const id = recents[i]!;
     if (!out.includes(id)) out.push(id);
   }
-  for (const id of presets) {
+  for (let i = 0; i < presets.length; i += 1) {
     if (out.length >= slots) break;
+    const id = presets[i]!;
     if (!out.includes(id)) out.push(id);
   }
   return out;
@@ -41,18 +45,20 @@ export function rememberPick(
   recents: readonly string[],
   presets: readonly string[],
   current: string,
-  canShow: (id: string) => boolean = () => true,
+  canShow: (id: string) => boolean = ALWAYS_TRUE,
 ): readonly string[] {
   if (!isPickedPicture(current) || !canShow(current)) return recents;
   const shelf: string[] = [];
-  for (const id of recents) {
+  for (let i = 0; i < recents.length; i += 1) {
+    const id = recents[i]!;
     if (!canShow(id) || shelf.includes(id)) continue;
     if (id === current) return recents;
     shelf.push(id);
     if (shelf.length >= SHELF_SLOTS) break;
   }
   if (shelf.length < SHELF_SLOTS) {
-    for (const id of presets) {
+    for (let i = 0; i < presets.length; i += 1) {
+      const id = presets[i]!;
       if (shelf.includes(id)) continue;
       if (id === current) return recents;
       shelf.push(id);
@@ -60,8 +66,9 @@ export function rememberPick(
     }
   }
   const next: string[] = [current];
-  for (const id of recents) {
+  for (let i = 0; i < recents.length; i += 1) {
     if (next.length >= MAX_REMEMBERED) break;
+    const id = recents[i]!;
     if (id !== current) next.push(id);
   }
   return next;
@@ -74,7 +81,7 @@ export function readRecentWallpapers(): string[] {
     const raw = window.localStorage.getItem(RECENT_WALLPAPERS_STORAGE_KEY);
     if (cachedRecentWallpapers && cachedRecentWallpapers.raw === raw) return cachedRecentWallpapers.list.slice();
     if (raw === null) {
-      cachedRecentWallpapers = { raw, list: [] };
+      cachedRecentWallpapers = { raw, list: EMPTY_RECENTS };
       return [];
     }
     const parsed: unknown = JSON.parse(raw);

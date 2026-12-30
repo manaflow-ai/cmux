@@ -15,7 +15,15 @@ export const MOUNTED = 2 * WINDOW;
 
 export function windowRange(rows: readonly { id: string }[], anchor?: string): Range {
   const newest = Math.max(0, rows.length - WINDOW);
-  const at = anchor === undefined ? -1 : rows.findIndex((row) => row.id === anchor);
+  let at = -1;
+  if (anchor !== undefined) {
+    for (let i = 0; i < rows.length; i += 1) {
+      if (rows[i]!.id === anchor) {
+        at = i;
+        break;
+      }
+    }
+  }
   if (at < 0) return { start: newest };
   const start = Math.min(newest, Math.max(0, at - Math.floor(WINDOW / 4)));
   const end = start + WINDOW;
@@ -27,11 +35,16 @@ export function windowRange(rows: readonly { id: string }[], anchor?: string): R
 /// now holds its row, so regrouping never moves the window. A start whose row is gone takes the newest
 /// window.
 export function carryRange(prev: readonly TranscriptBlock[], next: readonly TranscriptBlock[], range: Range): Range {
+  if (prev.length === 0 || next.length === 0) return windowRange(next);
   const holder = new Map<string, number>();
-  next.forEach((block, index) => {
+  for (let index = 0; index < next.length; index += 1) {
+    const block = next[index]!;
     if (block.type === "row") holder.set(block.id, index);
-    else for (const row of block.rows) holder.set(row.id, index);
-  });
+    else {
+      const blockRows = block.rows;
+      for (let j = 0; j < blockRows.length; j += 1) holder.set(blockRows[j]!.id, index);
+    }
+  }
   const at = (index: number) => {
     const block = prev[index];
     return block === undefined ? undefined : holder.get(block.id);
@@ -110,10 +123,16 @@ export function transcriptBlocks(rows: readonly AcpmuxRow[], fold: number): Tran
         failed,
         running,
       });
-    else for (const row of stretch) blocks.push({ type: "row", id: row.id, row });
+    else {
+      for (let i = 0; i < stretch.length; i += 1) {
+        const row = stretch[i]!;
+        blocks.push({ type: "row", id: row.id, row });
+      }
+    }
     stretch = [];
   };
-  for (const row of rows) {
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
     if (isWork(row)) {
       stretch.push(row);
       continue;

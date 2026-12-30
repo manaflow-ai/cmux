@@ -47,6 +47,7 @@ export const PROJECT_GLYPHS = [
   "cpp",
 ] as const;
 export type ProjectGlyphName = (typeof PROJECT_GLYPHS)[number];
+const PROJECT_GLYPH_SET: ReadonlySet<string> = new Set(PROJECT_GLYPHS);
 
 /// A folder's answer: its image, its glyph, either or neither.
 export type ProjectIcon = { src?: string; glyph?: ProjectGlyphName };
@@ -82,7 +83,7 @@ function load(cwd: string, root: string | undefined): Promise<ProjectIcon> {
           icon.src = src;
           hasIcon = true;
         }
-        if (PROJECT_GLYPHS.includes(glyph as ProjectGlyphName)) {
+        if (typeof glyph === "string" && PROJECT_GLYPH_SET.has(glyph)) {
           icon.glyph = glyph as ProjectGlyphName;
           hasIcon = true;
         }
@@ -96,7 +97,7 @@ function load(cwd: string, root: string | undefined): Promise<ProjectIcon> {
         }
         return icon;
       },
-      (): ProjectIcon => ({}),
+      (): ProjectIcon => NO_ICON,
     )
     .finally(() => pending.delete(cwd));
   pending.set(cwd, request);
@@ -109,9 +110,11 @@ function load(cwd: string, root: string | undefined): Promise<ProjectIcon> {
 export function useProjectIcon(cwd: string | undefined, root?: string): ProjectIcon {
   // The answer with the folder it is for: a badge that moves to another folder never shows the
   // previous folder's icon while the new one loads.
-  const [state, setState] = useState<{ cwd: string; icon: ProjectIcon } | undefined>(() =>
-    cwd && icons.has(cwd) ? { cwd, icon: icons.get(cwd)! } : undefined,
-  );
+  const [state, setState] = useState<{ cwd: string; icon: ProjectIcon } | undefined>(() => {
+    if (!cwd) return undefined;
+    const cached = icons.get(cwd);
+    return cached ? { cwd, icon: cached } : undefined;
+  });
   useEffect(() => {
     if (!cwd || icons.has(cwd)) return;
     let live = true;
@@ -123,7 +126,8 @@ export function useProjectIcon(cwd: string | undefined, root?: string): ProjectI
     };
   }, [cwd, root]);
   if (!cwd) return NO_ICON;
-  if (icons.has(cwd)) return icons.get(cwd)!;
+  const cached = icons.get(cwd);
+  if (cached) return cached;
   // Every non-empty answer is in `icons`: here `cwd`'s own is still out or came back empty.
   const shared = root ? repoIcons.get(root) : undefined;
   if (shared) return shared;

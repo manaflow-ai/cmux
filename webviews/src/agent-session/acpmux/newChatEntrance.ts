@@ -51,6 +51,16 @@ const DOCK_PARTS = {
 type Part = { element: Element; delay: number; from: Keyframe; to: Keyframe };
 
 const rest: Keyframe = { opacity: 1, transform: "none" };
+// The composer is never drawn invisible: a key typed at frame 0 shows in it at once.
+const COMPOSER_FROM: Keyframe = { opacity: 0.4, transform: "translateY(8px)" };
+const RISE_TITLE_FROM: Keyframe = { opacity: 0, transform: "translateY(10px) scale(0.985)" };
+const RISE_BODY_FROM: Keyframe = { opacity: 0, transform: "translateY(10px)" };
+const BLOOM_TITLE_FROM: Keyframe = { opacity: 0, transform: "scale(0.92)" };
+const BLOOM_BODY_FROM: Keyframe = { opacity: 0, transform: "translateY(6px)" };
+const FOCUS_TITLE_FROM: Keyframe = { opacity: 0, filter: "blur(8px)", transform: "scale(1.02)" };
+const FOCUS_TITLE_TO: Keyframe = { opacity: 1, filter: "blur(0)", transform: "none" };
+const FOCUS_BODY_FROM: Keyframe = { opacity: 0, filter: "blur(6px)" };
+const FOCUS_BODY_TO: Keyframe = { opacity: 1, filter: "blur(0)" };
 
 /** The parts `style` moves, read from the hero and the pane around it. */
 export function newChatEntranceParts(hero: Element, style: Exclude<NewChatEntrance, "off">): Part[] {
@@ -60,34 +70,24 @@ export function newChatEntranceParts(hero: Element, style: Exclude<NewChatEntran
   const home = pane?.querySelector(DOCK_PARTS.home) ?? null;
   const composer = pane?.querySelector(DOCK_PARTS.composer) ?? null;
   const parts: Part[] = [];
-  const add = (element: Element | null, delay: number, from: Keyframe, to: Keyframe = rest) => {
-    if (element) parts.push({ element, delay, from, to });
-  };
   const step = NEW_CHAT_STAGGER_MS;
-  // The composer is never drawn invisible: a key typed at frame 0 shows in it at once.
-  const composerFrom: Keyframe = { opacity: 0.4, transform: "translateY(8px)" };
   if (style === "rise") {
-    add(title, 0, { opacity: 0, transform: "translateY(10px) scale(0.985)" });
-    add(sub, step, { opacity: 0, transform: "translateY(10px)" });
-    add(home, step * 2, { opacity: 0, transform: "translateY(10px)" });
-    add(composer, step * 2, composerFrom);
+    if (title) parts.push({ element: title, delay: 0, from: RISE_TITLE_FROM, to: rest });
+    if (sub) parts.push({ element: sub, delay: step, from: RISE_BODY_FROM, to: rest });
+    if (home) parts.push({ element: home, delay: step * 2, from: RISE_BODY_FROM, to: rest });
+    if (composer) parts.push({ element: composer, delay: step * 2, from: COMPOSER_FROM, to: rest });
   } else if (style === "bloom") {
     // The question grows from its center, then the rest follows on the same spring.
-    add(title, 0, { opacity: 0, transform: "scale(0.92)" });
-    add(sub, step * 2, { opacity: 0, transform: "translateY(6px)" });
-    add(home, step * 2, { opacity: 0, transform: "translateY(6px)" });
-    add(composer, step * 2, composerFrom);
+    if (title) parts.push({ element: title, delay: 0, from: BLOOM_TITLE_FROM, to: rest });
+    if (sub) parts.push({ element: sub, delay: step * 2, from: BLOOM_BODY_FROM, to: rest });
+    if (home) parts.push({ element: home, delay: step * 2, from: BLOOM_BODY_FROM, to: rest });
+    if (composer) parts.push({ element: composer, delay: step * 2, from: COMPOSER_FROM, to: rest });
   } else {
     // Out of focus to sharp: a blur on the hero only (the composer's text stays sharp to type into).
-    add(
-      title,
-      0,
-      { opacity: 0, filter: "blur(8px)", transform: "scale(1.02)" },
-      { opacity: 1, filter: "blur(0)", transform: "none" },
-    );
-    add(sub, step, { opacity: 0, filter: "blur(6px)" }, { opacity: 1, filter: "blur(0)" });
-    add(home, step * 2, { opacity: 0, filter: "blur(6px)" }, { opacity: 1, filter: "blur(0)" });
-    add(composer, step * 2, composerFrom);
+    if (title) parts.push({ element: title, delay: 0, from: FOCUS_TITLE_FROM, to: FOCUS_TITLE_TO });
+    if (sub) parts.push({ element: sub, delay: step, from: FOCUS_BODY_FROM, to: FOCUS_BODY_TO });
+    if (home) parts.push({ element: home, delay: step * 2, from: FOCUS_BODY_FROM, to: FOCUS_BODY_TO });
+    if (composer) parts.push({ element: composer, delay: step * 2, from: COMPOSER_FROM, to: rest });
   }
   return parts;
 }
@@ -143,23 +143,21 @@ export function playNewChatEntrance(
   if (isPageHidden(doc) || motionMode(doc, hero) !== "full") return undefined;
   const easing = springEasing(NEW_CHAT_SPRING, NEW_CHAT_SPRING_FALLBACK, doc);
   const parts = newChatEntranceParts(hero, style);
-  const animations = parts.map((part) =>
+  const animations: Animation[] = [];
+  let composerAt = -1;
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    if (composerAt < 0 && part.element.matches(DOCK_PARTS.composer)) composerAt = i;
     // motion-allow: the iOS new chat's spring (response 0.42 s) runs 360 ms, past the scale's large step; one entrance per new chat, matched across iOS and web (Leo 2026-11-22).
-    part.element.animate([part.from, part.to], {
+    const animation = part.element.animate([part.from, part.to], {
       duration: NEW_CHAT_PART_MS, // motion-allow: the iOS new chat's spring runs 360 ms (above).
       delay: part.delay,
       easing,
       // Before its delay a part is drawn at its start, so nothing shows whole and then jumps back.
       fill: "backwards",
-    }),
-  );
-  // The composer's rise is a script animation, and the layout-motion judge reads keyframe CSS
-  // animations only: the composer sat at its 8 px start through the hold and the stagger (long enough to
-  // count as rested), so the rise's first spring step read as an undeclared composer move on load (the
-  // bar and its glass, -0.6 px, in every composer-send-one-motion state). It is declared as what it is,
-  // the composer entering (schemas/layout-motion/contract.json `enter` on the composer surface), on the
-  // composer, for exactly as long as its rise plays. A composer move outside the rise is still judged.
-  const composerAt = parts.findIndex((part) => part.element.matches(DOCK_PARTS.composer));
+    });
+    animations.push(animation);
+  }
   const rise = animations[composerAt];
   const undeclare = rise
     ? declareMove({ event: "enter", scope: "targets", targets: [parts[composerAt]!.element], by: "new chat entrance" })
@@ -185,15 +183,24 @@ export function playNewChatEntrance(
     stopped = true;
     clearVisibility();
     release();
-    for (const animation of animations) animation.cancel();
+    for (let i = 0; i < animations.length; i += 1) animations[i]!.cancel();
     clearDeclaration();
   };
   if (animations.length > 0 && typeof doc?.addEventListener === "function") {
     stopVisibility = onPageVisibilityChange((hidden) => {
       if (hidden) stop();
     }, doc);
-    if (animations.every((animation) => animation.finished && typeof animation.finished.then === "function")) {
-      void Promise.allSettled(animations.map((animation) => animation.finished)).then(clearVisibility);
+    let finishedPromises: Promise<Animation>[] | undefined = [];
+    for (let i = 0; i < animations.length; i += 1) {
+      const fin = animations[i]!.finished;
+      if (!fin || typeof fin.then !== "function") {
+        finishedPromises = undefined;
+        break;
+      }
+      finishedPromises.push(fin);
+    }
+    if (finishedPromises) {
+      void Promise.allSettled(finishedPromises).then(clearVisibility);
     }
   }
   return {

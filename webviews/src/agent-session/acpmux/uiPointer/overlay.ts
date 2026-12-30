@@ -92,6 +92,14 @@ function settle(element: HTMLElement, appearing: boolean) {
   delete element.dataset.instant;
 }
 
+const OVERLAY_NOOP = () => {};
+const OVERLAY_MUTATION_OPTIONS: MutationObserverInit = {
+  subtree: true,
+  childList: true,
+  characterData: true,
+  attributes: true,
+};
+
 export function createOverlay(doc: Document, options: OverlayOptions): UiPointerOverlay {
   const host = make(doc, "div", "cmux-ui-pointer");
   host.dataset.cmuxUiPointer = "";
@@ -154,7 +162,7 @@ export function createOverlay(doc: Document, options: OverlayOptions): UiPointer
             changed();
           }
         }, doc)
-      : () => {};
+      : OVERLAY_NOOP;
   const watch = (element: Element) => {
     unwatch();
     if (!view) return;
@@ -162,9 +170,14 @@ export function createOverlay(doc: Document, options: OverlayOptions): UiPointer
       const mutations = new view.MutationObserver((records) => {
         // The overlay's own redraw is never a change of the element (it may sit inside the element
         // only when the element is the document's root).
-        if (records.some((record) => !host.contains(record.target))) changed();
+        for (let i = 0; i < records.length; i += 1) {
+          if (!host.contains(records[i]!.target)) {
+            changed();
+            break;
+          }
+        }
       });
-      mutations.observe(element, { subtree: true, childList: true, characterData: true, attributes: true });
+      mutations.observe(element, OVERLAY_MUTATION_OPTIONS);
       watching.push(mutations);
     }
     // Its first report is the size it has now, already drawn.
@@ -208,7 +221,8 @@ export function createOverlay(doc: Document, options: OverlayOptions): UiPointer
       label.style.translate = `${placed.x}px ${placed.y}px`;
       settle(outline, outlineAppearing);
       settle(label, labelAppearing);
-      placeHint([...obstacles, target, { x: placed.x, y: placed.y, ...size }]);
+      obstacles.push(target, { x: placed.x, y: placed.y, width: size.width, height: size.height });
+      placeHint(obstacles);
     },
     hide() {
       outline.hidden = true;
