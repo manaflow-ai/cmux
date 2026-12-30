@@ -96,11 +96,18 @@ export function useSessionInfoCloud(
   const countKey =
     keepCountShown && session && keep ? keepCountKey(cloudPlan.id, keep.used, keepOn === true) : undefined;
   const [loadedKeepCount, setLoadedKeepCount] = useState<{ key: string; value: KeepCount } | undefined>();
-  useEffect(() => {
-    if (!countKey || !session || !keep) {
+  const [trackedKeepKey, setTrackedKeepKey] = useState(countKey);
+  if (trackedKeepKey !== countKey) {
+    setTrackedKeepKey(countKey);
+    const cached = countKey ? keepCountCache.get(countKey) : undefined;
+    if (cached && countKey) {
+      setLoadedKeepCount({ key: countKey, value: cached });
+    } else if (loadedKeepCount !== undefined) {
       setLoadedKeepCount(undefined);
-      return;
     }
+  }
+  useEffect(() => {
+    if (!countKey || !session || !keep) return;
     const params: Record<string, unknown> = {
       kept: keep.used,
       on: keepOn === true,
@@ -110,11 +117,9 @@ export function useSessionInfoCloud(
     if (cached) {
       keepCountCache.delete(countKey);
       keepCountCache.set(countKey, cached);
-      setLoadedKeepCount({ key: countKey, value: cached });
       return;
     }
     let current = true;
-    setLoadedKeepCount(undefined);
     void readKeepCount(countKey, params).then((value) => {
       if (current && value) setLoadedKeepCount({ key: countKey, value });
     });
