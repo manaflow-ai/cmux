@@ -338,6 +338,30 @@
   g.RoundedRectangle = (props) => makeNode("roundedRectangle", props || {});
   g.ProgressView = (props) => makeNode("progress", props || {});
 
+  // Shapes and one-line labels drawn by the host in a single view, for
+  // sidebars with hundreds of parts: `content` (an object, or a function for a
+  // live binding) holds `items` to draw and `targets` that take hover cards,
+  // taps and menus; `onTap({ key, action })` gets a target's click or menu
+  // choice. Size it with `.frame`. See docs/custom-sidebars.md.
+  g.Canvas = (opts) => {
+    const o = opts || {};
+    const props = {};
+    for (const k of Object.keys(o)) {
+      if (k !== "content" && k !== "onTap") props[k] = o[k];
+    }
+    const node = makeNode("canvas", props);
+    const id = node.__nodeId;
+    if (o.content !== undefined) {
+      const content = o.content;
+      setProp(id, "content", typeof content === "function" ? () => JSON.stringify(content()) : JSON.stringify(content));
+    }
+    if (o.onTap) {
+      handlers[id] = handlers[id] || {};
+      handlers[id].tap = o.onTap;
+    }
+    return node;
+  };
+
   // Submenu inside a context menu (or a standalone menu button).
   g.Menu = (title, children) => {
     const node = makeNode("menu", {}, children);
