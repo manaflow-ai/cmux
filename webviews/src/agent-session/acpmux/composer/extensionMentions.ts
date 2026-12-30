@@ -23,6 +23,7 @@ export type ExtensionMention = {
 const NONE: readonly ExtensionMention[] = [];
 const NO_PREFIXES: readonly string[] = [];
 const EMPTY_PARAMS: Record<string, unknown> = {};
+const NOOP = () => undefined;
 
 /// The prefixes of the mention providers in an `apps.composer.list` reply.
 export function mentionPrefixesFrom(reply: unknown): string[] {
@@ -111,7 +112,7 @@ export class ExtensionMentionProviders {
           void this.refresh();
         }
       })
-      .catch(() => undefined);
+      .catch(NOOP);
     void this.refresh();
   }
 
@@ -145,7 +146,11 @@ export class ExtensionMentionProviders {
     }
     this.snapshot = next.length ? next : NO_PREFIXES;
     if (this.listeners.size === 0) return;
-    this.listenersSnapshot ??= Array.from(this.listeners);
+    if (this.listeners.size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    if (this.listenersSnapshot === null) this.listenersSnapshot = Array.from(this.listeners);
     const snapshot = this.listenersSnapshot;
     for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
   }

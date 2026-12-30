@@ -73,7 +73,11 @@ const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 function flushNotifications() {
   notificationScheduled = false;
   if (listeners.size === 0) return;
-  listenersSnapshot ??= Array.from(listeners);
+  if (listeners.size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  if (listenersSnapshot === null) listenersSnapshot = Array.from(listeners);
   const snapshot = listenersSnapshot;
   for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 }
@@ -117,8 +121,14 @@ function flush() {
         } else if (!kept) {
           sites.set(url, answer);
         } else {
-          const merged = { ...kept, ...answer };
-          if (merged.icon !== kept.icon || merged.title !== kept.title) sites.set(url, merged);
+          const nextIcon = answer.icon !== undefined ? answer.icon : kept.icon;
+          const nextTitle = answer.title !== undefined ? answer.title : kept.title;
+          if (nextIcon !== kept.icon || nextTitle !== kept.title) {
+            const merged: SiteInfo = {};
+            if (nextIcon !== undefined) merged.icon = nextIcon;
+            if (nextTitle !== undefined) merged.title = nextTitle;
+            sites.set(url, merged);
+          }
         }
       }
       if (value.policy) policy = { ...policy, ...value.policy };
