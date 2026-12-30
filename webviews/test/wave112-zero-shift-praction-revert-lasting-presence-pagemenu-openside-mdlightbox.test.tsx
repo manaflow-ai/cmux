@@ -138,28 +138,57 @@ describe("Wave 112 zero-shift transitions and hidden-tab guards", () => {
   });
 
   test("useLasting resets lasting state synchronously during render when active becomes false", async () => {
-    const observed: boolean[] = [];
-    const Probe = ({ active }: { active: boolean }) => {
-      const val = useLasting(active, 20);
-      observed.push(val);
-      return <div data-lasting={String(val)} />;
-    };
-    await act(async () => {
-      root.render(<Probe active={true} />);
-    });
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 40));
-    });
-    expect(container.querySelector("[data-lasting]")?.getAttribute("data-lasting")).toBe("true");
+    const pending: Array<() => void> = [];
+    const origSetTimeout = globalThis.setTimeout;
+    const origClearTimeout = globalThis.clearTimeout;
+    let nextId = 1;
+    const callbacks = new Map<number, () => void>();
+    (globalThis as unknown as { setTimeout: unknown }).setTimeout = ((fn: () => void, ms?: number) => {
+      if (ms === 20) {
+        const id = nextId++;
+        callbacks.set(id, fn);
+        pending.push(() => {
+          const cb = callbacks.get(id);
+          if (cb) {
+            callbacks.delete(id);
+            cb();
+          }
+        });
+        return id;
+      }
+      return origSetTimeout(fn, ms);
+    }) as typeof setTimeout;
+    (globalThis as unknown as { clearTimeout: unknown }).clearTimeout = ((id: number) => {
+      if (callbacks.delete(id)) return;
+      origClearTimeout(id);
+    }) as typeof clearTimeout;
+    try {
+      const observed: boolean[] = [];
+      const Probe = ({ active }: { active: boolean }) => {
+        const val = useLasting(active, 20);
+        observed.push(val);
+        return <div data-lasting={String(val)} />;
+      };
+      await act(async () => {
+        root.render(<Probe active={true} />);
+      });
+      await act(async () => {
+        for (const fire of pending.splice(0)) fire();
+      });
+      expect(container.querySelector("[data-lasting]")?.getAttribute("data-lasting")).toBe("true");
 
     observed.length = 0;
     await act(async () => {
       root.render(<Probe active={false} />);
     });
-    expect(observed[0]).toBe(false);
-    await act(async () => {
-      root.unmount();
-    });
+      expect(observed[0]).toBe(false);
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      globalThis.setTimeout = origSetTimeout;
+      globalThis.clearTimeout = origClearTimeout;
+    }
   });
 
   test("usePresence finishes leaving immediately without background timer when page is hidden", async () => {
