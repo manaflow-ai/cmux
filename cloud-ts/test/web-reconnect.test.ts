@@ -435,6 +435,82 @@ for (const cached of [false, true]) {
   });
 }
 
+const legacyKey = "cloud-ts.t." + thread.id;
+const steered = [
+  user, record(2, { t: "turn_start" }),
+  record(3, { t: "tool", id: "tool", title: "Build", status: "pending" }),
+  record(4, { t: "question", id: "q", message: "Which port?", fields: [] }),
+  record(5, { t: "permission", id: "r", title: "Run?", options: [] }),
+  record(6, { t: "user", id: "p2", text: "later" }),
+  record(7, { t: "queue", items: [{ id: "p2", text: "later" }] }),
+  record(8, { t: "user", id: "s", text: "adjust", steer: true }),
+];
+const stopped = [
+  record(9, { t: "queue", items: [] }), record(10, { t: "turn_end", stop: "end_turn" }),
+  record(11, { t: "status", status: "idle" }),
+];
+
+function oldCache(working: boolean) {
+  // Before turn boundaries were saved, an accepted steer hid every preceding
+  // card from cleanup. Even a cache past turn_end kept the open cards.
+  const p = page();
+  p.snapshot(steered, 8, "working");
+  p.store.close(thread.id);
+  const { items } = JSON.parse(p.cache.get(legacyKey)!);
+  if (!working) items.find((i: { id: string }) => i.id === "p2").q = "left";
+  return new Map([[legacyKey, JSON.stringify({ items, lastSeq: working ? 8 : 11, working })]]);
+}
+
+for (const working of [true, false]) {
+  test(`an old cache with unverified cards replays once, even across disconnect (working: ${working})`, () => {
+    const cache = oldCache(working);
+    const before = cache.get(legacyKey);
+    const p = page(cache);
+    const sub = { op: "sub", threadId: thread.id, since: 0 };
+    expect(p.wire).toEqual([sub]);
+    expect(p.view().items).toMatchObject([{ text: "continue" }, { text: "adjust" }]);
+    expect(p.view().queue).toEqual(working ? [{ id: "p2", text: "later" }] : []);
+    p.store.close(thread.id);
+    expect(cache.get(legacyKey)).toBe(before);
+    p.store.open(thread.id);
+    const retired = p.reconnect();
+    retired(record(12, { t: "text", text: "old socket" }));
+    expect(p.wire).toEqual([sub, { op: "unsub", threadId: thread.id }, sub, sub]);
+    const history = working ? steered : [...steered, ...stopped];
+    p.snapshot(history, working ? 8 : 11, working ? "working" : "idle");
+    const fresh = page();
+    fresh.snapshot(history, working ? 8 : 11, working ? "working" : "idle");
+    expect(p.view().items).toEqual(fresh.view().items);
+    expect(p.view().queue).toEqual(fresh.view().queue);
+    const again = page(cache);
+    expect(again.wire).toEqual([{ ...sub, since: working ? 8 : 11 }]);
+    if (working) {
+      expect(again.view().items[2]).toMatchObject({ id: "q", stale: false });
+      again.snapshot(stopped);
+      fresh.snapshot(stopped);
+    }
+    expect(again.view()).toMatchObject({ busy: false, queue: [], items: fresh.view().items });
+    expect(again.view().items.slice(1, 4)).toMatchObject([{ status: "done" }, { stale: true }, { stale: true }]);
+    expect(page(cache).wire).toEqual([{ ...sub, since: 11 }]);
+    expect([...p.wire, ...again.wire].every((m) => m.op === "sub" || m.op === "unsub")).toBe(true);
+  });
+}
+
+test("only ambiguous cards need history, and a later open question stays answerable", () => {
+  const clean = page();
+  clean.snapshot([...steered, ...stopped]);
+  const { items, lastSeq } = JSON.parse(clean.cache.get(legacyKey)!);
+  expect(page(new Map([[legacyKey, JSON.stringify({ items, lastSeq })]])).wire[0]).toMatchObject({ since: 11 });
+  const p = page(oldCache(false));
+  p.snapshot([...steered, ...stopped, record(12, { t: "turn_start", id: "next" }),
+    record(13, { t: "question", id: "next-q", message: "New port?", fields: [] }),
+  ], 13, "working");
+  expect(p.view().items[2]).toMatchObject({ id: "q", stale: true });
+  expect(p.view().items.at(-1)).toMatchObject({ id: "next-q", stale: false });
+  expect(p.wire).toEqual([{ op: "sub", threadId: thread.id, since: 0 }]);
+  expect(page(p.cache).wire[0]).toMatchObject({ since: 13 });
+});
+
 test("a late named end cannot finish a newer unnamed turn or carry its cards across starts", () => {
   const p = page();
   p.snapshot([
