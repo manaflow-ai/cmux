@@ -177,6 +177,7 @@ public struct DaemonLauncher: Sendable {
         stateDirectory: URL,
         bundle: Bundle = .main,
         processEnvironment: [String: String] = ProcessInfo.processInfo.environment,
+        debugTunablesFile: URL? = nil,
         ownerEnvironment: (@Sendable () async -> [String: String])? = nil
     ) throws -> DaemonLauncher {
         let binary = try resolveBinary(bundle: bundle, environment: processEnvironment)
@@ -188,17 +189,14 @@ public struct DaemonLauncher: Sendable {
         let configuration = Configuration(binary: binary, session: session, stateDirectory: stateDirectory,
                                           installKey: installKey, binaryIsBundled: isBundledBinary(binary, bundle: bundle))
         let bundleURL = bundle.bundleURL, bundleIdentifier = bundle.bundleIdentifier
-        let filesHost: @Sendable () -> [String: String] = {
-            filesHostEnvironment(bundleURL: bundleURL, bundleIdentifier: bundleIdentifier,
-                                 processEnvironment: processEnvironment)
-        }
-        if let ownerEnvironment {
-            return DaemonLauncher(configuration: configuration, environment: {
-                chiefEnvironment(await ownerEnvironment()).merging(filesHost()) { _, host in host }
-            })
-        }
-        let environment = chiefEnvironment(processEnvironment)
-        return DaemonLauncher(configuration: configuration, environment: { environment.merging(filesHost()) { _, host in host } })
+        return DaemonLauncher(configuration: configuration, environment: {
+            let base = await ownerEnvironment?() ?? processEnvironment
+            var environment = chiefEnvironment(base)
+            environment["CMUX_NEXT_DEBUG_TUNABLES_FILE"] = debugTunablesFile?.path
+            let host = filesHostEnvironment(bundleURL: bundleURL, bundleIdentifier: bundleIdentifier,
+                                            processEnvironment: processEnvironment)
+            return environment.merging(host) { _, value in value }
+        })
     }
 
     /// `CMUX_TUI_OWNER_LAUNCHER` for `server ensure` when the app at `bundleURL` is a DEV build that embeds
