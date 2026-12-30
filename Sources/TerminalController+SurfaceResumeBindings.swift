@@ -354,6 +354,26 @@ extension TerminalController {
         ) else {
             return .surfaceNotFound
         }
+        // Reject stale callers before any approval lookup or promptless CLI
+        // approval-record write. A Dock can also retain a managed generation
+        // hidden behind the effective transient binding. A condition obtained
+        // via resume.get cannot authorize replacing that unseen generation.
+        func conditionMatchesCurrentTarget() -> Bool {
+            guard let condition = inputs.condition else { return true }
+            let current = target.binding
+            if case let .dock(_, dock, surfaceID) = target,
+               let managed = dock.managedAgentResumeBindingsByPanelId[surfaceID],
+               !(current?.hasCompleteManagedSessionIdentity == true),
+               managed != current {
+                return false
+            }
+            return condition.matches(
+                checkpointID: current?.checkpointId,
+                source: current?.source,
+                updatedAt: current?.updatedAt
+            )
+        }
+        guard conditionMatchesCurrentTarget() else { return .bindingConflict }
         guard let locatedBinding = target.registeredBinding(binding, inputs: inputs) else {
             return .setFailed
         }
@@ -366,6 +386,10 @@ extension TerminalController {
             effectiveBinding = resolved.binding
             approvalRequired = resolved.approvalRequired
         }
+        // Approval resolution may enter app-owned code. Read the same current
+        // binding as resume.get only afterwards, then check and assign in this
+        // MainActor turn without an await, modal, or control-socket yield.
+        guard conditionMatchesCurrentTarget() else { return .bindingConflict }
         guard target.setBinding(effectiveBinding) else {
             // A same-session agent-hook write cannot demote a trusted binding.
             // Report the binding the surface kept rather than a set failure, so
