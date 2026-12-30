@@ -36,6 +36,7 @@ first 3 s with ffmpeg. Without ffmpeg/ffprobe those checks are skipped quietly.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -153,6 +154,58 @@ def _run(args: list[str], timeout: int = 60) -> subprocess.CompletedProcess | No
         return None
 
 
+def _ffprobe_clip_meta(path: Path) -> tuple[tuple[int, int] | None, float | None]:
+    """Read both (width, height) and format duration in a single ffprobe invocation."""
+    exe = shutil.which("ffprobe")
+    if not exe:
+        return None, None
+    try:
+        out = run_bounded(
+            [exe, "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=width,height:format=duration",
+             "-of", "json", str(path)],
+            capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None, None
+    if out.returncode != 0:
+        return None, None
+    try:
+        doc = json.loads(out.stdout)
+    except ValueError:
+        return None, None
+    dims: tuple[int, int] | None = None
+    streams = doc.get("streams") if isinstance(doc, dict) else None
+    if isinstance(streams, list) and streams and isinstance(streams[0], dict):
+        w, h = streams[0].get("width"), streams[0].get("height")
+        if isinstance(w, int) and isinstance(h, int) and w > 0 and h > 0:
+            dims = (w, h)
+    seconds: float | None = None
+    fmt = doc.get("format") if isinstance(doc, dict) else None
+    if isinstance(fmt, dict) and fmt.get("duration") is not None:
+        try:
+            parsed = float(fmt["duration"])
+            if parsed > 0:
+                seconds = parsed
+        except (TypeError, ValueError):
+            seconds = None
+    return dims, seconds
+
+
+def _sidecar_duration(side: dict | None) -> float | None:
+    if side is None:
+        return None
+    trim = side.get("trim")
+    try:
+        if isinstance(trim, dict) and trim.get("end") is not None:
+            return float(trim["end"]) - float(trim.get("start") or 0)
+        if side.get("duration") is not None:
+            return float(side["duration"])
+    except (TypeError, ValueError):
+        return None
+    return None
+
+
 def clip_duration(path: Path, side: dict | None = None) -> float | None:
     """Seconds from ffprobe, else the sidecar's duration or trim end - start; None when unknown."""
     exe = shutil.which("ffprobe")
@@ -165,17 +218,12 @@ def clip_duration(path: Path, side: dict | None = None) -> float | None:
                 seconds = None
             if seconds is not None and seconds > 0:
                 return seconds
-    if side is None:
-        return None
-    trim = side.get("trim")
-    try:
-        if isinstance(trim, dict) and trim.get("end") is not None:
-            return float(trim["end"]) - float(trim.get("start") or 0)
-        if side.get("duration") is not None:
-            return float(side["duration"])
-    except (TypeError, ValueError):
-        return None
-    return None
+    return _sidecar_duration(side)
+
+
+_ORIG_FFPROBE = _ffprobe
+_ORIG_DIMENSIONS = dimensions
+_ORIG_CLIP_DURATION = clip_duration
 
 
 def early_change(path: Path) -> float | None:
@@ -397,29 +445,60 @@ def clip_pairs(names: list[str]) -> list[Warning]:
     return out
 
 
+def _lint_one(item: tuple[str, Path]) -> tuple[str, tuple[int, int] | None, list[Warning]] | None:
+    name, local_raw = item
+    local = Path(local_raw)
+    suffix = (Path(name).suffix or local.suffix).lower()
+    if suffix not in MEDIA_SUFFIXES:
+        return None
+    side = sidecar(local)
+    probed_seconds: float | None = None
+    use_combined_probe = (
+        suffix in CLIPS
+        and local.suffix.lower() in CLIPS
+        and _ffprobe is _ORIG_FFPROBE
+        and dimensions is _ORIG_DIMENSIONS
+        and clip_duration is _ORIG_CLIP_DURATION
+    )
+    if use_combined_probe:
+        dims, probed_seconds = _ffprobe_clip_meta(local)
+    else:
+        dims = dimensions(local)
+    if dims is None and side and isinstance(side.get("dims"), dict):
+        try:
+            dims = (int(side["dims"]["w"]), int(side["dims"]["h"]))
+        except (KeyError, TypeError, ValueError):
+            dims = None
+    warnings: list[Warning] = []
+    warnings += uncropped(name, dims, side)
+    warnings += sidecar_gaps(name, side)
+    if suffix in MOVING:
+        if use_combined_probe:
+            seconds = probed_seconds if probed_seconds is not None else _sidecar_duration(side)
+        else:
+            seconds = clip_duration(local, side)
+        warnings += clip_too_long(name, seconds)
+        warnings += clip_no_early_difference(name, local, seconds)
+    return name, dims, warnings
+
+
 def lint(media: Iterable[tuple[str, Path]], body: str | None = None) -> list[Warning]:
     """Every warning for media (shown name, local file) and the PR body."""
+    items = list(media)
+    workers = min(8, os.cpu_count() or 4, len(items))
+    if workers > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            inspected = list(pool.map(_lint_one, items))
+    else:
+        inspected = [_lint_one(item) for item in items]
     out: list[Warning] = []
-    sized = []
-    for name, local in media:
-        local = Path(local)
-        suffix = (Path(name).suffix or local.suffix).lower()
-        if suffix not in MEDIA_SUFFIXES:
+    sized: list[tuple[str, tuple[int, int] | None]] = []
+    for entry in inspected:
+        if entry is None:
             continue
-        dims = dimensions(local)
-        side = sidecar(local)
-        if dims is None and side and isinstance(side.get("dims"), dict):
-            try:
-                dims = (int(side["dims"]["w"]), int(side["dims"]["h"]))
-            except (KeyError, TypeError, ValueError):
-                dims = None
+        name, dims, warnings = entry
         sized.append((name, dims))
-        out += uncropped(name, dims, side)
-        out += sidecar_gaps(name, side)
-        if suffix in MOVING:
-            seconds = clip_duration(local, side)
-            out += clip_too_long(name, seconds)
-            out += clip_no_early_difference(name, local, seconds)
+        out += warnings
     out += mismatched_pairs(sized)
     out += clip_pairs([name for name, _ in sized])
     out += measurement_table(body)

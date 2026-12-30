@@ -10,6 +10,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import zlib
 from pathlib import Path
@@ -103,6 +104,48 @@ class UncroppedTests(Fixture):
         name, path = self.file("tour.mp4", b"\0")
         with mock.patch.object(lint_mod, "_ffprobe", return_value=(1920, 1080)):
             self.assertEqual(self.rules([(name, path)]), ["uncropped-full-display"])
+
+    def test_clip_meta_folds_dimensions_and_duration_into_single_ffprobe(self) -> None:
+        name, path = self.file("long-screen.mp4", b"\0")
+        ffprobe_calls = []
+
+        def fake_run_bounded(cmd, **kw):
+            ffprobe_calls.append(cmd)
+            if "ffprobe" in cmd[0]:
+                payload = json.dumps({
+                    "streams": [{"width": 1920, "height": 1080}],
+                    "format": {"duration": "25.0"},
+                })
+                return subprocess.CompletedProcess(cmd, 0, payload, "")
+            return subprocess.CompletedProcess(cmd, 1, b"", b"")
+
+        with mock.patch.object(lint_mod.shutil, "which", side_effect=lambda exe: f"/usr/bin/{exe}"), \
+                mock.patch.object(lint_mod, "run_bounded", side_effect=fake_run_bounded):
+            rules = self.rules([(name, path)])
+
+        probe_invocations = [c for c in ffprobe_calls if "ffprobe" in c[0]]
+        self.assertEqual(len(probe_invocations), 1)
+        self.assertEqual(rules, ["uncropped-full-display", "clip-too-long"])
+
+    def test_lint_inspects_multiple_media_files_concurrently(self) -> None:
+        c1 = self.file("first.mp4", b"\0")
+        c2 = self.file("second.mp4", b"\0")
+        barrier = threading.Barrier(2, timeout=5.0)
+
+        def fake_meta(path: Path):
+            barrier.wait()
+            if path.name == "first.mp4":
+                return (1920, 1080), 5.0
+            return (640, 480), 25.0
+
+        with mock.patch.object(lint_mod, "_ffprobe_clip_meta", side_effect=fake_meta), \
+                mock.patch.object(lint_mod, "early_change", return_value=5.0):
+            warnings = lint_mod.lint([c1, c2])
+
+        self.assertEqual([(w[0], w[1]) for w in warnings], [
+            ("first.mp4", "uncropped-full-display"),
+            ("second.mp4", "clip-too-long"),
+        ])
 
 
 class PairTests(Fixture):

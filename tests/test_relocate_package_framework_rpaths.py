@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import unittest.mock
 
@@ -61,6 +62,53 @@ class Layout(unittest.TestCase):
                              app / "Contents/MacOS/cmux DEV.debug.dylib")
             fw = Path(work) / "X.framework/Versions/A/X"
             self.assertEqual(relocate.signing_target(fw), fw.parent)
+
+    def test_main_parallelizes_install_name_tool_and_codesign_by_depth(self):
+        with tempfile.TemporaryDirectory() as work:
+            products = Path(work) / "Build/Products/Debug"
+            app = products / "Demo.app"
+            (app / "Contents/MacOS").mkdir(parents=True)
+            (app / "Contents/Info.plist").write_bytes(
+                b'<?xml version="1.0"?><plist version="1.0"><dict>'
+                b"<key>CFBundleExecutable</key><string>OtherMain</string></dict></plist>")
+            b1 = app / "Contents/MacOS/helper1"
+            b2 = app / "Contents/MacOS/helper2"
+            b1.write_bytes(b"fake1")
+            b2.write_bytes(b"fake2")
+
+            install_barrier = threading.Barrier(2, timeout=5.0)
+            inner_sign_barrier = threading.Barrier(2, timeout=5.0)
+            events: list[tuple[str, str]] = []
+            lock = threading.Lock()
+
+            def fake_run(cmd):
+                if cmd[0] == "install_name_tool":
+                    install_barrier.wait()
+                    with lock:
+                        events.append(("install", Path(cmd[-1]).name))
+                elif cmd[0] == "codesign":
+                    target = Path(cmd[-1])
+                    if target.name in ("helper1", "helper2"):
+                        inner_sign_barrier.wait()
+                    with lock:
+                        events.append(("codesign", target.name))
+                else:
+                    raise AssertionError(cmd)
+
+            with unittest.mock.patch.object(
+                    relocate,
+                    "rpaths",
+                    side_effect=lambda p: [PRODUCER] if p.name in ("helper1", "helper2") else [],
+            ), \
+                    unittest.mock.patch.object(relocate, "run", side_effect=fake_run), \
+                    unittest.mock.patch("builtins.print"):
+                rc = relocate.main(["relocate_package_framework_rpaths.py", str(products)])
+
+            self.assertEqual(rc, 0)
+            signed_order = [name for kind, name in events if kind == "codesign"]
+            self.assertEqual(len(signed_order), 3)
+            self.assertEqual(set(signed_order[:2]), {"helper1", "helper2"})
+            self.assertEqual(signed_order[2], "Demo.app")
 
 
 @unittest.skipUnless(sys.platform == "darwin" and shutil.which("clang") and shutil.which("codesign"),

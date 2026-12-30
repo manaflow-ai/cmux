@@ -18,6 +18,7 @@ This is observation only. It never fails the lane; an error is class unknown.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import difflib
 import hashlib
 import json
@@ -123,10 +124,15 @@ def extract_base(repo: Path, base_rev: str, pkgdir: str, dest: Path) -> Path | N
     archive = subprocess.Popen(
         ["git", "-C", str(repo), "archive", "--format=tar", base_rev, "--", pkgdir],
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-     start_new_session=True)
-    extract = subprocess.run(["tar", "-x", "-C", str(dest)], stdin=archive.stdout, stderr=subprocess.DEVNULL)
-    archive.stdout.close()
-    if archive.wait() != 0 or extract.returncode != 0:
+        start_new_session=True,
+    )
+    try:
+        extract = subprocess.run(["tar", "-x", "-C", str(dest)], stdin=archive.stdout, stderr=subprocess.DEVNULL)
+    finally:
+        if archive.stdout is not None:
+            archive.stdout.close()
+        archive_rc = archive.wait()
+    if archive_rc != 0 or extract.returncode != 0:
         return None
     base = dest / pkgdir
     return base if (base / "Package.swift").is_file() else None
@@ -153,8 +159,10 @@ def fingerprint(repo: Path, base_rev: str, changed: list[str], work: Path, build
             return {**receipt, "class": "unknown", "would_skip_app_compile": False,
                     "reason": f"{name} is not a package at the base"}
         try:
-            base_text = build(base, modules, work / f"{name}-base")
-            head_text = build(repo / dirs[name], modules, work / f"{name}-head")
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_base = pool.submit(build, base, modules, work / f"{name}-base")
+                f_head = pool.submit(build, repo / dirs[name], modules, work / f"{name}-head")
+                base_text, head_text = f_base.result(), f_head.result()
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
             return {**receipt, "class": "unknown", "would_skip_app_compile": False,
                     "reason": f"{name}: {error}".splitlines()[0]}

@@ -145,6 +145,54 @@ class SwiftLinuxInventoryWave9Tests(unittest.TestCase):
             self.assertEqual(sli._walk_suffixes(root, (".swift",)), [root / "Sources/A.swift"])
             self.assertTrue(sli._has_any_swift(root))
 
+    def test_inventory_folds_git_ls_files_and_scans_targets_concurrently(self):
+        import threading
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for pkg_name in ("PkgA", "PkgB"):
+                src = root / "Packages" / pkg_name / "Sources" / pkg_name
+                src.mkdir(parents=True)
+                (root / "Packages" / pkg_name / "Package.swift").write_text(
+                    f'// swift-tools-version: 6.0\n.target(name: "{pkg_name}")\n',
+                    encoding="utf-8",
+                )
+                (src / "File.swift").write_text("import Foundation\n", encoding="utf-8")
+
+            ls_calls: list[tuple[str, ...]] = []
+            real_scan = sli.scan_sources
+            scan_barrier = threading.Barrier(2, timeout=5.0)
+
+            def fake_subp_run(cmd, **_kw):
+                ls_calls.append(tuple(cmd))
+                return mock.Mock(stdout="Packages/PkgA/Package.swift\nPackages/PkgB/Package.swift\n")
+
+            def barrier_scan(target, local):
+                scan_barrier.wait()
+                return real_scan(target, local)
+
+            ci_calls = 0
+
+            def fake_ci_pkgs():
+                nonlocal ci_calls
+                ci_calls += 1
+                return {}
+
+            with mock.patch.object(sli, "ROOT", root), \
+                    mock.patch.object(sli.subprocess, "run", side_effect=fake_subp_run), \
+                    mock.patch.object(sli, "scan_sources", side_effect=barrier_scan), \
+                    mock.patch.object(sli, "ci_linux_packages", side_effect=fake_ci_pkgs):
+                proven = sli.ci_linux_packages()
+                targets = sli.inventory(proven=proven)
+                rendered = sli.render(targets, proven=proven)
+
+            self.assertEqual(len(ls_calls), 1)
+            self.assertEqual(ls_calls[0], ("git", "ls-files", "*Package.swift", "*.xcodeproj/project.pbxproj"))
+            self.assertEqual(ci_calls, 1)
+            self.assertEqual([t.name for t in targets], ["PkgA", "PkgB"])
+            self.assertIn("PkgA", rendered)
+            self.assertIn("PkgB", rendered)
+
 
 class Wave150LanderQueueAndHotspotParallelTests(unittest.TestCase):
     def test_merged_compile_gate_overlaps_pr_and_tip_reads_and_batches_cat_file(self):

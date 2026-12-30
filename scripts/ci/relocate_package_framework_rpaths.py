@@ -20,6 +20,7 @@ usage: relocate_package_framework_rpaths.py <Build/Products/Debug>
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 import re
 import struct
@@ -103,9 +104,10 @@ def rpaths(path: Path) -> list[str]:
     return []
 
 
-def stale_rpaths(entries: list[str], own: str) -> list[str]:
+def stale_rpaths(entries: list[str], own: str, own_real: str | None = None) -> list[str]:
     """The producer package-framework rpaths that are not this product's own."""
-    own_real = os.path.realpath(own.rstrip("/"))
+    if own_real is None:
+        own_real = os.path.realpath(own.rstrip("/"))
     return sorted({entry for entry in entries
                    if PRODUCER_PACKAGE_FRAMEWORKS.match(entry)
                    and os.path.realpath(entry.rstrip("/")) != own_real})
@@ -127,7 +129,7 @@ def loadable(path: Path) -> bool:
     return True
 
 
-def signing_target(path: Path) -> Path:
+def signing_target(path: Path, _exec_cache: dict[Path, str | None] | None = None) -> Path:
     """The code object codesign seals for a Mach-O: its bundle when it is one's main executable."""
     parts = path.parts
     if len(parts) >= 4 and parts[-3] == "Versions" and parts[-4] == path.name + ".framework":
@@ -135,7 +137,17 @@ def signing_target(path: Path) -> Path:
     if len(parts) >= 3 and parts[-2] == "MacOS" and parts[-3] == "Contents":
         bundle = path.parent.parent.parent
         info = path.parent.parent / "Info.plist"
-        if info.is_file() and _bundle_executable(info) == path.name:
+        if _exec_cache is not None and info in _exec_cache:
+            executable = _exec_cache[info]
+        elif info.is_file():
+            executable = _bundle_executable(info)
+            if _exec_cache is not None:
+                _exec_cache[info] = executable
+        else:
+            executable = None
+            if _exec_cache is not None:
+                _exec_cache[info] = None
+        if executable == path.name:
             return bundle
     return path
 
@@ -187,7 +199,8 @@ def main(argv: list[str]) -> int:
         return 64
     products = Path(argv[1])
     own = str(products / "PackageFrameworks")
-    rewritten: list[Path] = []
+    own_real = os.path.realpath(own.rstrip("/"))
+    pending: list[tuple[Path, list[str]]] = []
     stack = [os.fspath(products)]
     while stack:
         current = stack.pop()
@@ -208,27 +221,56 @@ def main(argv: list[str]) -> int:
                     path = Path(entry.path)
                     if not loadable(path):
                         continue
-                    stale = stale_rpaths(rpaths(path), own)
+                    stale = stale_rpaths(rpaths(path), own, own_real=own_real)
                     if not stale:
                         continue
-                    # One replacement; a second producer spelling (/tmp and /private/tmp)
-                    # would otherwise become a duplicate rpath, which install_name_tool refuses.
-                    command = ["install_name_tool", "-rpath", stale[0], loader_relative(own, path)]
-                    for stale_entry in stale[1:]:
-                        command += ["-delete_rpath", stale_entry]
-                    run(command + [str(path)])
-                    rewritten.append(path)
+                    pending.append((path, stale))
         except OSError:
             continue
-    if not rewritten:
+    if not pending:
         print("relocate-package-rpaths: nothing to rewrite")
         return 0
-    targets = {signing_target(path) for path in rewritten}
+    pending.sort(key=lambda item: str(item[0]))
+
+    def _rewrite_one(item: tuple[Path, list[str]]) -> Path:
+        path, stale = item
+        # One replacement; a second producer spelling (/tmp and /private/tmp)
+        # would otherwise become a duplicate rpath, which install_name_tool refuses.
+        command = ["install_name_tool", "-rpath", stale[0], loader_relative(own, path)]
+        for stale_entry in stale[1:]:
+            command += ["-delete_rpath", stale_entry]
+        run(command + [str(path)])
+        return path
+
+    workers = min(8, os.cpu_count() or 4, len(pending))
+    if workers > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            rewritten = list(pool.map(_rewrite_one, pending))
+    else:
+        rewritten = [_rewrite_one(item) for item in pending]
+
+    exec_cache: dict[Path, str | None] = {}
+    targets = {signing_target(path, _exec_cache=exec_cache) for path in rewritten}
     for path in rewritten:
         targets.update(enclosing_bundles(path, products))
-    for target in sorted(targets, key=lambda target: (-len(target.parts), str(target))):
+    # Seal innermost bundles strictly before enclosing outer bundles; targets at the
+    # same path depth cannot enclose each other so they can be signed concurrently.
+    by_depth: dict[int, list[Path]] = {}
+    for target in sorted(targets, key=str):
+        by_depth.setdefault(len(target.parts), []).append(target)
+
+    def _sign_one(target: Path) -> None:
         run(["codesign", "--force", "--sign", "-", "--preserve-metadata=identifier,entitlements,flags,runtime",
              str(target)])
+
+    for depth in sorted(by_depth, reverse=True):
+        level = by_depth[depth]
+        sign_workers = min(8, os.cpu_count() or 4, len(level))
+        if sign_workers > 1:
+            with ThreadPoolExecutor(max_workers=sign_workers) as pool:
+                list(pool.map(_sign_one, level))
+        else:
+            _sign_one(level[0])
     print(f"relocate-package-rpaths: pointed {len(rewritten)} Mach-O file(s) at {own}; re-signed {len(targets)}")
     return 0
 

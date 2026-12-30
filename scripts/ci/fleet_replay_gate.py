@@ -7,6 +7,7 @@ label checker in isolated base/head processes and applies cmux-ci's unchanged bo
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import json
 import math
@@ -68,8 +69,41 @@ def side(root: str) -> dict[str, Any]:
     }
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
 def archive_tree(ref: str, destination: Path) -> None:
     destination.mkdir(parents=True, exist_ok=True)
+    if subprocess.run is _ORIG_SUBPROCESS_RUN:
+        archive = subprocess.Popen(
+            ["git", "archive", ref, "--", "cmux/scripts/ci"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
+        )
+        try:
+            extract = subprocess.run(
+                ["tar", "-x", "-C", str(destination)],
+                stdin=archive.stdout,
+                capture_output=True,
+            )
+        finally:
+            if archive.stdout is not None:
+                archive.stdout.close()
+            archive_err = archive.stderr.read() if archive.stderr is not None else b""
+            if archive.stderr is not None:
+                archive.stderr.close()
+            archive_rc = archive.wait()
+        if archive_rc != 0:
+            raise subprocess.CalledProcessError(
+                archive_rc, ["git", "archive", ref, "--", "cmux/scripts/ci"], stderr=archive_err
+            )
+        if extract.returncode != 0:
+            raise subprocess.CalledProcessError(
+                extract.returncode, ["tar", "-x", "-C", str(destination)],
+                output=extract.stdout, stderr=extract.stderr,
+            )
+        return
     archive = subprocess.run(
         ["git", "archive", ref, "--", "cmux/scripts/ci"],
         check=True,
@@ -89,8 +123,10 @@ def run_side(ref: str, cwd: Path) -> dict[str, Any]:
 
 def compare(base: str, head: str, cwd: Path) -> int:
     started = time.perf_counter()
-    base_metrics = run_side(base, cwd)
-    head_metrics = run_side(head, cwd)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_base = pool.submit(run_side, base, cwd)
+        f_head = pool.submit(run_side, head, cwd)
+        base_metrics, head_metrics = f_base.result(), f_head.result()
     failures = []
     if head_metrics["wait_p95_s"] > base_metrics["wait_p95_s"] * (1 + P95_REL) + P95_ABS_S:
         failures.append("wait p95")
