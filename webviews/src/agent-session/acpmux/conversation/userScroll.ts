@@ -52,7 +52,7 @@ function createIntent(doc?: Document) {
     }
     let snapshot = listenersSnapshot;
     if (snapshot === null) {
-      snapshot = [...listeners];
+      snapshot = Array.from(listeners);
       listenersSnapshot = snapshot;
     }
     for (let i = 0; i < snapshot.length; i += 1) {
@@ -69,7 +69,7 @@ function createIntent(doc?: Document) {
     }
     let snapshot = quietListenersSnapshot;
     if (snapshot === null) {
-      snapshot = [...quietListeners];
+      snapshot = Array.from(quietListeners);
       quietListenersSnapshot = snapshot;
     }
     for (let i = 0; i < snapshot.length; i += 1) {
@@ -95,13 +95,15 @@ function createIntent(doc?: Document) {
       stopQuietWatch();
       return;
     }
-    stopVisibility ??= onPageVisibilityChange((hidden) => {
-      if (hidden) {
-        clearQuietTimer();
-      } else {
-        scheduleQuiet(true);
-      }
-    }, doc);
+    if (stopVisibility === undefined) {
+      stopVisibility = onPageVisibilityChange((hidden) => {
+        if (hidden) {
+          clearQuietTimer();
+        } else {
+          scheduleQuiet(true);
+        }
+      }, doc);
+    }
     if (isPageHidden(doc)) {
       clearQuietTimer();
       return;
