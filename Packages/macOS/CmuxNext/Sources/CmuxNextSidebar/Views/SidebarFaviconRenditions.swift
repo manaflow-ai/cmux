@@ -32,6 +32,8 @@ import Observation
     }
 
     private var entries: [ObjectIdentifier: Entry] = [:]
+    private var entryOrder: [ObjectIdentifier] = []
+    private var entryHead = 0
     /// The one registration of `sidebar.faviconStyle`: armed again by the drawing after it fired, cancelled when the
     /// renditions are released with their view.
     private var styleTracking: CancellableTracking.Held?
@@ -81,7 +83,18 @@ import Observation
     private func entry(_ image: CGImage) -> Entry {
         let key = ObjectIdentifier(image)
         if let entry = entries[key], entry.image === image { return entry }
-        if entries.count >= capacity { entries.removeAll() }
+        if entries[key] == nil {
+            let limit = max(1, capacity)
+            while entries.count >= limit, entryHead < entryOrder.count {
+                entries.removeValue(forKey: entryOrder[entryHead])
+                entryHead += 1
+            }
+            if entryHead >= limit {
+                entryOrder.removeFirst(entryHead)
+                entryHead = 0
+            }
+            entryOrder.append(key)
+        }
         let entry = Entry(image: image, ink: SidebarFaviconInk.measure(image))
         entries[key] = entry
         return entry

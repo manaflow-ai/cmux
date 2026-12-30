@@ -96,18 +96,26 @@ public final class SystemNowPlaying: NowPlayingSource {
 
     /// The names of the apps that played, by bundle identifier. An app not found is looked up again
     /// next time (it may be installed since).
-    private static var appNames: [String: String] = [:]
+    private static var appNames: (entries: [String: String], order: [String], head: Int) = ([:], [], 0)
     private static let maxCachedAppNames = 128
 
     /// The app that plays as the New Tab player's Open in names it: a browser's media helper
     /// names its browser. Looked up once per app (one Launch Services read).
     static func app(_ bundleIdentifier: String) -> SidebarNowPlaying.App? {
-        if appNames[bundleIdentifier] == nil,
+        if appNames.entries[bundleIdentifier] == nil,
            let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) {
-            if appNames.count >= Self.maxCachedAppNames { appNames.removeAll(keepingCapacity: true) }
-            appNames[bundleIdentifier] = appName(FileManager.default.displayName(atPath: url.path))
+            while appNames.entries.count >= Self.maxCachedAppNames, appNames.head < appNames.order.count {
+                appNames.entries.removeValue(forKey: appNames.order[appNames.head])
+                appNames.head += 1
+            }
+            if appNames.head >= Self.maxCachedAppNames {
+                appNames.order.removeFirst(appNames.head)
+                appNames.head = 0
+            }
+            appNames.entries[bundleIdentifier] = appName(FileManager.default.displayName(atPath: url.path))
+            appNames.order.append(bundleIdentifier)
         }
-        guard let name = appNames[bundleIdentifier], !name.isEmpty else { return nil }
+        guard let name = appNames.entries[bundleIdentifier], !name.isEmpty else { return nil }
         return SidebarNowPlaying.App(bundleIdentifier: bundleIdentifier, name: name)
     }
 
