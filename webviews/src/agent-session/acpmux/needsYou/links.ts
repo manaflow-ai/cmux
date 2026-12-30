@@ -6,16 +6,62 @@ import { askItemId } from "./model";
 
 /// What a permission id may hold in a link (acpmux ids are UUIDs; DeepLink's token rule).
 const TOKEN = /^[A-Za-z0-9._-]{1,200}$/;
-const LINK = /^cmux(?:-[a-z0-9-]+)?:\/\/needs-you\/([^/?#]+)$/;
+const SCHEME_SUFFIX = /^[a-z0-9-]+$/;
+const DEFAULT_PREFIX = "cmux://needs-you/";
+const AUTHORITY = "://needs-you/";
+const MIN_LINK_LEN = 18; // "cmux://needs-you/" (17) + 1 token char
 
 /// The Needs you item a link names, or undefined for any other text.
 export function needsYouTarget(href: string): string | undefined {
-  const id = LINK.exec(href.trim())?.[1];
-  return id && TOKEN.test(id) ? askItemId(id) : undefined;
+  let raw = href;
+  let len = raw.length;
+  if (len < MIN_LINK_LEN) return undefined;
+
+  const first = raw.charCodeAt(0);
+  if (first !== 99) {
+    // Fast-reject non-whitespace ASCII links (https://, file://, #anchor, etc.) without trim or regex.
+    if (first > 32 && first <= 127) return undefined;
+    raw = raw.trim();
+    len = raw.length;
+    if (len < MIN_LINK_LEN || raw.charCodeAt(0) !== 99) return undefined;
+  } else {
+    const last = raw.charCodeAt(len - 1);
+    if (last <= 32 || last > 127) {
+      raw = raw.trim();
+      len = raw.length;
+      if (len < MIN_LINK_LEN) return undefined;
+    }
+  }
+
+  let idStart: number;
+  if (raw.charCodeAt(4) === 58) {
+    // Common path: standard `cmux://needs-you/<id>` without regex exec array allocation.
+    if (!raw.startsWith(DEFAULT_PREFIX)) return undefined;
+    idStart = 17;
+  } else {
+    if (
+      raw.charCodeAt(1) !== 109 ||
+      raw.charCodeAt(2) !== 117 ||
+      raw.charCodeAt(3) !== 120 ||
+      raw.charCodeAt(4) !== 45
+    ) {
+      return undefined;
+    }
+    const authIdx = raw.indexOf(AUTHORITY, 5);
+    if (authIdx <= 5 || !SCHEME_SUFFIX.test(raw.slice(5, authIdx))) return undefined;
+    idStart = authIdx + 13;
+  }
+
+  const idLen = len - idStart;
+  if (idLen < 1 || idLen > 200) return undefined;
+  const id = raw.slice(idStart);
+  return TOKEN.test(id) ? askItemId(id) : undefined;
 }
 
 /// The link for an ask, in `scheme` (the build's, links.ts `linkScheme`).
 export function needsYouLink(permissionId: string, scheme = "cmux"): string | undefined {
+  const len = permissionId.length;
+  if (len < 1 || len > 200) return undefined;
   return TOKEN.test(permissionId) ? `${scheme}://needs-you/${permissionId}` : undefined;
 }
 

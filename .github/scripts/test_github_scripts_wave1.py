@@ -48,6 +48,63 @@ def _init_repo(repo: Path, files: dict[str, str]) -> None:
 
 
 class GitHubScriptsWave1Tests(unittest.TestCase):
+    def test_ios_link_ffi_key_skips_dev_deps_and_unbuilt_tests_but_keeps_included_fixtures(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            files = {
+                "ws/Cargo.toml": (
+                    '[workspace]\nmembers = ["crates/app", "crates/dep", "crates/devonly"]\n'
+                    '[workspace.dependencies]\ndep = { path = "crates/dep" }\n'
+                    'devonly = { path = "crates/devonly" }\n'
+                ),
+                "ws/crates/app/Cargo.toml": (
+                    '[package]\nname = "app"\nversion = "0.1.0"\n'
+                    '[dependencies]\ndep = { workspace = true }\n'
+                    '[dev-dependencies]\ndevonly = { workspace = true }\n'
+                    '[[test]]\nname = "it"\npath = "tests/it/main.rs"\n'
+                ),
+                "ws/crates/app/src/lib.rs": "pub fn app() {}\n",
+                "ws/crates/app/tests/it/main.rs": "#[test] fn t1() {}\n",
+                "ws/crates/app/benches/b.rs": "fn main() {}\n",
+                "ws/crates/app/examples/e.rs": "fn main() {}\n",
+                "ws/crates/dep/Cargo.toml": '[package]\nname = "dep"\nversion = "0.1.0"\n',
+                "ws/crates/dep/src/lib.rs": 'pub const FIX: &str = include_str!("../tests/fixture.txt");\n',
+                "ws/crates/dep/tests/fixture.txt": "v1\n",
+                "ws/crates/devonly/Cargo.toml": '[package]\nname = "devonly"\nversion = "0.1.0"\n',
+                "ws/crates/devonly/src/lib.rs": "pub fn d() {}\n",
+            }
+            _init_repo(repo, files)
+
+            base_batched = ios_link_ffi_key.key(str(repo), "HEAD", "ws/crates/app", [])
+            with mock.patch.object(ios_link_ffi_key, "_can_batch", return_value=False):
+                base_unbatched = ios_link_ffi_key.key(str(repo), "HEAD", "ws/crates/app", [])
+            self.assertEqual(base_batched, base_unbatched)
+            self.assertNotIn("ws/crates/devonly", ios_link_ffi_key.crate_dirs(str(repo), "HEAD", "ws/crates/app"))
+
+            def commit_edits(updates: dict[str, str], msg: str) -> None:
+                for rel, content in updates.items():
+                    (repo / rel).write_text(content, encoding="utf-8")
+                subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, stdout=subprocess.DEVNULL)
+                subprocess.run(
+                    ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", msg],
+                    check=True, stdout=subprocess.DEVNULL,
+                )
+
+            # Editing app tests/, benches/, examples/ and devonly crate keeps key identical.
+            commit_edits({
+                "ws/crates/app/tests/it/main.rs": "#[test] fn t2() {}\n",
+                "ws/crates/app/benches/b.rs": "fn main() { let _ = 1; }\n",
+                "ws/crates/app/examples/e.rs": "fn main() { let _ = 2; }\n",
+                "ws/crates/devonly/src/lib.rs": "pub fn d() -> u8 { 1 }\n",
+            }, "test-and-devonly")
+            after_test = ios_link_ffi_key.key(str(repo), "HEAD", "ws/crates/app", [])
+            self.assertEqual(base_batched, after_test)
+
+            # Editing dep/tests/fixture.txt (referenced by include_str!) MUST invalidate key.
+            commit_edits({"ws/crates/dep/tests/fixture.txt": "v2\n"}, "included-fixture")
+            after_fixture = ios_link_ffi_key.key(str(repo), "HEAD", "ws/crates/app", [])
+            self.assertNotEqual(base_batched, after_fixture)
+
     def test_ios_link_ffi_key_batched_matches_unbatched_and_mock_safety(self) -> None:
         files = {
             "ws/rust-toolchain.toml": '[toolchain]\nchannel = "1.90.0"\n',

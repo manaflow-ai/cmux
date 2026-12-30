@@ -33,12 +33,20 @@ nonisolated final class TerminalLinkFilter: Sendable {
         var changed: (@Sendable () -> Void)?
         var cwd: String?
         var answers: [Key: Answer] = [:]
+        var answerInbox: [Key] = []
+        var answerOutbox: [Key] = []
         var pending: Set<Key> = []
     }
 
     static let lifetime: Duration = .seconds(3)
-    private static let capacity = 512
+    private static let defaultCapacity = 512
+    private let capacity: Int
     private let state = Mutex(State())
+    var answerCount: Int { state.withLock { $0.answers.count } }
+
+    init(capacity: Int = TerminalLinkFilter.defaultCapacity) {
+        self.capacity = max(1, capacity)
+    }
 
     /// `changed` runs on any thread after an answer changed (the view sends the pointer again).
     func onChange(_ changed: @escaping @Sendable () -> Void) {
@@ -50,6 +58,8 @@ nonisolated final class TerminalLinkFilter: Sendable {
         state.withLock {
             $0.check = check
             $0.answers.removeAll()
+            $0.answerInbox.removeAll()
+            $0.answerOutbox.removeAll()
         }
     }
 
@@ -81,8 +91,7 @@ nonisolated final class TerminalLinkFilter: Sendable {
                 let isLink = check(key.text, key.cwd)
                 let changed: (@Sendable () -> Void)? = state.withLock { state in
                     let before = state.answers[key]?.isLink
-                    if state.answers.count >= Self.capacity { state.answers.removeAll() }
-                    state.answers[key] = Answer(isLink: isLink, at: .now)
+                    insertAnswer(Answer(isLink: isLink, at: .now), for: key, into: &state)
                     state.pending.remove(key)
                     return (before ?? false) == isLink ? nil : state.changed
                 }
@@ -90,6 +99,28 @@ nonisolated final class TerminalLinkFilter: Sendable {
             }
         }
         return answer
+    }
+
+    private func insertAnswer(_ answer: Answer, for key: Key, into state: inout State) {
+        if state.answers[key] == nil {
+            if state.answers.count >= capacity {
+                if state.answerOutbox.isEmpty {
+                    state.answerOutbox = state.answerInbox.reversed()
+                    state.answerInbox.removeAll(keepingCapacity: true)
+                }
+                if let evicted = state.answerOutbox.popLast() {
+                    state.answers.removeValue(forKey: evicted)
+                }
+            }
+            state.answerInbox.append(key)
+        }
+        state.answers[key] = answer
+    }
+
+    func recordAnswer(_ isLink: Bool, for text: String, cwd: String? = nil, at: ContinuousClock.Instant = .now) {
+        state.withLock { state in
+            insertAnswer(Answer(isLink: isLink, at: at), for: Key(text: text, cwd: cwd), into: &state)
+        }
     }
 }
 

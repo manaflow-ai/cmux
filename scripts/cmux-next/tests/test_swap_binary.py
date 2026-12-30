@@ -368,5 +368,32 @@ class SwapBinaryTests(unittest.TestCase):
             self.assertIn("--no-recurse-submodules", line)
 
 
+    def test_default_swap_binary_root_prefers_explicit_then_ci_shared_cache_then_home(self):
+        script = rf"""
+            set -euo pipefail
+            eval "$(awk '/^default_swap_binary_root\(\) \{{/ {{p=1}} p {{print}} p && /^\}}/ {{exit}}' '{TOOL}')"
+            default_swap_binary_root ""
+            default_swap_binary_root "-live-code"
+        """
+        base_env = {"PATH": os.environ["PATH"], "HOME": "/tmp/ephem-home"}
+        r_home = subprocess.run(["bash", "-c", script], env=base_env, text=True, capture_output=True, check=True)
+        self.assertEqual(r_home.stdout.splitlines(), [
+            "/tmp/ephem-home/Library/Caches/cmux-next/swap-binary",
+            "/tmp/ephem-home/Library/Caches/cmux-next/swap-binary-live-code",
+        ])
+        r_ci = subprocess.run(["bash", "-c", script],
+                              env={**base_env, "CI_SHARED_CACHE_DIR": "/shared/cache/"},
+                              text=True, capture_output=True, check=True)
+        self.assertEqual(r_ci.stdout.splitlines(), [
+            "/shared/cache/cmux-next/swap-binary",
+            "/shared/cache/cmux-next/swap-binary-live-code",
+        ])
+        r_exp = subprocess.run(["bash", "-c", script],
+                               env={**base_env, "CI_SHARED_CACHE_DIR": "/shared/cache",
+                                    "CMUX_SWAP_BINARY_ROOT": "/explicit/root"},
+                               text=True, capture_output=True, check=True)
+        self.assertEqual(r_exp.stdout.splitlines(), ["/explicit/root", "/explicit/root"])
+
+
 if __name__ == "__main__":
     unittest.main()

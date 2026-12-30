@@ -167,10 +167,14 @@ pub(crate) fn runtime_workers(args: &[std::ffi::OsString]) -> Option<usize> {
 /// Cap on Tokio's blocking thread pool for the daemon and interactive CLI runtimes.
 /// Every runtime thread reserves `WORKER_STACK_BYTES` (8 MiB); Tokio defaults to 512 blocking
 /// threads, so bursty startup/FS work on a busy Mac spawned >100 blocking threads (~1.1 GB
-/// virtual / ~24 MB resident stack). Bounding to `[16, 32]` preserves ample concurrency for
-/// `on_every_core` (max 8) and concurrent store/transcript/subagent I/O without thread bloat.
+/// virtual / ~24 MB resident stack). Synchronous `qos::off_worker` / `worker_lock` paths call
+/// `tokio::task::block_in_place`, which allocates replacement worker cores from this same pool;
+/// capping it at `[16, 32]` allowed bursty `spawn_blocking` work to starve `block_in_place` and
+/// wedge all runtime workers (`status=72`). `[64, 128]` keeps a 4x-8x reduction below Tokio's
+/// 512 default (and idle blocking threads exit after 10 s) while leaving ample replacement
+/// headroom above the worker count.
 pub(crate) fn daemon_max_blocking_threads(cores: usize) -> usize {
-    cores.saturating_mul(2).clamp(16, 32)
+    cores.saturating_mul(4).clamp(64, 128)
 }
 
 /// Blocking thread pool cap for a runtime with the given daemon flag and optional worker bound.

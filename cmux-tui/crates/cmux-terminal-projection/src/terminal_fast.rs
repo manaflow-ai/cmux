@@ -24,7 +24,7 @@ impl Terminal {
                 {
                     let run = self.print_ascii(rest);
                     if run > 0 {
-                        next += run;
+                        next = next.saturating_add(run);
                         continue;
                     }
                 }
@@ -39,7 +39,7 @@ impl Terminal {
                             if let Some(seq) = rest.get(..=pos) {
                                 self.csi(seq);
                             }
-                            next += pos + 1;
+                            next = next.saturating_add(pos).saturating_add(1);
                             if self.alt_active != was_alt {
                                 return next;
                             }
@@ -49,7 +49,7 @@ impl Terminal {
                         if !(0x20..=0x3f).contains(&b) {
                             break;
                         }
-                        pos += 1;
+                        pos = pos.saturating_add(1);
                     }
                     if pos == usize::MAX {
                         continue;
@@ -58,7 +58,7 @@ impl Terminal {
                 // 3. Common C0 controls (CR, LF, TAB, BS, BEL, VT, FF).
                 if matches!(first, 0x07..=0x0d) {
                     self.execute(first);
-                    next += 1;
+                    next = next.saturating_add(1);
                     continue;
                 }
                 // 4. Complete multi-byte UTF-8 character directly from slice.
@@ -71,7 +71,7 @@ impl Terminal {
                             self.utf8[1] = b1;
                             let cp = (u32::from(b0 & 0x1f) << 6) | u32::from(b1 & 0x3f);
                             self.print(char::from_u32(cp).unwrap_or('\u{fffd}'));
-                            next += 2;
+                            next = next.saturating_add(2);
                             continue;
                         }
                     } else if first <= 0xef {
@@ -91,7 +91,7 @@ impl Terminal {
                                 '\u{fffd}'
                             };
                             self.print(ch);
-                            next += 3;
+                            next = next.saturating_add(3);
                             continue;
                         }
                     } else if first <= 0xf4
@@ -114,13 +114,13 @@ impl Terminal {
                             '\u{fffd}'
                         };
                         self.print(ch);
-                        next += 4;
+                        next = next.saturating_add(4);
                         continue;
                     }
                 }
             }
             let byte = rest.first().copied().unwrap_or(0);
-            next += 1;
+            next = next.saturating_add(1);
             self.advance(byte);
             if self.alt_active != was_alt {
                 return next;
@@ -165,18 +165,18 @@ impl Terminal {
             let style = *style_id.get_or_insert_with(|| self.styles.id(self.cursor.style));
             let (x, y) = (self.cursor.x, self.cursor.y);
             let take = rest.len().min(cols.saturating_sub(x)).max(1);
-            let end = x + take;
+            let end = x.saturating_add(take);
             if let Some(row) = self.screen().get_mut(y) {
                 // Only wide glyphs straddling the overwritten slice boundaries
                 // can have an untouched other half; interior pairs are overwritten whole.
                 if x > 0
                     && row.cells.get(x).is_some_and(|c| c.kind == WIDE_TAIL)
-                    && let Some(prev) = row.cells.get_mut(x - 1)
+                    && let Some(prev) = row.cells.get_mut(x.saturating_sub(1))
                 {
                     *prev = Cell::blank(prev.style);
                 }
                 if end < cols
-                    && row.cells.get(end - 1).is_some_and(|c| c.kind == WIDE)
+                    && row.cells.get(end.saturating_sub(1)).is_some_and(|c| c.kind == WIDE)
                     && let Some(next_cell) = row.cells.get_mut(end)
                 {
                     *next_cell = Cell::blank(next_cell.style);
@@ -188,7 +188,7 @@ impl Terminal {
                 }
             }
             if end >= cols {
-                self.cursor.x = cols - 1;
+                self.cursor.x = cols.saturating_sub(1);
                 self.cursor.pending_wrap = self.autowrap;
             } else {
                 self.cursor.x = end;
@@ -205,29 +205,32 @@ impl Terminal {
     /// leaving a region that starts at the top go to the scrollback.
     pub(super) fn scroll_up(&mut self, n: usize) {
         let (top, bottom, cols) = (self.scroll_top, self.scroll_bottom, self.cols);
-        let n = n.min(bottom - top + 1);
+        let n = n.min(bottom.saturating_sub(top).saturating_add(1));
         let erased = self.erased_id();
         let to_history = !self.alt_active && top == 0;
         let blank = Cell::blank(erased);
         if to_history {
             for i in 0..n {
                 if let Some(row) = self.primary.get_mut(i) {
-                    let keep =
-                        row.cells.iter().rposition(|c| *c != Cell::default()).map_or(0, |k| k + 1);
+                    let keep = row
+                        .cells
+                        .iter()
+                        .rposition(|c| *c != Cell::default())
+                        .map_or(0, |k| k.saturating_add(1));
                     let wrapped = row.wrapped;
                     let prompt = row.prompt;
-                    self.history_pushed += 1;
+                    self.history_pushed = self.history_pushed.saturating_add(1);
                     if self.history_limit == 0 {
-                        self.history_dropped += 1;
+                        self.history_dropped = self.history_dropped.saturating_add(1);
                     } else {
                         let mut reused = None;
                         if self.history.len() >= self.history_limit {
                             while self.history.len() > self.history_limit {
                                 self.history.pop_front();
-                                self.history_dropped += 1;
+                                self.history_dropped = self.history_dropped.saturating_add(1);
                             }
                             if let Some(mut front) = self.history.pop_front() {
-                                self.history_dropped += 1;
+                                self.history_dropped = self.history_dropped.saturating_add(1);
                                 if front.cells.capacity() == keep {
                                     front.cells.clear();
                                     front.cells.extend_from_slice(
@@ -272,12 +275,12 @@ impl Terminal {
 
     pub(super) fn scroll_down(&mut self, n: usize) {
         let (top, bottom) = (self.scroll_top, self.scroll_bottom);
-        let n = n.min(bottom - top + 1);
+        let n = n.min(bottom.saturating_sub(top).saturating_add(1));
         let erased = self.erased_id();
         let blank = Cell::blank(erased);
         if let Some(region) = self.screen().get_mut(top..=bottom) {
             let len = region.len();
-            for row in region.iter_mut().skip(len - n) {
+            for row in region.iter_mut().skip(len.saturating_sub(n)) {
                 row.cells.fill(blank);
                 row.wrapped = false;
                 row.prompt = false;
@@ -287,5 +290,81 @@ impl Terminal {
         if self.alt_active {
             self.held.pop(n);
         }
+    }
+
+    pub(super) fn insert_chars(&mut self, n: usize) {
+        let erased = self.erased_id();
+        let (x, y, cols) = (self.cursor.x, self.cursor.y, self.cols);
+        self.clear_wide(y, x);
+        let Some(row) = self.screen().get_mut(y) else { return };
+        for _ in 0..n.min(cols.saturating_sub(x)) {
+            row.cells.insert(x, Cell::blank(erased));
+        }
+        row.cells.truncate(cols);
+        if let Some(cell) = row.cells.get_mut(cols.saturating_sub(1))
+            && cell.kind == WIDE
+        {
+            *cell = Cell::blank(erased);
+        }
+        self.cursor.pending_wrap = false;
+    }
+
+    pub(super) fn delete_chars(&mut self, n: usize) {
+        let erased = self.erased_id();
+        let (x, y, cols) = (self.cursor.x, self.cursor.y, self.cols);
+        self.clear_wide(y, x);
+        let n = n.min(cols.saturating_sub(x));
+        let Some(row) = self.screen().get_mut(y) else { return };
+        row.cells.drain(x..x.saturating_add(n));
+        while row.cells.len() < cols {
+            row.cells.push(Cell::blank(erased));
+        }
+        if let Some(cell) = row.cells.get_mut(x)
+            && cell.kind == WIDE_TAIL
+        {
+            *cell = Cell::blank(erased);
+        }
+        self.cursor.pending_wrap = false;
+    }
+
+    pub(super) fn insert_lines(&mut self, n: usize) {
+        let (y, top, bottom) = (self.cursor.y, self.scroll_top, self.scroll_bottom);
+        if y < top || y > bottom {
+            return;
+        }
+        let erased = self.erased_id();
+        let blank = Cell::blank(erased);
+        let n = n.min(bottom.saturating_sub(y).saturating_add(1));
+        if let Some(region) = self.screen().get_mut(y..=bottom) {
+            let len = region.len();
+            for row in region.iter_mut().skip(len.saturating_sub(n)) {
+                row.cells.fill(blank);
+                row.wrapped = false;
+                row.prompt = false;
+            }
+            region.rotate_right(n);
+        }
+        self.cursor.x = 0;
+        self.cursor.pending_wrap = false;
+    }
+
+    pub(super) fn delete_lines(&mut self, n: usize) {
+        let (y, top, bottom) = (self.cursor.y, self.scroll_top, self.scroll_bottom);
+        if y < top || y > bottom {
+            return;
+        }
+        let erased = self.erased_id();
+        let blank = Cell::blank(erased);
+        let n = n.min(bottom.saturating_sub(y).saturating_add(1));
+        if let Some(region) = self.screen().get_mut(y..=bottom) {
+            for row in region.iter_mut().take(n) {
+                row.cells.fill(blank);
+                row.wrapped = false;
+                row.prompt = false;
+            }
+            region.rotate_left(n);
+        }
+        self.cursor.x = 0;
+        self.cursor.pending_wrap = false;
     }
 }
