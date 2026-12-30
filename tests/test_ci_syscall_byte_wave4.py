@@ -1883,6 +1883,127 @@ class RegistryRecoveryAndTracedInputsWave158Tests(unittest.TestCase):
             self.assertIn('"would_reuse":true', buf.getvalue())
 
 
+class SwiftSuitesAndCoverageWave160Tests(unittest.TestCase):
+    """Wave 160: swift_dependent_suites.py parallel scandir+parse & swift_test_coverage.py single discover + overlapped diff."""
+
+    @staticmethod
+    def _load(mod_name: str, filename: str):
+        spec = importlib.util.spec_from_file_location(mod_name, CI / filename)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[mod_name] = mod
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_swift_dependent_suites_parallel_parse_and_overlapped_package_declares(self) -> None:
+        sds = self._load("swift_dependent_suites_w160", "swift_dependent_suites.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pkg = root / "Packages/macOS/CmuxNext"
+            (pkg / "Sources/Core").mkdir(parents=True)
+            (pkg / "Tests/CoreTests").mkdir(parents=True)
+            (pkg / "Sources/Core/Updater.swift").write_text(
+                "extension UpdaterService {\n    func installClicked() {}\n}\n",
+                encoding="utf-8",
+            )
+            (pkg / "Tests/CoreTests/SharedHarness.swift").write_text(
+                "struct SharedUpdaterHarness {\n    let s: UpdaterService\n}\n",
+                encoding="utf-8",
+            )
+            (pkg / "Tests/CoreTests/DirectTests.swift").write_text(
+                "struct DirectClickTests {\n    func f() { u.installClicked() }\n}\n",
+                encoding="utf-8",
+            )
+            (pkg / "Tests/CoreTests/SecondHopTests.swift").write_text(
+                "struct SecondHopTests {\n    let h: SharedUpdaterHarness\n}\n",
+                encoding="utf-8",
+            )
+            for idx in range(5):
+                (pkg / "Tests/CoreTests" / f"Noise{idx}Tests.swift").write_text(
+                    f"struct Noise{idx}Tests {{}}\n", encoding="utf-8"
+                )
+            graph = {"targets": {"CoreTests": {"kind": "test", "path": "Packages/macOS/CmuxNext/Tests/CoreTests"}}}
+            barrier = threading.Barrier(2, timeout=5.0)
+            real_scan = sds._scan_swift_files
+
+            def spy_declares(_r, names):
+                barrier.wait()
+                return names & {"UpdaterService"}
+
+            def spy_scan(d):
+                barrier.wait()
+                return real_scan(d)
+
+            with mock.patch.object(sds, "package_declares", new=spy_declares), \
+                    mock.patch.object(sds, "_scan_swift_files", new=spy_scan):
+                got = sds.dependent_suites(
+                    root, graph, ["Packages/macOS/CmuxNext/Sources/Core/Updater.swift"], {"CoreTests"}
+                )
+            self.assertEqual(got, ["DirectClickTests", "SecondHopTests"])
+
+    def test_swift_test_coverage_single_discover_and_overlapped_check_diff(self) -> None:
+        stc = self._load("swift_test_coverage_w160", "swift_test_coverage.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pkg = root / "Packages/macOS/CmuxNext"
+            (pkg / "Tests/NewAddedTests").mkdir(parents=True)
+            (pkg / "Package.swift").write_text(
+                '.testTarget(name: "ExistingTests")\n.testTarget(name: "NewAddedTests")\n',
+                encoding="utf-8",
+            )
+            (pkg / "Tests/NewAddedTests/SampleTests.swift").write_text(
+                "struct SampleTests {\n    @Test func one() {}\n    func testTwo() {}\n}\n",
+                encoding="utf-8",
+            )
+            (pkg / "ci-target-graph.json").write_text(
+                json.dumps({"targets": {
+                    "ExistingTests": {"kind": "test", "path": "Tests/ExistingTests"},
+                    "NewAddedTests": {"kind": "test", "path": "Tests/NewAddedTests"},
+                }}),
+                encoding="utf-8",
+            )
+            (root / "scripts/ci").mkdir(parents=True)
+            (root / "scripts/cmux-next").mkdir(parents=True)
+            wf_dir = root / (".git" + "hub/workflows")
+            wf_dir.mkdir(parents=True)
+            (root / "scripts/ci/swift-linux-packages.txt").write_text("", encoding="utf-8")
+            (wf_dir / "swift-linux-packages.yml").write_text("jobs: {}\n", encoding="utf-8")
+            (root / "scripts/ci/package-test-lane.sh").write_text("select_packages() {\n  PACKAGES=(\n    DemoPkg\n  )\n}\n", encoding="utf-8")
+            (root / "scripts/ci/swift-test-targets.json").write_text(json.dumps({"targets": []}), encoding="utf-8")
+            (root / "scripts/cmux-next/fast-tier.json").write_text(json.dumps({"entries": []}), encoding="utf-8")
+
+            # 1. main() calls discover() ONCE (not 3 times).
+            discover_calls = 0
+            real_discover = stc.discover
+
+            def spy_discover(r):
+                nonlocal discover_calls
+                discover_calls += 1
+                return real_discover(r)
+
+            with mock.patch.object(stc, "discover", new=spy_discover):
+                rc = stc.main(["--root", str(root)])
+            self.assertEqual(rc, 0)
+            self.assertEqual(discover_calls, 1)
+
+            # 2. check_diff() overlaps git show and git diff and counts tests in single pass.
+            barrier = threading.Barrier(2, timeout=5.0)
+
+            def fake_git(_r, *args):
+                barrier.wait()
+                if args[0] == "show":
+                    return '.testTarget(name: "ExistingTests")\n'
+                if args[0] == "diff":
+                    return ""
+                raise AssertionError(args)
+
+            with mock.patch.object(stc, "git", new=fake_git):
+                errs, warns = stc.check_diff(root, "HEAD~1", False)
+            self.assertEqual(errs, [])
+            self.assertEqual(len(warns), 1)
+            self.assertIn("NewAddedTests (2 tests)", warns[0])
+
+
 def _run_pool_case(item):
     cls_name, method_name = item
     cls = globals()[cls_name]

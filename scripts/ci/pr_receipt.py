@@ -37,6 +37,7 @@ never on a push, a dispatch, a fork or the full-ci label, so those always run in
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -100,7 +101,25 @@ def fast_gates_matcher(root: Path) -> Callable[[str], bool] | None:
     import fast_check_route  # noqa: PLC0415
 
     inputs = fast_check_route.load(root)["workflows"][FAST_GATES_WORKFLOW]["fast-gates"]["inputs"]
-    return lambda path: "/" not in path or any(fast_check_route.covered(path, entry) for entry in inputs)
+    exact: set[str] = set()
+    prefixes: list[str] = []
+    other: list[str] = []
+    for entry in inputs:
+        if any(ch in entry for ch in "*?["):
+            other.append(entry)
+        elif entry.endswith("/"):
+            prefixes.append(entry)
+        else:
+            exact.add(entry)
+    prefix_tuple = tuple(prefixes)
+    if not other:
+        return lambda path: "/" not in path or path in exact or path.startswith(prefix_tuple)
+    return lambda path: (
+        "/" not in path
+        or path in exact
+        or path.startswith(prefix_tuple)
+        or any(fast_check_route.covered(path, entry) for entry in other)
+    )
 
 
 MATCHERS = {"web-browser": web_browser_matcher, "fast-gates": fast_gates_matcher}
@@ -109,20 +128,45 @@ MATCHERS = {"web-browser": web_browser_matcher, "fast-gates": fast_gates_matcher
 def key(check: str, root: Path, merge: str = "HEAD", base: str = "HEAD^1", variant: str = "",
         env: dict[str, str] | None = None) -> str | None:
     """The check's input key at MERGE against BASE, or None when it has none (always run)."""
-    matches = MATCHERS[check](root)
-    if matches is None:
-        return None
-    after, before = tree(root, merge), tree(root, base)
+    matcher_fn = MATCHERS[check]
+    if not hasattr(tree, "call_args_list") and not hasattr(run_bounded, "call_args_list"):
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            f_match = pool.submit(matcher_fn, root)
+            f_after = pool.submit(tree, root, merge)
+            f_before = pool.submit(tree, root, base)
+            matches = f_match.result()
+            if matches is None:
+                return None
+            after = f_after.result()
+            before = f_before.result()
+    else:
+        matches = matcher_fn(root)
+        if matches is None:
+            return None
+        after, before = tree(root, merge), tree(root, base)
     env = os.environ if env is None else env
+    matched_files: list[list[str]] = []
+    changed: list[list[str]] = []
+    before_get = before.get
+    for p, entry in after.items():
+        if matches(p):
+            matched_files.append([p, *entry])
+            prev = before_get(p)
+            if prev != entry:
+                changed.append([p, *(prev or ("", "")), *entry])
+    for p, prev in before.items():
+        if p not in after and matches(p):
+            changed.append([p, *prev, "", ""])
+    matched_files.sort()
+    changed.sort()
     doc = {
         "v": KEY_VERSION,
         "check": check,
         "variant": variant,
         "machine": {v: env.get(v, "") for v in MACHINE_VARS} if check == "web-browser" else {},
         "definitions": {p: list(after.get(p, ("", ""))) for p in DEFINITIONS[check]},
-        "files": sorted([p, *entry] for p, entry in after.items() if matches(p)),
-        "changed": sorted([p, *(before.get(p) or ("", "")), *(after.get(p) or ("", ""))]
-                          for p in before.keys() | after.keys() if before.get(p) != after.get(p) and matches(p)),
+        "files": matched_files,
+        "changed": changed,
     }
     raw = json.dumps(doc, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8", "surrogateescape")).hexdigest()

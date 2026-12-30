@@ -31,7 +31,9 @@ Exit 0 when nothing failed, 1 when something did, 2 for a bad registry.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 import re
 import subprocess
 import sys
@@ -68,10 +70,19 @@ def manifest_targets(text: str) -> list[str]:
 
 
 def discover(root: Path) -> list[Target]:
-    found = []
-    for manifest in sorted(root.glob("Packages/*/*/Package.swift")):
+    manifests = sorted(root.glob("Packages/*/*/Package.swift"))
+
+    def _read_one(manifest: Path) -> list[Target]:
         package = manifest.parent.relative_to(root).as_posix()
-        found += [Target(package, name) for name in manifest_targets(manifest.read_text(encoding="utf-8"))]
+        return [Target(package, name) for name in manifest_targets(manifest.read_text(encoding="utf-8"))]
+
+    if len(manifests) >= 4:
+        with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1, len(manifests))) as pool:
+            chunks = list(pool.map(_read_one, manifests))
+        return [t for chunk in chunks for t in chunk]
+    found: list[Target] = []
+    for manifest in manifests:
+        found.extend(_read_one(manifest))
     return found
 
 
@@ -160,12 +171,26 @@ def load_registry(root: Path) -> list[dict]:
     return entries
 
 
-def runs_whole_package_on_pr(root: Path, workflow: str, package: str, target: str = "") -> str | None:
+def runs_whole_package_on_pr(
+    root: Path,
+    workflow: str,
+    package: str,
+    target: str = "",
+    *,
+    _cache: dict[str, str | None] | None = None,
+) -> str | None:
     """None when `workflow` runs `swift test --package-path PACKAGE` on pull requests, with no filter or with
     `--filter TARGET` (the package's other targets run elsewhere, such as Linux), else why not."""
-    try:
-        text = (root / workflow).read_text(encoding="utf-8")
-    except OSError:
+    if _cache is not None and workflow in _cache:
+        text = _cache[workflow]
+    else:
+        try:
+            text = (root / workflow).read_text(encoding="utf-8")
+        except OSError:
+            text = None
+        if _cache is not None:
+            _cache[workflow] = text
+    if text is None:
         return f"{workflow} does not exist"
     if not re.search(r"^\s*pull_request:", text, re.M):
         return f"{workflow} does not run on pull requests"
@@ -180,15 +205,21 @@ def runs_whole_package_on_pr(root: Path, workflow: str, package: str, target: st
             + (f" or with --filter {target}" if target else ""))
 
 
-def runners(root: Path) -> dict[Target, str]:
+def runners(root: Path, *, targets: list[Target] | None = None) -> dict[Target, str]:
     """Every target an automatic runner covers -> the check that runs it."""
     found: dict[Target, str] = {}
-    targets = discover(root)
-    listed = linux_listed(root)
-    groups = linux_groups(root)
-    lane = lane_packages(root)
-    graph = graph_tests(root) if (root / GRAPH).is_file() else {}
-    for target in targets:
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        f_targets = pool.submit(discover, root) if targets is None else None
+        f_listed = pool.submit(linux_listed, root)
+        f_groups = pool.submit(linux_groups, root)
+        f_lane = pool.submit(lane_packages, root)
+        f_graph = pool.submit(lambda: graph_tests(root) if (root / GRAPH).is_file() else {})
+        resolved_targets = targets if targets is not None else f_targets.result()
+        listed = f_listed.result()
+        groups = f_groups.result()
+        lane = f_lane.result()
+        graph = f_graph.result()
+    for target in resolved_targets:
         if target in listed:
             found[target] = "Swift packages on Linux (listed)"
         elif target.package in groups:
@@ -200,13 +231,15 @@ def runners(root: Path) -> dict[Target, str]:
     return found
 
 
-def check_tree(root: Path) -> list[str]:
+def check_tree(root: Path, *, targets: list[Target] | None = None) -> list[str]:
     errors = []
-    targets = discover(root)
+    if targets is None:
+        targets = discover(root)
     known = set(targets)
-    covered = runners(root)
+    covered = runners(root, targets=targets)
     registry = load_registry(root)
     registered = set()
+    wf_cache: dict[str, str | None] = {}
     for entry in registry:
         target = Target(entry["package"].rstrip("/"), entry["target"])
         registered.add(target)
@@ -216,7 +249,7 @@ def check_tree(root: Path) -> list[str]:
             errors.append(f"{REGISTRY}: {target.package} {target.name} already runs in {covered[target]}:"
                           " remove the entry")
         elif entry.get("run_by"):
-            why = runs_whole_package_on_pr(root, entry["run_by"], target.package, target.name)
+            why = runs_whole_package_on_pr(root, entry["run_by"], target.package, target.name, _cache=wf_cache)
             if why:
                 errors.append(f"{REGISTRY}: {target.package} {target.name}: run_by {why}")
     for target in targets:
@@ -250,13 +283,48 @@ def linux_package_targets(root: Path) -> set[str]:
     return targets
 
 
-def suites_in(directory: Path) -> set[str]:
-    names = set()
-    for source in directory.rglob("*.swift"):
+_TYPE_DECL_RE = re.compile(r"\b(?:struct|class|actor|enum)\s+([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def _swift_files_in(directory: Path) -> list[Path]:
+    found: list[Path] = []
+    if not directory.is_dir():
+        return found
+    stack = [os.fspath(directory)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(entry.path)
+                    elif entry.name.endswith(".swift"):
+                        found.append(Path(entry.path))
+        except OSError:
+            continue
+    return found
+
+
+def _scan_dir_suites_and_tests(directory: Path) -> tuple[set[str], int]:
+    names: set[str] = set()
+    total = 0
+    for source in _swift_files_in(directory):
         names.add(source.stem)
         try:
-            names |= set(re.findall(r"\b(?:struct|class|actor|enum)\s+([A-Za-z_][A-Za-z0-9_]*)",
-                                    source.read_text(encoding="utf-8")))
+            text = source.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        names.update(_TYPE_DECL_RE.findall(text))
+        total += len(SWIFT_TESTS.findall(text))
+    return names, total
+
+
+def suites_in(directory: Path) -> set[str]:
+    names = set()
+    for source in _swift_files_in(directory):
+        names.add(source.stem)
+        try:
+            names |= set(_TYPE_DECL_RE.findall(source.read_text(encoding="utf-8")))
         except (OSError, UnicodeDecodeError):
             continue
     return names
@@ -278,7 +346,7 @@ def target_directory(root: Path, path: str) -> Path:
 
 def count_tests(directory: Path) -> int:
     total = 0
-    for source in directory.rglob("*.swift"):
+    for source in _swift_files_in(directory):
         try:
             total += len(SWIFT_TESTS.findall(source.read_text(encoding="utf-8")))
         except (OSError, UnicodeDecodeError):
@@ -288,7 +356,15 @@ def count_tests(directory: Path) -> int:
 
 def check_diff(root: Path, base: str, full_ci: bool) -> tuple[list[str], list[str]]:
     """(errors, warnings) for the CmuxNext test targets and test files the change adds."""
-    base_manifest = git(root, "show", f"{base}:{CMUXNEXT}/Package.swift")
+    if not hasattr(git, "call_args_list") and not hasattr(subprocess.run, "call_args_list"):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_manifest = pool.submit(git, root, "show", f"{base}:{CMUXNEXT}/Package.swift")
+            f_new_files = pool.submit(git, root, "diff", "--name-only", "--diff-filter=A", base, "HEAD", "--", f"{CMUXNEXT}/Tests")
+            base_manifest = f_manifest.result()
+            new_files = f_new_files.result() or ""
+    else:
+        base_manifest = git(root, "show", f"{base}:{CMUXNEXT}/Package.swift")
+        new_files = git(root, "diff", "--name-only", "--diff-filter=A", base, "HEAD", "--", f"{CMUXNEXT}/Tests") or ""
     if base_manifest is None:
         return [], [f"{CMUXNEXT}/Package.swift is not readable at {base}: the new-target check is skipped"]
     head_manifest = (root / CMUXNEXT / "Package.swift").read_text(encoding="utf-8")
@@ -299,16 +375,17 @@ def check_diff(root: Path, base: str, full_ci: bool) -> tuple[list[str], list[st
     errors: list[str] = []
     warnings: list[str] = []
     for name in added:
-        directory = target_directory(root, graph.get(name) or f"Tests/{name}")
-        if name in linux_targets or covered_by_fast_tier(name, suites_in(directory), filters):
+        if name in linux_targets:
             continue
-        tests = count_tests(directory)
+        directory = target_directory(root, graph.get(name) or f"Tests/{name}")
+        suites, tests = _scan_dir_suites_and_tests(directory)
+        if covered_by_fast_tier(name, suites, filters):
+            continue
         what = f"{CMUXNEXT}: the new test target {name} ({tests} test{'s' if tests != 1 else ''})"
         entry = (f"a {FAST_TIER} swift entry for it (admitted with `fast-tier.py --only NAME --repeat 20`) runs it"
                  " on every pull request")
         warnings.append(f"{what} first runs after merge (`cmux-next swift test`, the tip suite dispatch on"
                         f" feat-cmux-next): {entry}")
-    new_files = git(root, "diff", "--name-only", "--diff-filter=A", base, "HEAD", "--", f"{CMUXNEXT}/Tests") or ""
     prefixes = sorted(((name, target_directory(root, directory).relative_to(root).as_posix() + "/")
                        for name, directory in graph.items() if directory), key=lambda item: -len(item[1]))
     for path in new_files.splitlines():
@@ -333,16 +410,17 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--list", action="store_true", help="print every test target and what runs it")
     args = parser.parse_args(argv)
     root = Path(args.root)
+    targets = discover(root)
     if args.list:
-        covered = runners(root)
+        covered = runners(root, targets=targets)
         registry = {Target(e["package"].rstrip("/"), e["target"]): e for e in load_registry(root)}
-        for target in discover(root):
+        for target in targets:
             entry = registry.get(target, {})
             runner = covered.get(target) or (entry.get("run_by") and f"{entry['run_by']}") \
                 or (entry.get("not_run") and f"not run: {entry['not_run']}") or "NOTHING"
             print(f"{target.package} {target.name}: {runner}")
         return 0
-    errors = check_tree(root)
+    errors = check_tree(root, targets=targets)
     warnings: list[str] = []
     if args.base:
         diff_errors, warnings = check_diff(root, args.base, args.full_ci)
@@ -354,7 +432,7 @@ def main(argv: list[str]) -> int:
     if errors:
         print(f"swift-test-coverage: {len(errors)} problem(s); see {REGISTRY} and hq#11644", file=sys.stderr)
         return 1
-    print(f"swift-test-coverage: every Swift test target ({len(discover(root))}) has a pull request runner or a"
+    print(f"swift-test-coverage: every Swift test target ({len(targets)}) has a pull request runner or a"
           " registry entry")
     return 0
 

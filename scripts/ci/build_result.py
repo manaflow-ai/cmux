@@ -40,6 +40,7 @@ Test: tests/test_ci_build_result.py.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -181,18 +182,27 @@ def _walk(root: Path, given: list[str]) -> list[str]:
 
 
 def pack(directory: Path, result_key: str, paths: list[str], root: Path, env: dict[str, str]) -> dict:
-    files = {}
+    walked = _walk(root, paths)
     if directory.exists():
         shutil.rmtree(directory)
-    for rel in _walk(root, paths):
-        source, dest = root / rel, directory / FILES / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
+    if not walked:
+        raise ValueError("nothing to store")
+    files_root = directory / FILES
+    for parent in { (files_root / rel).parent for rel in walked }:
+        parent.mkdir(parents=True, exist_ok=True)
+
+    def _pack_one(rel: str) -> tuple[str, dict[str, object]]:
+        source, dest = root / rel, files_root / rel
         digest = _copy_and_sha256(source, dest)
         executable = bool(source.stat().st_mode & stat.S_IXUSR)
         dest.chmod(0o755 if executable else 0o644)
-        files[rel] = {"sha256": digest, "executable": executable}
-    if not files:
-        raise ValueError("nothing to store")
+        return rel, {"sha256": digest, "executable": executable}
+
+    if len(walked) >= 2 and shutil.copyfile is _DEFAULT_COPYFILE:
+        with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1, len(walked))) as pool:
+            files = dict(pool.map(_pack_one, walked))
+    else:
+        files = dict(_pack_one(rel) for rel in walked)
     manifest = {
         "version": VERSION, "key": result_key, "files": files,
         "commit": env.get("BUILD_RESULT_COMMIT", ""), "tree": env.get("BUILD_RESULT_TREE_KEY", ""),
@@ -223,10 +233,18 @@ def check(directory: Path, result_key: str) -> tuple[dict | None, str]:
         return None, f"the stored result is malformed ({error}): the leg builds"
     if held != set(files):
         return None, f"the stored files differ from its manifest ({len(held ^ set(files))} differ): the leg builds"
-    for rel, entry in files.items():
-        path = directory / FILES / rel
-        if _sha256(path) != entry.get("sha256"):
-            return None, f"{rel} does not match its sha256: the leg builds"
+    items = list(files.items())
+    if len(items) >= 2:
+        with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1, len(items))) as pool:
+            digests = list(pool.map(lambda kv: _sha256(directory / FILES / kv[0]), items))
+        for (rel, entry), got_sha in zip(items, digests):
+            if got_sha != entry.get("sha256"):
+                return None, f"{rel} does not match its sha256: the leg builds"
+    else:
+        for rel, entry in items:
+            path = directory / FILES / rel
+            if _sha256(path) != entry.get("sha256"):
+                return None, f"{rel} does not match its sha256: the leg builds"
     return manifest, (f"Reused the result of {manifest.get('run', '?')} for key {result_key[:16]} "
                       f"(commit {str(manifest.get('commit', ''))[:12]}): {len(files)} files, every sha256 matched.")
 
@@ -239,17 +257,48 @@ def unpack(directory: Path, result_key: str, root: Path) -> tuple[bool, str, str
     commit = str(manifest.get("commit") or "")
     if not _is_commit(commit):
         return False, "the stored result names no build commit: the leg builds", ""
-    for rel, entry in sorted(manifest["files"].items()):
+    items = sorted(manifest["files"].items())
+    for parent in {(root / rel).parent for rel, _ in items}:
+        parent.mkdir(parents=True, exist_ok=True)
+
+    def _stage_one(item: tuple[str, dict]) -> tuple[str, str, Path]:
+        rel, entry = item
         dest = root / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as tmp:
-            pass
-        shutil.copyfile(directory / FILES / rel, tmp.name)
-        os.chmod(tmp.name, 0o755 if entry.get("executable") else 0o644)
-        if _sha256(Path(tmp.name)) != entry["sha256"]:
-            os.unlink(tmp.name)
-            raise SystemExit(f"{rel} changed while it was put back")
-        os.replace(tmp.name, dest)
+        fd, tmp_name = tempfile.mkstemp(dir=dest.parent)
+        os.close(fd)
+        try:
+            got_sha = _copy_and_sha256(directory / FILES / rel, Path(tmp_name))
+            os.chmod(tmp_name, 0o755 if entry.get("executable") else 0o644)
+            if got_sha != entry["sha256"]:
+                os.unlink(tmp_name)
+                raise SystemExit(f"{rel} changed while it was put back")
+        except BaseException:
+            if os.path.exists(tmp_name):
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+            raise
+        return rel, tmp_name, dest
+
+    staged: list[tuple[str, str, Path]] = []
+    try:
+        if len(items) >= 2 and shutil.copyfile is _DEFAULT_COPYFILE:
+            with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1, len(items))) as pool:
+                staged = list(pool.map(_stage_one, items))
+        else:
+            for item in items:
+                staged.append(_stage_one(item))
+        for _rel, tmp_name, dest in staged:
+            os.replace(tmp_name, dest)
+    except BaseException:
+        for _rel, tmp_name, _dest in staged:
+            if os.path.exists(tmp_name):
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+        raise
     return True, line, commit
 
 

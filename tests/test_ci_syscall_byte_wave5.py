@@ -1744,6 +1744,94 @@ class DefaultsGuardWave157Tests(unittest.TestCase):
             self.assertEqual(len([c for c in git_cmds if "ls-tree" in c]), 1)
 
 
+class BuildResultAndPrReceiptWave159Tests(unittest.TestCase):
+    """Wave 159: build_result.py parallel pack/check/single-pass unpack + pr_receipt.py 3-way key overlap."""
+
+    def test_build_result_parallel_pack_check_and_single_pass_unpack(self) -> None:
+        br = _load_script("build_result_w159", "build_result.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src_root = root / "src"
+            (src_root / "dist/bin").mkdir(parents=True)
+            for idx in range(10):
+                p = src_root / "dist/bin" / f"f{idx:02d}.bin"
+                p.write_bytes(f"artifact-bytes-{idx}-".encode() * 256)
+                if idx % 2 == 0:
+                    p.chmod(0o755)
+            store = root / "store"
+            env = {
+                "BUILD_RESULT_COMMIT": "a" * 40,
+                "GITHUB_SERVER_URL": "https://github.com",
+                "GITHUB_REPOSITORY": "manaflow-ai/cmux",
+                "GITHUB_RUN_ID": "99",
+                "GITHUB_RUN_ATTEMPT": "1",
+            }
+            result_key = "b" * 64
+            manifest = br.pack(store, result_key, ["dist"], src_root, env)
+            self.assertEqual(len(manifest["files"]), 10)
+
+            dst_root = root / "dst"
+            dst_root.mkdir()
+            # Verify unpack calls _sha256 only during check() (10 times, NOT 20 times).
+            sha_calls = 0
+            sha_lock = threading.Lock()
+            real_sha = br._sha256
+
+            def spy_sha(p: Path) -> str:
+                nonlocal sha_calls
+                with sha_lock:
+                    sha_calls += 1
+                return real_sha(p)
+
+            with mock.patch.object(br, "_sha256", new=spy_sha):
+                hit, _line, commit = br.unpack(store, result_key, dst_root)
+            self.assertTrue(hit)
+            self.assertEqual(commit, "a" * 40)
+            self.assertEqual(sha_calls, 10)
+            self.assertEqual((dst_root / "dist/bin/f00.bin").read_bytes(), (src_root / "dist/bin/f00.bin").read_bytes())
+            self.assertTrue(os.access(dst_root / "dist/bin/f00.bin", os.X_OK))
+
+    def test_pr_receipt_key_overlaps_matcher_and_two_trees_with_exact_digest(self) -> None:
+        pr = _load_script("pr_receipt_w159", "pr_receipt.py")
+        barrier = threading.Barrier(3, timeout=5.0)
+        after_tree = {
+            "webviews/a.ts": ("100644", "1" * 40),
+            "webviews/b.ts": ("100644", "2" * 40),
+            "docs/readme.md": ("100644", "3" * 40),
+        }
+        before_tree = {
+            "webviews/a.ts": ("100644", "1" * 40),
+            "webviews/old.ts": ("100644", "4" * 40),
+            "docs/readme.md": ("100644", "5" * 40),
+        }
+
+        def fake_matcher(_root: Path):
+            barrier.wait()
+            return lambda p: p.startswith("webviews/")
+
+        def fake_tree(_root: Path, rev: str):
+            barrier.wait()
+            return after_tree if rev == "HEAD" else before_tree
+
+        with mock.patch.dict(pr.MATCHERS, {"web-browser": fake_matcher}), \
+                mock.patch.object(pr, "tree", new=fake_tree):
+            got = pr.key("web-browser", Path("/tmp"), "HEAD", "HEAD^1", variant="v", env={"RUNNER_OS": "Linux", "RUNNER_ARCH": "X64"})
+        expected_doc = {
+            "v": pr.KEY_VERSION,
+            "check": "web-browser",
+            "variant": "v",
+            "machine": {"RUNNER_OS": "Linux", "RUNNER_ARCH": "X64"},
+            "definitions": {p: ["", ""] for p in pr.DEFINITIONS["web-browser"]},
+            "files": [["webviews/a.ts", "100644", "1" * 40], ["webviews/b.ts", "100644", "2" * 40]],
+            "changed": [
+                ["webviews/b.ts", "", "", "100644", "2" * 40],
+                ["webviews/old.ts", "100644", "4" * 40, "", ""],
+            ],
+        }
+        expected = hashlib.sha256(json.dumps(expected_doc, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        self.assertEqual(got, expected)
+
+
 _GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
 _GIT_ENV_ON = False
 

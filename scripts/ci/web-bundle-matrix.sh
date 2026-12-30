@@ -39,15 +39,17 @@ OUT=""
 INSTALL=1
 LIST=0
 SKIP=" "
+NO_PRISM_CACHE="${CMUX_WEB_MATRIX_NO_PRISM_CACHE:-0}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --jobs) JOBS="${2:-}"; shift ;;
     --out) OUT="${2:-}"; shift ;;
     --no-install) INSTALL=0 ;;
+    --no-prism-cache) NO_PRISM_CACHE=1 ;;
     --list) LIST=1 ;;
     --skip) SKIP="$SKIP${2:-} "; shift ;;
     -h|--help) sed -n '2,/^set -uo pipefail$/p' "$0" | sed '$d'; exit 0 ;;
-    *) echo "usage: $0 [--jobs N] [--out DIR] [--no-install] [--skip JOB]... [--list]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--jobs N] [--out DIR] [--no-install] [--no-prism-cache] [--skip JOB]... [--list]" >&2; exit 2 ;;
   esac
   shift
 done
@@ -94,6 +96,38 @@ mkdir -p "$OUT/logs" "$OUT/bundles"
 export OUT
 cd "$ROOT"
 started="$(date +%s)"
+
+# Fail-open cross-commit prismd L1 AC check (1-RTT POST /v1/ac/has) BEFORE the serial prelude
+# (bun install, gen-strings, protocol:codegen) and parallel job execution.
+PRISM_SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+PRISM_HELPER="$PRISM_SCRIPT_DIR/web_bundle_matrix_prism_cache.py"
+PRISM_STATE="$OUT/logs/prism-state.json"
+PRISM_HITS_FILE="$OUT/logs/prism-hits.txt"
+PRISM_HITS=" "
+PRISM_HIT_COUNT=0
+: > "$PRISM_HITS_FILE"
+if [ "$NO_PRISM_CACHE" != 1 ] && [ "${CMUX_PRISMD_DISABLE:-0}" != 1 ] && [ -f "$PRISM_HELPER" ] && [ "${#JOB_NAMES[@]}" -gt 0 ]; then
+  _prism_args=(--repo "$ROOT" --state "$PRISM_STATE" --hits-out "$PRISM_HITS_FILE")
+  if [ "$MADE_OUT" = 1 ] && [ "${CMUX_WEB_MATRIX_KEEP_OUT:-0}" = 0 ]; then
+    _prism_args+=(--allow-bundles)
+  fi
+  for _pi in "${!JOB_NAMES[@]}"; do
+    _prism_args+=(--job "${JOB_NAMES[$_pi]}=${JOB_CMDS[$_pi]}")
+  done
+  python3 -I "$PRISM_HELPER" check "${_prism_args[@]}" >/dev/null 2>&1 || : > "$PRISM_HITS_FILE"
+  if [ -s "$PRISM_HITS_FILE" ]; then
+    while IFS= read -r _hit_name; do
+      [ -n "$_hit_name" ] || continue
+      PRISM_HITS="$PRISM_HITS$_hit_name "
+      PRISM_HIT_COUNT=$((PRISM_HIT_COUNT + 1))
+      echo "0 0" > "$OUT/logs/${_hit_name//[:\/]/-}.status"
+    done < "$PRISM_HITS_FILE"
+  fi
+fi
+PRISM_ALL_HIT=0
+if [ "$PRISM_HIT_COUNT" -eq "${#JOB_NAMES[@]}" ] && [ "$PRISM_HIT_COUNT" -gt 0 ]; then
+  PRISM_ALL_HIT=1
+fi
 
 # The serial prelude: what every job reads and some would write at once (strings tables, protocol codegen).
 prelude() {
@@ -142,7 +176,7 @@ first_error() { # <log>: prints "file<TAB>line<TAB>message"
 # lockfile refusal, or a FILE:LINE (a codegen or strings error). Anything else exits 3 with no failure record,
 # so the push workflow posts no status (unknown is never red; 2026-11-27 c9bbf76cd5 went red "in prelude"
 # with an empty log and the nightly train refused it).
-if ! prelude > "$OUT/logs/prelude.log" 2>&1 && ! prelude > "$OUT/logs/prelude.log" 2>&1; then
+if [ "$PRISM_ALL_HIT" != 1 ] && ! prelude > "$OUT/logs/prelude.log" 2>&1 && ! prelude > "$OUT/logs/prelude.log" 2>&1; then
   echo "web bundle matrix: the prelude (bun install, page strings, protocol codegen) failed twice:" >&2
   tail -n 30 "$OUT/logs/prelude.log" >&2
   IFS='|' read -r file line msg < <(first_error "$OUT/logs/prelude.log")
@@ -175,16 +209,19 @@ SLOTS=()
 DISPATCH_ORDER=()
 for _prio in lint-redeclare router-security bundle:pages bundle:agent-pane store-packages inspector typecheck bundle:webviews-app bundle:agent-activity; do
   for _idx in "${!JOB_NAMES[@]}"; do
+    case "$PRISM_HITS" in *" ${JOB_NAMES[$_idx]} "*) continue ;; esac
     if [ "${JOB_NAMES[$_idx]}" = "$_prio" ]; then DISPATCH_ORDER+=("$_idx"); fi
   done
 done
 for _idx in "${!JOB_NAMES[@]}"; do
+  case "$PRISM_HITS" in *" ${JOB_NAMES[$_idx]} "*) continue ;; esac
   _seen=0
   for _d in ${DISPATCH_ORDER[@]+"${DISPATCH_ORDER[@]}"}; do
     if [ "$_d" = "$_idx" ]; then _seen=1; break; fi
   done
   if [ "$_seen" = 0 ]; then DISPATCH_ORDER+=("$_idx"); fi
 done
+TOTAL="${#DISPATCH_ORDER[@]}"
 start_job() { # <index>
   local i="$1" name="${JOB_NAMES[$1]}" log
   log="$OUT/logs/${name//[:\/]/-}.log"
@@ -239,6 +276,22 @@ while [ "$NEXT" -lt "$TOTAL" ] || [ "${#RUNNING[@]}" -gt 0 ]; do
   sleep 0.05
 done
 
+# Record newly-passed jobs in local prismd L1 AC (even if another sibling failed, clean exit-0 jobs are recorded).
+if [ "$NO_PRISM_CACHE" != 1 ] && [ "${CMUX_PRISMD_DISABLE:-0}" != 1 ] && [ -s "$PRISM_STATE" ] && [ -f "$PRISM_HELPER" ]; then
+  _prism_passed=()
+  for _pi in "${!JOB_NAMES[@]}"; do
+    _pn="${JOB_NAMES[$_pi]}"
+    case "$PRISM_HITS" in *" $_pn "*) continue ;; esac
+    _ps="$OUT/logs/${_pn//[:\/]/-}.status"
+    if [ -f "$_ps" ] && [ "$(cut -d' ' -f1 "$_ps")" = "0" ]; then
+      _prism_passed+=("$_pn")
+    fi
+  done
+  if [ "${#_prism_passed[@]}" -gt 0 ]; then
+    python3 -I "$PRISM_HELPER" record --repo "$ROOT" --state "$PRISM_STATE" --passed "${_prism_passed[@]}" >/dev/null 2>&1 || true
+  fi
+fi
+
 elapsed=$(( $(date +%s) - started ))
 if [ -n "$FAILED" ]; then
   name="${JOB_NAMES[$FAILED]}"
@@ -253,8 +306,16 @@ if [ -n "$FAILED" ]; then
   exit 1
 fi
 for i in "${!JOB_NAMES[@]}"; do
-  s="$OUT/logs/${JOB_NAMES[$i]//[:\/]/-}.status"
-  printf '  %-26s %ss\n' "${JOB_NAMES[$i]}" "$( [ -f "$s" ] && cut -d' ' -f2 "$s" || echo - )"
+  _sn="${JOB_NAMES[$i]}"
+  s="$OUT/logs/${_sn//[:\/]/-}.status"
+  case "$PRISM_HITS" in
+    *" $_sn "*) printf '  %-26s 0s (prismd)\n' "$_sn" ;;
+    *) printf '  %-26s %ss\n' "$_sn" "$( [ -f "$s" ] && cut -d' ' -f2 "$s" || echo - )" ;;
+  esac
 done
-echo "web bundle matrix: green in ${elapsed}s ($TOTAL jobs, $JOBS at a time)"
+if [ "$PRISM_HIT_COUNT" -gt 0 ]; then
+  echo "web bundle matrix: green in ${elapsed}s (${#JOB_NAMES[@]} jobs, $JOBS at a time; $PRISM_HIT_COUNT cached via prismd)"
+else
+  echo "web bundle matrix: green in ${elapsed}s (${#JOB_NAMES[@]} jobs, $JOBS at a time)"
+fi
 if [ "$MADE_OUT" = 1 ] && [ "${CMUX_WEB_MATRIX_KEEP_OUT:-0}" = 0 ]; then rm -rf -- "$OUT"; fi

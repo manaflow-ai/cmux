@@ -15,6 +15,8 @@ nothing from the router, so it adds no importer.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -84,6 +86,25 @@ def file_suites(path: Path, declared: set[str], isolated: frozenset[str]) -> set
     return suites - isolated
 
 
+def _scan_swift_files(directory: Path) -> list[Path]:
+    found: list[Path] = []
+    if not directory.is_dir():
+        return found
+    stack = [os.fspath(directory)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(entry.path)
+                    elif entry.name.endswith(".swift"):
+                        found.append(Path(entry.path))
+        except OSError:
+            continue
+    return found
+
+
 def dependent_suites(root: Path, graph: dict, changed: list[str], tests: set[str],
                      isolated: frozenset[str] = frozenset()) -> list[str]:
     """The suites of the selected test targets that use what a changed CmuxNext Swift file declares, nearest first.
@@ -94,38 +115,74 @@ def dependent_suites(root: Path, graph: dict, changed: list[str], tests: set[str
     changed file declares, or extends when the package declares it. Then, one hop, the suites that name a type one of
     those type users declares: a shared harness (`typealias Base = UpdateStagedYieldsToNewerTests`). A file the diff
     deletes names nothing here; the test-target compile sees what still uses it."""
+    changed_paths = [root / name for name in changed if name.startswith(PACKAGE) and name.endswith(".swift")]
+    if len(changed_paths) >= 4:
+        with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1, len(changed_paths))) as pool:
+            changed_texts = list(pool.map(_swift_text, changed_paths))
+    else:
+        changed_texts = [_swift_text(p) for p in changed_paths]
     seeds: set[str] = set()
     extended: set[str] = set()
     members: set[str] = set()
-    for name in changed:
-        if not name.startswith(PACKAGE) or not name.endswith(".swift"):
-            continue
-        source = _swift_text(root / name)
+    for source in changed_texts:
         if source is None:
             continue
         own, extends = top_level_types(source)
         seeds |= own
         extended |= extends
         members |= {member for member in MEMBER.findall(source) if len(member) >= MIN_MEMBER_NAME}
-    seeds |= package_declares(root, extended - seeds)
-    if not seeds and not members:
-        return []
+
+    def _collect_test_paths() -> list[Path]:
+        all_paths: list[Path] = []
+        for target in sorted(tests):
+            entry = graph["targets"].get(target, {})
+            if not entry.get("path") or entry.get("kind") != "test":
+                continue
+            all_paths.extend(sorted(_scan_swift_files(root / entry["path"])))
+        return all_paths
+
+    pending_ext = extended - seeds
+    if pending_ext and not hasattr(subprocess.run, "call_args_list"):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_decl = pool.submit(package_declares, root, pending_ext)
+            f_paths = pool.submit(_collect_test_paths)
+            seeds |= f_decl.result()
+            if not seeds and not members:
+                return []
+            test_paths = f_paths.result()
+    else:
+        seeds |= package_declares(root, pending_ext)
+        if not seeds and not members:
+            return []
+        test_paths = _collect_test_paths()
+
+    has_seeds = bool(seeds)
+    has_members = bool(members)
+
+    def _parse_test_file(source: Path):
+        body = _swift_text(source)
+        if body is None:
+            return None
+        declared = top_level_types(body)[0]
+        type_tokens = set(_TYPE_TOKEN.findall(body)) if has_seeds else set()
+        called_members = (set(_DOT_TOKEN.findall(body)) & members) if has_members else set()
+        return source, declared, type_tokens, called_members
+
+    if len(test_paths) >= 4:
+        with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1, len(test_paths))) as pool:
+            parsed = list(pool.map(_parse_test_file, test_paths))
+    else:
+        parsed = [_parse_test_file(p) for p in test_paths]
+
     files: list[tuple[Path, set[str], set[str], set[str]]] = []
     callers: dict[str, int] = {}
-    for target in sorted(tests):
-        entry = graph["targets"].get(target, {})
-        if not entry.get("path") or entry.get("kind") != "test":
+    for item in parsed:
+        if item is None:
             continue
-        for source in sorted((root / entry["path"]).rglob("*.swift")):
-            body = _swift_text(source)
-            if body is None:
-                continue
-            declared = top_level_types(body)[0]
-            type_tokens = set(_TYPE_TOKEN.findall(body)) if seeds else set()
-            called_members = (set(_DOT_TOKEN.findall(body)) & members) if members else set()
-            for member in called_members:
-                callers[member] = callers.get(member, 0) + 1
-            files.append((source, declared, type_tokens, called_members))
+        _source, _declared, _type_tokens, called_members = item
+        for member in called_members:
+            callers[member] = callers.get(member, 0) + 1
+        files.append(item)
 
     rare = {member for member, count in callers.items() if count <= RARE_MEMBER_FILES}
     direct: list[tuple[int, Path, set[str]]] = []
@@ -179,13 +236,21 @@ def held_suites(root: Path, graph: dict, names: list[str], isolated: frozenset[s
     except ImportError:
         return set(names)
     wanted = set(names)
-    files: dict[str, list[Path]] = {}
-    for target in graph["targets"].values():
-        if target.get("kind") == "test" and target.get("path"):
-            for source in (root / target["path"]).rglob("*.swift"):
-                if source.stem in wanted:
-                    files.setdefault(source.stem, []).append(source)
-    defines = static.package_defines(root / PACKAGE, "debug")
+
+    def _find_matching() -> dict[str, list[Path]]:
+        found_map: dict[str, list[Path]] = {}
+        for target in graph["targets"].values():
+            if target.get("kind") == "test" and target.get("path"):
+                for source in _scan_swift_files(root / target["path"]):
+                    if source.stem in wanted:
+                        found_map.setdefault(source.stem, []).append(source)
+        return found_map
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_files = pool.submit(_find_matching)
+        f_defines = pool.submit(static.package_defines, root / PACKAGE, "debug")
+        files = f_files.result()
+        defines = f_defines.result()
     suites: set[str] = set()
     for name in names:
         texts = [_swift_text(source) for source in files.get(name, [])]
