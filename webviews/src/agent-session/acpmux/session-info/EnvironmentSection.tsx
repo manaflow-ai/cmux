@@ -64,6 +64,23 @@ export type AccessGrant = {
 };
 
 const ROW_ICON = rowIconSize(12);
+const EMPTY_ATTACHED_REPOS: AttachedCloudRepo[] = [];
+const EMPTY_PENDING_REPOS: PendingCloudRepo[] = [];
+
+export function encodeBranchPath(branch: string): string {
+  if (branch.indexOf("/") < 0) return encodeURIComponent(branch);
+  let out = "";
+  let start = 0;
+  while (true) {
+    const slash = branch.indexOf("/", start);
+    if (slash < 0) {
+      out += encodeURIComponent(branch.slice(start));
+      return out;
+    }
+    out += `${encodeURIComponent(branch.slice(start, slash))}/`;
+    start = slash + 1;
+  }
+}
 
 /// How the project row reads. `name` (shipped): the repository's name alone, the branch its own row.
 /// Gallery alternatives: `branch`, the branch as a chip in the project's row, with no branch row;
@@ -204,8 +221,8 @@ export function EnvironmentSection({
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   const [repositoryPickerOpen, setRepositoryPickerOpen] = useState(false);
-  const [attachedRepos, setAttachedRepos] = useState<AttachedCloudRepo[]>([]);
-  const [pendingRepos, setPendingRepos] = useState<PendingCloudRepo[]>([]);
+  const [attachedRepos, setAttachedRepos] = useState<AttachedCloudRepo[]>(EMPTY_ATTACHED_REPOS);
+  const [pendingRepos, setPendingRepos] = useState<PendingCloudRepo[]>(EMPTY_PENDING_REPOS);
   const addRepositoryButton = useRef<HTMLButtonElement>(null);
   const pending = useRef(false);
   const mounted = useRef(true);
@@ -260,10 +277,7 @@ export function EnvironmentSection({
   const branch = summary?.branch;
   const project = chatProject(summary, repository);
   const repositoryUrl = repository ? `https://github.com/${repository}` : undefined;
-  const branchUrl =
-    repositoryUrl && branch
-      ? `${repositoryUrl}/tree/${branch.split("/").map(encodeURIComponent).join("/")}`
-      : undefined;
+  const branchUrl = repositoryUrl && branch ? `${repositoryUrl}/tree/${encodeBranchPath(branch)}` : undefined;
   // Save keeps a project: a chat in a scratch folder has nothing worth keeping.
   const canSave = Boolean(onSave && project);
   const projectPath = project?.path;
@@ -315,21 +329,21 @@ export function EnvironmentSection({
   useEffect(() => {
     if (!cloudSession || !canUseCloudRepositories) {
       setRepositoryPickerOpen(false);
-      setAttachedRepos([]);
-      setPendingRepos([]);
+      setAttachedRepos((cur) => (cur.length === 0 ? cur : EMPTY_ATTACHED_REPOS));
+      setPendingRepos((cur) => (cur.length === 0 ? cur : EMPTY_PENDING_REPOS));
       return;
     }
     let live = true;
     void loadAttachedCloudRepos(cloudSession)
       .then(({ repos, pending }) => {
         if (live) {
-          setAttachedRepos(repos);
-          setPendingRepos(pending);
+          setAttachedRepos(repos.length > 0 ? repos : EMPTY_ATTACHED_REPOS);
+          setPendingRepos(pending.length > 0 ? pending : EMPTY_PENDING_REPOS);
         }
       })
       .catch(() => {
-        if (live) setAttachedRepos([]);
-        if (live) setPendingRepos([]);
+        if (live) setAttachedRepos((cur) => (cur.length === 0 ? cur : EMPTY_ATTACHED_REPOS));
+        if (live) setPendingRepos((cur) => (cur.length === 0 ? cur : EMPTY_PENDING_REPOS));
       });
     return () => {
       live = false;
@@ -474,13 +488,14 @@ export function EnvironmentSection({
               onAttached={(repo) => setAttachedRepos((current) => [...current, repo])}
             />
           </li>
-          {attachedRepos
-            .filter((attached) => attached.repo !== repository)
-            .map((attached) => (
-              <Row key={`${attached.repo}:${attached.folder ?? ""}`} icon="brand.github">
-                <span className="acpmux-session-info-row__name">{attached.repo}</span>
-              </Row>
-            ))}
+          {attachedRepos.length > 0 &&
+            attachedRepos.map((attached) =>
+              attached.repo === repository ? null : (
+                <Row key={`${attached.repo}:${attached.folder ?? ""}`} icon="brand.github">
+                  <span className="acpmux-session-info-row__name">{attached.repo}</span>
+                </Row>
+              ),
+            )}
           {pendingRepos.map((pending) => (
             <li key={`pending:${pending.repo}`} className="acpmux-session-info-row acpmux-cloud-repository-pending">
               <Icon name="git.branch" size={ROW_ICON} row />
