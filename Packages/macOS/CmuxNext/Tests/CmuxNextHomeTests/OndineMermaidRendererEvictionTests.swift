@@ -5,7 +5,7 @@ import Foundation
 import Testing
 
 @Suite struct OndineMermaidRendererEvictionTests {
-    private static let fakeScript = Data("""
+    private nonisolated static let fakeScript = Data("""
     globalThis.ondine = {
       wasm: {},
       create: function () {
@@ -23,11 +23,12 @@ import Testing
     """.utf8)
 
     @Test func boundedFIFOEvictionRetainsRecentRendersAndImages() throws {
+        let fakeScript = Self.fakeScript
         let renderer = OndineMermaidRenderer(
             script: URL(fileURLWithPath: "/tmp/fake-ondine.min.js"),
             maxRenders: 2,
             maxImages: 2,
-            readData: { _ in Self.fakeScript }
+            readData: { _ in fakeScript }
         )
 
         #expect(renderer.layout(mermaid: "graph TD\nA-->B", maxWidth: 300) == CGSize(width: 40, height: 20))
