@@ -183,8 +183,10 @@ impl WorkspaceDeltaRing {
         groups: u64,
         pinned: Option<u64>,
     ) -> u64 {
-        let order = entries.iter().map(|(id, _)| *id).collect::<Vec<_>>();
-        let digests = entries.iter().copied().collect::<HashMap<_, _>>();
+        let mut digests = HashMap::with_capacity(entries.len());
+        for &(id, digest) in entries {
+            digests.insert(id, digest);
+        }
         let (slim, slim2) = slim.unwrap_or_else(|| (digests.clone(), digests.clone()));
         if !self.baseline {
             self.baseline = true;
@@ -193,7 +195,7 @@ impl WorkspaceDeltaRing {
             self.slim_entries = slim;
             self.slim2_entries = slim2;
             self.entries = digests;
-            self.order = order;
+            self.order = entries.iter().map(|(id, _)| *id).collect();
             self.groups = groups;
             return self.seq;
         }
@@ -203,11 +205,17 @@ impl WorkspaceDeltaRing {
             .map(|(id, _)| *id)
             .collect::<Vec<_>>();
         ids.extend(self.entries.keys().filter(|id| !digests.contains_key(id)).copied());
-        let order_changed = order != self.order;
+        let order_changed = self.order.len() != entries.len()
+            || self.order.iter().zip(entries.iter()).any(|(old, (new, _))| old != new);
         let groups_changed = groups != self.groups;
         if ids.is_empty() && !order_changed && !groups_changed {
             return self.seq;
         }
+        let order = if order_changed {
+            entries.iter().map(|(id, _)| *id).collect::<Vec<_>>()
+        } else {
+            std::mem::take(&mut self.order)
+        };
         self.seq += 1;
         if order_changed {
             self.order_seq = self.seq;
@@ -268,12 +276,11 @@ impl WorkspaceDeltaRing {
         {
             return None;
         }
-        let ids = self
-            .ring
-            .iter()
-            .filter(|(seq, _)| *seq > cursor.seq)
-            .flat_map(|(_, ids)| ids.iter().copied())
-            .collect();
+        if cursor.seq == self.seq {
+            return Some(Delta::default());
+        }
+        let start = self.ring.partition_point(|(seq, _)| *seq <= cursor.seq);
+        let ids = self.ring.range(start..).flat_map(|(_, ids)| ids.iter().copied()).collect();
         let past = |ring: &BTreeMap<u64, Vec<u64>>| {
             ring.range((std::ops::Bound::Excluded(cursor.seq), std::ops::Bound::Unbounded))
                 .flat_map(|(_, ids)| ids.iter().copied())
@@ -326,6 +333,114 @@ impl WorkspaceDelta {
     }
 }
 
+/// Appends lowercase hexadecimal digits for `bytes` into `out` via a 16-byte LUT.
+#[inline]
+pub(crate) fn push_hex_lower(out: &mut String, bytes: &[u8]) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    for &byte in bytes {
+        out.push(char::from(HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0')));
+        out.push(char::from(HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0')));
+    }
+}
+
+/// Encodes `bytes` as lowercase hexadecimal in one preallocated `String`.
+#[inline]
+pub(crate) fn hex_lower(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
+    push_hex_lower(&mut out, bytes);
+    out
+}
+
+/// Hashes a JSON string scalar with the same tag as [`hash_json_value`].
+#[inline]
+pub(crate) fn hash_json_str(text: &str, hasher: &mut impl Hasher) {
+    3u8.hash(hasher);
+    text.hash(hasher);
+}
+
+/// Recursively hashes a `serde_json::Value` in place with zero allocations,
+/// distinguishing every JSON type and numeric representation.
+pub(crate) fn hash_json_value(value: &Value, hasher: &mut impl Hasher) {
+    match value {
+        Value::Null => 0u8.hash(hasher),
+        Value::Bool(b) => {
+            1u8.hash(hasher);
+            b.hash(hasher);
+        }
+        Value::Number(n) => {
+            2u8.hash(hasher);
+            if let Some(u) = n.as_u64() {
+                0u8.hash(hasher);
+                u.hash(hasher);
+            } else if let Some(i) = n.as_i64() {
+                1u8.hash(hasher);
+                i.hash(hasher);
+            } else if let Some(f) = n.as_f64() {
+                2u8.hash(hasher);
+                f.to_bits().hash(hasher);
+            }
+        }
+        Value::String(s) => hash_json_str(s, hasher),
+        Value::Array(items) => {
+            4u8.hash(hasher);
+            items.len().hash(hasher);
+            for item in items {
+                hash_json_value(item, hasher);
+            }
+        }
+        Value::Object(map) => {
+            5u8.hash(hasher);
+            map.len().hash(hasher);
+            for (k, v) in map {
+                k.hash(hasher);
+                hash_json_value(v, hasher);
+            }
+        }
+    }
+}
+
+/// Order-independent recursive hash of a `serde_json::Value` with zero
+/// allocations when object maps are already in key order (`BTreeMap`).
+pub(crate) fn hash_json_value_order_independent(value: &Value, hasher: &mut impl Hasher) {
+    match value {
+        Value::Object(map) => {
+            5u8.hash(hasher);
+            map.len().hash(hasher);
+            let mut prev: Option<&str> = None;
+            let mut sorted = true;
+            for key in map.keys() {
+                if prev.is_some_and(|p| p > key.as_str()) {
+                    sorted = false;
+                    break;
+                }
+                prev = Some(key.as_str());
+            }
+            if sorted {
+                for (k, v) in map {
+                    k.hash(hasher);
+                    hash_json_value_order_independent(v, hasher);
+                }
+            } else {
+                let mut fields: Vec<(&str, &Value)> =
+                    map.iter().map(|(k, v)| (k.as_str(), v)).collect();
+                fields.sort_unstable_by(|a, b| a.0.cmp(b.0));
+                for (k, v) in fields {
+                    k.hash(hasher);
+                    hash_json_value_order_independent(v, hasher);
+                }
+            }
+        }
+        Value::Array(items) => {
+            4u8.hash(hasher);
+            items.len().hash(hasher);
+            for item in items {
+                hash_json_value_order_independent(item, hasher);
+            }
+        }
+        scalar => hash_json_value(scalar, hasher),
+    }
+}
+
 /// 16 random hex digits (a daemon run's epoch; a list snapshot's id).
 pub(crate) fn random_epoch() -> String {
     let mut bytes = [0u8; 8];
@@ -335,12 +450,12 @@ pub(crate) fn random_epoch() -> String {
             .map_or(0, |elapsed| elapsed.as_nanos() as u64);
         bytes = (nanos ^ u64::from(std::process::id())).to_le_bytes();
     }
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    hex_lower(&bytes)
 }
 
 fn digest(value: &Value) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    value.to_string().hash(&mut hasher);
+    hash_json_value(value, &mut hasher);
     hasher.finish()
 }
 
@@ -351,16 +466,18 @@ fn entry_id(entry: &Value) -> Option<u64> {
 /// The id and digest of each workspace entry of `tree`, in its order, and the groups' digest.
 fn digests_of(tree: &Value) -> (Vec<(u64, u64)>, SlimDigests, u64) {
     use crate::tree_wire::tree_json::{slim_digest, slim2_digest};
-    let rows = || tree.get("workspaces").and_then(Value::as_array).into_iter().flatten();
-    let entries = rows().filter_map(|entry| Some((entry_id(entry)?, digest(entry)))).collect();
-    let by = |of: fn(&Value) -> u64| {
-        rows().filter_map(|entry| Some((entry_id(entry)?, of(entry)))).collect::<HashMap<_, _>>()
-    };
-    (
-        entries,
-        (by(slim_digest), by(slim2_digest)),
-        digest(tree.get("groups").unwrap_or(&Value::Null)),
-    )
+    let rows =
+        tree.get("workspaces").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let mut entries = Vec::with_capacity(rows.len());
+    let mut slim = HashMap::with_capacity(rows.len());
+    let mut slim2 = HashMap::with_capacity(rows.len());
+    for entry in rows {
+        let Some(id) = entry_id(entry) else { continue };
+        entries.push((id, digest(entry)));
+        slim.insert(id, slim_digest(entry));
+        slim2.insert(id, slim2_digest(entry));
+    }
+    (entries, (slim, slim2), digest(tree.get("groups").unwrap_or(&Value::Null)))
 }
 
 /// Each entry's digest as its slim row (`list-workspaces-slim-v1`) and as its second slim row
@@ -530,13 +647,22 @@ fn delta_reply(tree: &Value, delta: &Delta, epoch: String, seq: u64) -> Value {
     }
     let entries =
         tree.get("workspaces").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-    let changed = entries
-        .iter()
-        .filter(|entry| entry_id(entry).is_some_and(|id| delta.ids.contains(&id)))
-        .cloned()
-        .collect::<Vec<_>>();
-    let present = entries.iter().filter_map(entry_id).collect::<BTreeSet<_>>();
-    let removed = delta.ids.iter().filter(|id| !present.contains(id)).copied().collect::<Vec<_>>();
+    let (changed, removed) = if delta.ids.is_empty() {
+        (Vec::new(), Vec::new())
+    } else {
+        let mut remaining = delta.ids.clone();
+        let mut changed = Vec::with_capacity(delta.ids.len());
+        for entry in entries {
+            if let Some(id) = entry_id(entry)
+                && delta.ids.contains(&id)
+            {
+                remaining.remove(&id);
+                changed.push(entry.clone());
+            }
+        }
+        let removed = remaining.into_iter().collect::<Vec<_>>();
+        (changed, removed)
+    };
     if delta.groups {
         reply.insert("groups".into(), tree.get("groups").cloned().unwrap_or(json!([])));
     }
@@ -555,4 +681,45 @@ fn delta_reply(tree: &Value, delta: &Delta, epoch: String, seq: u64) -> Value {
 
 fn present_in_order(entries: &[Value]) -> Vec<u64> {
     entries.iter().filter_map(entry_id).collect()
+}
+
+#[cfg(test)]
+mod hash_perf_tests {
+    use super::*;
+
+    fn hash_of(v: &Value) -> u64 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        hash_json_value(v, &mut h);
+        h.finish()
+    }
+
+    #[test]
+    fn hash_json_value_distinguishes_types_and_numbers() {
+        assert_ne!(hash_of(&json!(null)), hash_of(&json!(false)));
+        assert_ne!(hash_of(&json!(false)), hash_of(&json!(0)));
+        assert_ne!(hash_of(&json!(0)), hash_of(&json!("0")));
+        assert_ne!(hash_of(&json!(1)), hash_of(&json!(1.0)));
+        assert_ne!(hash_of(&json!(-1)), hash_of(&json!(1)));
+        assert_ne!(hash_of(&json!(0.0)), hash_of(&json!(-0.0)));
+        assert_ne!(hash_of(&json!([])), hash_of(&json!({})));
+        assert_eq!(hash_of(&json!({"a": [1, "x", true]})), hash_of(&json!({"a": [1, "x", true]})));
+        assert_ne!(hash_of(&json!({"a": [1, "x", true]})), hash_of(&json!({"a": [1, "y", true]})));
+        assert_eq!(hex_lower(&[0x00, 0x0f, 0xa5, 0xff]), "000fa5ff");
+    }
+
+    #[test]
+    fn since_fast_path_and_partition_point_match_linear_scan() {
+        let mut ring = WorkspaceDeltaRing::new("ep".into(), 16);
+        let s1 = ring.record(&[(1, 10), (2, 20)], 1);
+        let s2 = ring.record(&[(1, 11), (2, 20)], 1);
+        let s3 = ring.record(&[(1, 11), (2, 21)], 1);
+        assert_eq!(
+            ring.since(&DeltaCursor { epoch: "ep".into(), seq: s3 }),
+            Some(Delta::default())
+        );
+        let d1 = ring.since(&DeltaCursor { epoch: "ep".into(), seq: s1 }).unwrap();
+        assert_eq!(d1.ids, BTreeSet::from([1, 2]));
+        let d2 = ring.since(&DeltaCursor { epoch: "ep".into(), seq: s2 }).unwrap();
+        assert_eq!(d2.ids, BTreeSet::from([2]));
+    }
 }

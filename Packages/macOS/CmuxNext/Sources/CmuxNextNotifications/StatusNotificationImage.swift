@@ -11,19 +11,57 @@ public struct StatusNotificationImage {
     public static let side: CGFloat = 64
     private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
 
+    struct CacheKey: Hashable {
+        let cacheKey: String
+        let iconSet: StatusIconSet
+        let surfaceBackground: ThemeRGB
+    }
+
+    struct Cache {
+        let maxEntries: Int
+        private var entries: [CacheKey: Data] = [:]
+        private var order: [CacheKey] = []
+        private var orderHead = 0
+
+        init(maxEntries: Int = StatusNotificationImage.maxCacheEntries) {
+            self.maxEntries = max(1, maxEntries)
+        }
+
+        var count: Int { entries.count }
+
+        func value(for key: CacheKey) -> Data? { entries[key] }
+
+        mutating func insert(_ data: Data, for key: CacheKey) {
+            if entries[key] != nil {
+                entries[key] = data
+                return
+            }
+            while entries.count >= maxEntries, orderHead < order.count {
+                let evicted = order[orderHead]
+                orderHead += 1
+                entries.removeValue(forKey: evicted)
+            }
+            if orderHead >= 32, orderHead * 2 >= order.count {
+                order.removeFirst(orderHead)
+                orderHead = 0
+            }
+            entries[key] = data
+            order.append(key)
+        }
+    }
+
     private static let maxCacheEntries = 64
     /// PNG data per reason, icon set and theme.
-    private static var cache: [String: Data] = [:]
+    private static var cache = Cache()
 
     /// The badge PNG for `state`/`kind` in the chosen status icon set
     /// (`StatusIconSet`), cached per `cacheKey`, set and theme.
     public static func data(key cacheKey: String, state: StatusIndicatorState, kind: StatusBlockedKind?) -> Data? {
         let set = StatusIndicatorAppearance.shared.config.iconSet
-        let key = "\(cacheKey)-\(set.rawValue)-\(ThemeScope.app.tokens.surfaceBackground)"
-        if let cached = cache[key] { return cached }
-        let drawn = png(state: state, kind: kind, set: set)
-        if drawn != nil, cache.count >= Self.maxCacheEntries { cache.removeAll(keepingCapacity: true) }
-        cache[key] = drawn
+        let key = CacheKey(cacheKey: cacheKey, iconSet: set, surfaceBackground: ThemeScope.app.tokens.surfaceBackground)
+        if let cached = cache.value(for: key) { return cached }
+        guard let drawn = png(state: state, kind: kind, set: set) else { return nil }
+        cache.insert(drawn, for: key)
         return drawn
     }
 
