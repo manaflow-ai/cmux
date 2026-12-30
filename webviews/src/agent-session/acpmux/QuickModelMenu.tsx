@@ -127,7 +127,7 @@ export function QuickModelMenu({
   const account = ownModel ? undefined : menu.account;
   const families = menu.families;
   const currentFamily = families?.list.find((family) => family.id === families.current);
-  const findModel = (list: readonly QuickModel[]): QuickModel | undefined => {
+  const findModel = (list: readonly Omit<QuickModel, "family">[]): Omit<QuickModel, "family"> | undefined => {
     for (let i = 0; i < list.length; i += 1) {
       const model = list[i]!;
       if (model.id === current) return model;
