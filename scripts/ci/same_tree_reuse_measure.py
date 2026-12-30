@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+from concurrent.futures import ThreadPoolExecutor
 import glob
 import json
 import os
@@ -36,17 +37,43 @@ def ts(text: str) -> float:
 
 
 def load_runs(directory: str, prs: set[int] | None) -> dict[int, dict]:
-    runs = {}
-    for path in glob.glob(os.path.join(directory, "*.json")):
+    items: list[tuple[int, str]] = []
+    for path in sorted(glob.glob(os.path.join(directory, "*.json"))):
         try:
             pr = int(os.path.basename(path).split(".")[0])
         except ValueError:
             continue
         if prs is not None and pr not in prs:
             continue
-        for run in json.load(open(path)).get("workflow_runs", []):
-            runs[run["id"]] = {"pr": pr, "path": run["path"], "tree": (run.get("head_commit") or {}).get("tree_id"),
-                               "sha": run["head_sha"], "created": ts(run["created_at"])}
+        items.append((pr, path))
+
+    def _read_one(item: tuple[int, str]) -> list[tuple[int, dict]]:
+        pr, path = item
+        with open(path, encoding="utf-8") as handle:
+            workflow_runs = json.load(handle).get("workflow_runs", [])
+        return [
+            (
+                run["id"],
+                {
+                    "pr": pr,
+                    "path": run["path"],
+                    "tree": (run.get("head_commit") or {}).get("tree_id"),
+                    "sha": run["head_sha"],
+                    "created": ts(run["created_at"]),
+                },
+            )
+            for run in workflow_runs
+        ]
+
+    runs: dict[int, dict] = {}
+    if len(items) > 1:
+        with ThreadPoolExecutor(max_workers=min(8, len(items))) as pool:
+            batches = list(pool.map(_read_one, items))
+    else:
+        batches = [_read_one(item) for item in items]
+    for batch in batches:
+        for run_id, payload in batch:
+            runs[run_id] = payload
     return runs
 
 
@@ -92,18 +119,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--prs", help="a file whose lines start with the PR numbers to count")
     parser.add_argument("--json")
     args = parser.parse_args(argv)
-    prs = {int(line.split()[0]) for line in open(args.prs) if line.strip()} if args.prs else None
-    runs = {}
-    for directory in args.runs:
-        runs.update(load_runs(directory, prs))
-    times, trees = base_tips(args.repo_dir)
+    prs = None
+    if args.prs:
+        with open(args.prs, encoding="utf-8") as handle:
+            prs = {int(line.split()[0]) for line in handle if line.strip()}
+    runs: dict[int, dict] = {}
+    with ThreadPoolExecutor(max_workers=len(args.runs) + 1) as pool:
+        tips_fut = pool.submit(base_tips, args.repo_dir)
+        run_futs = [pool.submit(load_runs, directory, prs) for directory in args.runs]
+        for fut in run_futs:
+            runs.update(fut.result())
+        times, trees = tips_fut.result()
 
     def base_at(t: float) -> str | None:
         i = bisect.bisect_right(times, t) - 1
         return trees[i] if i >= 0 else None
 
     jobs = []
-    with open(args.jobs) as feed:
+    with open(args.jobs, encoding="utf-8") as feed:
         for line in feed:
             if '"run":' not in line:
                 continue
@@ -111,12 +144,16 @@ def main(argv: list[str] | None = None) -> int:
             run = runs.get(job.get("run"))
             if run:
                 jobs.append({**job, **run})
-    out = {
-        "prs": len({j["pr"] for j in jobs}), "runs": len(runs),
-        "exact_commit": analyse(jobs, lambda j: (j["path"], j["job"], j["sha"], j["run"])),
-        "merge_tree": analyse(jobs, lambda j: (j["path"], j["job"], j["tree"], base_at(j["created"]))),
-        "head_tree": analyse(jobs, lambda j: (j["path"], j["job"], j["tree"])),
-    }
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        exact_fut = pool.submit(analyse, jobs, lambda j: (j["path"], j["job"], j["sha"], j["run"]))
+        merge_fut = pool.submit(analyse, jobs, lambda j: (j["path"], j["job"], j["tree"], base_at(j["created"])))
+        head_fut = pool.submit(analyse, jobs, lambda j: (j["path"], j["job"], j["tree"]))
+        out = {
+            "prs": len({j["pr"] for j in jobs}), "runs": len(runs),
+            "exact_commit": exact_fut.result(),
+            "merge_tree": merge_fut.result(),
+            "head_tree": head_fut.result(),
+        }
     for name in ("exact_commit", "merge_tree", "head_tree"):
         o = out[name]
         print(f"{name}: {o['dup_job_runs']} of {o['job_runs']} job-runs, {o['dup_minutes']} of {o['minutes']} min "

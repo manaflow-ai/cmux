@@ -20,6 +20,7 @@ sections in Rust static archives that an older llvm-nm rejects).
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -102,14 +103,28 @@ def _archs(path: str, headers: str) -> list[str]:
 
 
 def inspect(path: str) -> dict:
-    headers = _run("llvm-objdump", "--macho", "--private-headers", path)
+    fat = is_fat(path)
+    with ThreadPoolExecutor(max_workers=6 if fat else 5) as pool:
+        f_headers = pool.submit(_run, "llvm-objdump", "--macho", "--private-headers", path)
+        f_dylibs = pool.submit(_run, "llvm-objdump", "--macho", "--dylibs-used", path)
+        f_size = pool.submit(_run, "llvm-size", "-m", path)
+        f_undef = pool.submit(_symbols, path, "-u")
+        f_nm = pool.submit(_run, "llvm-nm", "-m", "-g", "--defined-only", path)
+        f_lipo = pool.submit(_run, "llvm-lipo", "-archs", path) if fat else None
+        headers = f_headers.result()
+        dylibs_out = f_dylibs.result()
+        size_out = f_size.result()
+        undefined = f_undef.result()
+        nm_out = f_nm.result()
+        lipo_out = f_lipo.result() if f_lipo is not None else None
     dylibs = []
-    for line in _run("llvm-objdump", "--macho", "--dylibs-used", path).splitlines()[1:]:
+    for line in dylibs_out.splitlines()[1:]:
         line = line.strip()
         if line and not line.endswith(":"):
             dylibs.append(re.sub(r"\s*\(compatibility version.*$", "", line))
-    archs = _archs(path, headers)
-    text = sum(int(m) for m in re.findall(r"Section __text: (\d+)", _run("llvm-size", "-m", path)))
+    archs = (sorted(lipo_out.split()) if lipo_out is not None
+             else sorted({m.lower() for m in re.findall(r"^\s*MH_MAGIC(?:_64)?\s+(\S+)", headers, re.M)}))
+    text = sum(int(m) for m in re.findall(r"Section __text: (\d+)", size_out))
     return {
         "bytes": os.path.getsize(path),
         "text_bytes": text,
@@ -117,8 +132,8 @@ def inspect(path: str) -> dict:
         "build_version": _build_versions(headers),
         "load_commands": sorted(set(re.findall(r"cmd (LC_[A-Z0-9_]+)", headers))),
         "dylibs": sorted(set(dylibs)),
-        "undefined": _symbols(path, "-u"),
-        "exported": exported_names(_run("llvm-nm", "-m", "-g", "--defined-only", path)),
+        "undefined": undefined,
+        "exported": exported_names(nm_out),
     }
 
 
@@ -182,7 +197,11 @@ def main(argv: list[str]) -> int:
         return 2
     name, mac_path, linux_path = argv[1:]
     try:
-        report = evaluate(name, inspect(mac_path), inspect(linux_path))
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_mac = pool.submit(inspect, mac_path)
+            f_linux = pool.submit(inspect, linux_path)
+            mac_info, linux_info = f_mac.result(), f_linux.result()
+        report = evaluate(name, mac_info, linux_info)
     except (OSError, subprocess.CalledProcessError) as error:
         print(f"macho_parity: {name}: {error}", file=sys.stderr)
         return 2
