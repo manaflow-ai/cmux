@@ -330,59 +330,6 @@ impl TerminalPredictionEngine {
 
     // Readable state
 
-    /// What the host draws, left to right, with offsets from the live cursor.
-    ///
-    /// The host anchors on the cursor ghostty reports, and ghostty's parser has
-    /// already advanced it past every echo this engine confirmed (the engine
-    /// sees output just before the parser). So confirmed glyphs, always the
-    /// leading entries, sit at negative offsets, exactly over the cells their
-    /// echo landed in. Speculative glyphs start at offset 0. Entries typed
-    /// before the run armed are never drawn, but still occupy their cell.
-    pub fn glyphs(&self) -> Vec<PredictedGlyph> {
-        if self.is_full_screen() {
-            return self.full_screen.glyphs();
-        }
-        if self.entries.is_empty() {
-            return Vec::new();
-        }
-        let rewound = i32::try_from(self.rewound.len()).unwrap_or(i32::MAX);
-        let cursor = self.entries.iter().map(Entry::echoed_advance).sum::<i32>() - rewound;
-        let (mut cell, mut has_erased) = (0, false);
-        let mut drawn = Vec::with_capacity(self.entries.len());
-        for entry in &self.entries {
-            if entry.is_blanked() {
-                has_erased = true;
-                drawn.push(PredictedGlyph {
-                    character: b' ',
-                    offset: cell - cursor,
-                    standing: Standing::Erased,
-                });
-            } else if entry.is_drawn()
-                && let Keystroke::Glyph(character) = entry.keystroke
-            {
-                drawn.push(PredictedGlyph {
-                    character,
-                    offset: cell - cursor,
-                    standing: entry.standing,
-                });
-            }
-            cell += entry.cell_advance();
-        }
-        if !has_erased {
-            return drawn;
-        }
-        // A glyph typed after Backspace replaces the blank on the same cell.
-        let lettered: Vec<i32> = drawn
-            .iter()
-            .filter(|glyph| glyph.standing != Standing::Erased)
-            .map(|glyph| glyph.offset)
-            .collect();
-        drawn.retain(|glyph| {
-            glyph.standing != Standing::Erased || !lettered.contains(&glyph.offset)
-        });
-        drawn
-    }
-
     /// Round trip from keystroke to echo, smoothed. `None` until the first echo.
     pub fn observed_echo_latency(&self) -> Option<Duration> {
         self.smoothed_echo_latency
@@ -403,8 +350,9 @@ impl TerminalPredictionEngine {
                 .full_screen
                 .next_expiry(self.speculative_lifetime(), self.configuration.confirmation_hold);
         }
-        let hold_ends =
-            self.layout_held_since.map(|since| since + self.configuration.confirmation_hold);
+        let hold_ends = self
+            .layout_held_since
+            .map(|since| since.saturating_add(self.configuration.confirmation_hold));
         if !self.entries.iter().any(Entry::is_on_screen) {
             return hold_ends;
         }
@@ -414,12 +362,12 @@ impl TerminalPredictionEngine {
             .iter()
             .filter_map(|entry| {
                 if entry.standing == Standing::Speculative {
-                    return Some(entry.typed_at + lifetime);
+                    return Some(entry.typed_at.saturating_add(lifetime));
                 }
                 if !entry.is_drawn() {
                     return None;
                 }
-                entry.confirmed_at.map(|at| at + self.configuration.confirmation_hold)
+                entry.confirmed_at.map(|at| at.saturating_add(self.configuration.confirmation_hold))
             })
             .min();
         [entry_expiry, hold_ends].into_iter().flatten().min()
@@ -532,10 +480,9 @@ impl TerminalPredictionEngine {
         // The first printable key after a withdrawn erase or unmodelled key may
         // reach the remote in the same read as it, however far apart they were
         // sent, and undo it with no output at all; it is untracked.
-        let may_cancel = self
-            .cancellable_key_at
-            .take()
-            .is_some_and(|at| in_untracked_window && now < at + self.untracked_echo_settle());
+        let may_cancel = self.cancellable_key_at.take().is_some_and(|at| {
+            in_untracked_window && now < at.saturating_add(self.untracked_echo_settle())
+        });
         if may_cancel
             || in_untracked_window
                 && self
@@ -549,7 +496,7 @@ impl TerminalPredictionEngine {
             self.note_untracked_byte(byte, now);
             self.untracked_echo_deadline = self
                 .untracked_echo_deadline
-                .map(|deadline| deadline.max(now + self.untracked_echo_settle()));
+                .map(|deadline| deadline.max(now.saturating_add(self.untracked_echo_settle())));
             return expired;
         }
         // Any other key is tracked, also while older echoes may still be on
@@ -898,7 +845,7 @@ impl TerminalPredictionEngine {
             // Further back than anything seen echoed: a redraw.
             return self.withdraw_all(false, now, false);
         }
-        let start = self.line.len() - count;
+        let start = self.line.len().saturating_sub(count);
         self.line.drain(start..).rev().for_each(|byte| self.rewound.push_front(byte));
         self.any_on_screen()
     }
@@ -1057,7 +1004,9 @@ impl TerminalPredictionEngine {
         cmux_felt::record(cmux_felt::Metric::TerminalEcho, sample);
         self.smoothed_echo_latency = Some(match self.smoothed_echo_latency {
             None => sample,
-            Some(current) => (current * 7 + sample) / 8,
+            Some(current) => {
+                current.saturating_mul(7).saturating_add(sample).checked_div(8).unwrap_or(sample)
+            }
         });
     }
 
@@ -1114,7 +1063,7 @@ impl TerminalPredictionEngine {
         for entry in self.entries.iter().filter(|e| e.standing == Standing::Speculative) {
             match entry.keystroke {
                 Keystroke::Glyph(byte) => {
-                    self.untracked_bytes.retain(|&(_, sent)| now < sent + settle);
+                    self.untracked_bytes.retain(|&(_, sent)| now < sent.saturating_add(settle));
                     if self.untracked_bytes.len() >= 64 {
                         self.untracked_bytes.pop_front();
                     }
@@ -1124,14 +1073,14 @@ impl TerminalPredictionEngine {
             }
         }
         if opaque {
-            let until = now + self.untracked_echo_settle();
+            let until = now.saturating_add(self.untracked_echo_settle());
             self.opaque_echo_until =
                 Some(self.opaque_echo_until.map_or(until, |known| known.max(until)));
         }
         if let Some(newest) = newest_untracked {
             self.newest_untracked_keystroke =
                 Some(self.newest_untracked_keystroke.map_or(newest, |known| known.max(newest)));
-            let deadline = newest + self.untracked_echo_settle();
+            let deadline = newest.saturating_add(self.untracked_echo_settle());
             self.untracked_echo_deadline =
                 Some(self.untracked_echo_deadline.map_or(deadline, |d| d.max(deadline)));
             self.keep_window_open_while_opaque();
@@ -1218,7 +1167,7 @@ impl TerminalPredictionEngine {
 
     fn remember(&mut self, byte: u8) {
         if self.line.len() >= MAXIMUM_LINE_MEMORY {
-            let half = self.line.len() / 2;
+            let half = self.line.len() >> 1;
             self.line.drain(..half);
         }
         self.line.push(byte);
@@ -1245,7 +1194,7 @@ impl TerminalPredictionEngine {
         let window = self.configuration.misprediction_window;
         self.recent_mispredictions.retain(|&at| now.saturating_sub(at) <= window);
         if self.recent_mispredictions.len() >= self.configuration.mispredictions_before_suspending {
-            self.suspended_until = Some(now + self.configuration.suspension);
+            self.suspended_until = Some(now.saturating_add(self.configuration.suspension));
             self.recent_mispredictions.clear();
         }
     }
@@ -1286,7 +1235,7 @@ impl TerminalPredictionEngine {
     }
 
     fn extend_untracked_deadline(&mut self, now: Duration) {
-        let deadline = now + self.untracked_echo_settle();
+        let deadline = now.saturating_add(self.untracked_echo_settle());
         self.untracked_echo_deadline =
             Some(self.untracked_echo_deadline.map_or(deadline, |d| d.max(deadline)));
     }
@@ -1296,7 +1245,7 @@ impl TerminalPredictionEngine {
     fn speculative_lifetime(&self) -> Duration {
         match self.smoothed_echo_latency {
             None => self.configuration.speculative_lifetime,
-            Some(latency) => self.configuration.speculative_lifetime.max(latency * 3),
+            Some(latency) => self.configuration.speculative_lifetime.max(latency.saturating_mul(3)),
         }
     }
 
@@ -1320,14 +1269,17 @@ impl TerminalPredictionEngine {
         // speed up, so a matching byte that comes sooner may still be this
         // key's echo, and taking it for an older one would leave every later
         // echo matched to the wrong key.
-        let earliest = entry.typed_at
-            + self.smoothed_echo_latency.map_or(Duration::ZERO, |latency| latency / 2);
+        let earliest = entry.typed_at.saturating_add(
+            self.smoothed_echo_latency
+                .and_then(|latency| latency.checked_div(2))
+                .unwrap_or(Duration::ZERO),
+        );
         let opaque = now < earliest || self.opaque_echo_until.is_some_and(|until| now < until);
         let settle = self.untracked_echo_settle();
         let same_byte_in_flight = self
             .untracked_bytes
             .iter()
-            .any(|&(untracked, sent_at)| untracked == byte && now < sent_at + settle);
+            .any(|&(untracked, sent_at)| untracked == byte && now < sent_at.saturating_add(settle));
         if opaque || same_byte_in_flight {
             return UntrackedOutput::Ambiguous;
         }
@@ -1342,7 +1294,7 @@ impl TerminalPredictionEngine {
 
     fn push_untracked_byte(&mut self, byte: u8, sent_at: Duration, now: Duration) {
         let settle = self.untracked_echo_settle();
-        self.untracked_bytes.retain(|&(_, sent)| now < sent + settle);
+        self.untracked_bytes.retain(|&(_, sent)| now < sent.saturating_add(settle));
         if self.untracked_bytes.len() >= 64 {
             self.untracked_bytes.pop_front();
         }
@@ -1351,7 +1303,7 @@ impl TerminalPredictionEngine {
 
     /// A key whose effect is not modelled was sent or answered now.
     fn mark_opaque_echo(&mut self, now: Duration) {
-        let until = now + self.untracked_echo_settle();
+        let until = now.saturating_add(self.untracked_echo_settle());
         self.opaque_echo_until =
             Some(self.opaque_echo_until.map_or(until, |known| known.max(until)));
         self.keep_window_open_while_opaque();
@@ -1376,8 +1328,11 @@ impl TerminalPredictionEngine {
     /// How soon after an untracked key another one may reach the remote in the
     /// same read, so that a line editor answers both as one change.
     fn coalescing_gap(&self) -> Duration {
-        let jitter = self.smoothed_echo_latency.map_or(Duration::ZERO, |latency| latency / 8);
-        Duration::from_millis(60) + jitter
+        let jitter = self
+            .smoothed_echo_latency
+            .and_then(|latency| latency.checked_div(8))
+            .unwrap_or(Duration::ZERO);
+        Duration::from_millis(60).saturating_add(jitter)
     }
 
     /// How long after a withdrawal output may still belong to keystrokes the
@@ -1385,7 +1340,7 @@ impl TerminalPredictionEngine {
     fn untracked_echo_settle(&self) -> Duration {
         match self.smoothed_echo_latency {
             None => Duration::from_millis(500),
-            Some(latency) => latency * 2 + Duration::from_millis(50),
+            Some(latency) => latency.saturating_mul(2).saturating_add(Duration::from_millis(50)),
         }
     }
 
@@ -1438,3 +1393,6 @@ impl TerminalPredictionEngine {
 
 #[path = "engine_alt_screen.rs"]
 mod alt_screen;
+
+#[path = "engine_view.rs"]
+mod view;
