@@ -103,6 +103,9 @@ function orderSet(ids: ReadonlySet<string>, views: ViewDefaults): string[] {
 }
 
 const EMPTY_AGENTS: ChiefAgent[] = [];
+const EMPTY_PARAMS: Record<string, unknown> = {};
+const EMPTY_INITIAL: { layout?: Layout; catalog?: boolean; persist?: boolean } = {};
+const NOOP = () => {};
 
 function orderWithAdded(ids: readonly string[], added: string, views: ViewDefaults): string[] {
   const present = new Set(ids);
@@ -130,7 +133,7 @@ export class ChiefViewsStore {
   constructor(
     private readonly client: PageClient | null,
     private readonly views: ViewDefaults,
-    initial: { layout?: Layout; catalog?: boolean; persist?: boolean } = {},
+    initial: { layout?: Layout; catalog?: boolean; persist?: boolean } = EMPTY_INITIAL,
   ) {
     this.persist = initial.persist ?? true;
     const layout = initial.layout ?? (this.persist ? readLayout(views) : undefined) ?? defaultLayout(views);
@@ -166,15 +169,14 @@ export class ChiefViewsStore {
         .then((unsubscribe) => {
           this.unsubscribe = unsubscribe;
         })
-        .catch(() => {
-          // An app without the stream still answers the read; the rows then show as of the read.
-        }),
+        // An app without the stream still answers the read; the rows then show as of the read.
+        .catch(NOOP),
       this.client
-        .call<ChiefAgentsReply>(ChiefViewsOps.agents, {})
+        .call<ChiefAgentsReply>(ChiefViewsOps.agents, EMPTY_PARAMS)
         .then((reply) => {
           // A stream event that arrived first is as new as the read.
           if (this.snapshot.agents.status !== "ready")
-            this.set({ agents: { status: "ready", reply: reply.agents ?? [] } });
+            this.set({ agents: { status: "ready", reply: reply.agents ?? EMPTY_AGENTS } });
         })
         .catch(() => {
           if (this.snapshot.agents.status !== "ready") this.set({ agents: { status: "failed" } });
@@ -189,14 +191,14 @@ export class ChiefViewsStore {
 
   /** Loads what the shown views need and has not been read yet. */
   need(needs: readonly ViewNeed[]) {
-    if (needs.includes("fleet") && this.snapshot.fleet.status === "idle") void this.load("fleet");
-    if (needs.includes("landing") && this.snapshot.landing.status === "idle") void this.load("landing");
+    if (this.snapshot.fleet.status === "idle" && needs.includes("fleet")) void this.load("fleet");
+    if (this.snapshot.landing.status === "idle" && needs.includes("landing")) void this.load("landing");
   }
 
   /** Reads again what the shown views need (the Refresh button). */
   refresh(needs: readonly ViewNeed[]) {
-    if (needs.includes("fleet") && this.snapshot.fleet.status !== "loading") void this.load("fleet");
-    if (needs.includes("landing") && this.snapshot.landing.status !== "loading") void this.load("landing");
+    if (this.snapshot.fleet.status !== "loading" && needs.includes("fleet")) void this.load("fleet");
+    if (this.snapshot.landing.status !== "loading" && needs.includes("landing")) void this.load("landing");
   }
 
   private async load(kind: "fleet" | "landing"): Promise<void> {
@@ -207,7 +209,7 @@ export class ChiefViewsStore {
     this.set({ [kind]: { status: "loading", reply } });
     try {
       const op = kind === "fleet" ? ChiefViewsOps.fleet : ChiefViewsOps.landing;
-      const value = await this.client.call<FleetReply | LandingReply>(op, {});
+      const value = await this.client.call<FleetReply | LandingReply>(op, EMPTY_PARAMS);
       // Unchanged pull requests and machines keep their objects, so their rows do not draw again.
       if (id === this.reads[kind])
         this.set({ [kind]: { status: "ready", reply: reply ? keptReply(reply, value) : value } });
@@ -245,12 +247,12 @@ export class ChiefViewsStore {
 
   /** Reveals the agent's chat or terminal (a row's click). */
   open(agent: ChiefAgent) {
-    void this.client?.call(ChiefViewsOps.open, { kind: agent.kind, id: agent.id }).catch(() => {});
+    void this.client?.call(ChiefViewsOps.open, { kind: agent.kind, id: agent.id }).catch(NOOP);
   }
 
   /** Opens a pull request on Home's right side (a card's click). */
   openURL(url: string) {
-    void this.client?.call(ChiefViewsOps.openURL, { url }).catch(() => {});
+    void this.client?.call(ChiefViewsOps.openURL, { url }).catch(NOOP);
   }
 
   setCatalog(open: boolean) {
@@ -318,7 +320,7 @@ export class ChiefViewsStore {
     }
     let snapshot = this.listenersSnapshot;
     if (snapshot === null) {
-      snapshot = [...this.listeners];
+      snapshot = Array.from(this.listeners);
       this.listenersSnapshot = snapshot;
     }
     for (let i = 0; i < snapshot.length; i += 1) {

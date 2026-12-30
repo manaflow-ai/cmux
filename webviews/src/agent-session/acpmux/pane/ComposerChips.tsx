@@ -28,6 +28,10 @@ import { holdModePick } from "../heldModePick";
 import { TerminalPickersNote } from "../TerminalPickersNote";
 import { openCodePolicy } from "../openCodePolicy";
 
+const swallow = () => undefined;
+const EMPTY_IN_FOLDER: Record<string, unknown> = {};
+const DEFERRED_ONLY: Record<string, unknown> = { deferred: true };
+
 /// New Tab composer chips (cx-e2aa): no chat exists yet, so a pick starts a deferred switch to the shown
 /// agent in the page's project (`chat.new {deferred}`). acpmux starts the session behind the page, which
 /// stays; harnessSwitch keeps picks made mid-switch. Enter asks the same agent and folder.
@@ -76,7 +80,11 @@ function PickerChips({
   /// The page has no chat yet: a model, mode or effort pick starts one first.
   startsChat?: boolean;
 }) {
-  const inFolder: Record<string, unknown> = startsChat ? (cwd ? { cwd, deferred: true } : { deferred: true }) : {};
+  const inFolder: Record<string, unknown> = startsChat
+    ? cwd
+      ? { cwd, deferred: true }
+      : DEFERRED_ONLY
+    : EMPTY_IN_FOLDER;
   const harnessesPage = useHarnessesPage();
   const addAgent = onAddAgent ?? harnessesPage;
   const signIn = useSignIn();
@@ -141,7 +149,7 @@ function PickerChips({
     const picked = summarySession || summaryHarness === pickedHarness.current ? undefined : pickedHarness.current;
     const harness = picked ?? summaryHarness ?? faceHarness;
     if (!startsChat || !harness || snapshot.summary?.sessionId) return;
-    void callNative("chat.new", { harness, ...inFolder }).catch(() => undefined);
+    void callNative("chat.new", { harness, ...inFolder }).catch(swallow);
   };
   // A New Tab permission chip is a live menu from its first frame, not an inert placeholder (Leo,
   // 2026-11-07: "I can't click to adjust the bypass
@@ -215,7 +223,16 @@ function PickerChips({
         if (onCloud) {
           // A level is any reasoning pick: the held id before a session, or an option that is the session's
           // effort (a profile's own id, e.g. `reasoning_effort`); never Fast or another option.
-          const option = snapshot.summary?.configOptions?.find((candidate) => candidate.id === configId);
+          const configOptions = snapshot.summary?.configOptions;
+          let option: NonNullable<typeof configOptions>[number] | undefined;
+          if (configOptions) {
+            for (let i = 0; i < configOptions.length; i += 1) {
+              if (configOptions[i]!.id === configId) {
+                option = configOptions[i];
+                break;
+              }
+            }
+          }
           const level = option
             ? isEffortOption(option)
             : !isFastModeOption({ id: configId }) && configId !== HELD_FAST_ID;
@@ -246,7 +263,7 @@ function PickerChips({
         }
         if (startsChat) pickedHarness.current = harness;
         if (!startsChat && snapshot.sessionId && snapshot.canHandoff && !switchForks(snapshot)) {
-          void callNative("chat.handoff.prepare", { harness }).catch(() => undefined);
+          void callNative("chat.handoff.prepare", { harness }).catch(swallow);
           return;
         }
         const params: Record<string, unknown> = { harness };
@@ -256,7 +273,7 @@ function PickerChips({
           if (cwd) params.cwd = cwd;
           params.deferred = true;
         }
-        void callNative("chat.new", params).catch(() => undefined);
+        void callNative("chat.new", params).catch(swallow);
       }}
       // A started chat switches to any other harness's model (Leo 2026-10-22: "need to be able to
       // switch to different harnesses, can expose as fork"). A pick only holds it (forkHold.ts); the
@@ -267,7 +284,7 @@ function PickerChips({
       fork={!startsChat && switchForks(snapshot) ? true : undefined}
       folder={cwd || undefined}
       // Sent from the pick's own handler: the host's Enable confirmation needs the gesture.
-      onHarnessEnable={(folder, id) => void callNative("chat.harness.enable", { folder, id }).catch(() => undefined)}
+      onHarnessEnable={(folder, id) => void callNative("chat.harness.enable", { folder, id }).catch(swallow)}
       // Add harness… (picker's last row; the chip itself with no harness): opens the Harnesses page in
       // place, from this click's gesture.
       onAddAgent={addAgent}

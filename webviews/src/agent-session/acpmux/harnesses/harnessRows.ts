@@ -101,15 +101,24 @@ function linkFromNode(programs: readonly string[]): string {
 
 /// An npm-installed harness: npm wherever it is, else Node from nodejs.org first (nodeBootstrap).
 /// `engines`: the package spec whose `engines.node` the Node must meet (nodeFor).
+const EMPTY_STRINGS: readonly string[] = [];
+const EMPTY_NODE_OPTS: { strict?: boolean; also?: readonly string[]; engines?: string } = {};
+
 function nodeAgent(
   packages: string,
   program: string,
-  { strict = true, also = [] as string[], engines = undefined as string | undefined } = {},
+  {
+    strict = true,
+    also = EMPTY_STRINGS,
+    engines,
+  }: { strict?: boolean; also?: readonly string[]; engines?: string } = EMPTY_NODE_OPTS,
 ) {
   const install = npmInstall((strict ? "--engine-strict " : "") + packages, program);
-  const adapter = also.map((bin) => ` && test -x "$prefix/bin/${bin}"`).join("");
+  let adapter = "";
+  for (let i = 0; i < also.length; i += 1) adapter += ` && test -x "$prefix/bin/${also[i]!}"`;
   const node = engines ? `${nodeBootstrap}\n${nodeFor(engines)}` : nodeBootstrap;
-  return withNetworkRetry(`${node}\n${install}${adapter}${linkFromNode([program, ...also])}`, {
+  const linked = also.length === 0 ? [program] : [program, ...also];
+  return withNetworkRetry(`${node}\n${install}${adapter}${linkFromNode(linked)}`, {
     probeUrl: "https://registry.npmjs.org",
   });
 }
@@ -259,9 +268,10 @@ export type HarnessRow = {
 const CHIEF_FAMILY = "chief";
 /** The Chief's own Claude routes: with one configured the Chief answers through it (optchat-chief
  * `host::default_harness`), so its row is left as acpmux reports it. */
-const CHIEF_ROUTES = ["claude-cr", "claude-sr2"];
+const CHIEF_ROUTES = new Set(["claude-cr", "claude-sr2"]);
 /** The harness a Chief answers through when no route is configured: the person's own Claude Code. */
 const CHIEF_AGENT = "claude";
+const EMPTY_CATALOG: AcpmuxSnapshot["catalog"] = [];
 
 /// The Chief row as what it answers through, Claude Code (first-run findings row 7: "Chief: Ready" on a
 /// Mac with no Claude Code while Chief refused every message). Ready only when Claude Code is; else
@@ -318,7 +328,7 @@ export function harnessRows(
     const checked = health[harness];
     // Health carries the account-home-qualified command; catalog auth.login
     // is the unqualified fallback while health has not answered.
-    const login = checked?.login?.trim() || loginFor([], acpmux, harness);
+    const login = checked?.login?.trim() || loginFor(EMPTY_CATALOG, acpmux, harness);
     const verdict = checked?.verdict;
     const status: HarnessStatus = verdict
       ? verdictStatus(verdict, entry.unavailable)
@@ -348,7 +358,7 @@ export function harnessRows(
   if (chiefId !== undefined && agent) {
     let routed = false;
     for (let i = 0; i < acpmux.length; i += 1) {
-      if (CHIEF_ROUTES.includes(acpmux[i]!.id)) {
+      if (CHIEF_ROUTES.has(acpmux[i]!.id)) {
         routed = true;
         break;
       }
@@ -362,6 +372,7 @@ export function harnessRows(
       }
     }
   }
+  if (installedRows.length === 0) return otherRows;
   for (let i = 0; i < otherRows.length; i += 1) installedRows.push(otherRows[i]!);
   return installedRows;
 }

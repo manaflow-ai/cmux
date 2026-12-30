@@ -9,8 +9,11 @@ import "./styles.css";
 import { ActivityView } from "./view";
 import { hostFilterSender } from "./hostFilter";
 
+const swallow = () => undefined;
+const EMPTY_IDS: string[] = [];
+
 // Debounced: the host answers every filter it hears with the whole Activity state (hostFilter.ts).
-const filterToHost = hostFilterSender((value) => void native.request("filter", { value }).catch(() => undefined));
+const filterToHost = hostFilterSender((value) => void native.request("filter", { value }).catch(swallow));
 window.addEventListener("pagehide", () => filterToHost.flush());
 
 function App() {
@@ -37,19 +40,30 @@ function App() {
     }
   }
   useEffect(() => {
-    const ids = followKey ? followKey.split(",") : [];
-    void native.request("follow", { ids }).catch(() => undefined);
+    const ids = followKey ? followKey.split(",") : EMPTY_IDS;
+    void native.request("follow", { ids }).catch(swallow);
   }, [followKey]);
   // Stable across renders, so memoized rows (view.tsx SessionRow) skip a re-render on a state change.
   const dispatch = useCallback((action: any) => {
     setState((s) => reduceActivity(s, action));
-    if (action.type === "select") void native.request("select", { id: action.id }).catch(() => undefined);
-    if (action.type === "scrub") void native.request("scrub", { seq: action.seq ?? null }).catch(() => undefined);
-    // A frame opened from the timeline or grid: its session and that frame, in one request.
-    if (action.type === "open")
-      void native.request("open", { id: action.id, seq: action.seq ?? null }).catch(() => undefined);
-    if (action.type === "filter") filterToHost.update(action.value);
-    if (action.type === "layout") void native.request("layout", { value: action.value }).catch(() => undefined);
+    switch (action.type) {
+      case "select":
+        void native.request("select", { id: action.id }).catch(swallow);
+        break;
+      case "scrub":
+        void native.request("scrub", { seq: action.seq ?? null }).catch(swallow);
+        break;
+      case "open":
+        // A frame opened from the timeline or grid: its session and that frame, in one request.
+        void native.request("open", { id: action.id, seq: action.seq ?? null }).catch(swallow);
+        break;
+      case "filter":
+        filterToHost.update(action.value);
+        break;
+      case "layout":
+        void native.request("layout", { value: action.value }).catch(swallow);
+        break;
+    }
   }, []);
   return <ActivityView state={state} dispatch={dispatch} error={error} groups={projectedGroups} />;
 }

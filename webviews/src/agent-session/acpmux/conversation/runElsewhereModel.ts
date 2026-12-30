@@ -21,7 +21,7 @@ function notifyOfferListeners(): void {
   }
   let snapshot = offerListenersSnapshot;
   if (snapshot === null) {
-    snapshot = [...offerListeners];
+    snapshot = Array.from(offerListeners);
     offerListenersSnapshot = snapshot;
   }
   for (let i = 0; i < snapshot.length; i += 1) {
@@ -176,7 +176,7 @@ export class RunElsewhereStore {
     }
     let snapshot = this.relayListenersSnapshot;
     if (snapshot === null) {
-      snapshot = [...this.relayListeners];
+      snapshot = Array.from(this.relayListeners);
       this.relayListenersSnapshot = snapshot;
     }
     for (let i = 0; i < snapshot.length; i += 1) {
@@ -210,7 +210,7 @@ export class RunElsewhereStore {
     }
     let snapshot = this.listenersSnapshots.get(toolCallId);
     if (!snapshot) {
-      snapshot = [...set];
+      snapshot = Array.from(set);
       this.listenersSnapshots.set(toolCallId, snapshot);
     }
     for (let i = 0; i < snapshot.length; i += 1) {
@@ -239,7 +239,8 @@ export interface RunElsewhere {
 /** Absent where nothing can run elsewhere (Quick Chat, a Cloud or remote chat, the gallery's plain rows). */
 export const RunElsewhereContext = createContext<RunElsewhere | undefined>(undefined);
 
-const NONE = () => () => undefined;
+const NOOP = () => undefined;
+const NONE = () => NOOP;
 
 /** Tool call `toolCallId`'s run, re-read only when it changes. */
 export function useRun(runs: RunElsewhere | undefined, toolCallId: string): RunState | undefined {

@@ -58,13 +58,11 @@ export function memoryOfferFromRecord(data: unknown): MemoryOffer | undefined {
   const file = typeof record.file === "string" ? record.file.trim() : "";
   if (!offerId || !file || !Array.isArray(record.facts)) return undefined;
   const facts: string[] = [];
-  const seen = new Set<string>();
   for (let i = 0; i < record.facts.length; i += 1) {
     const item = record.facts[i];
     if (typeof item !== "string") continue;
     const trimmed = item.trim();
-    if (!trimmed || seen.has(trimmed)) continue;
-    seen.add(trimmed);
+    if (!trimmed || facts.includes(trimmed)) continue;
     facts.push(trimmed);
     if (facts.length === MAX_FACTS) break;
   }
@@ -126,6 +124,7 @@ export function settleMemoryOffer(offer: MemoryOffer, data: unknown): MemoryOffe
 
 /// The offer while a request settles `facts`: they wait, and the last error goes.
 export function memoryRequestStarted(offer: MemoryOffer, facts: readonly string[]): MemoryOffer {
+  if (!offer.busy?.length && facts.length === 1) return { ...offer, busy: [facts[0]!], error: undefined };
   const seen = new Set<string>(offer.busy);
   for (let i = 0; i < facts.length; i += 1) seen.add(facts[i]!);
   return { ...offer, busy: Array.from(seen), error: undefined };
@@ -149,24 +148,30 @@ export function memoryRequestFailed(offer: MemoryOffer, facts: readonly string[]
 
 /// What the card draws for an offer.
 export function memoryCardState(offer: MemoryOffer): MemoryCardState {
-  const accepted = offer.accepted.length ? new Set(offer.accepted) : undefined;
-  const dismissed = offer.dismissed.length ? new Set(offer.dismissed) : undefined;
-  const busy = offer.busy?.length ? new Set(offer.busy) : undefined;
-  const facts: { text: string; state: MemoryFactState }[] = new Array(offer.facts.length);
+  const accLen = offer.accepted.length;
+  const acceptedSet = accLen > 1 ? new Set(offer.accepted) : undefined;
+  const acceptedOne = accLen === 1 ? offer.accepted[0] : undefined;
+  const disLen = offer.dismissed.length;
+  const dismissedSet = disLen > 1 ? new Set(offer.dismissed) : undefined;
+  const dismissedOne = disLen === 1 ? offer.dismissed[0] : undefined;
+  const busyLen = offer.busy?.length ?? 0;
+  const busySet = busyLen > 1 ? new Set(offer.busy) : undefined;
+  const busyOne = busyLen === 1 ? offer.busy![0] : undefined;
+  const facts: { text: string; state: MemoryFactState }[] = [];
   let pending = 0;
   for (let i = 0; i < offer.facts.length; i += 1) {
     const text = offer.facts[i]!;
-    const state: MemoryFactState = accepted?.has(text)
+    const state: MemoryFactState = (acceptedSet ? acceptedSet.has(text) : text === acceptedOne)
       ? "accepted"
-      : dismissed?.has(text)
+      : (dismissedSet ? dismissedSet.has(text) : text === dismissedOne)
         ? "dismissed"
-        : busy?.has(text)
+        : (busySet ? busySet.has(text) : text === busyOne)
           ? "busy"
           : "pending";
     if (state === "pending" || state === "busy") pending += 1;
-    facts[i] = { text, state };
+    facts.push({ text, state });
   }
-  const acceptedCount = accepted ? accepted.size : 0;
+  const acceptedCount = acceptedSet ? acceptedSet.size : accLen;
   return {
     file: offer.file,
     created: offer.created && acceptedCount === 0,

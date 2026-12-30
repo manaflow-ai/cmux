@@ -33,14 +33,28 @@ export type HoldOption = { seconds: PersonHoldSeconds | null; label: string; sel
 /** The team's hold as the card draws it: the choice, each option and one plain line saying what it does. */
 export function holdModel(view: AllotmentView): ComputeModel["hold"] {
   const set = view.allotment?.person_hold_seconds;
-  const seconds = HOLD_CHOICES.find((choice) => choice !== null && choice === set) ?? null;
-  return {
-    seconds,
-    options: HOLD_CHOICES.map((choice) => ({
+  let seconds: PersonHoldSeconds | null = null;
+  if (set != null) {
+    for (let i = 0; i < HOLD_CHOICES.length; i += 1) {
+      const choice = HOLD_CHOICES[i]!;
+      if (choice !== null && choice === set) {
+        seconds = choice;
+        break;
+      }
+    }
+  }
+  const options: HoldOption[] = [];
+  for (let i = 0; i < HOLD_CHOICES.length; i += 1) {
+    const choice = HOLD_CHOICES[i]!;
+    options.push({
       seconds: choice,
       label: choice === null ? "Off" : `${choice / 60} min`,
       selected: choice === seconds,
-    })),
+    });
+  }
+  return {
+    seconds,
+    options,
     line:
       seconds === null
         ? "Machines pause when idle and wake on the next message."
@@ -146,6 +160,7 @@ const times = (count: number) => (count === 1 ? "once" : `${count} times`);
 
 /** The members in the card's order: most used in the last 14 days first, then this month, then by name. */
 export function sortedMembers(members: readonly MemberUse[]): MemberUse[] {
+  if (members.length <= 1) return members.length === 0 ? [] : [members[0]!];
   return [...members].sort(
     (a, b) => b.usd14_micros - a.usd14_micros || b.month_micros - a.month_micros || compareLocale(a.member, b.member),
   );
@@ -158,7 +173,12 @@ export function memberName(view: AllotmentView, member: string): string {
 
 /** No one used Cloud at all. */
 export function isEmpty(view: AllotmentView): boolean {
-  return view.decision.members.every((row) => row.month_micros === 0 && row.usd14_micros === 0);
+  const members = view.decision.members;
+  for (let i = 0; i < members.length; i += 1) {
+    const row = members[i]!;
+    if (row.month_micros !== 0 || row.usd14_micros !== 0) return false;
+  }
+  return true;
 }
 
 function changeText(micros: number, language: string, auto: boolean, position: AllotmentPosition): string {
@@ -206,7 +226,14 @@ export function proposalSentence(view: AllotmentView, language: string): string 
     return snoozed
       ? `Holding at ${money(decision.allot_micros, language)} until ${day(allotment.snoozed_until!, language)}. Nothing to decide.`
       : "Usage fits the allotment. Nothing to decide.";
-  const reason = decision.reasons.find((candidate) => drives(candidate, decision.position));
+  let reason: AllotmentReason | undefined;
+  for (let i = 0; i < decision.reasons.length; i += 1) {
+    const candidate = decision.reasons[i]!;
+    if (drives(candidate, decision.position)) {
+      reason = candidate;
+      break;
+    }
+  }
   const why = reason
     ? cause(reason, seats, language, (member) => memberName(view, member))
     : `This month is on track for ${money(decision.forecast_micros, language)} of ${money(decision.allot_micros, language)}`;
@@ -251,6 +278,28 @@ function rowNote(row: MemberUse, memberReasons: readonly AllotmentReason[] | und
 
 const percent = (fraction: number) => `${Math.round(fraction * 100)}%`;
 
+function buildReasonCards(
+  reasons: readonly AllotmentReason[],
+  view: AllotmentView,
+  seats: number,
+  language: string,
+  name: (member: string) => string,
+): ReasonCard[] {
+  const out: ReasonCard[] = [];
+  for (let index = 0; index < reasons.length; index += 1) {
+    const reason = reasons[index]!;
+    const accept = acceptOf(reason);
+    const change = accept ? changeText(monthlyChange(view, commitFor(view, accept)), language, false, accept) : "";
+    const then = accept ? ` Scaling ${accept} ${change}.` : "";
+    out.push({
+      key: `${reason.kind}-${index}`,
+      text: `${cause(reason, seats, language, name)}.${then}`,
+      accept,
+    });
+  }
+  return out;
+}
+
 /** Everything the card draws for `view`. */
 export function computeModel(view: AllotmentView, language: string): ComputeModel {
   const { decision, allotment } = view;
@@ -258,10 +307,12 @@ export function computeModel(view: AllotmentView, language: string): ComputeMode
   const commit = allotment?.commit_micros ?? 0;
   const auto = allotment?.mode === "auto";
   const proposed: AllotmentPosition = empty ? "hold" : decision.position;
-  const options = POSITIONS.map((position): DialOption => {
+  const options: DialOption[] = [];
+  for (let i = 0; i < POSITIONS.length; i += 1) {
+    const position = POSITIONS[i]!;
     const target = commitFor(view, position);
     const allotMicros = decision.allot_micros - commit + target;
-    return {
+    options.push({
       position,
       label: LABELS[position],
       allotMicros,
@@ -269,8 +320,8 @@ export function computeModel(view: AllotmentView, language: string): ComputeMode
       change: changeText(monthlyChange(view, target), language, false, position),
       proposed: position === proposed,
       disabled: empty || (position !== "hold" && target === commit),
-    };
-  });
+    });
+  }
   const members = sortedMembers(decision.members);
   const allot = Math.max(decision.allot_micros, 1);
   const name = (member: string) => memberName(view, member);
@@ -323,16 +374,7 @@ export function computeModel(view: AllotmentView, language: string): ComputeMode
         ? "No hard cap. Set one under Spending cap on the Cloud page."
         : `Hard cap: ${money(cap, language)} a month. Change it under Spending cap on the Cloud page.`,
     hold: holdModel(view),
-    reasons: decision.reasons.map((reason, index): ReasonCard => {
-      const accept = acceptOf(reason);
-      const change = accept ? changeText(monthlyChange(view, commitFor(view, accept)), language, false, accept) : "";
-      const then = accept ? ` Scaling ${accept} ${change}.` : "";
-      return {
-        key: `${reason.kind}-${index}`,
-        text: `${cause(reason, members.length, language, name)}.${then}`,
-        accept,
-      };
-    }),
+    reasons: buildReasonCards(decision.reasons, view, members.length, language, name),
     meter: {
       segments,
       allot: decision.allot_micros / scale,
