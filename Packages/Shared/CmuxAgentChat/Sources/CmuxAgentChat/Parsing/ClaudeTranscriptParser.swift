@@ -3,8 +3,9 @@ import Foundation
 /// Converts Claude Code session JSONL lines into ``ChatMessage`` values.
 ///
 /// Reads the format written under `~/.claude/projects/<encoded-cwd>/` as of
-/// Claude Code 2.1: `user` and `assistant` lines carry content; everything
-/// else (`mode`, `file-history-snapshot`, `attachment`, `system`,
+/// Claude Code 2.1: `user` and `assistant` lines carry content, and a prompt
+/// sent while Claude is working is an `attachment` line; everything else
+/// (`mode`, `file-history-snapshot`, other attachments, `system`,
 /// `last-prompt`, `ai-title`, `queue-operation`, ...) is skipped. The
 /// parser is stateless and fails open: malformed or unknown lines are
 /// dropped silently. Pairing of `tool_use` blocks with their later
@@ -72,6 +73,8 @@ public struct ClaudeTranscriptParser: Sendable {
                 appendUserLine(root, seq: seq, timestamp: timestamp, into: &assembler)
             case "assistant":
                 appendAssistantLine(root, seq: seq, timestamp: timestamp, into: &assembler)
+            case "attachment":
+                appendQueuedPrompt(root, seq: seq, timestamp: timestamp, into: &assembler)
             default:
                 continue
             }
@@ -89,6 +92,36 @@ public struct ClaudeTranscriptParser: Sendable {
     ) {
         guard root["isMeta"]?.bool != true else { return }
         guard let content = root["message"]?["content"] else { return }
+        appendUserContent(content, root: root, seq: seq, timestamp: timestamp, into: &assembler)
+    }
+
+    /// Appends a prompt sent while Claude was working. Claude Code records it
+    /// only as a `queued_command` attachment, never as a `user` line. Task
+    /// notifications and messages from other agents use the same attachment
+    /// and were not typed by the human.
+    private func appendQueuedPrompt(
+        _ root: TranscriptJSONValue,
+        seq: Int,
+        timestamp: Date,
+        into assembler: inout TranscriptBatchAssembler
+    ) {
+        guard let attachment = root["attachment"],
+              attachment["type"]?.string == "queued_command",
+              attachment["commandMode"]?.string == "prompt",
+              attachment["isMeta"]?.bool != true,
+              (attachment["origin"]?["kind"]?.string ?? "human") == "human",
+              let prompt = attachment["prompt"]
+        else { return }
+        appendUserContent(prompt, root: root, seq: seq, timestamp: timestamp, into: &assembler)
+    }
+
+    private func appendUserContent(
+        _ content: TranscriptJSONValue,
+        root: TranscriptJSONValue,
+        seq: Int,
+        timestamp: Date,
+        into assembler: inout TranscriptBatchAssembler
+    ) {
         let lineID = root["uuid"]?.string ?? "line-\(seq)"
         var emitted = 0
         if let text = content.string {
