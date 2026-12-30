@@ -241,6 +241,21 @@ describe("Wave 164: 120Hz hot-path allocation cuts", () => {
         state: { kind: "answered", selections: { q1: { optionIds: ["y"], other: "right away" } } },
       };
       expect(questionText(answeredQ)).toBe("Deploy now?\n✓ Yes, right away");
+
+      const emptyLabelQ: HomeQuestion = {
+        ...pendingQ,
+        items: [
+          {
+            ...pendingQ.items[0]!,
+            options: [
+              { id: "blank", label: "" },
+              { id: "y", label: "Yes" },
+            ],
+          },
+        ],
+        state: { kind: "answered", selections: { q1: { optionIds: ["blank", "y"], other: "extra" } } },
+      };
+      expect(questionText(emptyLabelQ)).toBe("Deploy now?\n✓ , Yes, extra");
     });
   });
 });

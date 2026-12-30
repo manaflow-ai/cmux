@@ -293,6 +293,7 @@ export function questionText(question: HomeQuestion): string {
         }
       }
       let labels = "";
+      let labelCount = 0;
       if (ids) {
         for (let j = 0; j < ids.length; j += 1) {
           const id = ids[j]!;
@@ -309,10 +310,11 @@ export function questionText(question: HomeQuestion): string {
             }
           }
           const resolved = label ?? id;
-          labels = labels ? `${labels}, ${resolved}` : resolved;
+          labels = labelCount === 0 ? resolved : `${labels}, ${resolved}`;
+          labelCount += 1;
         }
       }
-      if (chosen?.other) labels = labels ? `${labels}, ${chosen.other}` : chosen.other;
+      if (chosen?.other) labels = labelCount === 0 ? chosen.other : `${labels}, ${chosen.other}`;
       block = `${item.prompt}\n✓ ${labels}`;
     } else {
       block = item.prompt;
