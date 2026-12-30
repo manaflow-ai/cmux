@@ -162,3 +162,36 @@ fn an_acp_session_list_entry_and_a_chat_transcript_mask_their_titles() {
     let out = result(&masked(&Message::ok(json!(5), transcript)).expect("masked"));
     assert_eq!(out["title"], format!("fix {MASK}"));
 }
+
+#[test]
+fn masked_row_returns_none_for_clean_rows_and_handles_stuck_and_ellipsis_edge_cases() {
+    let mut clean = summary("the build");
+    clean["lane"] = Value::Null;
+    assert!(super::masked_row(&clean).is_none(), "clean row must skip cloning and return None");
+
+    // Removing stuckError/stuckSince still triggers masking even when all text is clean.
+    let mut stuck = clean.clone();
+    stuck["stuckError"] = json!("transport timeout");
+    stuck["stuckSince"] = json!(12345);
+    let stripped = super::masked_row(&stuck).expect("stuck fields must be stripped for peers");
+    assert!(stripped.get("stuckError").is_none());
+    assert!(stripped.get("stuckSince").is_none());
+
+    // Exact boundary: 16,385 chars already ending in `…` with no secrets is unchanged -> None.
+    let mut exact_ellipsis = clean.clone();
+    let mut already_cut = "a".repeat(super::PEER_TEXT_CHARS);
+    already_cut.push('…');
+    exact_ellipsis["preview"] = json!(already_cut);
+    assert!(
+        super::masked_row(&exact_ellipsis).is_none(),
+        "clean string already matching truncated form must return None"
+    );
+
+    // Multibyte UTF-8 right across the 16,384-char boundary truncates cleanly on char boundaries.
+    let mut utf8 = clean;
+    utf8["preview"] = json!("é".repeat(super::PEER_TEXT_CHARS + 5));
+    let cut = super::masked_row(&utf8).expect("long multibyte preview must truncate");
+    let preview = cut["preview"].as_str().unwrap();
+    assert_eq!(preview.chars().count(), super::PEER_TEXT_CHARS + 1);
+    assert!(preview.ends_with('…'));
+}

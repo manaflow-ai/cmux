@@ -73,8 +73,7 @@ export function permissionFromMessage(message: any, selectedSessionId: string): 
       }
     }
   }
-  return {
-    ...(question ? { question } : {}),
+  const out: AcpmuxPermission = {
     permissionId: String(permissionId),
     groupId: typeof envelope.groupId === "string" ? envelope.groupId : undefined,
     turnId: typeof envelope.turnId === "string" ? envelope.turnId : undefined,
@@ -104,14 +103,10 @@ export function permissionFromMessage(message: any, selectedSessionId: string): 
             ? raw.rule
             : undefined,
     kind: toolCall?.kind ?? (subjectCommand ? "execute" : undefined),
-    ...(typeof toolCall?.toolCallId === "string" ? { toolCallId: toolCall.toolCallId } : {}),
     scope: permissionScopeFromMessage(raw, toolCall),
     externalAccess: externalAccessFromRequest(raw),
     diffs: permissionDiffs(toolCall),
     plan: permissionPlan(toolCall, claudeMeta),
-    ...(claudeMeta?.tool === "ExitPlanMode" && typeof objectValue(toolCall?.rawInput)?.plan === "string"
-      ? { planEditable: true }
-      : {}),
     pending: true,
     options: (raw.options ?? []).map((option: any) => ({
       id: String(option.optionId ?? option.id),
@@ -127,6 +122,11 @@ export function permissionFromMessage(message: any, selectedSessionId: string): 
             : undefined,
     })),
   };
+  if (question) out.question = question;
+  if (typeof toolCall?.toolCallId === "string") out.toolCallId = toolCall.toolCallId;
+  if (claudeMeta?.tool === "ExitPlanMode" && typeof objectValue(toolCall?.rawInput)?.plan === "string")
+    out.planEditable = true;
+  return out;
 }
 
 /// The ask's proposed edits. Explicit ACP diffs win over input fragments, including acpmux's Write

@@ -5,6 +5,7 @@
 //! feature-detect); torn lines never kill the attachment; `pause` stops
 //! reading so PTY backpressure applies naturally.
 
+use crate::perf_util::{LockExt as _, find_byte};
 use serde_json::Value;
 
 /// Per-request budget on a cmux-tui control connection.
@@ -77,14 +78,13 @@ mod unix {
                 return;
             }
             // Resolve every pending request with "no reply".
-            self.pending.lock().expect("control pending lock").clear();
+            self.pending.lock_or_recover().clear();
             // Both the writer and a paused reader wait on this state. Keep a
             // broadcast wakeup so either task can observe closure without
             // consuming the other's permit.
             self.closed_notify.notify_waiters();
             if !self.deliberate.load(Ordering::SeqCst)
-                && let Some(handler) =
-                    self.close_handler.lock().expect("control close lock").as_ref()
+                && let Some(handler) = self.close_handler.lock_or_recover().as_ref()
             {
                 handler();
             }
@@ -256,14 +256,20 @@ mod unix {
                 Ok(0) | Err(_) => break,
                 Ok(count) => count,
             };
-            buffer.extend_from_slice(&chunk[..count]);
+            let Some(read_slice) = chunk.get(..count) else { break };
+            buffer.extend_from_slice(read_slice);
             if buffer.len() > MAX_CONTROL_LINE_BYTES {
                 // A peer that withholds a newline must not grow relay memory.
                 break;
             }
-            while let Some(newline) = buffer.iter().position(|byte| *byte == b'\n') {
-                let line: Vec<u8> = buffer.drain(..=newline).collect();
-                let Ok(text) = std::str::from_utf8(&line[..line.len() - 1]) else { continue };
+            let mut consumed = 0_usize;
+            while let Some(rest) = buffer.get(consumed..)
+                && let Some(rel) = find_byte(rest, b'\n')
+            {
+                let end = consumed.saturating_add(rel);
+                let line_bytes = buffer.get(consumed..end).unwrap_or_default();
+                consumed = end.saturating_add(1);
+                let Ok(text) = std::str::from_utf8(line_bytes) else { continue };
                 if text.trim().is_empty() {
                     continue;
                 }
@@ -273,18 +279,20 @@ mod unix {
                     continue;
                 }
                 let id = parsed.get("id").and_then(Value::as_u64);
-                let waiting = id.and_then(|id| {
-                    shared.pending.lock().expect("control pending lock").remove(&id)
-                });
+                let waiting = id.and_then(|id| shared.pending.lock_or_recover().remove(&id));
                 if let Some(sender) = waiting {
                     let _ = sender.send(parsed);
                 } else if parsed.get("event").and_then(Value::as_str).is_some()
-                    && let Some(handler) =
-                        shared.event_handler.lock().expect("control event lock").as_ref()
+                    && let Some(handler) = shared.event_handler.lock_or_recover().as_ref()
                 {
                     handler(&parsed);
                 }
                 // Responses to fire-and-forget sends fall through silently.
+            }
+            if consumed >= buffer.len() {
+                buffer.clear();
+            } else if consumed > 0 {
+                buffer.drain(..consumed);
             }
         }
         shared.settle_closed();
@@ -330,28 +338,33 @@ mod unix {
                 let id = self.next_id.fetch_add(1, Ordering::SeqCst);
                 let (sender, receiver) = oneshot::channel();
                 {
-                    let mut pending = self.shared.pending.lock().expect("control pending lock");
+                    let mut pending = self.shared.pending.lock_or_recover();
                     if pending.len() >= MAX_PENDING_REQUESTS {
                         return None;
                     }
                     pending.insert(id, sender);
                 }
-                let deadline = tokio::time::Instant::now() + Duration::from_millis(self.timeout_ms);
+                let Some(deadline) =
+                    tokio::time::Instant::now().checked_add(Duration::from_millis(self.timeout_ms))
+                else {
+                    self.shared.pending.lock_or_recover().remove(&id);
+                    return None;
+                };
                 let (written, write_result) = oneshot::channel();
                 if !self.enqueue_line(id, &cmd, params, Some(written)) {
-                    self.shared.pending.lock().expect("control pending lock").remove(&id);
+                    self.shared.pending.lock_or_recover().remove(&id);
                     return None;
                 }
                 let write_ok =
                     matches!(tokio::time::timeout_at(deadline, write_result).await, Ok(Ok(true)));
                 if !write_ok {
-                    self.shared.pending.lock().expect("control pending lock").remove(&id);
+                    self.shared.pending.lock_or_recover().remove(&id);
                     return None;
                 }
                 if let Ok(Ok(value)) = tokio::time::timeout_at(deadline, receiver).await {
                     Some(value)
                 } else {
-                    self.shared.pending.lock().expect("control pending lock").remove(&id);
+                    self.shared.pending.lock_or_recover().remove(&id);
                     None
                 }
             })
@@ -366,11 +379,11 @@ mod unix {
         }
 
         fn on_event(&self, handler: EventHandler) {
-            *self.shared.event_handler.lock().expect("control event lock") = Some(handler);
+            *self.shared.event_handler.lock_or_recover() = Some(handler);
         }
 
         fn on_close(&self, handler: CloseHandler) {
-            *self.shared.close_handler.lock().expect("control close lock") = Some(handler);
+            *self.shared.close_handler.lock_or_recover() = Some(handler);
         }
 
         fn pause(&self) {

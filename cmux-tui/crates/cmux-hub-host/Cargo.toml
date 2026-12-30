@@ -34,6 +34,9 @@ full = [
     "dep:serde_json",
 ]
 
+[lib]
+doctest = false
+
 [dependencies]
 # The device key (P-256 ECDSA), SHA-256 and the hub's HTTPS and WebSocket over rustls with the
 # ring provider and the platform trust store.
