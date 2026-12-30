@@ -30,6 +30,23 @@ struct TextConfigParserTests {
         #expect(settings.unmapped.contains { $0.contains("window.decorations") })
     }
 
+    @Test("Alacritty settings after an array that ends in an inline table", arguments: [
+        #"[{ key = "N", mods = "Command", action = "CreateNewWindow" }]"#,
+        #"[{ key = "N", action = "CreateNewWindow" }, { key = "Q", action = "Quit" }]"#,
+        "[\n  { key = \"N\", action = \"CreateNewWindow\" },\n  { key = \"Q\", action = \"Quit\" }]",
+        #"[[{ key = "N" }], [{ key = "Q" }]]"#,
+    ])
+    func alacrittyInlineTableArray(bindings: String) {
+        let values = MiniTOMLParser().parse("""
+        [keyboard]
+        bindings = \(bindings)
+
+        [font]
+        size = 14
+        """)
+        #expect(values["font.size"] == .number(14))
+    }
+
     @Test("legacy Alacritty YAML with bare hex colors")
     func alacrittyYAML() throws {
         let parser = AlacrittyConfigParser(reader: DiskTerminalConfigFileReader(), homeDirectory: home)

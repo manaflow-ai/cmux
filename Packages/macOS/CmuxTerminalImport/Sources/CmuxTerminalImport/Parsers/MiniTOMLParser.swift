@@ -105,9 +105,12 @@ struct MiniTOMLParser {
                     scanner.advance()
                     continue
                 }
-                if case .value(let value)? = parseValue(&scanner) {
+                switch parseValue(&scanner) {
+                case .value(let value)?:
                     items.append(value)
-                } else {
+                case .table?:
+                    break // Not imported, and already read through its closing brace.
+                case nil:
                     scanner.advance()
                 }
             }
