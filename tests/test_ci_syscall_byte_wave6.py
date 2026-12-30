@@ -195,6 +195,54 @@ class ReleaseManifestAndCacheScandirTests(unittest.TestCase):
             })
             self.assertEqual(got["Contents/Resources/alias.txt"], {"link": "readme.txt"})
 
+    def test_release_product_manifest_overlaps_toolchain_and_file_hashing(self) -> None:
+        mod = _load("release_product_manifest", "release_product_manifest.py")
+        tc_barrier = threading.Barrier(2, timeout=5)
+
+        def fake_run_bounded(cmd, **_kwargs):
+            tc_barrier.wait()
+            return mock.Mock(stdout="Xcode 26.6\n" if cmd[0] == "xcodebuild" else "15.4\n")
+
+        with mock.patch.object(mod, "run_bounded", side_effect=fake_run_bounded):
+            tc = mod._toolchain()
+        self.assertEqual(tc, {"xcode": "Xcode 26.6", "sdk": "15.4"})
+
+        hash_barrier = threading.Barrier(2, timeout=5)
+        orig_digest = mod._digest
+
+        def overlap_digest(path: Path):
+            hash_barrier.wait()
+            return orig_digest(path)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "cmux.app"
+            (app / "Contents").mkdir(parents=True)
+            (app / "Contents/a.bin").write_bytes(b"aaa")
+            (app / "Contents/b.bin").write_bytes(b"bbb")
+            with mock.patch.object(mod, "_digest", side_effect=overlap_digest):
+                got = mod.manifest(app)
+            self.assertEqual(sorted(got), ["Contents/a.bin", "Contents/b.bin"])
+
+            write_barrier = threading.Barrier(2, timeout=5)
+            out = Path(tmp) / "out.json"
+            args = mock.Mock(app=str(app), out=str(out), sha="a" * 40, recipe="nightly")
+
+            def overlap_tc():
+                write_barrier.wait()
+                return {"xcode": "26.6", "sdk": "15.4"}
+
+            def overlap_manifest(_app: Path):
+                write_barrier.wait()
+                return got
+
+            with mock.patch.object(mod, "_toolchain", side_effect=overlap_tc), \
+                 mock.patch.object(mod, "manifest", side_effect=overlap_manifest):
+                rc = mod.write(args)
+            self.assertEqual(rc, 0)
+            written = json.loads(out.read_text())
+            self.assertEqual(written["toolchain"], {"xcode": "26.6", "sdk": "15.4"})
+            self.assertEqual(sorted(written["files"]), ["Contents/a.bin", "Contents/b.bin"])
+
     def test_node_product_cache_and_ios_ffi_cache_scandir_and_sha256(self) -> None:
         npc = _load("node_product_cache", "node_product_cache.py")
         ffi = _load("ios_ffi_cache", "ios_ffi_cache.py")

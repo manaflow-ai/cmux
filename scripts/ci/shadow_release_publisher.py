@@ -27,6 +27,7 @@ outputs, paired). Without these outputs a diagnostic run samples the current fee
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import functools
 import importlib.util
@@ -291,12 +292,15 @@ def run(environ, dry_run: bool) -> dict:
     digest = functools.lru_cache(maxsize=128)(digest_or_none)
     head = app_input_digest.git("rev-parse", environ.get("SHADOW_HEAD", "HEAD")).strip()
     commits = first_parent(head, int(environ.get("SHADOW_DEPTH", "40")))
-    shadow = pick(commits, lambda c: digest(c) or "", fetch, prefix)
     published = publication(environ)
     feeds = environ.get("NIGHTLY_FEEDS", "").split()
     feed_name = next((name for name in feeds if name == "appcast-arm64.xml"),
                      feeds[0] if feeds else "appcast-arm64.xml")
-    real_feed = fetch(prefix + feed_name)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        shadow_fut = pool.submit(pick, commits, lambda c: digest(c) or "", fetch, prefix)
+        feed_fut = pool.submit(fetch, prefix + feed_name)
+        shadow = shadow_fut.result()
+        real_feed = feed_fut.result()
     real = real_side(real_feed, digest, fetch, prefix, published=published)
     run_id = environ.get("RUN_ID", "") or "local"
     row = compare(shadow, real, head, run_id, dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
@@ -322,10 +326,16 @@ def run(environ, dry_run: bool) -> dict:
     body = (json.dumps(row, indent=2, sort_keys=True) + "\n").encode()
     base = prefix + SHADOW_DIR
     try:
-        store_put(environ, f"{base}compare/{run_id}.json", body, "application/json")
-        store_put(environ, f"{base}latest.json", body, "application/json")
+        puts = [
+            (f"{base}compare/{run_id}.json", body, "application/json"),
+            (f"{base}latest.json", body, "application/json"),
+        ]
         if shadow is not None:
-            store_put(environ, f"{base}{feed_name}", shadow_feed(shadow, real_feed), "application/xml")
+            puts.append((f"{base}{feed_name}", shadow_feed(shadow, real_feed), "application/xml"))
+        with ThreadPoolExecutor(max_workers=len(puts)) as pool:
+            futs = [pool.submit(store_put, environ, key, payload, content_type) for key, payload, content_type in puts]
+            for fut in futs:
+                fut.result()
         log(f"wrote {base}compare/{run_id}.json, {base}latest.json" + (f", {base}{feed_name}" if shadow else ""))
     finally:
         # The attempt records the comparison, independent of delivery to mutable shadow keys.

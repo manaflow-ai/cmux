@@ -14,6 +14,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -52,17 +53,25 @@ def _digest(path: Path) -> tuple[str, bool]:
 
 
 def _toolchain() -> dict:
-    out = {}
-    for key, cmd in (("xcode", ["xcodebuild", "-version"]), ("sdk", ["xcrun", "--sdk", "macosx", "--show-sdk-version"])):
+    commands = (
+        ("xcode", ["xcodebuild", "-version"]),
+        ("sdk", ["xcrun", "--sdk", "macosx", "--show-sdk-version"]),
+    )
+
+    def _probe(item: tuple[str, list[str]]) -> tuple[str, str]:
+        key, cmd = item
         try:
-            out[key] = run_bounded(cmd, capture_output=True, text=True, timeout=30).stdout.strip()
+            return key, run_bounded(cmd, capture_output=True, text=True, timeout=30).stdout.strip()
         except (OSError, subprocess.SubprocessError):
-            out[key] = ""
-    return out
+            return key, ""
+
+    with ThreadPoolExecutor(max_workers=len(commands)) as pool:
+        return dict(pool.map(_probe, commands))
 
 
 def manifest(app: Path) -> dict:
     files = {}
+    regular: list[tuple[str, Path, int]] = []
     stack = [(os.fspath(app), "")]
     while stack:
         cur_dir, rel_prefix = stack.pop()
@@ -85,13 +94,26 @@ def manifest(app: Path) -> dict:
             if entry.is_symlink():
                 files[rel] = {"link": os.readlink(entry.path)}
             else:
-                digest, macho = _digest(Path(entry.path))
-                entry_doc = {"sha256": digest, "size": entry.stat(follow_symlinks=False).st_size}
-                if macho:
-                    entry_doc["macho"] = True
-                files[rel] = entry_doc
+                regular.append((rel, Path(entry.path), entry.stat(follow_symlinks=False).st_size))
         subdirs.sort(key=lambda pair: pair[1], reverse=True)
         stack.extend(subdirs)
+
+    def _hash_one(item: tuple[str, Path, int]) -> tuple[str, dict]:
+        rel, path, size = item
+        digest, macho = _digest(path)
+        entry_doc: dict = {"sha256": digest, "size": size}
+        if macho:
+            entry_doc["macho"] = True
+        return rel, entry_doc
+
+    if len(regular) > 1:
+        workers = min(8, max(2, os.cpu_count() or 4), len(regular))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            hashed = list(pool.map(_hash_one, regular))
+    else:
+        hashed = [_hash_one(item) for item in regular]
+    for rel, entry_doc in hashed:
+        files[rel] = entry_doc
     return files
 
 
@@ -100,12 +122,17 @@ def write(args: argparse.Namespace) -> int:
     if not app.is_dir():
         print(f"release_product_manifest: no app at {app}", file=sys.stderr)
         return 1
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        toolchain_fut = pool.submit(_toolchain)
+        manifest_fut = pool.submit(manifest, app)
+        toolchain = toolchain_fut.result()
+        files = manifest_fut.result()
     doc = {
         "schema": SCHEMA,
         "sha": args.sha,
         "recipe": args.recipe,
-        "toolchain": _toolchain(),
-        "files": manifest(app),
+        "toolchain": toolchain,
+        "files": files,
     }
     Path(args.out).write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n")
     return 0
