@@ -133,7 +133,7 @@ const PRIVATE_MODES: &[(u16, u32)] = &[
 ];
 
 /// A cell's style, self-contained (with the hyperlink's own text).
-#[derive(Clone, Debug, Default, Eq)]
+#[derive(Debug, Default, Eq)]
 pub struct SyncStyle {
     pub fg: Color,
     pub bg: Color,
@@ -143,6 +143,30 @@ pub struct SyncStyle {
     pub underline: u8,
     /// Empty: no hyperlink.
     pub link: String,
+}
+
+impl Clone for SyncStyle {
+    #[inline]
+    fn clone(&self) -> Self {
+        SyncStyle {
+            fg: self.fg,
+            bg: self.bg,
+            underline_color: self.underline_color,
+            flags: self.flags,
+            underline: self.underline,
+            link: self.link.clone(),
+        }
+    }
+
+    #[inline]
+    fn clone_from(&mut self, source: &Self) {
+        self.fg = source.fg;
+        self.bg = source.bg;
+        self.underline_color = source.underline_color;
+        self.flags = source.flags;
+        self.underline = source.underline;
+        self.link.clone_from(&source.link);
+    }
 }
 
 impl PartialEq for SyncStyle {
@@ -194,13 +218,27 @@ impl SyncStyle {
 }
 
 /// One cell of [`ScreenState`].
-#[derive(Clone, Debug, Default, Eq)]
+#[derive(Debug, Default, Eq)]
 pub struct SyncCell {
     /// Empty: a blank cell.
     pub text: String,
     /// [`NARROW`], [`WIDE`], [`WIDE_TAIL`], or [`SPACER_HEAD`].
     pub width: u8,
     pub style: SyncStyle,
+}
+
+impl Clone for SyncCell {
+    #[inline]
+    fn clone(&self) -> Self {
+        SyncCell { text: self.text.clone(), width: self.width, style: self.style.clone() }
+    }
+
+    #[inline]
+    fn clone_from(&mut self, source: &Self) {
+        self.text.clone_from(&source.text);
+        self.width = source.width;
+        self.style.clone_from(&source.style);
+    }
 }
 
 impl PartialEq for SyncCell {

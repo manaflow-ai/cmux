@@ -701,3 +701,32 @@ fn capture_and_codec_handle_many_styles_scroll_moves_and_cell_reuse() {
         assert_eq!(hash_of(a), hash_of(b));
     }
 }
+
+#[test]
+fn sync_cell_and_style_clone_from_reuse_string_buffers() {
+    let mut dst = SyncCell {
+        text: String::with_capacity(32),
+        width: NARROW,
+        style: SyncStyle { link: String::with_capacity(64), ..SyncStyle::default() },
+    };
+    dst.text.push_str("old");
+    dst.style.link.push_str("https://example.com/old");
+    let text_ptr = dst.text.as_ptr();
+    let link_ptr = dst.style.link.as_ptr();
+
+    let src = SyncCell {
+        text: String::from("new"),
+        width: WIDE,
+        style: SyncStyle {
+            fg: Color::Rgb(1, 2, 3),
+            flags: 7,
+            underline: 2,
+            link: String::from("https://example.com/new"),
+            ..SyncStyle::default()
+        },
+    };
+    dst.clone_from(&src);
+    assert_eq!(dst, src);
+    assert_eq!(dst.text.as_ptr(), text_ptr, "text buffer reused in place");
+    assert_eq!(dst.style.link.as_ptr(), link_ptr, "link buffer reused in place");
+}
