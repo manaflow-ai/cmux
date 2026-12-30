@@ -104,6 +104,12 @@ describe("Wave 165: 120Hz hot-path allocation cuts", () => {
     setSectionOrder(["environment", "outputs", "context"]);
     expect(sectionOrder().indexOf("outputs")).toBeLessThan(sectionOrder().indexOf("context"));
     resetSectionOrderForTests();
+    const appId = "app:demo/widget" as (typeof DEFAULT_ORDER)[number];
+    const initialFull = sectionOrder(undefined, [appId]);
+    setSectionOrder(["environment", appId, "context"], initialFull);
+    const saved = sectionOrder(undefined, [appId]);
+    expect(saved.filter((id) => id === appId).length).toBe(1);
+    resetSectionOrderForTests();
   });
 
   test("pages/tasks/model single-pass status updates, scoped, assigneeChoices, intentWire, prototype-safe agentName", () => {

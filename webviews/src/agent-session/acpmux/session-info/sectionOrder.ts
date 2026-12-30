@@ -156,11 +156,11 @@ function fill(
   order: readonly SessionInfoSectionId[],
   defaults: readonly SessionInfoSectionId[],
 ): SessionInfoSectionId[] {
-  if (order.length === 0) return defaults.slice();
-  if (order.length === defaults.length) {
+  if (order.length === 0 && defaults === DEFAULT_ORDER) return DEFAULT_ORDER.slice();
+  if (defaults === DEFAULT_ORDER && order.length === DEFAULT_ORDER.length) {
     let same = true;
     for (let i = 0; i < order.length; i += 1) {
-      if (order[i] !== defaults[i]) {
+      if (order[i] !== DEFAULT_ORDER[i]) {
         same = false;
         break;
       }
