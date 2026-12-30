@@ -13,6 +13,7 @@ one clippy run on the post-merge batch, a stale seed costs every cold clippy-cha
 from __future__ import annotations
 
 import argparse
+import atexit
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 import json
@@ -25,6 +26,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402  (scripts/ci: every call ends by its deadline)
 
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=2)
+atexit.register(_HTTP_POOL.close)
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+
 PUBLIC_URL = "https://ci-cache-next.cmux.com"
 POINTER = "v1/Linux-X64/latest/cmux-tui-clippy-seed-ws-v2-"
 KEY_INPUT = re.compile(r"^(?:cmux-tui/(?:.+/)?Cargo\.lock|cmux-tui/rust-toolchain\.toml|\.cargo/config\.toml)$")
@@ -33,7 +38,10 @@ KEY_INPUT = re.compile(r"^(?:cmux-tui/(?:.+/)?Cargo\.lock|cmux-tui/rust-toolchai
 def read_pointer_time(timeout: int = 15) -> datetime | None:
     request = urllib.request.Request(f"{PUBLIC_URL}/{POINTER}", method="HEAD")
     try:
-        _, _, headers = deadline_http.request(request, timeout, raise_errors=True)
+        if deadline_http.request is not _ORIG_DEADLINE_REQUEST:
+            _, _, headers = deadline_http.request(request, timeout, raise_errors=True)
+        else:
+            _, _, headers = _HTTP_POOL.request(request, timeout, raise_errors=True)
         value = headers.get("Last-Modified")
     except (urllib.error.URLError, TimeoutError, OSError):
         return None
@@ -71,6 +79,9 @@ def main(argv: list[str]) -> int:
     now = datetime.fromisoformat(args.now.replace("Z", "+00:00")) if args.now else datetime.now(timezone.utc)
     if args.pointer_time:
         when = None if args.pointer_time == "none" else datetime.fromisoformat(args.pointer_time.replace("Z", "+00:00"))
+    elif changed_inputs(commits):
+        # decide() returns due=true immediately on a cargo key input change without consulting `when`.
+        when = None
     else:
         when = read_pointer_time()
     due, why = decide(when, commits, now, args.minutes)

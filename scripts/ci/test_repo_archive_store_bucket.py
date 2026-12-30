@@ -2,9 +2,13 @@
 """repo-archive-store-bucket.py (and kache-store-bucket.py, which reuses it): create asks whether its token can mint
 before it changes anything, so a token without that right leaves no half-created store (kache-store run 47614946532)."""
 import importlib.util
+import json
 import os
+import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 
@@ -96,6 +100,72 @@ class CreateAsksBeforeItChanges(unittest.TestCase):
             kache.store.RULE["deleteObjectsTransition"]["condition"]["maxAge"],
             86400,
         )
+
+    def test_check_and_assert_private_overlap_independent_gets(self):
+        store = load()
+        check_barrier = threading.Barrier(4, timeout=5)
+        private_barrier = threading.Barrier(3, timeout=5)
+
+        def api(path, method="GET", value=None):
+            if path in ("r2/buckets?per_page=1", "tokens/permission_groups", "tokens?per_page=1", f"r2/buckets/{store.BUCKET}"):
+                check_barrier.wait()
+                return {}
+            if path.endswith(("/domains/managed", "/domains/custom", "/lifecycle")) and method == "GET":
+                private_barrier.wait()
+                if path.endswith("/domains/managed"):
+                    return {"enabled": False}
+                if path.endswith("/domains/custom"):
+                    return {"domains": []}
+                return {"rules": [store.RULE]}
+            raise AssertionError(f"unexpected api call: {method} {path}")
+
+        store.api = api
+        store.check()
+
+    def test_create_overlaps_token_mints_after_can_mint(self):
+        store = load()
+        mint_barrier = threading.Barrier(2, timeout=5)
+        groups = [
+            {"id": "g-write", "name": "Workers R2 Storage Bucket Item Write"},
+            {"id": "g-read", "name": "Workers R2 Storage Bucket Item Read"},
+        ]
+
+        def api(path, method="GET", value=None):
+            if path == "tokens/permission_groups":
+                return groups
+            if path == f"r2/buckets/{store.BUCKET}" and method == "GET":
+                return {}
+            if path.endswith("/domains/managed"):
+                return {"enabled": False}
+            if path.endswith("/domains/custom"):
+                return {"domains": []}
+            if path.endswith("/lifecycle"):
+                return {"rules": [store.RULE]}
+            if path == "tokens" and method == "POST":
+                mint_barrier.wait()
+                return {"id": f"tok-{value['name']}", "value": f"val-{value['name']}"}
+            raise AssertionError(f"unexpected api call: {method} {path}")
+
+        store.api = api
+        store.seal = lambda plaintext, pubkey: b"sealed:" + plaintext
+        with tempfile.TemporaryDirectory() as tmp:
+            store.create(tmp)
+            self.assertTrue((Path(tmp) / f"{store.SEALED}-write.sealed").is_file())
+            self.assertTrue((Path(tmp) / f"{store.SEALED}-read.sealed").is_file())
+
+    def test_api_uses_connection_pool_and_honors_monkeypatch(self):
+        store = load()
+        pool_calls = []
+        patched_calls = []
+        body = json.dumps({"success": True, "result": {"ok": True}}).encode()
+
+        with mock.patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": "tok", "CLOUDFLARE_ACCOUNT_ID": "0" * 32}):
+            with mock.patch.object(store._HTTP_POOL, "request", side_effect=lambda req, timeout, **kw: (pool_calls.append(req.full_url), (200, body, {}))[1]):
+                self.assertEqual(store.api("r2/buckets?per_page=1"), {"ok": True})
+            self.assertEqual(len(pool_calls), 1)
+            with mock.patch.object(store.deadline_http, "request", side_effect=lambda req, timeout, **kw: (patched_calls.append(req.full_url), (200, body, {}))[1]):
+                self.assertEqual(store.api("r2/buckets?per_page=1"), {"ok": True})
+            self.assertEqual(len(patched_calls), 1)
 
 
 if __name__ == "__main__":

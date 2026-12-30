@@ -36,6 +36,11 @@ moving from Swift to React. It passes only when the `react-port-ok` label is on 
 actor is one of the table's `approvers` (Lawrence or Leo), a User account acting without a GitHub App. Swift to Rust
 passes. The same limit as above holds for teamleaderleo, whose token agents share.
 
+A teammate's own pull request passes without any label: one whose author is a User account other than teamleaderleo
+(not a bot, not a `[bot]` login), so not an agent's. The labels exist to stop agents, who act as teamleaderleo; they
+never block a teammate (Leo, 2026-11-21: "and the whole label ceremony we need to make sure that doesnt block
+teammates and whatnot"). What the check found is still printed, as notices.
+
 Changed files arrive as REST's JSON lines (`--format json`) or `git diff -z --name-status -M` (`--format git-z`):
 both carry any path byte for byte. The TSV form (`--format tsv`) refuses a git-quoted path, since git quotes a path
 with a quote, tab, newline or backslash in it, and the quoted form would match no area.
@@ -47,7 +52,9 @@ same file with.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
+import os
 import re
 import sys
 import tomllib
@@ -80,6 +87,7 @@ SELF_PATHS = (".github/language-boundaries.toml", "scripts/ci/language_boundarie
               ".github/workflows/language-boundaries.yml")
 
 
+@functools.lru_cache(maxsize=None)
 def glob_regex(pattern: str) -> re.Pattern[str]:
     """`**` crosses directories, `*` and `?` stay within one path segment (classic_frozen_guard.py's globs)."""
     out = []
@@ -104,6 +112,14 @@ def glob_regex(pattern: str) -> re.Pattern[str]:
     return re.compile(r"\A" + "".join(out) + r"\Z", re.DOTALL)
 
 
+def _combine_regexes(regexes: list[re.Pattern[str]]) -> re.Pattern[str] | None:
+    if not regexes:
+        return None
+    if len(regexes) == 1:
+        return regexes[0]
+    return re.compile("|".join(f"(?:{rx.pattern})" for rx in regexes), re.DOTALL)
+
+
 @dataclass
 class Area:
     name: str
@@ -111,18 +127,24 @@ class Area:
     policy: str
     paths: list[str]
     regexes: list[re.Pattern[str]] = field(default_factory=list, repr=False)
+    _combined: re.Pattern[str] | None = field(default=None, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._combined = _combine_regexes(self.regexes)
 
     def covers(self, path: str) -> bool:
+        if self._combined is not None:
+            return self._combined.match(path) is not None
         return any(rx.match(path) for rx in self.regexes)
 
 
-def parse(text: str) -> list[Area]:
-    """The manifest's areas. Anything malformed raises ValueError: a typo never opens a boundary."""
+def _parse_all(text: str) -> tuple[list[Area], ReactPort | None]:
+    """Parse both [[area]] and [[react_port]] tables in one TOML load."""
     data = tomllib.loads(text)
     unknown = set(data) - {"area", "react_port"}
     if unknown:
         raise ValueError(f"unknown top-level keys {sorted(unknown)}; want only [[area]] and [[react_port]] tables")
-    parse_react_port(text)
+    port = _parse_react_port_data(data)
     areas = []
     for index, raw in enumerate(data.get("area") or [], 1):
         if not isinstance(raw, dict):
@@ -146,7 +168,12 @@ def parse(text: str) -> list[Area]:
     names = [a.name for a in areas]
     if len(set(names)) != len(names):
         raise ValueError(f"duplicate area names in {names}")
-    return areas
+    return areas, port
+
+
+def parse(text: str) -> list[Area]:
+    """The manifest's areas. Anything malformed raises ValueError: a typo never opens a boundary."""
+    return _parse_all(text)[0]
 
 
 def load(path: Path = DEFAULT_MANIFEST) -> list[Area]:
@@ -161,17 +188,22 @@ class ReactPort:
     approvers: list[str]
     web: list[str]
     regexes: list[re.Pattern[str]] = field(default_factory=list, repr=False)
+    _combined: re.Pattern[str] | None = field(default=None, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._combined = _combine_regexes(self.regexes)
 
     def covers(self, path: str) -> bool:
+        if self._combined is not None:
+            return self._combined.match(path) is not None
         return any(rx.match(path) for rx in self.regexes)
 
 
 PORT_FIELDS = ("label", "approvers", "web")
 
 
-def parse_react_port(text: str) -> ReactPort | None:
-    """The manifest's one `[[react_port]]` table, or None when it has none. Malformed raises ValueError."""
-    tables = tomllib.loads(text).get("react_port")
+def _parse_react_port_data(data: dict) -> ReactPort | None:
+    tables = data.get("react_port")
     if tables is None:
         return None
     if not isinstance(tables, list) or len(tables) != 1 or not isinstance(tables[0], dict):
@@ -190,16 +222,26 @@ def parse_react_port(text: str) -> ReactPort | None:
     return ReactPort(label, list(approvers), list(web), [glob_regex(p) for p in web])
 
 
+def parse_react_port(text: str) -> ReactPort | None:
+    """The manifest's one `[[react_port]]` table, or None when it has none. Malformed raises ValueError."""
+    return _parse_react_port_data(tomllib.loads(text))
+
+
 def load_react_port(path: Path = DEFAULT_MANIFEST) -> ReactPort | None:
     return parse_react_port(path.read_text())
 
 
+_SUFFIX_TO_LANGUAGE: dict[str, str] = {
+    suffix: language for language, suffixes in LANGUAGES.items() for suffix in suffixes
+}
+
+
 def language_of(path: str) -> str | None:
-    suffix = Path(path).suffix.lower()
-    for language, suffixes in LANGUAGES.items():
-        if suffix in suffixes:
-            return language
-    return None
+    name = path.rsplit("/", 1)[-1]
+    dot = name.rfind(".")
+    if dot <= 0:
+        return None
+    return _SUFFIX_TO_LANGUAGE.get(name[dot:].lower())
 
 
 @dataclass(frozen=True)
@@ -465,13 +507,48 @@ def read_jsonl(path: Path | None) -> list[dict]:
     return out
 
 
+TEAMMATE_RULE = ('Leo, 2026-11-21: "and the whole label ceremony we need to make sure that doesnt block teammates and '
+                 'whatnot"')
+
+
+def teammate(author: str | None, author_type: str | None) -> bool:
+    """Whether a pull request is a teammate's own: its author is a User account other than teamleaderleo (whose token
+    the agents share) and no bot. Unknown author or type is not a teammate's: the labels still apply."""
+    login = str(author or "").strip()
+    return bool(login) and author_type == "User" and not login.lower().endswith("[bot]") and login.lower() != LEO
+
+
+def teammate_pass(author: str, lines: list[str]) -> tuple[int, list[str]]:
+    """A teammate's PR passes: every finding becomes a notice, and the first line says why."""
+    notes = [line.replace("::error::", "::notice::", 1) for line in lines if not line.startswith("next:")]
+    return 0, [f"::notice::{author}'s own pull request: no label needed, the labels only hold agents' pull requests "
+               f"({TEAMMATE_RULE})."] + notes
+
+
+def teammate_bypass_allowed(records: list[Record], expected_files: int | None) -> bool:
+    """Keep fail-closed checks and the check's own guard outside the teammate bypass."""
+    if expected_files is not None and len(records) < expected_files:
+        return False
+    return not any(record.path in SELF_PATHS or record.old in SELF_PATHS for record in records)
+
+
 REACT_RULE = ("Lawrence, relayed by Leo (2026-11-11): \"also let's not move stuff to react anymore unless we talk "
               "about it / swift->rust is usually fine though\"")
 
 
 def check(areas: list[Area], records: list[Record], labels: list[str], events: list[dict], notes: list[dict],
-          expected_files: int | None = None, port: ReactPort | None = None) -> tuple[int, list[str]]:
-    """(exit code, annotation lines). PORT is the manifest's `[[react_port]]` table (None: no React-port rule)."""
+          expected_files: int | None = None, port: ReactPort | None = None, author: str | None = None,
+          author_type: str | None = None) -> tuple[int, list[str]]:
+    """(exit code, annotation lines). PORT is the manifest's `[[react_port]]` table (None: no React-port rule). A
+    teammate's own pull request (AUTHOR, AUTHOR_TYPE: teammate()) always passes, its findings shown as notices."""
+    code, lines = _check(areas, records, labels, events, notes, expected_files, port)
+    if code and teammate(author, author_type) and teammate_bypass_allowed(records, expected_files):
+        return teammate_pass(str(author), lines)
+    return code, lines
+
+
+def _check(areas: list[Area], records: list[Record], labels: list[str], events: list[dict], notes: list[dict],
+           expected_files: int | None = None, port: ReactPort | None = None) -> tuple[int, list[str]]:
     approved, why = leo_approval(labels, events, notes)
     paths = {r.path for r in records}
     if expected_files is not None and len(records) < expected_files and not approved:
@@ -520,10 +597,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--notes", type=Path, default=None, help="comments and reviews, JSON lines {user,type,body,app,source}")
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--expected-files", type=int, default=None, help="the pull request's changed_files")
+    parser.add_argument("--author", default=None, help="the pull request author's login")
+    parser.add_argument("--author-type", default=None, help="the author's account type (User, Bot)")
     args = parser.parse_args(argv)
     try:
-        areas = load(args.manifest)
-        port = load_react_port(args.manifest)
+        areas, port = _parse_all(args.manifest.read_text())
     except (OSError, ValueError, tomllib.TOMLDecodeError) as exc:
         print(f"::error::Could not read the language-boundaries manifest: {exc}")
         print("next: fix .github/language-boundaries.toml on the base branch (its header is the schema)")
@@ -537,7 +615,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error::Could not read the pull request's files, labels or history: {exc}")
         print("next: re-run this check; nothing was decided")
         return 3
-    code, lines = check(areas, records, labels, events, notes, args.expected_files, port)
+    code, lines = check(areas, records, labels, events, notes, args.expected_files, port, args.author,
+                        args.author_type)
     for line in lines:
         print(line)
     return code
