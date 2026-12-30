@@ -282,3 +282,28 @@ fn the_typed_and_daemon_policies_differ_where_the_app_and_daemon_differ() {
         assert_eq!(normalize_url(input), daemon, "daemon {input:?}");
     }
 }
+
+#[test]
+fn typed_handles_empty_spaces_wrap_breaks_and_utf8_paths() {
+    assert_eq!(webkit(""), None);
+    assert_eq!(webkit("   \t\n "), None);
+    assert_eq!(
+        webkit("https://example.com/my docs/my file.pdf").as_deref(),
+        Some("https://example.com/my%20docs/my%20file.pdf")
+    );
+    // Strict HTTP URL parser rejects unencoded non-ASCII bytes.
+    assert_eq!(webkit("https://example.com/my docs/café file.pdf"), None);
+    // ASCII and Unicode wrap breaks (U+2028) after authority are stripped cleanly.
+    assert_eq!(
+        webkit("https://example.com/path/\ncontinued\tpart").as_deref(),
+        Some("https://example.com/path/continuedpart")
+    );
+    assert_eq!(
+        webkit("https://example.com/path/\u{2028}continued").as_deref(),
+        Some("https://example.com/path/continued")
+    );
+    // Break inside authority must not resolve.
+    assert_eq!(webkit("https://exam\nple.com/path"), None);
+    // Space inside authority must not resolve.
+    assert_eq!(webkit("https://exam ple.com/path"), None);
+}

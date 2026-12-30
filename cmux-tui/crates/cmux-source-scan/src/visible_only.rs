@@ -263,7 +263,9 @@ pub fn judge_source(rel: &str, text: &str) -> Result<Vec<Finding>, syn::Error> {
         for (span, kind) in body.found {
             let line = span.start().line;
             let marked = |at: usize| {
-                at >= 1 && lines.get(at - 1).is_some_and(|l| l.contains(MARKER_COMMENT))
+                at.checked_sub(1)
+                    .and_then(|idx| lines.get(idx))
+                    .is_some_and(|l| l.contains(MARKER_COMMENT))
             };
             if marked(line) || marked(line.wrapping_sub(1)) {
                 continue;
@@ -547,9 +549,9 @@ impl<'ast> Visit<'ast> for Body {
                 let kind = if self.quiet == 0 { self.judge_chain(m, true) } else { None };
                 if let Some(kind) = kind {
                     self.found.push((f.expr.span(), kind));
-                    self.quiet += 1;
+                    self.quiet = self.quiet.saturating_add(1);
                     self.visit_chain_parts(m);
-                    self.quiet -= 1;
+                    self.quiet = self.quiet.saturating_sub(1);
                 } else {
                     self.visit_chain_parts(m);
                 }
@@ -571,9 +573,9 @@ impl<'ast> Visit<'ast> for Body {
             Some(kind) => {
                 self.found.push((m.span(), kind));
                 // What the walk's closures do per item is part of that walk (`spans` of a row).
-                self.quiet += 1;
+                self.quiet = self.quiet.saturating_add(1);
                 self.visit_chain_parts(m);
-                self.quiet -= 1;
+                self.quiet = self.quiet.saturating_sub(1);
             }
             None => self.visit_chain_parts(m),
         }
@@ -599,22 +601,28 @@ pub fn parse_known(text: &str) -> Result<Vec<Known>, String> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let bad = || format!("{KNOWN_FILE}:{}: not `PATH FN walks=W clones=C :: why`", n + 1);
+        let line_no = n.saturating_add(1);
+        let bad = || format!("{KNOWN_FILE}:{line_no}: not `PATH FN walks=W clones=C :: why`");
         let (head, why) = line.split_once(" :: ").ok_or_else(bad)?;
-        let parts: Vec<&str> = head.split_whitespace().collect();
-        let [rel, func, walks, clones] = parts.as_slice() else { return Err(bad()) };
+        let mut parts = head.split_whitespace();
+        let (Some(rel), Some(func), Some(walks), Some(clones), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return Err(bad());
+        };
         let count = |p: &str, key: &str| -> Result<usize, String> {
             p.strip_prefix(key).and_then(|v| v.parse().ok()).ok_or_else(bad)
         };
-        if why.trim().is_empty() {
-            return Err(format!("{KNOWN_FILE}:{}: a row says why", n + 1));
+        let why_trimmed = why.trim();
+        if why_trimmed.is_empty() {
+            return Err(format!("{KNOWN_FILE}:{line_no}: a row says why"));
         }
         out.push(Known {
-            rel: (*rel).to_string(),
-            func: (*func).to_string(),
+            rel: rel.to_string(),
+            func: func.to_string(),
             walks: count(walks, "walks=")?,
             clones: count(clones, "clones=")?,
-            why: why.trim().to_string(),
+            why: why_trimmed.to_string(),
         });
     }
     Ok(out)
@@ -626,8 +634,8 @@ pub fn tally(found: &[Finding]) -> BTreeMap<(String, String), (usize, usize)> {
     for f in found {
         let at = out.entry((f.rel.clone(), f.func.clone())).or_default();
         match f.kind {
-            Kind::Walk => at.0 += 1,
-            Kind::Clone => at.1 += 1,
+            Kind::Walk => at.0 = at.0.saturating_add(1),
+            Kind::Clone => at.1 = at.1.saturating_add(1),
         }
     }
     out
@@ -639,18 +647,20 @@ pub fn tally(found: &[Finding]) -> BTreeMap<(String, String), (usize, usize)> {
 pub fn ratchet(found: &[Finding], known: &[Known], scanned: &dyn Fn(&str) -> bool) -> Vec<String> {
     let counts = tally(found);
     let mut out = Vec::new();
-    let mut rows: BTreeMap<(String, String), (usize, usize)> = BTreeMap::new();
+    let mut rows: BTreeMap<(&str, &str), (usize, usize)> = BTreeMap::new();
     for k in known {
-        let at = rows.entry((k.rel.clone(), k.func.clone())).or_default();
-        at.0 += k.walks;
-        at.1 += k.clones;
+        let at = rows.entry((k.rel.as_str(), k.func.as_str())).or_default();
+        at.0 = at.0.saturating_add(k.walks);
+        at.1 = at.1.saturating_add(k.clones);
     }
-    for ((rel, func), &(walks, clones)) in &counts {
-        let (kw, kc) = rows.get(&(rel.clone(), func.clone())).copied().unwrap_or((0, 0));
+    let count_refs: BTreeMap<(&str, &str), (usize, usize)> =
+        counts.iter().map(|((r, f), &v)| ((r.as_str(), f.as_str()), v)).collect();
+    for (&(rel, func), &(walks, clones)) in &count_refs {
+        let (kw, kc) = rows.get(&(rel, func)).copied().unwrap_or((0, 0));
         if walks > kw || clones > kc {
             let hits: Vec<String> = found
                 .iter()
-                .filter(|f| &f.rel == rel && &f.func == func)
+                .filter(|f| f.rel == rel && f.func == func)
                 .map(|f| format!("    {f}"))
                 .collect();
             out.push(format!(
@@ -662,13 +672,13 @@ pub fn ratchet(found: &[Finding], known: &[Known], scanned: &dyn Fn(&str) -> boo
             ));
         }
     }
-    for ((rel, func), &(kw, kc)) in &rows {
+    for (&(rel, func), &(kw, kc)) in &rows {
         if !scanned(rel) {
             continue;
         }
-        let (walks, clones) = counts.get(&(rel.clone(), func.clone())).copied().unwrap_or((0, 0));
+        let (walks, clones) = count_refs.get(&(rel, func)).copied().unwrap_or((0, 0));
         if walks < kw || clones < kc {
-            let row = if walks + clones == 0 {
+            let row = if walks.saturating_add(clones) == 0 {
                 "take the row out".to_string()
             } else {
                 format!("lower the row to walks={walks} clones={clones}")

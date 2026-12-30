@@ -17,8 +17,9 @@ nonisolated extension InternalPageID {
 @MainActor
 final class TasksPageService: InternalPageProvider {
     private unowned let services: AppServices
-    /// The open pages, for the layout setting.
+    /// The open pages, for the layout setting and clean teardown.
     private let pages = NSHashTable<PageWebView>.weakObjects()
+    private var pagesByKey: [String: PageWebView] = [:]
     private var layoutObservation: Task<Void, Never>?
     /// Bumped by every user-run New Task, so the route changes and the page focuses its field.
     private var newTaskRequest = 0
@@ -70,8 +71,19 @@ final class TasksPageService: InternalPageProvider {
         guard let page = PageWebView(descriptor: .tasks, routes: routes,
                                      documentAttributes: ["tasks-layout": Self.layout(services.settings)]) else { return NSView() }
         PageConnectionWatch(page: page, store: services.machines.local.store).start()
+        pagesByKey.updateValue(page, forKey: key)?.close()
         pages.add(page)
         followLayout()
         return page
+    }
+
+    func canHibernateView(for key: String) -> Bool { true }
+
+    func tabClosed(_ key: String) {
+        pagesByKey.removeValue(forKey: key)?.close()
+        if pagesByKey.isEmpty {
+            layoutObservation?.cancel()
+            layoutObservation = nil
+        }
     }
 }
