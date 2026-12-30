@@ -724,7 +724,7 @@ impl Moving<'_> {
         let sent = match made {
             Ok(sent) => sent,
             Err(e) => {
-                super::super::transfer::abort_move(src_end, &id, &begun).await;
+                super::super::transfer::abort_move(src_end, &id, &begun, &e).await;
                 return Err(e);
             }
         };
@@ -767,7 +767,7 @@ impl Moving<'_> {
                 let data =
                     e.downcast_ref::<crate::client::DaemonError>().and_then(|d| d.0.data.clone());
                 if data.as_ref().is_some_and(|d| d["refused"] == true) {
-                    super::super::transfer::abort_move(src_end, &id, &begun).await;
+                    super::super::transfer::abort_move(src_end, &id, &begun, &e).await;
                     return Err(e);
                 }
                 bail!(
