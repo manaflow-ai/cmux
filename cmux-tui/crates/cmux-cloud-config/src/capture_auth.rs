@@ -78,7 +78,7 @@ impl<'a> Replay<'a> {
         let Some(fact) = self.facts.get(self.index) else {
             return Err(Reply { preflight_complete: false, action: Some(action), result: None });
         };
-        self.index += 1;
+        self.index = self.index.saturating_add(1);
         Ok(fact)
     }
 }

@@ -433,7 +433,11 @@ impl ConversationStore {
         let mut bytes = 0;
         for (index, step) in steps.iter().enumerate() {
             validate_step(step)?;
-            invalid(!steps[..index].iter().any(|other| other.id == step.id))?;
+            invalid(
+                !steps
+                    .get(..index)
+                    .is_some_and(|prev| prev.iter().any(|other| other.id == step.id)),
+            )?;
             bytes += crate::json_bytes::serialized_bytes(step)?;
         }
         invalid(bytes <= MAX_APPEND_BYTES)?;
@@ -486,9 +490,13 @@ impl ConversationStore {
                 trimmed: false,
             },
         };
-        let before = serde_json::to_value(&run)?;
-        merge_summary(&mut run, input, now);
+        let summary_changed = merge_summary(&mut run, input, now);
         let mut written = Vec::with_capacity(steps.len());
+        #[derive(Deserialize)]
+        struct StepAt {
+            #[serde(default)]
+            at: Option<Value>,
+        }
         for step in steps {
             let parts = attachment_parts(step)?;
             attachments::check_parts(&transaction, conversation, actor, &parts)?;
@@ -502,9 +510,9 @@ impl ConversationStore {
                 .optional()?;
             let (seq, at) = match existing {
                 Some((seq, json)) => {
-                    let at = serde_json::from_str::<Value>(&json)?
-                        .get("at")
-                        .and_then(Value::as_u64)
+                    let at = serde_json::from_str::<StepAt>(&json)?
+                        .at
+                        .and_then(|value| value.as_u64())
                         .unwrap_or(now);
                     (u64::try_from(seq)?, at)
                 }
@@ -544,15 +552,7 @@ impl ConversationStore {
         }
         // A summary change is a revision of its own; an append that changes
         // nothing still answers the run as it is.
-        let mut probe = run.clone();
-        probe.rev = 0;
-        probe.updated_at = 0;
-        probe.step_count = 0;
-        let mut previous: Run = serde_json::from_value(before)?;
-        previous.rev = 0;
-        previous.updated_at = 0;
-        previous.step_count = 0;
-        if probe != previous || (written.is_empty() && run.rev == 0) {
+        if summary_changed || (written.is_empty() && run.rev == 0) {
             run.rev += 1;
         }
         run.updated_at = now;
@@ -701,53 +701,100 @@ impl ConversationStore {
     }
 }
 
-fn merge_summary(run: &mut Run, input: &RunInput, now: u64) {
-    if let Some(turn) = &input.turn {
+fn merge_summary(run: &mut Run, input: &RunInput, now: u64) -> bool {
+    let mut changed = false;
+    if let Some(turn) = &input.turn
+        && run.turn.as_deref() != Some(turn.as_str())
+    {
         run.turn = Some(turn.clone());
+        changed = true;
     }
-    if let Some(answers) = &input.answers {
+    if let Some(answers) = &input.answers
+        && &run.answers != answers
+    {
         run.answers = answers.clone();
+        changed = true;
     }
-    if let Some(root) = &input.thread_root {
+    if let Some(root) = &input.thread_root
+        && run.thread_root.as_deref() != Some(root.as_str())
+    {
         run.thread_root = Some(root.clone());
+        changed = true;
     }
     if let Some(title) = &input.title {
-        run.title = (!title.is_empty()).then(|| title.clone());
+        let next = (!title.is_empty()).then_some(title.as_str());
+        if run.title.as_deref() != next {
+            run.title = next.map(str::to_owned);
+            changed = true;
+        }
     }
-    if let Some(started_at) = input.started_at {
+    if let Some(started_at) = input.started_at
+        && run.started_at != started_at
+    {
         run.started_at = started_at;
+        changed = true;
     }
-    if let Some(usage) = &input.usage {
+    if let Some(usage) = &input.usage
+        && run.usage.as_ref() != Some(usage)
+    {
         run.usage = Some(usage.clone());
+        changed = true;
     }
-    if let Some(cost) = input.cost_usd {
+    if let Some(cost) = input.cost_usd
+        && run.cost_usd != Some(cost)
+    {
         run.cost_usd = Some(cost);
+        changed = true;
     }
-    if let Some(model) = &input.model {
+    if let Some(model) = &input.model
+        && run.model.as_deref() != Some(model.as_str())
+    {
         run.model = Some(model.clone());
+        changed = true;
     }
-    if let Some(harness) = &input.harness {
+    if let Some(harness) = &input.harness
+        && run.harness.as_deref() != Some(harness.as_str())
+    {
         run.harness = Some(harness.clone());
+        changed = true;
     }
     if let Some(error) = &input.error {
-        run.error = (!error.is_empty()).then(|| error.clone());
+        let next = (!error.is_empty()).then_some(error.as_str());
+        if run.error.as_deref() != next {
+            run.error = next.map(str::to_owned);
+            changed = true;
+        }
     }
-    if let Some(session) = &input.session {
+    if let Some(session) = &input.session
+        && run.session.as_ref() != Some(session)
+    {
         run.session = Some(session.clone());
+        changed = true;
     }
-    if let Some(workspace) = &input.workspace {
+    if let Some(workspace) = &input.workspace
+        && run.workspace.as_deref() != Some(workspace.as_str())
+    {
         run.workspace = Some(workspace.clone());
+        changed = true;
     }
     if let Some(status) = input.status {
         // The end is stamped once, when the run leaves `running`; a run that
         // goes back to `running` (a retry) is open again.
-        match (run.status.terminal(), status.terminal()) {
-            (false, true) => run.ended_at = Some(now),
-            (_, false) => run.ended_at = None,
-            (true, true) => {}
+        let next_ended = match (run.status.terminal(), status.terminal()) {
+            (false, true) => Some(now),
+            (_, false) => None,
+            (true, true) => run.ended_at,
+        };
+        if run.ended_at != next_ended {
+            run.ended_at = next_ended;
+            changed = true;
         }
-        run.status = status;
+        if run.status != status {
+            run.status = status;
+            changed = true;
+        }
     }
+    changed
 }
 
 /// Before a new run: keeps at most [`MAX_CONVERSATION_RUNS`] whole runs with the new one. Each

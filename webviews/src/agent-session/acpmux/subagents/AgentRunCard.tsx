@@ -59,7 +59,7 @@ export function AgentRunCard({ agent }: { agent: Subagent }) {
       sessionId={chat}
       // One line, as a sub-session's start draws (Leo, 2026-11-04: "how Claude code just has one
       // lines too"): the model and the machine beside the name, its reply and Raw in the panel.
-      model={[agent.kind, agent.host].filter(Boolean).join(" · ") || undefined}
+      model={agent.kind ? (agent.host ? `${agent.kind} · ${agent.host}` : agent.kind) : agent.host || undefined}
       disclosure
       disclosureChevron={false}
       disclosureKey={`agent-run:${agent.id}`}

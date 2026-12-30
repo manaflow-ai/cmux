@@ -538,8 +538,18 @@ pub fn content_digest() -> String {
         hasher.update(contents.as_bytes());
         hasher.update([0]);
     }
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let digest = hasher.finalize();
-    digest[..8].iter().map(|byte| format!("{byte:02x}")).collect()
+    let mut out = String::with_capacity(16);
+    for &byte in digest.iter().take(8) {
+        if let Some(&hi) = HEX.get(usize::from(byte >> 4)) {
+            out.push(char::from(hi));
+        }
+        if let Some(&lo) = HEX.get(usize::from(byte & 0x0f)) {
+            out.push(char::from(lo));
+        }
+    }
+    out
 }
 
 /// Write the scripts under `root`, or confirm they are already intact. The

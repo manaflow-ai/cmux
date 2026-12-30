@@ -22,6 +22,8 @@ import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { mcpCall } from "../conversation/mcpCalls";
 import { pullRequestSourceCommand } from "../summary/transcriptPullRequests";
 
+const WS_SPLIT_RE = /\s+/;
+
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 
 export type ProducedKind = "pullRequest" | "issue" | "commit";
@@ -167,7 +169,7 @@ function githubTool(name: string, repo: string | undefined, args: unknown, outpu
 /// The pull request a merge names: its first argument, after the flags and their values.
 function mergeTarget(rest: string): Finding | undefined {
   const repoFlag = REPO_FLAG.exec(rest)?.[1];
-  const words = rest.trim().split(/\s+/);
+  const words = rest.trim().split(WS_SPLIT_RE);
   for (let index = 0; index < words.length; index++) {
     const word = words[index]!;
     if (!word) continue;
@@ -362,16 +364,11 @@ function linksOf(findings: readonly Finding[], repository?: string | null): Prod
     if (prior && prior.kind === nextKind && Boolean(prior.merged) === merged) continue;
     const resolvedRepo = prior?.repo ?? repo;
     // A Map keeps a key where it was first set: a later merge of an opened pull request moves nothing.
-    found.set(key, {
-      key,
-      // An unknown kind ("opened #12") reads as an issue's `#N`: GitHub sends an /issues/N that is a
-      // pull request on to it.
-      kind: nextKind,
-      repo: resolvedRepo,
-      number: finding.number,
-      url: `https://github.com/${resolvedRepo}/${pr ? "pull" : "issues"}/${finding.number}`,
-      ...(merged ? { merged: true as const } : {}),
-    });
+    const url = `https://github.com/${resolvedRepo}/${pr ? "pull" : "issues"}/${finding.number}`;
+    const nextLink: ProducedLink = merged
+      ? { key, kind: nextKind, repo: resolvedRepo, number: finding.number, url, merged: true }
+      : { key, kind: nextKind, repo: resolvedRepo, number: finding.number, url };
+    found.set(key, nextLink);
   }
-  return [...found.values()];
+  return Array.from(found.values());
 }

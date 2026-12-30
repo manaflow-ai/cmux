@@ -32,6 +32,9 @@ proxy = [
     "dep:x509-parser",
 ]
 
+[lib]
+doctest = false
+
 [dependencies]
 base64 = "0.22"
 bytes = { workspace = true, optional = true }

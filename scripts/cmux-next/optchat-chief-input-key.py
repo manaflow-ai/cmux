@@ -167,9 +167,100 @@ def file_digest(relative: str) -> str:
     return _sha256_path(path)
 
 
-def tree_state(directory: str, *, omit: set[str] | None = None) -> list[str]:
-    """The committed tree, plus every file the working tree changed under it."""
-    lines = [f"tree {directory} {git('rev-parse', f'HEAD:{directory}').strip()}"]
+NOT_BUILT_DIRS = ("tests", "benches", "examples")
+_LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
+_NOT_BUILT_WORD_RES = tuple((n, re.compile(rf"\b{n}\b")) for n in NOT_BUILT_DIRS)
+_OWN_TEST_TARGETS = re.compile(r"^[ \t]*\[\[(?:test|bench|example)\]\][^\n]*(?:\n(?![ \t]*\[)[^\n]*)*", re.M)
+_SKIP_SCAN_DIRS = frozenset(("target", ".git"))
+
+
+def not_built_dirs(crates: list[str]) -> dict[str, set[str]]:
+    """Per-crate top-level tests/, benches/ and examples/ directories Cargo never builds into
+    the binary and no crate source, build.rs or non-test Cargo.toml target table references."""
+    root_str = os.fspath(ROOT)
+    clean_crates = sorted({c.rstrip("/") for c in crates})
+    candidates = {f"{crate}/{name}" for crate in clean_crates for name in NOT_BUILT_DIRS}
+
+    def inside(rel: str) -> str | None:
+        if rel in candidates:
+            return rel
+        for d in candidates:
+            if rel.startswith(d + "/"):
+                return d
+        return None
+
+    kept: set[str] = set()
+    for crate in clean_crates:
+        crate_dir = os.path.join(root_str, crate)
+        if not os.path.isdir(crate_dir):
+            continue
+        stack = [(crate_dir, crate)]
+        while stack:
+            directory, rel_dir = stack.pop()
+            try:
+                with os.scandir(directory) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name in _SKIP_SCAN_DIRS:
+                                    continue
+                                child_rel = f"{rel_dir}/{name}"
+                                if inside(child_rel) is None:
+                                    stack.append((entry.path, child_rel))
+                                continue
+                        except OSError:
+                            continue
+                        if not name.endswith((".rs", ".toml")):
+                            continue
+                        try:
+                            with open(entry.path, encoding="utf-8", errors="replace") as handle:
+                                body = handle.read()
+                        except OSError:
+                            continue
+                        if name == "Cargo.toml":
+                            body = _OWN_TEST_TARGETS.sub("", body)
+                        elif name == "build.rs":
+                            for n, word_re in _NOT_BUILT_WORD_RES:
+                                if word_re.search(body):
+                                    kept.add(f"{crate}/{n}")
+                        if "/" not in body or not any(n in body for n in NOT_BUILT_DIRS):
+                            continue
+                        for literal in _LITERAL.findall(body):
+                            if "/" not in literal or not any(n in literal for n in NOT_BUILT_DIRS):
+                                continue
+                            stripped = literal.lstrip("/")
+                            for base in (directory, crate_dir):
+                                norm = os.path.normpath(os.path.join(base, stripped))
+                                rel = os.path.relpath(norm, root_str).replace(os.sep, "/")
+                                if (hit := inside(rel)) is not None:
+                                    kept.add(hit)
+            except OSError:
+                continue
+    by_crate: dict[str, set[str]] = {}
+    for entry in candidates - kept:
+        crate_part, dir_name = entry.rsplit("/", 1)
+        by_crate.setdefault(crate_part, set()).add(dir_name)
+    return by_crate
+
+
+def tree_state(directory: str, *, omit: set[str] | None = None, exclude_dirs: set[str] | None = None) -> list[str]:
+    """The committed tree (excluding provably unbuilt tests/benches/examples), plus working-tree changes."""
+    excluded = exclude_dirs or set()
+    if excluded:
+        raw_tree = git("ls-tree", "-z", f"HEAD:{directory}")
+        lines = []
+        for record in raw_tree.split("\0"):
+            if not record:
+                continue
+            meta, _, name = record.partition("\t")
+            if name in excluded:
+                continue
+            lines.append(f"tree-entry {directory}/{name} {meta}")
+        if not lines:
+            lines = [f"tree {directory} {git('rev-parse', f'HEAD:{directory}').strip()}"]
+    else:
+        lines = [f"tree {directory} {git('rev-parse', f'HEAD:{directory}').strip()}"]
     # -z keeps odd file names intact; ignored files (target/) are not inputs.
     status = git("status", "--porcelain=v1", "-z", "--untracked-files=all", "--", directory)
     entries = status.split("\0")
@@ -184,8 +275,11 @@ def tree_state(directory: str, *, omit: set[str] | None = None) -> list[str]:
         if code[0] in "RC":
             index += 1  # the rename's source follows; its content is gone from the tree
         changed.add(path)
+    excluded_prefixes = tuple(f"{directory}/{name}" for name in sorted(excluded))
     for path in sorted(changed):
         if omit and path in omit:
+            continue
+        if excluded_prefixes and any(path == ep or path.startswith(ep + "/") for ep in excluded_prefixes):
             continue
         lines.append(f"changed {path} {file_digest(path)}")
     return lines
@@ -247,16 +341,23 @@ BUILD_RS_OUTSIDE_INPUTS = (
 )
 
 
-def outside_includes(crates: list[str]) -> list[str]:
+def outside_includes(crates: list[str], excluded_by_crate: dict[str, set[str]] | None = None) -> list[str]:
     """Files compiled in with include_str!/include_bytes! from outside the hashed crates."""
     found: set[str] = {p for p in BUILD_RS_OUTSIDE_INPUTS if (ROOT / p).is_file()}
-    skip_top = ("target", "tests", "benches", "examples", ".git")
+    excluded_prefixes = tuple(
+        f"{c}/{n}" for c, names in (excluded_by_crate or {}).items() for n in names
+    )
     for crate in crates:
         crate_root = ROOT / crate
         if not crate_root.is_dir():
             continue
         crate_clean = crate.rstrip("/")
         crate_prefix = "" if crate in ("", ".") else f"{crate_clean}/"
+        skip_top = (
+            {"target", ".git"} | excluded_by_crate.get(crate_clean, set())
+            if excluded_by_crate is not None
+            else {"target", "tests", "benches", "examples", ".git"}
+        )
         sources: list[tuple[str, str]] = []
         stack = [(os.fspath(crate_root), crate_prefix, True)]
         while stack:
@@ -297,7 +398,11 @@ def outside_includes(crates: list[str]) -> list[str]:
             for path in resolved:
                 if path.startswith("../"):
                     raise InputError(f"{rel_source}: includes {path} outside the checkout")
-                if not any(path == crate_dir or path.startswith(crate_dir + "/") for crate_dir in crates):
+                in_crate = any(path == crate_dir or path.startswith(crate_dir + "/") for crate_dir in crates)
+                in_excluded = bool(excluded_prefixes) and any(
+                    path == ep or path.startswith(ep + "/") for ep in excluded_prefixes
+                )
+                if not in_crate or in_excluded:
                     found.add(path)
     return sorted(found)
 
@@ -379,9 +484,14 @@ def key(archs: str, toolchain: str, *, portable: bool = False) -> str:
         lines.append("sdk portable")
     else:
         lines.append(f"sdk {sdk_identity()}")
+    excluded_by_crate = not_built_dirs(crates)
     for directory in crates:
-        lines += tree_state(directory, omit={GENERATED_INSPECTOR} if portable else None)
-    for path in outside_includes(crates):
+        lines += tree_state(
+            directory,
+            omit={GENERATED_INSPECTOR} if portable else None,
+            exclude_dirs=excluded_by_crate.get(directory),
+        )
+    for path in outside_includes(crates, excluded_by_crate):
         lines.append(f"include {path} {file_digest(path)}")
     if portable:
         lines.append("clang portable")

@@ -1,18 +1,18 @@
-import AppKit
+package import AppKit
 import CmuxNextCompat
 
 /// The tooltip's ink and legibility tint, read in the panel's theme scope.
-struct TooltipStyle {
+package struct TooltipStyle {
     /// `TooltipSurface.ink`: the theme's primary text, unless no translucent tint reads under it.
-    var ink: NSColor
-    var hint: NSColor
+    package var ink: NSColor
+    package var hint: NSColor
     /// `TooltipSurface.tint`: the popup surface at the least alpha that keeps `ink` at 4.5:1 over
     /// the tint laid on pure black and on pure white, at most `maximumTintAlpha`. Always
     /// translucent glass, never solid.
     var tint: NSColor
 
     /// The scope's colors, frozen (the labels draw them as they are). theme-scoped
-    @MainActor static func current() -> TooltipStyle {
+    @MainActor package static func current() -> TooltipStyle {
         func frozen(_ color: NSColor) -> NSColor { color.usingColorSpace(.sRGB) ?? color }
         let tokens = ThemeContext.active ?? ThemeScope.app.tokens
         let surface = TooltipSurface(tokens, lift: ChromeTunables.opaqueOverlayLift.value)
@@ -34,9 +34,9 @@ struct TooltipStyle {
 /// It shows and goes in one frame, as the pages' tooltip does (Leo, 2026-11-11: "the fade-in, the
 /// fade-out, is just so stupid... It's just sluggish."; Lawrence 2026-11-20: one tooltip, consistent
 /// everywhere): the hover delay and the warm group's hand-off are the motion (`TooltipPresenter`).
-final class TooltipPanel: NSPanel {
-    static var maxWidth: CGFloat { TooltipMetrics.maxWidth * TooltipContentView.scale }
-    static var radius: CGFloat { TooltipMetrics.radius * TooltipContentView.scale }
+package final class TooltipPanel: NSPanel {
+    package static var maxWidth: CGFloat { TooltipMetrics.maxWidth * TooltipContentView.scale }
+    package static var radius: CGFloat { TooltipMetrics.radius * TooltipContentView.scale }
     /// Room around the surface for its shadow.
     static let margin: CGFloat = 3
 
@@ -133,8 +133,8 @@ final class TooltipPanel: NSPanel {
         if layer.shadowOffset != offset { layer.shadowOffset = offset }
     }
 
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
+    package override var canBecomeKey: Bool { false }
+    package override var canBecomeMain: Bool { false }
 
     /// The surface's size: the window's, less the shadow's margin.
     var surfaceSize: NSSize {
