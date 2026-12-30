@@ -9,6 +9,8 @@ import { MARKDOWN_OPEN_LINK_OP, MARKDOWN_RESOLVE_LINKS_OP } from "./host";
 import { parseLink, type LinkResolver, type ResolvedLink } from "./links";
 import type { HistoryEntry, MarkdownStore } from "./store";
 
+const SWALLOW = () => undefined;
+
 export interface RouterDeps {
   store: Pick<MarkdownStore, "getState" | "navigate" | "go" | "reload"> &
     Partial<Pick<MarkdownStore, "beginNavigation" | "endNavigation">>;
@@ -36,7 +38,7 @@ export class LinkRouter {
     }
     if (!from || !client || link.kind === "unsafe") return;
     if (link.kind === "external" || link.kind === "mail" || link.kind === "app") {
-      await client.call(MARKDOWN_OPEN_LINK_OP, { path: from, href, kind: link.kind }).catch(() => undefined);
+      await client.call(MARKDOWN_OPEN_LINK_OP, { path: from, href, kind: link.kind }).catch(SWALLOW);
       return;
     }
     // A markdown link names its file in the toolbar now; resolving, saving and loading follow.
@@ -57,7 +59,7 @@ export class LinkRouter {
       store.endNavigation?.(false);
       await client
         .call(MARKDOWN_OPEN_LINK_OP, { path: from, href, kind: "file", target: resolved.path })
-        .catch(() => undefined);
+        .catch(SWALLOW);
       return;
     }
     const entry = await store.navigate(resolved.path, link.anchor, this.deps.scroll.get());

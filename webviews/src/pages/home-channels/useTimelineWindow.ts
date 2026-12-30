@@ -38,6 +38,7 @@ interface Metrics {
 class TimelineMetrics {
   private snapshot: Metrics = { heights: new Map(), scrollTop: 0, viewport: 1200 };
   private readonly listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private readonly observed = new Set<HTMLElement>();
   private observer?: SharedResizeObserverHandle;
   private doc: Document | null = null;
@@ -48,7 +49,10 @@ class TimelineMetrics {
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   };
 
   /** Reads the scroller's position (a scroll event, or after the effect moved it). */
@@ -145,7 +149,21 @@ class TimelineMetrics {
 
   private publish(next: Metrics): void {
     this.snapshot = next;
-    for (const listener of this.listeners) listener();
+    const size = this.listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    let snap = this.listenersSnapshot;
+    if (snap === null) {
+      snap = Array.from(this.listeners);
+      this.listenersSnapshot = snap;
+    }
+    for (let i = 0; i < snap.length; i += 1) {
+      const listener = snap[i]!;
+      if (this.listeners.has(listener)) listener();
+    }
   }
 }
 

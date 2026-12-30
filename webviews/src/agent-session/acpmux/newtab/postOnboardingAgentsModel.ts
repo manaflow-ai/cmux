@@ -5,7 +5,8 @@ import { agentKey } from "../../shared/agentKey";
 export function indexHealthRows(rows: readonly unknown[] | undefined): Record<string, HarnessHealth> {
   const out: Record<string, HarnessHealth> = {};
   if (!rows) return out;
-  for (const row of rows) {
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
     if (!row || typeof row !== "object") continue;
     const id = (row as { id?: unknown }).id;
     if (typeof id !== "string" || !id) continue;
@@ -157,8 +158,8 @@ export function selectPostOnboardingRows(
     if (row.status === "ready") ready.push(row);
     if (rankOf(row.harness) < 99) primary.push(row);
   }
-  ready.sort((a, b) => rankOf(a.harness) - rankOf(b.harness));
-  primary.sort((a, b) => rankOf(a.harness) - rankOf(b.harness));
+  if (ready.length > 1) ready.sort((a, b) => rankOf(a.harness) - rankOf(b.harness));
+  if (primary.length > 1) primary.sort((a, b) => rankOf(a.harness) - rankOf(b.harness));
 
   const picked: HarnessRow[] = [];
   const seen = new Set<string>();
@@ -180,9 +181,12 @@ export function selectPostOnboardingRows(
       if (row.install || row.login) visible.push(row);
     }
   }
-  return visible.sort((a, b) => {
-    const rankDiff = (STATUS_RANK[a.status] ?? 9) - (STATUS_RANK[b.status] ?? 9);
-    if (rankDiff !== 0) return rankDiff;
-    return rankOf(a.harness) - rankOf(b.harness);
-  });
+  if (visible.length > 1) {
+    visible.sort((a, b) => {
+      const rankDiff = (STATUS_RANK[a.status] ?? 9) - (STATUS_RANK[b.status] ?? 9);
+      if (rankDiff !== 0) return rankDiff;
+      return rankOf(a.harness) - rankOf(b.harness);
+    });
+  }
+  return visible;
 }

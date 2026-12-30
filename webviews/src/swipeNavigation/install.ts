@@ -20,6 +20,9 @@ interface SwipeClient {
   subscribe<E>(stream: string, onEvent: (data: E, seq: number) => void): Promise<() => void>;
 }
 
+const SWALLOW = () => undefined;
+const CAPTURE_PASSIVE: AddEventListenerOptions = { capture: true, passive: true };
+const CAPTURE_ONLY: EventListenerOptions = { capture: true };
 const isElement = (target: EventTarget | null): target is Element => (target as Node | null)?.nodeType === 1;
 
 /**
@@ -35,8 +38,8 @@ export function watchPreventedWheels(view: Window, onPrevented: (at: number) => 
       if (event.defaultPrevented) onPrevented(view.performance.now());
     }, 0);
   };
-  view.addEventListener("wheel", onWheel, { capture: true, passive: true });
-  return () => view.removeEventListener("wheel", onWheel, { capture: true });
+  view.addEventListener("wheel", onWheel, CAPTURE_PASSIVE);
+  return () => view.removeEventListener("wheel", onWheel, CAPTURE_ONLY);
 }
 
 export function installSwipeNavigation(client: SwipeClient, doc: Document = document): void {
@@ -60,12 +63,12 @@ export function installSwipeNavigation(client: SwipeClient, doc: Document = docu
       return;
     }
     if (stopWheels) return;
-    view.addEventListener("wheel", onWheelTarget, { capture: true, passive: true });
+    view.addEventListener("wheel", onWheelTarget, CAPTURE_PASSIVE);
     const stopPrevented = watchPreventedWheels(view, (at) => {
       preventedAt = at;
     });
     stopWheels = () => {
-      view.removeEventListener("wheel", onWheelTarget, { capture: true });
+      view.removeEventListener("wheel", onWheelTarget, CAPTURE_ONLY);
       stopPrevented();
     };
   };
@@ -86,7 +89,7 @@ export function installSwipeNavigation(client: SwipeClient, doc: Document = docu
         void client
           // The host runs it only for the live gesture it forwarded (its id), once.
           .call(HISTORY_NAVIGATE_OP, { back: step.direction === "back", g })
-          .catch(() => undefined)
+          .catch(SWALLOW)
           .finally(() => visuals.reset());
         return;
       case "none":
@@ -107,9 +110,9 @@ export function installSwipeNavigation(client: SwipeClient, doc: Document = docu
     const over = gesture.mode === "declined" || event.phase === "ended" || event.phase === "cancelled";
     if (event.g !== undefined && event.g !== released && !event.momentum && over) {
       released = event.g;
-      void client.call(SWIPE_RELEASE_OP, { g: event.g }).catch(() => undefined);
+      void client.call(SWIPE_RELEASE_OP, { g: event.g }).catch(SWALLOW);
     }
   };
   // A host without the stream (an older app, a mock provider) leaves the page as it was.
-  void client.subscribe<SwipeEvent>(PAGE_SWIPE_STREAM, onEvent).catch(() => undefined);
+  void client.subscribe<SwipeEvent>(PAGE_SWIPE_STREAM, onEvent).catch(SWALLOW);
 }

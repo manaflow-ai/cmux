@@ -11,6 +11,9 @@ import { translate } from "../i18n";
 import { isStartCancelled, startCancelled } from "../transportErrors";
 
 type Native = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+const SWALLOW = () => undefined;
+const ALWAYS_CURRENT = () => true;
+const EMPTY_ATTACHMENTS: ComposerAttachment[] = [];
 
 /// Where a pick opens: in this page's tab (`inPlace`: never the pane on the right or a new split,
 /// Lucas 2026-11-18), or where links go for a browser pick the person asked to open as a new tab
@@ -51,7 +54,7 @@ export function newTabScreenActions(deps: {
   peerCloudRegistry?(peer: string): string | undefined;
 }): NewTabScreenActions {
   const { callNative, cwd } = deps;
-  const ignore = (result: Promise<unknown>) => void result.catch(() => undefined);
+  const ignore = (result: Promise<unknown>) => void result.catch(SWALLOW);
   // The agent a chat starts on is the pick the next New Tab starts on (lastPick.ts): the app's copy
   // and this page's, so an older harness and model picked elsewhere no longer win over it.
   const remember = (agent: string, model: string | undefined, folder: string | undefined) => {
@@ -67,7 +70,7 @@ export function newTabScreenActions(deps: {
       // Held for Computer Use (decided at once): the page keeps the prompt, nothing starts.
       if (deps.holdsSend?.(text, !peer && deps.startsHere?.() !== false)) return Promise.reject(startCancelled());
       const queuedStart = !!harness && !peer && !noProject;
-      const current = deps.startScope?.(queuedStart) ?? (() => true);
+      const current = deps.startScope?.(queuedStart) ?? ALWAYS_CURRENT;
       const cloudRegistryId = peer ? deps.peerCloudRegistry?.(peer) : undefined;
       if (peer && saved?.cloudEnvironment) {
         const machine = cloudMachineForRegistry(cloudRegistryId);
@@ -76,7 +79,7 @@ export function newTabScreenActions(deps: {
           (await callNative("cloud.setup.state", {
             machine: machine.id,
             environment: saved.cloudEnvironment,
-          }).catch(() => undefined));
+          }).catch(SWALLOW));
         if (!current()) throw startCancelled();
         if (
           (readiness as { environmentMatches?: boolean } | undefined)?.environmentMatches !== true ||
@@ -126,7 +129,7 @@ export function newTabScreenActions(deps: {
                   const accepted = () => {
                     if (taken || !current()) return;
                     taken = true;
-                    deps.leave({ text, attachments: attachments ?? [] });
+                    deps.leave({ text, attachments: attachments ?? EMPTY_ATTACHMENTS });
                   };
                   // Until acpmux takes it, a failed send preflight still belongs to this field.
                   await callNative("chat.send", { ...message, expectedSessionId: started, accepted });
@@ -144,7 +147,7 @@ export function newTabScreenActions(deps: {
           // page becomes that chat at once, never after the start: a busy daemon can take a minute
           // and a half to give a harness session (Leo 2026-10-30: "I tshouldn't matter if
           // my computer is loaded" / "I should be always able to satrt new chats").
-          if (asks) deps.leave({ text, attachments: attachments ?? [] });
+          if (asks) deps.leave({ text, attachments: attachments ?? EMPTY_ATTACHMENTS });
           const accepted = opened.then((started) => {
             if (!current()) throw startCancelled();
             if (started) {
@@ -206,7 +209,7 @@ export function newTabScreenActions(deps: {
     },
     // A chat opens in a new workspace (the host's Open Chat path), so this page stays the New
     // Tab page instead of turning into an empty chat.
-    onOpenChat: (key) => callNative("chats.open", { key }).then(() => undefined),
+    onOpenChat: (key) => callNative("chats.open", { key }).then(SWALLOW),
     onOpenChatInTerminal: (key) => ignore(callNative("chats.openInTerminal", { key })),
     onViewChat: (key) => ignore(callNative("chats.watch", { key })),
     loadChatsPage: (params) => callNative("chats.page", params) as Promise<AllChatsPage | undefined>,

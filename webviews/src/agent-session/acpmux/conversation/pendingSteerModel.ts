@@ -44,11 +44,20 @@ export const SteerChatContext = createContext("");
 /// A covered steer drops its X even when the agent cannot stop its current step: acpmux would still
 /// take it back until the step ends, but it goes in with the Send now the person chose, and an X
 /// left under it looked like a message held back.
+const SWALLOW = () => undefined;
+
 export let sentNowState = { ids: new Set<string>(), sending: new Set<string>(), coveredAt: new Map<string, number>() };
 export const sentNowListeners = new Set<() => void>();
 export function publishSentNow(next: typeof sentNowState): void {
   sentNowState = next;
-  for (const listener of sentNowListeners) listener();
+  const size = sentNowListeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    sentNowListeners.values().next().value!();
+    return;
+  }
+  const snap = Array.from(sentNowListeners);
+  for (let i = 0; i < snap.length; i += 1) if (sentNowListeners.has(snap[i]!)) snap[i]!();
 }
 /// The queue can hand the prompt to the transcript (or remount) before queue_edit answers.
 /// Claim the prompt synchronously, then keep the same pending state through any compatibility retry.
@@ -96,7 +105,7 @@ export async function takeBackSteer(
   const text = row.resend ?? row.text ?? "";
   const draft = await (
     io.draft ? io.draft(row.id, text) : io.attachments(row.id).then((attachments) => ({ input: text, attachments }))
-  ).catch(() => undefined);
+  ).catch(SWALLOW);
   const attachments = draft?.attachments;
   // An image acpmux could not give back is left out of what it read: the steer stays then too.
   let images = 0;
@@ -106,7 +115,7 @@ export async function takeBackSteer(
     }
   }
   if (!draft || images < (row.images?.length ?? 0)) return "failed";
-  const withdrawn = await io.withdraw(promptId).catch(() => undefined);
+  const withdrawn = await io.withdraw(promptId).catch(SWALLOW);
   if (withdrawn === undefined) return "failed";
   if (!withdrawn) return "refused";
   io.restore(draft.input, draft.attachments);

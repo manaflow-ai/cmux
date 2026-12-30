@@ -14,18 +14,32 @@ import type { EditorStore } from "./store";
 import { L } from "./strings";
 import type { ViewStatus } from "./view";
 
+const NOOP = () => {};
+const SAVE_STATUS_KEYS = { saved: L.saved, edited: L.edited, saving: L.saving, failed: L.statusFailed } as const;
+
 /** The view's status for the status bar (written by the view, read by React). */
 export class StatusStore {
   private status: ViewStatus | null = null;
   private readonly listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   };
   get = () => this.status;
   set(status: ViewStatus | null): void {
     this.status = status;
-    for (const listener of this.listeners) listener();
+    const size = this.listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    const snap = (this.listenersSnapshot ??= Array.from(this.listeners));
+    for (let i = 0; i < snap.length; i += 1) if (this.listeners.has(snap[i]!)) snap[i]!();
   }
 }
 
@@ -85,7 +99,7 @@ export function EditorPage({ store, status, find, strings, editorRef, vimLine, e
       setAsking(true);
       void Promise.resolve()
         .then(() => store.start())
-        .catch(() => {})
+        .catch(NOOP)
         .finally(() => {
           askingRef.current = false;
           if (mountedRef.current) setAsking(false);
@@ -115,9 +129,7 @@ export function EditorPage({ store, status, find, strings, editorRef, vimLine, e
   const settings = resolveEditorSettings(state.look.settings);
   const path = state.file?.path ?? "";
   const large = state.file ? isLargeFile(state.file.size, settings) : false;
-  const saveStatus = state.readOnly
-    ? t(L.readOnly)
-    : t({ saved: L.saved, edited: L.edited, saving: L.saving, failed: L.statusFailed }[state.status]);
+  const saveStatus = state.readOnly ? t(L.readOnly) : t(SAVE_STATUS_KEYS[state.status]);
   const toggle = (key: keyof typeof PREFERENCE_KEYS, value: unknown) =>
     void store.setPreference(PREFERENCE_KEYS[key], value);
 

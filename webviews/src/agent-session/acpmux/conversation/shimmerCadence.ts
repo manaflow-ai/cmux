@@ -26,6 +26,7 @@ const observers = new WeakMap<
 type ShimmerEnvironment = {
   reducedMotion: MediaQueryList | undefined;
   listeners: Set<() => void>;
+  snapshot: (() => void)[] | null;
   stop: () => void;
 };
 
@@ -40,29 +41,41 @@ function subscribeEnvironment(
   if (!env) {
     const listeners = new Set<() => void>();
     const notify = () => {
-      if (listeners.size === 0) return;
-      if (listeners.size === 1) {
+      const size = listeners.size;
+      if (size === 0) return;
+      if (size === 1) {
         listeners.values().next().value!();
         return;
       }
-      for (const listener of listeners) listener();
+      let snap = created.snapshot;
+      if (snap === null) {
+        snap = Array.from(listeners);
+        created.snapshot = snap;
+      }
+      for (let i = 0; i < snap.length; i += 1) {
+        const listener = snap[i]!;
+        if (listeners.has(listener)) listener();
+      }
     };
     const reducedMotion = getMediaQuery(REDUCED_MOTION_QUERY, window);
     const stopRoot = observeRootAttributes(document, SHIMMER_ROOT_ATTRIBUTES, notify);
     document.addEventListener("visibilitychange", notify);
     reducedMotion?.addEventListener("change", notify);
-    env = {
+    const created: ShimmerEnvironment = {
       reducedMotion,
       listeners,
+      snapshot: null,
       stop: () => {
         stopRoot();
         document.removeEventListener("visibilitychange", notify);
         reducedMotion?.removeEventListener("change", notify);
       },
     };
+    env = created;
     environments.set(document, env);
   }
   env.listeners.add(onChange);
+  env.snapshot = null;
   const current = env;
   let active = true;
   return {
@@ -70,7 +83,7 @@ function subscribeEnvironment(
     unsubscribe: () => {
       if (!active) return;
       active = false;
-      current.listeners.delete(onChange);
+      if (current.listeners.delete(onChange)) current.snapshot = null;
       if (current.listeners.size === 0) {
         current.stop();
         if (environments.get(document) === current) environments.delete(document);

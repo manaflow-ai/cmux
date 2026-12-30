@@ -13,6 +13,14 @@ type SharedResize = {
 };
 
 const sharedResizes = new WeakMap<Window & typeof globalThis, SharedResize>();
+const PASSIVE_SCROLL: AddEventListenerOptions = { passive: true };
+const OUTPUT_OBSERVE_OPTS: MutationObserverInit = {
+  childList: true,
+  characterData: true,
+  subtree: true,
+  attributes: true,
+  attributeFilter: ["data-preview", "data-wrap"],
+};
 
 function sharedResizeObserver(view: Window & typeof globalThis): SharedResize | undefined {
   const existing = sharedResizes.get(view);
@@ -21,9 +29,20 @@ function sharedResizeObserver(view: Window & typeof globalThis): SharedResize | 
   if (!Observer) return undefined;
   const callbacks = new WeakMap<Element, Set<() => void>>();
   const observer = new Observer((entries) => {
+    if (entries.length === 1) {
+      const listeners = callbacks.get(entries[0]!.target);
+      if (!listeners || listeners.size === 0) return;
+      if (listeners.size === 1) {
+        listeners.values().next().value!();
+        return;
+      }
+      const snap = Array.from(listeners);
+      for (let i = 0; i < snap.length; i += 1) if (listeners.has(snap[i]!)) snap[i]!();
+      return;
+    }
     const fired = new Set<() => void>();
-    for (const entry of entries) {
-      const listeners = callbacks.get(entry.target);
+    for (let i = 0; i < entries.length; i += 1) {
+      const listeners = callbacks.get(entries[i]!.target);
       if (!listeners) continue;
       for (const fn of listeners) fired.add(fn);
     }
@@ -178,7 +197,8 @@ export function watchOutputViewport(node: HTMLElement, onOverflow: (overflow: bo
   const observer =
     view &&
     new view.MutationObserver((records) => {
-      for (const record of records) {
+      for (let i = 0; i < records.length; i += 1) {
+        const record = records[i]!;
         if (record.type === "attributes" && record.attributeName === "data-wrap") {
           cutCapHeight = undefined;
           break;
@@ -186,13 +206,7 @@ export function watchOutputViewport(node: HTMLElement, onOverflow: (overflow: bo
       }
       schedule();
     });
-  observer?.observe(node, {
-    childList: true,
-    characterData: true,
-    subtree: true,
-    attributes: true,
-    attributeFilter: ["data-preview", "data-wrap"],
-  });
+  observer?.observe(node, OUTPUT_OBSERVE_OPTS);
 
   const unobserveResize: (() => void)[] = [];
   const shared = view ? sharedResizeObserver(view) : undefined;
@@ -225,7 +239,7 @@ export function watchOutputViewport(node: HTMLElement, onOverflow: (overflow: bo
       scheduleEdge();
     }
   }, doc);
-  node.addEventListener("scroll", scheduleEdge, { passive: true });
+  node.addEventListener("scroll", scheduleEdge, PASSIVE_SCROLL);
   if (isPageHidden(doc)) pendingMeasure = true;
   else measure();
   return () => {
@@ -234,7 +248,7 @@ export function watchOutputViewport(node: HTMLElement, onOverflow: (overflow: bo
     if (frame !== undefined) view?.cancelAnimationFrame(frame);
     if (edgeFrame !== undefined) view?.cancelAnimationFrame(edgeFrame);
     observer?.disconnect();
-    for (const stop of unobserveResize) stop();
+    for (let i = 0; i < unobserveResize.length; i += 1) unobserveResize[i]!();
     node.removeEventListener("scroll", scheduleEdge);
   };
 }

@@ -49,14 +49,16 @@ const cleanFilePath = (path: string) =>
 
 /** All nested directories that currently have a `<dir>/.env` file stored in `files`. */
 export function nestedEnvDirectoriesFromFiles(files: readonly EnvironmentFile[] | undefined): string[] {
+  if (!files || files.length === 0) return [];
   const dirs = new Set<string>();
-  for (const file of files ?? []) {
-    const normalized = cleanFilePath(file.path);
+  for (let i = 0; i < files.length; i += 1) {
+    const normalized = cleanFilePath(files[i]!.path);
     if (!normalized.endsWith("/.env")) continue;
     const dir = normalizeDirectory(normalized.slice(0, -5));
     if (dir) dirs.add(dir);
   }
-  const out = [...dirs];
+  if (dirs.size === 0) return [];
+  const out = Array.from(dirs);
   if (out.length > 1) out.sort();
   return out;
 }
@@ -66,9 +68,16 @@ export function readDirectoryEnvVars(
   files: readonly EnvironmentFile[] | undefined,
   directory: string,
 ): EnvironmentVariable[] {
-  if (directory === ROOT_DIRECTORY) return [];
+  if (directory === ROOT_DIRECTORY || !files || files.length === 0) return [];
   const target = directoryEnvFilePath(directory);
-  const file = (files ?? []).find((entry) => cleanFilePath(entry.path) === target);
+  let file: EnvironmentFile | undefined;
+  for (let i = 0; i < files.length; i += 1) {
+    const entry = files[i]!;
+    if (cleanFilePath(entry.path) === target) {
+      file = entry;
+      break;
+    }
+  }
   if (!file?.content) return [];
   return parseDotenv(file.content) ?? [];
 }
