@@ -511,15 +511,7 @@
    "cast_possible_truncation": 0
   },
   "cmux-browser-host": {
-   "unwrap_used": 0,
-   "expect_used": 1,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 139,
-   "string_slice": 14,
-   "panic_in_result_fn": 0,
+   "deny": "yes",
    "arithmetic_side_effects": 152,
    "cast_possible_truncation": 36
   },
@@ -2551,10 +2543,10 @@
    "cast_possible_truncation": 224
   },
   "cmux-tui-link-sync": {
-      "arithmetic_side_effects": 160,
-      "cast_possible_truncation": 2,
-      "deny": "yes"
-    },
+   "arithmetic_side_effects": 160,
+   "cast_possible_truncation": 2,
+   "deny": "yes"
+  },
   "cmux-tui-machine-agent-protocol": {
    "unwrap_used": 0,
    "expect_used": 0,
