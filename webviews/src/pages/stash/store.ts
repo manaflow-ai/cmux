@@ -40,6 +40,8 @@ export interface StashSnapshot {
   notice?: StashNotice;
 }
 
+const DEFAULT_NEW_KEY = () => crypto.randomUUID();
+
 export class StashStore {
   private snapshot: StashSnapshot;
   private loaded: StashGroup[] = [];
@@ -70,7 +72,7 @@ export class StashStore {
     private readonly client: PageClient | null,
     options: { importOpen?: boolean; newKey?: () => string } = {},
   ) {
-    this.newKey = options.newKey ?? (() => crypto.randomUUID());
+    this.newKey = options.newKey ?? DEFAULT_NEW_KEY;
     this.snapshot = {
       groups: [],
       query: "",
@@ -143,10 +145,10 @@ export class StashStore {
     const hadHidden = this.hidden.size > 0;
     this.hidden.clear();
     if (this.snapshot.busy || hadHidden) {
-      this.set({
-        ...(this.snapshot.busy ? { busy: false } : {}),
-        ...(hadHidden ? { groups: this.visible() } : {}),
-      });
+      const patch: Partial<StashSnapshot> = {};
+      if (this.snapshot.busy) patch.busy = false;
+      if (hadHidden) patch.groups = this.visible();
+      this.set(patch);
     }
   }
 
@@ -253,9 +255,13 @@ export class StashStore {
       }
       this.loaded = keepUnchanged(this.loaded, normalizedRecords);
       this.readRetry?.succeed();
-      const clearRead = this.noticeIsRead ? { notice: undefined } : {};
+      const clearRead = this.noticeIsRead;
       this.noticeIsRead = false;
-      this.set({ ...clearRead, groups: this.visible(), loading: false, connection: "connected" });
+      this.set(
+        clearRead
+          ? { notice: undefined, groups: this.visible(), loading: false, connection: "connected" }
+          : { groups: this.visible(), loading: false, connection: "connected" },
+      );
     } catch (error) {
       if (generation !== this.generation) return;
       this.fail(error);
@@ -333,10 +339,10 @@ export class StashStore {
     this.hidden.add(key);
     this.set({ groups: this.visible() });
     try {
-      const reply = await this.client.call<StashDeleted>(StashOps.delete, {
-        stash: group.id,
-        ...(member ? { members: [member.id] } : {}),
-      });
+      const reply = await this.client.call<StashDeleted>(
+        StashOps.delete,
+        member ? { stash: group.id, members: [member.id] } : { stash: group.id },
+      );
       if (lifetime !== this.lifetime) return;
       this.hidden.delete(key);
       if (reply?.deleted) await this.reload();
@@ -357,7 +363,7 @@ export class StashStore {
   private async run(op: (client: PageClient) => Promise<unknown>): Promise<void> {
     if (!this.client || this.snapshot.busy) return;
     const lifetime = this.lifetime;
-    this.set({ busy: true, ...(this.snapshot.notice?.kind === "error" ? { notice: undefined } : {}) });
+    this.set(this.snapshot.notice?.kind === "error" ? { busy: true, notice: undefined } : { busy: true });
     try {
       await op(this.client);
     } catch (error) {
@@ -376,6 +382,11 @@ export class StashStore {
 
   private set(patch: Partial<StashSnapshot>): void {
     this.snapshot = { ...this.snapshot, ...patch };
+    if (this.listeners.size === 0) return;
+    if (this.listeners.size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
     for (const listener of this.listeners) listener();
   }
 }

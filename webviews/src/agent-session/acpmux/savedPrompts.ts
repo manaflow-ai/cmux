@@ -34,6 +34,11 @@ let prompts: readonly SavedPrompt[] = [];
 let reading: Promise<void> | undefined;
 const listeners = new Set<() => void>();
 const emit = () => {
+  if (listeners.size === 0) return;
+  if (listeners.size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
   for (const listener of listeners) listener();
 };
 
@@ -43,7 +48,8 @@ export function promptsFrom(value: unknown): SavedPrompt[] {
     value && typeof value === "object" && "prompts" in value ? (value as { prompts: unknown }).prompts : value;
   if (!Array.isArray(list)) return [];
   const rows: SavedPrompt[] = [];
-  for (const entry of list) {
+  for (let i = 0; i < list.length; i += 1) {
+    const entry = list[i];
     if (!entry || typeof entry !== "object") continue;
     const { name, text, source, updatedAt } = entry as Record<string, unknown>;
     if (typeof name !== "string" || !name.trim() || typeof text !== "string" || !text.trim()) continue;
@@ -144,7 +150,12 @@ export async function deletePrompt(name: string): Promise<void> {
     changes += 1;
   }
   if (via !== transport) return;
-  prompts = prompts.filter((prompt) => !sameName(prompt.name, name));
+  const next: SavedPrompt[] = [];
+  for (let i = 0; i < prompts.length; i += 1) {
+    const prompt = prompts[i]!;
+    if (!sameName(prompt.name, name)) next.push(prompt);
+  }
+  prompts = next;
   emit();
 }
 
@@ -170,7 +181,8 @@ const subscribe = (listener: () => void) => {
 const snapshot = () => prompts;
 const emptyPrompts: readonly SavedPrompt[] = [];
 const emptySnapshot = () => emptyPrompts;
-const noSubscription = () => () => {};
+const NOOP = () => {};
+const noSubscription = () => NOOP;
 /// The list as the page holds it now (outside render).
 export const savedPromptsNow = (): readonly SavedPrompt[] => prompts;
 export function useSavedPrompts(menuOpen: boolean): readonly SavedPrompt[] {
@@ -196,7 +208,8 @@ export function promptSlug(name: string): string {
 export function savedPromptCommands(list: readonly SavedPrompt[]): SlashCommand[] {
   const seen = new Set<string>();
   const commands: SlashCommand[] = [];
-  for (const prompt of list) {
+  for (let i = 0; i < list.length; i += 1) {
+    const prompt = list[i]!;
     const name = promptSlug(prompt.name);
     if (!name || seen.has(name)) continue;
     seen.add(name);

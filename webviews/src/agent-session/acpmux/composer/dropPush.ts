@@ -303,7 +303,8 @@ async function put(
     if (cancelled(index)) return { path: "" };
     const code = (error as { code?: string } | null)?.code ?? "";
     if (NOT_TAKEN.has(code)) return "bridge";
-    return { error: error instanceof Error ? error.message : String(error), ...(code === "io" ? { final: true } : {}) };
+    const message = error instanceof Error ? error.message : String(error);
+    return code === "io" ? { error: message, final: true } : { error: message };
   } finally {
     stop?.();
   }
@@ -312,65 +313,74 @@ async function put(
 /// The chat's upload of `files` (a chat on another machine): each file of the person's drop whose
 /// path the host pushed goes from that path (`put`); the rest, and any the host cannot put, through
 /// `bridge` (cloudUploads.ts `uploadToMachine`), as before.
+const NOOP = () => {};
+const RETURN_FALSE = () => false;
+
 export async function uploadDropped(
   files: File[],
   call: Call,
   bridge: Upload,
-  cancelled: UploadCancelled = () => false,
+  cancelled: UploadCancelled = RETURN_FALSE,
   progress?: UploadProgressReport,
 ): Promise<UploadResult> {
-  const tokens: (string | undefined)[] = files.map((file) => takeRemote(file.name)?.token);
+  const tokens: (string | undefined)[] = [];
+  for (let i = 0; i < files.length; i += 1) tokens.push(takeRemote(files[i]!.name)?.token);
   // A file of the drop the page just took whose push has not come yet (Chromium): wait for it.
   const recent =
     lastDrop && performance.now() - lastDrop.at <= LIFETIME_MS && lastPushAt < lastDrop.at ? lastDrop.names : undefined;
-  const late = () => files.some((file, at) => !tokens[at] && recent?.has(file.name.normalize("NFC")));
+  const late = () =>
+    recent !== undefined && files.some((file, at) => !tokens[at] && recent.has(file.name.normalize("NFC")));
   if (late()) {
     const until = performance.now() + PUSH_WAIT_MS;
     while (late() && performance.now() < until) {
       await nextPush(until - performance.now());
-      files.forEach((file, at) => {
-        if (!tokens[at] && recent?.has(file.name.normalize("NFC"))) tokens[at] = takeRemote(file.name)?.token;
-      });
+      for (let at = 0; at < files.length; at += 1) {
+        if (!tokens[at] && recent?.has(files[at]!.name.normalize("NFC")))
+          tokens[at] = takeRemote(files[at]!.name)?.token;
+      }
     }
   }
-  if (tokens.every((token) => !token)) return bridge(files, cancelled, progress);
+  if (!tokens.some(Boolean)) return bridge(files, cancelled, progress);
   const through = async (indices: number[]): Promise<UploadResult> => {
     if (!indices.length) return { paths: [] };
     const subset = Object.assign((at: number) => cancelled(indices[at]!), {
-      subscribe: (at: number, changed: () => void) => cancelled.subscribe?.(indices[at]!, changed) ?? (() => {}),
+      subscribe: (at: number, changed: () => void) => cancelled.subscribe?.(indices[at]!, changed) ?? NOOP,
     });
-    return bridge(
-      indices.map((index) => files[index]!),
-      subset,
-      progress ? (at, done) => progress(indices[at]!, done) : undefined,
-    );
+    const batch: File[] = [];
+    for (let i = 0; i < indices.length; i += 1) batch.push(files[indices[i]!]!);
+    return bridge(batch, subset, progress ? (at, done) => progress(indices[at]!, done) : undefined);
   };
-  const paths: string[] = Array.from({ length: files.length }, () => "");
+  const paths: string[] = [];
+  for (let i = 0; i < files.length; i += 1) paths.push("");
   let failure: { error: string; final?: boolean } | undefined;
   const take = (indices: number[], sent: UploadResult) => {
-    if (sent && "paths" in sent) indices.forEach((index, at) => (paths[index] = sent.paths[at] ?? ""));
-    if (sent && "error" in sent) failure ??= { error: sent.error, ...(sent.final ? { final: true } : {}) };
+    if (sent && "paths" in sent) {
+      for (let at = 0; at < indices.length; at += 1) paths[indices[at]!] = sent.paths[at] ?? "";
+    }
+    if (sent && "error" in sent && failure === undefined) {
+      failure = sent.final ? { error: sent.error, final: true } : { error: sent.error };
+    }
   };
   const unknown: number[] = [];
+  const putPromises: (Promise<Put> | undefined)[] = [];
   for (let index = 0; index < files.length; index += 1) {
-    if (!tokens[index]) unknown.push(index);
+    const token = tokens[index];
+    if (token) putPromises.push(put(call, files[index]!, token, index, cancelled, progress));
+    else {
+      unknown.push(index);
+      putPromises.push(undefined);
+    }
   }
-  const [puts, rest] = await Promise.all([
-    Promise.all(
-      files.map((file, index) =>
-        tokens[index] ? put(call, file, tokens[index]!, index, cancelled, progress) : undefined,
-      ),
-    ),
-    through(unknown),
-  ]);
+  const [puts, rest] = await Promise.all([Promise.all(putPromises), through(unknown)]);
   take(unknown, rest);
   const again: number[] = [];
-  puts.forEach((made, index) => {
-    if (made === undefined) return;
+  for (let index = 0; index < puts.length; index += 1) {
+    const made = puts[index];
+    if (made === undefined) continue;
     if (made === "bridge") again.push(index);
     else if ("path" in made) paths[index] = made.path;
-    else failure ??= made;
-  });
+    else if (failure === undefined) failure = made;
+  }
   if (again.length) take(again, await through(again));
   return failure ? { paths, ...failure } : { paths };
 }

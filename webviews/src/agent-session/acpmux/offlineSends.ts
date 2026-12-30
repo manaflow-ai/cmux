@@ -71,6 +71,11 @@ export class OfflineSends {
 
   private changed(): void {
     this.version += 1;
+    if (this.listeners.size === 0) return;
+    if (this.listeners.size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
     for (const listener of this.listeners) listener();
   }
 
@@ -126,8 +131,8 @@ export class OfflineSends {
       });
     }
     if (adopted.length === 0) return;
-    const combined = this.items.length > 0 ? [...this.items, ...adopted] : adopted;
-    combined.sort((a, b) => a.at - b.at);
+    const combined = this.items.length > 0 ? this.items.concat(adopted) : adopted;
+    if (combined.length > 1) combined.sort((a, b) => a.at - b.at);
     this.items = combined;
     this.changed();
   }
@@ -252,7 +257,7 @@ export function withOfflineSends(raw: AcpmuxSnapshot, sends: readonly OfflineSen
     if (drawn && (drawn.has(`local-${send.id}`) || drawn.has(send.id))) continue;
     rows.push(offlineRow(send));
   }
-  return rows.length ? { ...raw, rows: [...raw.rows, ...rows] } : raw;
+  return rows.length ? { ...raw, rows: raw.rows.concat(rows) } : raw;
 }
 
 /// A send that failed because the link went (the socket closed or was not open, or the host lost

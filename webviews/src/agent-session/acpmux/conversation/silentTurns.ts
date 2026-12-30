@@ -49,23 +49,22 @@ const NONE: readonly SilentTurn[] = [];
 const EFFECT_COMMAND =
   /\b(?:gh\s+pr\s+(?:create|merge|close|edit|comment|review|ready)|glaeda-gh\s+(?:land|merge)|git\s+push|wt\s+push|slack-post|acpmux\s+(?:send|task\s+done|deliver|inbox\s+send)|cmux\s+agent\s+message)\b/;
 const EDIT_KINDS = new Set(["edit", "fileChange", "delete", "move"]);
+const EFFECT_GROUP_TYPES = new Set(["send", "sendGroup", "message", "subsession", "subsessionGroup"]);
 
 /// Whether `items` did something past the turn (see the file's head).
 function hasEffects(items: readonly AcpmuxActivity[]): boolean {
-  for (const item of items) {
-    const tool = item.tool;
+  if (items.length === 0) return false;
+  for (let i = 0; i < items.length; i += 1) {
+    const tool = items[i]!.tool;
     if (!tool) continue;
     if (tool.kind && EDIT_KINDS.has(tool.kind)) return true;
-    if (EFFECT_COMMAND.test(tool.command ?? "") || EFFECT_COMMAND.test(tool.title)) return true;
+    if ((tool.command && EFFECT_COMMAND.test(tool.command)) || EFFECT_COMMAND.test(tool.title)) return true;
   }
-  return toolGroups(items).some(
-    (group) =>
-      group.type === "send" ||
-      group.type === "sendGroup" ||
-      group.type === "message" ||
-      group.type === "subsession" ||
-      group.type === "subsessionGroup",
-  );
+  const groups = toolGroups(items);
+  for (let i = 0; i < groups.length; i += 1) {
+    if (EFFECT_GROUP_TYPES.has(groups[i]!.type)) return true;
+  }
+  return false;
 }
 
 /// A prompt that is not the person's and is no fire: its turn may be silent.
@@ -129,10 +128,17 @@ type Work = { items: AcpmuxActivity[]; reply: string; endedAt: number };
 /// once, never per token.
 const readings = new WeakMap<AcpmuxRow, { own: readonly AcpmuxRow[]; quiet: boolean; work: Work | undefined }>();
 
+function sameRows(a: readonly AcpmuxRow[], b: readonly AcpmuxRow[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 function readTurn(opener: AcpmuxRow, own: readonly AcpmuxRow[], quiet: boolean): Work | undefined {
   const kept = readings.get(opener);
-  if (kept && kept.quiet === quiet && kept.own.length === own.length && kept.own.every((row, at) => row === own[at]))
-    return kept.work;
+  if (kept && kept.quiet === quiet && sameRows(kept.own, own)) return kept.work;
   const work = readWork(own, quiet);
   readings.set(opener, { own, quiet, work });
   return work;

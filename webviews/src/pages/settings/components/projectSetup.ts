@@ -15,10 +15,15 @@ const SIGNED_IN = new Set(["cmux.signOut", "cmux.switchAccount"]);
  * buttons are the actions the host offers. Undefined when the row is not read yet, or offers neither.
  */
 export function cmuxSignedIn(cmux: AccountsCmux | null | undefined): boolean | undefined {
-  const ids = cmux?.buttons.map((button) => button.id) ?? [];
-  if (ids.some((id) => SIGNED_OUT.has(id))) return false;
-  if (ids.some((id) => SIGNED_IN.has(id))) return true;
-  return undefined;
+  const buttons = cmux?.buttons;
+  if (!buttons || buttons.length === 0) return undefined;
+  let signedIn = false;
+  for (let i = 0; i < buttons.length; i += 1) {
+    const id = buttons[i]!.id;
+    if (SIGNED_OUT.has(id)) return false;
+    if (SIGNED_IN.has(id)) signedIn = true;
+  }
+  return signedIn ? true : undefined;
 }
 
 /**
@@ -54,5 +59,11 @@ export function selectedEnvironment(
   environments: readonly CloudEnvironment[],
   picked: string | null,
 ): CloudEnvironment | undefined {
-  return environments.find((row) => row.id === picked) ?? environments.find((row) => row.is_default) ?? environments[0];
+  let fallback: CloudEnvironment | undefined;
+  for (let i = 0; i < environments.length; i += 1) {
+    const row = environments[i]!;
+    if (row.id === picked) return row;
+    if (fallback === undefined && row.is_default) fallback = row;
+  }
+  return fallback ?? environments[0];
 }

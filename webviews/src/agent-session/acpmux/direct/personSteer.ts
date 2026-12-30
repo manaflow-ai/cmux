@@ -25,11 +25,23 @@ export function isPersonSteerEvent(
   if (provenance !== undefined && provenance !== null) return false;
   const text = String(msg.text ?? "");
   const trimmedStart = text.trimStart();
-  if (HARNESS_QUEUED.some((prefix) => trimmedStart.startsWith(prefix))) return false;
-  if (options?.raw) {
-    const hasAttachment =
-      promptImages(msg.images).length > 0 || recordedPromptParts(msg)?.some((part) => part.kind !== "text") === true;
-    if (!text.trim() && !hasAttachment) return false;
+  for (let i = 0; i < HARNESS_QUEUED.length; i += 1) {
+    if (trimmedStart.startsWith(HARNESS_QUEUED[i]!)) return false;
+  }
+  if (options?.raw && !text.trim()) {
+    let hasAttachment = promptImages(msg.images).length > 0;
+    if (!hasAttachment) {
+      const parts = recordedPromptParts(msg);
+      if (parts) {
+        for (let i = 0; i < parts.length; i += 1) {
+          if (parts[i]!.kind !== "text") {
+            hasAttachment = true;
+            break;
+          }
+        }
+      }
+    }
+    if (!hasAttachment) return false;
   }
   const incoming = incomingPrompt(text, msg, options?.context);
   return incoming === undefined || incoming.kind === "prompt";

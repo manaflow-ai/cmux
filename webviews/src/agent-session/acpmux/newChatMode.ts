@@ -127,9 +127,10 @@ function createPageStore() {
         notify();
       };
       eventListeners.add(onEvent);
-      eventListenersSnapshot = null;
+      if (eventListenersSnapshot !== null) eventListenersSnapshot = null;
       let caughtUp = state;
-      for (const entry of pageEvents) {
+      for (let i = 0; i < pageEvents.length; i += 1) {
+        const entry = pageEvents[i]!;
         if (entry.version > caughtUp.version) caughtUp = applyEvent(caughtUp, entry.event, entry.version);
       }
       if (!subscribed) {
@@ -156,21 +157,19 @@ function emit(event: ModeEvent): void {
     pageEvents.push({ version: pageVersion, event });
     if (pageEvents.length > MAX_PAGE_EVENTS) pageEvents.splice(0, pageEvents.length - MAX_PAGE_EVENTS);
   }
-  if (eventListeners.size > 0) {
-    if (eventListenersSnapshot === null) {
-      const snap: ((event: ModeEvent, version: number) => void)[] = [];
-      for (const listener of eventListeners) snap.push(listener);
-      eventListenersSnapshot = snap;
-    }
+  if (eventListeners.size === 1) {
+    const only = eventListeners.values().next().value;
+    if (only) only(event, pageVersion);
+  } else if (eventListeners.size > 1) {
+    if (eventListenersSnapshot === null) eventListenersSnapshot = Array.from(eventListeners);
     const snap = eventListenersSnapshot;
     for (let i = 0; i < snap.length; i += 1) snap[i]!(event, pageVersion);
   }
-  if (listeners.size > 0) {
-    if (listenersSnapshot === null) {
-      const snap: (() => void)[] = [];
-      for (const listener of listeners) snap.push(listener);
-      listenersSnapshot = snap;
-    }
+  if (listeners.size === 1) {
+    const only = listeners.values().next().value;
+    if (only) only();
+  } else if (listeners.size > 1) {
+    if (listenersSnapshot === null) listenersSnapshot = Array.from(listeners);
     const snap = listenersSnapshot;
     for (let i = 0; i < snap.length; i += 1) snap[i]!();
   }
@@ -286,7 +285,7 @@ export function resetNewChatModesForTests(): void {
 /// events are ignored so an already-open composer never changes its mode mid-compose.
 export function subscribeNewChatModes(listener: () => void): () => void {
   listeners.add(listener);
-  listenersSnapshot = null;
+  if (listenersSnapshot !== null) listenersSnapshot = null;
   return () => {
     if (listeners.delete(listener)) listenersSnapshot = null;
   };

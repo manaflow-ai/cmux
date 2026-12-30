@@ -34,6 +34,7 @@ export interface SharedResizeObserverHandle {
 }
 
 const hubs = new WeakMap<typeof ResizeObserver, ResizeHub>();
+const NOOP = () => {};
 
 function resolveResizeObserverCtor(element?: Element | null): typeof ResizeObserver | undefined {
   const view = element?.ownerDocument?.defaultView;
@@ -93,7 +94,7 @@ function getHub(ctor: typeof ResizeObserver): ResizeHub {
         seenSingle.add(rec.fn);
         singleCalls!.push({ set, rec, entry });
       } else {
-        batchEntries ??= new Map();
+        if (batchEntries === undefined) batchEntries = new Map();
         let list = batchEntries.get(rec.fn);
         if (!list) {
           list = [];
@@ -170,7 +171,7 @@ function getHub(ctor: typeof ResizeObserver): ResizeHub {
         try {
           const write = rec.fn(entry);
           if (typeof write === "function") {
-            writes ??= [];
+            if (writes === undefined) writes = [];
             writes.push([rec.fn, write]);
           }
         } catch (error) {
@@ -184,7 +185,7 @@ function getHub(ctor: typeof ResizeObserver): ResizeHub {
       try {
         const write = firstSingleRec.fn(firstSingleEntry);
         if (typeof write === "function") {
-          writes ??= [];
+          if (writes === undefined) writes = [];
           writes.push([firstSingleRec.fn, write]);
         }
       } catch (error) {
@@ -201,7 +202,7 @@ function getHub(ctor: typeof ResizeObserver): ResizeHub {
         try {
           const write = fn(matched);
           if (typeof write === "function") {
-            writes ??= [];
+            if (writes === undefined) writes = [];
             writes.push([fn, write]);
           }
         } catch (error) {
@@ -237,7 +238,7 @@ function getHub(ctor: typeof ResizeObserver): ResizeHub {
 
 function subscribe(element: Element, rec: ListenerRecord): () => void {
   const ctor = resolveResizeObserverCtor(element);
-  if (!ctor) return () => {};
+  if (!ctor) return NOOP;
   const hub = getHub(ctor);
   let set = hub.byTarget.get(element);
   const needsObserve = set === undefined || set.size === 0;
@@ -315,15 +316,20 @@ export function observeElementsResize(
   elements: Iterable<Element | null | undefined>,
   listener: ElementResizeListener,
 ): () => void {
-  const unique = new Set<Element>();
+  let first: Element | undefined;
+  let unique: Set<Element> | undefined;
   for (const element of elements) {
-    if (element) unique.add(element);
+    if (!element) continue;
+    if (first === undefined) first = element;
+    else if (element !== first) {
+      if (unique === undefined) unique = new Set([first, element]);
+      else unique.add(element);
+    }
   }
-  if (unique.size === 0) return () => {};
+  if (first === undefined) return NOOP;
+  if (unique === undefined) return observeElementResize(first, listener);
   const stops: Array<() => void> = [];
-  for (const element of unique) {
-    stops.push(observeElementResize(element, listener));
-  }
+  for (const element of unique) stops.push(observeElementResize(element, listener));
   return () => {
     for (let i = 0; i < stops.length; i += 1) stops[i]!();
   };

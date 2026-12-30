@@ -30,16 +30,14 @@ export function MarkdownAnnotations({ host, strings }: { host: MarkdownAnnotatio
       const path = host.path();
       if (!path) return undefined;
       const lines = host.lines();
+      const where: FileAnnotation["where"] = { kind: "file", path };
+      if (lines?.startLine) where.startLine = lines.startLine;
+      if (lines?.endLine) where.endLine = lines.endLine;
       return {
         id: newViewerAnnotationId(),
         text: candidate.text,
         source: { messageId: `file:${path}`, startOffset: candidate.startOffset, endOffset: candidate.endOffset },
-        where: {
-          kind: "file",
-          path,
-          ...(lines?.startLine ? { startLine: lines.startLine } : {}),
-          ...(lines?.endLine ? { endLine: lines.endLine } : {}),
-        },
+        where,
       };
     },
   );

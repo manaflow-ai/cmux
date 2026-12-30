@@ -30,11 +30,11 @@ export function pendingSpeed(snapshot: AcpmuxSnapshot, advertised?: Pick<AcpmuxC
       const tier = rawTiers[i]!;
       if (typeof tier === "string") {
         if (tier === "default") continue;
-        options ??= [{ value: "default" }];
+        if (options === undefined) options = [{ value: "default" }];
         options.push({ value: tier, name: tier });
       } else {
         if (tier.id === "default") continue;
-        options ??= [{ value: "default" }];
+        if (options === undefined) options = [{ value: "default" }];
         options.push({ value: tier.id, name: tier.name, description: tier.description });
       }
     }

@@ -27,16 +27,26 @@ type Post = (method: string, params: Record<string, unknown>) => Promise<unknown
 /// The folder's names; a malformed answer reads as no files.
 export async function readFolderEnv(post: Post, cwd: string): Promise<FolderEnvAnswer> {
   const answer = (await post(FOLDER_ENV_METHOD, { cwd })) as Partial<FolderEnvAnswer> | null | undefined;
-  const files = Array.isArray(answer?.files) ? answer.files.filter((f): f is string => typeof f === "string") : [];
+  const files: string[] = [];
+  if (Array.isArray(answer?.files)) {
+    for (let i = 0; i < answer.files.length; i += 1) {
+      const file = answer.files[i];
+      if (typeof file === "string") files.push(file);
+    }
+  }
   const variables: FolderEnvVariable[] = [];
   if (Array.isArray(answer?.variables)) {
     for (let i = 0; i < answer.variables.length; i += 1) {
       const v = answer.variables[i] as FolderEnvVariable | null | undefined;
       if (!v || typeof v.name !== "string" || typeof v.file !== "string" || typeof v.secret !== "boolean") continue;
-      variables.push({
-        ...v,
-        hosts: Array.isArray(v.hosts) ? v.hosts.filter((h): h is string => typeof h === "string") : [],
-      });
+      const hosts: string[] = [];
+      if (Array.isArray(v.hosts)) {
+        for (let h = 0; h < v.hosts.length; h += 1) {
+          const host = v.hosts[h];
+          if (typeof host === "string") hosts.push(host);
+        }
+      }
+      variables.push({ ...v, hosts });
     }
   }
   return { files, variables };
@@ -59,7 +69,12 @@ export function isFolderSecret(variable: Pick<FolderEnvVariable, "name" | "secre
 
 /// Whether `name` is picked from the folder.
 export function folderPicked(vars: readonly CloudEnvVar[] | undefined, name: string): boolean {
-  return !!vars?.some((v) => v.scope === "folder" && v.name === name);
+  if (!vars) return false;
+  for (let i = 0; i < vars.length; i += 1) {
+    const v = vars[i]!;
+    if (v.scope === "folder" && v.name === name) return true;
+  }
+  return false;
 }
 
 /// `vars` with the folder's `variable` picked or not. A secret-shaped one is picked only with a host the vault sends
@@ -138,13 +153,23 @@ export function dependencyEnvironments(
   environments: readonly CloudEnvironment[],
   own: string | undefined,
 ): CloudEnvironment[] {
-  return environments.filter((environment) => environment.id !== own && environment.env_vars.length > 0);
+  const out: CloudEnvironment[] = [];
+  for (let i = 0; i < environments.length; i += 1) {
+    const environment = environments[i]!;
+    if (environment.id !== own && environment.env_vars.length > 0) out.push(environment);
+  }
+  return out;
 }
 
 /// Whether environment `id`'s variables are attached.
 export function dependencyPicked(vars: readonly CloudEnvVar[] | undefined, id: string): boolean {
+  if (!vars || vars.length === 0) return false;
   const ref = dependencyRef(id);
-  return !!vars?.some((v) => v.scope === "dependency" && v.secretRef === ref);
+  for (let i = 0; i < vars.length; i += 1) {
+    const v = vars[i]!;
+    if (v.scope === "dependency" && v.secretRef === ref) return true;
+  }
+  return false;
 }
 
 /// `vars` with `environment`'s plain variables attached or not. Another attached environment that sets the

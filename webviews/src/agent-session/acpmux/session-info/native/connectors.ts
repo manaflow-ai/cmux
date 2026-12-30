@@ -69,7 +69,7 @@ export function connectorsSection(
       });
     } else if (status === "pending") {
       if (pendingShown) {
-        pendingLabel ??= t("rail.connectorPending");
+        if (pendingLabel === undefined) pendingLabel = t("rail.connectorPending");
         serverRows.push({
           id: server.name,
           symbol: CONNECTORS_SYMBOL,
@@ -86,7 +86,7 @@ export function connectorsSection(
         });
       }
     } else if (status === "failed") {
-      needsReconnectLabel ??= t("sessionInfo.connectors.needsReconnect");
+      if (needsReconnectLabel === undefined) needsReconnectLabel = t("sessionInfo.connectors.needsReconnect");
       serverRows.push({
         id: server.name,
         symbol: CONNECTORS_SYMBOL,
@@ -95,7 +95,7 @@ export function connectorsSection(
         trailing: needsReconnectLabel,
       });
     } else {
-      connectedLabel ??= t("composer.envConnected");
+      if (connectedLabel === undefined) connectedLabel = t("composer.envConnected");
       serverRows.push({
         id: server.name,
         symbol: CONNECTORS_SYMBOL,
