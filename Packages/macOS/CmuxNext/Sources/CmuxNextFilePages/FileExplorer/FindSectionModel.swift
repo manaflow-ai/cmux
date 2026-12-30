@@ -106,10 +106,10 @@ public final class FindSectionModel {
         switch outcome {
         case nil:
             results = []
-            state = .failed(FindInDirectoryStrings.ripgrepMissing)
+            state = .failed(FindInDirectoryStrings().ripgrepMissing)
         case .failed(let status)?:
             results = []
-            state = .failed(FindInDirectoryStrings.ripgrepExited(status))
+            state = .failed(FindInDirectoryStrings().ripgrepExited(status))
         case .matches(let matches, let limited)?:
             results = matches
             state = .done(limited: limited)

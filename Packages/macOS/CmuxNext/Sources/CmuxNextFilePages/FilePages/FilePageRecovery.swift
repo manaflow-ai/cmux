@@ -4,9 +4,9 @@ public import Foundation
 
 /// Recovered drafts that belong to the file pages: local files only (a draft never writes a remote
 /// file into a local one).
-public nonisolated struct FilePageRecovery {
+public nonisolated struct FilePageRecovery: Sendable {
     public nonisolated init() {}
-    public static func document(of draft: RecoveryDraft) -> URL? {
+    public func document(of draft: RecoveryDraft) -> URL? {
         guard let parts = QuitParticipantID.parse(draft.id), parts.host == QuitParticipantID.localHost,
               draft.host == QuitParticipantID.localHost, draft.filePath == parts.path else { return nil }
         return URL(fileURLWithPath: parts.path)
@@ -27,7 +27,7 @@ public nonisolated struct FilePageRecovery {
         }
     }
 
-    @concurrent public static func restore(_ draft: RecoveryDraft) async -> Restore? {
+    @concurrent public func restore(_ draft: RecoveryDraft) async -> Restore? {
         guard let url = document(of: draft) else { return nil }
         let current = (try? Data(contentsOf: url)).map(FileDocument().hash) // concurrency-allow: @concurrent, off the main actor
         let conflict = current == nil || draft.base?.contentHash == nil || current != draft.base?.contentHash

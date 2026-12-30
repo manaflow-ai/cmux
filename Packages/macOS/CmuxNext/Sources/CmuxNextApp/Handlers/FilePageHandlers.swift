@@ -32,7 +32,7 @@ enum FilePageHandlers {
         services.recoveryDrafts.restoreHandler = { [weak services] draft in
             // task-owner: one restore per launch notice Open; it ends when the tab opens
             Task { @MainActor in
-                guard let restore = await FilePageRecovery.restore(draft), let services,
+                guard let restore = await FilePageRecovery().restore(draft), let services,
                       let pane = services.windows.active?.focusedPane else { return }
                 let pages = FilePageOpener.kind(for: restore.url) == .markdown
                     ? services.viewers.markdownPages : services.viewers.editorPages
@@ -40,7 +40,7 @@ enum FilePageHandlers {
                 // The file changed after the draft: say so; the draft stays unsaved changes.
                 if restore.conflict, let window = services.windowController(showing: pane)?.window ?? pane.view.window {
                     _ = CmuxToastCenter.shared.show(CmuxToast(id: "file-recovery-conflict:\(restore.url.path)", kind: "file-recovery-conflict",
-                                                              message: FilePageStrings.restoreConflict(restore.url.lastPathComponent),
+                                                              message: FilePageStrings().restoreConflict(restore.url.lastPathComponent),
                                                               duration: .seconds(12)), in: window)
                 }
             }
@@ -78,12 +78,12 @@ enum FilePageHandlers {
             let look = services.viewers.editorPages.look
             let writer = SettingWriter(invocation.origin)
             registry.track(Task { @MainActor in
-                guard let from = look.importedFrom else { return ActionWorkFailure(FilePageStrings.noEditorSettings) }
+                guard let from = look.importedFrom else { return ActionWorkFailure(FilePageStrings().noEditorSettings) }
                 do {
                     let written = try await settings.copyEditorSettings(look.importedSection, by: writer)
                     if let window = services.windows.active?.window {
                         _ = CmuxToastCenter.shared.show(CmuxToast(id: "editor-settings-copied",
-                                                                  message: FilePageStrings.editorSettingsCopied(written, from: from)), in: window)
+                                                                  message: FilePageStrings().editorSettingsCopied(written, from: from)), in: window)
                     }
                     return nil
                 } catch {
@@ -109,7 +109,7 @@ enum FilePageHandlers {
         guard let id = context.scope(invocation).tab?.id.rawValue, case let key = providerKey(id, context.services),
               LocalPageTab.page(of: key) == kind.page,
               let page = service(kind, context.services).pageView(key) else {
-            throw ActionFailure(message: FilePageStrings.noFilePage)
+            throw ActionFailure(message: FilePageStrings().noFilePage)
         }
         return page
     }

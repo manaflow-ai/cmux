@@ -18,6 +18,6 @@ extension FilePageService {
     }
 
     static var resetColumnWidthsTitle: String {
-        FilePageStrings.resetColumnWidths
+        FilePageStrings().resetColumnWidths
     }
 }

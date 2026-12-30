@@ -66,7 +66,7 @@ struct DocumentTabTitleTests {
         try Self.write("Some notes without a heading.\n", to: file)
         let fixture = try Self.restored([(.markdown, file.path)])
         let title = try #require(fixture.title(0))
-        #expect(title != FilePageStrings.markdownTitle)
+        #expect(title != FilePageStrings().markdownTitle)
         #expect(title == "my-chief-vs-default.md")
         #expect(TabTitleResolver(services: fixture.services).title(fixture.tabs[0]) == title)
     }

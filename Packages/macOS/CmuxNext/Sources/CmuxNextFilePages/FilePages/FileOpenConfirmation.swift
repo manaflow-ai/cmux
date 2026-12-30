@@ -22,8 +22,8 @@ public final class FileOpenConfirmation {
         usedGesture = gestureEvent
         isShowing = true
         defer { isShowing = false }
-        let confirmation = PageConfirmation(kind: .custom, name: FilePageStrings.openOutsideTitle(url.path),
-                                            detail: FilePageStrings.openOutsideDetail)
+        let confirmation = PageConfirmation(kind: .custom, name: FilePageStrings().openOutsideTitle(url.path),
+                                            detail: FilePageStrings().openOutsideDetail)
         return await presenter.confirm(confirmation, anchor: anchor)
     }
 }

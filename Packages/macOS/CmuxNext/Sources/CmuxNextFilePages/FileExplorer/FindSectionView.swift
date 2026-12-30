@@ -117,7 +117,7 @@ public final class FindSectionView: NSView, RightSidebarRefreshing, NSTableViewD
         case .idle: status.stringValue = root
         case .searching: status.stringValue = FileExplorerStrings.searching(root)
         case .done(let limited):
-            status.stringValue = limited ? FindInDirectoryStrings.limited(RipgrepSearch.limit) : FileExplorerStrings.matchCount(results.count)
+            status.stringValue = limited ? FindInDirectoryStrings().limited(RipgrepSearch.limit) : FileExplorerStrings.matchCount(results.count)
         case .failed(let reason): status.stringValue = reason
         }
     }

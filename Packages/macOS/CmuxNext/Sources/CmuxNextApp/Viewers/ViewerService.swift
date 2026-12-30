@@ -58,11 +58,11 @@ final class ViewerService {
     /// `file` as a tab of `model`, a pane no window shows (``FilePageService/open(_:parkedIn:of:window:userChose:)``):
     /// Markdown in its page, any other text in the code editor. Returns why it did not open.
     func openFile(_ file: URL, parkedIn model: PaneModel, userChose: Bool, asText: Bool) -> String? {
-        guard let url = AgentPaneFileOpen.resolve(file.path) else { return FilePageStrings.notAFile }
+        guard let url = AgentPaneFileOpen.resolve(file.path) else { return FilePageStrings().notAFile }
         let route = FilePageOpener.route(for: url, userChose: userChose, asText: asText)
         guard route != .preview, let window = owner.windows.active ?? owner.windows.controllersActingFirst.first,
               (route == .markdown ? markdownPages : editorPages).open(url, parkedIn: model, of: owner.daemon(for: model), window: window, userChose: userChose)
-        else { return FilePageStrings.noPane }
+        else { return FilePageStrings().noPane }
         return nil
     }
 
@@ -70,7 +70,7 @@ final class ViewerService {
     /// the remote path is never resolved or opened on this Mac.
     func openFile(_ file: URL, on machine: DaemonService, in pane: PaneController?, userChose: Bool, asText: Bool = false) -> String? {
         guard !machine.isLocal else { return openFile(file, in: pane, userChose: userChose, asText: asText) }
-        guard let opener = fileOpener as? FilePageOpener else { return FilePageStrings.notAFile }
+        guard let opener = fileOpener as? FilePageOpener else { return FilePageStrings().notAFile }
         return opener.open(file, on: machine, in: pane, userChose: userChose, asText: asText)
     }
 

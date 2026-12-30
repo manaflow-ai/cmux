@@ -29,7 +29,7 @@ public nonisolated enum FilePageKind: String, Sendable, CaseIterable {
 
     public var icon: IconName { self == .markdown ? .fileText : .code }
 
-    public var title: String { self == .markdown ? FilePageStrings.markdownTitle : FilePageStrings.editorTitle }
+    public var title: String { self == .markdown ? FilePageStrings().markdownTitle : FilePageStrings().editorTitle }
 
     /// Whether this page opens `url`: the markdown page only Markdown files, the editor any file.
     public func accepts(_ url: URL) -> Bool {
@@ -44,60 +44,60 @@ public nonisolated enum FilePageKind: String, Sendable, CaseIterable {
 /// The file pages' host strings (table `FilePages`). The pages' own labels ship with the pages.
 public nonisolated struct FilePageStrings {
     public nonisolated init() {}
-    public static var markdownTitle: String {
+    public var markdownTitle: String {
         String(localized: "filePages.markdown.tabTitle", defaultValue: "Markdown", table: "FilePages", bundle: .module.inAppLanguage)
     }
 
-    public static var editorTitle: String {
+    public var editorTitle: String {
         String(localized: "filePages.editor.tabTitle", defaultValue: "Editor", table: "FilePages", bundle: .module.inAppLanguage)
     }
 
-    public static var noFilePage: String {
+    public var noFilePage: String {
         String(localized: "filePages.noFilePage", defaultValue: "No file page has the keyboard.", table: "FilePages", bundle: .module.inAppLanguage)
     }
 
-    public static var notAFile: String {
+    public var notAFile: String {
         String(localized: "filePages.notAFile", defaultValue: "That file cannot be opened.", table: "FilePages", bundle: .module.inAppLanguage)
     }
 
-    public static func openOutsideTitle(_ path: String) -> String {
+    public func openOutsideTitle(_ path: String) -> String {
         String(format: String(localized: "filePages.openOutside.title", defaultValue: "Open “%@”?", table: "FilePages", bundle: .module.inAppLanguage), path)
     }
 
-    public static var openOutsideDetail: String {
+    public var openOutsideDetail: String {
         String(localized: "filePages.openOutside.detail", defaultValue: "A link in this page points outside the folder of the file you opened.",
                table: "FilePages", bundle: .module.inAppLanguage)
     }
 
-    public static func restoreConflict(_ name: String) -> String {
+    public func restoreConflict(_ name: String) -> String {
         String(format: String(localized: "filePages.restoreConflict",
                               defaultValue: "“%@” changed on disk after its recovered draft was saved. The draft is open as unsaved changes; saving replaces the file.",
                               table: "FilePages", bundle: .module.inAppLanguage), name)
     }
 
-    public static func noRecovery(_ name: String) -> String {
+    public func noRecovery(_ name: String) -> String {
         String(format: String(localized: "filePages.noRecovery", defaultValue: "No crash recovery for “%@”: the file is too large.",
                               table: "FilePages", bundle: .module.inAppLanguage), name)
     }
 
     /// The Copy Settings from VS Code or Zed action found no other editor's settings.
-    public static var noEditorSettings: String {
+    public var noEditorSettings: String {
         String(localized: "filePages.editorSettings.none",
                defaultValue: "No VS Code, Cursor, Windsurf, VSCodium or Zed settings were found.", table: "FilePages", bundle: .module.inAppLanguage)
     }
 
     /// The action copied `count` keys from `from` (a product name) into cmux.json.
-    public static func editorSettingsCopied(_ count: Int, from: String) -> String {
+    public func editorSettingsCopied(_ count: Int, from: String) -> String {
         String(format: String(localized: "filePages.editorSettings.copied",
                               defaultValue: "Code editor settings from %1$@ copied into cmux.json: %2$ld.", table: "FilePages", bundle: .module.inAppLanguage),
                from, count)
     }
 
-    public static var noPane: String {
+    public var noPane: String {
         String(localized: "filePages.noPane", defaultValue: "No pane is open to show the file.", table: "FilePages", bundle: .module.inAppLanguage)
     }
 
-    public static var resetColumnWidths: String {
+    public var resetColumnWidths: String {
         String(localized: "filePages.markdown.resetColumnWidths", defaultValue: "Reset Column Widths", table: "FilePages", bundle: .module.inAppLanguage)
     }
 }

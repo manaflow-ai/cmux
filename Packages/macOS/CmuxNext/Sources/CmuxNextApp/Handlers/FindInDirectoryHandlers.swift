@@ -18,11 +18,11 @@ enum FindInDirectoryHandlers {
             guard let (tab, pane) = ctx.daemonTab(invocation) else { return }
             guard tab.kind == .pty else { return ctx.refuse(RefusalStrings.notATerminal) }
             // rg runs here, so a Cloud or SSH terminal's directory is out of reach.
-            guard ctx.services.daemon(for: pane).isLocal else { return ctx.refuse(FindInDirectoryStrings.localOnly) }
+            guard ctx.services.daemon(for: pane).isLocal else { return ctx.refuse(FindInDirectoryStrings().localOnly) }
             guard let root = tab.cwd ?? ctx.refuse(RefusalStrings.noWorkingDirectory) else { return }
-            guard let rg = RipgrepSearch.executable() ?? ctx.refuse(FindInDirectoryStrings.ripgrepMissing) else { return }
+            guard let rg = RipgrepSearch.executable() ?? ctx.refuse(FindInDirectoryStrings().ripgrepMissing) else { return }
             let target = ActionInvocation(target: ActionTargetRef(kind: .tab, id: tab.id))
-            let page = FindInDirectoryPage.page(query: query, root: root, rg: rg, effects: ctx.services.fileExplorers.effects) { text in
+            let page = FindInDirectoryPage().page(query: query, root: root, rg: rg, effects: ctx.services.fileExplorers.effects) { text in
                 TerminalHandlers.send(text, paste: true, target, ctx)
             }
             ctx.services.palette.show(page: page, relativeTo: ctx.activeWindow?.window)
