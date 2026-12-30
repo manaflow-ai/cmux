@@ -1,0 +1,87 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52702687797",
+  "recorded_at": "2026-12-30T07:43:03Z",
+  "reason": "cmux-tui 0753c7ad4144 changes the image's cmux-tui (pinned 0be7ca8c0918)",
+  "dry_run": false,
+  "cmux_tui": "0753c7ad41441cd791bfbcdcda7cf167db6ffac8",
+  "fixes": [
+    {
+      "sha": "992ce8391973f7a2f92a7efafd41191ba0690670",
+      "mergedAt": "2026-12-30T01:06:18Z",
+      "subject": "perf(cmux-app-host,cmux-sync): fused scene sanitizer, zero-DOM zone/gesture JSON, zero-alloc presence & 11->0 panic-ratchet to deny=yes (Wave 170) (#91532)"
+    },
+    {
+      "sha": "ec8b1084af26f1cbbe333ac8639cad651a8d17d5",
+      "mergedAt": "2026-12-30T01:05:32Z",
+      "subject": "perf(cmux-image-linear): 5.55x/4.74x/2.33x fused 1:1/2x2/KxK u32 kernels, 4-way SIMD opacity, zero-memset emit, and 203->0 panic-ratchet (Wave 102) (#91601)"
+    },
+    {
+      "sha": "5f1b00a4d76354977015bf4872d36ee060496235",
+      "mergedAt": "2026-12-29T16:18:19-08:00",
+      "subject": "fix(acpmux): recognize tool-pack relay child in idle sidecar census (#91561)"
+    },
+    {
+      "sha": "ae9f281b6799d0a03d46f5854f009c692568c052",
+      "mergedAt": "2026-12-30T00:06:09Z",
+      "subject": "build(rust): gate cmux-agent-pane-policy, prune FFI/util deps, and disable zero-doctest rustdoc runs (wave 73) (#91553)"
+    },
+    {
+      "sha": "64713a3e013d75079b7a9ec038060aaf924d4979",
+      "mergedAt": "2026-12-29T23:59:39Z",
+      "subject": "perf(ghostty-vt): SIMD VT byte scan, zero-copy Kitty PNG decode, and 211→0 panic-ratchet (#91559)"
+    },
+    {
+      "sha": "75a348d9c393ac86838b7132b574cf7f79e1729e",
+      "mergedAt": "2026-12-29T23:58:36Z",
+      "subject": "perf(cmux-config): O(N) in-place settings merge, zero-alloc dotted lookups/prefix checks, streaming plist_xml, and LUT hex/percent-encoding (#91546)"
+    },
+    {
+      "sha": "bac6cd00b33bb191fa95cb4cfefc5e398577fac2",
+      "mergedAt": "2026-12-29T15:56:35-08:00",
+      "subject": "perf(acpmux): intern session_patch Shape keys, O(log N) SentRows LRU, and zero-alloc clean peer_text fast path (PR #1j) (#91541)"
+    },
+    {
+      "sha": "23a1aa9857f6713bd4e49b534d5fadd4f0cb1e10",
+      "mergedAt": "2026-12-29T15:55:44-08:00",
+      "subject": "perf(acpmux): intern PeerRow payloads/hot fields, zero-parse stale/lean remote delivery, O(N) chunk_join, and zero-alloc lean trim (PR #1k) (#91540)"
+    },
+    {
+      "sha": "e8187b1272ba046868cf45ff23be5d2ad5cff6c3",
+      "mergedAt": "2026-12-29T15:31:33-08:00",
+      "subject": "build(rust): narrow overly broad workspace default features across 8 daemon crates (wave 72) (#91513)"
+    },
+    {
+      "sha": "4fe92ee9bc3079c13cb7d19a0cb645e130ef777d",
+      "mergedAt": "2026-12-29T23:19:10Z",
+      "subject": "perf(chatmux-relay): 8.1x display escaping, 6.2x SWAR HTML inject, 4.1x zero-alloc batch sizing, 2.7x LUT hex, 2.2x zero-DOM tunnel frames, and 223->0 panic-ratchet (Wave 99) (#91528)"
+    },
+    {
+      "sha": "c574dd7399586455dd02f9438833925889c7ff30",
+      "mergedAt": "2026-12-29T15:15:41-08:00",
+      "subject": "perf(acpmux-store): pread64 random reads, cold chunk jumps, zero-DOM compaction, SIMD JSON/topic paths, and 249->0 panic-ratchet (Wave 98) (#91487)"
+    },
+    {
+      "sha": "b2ddfcdba027c0c57d065e6f5a05d5fe26fbce32",
+      "mergedAt": "2026-12-29T23:11:36Z",
+      "subject": "perf(cmux-tui-apps): 14.7x LUT hex, 13.9x direct manifest lookup, 4.3x rollback encode, 2.4x/1.5x zero-clone envelope, and zero-alloc search/locale/ref_segment (Wave 165) (#91499)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-30T07:43:03Z",
+    "snapshot_id": "sh-1b9dcc52853c4e0190906edd3debb186",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52702687797): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "9ab832f6b1fe173d454b9d0780583a1242f2bac3",
+    "image": "cloud-native-auto-0753c7ad-52702687797-1",
+    "revision": "ci-52702687797-1",
+    "at": "2026-12-30T07:43:03Z"
+  },
+  "rolled_back": false
+}
