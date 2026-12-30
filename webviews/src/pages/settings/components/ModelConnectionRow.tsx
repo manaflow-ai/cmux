@@ -55,15 +55,11 @@ export type RowAction =
       hasOtherStackAccounts?: boolean;
     };
 
-function findBuiltinClaudeAccount(listed: readonly unknown[] | undefined) {
+function findBuiltinClaudeAccount(listed: readonly unknown[] | null | undefined) {
   if (!listed) return undefined;
   for (let i = 0; i < listed.length; i += 1) {
-    const parsed = parseAccountRow(listed[i]);
-    if (!parsed) continue;
-    for (let j = 0; j < parsed.length; j += 1) {
-      const account = parsed[j]!;
-      if (account.family === "claude" && account.builtin) return account;
-    }
+    const account = parseAccountRow(listed[i]);
+    if (account && account.family === "claude" && account.builtin) return account;
   }
   return undefined;
 }
