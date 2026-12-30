@@ -2605,6 +2605,7 @@ dependencies = [
  "cmux-tui-util",
  "cmux-unix-socket",
  "cmux-vault-e2e",
+ "flate2",
  "libc",
  "memchr",
  "ring",
