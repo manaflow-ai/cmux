@@ -707,3 +707,122 @@ fn ext_json(c: char, store: bool, path: Option<&str>) -> serde_json::Value {
     }
     .to_json()
 }
+
+#[test]
+fn streaming_parsers_handle_escapes_surrogates_and_malformed_shapes() {
+    // Chromium bookmarks: reversed root keys, escaped unicode + surrogate pair, ignored metadata,
+    // and non-object children array rejected cleanly.
+    let chromium_json = br#"{
+        "checksum": "ignored",
+        "roots": {
+            "synced": {"name": "Synced \uD83D\uDE80", "children": [
+                {"type": "url", "name": "Escaped \"Quote\"", "url": "https://synced.example/a?x=1", "date_added": "13350000000000000", "meta_info": {"huge": [1,2,3]}}
+            ]},
+            "other": {"name": "BadChildren", "children": [{"type": "url", "url": "https://a.example/"}, 42]},
+            "bookmark_bar": {"children": [
+                {"type": "folder", "name": "Work", "children": [
+                    {"type": "url", "name": "", "url": "https://work.example/docs", "guid": "g1"}
+                ]}
+            ], "name": "Bar"}
+        },
+        "version": 1
+    }"#;
+    let bms = chromium::bookmarks(chromium_json).expect("chromium bookmarks");
+    assert_eq!(bms.len(), 2);
+    // Fixed root order: bookmark_bar first, then other (empty due to non-object child), then synced.
+    assert_eq!(bms[0].url, "https://work.example/docs");
+    assert_eq!(bms[0].title, "https://work.example/docs");
+    assert_eq!(bms[0].folder_path, vec!["Bar", "Work"]);
+    assert_eq!(bms[1].url, "https://synced.example/a?x=1");
+    assert_eq!(bms[1].title, "Escaped \"Quote\"");
+    assert_eq!(bms[1].folder_path, vec!["Synced 🚀"]);
+
+    // Trailing garbage is a syntax error.
+    assert!(matches!(chromium::bookmarks(b"{\"roots\":{}} trailing"), Err(ReadError::Syntax(_))));
+    // Non-object container in Arc sidebar is notSidebar.
+    assert_eq!(
+        arc::bookmarks(br#"{"sidebar":{"containers":[{"items":[]}, 123]}}"#, "Default"),
+        Err(ReadError::Shape("notSidebar"))
+    );
+
+    // Arc bookmarks with unicode escape, nested container, topApps and spaces.
+    let arc_json = br#"{
+        "sidebar": {
+            "containers": [
+                {"global": true},
+                {
+                    "topAppsContainerIDs": [{"default": true}, "top-1", {"custom": {"_0": {"directoryBasename": "Profile 1"}}}, "top-other"],
+                    "items": [
+                        "top-1", {"id": "top-1", "childrenIds": ["fav-1"], "data": {"itemContainer": {}}},
+                        "fav-1", {"id": "fav-1", "title": "Mail \u2709", "createdAt": 700000000.0, "data": {"tab": {"savedURL": "https://mail.example/", "savedTitle": "Inbox"}}},
+                        "pin-1", {"id": "pin-1", "childrenIds": ["fld-1"], "data": {"itemContainer": {}}},
+                        "fld-1", {"id": "fld-1", "title": "Dev", "childrenIds": ["tab-1"], "data": {"list": {}}},
+                        "tab-1", {"id": "tab-1", "title": "", "data": {"tab": {"savedURL": "https://rust-lang.org/", "savedTitle": "Rust"}}}
+                    ],
+                    "spaces": [
+                        "sp-1", {"profile": {"default": true}, "title": "Work", "containerIDs": ["unpinned", "u-1", "pinned", "pin-1"]}
+                    ]
+                }
+            ]
+        }
+    }"#;
+    let arc_bms = arc::bookmarks(arc_json, "Default").expect("arc bookmarks");
+    assert_eq!(arc_bms.len(), 2);
+    assert_eq!(arc_bms[0].title, "Mail ✉");
+    assert_eq!(arc_bms[0].folder_path, vec!["Favorites"]);
+    assert_eq!(arc_bms[1].title, "Rust");
+    assert_eq!(arc_bms[1].folder_path, vec!["Work", "Dev"]);
+
+    // Firefox session with ignored cookies/storage, float index, numeric bool pinned.
+    let ff_json = br#"{
+        "cookies": [{"host": "example.com", "value": "huge-ignored-payload"}],
+        "windows": [{
+            "extData": {"foo": [1,2,3]},
+            "tabs": [
+                {"index": 2.0, "pinned": 1, "entries": [
+                    {"url": "https://old.example/", "title": "Old"},
+                    {"url": "https://active.example/", "title": "Active \"Tab\""}
+                ]},
+                {"index": 1, "pinned": 0, "entries": [{"url": "https://bad.example/"}, 99]}
+            ]
+        }]
+    }"#;
+    let mut mozlz4 = Vec::from(&b"mozLz40\0"[..]);
+    mozlz4.extend_from_slice(&(ff_json.len() as u32).to_le_bytes());
+    // Encode uncompressed LZ4 literal block for test input.
+    let len = ff_json.len();
+    if len < 15 {
+        mozlz4.push((len as u8) << 4);
+    } else {
+        mozlz4.push(0xF0);
+        let mut rem = len - 15;
+        while rem >= 255 {
+            mozlz4.push(255);
+            rem -= 255;
+        }
+        mozlz4.push(rem as u8);
+    }
+    mozlz4.extend_from_slice(ff_json);
+    let tabs = firefox::session(&mozlz4);
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs[0].url, "https://active.example/");
+    assert_eq!(tabs[0].title.as_deref(), Some("Active \"Tab\""));
+    assert!(tabs[0].pinned);
+}
+
+#[test]
+fn protected_ascii_and_unicode_parity() {
+    use std::path::Path;
+    let home = Path::new("/Users/ExampleUser");
+    assert!(ops::protected(Path::new("/users/exampleuser/library/safari/Bookmarks.plist"), home));
+    assert!(ops::protected(Path::new("/Users/ExampleUser/LIBRARY/GROUP CONTAINERS/x"), home));
+    assert!(!ops::protected(Path::new("/Users/ExampleUser/Library/Safari2/Bookmarks.plist"), home));
+    assert!(!ops::protected(
+        Path::new("/Users/ExampleUser/Library/Application Support/Chrome"),
+        home
+    ));
+    // Non-ASCII fallback parity
+    let uni_home = Path::new("/Users/Üser");
+    assert!(ops::protected(Path::new("/users/üser/library/safari/Bookmarks.plist"), uni_home));
+    assert!(!ops::protected(Path::new("/users/üser/library/Caches/x"), uni_home));
+}
