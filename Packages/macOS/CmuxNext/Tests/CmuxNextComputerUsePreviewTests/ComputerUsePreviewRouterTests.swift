@@ -1,6 +1,6 @@
 import CmuxNextAgentPane
 @testable import CmuxNextComputerUsePreview
-import CmuxNextDaemon
+import CmuxNextPageContract
 import Testing
 
 /// The App reads the daemon's `computer-use-preview` card into each surface's card: the agent chat's

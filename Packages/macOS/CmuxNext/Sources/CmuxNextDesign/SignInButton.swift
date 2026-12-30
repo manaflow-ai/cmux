@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxTheme
 
 /// The one Sign In button: every place that says to sign in shows it beside the words, so the
 /// person signs in with one click instead of looking for where to (Lawrence, msg 3790).
@@ -23,11 +24,30 @@ public final class SignInButton: ClickableButton {
     public var onSignIn: @MainActor () -> Void
     /// The title shown.
     public private(set) var signInTitle: String
+    private struct TitleRenderKey: Equatable {
+        let text: String
+        let textSize: CGFloat
+        let ink: ThemeRGB
+    }
+    private struct LayoutSizeKey: Equatable {
+        let text: String
+        let textSize: CGFloat
+        let paddingX: CGFloat
+        let height: CGFloat
+    }
+
     /// The density the button reads its sizes from; nil reads the app's (``DensityTokens/active``).
-    public var density: DensityTokens? { didSet { refresh() } }
-    private var isHovering = false { didSet { refresh() } }
+    public var density: DensityTokens? { didSet { if density != oldValue { refresh() } } }
+    private var isHovering = false { didSet { if isHovering != oldValue { refresh() } } }
     private var tracking: NSTrackingArea?
     private lazy var heightConstraint = heightAnchor.constraint(equalToConstant: metrics.height)
+    private var renderedTitleKey: TitleRenderKey?
+    private var sizedLayoutKey: LayoutSizeKey?
+    private var cachedTitleWidth: (text: String, textSize: CGFloat, width: CGFloat)?
+    var makeAttributedTitle: @MainActor (String, NSFont, NSColor) -> NSAttributedString = { text, font, ink in
+        NSAttributedString(string: text, attributes: [.foregroundColor: ink, .font: font])
+    }
+    var measureTitleWidth: @MainActor (NSAttributedString) -> CGFloat = { ceil($0.size().width) }
 
     /// A button titled `title` that runs `onSignIn` when clicked.
     /// - Parameters:
@@ -76,14 +96,24 @@ public final class SignInButton: ClickableButton {
 
     @objc private func click() { onSignIn() }
 
-    public override var isEnabled: Bool { didSet { refresh() } }
-    public override var isHighlighted: Bool { didSet { refresh() } }
+    public override var isEnabled: Bool { didSet { if isEnabled != oldValue { refresh() } } }
+    public override var isHighlighted: Bool { didSet { if isHighlighted != oldValue { refresh() } } }
     public override var acceptsFirstResponder: Bool { true }
     public override var canBecomeKeyView: Bool { true }
 
     public override var intrinsicContentSize: NSSize {
         let metrics = metrics
-        return NSSize(width: ceil(attributedTitle.size().width) + metrics.paddingX * 2, height: metrics.height)
+        let matchesRendered = renderedTitleKey?.text == signInTitle && renderedTitleKey?.textSize == metrics.textSize
+        let width: CGFloat
+        if matchesRendered, let cached = cachedTitleWidth, cached.text == signInTitle, cached.textSize == metrics.textSize {
+            width = cached.width
+        } else {
+            width = measureTitleWidth(attributedTitle)
+            if matchesRendered {
+                cachedTitleWidth = (signInTitle, metrics.textSize, width)
+            }
+        }
+        return NSSize(width: width + metrics.paddingX * 2, height: metrics.height)
     }
 
     public override func updateTrackingAreas() {
@@ -115,19 +145,35 @@ public final class SignInButton: ClickableButton {
         }
     }
 
-    private func refresh() {
-        let look = look
+    func refresh() {
         let metrics = metrics
+        let state: CmuxDialogButtonLook.State = isHighlighted ? .pressed : isHovering ? .hover : .rest
         performWithTheme {
+            let tokens = ThemeContext.active ?? ThemeScope.app.tokens
+            let look = CmuxDialogButtonLook(role: .default, tokens: tokens, state: state, isEnabled: isEnabled,
+                                            card: CmuxDialogButtonLook.windowSurfaces(tokens))
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             layer?.backgroundColor = look.fill.nsColor.cgColor
             layer?.cornerRadius = metrics.cornerRadius
             CATransaction.commit()
-            let font = NSFont.systemFont(ofSize: metrics.textSize, weight: .semibold)
-            attributedTitle = NSAttributedString(string: signInTitle, attributes: [.foregroundColor: look.title.nsColor, .font: font])
+            let titleKey = TitleRenderKey(text: signInTitle, textSize: metrics.textSize, ink: look.title)
+            let titleStringMismatch = attributedTitle.string != signInTitle
+            if renderedTitleKey != titleKey || titleStringMismatch {
+                let previousTitleKey = renderedTitleKey
+                let font = NSFont.systemFont(ofSize: metrics.textSize, weight: .semibold)
+                attributedTitle = makeAttributedTitle(signInTitle, font, look.title.nsColor)
+                renderedTitleKey = titleKey
+                if titleStringMismatch || previousTitleKey?.text != signInTitle || previousTitleKey?.textSize != metrics.textSize {
+                    cachedTitleWidth = nil
+                }
+            }
         }
         if heightConstraint.constant != metrics.height { heightConstraint.constant = metrics.height }
-        invalidateIntrinsicContentSize()
+        let layoutKey = LayoutSizeKey(text: signInTitle, textSize: metrics.textSize, paddingX: metrics.paddingX, height: metrics.height)
+        if sizedLayoutKey != layoutKey {
+            sizedLayoutKey = layoutKey
+            invalidateIntrinsicContentSize()
+        }
     }
 }

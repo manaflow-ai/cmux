@@ -148,11 +148,23 @@ public struct LinkMenu {
     }
 
     /// `files.textEditor` when it names an installed app, else the system's app for source code
-    /// (then plain text); nil when there is none.
+    /// (then plain text); nil when there is none. The shared workspace's answer is kept in
+    /// ``LinkMenuAppCache`` so path right-clicks do not repeat LaunchServices or `/Applications`
+    /// filesystem lookups on the main thread.
     public func editor(workspace: NSWorkspace = .shared) -> URL? {
         let setting = router.textEditor()
-        if !setting.isEmpty, let app = Self.application(named: setting, workspace: workspace) { return app }
-        return workspace.urlForApplication(toOpen: .sourceCode) ?? workspace.urlForApplication(toOpen: .plainText)
+        guard workspace === NSWorkspace.shared else {
+            if !setting.isEmpty, let app = Self.application(named: setting, workspace: workspace) { return app }
+            return workspace.urlForApplication(toOpen: .sourceCode) ?? workspace.urlForApplication(toOpen: .plainText)
+        }
+        return LinkMenuAppCache.shared.apps(for: "editor:" + setting) {
+            if !setting.isEmpty, let app = Self.sharedApplication(named: setting) { return [app] }
+            if let fallback = NSWorkspace.shared.urlForApplication(toOpen: .sourceCode)
+                ?? NSWorkspace.shared.urlForApplication(toOpen: .plainText) {
+                return [fallback]
+            }
+            return []
+        }.first
     }
 
     /// Whether opening `file` in its default app would run something: an app or another
@@ -178,9 +190,21 @@ public struct LinkMenu {
     /// Resolves a bundle identifier, an app path, or an app name ("Visual Studio Code") in the
     /// standard application folders.
     public static func application(named name: String, workspace: NSWorkspace = .shared) -> URL? {
+        if workspace === NSWorkspace.shared { return sharedApplication(named: name) }
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return nil }
         if let url = workspace.urlForApplication(withBundleIdentifier: trimmed) { return url }
+        return resolveApplicationPath(trimmed)
+    }
+
+    private nonisolated static func sharedApplication(named name: String) -> URL? {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: trimmed) { return url }
+        return resolveApplicationPath(trimmed)
+    }
+
+    private nonisolated static func resolveApplicationPath(_ trimmed: String) -> URL? {
         let paths = FileManager.default
         if trimmed.hasPrefix("/") || trimmed.hasPrefix("~/") {
             let path = (trimmed as NSString).expandingTildeInPath
@@ -189,7 +213,7 @@ public struct LinkMenu {
         let bundleName = trimmed.hasSuffix(".app") ? trimmed : trimmed + ".app"
         let folders = paths.urls(for: .applicationDirectory, in: [.localDomainMask, .userDomainMask, .systemDomainMask])
             + [URL(fileURLWithPath: "/System/Applications"), URL(fileURLWithPath: "/Applications/Utilities")]
-        return folders.map { $0.appending(path: bundleName) }.first { paths.fileExists(atPath: $0.path) }
+        return folders.lazy.map { $0.appending(path: bundleName) }.first { paths.fileExists(atPath: $0.path) }
     }
 
     nonisolated static func ordered(_ apps: [URL], first: URL?, excluding own: URL?) -> [URL] {
@@ -221,9 +245,8 @@ public struct LinkMenu {
             let item = PageMenuAction.item(row.title) { perform(row, link: link, file: file) }
             if let app = row.app, row.kind == .app {
                 item.image = LinkMenuAppCache.icon(for: app)
-            } else if let symbol = row.kind.symbol, let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
+            } else if let symbol = row.kind.symbol, let image = LinkMenuAppCache.symbol(named: symbol) {
                 // Every cmux menu row shows its action's symbol, as the action registry's menus do.
-                image.isTemplate = true
                 item.image = image
             }
             if !row.children.isEmpty {

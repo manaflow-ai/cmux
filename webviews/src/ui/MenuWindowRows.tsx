@@ -1,6 +1,8 @@
 // One section's rows in a windowed composer menu (menuWindow.ts holds the window state and keys).
 import { observeElementsResize } from "./sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { defaultRangeExtractor, useVirtualizer, type Range, type Virtualizer } from "@tanstack/react-virtual";
 import { ROW_ATTRIBUTE, type MenuWindow, SCROLLER, MIN_ROW_HEIGHT, focusRow } from "./menuWindow";
 
@@ -42,23 +44,46 @@ export function MenuWindowRows({
   // drawn, so focus is never on a removed element.
   const rangeExtractor = useCallback(
     (range: Range) => {
-      let indexes = defaultRangeExtractor(range);
+      const raw = defaultRangeExtractor(range);
+      const focused = menu.focused - start;
+      const keepFocused = focused >= 0 && focused < count;
       const virtualizer = self.current;
       const height = virtualizer?.scrollRect?.height ?? 0;
       if (virtualizer && height > 0) {
         const offset = virtualizer.scrollOffset ?? 0;
+        const minEnd = offset - height;
+        const maxStart = offset + 2 * height;
         const measurements = virtualizer.measurementsCache;
-        indexes = indexes.filter((index) => {
+        const out: number[] = [];
+        let focusedAdded = !keepFocused;
+        for (let i = 0; i < raw.length; i += 1) {
+          const index = raw[i]!;
           const item = measurements[index];
-          return item !== undefined && item.end > offset - height && item.start < offset + 2 * height;
-        });
+          if (item === undefined || item.end <= minEnd || item.start >= maxStart) continue;
+          if (!focusedAdded && focused <= index) {
+            if (focused < index) out.push(focused);
+            focusedAdded = true;
+          }
+          out.push(index);
+        }
+        if (!focusedAdded) out.push(focused);
+        return out;
       }
-      const focused = menu.focused - start;
-      if (focused >= 0 && focused < count && !indexes.includes(focused)) {
-        indexes.push(focused);
-        indexes.sort((a, b) => a - b);
+      if (keepFocused) {
+        const len = raw.length;
+        if (len === 0 || focused > raw[len - 1]!) raw.push(focused);
+        else if (focused < raw[0]!) raw.unshift(focused);
+        else if (raw[len - 1]! - raw[0]! + 1 !== len) {
+          for (let i = 0; i < len; i += 1) {
+            if (raw[i] === focused) break;
+            if (raw[i]! > focused) {
+              raw.splice(i, 0, focused);
+              break;
+            }
+          }
+        }
       }
-      return indexes;
+      return raw;
     },
     [menu, start, count, self],
   );
@@ -76,14 +101,61 @@ export function MenuWindowRows({
   useLayoutEffect(() => {
     const element = scroller();
     if (!element) return;
+    const doc = element.ownerDocument;
+    let pending = false;
+    let lastMargin: number | undefined;
+    let lastViewport: number | undefined;
+    const read = () => {
+      if (!top.current || element.clientHeight <= 0) return undefined;
+      return {
+        margin: top.current.getBoundingClientRect().top - element.getBoundingClientRect().top + element.scrollTop,
+        viewport: element.clientHeight,
+      };
+    };
+    const commitIfChanged = (next: { margin: number; viewport: number }) => {
+      const marginChanged = lastMargin === undefined || Math.abs(lastMargin - next.margin) >= 0.5;
+      const viewportChanged = lastViewport !== next.viewport;
+      if (!marginChanged && !viewportChanged) return undefined;
+      lastMargin = next.margin;
+      lastViewport = next.viewport;
+      return () => {
+        if (marginChanged) setMargin((old) => (Math.abs(old - next.margin) < 0.5 ? old : next.margin));
+        if (viewportChanged) setViewport((old) => (old === next.viewport ? old : next.viewport));
+      };
+    };
     const measure = () => {
-      if (!top.current) return;
-      const next = top.current.getBoundingClientRect().top - element.getBoundingClientRect().top + element.scrollTop;
-      setMargin((old) => (Math.abs(old - next) < 0.5 ? old : next));
-      setViewport((old) => (old === element.clientHeight ? old : element.clientHeight));
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      const next = read();
+      if (next) commitIfChanged(next)?.();
     };
     measure();
-    return observeElementsResize([element, ...Array.from(element.children)], measure);
+    const targets: Element[] = [element];
+    for (const child of element.children) targets.push(child);
+    const stopResize = observeElementsResize(targets, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      const next = read();
+      if (!next) return;
+      const commit = commitIfChanged(next);
+      if (!commit) return;
+      return () => {
+        flushSync(commit);
+      };
+    });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) measure();
+    }, doc);
+    return () => {
+      stopResize();
+      stopVisibility();
+    };
   }, [scroller, start]);
   useLayoutEffect(() => {
     self.current = virtualizer;
@@ -103,7 +175,16 @@ export function MenuWindowRows({
   // counted it among its items (its index is the highlight); and the focused row keeps the highlight
   // when rows above it come and go.
   useEffect(() => {
-    const frame = requestAnimationFrame(() => {
+    const doc = top.current?.ownerDocument;
+    let frame = 0;
+    let pendingSync = false;
+    const run = () => {
+      frame = 0;
+      if (isPageHidden(doc)) {
+        pendingSync = true;
+        return;
+      }
+      pendingSync = false;
       const scope = top.current?.closest<HTMLElement>(".ui-popup");
       if (!scope) return;
       const pending = menu.pending;
@@ -117,8 +198,31 @@ export function MenuWindowRows({
       }
       menu.settleOpen(scope);
       menu.resync(scope);
-    });
-    return () => cancelAnimationFrame(frame);
+    };
+    const schedule = () => {
+      if (isPageHidden(doc)) {
+        pendingSync = true;
+        return;
+      }
+      if (!frame) frame = requestAnimationFrame(run);
+    };
+    schedule();
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+          pendingSync = true;
+        }
+      } else if (pendingSync) {
+        pendingSync = false;
+        schedule();
+      }
+    }, doc);
+    return () => {
+      stopVisibility();
+      if (frame) cancelAnimationFrame(frame);
+    };
   });
   const items = virtualizer.getVirtualItems();
   const rows: ReactNode[] = [];

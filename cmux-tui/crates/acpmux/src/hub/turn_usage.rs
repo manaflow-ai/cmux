@@ -116,7 +116,10 @@ pub(super) fn turn_usage(session: &Session, result: &Value) -> (Map<String, Valu
         }
         turn
     } else if let Some(ag) = antigravity_turn_usage(result) {
-        context = antigravity_context_tokens(ag, meta.usage.as_ref());
+        context = antigravity_context_tokens(
+            ag,
+            meta.usage.as_ref().map(crate::store::CompactJson::to_value).as_ref(),
+        );
         calls = number_of(ag, &["modelCalls", "model_calls", "calls", "numCalls"]);
         let parsed = generic_usage(Some(ag), meta.input_excludes_cache());
         if parsed.is_empty() {
@@ -126,7 +129,7 @@ pub(super) fn turn_usage(session: &Session, result: &Value) -> (Map<String, Valu
         }
     } else {
         // The context Codex's last call held, read and written (its `usage_update`'s `used`).
-        context = meta.usage.as_ref().and_then(|u| u.get("used")).and_then(Value::as_u64);
+        context = meta.usage.as_ref().and_then(|u| u.get_u64("used"));
         calls = None;
         generic_usage(result.get("usage"), meta.input_excludes_cache())
     };
@@ -358,12 +361,12 @@ impl Hub {
     /// Emits context-window `usage_update` and `compaction` records when an Antigravity prompt
     /// result reports `_meta.antigravity.turnUsage` / compaction metadata.
     pub(super) fn emit_antigravity_turn_signals(&self, session: &Session, result: &Value) {
-        let existing_usage = session.read_meta(|m| m.usage.clone());
+        let existing_usage = session.read_meta(|m| m.usage.clone()).map(|u| u.to_value());
         let signals = antigravity_turn_signals(result, existing_usage.as_ref());
         if let Some(usage_update) = signals.usage_update.as_ref() {
             {
                 let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-                meta.usage = Some(usage_update.clone());
+                meta.usage = Some(crate::store::CompactJson::from_value(usage_update));
             }
             self.save_meta(session);
         }

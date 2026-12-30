@@ -1,5 +1,6 @@
 //! The platform's routes through the generated client (`cmux_cloud_client`), as this caller.
 
+use crate::block_on::BlockOnErased as _;
 use cmux_cloud_client::{ByteStream, Client, Error, FailedCall, ResponseValue};
 use serde_json::Value;
 
@@ -33,7 +34,7 @@ impl Platform {
             self.timeout,
         )
         .map_err(|e| CallError::Unreachable(e.to_string()))?;
-        self.runtime.block_on(async {
+        self.runtime.block_on_erased(async {
             match call(client).await {
                 Ok(answer) => Ok(answer.into_inner()),
                 Err(error) => Err(match FailedCall::read(error).await {

@@ -120,5 +120,52 @@ class SplitTests(unittest.TestCase):
         self.assertIn("must be https", http.stderr)
 
 
+    def test_zstd_cache_warm_hit_and_parallel_multi_tool_split_are_byte_identical(self) -> None:
+        bridge = b"\xcf\xfa\xed\xfe cloud bridge payload " * 200
+        (self.bin / "cmux-cloud-v2-bridge").write_bytes(bridge)
+        (self.bin / "cmux-cloud-v2-bridge").chmod(0o755)
+        copy = self.tmp / "copy-warm.app"
+        shutil.copytree(self.app, copy, symlinks=True)
+        cache = self.tmp / "tool-cache"
+        env = {**os.environ, "CMUX_TOOL_PACKS_CACHE": str(cache)}
+        cold = subprocess.run(
+            [sys.executable, "-I", str(SCRIPT), "split", str(self.app), str(self.out),
+             "--base-url", BASE, "--tool", "cmux-mobile-host", "cmux-cloud-v2-bridge"],
+            env=env, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(cold.returncode, 0, cold.stderr)
+        self.assertNotIn("(cached)", cold.stdout)
+        warm_out = self.tmp / "out-warm"
+        warm = subprocess.run(
+            [sys.executable, "-I", str(SCRIPT), "split", str(copy), str(warm_out),
+             "--base-url", BASE, "--tool", "cmux-mobile-host", "cmux-cloud-v2-bridge"],
+            env=env, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(warm.returncode, 0, warm.stderr)
+        self.assertEqual(warm.stdout.count("(cached)"), 2, warm.stdout)
+        self.assertEqual((self.out / "tool-packs.json").read_bytes(), (warm_out / "tool-packs.json").read_bytes())
+        for name in ("cmux-mobile-host", "cmux-cloud-v2-bridge"):
+            self.assertEqual((self.out / f"{name}.tar.zst").read_bytes(), (warm_out / f"{name}.tar.zst").read_bytes())
+
+
+    def test_large_payload_uses_deterministic_mt_zstd_flags(self) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("tool_packs_mod", SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        small = mod._zstd_cli_args("zstd", mod.ZSTD_MT_MIN_BYTES - 1)
+        large = mod._zstd_cli_args("zstd", mod.ZSTD_MT_MIN_BYTES)
+        self.assertNotIn("-T0", small)
+        self.assertIn("-T0", large)
+        self.assertIn(f"-B{mod.ZSTD_MT_BLOCK_SIZE}", large)
+        # Round-trip a payload above ZSTD_MT_MIN_BYTES and confirm byte-identical determinism.
+        payload = (b"\xcf\xfa\xed\xfe" + bytes(range(256))) * 20_000
+        self.assertGreaterEqual(len(payload), mod.ZSTD_MT_MIN_BYTES)
+        c1 = mod.zstd_compress(payload)
+        c2 = mod.zstd_compress(payload)
+        self.assertEqual(c1, c2)
+        self.assertEqual(unzstd(c1), payload)
+
+
 if __name__ == "__main__":
     unittest.main()

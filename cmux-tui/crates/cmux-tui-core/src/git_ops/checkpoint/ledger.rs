@@ -9,7 +9,7 @@ use std::sync::Arc;
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
-use super::scan::refused;
+use super::refused;
 use crate::Mux;
 use crate::resource::ResourceError;
 use crate::resource_router::{mutation_result, resource_operation_error};

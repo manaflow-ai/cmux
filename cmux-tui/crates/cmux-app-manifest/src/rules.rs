@@ -38,12 +38,15 @@ pub(crate) fn check(m: &Value) -> Vec<Issue> {
             }
         }
         (_, Some(repo)) => {
-            let owner = repo.split('/').nth(3).unwrap_or_default().to_ascii_lowercase();
-            if owner != publisher {
+            let owner = repo.split('/').nth(3).unwrap_or_default();
+            if !owner.eq_ignore_ascii_case(publisher) {
                 out.push(Issue::error(
                     "/id",
                     "publisher.mismatch",
-                    format!("publisher {publisher} must equal the repository owner {owner}"),
+                    format!(
+                        "publisher {publisher} must equal the repository owner {}",
+                        owner.to_ascii_lowercase()
+                    ),
                 ));
             }
         }
@@ -61,39 +64,43 @@ pub(crate) fn check(m: &Value) -> Vec<Issue> {
 
     if let Some(implements) = m["implements"].as_object() {
         for (name, imp) in implements {
-            let at = format!("/implements/{}", escape(name));
+            let at = || format!("/implements/{}", escape(name));
             if !KNOWN_INTERFACES.contains(&name.as_str()) {
                 out.push(Issue::error(
-                    at.clone(),
+                    at(),
                     "interface.unknown",
                     format!("{name} is not an interface of this cmux version"),
                 ));
             }
             if imp.get("native").is_some() && !first_party {
                 out.push(Issue::error(
-                    format!("{at}/native"),
+                    format!("{}/native", at()),
                     "tier.native",
                     "native renderers are allowed only for first-party apps",
                 ));
             }
             if imp.get("export").is_some() && m.pointer("/runtime/main").is_none() {
                 out.push(Issue::error(
-                    format!("{at}/export"),
+                    format!("{}/export", at()),
                     "runtime.main.required",
                     "an export implementation needs runtime.main",
                 ));
             }
             if let Some(options) = imp.get("options") {
-                for (path, message) in option_errors(name, options) {
-                    out.push(Issue::error(
-                        format!("{at}/options{path}"),
-                        "interface.options",
-                        message,
-                    ));
+                let errors = option_errors(name, options);
+                if !errors.is_empty() {
+                    let base = at();
+                    for (path, message) in errors {
+                        out.push(Issue::error(
+                            format!("{base}/options{path}"),
+                            "interface.options",
+                            message,
+                        ));
+                    }
                 }
             }
             if name == "cmux.widget/1" {
-                widget_rules(&at, imp, &mut out);
+                widget_rules(&at(), imp, &mut out);
             }
             if let Some(options) = imp.get("options").and_then(Value::as_object) {
                 for (list, key) in [
@@ -108,12 +115,14 @@ pub(crate) fn check(m: &Value) -> Vec<Issue> {
                     };
                     let mut seen = std::collections::HashSet::with_capacity(entries.len());
                     for (i, entry) in entries.iter().enumerate() {
-                        let Some(name) = entry.get(key).and_then(Value::as_str) else { continue };
-                        if !seen.insert(name) {
+                        let Some(entry_name) = entry.get(key).and_then(Value::as_str) else {
+                            continue;
+                        };
+                        if !seen.insert(entry_name) {
                             out.push(Issue::error(
-                                format!("{at}/options/{list}/{i}/{key}"),
+                                format!("{}/options/{list}/{i}/{key}", at()),
                                 "interface.options.duplicate",
-                                format!("{name} is listed twice"),
+                                format!("{entry_name} is listed twice"),
                             ));
                         }
                     }
@@ -121,14 +130,14 @@ pub(crate) fn check(m: &Value) -> Vec<Issue> {
             }
             if imp.get("server").is_some() && m.get("server").is_none() {
                 out.push(Issue::error(
-                    format!("{at}/server"),
+                    format!("{}/server", at()),
                     "implements.serverMissing",
                     "a server implementation needs the top-level server block",
                 ));
             }
             if imp.get("web").is_some() && m.pointer("/runtime/web").is_none() {
                 out.push(Issue::error(
-                    format!("{at}/web"),
+                    format!("{}/web", at()),
                     "runtime.web.required",
                     "a web implementation needs runtime.web",
                 ));
@@ -167,9 +176,10 @@ pub(crate) fn check(m: &Value) -> Vec<Issue> {
             ));
         }
     }
+    let implements_obj = m["implements"].as_object();
     for (i, entry) in m["openWith"].as_array().into_iter().flatten().enumerate() {
         let interface = entry["interface"].as_str().unwrap_or_default();
-        if m.pointer(&format!("/implements/{}", escape(interface))).is_none() {
+        if !implements_obj.is_some_and(|o| o.contains_key(interface)) {
             out.push(Issue::error(
                 format!("/openWith/{i}/interface"),
                 "openWith.notImplemented",
@@ -218,9 +228,11 @@ pub(crate) fn check(m: &Value) -> Vec<Issue> {
     }
     if let Some(variants) = m["variants"].as_array() {
         for (i, v) in variants.iter().enumerate() {
-            let values: Vec<&str> =
-                v["values"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-            if !values.contains(&v["default"].as_str().unwrap_or_default()) {
+            let default = v["default"].as_str().unwrap_or_default();
+            let has_default = v["values"]
+                .as_array()
+                .is_some_and(|vals| vals.iter().filter_map(Value::as_str).any(|s| s == default));
+            if !has_default {
                 out.push(Issue::error(
                     format!("/variants/{i}/default"),
                     "variant.default",
@@ -273,10 +285,10 @@ fn check_scopes(m: &Value, first_party: bool, out: &mut Vec<Issue>) {
     {
         for scope in m.pointer(field).and_then(Value::as_object).into_iter().flat_map(|o| o.keys())
         {
-            let at = format!("{field}/{}", escape(scope));
+            let at = || format!("{field}/{}", escape(scope));
             let Some(info) = scope_info(scope) else {
                 out.push(Issue::error(
-                    at,
+                    at(),
                     "scope.unclassified",
                     format!("{scope} has no risk class"),
                 ));
@@ -284,28 +296,28 @@ fn check_scopes(m: &Value, first_party: bool, out: &mut Vec<Issue>) {
             };
             if info.server_only && !server {
                 out.push(Issue::error(
-                    at.clone(),
+                    at(),
                     "scope.serverOnly",
                     format!("{scope} is a server scope; declare it in server.scopes"),
                 ));
             }
             if scope.starts_with("process:spawn:") && !native_server {
                 out.push(Issue::error(
-                    at.clone(),
+                    at(),
                     "scope.processSpawn",
                     "process:spawn needs a native server that ships with cmux",
                 ));
             }
             if info.class == ScopeClass::Elevated && field == "/scopes" {
                 out.push(Issue::error(
-                    at.clone(),
+                    at(),
                     "scope.elevatedOptional",
                     format!("{scope} is never granted at install: declare it in optionalScopes"),
                 ));
             }
             if info.class == ScopeClass::Restricted && !first_party {
                 out.push(Issue::warning(
-                    at,
+                    at(),
                     "scope.restricted",
                     format!("{scope} is restricted: only first-party apps and Verified apps reviewed for it hold it"),
                 ));

@@ -10,12 +10,21 @@ const EMPTY_LABELS: Record<string, string> = Object.freeze({});
 let cachedRaw: string | null | undefined;
 let cachedSnapshot: Record<string, string> = EMPTY_LABELS;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 let dispatchingLabels = false;
 
 const EMPTY_EMAILS: Record<string, string> = Object.freeze({});
 let cachedEmailsRaw: string | null | undefined;
 let cachedEmailsSnapshot: Record<string, string> = EMPTY_EMAILS;
 const emailListeners = new Set<() => void>();
+let emailListenersSnapshot: (() => void)[] | null = null;
+
+function hasOwnKeys(record: Record<string, string>): boolean {
+  for (const key in record) {
+    if (Object.hasOwn(record, key)) return true;
+  }
+  return false;
+}
 let dispatchingEmails = false;
 
 const GENERIC_ACCOUNT_LABELS = new Set([
@@ -80,7 +89,10 @@ function parseMap(raw: string | null | undefined, empty: Record<string, string>)
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return empty;
     const clean: Record<string, string> = {};
     let hasEntries = false;
-    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+    const record = parsed as Record<string, unknown>;
+    for (const key in record) {
+      if (!Object.prototype.hasOwnProperty.call(record, key) || key === "__proto__") continue;
+      const value = record[key];
       if (typeof value !== "string") continue;
       const trimmed = value.trim().slice(0, MAX_LABEL_LENGTH);
       if (!trimmed) continue;
@@ -94,11 +106,25 @@ function parseMap(raw: string | null | undefined, empty: Record<string, string>)
 }
 
 function notify() {
-  for (const listener of listeners) listener();
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    const snap: (() => void)[] = [];
+    for (const listener of listeners) snap.push(listener);
+    listenersSnapshot = snap;
+  }
+  const snap = listenersSnapshot;
+  for (let i = 0; i < snap.length; i += 1) snap[i]!();
 }
 
 function notifyEmails() {
-  for (const listener of emailListeners) listener();
+  if (emailListeners.size === 0) return;
+  if (emailListenersSnapshot === null) {
+    const snap: (() => void)[] = [];
+    for (const listener of emailListeners) snap.push(listener);
+    emailListenersSnapshot = snap;
+  }
+  const snap = emailListenersSnapshot;
+  for (let i = 0; i < snap.length; i += 1) snap[i]!();
 }
 
 export function getAccountLabels(): Record<string, string> {
@@ -116,22 +142,26 @@ export function setAccountLabel(id: string, label: string | null): void {
   if (!key) return;
   const trimmed = label?.trim().slice(0, MAX_LABEL_LENGTH) ?? "";
   const current = getAccountLabels();
-  const next: Record<string, string> = { ...current };
+  const hasOwn = Object.prototype.hasOwnProperty.call(current, key);
   if (trimmed) {
-    if (next[key] === trimmed) return;
-    next[key] = trimmed;
-  } else {
-    if (!(key in next)) return;
-    delete next[key];
+    if (hasOwn && current[key] === trimmed) return;
+  } else if (!hasOwn) {
+    return;
   }
-  const frozen = Object.keys(next).length > 0 ? Object.freeze(next) : EMPTY_LABELS;
+  const next: Record<string, string> = { ...current };
+  if (trimmed) next[key] = trimmed;
+  else delete next[key];
+  const frozen = hasOwnKeys(next) ? Object.freeze(next) : EMPTY_LABELS;
   const serialized = frozen === EMPTY_LABELS ? null : JSON.stringify(frozen);
   cachedSnapshot = frozen;
   cachedRaw = serialized;
   try {
     if (typeof window !== "undefined" && window.localStorage) {
-      if (serialized === null) window.localStorage.removeItem(ACCOUNT_LABELS_KEY);
-      else window.localStorage.setItem(ACCOUNT_LABELS_KEY, serialized);
+      if (serialized === null) {
+        if (window.localStorage.getItem(ACCOUNT_LABELS_KEY) !== null)
+          window.localStorage.removeItem(ACCOUNT_LABELS_KEY);
+      } else if (window.localStorage.getItem(ACCOUNT_LABELS_KEY) !== serialized)
+        window.localStorage.setItem(ACCOUNT_LABELS_KEY, serialized);
     }
   } catch {
     // Keep the in-memory snapshot when storage is restricted.
@@ -163,31 +193,37 @@ export function getAccountEmails(): Record<string, string> {
  * can default labels to the account's email address instead of "CLI login". */
 export function rememberAccountEmails(entries: Readonly<Record<string, string | null | undefined>>): void {
   const current = getAccountEmails();
-  let changed = false;
-  const next: Record<string, string> = { ...current };
-  for (const [rawKey, rawEmail] of Object.entries(entries)) {
+  let next: Record<string, string> | undefined;
+  for (const rawKey in entries) {
+    if (!Object.prototype.hasOwnProperty.call(entries, rawKey)) continue;
     const key = rawKey.trim();
-    if (!key) continue;
+    if (!key || key === "__proto__") continue;
+    const rawEmail = entries[rawKey];
     const email = rawEmail?.trim().slice(0, MAX_LABEL_LENGTH) ?? "";
+    const target = next ?? current;
+    const hasOwn = Object.prototype.hasOwnProperty.call(target, key);
     if (email) {
-      if (next[key] !== email) {
+      if (!hasOwn || target[key] !== email) {
+        if (!next) next = { ...current };
         next[key] = email;
-        changed = true;
       }
-    } else if (rawEmail === null && key in next) {
+    } else if (rawEmail === null && hasOwn) {
+      if (!next) next = { ...current };
       delete next[key];
-      changed = true;
     }
   }
-  if (!changed) return;
-  const frozen = Object.keys(next).length > 0 ? Object.freeze(next) : EMPTY_EMAILS;
+  if (!next) return;
+  const frozen = hasOwnKeys(next) ? Object.freeze(next) : EMPTY_EMAILS;
   const serialized = frozen === EMPTY_EMAILS ? null : JSON.stringify(frozen);
   cachedEmailsSnapshot = frozen;
   cachedEmailsRaw = serialized;
   try {
     if (typeof window !== "undefined" && window.localStorage) {
-      if (serialized === null) window.localStorage.removeItem(ACCOUNT_EMAILS_KEY);
-      else window.localStorage.setItem(ACCOUNT_EMAILS_KEY, serialized);
+      if (serialized === null) {
+        if (window.localStorage.getItem(ACCOUNT_EMAILS_KEY) !== null)
+          window.localStorage.removeItem(ACCOUNT_EMAILS_KEY);
+      } else if (window.localStorage.getItem(ACCOUNT_EMAILS_KEY) !== serialized)
+        window.localStorage.setItem(ACCOUNT_EMAILS_KEY, serialized);
     }
   } catch {
     // Keep the in-memory snapshot when storage is restricted.
@@ -205,53 +241,59 @@ export function rememberAccountEmails(entries: Readonly<Record<string, string | 
   }
 }
 
+let labelsWindow: Window | null = null;
+const onLabelsStorage = (event: StorageEvent) => {
+  if (event.key !== null && event.key !== ACCOUNT_LABELS_KEY) return;
+  notify();
+};
+const onLabelsLocalEvent = () => {
+  if (dispatchingLabels) return;
+  notify();
+};
+
 function subscribeAccountLabels(onStoreChange: () => void): () => void {
   listeners.add(onStoreChange);
-  if (typeof window === "undefined") {
-    return () => {
-      listeners.delete(onStoreChange);
-    };
+  listenersSnapshot = null;
+  if (!labelsWindow && typeof window !== "undefined") {
+    labelsWindow = window;
+    labelsWindow.addEventListener("storage", onLabelsStorage);
+    labelsWindow.addEventListener(ACCOUNT_LABELS_EVENT, onLabelsLocalEvent);
   }
-  const onStorage = (event: StorageEvent) => {
-    if (event.key !== null && event.key !== ACCOUNT_LABELS_KEY) return;
-    cachedRaw = undefined;
-    onStoreChange();
-  };
-  const onLocalEvent = () => {
-    if (dispatchingLabels) return;
-    onStoreChange();
-  };
-  window.addEventListener("storage", onStorage);
-  window.addEventListener(ACCOUNT_LABELS_EVENT, onLocalEvent);
   return () => {
-    listeners.delete(onStoreChange);
-    window.removeEventListener("storage", onStorage);
-    window.removeEventListener(ACCOUNT_LABELS_EVENT, onLocalEvent);
+    if (listeners.delete(onStoreChange)) listenersSnapshot = null;
+    if (listeners.size === 0 && labelsWindow) {
+      labelsWindow.removeEventListener("storage", onLabelsStorage);
+      labelsWindow.removeEventListener(ACCOUNT_LABELS_EVENT, onLabelsLocalEvent);
+      labelsWindow = null;
+    }
   };
 }
 
+let emailsWindow: Window | null = null;
+const onEmailsStorage = (event: StorageEvent) => {
+  if (event.key !== null && event.key !== ACCOUNT_EMAILS_KEY) return;
+  notifyEmails();
+};
+const onEmailsLocalEvent = () => {
+  if (dispatchingEmails) return;
+  notifyEmails();
+};
+
 function subscribeAccountEmails(onStoreChange: () => void): () => void {
   emailListeners.add(onStoreChange);
-  if (typeof window === "undefined") {
-    return () => {
-      emailListeners.delete(onStoreChange);
-    };
+  emailListenersSnapshot = null;
+  if (!emailsWindow && typeof window !== "undefined") {
+    emailsWindow = window;
+    emailsWindow.addEventListener("storage", onEmailsStorage);
+    emailsWindow.addEventListener(ACCOUNT_EMAILS_EVENT, onEmailsLocalEvent);
   }
-  const onStorage = (event: StorageEvent) => {
-    if (event.key !== null && event.key !== ACCOUNT_EMAILS_KEY) return;
-    cachedEmailsRaw = undefined;
-    onStoreChange();
-  };
-  const onLocalEvent = () => {
-    if (dispatchingEmails) return;
-    onStoreChange();
-  };
-  window.addEventListener("storage", onStorage);
-  window.addEventListener(ACCOUNT_EMAILS_EVENT, onLocalEvent);
   return () => {
-    emailListeners.delete(onStoreChange);
-    window.removeEventListener("storage", onStorage);
-    window.removeEventListener(ACCOUNT_EMAILS_EVENT, onLocalEvent);
+    if (emailListeners.delete(onStoreChange)) emailListenersSnapshot = null;
+    if (emailListeners.size === 0 && emailsWindow) {
+      emailsWindow.removeEventListener("storage", onEmailsStorage);
+      emailsWindow.removeEventListener(ACCOUNT_EMAILS_EVENT, onEmailsLocalEvent);
+      emailsWindow = null;
+    }
   };
 }
 

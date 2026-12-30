@@ -38,6 +38,7 @@ import sys
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from web_ota_replay import WAIT_BUDGET, RateLimited, api  # noqa: E402
@@ -61,23 +62,32 @@ def head_ok(url):
         return False
 
 
+def _first_published_attempt(run, feed, arch):
+    for attempt in range(run["run_attempt"], 0, -1):
+        build = f"{run['id']}{attempt:02d}"
+        if head_ok(f"{feed}/{DMG.format(arch=arch, build=build)}"):
+            return build
+    return None
+
+
 def discover(repo, token, need, feed, arch, pages=4):
     """The newest `need` published builds, newest first."""
     budget = [WAIT_BUDGET]
     found = []
-    for page in range(1, pages + 1):
-        runs = api(f"repos/{repo}/actions/workflows/nightly.yml/runs?branch=nightly-next&per_page=100&page={page}",
-                   token, budget=budget)["workflow_runs"]
-        if not runs:
-            break
-        for run in runs:
-            for attempt in range(run["run_attempt"], 0, -1):
-                build = f"{run['id']}{attempt:02d}"
-                if head_ok(f"{feed}/{DMG.format(arch=arch, build=build)}"):
-                    found.append(build)
-                    break
-            if len(found) >= need:
-                return found
+    batch_size = max(12, need)
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        for page in range(1, pages + 1):
+            runs = api(f"repos/{repo}/actions/workflows/nightly.yml/runs?branch=nightly-next&per_page=100&page={page}",
+                       token, budget=budget)["workflow_runs"]
+            if not runs:
+                break
+            for i in range(0, len(runs), batch_size):
+                batch = runs[i:i + batch_size]
+                for build in pool.map(lambda r: _first_published_attempt(r, feed, arch), batch):
+                    if build:
+                        found.append(build)
+                        if len(found) >= need:
+                            return found
     return found
 
 
@@ -219,7 +229,7 @@ def main():
         if len(builds) != 3:
             raise SystemExit("--builds needs OLD,MID,NEW")
     elif a.from_dir:
-        have = sorted(re.sub(r"\.dmg$", "", n) for n in os.listdir(a.from_dir) if n.endswith(".dmg"))
+        have = sorted(n[:-4] for n in os.listdir(a.from_dir) if n.endswith(".dmg"))
         if len(have) < 3:
             raise SystemExit(f"need three DMGs in {a.from_dir}, found {len(have)}")
         builds = [have[0], have[-2], have[-1]]
@@ -241,16 +251,27 @@ def main():
         builds = [newest[a.behind], newest[1], newest[0]]
     old, mid, new = builds
 
-    dmgs, trees, sizes = {}, [], {}
-    for b in builds:
+    dmgs, sizes = {}, {}
+    if not a.from_dir:
+        os.makedirs(os.path.join(a.work, "dmg"), exist_ok=True)
+
+    def _prepare_build(b):
         if a.from_dir:
-            dmgs[b] = os.path.join(a.from_dir, f"{b}.dmg")
+            dmg_path = os.path.join(a.from_dir, f"{b}.dmg")
         else:
-            dmgs[b] = os.path.join(a.work, "dmg", f"{b}.dmg")
-            os.makedirs(os.path.dirname(dmgs[b]), exist_ok=True)
-            download(f"{a.feed}/{DMG.format(arch=a.arch, build=b)}", dmgs[b])
-        sizes[b] = os.path.getsize(dmgs[b])
-        trees.append(unpack(a.seven_zip, dmgs[b], os.path.join(a.work, "tree", b)))
+            dmg_path = os.path.join(a.work, "dmg", f"{b}.dmg")
+            download(f"{a.feed}/{DMG.format(arch=a.arch, build=b)}", dmg_path)
+        sz = os.path.getsize(dmg_path)
+        tree_path = unpack(a.seven_zip, dmg_path, os.path.join(a.work, "tree", b))
+        return b, dmg_path, sz, tree_path
+
+    with ThreadPoolExecutor(max_workers=len(builds)) as pool:
+        prepared = list(pool.map(_prepare_build, builds))
+    trees = []
+    for b, dmg_path, sz, tree_path in prepared:
+        dmgs[b] = dmg_path
+        sizes[b] = sz
+        trees.append(tree_path)
     # The DMG-chunk column: each DMG alone in a dir (a hard link, no copy).
     dmg_dirs = []
     for b in builds:

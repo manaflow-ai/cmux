@@ -174,8 +174,7 @@ enum DebugAgentPane {
             do {
                 let result = try await view.callPageScript(script)
                 guard let text = result as? String,
-                      let object = try? JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed]),
-                      let value = JSONValue(foundation: object) else {
+                      let value = await JSONValue.parseOffMain(text) else {
                     return .object(["pane": .string(pane), "error": .string("the page returned no close_menus JSON")])
                 }
                 return .object(["pane": .string(pane), "result": value])
@@ -205,8 +204,7 @@ enum DebugAgentPane {
                 try await view.callPageScript($0, arguments: $1, timeout: $2)
             }
             guard let text = result as? String,
-                  let object = try? JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed]),
-                  let value = JSONValue(foundation: object) else {
+                  let value = await JSONValue.parseOffMain(text) else {
                 return .object(["pane": .string(pane), "error": .string("the page returned no JSON")])
             }
             guard case .object(var members) = value else { return .object(["pane": .string(pane), "result": value]) }

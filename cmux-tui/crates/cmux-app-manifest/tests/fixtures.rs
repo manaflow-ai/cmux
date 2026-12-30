@@ -348,7 +348,7 @@ fn a_text_field_over_its_cap_names_the_field_and_its_length() {
 /// The cap above is the schema's (`$defs/text`), not a second copy that can drift.
 #[test]
 fn the_text_cap_is_the_schemas() {
-    let schema: Value = serde_json::from_str(cmux_app_manifest::SCHEMA).expect("schema");
+    let schema: Value = serde_json::from_str(&cmux_app_manifest::schema()).expect("schema");
     let text = &schema["$defs"]["text"]["oneOf"];
     assert_eq!(text[0]["maxLength"], cmux_app_manifest::TEXT_MAX_CHARS);
     assert_eq!(text[1]["additionalProperties"]["maxLength"], cmux_app_manifest::TEXT_MAX_CHARS);

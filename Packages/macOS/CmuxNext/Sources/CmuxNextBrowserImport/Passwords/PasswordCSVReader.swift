@@ -25,9 +25,11 @@ public struct PasswordCSVReader: Sendable {
     /// reads the header's names.
     public func read(_ bytes: UnsafeRawBufferPointer,
                      columns: PasswordCSVColumns? = nil) throws(Failure) -> (logins: [ImportedLogin], skipped: LoginSkipCounts) {
-        var records = Self.records(in: bytes)
-        guard !records.isEmpty else { throw .noPasswordColumns }
-        let header = records.removeFirst().map { Self.text($0, in: bytes).trimmingCharacters(in: .whitespaces).lowercased() }
+        var index = Self.startIndex(in: bytes)
+        var row: [Field] = []
+        row.reserveCapacity(16)
+        guard Self.scanRow(in: bytes, index: &index, into: &row) else { throw .noPasswordColumns }
+        let header = row.map { Self.textTrimmedWhitespaces($0, in: bytes).lowercased() }
         let urlColumn: Int, passwordColumn: Int, usernameColumns: [Int]
         if let columns {
             guard columns.url != columns.password, header.indices.contains(columns.url), header.indices.contains(columns.password)
@@ -47,30 +49,48 @@ public struct PasswordCSVReader: Sendable {
 
         var logins: [ImportedLogin] = []
         var skipped = LoginSkipCounts()
-        var seen: Set<String> = []
-        for record in records where !(record.count == 1 && record[0].isEmpty) {
-            guard passwordColumn < record.count, !record[passwordColumn].isEmpty else {
+        var seen: Set<LoginDedupKey> = []
+        let webFormParser = PasswordCSVWebFormParser()
+
+        while Self.scanRow(in: bytes, index: &index, into: &row) {
+            if row.count == 1 && row[0].isEmpty { continue }
+            guard passwordColumn < row.count, !row[passwordColumn].isEmpty else {
                 skipped.empty += 1
                 continue
             }
-            let password = Self.secret(record[passwordColumn], in: bytes)
-            guard password.withUnsafeBytes({ $0.isValidUTF8 }) else {
+            // Validate UTF-8 in place before allocating page-locked SecretBytes: doubled quotes
+            // are ASCII (0x22) and never affect UTF-8 validity, so skipped rows avoid mlock/munlock.
+            let passwordField = row[passwordColumn]
+            guard UnsafeRawBufferPointer(rebasing: bytes[passwordField.range]).isValidUTF8 else {
                 skipped.undecryptable += 1
                 continue
             }
-            let rawURL = urlColumn < record.count ? Self.text(record[urlColumn], in: bytes).trimmingCharacters(in: .whitespaces) : ""
-            let httpRealm = httpRealmColumn.map { $0 < record.count && !record[$0].isEmpty } ?? false
-            guard !httpRealm, let (url, realm) = Self.webForm(rawURL) else {
+            let httpRealm = httpRealmColumn.map { $0 < row.count && !row[$0].isEmpty } ?? false
+            let parsedWebForm: (url: String, realm: String)?
+            if httpRealm || urlColumn >= row.count {
+                parsedWebForm = nil
+            } else {
+                let urlField = row[urlColumn]
+                parsedWebForm = webFormParser.parse(bytes, range: urlField.range, escaped: urlField.escaped)
+            }
+            guard let (url, realm) = parsedWebForm else {
                 skipped.notWebForm += 1
                 continue
             }
-            let username = usernameColumns.lazy.compactMap { $0 < record.count ? Self.text(record[$0], in: bytes) : nil }
-                .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
+            var username = ""
+            for col in usernameColumns where col < row.count {
+                let field = row[col]
+                if !Self.isBlankField(field, in: bytes) {
+                    username = Self.text(field, in: bytes)
+                    break
+                }
+            }
             // The first row for a site and username wins, as the export lists it.
-            guard seen.insert(realm + "\u{0}" + username).inserted else {
+            guard seen.insert(LoginDedupKey(realm: realm, username: username)).inserted else {
                 skipped.duplicate += 1
                 continue
             }
+            let password = Self.secret(passwordField, in: bytes)
             logins.append(ImportedLogin(url: url, signonRealm: realm, username: username, password: password, created: nil))
         }
         return (logins, skipped)
@@ -80,19 +100,7 @@ public struct PasswordCSVReader: Sendable {
     /// match key ("https://example.com/", the host in ASCII, with a port only
     /// when it is not the scheme's own) for an http(s) sign-in.
     static func webForm(_ text: String) -> (url: String, realm: String)? {
-        guard var components = URLComponents(string: text), let scheme = components.scheme?.lowercased(),
-              scheme == "https" || scheme == "http", let encoded = components.encodedHost?.lowercased(), !encoded.isEmpty
-        else { return nil }
-        // IDN hosts as punycode, as Chromium keys them; IPv6 literals in brackets.
-        let host = encoded.contains(":") && !encoded.hasPrefix("[") ? "[\(encoded)]" : encoded
-        components.user = nil
-        components.password = nil
-        components.query = nil
-        components.fragment = nil
-        guard let url = components.url else { return nil }
-        let defaultPort = scheme == "https" ? 443 : 80
-        let port = components.port.flatMap { $0 == defaultPort ? nil : ":\($0)" } ?? ""
-        return (url.absoluteString, "\(scheme)://\(host)\(port)/")
+        PasswordCSVWebFormParser().parse(text)
     }
 
     // MARK: Fields
@@ -104,46 +112,62 @@ public struct PasswordCSVReader: Sendable {
         var isEmpty: Bool { range.isEmpty }
     }
 
-    /// Every record's fields. A UTF-8 byte order mark is skipped; CRLF and LF both end a record.
-    static func records(in bytes: UnsafeRawBufferPointer) -> [[Field]] {
-        var records: [[Field]] = []
-        var fields: [Field] = []
-        var index = bytes.starts(with: [0xEF, 0xBB, 0xBF]) ? 3 : 0
+    /// Starting byte offset, skipping a UTF-8 byte order mark when present.
+    static func startIndex(in bytes: UnsafeRawBufferPointer) -> Int {
+        bytes.count >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0
+    }
+
+    /// Scans the next CSV record into `fields`, reusing its backing storage.
+    static func scanRow(in bytes: UnsafeRawBufferPointer, index: inout Int, into fields: inout [Field]) -> Bool {
+        fields.removeAll(keepingCapacity: true)
+        let count = bytes.count
+        guard index < count else { return false }
         let quote = UInt8(ascii: "\""), comma = UInt8(ascii: ","), cr = UInt8(ascii: "\r"), lf = UInt8(ascii: "\n")
-        while index < bytes.count {
+        while index < count {
             var field = Field(range: index..<index, escaped: false)
             if bytes[index] == quote {
-                // A quoted field runs to the next lone quote.
                 var end = index + 1
-                while end < bytes.count {
+                while end < count {
                     if bytes[end] == quote {
-                        if end + 1 < bytes.count, bytes[end + 1] == quote { field.escaped = true; end += 2; continue }
+                        if end + 1 < count, bytes[end + 1] == quote { field.escaped = true; end += 2; continue }
                         break
                     }
                     end += 1
                 }
-                field.range = (index + 1)..<min(end, bytes.count)
+                field.range = (index + 1)..<min(end, count)
                 index = end + 1
-                // Anything between the closing quote and the separator is dropped.
-                while index < bytes.count, bytes[index] != comma, bytes[index] != cr, bytes[index] != lf { index += 1 }
+                while index < count, bytes[index] != comma, bytes[index] != cr, bytes[index] != lf { index += 1 }
             } else {
                 var end = index
-                while end < bytes.count, bytes[end] != comma, bytes[end] != cr, bytes[end] != lf { end += 1 }
+                while end < count, bytes[end] != comma, bytes[end] != cr, bytes[end] != lf { end += 1 }
                 field.range = index..<end
                 index = end
             }
             fields.append(field)
-            if index < bytes.count, bytes[index] == comma {
+            if index < count, bytes[index] == comma {
                 index += 1
-                if index == bytes.count { fields.append(Field(range: index..<index, escaped: false)) }
+                if index == count {
+                    fields.append(Field(range: index..<index, escaped: false))
+                    return true
+                }
                 continue
             }
-            records.append(fields)
-            fields = []
-            if index < bytes.count, bytes[index] == cr { index += 1 }
-            if index < bytes.count, bytes[index] == lf { index += 1 }
+            if index < count, bytes[index] == cr { index += 1 }
+            if index < count, bytes[index] == lf { index += 1 }
+            return true
         }
-        if !fields.isEmpty { records.append(fields) }
+        return !fields.isEmpty
+    }
+
+    /// Every record's fields. A UTF-8 byte order mark is skipped; CRLF and LF both end a record.
+    static func records(in bytes: UnsafeRawBufferPointer) -> [[Field]] {
+        var records: [[Field]] = []
+        var row: [Field] = []
+        row.reserveCapacity(8)
+        var index = startIndex(in: bytes)
+        while scanRow(in: bytes, index: &index, into: &row) {
+            records.append(row)
+        }
         return records
     }
 
@@ -151,7 +175,56 @@ public struct PasswordCSVReader: Sendable {
     static func text(_ field: Field, in bytes: UnsafeRawBufferPointer) -> String {
         let slice = UnsafeRawBufferPointer(rebasing: bytes[field.range])
         guard field.escaped else { return String(decoding: slice, as: UTF8.self) }
-        return String(decoding: slice, as: UTF8.self).replacingOccurrences(of: "\"\"", with: "\"")
+        return unescapeDoubledQuotes(slice)
+    }
+
+    /// Trims `.whitespaces` directly on ASCII boundaries before decoding `String`.
+    static func textTrimmedWhitespaces(_ field: Field, in bytes: UnsafeRawBufferPointer) -> String {
+        guard !field.escaped else {
+            return text(field, in: bytes).trimmingCharacters(in: .whitespaces)
+        }
+        if let trimmed = PasswordCSVWebFormParser.trimASCIIWhitespaces(bytes, range: field.range) {
+            return String(decoding: UnsafeRawBufferPointer(rebasing: bytes[trimmed]), as: UTF8.self)
+        }
+        return String(decoding: UnsafeRawBufferPointer(rebasing: bytes[field.range]), as: UTF8.self)
+            .trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Checks whether `text(field, in: bytes).trimmingCharacters(in: .whitespaces).isEmpty` without allocating.
+    static func isBlankField(_ field: Field, in bytes: UnsafeRawBufferPointer) -> Bool {
+        if field.isEmpty { return true }
+        if field.escaped { return false } // Contains at least one '"' after unescaping.
+        var i = field.range.lowerBound
+        let end = field.range.upperBound
+        while i < end {
+            let b = bytes[i]
+            if b == 0x20 || b == 0x09 { i += 1; continue }
+            if b < 0x80 { return false }
+            return String(decoding: UnsafeRawBufferPointer(rebasing: bytes[field.range]), as: UTF8.self)
+                .trimmingCharacters(in: .whitespaces).isEmpty
+        }
+        return true
+    }
+
+    /// Unescapes RFC 4180 doubled quotes (`""` -> `"`) in a single UTF-8 pass without Foundation bridging.
+    private static func unescapeDoubledQuotes(_ slice: UnsafeRawBufferPointer) -> String {
+        let count = slice.count
+        let quote = UInt8(ascii: "\"")
+        return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: count) { out in
+            var written = 0
+            var i = 0
+            while i < count {
+                let b = slice[i]
+                out[written] = b
+                written += 1
+                if b == quote && i + 1 < count && slice[i + 1] == quote {
+                    i += 2
+                } else {
+                    i += 1
+                }
+            }
+            return String(decoding: UnsafeBufferPointer(start: out.baseAddress, count: written), as: UTF8.self)
+        }
     }
 
     /// The password field, copied (doubled quotes undone) into its own locked buffer.

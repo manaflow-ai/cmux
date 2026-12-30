@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# The app FFI release stamps every file and directory of the xcframework with
-# the FFI source commit time (UTC) before it zips it (cx-vqwl). A fixed 1980
-# stamp gave every release the same header mtimes, so a warm tree reused a
-# stale Clang .pcm after a pin change (CMUX_RD_INPUT_PACKET_MAX missing,
-# cx-4ncv). Two runs of one commit must give byte-identical zips; two commits
-# must give different header mtimes. A non-UTC TZ proves the stamp is UTC.
+# The app FFI release stamps an xcframework with deterministic UTC git commit
+# times before zipping (cx-vqwl):
+# - Two runs of one commit must give byte-identical zips (non-UTC TZ proves UTC).
+# - Non-header artifacts (dylib, Info.plist) get the FFI commit time.
+# - Each shipped header (and its sibling module.modulemap) gets the commit time
+#   of the last commit that touched that header: a Rust-only FFI commit keeps
+#   unchanged header mtimes stable so warm trees avoid recompiling Swift
+#   modules, while a header-modifying commit gives that header and its module
+#   map the new commit time so warm trees rebuild its Clang .pcm (cx-4ncv).
 set -euo pipefail
 # shellcheck source=scripts/cmux-next/tests/lib/git-fixture.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/git-fixture.sh"  # turns off git's background maintenance in temp repos
@@ -34,48 +37,103 @@ PY
   fi
 }
 
-# A repository with two commits at known UTC times.
+# A repository with three commits at known UTC times:
+#   c1: adds two C headers + Rust implementation
+#   c2: changes ONLY Rust implementation (headers untouched)
+#   c3: modifies ONLY cmux_rd_ffi.h (cmux_motion_ffi.h untouched)
 repo="$work/repo"
 git init -q "$repo"
 c1_epoch=1759920000 # 2025-10-08T10:40:00Z
 c2_epoch=1759923601 # 2025-10-08T11:40:01Z (odd second)
+c3_epoch=1759927202 # 2025-10-08T12:40:02Z
+
+mkdir -p "$repo/cmux-tui/crates/cmux-rd-ffi/include" \
+         "$repo/cmux-tui/crates/cmux-app-ffi/include" \
+         "$repo/cmux-tui/crates/cmux-app-ffi/src" \
+         "$repo/scripts/cmux-next"
+cat > "$repo/scripts/cmux-next/build-app-ffi.sh" <<'SH'
+headers_in=("$crates/cmux-rd-ffi/include/cmux_rd_ffi.h:CCmuxRdFFI"
+            "$crates/cmux-app-ffi/include/cmux_motion_ffi.h:CCmuxMotionFFI")
+SH
+printf '#define CMUX_RD_INPUT_PACKET_MAX 4096\n' > "$repo/cmux-tui/crates/cmux-rd-ffi/include/cmux_rd_ffi.h"
+printf 'int cmux_motion_step(int x);\n' > "$repo/cmux-tui/crates/cmux-app-ffi/include/cmux_motion_ffi.h"
+printf 'pub fn impl_v1() {}\n' > "$repo/cmux-tui/crates/cmux-app-ffi/src/lib.rs"
+git -C "$repo" add -A
 GIT_COMMITTER_DATE="@$c1_epoch +0000" GIT_AUTHOR_DATE="@$c1_epoch +0000" \
-  git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
+  git -C "$repo" -c user.name=t -c user.email=t@t commit -q -m "c1: initial ffi"
 c1="$(git -C "$repo" rev-parse HEAD)"
+
+printf 'pub fn impl_v2() {}\n' > "$repo/cmux-tui/crates/cmux-app-ffi/src/lib.rs"
+git -C "$repo" add -A
 GIT_COMMITTER_DATE="@$c2_epoch +0000" GIT_AUTHOR_DATE="@$c2_epoch +0000" \
-  git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m two
+  git -C "$repo" -c user.name=t -c user.email=t@t commit -q -m "c2: rust-only change"
 c2="$(git -C "$repo" rev-parse HEAD)"
 
+printf '#define CMUX_RD_INPUT_PACKET_MAX 8192\n' > "$repo/cmux-tui/crates/cmux-rd-ffi/include/cmux_rd_ffi.h"
+git -C "$repo" add -A
+GIT_COMMITTER_DATE="@$c3_epoch +0000" GIT_AUTHOR_DATE="@$c3_epoch +0000" \
+  git -C "$repo" -c user.name=t -c user.email=t@t commit -q -m "c3: rd header change"
+c3="$(git -C "$repo" rev-parse HEAD)"
+
 make_xcf() { # $1 = parent dir
-  local h="$1/CCmuxAppFFI.xcframework/macos-arm64_x86_64/Headers/CCmuxRdFFI"
-  mkdir -p "$h"
-  printf '#define CMUX_RD_INPUT_PACKET_MAX 4096\n' > "$h/cmux_rd_ffi.h"
-  printf 'module CCmuxRdFFI { header "cmux_rd_ffi.h" }\n' > "$h/module.modulemap"
-  printf 'lib' > "$1/CCmuxAppFFI.xcframework/macos-arm64_x86_64/libcmux_app_ffi.a"
+  local rd="$1/CCmuxAppFFI.xcframework/macos-arm64_x86_64/Headers/CCmuxRdFFI"
+  local mo="$1/CCmuxAppFFI.xcframework/macos-arm64_x86_64/Headers/CCmuxMotionFFI"
+  mkdir -p "$rd" "$mo"
+  printf '#define CMUX_RD_INPUT_PACKET_MAX 4096\n' > "$rd/cmux_rd_ffi.h"
+  printf 'module CCmuxRdFFI { header "cmux_rd_ffi.h" }\n' > "$rd/module.modulemap"
+  printf 'int cmux_motion_step(int x);\n' > "$mo/cmux_motion_ffi.h"
+  printf 'module CCmuxMotionFFI { header "cmux_motion_ffi.h" }\n' > "$mo/module.modulemap"
+  printf 'lib' > "$1/CCmuxAppFFI.xcframework/macos-arm64_x86_64/libcmux_app_ffi.dylib"
   printf '<plist/>' > "$1/CCmuxAppFFI.xcframework/Info.plist"
 }
-header="CCmuxAppFFI.xcframework/macos-arm64_x86_64/Headers/CCmuxRdFFI/cmux_rd_ffi.h"
+rd_header="CCmuxAppFFI.xcframework/macos-arm64_x86_64/Headers/CCmuxRdFFI/cmux_rd_ffi.h"
+rd_map="CCmuxAppFFI.xcframework/macos-arm64_x86_64/Headers/CCmuxRdFFI/module.modulemap"
+mo_header="CCmuxAppFFI.xcframework/macos-arm64_x86_64/Headers/CCmuxMotionFFI/cmux_motion_ffi.h"
+mo_map="CCmuxAppFFI.xcframework/macos-arm64_x86_64/Headers/CCmuxMotionFFI/module.modulemap"
+headers_dir="CCmuxAppFFI.xcframework/macos-arm64_x86_64/Headers"
+dylib="CCmuxAppFFI.xcframework/macos-arm64_x86_64/libcmux_app_ffi.dylib"
+plist="CCmuxAppFFI.xcframework/Info.plist"
 
-# Run A and run B of commit 1, built at different wall times.
+# 1. Run A and run B of commit 2 (Rust-only), built at different wall times -> byte-identical zips.
 for run in a b; do
   mkdir -p "$work/$run"
   make_xcf "$work/$run"
   [[ "$run" == b ]] && find "$work/$run" -exec touch -t 203001020304.05 {} +
-  (cd "$repo" && bash "$stamp" "$work/$run/CCmuxAppFFI.xcframework" "$c1")
+  (cd "$repo" && bash "$stamp" "$work/$run/CCmuxAppFFI.xcframework" "$c2")
   zipit "$work/$run" "$work/$run.zip"
 done
-cmp -s "$work/a.zip" "$work/b.zip" || fail "two runs of commit $c1 gave different zip bytes"
+cmp -s "$work/a.zip" "$work/b.zip" || fail "two runs of commit $c2 gave different zip bytes"
 
-# Every file and directory inside carries the commit-1 time, in UTC.
+# 2. On Rust-only commit c2: dylib & Info.plist get c2_epoch, while untouched headers & modulemaps keep c1_epoch.
+[[ "$(mtime "$work/a/$dylib")" == "$c2_epoch" ]] || fail "c2 dylib mtime $(mtime "$work/a/$dylib"), want $c2_epoch"
+[[ "$(mtime "$work/a/$plist")" == "$c2_epoch" ]] || fail "c2 plist mtime $(mtime "$work/a/$plist"), want $c2_epoch"
+for p in "$rd_header" "$rd_map" "$mo_header" "$mo_map" "$headers_dir"; do
+  [[ "$(mtime "$work/a/$p")" == "$c1_epoch" ]] || fail "c2 unchanged $p mtime $(mtime "$work/a/$p"), want $c1_epoch"
+done
+
+# 3. On header-modifying commit c3: changed rd header + its modulemap + Headers dir advance to c3_epoch,
+#    while untouched motion header + its modulemap stay at c1_epoch.
+mkdir -p "$work/c3"
+make_xcf "$work/c3"
+(cd "$repo" && bash "$stamp" "$work/c3/CCmuxAppFFI.xcframework" "$c3")
+for p in "$rd_header" "$rd_map" "$headers_dir" "$dylib" "$plist"; do
+  [[ "$(mtime "$work/c3/$p")" == "$c3_epoch" ]] || fail "c3 changed $p mtime $(mtime "$work/c3/$p"), want $c3_epoch"
+done
+for p in "$mo_header" "$mo_map"; do
+  [[ "$(mtime "$work/c3/$p")" == "$c1_epoch" ]] || fail "c3 untouched $p mtime $(mtime "$work/c3/$p"), want $c1_epoch"
+done
+
+# 4. Fallback when a repo has no tracked headers matching the xcframework: every file gets commit time.
+empty_repo="$work/empty_repo"
+git init -q "$empty_repo"
+GIT_COMMITTER_DATE="@$c2_epoch +0000" GIT_AUTHOR_DATE="@$c2_epoch +0000" \
+  git -C "$empty_repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m empty
+e1="$(git -C "$empty_repo" rev-parse HEAD)"
+mkdir -p "$work/empty"
+make_xcf "$work/empty"
+(cd "$empty_repo" && bash "$stamp" "$work/empty/CCmuxAppFFI.xcframework" "$e1")
 while IFS= read -r path; do
-  [[ "$(mtime "$path")" == "$c1_epoch" ]] || fail "$path has mtime $(mtime "$path"), want $c1_epoch"
-done < <(find "$work/a/CCmuxAppFFI.xcframework")
-
-# Commit 2 gives the headers a different mtime (its own commit time).
-mkdir -p "$work/c"
-make_xcf "$work/c"
-(cd "$repo" && bash "$stamp" "$work/c/CCmuxAppFFI.xcframework" "$c2")
-[[ "$(mtime "$work/c/$header")" == "$c2_epoch" ]] || fail "commit 2 header mtime $(mtime "$work/c/$header"), want $c2_epoch"
-[[ "$(mtime "$work/c/$header")" != "$(mtime "$work/a/$header")" ]] || fail "two commits gave the same header mtime"
+  [[ "$(mtime "$path")" == "$c2_epoch" ]] || fail "fallback $path has mtime $(mtime "$path"), want $c2_epoch"
+done < <(find "$work/empty/CCmuxAppFFI.xcframework")
 
 echo "stamp-app-ffi-mtimes.test.sh: ok"

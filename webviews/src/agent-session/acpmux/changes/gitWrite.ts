@@ -3,6 +3,7 @@
 // the HEAD it last read as `expected_head` so a stale view refuses with `head_moved`, and
 // one idempotency key per user action: a retry of the same action sends the same key and
 // params, so a commit or push whose reply was lost is reported, not repeated.
+import { utf8ExceedsBytes } from "../../../ui/utf8";
 import { translate, type StringKey } from "../i18n";
 import { readChangeSet } from "./model";
 
@@ -68,7 +69,7 @@ export function commitParams(
 
 /// The session host's limit on a commit message, in UTF-8 bytes.
 export const MAX_MESSAGE_BYTES = 65_536;
-export const messageTooLong = (message: string) => new TextEncoder().encode(message).length > MAX_MESSAGE_BYTES;
+export const messageTooLong = (message: string) => utf8ExceedsBytes(message, MAX_MESSAGE_BYTES);
 
 /// The new files "Include new files" would commit, from the Uncommitted diff (`git.diff`
 /// scope uncommitted lists untracked, nonignored files with status "untracked"; `git.status`
@@ -77,8 +78,13 @@ export type NewFiles = { paths: string[]; skipped: number };
 export function readNewFiles(value: unknown): NewFiles | undefined {
   const changeSet = readChangeSet(value, "uncommitted");
   if (!changeSet) return undefined;
+  const paths: string[] = [];
+  for (let i = 0; i < changeSet.files.length; i += 1) {
+    const file = changeSet.files[i]!;
+    if (file.status === "untracked") paths.push(file.path);
+  }
   return {
-    paths: changeSet.files.filter((file) => file.status === "untracked").map((file) => file.path),
+    paths,
     skipped: changeSet.untrackedSkipped ?? 0,
   };
 }
@@ -91,8 +97,14 @@ export function pushParams(head: string | undefined, sessionId?: string) {
 /// Whether two new-file lists name the same files (order aside) and skip the same count.
 export function sameNewFiles(a: NewFiles, b: NewFiles): boolean {
   if (a.skipped !== b.skipped || a.paths.length !== b.paths.length) return false;
+  const count = a.paths.length;
+  if (count === 0) return true;
+  if (count === 1) return a.paths[0] === b.paths[0];
   const names = new Set(a.paths);
-  return b.paths.every((path) => names.has(path));
+  for (let i = 0; i < count; i += 1) {
+    if (!names.has(b.paths[i]!)) return false;
+  }
+  return true;
 }
 
 /// Stable text of params, so the same action's params compare equal.

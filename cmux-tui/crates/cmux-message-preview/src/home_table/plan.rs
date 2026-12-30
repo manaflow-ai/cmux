@@ -1,11 +1,13 @@
 //! Chief plan-card extraction, GitHub PR link parsing, and proportional column widths for
 //! [`super`].
 
+use std::borrow::Cow;
+
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::{
-    Cell, MIN_COLUMN, Table, cell, count_space_words, graphemes, is_ascii_single_graphemes, is_ws,
-    split_graphemes, trim_ws,
+    MIN_COLUMN, PlanCell, Table, cell, cell_for_plan, count_space_words, graphemes,
+    is_ascii_single_graphemes, is_ws, split_graphemes, trim_ws,
 };
 
 /// A plan row's state as the table's own words give it (Swift `ChiefPlanStep.State`).
@@ -57,6 +59,22 @@ pub const OWNER_HEADERS: [&str; 9] =
 /// Header words that name the status column.
 pub const STATUS_HEADERS: [&str; 4] = ["status", "state", "where", "progress"];
 
+/// Zero-alloc check whether a table header cell matches one of the lowercase
+/// ASCII `candidates` (no candidate contains `'k'`, so ASCII case-insensitive
+/// equality matches Unicode `.to_lowercase()` identically).
+#[inline]
+fn header_matches(raw: &str, candidates: &[&str]) -> bool {
+    if is_ascii_single_graphemes(raw)
+        && !raw.bytes().any(|b| matches!(b, b'*' | b'_' | b'`' | b'!' | b'['))
+    {
+        let trimmed = raw.trim_matches([' ', '\t']);
+        return candidates.iter().any(|&h| trimmed.eq_ignore_ascii_case(h));
+    }
+    let parsed = cell(raw);
+    let trimmed = trim_ws(&parsed.text);
+    candidates.iter().any(|&h| trimmed.eq_ignore_ascii_case(h))
+}
+
 /// `table` as the Chief's plan card, or `None` when it is not an assignment list: it needs a
 /// column whose header names an owner (Who, Owner, Agent, Lane), and at least half its rows must
 /// name a subagent (Swift `HomePlanCard.init?(_:)`).
@@ -65,74 +83,88 @@ pub fn plan_card(table: &Table) -> Option<Vec<PlanRow>> {
     if columns < 2 {
         return None;
     }
-    let headers: Vec<String> =
-        table.header.iter().map(|h| trim_ws(&cell(h).text.to_lowercase()).to_owned()).collect();
-    let owner_column = headers.iter().position(|h| OWNER_HEADERS.contains(&h.as_str()))?;
+    let owner_column = table.header.iter().position(|h| header_matches(h, &OWNER_HEADERS))?;
 
     // Parse owner column once first so non-plan tables reject without parsing remaining columns.
-    let mut owner_cells: Vec<Option<Cell>> = Vec::with_capacity(table.rows.len());
+    let mut owner_cells: Vec<Option<PlanCell>> = Vec::with_capacity(table.rows.len());
     let mut owned = 0usize;
     for r in &table.rows {
-        let parsed = cell(r.get(owner_column).map_or("", String::as_str));
+        let parsed = cell_for_plan(r.get(owner_column).map_or("", String::as_str));
         if owner_id(&parsed.text).is_some() {
-            owned += 1;
+            owned = owned.saturating_add(1);
         }
         owner_cells.push(Some(parsed));
     }
-    if owned * 2 < table.rows.len() || owned == 0 {
+    if owned.saturating_mul(2) < table.rows.len() || owned == 0 {
         return None;
     }
 
-    let status_column = headers.iter().position(|h| STATUS_HEADERS.contains(&h.as_str()));
-    let others: Vec<usize> =
-        (0..columns).filter(|&c| c != owner_column && Some(c) != status_column).collect();
-    if others.is_empty() {
+    let status_column = table.header.iter().position(|h| header_matches(h, &STATUS_HEADERS));
+    let has_other = (0..columns).any(|c| c != owner_column && Some(c) != status_column);
+    if !has_other {
         return None;
     }
 
-    // Parse each cell in the table once and reuse across word counting and row construction.
-    let mut parsed_rows: Vec<Vec<Cell>> = Vec::with_capacity(table.rows.len());
-    let mut col_words = vec![0usize; columns];
+    // Parse each cell in the table once into one flat buffer (no per-row Vec allocs).
+    let mut flat_cells: Vec<PlanCell> =
+        Vec::with_capacity(table.rows.len().saturating_mul(columns));
+    let mut col_words_stack = [0usize; 16];
+    let mut col_words_heap = Vec::new();
+    let col_words: &mut [usize] = if columns <= col_words_stack.len() {
+        col_words_stack.get_mut(..columns).unwrap_or(&mut [])
+    } else {
+        col_words_heap.resize(columns, 0);
+        &mut col_words_heap
+    };
     for (row_idx, raw_row) in table.rows.iter().enumerate() {
-        let mut parsed_row = Vec::with_capacity(raw_row.len());
-        for (c, raw_cell) in raw_row.iter().enumerate() {
+        for c in 0..columns {
+            let raw_cell = raw_row.get(c).map_or("", String::as_str);
             let parsed = if c == owner_column {
                 owner_cells
                     .get_mut(row_idx)
                     .and_then(Option::take)
-                    .unwrap_or_else(|| cell(raw_cell))
+                    .unwrap_or_else(|| cell_for_plan(raw_cell))
             } else {
-                cell(raw_cell)
+                cell_for_plan(raw_cell)
             };
             if c != owner_column
                 && Some(c) != status_column
                 && let Some(slot) = col_words.get_mut(c)
             {
-                *slot += count_space_words(&parsed.text);
+                *slot = slot.saturating_add(count_space_words(&parsed.text));
             }
-            parsed_row.push(parsed);
+            flat_cells.push(parsed);
         }
-        parsed_rows.push(parsed_row);
     }
 
     // The title is the column with the most words (the first of equals); a short column before it is the key.
-    let counts: Vec<(usize, usize)> =
-        others.iter().map(|&c| (c, col_words.get(c).copied().unwrap_or(0))).collect();
-    let (&(mut title_column, mut most), rest) = counts.split_first()?;
-    for &(c, n) in rest {
-        if n > most {
-            title_column = c;
+    let mut title_column = None;
+    let mut most = 0usize;
+    for (c, &n) in col_words.iter().enumerate() {
+        if c == owner_column || Some(c) == status_column {
+            continue;
+        }
+        if title_column.is_none() || n > most {
+            title_column = Some(c);
             most = n;
         }
     }
-    let key_column = counts
-        .iter()
-        .find(|&&(c, n)| c != title_column && n <= table.rows.len() * 3)
-        .map(|&(c, _)| c);
+    let title_column = title_column?;
+    let max_key_words = table.rows.len().saturating_mul(3);
+    let mut key_column = None;
+    for (c, &n) in col_words.iter().enumerate() {
+        if c == owner_column || Some(c) == status_column || c == title_column {
+            continue;
+        }
+        if n <= max_key_words {
+            key_column = Some(c);
+            break;
+        }
+    }
 
-    let rows = parsed_rows
-        .into_iter()
-        .map(|mut parsed| {
+    let rows = flat_cells
+        .chunks_exact_mut(columns)
+        .map(|parsed| {
             let owner_cell = parsed.get(owner_column).map_or("", |p| p.text.as_str());
             let owner = owner_id(owner_cell);
             let owner_note = owner.as_deref().and_then(|o| note(owner_cell, o));
@@ -173,12 +205,13 @@ pub fn owner_id(text: &str) -> Option<String> {
         if digit_len == 0 || digit_len > 4 {
             return None;
         }
-        if bytes.get(1 + digit_len).is_some_and(u8::is_ascii_alphanumeric) {
+        let after_digits = 1usize.saturating_add(digit_len);
+        if bytes.get(after_digits).is_some_and(u8::is_ascii_alphanumeric) {
             return None;
         }
-        let mut out = String::with_capacity(1 + digit_len);
+        let mut out = String::with_capacity(after_digits);
         out.push('a');
-        out.push_str(trimmed.get(1..1 + digit_len)?);
+        out.push_str(trimmed.get(1..after_digits)?);
         return Some(out);
     }
     let g = graphemes(trimmed);
@@ -204,7 +237,7 @@ pub fn note(cell: &str, owner: &str) -> Option<String> {
     let trimmed_cell = trim_ws(cell);
     if is_ascii_single_graphemes(trimmed_cell) && is_ascii_single_graphemes(owner) {
         let rest = trimmed_cell.get(owner.len()..).unwrap_or("");
-        let mut s = rest.trim_matches(|c: char| ",;:-".contains(c) || c == ' ' || c == '\t');
+        let mut s = rest.trim_matches(|c: char| matches!(c, ',' | ';' | ':' | '-' | ' ' | '\t'));
         if let Some(inner) = s.strip_prefix('(').and_then(|x| x.strip_suffix(')')) {
             s = inner.trim_matches([' ', '\t']);
         }
@@ -304,30 +337,58 @@ pub fn written_state(text: &str) -> Option<WrittenState> {
     written_state_from_mask(mask)
 }
 
-fn percent_decoded(s: &str) -> String {
+#[inline]
+fn percent_decoded_cow(s: &str) -> Cow<'_, str> {
     let b = s.as_bytes();
     if !b.contains(&b'%') {
-        return s.to_owned();
+        return Cow::Borrowed(s);
     }
     let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
+    let mut i = 0usize;
     while let Some(&current) = b.get(i) {
         if current == b'%'
-            && let Some(byte) = s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())
+            && let Some(byte) = s
+                .get(i.saturating_add(1)..i.saturating_add(3))
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
         {
             out.push(byte);
-            i += 3;
+            i = i.saturating_add(3);
             continue;
         }
         out.push(current);
-        i += 1;
+        i = i.saturating_add(1);
     }
-    String::from_utf8_lossy(&out).into_owned()
+    Cow::Owned(String::from_utf8_lossy(&out).into_owned())
 }
 
-/// `owner/repo#N` for a GitHub pull request link (`https://github.com/OWNER/REPO/pull/N`, any
-/// trailing path), lowercased; `None` for anything else (Swift `ChiefPlanPullRequest.key`).
-pub fn pull_request_key(link: &str) -> Option<String> {
+#[inline]
+fn push_lowercased(out: &mut String, s: &str) {
+    let bytes = s.as_bytes();
+    if bytes.is_ascii() {
+        let mut start = 0usize;
+        for (idx, &b) in bytes.iter().enumerate() {
+            if b.is_ascii_uppercase() {
+                if let Some(chunk) = s.get(start..idx) {
+                    out.push_str(chunk);
+                }
+                out.push(b.to_ascii_lowercase() as char);
+                start = idx.saturating_add(1);
+            }
+        }
+        if let Some(tail) = s.get(start..) {
+            out.push_str(tail);
+        }
+    } else {
+        for ch in s.chars() {
+            for lc in ch.to_lowercase() {
+                out.push(lc);
+            }
+        }
+    }
+}
+
+#[inline]
+fn parse_pr_parts(link: &str) -> Option<(Cow<'_, str>, Cow<'_, str>, i64)> {
     let rest = link.strip_prefix("https://")?;
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (authority, after) = rest.split_at_checked(end)?;
@@ -340,29 +401,80 @@ pub fn pull_request_key(link: &str) -> Option<String> {
         return None;
     }
     let path = after.split(['?', '#']).next()?;
-    let mut parts = path.split('/').filter(|p| !p.is_empty()).map(percent_decoded);
-    let owner = parts.next()?;
-    let repo = parts.next()?;
-    if parts.next()?.as_str() != "pull" {
+    let mut parts = path.split('/').filter(|p| !p.is_empty());
+    let raw_owner = parts.next()?;
+    let raw_repo = parts.next()?;
+    let raw_pull = parts.next()?;
+    if percent_decoded_cow(raw_pull).as_ref() != "pull" {
         return None;
     }
-    let number: i64 = parts.next()?.parse().ok()?;
+    let raw_num = parts.next()?;
+    let number: i64 = percent_decoded_cow(raw_num).parse().ok()?;
     if number <= 0 {
         return None;
     }
-    Some(format!("{}/{}#{number}", owner.to_lowercase(), repo.to_lowercase()))
+    Some((percent_decoded_cow(raw_owner), percent_decoded_cow(raw_repo), number))
+}
+
+#[inline]
+fn format_positive_i64(mut value: i64, buf: &mut [u8; 20]) -> &str {
+    let mut pos = buf.len();
+    loop {
+        pos = pos.saturating_sub(1);
+        let digit = u8::try_from(value.wrapping_rem(10)).unwrap_or(0);
+        if let Some(slot) = buf.get_mut(pos) {
+            *slot = b'0'.saturating_add(digit);
+        }
+        value = value.wrapping_div(10);
+        if value == 0 {
+            break;
+        }
+    }
+    buf.get(pos..).and_then(|s| std::str::from_utf8(s).ok()).unwrap_or("0")
+}
+
+/// `owner/repo#N` for a GitHub pull request link (`https://github.com/OWNER/REPO/pull/N`, any
+/// trailing path), lowercased; `None` for anything else (Swift `ChiefPlanPullRequest.key`).
+pub fn pull_request_key(link: &str) -> Option<String> {
+    let (owner, repo, number) = parse_pr_parts(link)?;
+    let mut num_buf = [0u8; 20];
+    let num_str = format_positive_i64(number, &mut num_buf);
+    let mut out = String::with_capacity(
+        owner.len().saturating_add(repo.len()).saturating_add(num_str.len()).saturating_add(2),
+    );
+    push_lowercased(&mut out, &owner);
+    out.push('/');
+    push_lowercased(&mut out, &repo);
+    out.push('#');
+    out.push_str(num_str);
+    Some(out)
 }
 
 /// The canonical `https://github.com/owner/repo/pull/N` of a GitHub pull request link (Swift
 /// `ChiefPlanPullRequest(link:)`'s `url`).
 pub fn pull_request_url(link: &str) -> Option<String> {
-    let key = pull_request_key(link)?;
-    let (repo, number_str) = key.split_once('#')?;
-    if repo.is_empty() || number_str.is_empty() || number_str.contains('#') {
+    let (owner, repo, number) = parse_pr_parts(link)?;
+    if owner.as_bytes().contains(&b'#') || repo.as_bytes().contains(&b'#') {
         return None;
     }
-    let number: i64 = number_str.parse().ok()?;
-    Some(format!("https://github.com/{repo}/pull/{number}"))
+    let mut num_buf = [0u8; 20];
+    let num_str = format_positive_i64(number, &mut num_buf);
+    let mut out = String::with_capacity(
+        "https://github.com/"
+            .len()
+            .saturating_add(owner.len())
+            .saturating_add(1)
+            .saturating_add(repo.len())
+            .saturating_add("/pull/".len())
+            .saturating_add(num_str.len()),
+    );
+    out.push_str("https://github.com/");
+    push_lowercased(&mut out, &owner);
+    out.push('/');
+    push_lowercased(&mut out, &repo);
+    out.push_str("/pull/");
+    out.push_str(num_str);
+    Some(out)
 }
 
 /// Column widths for a table card: each column gets its natural width (its widest cell) when they
@@ -377,19 +489,24 @@ pub fn column_widths(natural: &[f64], available: f64) -> Vec<f64> {
         return natural.to_vec();
     }
     // A fair share each; columns under it keep their natural width.
-    let mut fixed = vec![false; natural.len()];
+    let mut fixed_stack = [false; 16];
+    let mut fixed_heap = Vec::new();
+    let fixed: &mut [bool] = if natural.len() <= fixed_stack.len() {
+        fixed_stack.get_mut(..natural.len()).unwrap_or(&mut [])
+    } else {
+        fixed_heap.resize(natural.len(), false);
+        &mut fixed_heap
+    };
     let mut room = available;
-    loop {
-        let open = fixed.iter().filter(|&&is_fixed| !is_fixed).count();
-        if open == 0 {
-            break;
-        }
+    let mut open = natural.len();
+    while open > 0 {
         let share = room / open as f64;
         let mut fixed_any = false;
-        for (&width, is_fixed) in natural.iter().zip(&mut fixed) {
+        for (&width, is_fixed) in natural.iter().zip(fixed.iter_mut()) {
             if !*is_fixed && width <= share {
                 *is_fixed = true;
                 room -= width;
+                open = open.saturating_sub(1);
                 fixed_any = true;
             }
         }
@@ -397,17 +514,20 @@ pub fn column_widths(natural: &[f64], available: f64) -> Vec<f64> {
             break;
         }
     }
-    let open_natural: f64 =
-        natural.iter().zip(&fixed).filter(|&(_, &fixed)| !fixed).map(|(&width, _)| width).sum();
+    let open_natural: f64 = natural
+        .iter()
+        .zip(fixed.iter())
+        .filter(|&(_, &is_fixed)| !is_fixed)
+        .map(|(&width, _)| width)
+        .sum();
+    let denom = open_natural.max(1.0);
     natural
         .iter()
-        .zip(fixed)
-        .map(|(&width, fixed)| {
-            if fixed {
-                width
-            } else {
-                MIN_COLUMN.max((room * width / open_natural.max(1.0)).floor())
-            }
-        })
+        .zip(fixed.iter())
+        .map(
+            |(&width, &is_fixed)| {
+                if is_fixed { width } else { MIN_COLUMN.max((room * width / denom).floor()) }
+            },
+        )
         .collect()
 }

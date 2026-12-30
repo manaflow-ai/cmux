@@ -12,6 +12,7 @@
 // tooltip. On a tile under the glyph's and the badge's height together that means a narrow tile
 // shows no length; the gallery's `agent-pane.video-length-badge` compares this with the other looks.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { type RefObject, useLayoutEffect } from "react";
 
 /// The least room between the badge and the tile's edge, in px.
@@ -87,7 +88,13 @@ export function useVideoLengthFit(tile: RefObject<HTMLElement | null>, key: stri
       const glyph = element.querySelector(`[${LENGTH_GLYPH}]`)?.getBoundingClientRect();
       if (!lengthFits(box, badge.getBoundingClientRect(), glyph)) element.setAttribute(LENGTH_CLIPPED, "");
     };
+    const doc = element.ownerDocument;
+    let pending = false;
     const schedule = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       if (raf) return;
       if (typeof requestAnimationFrame !== "function") {
         measure(false);
@@ -98,6 +105,18 @@ export function useVideoLengthFit(tile: RefObject<HTMLElement | null>, key: stri
         measure(false);
       });
     };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (raf && typeof cancelAnimationFrame === "function") {
+          cancelAnimationFrame(raf);
+          raf = 0;
+          pending = true;
+        }
+      } else if (pending) {
+        pending = false;
+        schedule();
+      }
+    }, doc);
     measure(true);
     const stopResize = observeElementResize(element, schedule);
     // The badge's font may land after the first measure.
@@ -105,6 +124,7 @@ export function useVideoLengthFit(tile: RefObject<HTMLElement | null>, key: stri
     void document.fonts?.ready.then(() => live && measure(true));
     return () => {
       live = false;
+      stopVisibility();
       if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
       stopResize();
     };

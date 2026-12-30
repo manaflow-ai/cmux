@@ -226,8 +226,11 @@ final class DeclarativePopupHost {
     }
 
     private func deliver(_ event: NativePopupEvent) {
-        guard let data = try? JSONCoders.encode(event),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        var object: [String: Any] = ["type": event.type.rawValue, "popupId": event.popupId, "revision": event.revision]
+        if let id = event.id { object["id"] = id }
+        if let value = event.value { object["value"] = value }
+        if let reason = event.reason { object["reason"] = reason }
+        if let editSequence = event.editSequence { object["editSequence"] = editSequence }
         send(object)
     }
 

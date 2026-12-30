@@ -1,4 +1,4 @@
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 
 /// A tab that shows only a chat's own patch (``DiffChatPatch``, ``DiffPageProvider/chatPatch``): the

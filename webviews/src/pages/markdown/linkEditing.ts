@@ -10,6 +10,7 @@ import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } 
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
 import type { UiVirtualAnchor } from "../../ui/Popover";
+import { isPageHidden } from "../../ui/visibleInterval";
 import {
   findHeading,
   githubSlug,
@@ -24,6 +25,7 @@ import {
 } from "./links";
 import { BlockIndex } from "./headingIndex";
 import { RAW_NODE, type ReferenceInfo } from "./sourceMap";
+import { isHeadingIdSync } from "./commonmarkSync";
 import { changedBlocks, decorateAll, mergeRanges, redecorate, SLICE_META } from "./redecorate";
 import type { LinkBubbleState, LinkOverlays } from "./overlays";
 
@@ -92,10 +94,10 @@ const anchorLinks = new BlockIndex<number>({
 /** Marks links whose target is missing (`md-link-broken`) and asks the host about new ones. */
 export function brokenLinkPlugin(host: LinkHost) {
   return $prose(() => {
-    const decorate = (doc: ProseNode, from: number, to: number): Decoration[] => {
-      host.requestLinks(relativeLinkPaths(doc, from, to));
+    const decorate = (doc: ProseNode, from: number, to: number, scope: ProseNode = doc): Decoration[] => {
+      host.requestLinks(relativeLinkPaths(scope, from, to));
       const decorations: Decoration[] = [];
-      doc.nodesBetween(from, to, (node, pos) => {
+      scope.nodesBetween(from, to, (node, pos) => {
         if (!node.isText) return true;
         const mark = node.marks.find((candidate) => candidate.type.name === "link");
         if (!mark) return false;
@@ -106,7 +108,7 @@ export function brokenLinkPlugin(host: LinkHost) {
       });
       return decorations;
     };
-    const whole = (doc: ProseNode) => decorateAll(doc, (from, to) => decorate(doc, from, to));
+    const whole = (doc: ProseNode) => decorateAll(doc, (from, to, scope) => decorate(doc, from, to, scope));
     return new Plugin<DecorationSet>({
       key: linkKey,
       state: {
@@ -120,10 +122,11 @@ export function brokenLinkPlugin(host: LinkHost) {
           // Both indexes are carried on each edit, so the next one reads only its own blocks.
           const anchors = stepHeadings(tr.before, tr.doc);
           anchorLinks.step(tr.before, tr.doc);
+          if (isHeadingIdSync(tr) && !tr.getMeta(linkKey)) return previous;
           if (tr.getMeta(linkKey) || !anchors) return whole(tr.doc);
           const changed = changedBlocks(tr);
           const redraw = (ranges: typeof changed) =>
-            redecorate(previous, tr, ranges, (from, to) => decorate(tr.doc, from, to));
+            redecorate(previous, tr, ranges, (from, to, scope) => decorate(tr.doc, from, to, scope));
           // A slice of a load draws nothing until its last, which draws all of it.
           if (tr.getMeta(SLICE_META) || !anchors.size) return redraw(changed);
           // An anchor link anywhere is broken or not by the headings: the blocks with links to an
@@ -351,9 +354,13 @@ export class LinkBubble {
   /** A box over `from..to` read when the bubble is placed (it follows layout changes). */
   private rangeAnchor(range: LinkRange): UiVirtualAnchor {
     const view = this.view;
+    let lastRect: DOMRect | null = null;
     return {
       contextElement: view.dom,
       getBoundingClientRect: () => {
+        if (isPageHidden(view.dom.ownerDocument)) {
+          return lastRect ?? DOMRect.fromRect({ x: 0, y: 0, width: 0, height: 0 });
+        }
         let left = 0;
         let top = 0;
         let right = 0;
@@ -370,7 +377,8 @@ export class LinkBubble {
           const box = view.dom.getBoundingClientRect();
           ({ left, top, right, bottom } = box);
         }
-        return DOMRect.fromRect({ x: left, y: top, width: right - left, height: bottom - top });
+        lastRect = DOMRect.fromRect({ x: left, y: top, width: right - left, height: bottom - top });
+        return lastRect;
       },
     };
   }

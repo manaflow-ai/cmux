@@ -15,7 +15,7 @@
 
 use crate::failure::EnsureKind;
 use crate::lines::Lines;
-use crate::ops::{OpError, call};
+use crate::ops::{OpError, call_bytes};
 use crate::watch::{Policy, Watch};
 use serde_json::{Map, Value, json};
 use std::ffi::{CStr, c_char};
@@ -89,9 +89,8 @@ fn request(bytes: &[u8]) -> Result<Value, i32> {
     }
 }
 
-/// Writes `value`'s JSON to `out`.
-unsafe fn give(out: *mut CmuxDaemonLaunchBytes, value: &Value) -> i32 {
-    let Ok(bytes) = serde_json::to_vec(value) else { return CMUX_DAEMON_LAUNCH_ERR_INVALID };
+/// Writes pre-serialized JSON `bytes` to `out`.
+unsafe fn give_bytes(out: *mut CmuxDaemonLaunchBytes, bytes: Vec<u8>) -> i32 {
     // SAFETY: `out` is writable (checked non-null by every caller).
     unsafe { *out = CmuxDaemonLaunchBytes::from_vec(bytes) };
     CMUX_DAEMON_LAUNCH_OK
@@ -150,13 +149,9 @@ pub unsafe extern "C" fn cmux_daemon_launch_call(
         let Some(bytes) = (unsafe { input(request_ptr, request_len) }) else {
             return CMUX_DAEMON_LAUNCH_ERR_NULL;
         };
-        let request = match request(bytes) {
-            Ok(request) => request,
-            Err(code) => return code,
-        };
-        match call(op, &request) {
+        match call_bytes(op, bytes) {
             // SAFETY: `out` checked non-null.
-            Ok(value) => unsafe { give(out, &value) },
+            Ok(reply) => unsafe { give_bytes(out, reply) },
             Err(error) => op_code(error),
         }
     })
@@ -184,9 +179,11 @@ pub unsafe extern "C" fn cmux_daemon_launch_login_env_accept(
             return CMUX_DAEMON_LAUNCH_ERR_NULL;
         };
         let env = crate::login_env::accept(status, bytes);
-        let value = serde_json::to_value(env).unwrap_or(Value::Null);
+        let Ok(reply) = serde_json::to_vec(&env) else {
+            return CMUX_DAEMON_LAUNCH_ERR_INVALID;
+        };
         // SAFETY: `out` checked non-null.
-        unsafe { give(out, &value) }
+        unsafe { give_bytes(out, reply) }
     })
 }
 
@@ -239,8 +236,11 @@ pub unsafe extern "C" fn cmux_daemon_launch_lines_push(
         if finish {
             done.extend(splitter.finish());
         }
+        let Ok(reply) = serde_json::to_vec(&done) else {
+            return CMUX_DAEMON_LAUNCH_ERR_INVALID;
+        };
         // SAFETY: `out` checked non-null.
-        unsafe { give(out, &json!(done)) }
+        unsafe { give_bytes(out, reply) }
     })
 }
 
@@ -313,8 +313,11 @@ pub unsafe extern "C" fn cmux_daemon_launch_watch_call(
         // SAFETY: a live handle, one thread at a time.
         let watch = unsafe { &mut (*watch).watch };
         match watch_call(watch, op, &request) {
-            // SAFETY: `out` checked non-null.
-            Ok(value) => unsafe { give(out, &value) },
+            Ok(value) => match serde_json::to_vec(&value) {
+                // SAFETY: `out` checked non-null.
+                Ok(reply) => unsafe { give_bytes(out, reply) },
+                Err(_) => CMUX_DAEMON_LAUNCH_ERR_INVALID,
+            },
             Err(error) => op_code(error),
         }
     })
@@ -329,7 +332,7 @@ pub fn watch_call(watch: &mut Watch, op: &str, request: &Value) -> Result<Value,
     match op {
         "note" => {
             let ensure: EnsureKind =
-                serde_json::from_value(request.get("ensure").cloned().unwrap_or(Value::Null))
+                serde::Deserialize::deserialize(request.get("ensure").unwrap_or(&Value::Null))
                     .map_err(|_| OpError::Invalid)?;
             value(watch.note(ensure, enabled))
         }

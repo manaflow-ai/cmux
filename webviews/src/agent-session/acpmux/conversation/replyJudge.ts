@@ -11,6 +11,7 @@ import type { AcpmuxRow } from "../model";
 import { noteReplyUnpainted } from "../flickerLog";
 import { finalReplyId, REPLY_SETTLE_MS, replyUnpainted } from "./replyPainted";
 import { cssEscape } from "../../../cssEscape";
+import { isPageHidden } from "../../../ui/visibleInterval";
 
 export type EndedReplyCheck = {
   rows: readonly AcpmuxRow[];
@@ -51,7 +52,7 @@ export function useEndedReplyCheck({
     const timer = window.setTimeout(() => {
       const view = scroller.current;
       const thread = host.current;
-      if (!view || !thread || document.visibilityState !== "visible" || !following(follow)) return;
+      if (!view || !thread || isPageHidden(document) || !following(follow)) return;
       judged.current = id;
       const name = cssEscape(id);
       const node = thread.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${name}"]`);

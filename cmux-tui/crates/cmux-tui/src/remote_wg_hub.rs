@@ -3,6 +3,7 @@
 //! (transport.md 12a).
 
 use super::*;
+use crate::block_on::BlockOnErased as _;
 
 struct WgHubFlags {
     config: PathBuf,
@@ -127,11 +128,13 @@ pub(super) fn run_wg(args: &[String]) -> anyhow::Result<()> {
         },
         WIREGUARD_HUB_START_TIMEOUT,
     )?;
-    async_runtime.block_on(net.wait_for_handshake(WIREGUARD_HUB_HANDSHAKE_TIMEOUT)).map_err(
-        |error| anyhow!(catalog().remote_client.wireguard_start_failed(&error.to_string())),
-    )?;
+    async_runtime
+        .block_on_erased(net.wait_for_handshake(WIREGUARD_HUB_HANDSHAKE_TIMEOUT))
+        .map_err(|error| {
+            anyhow!(catalog().remote_client.wireguard_start_failed(&error.to_string()))
+        })?;
     let mut hub = async_runtime
-        .block_on(cmux_remote::wireguard_hub::serve_wireguard_hub(
+        .block_on_erased(cmux_remote::wireguard_hub::serve_wireguard_hub(
             Arc::clone(&net),
             flags.socket,
             token,
@@ -142,7 +145,7 @@ pub(super) fn run_wg(args: &[String]) -> anyhow::Result<()> {
     let control = match flags.control {
         Some(path) => Some(
             async_runtime
-                .block_on(cmux_remote::wireguard_hub_control::serve_hub_control(
+                .block_on_erased(cmux_remote::wireguard_hub_control::serve_hub_control(
                     net,
                     Some(paths),
                     path,
@@ -163,7 +166,7 @@ pub(super) fn run_wg(args: &[String]) -> anyhow::Result<()> {
     }
     println!("{}", serde_json::to_string(&ready)?);
     let _ = io::stdout().flush();
-    let ended = async_runtime.block_on(async {
+    let ended = async_runtime.block_on_erased(async {
         let asked = async {
             if let Some(owner) = owner {
                 tokio::select! {
@@ -192,8 +195,8 @@ pub(super) fn run_wg(args: &[String]) -> anyhow::Result<()> {
         anyhow!(catalog().remote_client.wireguard_hub_signal_failed(&error.to_string()))
     })?;
     // Stop both even when the first fails; report the first failure.
-    let control = control.map(|control| async_runtime.block_on(control.shutdown()));
-    let hub = async_runtime.block_on(hub.shutdown());
+    let control = control.map(|control| async_runtime.block_on_erased(control.shutdown()));
+    let hub = async_runtime.block_on_erased(hub.shutdown());
     for result in [control.unwrap_or(Ok(())), hub] {
         result.map_err(|error| {
             anyhow!(catalog().remote_client.wireguard_hub_serve_failed(&error.to_string()))
@@ -213,7 +216,7 @@ fn run_wg_dial(args: &[String]) -> anyhow::Result<()> {
     let (true, Some(port)) = (flag == "--hub", port) else { return Err(anyhow!(WG_DIAL_USAGE)) };
     let runtime = tokio_runtime()?;
     // SIGINT, SIGTERM or SIGHUP (ssh going away) ends the bridge even on a quiet connection.
-    let result = runtime.block_on(async {
+    let result = runtime.block_on_erased(async {
         tokio::select! {
             result = bridge_through_hub(
                 Path::new(hub),
@@ -319,7 +322,7 @@ fn start_wireguard_hub_tunnel(
     // registers its sleep with the current reactor at construction, and there is
     // none on this thread, so building it as `block_on`'s argument panics.
     let (net, paths) = runtime
-        .block_on(async move {
+        .block_on_erased(async move {
             let start = cmux_wg::WgNet::start_single_path(config, kind, probes, send_buffer);
             tokio::time::timeout(timeout, start).await
         })

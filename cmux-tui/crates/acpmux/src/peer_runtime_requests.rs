@@ -151,7 +151,7 @@ impl Peer {
             if sent_early {
                 Ok(Ok(()))
             } else {
-                tokio::time::timeout_at(deadline, self.out.send(frame)).await
+                crate::timeout_at(deadline, self.out.send(frame)).await
             }
         };
         match sending.await {
@@ -170,8 +170,7 @@ impl Peer {
         // A prompt or a wait answers when the peer's turn ends, however long that is; the
         // keepalive drops a link that stops answering. Accepted prompts retain their caller
         // across that drop; a forwarder whose client left drops it (`server/peer_forward.rs`).
-        let answer =
-            if turn_wait { Ok(rx.await) } else { tokio::time::timeout_at(deadline, rx).await };
+        let answer = if turn_wait { Ok(rx.await) } else { crate::timeout_at(deadline, rx).await };
         // Its replay came before its answer on the link: the cursor is past it now.
         if let Some(mark) = replaying {
             mark.finish().await;
@@ -250,7 +249,7 @@ impl Peer {
         let line = Message::notification(m, params).bounded_line().map_err(RpcError::too_large)?;
         let started = tokio::time::Instant::now();
         let frame = Outbound { epoch, key: None, line };
-        match tokio::time::timeout(self.timings.request, self.out.send(frame)).await {
+        match crate::timeout(self.timings.request, self.out.send(frame)).await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(_)) => Err(RpcError::internal(format!("peer {} connection closed", self.name))),
             Err(_) => Err(queue_timed_out(&self.name, started.elapsed())),

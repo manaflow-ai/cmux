@@ -1,7 +1,6 @@
 public import AppKit
-import CmuxNextCompat
+public import CmuxNextCompat
 public import CmuxNextDiff
-public import CmuxNextTerminal
 import Foundation
 
 /// Every terminal's comment threads (`terminal.sendSelectionToChat`, diff-comments-threads-v1): one
@@ -18,11 +17,11 @@ public final class TerminalCommentThreads {
     private var watches: [String: Task<Void, Never>] = [:]
 
     /// The live terminal of a tab id, for Show in Terminal; nil when it has none.
-    private let terminal: @MainActor (String) -> TerminalSession?
+    private let terminal: @MainActor (String) -> (any TerminalCommentAnchorHost)?
     /// Shows a refusal (Show in Terminal on text that left the scrollback).
     private let refuse: @MainActor (String) -> Void
 
-    public init(terminal: @escaping @MainActor (String) -> TerminalSession? = { _ in nil },
+    public init(terminal: @escaping @MainActor (String) -> (any TerminalCommentAnchorHost)? = { _ in nil },
                 refuse: @escaping @MainActor (String) -> Void = { _ in }) {
         self.terminal = terminal
         self.refuse = refuse

@@ -52,6 +52,11 @@ pub const MACHINE_GONE_RETRIES: u32 = 2;
 /// in this team)" (cosmic-gray gap ledger, 2026-11-27). Told apart from a snapshot or environment that is
 /// gone (the same `not_found` on the app server's route) by the machine it names (`machine_named`, the
 /// answer's `details.machine`) or its words; never past ``MACHINE_GONE_RETRIES``.
+fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    let needle = needle.as_bytes();
+    haystack.as_bytes().windows(needle.len()).any(|win| win.eq_ignore_ascii_case(needle))
+}
+
 pub fn create_machine_gone_retries(
     code: &str,
     message: &str,
@@ -61,7 +66,7 @@ pub fn create_machine_gone_retries(
     let gone = code.ends_with("not_found")
         && !code.contains("snapshot")
         && !code.contains("environment")
-        && (machine_named || message.to_ascii_lowercase().contains("no such machine"));
+        && (machine_named || contains_ignore_ascii_case(message, "no such machine"));
     gone && attempt.max(1) <= MACHINE_GONE_RETRIES
 }
 

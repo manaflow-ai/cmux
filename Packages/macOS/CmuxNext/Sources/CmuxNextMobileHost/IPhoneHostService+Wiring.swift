@@ -1,9 +1,8 @@
-public import CmuxNextAgentPane
 public import CmuxNextCloud
 public import CmuxNextCompat
 public import CmuxNextDaemon
 public import CmuxNextMobile
-public import CmuxNextSettings
+public import CmuxNextPageContract
 public import Foundation
 
 /// Local daemon hooks supplied by the App so `CmuxNextMobileHost` does not depend on `CmuxNextDaemonService`.
@@ -50,8 +49,8 @@ extension IPhoneHostService {
     ///   - siteData: Reads a browser tab's cookies and site storage for Open on iPhone (nil: this build cannot,
     ///     and hostd never hears `mobile.siteDataHandoff`).
     public func wire(auth: CloudAuth, daemon: IPhoneHostDaemonBridge,
-                     acpmuxHost: @escaping @MainActor @Sendable () -> (any AgentPaneHostProviding)?,
-                     acpmuxEnvironment: AcpmuxEnvironment? = nil,
+                     acpmuxHost: @escaping @MainActor @Sendable () -> (any AcpmuxLocalConnectionProviding)?,
+                     acpmuxEnvironment: (any AcpmuxLineEnvironment)? = nil,
                      agentTabHost: @escaping @MainActor () -> String? = { nil },
                      newChatPicks: @escaping @MainActor @Sendable () -> NewChatPicks = { NewChatPicks() },
                      chief: (@MainActor () async -> ChiefPlacement?)? = nil,
@@ -60,7 +59,7 @@ extension IPhoneHostService {
                      surfaceHosts: (any MobileHostSurfaceHosting)? = nil,
                      cloudLinks: (@Sendable () async -> MobileHostCloudLinks)? = nil,
                      siteData: (@Sendable (MobileHostSiteDataRequest) async throws -> MobileHostSiteData)? = nil,
-                     settings: @escaping @MainActor @Sendable () -> SettingsController?,
+                     settings: @escaping @MainActor @Sendable () -> (any MobileHostSettingsAccess)?,
                      bundleID: String?, computerName: @escaping @Sendable () async -> String,
                      processEnvironment: [String: String] = ProcessInfo.processInfo.environment) {
         // A failed runtime Cloud selection is inert: do not pair the phone host
@@ -90,15 +89,15 @@ extension IPhoneHostService {
         // The phone's browser tabs stream from this build's own remote browser host
         // (Contents/Helpers, every configuration on arm64).
         let browserHosts = makeBrowserHosts?(state.appendingPathComponent("browser", isDirectory: true))
-        follow { settings()?.snapshot.mobile.allowIPhoneConnections ?? false }
+        follow { settings()?.allowIPhoneConnections ?? false }
         followingSwitches?.cancel()
         // task-owner: lives as long as the app (stop() cancels it); the supervisor replays both switches to each hostd launch
         followingSwitches = supervisor.followSwitches(of: settings)
-        standby.follow({ settings()?.snapshot.mobile.startFromPhone ?? false }, host: self)
+        standby.follow({ settings()?.startFromPhone ?? false }, host: self)
         followingAutoApprove?.cancel()
         // task-owner: lives as long as the app (stop() cancels it); one pass each time the setting turns on
         followingAutoApprove = Task { [weak self] in
-            for await on in ObservationStream({ settings()?.snapshot.mobile.autoApprovePhones ?? false }) where on {
+            for await on in ObservationStream({ settings()?.autoApprovePhones ?? false }) where on {
                 self?.autoApproveWaiting()
             }
         }
@@ -136,15 +135,13 @@ extension IPhoneHostService {
             },
             daemonColdStart: daemon.coldStart,
             acpmux: {
-                guard let host = await acpmuxHost(),
-                      let connection = try? await host.handshake(sessionId: nil).connection,
-                      connection.remote == nil else { return nil }
-                return (connection.url, connection.dashboardToken)
+                guard let host = await acpmuxHost() else { return nil }
+                return await host.localAcpmuxConnection()
             },
             fileRoots: {
-                guard let chats = settings()?.chatSettings else { return [] }
+                guard let roots = settings()?.chatFileRoots else { return [] }
                 let home = FileManager.default.homeDirectoryForCurrentUser.path
-                return (chats.roots + chats.managedRoots).map { $0.hasPrefix("~/") ? home + $0.dropFirst() : $0 }
+                return roots.map { $0.hasPrefix("~/") ? home + $0.dropFirst() : $0 }
             },
             workspaces: daemon.workspaces,
             agentTabHost: agentTabHost,
@@ -164,7 +161,7 @@ extension IPhoneHostService {
             cloudLinks: cloudLinks ?? { MobileHostCloudLinks() },
             pairingSeed: IPhonePairingSeed.fromEnvironment(processEnvironment),
             devAutoApprove: IPhoneDevAutoApprove.fromLaunch(environment: processEnvironment),
-            autoApprovePhones: { settings()?.snapshot.mobile.autoApprovePhones ?? false },
+            autoApprovePhones: { settings()?.autoApprovePhones ?? false },
             macDevTag: IPhoneDevAutoApprove.macDevTag(),
             chief: chief
         )

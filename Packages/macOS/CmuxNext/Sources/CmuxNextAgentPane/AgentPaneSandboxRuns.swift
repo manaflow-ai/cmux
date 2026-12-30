@@ -7,9 +7,14 @@ import Foundation
 public final class AgentPaneSandboxRuns {
     /// The send in flight: its task and the work the App runs.
     private var running: (task: String, key: String, work: Task<Reply, Never>)?
+    private enum LastReply {
+        case resolved([String: Any])
+        case restored(Data, lateSnapshot: [String: Any]?)
+    }
+
     /// The last finished send: its task, its key (the page's attempt id) and the page's reply
-    /// (`AgentPaneReply.sandbox`).
-    private var last: (task: String, key: String, reply: [String: Any])?
+    /// (`AgentPaneReply.sandbox`), or its unparsed seed card decoded off-main on `state(wait:)`.
+    private var last: (task: String, key: String, reply: LastReply)?
 
     public init() {}
 
@@ -29,17 +34,23 @@ public final class AgentPaneSandboxRuns {
     /// deadline) takes it for the page's next read; a send still running takes it when it answers.
     public func settle(key: String, snapshot: [String: Any]) {
         if running?.key == key { endedEarly = (key, snapshot); return }
-        guard let last, last.key == key, last.reply["ok"] as? Bool != true else { return }
-        self.last = (last.task, key, AgentPaneReply.sandbox(snapshot: snapshot))
-        settledLate = key
+        guard let last, last.key == key else { return }
+        switch last.reply {
+        case .resolved(let reply):
+            guard reply["ok"] as? Bool != true else { return }
+            self.last = (last.task, key, .resolved(AgentPaneReply.sandbox(snapshot: snapshot)))
+            settledLate = key
+        case .restored(let data, _):
+            self.last = (last.task, key, .restored(data, lateSnapshot: snapshot))
+        }
     }
 
     /// A send that ended elsewhere, shown by this new pane as its own (``AgentPaneSeedSource/sandboxResult``):
     /// the page reads it with `sandbox.state`, and the tab's one send is spent. A pane that holds a send keeps it.
     func restore(_ result: AgentPaneSeed.SandboxResult?) {
         guard let result, running == nil, last == nil else { return }
-        let card = result.card.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
-        last = (result.task, result.key, AgentPaneReply.sandbox(snapshot: card))
+        let reply: LastReply = result.card.map { .restored($0, lateSnapshot: nil) } ?? .resolved(AgentPaneReply.sandbox(snapshot: [:]))
+        last = (result.task, result.key, reply)
     }
 
     /// A send's reply as its task's result: main-actor bound, so it may cross the task's end.
@@ -61,7 +72,8 @@ public final class AgentPaneSandboxRuns {
     /// One paid send per tab, so a reloaded page can't start a second for the same new chat.
     var refusal: String? {
         if running != nil { return "sandbox_busy" }
-        guard let last, !Self.isDefiniteRefusal(last.reply) else { return nil }
+        guard let last else { return nil }
+        if case .resolved(let reply) = last.reply, Self.isDefiniteRefusal(reply) { return nil }
         return "sandbox_spent"
     }
 
@@ -81,7 +93,7 @@ public final class AgentPaneSandboxRuns {
         running = nil
         if let ended = endedEarly, ended.key == key, reply["ok"] as? Bool != true { reply = AgentPaneReply.sandbox(snapshot: ended.snapshot) }
         endedEarly = nil
-        last = (task, key, reply)
+        last = (task, key, .resolved(reply))
         return reply
     }
 
@@ -97,8 +109,24 @@ public final class AgentPaneSandboxRuns {
         }
         // A refusal before any Run is no send to recover: nothing ran, and the page that sent it got
         // the answer (its prompt then lives in the composer's own kept draft). Only a run is reported.
-        guard let last, !Self.isDefiniteRefusal(last.reply) else { return AgentPaneReply.success() }
-        return AgentPaneReply.success(["task": last.task, "key": last.key, "reply": last.reply])
+        guard let last else { return AgentPaneReply.success() }
+        let reply: [String: Any]
+        switch last.reply {
+        case .resolved(let resolved):
+            reply = resolved
+        case .restored(let data, _):
+            let card = (await AgentPaneModel.parseGitReply(data)?.value as? [String: Any]) ?? [:]
+            var resolved = AgentPaneReply.sandbox(snapshot: card)
+            if case .restored(_, let lateSnapshot?) = self.last?.reply, self.last?.key == last.key,
+               resolved["ok"] as? Bool != true {
+                resolved = AgentPaneReply.sandbox(snapshot: lateSnapshot)
+                settledLate = last.key
+            }
+            if self.last?.key == last.key { self.last = (last.task, last.key, .resolved(resolved)) }
+            reply = resolved
+        }
+        guard !Self.isDefiniteRefusal(reply) else { return AgentPaneReply.success() }
+        return AgentPaneReply.success(["task": last.task, "key": last.key, "reply": reply])
     }
 }
 

@@ -224,6 +224,26 @@ impl Peer {
         hello
     }
 
+    /// The `initialize` a probe sends on its own connection: only to learn whether the daemon
+    /// takes it as the peer principal (`dualPrincipal`). It says it only observes, so it keeps
+    /// no daemon running (`daemon/unused_exit.rs`).
+    pub(in crate::peer) fn probe_hello(&self) -> (i64, String) {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let mut mux = serde_json::Map::new();
+        mux.insert("observer".to_owned(), serde_json::json!(true));
+        mux.insert(
+            crate::caller_stats::PEER_MACHINE_FIELD.to_owned(),
+            serde_json::json!(crate::pairing::machine_name()),
+        );
+        crate::abi_hello::stamp(&mut mux);
+        let hello = serde_json::json!({"protocolVersion": 1, "clientCapabilities": {},
+            "clientInfo": {"name": CLIENT_NAME, "version": crate::hub::VERSION},
+            "_meta": {"acpmux": mux}});
+        let line =
+            crate::rpc::Message::request(id, crate::rpc::method::INITIALIZE, hello).to_line();
+        (id, line.trim_end_matches('\n').to_owned())
+    }
+
     /// One link: dial this peer's paths (`peer_carriers.rs`), the one that carried it last
     /// first and each other one `STAGGER` later, and serve the first that opens until it ends.
     pub(in crate::peer) async fn connect_once(
@@ -268,7 +288,10 @@ impl Peer {
             }
         };
         let (via, opened) = match first {
-            Ok(opened) => opened,
+            Ok(opened) => {
+                self.set_forward_refused(false);
+                opened
+            }
             Err(error) => {
                 // No path opened: the network, not a slow peer, unless other links heard frames
                 // meanwhile (`SilenceBudget::dial_struggled`).

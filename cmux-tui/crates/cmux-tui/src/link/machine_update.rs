@@ -52,6 +52,7 @@
 //!    that needs nothing, or `{"ok":false,"error":..,"error_code":..}` (exit 1;
 //!    bad usage exits 64).
 
+use crate::block_on::BlockOnErased as _;
 use cmux_json::JsonSet as _;
 
 pub(crate) mod apply;
@@ -196,9 +197,7 @@ fn parse(args: &[String]) -> Option<Request> {
 /// older, as `cmux_remote::update_need` counts a remote without facts. A
 /// client that does not know its own time orders nothing. The same time is
 /// the same source tree: not older.
-pub(super) fn machine_is_older(remote: Option<u64>, local: u64) -> bool {
-    local != 0 && remote.is_none_or(|remote| remote == 0 || remote < local)
-}
+pub(super) use cmux_tui_link_sync::machine_is_older;
 
 fn update(request: &Request) -> Result<Value, Failed> {
     let socket = request.socket.as_path();
@@ -425,9 +424,10 @@ fn pinned_payload() -> Result<(PathBuf, String, String), Failed> {
         .enable_all()
         .build()
         .map_err(|e| Failed::new("machine_update_failed", e.to_string()))?;
-    match runtime
-        .block_on(cmux_remote::pinned_linux_payload(CLOUD_ARCH, crate::build_identity::identity()))
-    {
+    match runtime.block_on_erased(cmux_remote::pinned_linux_payload(
+        CLOUD_ARCH,
+        crate::build_identity::identity(),
+    )) {
         Ok(Some(pinned)) if apply::is_sha256(&pinned.sha256) => {
             Ok((pinned.path, pinned.sha256, pinned.commit))
         }

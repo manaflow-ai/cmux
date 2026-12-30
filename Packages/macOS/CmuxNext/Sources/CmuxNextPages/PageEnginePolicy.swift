@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import CmuxNextSettings
 import Foundation
 

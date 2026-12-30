@@ -111,8 +111,6 @@
     "method:_acpmux/account/sign_in.finish",
     "method:_acpmux/account/sign_out",
     "method:_acpmux/account/switch",
-    "method:_acpmux/account/usage",
-    "method:_acpmux/accounts",
     "method:_acpmux/agent_login/logout",
     "method:_acpmux/agent_login/recover_finish",
     "method:_acpmux/agent_login/recover_start",
@@ -138,7 +136,6 @@
     "method:_acpmux/browser_workspace_source_set",
     "method:_acpmux/browser_workspaces",
     "method:_acpmux/callers",
-    "method:_acpmux/chat/route.set",
     "method:_acpmux/chat_export",
     "method:_acpmux/chat_fork",
     "method:_acpmux/chat_move",
@@ -404,7 +401,6 @@
     "method:chat.fix_from_link",
     "method:chat.fix_from_link.prepare",
     "method:session/close",
-    "method:session/fork",
     "method:session/list",
     "method:session/load",
     "method:session/request_permission",
@@ -1050,6 +1046,10 @@
     "feature:nativeHistory": [
       "method:_acpmux/native_history"
     ],
+    "feature:peerAccounts": [
+      "method:_acpmux/account/usage",
+      "method:_acpmux/accounts"
+    ],
     "feature:peerStateEvents": [
       "notify:_acpmux/peer_state_changed"
     ],
@@ -1219,6 +1219,12 @@
     ],
     "paused-reads-v1": [
       "method:_acpmux/paused_files"
+    ],
+    "peer-account-switch-v1": [
+      "method:_acpmux/chat/route.set",
+      "method:_acpmux/route/list",
+      "method:acp.session.fork",
+      "method:session/fork"
     ],
     "peer-row-batches-v1": [
       "method:_acpmux/watch",

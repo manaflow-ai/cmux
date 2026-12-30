@@ -58,7 +58,7 @@ public nonisolated final class AcpmuxSecretKey: @unchecked Sendable { // crash-a
         message.withUnsafeBytes { text in
             CCHmac(CCHmacAlgorithm(kCCHmacAlgSHA256), bytes.baseAddress, bytes.count, text.baseAddress, text.count, &out)
         }
-        return out.map { String(format: "%02x", $0) }.joined()
+        return HexEncoding.lowercase(out)
     }
 
     /// `personDecision` of a relayed allow (acpmux `decision_proof`).
@@ -136,7 +136,7 @@ public nonisolated final class AcpmuxSecretKey: @unchecked Sendable { // crash-a
     public static func newNonce() -> String? {
         var bytes = [UInt8](repeating: 0, count: 32)
         guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return nil }
-        return bytes.map { String(format: "%02x", $0) }.joined()
+        return HexEncoding.lowercase(bytes)
     }
 
     /// Whether two lowercase hex proofs are equal, in time that does not depend on where they differ.

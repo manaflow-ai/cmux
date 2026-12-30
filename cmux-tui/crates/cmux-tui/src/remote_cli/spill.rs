@@ -28,6 +28,7 @@
 //! Nothing spills unless this verb is used: every other command, and Auto
 //! (off by default), are unchanged.
 
+use crate::block_on::BlockOnErased as _;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
@@ -172,7 +173,7 @@ impl Link {
             Carried::Route(connected) => {
                 let _ = connected.runtime.shutdown();
             }
-            Carried::Cloud(session) => runtime.block_on(session.close()),
+            Carried::Cloud(session) => runtime.block_on_erased(session.close()),
         }
     }
 }
@@ -201,8 +202,8 @@ fn connect(runtime: &tokio::runtime::Runtime, connect: &[String]) -> Result<Link
     }
     let made = (|| {
         let connected = start_connected(parse_connect_flags(connect)?)?;
-        let client =
-            runtime.block_on(WorkspaceClient::connect(connected.runtime.multiplexer().clone()))?;
+        let client = runtime
+            .block_on_erased(WorkspaceClient::connect(connected.runtime.multiplexer().clone()))?;
         anyhow::Ok(Link { name: place_name(connect), client, carried: Carried::Route(connected) })
     })();
     made.map_err(NoLink::Route)
@@ -211,7 +212,7 @@ fn connect(runtime: &tokio::runtime::Runtime, connect: &[String]) -> Result<Link
 /// The place's room, read on it.
 fn probe(runtime: &tokio::runtime::Runtime, client: &WorkspaceClient) -> Headroom {
     let mut out = Vec::new();
-    let answer = runtime.block_on(async {
+    let answer = runtime.block_on_erased(async {
         let workspace = open_root(client).await?;
         let argv = vec!["sh".into(), "-c".into(), place::LINUX_PROBE_SCRIPT.into()];
         run_remote(client, &workspace, argv, Some(&mut out)).await
@@ -314,8 +315,11 @@ pub(super) fn run_spill(args: &[String]) -> anyhow::Result<()> {
                     eprintln!("{VERB}: running on {shown}: {}", decision.reason);
                     let spawned = Instant::now();
                     let exec = ExecArgs { connect: Vec::new(), ..clone_exec(&spill.exec) };
-                    let status =
-                        runtime.block_on(exec_on(link.client.clone(), exec, Some(&first_output)));
+                    let status = runtime.block_on_erased(exec_on(
+                        link.client.clone(),
+                        exec,
+                        Some(&first_output),
+                    ));
                     if let Some(first) = first_output.get() {
                         phases.insert("first_output".into(), json!(ms(spawned, *first)));
                     }

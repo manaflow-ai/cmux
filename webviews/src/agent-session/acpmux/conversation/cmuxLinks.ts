@@ -17,6 +17,8 @@
 //   link's web page), `?host=&session=` (a session by its id alone) and `?id=aid-…` (an opaque
 //   public link, which only acpmux reads).
 
+import { createTwoGenCache } from "./hiddenStringCache";
+
 export type CmuxLinkTarget =
   | { kind: "workspace" | "pane" | "tab"; id: string; machine?: string }
   | { kind: "session"; session: string; turn?: string }
@@ -37,9 +39,7 @@ export type CmuxLinkTarget =
 
 /// Longer than any link the app writes: a pasted wall of text is never parsed as one.
 const MAX_LINK = 2048;
-const MAX_CMUX_LINK_CACHE = 2048;
-let cmuxLinkCurr = new Map<string, CmuxLinkTarget | undefined>();
-let cmuxLinkPrev = new Map<string, CmuxLinkTarget | undefined>();
+const cmuxLinkCache = createTwoGenCache<CmuxLinkTarget | null>(2048);
 
 const UNICODE_WS_RE = /\s/;
 const AMP_RE = /&amp;/g;
@@ -467,23 +467,10 @@ export function cmuxLinkTarget(href: string): CmuxLinkTarget | undefined {
     if (trimmed.length > MAX_LINK) return undefined;
     return parseCmuxLinkTarget(trimmed);
   }
-  const hit = cmuxLinkCurr.get(href);
-  if (hit !== undefined || cmuxLinkCurr.has(href)) return hit;
-  const prevHit = cmuxLinkPrev.get(href);
-  if (prevHit !== undefined || cmuxLinkPrev.has(href)) {
-    if (cmuxLinkCurr.size >= MAX_CMUX_LINK_CACHE) {
-      cmuxLinkPrev = cmuxLinkCurr;
-      cmuxLinkCurr = new Map();
-    }
-    cmuxLinkCurr.set(href, prevHit);
-    return prevHit;
-  }
+  const hit = cmuxLinkCache.get(href);
+  if (hit !== undefined) return hit ?? undefined;
   const parsed = parseCmuxLinkTarget(href);
-  if (cmuxLinkCurr.size >= MAX_CMUX_LINK_CACHE) {
-    cmuxLinkPrev = cmuxLinkCurr;
-    cmuxLinkCurr = new Map();
-  }
-  cmuxLinkCurr.set(href, parsed);
+  cmuxLinkCache.set(href, parsed ?? null);
   return parsed;
 }
 

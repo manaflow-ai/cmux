@@ -101,6 +101,18 @@ extension WorkspaceTabsSource {
         CmuxMobileTheme.standard.haptics.error()
     }
 
+    /// ``switchAgent(_:to:request:prompt:attachments:)`` refused: the Mac's sentence when it is written
+    /// for the person, else one line; the reason goes to the log.
+    func showSwitchFailed(_ error: any Error) {
+        if let error = error as? WorkspaceCreationError, error.isForPerson {
+            show(named(error.message))
+        } else {
+            tabsLog.error("agent switch refused on \(self.macName, privacy: .public): \(Self.message(error), privacy: .public)")
+            show(String(localized: "mobile.tabs.switchAgentFailed", defaultValue: "Couldn't switch agents. Try again.", bundle: .module))
+        }
+        CmuxMobileTheme.standard.haptics.error()
+    }
+
     /// The Mac's New Tab rows on a tab: New Tab to the Right and of the Same Kind (its tab
     /// menu), at Start and at End (its palette). A phone tab is the Mac's to open.
     func newTabItems(_ tab: WorkspaceTab) -> [TabsKitMenuItem] {

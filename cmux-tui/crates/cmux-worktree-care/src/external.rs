@@ -79,7 +79,16 @@ pub fn parse_size(text: &str) -> Option<u64> {
         "tb" => 1e12,
         _ => return None,
     };
-    Some((number * scale) as u64)
+    let scaled = number * scale;
+    if !scaled.is_finite() || scaled < 0.0 || scaled >= u64::MAX as f64 {
+        return None;
+    }
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "guarded above: scaled is finite, non-negative, and below u64::MAX"
+    )]
+    Some(scaled as u64)
 }
 
 /// Removes images no container uses and none made lately; the bytes freed.

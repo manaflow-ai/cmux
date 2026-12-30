@@ -1,0 +1,6 @@
+public import CmuxNextErrorCapture
+
+public typealias ErrorRedactor = CmuxNextErrorCapture.ErrorRedactor
+public typealias ConsoleErrorCapture = CmuxNextErrorCapture.ConsoleErrorCapture
+public typealias ErrorFingerprint = CmuxNextErrorCapture.ErrorFingerprint
+package typealias ErrorRedactorFastPath = CmuxNextErrorCapture.ErrorRedactorFastPath

@@ -2,6 +2,7 @@
 /// show once (Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet"). One stretch of the state
 /// is one hold: asking again while it lasts neither restarts the wait nor hides it again once shown; any other state
 /// ends the stretch. One ``DemandTimer`` per stretch; nothing runs at idle.
+public import CmuxNextCompat
 @MainActor
 public final class QuietHold {
     /// Explicit lifecycle phase of one quiet-hold stretch.

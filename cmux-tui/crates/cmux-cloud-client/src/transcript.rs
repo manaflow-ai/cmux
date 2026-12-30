@@ -88,11 +88,13 @@ impl TranscriptTail {
 
     /// The `Range` header value for the next read: one closed chunk from the offset.
     pub fn range(&self) -> String {
-        format!(
-            "bytes={}-{}",
-            self.offset,
-            self.offset.saturating_add(self.chunk.saturating_sub(1))
-        )
+        let end = self.offset.saturating_add(self.chunk.saturating_sub(1));
+        let mut out = String::with_capacity(48);
+        out.push_str("bytes=");
+        push_u64_dec(&mut out, self.offset);
+        out.push('-');
+        push_u64_dec(&mut out, end);
+        out
     }
 
     /// Takes one read's answer and returns the whole lines it completed, in order, without
@@ -112,9 +114,10 @@ impl TranscriptTail {
             TailRead::Bytes(bytes) => bytes,
         };
         self.offset = self.offset.saturating_add(len_u64(&bytes));
-        let mut lines = Vec::new();
+        let cap = if bytes.len() >= 256 { (bytes.len() / 256).clamp(8, 1024) } else { 0 };
+        let mut lines = Vec::with_capacity(cap);
         let mut rest = bytes.as_slice();
-        while let Some(end) = rest.iter().position(|b| *b == b'\n') {
+        while let Some(end) = find_newline(rest) {
             let (piece, after) = rest.split_at(end);
             rest = after.get(1..).unwrap_or_default();
             if std::mem::take(&mut self.dropping)
@@ -124,13 +127,28 @@ impl TranscriptTail {
                 self.partial.clear();
                 continue;
             }
-            self.partial.extend_from_slice(piece);
-            let mut line = std::mem::take(&mut self.partial);
-            if line.last() == Some(&b'\r') {
-                line.pop();
-            }
-            if !line.is_empty() {
-                lines.push(String::from_utf8_lossy(&line).into_owned());
+            if self.partial.is_empty() {
+                let slice = piece.strip_suffix(b"\r").unwrap_or(piece);
+                if !slice.is_empty() {
+                    let s = match std::str::from_utf8(slice) {
+                        Ok(valid) => valid.to_owned(),
+                        Err(_) => String::from_utf8_lossy(slice).into_owned(),
+                    };
+                    lines.push(s);
+                }
+            } else {
+                self.partial.extend_from_slice(piece);
+                let mut line = std::mem::take(&mut self.partial);
+                if line.last() == Some(&b'\r') {
+                    line.pop();
+                }
+                if !line.is_empty() {
+                    let s = match String::from_utf8(line) {
+                        Ok(valid) => valid,
+                        Err(err) => String::from_utf8_lossy(err.as_bytes()).into_owned(),
+                    };
+                    lines.push(s);
+                }
             }
         }
         if self.dropping || self.partial.len().saturating_add(rest.len()) > MAX_LINE_BYTES {
@@ -186,6 +204,9 @@ pub fn classify(
         },
         200 => {
             let skip = usize::try_from(offset).ok()?;
+            if skip == 0 {
+                return Some(TailRead::Bytes(body));
+            }
             if body.len() < skip {
                 return Some(TailRead::Shrunk);
             }
@@ -321,6 +342,50 @@ async fn next_read(
     let read =
         classify(status, answer.body, offset, answer.range).ok_or(TailError::Status(status))?;
     Ok((status, read))
+}
+
+/// SWAR 8-byte-at-a-time scan for `\n` (`0x0a`).
+#[inline]
+fn find_newline(haystack: &[u8]) -> Option<usize> {
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    const NL: u64 = 0x0a0a_0a0a_0a0a_0a0a;
+    let mut offset = 0usize;
+    let mut chunks = haystack.chunks_exact(8);
+    for chunk in &mut chunks {
+        if let Ok(arr) = <[u8; 8]>::try_from(chunk) {
+            let word = u64::from_le_bytes(arr) ^ NL;
+            let has_zero = word.wrapping_sub(LO) & !word & HI;
+            if has_zero != 0 {
+                let lane = usize::try_from(has_zero.trailing_zeros() >> 3).unwrap_or(0);
+                return Some(offset.saturating_add(lane));
+            }
+        }
+        offset = offset.saturating_add(8);
+    }
+    chunks.remainder().iter().position(|&b| b == b'\n').map(|pos| offset.saturating_add(pos))
+}
+
+#[inline]
+fn push_u64_dec(out: &mut String, mut n: u64) {
+    if n == 0 {
+        out.push('0');
+        return;
+    }
+    let mut digits = [0u8; 20];
+    let mut idx = digits.len();
+    while n > 0 {
+        idx = idx.saturating_sub(1);
+        if let Some(slot) = digits.get_mut(idx) {
+            *slot = b'0'.wrapping_add(u8::try_from(n % 10).unwrap_or(0));
+        }
+        n /= 10;
+    }
+    if let Some(slice) = digits.get(idx..)
+        && let Ok(s) = std::str::from_utf8(slice)
+    {
+        out.push_str(s);
+    }
 }
 
 #[cfg(test)]

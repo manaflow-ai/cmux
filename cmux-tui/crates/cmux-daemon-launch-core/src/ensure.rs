@@ -319,15 +319,17 @@ pub fn diagnostic_knobs(environment: &Env) -> Env {
 
 /// The Chief owner's `server ensure` environment.
 pub fn chief_environment(base: &Env) -> Env {
-    let mut env: Env = base
-        .iter()
-        .filter(|(k, _)| CHIEF_KEPT.contains(&k.as_str()))
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    let knobs = diagnostic_knobs(base);
-    for name in CHIEF_KNOBS {
-        if let Some(value) = knobs.get(name) {
-            env.insert(name.into(), value.clone());
+    let mut env = Env::new();
+    for key in CHIEF_KEPT {
+        if let Some(value) = base.get(key) {
+            env.insert(key.into(), value.clone());
+        }
+    }
+    for (app, daemon) in KNOBS {
+        if CHIEF_KNOBS.contains(&daemon)
+            && let Some(value) = base.get(app).filter(|v| !v.is_empty())
+        {
+            env.insert(daemon.into(), value.clone());
         }
     }
     env
@@ -346,12 +348,30 @@ pub const CHANNEL_BUNDLE_IDS: [(&str, &str); 3] = [
 /// component; none when nothing of the tag is left.
 pub fn session_name(tag: Option<&str>) -> Option<String> {
     let Some(tag) = tag else { return Some("cmux-app".into()) };
-    let cleaned: String = tag
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '-' })
-        .collect();
-    let cleaned = cleaned.trim_matches(|c| c == '-' || c == '.');
-    (!cleaned.is_empty()).then(|| format!("cmux-app-{cleaned}"))
+    const PREFIX: &str = "cmux-app-";
+    let mut out = String::with_capacity(PREFIX.len() + tag.len());
+    out.push_str(PREFIX);
+    let mut started = false;
+    let mut pending_sep: usize = 0;
+    for c in tag.chars() {
+        let mapped =
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '-' };
+        if mapped == '-' || mapped == '.' {
+            if started {
+                out.push(mapped);
+                pending_sep += 1;
+            }
+        } else {
+            started = true;
+            pending_sep = 0;
+            out.push(mapped);
+        }
+    }
+    if !started {
+        return None;
+    }
+    out.truncate(out.len().saturating_sub(pending_sep));
+    Some(out)
 }
 
 /// `<applicationSupport>/cmux-next/tags/<tag>/tui`: NEXT's own folder, never

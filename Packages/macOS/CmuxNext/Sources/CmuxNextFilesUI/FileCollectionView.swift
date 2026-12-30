@@ -18,7 +18,8 @@ final class FileCollectionView: NSCollectionView {
 
     override func mouseDown(with event: NSEvent) {
         super.mouseDown(with: event)
-        guard event.clickCount == 2 else { return }
+        guard event.clickCount == 2,
+              event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return }
         if let path = indexPathForItem(at: convert(event.locationInWindow, from: nil)) { doubleClick?(path.item) }
     }
 

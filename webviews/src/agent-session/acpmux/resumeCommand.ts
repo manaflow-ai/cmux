@@ -49,6 +49,15 @@ export function runResume(
 
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const QUOTES = /^["'`<]+|["'`>]+$/g;
+const NEWLINE_RE = /[\r\n]/;
+const SLASH_RESUME_RE = /^\/resume\s+(.+)$/i;
+const WS_SPLIT_RE = /\s+/;
+const INLINE_RESUME_RE = /^--resume=(.+)$/;
+
+function parseSessionId(word: string | undefined): string | undefined {
+  const unquoted = word?.replace(QUOTES, "");
+  return unquoted && SESSION_ID.test(unquoted) ? unquoted : undefined;
+}
 
 /// The chat New Tab's text names to resume (user 2026-11-20: "resuming claude sessions needs to
 /// 'just work'"): `/resume <ref>` (any reference acpmux's `_acpmux/chat_resolve` reads), a pasted
@@ -57,27 +66,28 @@ const QUOTES = /^["'`<]+|["'`>]+$/g;
 /// slash menu's row opens the chats search), prose that mentions an id, more than one line.
 export function resumeReference(text: string): string | undefined {
   const trimmed = text.trim();
-  if (!trimmed || /[\r\n]/.test(trimmed)) return undefined;
-  const slash = /^\/resume\s+(.+)$/i.exec(trimmed);
+  if (!trimmed || NEWLINE_RE.test(trimmed)) return undefined;
+  const slash = SLASH_RESUME_RE.exec(trimmed);
   if (slash) return slash[1]!.trim();
   const bare = trimmed.replace(QUOTES, "");
   if (SESSION_ID.test(bare)) return bare;
-  const words = trimmed.split(/\s+/);
+  const words = trimmed.split(WS_SPLIT_RE);
   const program = words[0]!.toLowerCase();
-  const id = (word: string | undefined) => {
-    const unquoted = word?.replace(QUOTES, "");
-    return unquoted && SESSION_ID.test(unquoted) ? unquoted : undefined;
-  };
   if (program === "claude") {
     for (let at = 1; at < words.length; at += 1) {
       const word = words[at]!;
-      const inline = /^--resume=(.+)$/.exec(word);
-      if (inline) return id(inline[1]);
-      if (word === "--resume" || word === "-r") return id(words[at + 1]);
+      const inline = INLINE_RESUME_RE.exec(word);
+      if (inline) return parseSessionId(inline[1]);
+      if (word === "--resume" || word === "-r") return parseSessionId(words[at + 1]);
     }
     return undefined;
   }
-  if (program === "codex" && words[1] === "resume") return words.slice(2).map(id).find(Boolean);
+  if (program === "codex" && words[1] === "resume") {
+    for (let at = 2; at < words.length; at += 1) {
+      const found = parseSessionId(words[at]);
+      if (found) return found;
+    }
+  }
   return undefined;
 }
 
@@ -89,6 +99,7 @@ export function shownResumeReference(ref: string): string {
 
 /// A long pasted path reads as its file name in the refusal.
 function shown(ref: string): string {
-  const name = ref.split("/").at(-1) || ref;
+  const slash = ref.lastIndexOf("/");
+  const name = (slash < 0 ? ref : ref.slice(slash + 1)) || ref;
   return name.length > 48 ? `${name.slice(0, 47)}…` : name;
 }

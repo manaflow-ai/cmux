@@ -17,6 +17,7 @@ rather than discovering a missing or mismatched tool 20-40 minutes into a releas
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 import json
 import os
@@ -32,6 +33,15 @@ from typing import Any, Callable, Mapping, Sequence
 SCHEMA_VERSION = "cmux-release-toolchain-preflight/v1"
 DEFAULT_BUDGET_SECONDS = 15.0
 REQUIRED_RUST_TARGETS: tuple[str, ...] = ("aarch64-apple-darwin", "x86_64-apple-darwin")
+
+_CREATE_DMG_VER_RE = re.compile(r"^\s*CREATE_DMG_VERSION:\s*([0-9]+\.[0-9]+\.[0-9]+)\s*$", re.M)
+_RUST_CHANNEL_RE = re.compile(r'^\s*channel\s*=\s*"([^"]+)"', re.M)
+_GO_TOOLCHAIN_RE = re.compile(r"^\s*toolchain\s+go([0-9]+\.[0-9]+(?:\.[0-9]+)?)\s*$", re.M)
+_GO_MOD_VER_RE = re.compile(r"^\s*go\s+([0-9]+\.[0-9]+(?:\.[0-9]+)?)\s*$", re.M)
+_MIN_ZIG_VER_RE = re.compile(r'\.minimum_zig_version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"')
+_ACPMUX_ALIAS_RE = re.compile(r"^mode=alias-to-cmux\r?$", re.M)
+_SEMVER_RE = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?")
+_GO_VERSION_OUT_RE = re.compile(r"go(\d+\.\d+(?:\.\d+)?)")
 
 
 @dataclass
@@ -89,6 +99,13 @@ def default_run_cmd(argv: Sequence[str], timeout: float) -> CmdOutput:
         return CmdOutput(returncode=124, stderr=f"timed out after {exc.timeout}s")
 
 
+def _read_text_optional(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
 def read_pinned_versions(repo_root: Path, env: Mapping[str, str]) -> dict[str, str]:
     """Read pinned release tool versions from repo source-of-truth files (with env overrides)."""
     pins: dict[str, str] = {}
@@ -96,9 +113,9 @@ def read_pinned_versions(repo_root: Path, env: Mapping[str, str]) -> dict[str, s
     # 1. create-dmg
     dmg_ver = (env.get("CREATE_DMG_VERSION") or "").strip()
     if not dmg_ver:
-        wf = repo_root / ".github/workflows/release.yml"
-        if wf.is_file():
-            m = re.search(r"^\s*CREATE_DMG_VERSION:\s*([0-9]+\.[0-9]+\.[0-9]+)\s*$", wf.read_text(encoding="utf-8"), re.M)
+        text = _read_text_optional(repo_root / ".github/workflows/release.yml")
+        if text is not None:
+            m = _CREATE_DMG_VER_RE.search(text)
             if m:
                 dmg_ver = m.group(1)
     pins["create_dmg"] = dmg_ver
@@ -106,9 +123,9 @@ def read_pinned_versions(repo_root: Path, env: Mapping[str, str]) -> dict[str, s
     # 2. Rust channel
     rust_ver = (env.get("CMUX_TUI_RUST_TOOLCHAIN") or "").strip()
     if not rust_ver:
-        rt = repo_root / "cmux-tui/rust-toolchain.toml"
-        if rt.is_file():
-            m = re.search(r'^\s*channel\s*=\s*"([^"]+)"', rt.read_text(encoding="utf-8"), re.M)
+        text = _read_text_optional(repo_root / "cmux-tui/rust-toolchain.toml")
+        if text is not None:
+            m = _RUST_CHANNEL_RE.search(text)
             if m:
                 rust_ver = m.group(1).strip()
     pins["rust"] = rust_ver
@@ -116,12 +133,9 @@ def read_pinned_versions(repo_root: Path, env: Mapping[str, str]) -> dict[str, s
     # 3. Go version
     go_ver = (env.get("CMUX_PINNED_GO_VERSION") or "").strip()
     if not go_ver:
-        gm = repo_root / "daemon/remote/go.mod"
-        if gm.is_file():
-            text = gm.read_text(encoding="utf-8")
-            m = re.search(r"^\s*toolchain\s+go([0-9]+\.[0-9]+(?:\.[0-9]+)?)\s*$", text, re.M) or re.search(
-                r"^\s*go\s+([0-9]+\.[0-9]+(?:\.[0-9]+)?)\s*$", text, re.M
-            )
+        text = _read_text_optional(repo_root / "daemon/remote/go.mod")
+        if text is not None:
+            m = _GO_TOOLCHAIN_RE.search(text) or _GO_MOD_VER_RE.search(text)
             if m:
                 go_ver = m.group(1).strip()
     pins["go"] = go_ver
@@ -129,42 +143,40 @@ def read_pinned_versions(repo_root: Path, env: Mapping[str, str]) -> dict[str, s
     # 4. Node version
     node_ver = (env.get("CMUX_PINNED_NODE_VERSION") or "").strip()
     if not node_ver:
-        nv = repo_root / ".node-version-22"
-        if nv.is_file():
-            node_ver = nv.read_text(encoding="utf-8").strip().lstrip("v")
+        text = _read_text_optional(repo_root / ".node-version-22")
+        if text is not None:
+            node_ver = text.strip().lstrip("v")
     pins["node"] = node_ver
 
     # 5. Zig minimum version (ghostty + optional ghostty-next)
     zig_ver = (env.get("CMUX_PINNED_ZIG_VERSION") or "").strip()
     if not zig_ver:
-        gz = repo_root / "ghostty/build.zig.zon"
-        if gz.is_file():
-            m = re.search(r'\.minimum_zig_version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"', gz.read_text(encoding="utf-8"))
+        text = _read_text_optional(repo_root / "ghostty/build.zig.zon")
+        if text is not None:
+            m = _MIN_ZIG_VER_RE.search(text)
             if m:
                 zig_ver = m.group(1)
     pins["zig"] = zig_ver
 
     vt_zig_ver = (env.get("CMUX_PINNED_VT_ZIG_VERSION") or "").strip()
     if not vt_zig_ver:
-        gnz = repo_root / "ghostty-next/build.zig.zon"
-        if gnz.is_file():
-            m = re.search(r'\.minimum_zig_version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"', gnz.read_text(encoding="utf-8"))
+        text = _read_text_optional(repo_root / "ghostty-next/build.zig.zon")
+        if text is not None:
+            m = _MIN_ZIG_VER_RE.search(text)
             if m:
                 vt_zig_ver = m.group(1)
     pins["vt_zig"] = vt_zig_ver
 
     # Detect whether release.yml skips Zig install via mode=alias-to-cmux
-    acpmux_script = repo_root / "scripts/cmux-next/bundle-acpmux.sh"
-    alias_mode = False
-    if acpmux_script.is_file():
-        alias_mode = "mode=alias-to-cmux" in acpmux_script.read_text(encoding="utf-8").splitlines()
+    acpmux_text = _read_text_optional(repo_root / "scripts/cmux-next/bundle-acpmux.sh")
+    alias_mode = acpmux_text is not None and _ACPMUX_ALIAS_RE.search(acpmux_text) is not None
     pins["acpmux_alias_mode"] = "1" if alias_mode else "0"
 
     return pins
 
 
 def _semver_tuple(raw: str) -> tuple[int, int, int] | None:
-    m = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", raw)
+    m = _SEMVER_RE.search(raw)
     if not m:
         return None
     return (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
@@ -248,7 +260,18 @@ def _check_rust(
         )
 
     rustc_argv = [rustc_path, f"+{expected_channel}", "--version"] if expected_channel else [rustc_path, "--version"]
-    out = run_cmd(rustc_argv, remaining_fn())
+    t_out: CmdOutput | None = None
+    if rustup_path and run_cmd is default_run_cmd:
+        target_argv = [rustup_path, "target", "list", "--installed"]
+        if expected_channel:
+            target_argv.extend(["--toolchain", expected_channel])
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            rustc_fut = pool.submit(run_cmd, rustc_argv, remaining_fn())
+            rustup_fut = pool.submit(run_cmd, target_argv, remaining_fn())
+            out = rustc_fut.result()
+            t_out = rustup_fut.result()
+    else:
+        out = run_cmd(rustc_argv, remaining_fn())
     ver_line = (out.stdout.strip() or out.stderr.strip()).splitlines()[0] if (out.stdout.strip() or out.stderr.strip()) else ""
     actual = _semver_tuple(ver_line)
     if out.returncode != 0 or actual is None:
@@ -276,10 +299,11 @@ def _check_rust(
 
     missing_targets: list[str] = []
     if rustup_path:
-        target_argv = [rustup_path, "target", "list", "--installed"]
-        if expected_channel:
-            target_argv.extend(["--toolchain", expected_channel])
-        t_out = run_cmd(target_argv, remaining_fn())
+        if t_out is None:
+            target_argv = [rustup_path, "target", "list", "--installed"]
+            if expected_channel:
+                target_argv.extend(["--toolchain", expected_channel])
+            t_out = run_cmd(target_argv, remaining_fn())
         if t_out.returncode != 0:
             return ToolCheckResult(
                 name="rust",
@@ -331,7 +355,7 @@ def _check_go(
         )
     out = run_cmd([path, "version"], remaining_fn())
     ver_line = (out.stdout.strip() or out.stderr.strip()).splitlines()[0] if (out.stdout.strip() or out.stderr.strip()) else ""
-    m = re.search(r"go(\d+\.\d+(?:\.\d+)?)", ver_line)
+    m = _GO_VERSION_OUT_RE.search(ver_line)
     if out.returncode != 0 or not m:
         return ToolCheckResult(
             name="go",
@@ -494,8 +518,25 @@ def _check_xcode_notary_stapler(
 
     missing_tools: list[str] = []
     versions: list[str] = []
+    if run_cmd is default_run_cmd:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            find_notary_fut = pool.submit(run_cmd, [xcrun, "--find", "notarytool"], remaining_fn())
+            ver_notary_fut = pool.submit(run_cmd, [xcrun, "notarytool", "--version"], remaining_fn())
+            find_stapler_fut = pool.submit(run_cmd, [xcrun, "--find", "stapler"], remaining_fn())
+            ver_stapler_fut = pool.submit(run_cmd, [xcrun, "stapler"], remaining_fn())
+            xcrun_results = {
+                "notarytool": (find_notary_fut.result(), ver_notary_fut.result()),
+                "stapler": (find_stapler_fut.result(), ver_stapler_fut.result()),
+            }
+    else:
+        xcrun_results = None
+
     for tool in ("notarytool", "stapler"):
-        found = run_cmd([xcrun, "--find", tool], remaining_fn())
+        if xcrun_results is not None:
+            found, pre_ver = xcrun_results[tool]
+        else:
+            found = run_cmd([xcrun, "--find", tool], remaining_fn())
+            pre_ver = None
         tool_path = found.stdout.strip()
         if found.returncode != 0 or not tool_path:
             missing_tools.append(tool)
@@ -503,7 +544,7 @@ def _check_xcode_notary_stapler(
         if tool == "stapler":
             # Apple stapler has no --version flag: invoking it without args prints
             # "Usage: stapler staple ..." and exits 64 (EX_USAGE) without calling Apple.
-            ver = run_cmd([xcrun, "stapler"], remaining_fn())
+            ver = pre_ver if pre_ver is not None else run_cmd([xcrun, "stapler"], remaining_fn())
             combined = f"{ver.stdout}\n{ver.stderr}".strip()
             ver_line = combined.splitlines()[0] if combined else ""
             if ver.returncode == 0 or (ver.returncode == 64 and "usage: stapler" in combined.lower()):
@@ -511,7 +552,7 @@ def _check_xcode_notary_stapler(
             else:
                 missing_tools.append(f"{tool} (unrunnable: {ver_line or ver.returncode})")
         else:
-            ver = run_cmd([xcrun, tool, "--version"], remaining_fn())
+            ver = pre_ver if pre_ver is not None else run_cmd([xcrun, tool, "--version"], remaining_fn())
             ver_line = (ver.stdout.strip() or ver.stderr.strip()).splitlines()[0] if (ver.stdout.strip() or ver.stderr.strip()) else ""
             if ver.returncode != 0:
                 missing_tools.append(f"{tool} (unrunnable: {ver_line or ver.returncode})")
@@ -586,20 +627,38 @@ def run_preflight(
         ("xcode_notary_stapler", lambda: _check_xcode_notary_stapler(run_cmd, which, remaining)),
     ]
 
-    for tool_name, fn in runners:
+    if run_cmd is default_run_cmd and clock is time.monotonic and which is shutil.which:
         if clock() > deadline:
-            checks.append(
-                ToolCheckResult(
-                    name=tool_name,
-                    status="FAIL",
-                    expected=pins.get(tool_name, "resident"),
-                    actual="budget exceeded",
-                    summary=f"preflight exceeded {budget_seconds:.2f}s budget before checking {tool_name}",
-                    fix_command="Investigate slow tool invocation or hung PATH shims on this runner.",
+            for tool_name, _fn in runners:
+                checks.append(
+                    ToolCheckResult(
+                        name=tool_name,
+                        status="FAIL",
+                        expected=pins.get(tool_name, "resident"),
+                        actual="budget exceeded",
+                        summary=f"preflight exceeded {budget_seconds:.2f}s budget before checking {tool_name}",
+                        fix_command="Investigate slow tool invocation or hung PATH shims on this runner.",
+                    )
                 )
-            )
-            continue
-        checks.append(fn())
+        else:
+            with ThreadPoolExecutor(max_workers=len(runners)) as pool:
+                futures = [pool.submit(fn) for _tool_name, fn in runners]
+                checks.extend(fut.result() for fut in futures)
+    else:
+        for tool_name, fn in runners:
+            if clock() > deadline:
+                checks.append(
+                    ToolCheckResult(
+                        name=tool_name,
+                        status="FAIL",
+                        expected=pins.get(tool_name, "resident"),
+                        actual="budget exceeded",
+                        summary=f"preflight exceeded {budget_seconds:.2f}s budget before checking {tool_name}",
+                        fix_command="Investigate slow tool invocation or hung PATH shims on this runner.",
+                    )
+                )
+                continue
+            checks.append(fn())
 
     elapsed_s = max(0.0, clock() - started)
     within_budget = elapsed_s <= budget_seconds

@@ -50,13 +50,26 @@ export async function pastedTextFile(text: string): Promise<File> {
   return new File(parts, PASTED_TEXT_NAME, { type: "text/plain" });
 }
 
+const NON_WS_RE = /\S/;
+
 /// Whether a paste of `text` is a chip rather than prompt text. Words are runs of non-space
 /// characters; the count stops at the limit, so a long paste is not walked to its end.
 export function isLargePaste(text: string): boolean {
   if (text.length > PASTE_CHIP_CHARS) return true;
-  const words = /\S+/g;
   let count = 0;
-  while (words.exec(text)) if (++count > PASTE_CHIP_WORDS) return true;
+  let inWord = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    const nonSpace = code < 0x80 ? code !== 32 && (code < 9 || code > 13) : NON_WS_RE.test(text[i]!);
+    if (nonSpace) {
+      if (!inWord) {
+        inWord = true;
+        if (++count > PASTE_CHIP_WORDS) return true;
+      }
+    } else {
+      inWord = false;
+    }
+  }
   return false;
 }
 
@@ -75,11 +88,14 @@ export function pastedTextAttachment(text: string): ComposerAttachment {
 /// What the agent gets for the pasted chips: one text block each, in order, after the prompt's
 /// own text block. The wire shape of a paste lives here only.
 export function pastedTextBlocks(attachments: readonly ComposerAttachment[]): PromptBlock[] {
-  return attachments.flatMap((attachment): PromptBlock[] =>
-    attachment.kind === "pasted" && attachment.text
-      ? [{ type: "text", text: attachment.text, _meta: { cmux: { pasted: true } } }]
-      : [],
-  );
+  const blocks: PromptBlock[] = [];
+  for (let i = 0; i < attachments.length; i += 1) {
+    const attachment = attachments[i]!;
+    if (attachment.kind === "pasted" && attachment.text) {
+      blocks.push({ type: "text", text: attachment.text, _meta: { cmux: { pasted: true } } });
+    }
+  }
+  return blocks;
 }
 
 /// What a prompt's bubble and queue row show before acpmux's echo: its text `body` (the typed text
@@ -90,15 +106,14 @@ export function shownPrompt(
   body: string,
   attachments: readonly ComposerAttachment[],
 ): { text: string; pasted: PasteRange[] } {
-  const pastes = attachments.flatMap((attachment) =>
-    attachment.kind === "pasted" && attachment.text ? [attachment.text] : [],
-  );
   let text = body;
   const pasted: PasteRange[] = [];
-  for (const paste of pastes) {
+  for (let i = 0; i < attachments.length; i += 1) {
+    const attachment = attachments[i]!;
+    if (attachment.kind !== "pasted" || !attachment.text) continue;
     if (text) text += "\n";
-    pasted.push({ start: text.length, end: text.length + paste.length });
-    text += paste;
+    pasted.push({ start: text.length, end: text.length + attachment.text.length });
+    text += attachment.text;
   }
   return { text, pasted };
 }

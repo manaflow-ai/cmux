@@ -6,6 +6,7 @@
 // on it), never per streamed chunk of the output under it, and only over the first
 // MAX_HIGHLIGHTED_COMMAND characters: a longer tail (a heredoc that writes a big file) draws plain.
 import { agentSyntaxColor, SYNTAX_ROLES, type SyntaxRoleName } from "../../../syntax-theme";
+import { registerHiddenCacheTrimmer } from "./hiddenStringCache";
 
 export type ShellRole = "command" | "flag" | "string" | "operator" | "variable" | "keyword" | "number" | "comment";
 export type ShellToken = { text: string; role?: ShellRole };
@@ -189,7 +190,17 @@ function flushEmitter(emitter: TokenEmitter): void {
 
 const SHELL_CACHE_LIMIT = 256;
 const SHELL_CACHE_MAX_CHARS = 16_384;
+export const SHELL_CACHE_MAX_TOTAL_CHARS = 512_000;
 const shellTokenCache = new Map<string, ShellToken[]>();
+let shellTokenCacheChars = 0;
+
+registerHiddenCacheTrimmer(() => {
+  const dropped = shellTokenCache.size;
+  if (dropped === 0) return 0;
+  shellTokenCache.clear();
+  shellTokenCacheChars = 0;
+  return dropped;
+});
 
 /** The command's tokens, adjacent ones of one role merged. */
 export function shellTokens(command: string): ShellToken[] {
@@ -217,11 +228,17 @@ export function shellTokens(command: string): ShellToken[] {
   flushEmitter(emitter);
   const out = emitter.out;
   if (len <= SHELL_CACHE_MAX_CHARS) {
-    if (shellTokenCache.size >= SHELL_CACHE_LIMIT) {
-      const oldest = shellTokenCache.keys().next().value;
-      if (oldest !== undefined) shellTokenCache.delete(oldest);
-    }
+    if (!shellTokenCache.has(command)) shellTokenCacheChars += len;
     shellTokenCache.set(command, out);
+    while (
+      shellTokenCache.size > SHELL_CACHE_LIMIT ||
+      (shellTokenCache.size > 1 && shellTokenCacheChars > SHELL_CACHE_MAX_TOTAL_CHARS)
+    ) {
+      const oldest = shellTokenCache.keys().next().value;
+      if (oldest === undefined) break;
+      shellTokenCache.delete(oldest);
+      shellTokenCacheChars = Math.max(0, shellTokenCacheChars - oldest.length);
+    }
   }
   return out;
 }

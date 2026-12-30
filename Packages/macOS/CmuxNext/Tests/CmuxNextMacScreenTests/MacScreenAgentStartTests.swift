@@ -1,7 +1,7 @@
 import CmuxNextActions
 import CmuxNextDevices
 @testable import CmuxNextMacScreen
-import CmuxNextSettings
+import CmuxNextPageContract
 import CmuxNextWakeups
 import Foundation
 import Testing
@@ -30,7 +30,7 @@ struct MacScreenAgentStartTests {
         return ActionInvocation(arguments: arguments, origin: .cli)
     }
 
-    private func row(_ pages: MacScreenPages, _ key: String) throws -> [String: CmuxNextSettings.JSONValue] {
+    private func row(_ pages: MacScreenPages, _ key: String) throws -> [String: CmuxNextPageContract.JSONValue] {
         let tab = try #require(pages.tab(key))
         return try #require(MacScreenPages.stateRow(tab).objectValue)
     }
@@ -106,7 +106,7 @@ struct MacScreenAgentStartTests {
         #expect(pane.model.hub?.phase == .idle)
         #expect(pane.model.hub?.resumeScope == .view, "it asks for View Only when shown")
         #expect(pane.model.startedBy == nil)
-        #expect(try row(pages, "a")["started_by"] == CmuxNextSettings.JSONValue.null)
+        #expect(try row(pages, "a")["started_by"] == CmuxNextPageContract.JSONValue.null)
         pages.tabClosed("a")
     }
 
@@ -130,7 +130,7 @@ struct MacScreenAgentStartTests {
         #expect(pane.model.startedBy == nil)
         let state = try row(pages, key)
         #expect(state["hub_phase"]?.stringValue == "idle")
-        #expect(state["started_by"] == CmuxNextSettings.JSONValue.null)
+        #expect(state["started_by"] == CmuxNextPageContract.JSONValue.null)
         pages.tabClosed(key)
     }
 }

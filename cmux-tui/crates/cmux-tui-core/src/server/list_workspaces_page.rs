@@ -4,6 +4,7 @@
 //! A remote device is answered from what it may see (incognito_remote.rs).
 
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 
 /// Pages from one copy of the tree (`list-workspaces-snapshot-v1`).
 #[path = "list_workspaces_snapshot.rs"]
@@ -272,7 +273,7 @@ impl SidebarOrder {
                     .enumerate()
                     .map(|(rank, id)| (id.as_str(), rank))
                     .collect::<HashMap<_, _>>();
-                rows.sort_by_key(|row| {
+                rows.sort_by_key_erased(|row| {
                     row.get("id")
                         .and_then(Value::as_str)
                         .and_then(|id| rank.get(id).copied())

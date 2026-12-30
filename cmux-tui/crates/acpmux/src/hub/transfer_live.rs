@@ -28,6 +28,7 @@ use super::*;
 use crate::hub::transfer_out::{MAX_PAGE, inside, transfers_dir};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
@@ -230,7 +231,7 @@ impl Hub {
         let Some(transfer_id) = session
             .moving()
             .filter(|m| super::names_a_move(m))
-            .filter(|_| session.read_meta(|m| m.moved_to.clone()).is_none())
+            .filter(|_| session.read_meta(|m| m.moved_to.is_none()))
         else {
             return Err(transfer_error("not_moving", "this chat is in no move to end"));
         };
@@ -344,7 +345,7 @@ pub(in crate::hub) fn resumable_stage(chat: &str, base: &Value) -> Option<(Strin
             .unwrap_or(std::time::UNIX_EPOCH);
         found.push((when, stage_id.to_owned(), dir));
     }
-    found.sort_by_key(|(when, _, _)| *when);
+    found.sort_by_key_erased(|(when, _, _)| *when);
     found.pop().map(|(_, id, dir)| (id, dir))
 }
 

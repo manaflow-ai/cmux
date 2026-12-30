@@ -145,7 +145,7 @@ fn record_tag(body: &Value, message_prefix: &str, field_prefix: &str, record: &i
 }
 
 async fn within<T>(future: impl Future<Output = T>) -> T {
-    tokio::time::timeout(std::time::Duration::from_secs(5), future)
+    crate::timeout(std::time::Duration::from_secs(5), future)
         .await
         .expect("carrier lockstep exchange stalled")
 }

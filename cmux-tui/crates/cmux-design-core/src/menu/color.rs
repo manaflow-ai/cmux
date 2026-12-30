@@ -4,6 +4,8 @@
 //! The same math lives in cmux-theme-tokens `Rgb`; this crate takes no dependency on it, so the
 //! few lines are here, value for value with the Swift.
 
+use std::fmt::Write as _;
+
 use serde::{Deserialize, Serialize};
 
 /// CmuxTheme `ThemeRGB`: 0...1 components, clamped on the way in.
@@ -110,11 +112,19 @@ pub fn css_alpha(alpha: f64) -> f64 {
 /// WebTheme `css(_:)`: `rgba(r, g, b, a)` with 0-255 channels.
 pub fn css(color: ThemeRgb) -> String {
     let channel = |value: f64| (value * 255.0).round() as i64;
-    format!(
-        "rgba({}, {}, {}, {})",
+    let a = css_alpha(color.alpha);
+    let mut out = String::with_capacity(32);
+    let _ = write!(
+        out,
+        "rgba({}, {}, {}, ",
         channel(color.red),
         channel(color.green),
-        channel(color.blue),
-        swift_double(css_alpha(color.alpha))
-    )
+        channel(color.blue)
+    );
+    if a.is_finite() && a == a.trunc() && a.abs() < 1e16 {
+        let _ = write!(out, "{a:.1})");
+    } else {
+        let _ = write!(out, "{a})");
+    }
+    out
 }

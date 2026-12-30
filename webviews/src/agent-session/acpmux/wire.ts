@@ -12,6 +12,9 @@
 export const MAX_ENTRIES = 2_000;
 export const MAX_TEXT_CHARS = 2 * 1024 * 1024;
 export const MAX_PAYLOAD_CHARS = 16 * 1024;
+/// Hidden-tab wire log budget when no inspector is listening (~256 KB UTF-16 instead of 4 MB).
+export const HIDDEN_WIRE_MAX_ENTRIES = 128;
+export const HIDDEN_WIRE_MAX_TEXT_CHARS = 128 * 1024;
 
 export type WireKind = "request" | "notification" | "response" | "error" | "invalid" | "lifecycle";
 
@@ -94,6 +97,13 @@ const AGENT_LOGIN_START = "_acpmux/agent_login/start";
 /// An account sign-in's start answers its device code too (`userCode`).
 const ACCOUNT_SIGN_IN_START = "_acpmux/account/sign_in";
 
+const DEVICE_ENROLL_SECRET_FIELDS = ["credential"] as const;
+const LOGIN_USER_CODE_FIELDS = ["userCode"] as const;
+
+function compareNumbers(left: number, right: number): number {
+  return left - right;
+}
+
 /// A copy of `text` that holds its own characters. An engine's slice of a long string can point into the
 /// string it came from (a V8 sliced string), so a log entry of a message's first MAX_PAYLOAD_CHARS kept the whole
 /// message alive: a god chat's MB pages stayed in memory, uncounted by MAX_TEXT_CHARS. A JSON round trip builds a
@@ -143,6 +153,7 @@ export class AcpWireLog {
   private lostBy: Record<string, number> = {};
   private lastError?: string;
   private listeners = new Set<Listener>();
+  private listenersSnapshot: Listener[] | null = null;
   private readonly now: () => number;
   private readonly clock: () => number;
 
@@ -207,9 +218,9 @@ export class AcpWireLog {
       }
       const loggedText =
         request?.method === "_acpmux/device_enroll"
-          ? withoutFields(text, "result", ["credential"])
+          ? withoutFields(text, "result", DEVICE_ENROLL_SECRET_FIELDS)
           : request?.method === AGENT_LOGIN_START || request?.method === ACCOUNT_SIGN_IN_START
-            ? withoutFields(text, "result", ["userCode"])
+            ? withoutFields(text, "result", LOGIN_USER_CODE_FIELDS)
             : text;
       this.pushEntry(
         this.makeEntry(
@@ -289,7 +300,7 @@ export class AcpWireLog {
       const head = this.latHead;
       sorted = [];
       for (let i = 0; i < latSize; i += 1) sorted.push(ring[(head + i) % cap]!);
-      sorted.sort((left, right) => left - right);
+      sorted.sort(compareNumbers);
     }
     return {
       entries: this.logSize,
@@ -325,6 +336,17 @@ export class AcpWireLog {
     return `${lines.join("\n")}\n`;
   }
 
+  /** Trims old wire entries when a tab stays hidden and no inspector is observing, preserving counters. */
+  trimForHidden(maxEntries = HIDDEN_WIRE_MAX_ENTRIES, maxTextChars = HIDDEN_WIRE_MAX_TEXT_CHARS): number {
+    if (this.listeners.size > 0) return 0;
+    let trimmed = 0;
+    while (this.logSize > maxEntries || (this.bytes > maxTextChars && this.logSize > 1)) {
+      this.dropOldest();
+      trimmed += 1;
+    }
+    return trimmed;
+  }
+
   clear(): void {
     this.logRing = [];
     this.logHead = 0;
@@ -339,7 +361,10 @@ export class AcpWireLog {
 
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   }
 
   private makeEntry(
@@ -422,7 +447,14 @@ export class AcpWireLog {
   }
 
   private notify(): void {
-    for (const listener of this.listeners) listener();
+    if (this.listeners.size === 0) return;
+    if (this.listenersSnapshot === null) {
+      const snap: Listener[] = [];
+      for (const listener of this.listeners) snap.push(listener);
+      this.listenersSnapshot = snap;
+    }
+    const snap = this.listenersSnapshot;
+    for (let i = 0; i < snap.length; i += 1) snap[i]!();
   }
 }
 

@@ -402,3 +402,103 @@ fn the_scratch_buffer_shrinks_after_a_large_image() {
         scratch.capacity()
     );
 }
+
+#[test]
+fn direct_chunked_stream_borrowed_returns_input_without_copying_and_tracks_open_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = pattern(128);
+    let path = temp_file(dir.path(), "after-direct.bin", &data);
+
+    let mut direct_stream = Vec::new();
+    direct_stream.extend_from_slice(b"before\x1b_Ga=T,f=32,s=1,v=1,m=1;AAAA\x1b\\");
+    direct_stream.extend_from_slice(b"\x1b_Gm=1;BBBB\x1b\\");
+
+    let mut rewriter = KittyMediaRewriter::new();
+    let mut scratch = Vec::new();
+    let out = rewriter.rewrite_borrowed(&direct_stream, &mut scratch);
+    assert_eq!(out, direct_stream.as_slice());
+    assert!(
+        std::ptr::eq(out.as_ptr(), direct_stream.as_ptr()),
+        "direct Kitty upload must borrow input without copying into scratch"
+    );
+
+    // Because `m=1` left a direct load open, a subsequent file command must close it first.
+    let file_cmd = file_command("a=T,f=100,t=f", &path);
+    let mut next = Vec::new();
+    rewriter.rewrite(&file_cmd, &mut next);
+    let cmds = commands(&next);
+    assert_eq!(cmds.len(), 2);
+    assert_eq!(cmds[0].0, "m=0,q=2");
+    assert_eq!(cmds[0].1, "");
+    assert_eq!(reassemble(&cmds[1..]), data);
+}
+
+#[test]
+fn differential_fuzz_corpus_matches_across_chunk_boundaries_and_borrowed() {
+    let dir = tempfile::tempdir().unwrap();
+    let file_data = pattern(5000);
+    let path = temp_file(dir.path(), "fuzz.bin", &file_data);
+    let file_cmd = file_command("a=T,f=100,q=2,t=f", &path);
+    let dup_key_direct = file_command("a=T,t=f,t=d,m=1", &path);
+    let dup_key_file = file_command("a=T,t=d,t=f,O=10,S=64", &path);
+
+    let pieces: Vec<Vec<u8>> = vec![
+        b"plain text\r\n".to_vec(),
+        b"\x1b[38;5;196mcolor\x1b[0m".to_vec(),
+        b"\x1b_Xnon-kitty\x1b\\".to_vec(),
+        b"\x1b_Ga=q,i=1,s=1,v=1,t=d;AAAA\x1b\\".to_vec(),
+        b"\x1b_Ga=T,f=32,m=1;AAAA\x1b\\\x1b_Gm=0;BBBB\x1b\\".to_vec(),
+        b"\x1b_Ginvalid_pair;payload\x1b\\".to_vec(),
+        b"\x1b_Ga=d\x1b\\".to_vec(),
+        b"\x1b_Gt=f\x1b\\".to_vec(),
+        b"\x1b_Gt=f;aborted\x18tail".to_vec(),
+        b"\x1b_Gt=f;esc-abort\x1b[0m".to_vec(),
+        file_cmd,
+        dup_key_direct,
+        dup_key_file,
+        format!("\x1b_G{};AAAA\x1b\\", "a=1,".repeat(40)).into_bytes(),
+    ];
+
+    let mut stream = Vec::new();
+    let mut rng: u64 = 0x9e37_79b9_7f4a_7c15;
+    for _ in 0..80 {
+        rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let idx = usize::try_from((rng >> 33) % (pieces.len() as u64)).unwrap_or(0);
+        stream.extend_from_slice(&pieces[idx]);
+    }
+
+    let limits = Limits { max_file_bytes: 1_000_000, max_held_bytes: 128 };
+
+    // Reference: byte-by-byte streaming.
+    let mut ref_rewriter = KittyMediaRewriter::with_limits(limits);
+    let mut ref_out = Vec::new();
+    for b in &stream {
+        ref_rewriter.rewrite(std::slice::from_ref(b), &mut ref_out);
+    }
+    ref_rewriter.finish(&mut ref_out);
+
+    // Whole-buffer rewrite.
+    let mut whole_rewriter = KittyMediaRewriter::with_limits(limits);
+    let mut whole_out = Vec::new();
+    whole_rewriter.rewrite(&stream, &mut whole_out);
+    whole_rewriter.finish(&mut whole_out);
+    assert_eq!(whole_out, ref_out);
+    assert_eq!(whole_rewriter.rewritten_commands(), ref_rewriter.rewritten_commands());
+
+    // Random chunk sizes through rewrite_borrowed.
+    let mut borrowed_rewriter = KittyMediaRewriter::with_limits(limits);
+    let mut borrowed_out = Vec::new();
+    let mut scratch = Vec::new();
+    let mut pos = 0usize;
+    while pos < stream.len() {
+        rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let step = usize::try_from(((rng >> 33) % 97) + 1).unwrap_or(1);
+        let end = (pos + step).min(stream.len());
+        borrowed_out
+            .extend_from_slice(borrowed_rewriter.rewrite_borrowed(&stream[pos..end], &mut scratch));
+        pos = end;
+    }
+    borrowed_rewriter.finish(&mut borrowed_out);
+    assert_eq!(borrowed_out, ref_out);
+    assert_eq!(borrowed_rewriter.rewritten_commands(), ref_rewriter.rewritten_commands());
+}

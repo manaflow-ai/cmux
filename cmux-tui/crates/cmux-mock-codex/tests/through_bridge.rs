@@ -1,7 +1,7 @@
 //! The mock as acpmux sees it: through the real Codex-to-ACP translator, each kind of event a
 //! Codex chat shows arrives as the ACP update a client draws.
 
-mod support;
+use super::support;
 
 use serde_json::Value;
 use support::Rig;

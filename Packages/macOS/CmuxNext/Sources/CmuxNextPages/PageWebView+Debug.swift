@@ -342,8 +342,8 @@ extension PageWebView {
     /// Nil when it took them, else why not; a WebKit page answers its file input with ``PageOpenPanel``.
     public func debugSetFiles(selector: String, paths: [String]) async -> String? {
         guard let page = chromiumSession?.page else { return "the page does not show in Chromium" }
-        guard let selectorJSON = String(data: (try? JSONSerialization.data(withJSONObject: selector, options: [.fragmentsAllowed])) ?? Data(), encoding: .utf8),
-              let json = try? await page.devTools("Runtime.evaluate", params: ["expression": "document.querySelector(\(selectorJSON))"]),
+        let selectorJSON = JSONCoders.jsonString(selector, escapeLineSeparators: true)
+        guard let json = try? await page.devTools("Runtime.evaluate", params: ["expression": "document.querySelector(\(selectorJSON))"]),
               let object = ChromiumPageHostWire.object(json), let id = (object["result"] as? [String: Any])?["objectId"] as? String else {
             return "no element matches \(selector)"
         }

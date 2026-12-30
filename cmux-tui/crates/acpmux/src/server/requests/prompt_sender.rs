@@ -134,7 +134,7 @@ pub(super) async fn settle_pane(
         return Ok(());
     }
     let mut proven = conn.person.subscribe();
-    if tokio::time::timeout(PANE_PROOF_WAIT, proven.wait_for(|person| *person)).await.is_ok() {
+    if crate::timeout(PANE_PROOF_WAIT, proven.wait_for(|person| *person)).await.is_ok() {
         return Ok(());
     }
     Err(RpcError::invalid_params(
@@ -157,4 +157,35 @@ fn claims_a_sender(params: &Value) -> bool {
         .iter()
         .any(|key| mux.get(*key).is_some_and(|v| !v.is_null()))
     })
+}
+
+/// Bounds every await while an incoming prompt is prepared for the hub.
+pub(super) async fn prompt_preparation<T>(
+    expires: tokio::time::Instant,
+    wait: &'static str,
+    preparation: impl std::future::Future<Output = T>,
+) -> Result<T, RpcError> {
+    let timeout = expires.saturating_duration_since(tokio::time::Instant::now());
+    crate::timeout_at(expires, preparation)
+        .await
+        .map_err(|_| RpcError::deadline_exceeded(wait, timeout))
+}
+
+/// Runs one bounded prompt-preparation stage, naming it on `admission` and keeping prompt-owned
+/// uploads intact for retry if the preparation times out.
+pub(super) async fn prompt_stage<T>(
+    admission: &crate::hub::prompt_admission::Admission,
+    stage: &'static str,
+    wait: &'static str,
+    owned: &mut crate::attach::OwnedUploads,
+    preparation: impl std::future::Future<Output = T>,
+) -> Result<T, RpcError> {
+    admission.enter(stage);
+    match prompt_preparation(admission.answer_due(), wait, preparation).await {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            let _ = owned.take();
+            Err(error)
+        }
+    }
 }

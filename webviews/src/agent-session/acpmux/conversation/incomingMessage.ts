@@ -8,6 +8,8 @@
 // No provenance and no `_meta.origin` (acpmux's mark of the proven person's prompt) predates both: it keeps its plain bubble, unmarked.
 // A record with that mark is the person's whatever its client (the owner's `acpmux send` at a terminal keeps a CLI client): its text is never read for a sender label or notice, like the composer's (`ownerRecord`).
 // `inbox_notice` (hub/inbox.rs) threads draw as received lines (inboxNotice.ts); its agent-facing text never shows.
+import { utf8ExceedsBytes } from "../../../ui/utf8";
+import { createTwoGenCache } from "./hiddenStringCache";
 import { clipMessagePreview as clip } from "./clipMessagePreview";
 import { eventsAsToolCallsOn } from "./eventsAsToolCalls.experiment";
 import { inboxNotice, type InboxNotice } from "./inboxNotice";
@@ -101,12 +103,12 @@ export function senderProgram(provenance: Record<string, unknown> | undefined): 
   const program = provenance?.program as Record<string, unknown> | undefined;
   if (!program || typeof program !== "object" || Array.isArray(program)) return undefined;
   const name = typeof program.name === "string" ? program.name.trim() : "";
-  if (!name || /[\r\n]/.test(name) || Array.from(name).length > 64) return undefined;
+  if (!name || /[\r\n]/.test(name) || (name.length > 64 && Array.from(name).length > 64)) return undefined;
   const path =
     typeof program.path === "string" &&
     program.path.trim() &&
     !/[\r\n]/.test(program.path) &&
-    new TextEncoder().encode(program.path).length <= 256
+    !utf8ExceedsBytes(program.path, 256)
       ? program.path.trim()
       : undefined;
   const host =
@@ -201,33 +203,9 @@ function collectLinkDefinitions(text: string): ReadonlySet<string> {
 }
 
 /// The message's first line as it reads, for the closed line's preview (IncomingMessageCard.tsx, Minimal Mode): spaces collapsed, Markdown marks dropped (heading/quote/list leads, emphasis, code ticks, link targets/titles, image addresses). Mark-only lines and reference definitions are no text; a code fence's marker line is skipped and its first code line read as written, up to the closing fence.
-const PREVIEW_CACHE_GEN = 256;
-const PREVIEW_CACHE_MAX_LEN = 4096;
-let previewCurr = new Map<string, string>();
-let previewPrev = new Map<string, string>();
-
-function previewCacheGet(key: string): string | undefined {
-  const hit = previewCurr.get(key);
-  if (hit !== undefined) return hit;
-  const old = previewPrev.get(key);
-  if (old !== undefined) {
-    if (previewCurr.size >= PREVIEW_CACHE_GEN) {
-      previewPrev = previewCurr;
-      previewCurr = new Map();
-    }
-    previewCurr.set(key, old);
-  }
-  return old;
-}
-
-function previewCacheSet(key: string, value: string): void {
-  if (key.length > PREVIEW_CACHE_MAX_LEN) return;
-  if (previewCurr.size >= PREVIEW_CACHE_GEN) {
-    previewPrev = previewCurr;
-    previewCurr = new Map();
-  }
-  previewCurr.set(key, value);
-}
+const previewCache = createTwoGenCache<string>(256, 4096);
+const previewCacheGet = previewCache.get;
+const previewCacheSet = previewCache.set;
 
 export function messagePreview(text: string): string {
   const cached = previewCacheGet(text);
@@ -614,26 +592,52 @@ function promptOf(
   // Messages from other agents that waited for a busy chat, delivered as one turn (acpmux
   // hub/digest.rs `agent_digest`): one card, every message as sent.
   if (provenance?.kind === "agent_digest" && Array.isArray(provenance.messages)) {
-    const from = provenance.messages
-      .map((m) => (m as { from?: unknown } | null)?.from)
-      .filter((from): from is string => typeof from === "string" && from.trim() !== "");
-    // cmux's own parts are named by nothing (agentNotice.ts `shownSender`).
-    const senders = [...new Set(from.map((name) => shownSender(name.trim())).filter(Boolean))];
-    if (from.length > 0) {
+    let hasFrom = false;
+    const senders: string[] = [];
+    const seenSenders = new Set<string>();
+    for (let i = 0; i < provenance.messages.length; i += 1) {
+      const rawFrom = (provenance.messages[i] as { from?: unknown } | null)?.from;
+      if (typeof rawFrom !== "string") continue;
+      const trimmed = rawFrom.trim();
+      if (!trimmed) continue;
+      hasFrom = true;
+      // cmux's own parts are named by nothing (agentNotice.ts `shownSender`).
+      const shown = shownSender(trimmed);
+      if (shown && !seenSenders.has(shown)) {
+        seenSenders.add(shown);
+        senders.push(shown);
+      }
+    }
+    if (hasFrom) {
       // A task end the person never needs (agentNotice.ts `orphan`) leaves the card.
       const read = digestParts(text, provenance.messages);
-      const parts = read.filter((part) => part.notice?.orphan !== "none");
+      const parts: (typeof read)[number][] = [];
+      const notices: NonNullable<(typeof read)[number]["notice"]>[] = [];
+      for (let i = 0; i < read.length; i += 1) {
+        const part = read[i]!;
+        if (part.notice?.orphan === "none") continue;
+        parts.push(part);
+        if (part.notice) notices.push(part.notice);
+      }
       if (read.length > 0 && parts.length === 0) return { kind: "hidden" };
       // Only tool notices (e.g. a background command's end, acpmux hub/bg_notify.rs): show the most
       // severe, count the rest, open them below.
-      const notices = parts.flatMap((part) => (part.notice ? [part.notice] : []));
-      if (notices.length && notices.length === parts.length) {
+      if (notices.length > 0 && notices.length === parts.length) {
         const first = mostSevere(notices);
         // The line's notice then carries no links of its own.
         // Several: one line per notice, never a card each (Leo, 2026-11-12, on such a group opened into
         // cards: "Even though I intentionally, like,
         // opened this, it's just, like... but why though?").
-        const body = parts.length === 1 ? parts[0]!.text : parts.map((part) => noticeLine(part.notice!)).join("\n");
+        let body: string;
+        if (parts.length === 1) {
+          body = parts[0]!.text;
+        } else {
+          body = "";
+          for (let i = 0; i < parts.length; i += 1) {
+            if (i > 0) body += "\n";
+            body += noticeLine(parts[i]!.notice!);
+          }
+        }
         const more = notices.length - 1;
         return {
           kind: "message",

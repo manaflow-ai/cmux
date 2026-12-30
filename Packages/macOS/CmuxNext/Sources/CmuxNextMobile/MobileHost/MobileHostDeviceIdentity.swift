@@ -39,7 +39,7 @@ public struct MobileHostDeviceIdentity: Sendable {
     static func component(of owner: String) -> String {
         let allowed = owner.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_" }
         if !owner.isEmpty, owner.count <= 64, allowed, owner.allSatisfy(\.isASCII) { return owner }
-        return SHA256.hash(data: Data(owner.utf8)).map { String(format: "%02x", $0) }.joined()
+        return HexEncoding.lowercase(SHA256.hash(data: Data(owner.utf8)))
     }
 
     public var file: URL { directory.appendingPathComponent("device-id.\(Self.component(of: owner))", isDirectory: false) }
@@ -144,7 +144,7 @@ public struct MobileHostDeviceIdentity: Sendable {
         message.append(0)
         message.append(hostUUID)
         let tag = HMAC<SHA256>.authenticationCode(for: message, using: key)
-        return Data(tag).prefix(16).map { String(format: "%02x", $0) }.joined()
+        return HexEncoding.lowercase(tag.prefix(16))
     }
 
     /// This computer's host UUID (``HostMachine``).

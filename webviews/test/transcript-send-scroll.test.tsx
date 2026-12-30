@@ -1217,3 +1217,57 @@ test("olderRoomPx clamps upward flings to the first loaded row and editable targ
     await act(async () => root.unmount());
   }
 });
+
+test("TanStackTranscript inViewNow returns null while following and only viewport-visible rows when scrolled up", async () => {
+  const rows = turnView(turnsOf(20), new Set());
+  const inViewRef: { current: (() => readonly string[] | null) | undefined } = { current: undefined };
+  const onScreenRef: { current: (() => readonly string[] | null) | undefined } = { current: undefined };
+  let following = true;
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const scroller = () => dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+  try {
+    await act(async () =>
+      root.render(
+        <VirtualTranscript
+          streams
+          sessionId="in-view-contract"
+          rows={rows}
+          inViewNow={inViewRef}
+          onScreenNow={onScreenRef}
+          onFollowingChange={(value) => (following = value)}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      ),
+    );
+    expect(following).toBe(true);
+    // While following at the bottom, inViewNow MUST return null so turn-end / steer shaping
+    // does not treat the reader as scrolled up and hold Worked for open.
+    expect(inViewRef.current?.()).toBeNull();
+    const bottomScreen = onScreenRef.current?.();
+    expect(bottomScreen && bottomScreen.length > 0).toBe(true);
+
+    // Scroll up near the top: inViewNow returns only rows intersecting [scrollTop, scrollTop + clientHeight],
+    // excluding off-screen overscan and bottom rows.
+    await act(async () => {
+      scroller().dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: -400, bubbles: true }));
+      scroller().scrollTop = 0;
+      scroller().dispatchEvent(new dom.window.Event("scroll"));
+    });
+    expect(following).toBe(false);
+    const topView = inViewRef.current?.();
+    expect(topView && topView.length > 0).toBe(true);
+    expect(topView).toContain("user-1");
+    expect(topView).not.toContain("a-20");
+    expect(topView).toEqual(onScreenRef.current?.());
+
+    // Returning to the bottom restores following and inViewNow returns null again.
+    await act(async () => {
+      dom.window.document.body.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    });
+    expect(following).toBe(true);
+    expect(inViewRef.current?.()).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

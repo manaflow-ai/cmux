@@ -40,10 +40,8 @@ extension TabCell {
         if let drive = presence.drive {
             presenceLayer.backgroundColor = nil
             glyph.contentsScale = scale
-            let config = NSImage.SymbolConfiguration(pointSize: Self.presenceGlyphSize, weight: .semibold)
-                .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
-            glyph.contents = NSImage(systemSymbolName: drive.symbol, accessibilityDescription: nil)?
-                .withSymbolConfiguration(config)?.layerContents(forContentsScale: scale)
+            glyph.contents = TabSymbolCache.shared.layerContents(named: drive.symbol, tint: color,
+                                                                 pointSize: Self.presenceGlyphSize, weight: .semibold, scale: scale)
         } else {
             glyph.contents = nil
             presenceLayer.backgroundColor = color.cgColor

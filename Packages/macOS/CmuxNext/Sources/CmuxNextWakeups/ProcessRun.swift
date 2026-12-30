@@ -1,4 +1,4 @@
-import CmuxNextCompat
+public import CmuxNextCompat
 import Darwin
 import Dispatch
 import Foundation

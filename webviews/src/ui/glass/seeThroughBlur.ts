@@ -27,7 +27,12 @@
 // MessageChannel post from the next animation frame so `measure()` runs right after paint with
 // clean layout (zero forced synchronous layouts). Closing the surface removes all of it. A window
 // without those observers (a test DOM) gets nothing.
+import { matchesMedia } from "../mediaQuery";
 import { type RefObject, useLayoutEffect } from "react";
+import { getMediaQuery } from "../mediaQuery";
+import { observeRootAttributes } from "../rootAttributeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../visibleInterval";
+import { createSharedResizeObserver } from "../sharedResizeObserver";
 import { GLASS_ATTRIBUTE, GLASS_OFF, LENS_ATTRIBUTE } from "./glassState";
 import { REFRACTIONS, type Refraction, refractionNamed, rimMap } from "./rimRefraction";
 
@@ -117,7 +122,9 @@ export function holeMask(width: number, height: number, radius: number): string 
 
 function primitive(doc: Document, name: string, attributes: Record<string, string>): SVGElement {
   const element = doc.createElementNS(SVG_NS, name) as SVGElement;
-  for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
+  for (const key in attributes) {
+    if (Object.hasOwn(attributes, key)) element.setAttribute(key, attributes[key]!);
+  }
   return element;
 }
 
@@ -330,6 +337,8 @@ export function drawsBackdropOver(view: Window): boolean {
  *   or while the WebGL lens draws (`data-glass-lens`).
  * - Hover cards (`owner === "hover-card"`) blur in every Chromium page (glass.css line 661).
  * - Every other surface blurs only in a see-through page (`data-cmux-see-through` on `<html>`). */
+const REDUCED_TRANSPARENCY_QUERY = "(prefers-reduced-transparency: reduce)";
+
 export function seeThroughBlurApplies(doc: Document, view: Window, owner = "", reduceTransparency?: boolean): boolean {
   const root = doc.documentElement;
   if (!root) return false;
@@ -341,9 +350,7 @@ export function seeThroughBlurApplies(doc: Document, view: Window, owner = "", r
   ) {
     return false;
   }
-  const reduced =
-    reduceTransparency ??
-    (typeof view.matchMedia === "function" && view.matchMedia("(prefers-reduced-transparency: reduce)").matches);
+  const reduced = reduceTransparency ?? matchesMedia(REDUCED_TRANSPARENCY_QUERY, view);
   return !reduced;
 }
 
@@ -358,8 +365,8 @@ function canFollow(view: Window): boolean {
 
 type RootWatcher = {
   listeners: Set<() => void>;
-  observer: MutationObserver;
-  media: MediaQueryList | null;
+  stopRoot: () => void;
+  media: MediaQueryList | undefined;
   onMediaChange: () => void;
 };
 
@@ -380,16 +387,10 @@ function watchDocumentGlass(
     const notify = () => {
       for (const listener of listeners) listener();
     };
-    const observer = new view.MutationObserver(notify);
-    if (doc.documentElement) {
-      observer.observe(doc.documentElement, { attributes: true, attributeFilter: ROOT_WATCH_ATTRIBUTES });
-    }
-    const media =
-      typeof view.matchMedia === "function" ? view.matchMedia("(prefers-reduced-transparency: reduce)") : null;
-    if (media && typeof media.addEventListener === "function") {
-      media.addEventListener("change", notify);
-    }
-    watcher = { listeners, observer, media, onMediaChange: notify };
+    const stopRoot = observeRootAttributes(doc, ROOT_WATCH_ATTRIBUTES, notify);
+    const media = getMediaQuery("(prefers-reduced-transparency: reduce)", view);
+    media?.addEventListener?.("change", notify);
+    watcher = { listeners, stopRoot, media, onMediaChange: notify };
     rootWatchers.set(doc, watcher);
   }
   watcher.listeners.add(onChange);
@@ -399,10 +400,8 @@ function watchDocumentGlass(
     stop: () => {
       current.listeners.delete(onChange);
       if (current.listeners.size === 0) {
-        current.observer.disconnect();
-        if (current.media && typeof current.media.removeEventListener === "function") {
-          current.media.removeEventListener("change", current.onMediaChange);
-        }
+        current.stopRoot();
+        current.media?.removeEventListener?.("change", current.onMediaChange);
         if (rootWatchers.get(doc) === current) rootWatchers.delete(doc);
       }
     },
@@ -419,20 +418,43 @@ const holesOn = new WeakMap<HTMLElement, Map<number, { owner: string; filter: st
 
 /** Writes `target`'s filter list and owners from its holes, or clears both when it has none. */
 function writeHoles(target: HTMLElement): void {
-  const holes = [...(holesOn.get(target)?.values() ?? [])];
-  for (const owner of target.getAttribute(UNDER_ATTRIBUTE)?.split(" ") ?? [])
-    if (owner) target.style.removeProperty(ownerFilterProperty(owner));
-  if (holes.length === 0) {
+  const existingOwners = target.getAttribute(UNDER_ATTRIBUTE);
+  if (existingOwners) {
+    let start = 0;
+    const len = existingOwners.length;
+    while (start < len) {
+      const space = existingOwners.indexOf(" ", start);
+      const end = space === -1 ? len : space;
+      if (end > start) target.style.removeProperty(ownerFilterProperty(existingOwners.slice(start, end)));
+      start = end + 1;
+    }
+  }
+  const holeMap = holesOn.get(target);
+  if (!holeMap || holeMap.size === 0) {
     holesOn.delete(target);
     target.removeAttribute(UNDER_ATTRIBUTE);
     target.style.removeProperty(UNDER_FILTER_PROPERTY);
     return;
   }
-  target.setAttribute(UNDER_ATTRIBUTE, [...new Set(holes.map((hole) => hole.owner))].join(" ").trim());
-  target.style.setProperty(UNDER_FILTER_PROPERTY, holes.map((hole) => `url(#${hole.filter})`).join(" "));
-  const owned = new Map<string, string[]>();
-  for (const { owner, filter } of holes) if (owner) owned.set(owner, [...(owned.get(owner) ?? []), `url(#${filter})`]);
-  for (const [owner, filters] of owned) target.style.setProperty(ownerFilterProperty(owner), filters.join(" "));
+  let allFilters = "";
+  let ownersAttr = "";
+  const owned = new Map<string, string>();
+  for (const { owner, filter } of holeMap.values()) {
+    const url = `url(#${filter})`;
+    allFilters = allFilters ? `${allFilters} ${url}` : url;
+    if (owner) {
+      const prev = owned.get(owner);
+      if (prev === undefined) {
+        owned.set(owner, url);
+        ownersAttr = ownersAttr ? `${ownersAttr} ${owner}` : owner;
+      } else {
+        owned.set(owner, `${prev} ${url}`);
+      }
+    }
+  }
+  target.setAttribute(UNDER_ATTRIBUTE, ownersAttr);
+  target.style.setProperty(UNDER_FILTER_PROPERTY, allFilters);
+  for (const [owner, filters] of owned) target.style.setProperty(ownerFilterProperty(owner), filters);
 }
 
 /** The elements a surface may cover: by default its siblings. */
@@ -517,13 +539,27 @@ function activateSeeThroughBlur(
   // the follow loop read in the next frames' animation callbacks, before their style and layout,
   // after a streaming reply had dirtied both: under the rail's card a resize from every streamed line
   // forced the transcript's style and layout (58 recalcs, 37 ms in a 1000-turn run).
-  const resized = () => {
+  let pendingKick = false;
+  let pendingMove = false;
+  const resized = (): (() => void) | undefined => {
     if (following) return;
     lookDirty = true;
-    last = measure(true);
+    if (isPageHidden(doc)) {
+      pendingKick = true;
+      return;
+    }
+    const plan = planMeasure(true);
+    return () => {
+      if (!surface.isConnected || !attached) return;
+      if (isPageHidden(doc)) {
+        pendingKick = true;
+        return;
+      }
+      last = applyMeasure(plan);
+    };
   };
-  const resize = new view.ResizeObserver(resized);
-  const mutations = new view.MutationObserver(kickSoon);
+  const resize = createSharedResizeObserver(resized),
+    mutations = new view.MutationObserver(kickSoon);
   const watched = new Set<Element>();
   const watch = (element: Element, children: boolean) => {
     if (watched.has(element)) return;
@@ -541,8 +577,15 @@ function activateSeeThroughBlur(
     covered.delete(target);
   };
 
-  // Two-phase pass: every rect and style read first, then only the changed writes.
-  const measure = (readLook: boolean): string => {
+  type MeasurePlan = {
+    over: boolean;
+    unblurrable: boolean;
+    under: { target: HTMLElement; box: DOMRect; hole: BlurHole; key: string }[];
+    summary: string;
+  };
+
+  // Phase 1: every rect and style read without mutating DOM attributes or SVG filters.
+  const planMeasure = (readLook: boolean): MeasurePlan => {
     const rect = surface.getBoundingClientRect();
     let look = cachedLook;
     if (readLook || !look) {
@@ -591,6 +634,17 @@ function activateSeeThroughBlur(
       }
     }
     const over = blurrable && !unblurrable;
+    const summary =
+      under.length === 0
+        ? `${shown}|${blurrable}|${unblurrable}|`
+        : under.length === 1
+          ? `${shown}|${blurrable}|${unblurrable}|${under[0]!.key}`
+          : `${shown}|${blurrable}|${unblurrable}|${under.map((entry) => entry.key).join("|")}`;
+    return { over, unblurrable, under, summary };
+  };
+
+  // Phase 2: apply only the changed attributes, filters, and hole properties.
+  const applyMeasure = ({ over, unblurrable, under, summary }: MeasurePlan): string => {
     if (surface.hasAttribute(OVER_ATTRIBUTE) !== over) surface.toggleAttribute(OVER_ATTRIBUTE, over);
     if (surface.hasAttribute(KEEPS_UNDERLAY_ATTRIBUTE) !== unblurrable) {
       surface.toggleAttribute(KEEPS_UNDERLAY_ATTRIBUTE, unblurrable);
@@ -622,13 +676,19 @@ function activateSeeThroughBlur(
         entry.key = key;
       }
     }
-    if (under.length === 0) return `${shown}|${blurrable}|${unblurrable}|`;
-    if (under.length === 1) return `${shown}|${blurrable}|${unblurrable}|${under[0]!.key}`;
-    return `${shown}|${blurrable}|${unblurrable}|${under.map((entry) => entry.key).join("|")}`;
+    return summary;
   };
+
+  // Two-phase pass: every rect and style read first, then only the changed writes.
+  const measure = (readLook: boolean): string => applyMeasure(planMeasure(readLook));
 
   const tick = () => {
     frame = 0;
+    if (isPageHidden(doc)) {
+      pendingKick = true;
+      following = false;
+      return;
+    }
     const key = measure(true);
     stable = key === last ? stable + 1 : 0;
     last = key;
@@ -641,6 +701,13 @@ function activateSeeThroughBlur(
       moveFrame = 0;
     }
     lookDirty = true;
+    if (isPageHidden(doc)) {
+      pendingKick = true;
+      following = false;
+      return;
+    }
+    pendingKick = false;
+    pendingMove = false;
     following = true;
     stable = 0;
     if (!frame) frame = view.requestAnimationFrame(tick);
@@ -666,6 +733,10 @@ function activateSeeThroughBlur(
   const afterRender = () => {
     posted = false;
     if (!attached || frame || moveFrame) return;
+    if (isPageHidden(doc)) {
+      pendingMove = true;
+      return;
+    }
     last = measure(lookDirty);
   };
   const ensureChannel = (): MessageChannel | null => {
@@ -679,6 +750,10 @@ function activateSeeThroughBlur(
   };
   const moved = () => {
     if (syncInlineLookSnapshot()) lookDirty = true;
+    if (isPageHidden(doc)) {
+      pendingMove = true;
+      return;
+    }
     if (frame || moveFrame || posted) return;
     const ch = ensureChannel();
     if (!ch) {
@@ -701,15 +776,45 @@ function activateSeeThroughBlur(
   restyled.observe(surface, { attributes: true, attributeFilter: ["style"] });
   // A popup is placed by its parent's inline style instead (Base UI's positioner, rewritten on scroll).
   restyled.observe(parent, { attributes: true, attributeFilter: ["style"] });
-  last = measure(true);
-  kick();
+  if (isPageHidden(doc)) {
+    pendingKick = true;
+  } else {
+    last = measure(true);
+    kick();
+  }
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (!attached) return;
+    if (hidden) {
+      if (frame) {
+        view.cancelAnimationFrame(frame);
+        frame = 0;
+        pendingKick = true;
+      }
+      if (moveFrame) {
+        view.cancelAnimationFrame(moveFrame);
+        moveFrame = 0;
+        pendingMove = true;
+      }
+      following = false;
+      return;
+    }
+    if (pendingKick) {
+      pendingKick = false;
+      pendingMove = false;
+      kick();
+    } else if (pendingMove) {
+      pendingMove = false;
+      moved();
+    }
+  }, doc);
   surface.addEventListener("transitionrun", kick);
   // The loop may stop mid-fade (opacity is not in its key once shown): the fade's end measures again.
   surface.addEventListener("transitionend", kick);
   surface.addEventListener("animationstart", kick);
-  view.addEventListener("resize", kick);
+  view.addEventListener("resize", kick, { passive: true });
   return () => {
     attached = false;
+    stopVisibility();
     if (frame) view.cancelAnimationFrame(frame);
     frame = 0;
     if (moveFrame) view.cancelAnimationFrame(moveFrame);

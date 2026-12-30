@@ -86,7 +86,7 @@ let package = Package(
         // CmuxMobileSupport: RefreshPacer, the minimum turn every pull to refresh shares.
         .target(name: "CmuxMobileDesign", dependencies: [
             "CmuxMobileListKit",
-            .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
+            .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport"),
             .product(name: "CmuxSpinner", package: "CmuxSpinner"),
             .product(name: "CmuxTheme", package: "CmuxTheme"),
         ], resources: [.process("Resources")]),
@@ -130,7 +130,7 @@ let package = Package(
             // Every video the previews play: a large one streams in byte ranges over the link.
             .product(name: "CmuxStreamingVideo", package: "CmuxConversation"),
             // MenuBuildProbe: the rows' hold menus.
-            .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS]))]),
+            .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport")]),
         // ACP agent session model, AgentSessionSource (mock now, acpmux over the link later), chat screen.
         .target(name: "CmuxMobileAgentChat", dependencies: [
             .product(name: "CmuxSpinner", package: "CmuxSpinner"),
@@ -138,14 +138,14 @@ let package = Package(
             "CmuxMobileRealtime",
             .product(name: "CmuxAgentBrands", package: "CmuxAgentBrands"),
             .product(name: "CmuxAgentQuestion", package: "CmuxAgentQuestion"),
-            .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
+            .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport"),
         ], resources: [.process("Resources")]),
         .target(name: "CmuxMobileFeed", dependencies: [
             .product(name: "CmuxSpinner", package: "CmuxSpinner"),
             "CmuxMobileDesign", "CmuxMobileModel", "CmuxMobileMarkdown", "CmuxMobileAgentChat",
             .product(name: "CmuxAgentQuestion", package: "CmuxAgentQuestion"),
             // MenuSnapshot: the Filter menu's workspace toggles hold still under a busy Mac.
-            .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
+            .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport"),
         ]),
         .target(
             name: "CmuxMobileAuth",
@@ -202,7 +202,7 @@ let package = Package(
             .product(name: "CmuxConversationCore", package: "CmuxConversation"),
             .product(name: "CmuxConversationUI", package: "CmuxConversation", condition: .when(platforms: [.iOS])),
             .product(name: "CmuxStreamingVideo", package: "CmuxConversation"),
-            .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
+            .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport"),
             .product(name: "CMUXAuthCore", package: "CMUXAuthCore"),
             .product(name: "CmuxHomeCore", package: "CmuxHomeCore"),
             // Chief's send outbox (ChiefSendOutbox): when a send waits, resends or is Not Delivered is Rust's.
@@ -234,7 +234,7 @@ let package = Package(
                 "CmuxMobileRealtime",
                 "CmuxMobileTransport",
                 .product(name: "CmuxGhosttyKit", package: "CmuxGhosttyKit", condition: .when(platforms: [.iOS])),
-                .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
+                .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport"),
                 .product(name: "CmuxSpinner", package: "CmuxSpinner"),
                 .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency"),
                 // Predictive local echo: the shared Rust engine (cmux-terminal-prediction).
@@ -318,7 +318,7 @@ let package = Package(
                 .product(name: "CmuxMobileBillingUI", package: "CmuxMobileBilling", condition: .when(platforms: [.iOS])),
                 .product(name: "CmuxDeviceHub", package: "CmuxDeviceHub"),
                 .product(name: "CmuxAgentQuestion", package: "CmuxAgentQuestion"),
-                .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
+                .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport"),
                 .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency"),
                 .product(name: "CmuxConnectivityTelemetry", package: "CmuxConnectivityTelemetry"),
                 .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
@@ -358,7 +358,7 @@ let package = Package(
         .testTarget(name: "CmuxMobileNotificationsTests", dependencies: ["CmuxMobileNotifications"]),
         .testTarget(name: "CmuxMobileShareTests", dependencies: ["CmuxMobileShare", "CmuxMobileShareUI"]),
         .testTarget(name: "CmuxMobileTransportTests", dependencies: ["CmuxMobileTransport", .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency"), .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink")]),
-        .testTarget(name: "CmuxMobileAgentChatTests", dependencies: ["CmuxMobileAgentChat", "CmuxMobileDiff", "CmuxMobileMarkdown", "CmuxMobileArtifacts", "CmuxMobileDesign", "CmuxMobileTransport", "CmuxMobileRealtime", .product(name: "CmuxStreamingVideo", package: "CmuxConversation"), .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency"), .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"), .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS]))]),
+        .testTarget(name: "CmuxMobileAgentChatTests", dependencies: ["CmuxMobileAgentChat", "CmuxMobileDiff", "CmuxMobileMarkdown", "CmuxMobileArtifacts", "CmuxMobileDesign", "CmuxMobileTransport", "CmuxMobileRealtime", .product(name: "CmuxStreamingVideo", package: "CmuxConversation"), .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency"), .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"), .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport")]),
         .testTarget(name: "CmuxMobileTerminalTests", dependencies: [
             "CmuxMobileTerminal", "CmuxMobileDesign",
             .product(name: "CmuxGhosttyKit", package: "CmuxGhosttyKit", condition: .when(platforms: [.iOS])),
@@ -370,7 +370,7 @@ let package = Package(
             // ShareComposerParityTests: the Share extension's composer against the inline composer.
             "CmuxMobileShareUI",
             .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
-            .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
+            .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport"),
         ], resources: [
             // Mac file pages and everything they load (MacFilePageCorpusTests).
             .copy("Fixtures/LocalFiles"),
@@ -381,7 +381,7 @@ let package = Package(
             "CmuxMobileWorkspaces",
             .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
             // FeedFilterMenuStillTests: MenuBuildProbe.
-            .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
+            .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport"),
             // NewChatTrioTests: the trio's placeholder.
             .product(name: "CmuxAgentBrands", package: "CmuxAgentBrands"),
             .product(name: "CmuxAgentQuestion", package: "CmuxAgentQuestion"),
@@ -418,7 +418,7 @@ let package = Package(
             .product(name: "CmuxConversationGeometry", package: "CmuxConversation", condition: .when(platforms: [.iOS])),
             .product(name: "CMUXAuthCore", package: "CMUXAuthCore"),
             // ChiefTranslationMenuStillTests: MenuBuildProbe.
-            .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
+            .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport"),
         ]),
     ],
     swiftLanguageModes: [.v6]
@@ -441,7 +441,8 @@ if ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1" {
         "CmuxMobileAuth", "CmuxMobileModel", "CmuxMobileNotifications", "CmuxMobileRealtime", "CmuxMobileShare",
         "CmuxMobileTransport", "CmuxMobileLive", "CmuxMobileWorkspaces",
     ]
-    let linuxTests = Set(linuxModules.map { $0 + "Tests" })
+    // CmuxMobileShareTests depends on CmuxMobileShareUI (SwiftUI), which stays out of the Linux projection.
+    let linuxTests = Set(linuxModules.map { $0 + "Tests" }).subtracting(["CmuxMobileShareTests"])
     package.products.removeAll { !linuxModules.contains($0.name) }
     package.targets.removeAll { !linuxModules.contains($0.name) && !linuxTests.contains($0.name) }
     for target in package.targets {
@@ -517,12 +518,13 @@ if ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1" {
         .package(path: "../../Packages/Shared/CmuxSurfaceLatency"),
         .package(path: "../../Packages/Shared/CmuxEgress"),
         .package(path: "../../vendor/stack-auth-swift-sdk-prerelease"),
-        // CryptoKit's API for CmuxMobileNotifications and CmuxMobileTransport's upload hash
-        // (`import Crypto` where CryptoKit is absent).
+        // CryptoKit's API for CmuxMobileModel (UnsentStore), CmuxMobileNotifications, and
+        // CmuxMobileTransport's upload hash (`import Crypto` where CryptoKit is absent).
         .package(url: "https://github.com/apple/swift-crypto.git", exact: "3.15.1"),
     ]
     let cryptoTargets: Set<String> = [
-        "CmuxMobileNotifications", "CmuxMobileNotificationsTests", "CmuxMobileTransport", "CmuxMobileTransportTests",
+        "CmuxMobileModel", "CmuxMobileNotifications", "CmuxMobileNotificationsTests",
+        "CmuxMobileTransport", "CmuxMobileTransportTests",
     ]
     for target in package.targets where cryptoTargets.contains(target.name) {
         target.dependencies.append(.product(name: "Crypto", package: "swift-crypto"))

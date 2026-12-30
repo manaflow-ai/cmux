@@ -48,13 +48,25 @@ public nonisolated enum AgentPaneEnvironmentRequest: Equatable, Sendable {
     /// The page's environment object, checked key by key and then against its caps. The page's
     /// `updatedAt` is dropped: the host sets it.
     static func environment(_ raw: Any?) -> AgentPaneEnvironment? {
-        guard var object = raw as? [String: Any], Set(object.keys).isSubset(of: environmentKeys) else { return nil }
-        object = object.filter { !($0.value is NSNull) }
-        object["updatedAt"] = nil
-        guard JSONSerialization.isValidJSONObject(object),
-              let data = try? JSONSerialization.data(withJSONObject: object),
-              let environment = try? JSONCoders.decode(AgentPaneEnvironment.self, from: data) else { return nil }
-        return environment.validated()
+        guard let object = raw as? [String: Any], object.keys.allSatisfy(environmentKeys.contains) else { return nil }
+        func optionalString(_ key: String) -> (ok: Bool, value: String?) {
+            guard let raw = object[key], !(raw is NSNull) else { return (true, nil) }
+            guard let string = raw as? String else { return (false, nil) }
+            return (true, string)
+        }
+        guard let name = object["name"] as? String,
+              let kindRaw = object["kind"] as? String, let kind = AgentPaneEnvironment.Kind(rawValue: kindRaw) else { return nil }
+        let id = optionalString("id"), host = optionalString("host"), folder = optionalString("folder")
+        guard id.ok, host.ok, folder.ok else { return nil }
+        let worktree: Bool?
+        if let rawWorktree = object["worktree"], !(rawWorktree is NSNull) {
+            guard let number = rawWorktree as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+            worktree = number.boolValue
+        } else {
+            worktree = nil
+        }
+        return AgentPaneEnvironment(id: id.value, name: name, kind: kind, host: host.value,
+                                    folder: folder.value, worktree: worktree, updatedAt: nil).validated()
     }
 }
 
@@ -76,9 +88,9 @@ extension AgentPaneEnvironmentRequest {
         do {
             switch self {
             case .list:
-                return AgentPaneReply.success(["environments": try (await store.list()).map(Self.object)])
+                return AgentPaneReply.success(["environments": (await store.list()).map(Self.object)])
             case .save(let environment):
-                return AgentPaneReply.success(["environment": try Self.object(await store.save(environment))])
+                return AgentPaneReply.success(["environment": Self.object(try await store.save(environment))])
             case .remove(let id):
                 try await store.remove(id: id)
                 return AgentPaneReply.success([String: Any]())
@@ -102,7 +114,13 @@ extension AgentPaneEnvironmentRequest {
     }
 
     /// The JSON object the page reads; nil fields are left out.
-    static func object(_ environment: AgentPaneEnvironment) throws -> Any {
-        try JSONSerialization.jsonObject(with: JSONCoders.encode(environment))
+    static func object(_ environment: AgentPaneEnvironment) -> [String: Any] {
+        var result: [String: Any] = ["name": environment.name, "kind": environment.kind.rawValue]
+        if let id = environment.id { result["id"] = id }
+        if let host = environment.host { result["host"] = host }
+        if let folder = environment.folder { result["folder"] = folder }
+        if let worktree = environment.worktree { result["worktree"] = worktree }
+        if let updatedAt = environment.updatedAt { result["updatedAt"] = updatedAt }
+        return result
     }
 }

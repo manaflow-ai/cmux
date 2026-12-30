@@ -22,6 +22,8 @@
 // (zero forced synchronous `UpdateLayoutTree`), while idle events still finish synchronously.
 
 /// A box this far past the view's edge still counts as in it (rounding, a 1 px border).
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
+
 const EDGE_PX = 1;
 const ROW_CLASS = "acpmux-row";
 const INERT_ANIMATION_VALUE = /^\s*(none|initial|unset|revert|revert-layer)\b/i;
@@ -790,39 +792,75 @@ function mountAnimationSelector(doc: Document, deferLarge = false): SheetIndex {
       let raf = 0;
       let idle = 0;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let stopVisibility: (() => void) | undefined;
       let cancelled = false;
       const win = View as Window & {
         requestIdleCallback?: (cb: () => void, options?: { timeout?: number }) => number;
         cancelIdleCallback?: (id: number) => void;
       };
+      const clearScheduled = () => {
+        if (raf) {
+          View.cancelAnimationFrame?.(raf);
+          raf = 0;
+        }
+        if (idle) {
+          win.cancelIdleCallback?.(idle);
+          idle = 0;
+        }
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+      };
+      const cancel = () => {
+        cancelled = true;
+        clearScheduled();
+        stopVisibility?.();
+        stopVisibility = undefined;
+        pendingIndexBuilds.delete(doc);
+      };
       const run = () => {
         idle = 0;
         timer = undefined;
+        if (cancelled || !doc.defaultView) {
+          cancel();
+          return;
+        }
+        if (isPageHidden(doc)) return;
+        stopVisibility?.();
+        stopVisibility = undefined;
         pendingIndexBuilds.delete(doc);
-        if (!cancelled && doc.defaultView) mountAnimationSelector(doc, false);
+        mountAnimationSelector(doc, false);
       };
       const scheduleAfterPaint = () => {
+        if (cancelled || isPageHidden(doc)) return;
         if (typeof win.requestIdleCallback === "function") {
           idle = win.requestIdleCallback(run, { timeout: 1500 });
         } else {
           timer = setTimeout(run, 0);
         }
       };
-      const cancel = () => {
-        cancelled = true;
-        if (raf) View.cancelAnimationFrame?.(raf);
-        if (idle) win.cancelIdleCallback?.(idle);
-        if (timer !== undefined) clearTimeout(timer);
-        pendingIndexBuilds.delete(doc);
+      const scheduleBuild = () => {
+        if (cancelled || isPageHidden(doc) || raf || idle || timer !== undefined) return;
+        if (typeof View.requestAnimationFrame === "function") {
+          raf = View.requestAnimationFrame(() => {
+            raf = 0;
+            scheduleAfterPaint();
+          });
+        } else {
+          scheduleAfterPaint();
+        }
       };
       pendingIndexBuilds.set(doc, cancel);
-      if (typeof View.requestAnimationFrame === "function") {
-        raf = View.requestAnimationFrame(() => {
-          raf = 0;
-          scheduleAfterPaint();
-        });
-      } else {
-        scheduleAfterPaint();
+      if (typeof doc.addEventListener === "function") {
+        stopVisibility = onPageVisibilityChange((hidden) => {
+          if (cancelled) return;
+          if (hidden) clearScheduled();
+          else scheduleBuild();
+        }, doc);
+      }
+      if (!isPageHidden(doc)) {
+        scheduleBuild();
       }
     }
     return untrustedIndex(key, epoch, docSheetCount, adoptedCount, lastSheet);
@@ -1059,6 +1097,8 @@ export function endOffscreenMotion(scroller: HTMLElement | null | undefined): ()
   const rows = new Set<Element>();
   const changed = new Set<Element>();
   let pending = 0;
+  let pendingHiddenJudge = false;
+  let pendingHiddenStarted = false;
   let disposed = false;
   // Tracks whether scroll or DOM mutations have dirtied style/layout since the last animation frame.
   // While dirty (e.g. during a 120Hz fling), `animationstart` / `transitionrun` handlers coalesce into
@@ -1080,6 +1120,10 @@ export function endOffscreenMotion(scroller: HTMLElement | null | undefined): ()
     startedQueuedPostPaint = false;
     startedTimer = undefined;
     if (disposed || startedTargets.size === 0) return;
+    if (isPageHidden(doc)) {
+      pendingHiddenStarted = true;
+      return;
+    }
     const targets = new Map<Element, Element>();
     for (const [target, row] of startedTargets) {
       if (target.isConnected && row.isConnected && !whole.has(row)) {
@@ -1097,6 +1141,13 @@ export function endOffscreenMotion(scroller: HTMLElement | null | undefined): ()
       outsideCache.set(element, result);
       return result;
     };
+    // Layout is clean post-paint: filter to offscreen targets first so visible streaming frames
+    // skip `document.getAnimations()` completely instead of scanning every active animation.
+    const offscreenTargets = new Map<Element, Element>();
+    for (const [target, row] of targets) {
+      if (outside(row) || outside(target)) offscreenTargets.set(target, row);
+    }
+    if (offscreenTargets.size === 0) return;
     const toFinish: Animation[] = [];
     if (typeof doc.getAnimations === "function") {
       // Single flat document animation scan on clean post-paint style (zero forced UpdateLayoutTree).
@@ -1105,23 +1156,24 @@ export function endOffscreenMotion(scroller: HTMLElement | null | undefined): ()
         if (!isCssMotion(animation) || !finishable(animation)) continue;
         const target = (animation.effect as KeyframeEffect | null)?.target;
         if (!(target instanceof Element)) continue;
-        const row = targets.get(target);
-        if (!row) continue;
-        if (outside(row) || outside(target)) toFinish.push(animation);
+        if (offscreenTargets.has(target)) toFinish.push(animation);
       }
     } else {
-      for (const [target, row] of targets) {
+      for (const target of offscreenTargets.keys()) {
         const motions = cssOfSelf(target).filter(finishable);
-        if (motions.length > 0 && (outside(row) || outside(target))) {
-          toFinish.push(...motions);
-        }
+        if (motions.length > 0) toFinish.push(...motions);
       }
     }
     if (toFinish.length > 0) finishChecked(toFinish);
   };
 
   const schedulePostPaintStarted = () => {
-    if (disposed || startedRaf || startedQueuedPostPaint || startedTimer !== undefined) return;
+    if (disposed) return;
+    if (isPageHidden(doc)) {
+      pendingHiddenStarted = true;
+      return;
+    }
+    if (startedRaf || startedQueuedPostPaint || startedTimer !== undefined) return;
     if (!frame) {
       flushStarted();
       return;
@@ -1145,7 +1197,7 @@ export function endOffscreenMotion(scroller: HTMLElement | null | undefined): ()
   };
 
   const markStyleDirty = () => {
-    if (!frame) return;
+    if (!frame || isPageHidden(doc)) return;
     styleDirty = true;
     if (!dirtyClearRaf) {
       dirtyClearRaf = frame(() => {
@@ -1182,6 +1234,11 @@ export function endOffscreenMotion(scroller: HTMLElement | null | undefined): ()
   // has drawn the row since it mounted. A motion that starts later is `started`'s, below.
   const judge = () => {
     pending = 0;
+    if (disposed) return;
+    if (isPageHidden(doc)) {
+      if (rows.size > 0 || changed.size > 0) pendingHiddenJudge = true;
+      return;
+    }
     let view: DOMRect | undefined;
     const outsideCache = new Map<Element, boolean>();
     const outside = (element: Element): boolean => {
@@ -1192,7 +1249,34 @@ export function endOffscreenMotion(scroller: HTMLElement | null | undefined): ()
       return result;
     };
     const toFinish: Animation[] = [];
-    if (typeof doc.getAnimations === "function") {
+    // When stylesheet indexing is trusted (real browser CSS), `rows` / `changed` only hold elements
+    // that matched a finite-animation rule or class toggle. Check whether any touched row or leaf
+    // element is actually offscreen before invoking `doc.getAnimations()`: during live streaming of a
+    // reply taller than the viewport (`!whole.has(row)`), every newly added `.cv-fresh` leaf span is
+    // in view, so skipping the full-document animation scan saves forced style recalcs every frame.
+    let skipDocScan = false;
+    if (sheetIndexes.get(doc)?.trusted) {
+      let anyOffscreen = false;
+      for (const row of rows) {
+        if (row.isConnected && !whole.has(row) && outside(row)) {
+          anyOffscreen = true;
+          break;
+        }
+      }
+      if (!anyOffscreen) {
+        for (const el of changed) {
+          if (!el.isConnected) continue;
+          if (el.firstElementChild !== null || outside(el)) {
+            anyOffscreen = true;
+            break;
+          }
+        }
+      }
+      if (!anyOffscreen) skipDocScan = true;
+    }
+    if (skipDocScan) {
+      // Every touched row and leaf element is inside the viewport; no offscreen motion to end.
+    } else if (typeof doc.getAnimations === "function") {
       // Single flat document animation scan instead of walking every touched row's DOM subtree.
       const all = doc.getAnimations();
       for (const animation of all) {
@@ -1264,6 +1348,10 @@ export function endOffscreenMotion(scroller: HTMLElement | null | undefined): ()
           }
         }
         if (rows.size === 0 || pending) return;
+        if (isPageHidden(doc)) {
+          pendingHiddenJudge = true;
+          return;
+        }
         // No frame to wait for (a page with no animation frames): judged now, as before.
         if (!frame) judge();
         else pending = frame(judge);
@@ -1275,17 +1363,23 @@ export function endOffscreenMotion(scroller: HTMLElement | null | undefined): ()
   // them, by the row's box as well as the element's own: a line that has mounted with no box yet
   // reads as in view by its own box alone, and this is the only pass that sees these.
   const started = (event: Event) => {
+    if (isPageHidden(doc)) return;
     const target = event.target;
     if (!(target instanceof Element) || typeof target.getAnimations !== "function") return;
+    let knownFinitePaintEvent = false;
     if (event.type === "transitionrun") {
       const prop = (event as TransitionEvent).propertyName;
-      if (typeof prop === "string" && prop.length > 0 && !PAINT.has(prop)) return;
+      if (typeof prop === "string" && prop.length > 0) {
+        if (!PAINT.has(prop)) return;
+        knownFinitePaintEvent = true;
+      }
     } else if (event.type === "animationstart") {
       const animName = (event as AnimationEvent).animationName;
       if (typeof animName === "string" && animName.length > 0) {
         if (paintsByName.get(animName) === false) return;
         const idx = sheetIndexes.get(doc);
         if (idx?.trusted && idx.infiniteOnlyNames.has(animName)) return;
+        if (idx?.trusted) knownFinitePaintEvent = true;
       }
     }
     const row = closestRow(target, scroller);
@@ -1297,18 +1391,71 @@ export function endOffscreenMotion(scroller: HTMLElement | null | undefined): ()
       schedulePostPaintStarted();
       return;
     }
-    // Check for finishable CSS motions before forcing layout via getBoundingClientRect (ambient loops
-    // like spinners/shimmers and sizing transitions need no box read).
+    // When the event names a paint transition or non-infinite CSS animation under a trusted sheet
+    // index and style is clean, check boxes first to skip `target.getAnimations()` on visible
+    // streaming elements. Otherwise check for finishable CSS motions before forcing layout via
+    // getBoundingClientRect (ambient loops like spinners/shimmers and sizing transitions need no box read).
+    if (!styleDirty && knownFinitePaintEvent) {
+      const view = scroller.getBoundingClientRect();
+      if (!misses(row.getBoundingClientRect(), view) && !misses(target.getBoundingClientRect(), view)) return;
+      const motions = cssOfSelf(target);
+      if (motions.some(finishable)) finishAll(motions);
+      return;
+    }
     const motions = cssOfSelf(target);
     if (!motions.some(finishable)) return;
     const view = scroller.getBoundingClientRect();
     if (!misses(row.getBoundingClientRect(), view) && !misses(target.getBoundingClientRect(), view)) return;
     finishAll(motions);
   };
+  const stopVisibility =
+    typeof doc.addEventListener === "function"
+      ? onPageVisibilityChange((hidden) => {
+          if (disposed) return;
+          if (hidden) {
+            if (pending) {
+              View?.cancelAnimationFrame?.(pending);
+              pending = 0;
+              pendingHiddenJudge = true;
+            }
+            if (dirtyClearRaf) {
+              View?.cancelAnimationFrame?.(dirtyClearRaf);
+              dirtyClearRaf = 0;
+            }
+            styleDirty = false;
+            if (startedRaf) {
+              View?.cancelAnimationFrame?.(startedRaf);
+              startedRaf = 0;
+              pendingHiddenStarted = true;
+            }
+            if (startedTimer !== undefined) {
+              clearTimeout(startedTimer);
+              startedTimer = undefined;
+              pendingHiddenStarted = true;
+            }
+            startedQueuedPostPaint = false;
+            return;
+          }
+          if (pendingHiddenJudge && rows.size > 0 && !pending) {
+            pendingHiddenJudge = false;
+            if (!frame) judge();
+            else pending = frame(judge);
+          } else {
+            pendingHiddenJudge = false;
+          }
+          if (pendingHiddenStarted && startedTargets.size > 0) {
+            pendingHiddenStarted = false;
+            schedulePostPaintStarted();
+          } else {
+            pendingHiddenStarted = false;
+          }
+        }, doc)
+      : undefined;
   scroller.addEventListener("animationstart", started, true);
   scroller.addEventListener("transitionrun", started, true);
   return () => {
     disposed = true;
+    stopVisibility?.();
     if (pending) View?.cancelAnimationFrame?.(pending);
     pending = 0;
     if (dirtyClearRaf) View?.cancelAnimationFrame?.(dirtyClearRaf);

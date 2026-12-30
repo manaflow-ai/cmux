@@ -16,11 +16,14 @@ export type DocumentPumpOptions<Batch, Change, Host, Part> = {
 };
 
 /** The document-owned queue and frame-paced drain shared by page list consumers. */
+const EMPTY_CHANGES: readonly unknown[] = [];
+
 export function createDocumentPump<Batch, Change, Host, Part>(options: DocumentPumpOptions<Batch, Change, Host, Part>) {
   const hosts = new Set<Host>();
   let takenPost: DocumentPumpPost | undefined;
   let documentLanes: Lanes | undefined;
-  const pending: Batch[] = [];
+  let pending: (Batch | undefined)[] = [];
+  let pendingHead = 0;
   let current:
     | { batch: Batch; key: unknown; changes: readonly unknown[]; next: number; parts: Map<Host, Part> }
     | undefined;
@@ -44,7 +47,7 @@ export function createDocumentPump<Batch, Change, Host, Part>(options: DocumentP
   function listen(lanes?: Lanes): void {
     if (lanes) documentLanes = lanes;
     const scope = globalThis as unknown as Global;
-    scope[options.globalKey] ??= { receive: receiveDocument };
+    if (scope[options.globalKey] === undefined) scope[options.globalKey] = { receive: receiveDocument };
   }
 
   function reset(): void {
@@ -54,6 +57,7 @@ export function createDocumentPump<Batch, Change, Host, Part>(options: DocumentP
     takenPost = undefined;
     documentLanes = undefined;
     pending.length = 0;
+    pendingHead = 0;
     current = undefined;
     draining = false;
     failed = undefined;
@@ -66,7 +70,11 @@ export function createDocumentPump<Batch, Change, Host, Part>(options: DocumentP
       // Applied already: only its `taken` was lost.
       if (key === lastTaken) return options.take(takenPost, event);
       // Waiting already (a hidden page has no frame): the first copy is applied and taken.
-      if (current?.key === key || pending.some((batch) => options.key?.(batch) === key)) return;
+      if (current?.key === key) return;
+      for (let i = pendingHead; i < pending.length; i += 1) {
+        const queued = pending[i];
+        if (queued !== undefined && options.key?.(queued) === key) return;
+      }
     }
     pending.push(event);
     if (draining) return;
@@ -77,9 +85,18 @@ export function createDocumentPump<Batch, Change, Host, Part>(options: DocumentP
   function drain(lanes: Lanes, slice: Slice, applied: number): void | Promise<void> {
     for (;;) {
       if (!current) {
-        const batch = pending.shift();
-        if (!batch) break;
-        const changes = (batch as { changes?: readonly unknown[] }).changes ?? [];
+        if (pendingHead >= pending.length) break;
+        const batch = pending[pendingHead]!;
+        pending[pendingHead] = undefined;
+        pendingHead += 1;
+        if (pendingHead === pending.length) {
+          pending.length = 0;
+          pendingHead = 0;
+        } else if (pendingHead >= 32 && pendingHead * 2 >= pending.length) {
+          pending = pending.slice(pendingHead);
+          pendingHead = 0;
+        }
+        const changes = (batch as { changes?: readonly unknown[] }).changes ?? EMPTY_CHANGES;
         current = { batch, key: options.key?.(batch), changes, next: 0, parts: new Map() };
       }
       const { batch, key, changes, parts } = current;
@@ -92,7 +109,7 @@ export function createDocumentPump<Batch, Change, Host, Part>(options: DocumentP
           const change = options.parse(line);
           if (change) options.route(change, hosts, parts);
         } catch (error) {
-          failed ??= { error };
+          if (failed === undefined) failed = { error };
         }
       }
       current = undefined;
@@ -101,12 +118,12 @@ export function createDocumentPump<Batch, Change, Host, Part>(options: DocumentP
         try {
           options.commit(host, part);
         } catch (error) {
-          failed ??= { error };
+          if (failed === undefined) failed = { error };
         }
       try {
         options.take(takenPost, batch);
       } catch (error) {
-        failed ??= { error };
+        if (failed === undefined) failed = { error };
       }
     }
     draining = false;

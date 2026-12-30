@@ -8,6 +8,7 @@
 // keeps for itself (its own list, railWheel.ts, or its edge strip) is browsing the rail: the card
 // follows that as before. The rail (ThreadMinimap.tsx) uses this. No imports but
 // railWheel.ts, so a test reads it with no DOM.
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { railOwnsWheel } from "./railWheel";
 
 /// Listens on the transcript `scroller`, in the capture phase so it hears the wheel before anything
@@ -26,8 +27,29 @@ export function hideOnReaderWheel(
     if (railOwnsWheel(event) || railKeeps(event.target)) return;
     hide({ x: clientX, y: clientY });
   };
-  scroller.addEventListener("wheel", wheel, { capture: true, passive: true });
-  return () => scroller.removeEventListener("wheel", wheel, { capture: true });
+  const doc =
+    (scroller as { ownerDocument?: Document | null }).ownerDocument ??
+    (typeof document === "undefined" ? undefined : document);
+  let attached = false;
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    scroller.addEventListener("wheel", wheel, { capture: true, passive: true });
+  };
+  const detach = () => {
+    if (!attached) return;
+    attached = false;
+    scroller.removeEventListener("wheel", wheel, { capture: true });
+  };
+  if (!isPageHidden(doc)) attach();
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) detach();
+    else attach();
+  }, doc);
+  return () => {
+    stopVisibility();
+    detach();
+  };
 }
 
 /// How far (CSS px) the pointer moves before the card it put away may come back. Chromium sends a

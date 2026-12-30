@@ -13,7 +13,7 @@
 //   <row key> and <category>/<row key>           `terminal.fontSize`, `terminal/terminal.fontSize`
 //   connections, connections/<connection>, <connection>, <category>/<connection>
 //                                                `connections/github`, `github`, `accounts/github`
-import { categories, categoryById, defaultCategory, homes, isCard, isCategory, type CategoryCard } from "./categories";
+import { categories, defaultCategory, homes, isCard, isCategory, type CategoryCard } from "./categories";
 import { legacyPart } from "./legacyLinks";
 import { phase1CustomRowSection } from "./phase1Overhaul";
 import { schema } from "./schema";
@@ -50,9 +50,13 @@ export type SettingsLink = {
   missing: string | null;
 };
 
-const schemaAliases: ReadonlyMap<string, string> = new Map(
-  schema.page.categories.flatMap((category) => category.aliases.map((alias) => [alias, category.id] as const)),
-);
+const schemaAliases = new Map<string, string>();
+for (let i = 0; i < schema.page.categories.length; i += 1) {
+  const category = schema.page.categories[i]!;
+  for (let j = 0; j < category.aliases.length; j += 1) {
+    schemaAliases.set(category.aliases[j]!, category.id);
+  }
+}
 
 function connectionNamed(name: string): SettingsConnection | null {
   return SETTINGS_CONNECTIONS[CONNECTION_ALIASES[name] ?? name] ?? null;
@@ -61,23 +65,43 @@ function connectionNamed(name: string): SettingsConnection | null {
 /** Cards whose focus is their own id (not a row, card or connection): Settings > Menus picks its menu
  * by it (`?focus=tab`), Projects & Setup its Cloud environment (`projects/<environment id>`, the composer's
  * Cloud options > Environment variables > Open Projects & Setup). */
-const BARE_FOCUS_CARDS: readonly string[] = ["contextMenus", "cloudEnvironments"];
+const BARE_FOCUS_CARDS: ReadonlySet<string> = new Set(["contextMenus", "cloudEnvironments"]);
+const CSS_ESCAPE_RE = /["\\]/g;
+const CONNECTION_ID_RE = /^[A-Za-z0-9._-]+$/;
+const CARD_TOKEN_RE = /^([A-Za-z][A-Za-z0-9]*):[A-Za-z0-9-]+$/;
+const CARD_NONCE_RE = /^([A-Za-z]+):([A-Za-z0-9-]+)$/;
+
+const bareFocusCategories = new Set<string>();
+const cardCategoryMap = new Map<string, Set<string>>();
+const registerCardPlacement = (categoryId: string, cards: readonly CategoryCard[]) => {
+  for (let i = 0; i < cards.length; i += 1) {
+    const card = cards[i]!;
+    if (BARE_FOCUS_CARDS.has(card)) bareFocusCategories.add(categoryId);
+    let placed = cardCategoryMap.get(card);
+    if (!placed) {
+      placed = new Set<string>();
+      cardCategoryMap.set(card, placed);
+    }
+    placed.add(categoryId);
+  }
+};
+for (let i = 0; i < categories.length; i += 1) {
+  const category = categories[i]!;
+  registerCardPlacement(category.id, category.lead);
+  registerCardPlacement(category.id, category.trail);
+}
 
 function ownsBareFocus(category: string): boolean {
-  if (!isCategory(category)) return false;
-  const { lead, trail } = categoryById(category);
-  return [...lead, ...trail].some((card) => BARE_FOCUS_CARDS.includes(card));
+  return bareFocusCategories.has(category);
 }
 
 /** The category a placed card is drawn in, preferring `category` when it draws it too. */
 export function cardHome(card: string, category?: string | null): string | null {
   if (!isCard(card)) return null;
-  const draws = (id: string) => {
-    const { lead, trail } = categoryById(id);
-    return lead.includes(card) || trail.includes(card);
-  };
-  if (category && isCategory(category) && draws(category)) return category;
-  return categories.find((c) => draws(c.id))?.id ?? null;
+  const placed = cardCategoryMap.get(card);
+  if (!placed) return null;
+  if (category && placed.has(category)) return category;
+  return placed.values().next().value ?? null;
 }
 
 function categoryNamed(name: string): string | null {
@@ -95,7 +119,7 @@ function cardTarget(card: string): string {
 
 // `CSS.escape` is not in every test runtime; row keys are `[A-Za-z0-9._-]`, so quotes are all that
 // could break the selector.
-const CSS_ESCAPE = (value: string) => value.replace(/["\\]/g, "\\$&");
+const CSS_ESCAPE = (value: string) => value.replace(CSS_ESCAPE_RE, "\\$&");
 
 /** A focus resolved against the category the path named: the category it really lives in. */
 type FocusHit = { section: string; focus: string | null; card: CategoryCard | null; target: string; required: boolean };
@@ -117,7 +141,7 @@ function resolveFocus(focus: string, category: string | null, pathSection: strin
     const named = connectionNamed(name);
     if (named) return { section: named.section, focus: named.focus, card: null, target: named.target, required: true };
     // A hosted connection by catalog id: the Integrations hub row.
-    if (!/^[A-Za-z0-9._-]+$/.test(name)) return null;
+    if (!CONNECTION_ID_RE.test(name)) return null;
     return {
       section: "integrations",
       focus,
@@ -138,7 +162,7 @@ function resolveFocus(focus: string, category: string | null, pathSection: strin
   // A card bare, or with a fresh token after a colon: the Mac's Install an Earlier Nightly… opens
   // `#/settings/updates?focus=channels:<new N>` each time (SettingsHandlers.swift), so a second open
   // scrolls to the card again; that focus is kept as given, token and all (#56227 dropped it).
-  const token = /^([A-Za-z][A-Za-z0-9]*):[A-Za-z0-9-]+$/.exec(focus)?.[1];
+  const token = CARD_TOKEN_RE.exec(focus)?.[1];
   const bare = token ?? focus;
   const where = cardHome(bare, category);
   if (where) {
@@ -152,7 +176,7 @@ function resolveFocus(focus: string, category: string | null, pathSection: strin
   }
   // `<card>:<N>`: a card opened again with a fresh N (Install an Earlier Nightly… sends
   // `channels:<id>` each time) keeps the suffix, so the card sees a new focus and scrolls again.
-  const nonce = /^([A-Za-z]+):([A-Za-z0-9-]+)$/.exec(focus);
+  const nonce = CARD_NONCE_RE.exec(focus);
   const again = nonce ? cardHome(nonce[1]!, category) : null;
   if (nonce && again) {
     return {
@@ -164,7 +188,7 @@ function resolveFocus(focus: string, category: string | null, pathSection: strin
     };
   }
   // `connections/<id>`: a hosted connection by its catalog id.
-  if (pathSection === "connections" && /^[A-Za-z0-9._-]+$/.test(focus))
+  if (pathSection === "connections" && CONNECTION_ID_RE.test(focus))
     return resolveFocus(`connection.${focus}`, category, undefined);
   return null;
 }
@@ -198,7 +222,7 @@ export function resolveSettingsLink(section: string | undefined, rawFocus: strin
   // (ContextMenusCard), and the card says nothing is missing; an unknown menu opens the first.
   if (focus && !hit && !focus.includes(".") && category && ownsBareFocus(category))
     return { section: category, focus, card: null, target: null, targetRequired: false, missing };
-  if (focus && !hit && !focus.includes(".")) missing ??= focus;
+  if (focus && !hit && !focus.includes(".") && missing === null) missing = focus;
   if (hit) {
     return {
       section: hit.section,
@@ -225,30 +249,44 @@ export function settingsLinkIds(): SettingsLinkId[] {
     seen.add(entry.id);
     out.push(entry);
   };
+  const pushCard = (categoryId: string, card: CategoryCard) => {
+    const home = cardHome(card) ?? categoryId;
+    const target = cardTarget(card);
+    push({ id: `${categoryId}/${card}`, section: home, target });
+    if (!categoryNamed(card)) push({ id: card, section: home, target });
+  };
   for (const category of categories) {
     push({ id: category.id, section: category.id, target: null });
-    for (const card of [...category.lead, ...category.trail]) {
-      const home = cardHome(card) ?? category.id;
-      push({ id: `${category.id}/${card}`, section: home, target: cardTarget(card) });
-      if (!categoryNamed(card)) {
-        push({ id: card, section: home, target: cardTarget(card) });
-      }
-    }
+    for (const card of category.lead) pushCard(category.id, card);
+    for (const card of category.trail) pushCard(category.id, card);
   }
-  for (const [alias, id] of [...schemaAliases, ...Object.entries(SECTION_ALIASES)]) {
+  for (const [alias, id] of schemaAliases) {
     if (!isCategory(alias)) push({ id: alias, section: id, target: null });
   }
-  for (const [key, home] of homes) {
-    push({ id: key, section: home.category, target: rowTarget(key) });
-    push({ id: `${home.category}/${key}`, section: home.category, target: rowTarget(key) });
+  for (const alias in SECTION_ALIASES) {
+    if (Object.prototype.hasOwnProperty.call(SECTION_ALIASES, alias) && !isCategory(alias)) {
+      push({ id: alias, section: SECTION_ALIASES[alias]!, target: null });
+    }
   }
-  for (const [name, connection] of Object.entries({
-    ...SETTINGS_CONNECTIONS,
-    ...Object.fromEntries(Object.entries(CONNECTION_ALIASES).map(([a, n]) => [a, SETTINGS_CONNECTIONS[n]!])),
-  })) {
+  for (const [key, home] of homes) {
+    const target = rowTarget(key);
+    push({ id: key, section: home.category, target });
+    push({ id: `${home.category}/${key}`, section: home.category, target });
+  }
+  const pushConnection = (name: string, connection: SettingsConnection) => {
     push({ id: `connections/${name}`, section: connection.section, target: connection.target });
     push({ id: name, section: connection.section, target: connection.target });
     push({ id: `${connection.section}/${name}`, section: connection.section, target: connection.target });
+  };
+  for (const name in SETTINGS_CONNECTIONS) {
+    if (Object.prototype.hasOwnProperty.call(SETTINGS_CONNECTIONS, name)) {
+      pushConnection(name, SETTINGS_CONNECTIONS[name]!);
+    }
+  }
+  for (const alias in CONNECTION_ALIASES) {
+    if (Object.prototype.hasOwnProperty.call(CONNECTION_ALIASES, alias)) {
+      pushConnection(alias, SETTINGS_CONNECTIONS[CONNECTION_ALIASES[alias]!]!);
+    }
   }
   return out;
 }
@@ -256,6 +294,19 @@ export function settingsLinkIds(): SettingsLinkId[] {
 /** How a `cmux://settings/<path>` link reaches the page (Swift DeepLink.settingsRoute's
  * pass-through): the first segment is the section, the rest the focus. */
 export function splitSettingsPath(path: string): { section: string | undefined; focus: string | undefined } {
-  const [section, ...rest] = path.split("/").filter(Boolean);
-  return { section, focus: rest.length ? rest.join(".") : undefined };
+  let section: string | undefined;
+  let focus = "";
+  let start = 0;
+  while (start < path.length) {
+    const slash = path.indexOf("/", start);
+    const end = slash === -1 ? path.length : slash;
+    if (end > start) {
+      const part = path.slice(start, end);
+      if (section === undefined) section = part;
+      else focus = focus ? `${focus}.${part}` : part;
+    }
+    if (slash === -1) break;
+    start = slash + 1;
+  }
+  return { section, focus: focus || undefined };
 }

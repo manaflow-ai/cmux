@@ -2,12 +2,23 @@
 // "Use included inference", the model picker's included entry, Settings > Cloud): who may keep the data, what is
 // sent, what they get for it, and that zero data retention stays there. "Not now" is the default button and changes
 // nothing; "Agree and use" records the agreement through the bridge on that press (inferenceConsent.ts).
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Dialog, DialogDescription, DialogTitle } from "../../ui/Dialog";
 import { DialogButton } from "../../ui/DialogButton";
 import { useT } from "./i18n";
 import { agreeToSharedData, type ConsentPort, type ConsentView, type InferenceTiers } from "./inferenceConsent";
 import "./inferenceConsent.css";
+
+async function runConsentAgree(
+  port: ConsentPort,
+  view: Extract<ConsentView, { show: true }>,
+): Promise<{ ok: true; tiers: InferenceTiers | undefined } | { ok: false }> {
+  try {
+    return await agreeToSharedData(port, view);
+  } catch {
+    return { ok: false };
+  }
+}
 
 export function InferenceConsentDialog({
   view,
@@ -31,15 +42,30 @@ export function InferenceConsentDialog({
 }) {
   const t = useT();
   const notNow = useRef<HTMLButtonElement | null>(null);
+  const mounted = useRef(true);
+  const pendingRef = useRef(false);
+  const attemptRef = useRef(0);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(failedBefore);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      attemptRef.current += 1;
+      pendingRef.current = false;
+    };
+  }, []);
   const agree = () => {
-    if (pending) return;
+    if (pendingRef.current || pending || !view.canAgree) return;
+    pendingRef.current = true;
+    const attempt = ++attemptRef.current;
     // The press's tickets are taken inside this handler, before any await (agreeToSharedData).
-    const asked = agreeToSharedData(port, view);
+    const asked = runConsentAgree(port, view);
     setPending(true);
     setFailed(false);
     void asked.then((result) => {
+      if (attemptRef.current === attempt) pendingRef.current = false;
+      if (!mounted.current || attemptRef.current !== attempt) return;
       setPending(false);
       if (result.ok) onAgreed(result.tiers);
       else setFailed(true);
@@ -50,7 +76,7 @@ export function InferenceConsentDialog({
       open
       alert
       onOpenChange={(open) => {
-        if (!open && !pending) onClose();
+        if (!open && !pendingRef.current && !pending) onClose();
       }}
       initialFocus={notNow}
       className="ui-glass ui-glass-floats acpmux-inference-consent"

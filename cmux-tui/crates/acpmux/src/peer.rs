@@ -528,10 +528,8 @@ pub struct Peer {
     /// One more than the link epoch whose handshake listed `sessionResume`
     /// (`server/requests/session_open.rs`); 0 when the last handshake did not.
     session_resume_link: AtomicU64,
-    /// The peer lists `session-messages-v1`: its prompt acceptances name the message they kept.
-    session_messages: AtomicBool,
-    /// The peer serves agent byte channels (`server/channels.rs`, `agent-channels-v1`).
-    agent_channels: AtomicBool,
+    /// Capability flags advertised in `initialize` `_meta.acpmux.capabilities` (`peer_features.rs`).
+    caps: features::PeerCapabilities,
     /// The peer lists `personStop` (`server/requests/person_stop.rs`).
     pub(crate) person_stop: AtomicBool,
     /// The peer token was held back: the transport is plain `ws://` to a

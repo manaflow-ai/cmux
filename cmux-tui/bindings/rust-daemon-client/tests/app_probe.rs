@@ -7,7 +7,6 @@
 //! owner a moment with no client, in which it could stop and refuse the
 //! long-lived connection.
 // Unix sockets; the install key reaches the owner only on Unix.
-#![cfg(unix)]
 
 use cmux_daemon_client::{DaemonClient, DaemonConfig};
 use serde_json::{Value, json};

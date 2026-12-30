@@ -5,7 +5,9 @@
 //! writer and `DeterministicJSON` wrote; the tests compare it with the
 //! checked-in files.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use serde_json::{Map, Number, Value};
 
@@ -85,7 +87,7 @@ fn bound(row: &Value, side: &str) -> f64 {
 
 /// Swift `Int(Double)` truncates toward zero.
 fn whole(value: f64) -> i64 {
-    value as i64
+    crate::value::f64_to_i64_saturating(value)
 }
 
 /// The settings cmux-next reads (rows whose consumers include it), then the
@@ -207,7 +209,11 @@ fn to_plist(value: &Value) -> Option<Plist> {
         Value::Bool(b) => Plist::Bool(*b),
         Value::Number(n) => {
             let x = n.as_f64().unwrap_or_default();
-            if x.round() == x && x.abs() < 1e15 { Plist::Int(x as i64) } else { Plist::Real(x) }
+            if x.round() == x && x.abs() < 1e15 {
+                Plist::Int(crate::value::f64_to_i64_saturating(x))
+            } else {
+                Plist::Real(x)
+            }
         }
         Value::String(s) => Plist::Str(s.clone()),
         Value::Array(items) => Plist::Array(items.iter().filter_map(to_plist).collect()),
@@ -224,7 +230,7 @@ fn normalized(value: &Value) -> Option<Value> {
         Value::Number(n) => {
             let x = n.as_f64().unwrap_or_default();
             if x.round() == x && x.abs() < 1e15 {
-                Value::from(x as i64)
+                Value::from(crate::value::f64_to_i64_saturating(x))
             } else {
                 Value::Number(Number::from_f64(x)?)
             }
@@ -239,8 +245,31 @@ fn normalized(value: &Value) -> Option<Value> {
 
 const HEADER: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n";
 
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+fn push_xml_escaped(out: &mut String, text: &str) {
+    let mut start = 0usize;
+    for (i, &b) in text.as_bytes().iter().enumerate() {
+        let repl = match b {
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            _ => continue,
+        };
+        if let Some(chunk) = text.get(start..i) {
+            out.push_str(chunk);
+        }
+        out.push_str(repl);
+        start = i.saturating_add(1);
+    }
+    if let Some(tail) = text.get(start..) {
+        out.push_str(tail);
+    }
+}
+
+#[inline]
+fn push_tabs(out: &mut String, depth: usize) {
+    for _ in 0..depth {
+        out.push('\t');
+    }
 }
 
 /// C's `%.17g`, which CoreFoundation prints reals with.
@@ -256,7 +285,7 @@ fn real_text(value: f64) -> String {
         let sign = if exponent < 0 { '-' } else { '+' };
         return format!("{mantissa}e{sign}{:02}", exponent.abs());
     }
-    let decimals = (16 - exponent).max(0) as usize;
+    let decimals = usize::try_from(16_i32.saturating_sub(exponent).max(0)).unwrap_or(0);
     let text = format!("{value:.decimals$}");
     if text.contains('.') {
         text.trim_end_matches('0').trim_end_matches('.').to_string()
@@ -265,40 +294,64 @@ fn real_text(value: f64) -> String {
     }
 }
 
-fn write_plist(value: &Plist, depth: usize, out: &mut Vec<String>) {
-    let tabs = "\t".repeat(depth);
+fn write_plist(value: &Plist, depth: usize, out: &mut String) {
+    push_tabs(out, depth);
     match value {
-        Plist::Bool(b) => out.push(format!("{tabs}{}", if *b { "<true/>" } else { "<false/>" })),
-        Plist::Date(d) => out.push(format!("{tabs}<date>{d}</date>")),
-        Plist::Str(s) => out.push(format!("{tabs}<string>{}</string>", escape(s))),
-        Plist::Real(x) => out.push(format!("{tabs}<real>{}</real>", real_text(*x))),
-        Plist::Int(i) => out.push(format!("{tabs}<integer>{i}</integer>")),
-        Plist::Array(items) if items.is_empty() => out.push(format!("{tabs}<array/>")),
-        Plist::Array(items) => {
-            out.push(format!("{tabs}<array>"));
-            for item in items {
-                write_plist(item, depth + 1, out);
-            }
-            out.push(format!("{tabs}</array>"));
+        Plist::Bool(b) => {
+            out.push_str(if *b { "<true/>\n" } else { "<false/>\n" });
         }
-        Plist::Dict(members) if members.is_empty() => out.push(format!("{tabs}<dict/>")),
-        Plist::Dict(members) => {
-            out.push(format!("{tabs}<dict>"));
-            let mut keys: Vec<&String> = members.keys().collect();
-            keys.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
-            for key in keys {
-                out.push(format!("{tabs}\t<key>{}</key>", escape(key)));
-                write_plist(&members[key], depth + 1, out);
+        Plist::Date(d) => {
+            out.push_str("<date>");
+            out.push_str(d);
+            out.push_str("</date>\n");
+        }
+        Plist::Str(s) => {
+            out.push_str("<string>");
+            push_xml_escaped(out, s);
+            out.push_str("</string>\n");
+        }
+        Plist::Real(x) => {
+            out.push_str("<real>");
+            out.push_str(&real_text(*x));
+            out.push_str("</real>\n");
+        }
+        Plist::Int(i) => {
+            let _ = writeln!(out, "<integer>{i}</integer>");
+        }
+        Plist::Array(items) if items.is_empty() => out.push_str("<array/>\n"),
+        Plist::Array(items) => {
+            out.push_str("<array>\n");
+            for item in items {
+                write_plist(item, depth.saturating_add(1), out);
             }
-            out.push(format!("{tabs}</dict>"));
+            push_tabs(out, depth);
+            out.push_str("</array>\n");
+        }
+        Plist::Dict(members) if members.is_empty() => out.push_str("<dict/>\n"),
+        Plist::Dict(members) => {
+            out.push_str("<dict>\n");
+            let mut entries: Vec<(&String, &Plist)> = members.iter().collect();
+            entries.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
+            let child_depth = depth.saturating_add(1);
+            for (key, val) in entries {
+                push_tabs(out, child_depth);
+                out.push_str("<key>");
+                push_xml_escaped(out, key);
+                out.push_str("</key>\n");
+                write_plist(val, child_depth, out);
+            }
+            push_tabs(out, depth);
+            out.push_str("</dict>\n");
         }
     }
 }
 
 fn plist_xml(value: &Plist) -> String {
-    let mut out = Vec::new();
+    let mut out = String::with_capacity(HEADER.len().saturating_add(256));
+    out.push_str(HEADER);
     write_plist(value, 0, &mut out);
-    format!("{HEADER}{}\n</plist>\n", out.join("\n"))
+    out.push_str("</plist>\n");
+    out
 }
 
 // Deterministic JSON (Swift `DeterministicJSON`) --------------------------
@@ -317,129 +370,148 @@ fn shortest(value: f64) -> String {
     format!("{mantissa}e{sign}{:02}", exponent.abs())
 }
 
-fn json_number(n: &Number) -> String {
+fn write_json_number(n: &Number, out: &mut String) {
     if let Some(i) = n.as_i64() {
-        return i.to_string();
+        let _ = write!(out, "{i}");
+        return;
     }
     let x = n.as_f64().unwrap_or_default();
     if x.round() == x && x.abs() < 1e15 {
-        return (x as i64).to_string();
+        let _ = write!(out, "{}", crate::value::f64_to_i64_saturating(x));
+        return;
     }
     let text = shortest(x);
     match text.split_once('e') {
         Some((mantissa, exponent)) => {
-            format!("{mantissa}e{}", exponent.parse::<i32>().unwrap_or_default())
+            let _ = write!(out, "{mantissa}e{}", exponent.parse::<i32>().unwrap_or_default());
         }
-        None => text,
+        None => out.push_str(&text),
     }
 }
 
-fn quote(text: &str) -> String {
-    let mut out = String::from("\"");
-    for ch in text.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
+fn push_spaces(out: &mut String, indent: usize) {
+    for _ in 0..indent {
+        out.push_str("  ");
     }
-    out.push('"');
-    out
 }
 
-fn container(open: char, close: char, items: Vec<String>, pretty: bool, indent: usize) -> String {
-    let mut out = String::from(open);
-    let inner = "  ".repeat(indent + 1);
-    let empty = items.is_empty();
-    for (index, item) in items.into_iter().enumerate() {
-        if index > 0 {
-            out.push(',');
+fn key_order(a: &str, b: &str) -> Ordering {
+    if a.is_ascii() && b.is_ascii() {
+        let lower_cmp = a
+            .bytes()
+            .map(|byte| byte.to_ascii_lowercase())
+            .cmp(b.bytes().map(|byte| byte.to_ascii_lowercase()));
+        if lower_cmp != Ordering::Equal {
+            return lower_cmp;
         }
-        if pretty {
-            out.push('\n');
-            out.push_str(&inner);
+        return a.cmp(b);
+    }
+    (a.to_lowercase(), a).cmp(&(b.to_lowercase(), b))
+}
+
+fn write_deterministic_json(value: &Value, pretty: bool, indent: usize, out: &mut String) {
+    match value {
+        Value::Null => out.push_str("null"),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Number(n) => write_json_number(n, out),
+        Value::String(s) => crate::render::push_quoted(s, out),
+        Value::Array(items) => {
+            out.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                if pretty {
+                    out.push('\n');
+                    push_spaces(out, indent.saturating_add(1));
+                }
+                write_deterministic_json(item, pretty, indent.saturating_add(1), out);
+            }
+            if pretty {
+                out.push_str(if items.is_empty() { "\n\n" } else { "\n" });
+                push_spaces(out, indent);
+            }
+            out.push(']');
         }
-        out.push_str(&item);
+        Value::Object(members) => {
+            let mut entries: Vec<(&String, &Value)> = members.iter().collect();
+            entries.sort_by(|a, b| key_order(a.0, b.0));
+            let separator = if pretty { " : " } else { ":" };
+            out.push('{');
+            for (index, (k, v)) in entries.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                if pretty {
+                    out.push('\n');
+                    push_spaces(out, indent.saturating_add(1));
+                }
+                crate::render::push_quoted(k, out);
+                out.push_str(separator);
+                write_deterministic_json(v, pretty, indent.saturating_add(1), out);
+            }
+            if pretty {
+                out.push_str(if entries.is_empty() { "\n\n" } else { "\n" });
+                push_spaces(out, indent);
+            }
+            out.push('}');
+        }
     }
-    if pretty {
-        out.push_str(if empty { "\n\n" } else { "\n" });
-        out.push_str(&"  ".repeat(indent));
-    }
-    out.push(close);
-    out
 }
 
 /// `DeterministicJSON.string(_, pretty:)`: `"key" : value`, two-space indent,
 /// keys in case-insensitive order (ties by exact order).
 pub fn deterministic_json(value: &Value, pretty: bool, indent: usize) -> String {
+    let mut out = String::new();
+    write_deterministic_json(value, pretty, indent, &mut out);
+    out
+}
+
+fn write_compact_text(value: &Value, out: &mut String) {
     match value {
-        Value::Null => "null".into(),
-        Value::Bool(b) => b.to_string(),
-        Value::Number(n) => json_number(n),
-        Value::String(s) => quote(s),
-        Value::Array(items) => container(
-            '[',
-            ']',
-            items.iter().map(|v| deterministic_json(v, pretty, indent + 1)).collect(),
-            pretty,
-            indent,
-        ),
+        Value::Null => out.push_str("null"),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Number(n) => {
+            let x = n.as_f64().unwrap_or_default();
+            if x.round() == x && x.abs() < 1e15 {
+                let _ = write!(out, "{}", crate::value::f64_to_i64_saturating(x));
+            } else {
+                out.push_str(&swift_double(x));
+            }
+        }
+        Value::String(s) => crate::render::push_quoted(s, out),
+        Value::Array(items) => {
+            out.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                write_compact_text(item, out);
+            }
+            out.push(']');
+        }
         Value::Object(members) => {
-            let mut keys: Vec<&String> = members.keys().collect();
-            keys.sort_by(|a, b| {
-                (a.to_lowercase(), a.as_str()).cmp(&(b.to_lowercase(), b.as_str()))
-            });
-            let separator = if pretty { " : " } else { ":" };
-            container(
-                '{',
-                '}',
-                keys.into_iter()
-                    .map(|k| {
-                        format!(
-                            "{}{separator}{}",
-                            quote(k),
-                            deterministic_json(&members[k], pretty, indent + 1)
-                        )
-                    })
-                    .collect(),
-                pretty,
-                indent,
-            )
+            let mut entries: Vec<(&String, &Value)> = members.iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(b.0));
+            out.push('{');
+            for (index, (k, v)) in entries.into_iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                crate::render::push_quoted(k, out);
+                out.push(':');
+                write_compact_text(v, out);
+            }
+            out.push('}');
         }
     }
 }
 
 /// `JSONValue.compactText`: members in key order, no spaces.
 fn compact_text(value: &Value) -> String {
-    match value {
-        Value::Null => "null".into(),
-        Value::Bool(b) => b.to_string(),
-        Value::Number(n) => {
-            let x = n.as_f64().unwrap_or_default();
-            if x.round() == x && x.abs() < 1e15 { (x as i64).to_string() } else { swift_double(x) }
-        }
-        Value::String(s) => quote(s),
-        Value::Array(items) => {
-            format!("[{}]", items.iter().map(compact_text).collect::<Vec<_>>().join(","))
-        }
-        Value::Object(members) => {
-            let mut keys: Vec<&String> = members.keys().collect();
-            keys.sort();
-            format!(
-                "{{{}}}",
-                keys.into_iter()
-                    .map(|k| format!("{}:{}", quote(k), compact_text(&members[k])))
-                    .collect::<Vec<_>>()
-                    .join(",")
-            )
-        }
-    }
+    let mut out = String::new();
+    write_compact_text(value, &mut out);
+    out
 }
 
 /// Swift's `String(Double)`: the shortest round trip, `1e-05` style exponents.
@@ -457,7 +529,11 @@ fn swift_double(value: f64) -> String {
 }
 
 fn format_number(value: f64) -> String {
-    if value.round() == value { (value as i64).to_string() } else { swift_double(value) }
+    if value.round() == value {
+        crate::value::f64_to_i64_saturating(value).to_string()
+    } else {
+        swift_double(value)
+    }
 }
 
 // The five files -----------------------------------------------------------
@@ -671,7 +747,8 @@ pub fn intune_preference_file(entries: &[Entry]) -> String {
     let (Some(start), Some(end)) = (xml.find("<dict>\n"), xml.rfind("</dict>\n</plist>")) else {
         return xml;
     };
-    xml[start + "<dict>\n".len()..end]
+    xml.get(start.saturating_add("<dict>\n".len())..end)
+        .unwrap_or_default()
         .split('\n')
         .map(|line| line.strip_prefix('\t').unwrap_or(line))
         .collect::<Vec<_>>()

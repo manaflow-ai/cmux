@@ -122,6 +122,16 @@ fn a_running_server_with_no_usable_model_is_signed_out() {
     assert!(detail.unwrap().contains(LOGIN));
 }
 
+/// Signed in and offline: another sign-in would not help, so none is asked for.
+#[test]
+fn a_signed_in_server_offline_asks_for_no_sign_in() {
+    let offline = Survey { running: true, signed_in: Some(true), ..Survey::default() };
+    let (auth, detail) = auth_of(&offline);
+    assert_ne!(auth, Auth::SignedOut);
+    assert!(!crate::harness_health::names_sign_in(&detail.unwrap_or_default()));
+    assert!(offline.refusal().contains("internet") && !offline.refusal().contains(LOGIN));
+}
+
 /// The server a chat starts is no child of it: ending the chat ended the Ollama every other chat
 /// was using (the host ends its harness's descendants, and every process with its mark).
 #[cfg(unix)]

@@ -21,6 +21,7 @@ import { SceneRenderer } from "../../../apps/scene/SceneRenderer";
 import { SceneHostContext } from "../../../apps/scene/sceneHost";
 import type { PageClient } from "../../../pages/shared/pageClient";
 import type { SceneOpenTarget } from "../../../apps/scene/sceneHost";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { pageHostClient } from "../pageHostClient";
 import "./appSlot.css";
 
@@ -99,11 +100,49 @@ function SlotScene({
   const drawn = status.state === "ready";
   useEffect(() => {
     if (drawn) return;
-    const timer = setTimeout(() => {
+    const start = Date.now();
+    const dueAt = start + deadlineMs;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
+    let active = true;
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const stop = () => {
+      active = false;
+      clear();
+      unsubscribe?.();
+      unsubscribe = undefined;
+    };
+    const expire = () => {
+      timer = undefined;
+      if (!active) return;
+      stop();
       mount.stop();
       gone(`it did not draw within ${deadlineMs / 1000} s`);
-    }, deadlineMs);
-    return () => clearTimeout(timer);
+    };
+    const arm = (at: number) => {
+      if (!active || timer !== undefined) return;
+      const left = dueAt - at;
+      if (left <= 0) {
+        expire();
+        return;
+      }
+      // timeout: New Tab extension scene draw budget; hibernates while parked/hidden.
+      timer = setTimeout(expire, left);
+    };
+    if (!isPageHidden()) arm(start);
+    if (active) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (!active) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return stop;
   }, [mount, drawn, deadlineMs]);
   return (
     <div className="nt-app-slot-body" data-status={status.state} aria-busy={!drawn}>

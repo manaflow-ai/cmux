@@ -70,10 +70,10 @@ pub mod prompt_sources;
 mod skill_files;
 pub mod skill_index;
 
+use crate::session_manifest as sm;
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-
-use serde_json::{Map, Value, json};
 
 pub mod claude_plugin_dirs;
 mod cmux_mcp;
@@ -361,7 +361,6 @@ pub const PLUGIN_NAME: &str = "cmux";
 
 pub(crate) use skill_files::AGENTS_SKILL_MD;
 pub use skill_files::RICH_OUTPUT_DECK_HTML;
-use skill_files::SKILL_FILES;
 
 /// The skills that are only about one MCP server's tools, and that server. A session without
 /// the server gets no listing for the skill: each listing is in every turn's prompt, and a
@@ -878,9 +877,9 @@ pub(crate) fn persons_cmux_entry_under(
                 entry = ?record.entry,
                 "codex mcp get cmux: the session manifest's answer"
             );
-            return Asked { entry: record.entry(), record: Some(record) };
+            return Asked { entry: sm::codex_record_entry(&record), record: Some(record) };
         }
-        crate::session_manifest::count_codex_ask();
+        sm::count_codex_ask();
         let (entry, took) = crate::codex_cmux_entry::resolve(
             std::path::Path::new(&program),
             &args,
@@ -893,7 +892,7 @@ pub(crate) fn persons_cmux_entry_under(
             entry = ?entry,
             "codex mcp get cmux"
         );
-        let record = key.and_then(|key| crate::session_manifest::CodexRecord::of(key, &entry));
+        let record = key.and_then(|key| sm::codex_record_of(key, &entry));
         Asked { entry, record }
     };
     match launch.answer {
@@ -1511,9 +1510,8 @@ impl AgentTools {
         let mut rows: Vec<_> =
             self.servers.iter().map(|s| row(format!("mcp:{}", s.name), &s.name, toggles)).collect();
         if claude && self.plugin_dir.is_some() {
-            let skills = SKILL_FILES
-                .iter()
-                .filter_map(|(p, _)| p.strip_suffix("/SKILL.md"))
+            let skills = skill_files::all_paths()
+                .filter_map(|p| p.strip_suffix("/SKILL.md"))
                 .filter(|n| self.lists_skill(n));
             rows.extend(skills.map(|n| row(format!("skill:{PLUGIN_NAME}:{n}"), n, false)));
         }
@@ -1534,7 +1532,7 @@ impl AgentTools {
     /// in or out as the full folder has it. A folder that cannot be written keeps the full one.
     pub fn fit_skills(mut self) -> Self {
         let Some(dir) = &self.plugin_dir else { return self };
-        if SKILL_FILES.iter().all(|(p, _)| self.lists_skill(skill_of(p))) {
+        if skill_files::all_paths().all(|p| self.lists_skill(skill_of(p))) {
             return self;
         }
         let Some(state_dir) = dir.parent() else { return self };
@@ -1786,11 +1784,7 @@ fn user_plugin(state_dir: &Path) -> Option<PathBuf> {
 /// hash (`plugin_folder`).
 /// `keep` picks the skills by name ([`AgentTools::fit_skills`] drops skills whose server is off).
 fn materialize(state_dir: &Path, keep: impl Fn(&str) -> bool) -> anyhow::Result<PathBuf> {
-    let skill_files: Vec<(&str, String)> = SKILL_FILES
-        .iter()
-        .filter(|(p, _)| keep(skill_of(p)))
-        .map(|(p, packed)| (*p, packed.inflate()))
-        .collect();
+    let skill_files = skill_files::inflate_kept(|p| keep(skill_of(p)));
     let manifest = json!({
         "name": PLUGIN_NAME,
         "description": "cmux browser and computer use skills for agents cmux starts",

@@ -5,6 +5,7 @@
 
 use crate::host_pressure::Meter;
 use crate::hub::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 
 /// A turn's acceptance callback (`PromptOptions::on_accepted`).
 type Accepted = Box<dyn FnOnce(Value) + Send>;
@@ -59,7 +60,7 @@ impl Hub {
                 top.push((running, turn, s.id.clone(), s.read_meta(|m| m.name.clone())));
             }
         }
-        top.sort_by_key(|t| std::cmp::Reverse((t.0, t.1)));
+        top.sort_by_key_erased(|t| std::cmp::Reverse((t.0, t.1)));
         let top: Vec<Value> = top
             .into_iter()
             .take(TOP)

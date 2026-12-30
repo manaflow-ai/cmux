@@ -74,19 +74,73 @@ pub enum Conversion {
     MapValue { from: Value, to: Value },
 }
 
+/// Fast path for non-negative decimal integer strings (`"0"` or `[1-9][0-9]{0,18}`).
+/// Guaranteed identical to `serde_json::from_str::<serde_json::Number>`.
+#[inline]
+fn parse_fast_u64(s: &str) -> Option<u64> {
+    let bytes = s.as_bytes();
+    let &first = bytes.first()?;
+    if bytes.len() == 1 {
+        let d = first.wrapping_sub(b'0');
+        return (d <= 9).then_some(u64::from(d));
+    }
+    if !(b'1'..=b'9').contains(&first) || bytes.len() > 19 {
+        return None;
+    }
+    let mut acc = u64::from(first.wrapping_sub(b'0'));
+    for &b in bytes.get(1..)? {
+        let d = b.wrapping_sub(b'0');
+        if d > 9 {
+            return None;
+        }
+        acc = acc.wrapping_mul(10).wrapping_add(u64::from(d));
+    }
+    Some(acc)
+}
+
+#[inline]
+fn format_fast_u64(mut n: u64) -> String {
+    if n < 10
+        && let Ok(d) = u8::try_from(n)
+    {
+        let mut s = String::with_capacity(1);
+        s.push(char::from(b'0'.wrapping_add(d)));
+        return s;
+    }
+    let mut buf = [0u8; 20];
+    let mut idx = buf.len();
+    while n > 0 {
+        idx = idx.saturating_sub(1);
+        if let Some(slot) = buf.get_mut(idx)
+            && let Ok(d) = u8::try_from(n % 10)
+        {
+            *slot = b'0'.wrapping_add(d);
+        }
+        n /= 10;
+    }
+    match buf.get(idx..).and_then(|slice| std::str::from_utf8(slice).ok()) {
+        Some(s) => s.to_owned(),
+        None => String::new(),
+    }
+}
+
 impl Conversion {
     pub(crate) fn apply(&self, value: &mut Value) {
         match self {
             Self::NumberToString => {
                 if let Value::Number(n) = value {
-                    *value = Value::String(n.to_string());
+                    let s =
+                        if let Some(u) = n.as_u64() { format_fast_u64(u) } else { n.to_string() };
+                    *value = Value::String(s);
                 }
             }
             Self::StringToNumber => {
-                if let Value::String(s) = value
-                    && let Ok(n) = serde_json::from_str::<serde_json::Number>(s)
-                {
-                    *value = Value::Number(n);
+                if let Value::String(s) = value {
+                    if let Some(u) = parse_fast_u64(s) {
+                        *value = Value::Number(serde_json::Number::from(u));
+                    } else if let Ok(n) = serde_json::from_str::<serde_json::Number>(s) {
+                        *value = Value::Number(n);
+                    }
                 }
             }
             Self::BoolToNumber => {
@@ -126,6 +180,26 @@ impl Conversion {
     }
 }
 
+/// Composes `from -> to` onto an existing simultaneous value-mapping table.
+pub(crate) fn compose_map_value(entries: &mut Vec<(Value, Value)>, from: Value, to: Value) {
+    if from == to {
+        return;
+    }
+    let mut from_already_key = false;
+    for (k, v) in entries.iter_mut() {
+        if *k == from {
+            from_already_key = true;
+        }
+        if *v == from {
+            *v = to.clone();
+        }
+    }
+    if !from_already_key {
+        entries.push((from, to));
+    }
+    entries.retain(|(k, v)| k != v);
+}
+
 /// A compiled operation with parsed pointers.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Op {
@@ -147,6 +221,11 @@ pub(crate) enum Op {
         path: Vec<String>,
         conv: Conversion,
     },
+    /// Composed simultaneous literal mappings at `path` (from adjacent `MapValue` ops).
+    MapValues {
+        path: Vec<String>,
+        entries: Vec<(Value, Value)>,
+    },
     /// A move whose ends do not share a parent; `lca` is their common prefix.
     Move {
         lca: Vec<String>,
@@ -155,117 +234,213 @@ pub(crate) enum Op {
     },
 }
 
-/// Where an operation acts, relative to the node it is applied to.
-pub(crate) enum Head<'a> {
-    /// The operation acts on this node itself.
-    Local,
-    /// The operation acts below the child `token`; `rest` is relative to it.
-    Descend { token: &'a str, rest: Op },
+/// A borrowed path represented as `prefix` followed by `suffix` (zero allocation).
+#[derive(Clone, Copy)]
+struct PathRef<'a> {
+    prefix: &'a [String],
+    suffix: &'a [String],
 }
 
-impl Op {
-    pub(crate) fn head(&self) -> Head<'_> {
-        match self {
-            Self::Rename { parent, from, to } => match parent.split_first() {
-                Some((token, tail)) => Head::Descend {
-                    token,
-                    rest: Self::Rename {
-                        parent: tail.to_vec(),
-                        from: from.clone(),
-                        to: to.clone(),
-                    },
-                },
-                None => Head::Local,
-            },
-            Self::Delete { parent, key } => match parent.split_first() {
-                Some((token, tail)) => Head::Descend {
-                    token,
-                    rest: Self::Delete { parent: tail.to_vec(), key: key.clone() },
-                },
-                None => Head::Local,
-            },
-            Self::Insert { parent, key, value } => match parent.split_first() {
-                Some((token, tail)) => Head::Descend {
-                    token,
-                    rest: Self::Insert {
-                        parent: tail.to_vec(),
-                        key: key.clone(),
-                        value: value.clone(),
-                    },
-                },
-                None => Head::Local,
-            },
-            Self::Convert { path, conv } => match path.split_first() {
-                Some((token, tail)) => Head::Descend {
-                    token,
-                    rest: Self::Convert { path: tail.to_vec(), conv: conv.clone() },
-                },
-                None => Head::Local,
-            },
-            Self::Move { lca, from, to } => match lca.split_first() {
-                Some((token, tail)) => Head::Descend {
-                    token,
-                    rest: Self::Move { lca: tail.to_vec(), from: from.clone(), to: to.clone() },
-                },
-                None => Head::Local,
-            },
-        }
+impl<'a> PathRef<'a> {
+    #[inline]
+    fn len(self) -> usize {
+        self.prefix.len().wrapping_add(self.suffix.len())
+    }
+
+    #[inline]
+    fn iter(self) -> std::iter::Chain<std::slice::Iter<'a, String>, std::slice::Iter<'a, String>> {
+        self.prefix.iter().chain(self.suffix.iter())
+    }
+
+    #[inline]
+    fn overlaps(self, other: PathRef<'_>) -> bool {
+        self.iter().zip(other.iter()).all(|(x, y)| x == y || x == WILDCARD || y == WILDCARD)
+    }
+
+    #[inline]
+    fn eq_path(self, other: PathRef<'_>) -> bool {
+        self.len() == other.len() && self.iter().zip(other.iter()).all(|(x, y)| x == y)
     }
 }
 
+/// The 1 or 2 specific top-level object keys an `Op` touches (never `*`, never root).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum TopKeys<'a> {
+    One(&'a str),
+    Two(&'a str, &'a str),
+}
+
 impl Op {
-    /// The paths (relative to the node the op is applied at) this op reads or writes.
-    fn touched(&self) -> [Vec<String>; 2] {
-        let join = |a: &[String], b: &[String]| [a, b].concat();
+    /// Returns the next path token at `depth`, or `None` when the op acts locally.
+    #[inline]
+    pub(crate) fn token_at(&self, depth: usize) -> Option<&str> {
+        let slice = match self {
+            Self::Rename { parent, .. }
+            | Self::Delete { parent, .. }
+            | Self::Insert { parent, .. } => parent.as_slice(),
+            Self::Convert { path, .. } | Self::MapValues { path, .. } => path.as_slice(),
+            Self::Move { lca, .. } => lca.as_slice(),
+        };
+        slice.get(depth).map(String::as_str)
+    }
+
+    /// Strips the first `depth` path tokens so the op is relative to that trie node.
+    pub(crate) fn strip_prefix(self, depth: usize) -> Self {
+        if depth == 0 {
+            return self;
+        }
         match self {
             Self::Rename { parent, from, to } => {
-                [join(parent, std::slice::from_ref(from)), join(parent, std::slice::from_ref(to))]
+                Self::Rename { parent: parent.get(depth..).unwrap_or_default().to_vec(), from, to }
+            }
+            Self::Delete { parent, key } => {
+                Self::Delete { parent: parent.get(depth..).unwrap_or_default().to_vec(), key }
+            }
+            Self::Insert { parent, key, value } => Self::Insert {
+                parent: parent.get(depth..).unwrap_or_default().to_vec(),
+                key,
+                value,
+            },
+            Self::Convert { path, conv } => {
+                Self::Convert { path: path.get(depth..).unwrap_or_default().to_vec(), conv }
+            }
+            Self::MapValues { path, entries } => {
+                Self::MapValues { path: path.get(depth..).unwrap_or_default().to_vec(), entries }
+            }
+            Self::Move { lca, from, to } => {
+                Self::Move { lca: lca.get(depth..).unwrap_or_default().to_vec(), from, to }
+            }
+        }
+    }
+
+    /// The two paths (relative to `depth`) this op reads or writes, borrowed without allocation.
+    #[inline]
+    fn touched_at(&self, depth: usize) -> [PathRef<'_>; 2] {
+        match self {
+            Self::Rename { parent, from, to } => {
+                let prefix = parent.get(depth..).unwrap_or_default();
+                [
+                    PathRef { prefix, suffix: std::slice::from_ref(from) },
+                    PathRef { prefix, suffix: std::slice::from_ref(to) },
+                ]
             }
             Self::Delete { parent, key } | Self::Insert { parent, key, .. } => {
-                let path = join(parent, std::slice::from_ref(key));
-                [path.clone(), path]
+                let prefix = parent.get(depth..).unwrap_or_default();
+                let p = PathRef { prefix, suffix: std::slice::from_ref(key) };
+                [p, p]
             }
-            Self::Convert { path, .. } => [path.clone(), path.clone()],
-            Self::Move { lca, from, to } => [join(lca, from), join(lca, to)],
+            Self::Convert { path, .. } | Self::MapValues { path, .. } => {
+                let p = PathRef { prefix: path.get(depth..).unwrap_or_default(), suffix: &[] };
+                [p, p]
+            }
+            Self::Move { lca, from, to } => {
+                let prefix = lca.get(depth..).unwrap_or_default();
+                [
+                    PathRef { prefix, suffix: from.as_slice() },
+                    PathRef { prefix, suffix: to.as_slice() },
+                ]
+            }
         }
     }
 
-    /// The parent path a move creates when it is missing.
-    fn created_parent(&self) -> Option<Vec<String>> {
+    /// Top-level object keys this op can read or write, or `None` if it
+    /// touches the node's own root value (`[]`) or a wildcard (`*`).
+    pub(crate) fn top_level_keys(&self) -> Option<TopKeys<'_>> {
         match self {
-            Self::Move { lca, to, .. } => Some([lca.as_slice(), &to[..to.len() - 1]].concat()),
+            Self::Rename { parent, from, to } => match parent.first().map(String::as_str) {
+                None => Some(TopKeys::Two(from.as_str(), to.as_str())),
+                Some(WILDCARD) => None,
+                Some(k) => Some(TopKeys::One(k)),
+            },
+            Self::Delete { parent, key } | Self::Insert { parent, key, .. } => {
+                match parent.first().map(String::as_str) {
+                    None => Some(TopKeys::One(key.as_str())),
+                    Some(WILDCARD) => None,
+                    Some(k) => Some(TopKeys::One(k)),
+                }
+            }
+            Self::Convert { path, .. } | Self::MapValues { path, .. } => {
+                match path.first().map(String::as_str) {
+                    None | Some(WILDCARD) => None,
+                    Some(k) => Some(TopKeys::One(k)),
+                }
+            }
+            Self::Move { lca, from, to } => match lca.first().map(String::as_str) {
+                None => {
+                    let f = from.first().map(String::as_str)?;
+                    let t = to.first().map(String::as_str)?;
+                    if f == WILDCARD || t == WILDCARD { None } else { Some(TopKeys::Two(f, t)) }
+                }
+                Some(WILDCARD) => None,
+                Some(k) => Some(TopKeys::One(k)),
+            },
+        }
+    }
+
+    /// The parent path a move creates when it is missing, relative to `depth`.
+    #[inline]
+    fn created_parent_at(&self, depth: usize) -> Option<PathRef<'_>> {
+        match self {
+            Self::Move { lca, to, .. } => {
+                let (_, parents) = to.split_last()?;
+                Some(PathRef { prefix: lca.get(depth..).unwrap_or_default(), suffix: parents })
+            }
             _ => None,
         }
     }
 
-    /// The path that must exist for this op to act (it does nothing otherwise).
-    fn needs_existing(&self) -> Option<&[String]> {
+    /// The path that must exist for this op to act, relative to `depth`.
+    #[inline]
+    fn needs_existing_at(&self, depth: usize) -> Option<PathRef<'_>> {
         match self {
-            Self::Insert { parent, .. } => Some(parent),
-            Self::Convert { path, .. } => Some(path),
+            Self::Insert { parent, .. } => {
+                Some(PathRef { prefix: parent.get(depth..).unwrap_or_default(), suffix: &[] })
+            }
+            Self::Convert { path, .. } | Self::MapValues { path, .. } => {
+                Some(PathRef { prefix: path.get(depth..).unwrap_or_default(), suffix: &[] })
+            }
             _ => None,
         }
     }
 
-    /// True when applying `self` and `other` in either order gives the same
-    /// result: no path one touches is a prefix of (or equal to) a path the
-    /// other touches, with `*` matching any token.
-    pub(crate) fn commutes_with(&self, other: &Op) -> bool {
-        let overlaps = |a: &[String], b: &[String]| {
-            a.iter().zip(b).all(|(x, y)| x == y || x == WILDCARD || y == WILDCARD)
-        };
-        // A move can create a parent that an insert or a retype needs.
-        let creates_for = |a: &Op, b: &Op| match (a.created_parent(), b.needs_existing()) {
-            (Some(created), Some(needed)) => {
-                needed.len() <= created.len() && overlaps(needed, &created)
-            }
-            _ => false,
-        };
-        if creates_for(self, other) || creates_for(other, self) {
+    /// True when applying `self` (relative to depth 0) and `other` (relative to `other_depth`)
+    /// in either order gives the same result. Zero heap allocations.
+    #[inline]
+    pub(crate) fn commutes_with_at(&self, other: &Op, other_depth: usize) -> bool {
+        let creates_for =
+            |created: Option<PathRef<'_>>, needed: Option<PathRef<'_>>| match (created, needed) {
+                (Some(c), Some(n)) => {
+                    n.len() > c.prefix.len() && n.len() <= c.len() && n.overlaps(c)
+                }
+                _ => false,
+            };
+        if creates_for(self.created_parent_at(0), other.needs_existing_at(other_depth))
+            || creates_for(other.created_parent_at(other_depth), self.needs_existing_at(0))
+        {
             return false;
         }
-        let theirs = other.touched();
-        !self.touched().iter().any(|p| theirs.iter().any(|q| overlaps(p, q)))
+        let ours = self.touched_at(0);
+        let theirs = other.touched_at(other_depth);
+        !(ours[0].overlaps(theirs[0])
+            || ours[0].overlaps(theirs[1])
+            || ours[1].overlaps(theirs[0])
+            || ours[1].overlaps(theirs[1]))
+    }
+
+    /// True when two depth-0 slow ops have identical path commutation signatures.
+    #[inline]
+    pub(crate) fn same_commutation_sig(&self, other: &Op) -> bool {
+        let a = self.touched_at(0);
+        let b = other.touched_at(0);
+        let opt_eq = |x: Option<PathRef<'_>>, y: Option<PathRef<'_>>| match (x, y) {
+            (None, None) => true,
+            (Some(px), Some(py)) => px.eq_path(py),
+            _ => false,
+        };
+        a[0].eq_path(b[0])
+            && a[1].eq_path(b[1])
+            && opt_eq(self.created_parent_at(0), other.created_parent_at(0))
+            && opt_eq(self.needs_existing_at(0), other.needs_existing_at(0))
     }
 }
 
@@ -304,16 +479,16 @@ fn make_move(from: &str, to: &str) -> Result<Op, CompatError> {
             "move `{from}` -> `{to}` nests one end in the other"
         )));
     }
-    let lca = from_tokens[..common].to_vec();
-    let from_rel = from_tokens[common..].to_vec();
-    let to_rel = to_tokens[common..].to_vec();
+    let lca = from_tokens.get(..common).unwrap_or_default().to_vec();
+    let from_rel = from_tokens.get(common..).unwrap_or_default().to_vec();
+    let to_rel = to_tokens.get(common..).unwrap_or_default().to_vec();
     if from_rel.iter().chain(&to_rel).any(|t| t == WILDCARD) {
         return Err(CompatError::InvalidChange(format!(
             "move `{from}` -> `{to}` has `*` below the shared prefix"
         )));
     }
-    if from_rel.len() == 1 && to_rel.len() == 1 {
-        return Ok(Op::Rename { parent: lca, from: from_rel[0].clone(), to: to_rel[0].clone() });
+    if let ([f], [t]) = (from_rel.as_slice(), to_rel.as_slice()) {
+        return Ok(Op::Rename { parent: lca, from: f.clone(), to: t.clone() });
     }
     Ok(Op::Move { lca, from: from_rel, to: to_rel })
 }
@@ -402,46 +577,81 @@ impl Change {
 /// Reference semantics: applies one operation to a whole document. The
 /// streaming rewriter must produce exactly this result; tests check it.
 pub(crate) fn apply_op(value: &mut Value, op: &Op) {
+    apply_op_at(value, op, 0);
+}
+
+/// Applies `op` assuming its outer `depth` path tokens have already been traversed.
+pub(crate) fn apply_op_at(value: &mut Value, op: &Op, depth: usize) {
     match op {
         // A rename replaces its target, even when the source is missing, so
         // the streaming trie never has to look ahead for the source.
-        Op::Rename { parent, from, to } => for_each_mut(value, parent, &mut |v| {
-            if let Value::Object(map) = v
-                && from != to
-            {
-                let moved = map.remove(from);
-                map.remove(to);
-                if let Some(inner) = moved {
-                    map.insert(to.clone(), inner);
+        Op::Rename { parent, from, to } => {
+            for_each_mut(value, parent.get(depth..).unwrap_or_default(), &mut |v| {
+                if let Value::Object(map) = v
+                    && from != to
+                {
+                    let moved = map.remove(from);
+                    map.remove(to);
+                    if let Some(inner) = moved {
+                        map.insert(to.clone(), inner);
+                    }
                 }
-            }
-        }),
-        Op::Delete { parent, key } => for_each_mut(value, parent, &mut |v| {
-            if let Value::Object(map) = v {
-                map.remove(key);
-            }
-        }),
-        Op::Insert { parent, key, value: default } => for_each_mut(value, parent, &mut |v| {
-            if let Value::Object(map) = v
-                && !map.contains_key(key)
-            {
-                map.insert(key.clone(), default.clone());
-            }
-        }),
-        Op::Convert { path, conv } => for_each_mut(value, path, &mut |v| conv.apply(v)),
-        Op::Move { lca, from, to } => for_each_mut(value, lca, &mut |v| move_within(v, from, to)),
+            });
+        }
+        Op::Delete { parent, key } => {
+            for_each_mut(value, parent.get(depth..).unwrap_or_default(), &mut |v| {
+                if let Value::Object(map) = v {
+                    map.remove(key);
+                }
+            });
+        }
+        Op::Insert { parent, key, value: default } => {
+            for_each_mut(value, parent.get(depth..).unwrap_or_default(), &mut |v| {
+                if let Value::Object(map) = v
+                    && !map.contains_key(key)
+                {
+                    map.insert(key.clone(), default.clone());
+                }
+            });
+        }
+        Op::Convert { path, conv } => {
+            for_each_mut(value, path.get(depth..).unwrap_or_default(), &mut |v| conv.apply(v));
+        }
+        Op::MapValues { path, entries } => {
+            for_each_mut(value, path.get(depth..).unwrap_or_default(), &mut |v| {
+                for (from, to) in entries {
+                    if v == from {
+                        *v = to.clone();
+                        break;
+                    }
+                }
+            });
+        }
+        Op::Move { lca, from, to } => {
+            for_each_mut(value, lca.get(depth..).unwrap_or_default(), &mut |v| {
+                move_within(v, from, to);
+            });
+        }
     }
 }
 
-fn for_each_mut(value: &mut Value, tokens: &[String], f: &mut dyn FnMut(&mut Value)) {
+fn for_each_mut<F: FnMut(&mut Value)>(value: &mut Value, tokens: &[String], f: &mut F) {
     let Some((token, rest)) = tokens.split_first() else {
         f(value);
         return;
     };
     if token == WILDCARD {
         match value {
-            Value::Array(items) => items.iter_mut().for_each(|v| for_each_mut(v, rest, f)),
-            Value::Object(map) => map.values_mut().for_each(|v| for_each_mut(v, rest, f)),
+            Value::Array(items) => {
+                for v in items {
+                    for_each_mut(v, rest, f);
+                }
+            }
+            Value::Object(map) => {
+                for v in map.values_mut() {
+                    for_each_mut(v, rest, f);
+                }
+            }
             _ => {}
         }
     } else if let Value::Object(map) = value
@@ -452,18 +662,27 @@ fn for_each_mut(value: &mut Value, tokens: &[String], f: &mut dyn FnMut(&mut Val
 }
 
 fn move_within(value: &mut Value, from: &[String], to: &[String]) {
+    let Some((last, parents)) = to.split_last() else { return };
     // Refuse before touching the source when the destination cannot be built.
-    if !destination_buildable(value, &to[..to.len() - 1]) {
+    if !destination_buildable(value, parents) {
         return;
     }
     let Some(taken) = take_at(value, from) else { return };
     let mut cursor = value;
-    for token in &to[..to.len() - 1] {
+    for token in parents {
         let Value::Object(map) = cursor else { return };
-        cursor = map.entry(token.clone()).or_insert_with(|| Value::Object(Map::new()));
+        if !map.contains_key(token) {
+            map.insert(token.clone(), Value::Object(Map::new()));
+        }
+        let Some(next) = map.get_mut(token) else { return };
+        cursor = next;
     }
     if let Value::Object(map) = cursor {
-        map.insert(to[to.len() - 1].clone(), taken);
+        if let Some(slot) = map.get_mut(last) {
+            *slot = taken;
+        } else {
+            map.insert(last.clone(), taken);
+        }
     }
 }
 

@@ -190,3 +190,17 @@ fn the_tools_probe_is_the_old_cli_s() {
     );
     assert!(TOOLS_PROBE.ends_with("; gh --version 2>/dev/null | head -n 1 || true"));
 }
+
+#[test]
+fn share_link_ok_ipv6_escapes_and_scheme_case() {
+    assert!(share_link_ok("HTTPS://a.example:8443/p%20q?x=1#f"));
+    assert!(share_link_ok("https://[2606:4700:4700::1111]:443/ok"));
+    assert!(share_link_ok("https://[::1]/ok"));
+    assert!(!share_link_ok("https://"));
+    assert!(!share_link_ok("https://a.example/%2"));
+    assert!(!share_link_ok("https://a.example/%2G"));
+    assert!(!share_link_ok("https://[not-ipv6]/x"));
+    assert!(!share_link_ok("https://[::1]extra/x"));
+    assert!(!share_link_ok("https://a.example:/x"));
+    assert!(!share_link_ok("https://a.example/café"));
+}

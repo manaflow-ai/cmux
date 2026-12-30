@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! The single redialer's contract (cmuxterm-hq#7766, PR 1), on a paused clock with the real
 //! `RemoteDaemon` and `ClientConnection` over in-memory links:
 //!
@@ -19,7 +18,7 @@
 //! - a network change while a heartbeat probe is already blocked shortens that probe;
 //! - every failed redial, a gone session too, is the reason the link reports.
 //!
-//! Run (from `cmux-tui/`): `cargo test -p cmux-remote --test redial_budget_e2e`.
+//! Run (from `cmux-tui/`): `cargo test -p cmux-remote --test it_e2e redial_budget_e2e::`.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

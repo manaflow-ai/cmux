@@ -1,7 +1,7 @@
 //! The store on fixed cases: the Mac's order, Needs You, folds, the two
 //! lanes, coalescing, retargeting, disk and sign-out.
 
-mod common;
+use crate::common;
 
 use cmux_layout_reducer::sidebar_doc::{GroupPatch, Op, machine_section_id};
 use cmux_mobile_workspaces_list::plan::RowKind;

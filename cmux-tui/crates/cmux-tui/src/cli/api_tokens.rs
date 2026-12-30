@@ -14,6 +14,7 @@
 //! Using a token: `CMUX_TOKEN=cmux_pat_… cmux <cloud command>` works headless; every command that
 //! reads its own credential from the environment takes it through [`env_credential`].
 
+use crate::block_on::BlockOnErased as _;
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
@@ -576,7 +577,7 @@ pub(super) fn execute(
         .map_err(|e| internal(&e))?;
     let source = token_source(command, env);
     let (token, issued_by) = runtime
-        .block_on(super::inference_gateway::backend_credential(&source, command.team.as_deref()))
+        .block_on_erased(super::inference_gateway::backend_credential(&source, command.team.as_deref()))
         .map_err(|why| {
             Failure::new(
                 "auth.no_token",
@@ -697,7 +698,7 @@ impl Client {
         if let Some(body) = &call.body {
             request = request.json(body);
         }
-        self.runtime.block_on(async {
+        self.runtime.block_on_erased(async {
             let response = request.send().await.map_err(|e| Failure {
                 retryable: true,
                 ..Failure::new(

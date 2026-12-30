@@ -4,6 +4,7 @@
 //! canonical endpoint, the lease probe, private opens, the no-replace
 //! rename, durable syncs) go through the `sys` seams.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::HashSet;
 use std::fs;
 use std::io as std_io;
@@ -298,7 +299,7 @@ pub(crate) fn load_terminal_host_records_with_policy(
     // Reset uses records only for marker membership and liveness checks, so
     // keep its fail-closed scan linear.
     if !fail_closed {
-        records.sort_by(|left, right| left.0.cmp(&right.0));
+        records.sort_by_erased(|left, right| left.0.cmp(&right.0));
     }
     Ok(records)
 }
@@ -360,7 +361,7 @@ pub fn load_terminal_host_exit_records(
         }
         records.push((path, record));
     }
-    records.sort_by(|left, right| left.0.cmp(&right.0));
+    records.sort_by_erased(|left, right| left.0.cmp(&right.0));
     Ok(records)
 }
 

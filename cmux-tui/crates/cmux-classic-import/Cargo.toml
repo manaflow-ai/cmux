@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "The one-time move from classic cmux: reads classic's saved session (bounded against a damaged or hostile file), finds which save to read, decides whether a launch runs, plans what a run makes, and keeps the migration ledger and backups so upgrade, downgrade and upgrade again never duplicate a workspace."
+autotests = false
 
 [lints]
 workspace = true
@@ -20,3 +21,7 @@ tempfile = "3"
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

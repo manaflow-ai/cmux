@@ -161,7 +161,7 @@ pub(super) async fn check(
             format!("this {} was not judged ({why}); nothing ran. Try again", kind.word()),
         )
     };
-    let out = match tokio::time::timeout(JUDGE_TIMEOUT, cmd.output()).await {
+    let out = match crate::timeout(JUDGE_TIMEOUT, cmd.output()).await {
         Err(_) => {
             return Err(failed(format!(
                 "the judge did not answer in {}s",

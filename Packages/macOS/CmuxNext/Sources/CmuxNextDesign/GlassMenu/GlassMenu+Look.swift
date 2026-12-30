@@ -78,12 +78,39 @@ extension GlassMenu {
 /// `appearance.menu.borderOpacity`), under its rows. It never takes a click.
 @MainActor
 final class GlassMenuLookView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedLayerKey: Equatable {
+        let fill: ThemeRGB?
+        let borderOpacity: CGFloat?
+        let drawsLines: Bool
+        let borderWidth: CGFloat
+        let borderColor: ColorKey?
+        let scale: CGFloat
+    }
+
     private var fill: ThemeRGB?
     private var borderOpacity: CGFloat?
+    private var appliedLayerKey: AppliedLayerKey?
+    var onUpdateLayer: (@MainActor () -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        layer?.cornerCurve = .continuous
         setAccessibilityElement(false)
     }
 
@@ -93,21 +120,43 @@ final class GlassMenuLookView: NSView {
     override var wantsUpdateLayer: Bool { true }
 
     func update(fill: ThemeRGB?, borderOpacity: CGFloat?, cornerRadius: CGFloat) {
-        self.fill = fill
-        self.borderOpacity = borderOpacity
-        layer?.cornerRadius = cornerRadius
-        layer?.cornerCurve = .continuous
+        if self.fill != fill { self.fill = fill }
+        if self.borderOpacity != borderOpacity { self.borderOpacity = borderOpacity }
+        if layer?.cornerRadius != cornerRadius { layer?.cornerRadius = cornerRadius }
         needsDisplay = true
     }
 
     override func updateLayer() {
-        layer?.backgroundColor = fill.map { $0.nsColor.cgColor } ?? NSColor.clear.cgColor
-        guard let borderOpacity, Borders.drawsLines else {
-            layer?.borderWidth = 0
-            return
+        let drawsLines = Borders.drawsLines
+        let scale = max(window?.backingScaleFactor ?? 2, 1)
+        let showsBorder = borderOpacity != nil && drawsLines
+        let borderWidth = showsBorder ? Metrics.lineWidth(1 / scale) : 0
+        performWithTheme {
+            let borderColor: NSColor? = if let borderOpacity, drawsLines {
+                Palette.textPrimary.withAlphaComponent(borderOpacity)
+            } else {
+                nil
+            }
+            let borderColorKey = borderColor.flatMap(ColorKey.init)
+            let key: AppliedLayerKey? = if borderColor == nil || borderColorKey != nil {
+                AppliedLayerKey(
+                    fill: fill,
+                    borderOpacity: borderOpacity,
+                    drawsLines: drawsLines,
+                    borderWidth: borderWidth,
+                    borderColor: borderColorKey,
+                    scale: scale
+                )
+            } else {
+                nil
+            }
+            if let key, appliedLayerKey == key { return }
+            layer?.backgroundColor = fill.map { $0.nsColor.cgColor } ?? NSColor.clear.cgColor
+            layer?.borderWidth = borderWidth
+            if let borderColor { layer?.borderColor = borderColor.cgColor }
+            appliedLayerKey = key
+            onUpdateLayer?()
         }
-        layer?.borderWidth = Metrics.lineWidth(1 / max(window?.backingScaleFactor ?? 2, 1))
-        layer?.borderColor = performWithTheme { Palette.textPrimary.withAlphaComponent(borderOpacity) }.cgColor
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -117,6 +166,11 @@ final class GlassMenuLookView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        needsDisplay = true
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
         needsDisplay = true
     }
 

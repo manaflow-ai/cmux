@@ -7,6 +7,7 @@ import { FileIcon } from "../../file-icons";
 import { Button } from "../../ui/Button";
 import { DrivenList, DrivenRow } from "../../ui/DrivenList";
 import { focusRoute } from "../../ui/focusRoute";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { Menu, MenuButton, MenuCheckboxItem, MenuItem, MenuPopup } from "../../ui/Menu";
 import { Tabs, TabsList, TabsTrigger } from "../../ui/Tabs";
 import { Tooltip, TooltipProvider } from "../../ui/Tooltip";
@@ -166,13 +167,57 @@ function ToolbarQuickOpen({
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    const id = requestAnimationFrame(() =>
-      focusRoute(inputRef.current, "person", "quick open popover focuses search input"),
-    );
-    return () => cancelAnimationFrame(id);
+    const doc = inputRef.current?.ownerDocument ?? (typeof document === "undefined" ? undefined : document);
+    let id = 0;
+    let stopVisibility: (() => void) | undefined;
+    let focused = false;
+    const cancel = () => {
+      if (id) {
+        cancelAnimationFrame(id);
+        id = 0;
+      }
+      stopVisibility?.();
+      stopVisibility = undefined;
+    };
+    const scheduleFocus = () => {
+      if (focused || id) return;
+      if (isPageHidden(doc)) {
+        if (!stopVisibility && doc && typeof doc.addEventListener === "function") {
+          stopVisibility = onPageVisibilityChange((hidden) => {
+            if (!hidden) {
+              stopVisibility?.();
+              stopVisibility = undefined;
+              scheduleFocus();
+            }
+          }, doc);
+        }
+        return;
+      }
+      if (!stopVisibility && doc && typeof doc.addEventListener === "function") {
+        stopVisibility = onPageVisibilityChange((hidden) => {
+          if (hidden && id) {
+            cancelAnimationFrame(id);
+            id = 0;
+          } else if (!hidden && !focused && !id) {
+            scheduleFocus();
+          }
+        }, doc);
+      }
+      id = requestAnimationFrame(() => {
+        id = 0;
+        if (isPageHidden(doc)) return;
+        focused = true;
+        stopVisibility?.();
+        stopVisibility = undefined;
+        focusRoute(inputRef.current, "person", "quick open popover focuses search input");
+      });
+    };
+    scheduleFocus();
+    return cancel;
   }, []);
 
   return (
+    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
     <div className="ui-glass ui-popup fv-quick-pop" role="region" aria-label="Quick open files">
       <label className="fv-quick-input-wrap">
         <SearchIcon size={14} />
@@ -180,6 +225,7 @@ function ToolbarQuickOpen({
           ref={inputRef}
           type="text"
           className="fv-quick-input"
+          aria-label="Search for files, folders"
           placeholder="Search for files, folders..."
           value={searchQuery}
           onChange={(event) => onSearchChange(event.target.value)}
@@ -323,7 +369,19 @@ export function FilesToolbar({
       if (quickRef.current && !quickRef.current.contains(event.target as Node)) handleCloseQuick();
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") handleCloseQuick();
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey ||
+        event.key !== "Escape"
+      )
+        return;
+      event.preventDefault();
+      handleCloseQuick();
     };
     document.addEventListener("pointerdown", onDown);
     document.addEventListener("keydown", onKey);

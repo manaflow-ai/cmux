@@ -1,4 +1,4 @@
-package import CmuxNextSettings
+package import CmuxNextPageContract
 import Foundation
 
 /// `cmux.chief.backend.*` of the Chief editor (Home's New Chief and Edit Chief page, Settings >

@@ -28,6 +28,11 @@ export interface ScrollAreaProps {
   horizontal?: boolean;
   /** Fade overflowing list rows at their vertical edges. */
   fade?: boolean;
+  /** Watch content resizes via BaseScrollArea.Content's ResizeObserver so the overlay thumb updates
+   * immediately when content grows or shrinks in place. Set false for rapidly mutating lists whose
+   * scrollbar only appears while scrolling (the viewport's scroll and resize listeners still update
+   * thumb geometry with zero keystroke style/layout thrash). Defaults to true. */
+  observeContentSize?: boolean;
   children: ReactNode;
 }
 
@@ -56,6 +61,7 @@ export function ScrollArea({
   viewportProps,
   horizontal = false,
   fade = false,
+  observeContentSize = true,
   children,
 }: ScrollAreaProps) {
   const edges = useScrollEdges();
@@ -74,7 +80,13 @@ export function ScrollArea({
         {/* Content is what Base UI watches for size changes: without it the thumb keeps its first size when
             the list grows or shrinks in place. Its default min-width (fit-content) would stop long rows from
             truncating, so only a horizontal area keeps it. */}
-        <BaseScrollArea.Content style={horizontal ? undefined : { minWidth: 0 }}>{children}</BaseScrollArea.Content>
+        {observeContentSize ? (
+          <BaseScrollArea.Content style={horizontal ? undefined : { minWidth: 0 }}>{children}</BaseScrollArea.Content>
+        ) : (
+          <div role="presentation" style={horizontal ? { minWidth: "fit-content" } : { minWidth: 0 }}>
+            {children}
+          </div>
+        )}
       </BaseScrollArea.Viewport>
       <BaseScrollArea.Scrollbar
         orientation="vertical"

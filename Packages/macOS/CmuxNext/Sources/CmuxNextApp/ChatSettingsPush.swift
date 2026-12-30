@@ -66,21 +66,20 @@ final class ChatSettingsPush {
               FileManager.default.fileExists(atPath: socket) else { return }
         let current = AgentActivityLineConnection(path: socket)
         connection = current
-        current.start(send: desired.request, onLine: { [weak self] line in
-            Task { @MainActor in self?.received(line, from: current, value: desired) }
-        }, onClose: { [weak self] in
-            Task { @MainActor in
-                guard let self, self.connection === current else { return }
-                self.connection = nil
-                if self.desired != desired { self.send() }
-                // A restarted daemon replaces its socket. Its vnode event retries the latest
-                // settings; a settings change also triggers a new attempt.
+        current.start(send: desired.request, decode: { try? JSONValue.parse($0) }, onDrain: { [weak self] drain in
+            guard let self, self.connection === current else { return }
+            for message in drain.values {
+                self.received(message, from: current, value: desired)
+                if self.connection !== current { return }
             }
+            guard drain.overflowed || drain.closed else { return }
+            current.cancel(); self.connection = nil
+            if self.desired != desired { self.send() }
         })
     }
 
-    private func received(_ line: Data, from current: AgentActivityLineConnection, value: ChatSettings) {
-        guard connection === current, let message = try? JSONValue.parse(line), message["id"]?.doubleValue == 2 else { return }
+    private func received(_ message: JSONValue, from current: AgentActivityLineConnection, value: ChatSettings) {
+        guard connection === current, message["id"]?.doubleValue == 2 else { return }
         let unsupported = message["error"]?["code"]?.doubleValue == -32601
         if unsupported, !loggedUnsupported {
             logger.debug("The local daemon does not support chat settings yet")

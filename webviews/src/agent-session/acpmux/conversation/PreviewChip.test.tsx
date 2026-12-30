@@ -220,3 +220,38 @@ test("Session Info opens the page acpmux found at its port, scheme and path kept
     "http://localhost:9000",
   ]);
 });
+
+test("PreviewChip ignores IME, defaultPrevented, and modified Enter/Space; opens on plain Enter/Space", async () => {
+  const opened: ProcessPreview[] = [];
+  const container = await render(
+    <PreviewChipsContext.Provider value={chips(opened)}>
+      <CommandRow item={call({ state: "running" })} />
+    </PreviewChipsContext.Provider>,
+  );
+  const chip = container.querySelector<HTMLElement>(".cv-preview-chip")!;
+  expect(chip).toBeTruthy();
+
+  const key = (k: string, init: KeyboardEventInit & { keyCode?: number } = {}) => {
+    const ev = new dom!.window.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...init });
+    if (init.keyCode !== undefined) Object.defineProperty(ev, "keyCode", { value: init.keyCode });
+    return ev;
+  };
+
+  await act(async () => {
+    chip.dispatchEvent(key("Enter", { isComposing: true }));
+    chip.dispatchEvent(key("Enter", { keyCode: 229 }));
+    chip.dispatchEvent(key("Enter", { metaKey: true }));
+    chip.dispatchEvent(key("Enter", { shiftKey: true }));
+    chip.dispatchEvent(key(" ", { ctrlKey: true }));
+    const prevented = key("Enter");
+    prevented.preventDefault();
+    chip.dispatchEvent(prevented);
+  });
+  expect(opened).toEqual([]);
+
+  await act(async () => {
+    chip.dispatchEvent(key("Enter"));
+    chip.dispatchEvent(key(" "));
+  });
+  expect(opened).toEqual([VITE, VITE]);
+});

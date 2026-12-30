@@ -200,14 +200,17 @@ impl HubWriter {
         {
             return Ok(());
         }
-        let count = index.origins().count()
-            + sources.keys().filter(|id| index.origin(id).is_none()).count()
-            + self
-                .origins
-                .retry
-                .keys()
-                .filter(|id| index.origin(id).is_none() && !sources.contains_key(*id))
-                .count();
+        let count = index
+            .origins()
+            .count()
+            .saturating_add(sources.keys().filter(|id| index.origin(id).is_none()).count())
+            .saturating_add(
+                self.origins
+                    .retry
+                    .keys()
+                    .filter(|id| index.origin(id).is_none() && !sources.contains_key(*id))
+                    .count(),
+            );
         if count < MAX_ORIGINS {
             return Ok(());
         }
@@ -356,10 +359,11 @@ impl HubWriter {
         while used < limit {
             let Some(id) = self.origins.leaving.front().cloned() else { break };
             let current = self.published.load_full();
-            let (next, removed) = current.remove_origin_batch(current.seq(), &id, limit - used);
+            let (next, removed) =
+                current.remove_origin_batch(current.seq(), &id, limit.saturating_sub(used));
             let finished = !next.is_origin_leaving(&id);
             self.published.store(Arc::new(next));
-            used += removed.max(1);
+            used = used.saturating_add(removed.max(1));
             if !finished {
                 break;
             }
@@ -386,7 +390,7 @@ impl HubWriter {
                 if let Err(HubError::Log(_)) = result {
                     self.log_errors.fetch_add(1, Ordering::Relaxed);
                 }
-                used += 1;
+                used = used.saturating_add(1);
             }
             if self.origins.held.get(&id).is_none_or(Held::is_empty) {
                 self.origins.held.remove(&id);

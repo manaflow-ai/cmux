@@ -35,6 +35,7 @@ fn seeded() -> (tempfile::TempDir, std::path::PathBuf) {
 
 #[test]
 fn list_and_show_read_the_files() {
+    let _env = crate::env_guard::lock();
     let (_dir, home) = seeded();
     let list = run(&home, &[]).unwrap();
     assert!(list.contains("notes/standing-rules.md"), "{list}");
@@ -53,6 +54,7 @@ fn list_and_show_read_the_files() {
 
 #[test]
 fn a_saved_edit_is_the_persons_and_keeps_the_description() {
+    let _env = crate::env_guard::lock();
     let (_dir, home) = seeded();
     let store = MemoryFiles::open_in(&home.join("optchat")).unwrap();
     let said = memory_cli::save(
@@ -78,6 +80,7 @@ fn a_saved_edit_is_the_persons_and_keeps_the_description() {
 
 #[test]
 fn edit_opens_the_editor_and_saves_what_it_wrote() {
+    let mut _env = crate::env_guard::lock();
     let (dir, home) = seeded();
     let script = dir.path().join("fake-editor.sh");
     std::fs::write(
@@ -90,10 +93,8 @@ fn edit_opens_the_editor_and_saves_what_it_wrote() {
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     // One test sets the editor, so no other test in this binary reads it meanwhile.
-    unsafe {
-        std::env::remove_var("VISUAL");
-        std::env::set_var("EDITOR", &script);
-    }
+    _env.remove("VISUAL");
+    _env.set("EDITOR", &script);
     let said = run(&home, &["edit", "notes/standing-rules.md"]).unwrap();
     assert!(said.contains("updated"), "{said}");
     assert_eq!(
@@ -109,6 +110,7 @@ fn edit_opens_the_editor_and_saves_what_it_wrote() {
 
 #[test]
 fn forget_removes_a_note_for_good() {
+    let _env = crate::env_guard::lock();
     let (_dir, home) = seeded();
     let said = run(&home, &["forget", "notes/standing-rules.md"]).unwrap();
     assert!(said.contains("removed"), "{said}");

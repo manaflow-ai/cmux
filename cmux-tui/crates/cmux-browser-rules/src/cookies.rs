@@ -161,6 +161,18 @@ pub fn set_refusal(expires: Option<f64>, now: f64) -> Option<&'static str> {
 
 /// `sameSite` as `cookies.get` reports it: the policy's raw value, capitalized (`lax` is `Lax`).
 pub fn same_site_label(policy: &str) -> String {
+    if policy.is_ascii() {
+        let bytes = policy.as_bytes();
+        let Some((&first, rest)) = bytes.split_first() else {
+            return String::new();
+        };
+        let mut out = String::with_capacity(bytes.len());
+        out.push(char::from(first.to_ascii_uppercase()));
+        for &b in rest {
+            out.push(char::from(b.to_ascii_lowercase()));
+        }
+        return out;
+    }
     let mut chars = policy.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars.flat_map(char::to_lowercase)).collect(),
@@ -215,31 +227,37 @@ fn directory_of(path: &str) -> String {
 /// `domain` and `path`. With a `url`, its host is the domain, and without a `path` the path is
 /// the URL's own when it ends in `/`, else its directory.
 pub fn playwright_cookie(fields: &PlaywrightFields) -> Result<PlaywrightCookie, String> {
-    let (Some(name), Some(value)) = (fields.name.clone(), fields.value.clone()) else {
+    let (Some(name), Some(value)) = (fields.name.as_deref(), fields.value.as_deref()) else {
         return Err("cookies.set: each cookie needs a name and a value".into());
     };
-    let mut cookie = PlaywrightCookie {
-        name: name.clone(),
-        value,
-        domain: fields.domain.clone().unwrap_or_default(),
-        path: fields.path.clone().unwrap_or_else(|| "/".into()),
+    let (domain, path) = if let Some(raw) = &fields.url {
+        let Some(host) = fields.url_host.as_deref().filter(|host| !host.is_empty()) else {
+            return Err(format!("cookies.set: url: expected an http(s) URL, got {raw}"));
+        };
+        let path = match fields.path.as_deref() {
+            Some(path) => path.to_owned(),
+            None => {
+                let raw_path = fields.url_path.as_deref().unwrap_or("");
+                if raw_path.ends_with('/') { raw_path.to_owned() } else { directory_of(raw_path) }
+            }
+        };
+        (host.to_owned(), path)
+    } else {
+        let domain = fields.domain.as_deref().unwrap_or("");
+        if domain.is_empty() {
+            return Err(format!("cookies.set: cookie {name} needs a url, or a domain and a path"));
+        }
+        let path = fields.path.as_deref().unwrap_or("/").to_owned();
+        (domain.to_owned(), path)
+    };
+    Ok(PlaywrightCookie {
+        name: name.to_owned(),
+        value: value.to_owned(),
+        domain,
+        path,
         expires: fields.expires.unwrap_or(-1.0),
         http_only: fields.http_only,
         secure: fields.secure,
         same_site: fields.same_site.clone(),
-    };
-    if let Some(raw) = &fields.url {
-        let Some(host) = fields.url_host.as_deref().filter(|host| !host.is_empty()) else {
-            return Err(format!("cookies.set: url: expected an http(s) URL, got {raw}"));
-        };
-        cookie.domain = host.to_owned();
-        if fields.path.is_none() {
-            let path = fields.url_path.clone().unwrap_or_default();
-            cookie.path = if path.ends_with('/') { path } else { directory_of(&path) };
-        }
-    }
-    if cookie.domain.is_empty() {
-        return Err(format!("cookies.set: cookie {name} needs a url, or a domain and a path"));
-    }
-    Ok(cookie)
+    })
 }

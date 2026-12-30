@@ -116,7 +116,7 @@ pub fn is_break_char(prev: char, ch: char) -> bool {
     let mut buf = [0u8; 8];
     let prev_len = prev.encode_utf8(&mut buf).len();
     let ch_len = buf.get_mut(prev_len..).map_or(0, |tail| ch.encode_utf8(tail).len());
-    let total = prev_len + ch_len;
+    let total = prev_len.saturating_add(ch_len);
     let joined = buf.get(..total).and_then(|s| std::str::from_utf8(s).ok()).unwrap_or_default();
     let mut cursor = GraphemeCursor::new(prev_len, joined.len(), true);
     cursor.is_boundary(joined, 0).unwrap_or(true)
@@ -131,7 +131,7 @@ pub fn is_break(text: &str, ch: char) -> bool {
     }
     let mut ch_buf = [0u8; 4];
     let ch_bytes = ch.encode_utf8(&mut ch_buf).as_bytes();
-    let total = text.len() + ch_bytes.len();
+    let total = text.len().saturating_add(ch_bytes.len());
     if total <= 64 {
         let mut buf = [0u8; 64];
         if let Some(head) = buf.get_mut(..text.len()) {

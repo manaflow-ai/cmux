@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useUiDirection } from "../UiProvider";
 import { moveVariant } from "./model";
 import { variantPickStrings } from "./strings";
@@ -30,8 +30,15 @@ export function VariantPick({
   const [focused, setFocused] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
+  const mountedRef = useRef(true);
   const busy = useRef(false);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const ids = options.map((option) => option.id);
   const active = [focused, currentPick, ids[0]].find((id) => id != null && ids.includes(id));
   const pick = async (id: string) => {
@@ -39,14 +46,18 @@ export function VariantPick({
     busy.current = true;
     setPending(true);
     setFailed(false);
-    try {
-      await onPick(id);
-    } catch {
-      setFailed(true);
-    } finally {
-      busy.current = false;
-      setPending(false);
-    }
+    await Promise.resolve()
+      .then(() => onPick(id))
+      .then(
+        () => {},
+        () => {
+          if (mountedRef.current) setFailed(true);
+        },
+      )
+      .finally(() => {
+        busy.current = false;
+        if (mountedRef.current) setPending(false);
+      });
   };
   return (
     <>
@@ -79,7 +90,16 @@ export function VariantPick({
                     void pick(option.id);
                   }}
                   onKeyDown={(event) => {
-                    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+                    if (
+                      event.defaultPrevented ||
+                      event.nativeEvent.isComposing ||
+                      event.keyCode === 229 ||
+                      event.metaKey ||
+                      event.ctrlKey ||
+                      event.altKey ||
+                      event.shiftKey
+                    )
+                      return;
                     if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
                       event.preventDefault();
                       const next = moveVariant(ids, option.id, event.key, dir);

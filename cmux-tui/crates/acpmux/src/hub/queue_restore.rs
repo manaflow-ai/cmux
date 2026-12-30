@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::hub::remote_floor::phone_sender;
+use cmux_tui_util::sort::SliceSortErased as _;
 
 /// When the newest edit of a restored prompt was logged, kept on its record's copy here only:
 /// its sender is read as of then (`phone_sender.rs`).
@@ -346,7 +347,7 @@ impl Hub {
         // The last reorder holds (a prompt that left the queue for its turn went back ahead of
         // it); a prompt queued after it keeps its place at the end.
         // An inbox digest's messages share its place, in their order (`Digests::rank`).
-        waiting.sort_by_key(|q| {
+        waiting.sort_by_key_erased(|q| {
             let id = q.msg.get("promptId");
             (unstarted.key(id, &order).unwrap_or_else(|| order.key(id)), digests.rank(id))
         });

@@ -22,6 +22,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import plistlib
 import shutil
@@ -192,11 +193,89 @@ def window_frames(stdout: str) -> list:
             for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
 
 
+# Defense-in-depth alongside CMUX_DISABLE_AUTO_UPDATE=1 for older NIGHTLY builds passed via build=N:
+# NSUserDefaults argument domain turns Sparkle checks off for this launch alone without writing host defaults.
+SELF_UPDATE_OFF_ARGS = ("-SUEnableAutomaticChecks", "NO", "-SUAutomaticallyUpdate", "NO")
+
+
+def launch_command(app: Path, values: dict[str, str]) -> list[str]:
+    """`/usr/bin/open` command for the private NIGHTLY instance with Sparkle/auto-update suppressed."""
+    command = ["/usr/bin/open", "-W", "-g", "-n"]
+    for key, value in values.items():
+        command += ["--env", f"{key}={value}"]
+    return command + [str(app), "--args", *SELF_UPDATE_OFF_ARGS]
+
+
+def launch_values(socket: str, state: Path, config: Path) -> dict[str, str]:
+    """Private-instance launch env; CMUX_DISABLE_AUTO_UPDATE keeps Sparkle from updating/quitting mid-replay."""
+    return {"CMUX_NEXT_SOCKET_PATH": socket, "CMUX_NEXT_STATE_ROOT": str(state),
+            "CMUX_NEXT_CONFIG_FILE": str(config), "CMUX_NEXT_ALLOW_SECOND_INSTANCE": "1",
+            "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_DISABLE_AUTO_UPDATE": "1"}
+
+
 def result_line(report: dict, selected: dict, movie: str) -> str:
     """The one line the receipt reads: the replay's report with which NIGHTLY and which movie."""
     return f"{MARK} " + json.dumps({**report, "nightly_build": selected.get("build"),
                                     "nightly_commit": selected.get("commit"), "recording": movie},
                                    sort_keys=True)
+
+
+def detach_mount(mount: Path, attempts: int = 5, base_delay: float = 0.5, runner=subprocess.run, sleeper=time.sleep) -> bool:
+    """Detach a mounted DMG with backoff and a final -force fallback.
+
+    macOS Spotlight/MDS or fseventsd can transiently hold a freshly mounted DMG
+    busy right after ``ditto`` finishes, causing ``hdiutil detach`` to exit 16
+    (Resource busy) even though our process has already closed every handle.
+    """
+    last_rc = 0
+    for idx in range(attempts):
+        cmd = ["hdiutil", "detach", str(mount)]
+        if idx == attempts - 1:
+            cmd = ["hdiutil", "detach", "-force", str(mount)]
+        try:
+            proc = runner(cmd, capture_output=True, timeout=30)
+            last_rc = proc.returncode
+        except (OSError, subprocess.TimeoutExpired):
+            last_rc = 1
+        if last_rc == 0:
+            return True
+        if idx + 1 < attempts:
+            sleeper(base_delay * (2 ** idx))
+    return False
+
+
+
+def download_cached_dmg(url: str, dest: Path) -> None:
+    """Download an immutable versioned NIGHTLY DMG, reusing $CI_SHARED_CACHE_DIR/nightly-dmg-cache (capped at 2)."""
+    base = Path(url.split("?", 1)[0]).name
+    cache_root = os.environ.get("CI_SHARED_CACHE_DIR", "").strip()
+    if cache_root and re.fullmatch(r"[A-Za-z0-9._-]+-macos-arm64-[0-9]+\.dmg", base):
+        cache_dir = Path(cache_root) / "nightly-dmg-cache"
+        try:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            cached = cache_dir / base
+            if not (cached.is_file() and cached.stat().st_size > 0):
+                part = cache_dir / f".{base}.part.{os.getpid()}"
+                try:
+                    run(["curl", "-fsSL", "--max-time", "600", "-o", str(part), url], timeout=620)
+                    os.replace(part, cached)
+                finally:
+                    part.unlink(missing_ok=True)
+                # Keep the 2 newest DMGs, matching scripts/measure/nightly-dmg-cache.sh.
+                dmgs = sorted(cache_dir.glob("*.dmg"), key=lambda p: p.stat().st_mtime, reverse=True)
+                for old in dmgs[2:]:
+                    old.unlink(missing_ok=True)
+            else:
+                os.utime(cached, None)
+                print(f"{MARK}: dmg cache hit {cached}", flush=True)
+            # Prefer O(1) APFS clone on macOS, falling back to regular copy.
+            cp = subprocess.run(["cp", "-c", str(cached), str(dest)], capture_output=True)
+            if cp.returncode != 0:
+                shutil.copy2(cached, dest)
+            return
+        except OSError:
+            pass
+    run(["curl", "-fsSL", "--max-time", "600", "-o", str(dest), url], timeout=620)
 
 
 def main() -> int:
@@ -208,7 +287,7 @@ def main() -> int:
         launch = module("accounts_nightly_launch", ROOT / "scripts/measure/accounts-nightly-launch.py")
         run(["curl", "-fsSL", "--max-time", "60", "-o", str(work / "feed.xml"), FEED])
         selected = launch.pick_feed((work / "feed.xml").read_bytes(), args.get("build", ""))
-        run(["curl", "-fsSL", "--max-time", "600", "-o", str(work / "nightly.dmg"), selected["url"]], timeout=620)
+        download_cached_dmg(selected["url"], work / "nightly.dmg")
         artifact = module("nightly_artifact", ROOT / "scripts/ci/nightly_next_artifact_check.py")
         selected["sha256"] = artifact.check_dmg(work / "nightly.dmg", selected["length"], selected["signature"])
         mount = work / "mount"
@@ -221,7 +300,8 @@ def main() -> int:
             raise RuntimeError("expected exactly one app in the NIGHTLY DMG")
         app = (work / "cmux NIGHTLY.app").resolve()
         run(["ditto", str(apps[0]), str(app)], timeout=300)
-        run(["hdiutil", "detach", str(mount)], stdout=subprocess.DEVNULL)
+        if not detach_mount(mount):
+            raise RuntimeError(f"hdiutil detach failed for {mount}")
         mounted = False
         (work / "nightly.dmg").unlink()
         with (app / "Contents/Info.plist").open("rb") as handle:
@@ -242,13 +322,8 @@ def main() -> int:
         config.write_text("{}\n")
         env = module("app_launch_env", ROOT / "scripts/cmux-next/app_launch_env.py").launch_env(os.environ)
         env = {k: v for k, v in env.items() if not k.startswith(("CMUX_UITEST_", "CMUX_DOGFOOD_", "CMUX_GITHUB_TEST_", "CMUX_AUTH_"))}
-        values = {"CMUX_NEXT_SOCKET_PATH": socket, "CMUX_NEXT_STATE_ROOT": str(state),
-                  "CMUX_NEXT_CONFIG_FILE": str(config), "CMUX_NEXT_ALLOW_SECOND_INSTANCE": "1",
-                  "CMUX_NEXT_NO_ACTIVATE": "1"}
-        command = ["/usr/bin/open", "-W", "-g", "-n"]
-        for key, value in values.items():
-            command += ["--env", f"{key}={value}"]
-        launcher = subprocess.Popen(command + [str(app)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        values = launch_values(socket, state, config)
+        launcher = subprocess.Popen(launch_command(app, values), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         cli = str(app / "Contents/Resources/bin/cmux")
         cli_env = {**env, **values, "CMUX_SOCKET_PATH": socket}
         deadline = time.monotonic() + 90
@@ -338,7 +413,7 @@ def main() -> int:
                 launcher.terminate()  # only our open -W helper
         if mounted:
             try:
-                cleanup_ok &= subprocess.run(["hdiutil", "detach", str(work / "mount")], capture_output=True, timeout=30).returncode == 0
+                cleanup_ok &= detach_mount(work / "mount")
             except (OSError, subprocess.TimeoutExpired):
                 cleanup_ok = False
         if cleanup_ok:

@@ -1,5 +1,6 @@
 // The guest page's colors: the pane's theme variables (shared/theme.ts) in a neutral light or dark
 // set, following the browser's color scheme as it changes. A guest has no terminal theme.
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { applyAgentTheme } from "../shared/theme";
 import type { AgentSessionTheme } from "../shared/types";
 
@@ -44,8 +45,35 @@ const DARK: AgentSessionTheme = {
 /** The theme for the browser's scheme now. */
 export const browserTheme = (dark: boolean): AgentSessionTheme => (dark ? DARK : LIGHT);
 
-/** Applies the browser's light or dark, and again whenever it changes. */
+/** Applies the browser's light or dark, and again whenever it changes (hibernating while hidden). */
 export function followBrowserTheme(media = window.matchMedia("(prefers-color-scheme: dark)")): void {
-  applyAgentTheme(browserTheme(media.matches));
-  media.addEventListener("change", (event) => applyAgentTheme(browserTheme(event.matches)));
+  let lastMatches = media.matches;
+  applyAgentTheme(browserTheme(lastMatches));
+  let attached = false;
+  const onChange = (event: MediaQueryListEvent) => {
+    lastMatches = event.matches;
+    applyAgentTheme(browserTheme(event.matches));
+  };
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    media.addEventListener("change", onChange);
+  };
+  const detach = () => {
+    if (!attached) return;
+    attached = false;
+    media.removeEventListener("change", onChange);
+  };
+  if (!isPageHidden()) attach();
+  onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      detach();
+    } else {
+      attach();
+      if (media.matches !== lastMatches) {
+        lastMatches = media.matches;
+        applyAgentTheme(browserTheme(lastMatches));
+      }
+    }
+  });
 }

@@ -269,7 +269,7 @@ async fn closed_summary_cache_matches_uncached_after_every_mutation() {
     hub.set_visible(&parent, true); // mark-seen
     cached_rows_equal_uncached(&hub);
 
-    parent.meta.lock().unwrap().usage = Some(json!({"inputTokens": 12, "size": 4096}));
+    parent.meta.lock().unwrap().usage = Some(json!({"inputTokens": 12, "size": 4096}).into());
     hub.save_meta_answered(&parent).unwrap(); // usage metadata
     cached_rows_equal_uncached(&hub);
 
@@ -644,7 +644,7 @@ async fn live_row_cache_matches_uncached_and_renders_only_changed_rows() {
     cached_rows_equal_uncached(&hub);
     hub.attach_count(&one, -1, true);
     cached_rows_equal_uncached(&hub);
-    one.meta.lock().unwrap().usage = Some(json!({"inputTokens": 12, "size": 4096}));
+    one.meta.lock().unwrap().usage = Some(json!({"inputTokens": 12, "size": 4096}).into());
     cached_rows_equal_uncached(&hub);
     crate::store::test_clock::advance(60 * 60 * 1_000);
     cached_rows_equal_uncached(&hub);
@@ -757,5 +757,159 @@ fn control_bus_does_not_lag_during_ten_thousand_streaming_chunks() {
             ("sub-1".to_owned(), "turn_result".to_owned()),
             ("sub-2".to_owned(), "status".to_owned()),
         ]
+    );
+}
+
+#[test]
+fn control_bus_filters_heavy_inbound_payloads_and_caps_ring_capacity() {
+    let cfg: Config = serde_json::from_value(json!({"store": {"mode": "memory"}})).unwrap();
+    let hub = Hub::new(
+        cfg.clone(),
+        crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap(),
+    );
+    hub.insert_test_session(
+        serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "s-1",
+            "name": "s-1", "harness": "claude", "family": "claude",
+            "cwd": "/w", "status": "running", "createdAt": 1, "updatedAt": 1,
+        }))
+        .unwrap(),
+    );
+    let s1 = hub.resolve("s-1").unwrap();
+    let mut control = hub.subscribe_control();
+
+    // Heavy inbound tool/protocol payloads (and their `.replay` variants) must not enter
+    // ControlBus or retain large JSON trees in its ring.
+    for kind in [
+        "tool_call",
+        "tool_call.replay",
+        "tool_call_update",
+        "tool_call_update.replay",
+        "available_commands_update",
+        "claude.control_response",
+        "session/request_permission",
+    ] {
+        hub.append(&s1, "in", kind, json!({"payload": "x".repeat(4096)}));
+    }
+    // Control-plane events (including mux permission_request and inbound claude.result) still pass.
+    hub.append(&s1, "mux", "permission_request", json!({"permissionId": "p-1"}));
+    hub.append(&s1, "in", "claude.result", json!({"subtype": "success"}));
+
+    let mut seen = Vec::new();
+    while let Ok(ev) = control.try_recv() {
+        seen.push((ev.record.dir.clone(), ev.record.kind.clone()));
+    }
+    assert_eq!(
+        seen,
+        vec![
+            ("mux".to_owned(), "permission_request".to_owned()),
+            ("in".to_owned(), "claude.result".to_owned()),
+        ]
+    );
+
+    // ControlBus ring capacity is capped at CONTROL_BUS_CAPACITY (not the raw 8,192-slot ring).
+    let total = super::control_bus::CONTROL_BUS_CAPACITY + 25;
+    for i in 0..total {
+        hub.append(&s1, "mux", "status", json!({"n": i}));
+    }
+    assert_eq!(
+        control.try_recv().err(),
+        Some(tokio::sync::broadcast::error::TryRecvError::Lagged(25)),
+        "ControlBus ring must be capped at CONTROL_BUS_CAPACITY"
+    );
+}
+
+#[test]
+fn activity_bus_delivers_compact_phases_without_raw_bus_receivers() {
+    use super::control_bus::{ACTIVITY_BUS_CAPACITY, ActivityEvent, ToolPhaseStatus};
+
+    let cfg: Config = serde_json::from_value(json!({"store": {"mode": "memory"}})).unwrap();
+    let hub = Hub::new(
+        cfg.clone(),
+        crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap(),
+    );
+    hub.insert_test_session(
+        serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "s-act",
+            "name": "s-act", "harness": "claude", "family": "claude",
+            "cwd": "/w", "status": "running", "createdAt": 1, "updatedAt": 1,
+        }))
+        .unwrap(),
+    );
+    let s1 = hub.resolve("s-act").unwrap();
+
+    // Daemon-lifetime control + activity subscriptions must leave raw Events.tx with 0 receivers.
+    let _control = hub.subscribe_control();
+    let mut activity = hub.subscribe_activity();
+    assert_eq!(hub.events.raw_receiver_count(), 0);
+
+    // Emit 10,000 rapid streaming token chunks + non-tool records: zero lag and zero deliveries.
+    for _ in 0..10_000 {
+        hub.append(&s1, "in", "agent_message_chunk", json!({"text": "chunk"}));
+    }
+    hub.append(&s1, "in", "claude.result", json!({"subtype": "success"}));
+    hub.append(&s1, "out", "tool_call", json!({"toolCallId": "ignored"}));
+    assert_eq!(activity.try_recv().err(), Some(tokio::sync::broadcast::error::TryRecvError::Empty));
+
+    // Local mux + inbound tool_call / tool_call_update arrive in strict FIFO order without
+    // retaining large JSON payloads.
+    hub.append(&s1, "mux", "turn_started", json!({"turnId": "t-1"}));
+    hub.append(
+        &s1,
+        "in",
+        "tool_call",
+        json!({"params": {"update": {"toolCallId": "c1", "status": "pending", "raw": "x".repeat(4096)}}}),
+    );
+    hub.append(
+        &s1,
+        "in",
+        "tool_call_update",
+        json!({"params": {"update": {"toolCallId": "c1", "status": "in_progress"}}}),
+    );
+    hub.append(&s1, "in", "tool_call", json!({"toolCallId": "c2", "status": "cancelled"}));
+    hub.append(&s1, "in", "tool_call", json!({"status": "pending"}));
+    hub.append(&s1, "mux", "turn_result", json!({"turnId": "t-1", "status": "completed"}));
+
+    let mut seen = Vec::new();
+    while let Ok(ev) = activity.try_recv() {
+        match ev {
+            ActivityEvent::LocalMux { session_id, action, turn_ended, .. } => {
+                seen.push(format!("mux:{}:{}:{}", session_id.as_str(), action, turn_ended));
+            }
+            ActivityEvent::ToolPhase { session_id, is_call, tool_call_id, status, .. } => {
+                seen.push(format!(
+                    "tool:{}:{}:{:?}:{:?}",
+                    session_id.as_str(),
+                    is_call,
+                    tool_call_id,
+                    status
+                ));
+            }
+        }
+    }
+    assert_eq!(
+        seen,
+        vec![
+            "mux:s-act:true:false".to_owned(),
+            format!("tool:s-act:true:{:?}:{:?}", Some("c1"), Some(ToolPhaseStatus::Pending)),
+            format!("tool:s-act:false:{:?}:{:?}", Some("c1"), Some(ToolPhaseStatus::InProgress)),
+            format!("tool:s-act:true:{:?}:{:?}", Some("c2"), Some(ToolPhaseStatus::Other)),
+            format!(
+                "tool:s-act:true:{:?}:{:?}",
+                Option::<&str>::None,
+                Some(ToolPhaseStatus::Pending)
+            ),
+            "mux:s-act:true:true".to_owned(),
+        ]
+    );
+
+    // ActivityBus ring capacity is capped at ACTIVITY_BUS_CAPACITY.
+    for i in 0..(ACTIVITY_BUS_CAPACITY + 10) {
+        hub.append(&s1, "mux", "status", json!({"n": i}));
+    }
+    assert_eq!(
+        activity.try_recv().err(),
+        Some(tokio::sync::broadcast::error::TryRecvError::Lagged(10)),
+        "ActivityBus ring must be capped at ACTIVITY_BUS_CAPACITY"
     );
 }

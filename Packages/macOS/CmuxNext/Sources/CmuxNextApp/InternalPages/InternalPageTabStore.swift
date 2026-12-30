@@ -119,11 +119,11 @@ final class InternalPageTabStore {
     /// The one name of a page tab: what its page shows now (a followed link, a renamed file), else what its
     /// route names (restored, not shown yet); a path route never reads as the viewer's kind ("Markdown").
     private func tabTitle(_ provider: (any InternalPageProvider)?, key: String?, route: String? = nil, local: Bool = false, page: InternalPageID?) -> String {
-        let named = { (title: String?) in title.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } }
+        let named = { (title: String?) in title.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 } }
         if key != nil || route == nil, let title = named(provider?.title(for: key ?? "")), title != provider?.title || route == nil { return title } // no key, no route: a page that names itself
         if let route, let title = named(provider?.title(forRoute: route, local: local)) ?? (route.hasPrefix("/") ? DocumentTitleRule.fileName(route) : nil) { return title }
         if let title = named(provider?.title) { return title }
-        guard let page, !page.rawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return Strings.untitledBrowser }
+        guard let page, !page.rawValue.allSatisfy(\.isWhitespace) else { return Strings.untitledBrowser }
         return switch page { case .settings: SettingsDeepLink.pageTitle; case .debugSettings: DebugSettingsModel.paneTitle; case .changelog: ChangelogPageStrings.title; default: page.rawValue }
     }
 
@@ -185,7 +185,7 @@ final class InternalPageTabStore {
         let provider = providers[page], place = place(tab), local = place?.local ?? false
         let title = tabTitle(provider, key: shownKey(tab), route: tab.pageRoute, local: local, page: page), icon = Self.tabIcon(provider, key: shownKey(tab))
         // Tabs of one pane named alike, showing different files or folders, add their folder ("README.md — docs").
-        guard let path = documentPath(of: tab), let pane = place?.store.pane(holding: tab) else { return (title, icon) }
+        guard let path = documentPath(of: tab), let pane = place?.store.pane(holding: tab), pane.tabs.count > 1 else { return (title, icon) }
         let twins = pane.tabs.compactMap { other in other === tab ? nil : other.page.flatMap { InternalPageID(rawValue: $0) }.flatMap { page in
             documentPath(of: other).flatMap { $0 != path && tabTitle(providers[page], key: shownKey(other), route: other.pageRoute, local: local, page: page) == title ? $0 : nil } } }
         return (twins.isEmpty ? title : DocumentTitleRule.disambiguated(title, path: path, among: Set(twins + [path])), icon)

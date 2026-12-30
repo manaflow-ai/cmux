@@ -1,3 +1,4 @@
+public import CmuxNextHostedChief
 public import CmuxNextDaemon
 import Darwin
 public import Foundation

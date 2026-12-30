@@ -79,7 +79,11 @@ export function BackgroundTurnLine({
   const label = backgroundTurnLabel(t, turn);
   const source = turn.source;
   const title = source?.description || (source?.command && commandSummary(t, source.command, currentCommandRules()));
-  const cited = [label, source?.ownerTitle, title || source?.command].filter(Boolean).join(" · ");
+  let cited = label;
+  const ownerTitle = source?.ownerTitle;
+  if (ownerTitle) cited = cited ? `${cited} · ${ownerTitle}` : ownerTitle;
+  const citedTitle = title || source?.command;
+  if (citedTitle) cited = cited ? `${cited} · ${citedTitle}` : citedTitle;
   // Until a row of its own draws, there is nothing to open: a plain line, no chevron, no button.
   // A failure that said something heads its rows, which already show (headsBackground).
   // Inline its rows already draw where they ran (backgroundTurnLook.experiment.ts): the line names its task, opens nothing.
@@ -139,6 +143,17 @@ function BackgroundSource({ source, title }: { source: AcpmuxBackgroundSource; t
             data-deeplink={`#subagent:${ownerId}`}
             onClick={open}
             onKeyDown={(event) => {
+              if (
+                event.defaultPrevented ||
+                event.nativeEvent.isComposing ||
+                event.keyCode === 229 ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.altKey ||
+                event.shiftKey
+              ) {
+                return;
+              }
               if (event.key === "Enter" || event.key === " ") open(event);
             }}
           >

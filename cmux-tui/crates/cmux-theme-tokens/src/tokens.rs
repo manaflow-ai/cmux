@@ -6,7 +6,8 @@
 //! the caret and the hued accent (`appearance.accent`, from `AppTheme`) are
 //! here, as the json writes them in prose.
 
-use crate::spec::{Inputs, spec};
+use crate::rgb::contrast_lums;
+use crate::spec::{Inputs, SpecToken, spec};
 use crate::{AppTheme, AppToken, Rgb, ThemeAccent};
 
 /// The colors of the terminal theme (port of `ThemeInput`).
@@ -65,7 +66,11 @@ impl ThemeSelection {
 
     /// The value cmux.json writes; `None` for anything else.
     pub fn parse(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|v| v.as_str() == s)
+        match s {
+            "accent" => Some(Self::Accent),
+            "neutral" => Some(Self::Neutral),
+            _ => None,
+        }
     }
 }
 
@@ -131,10 +136,13 @@ pub enum BorderMode {
 impl BorderMode {
     /// `default` | `none` (as cmux.json writes it).
     pub fn parse(s: &str) -> Option<Self> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "default" => Some(Self::Default),
-            "none" => Some(Self::None),
-            _ => None,
+        let trimmed = s.trim();
+        if trimmed.eq_ignore_ascii_case("default") {
+            Some(Self::Default)
+        } else if trimmed.eq_ignore_ascii_case("none") {
+            Some(Self::None)
+        } else {
+            None
         }
     }
 
@@ -250,11 +258,13 @@ impl ThemeTokens {
     pub fn derive(input: &ThemeInput) -> Self {
         let bg = input.background.with_alpha(1.0);
         let fg = input.foreground.with_alpha(1.0);
-        let is_dark = bg.relative_luminance() < fg.relative_luminance();
+        let bg_lum = bg.relative_luminance();
+        let fg_lum = fg.relative_luminance();
+        let is_dark = bg_lum < fg_lum;
         let opacity = input.background_opacity.clamp(0.0, 1.0);
         let spec = spec();
         let inputs = Inputs { bg, fg, opacity, is_dark };
-        let color = |token: &str| spec.color(token, &inputs);
+        let color = |token: SpecToken| spec.token(token, &inputs);
         let (text_minimum, mark_minimum) = (spec.minimum_text_contrast, spec.minimum_mark_contrast);
 
         // The app accent when the setting or the theme names one; None
@@ -263,32 +273,34 @@ impl ThemeTokens {
             .then(|| AppTheme::derive(bg, fg, &input.palette, input.accent, input.accent_color));
         let accent = app.map(|app| app.get(AppToken::Accent));
 
-        let hover = color("hoverFill");
+        let hover = color(SpecToken::HoverFill);
         // An accent selection is the app theme's (the accent over the background);
         // `appearance.selection: neutral` keeps the neutral fill whatever the accent.
         let selection_accent = accent.filter(|_| input.selection == ThemeSelection::Accent);
         let selection = match selection_accent {
             Some(accent) => accent.with_alpha(if is_dark { 0.26 } else { 0.16 }),
-            None => color("selectionFill"),
+            None => color(SpecToken::SelectionFill),
         };
         // The other rows of a multi-selection: the selection's color at 0.7 of its weight.
         let secondary_selection = match selection_accent {
             Some(accent) => accent.with_alpha(if is_dark { 0.18 } else { 0.11 }),
-            None => color("secondarySelectionFill"),
+            None => color(SpecToken::SecondarySelectionFill),
         };
-        let pressed = color("pressedFill");
+        let pressed = color(SpecToken::PressedFill);
         // Text must hold its contrast on the strongest fill it can sit on.
-        let fg_lum = fg.relative_luminance();
         let pressed_bg = pressed.composited(bg);
+        let pressed_bg_lum = pressed_bg.relative_luminance();
         let selection_bg = selection.composited(bg);
-        let worst_surface = if selection_bg.contrast_lum(fg_lum) < pressed_bg.contrast_lum(fg_lum) {
-            selection_bg
-        } else {
-            pressed_bg
-        };
+        let selection_bg_lum = selection_bg.relative_luminance();
+        let worst_surface_lum =
+            if contrast_lums(selection_bg_lum, fg_lum) < contrast_lums(pressed_bg_lum, fg_lum) {
+                selection_bg_lum
+            } else {
+                pressed_bg_lum
+            };
         // In a see-through window the quieter inks also hold over the tint
         // on the worst desktop for the theme; the tint stays the opacity.
-        let mut st_buf = [Rgb::BLACK; 3];
+        let mut st_lums = [0.0f64; 3];
         let st_len = if input.background_opacity >= 1.0 {
             0
         } else {
@@ -297,45 +309,56 @@ impl ThemeTokens {
             } else {
                 Rgb::BLACK
             });
-            st_buf = [tint, pressed.composited(tint), selection.composited(tint)];
+            st_lums = [
+                tint.relative_luminance(),
+                pressed.composited(tint).relative_luminance(),
+                selection.composited(tint).relative_luminance(),
+            ];
             3
         };
-        let see_through = st_buf.get(..st_len).unwrap_or_default();
-        let (primary, secondary, tertiary) =
-            inks(fg, [worst_surface, bg], see_through, bg, text_minimum, mark_minimum);
+        let (primary, primary_lum, secondary, tertiary) = inks_with_lums(
+            fg,
+            [worst_surface_lum, bg_lum],
+            st_lums.get(..st_len).unwrap_or_default(),
+            bg,
+            text_minimum,
+            mark_minimum,
+        );
         // The config's selection fill, when text reads on it (an
         // inverse-video selection keeps the derived one).
         let config_selection = input
             .selection_background
-            .filter(|s| primary.contrast(s.composited(bg)) >= mark_minimum);
+            .filter(|s| s.composited(bg).contrast_lum(primary_lum) >= mark_minimum);
 
         let palette = input.palette;
-        let status = |i: usize| readable(palette[i], bg, mark_minimum);
+        let status = |i: usize| {
+            readable_lum(palette.get(i).copied().unwrap_or(Rgb::BLACK), bg_lum, mark_minimum)
+        };
 
         let highlight = accent.unwrap_or_else(|| status(4));
-        let best = |candidates: [Rgb; 2]| {
-            if candidates[1].contrast(highlight) > candidates[0].contrast(highlight) {
-                candidates[1]
-            } else {
-                candidates[0]
-            }
+        let highlight_lum = highlight.relative_luminance();
+        let (themed, themed_contrast) = {
+            let c_bg = contrast_lums(bg_lum, highlight_lum);
+            let c_pr = contrast_lums(primary_lum, highlight_lum);
+            if c_pr > c_bg { (primary.with_alpha(1.0), c_pr) } else { (bg.with_alpha(1.0), c_bg) }
         };
-        let themed = best([bg.with_alpha(1.0), primary.with_alpha(1.0)]);
-        let highlight_text = if themed.contrast(highlight) >= text_minimum {
+        let highlight_text = if themed_contrast >= text_minimum {
             themed
+        } else if contrast_lums(1.0, highlight_lum) > contrast_lums(0.0, highlight_lum) {
+            Rgb::WHITE
         } else {
-            best([Rgb::hex(0x000000), Rgb::hex(0xFFFFFF)])
+            Rgb::BLACK
         };
         ThemeTokens {
             is_dark,
-            window_background: color("windowBackground"),
-            sidebar_background: color("sidebarBackground"),
-            content_background: color("contentBackground"),
-            chrome_background: color("chromeBackground"),
-            elevated_background: color("elevatedBackground"),
-            strip_background: color("stripBackground"),
-            sidebar_step: color("sidebarStep"),
-            strip_step: color("stripStep"),
+            window_background: color(SpecToken::WindowBackground),
+            sidebar_background: color(SpecToken::SidebarBackground),
+            content_background: color(SpecToken::ContentBackground),
+            chrome_background: color(SpecToken::ChromeBackground),
+            elevated_background: color(SpecToken::ElevatedBackground),
+            strip_background: color(SpecToken::StripBackground),
+            sidebar_step: color(SpecToken::SidebarStep),
+            strip_step: color(SpecToken::StripStep),
             text_primary: primary,
             text_secondary: secondary,
             text_tertiary: tertiary,
@@ -343,12 +366,12 @@ impl ThemeTokens {
             selection_fill: selection,
             secondary_selection_fill: secondary_selection,
             pressed_fill: pressed,
-            badge_fill: color("badgeFill"),
-            separator: color("separator"),
-            pane_border: color("paneBorder"),
-            focus_ring: accent.unwrap_or_else(|| color("focusRing")),
-            glass_tint: color("glassTint"),
-            shadow: color("shadow"),
+            badge_fill: color(SpecToken::BadgeFill),
+            separator: color(SpecToken::Separator),
+            pane_border: color(SpecToken::PaneBorder),
+            focus_ring: accent.unwrap_or_else(|| color(SpecToken::FocusRing)),
+            glass_tint: color(SpecToken::GlassTint),
+            shadow: color(SpecToken::Shadow),
             text_selection: config_selection.unwrap_or_else(|| bg.mixed(fg, 0.22)),
             attention: status(3),
             danger: status(1),
@@ -360,7 +383,9 @@ impl ThemeTokens {
             ansi: palette,
             background_opacity: opacity,
             background_blur: input.background_blur,
-            caret: input.cursor.map_or(primary, |c| readable(c.with_alpha(1.0), bg, mark_minimum)),
+            caret: input
+                .cursor
+                .map_or(primary, |c| readable_lum(c.with_alpha(1.0), bg_lum, mark_minimum)),
         }
     }
 
@@ -403,10 +428,9 @@ impl ThemeTokens {
     }
 }
 
-/// `color`, pushed away from `surface` (toward white or black) until it
-/// reaches `minimum` contrast.
-pub fn readable(color: Rgb, surface: Rgb, minimum: f64) -> Rgb {
-    let surface_lum = surface.relative_luminance();
+/// `color`, pushed away from a surface of known luminance until it reaches `minimum` contrast.
+#[inline]
+pub(crate) fn readable_lum(color: Rgb, surface_lum: f64, minimum: f64) -> Rgb {
     if color.contrast_lum(surface_lum) >= minimum {
         return color;
     }
@@ -418,6 +442,12 @@ pub fn readable(color: Rgb, surface: Rgb, minimum: f64) -> Rgb {
         candidate = color.mixed(pole, step);
     }
     candidate
+}
+
+/// `color`, pushed away from `surface` (toward white or black) until it
+/// reaches `minimum` contrast.
+pub fn readable(color: Rgb, surface: Rgb, minimum: f64) -> Rgb {
+    readable_lum(color, surface.relative_luminance(), minimum)
 }
 
 /// The primary, secondary and tertiary text for `foreground`, read on both
@@ -438,59 +468,94 @@ pub fn inks(
     mark_minimum: f64,
 ) -> (Rgb, Rgb, Rgb) {
     let [row0, row1] = rows;
-    let lum0 = row0.relative_luminance();
-    let lum1 = row1.relative_luminance();
-    let row_lums = [lum0, lum1];
-    let least = |ink: Rgb| {
-        let lum = ink.relative_luminance();
-        crate::rgb::contrast_lums(lum, lum0).min(crate::rgb::contrast_lums(lum, lum1))
+    let row_lums = [row0.relative_luminance(), row1.relative_luminance()];
+    let (primary, _, secondary, tertiary) = if see_through.len() <= 8 {
+        let mut st_lums = [0.0f64; 8];
+        for (dst, s) in st_lums.iter_mut().zip(see_through) {
+            *dst = s.relative_luminance();
+        }
+        inks_with_lums(
+            foreground,
+            row_lums,
+            st_lums.get(..see_through.len()).unwrap_or_default(),
+            bg,
+            text_minimum,
+            mark_minimum,
+        )
+    } else {
+        let st_lums: Vec<f64> = see_through.iter().map(|s| s.relative_luminance()).collect();
+        inks_with_lums(foreground, row_lums, &st_lums, bg, text_minimum, mark_minimum)
     };
-    let poles = if crate::rgb::contrast_lums(0.0, lum0) > crate::rgb::contrast_lums(1.0, lum0) {
+    (primary, secondary, tertiary)
+}
+
+fn inks_with_lums(
+    foreground: Rgb,
+    row_lums: [f64; 2],
+    see_through_lums: &[f64],
+    bg: Rgb,
+    text_minimum: f64,
+    mark_minimum: f64,
+) -> (Rgb, f64, Rgb, Rgb) {
+    let [lum0, lum1] = row_lums;
+    let poles = if contrast_lums(0.0, lum0) > contrast_lums(1.0, lum0) {
         [Rgb::BLACK, Rgb::WHITE]
     } else {
         [Rgb::WHITE, Rgb::BLACK]
     };
-    let mut chosen: Option<(f64, (Rgb, Rgb, Rgb))> = None;
+    let mut chosen: Option<(f64, (Rgb, f64, Rgb, Rgb))> = None;
     for pole in poles {
-        let primary = readable_over_lums(foreground, &row_lums, pole, text_minimum);
-        let primary_lum = primary.relative_luminance();
-        let mut best_contrast = crate::rgb::contrast_lums(primary_lum, lum0);
-        let mut ink_surface_lum = lum0;
-        let c1 = crate::rgb::contrast_lums(primary_lum, lum1);
-        if c1 < best_contrast {
-            best_contrast = c1;
-            ink_surface_lum = lum1;
-        }
-        for surface in see_through {
-            let s_lum = surface.relative_luminance();
-            let c = crate::rgb::contrast_lums(primary_lum, s_lum);
+        let (primary, primary_lum) =
+            readable_over_lums_with_lum(foreground, &row_lums, pole, text_minimum);
+        let c0 = contrast_lums(primary_lum, lum0);
+        let c1 = contrast_lums(primary_lum, lum1);
+        let (mut best_contrast, mut ink_surface_lum) =
+            if c1 < c0 { (c1, lum1) } else { (c0, lum0) };
+        for &s_lum in see_through_lums {
+            let c = contrast_lums(primary_lum, s_lum);
             if c < best_contrast {
                 best_contrast = c;
                 ink_surface_lum = s_lum;
             }
         }
-        let secondary = muted_lum(primary, bg, 0.38, ink_surface_lum, text_minimum);
-        let tertiary = muted_lum(primary, bg, 0.55, ink_surface_lum, mark_minimum);
-        let score = least(primary).min(least(secondary)).min(text_minimum);
+        let (secondary, secondary_lum) =
+            muted_lum_with_lum(primary, primary_lum, bg, 0.38, ink_surface_lum, text_minimum);
+        let (tertiary, _) =
+            muted_lum_with_lum(primary, primary_lum, bg, 0.55, ink_surface_lum, mark_minimum);
+        let least_primary = c0.min(c1);
+        let least_secondary =
+            contrast_lums(secondary_lum, lum0).min(contrast_lums(secondary_lum, lum1));
+        let score = least_primary.min(least_secondary).min(text_minimum);
         if chosen.is_none_or(|(best, _)| score > best) {
-            chosen = Some((score, (primary, secondary, tertiary)));
+            chosen = Some((score, (primary, primary_lum, secondary, tertiary)));
+            // `score` is capped at `text_minimum` and ties keep the first pole,
+            // so once the first pole hits `text_minimum` the second can never win.
+            if score >= text_minimum {
+                break;
+            }
         }
     }
-    chosen.map_or((foreground, foreground, foreground), |(_, inks)| inks)
+    chosen.map_or_else(
+        || (foreground, foreground.relative_luminance(), foreground, foreground),
+        |(_, inks)| inks,
+    )
 }
 
-fn readable_over_lums(color: Rgb, surface_lums: &[f64], pole: Rgb, minimum: f64) -> Rgb {
-    let reads = |ink: Rgb| {
-        let lum = ink.relative_luminance();
-        surface_lums.iter().all(|&s| crate::rgb::contrast_lums(lum, s) >= minimum)
-    };
+fn readable_over_lums_with_lum(
+    color: Rgb,
+    surface_lums: &[f64],
+    pole: Rgb,
+    minimum: f64,
+) -> (Rgb, f64) {
     let mut step = 0.0;
     let mut candidate = color;
-    while step < 1.0 && !reads(candidate) {
+    let mut lum = candidate.relative_luminance();
+    while step < 1.0 && !surface_lums.iter().all(|&s| contrast_lums(lum, s) >= minimum) {
         step += 0.02;
         candidate = color.mixed(pole, step);
+        lum = candidate.relative_luminance();
     }
-    candidate
+    (candidate, lum)
 }
 
 /// `color` walked toward `pole` until it reaches `minimum` contrast over
@@ -501,15 +566,16 @@ pub fn readable_over(color: Rgb, surfaces: &[Rgb], pole: Rgb, minimum: f64) -> R
         for (dst, s) in lums.iter_mut().zip(surfaces) {
             *dst = s.relative_luminance();
         }
-        return readable_over_lums(
+        return readable_over_lums_with_lum(
             color,
             lums.get(..surfaces.len()).unwrap_or_default(),
             pole,
             minimum,
-        );
+        )
+        .0;
     }
     let lums: Vec<f64> = surfaces.iter().map(|s| s.relative_luminance()).collect();
-    readable_over_lums(color, &lums, pole, minimum)
+    readable_over_lums_with_lum(color, &lums, pole, minimum).0
 }
 
 /// What text sits on in a window of `opacity` below 1 (port of
@@ -524,20 +590,36 @@ pub fn see_through_surfaces(bg: Rgb, opacity: f64, is_dark: bool, fills: &[Rgb])
     std::iter::once(tint).chain(fills.iter().map(|fill| fill.composited(tint))).collect()
 }
 
-fn muted_lum(color: Rgb, target: Rgb, limit: f64, surface_lum: f64, minimum: f64) -> Rgb {
+fn muted_lum_with_lum(
+    color: Rgb,
+    color_lum: f64,
+    target: Rgb,
+    limit: f64,
+    surface_lum: f64,
+    minimum: f64,
+) -> (Rgb, f64) {
     let mut fraction = limit;
     while fraction > 0.0 {
         let candidate = color.mixed(target, fraction);
-        if candidate.contrast_lum(surface_lum) >= minimum {
-            return candidate;
+        let lum = candidate.relative_luminance();
+        if contrast_lums(lum, surface_lum) >= minimum {
+            return (candidate, lum);
         }
         fraction -= 0.01;
     }
-    color
+    (color, color_lum)
 }
 
 /// `color` mixed toward `target` as far as `limit` allows while keeping
 /// `minimum` contrast over `surface`.
 pub fn muted(color: Rgb, target: Rgb, limit: f64, surface: Rgb, minimum: f64) -> Rgb {
-    muted_lum(color, target, limit, surface.relative_luminance(), minimum)
+    muted_lum_with_lum(
+        color,
+        color.relative_luminance(),
+        target,
+        limit,
+        surface.relative_luminance(),
+        minimum,
+    )
+    .0
 }

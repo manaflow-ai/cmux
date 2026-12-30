@@ -28,6 +28,13 @@ import type { HoverCard } from "./useHoverCard";
 // The card's rules, for every page that shows it (the agent pane, the changelog).
 import "./linkCard.css";
 import { useTranscriptReadOnly } from "../conversation/readOnly";
+
+function bindHoverIntent(intent: HoverCard["intent"], fn: () => void): () => void {
+  intent.current = fn;
+  return () => {
+    intent.current = undefined;
+  };
+}
 import { chatUnderHoverCard, hoverCardGlass } from "../chatUnderGlass";
 import { linkHost, repeatsTitle } from "./linkHoverCardModel";
 import { githubItemRef } from "./pullRequestCardModel";
@@ -75,11 +82,7 @@ export function LinkHoverCard({
   const item = pullRequest && !readOnly ? (githubItemRef(href)?.url ?? href) : undefined;
   useEffect(() => {
     if (!item) return;
-    const intent = hover.intent;
-    intent.current = () => prefetchPullRequest(item);
-    return () => {
-      intent.current = undefined;
-    };
+    return bindHoverIntent(hover.intent, () => prefetchPullRequest(item));
   }, [item, hover.intent]);
   // Any http(s) link opens in a cmux tab as a click on it does (`browser.openIn` with cmux's own id,
   // which spends the click's gesture); `browser.open` takes only a turn's local preview page.

@@ -8,7 +8,7 @@ import Foundation
 /// `eval_script:LINE:COLUMN`). A row says what happened
 /// (``title``) and, for a script error, where and why (``location``); the raw reason stays whole in
 /// ``detail`` for Details and Copy Error.
-struct AppFailureCopy: Equatable, Sendable {
+nonisolated struct AppFailureCopy: Equatable, Sendable {
     /// The row's first line.
     let title: String
     /// `main.js · Line 2, column 12: expecting ';'` for a script error that names its place; nil otherwise.

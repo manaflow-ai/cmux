@@ -34,7 +34,7 @@ struct PageFactory {
     /// cookie backups, a remove or clear only on a click) and relays the rest. Nil only when the resources are missing.
     func historyWebPage() -> PageWebView? {
         let backups = HistoryCookieBackupsPageProvider(personOnlyMessage: { RefusalStrings.personOnlyFromPage }) { [weak services] in services?.browserHost?.driver.cookieBackups.map { b in CookieBackupStore(list: { b.pruneExpired(); return b.summaries().map { .init(restoreID: $0.restoreID, createdAt: $0.createdAt, site: $0.site) } }, remove: { (try? b.remove($0)) != nil }) } }
-        backups.relay = DaemonPageRelay(services: services)
+        backups.relay = DaemonPageRelay(services: services); backups.confirm = { spec, window in await CmuxDialogCenter.shared.present(spec, in: window.map { .window($0) } ?? .app).button == "confirm" }
         backups.history = services.history
         services.history.pages.add(backups)
         let routes = [PageRoute(prefix: "cmux.history.", provider: backups)] + pageRoutes(for: .history)
@@ -53,7 +53,7 @@ struct PageFactory {
         let stashService = services.historyPage.stash; let stash = StashPageProvider(restore: { try await stashService.restore($0, members: $1, inNewWorkspace: $2) }, delete: { try await stashService.delete($0, members: $1) }, importEngine: { stashService.importEngine }, relay: relay, personOnlyMessage: { RefusalStrings.personOnlyFromPage }, describeError: RefusalStrings.describe)
         let routes = [PageRoute(prefix: "cmux.stash.", provider: stash)]
         guard let page = PageWebView(descriptor: .stash, routes: routes, route: route) else { return nil }
-        stash.anchor = { [weak page] in page }
+        stash.anchor = { [weak page] in page }; stash.presentUndo = { [weak stash] toast, ended in guard let window = stash?.anchor()?.window else { return nil }; let handle = CmuxToastCenter.shared.show(toast, in: window); handle.onDismiss = { ended($0) }; return { handle.dismiss() } }
         PageConnectionWatch(page: page, store: services.machines.local.store).start()
         return page
     }

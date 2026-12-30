@@ -30,8 +30,6 @@ struct PNGEncodeCallSiteTests {
         "CmuxNextSidebar/Views/GroupEditor/GroupEditorSession.swift": "32 pt icon on an explicit user pick",
         "CmuxNextDesign/Text/LabelParityProbe.swift": "debug probe, never in a user flow",
         "CmuxNextApp/Control/DebugAgentPane.swift": "debug control command",
-        "CmuxNextApp/Focus/DebugPaletteCapture.swift": "debug capture command",
-        "CmuxNextApp/Popups/DebugPopups.swift": "debug control command",
         "CmuxNextPages/PageWebView+Debug.swift": "debug control command",
     ]
 

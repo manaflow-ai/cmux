@@ -251,12 +251,16 @@ export function normalAccount(text: string): string {
 /** What Invite does with `account`: someone already with access keeps one row, so the same role
  * again only says so (`already`) and another role changes theirs (`role`; the daemon refuses a
  * second invite with another role, `share.invited`); anyone else is invited. */
+const HANDLE_RE = /^@[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export function inviteStep(
   view: ShareView,
   account: string,
   role: ShareRole,
 ): { kind: "invite" } | { kind: "already" | "role"; account: string } {
-  const known = view.people.find((person) => person.account === normalAccount(account));
+  const target = normalAccount(account);
+  const known = view.people.find((person) => person.account === target);
   if (!known) return { kind: "invite" };
   return { kind: known.role === role ? "already" : "role", account: known.account };
 }
@@ -264,5 +268,5 @@ export function inviteStep(
 /** Whether `text` reads as an account the daemon takes: an email address or a cmux `@handle`. */
 export function isAccount(text: string): boolean {
   const value = text.trim();
-  return /^@[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(value) || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+  return HANDLE_RE.test(value) || EMAIL_RE.test(value);
 }

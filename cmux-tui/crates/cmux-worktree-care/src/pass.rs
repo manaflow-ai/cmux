@@ -187,7 +187,7 @@ pub fn scan(options: &Options, store: &Store) -> Result<Scan, String> {
     let now = now_ms();
     let finished = Arc::new(inventory::FinishedMemo::load(store.finished_path()));
     let started = std::time::Instant::now();
-    let deadline = started + BUDGET;
+    let deadline = started.checked_add(BUDGET).unwrap_or(started);
     let scanned_repos =
         inventory::scan_repos(&repositories, &finished, &*options.guarded, deadline);
     for ((common, _), scanned) in repositories.into_iter().zip(scanned_repos) {
@@ -235,7 +235,7 @@ pub fn scan(options: &Options, store: &Store) -> Result<Scan, String> {
             let facts = worktree.facts.as_ref().ok();
             let bytes = (options.measure && verdict.action != Action::Keep)
                 .then(|| measure(worktree, verdict.action, facts));
-            report.reclaimable += bytes.unwrap_or(0);
+            report.reclaimable = report.reclaimable.saturating_add(bytes.unwrap_or(0));
             slots.push(repos.len());
             report.items.push(Item {
                 path: worktree.path.clone(),
@@ -302,7 +302,7 @@ pub fn act_on_guarded(
         act(repo, &item.path, &item.verdict, options, scan.pressure, store, preserve)
     };
     let done = outcome(result);
-    scan.report.freed += done.freed;
+    scan.report.freed = scan.report.freed.saturating_add(done.freed);
     if let Some(item) = scan.report.items.get_mut(index) {
         item.outcome = Some(done);
     }
@@ -315,7 +315,7 @@ pub fn finish(scan: Scan, options: &Options, store: &Store) -> Result<Report, St
     let Scan { mut report, finished, now, .. } = scan;
     finished.flush();
     if options.apply && options.only.is_empty() {
-        let keep = options.settings.keep_archive_days * 24 * 60 * 60 * 1000;
+        let keep = options.settings.keep_archive_days.saturating_mul(24 * 60 * 60 * 1000);
         match archive::expire(store, now, keep, &*options.guarded) {
             Ok(ids) => report.expired = ids,
             Err(error) => report.errors.push(format!("archive expiry: {error}")),
@@ -372,7 +372,7 @@ fn measure(
     if action == Action::Park {
         return 0;
     }
-    let deadline = std::time::Instant::now() + MEASURE;
+    let deadline = crate::inventory_fs::deadline_after(MEASURE);
     let parts: Vec<PathBuf> = facts
         .map(|f| f.build_output.iter().map(|p| PathBuf::from(p.trim_end_matches('/'))).collect())
         .unwrap_or_default();

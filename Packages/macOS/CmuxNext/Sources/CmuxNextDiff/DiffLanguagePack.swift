@@ -1,4 +1,5 @@
-public import CmuxNextSettings
+import CmuxNextCompat
+public import CmuxNextPageContract
 public import Foundation
 
 /// The user's diff viewer language pack, read the way the page dev host reads
@@ -71,7 +72,7 @@ public final class DiffLanguageFeed {
     private let directory: URL
     private var current: JSONValue?
     private var listeners: [UUID: @MainActor (JSONValue) -> Void] = [:]
-    private var watchers: [ConfigFileWatcher] = []
+    private var watchers: [FileVnodeWatcher] = []
     private var reload: Task<Void, Never>?
     private var pending = false
 
@@ -111,7 +112,7 @@ public final class DiffLanguageFeed {
         guard Set(urls.map(\.path)) != Set(watchers.map(\.url.path)) else { return }
         for watcher in watchers { watcher.stop() }
         watchers = urls.map { url in
-            ConfigFileWatcher(url: url) { [weak self] in
+            FileVnodeWatcher(url: url) { [weak self] in
                 // task-owner: one hop to the main actor per file event
                 Task { @MainActor in self?.requestReload() }
             }

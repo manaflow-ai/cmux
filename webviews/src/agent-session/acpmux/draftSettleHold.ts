@@ -16,6 +16,7 @@
 // meanwhile (Composer `applyDraftRead`). A draft only acpmux holds still waits, so the prompt never
 // steps back to its placeholder (restore-monotonic-trace.test.tsx).
 import { useEffect, useState, useInsertionEffect, useRef } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 /// The longest the last launch's copy waits on the chat's draft read once its rows are in (firstPaint.ts).
 export const DRAFT_SETTLE_HOLD_MS = 2_000;
@@ -54,9 +55,18 @@ export function useDraftWaitOver(
       return;
     }
     let watch: MutationObserver | undefined;
-    const end = (by: DraftWaitEnd) => {
+    let stopVisibility: (() => void) | undefined;
+    let settled = false;
+    const detachObserver = () => {
       watch?.disconnect();
       watch = undefined;
+    };
+    const end = (by: DraftWaitEnd) => {
+      if (settled) return;
+      settled = true;
+      detachObserver();
+      stopVisibility?.();
+      stopVisibility = undefined;
       window.clearTimeout(timer);
       ended(by);
       setDraftWaitOver(waiting);
@@ -64,15 +74,33 @@ export function useDraftWaitOver(
     const timer = window.setTimeout(() => end("cap"), DRAFT_SETTLE_HOLD_MS);
     const root = promptRoot();
     const Observer = window.MutationObserver;
-    if (root && Observer) {
+    const doc = root?.ownerDocument ?? (typeof document === "undefined" ? undefined : document);
+    const attachObserver = () => {
+      if (settled || watch || !root || !Observer || isPageHidden(doc)) return;
       watch = new Observer(() => {
         if (promptShown()) end("match");
       });
       // Attributes too: a chip that finishes loading, or a strip shown, changes a class or a style.
       watch.observe(root, { childList: true, characterData: true, attributes: true, subtree: true });
+    };
+    attachObserver();
+    if (root && Observer && doc && typeof doc.addEventListener === "function") {
+      stopVisibility = onPageVisibilityChange((hidden) => {
+        if (settled) return;
+        if (hidden) {
+          detachObserver();
+        } else if (promptShown()) {
+          end("match");
+        } else {
+          attachObserver();
+        }
+      }, doc);
     }
     return () => {
-      watch?.disconnect();
+      settled = true;
+      detachObserver();
+      stopVisibility?.();
+      stopVisibility = undefined;
       window.clearTimeout(timer);
     };
   }, [waiting]);

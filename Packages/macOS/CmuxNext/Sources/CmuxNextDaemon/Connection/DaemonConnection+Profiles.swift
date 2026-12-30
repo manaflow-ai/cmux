@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import Foundation
 
 /// Rooms and the rest of personal state (`profiles-v1`, home session only;

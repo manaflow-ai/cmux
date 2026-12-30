@@ -4,7 +4,6 @@ import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxTabsKit
 import Foundation
-import SwiftUI
 
 /// A tab picked in the paged strip's New Tab menu opens at once (Aziz, 2026-12-01: "always warm so
 /// that the user experiences no delay when they open a new tab"). It is a tab of this phone first,

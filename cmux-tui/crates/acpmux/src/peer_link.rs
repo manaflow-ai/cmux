@@ -405,7 +405,7 @@ where
             let cap = wake_probe.map(|probe| probe.saturating_duration_since(now));
             cmux_deadline::progress_timeout(budget, cap, wrote, write).await.ok()
         }
-        None => tokio::time::timeout_at(write_deadline(now, budget, wake_probe), write).await.ok(),
+        None => crate::timeout_at(write_deadline(now, budget, wake_probe), write).await.ok(),
     }
 }
 

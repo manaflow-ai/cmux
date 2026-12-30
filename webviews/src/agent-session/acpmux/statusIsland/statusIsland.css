@@ -126,7 +126,7 @@
 }
 /* The card scrolls; its rows keep their height (a clipped ask line would otherwise shrink to
    nothing under the height cap instead of scrolling). */
-.acpmux-status-island__card > * {
+.acpmux-status-island__card > :where(span, div, button, svg, a, kbd, time, output, img, input, label, p) {
   flex-shrink: 0;
 }
 .acpmux-status-island__head {

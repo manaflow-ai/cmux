@@ -97,12 +97,14 @@ public final class SystemNowPlaying: NowPlayingSource {
     /// The names of the apps that played, by bundle identifier. An app not found is looked up again
     /// next time (it may be installed since).
     private static var appNames: [String: String] = [:]
+    private static let maxCachedAppNames = 128
 
     /// The app that plays as the New Tab player's Open in names it: a browser's media helper
     /// names its browser. Looked up once per app (one Launch Services read).
     static func app(_ bundleIdentifier: String) -> SidebarNowPlaying.App? {
         if appNames[bundleIdentifier] == nil,
            let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) {
+            if appNames.count >= Self.maxCachedAppNames { appNames.removeAll(keepingCapacity: true) }
             appNames[bundleIdentifier] = appName(FileManager.default.displayName(atPath: url.path))
         }
         guard let name = appNames[bundleIdentifier], !name.isEmpty else { return nil }
@@ -188,11 +190,13 @@ public final class SystemNowPlaying: NowPlayingSource {
 
     /// The image drawn into a `side`-pixel square, as PNG. Downsamples oversized artwork through
     /// ImageIO before drawing so large album covers never allocate full-resolution bitmaps.
+    private nonisolated static let artworkRGBSpace = CGColorSpaceCreateDeviceRGB()
+
     nonisolated static func png(_ data: Data, side: Int) -> Data? {
         guard side > 0, let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = decodedArtwork(from: source, targetSide: side),
               let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      space: artworkRGBSpace,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         context.interpolationQuality = .high
         context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))

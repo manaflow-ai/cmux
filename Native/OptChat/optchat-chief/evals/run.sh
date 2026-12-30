@@ -18,7 +18,7 @@ while [ $# -gt 0 ]; do
 done
 mkdir -p "$out"
 status=0
-tests=$(ls tests/eval_*.rs 2>/dev/null | sed -E 's#tests/(.*)\.rs#--test \1#')
+tests=$(sed -nE 's/^name = "(eval_[^"]+)"$/--test \1/p' Cargo.toml)
 if [ -n "$tests" ]; then
   echo "== deterministic cases"
   # shellcheck disable=SC2086

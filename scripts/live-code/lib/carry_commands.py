@@ -8,6 +8,7 @@ the modules LOG lacks get theirs appended to LOG, and STORE is rewritten with LO
 
   carry_commands.py LOG STORE PATTERN     PATTERN: a regex whose group 1 is the module name
 """
+import mmap
 import os
 import re
 import sys
@@ -16,13 +17,39 @@ import sys
 def commands(path, pattern):
     out = {}
     try:
-        with open(path, errors="replace") as f:
-            for line in f:
-                if "-module-name " not in line:
-                    continue
-                m = pattern.search(line)
-                if m and ("/swift-frontend" in line or line.lstrip().startswith("builtin-SwiftDriver ")):
-                    out.setdefault(m.group(1), []).append(line if line.endswith("\n") else line + "\n")
+        with open(path, "rb") as f:
+            size = os.fstat(f.fileno()).st_size
+            if size == 0:
+                return out
+            try:
+                buf = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+                is_mmap = True
+            except (OSError, ValueError):
+                buf = f.read()
+                is_mmap = False
+            try:
+                pos = 0
+                n = len(buf)
+                while True:
+                    hit = buf.find(b"-module-name ", pos)
+                    if hit == -1:
+                        break
+                    ls = buf.rfind(b"\n", 0, hit) + 1
+                    le = buf.find(b"\n", hit)
+                    if le == -1:
+                        le = n
+                    raw = buf[ls:le]
+                    pos = le + 1
+                    if b"/swift-frontend" in raw or b"builtin-SwiftDriver " in raw:
+                        line = raw.decode("utf-8", errors="replace")
+                        m = pattern.search(line)
+                        if m and ("/swift-frontend" in line or line.lstrip().startswith("builtin-SwiftDriver ")):
+                            out.setdefault(m.group(1), []).append(line + "\n")
+                    if pos >= n:
+                        break
+            finally:
+                if is_mmap:
+                    buf.close()
     except OSError:
         pass
     return out

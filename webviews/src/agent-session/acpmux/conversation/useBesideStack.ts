@@ -8,6 +8,8 @@
 // an ancestor's own motion, read it again on the next frame (one read per frame at most).
 import { useLayoutEffect, type RefObject } from "react";
 import { createSharedResizeObserver } from "../../../ui/sharedResizeObserver";
+import { PAGE_HIDDEN_ATTRIBUTE } from "../../../ui/spinnerClock";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { experimentArm } from "../../../experiments/experiment";
 import { experimentSwitchOn, subscribeExperimentSwitches } from "../../../experiments/switches";
 import { dockBand } from "../dockBand.experiment";
@@ -17,6 +19,18 @@ import { DOCK_NOTICE } from "../noticeSlotModel";
 import { bandMask, besideMask, clippedRect, joinMasks, type BandHole } from "./besideStack";
 
 const VARIABLES = ["--acpmux-beside-images", "--acpmux-beside-sizes", "--acpmux-beside-positions"] as const;
+// Ancestor attributes that never move or resize the dock (scrollbar thumb state, accessibility
+// metadata): skip scheduling a rAF mask repaint when only these mutate on `<html>` or ancestors.
+const NON_LAYOUT_ANCESTOR_ATTRS = new Set([
+  "data-cmux-scrolling",
+  "data-cmux-scroller-near",
+  "data-cmux-scroller-fade",
+  "aria-busy",
+  "aria-live",
+  "aria-label",
+  "aria-describedby",
+  "title",
+]);
 const SURFACE = ".acpmux-running-tray, .acpmux-composer-box, .acpmux-asks-stack > *";
 const ASKS = ":scope > .acpmux-asks-stack";
 /// Settings > Advanced > Experiments > See-Through Dock (`experiments.seeThroughDock`, off by default):
@@ -97,10 +111,35 @@ export function useBesideStack(
       cachedAsks = dock.querySelector<HTMLElement>(ASKS);
       return cachedAsks;
     };
+    const doc = dock.ownerDocument;
     let lastSeeThrough: boolean | undefined;
+    let lastMaskRequired: boolean | undefined;
+    let sawVisibleBox = false;
+    let dirtyWhileHidden = false;
+    let frame = 0;
     const writtenVars: (string | undefined)[] = [undefined, undefined, undefined];
-    const paint = () => {
+    type PaintPlan = {
+      seeThrough: boolean;
+      maskRequired: boolean;
+      values: [string | undefined, string | undefined, string | undefined];
+    };
+    const planPaint = (fromObserver = false): PaintPlan | undefined => {
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      if (isPageHidden(doc)) {
+        dirtyWhileHidden = true;
+        return undefined;
+      }
       const box = view.getBoundingClientRect();
+      // Ignore hidden-tab 0x0 collapse once a visible scroller box was measured so mask vars do not clear.
+      if (fromObserver && box.width <= 0 && box.height <= 0 && sawVisibleBox) {
+        dirtyWhileHidden = true;
+        return undefined;
+      }
+      if (box.width > 0 && box.height > 0) sawVisibleBox = true;
+      dirtyWhileHidden = false;
       const stack = dock.getBoundingClientRect();
       // A stack in the flow under the view (or with no box) reaches over no row.
       const over = stack.height > 0 && stack.top < box.bottom;
@@ -208,15 +247,27 @@ export function useBesideStack(
         joinMasks(besideMask(placed, box.width, frosts ? { arm, height: box.height } : undefined), band),
         noticeMask,
       );
+      return {
+        seeThrough,
+        maskRequired: seeThrough || frosts,
+        values: [mask?.images, mask?.sizes, mask?.positions],
+      };
+    };
+    const applyPaint = (plan: PaintPlan) => {
+      if (!view.isConnected || !dock.isConnected) return;
       // Apply DOM attribute & CSS variable writes after all layout reads (zero write-then-read thrash).
       // bottomStack.css passes the pointer through the asks stack's room only while its rows show.
-      if (seeThrough !== lastSeeThrough) {
-        lastSeeThrough = seeThrough;
-        dock.toggleAttribute("data-see-through", seeThrough);
+      if (plan.seeThrough !== lastSeeThrough) {
+        lastSeeThrough = plan.seeThrough;
+        dock.toggleAttribute("data-see-through", plan.seeThrough);
       }
-      const values = [mask?.images, mask?.sizes, mask?.positions];
+      if (plan.maskRequired !== lastMaskRequired) {
+        lastMaskRequired = plan.maskRequired;
+        view.toggleAttribute("data-mask-required", plan.maskRequired);
+        dock.toggleAttribute("data-mask-required", plan.maskRequired);
+      }
       for (let at = 0; at < VARIABLES.length; at += 1) {
-        const value = values[at];
+        const value = plan.values[at];
         if (value === writtenVars[at]) continue;
         writtenVars[at] = value;
         const name = VARIABLES[at]!;
@@ -224,18 +275,30 @@ export function useBesideStack(
         else view.style.removeProperty(name);
       }
     };
-    let frame = 0;
+    const paint = () => {
+      const plan = planPaint(false);
+      if (plan) applyPaint(plan);
+    };
     const nextFrame = () => {
+      if (isPageHidden(doc)) {
+        dirtyWhileHidden = true;
+        return;
+      }
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
         paint();
       });
     };
-    const sizes = createSharedResizeObserver(paint);
+    const sizes = createSharedResizeObserver(() => {
+      const plan = planPaint(true);
+      if (!plan) return;
+      return () => applyPaint(plan);
+    });
     const observedParts = new Set<Element>();
     // A new surface (a tray that opens) is sized from its first frame; a ghost tray removed frees
-    // the room it held.
+    // the room it held. Paint synchronously when visible so the floating mask stays lock-step with
+    // dock DOM changes (zero 1-frame mask lag), while still short-circuiting when hidden.
     const children = new MutationObserver(() => {
       observeParts();
       paint();
@@ -271,18 +334,36 @@ export function useBesideStack(
         }
       }
     };
-    // Consolidated attribute observer for both dock `data-card` changes (immediate paint) and
-    // ancestor attribute shifts (rAF-coalesced nextFrame), replacing two separate MutationObservers.
+    // Consolidated attribute observer: dock `data-card` changes paint synchronously when visible
+    // (keeping the mask lock-step with the card), while ancestor attribute shifts skip non-layout
+    // scrollbar/aria attrs and coalesce onto the next animation frame.
     const attrObserver = new MutationObserver((records) => {
+      let shouldRepaint = false;
       for (let i = 0; i < records.length; i += 1) {
-        const target = records[i]!.target;
+        const record = records[i]!;
+        const target = record.target;
         if (target === dock || dock.contains(target)) {
           paint();
           return;
         }
+        const attr = record.attributeName;
+        if (attr === PAGE_HIDDEN_ATTRIBUTE) {
+          if (!isPageHidden(doc) && dirtyWhileHidden) {
+            shouldRepaint = true;
+            break;
+          }
+          continue;
+        }
+        if (attr && NON_LAYOUT_ANCESTOR_ATTRS.has(attr)) continue;
+        shouldRepaint = true;
+        break;
       }
-      nextFrame();
+      if (shouldRepaint) nextFrame();
     });
+    const onVisibilityChange = () => {
+      if (!isPageHidden(doc) && dirtyWhileHidden) nextFrame();
+    };
+    doc.addEventListener("visibilitychange", onVisibilityChange);
     sizes.observe(dock);
     sizes.observe(view);
     observeParts();
@@ -323,6 +404,9 @@ export function useBesideStack(
       dock.removeEventListener("scroll", onDockScroll, true);
       unsubscribeSwitches();
       dock.removeAttribute("data-see-through");
+      dock.removeAttribute("data-mask-required");
+      view.removeAttribute("data-mask-required");
+      doc.removeEventListener("visibilitychange", onVisibilityChange);
       document.removeEventListener("animationend", ancestorSettled);
       document.removeEventListener("transitionend", ancestorSettled);
       for (const name of VARIABLES) view.style.removeProperty(name);

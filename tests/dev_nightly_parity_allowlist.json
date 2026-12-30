@@ -109,6 +109,6 @@
   "debug_sites": {
     "reason": "Code compiled only into Debug (DEV warm-slot and build-ahead builds) or only into Release (the DEV tip and NIGHTLY) is code one channel never runs. A new site carries `dev-nightly: <reason>` on its gate line; the baseline is the count of unmarked sites from before the marker and only goes down. Test sources are not counted. scripts/cmux-next/dev_nightly_sites.py.",
     "swift": {"roots": ["Packages/macOS", "Packages/Shared"], "pattern": "^\\s*#(if|elseif)\\b.*\\bDEBUG\\b", "baseline": 885},
-    "rust": {"roots": ["cmux-tui"], "pattern": "cfg!?\\(\\s*(not\\(\\s*)?debug_assertions", "baseline": 300}
+    "rust": {"roots": ["cmux-tui"], "pattern": "cfg!?\\(\\s*(not\\(\\s*)?debug_assertions", "baseline": 298}
   }
 }

@@ -119,6 +119,23 @@ pub(crate) fn with_doc<T>(
     connection: &Connection,
     read: impl FnOnce(&Doc) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
+    let mut read = Some(read);
+    let mut out = None;
+    with_doc_dyn(connection, &mut |doc| {
+        let Some(read) = read.take() else {
+            anyhow::bail!("sidebar_doc_store with_doc ran twice");
+        };
+        out = Some(read(doc)?);
+        Ok(())
+    })?;
+    out.ok_or_else(|| anyhow::anyhow!("sidebar_doc_store with_doc did not run"))
+}
+
+#[inline(never)]
+fn with_doc_dyn(
+    connection: &Connection,
+    read: &mut dyn FnMut(&Doc) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
     let key = cache_key(connection)?;
     {
         let slot = lock();
@@ -195,6 +212,23 @@ pub(crate) fn with_doc_mut<T>(
     connection: &Connection,
     work: impl FnOnce(&mut Doc) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
+    let mut work = Some(work);
+    let mut out = None;
+    with_doc_mut_dyn(connection, &mut |doc| {
+        let Some(work) = work.take() else {
+            anyhow::bail!("sidebar_doc_store with_doc_mut ran twice");
+        };
+        out = Some(work(doc)?);
+        Ok(())
+    })?;
+    out.ok_or_else(|| anyhow::anyhow!("sidebar_doc_store with_doc_mut did not run"))
+}
+
+#[inline(never)]
+fn with_doc_mut_dyn(
+    connection: &Connection,
+    work: &mut dyn FnMut(&mut Doc) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
     let key = cache_key(connection)?;
     let (nested, cached) = {
         let mut slot = lock();

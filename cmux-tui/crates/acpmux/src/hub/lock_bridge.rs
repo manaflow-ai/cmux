@@ -283,7 +283,7 @@ impl Hub {
                         "lockedForS": locked_for.as_secs(),
                     });
                     // A status change ends the wait early, so a turn that ends releases at once.
-                    let _ = tokio::time::timeout(next_wait(inputs), BRIDGE.wake.notified()).await;
+                    let _ = crate::timeout(next_wait(inputs), BRIDGE.wake.notified()).await;
                 }
                 if hold.take().is_some() {
                     tracing::info!("lock bridge: released (no session runs or waits)");

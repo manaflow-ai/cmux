@@ -1,5 +1,5 @@
 public import CmuxNextHistory
-public import CmuxNextSettings
+public import CmuxNextPageContract
 import Foundation
 
 /// The app's History owner as the History page reaches it: the calls the native page made
@@ -19,7 +19,7 @@ public protocol HistoryPageEditing: AnyObject {
 
 extension HistoryPageEditing {
     /// The read of `cmux.history.entries.list {kinds?, text?, range?, limit?, actor?}`. Closed when no owner answered.
-    func list(_ params: CmuxNextSettings.JSONValue) async throws -> HistoryRead {
+    func list(_ params: CmuxNextPageContract.JSONValue) async throws -> HistoryRead {
         var query = HistoryQuery(text: params["text"]?.stringValue ?? "", kinds: try Self.kinds(params),
                                  limit: max(1, min(params["limit"]?.intValue ?? 1_000, 5_000)))
         if let range = params["range"]?.stringValue {
@@ -37,7 +37,7 @@ extension HistoryPageEditing {
     }
 
     /// The page op's params, read the way the daemon reads them; anything else is refused.
-    func apply(_ op: String, _ params: CmuxNextSettings.JSONValue) async throws {
+    func apply(_ op: String, _ params: CmuxNextPageContract.JSONValue) async throws {
         switch op {
         case "cmux.history.entries.remove":
             let ids = params["ids"]?.arrayValue?.compactMap(\.stringValue) ?? []
@@ -54,7 +54,7 @@ extension HistoryPageEditing {
         }
     }
 
-    private static func kinds(_ params: CmuxNextSettings.JSONValue) throws -> Set<HistoryEntry.Kind> {
+    private static func kinds(_ params: CmuxNextPageContract.JSONValue) throws -> Set<HistoryEntry.Kind> {
         let names = params["kinds"]?.arrayValue?.compactMap(\.stringValue) ?? []
         let kinds = Set(names.compactMap(HistoryEntry.Kind.init(rawValue:)))
         guard kinds.count == names.count else { throw PageError.invalidParams("kinds names an unknown kind") }
@@ -64,8 +64,8 @@ extension HistoryPageEditing {
 
 extension HistoryEntry {
     /// The page's row: the daemon's `history.entries.list` shape (snake_case, `at_ms`).
-    var pageJSON: CmuxNextSettings.JSONValue {
-        var row: [String: CmuxNextSettings.JSONValue] = [
+    var pageJSON: CmuxNextPageContract.JSONValue {
+        var row: [String: CmuxNextPageContract.JSONValue] = [
             "id": .string(id), "kind": .string(kind.rawValue), "at_ms": .number((time.timeIntervalSince1970 * 1_000).rounded()),
             "title": .string(title), "available": .bool(isAvailable),
         ]

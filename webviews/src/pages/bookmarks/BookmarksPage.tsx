@@ -23,6 +23,7 @@ import { ConnectionChip } from "../../ui/ConnectionChip";
 import { useConnectionQuiet } from "../../ui/lasting";
 import { Tree, useTreeLineCache } from "../../ui/Tree";
 import { VirtualList } from "../../ui/VirtualList";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { PageMenu, type PageMenuItem } from "../shared/PageMenu";
 import type { Strings } from "../shared/i18n";
 import { BookmarkEditor } from "./BookmarkEditor";
@@ -63,6 +64,7 @@ const focusOnMount = (node: HTMLInputElement | null) => node?.focus();
 
 /** A plain key: no Cmd, Ctrl or Option (those belong to the app's key dispatcher). */
 function plain(event: KeyboardEvent): boolean {
+  if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return false;
   return !event.metaKey && !event.ctrlKey && !event.altKey;
 }
 
@@ -94,11 +96,17 @@ export function BookmarksPage({
   const searching = snap.results !== null;
   const rows = snap.rows;
   // Built once per list, so a focus or selection change looks a row up instead of scanning the rows.
-  const indexOf = useMemo(() => new Map(rows.map((row, index) => [row.id, index])), [rows]);
+  const indexOf = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let i = 0; i < rows.length; i += 1) map.set(rows[i]!.id, i);
+    return map;
+  }, [rows]);
   const selected = useMemo(() => new Set(snap.selection), [snap.selection]);
   const focusIndex = snap.focus === undefined ? -1 : (indexOf.get(snap.focus) ?? -1);
 
   const openMenu = (event: MouseEvent, items: PageMenuItem[]) => {
+    const doc = event.currentTarget instanceof HTMLElement ? event.currentTarget.ownerDocument : document;
+    if (isPageHidden(doc)) return;
     event.preventDefault();
     event.stopPropagation();
     setMenu({
@@ -187,14 +195,16 @@ export function BookmarksPage({
     row?.focus();
   }, [snap.focus]);
 
-  const listKeys = (event: KeyboardEvent) => {
+  const listKeys = (event: KeyboardEvent, allowShiftRange = true) => {
     if (!plain(event)) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (event.shiftKey && !allowShiftRange) return;
       const next = moveSelection(rows, snap.focus, event.key === "ArrowDown" ? 1 : -1);
       const fromRow = event.target instanceof Element && event.target.closest(".bm-row") !== null;
       focusFollows.current = fromRow && next !== undefined && next !== snap.focus;
       store.select(next, event.shiftKey ? "range" : "single");
     } else if (event.key === "Enter") {
+      if (event.shiftKey) return;
       const node = focusIndex >= 0 ? rows[focusIndex] : undefined;
       if (!node) return;
       store.activate(node);
@@ -204,21 +214,26 @@ export function BookmarksPage({
 
   // Delete and Backspace remove the selection only from the list itself: in the field they edit text.
   const listOnlyKeys = (event: KeyboardEvent) => {
-    if (plain(event) && (event.key === "Delete" || event.key === "Backspace") && snap.selection.length > 0) {
+    if (
+      plain(event) &&
+      !event.shiftKey &&
+      (event.key === "Delete" || event.key === "Backspace") &&
+      snap.selection.length > 0
+    ) {
       event.preventDefault();
       void store.deleteSelection();
       return;
     }
-    listKeys(event);
+    listKeys(event, true);
   };
 
   const searchKeys = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (plain(event) && event.key === "Escape" && snap.text) {
+    if (plain(event) && !event.shiftKey && event.key === "Escape" && snap.text) {
       store.setText("");
       event.preventDefault();
       return;
     }
-    listKeys(event);
+    listKeys(event, false);
   };
 
   // Drag: a row of the selection carries the whole selection; any other row carries itself.
@@ -448,6 +463,7 @@ export function BookmarksPage({
           aria-label={t("page.more")}
           title={t("page.more")}
           onClick={(event) => {
+            if (isPageHidden(event.currentTarget.ownerDocument)) return;
             const rect = event.currentTarget.getBoundingClientRect();
             setMenu({
               session: ++menuSession.current,

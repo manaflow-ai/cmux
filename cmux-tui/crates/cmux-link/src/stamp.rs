@@ -141,11 +141,11 @@ pub fn encode(peer: &LinkPeer, check: Option<StampCheck>) -> Result<String, Stam
         Some(_) => return Err(StampError::Malformed),
     };
     // `peer.is_valid()` guarantees `[A-Za-z0-9_.-:]` only, so no JSON escaping is ever needed.
-    let cap = 64
-        + peer.install.len()
-        + peer.user.len()
-        + peer.team.len()
-        + if check_str.is_some() { 96 } else { 0 };
+    let cap = 64usize
+        .saturating_add(peer.install.len())
+        .saturating_add(peer.user.len())
+        .saturating_add(peer.team.len())
+        .saturating_add(if check_str.is_some() { 96 } else { 0 });
     let mut out = String::with_capacity(cap);
     out.push_str("{\"link_peer\":{\"install\":\"");
     out.push_str(&peer.install);

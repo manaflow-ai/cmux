@@ -180,7 +180,17 @@ export function GroupEditorCard({
   // every mouse-down forgets the control the last one pressed.
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey
+      )
+        return;
       event.preventDefault();
       onClose();
     };
@@ -215,7 +225,16 @@ export function GroupEditorCard({
           onInput={(event) => onDraft(event.currentTarget.value)}
           onKeyDown={(event) => {
             // Return commits the name and closes (the host commits the last draft).
-            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+            if (
+              event.key !== "Enter" ||
+              event.nativeEvent.isComposing ||
+              event.keyCode === 229 ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.altKey ||
+              event.shiftKey
+            )
+              return;
             event.preventDefault();
             onClose();
           }}

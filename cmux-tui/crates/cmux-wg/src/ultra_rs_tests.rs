@@ -74,3 +74,39 @@ fn out_of_range_or_mismatched_inputs_rebuild_nothing() {
     let long = vec![0u8; 61];
     assert!(decode(&[shard], &[(1, &long)], &[0]).is_none(), "a member longer than the parity");
 }
+
+#[test]
+fn simd_mul_add_and_xor_into_match_reference_for_all_lengths_and_scalars() {
+    for len in [0usize, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 134] {
+        let src: Vec<u8> = (0..len).map(|i| ((i * 73 + 19) & 0xFF) as u8).collect();
+        let init: Vec<u8> = (0..len).map(|i| ((i * 41 + 7) & 0xFF) as u8).collect();
+
+        let mut xored = init.clone();
+        xor_into(&mut xored, &src);
+        let expected_xor: Vec<u8> = init.iter().zip(&src).map(|(a, b)| a ^ b).collect();
+        assert_eq!(xored, expected_xor, "xor_into len={len}");
+
+        for c in [0u8, 1, 2, 3, 17, 128, 255] {
+            let mut got = init.clone();
+            mul_add(&mut got, c, &src);
+            let expected: Vec<u8> =
+                init.iter().zip(&src).map(|(a, b)| a ^ mul_slow(c, *b)).collect();
+            assert_eq!(got, expected, "mul_add len={len} c={c}");
+        }
+    }
+}
+
+#[test]
+fn encode_into_matches_encode() -> Result<(), String> {
+    let sent = members(&[19, 128, 33, 517]);
+    let longest = sent.iter().map(Vec::len).max().unwrap_or(0);
+    for j in 0..4 {
+        let (code_a, body_a) = encode(j, &sent).ok_or_else(|| "encode failed".to_owned())?;
+        let mut body_b = vec![0u8; longest];
+        let code_b =
+            encode_into(j, &sent, &mut body_b).ok_or_else(|| "encode_into failed".to_owned())?;
+        assert_eq!(code_b, code_a);
+        assert_eq!(body_b, body_a);
+    }
+    Ok(())
+}

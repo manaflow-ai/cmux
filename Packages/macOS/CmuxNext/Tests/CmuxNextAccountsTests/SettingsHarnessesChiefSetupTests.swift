@@ -1,6 +1,6 @@
 @testable import CmuxNextAccounts
 import CmuxNextHomeModel
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 import Testing
 

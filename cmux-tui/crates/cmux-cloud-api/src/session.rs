@@ -70,20 +70,25 @@ pub struct ExecAnswer {
 /// null `statusCode` means the guest killed the command at its deadline: 124, as `timeout` says.
 pub fn exec_answer(body: Option<Value>) -> Result<ExecAnswer, String> {
     let unreadable = || "the machine's answer is not readable".to_owned();
-    let body = body.filter(Value::is_object).ok_or_else(unreadable)?;
-    let text = |key: &str| match body.get(key) {
-        None | Some(Value::Null) => Ok(String::new()),
-        Some(Value::String(text)) => Ok(text.clone()),
-        Some(_) => Err(unreadable()),
+    let mut map = match body {
+        Some(Value::Object(map)) => map,
+        _ => return Err(unreadable()),
     };
-    let exit_code = match body.get("statusCode") {
+    let exit_code = match map.get("statusCode") {
         None | Some(Value::Null) => 124,
         Some(code) => code
             .as_i64()
             .and_then(|c| i32::try_from(c).ok())
             .ok_or("the machine's answer has no readable exit status")?,
     };
-    Ok(ExecAnswer { exit_code, stdout: text("stdout")?, stderr: text("stderr")? })
+    let mut take_text = |key: &str| match map.remove(key) {
+        None | Some(Value::Null) => Ok(String::new()),
+        Some(Value::String(text)) => Ok(text),
+        Some(_) => Err(unreadable()),
+    };
+    let stdout = take_text("stdout")?;
+    let stderr = take_text("stderr")?;
+    Ok(ExecAnswer { exit_code, stdout, stderr })
 }
 
 /// Why a mint gave no session: the HTTP status (0: no answer, or an answer that is not a
@@ -296,11 +301,32 @@ pub fn known_code(code: Option<&str>) -> &'static str {
 
 /// `text` with every occurrence of the token and the credential replaced.
 pub fn redact(text: &str, token: &str, credential: &str) -> String {
-    let mut text = text.to_owned();
+    let mut out = std::borrow::Cow::Borrowed(text);
     for secret in [token, credential] {
-        if !secret.is_empty() {
-            text = text.replace(secret, "[redacted]");
+        if !secret.is_empty() && out.contains(secret) {
+            out = std::borrow::Cow::Owned(out.replace(secret, "[redacted]"));
         }
     }
-    text
+    out.into_owned()
+}
+
+#[cfg(test)]
+mod fast_path_tests {
+    use super::*;
+
+    #[test]
+    fn redact_and_exec_answer_fast_paths_match_semantics() {
+        assert_eq!(redact("clean text", "tok", "cred"), "clean text");
+        assert_eq!(redact("a tok b cred c", "tok", "cred"), "a [redacted] b [redacted] c");
+        assert_eq!(redact("a tok b", "tok", "act"), "a [red[redacted]ed] b");
+        let ans = exec_answer(Some(json!({
+            "statusCode": 7,
+            "stdout": "hello stdout",
+            "stderr": null,
+        })))
+        .expect("exec_answer");
+        assert_eq!(ans.exit_code, 7);
+        assert_eq!(ans.stdout, "hello stdout");
+        assert_eq!(ans.stderr, "");
+    }
 }

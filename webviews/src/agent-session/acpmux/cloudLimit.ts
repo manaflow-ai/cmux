@@ -103,8 +103,21 @@ const UNIT_OF_KIND: Record<CloudLimitKind, CloudLimitUnit> = {
 /// The NEXT plans, smallest first: an upgrade is only ever to a plan above the one the refusal names.
 const LADDER: readonly CloudPlanId[] = ["next_plus", "next_pro", "next_max"];
 
+const EMPTY_RECORD: Record<string, unknown> = {};
+const USD_OPTS: Intl.NumberFormatOptions = { style: "currency", currency: "USD" };
+const MINUTE_UNIT_OPTS: Intl.NumberFormatOptions = {
+  style: "unit",
+  unit: "minute",
+  unitDisplay: "short",
+  maximumFractionDigits: 0,
+};
+const WHOLE_NUMBER_OPTS: Intl.NumberFormatOptions = { maximumFractionDigits: 0 };
+const PERCENT_OPTS: Intl.NumberFormatOptions = { style: "percent", maximumFractionDigits: 0 };
+const RESET_DATE_OPTS: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
+const MULTIPLE_OPTS: Intl.NumberFormatOptions = { maximumFractionDigits: 1 };
+
 const record = (value: unknown): Record<string, unknown> =>
-  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : EMPTY_RECORD;
 /// A finite amount that is not negative; anything else is not said.
 const amount = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
@@ -123,7 +136,10 @@ function creditsOf(value: unknown): CloudLimitCredits | undefined {
   if (c.kind !== undefined && !kind) return undefined;
   const balance = amount(c.balance);
   // Only the server's own `true` offers a purchase: a missing or odd value means credits cannot be bought here.
-  return { ...(kind ? { kind } : {}), canBuy: c.can_buy === true, ...(balance !== undefined ? { balance } : {}) };
+  const out: CloudLimitCredits = { canBuy: c.can_buy === true };
+  if (kind) out.kind = kind;
+  if (balance !== undefined) out.balance = balance;
+  return out;
 }
 
 /// The limit a refusal names, or none when the code is not a limit. `plan`: the account's plan as the page knows it,
@@ -151,28 +167,26 @@ export function cloudLimit(code: string, details?: unknown, plan?: string | null
   const credits = kind === "inference_retained" ? undefined : creditsOf(said.credits);
   const windowHours = amount(said.window_hours) ?? amount(d.window_hours);
   const multiple = amount(said.retained_multiplier);
-  return {
-    kind,
-    unit,
-    ...(planSaid ? { plan: planSaid } : {}),
-    ...(used !== undefined ? { used } : {}),
-    // A limit of nothing is not a limit to draw a bar for.
-    ...(limit !== undefined && limit > 0 ? { limit } : {}),
-    ...(resetsAt ? { resetsAt } : {}),
-    ...(upgradeTo && upgradeTo !== planSaid ? { upgradeTo } : {}),
-    ...(credits ? { credits } : {}),
-    ...(windowHours ? { windowHours } : {}),
-    ...(said.scope === "person" || said.scope === "team" || said.scope === "team_wallet" ? { scope: said.scope } : {}),
-    ...(kind === "inference_retained" && said.switch_to === "zdr" ? { switchTo: "zdr" as const } : {}),
-    ...(kind === "inference_zdr" && said.switch_to === "retained" ? { switchTo: "retained" as const } : {}),
+  const out: CloudLimit = { kind, unit };
+  if (planSaid) out.plan = planSaid;
+  if (used !== undefined) out.used = used;
+  // A limit of nothing is not a limit to draw a bar for.
+  if (limit !== undefined && limit > 0) out.limit = limit;
+  if (resetsAt) out.resetsAt = resetsAt;
+  if (upgradeTo && upgradeTo !== planSaid) out.upgradeTo = upgradeTo;
+  if (credits) out.credits = credits;
+  if (windowHours) out.windowHours = windowHours;
+  if (said.scope === "person" || said.scope === "team" || said.scope === "team_wallet") out.scope = said.scope;
+  if (kind === "inference_retained" && said.switch_to === "zdr") out.switchTo = "zdr";
+  else if (kind === "inference_zdr" && said.switch_to === "retained") {
+    out.switchTo = "retained";
     // "5x more" is the server's number or it is not said.
-    ...(kind === "inference_zdr" && said.switch_to === "retained" && multiple && multiple > 1
-      ? { retainedMultiplier: multiple }
-      : {}),
-    ...(said.upgrade_to === CLOUD_TEAM_PLAN && kind !== "spend_cap"
-      ? { teamPlan: said.plan === CLOUD_TEAM_PLAN ? ("seat" as const) : ("move" as const) }
-      : {}),
-  };
+    if (multiple && multiple > 1) out.retainedMultiplier = multiple;
+  }
+  if (said.upgrade_to === CLOUD_TEAM_PLAN && kind !== "spend_cap") {
+    out.teamPlan = said.plan === CLOUD_TEAM_PLAN ? "seat" : "move";
+  }
+  return out;
 }
 
 /// A model quota says which stretch of time is used, in plain words: "for now" (a window of hours), "this week",
@@ -210,12 +224,9 @@ const HEADLINE: Record<CloudLimitKind, StringKey> = {
 };
 
 function shown(unit: CloudLimitUnit, value: number, language?: string): string {
-  if (unit === "usd") return intl.NumberFormat(language, { style: "currency", currency: "USD" }).format(value);
-  if (unit === "minutes")
-    return intl
-      .NumberFormat(language, { style: "unit", unit: "minute", unitDisplay: "short", maximumFractionDigits: 0 })
-      .format(value);
-  return intl.NumberFormat(language, { maximumFractionDigits: 0 }).format(value);
+  if (unit === "usd") return intl.NumberFormat(language, USD_OPTS).format(value);
+  if (unit === "minutes") return intl.NumberFormat(language, MINUTE_UNIT_OPTS).format(value);
+  return intl.NumberFormat(language, WHOLE_NUMBER_OPTS).format(value);
 }
 
 /// The card's words: what was hit, then how much is used and when it resets where the server said.
@@ -241,7 +252,7 @@ export function cloudLimitWords(
       ? undefined
       : model
         ? t("cloudLimit.usedPercent", {
-            percent: intl.NumberFormat(language, { style: "percent", maximumFractionDigits: 0 }).format(fraction),
+            percent: intl.NumberFormat(language, PERCENT_OPTS).format(fraction),
           })
         : t("cloudLimit.used", {
             used: shown(unit, limit.used!, language),
@@ -249,7 +260,7 @@ export function cloudLimitWords(
           });
   const resets = limit.resetsAt
     ? t("cloudLimit.resets", {
-        when: intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" }).format(limit.resetsAt),
+        when: intl.DateTimeFormat(language, RESET_DATE_OPTS).format(limit.resetsAt),
       })
     : undefined;
   // Which of the plan's windows it is: a rolling one in hours (5, or 168 said as the week); none said is the month.
@@ -258,7 +269,7 @@ export function cloudLimitWords(
     : limit.windowHours === 168
       ? t("cloudLimit.windowWeek")
       : t("cloudLimit.windowHours", {
-          hours: intl.NumberFormat(language, { maximumFractionDigits: 0 }).format(limit.windowHours),
+          hours: intl.NumberFormat(language, WHOLE_NUMBER_OPTS).format(limit.windowHours),
         });
   // Whose it is, when it is not the person's own: someone else's use counts too.
   const scope =
@@ -272,32 +283,35 @@ export function cloudLimitWords(
   const credits =
     limit.credits?.balance !== undefined && limit.credits.balance > 0
       ? t("cloudLimit.creditsLeft", {
-          credits: intl.NumberFormat(language, { maximumFractionDigits: 0 }).format(limit.credits.balance),
+          credits: intl.NumberFormat(language, WHOLE_NUMBER_OPTS).format(limit.credits.balance),
         })
       : undefined;
-  return {
+  const out: {
+    headline: string;
+    used?: string;
+    resets?: string;
+    window?: string;
+    scope?: string;
+    credits?: string;
+    hint?: string;
+  } = {
     headline: t(limit.kind === "inference_zdr" ? inferenceHeadline(limit) : HEADLINE[limit.kind]),
-    ...(used ? { used } : {}),
-    ...(resets ? { resets } : {}),
-    ...(window ? { window } : {}),
-    ...(scope ? { scope } : {}),
-    ...(credits ? { credits } : {}),
-    // The ways to pay past it, in one sentence; none said when neither is there.
-    ...(limit.upgradeTo && limit.credits
-      ? { hint: t("cloudLimit.payHint") }
-      : limit.upgradeTo
-        ? { hint: t("cloudLimit.payHintUpgrade") }
-        : limit.credits
-          ? { hint: t("cloudLimit.payHintCredits") }
-          : {}),
   };
+  if (used) out.used = used;
+  if (resets) out.resets = resets;
+  if (window) out.window = window;
+  if (scope) out.scope = scope;
+  if (credits) out.credits = credits;
+  // The ways to pay past it, in one sentence; none said when neither is there.
+  if (limit.upgradeTo && limit.credits) out.hint = t("cloudLimit.payHint");
+  else if (limit.upgradeTo) out.hint = t("cloudLimit.payHintUpgrade");
+  else if (limit.credits) out.hint = t("cloudLimit.payHintCredits");
+  return out;
 }
 
 /// "5x": the multiple as the switch button says it.
 export const cloudLimitMultiple = (limit: CloudLimit, language?: string): string | undefined =>
-  limit.retainedMultiplier
-    ? intl.NumberFormat(language, { maximumFractionDigits: 1 }).format(limit.retainedMultiplier)
-    : undefined;
+  limit.retainedMultiplier ? intl.NumberFormat(language, MULTIPLE_OPTS).format(limit.retainedMultiplier) : undefined;
 
 /// The fraction of the limit used, for a bar; none without both numbers.
 export function cloudLimitFraction(limit: CloudLimit): number | undefined {

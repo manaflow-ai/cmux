@@ -90,6 +90,7 @@
 //!
 //! A machine without the agent's socket (every machine that is not a Cloud machine) sends nothing.
 
+use crate::hub::list_guard::{ActivityEvent, ToolPhaseStatus};
 use crate::hub::{Hub, SessionAtWork};
 use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
@@ -195,6 +196,7 @@ impl Tracker {
 
     /// Whether the record `dir`/`kind` is an agent action: a turn's start or end, a permission
     /// request, a tool call starting or changing.
+    #[cfg(test)]
     pub(super) fn is_action(dir: &str, kind: &str) -> bool {
         match dir {
             "mux" => matches!(kind, "turn_started" | "turn_result" | "permission_request"),
@@ -203,33 +205,68 @@ impl Tracker {
         }
     }
 
-    /// An ACP record `kind` of session `sid` (`tool_call` or `tool_call_update`, `msg` its raw
-    /// JSON-RPC message): opens or closes a tool call. True when the session's phase may have
-    /// changed (its first call opened or its last closed).
-    pub(super) fn tool_event(&mut self, sid: &str, kind: &str, msg: &Value) -> bool {
-        if !matches!(kind, "tool_call" | "tool_call_update") {
-            return false;
-        }
-        let update = msg.pointer("/params/update").unwrap_or(msg);
-        let Some(id) = update.get("toolCallId").and_then(Value::as_str) else { return false };
-        let status = update.get("status").and_then(Value::as_str);
+    /// Applies one parsed tool-call phase transition for `sid`. True when the session's phase may
+    /// have changed (its first call opened or its last closed).
+    fn apply_tool_phase(
+        &mut self,
+        sid: &str,
+        is_call: bool,
+        id: &str,
+        status: Option<ToolPhaseStatus>,
+    ) -> bool {
         let before = (self.open_tools.contains_key(sid), self.starting.contains_key(sid));
         match status {
             // Named, its input still streaming (an update keeps whatever state it had).
-            None | Some("pending") if kind == "tool_call" => {
+            None | Some(ToolPhaseStatus::Pending) if is_call => {
                 insert(&mut self.starting, sid, id);
             }
-            Some("in_progress") => {
+            Some(ToolPhaseStatus::InProgress) => {
                 remove(&mut self.starting, sid, id);
                 insert(&mut self.open_tools, sid, id);
             }
-            Some("completed" | "failed") => {
+            Some(ToolPhaseStatus::Completed | ToolPhaseStatus::Failed) => {
                 remove(&mut self.starting, sid, id);
                 remove(&mut self.open_tools, sid, id);
             }
             _ => return false,
         }
         before != (self.open_tools.contains_key(sid), self.starting.contains_key(sid))
+    }
+
+    /// Applies one compact [`ActivityEvent`] from [`Hub::subscribe_activity`]. Returns `true` when
+    /// a record may change what is at work and `activity_loop` should re-observe sessions immediately.
+    pub(super) fn apply_activity_event(&mut self, ev: &ActivityEvent) -> bool {
+        match ev {
+            ActivityEvent::LocalMux { session_id, at, action, turn_ended } => {
+                if *action {
+                    self.acted(*at);
+                }
+                if *turn_ended {
+                    self.turn_ended(session_id);
+                }
+                true
+            }
+            ActivityEvent::ToolPhase { session_id, at, is_call, tool_call_id, status } => {
+                self.acted(*at);
+                tool_call_id
+                    .as_deref()
+                    .is_some_and(|id| self.apply_tool_phase(session_id, *is_call, id, *status))
+            }
+        }
+    }
+
+    /// An ACP record `kind` of session `sid` (`tool_call` or `tool_call_update`, `msg` its raw
+    /// JSON-RPC message): opens or closes a tool call. True when the session's phase may have
+    /// changed (its first call opened or its last closed).
+    #[cfg(test)]
+    pub(super) fn tool_event(&mut self, sid: &str, kind: &str, msg: &Value) -> bool {
+        if !matches!(kind, "tool_call" | "tool_call_update") {
+            return false;
+        }
+        let update = msg.pointer("/params/update").unwrap_or(msg);
+        let Some(id) = update.get("toolCallId").and_then(Value::as_str) else { return false };
+        let status = update.get("status").and_then(Value::as_str).map(ToolPhaseStatus::parse);
+        self.apply_tool_phase(sid, kind == "tool_call", id, status)
     }
 
     /// Session `sid`'s turn ended: whatever call it left open (cancelled, or a `completed` the
@@ -499,7 +536,10 @@ pub(super) async fn activity_loop(hub: Arc<Hub>) {
             });
         }
     }
-    let mut events = hub.subscribe();
+    // Subscribe to compact local activity events (`mux` transitions + parsed tool-call phase
+    // fields) instead of raw `hub.subscribe()`, so `cloud_activity` neither pins the 8,192-slot
+    // raw `Events.tx` ring nor wakes on streaming token chunks.
+    let mut events = hub.subscribe_activity();
     let mut resumes = hub.subscribe_resumes();
     let mut person_prompts = hub.subscribe_person_prompts();
     let mut parked = hub.parked.subscribe();
@@ -516,21 +556,7 @@ pub(super) async fn activity_loop(hub: Arc<Hub>) {
                 }
                 Err(_) => break,
                 Ok(ev) => {
-                    if ev.remote.is_some() {
-                        continue;
-                    }
-                    let (dir, kind) = (ev.record.dir.as_str(), ev.record.kind.as_str());
-                    if Tracker::is_action(dir, kind) {
-                        tracker.acted(ev.record.at);
-                    }
-                    if dir == "mux" && kind == "turn_result" {
-                        tracker.turn_ended(&ev.session_id);
-                    }
-                    // Only acpmux's own records change what is at work, and a tool call's start
-                    // or end what a session waits on; an agent's stream (every token) never does.
-                    let phase =
-                        dir == "in" && tracker.tool_event(&ev.session_id, kind, &ev.record.msg);
-                    if dir != "mux" && !phase {
+                    if !tracker.apply_activity_event(&ev) {
                         continue;
                     }
                     (false, false)

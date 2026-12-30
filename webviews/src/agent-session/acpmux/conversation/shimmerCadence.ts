@@ -1,3 +1,4 @@
+import { getMediaQuery, REDUCED_MOTION_QUERY } from "../../../ui/mediaQuery";
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 
 const ACTIVE_CLASS = "is-shimmer-active";
@@ -40,7 +41,7 @@ function subscribeEnvironment(
     const notify = () => {
       for (const listener of listeners) listener();
     };
-    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const reducedMotion = getMediaQuery(REDUCED_MOTION_QUERY, window);
     const stopRoot = observeRootAttributes(document, SHIMMER_ROOT_ATTRIBUTES, notify);
     document.addEventListener("visibilitychange", notify);
     reducedMotion?.addEventListener("change", notify);
@@ -152,18 +153,25 @@ export function startShimmerCadence(element: HTMLElement, cadence = DEFAULT_SHIM
     }, sweepMs);
   };
   const update = () => {
+    if (!visible || document.hidden || root.hasAttribute("data-cmux-page-hidden")) {
+      if (running) stop();
+      return;
+    }
     const blocked =
-      document.hidden ||
-      root.hasAttribute("data-cmux-page-hidden") ||
       reducedMotion?.matches ||
       root.dataset.reducedMotion === "true" ||
       root.dataset.statusIndicators === "static" ||
-      [root.dataset.cmuxMotion, root.dataset.agentMotion].some((motion) => motion === "off" || motion === "reduced");
-    const next = visible && !blocked;
+      root.dataset.cmuxMotion === "off" ||
+      root.dataset.cmuxMotion === "reduced" ||
+      root.dataset.agentMotion === "off" ||
+      root.dataset.agentMotion === "reduced";
+    if (blocked) {
+      if (running) stop();
+      return;
+    }
     const period = continuousPeriod(root);
-    if (next === running && period === runningPeriod) return;
+    if (running && period === runningPeriod) return;
     stop();
-    if (!next) return;
     running = true;
     runningPeriod = period;
     if (period !== undefined) {

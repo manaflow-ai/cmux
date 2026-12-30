@@ -57,7 +57,7 @@ pub async fn run(argv: &[String], cwd: &Path, timeout_ms: Option<u64>) -> Result
     let out = tokio::spawn(drain(stdout));
     let err = tokio::spawn(drain(stderr));
     let pgid = child.id();
-    let (status, timed_out) = match tokio::time::timeout(timeout, child.wait()).await {
+    let (status, timed_out) = match crate::timeout(timeout, child.wait()).await {
         Ok(s) => (s.ok(), false),
         Err(_) => {
             let _ = child.kill().await;
@@ -72,7 +72,7 @@ pub async fn run(argv: &[String], cwd: &Path, timeout_ms: Option<u64>) -> Result
     }
     let _ = pgid;
     let collect = |h: tokio::task::JoinHandle<(String, bool)>| async move {
-        tokio::time::timeout(DRAIN_GRACE, h).await.ok().and_then(Result::ok).unwrap_or_default()
+        crate::timeout(DRAIN_GRACE, h).await.ok().and_then(Result::ok).unwrap_or_default()
     };
     let (stdout, out_cut) = collect(out).await;
     let (stderr, err_cut) = collect(err).await;

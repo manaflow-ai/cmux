@@ -59,9 +59,12 @@ extension BrowserProfileBadge {
 
     /// theme-scoped: called inside `scope.perform` when rendering ``avatarImage(side:scope:)``.
     @MainActor private func drawAvatar(in rect: NSRect) {
+        let ctx = NSGraphicsContext.current?.cgContext
         if isIncognito {
-            Palette.textPrimary.setFill()
-            NSBezierPath(ovalIn: rect).fill()
+            if let ctx {
+                ctx.setFillColor(Palette.textPrimary.cgColor)
+                ctx.fillEllipse(in: rect)
+            }
             let glyphSize = max(9, (rect.height * 0.64).rounded())
             // chrome-icons: allow the incognito disc wears the window's own incognito mark (IncognitoBadgeView); Chromium's pin has none
             let glyph = NSImage.icon(.browserIncognito, size: glyphSize)
@@ -74,8 +77,10 @@ extension BrowserProfileBadge {
         if case .emoji(let emoji) = IconValue(wire: monogram) {
             if let color {
                 let fill = color.chipFill
-                fill.setFill()
-                NSBezierPath(ovalIn: rect).fill()
+                if let ctx {
+                    ctx.setFillColor(fill.cgColor)
+                    ctx.fillEllipse(in: rect)
+                }
                 drawRim(in: rect, alpha: 0.14)
                 let font = NSFont.systemFont(ofSize: max(8, (rect.height * 0.62).rounded()))
                 let text = NSAttributedString(string: emoji, attributes: [.font: font])
@@ -99,8 +104,10 @@ extension BrowserProfileBadge {
             fill = Palette.textPrimary.withAlphaComponent(0.12)
             ink = Palette.textPrimary
         }
-        fill.setFill()
-        NSBezierPath(ovalIn: rect).fill()
+        if let ctx {
+            ctx.setFillColor(fill.cgColor)
+            ctx.fillEllipse(in: rect)
+        }
         drawRim(in: rect, alpha: color == nil ? 0.16 : 0.14)
 
         if let symbol = ProfileBadgeView.symbolImage(monogram) {
@@ -131,11 +138,11 @@ extension BrowserProfileBadge {
 
     /// theme-scoped: called inside `scope.perform` when rendering ``drawAvatar(in:)``.
     @MainActor private func drawRim(in rect: NSRect, alpha: CGFloat) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let width: CGFloat = 0.5
-        let rim = NSBezierPath(ovalIn: rect.insetBy(dx: width / 2, dy: width / 2))
-        rim.lineWidth = width
-        Palette.textPrimary.withAlphaComponent(alpha).setStroke()
-        rim.stroke()
+        ctx.setStrokeColor(Palette.textPrimary.withAlphaComponent(alpha).cgColor)
+        ctx.setLineWidth(width)
+        ctx.strokeEllipse(in: rect.insetBy(dx: width / 2, dy: width / 2))
     }
 
     /// Template `image` filled with `ink` (the pack's icons are templates, which a drawing handler does not tint).
@@ -193,6 +200,19 @@ final class ProfileBadgeView: NSView {
     private var color: GroupColor?
     /// The profile shown now.
     private(set) var badge: BrowserProfileBadge?
+    private static let maxCachedSymbols = 32
+    struct PaintState: Equatable {
+        let plateColor: CGColor
+        let inkColor: CGColor
+    }
+
+    private(set) var appliedPaintState: PaintState?
+    private var cachedSymbols: [String: NSImage] = [:]
+    private var cachedIncognitoImage: (size: CGFloat, image: NSImage)?
+    var resolveSymbol: @MainActor (String) -> NSImage? = ProfileBadgeView.symbolImage
+    var resolveIncognito: @MainActor (CGFloat) -> NSImage = { size in
+        NSImage.icon(.browserIncognito, size: size) // chrome-icons: allow the window's incognito mark, as above
+    }
 
     init(side: CGFloat) {
         self.side = side
@@ -237,29 +257,53 @@ final class ProfileBadgeView: NSView {
     func show(_ badge: BrowserProfileBadge) {
         self.badge = badge
         color = badge.color
+        var contentChanged = false
         if badge.isIncognito {
-            shownSymbol = IconName.browserIncognito.rawValue
-            symbol.image = NSImage.icon(.browserIncognito, size: TypeScale.caption + 2) // chrome-icons: allow the window's incognito mark, as above
-            label.stringValue = ""
-        } else if let image = Self.symbolImage(badge.monogram) {
+            let nextSymbol = IconName.browserIncognito.rawValue
+            if shownSymbol != nextSymbol { shownSymbol = nextSymbol; contentChanged = true }
+            let image = cachedIncognito(size: TypeScale.caption + 2)
+            if symbol.image !== image { symbol.image = image; contentChanged = true }
+            if !label.stringValue.isEmpty { label.stringValue = ""; contentChanged = true }
+        } else if let image = cachedSymbol(named: badge.monogram) {
             // A profile icon is an emoji, a letter, or an SF Symbol name.
-            shownSymbol = badge.monogram
-            symbol.image = image
-            label.stringValue = ""
+            if shownSymbol != badge.monogram { shownSymbol = badge.monogram; contentChanged = true }
+            if symbol.image !== image { symbol.image = image; contentChanged = true }
+            if !label.stringValue.isEmpty { label.stringValue = ""; contentChanged = true }
         } else {
-            shownSymbol = nil
-            symbol.image = nil
-            label.stringValue = badge.monogram
+            if shownSymbol != nil { shownSymbol = nil; contentChanged = true }
+            if symbol.image != nil { symbol.image = nil; contentChanged = true }
+            if label.stringValue != badge.monogram { label.stringValue = badge.monogram; contentChanged = true }
         }
-        symbol.isHidden = shownSymbol == nil
-        needsDisplay = true
-        updateLayer()
+        let hideSymbol = shownSymbol == nil
+        if symbol.isHidden != hideSymbol { symbol.isHidden = hideSymbol; contentChanged = true }
+        let paintChanged = applyPaintState()
+        if contentChanged || paintChanged { needsDisplay = true }
+    }
+
+    private func cachedIncognito(size: CGFloat) -> NSImage {
+        if let cached = cachedIncognitoImage, cached.size == size { return cached.image }
+        let image = resolveIncognito(size)
+        cachedIncognitoImage = (size, image)
+        return image
+    }
+
+    private func cachedSymbol(named name: String) -> NSImage? {
+        guard Self.isSymbolName(name) else { return nil }
+        if let cached = cachedSymbols[name] { return cached }
+        guard let image = resolveSymbol(name) else { return nil }
+        if cachedSymbols.count >= Self.maxCachedSymbols { cachedSymbols.removeAll(keepingCapacity: true) }
+        cachedSymbols[name] = image
+        return image
+    }
+
+    static func isSymbolName(_ name: String) -> Bool {
+        name.count > 1 && name.allSatisfy { ($0.isASCII && ($0.isLowercase || $0.isNumber)) || $0 == "." }
     }
 
     /// The symbol for `name` when it is an SF Symbol name (lowercase
     /// letters, digits and dots, more than one character).
     static func symbolImage(_ name: String) -> NSImage? {
-        guard name.count > 1, name.allSatisfy({ ($0.isASCII && ($0.isLowercase || $0.isNumber)) || $0 == "." }) else { return nil }
+        guard isSymbolName(name) else { return nil }
         // chrome-icons: allow the profile's own symbol, chosen by the user
         return NSImage(systemSymbolName: name, accessibilityDescription: nil)
     }
@@ -267,6 +311,11 @@ final class ProfileBadgeView: NSView {
     nonisolated override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
+        _ = applyPaintState()
+    }
+
+    @discardableResult
+    private func applyPaintState() -> Bool {
         performWithTheme {
             let newTab = isInNewTabRow
             let isDefaultNeutral = badge?.isIncognito != true && color == nil
@@ -275,7 +324,7 @@ final class ProfileBadgeView: NSView {
             } else {
                 badge?.plate ?? color?.fill ?? Palette.hoverFill
             }
-            layer?.backgroundColor = plate.cgColor
+            let plateCG = plate.cgColor
             // The bar's ink on this plate over every ground the bar shows (`OmnibarInk`), not the theme's secondary
             // text, which a color plate or the bar's lift could take under 4.5:1 (issue 50986). Incognito's plate is
             // the primary text, so its glyph takes the ink made for that plate.
@@ -286,14 +335,22 @@ final class ProfileBadgeView: NSView {
             } else {
                 OmnibarStyle.ink.iconColor(on: [plate], bare: false)
             }
+            let inkCG = ink.cgColor
+            let nextState = PaintState(plateColor: plateCG, inkColor: inkCG)
+            if appliedPaintState == nextState, layer?.backgroundColor == plateCG {
+                return false
+            }
+            if layer?.backgroundColor != plateCG { layer?.backgroundColor = plateCG }
             label.textColor = ink
             symbol.contentTintColor = ink
+            appliedPaintState = nextState
+            return true
         }
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        updateLayer()
+        applyPaintState()
     }
 
     /// A theme repaint skips a badge outside a window: entering one redraws it in the shown theme's ink.

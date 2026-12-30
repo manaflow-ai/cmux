@@ -351,7 +351,7 @@ impl Hub {
     ) -> Result<(String, bool, TurnGuard<'a>, Arc<PromptRun>), Answer> {
         let (limits, hold_ms) = {
             let cfg = match p.answer_due {
-                Some(due) => tokio::time::timeout_at(due, self.config.read())
+                Some(due) => crate::timeout_at(due, self.config.read())
                     .await
                     .map_err(|_| Err(super::auto_resume::retry_turn::busy()))?,
                 None => self.config.read().await,
@@ -408,7 +408,7 @@ impl Hub {
                         // The journal belongs to the restore until its last page. A sender
                         // waiting for an answer may retry the same id after the restore.
                         match p.answer_due {
-                            Some(due) => tokio::time::timeout_at(due, done)
+                            Some(due) => crate::timeout_at(due, done)
                                 .await
                                 .map_err(|_| Err(super::prompt_admission::restore_deadline()))?,
                             None => done.await,
@@ -552,7 +552,7 @@ impl Hub {
                         done.as_mut().enable();
                         let lock = session.turn_lock.lock();
                         let guard = match lock_due {
-                            Some(due) => match tokio::time::timeout_at(due, lock).await {
+                            Some(due) => match crate::timeout_at(due, lock).await {
                                 Ok(guard) => guard,
                                 Err(_) => break None,
                             },
@@ -565,7 +565,7 @@ impl Hub {
                         // The restore wait keeps the same due time (as #55502 bounds it).
                         match lock_due {
                             Some(due) => {
-                                if tokio::time::timeout_at(due, done).await.is_err() {
+                                if crate::timeout_at(due, done).await.is_err() {
                                     break None;
                                 }
                             }

@@ -116,7 +116,7 @@ fn is_unborn_without_origin(top: &Path) -> bool {
 pub(super) async fn save(cwd: PathBuf, session_id: String) {
     let id = session_id.clone();
     let run = tokio::task::spawn_blocking(move || save_blocking(&cwd, &session_id));
-    match tokio::time::timeout(LIMIT, run).await {
+    match crate::timeout(LIMIT, run).await {
         Ok(Ok(Saved::Written { pushed: false, .. })) => {
             tracing::warn!(session = %id, "work in progress is saved here but origin did not take it");
         }

@@ -37,6 +37,11 @@ export interface FeatureTipProps {
 /** The space the arrow takes between the control and the card. */
 export const FEATURE_TIP_GAP = 8;
 
+function assignRef<T>(ref: Ref<T> | undefined, node: T | null): void {
+  if (typeof ref === "function") ref(node);
+  else if (ref) ref.current = node;
+}
+
 export function FeatureTip({
   anchor,
   open,
@@ -52,12 +57,19 @@ export function FeatureTip({
   const container = usePortalContainer();
   const titleId = useId();
   // Opens at its final size and keeps it (popupSettle.ts); the host's ref gets the node too.
-  const settle = usePopupSettle<HTMLDivElement>((node) => {
-    if (typeof popupRef === "function") popupRef(node);
-    else if (popupRef) popupRef.current = node;
-  });
+  const settle = usePopupSettle<HTMLDivElement>((node) => assignRef(popupRef, node));
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Escape") return;
+    if (
+      event.key !== "Escape" ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    )
+      return;
     event.stopPropagation();
     onClose();
   };

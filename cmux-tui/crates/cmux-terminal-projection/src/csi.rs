@@ -39,7 +39,7 @@ impl CsiParams {
             for part in bytes.split(|&b| b == b';') {
                 if let Some(slot) = vals.get_mut(len) {
                     *slot = parse_u16_param(part);
-                    len += 1;
+                    len = len.saturating_add(1);
                 } else {
                     overflow = true;
                     break;
@@ -61,8 +61,8 @@ impl CsiParams {
             for sub in group.split(|&b| b == b':') {
                 if let Some(slot) = flat.get_mut(flat_len) {
                     *slot = parse_u16_param(sub);
-                    flat_len += 1;
-                    count += 1;
+                    flat_len = flat_len.saturating_add(1);
+                    count = count.saturating_add(1);
                 } else {
                     spill = true;
                     break;
@@ -72,8 +72,11 @@ impl CsiParams {
                 break;
             }
             if let Some(gslot) = groups.get_mut(group_len) {
-                *gslot = (start as u8, count as u8);
-                group_len += 1;
+                *gslot = (
+                    u8::try_from(start).unwrap_or(u8::MAX),
+                    u8::try_from(count).unwrap_or(u8::MAX),
+                );
+                group_len = group_len.saturating_add(1);
             } else {
                 spill = true;
                 break;
@@ -89,7 +92,7 @@ impl CsiParams {
             for sub in group.split(|&b| b == b':') {
                 flat_vec.push(parse_u16_param(sub));
             }
-            groups_vec.push((start, flat_vec.len() - start));
+            groups_vec.push((start, flat_vec.len().saturating_sub(start)));
         }
         Self::Spill { flat: flat_vec, groups: groups_vec }
     }
@@ -139,7 +142,7 @@ impl CsiParams {
         match self {
             Self::Inline { vals, len } => {
                 if i < *len {
-                    vals.get(i..i + 1).unwrap_or_default()
+                    vals.get(i..i.saturating_add(1)).unwrap_or_default()
                 } else {
                     &[]
                 }
@@ -149,14 +152,14 @@ impl CsiParams {
                     && let Some(&(start, count)) = groups.get(i)
                 {
                     let s = usize::from(start);
-                    flat.get(s..s + usize::from(count)).unwrap_or_default()
+                    flat.get(s..s.saturating_add(usize::from(count))).unwrap_or_default()
                 } else {
                     &[]
                 }
             }
             Self::Spill { flat, groups } => groups
                 .get(i)
-                .and_then(|&(start, count)| flat.get(start..start + count))
+                .and_then(|&(start, count)| flat.get(start..start.saturating_add(count)))
                 .unwrap_or_default(),
         }
     }
@@ -184,7 +187,7 @@ pub(crate) fn parse_u16_param(v: &[u8]) -> u16 {
         };
         acc = next;
     }
-    acc.min(u32::from(u16::MAX)) as u16
+    u16::try_from(acc).unwrap_or(u16::MAX)
 }
 
 /// Length of the leading printable ASCII (`0x20..=0x7e`) prefix of `bytes`,
@@ -210,17 +213,17 @@ pub(crate) fn ascii_printable_len(bytes: &[u8]) -> usize {
                 if !(0x20..=0x7e).contains(&b) {
                     return offset;
                 }
-                offset += 1;
+                offset = offset.saturating_add(1);
             }
             return offset;
         }
-        offset += 8;
+        offset = offset.saturating_add(8);
     }
     for &b in chunks.remainder() {
         if !(0x20..=0x7e).contains(&b) {
             return offset;
         }
-        offset += 1;
+        offset = offset.saturating_add(1);
     }
     offset
 }
@@ -229,14 +232,14 @@ pub(crate) fn ascii_printable_len(bytes: &[u8]) -> usize {
 #[inline]
 pub(crate) fn push_u8_dec(out: &mut Vec<u8>, v: u8) {
     if v >= 100 {
-        out.push(b'0' + v / 100);
-        out.push(b'0' + (v / 10) % 10);
-        out.push(b'0' + v % 10);
+        out.push(b'0'.wrapping_add(v.wrapping_div(100)));
+        out.push(b'0'.wrapping_add(v.wrapping_div(10).wrapping_rem(10)));
+        out.push(b'0'.wrapping_add(v.wrapping_rem(10)));
     } else if v >= 10 {
-        out.push(b'0' + v / 10);
-        out.push(b'0' + v % 10);
+        out.push(b'0'.wrapping_add(v.wrapping_div(10)));
+        out.push(b'0'.wrapping_add(v.wrapping_rem(10)));
     } else {
-        out.push(b'0' + v);
+        out.push(b'0'.wrapping_add(v));
     }
 }
 
@@ -244,17 +247,17 @@ pub(crate) fn push_u8_dec(out: &mut Vec<u8>, v: u8) {
 #[inline]
 pub(crate) fn push_u64_dec(out: &mut Vec<u8>, mut v: u64) {
     if v < 10 {
-        out.push(b'0' + v as u8);
+        out.push(b'0'.wrapping_add(u8::try_from(v).unwrap_or(0)));
         return;
     }
     let mut buf = [0u8; 20];
     let mut i = buf.len();
     while v > 0 {
-        i -= 1;
+        i = i.saturating_sub(1);
         if let Some(slot) = buf.get_mut(i) {
-            *slot = b'0' + (v % 10) as u8;
+            *slot = b'0'.wrapping_add(u8::try_from(v.wrapping_rem(10)).unwrap_or(0));
         }
-        v /= 10;
+        v = v.wrapping_div(10);
     }
     out.extend_from_slice(buf.get(i..).unwrap_or_default());
 }

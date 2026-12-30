@@ -20,8 +20,12 @@ public nonisolated enum EvenSplitRatios {
     /// The ratio changes that give every cell of the same-axis chain under `top` an equal share
     /// (a close, `pane_close_split_changes`). Unchanged splits are left out.
     public static func changes(equalizing top: SplitNode, axis: SplitAxis) -> [SplitRatioChange] {
+        var counts: [(a: Int, b: Int)] = []
+        _ = collectCellCounts(top, axis: axis, into: &counts)
         var result: [SplitRatioChange] = []
-        equalize(top, axis: axis, into: &result)
+        result.reserveCapacity(counts.count)
+        var cursor = 0
+        emitEqualized(top, axis: axis, counts: counts, cursor: &cursor, into: &result)
         return result
     }
 
@@ -69,23 +73,45 @@ public nonisolated enum EvenSplitRatios {
     /// `total` shared as evenly as `minimums` allow: a share under a minimum is raised to it and the others share what
     /// is left equally (water filling). The minimums must fit in `total`.
     static func evenShares(of total: CGFloat, minimums: [CGFloat]) -> [CGFloat] {
-        var held = Array(repeating: false, count: minimums.count)
+        let count = minimums.count
+        guard count > 0 else { return [] }
+        var held = Array(repeating: false, count: count)
+        var freeCount = count
         // Each pass holds one more share at least, or answers: `count + 1` passes always answer.
-        for _ in 0...minimums.count {
-            let free = minimums.indices.filter { !held[$0] }
-            guard !free.isEmpty else { return minimums }
-            let share = (total - minimums.indices.filter { held[$0] }.reduce(0) { $0 + minimums[$1] }) / CGFloat(free.count)
-            let raised = free.filter { minimums[$0] > share }
-            if raised.isEmpty { return minimums.indices.map { held[$0] ? minimums[$0] : share } }
-            for index in raised { held[index] = true }
+        for _ in 0...count {
+            guard freeCount > 0 else { return minimums }
+            var heldSum: CGFloat = 0
+            for index in 0..<count where held[index] { heldSum += minimums[index] }
+            let share = (total - heldSum) / CGFloat(freeCount)
+            var raisedAny = false
+            for index in 0..<count where !held[index] && minimums[index] > share {
+                held[index] = true
+                freeCount -= 1
+                raisedAny = true
+            }
+            if !raisedAny {
+                var result = Array(repeating: share, count: count)
+                for index in 0..<count where held[index] { result[index] = minimums[index] }
+                return result
+            }
         }
         return minimums
     }
 
     /// The cells of the same-axis chain under `node`, leading first: its leaves and perpendicular subtrees.
     private static func chainCells(_ node: SplitNode, axis: SplitAxis) -> [SplitNode] {
-        guard case let .split(_, nodeAxis, _, a, b) = node, nodeAxis == axis else { return [node] }
-        return chainCells(a, axis: axis) + chainCells(b, axis: axis)
+        var result: [SplitNode] = []
+        collectChainCells(node, axis: axis, into: &result)
+        return result
+    }
+
+    private static func collectChainCells(_ node: SplitNode, axis: SplitAxis, into result: inout [SplitNode]) {
+        guard case let .split(_, nodeAxis, _, a, b) = node, nodeAxis == axis else {
+            result.append(node)
+            return
+        }
+        collectChainCells(a, axis: axis, into: &result)
+        collectChainCells(b, axis: axis, into: &result)
     }
 
     /// Lays the chain under `node` out from its cells' `sizes` (taken leading first) and returns its extent: each
@@ -112,13 +138,31 @@ public nonisolated enum EvenSplitRatios {
         return false
     }
 
-    private static func equalize(_ node: SplitNode, axis: SplitAxis, into result: inout [SplitRatioChange]) {
+    private static func collectCellCounts(_ node: SplitNode, axis: SplitAxis, into counts: inout [(a: Int, b: Int)]) -> Int {
+        guard case let .split(_, nodeAxis, _, a, b) = node, nodeAxis == axis else { return 1 }
+        let slot = counts.count
+        counts.append((0, 0))
+        let countA = collectCellCounts(a, axis: axis, into: &counts)
+        let countB = collectCellCounts(b, axis: axis, into: &counts)
+        counts[slot] = (countA, countB)
+        return countA + countB
+    }
+
+    private static func emitEqualized(_ node: SplitNode, axis: SplitAxis, counts: [(a: Int, b: Int)], cursor: inout Int,
+                                      into result: inout [SplitRatioChange]) {
         guard case let .split(id, nodeAxis, ratio, a, b) = node, nodeAxis == axis else { return }
-        let wa = Double(a.cellCount(along: axis)), wb = Double(b.cellCount(along: axis))
+        let pair: (a: Int, b: Int)
+        if cursor < counts.count {
+            pair = counts[cursor]
+            cursor += 1
+        } else {
+            pair = (a.cellCount(along: axis), b.cellCount(along: axis))
+        }
+        let wa = Double(pair.a), wb = Double(pair.b)
         let even = wa / (wa + wb)
         if abs(even - ratio) > 1e-6 { result.append(SplitRatioChange(split: id, ratio: even)) }
-        equalize(a, axis: axis, into: &result)
-        equalize(b, axis: axis, into: &result)
+        emitEqualized(a, axis: axis, counts: counts, cursor: &cursor, into: &result)
+        emitEqualized(b, axis: axis, counts: counts, cursor: &cursor, into: &result)
     }
 }
 

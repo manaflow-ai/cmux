@@ -9,6 +9,11 @@ import CmuxNextDesign
 /// state the iPhone's sheet writes too, through the daemon.
 @MainActor
 public final class TerminalConnectedDevicesView: NSView {
+    private struct SymbolKey: Hashable {
+        let name: String
+        let accessibilityDescription: String?
+    }
+
     /// One mode of Terminal Size When Shared: its `mobile.terminalSizing` value and title (the
     /// Settings window's, from the settings schema).
     public struct Mode: Equatable, Sendable {
@@ -55,6 +60,12 @@ public final class TerminalConnectedDevicesView: NSView {
     public private(set) var content: Content?
     private let stack = NSStackView()
     private let strings = ModuleResourceBundle.terminal
+    private var cachedSymbols: [SymbolKey: NSImage] = [:]
+    private var cachedFittingHeight: (content: Content?, height: CGFloat)?
+    var resolveSymbol: @MainActor (String, String?) -> NSImage? = {
+        NSImage(systemSymbolName: $0, accessibilityDescription: $1)
+    }
+    var onMeasureFittingHeight: (@MainActor () -> Void)?
 
     public init() {
         super.init(frame: .zero)
@@ -85,14 +96,28 @@ public final class TerminalConnectedDevicesView: NSView {
     public func show(_ content: Content) {
         guard content != self.content else { return }
         self.content = content
+        cachedFittingHeight = nil
         rebuild(content)
         onResize?()
     }
 
     /// The height the content needs at ``width``.
     public func fittingHeight() -> CGFloat {
+        if let cached = cachedFittingHeight, cached.content == content { return cached.height }
         layoutSubtreeIfNeeded()
-        return ceil(fittingSize.height)
+        let measured = ceil(fittingSize.height)
+        cachedFittingHeight = (content, measured)
+        onMeasureFittingHeight?()
+        return measured
+    }
+
+    private func symbolImage(named name: String, accessibilityDescription: String? = nil) -> NSImage {
+        let key = SymbolKey(name: name, accessibilityDescription: accessibilityDescription)
+        if let cached = cachedSymbols[key] { return cached }
+        guard let image = resolveSymbol(name, accessibilityDescription) else { return NSImage() }
+        if cachedSymbols.count >= 32 { cachedSymbols.removeAll(keepingCapacity: true) }
+        cachedSymbols[key] = image
+        return image
     }
 
     // MARK: Building
@@ -160,7 +185,7 @@ public final class TerminalConnectedDevicesView: NSView {
 
     /// A device: its glyph, name and size, and "Sets size" when it does.
     private func row(_ device: TerminalSizeSharing.Device, in sharing: TerminalSizeSharing) -> NSStackView {
-        let glyph = ThemedImageView(image: NSImage(systemSymbolName: device.symbol, accessibilityDescription: nil) ?? NSImage())
+        let glyph = ThemedImageView(image: symbolImage(named: device.symbol))
         glyph.ink = .secondary
         glyph.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: TypeScale.body, weight: TypeScale.regular)
         glyph.widthAnchor.constraint(equalToConstant: 20).isActive = true
@@ -203,8 +228,7 @@ public final class TerminalConnectedDevicesView: NSView {
         let shown = sharing.orderRow(token)
         let rank = label("\(index + 1)", ink: .secondary, monospaced: true)
         rank.widthAnchor.constraint(equalToConstant: 16).isActive = true
-        let glyph = ThemedImageView(image: NSImage(systemSymbolName: shown.symbol ?? TerminalSizedFor.genericSymbol,
-                                                   accessibilityDescription: nil) ?? NSImage())
+        let glyph = ThemedImageView(image: symbolImage(named: shown.symbol ?? TerminalSizedFor.genericSymbol))
         glyph.ink = .secondary
         glyph.widthAnchor.constraint(equalToConstant: 18).isActive = true
         let name = label(shown.title)
@@ -221,7 +245,7 @@ public final class TerminalConnectedDevicesView: NSView {
     }
 
     private func move(symbol: String, title: String, tag: Int, enabled: Bool) -> NSButton {
-        let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: title) ?? NSImage(),
+        let button = NSButton(image: symbolImage(named: symbol, accessibilityDescription: title),
                               target: self, action: #selector(moveRow(_:)))
         button.bezelStyle = .accessoryBarAction
         button.controlSize = .small

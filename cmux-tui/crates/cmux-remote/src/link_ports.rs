@@ -78,7 +78,7 @@ impl Held {
 
     async fn close(self) {
         self.forward.shutdown().await;
-        let _ = tokio::time::timeout(
+        let _ = crate::timeout(
             CLOSE_ROUTE_TIMEOUT,
             self.client.request(WorkspaceRequest::CloseRoute { route: self.route }),
         )
@@ -135,7 +135,7 @@ impl LinkPorts {
             .filter(|r| !r.is_empty())
             .unwrap_or_else(|| DEFAULT_FORWARD_WORKSPACE_ROOT.into());
         let (client, route) =
-            tokio::time::timeout(ROUTE_TIMEOUT, open_route(multiplexer.clone(), root, &host, port))
+            crate::timeout(ROUTE_TIMEOUT, open_route(multiplexer.clone(), root, &host, port))
                 .await
                 .map_err(|_| {
                     format!(
@@ -147,7 +147,7 @@ impl LinkPorts {
         let forward = match LocalPortForward::bind(multiplexer, route, listen).await {
             Ok(forward) => forward,
             Err(error) => {
-                let _ = tokio::time::timeout(
+                let _ = crate::timeout(
                     CLOSE_ROUTE_TIMEOUT,
                     client.request(WorkspaceRequest::CloseRoute { route }),
                 )

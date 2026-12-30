@@ -4,6 +4,7 @@
 // the native `pane.toast`, which has no actions.
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { NoticeQueue, ToastSpec } from "../../ui/NoticeStack";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { type Translate, translate } from "./i18n";
 import { createSettleWatch, isSettleUndoKey, settledToastText } from "./settledChats";
 import type { AcpmuxSessionEntry } from "./sessionList";
@@ -26,13 +27,14 @@ export function settledToast(
   const action = undo
     ? { id: "undo", label: t("settle.undo"), onSelect: undo }
     : open && { id: "open", label: t("settle.open"), onSelect: open };
-  return {
+  const spec: ToastSpec & { id: string } = {
     id: `settled:${entry.peer ?? ""}:${entry.sessionId}`,
     message: settledToastText(entry, now, t),
     group: SETTLE_TOAST_GROUP,
     duration: SETTLE_TOAST_MS,
-    ...(action && { actions: [action] }),
   };
+  if (action) spec.actions = [action];
+  return spec;
 }
 
 /// Whether a chat is one this pane holds: one it has shown (`shown`, each render's chat). The app's
@@ -49,7 +51,7 @@ export function useHeldChats(shown: string | undefined): (entry: AcpmuxSessionEn
   return useCallback((entry) => !entry.peer && held.current.has(entry.sessionId), []);
 }
 
-const paneInFront = () => document.visibilityState !== "hidden" && document.hasFocus();
+const paneInFront = () => !isPageHidden(document) && document.hasFocus();
 
 /// One settle toast still up, newest last; `undo` only on one with Undo.
 export type ShownSettle = { id: string; undo?: () => void };
@@ -112,7 +114,25 @@ export function useSettledToasts({
       toasts.close(up.id, "action");
       up.undo?.();
     };
-    document.addEventListener("keydown", onKey, true);
-    return () => document.removeEventListener("keydown", onKey, true);
+    let bound = false;
+    const syncVisibility = () => {
+      if (isPageHidden(document)) {
+        if (bound) {
+          document.removeEventListener("keydown", onKey, true);
+          bound = false;
+        }
+        return;
+      }
+      if (!bound) {
+        document.addEventListener("keydown", onKey, true);
+        bound = true;
+      }
+    };
+    syncVisibility();
+    const stopVisibility = onPageVisibilityChange(syncVisibility, document);
+    return () => {
+      stopVisibility();
+      if (bound) document.removeEventListener("keydown", onKey, true);
+    };
   }, [up, toasts]);
 }

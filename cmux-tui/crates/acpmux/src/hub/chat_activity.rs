@@ -48,8 +48,7 @@ pub fn attention(session: &Session) -> Option<&'static str> {
     let (status, failed, unread) = session.read_meta(|meta| {
         (
             meta.status,
-            meta.last_turn.as_ref().and_then(|t| t.get("status")).and_then(Value::as_str)
-                == Some("failed"),
+            meta.last_turn.as_ref().is_some_and(|t| t.get_str_eq("status", "failed")),
             meta.unread,
         )
     });

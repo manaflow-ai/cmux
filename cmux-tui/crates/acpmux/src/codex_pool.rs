@@ -53,6 +53,7 @@
 //!   Codex is upgraded new chats and woken ones start a server of the new binary, while the old
 //!   server keeps its running chats until they go idle and then ends: no turn is cut.
 
+use crate::block_on::BlockOnErased as _;
 use anyhow::{Context as _, Result, anyhow};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -615,20 +616,18 @@ fn link_main(args: &[OsString]) -> Result<()> {
         .find_map(|n| split.thread.get(*n).or_else(|| split.server.get(*n)))
         .cloned();
     let seat = take_seat(&crate::config::home(), uid(), &key, chat.as_deref());
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let connected = match &seat {
-        Ok(seat) => {
-            runtime.block_on(connect_or_start(&seat.socket, &program, &launch, &split.server))
-        }
+        Ok(s) => rt.block_on_erased(connect_or_start(&s.socket, &program, &launch, &split.server)),
         Err(e) => Err(anyhow!("{e:#}")),
     };
     match (connected, seat) {
         (Ok(ws), Ok(seat)) => {
             eprintln!("acpmux codex-link: shared Codex app-server {}", seat.name());
-            let result = runtime.block_on(relay(ws, seat.socket.clone(), program, launch, split));
+            let result = rt.block_on_erased(relay(ws, seat.socket.clone(), program, launch, split));
             drop(seat);
             // The stdin reader is a blocking read that never ends on its own.
-            runtime.shutdown_timeout(Duration::from_millis(100));
+            rt.shutdown_timeout(Duration::from_millis(100));
             result
         }
         (Err(error), _) | (_, Err(error)) => {
@@ -636,7 +635,7 @@ fn link_main(args: &[OsString]) -> Result<()> {
                 "acpmux codex-link: shared Codex app-server unavailable ({error:#}); \
                  running this chat's own"
             );
-            drop(runtime);
+            drop(rt);
             Err(exec_own(&program, &launch))
         }
     }
@@ -1097,7 +1096,7 @@ fn serve_main(args: &[OsString]) -> Result<()> {
     }
     let _ = std::fs::remove_file(&socket);
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    let result = runtime.block_on(serve(&socket, &program, &launch));
+    let result = runtime.block_on_erased(serve(&socket, &program, &launch));
     let _ = std::fs::remove_file(&socket);
     drop(lock);
     result

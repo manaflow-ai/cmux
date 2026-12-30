@@ -113,22 +113,52 @@ export function boundedRankRequest(
   request: PaletteRankRequest,
   contract: PaletteRankContract = PALETTE_RANK_V2,
 ): PaletteRankRequest {
-  return {
-    ...request,
-    query: clipUtf8(request.query, MAX_QUERY_BYTES),
-    entries: request.entries.map((entry) => ({
-      ...entry,
-      title: clipUtf8(entry.title, contract.titleBytes),
-      keywords: entry.keywords?.slice(0, contract.keywords).map((keyword) => clipUtf8(keyword, contract.keywordBytes)),
-    })),
-  };
+  const query = clipUtf8(request.query, MAX_QUERY_BYTES);
+  const srcEntries = request.entries;
+  let entries: PaletteRankEntry[] | undefined;
+  for (let i = 0; i < srcEntries.length; i += 1) {
+    const entry = srcEntries[i]!;
+    const title = clipUtf8(entry.title, contract.titleBytes);
+    const rawKeywords = entry.keywords;
+    let keywords = rawKeywords;
+    if (rawKeywords) {
+      const limit = rawKeywords.length < contract.keywords ? rawKeywords.length : contract.keywords;
+      let kwChanged = limit !== rawKeywords.length;
+      let clippedKw: string[] | undefined;
+      for (let k = 0; k < limit; k += 1) {
+        const kw = rawKeywords[k]!;
+        const nextKw = clipUtf8(kw, contract.keywordBytes);
+        if (nextKw !== kw) {
+          if (!clippedKw) {
+            clippedKw = rawKeywords.slice(0, k);
+            kwChanged = true;
+          }
+          clippedKw.push(nextKw);
+        } else if (clippedKw) {
+          clippedKw.push(kw);
+        }
+      }
+      if (kwChanged) keywords = clippedKw ?? rawKeywords.slice(0, limit);
+    }
+    if (title !== entry.title || keywords !== rawKeywords) {
+      if (!entries) entries = srcEntries.slice(0, i);
+      entries.push({ ...entry, title, keywords });
+    } else if (entries) {
+      entries.push(entry);
+    }
+  }
+  if (!entries && query === request.query) return request;
+  return { ...request, query, entries: entries ?? srcEntries };
 }
 
 /** At least the JSON bytes of `entry`: a UTF-16 unit takes at most 6 (`\u001f`), each string its
  * quotes and comma, and the field names and numbers fit in the rest. */
 function entryBytes(entry: PaletteRankEntry): number {
   let bytes = 96 + 6 * entry.title.length;
-  for (const keyword of entry.keywords ?? []) bytes += 3 + 6 * keyword.length;
+  const keywords = entry.keywords;
+  if (keywords) {
+    for (let i = 0; i < keywords.length; i += 1) bytes += 3 + 6 * keywords[i]!.length;
+  }
   return bytes;
 }
 
@@ -137,7 +167,8 @@ function batches(entries: readonly PaletteRankEntry[]): Array<{ start: number; e
   const runs: Array<{ start: number; entries: PaletteRankEntry[] }> = [];
   let run: { start: number; entries: PaletteRankEntry[] } | undefined;
   let bytes = 0;
-  entries.forEach((entry, index) => {
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index]!;
     const size = entryBytes(entry);
     if (!run || run.entries.length >= MAX_RANK_ENTRIES || bytes + size > MAX_BATCH_BYTES) {
       runs.push((run = { start: index, entries: [] }));
@@ -145,7 +176,7 @@ function batches(entries: readonly PaletteRankEntry[]): Array<{ start: number; e
     }
     run.entries.push(entry);
     bytes += size;
-  });
+  }
   return runs.length ? runs : [{ start: 0, entries: [] }];
 }
 
@@ -208,22 +239,28 @@ export async function rankPalette(
   }
   if (typed) {
     rows.sort((a, b) => b.row.score - a.row.score || a.row.index - b.row.index);
-    rows = rows.slice(0, ROW_LIMIT);
-    rows.forEach((item, rank) => {
-      if (rank >= HIGHLIGHT_LIMIT) item.row.highlights = [];
-    });
+    if (rows.length > ROW_LIMIT) rows.length = ROW_LIMIT;
+    for (let rank = HIGHLIGHT_LIMIT; rank < rows.length; rank += 1) {
+      rows[rank]!.row.highlights = [];
+    }
   }
   // Sections in the order their first row comes; in section order when the request keeps it (the
   // empty query always does).
   const bySection = new Map<number | null, Row[]>();
-  for (const { section, row } of rows) {
+  for (let i = 0; i < rows.length; i += 1) {
+    const { section, row } = rows[i]!;
     let list = bySection.get(section);
     if (!list) bySection.set(section, (list = []));
     list.push(row);
   }
-  const order = [...bySection.keys()];
-  if (!typed || bounded.keepsSectionOrder) order.sort((a, b) => (a ?? -1) - (b ?? -1));
-  return { sections: order.map((sectionIndex) => ({ sectionIndex, rows: bySection.get(sectionIndex)! })) };
+  const sections: PaletteRankedSection[] = [];
+  for (const [sectionIndex, sectionRows] of bySection) {
+    sections.push({ sectionIndex, rows: sectionRows });
+  }
+  if ((!typed || bounded.keepsSectionOrder) && sections.length > 1) {
+    sections.sort((a, b) => (a.sectionIndex ?? -1) - (b.sectionIndex ?? -1));
+  }
+  return { sections };
 }
 
 /**

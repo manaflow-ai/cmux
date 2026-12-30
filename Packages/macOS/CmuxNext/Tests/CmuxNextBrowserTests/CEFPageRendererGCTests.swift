@@ -202,4 +202,19 @@ import Testing
         #expect(renderers.collected == [4, 4])
         #expect(gc.stats["quiet_second_collections"] == nil)
     }
+
+    @Test func beforeCheckRunsBeforeReadingPagesAndAfterCheck() async {
+        var order: [String] = []
+        let gc = CEFPageRendererGC(
+            pages: {
+                order.append("pages")
+                return [Page(browser: 4, isCmuxPage: true, rendererClients: [6])]
+            },
+            heapUsed: { _ in 10 * Self.mb },
+            collect: { _ in })
+        gc.beforeCheck = { order.append("before") }
+        gc.checked = { order.append("after") }
+        await gc.check()
+        #expect(order == ["before", "pages", "after"])
+    }
 }

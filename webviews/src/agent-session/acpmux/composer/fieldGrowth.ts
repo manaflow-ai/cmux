@@ -1,3 +1,5 @@
+import { getMediaQuery, REDUCED_MOTION_QUERY } from "../../../ui/mediaQuery";
+import { motionToken } from "../../../ui/motion/motionTokens";
 import {
   createSharedResizeBatchObserver,
   createSharedResizeObserver,
@@ -5,9 +7,15 @@ import {
   type SharedResizeObserverHandle,
 } from "../../../ui/sharedResizeObserver";
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
-import { Plugin } from "@milkdown/kit/prose/state";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
+import { Plugin, PluginKey } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { FIELD_GROWTH_EVENT, TILE_SHAPE_EVENT, markGrowthPending, type FieldGrowthDetail } from "./fieldGrowthEvent";
+import {
+  applyInlineAttachmentPresence,
+  initInlineAttachmentPresence,
+  type InlineAttachmentPresence,
+} from "./inlineAttachmentTrack";
 import { experimentArm } from "../../../experiments/experiment";
 import { SETTLING_SCROLLER_ATTRIBUTE, unmarkScrolling } from "../../../scrollers";
 import { MOTION_SPRINGS, springCurve, type SpringParameters } from "../../../files-panel-motion";
@@ -144,7 +152,7 @@ function watchMotionGate(field: HTMLElement, still: () => void): () => void {
     if (motionMode(doc) !== "full") still();
   };
   const stopRoot = observeRootAttributes(doc, ["data-cmux-motion", "data-agent-motion", "style"], check);
-  const media = doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)");
+  const media = getMediaQuery(REDUCED_MOTION_QUERY, doc.defaultView);
   media?.addEventListener?.("change", check);
   return () => {
     stopRoot();
@@ -186,8 +194,15 @@ function growthFrames(arm: FieldGrowthArm, from: number, to: number, remaining?:
 }
 
 /** The plugin. `external` is true while the field applies a value set from outside it. */
+const fieldGrowthKey = new PluginKey<InlineAttachmentPresence>("acpmux-field-growth");
+
 export function fieldGrowth(external: () => boolean): Plugin {
   return new Plugin({
+    key: fieldGrowthKey,
+    state: {
+      init: (_config, state) => initInlineAttachmentPresence(state.doc),
+      apply: (tr, prev, _old, next) => applyInlineAttachmentPresence(tr, prev, next),
+    },
     view(view: EditorView) {
       // The arm is read once per editor.
       const arm = experimentArm(fieldGrowthMotion);
@@ -220,7 +235,35 @@ export function fieldGrowth(external: () => boolean): Plugin {
       // when the frame already draws the end height. Watched only while the text holds a tile.
       const TILE_MUTATION_OPTIONS: MutationObserverInit = { subtree: true, childList: true, attributes: true };
       let tileMutations: MutationObserver | undefined;
+      let stopVisibleSync: (() => void) | null = null;
+      const clearVisibleSync = () => {
+        if (!stopVisibleSync) return;
+        stopVisibleSync();
+        stopVisibleSync = null;
+      };
+      const deferVisibleSync = (field: HTMLElement) => {
+        if (stopVisibleSync) return;
+        stopVisibleSync = onPageVisibilityChange((hidden) => {
+          if (hidden) return;
+          const stop = stopVisibleSync;
+          stopVisibleSync = null;
+          stop?.();
+          if (!field.isConnected || isPageHidden(field.ownerDocument)) return;
+          const h = field.getBoundingClientRect().height;
+          if (h > 0) shown = h;
+          for (const tile of watchedTiles) {
+            if (!tile.isConnected) continue;
+            const { width, height } = tile.getBoundingClientRect();
+            if (width > 0 || height > 0) tileSizes.set(tile, { width, height });
+          }
+        }, field.ownerDocument);
+      };
       const tileDrew = () => {
+        const ownerDoc = scroller?.ownerDocument ?? view.dom.ownerDocument;
+        if (isPageHidden(ownerDoc)) {
+          if (scroller) deferVisibleSync(scroller);
+          return;
+        }
         let changed = false;
         for (const tile of watchedTiles) {
           if (!tile.isConnected) continue;
@@ -239,12 +282,23 @@ export function fieldGrowth(external: () => boolean): Plugin {
       const attach = () => {
         scroller = view.dom.closest<HTMLElement>(".acpmux-md-field");
         if (!scroller || typeof ResizeObserver !== "function") return;
-        growsDown = getComputedStyle(scroller).getPropertyValue("--acpmux-field-grows").trim() === "down";
-        shown = scroller.getBoundingClientRect().height;
+        growsDown = motionToken(scroller, "--acpmux-field-grows", scroller.ownerDocument) === "down";
+        if (isPageHidden(scroller.ownerDocument)) {
+          shown = 0;
+          deferVisibleSync(scroller);
+        } else {
+          shown = scroller.getBoundingClientRect().height;
+        }
         const field = scroller;
         // Process tile entries before the field entry in every shared delivery batch so `shown` is
         // still the height drawn before the tile changed and the move starts from it in that frame.
         attachObserver = createSharedResizeBatchObserver((entries) => {
+          if (isPageHidden(field.ownerDocument)) {
+            endEditWait();
+            deferVisibleSync(field);
+            return;
+          }
+          clearVisibleSync();
           let changed = false;
           let fieldResized = false;
           for (const entry of entries) {
@@ -295,8 +349,12 @@ export function fieldGrowth(external: () => boolean): Plugin {
           // Its size when the text took it, read in the edit's own layout (follow read it just now): the
           // observer's first report comes a frame later, maybe after the tile already took its size.
           if (!tileSizes.has(tile)) {
-            const { width, height } = tile.getBoundingClientRect();
-            tileSizes.set(tile, { width, height });
+            if (isPageHidden(scroller?.ownerDocument ?? view.dom.ownerDocument)) {
+              if (scroller) deferVisibleSync(scroller);
+            } else {
+              const { width, height } = tile.getBoundingClientRect();
+              tileSizes.set(tile, { width, height });
+            }
           }
           watchedTiles.add(tile);
           attachObserver.observe(tile);
@@ -389,6 +447,13 @@ export function fieldGrowth(external: () => boolean): Plugin {
       const follow = (measuredTo?: number, tile = false, afterLayout = false) => {
         const field = scroller;
         if (!field) return;
+        if (isPageHidden(field.ownerDocument)) {
+          dropHold();
+          land(field);
+          deferVisibleSync(field);
+          return;
+        }
+        clearVisibleSync();
         const running = moving.get(field);
         // Where the field is drawn now: mid-motion, the motion's height this frame.
         const from = running ? field.getBoundingClientRect().height : shown;
@@ -412,24 +477,18 @@ export function fieldGrowth(external: () => boolean): Plugin {
         running?.animation.cancel();
         const to = measuredTo ?? field.getBoundingClientRect().height;
         shown = to;
-        // The rects include the composer's density zoom; line height and keyframes are in its CSS pixels. Unscaled, a
-        // zoomed composer (every density but Default) animated toward the wrong height and jumped at the end.
-        const computed = field.ownerDocument?.defaultView?.getComputedStyle?.(field);
-        const cssHeight = computed ? Number.parseFloat(computed.height) : 0;
-        const scale = cssHeight > 0 && to > 0 ? to / cssHeight : 1;
-        // Read before the same-end path: an edit after motion went off (or a value set from outside)
-        // lands a running growth instead of playing it on.
+        const readScale = () => {
+          const computed = field.ownerDocument?.defaultView?.getComputedStyle?.(field);
+          const cssHeight = computed ? Number.parseFloat(computed.height) : 0;
+          return cssHeight > 0 && to > 0 ? to / cssHeight : 1;
+        };
         const outside = external();
         const full = arm !== "instant" && motionMode(field.ownerDocument) === "full";
         const moves = full && !outside;
         if (running && moves && Math.abs(to - running.to) < 0.5) {
-          // The same end (a second edit on the same line, the text's observer's first call): the
-          // motion goes on where it was, on the same curve and clock. A started animation given its
-          // start time runs from the next frame; left pending it would hold a frame still.
+          const scale = afterLayout ? readScale() : 1;
           const again = field.animate(running.keyframes, running.timing);
           if (started !== null) again.startTime = started;
-          // A reveal keeps the scroll it drew with; a growth that holds the text's end keeps it at the
-          // end (`holdBottom` runs on the scroll this sets); a shrink or a downward growth, its top.
           field.scrollTop = running.reveal ? scrolled : running.holdsTop ? 0 : field.scrollHeight - field.clientHeight;
           run(field, running, again);
           if (afterLayout) holdFirstFrame(field, from / scale);
@@ -437,18 +496,12 @@ export function fieldGrowth(external: () => boolean): Plugin {
         }
         if (running) land(field);
         if (from < 0 || Math.abs(to - from) < 0.5) return;
-        // A value set from outside that shrinks the field (a send clearing it) is offered to the
-        // transcript below, which may take it into the send's one motion; else it lands at once.
         if (!moves && !(full && outside && to < from)) return;
+        const scale = readScale();
         const capped = field.scrollHeight > field.clientHeight + 1;
         const reveal = capped || (running?.reveal ?? false);
-        // A tile that took its size after the edit grows like an edit's: the tile is drawn in its final
-        // slot from the first frame (composer-attach-no-jump.test.ts), the line over it covered by the
-        // top edge and uncovered as it rises. Riding the top edge instead slid the new tile up 37 px.
         const holdsTop = growsDown || to < from;
         const tileMove = tile || (running?.tile ?? false);
-        // The text's own height as it starts (layout is clean: only reads since `to`), so the text's
-        // observer tells a change that came before its first report from the observation starting.
         const textHeight = view.dom.getBoundingClientRect().height;
         const now = performance.now();
         const { keyframes, duration, easing, progress } = growthFrames(
@@ -473,6 +526,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
         const observer =
           typeof ResizeObserver === "function"
             ? createSharedResizeObserver(() => {
+                if (isPageHidden(field.ownerDocument)) return;
                 if (!observed) {
                   observed = true;
                   // Its first report is the observation starting, unless the text already took another
@@ -538,13 +592,14 @@ export function fieldGrowth(external: () => boolean): Plugin {
         update(next, previous) {
           if (!scroller) attach();
           if (next.state.doc.eq(previous.doc)) return;
-          // A tile the text took or dropped just now moves the field in this edit, from its first frame:
-          // a deferred move drew the box one frame at its end height (a removed tile's 29 px,
-          // composer-geometry-stable.test.ts). Typing keeps the deferred path: its tiles are the same.
-          const tiles = view.dom.querySelectorAll("[data-inline-attachment]");
-          let tileChanged = tiles.length !== tileCount;
-          for (const tile of tiles) if (!tileSizes.has(tile)) tileChanged = true;
-          tileCount = tiles.length;
+          const presence = fieldGrowthKey.getState(next.state);
+          let tileChanged = false;
+          if (!presence?.active || presence.dirty || presence.hasInline || tileCount > 0) {
+            const tiles = view.dom.querySelectorAll("[data-inline-attachment]");
+            tileChanged = tiles.length !== tileCount;
+            for (const tile of tiles) if (!tileSizes.has(tile)) tileChanged = true;
+            tileCount = tiles.length;
+          }
           const newTile = attachObserver !== undefined && tileChanged;
           // Keep the synchronous path for engines without ResizeObserver; the observer is the
           // signal that makes the deferred path safe on supported engines.
@@ -566,6 +621,10 @@ export function fieldGrowth(external: () => boolean): Plugin {
           // A timeout here would run before the frame's observers in a busy event loop and drop the
           // growth's motion; the wait is counted in frames instead.
           endEditWait();
+          if (isPageHidden(scroller!.ownerDocument)) {
+            deferVisibleSync(scroller!);
+            return;
+          }
           editWaitingForResize = true;
           markGrowthPending(scroller!, true);
           editWait = requestAnimationFrame(() => {
@@ -574,6 +633,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
         },
         destroy() {
           view.dom.removeEventListener(TILE_SHAPE_EVENT, shaped);
+          clearVisibleSync();
           attachObserver?.disconnect();
           watchedTiles.clear();
           tileMutations?.disconnect();

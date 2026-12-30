@@ -14,24 +14,36 @@ import Foundation
 /// machine, room) pass through for their handler to check.
 enum PublicIDTargetResolver {
     static func resolve(_ ref: ControlTargetRef, in topology: ControlTopology) throws -> ControlTargetRef {
-        guard let candidates = self.candidates(for: ControlRouter.normalizedKind(ref.kind), in: topology), topology.isLoaded else {
+        guard topology.isLoaded else { return ref }
+        let kind = ControlRouter.normalizedKind(ref.kind)
+        switch exactResolution(for: kind, ref: ref, in: topology) {
+        case .untracked:
             return ref
-        }
-        let exact = candidates.filter { $0.names.contains(ref.id) }
-        if let first = exact.first {
-            // Fallback ids (`handle:<n>` on daemons without the registry)
-            // repeat across sessions: refuse rather than act on the wrong machine.
-            guard Set(exact.map(\.sessionID)).count == 1 else { throw ambiguous(ref, exact) }
-            return ControlTargetRef(kind: ref.kind, id: first.modelID)
+        case .resolved(let modelID):
+            return ControlTargetRef(kind: ref.kind, id: modelID)
+        case .ambiguous(let matches):
+            throw ambiguous(ref, matches)
+        case .none:
+            break
         }
         // A workspace group also answers to its exact name (`cmux workspace group create --parent Fleet`), never a prefix of it.
-        if ControlRouter.normalizedKind(ref.kind) == "workspacegroup" {
-            let named = topology.workspaceGroups.filter { $0.name == ref.id }
+        if kind == "workspacegroup" {
+            var named: [ControlWorkspaceGroupInfo] = []
+            for group in topology.workspaceGroups where group.name == ref.id {
+                named.append(group)
+            }
             if named.count > 1 { throw ambiguous(ref, named.map { Candidate(modelID: $0.id, names: [$0.id]) }) }
             if let group = named.first { return ControlTargetRef(kind: ref.kind, id: group.id) }
         }
+        guard let candidates = self.candidates(for: kind, in: topology) else { return ref }
         var seen = Set<String>()
-        let prefixed = candidates.filter { $0.names.contains { $0.hasPrefix(ref.id) } && seen.insert(($0.sessionID ?? "") + "/" + $0.modelID).inserted }
+        var prefixed: [Candidate] = []
+        for candidate in candidates where candidate.names.contains(where: { $0.hasPrefix(ref.id) }) {
+            let key = (candidate.sessionID ?? "") + "/" + candidate.modelID
+            if seen.insert(key).inserted {
+                prefixed.append(candidate)
+            }
+        }
         switch prefixed.count {
         case 0:
             throw notFound(ref)
@@ -39,6 +51,87 @@ enum PublicIDTargetResolver {
             return ControlTargetRef(kind: ref.kind, id: prefixed[0].modelID)
         default:
             throw ambiguous(ref, prefixed)
+        }
+    }
+
+    private enum ExactResult {
+        case untracked
+        case resolved(String)
+        case ambiguous([Candidate])
+        case none
+    }
+
+    private static func exactResolution(for kind: String, ref: ControlTargetRef, in topology: ControlTopology) -> ExactResult {
+        let id = ref.id
+        switch kind {
+        case "workspace":
+            var firstID: String?
+            var firstSession: String?
+            for workspace in topology.workspaces where workspace.id == id || workspace.publicID == id {
+                if firstID == nil {
+                    firstID = workspace.id
+                    firstSession = workspace.sessionID
+                } else if workspace.sessionID != firstSession {
+                    var matches: [Candidate] = []
+                    for prior in topology.workspaces where prior.id == id || prior.publicID == id {
+                        matches.append(Candidate(modelID: prior.id, names: [prior.publicID, prior.id], sessionID: prior.sessionID))
+                    }
+                    return .ambiguous(matches)
+                }
+            }
+            if let firstID { return .resolved(firstID) }
+            return .none
+        case "screen":
+            for workspace in topology.workspaces {
+                for screen in workspace.screens where screen.id == id {
+                    return .resolved(screen.id)
+                }
+            }
+            return .none
+        case "pane":
+            for workspace in topology.workspaces {
+                for screen in workspace.screens {
+                    for pane in screen.panes where pane.id == id {
+                        return .resolved(pane.id)
+                    }
+                }
+            }
+            return .none
+        case "tab", "surface", "terminal":
+            for workspace in topology.workspaces {
+                for screen in workspace.screens {
+                    for pane in screen.panes {
+                        for tab in pane.tabs where tab.id == id || tab.terminalResourceID == id || tab.terminalID == id {
+                            return .resolved(tab.id)
+                        }
+                    }
+                }
+            }
+            return .none
+        case "window":
+            let checkPublic = id.hasPrefix(ControlWindowInfo.publicPrefix)
+            for window in topology.windows where window.id == id || (checkPublic && window.publicID == id) {
+                return .resolved(window.id)
+            }
+            return .none
+        case "workspacegroup":
+            for group in topology.workspaceGroups where group.id == id {
+                return .resolved(group.id)
+            }
+            return .none
+        case "tabgroup":
+            for workspace in topology.workspaces {
+                for screen in workspace.screens {
+                    for pane in screen.panes {
+                        for group in pane.tabGroups where group.id == id {
+                            return .resolved(group.id)
+                        }
+                    }
+                }
+            }
+            return .none
+        default:
+            return .untracked
         }
     }
 
@@ -57,8 +150,17 @@ enum PublicIDTargetResolver {
 
     /// The public id of the object a resolved (model id) target names.
     static func publicID(of ref: ControlTargetRef, in topology: ControlTopology) -> String {
-        candidates(for: ControlRouter.normalizedKind(ref.kind), in: topology)?
-            .first { $0.modelID == ref.id }?.names.first ?? ref.id
+        let id = ref.id
+        switch ControlRouter.normalizedKind(ref.kind) {
+        case "workspace":
+            return topology.workspace(exactID: id)?.publicID ?? id
+        case "window":
+            return topology.windows.first(where: { $0.id == id })?.publicID ?? id
+        case "screen", "pane", "tab", "surface", "terminal", "workspacegroup", "tabgroup":
+            return id
+        default:
+            return id
+        }
     }
 
     struct Candidate {
@@ -72,23 +174,58 @@ enum PublicIDTargetResolver {
 
     /// Nil for a kind the topology does not list.
     static func candidates(for kind: String, in topology: ControlTopology) -> [Candidate]? {
-        let screens = topology.workspaces.flatMap(\.screens)
-        let panes = screens.flatMap(\.panes)
         switch kind {
         case "workspace":
             return topology.workspaces.map { Candidate(modelID: $0.id, names: [$0.publicID, $0.id], sessionID: $0.sessionID) }
         case "screen":
-            return screens.map { Candidate(modelID: $0.id, names: [$0.id]) }
+            var result: [Candidate] = []
+            for workspace in topology.workspaces {
+                for screen in workspace.screens {
+                    result.append(Candidate(modelID: screen.id, names: [screen.id]))
+                }
+            }
+            return result
         case "pane":
-            return panes.map { Candidate(modelID: $0.id, names: [$0.id]) }
+            var result: [Candidate] = []
+            for workspace in topology.workspaces {
+                for screen in workspace.screens {
+                    for pane in screen.panes {
+                        result.append(Candidate(modelID: pane.id, names: [pane.id]))
+                    }
+                }
+            }
+            return result
         case "tab", "surface", "terminal":
-            return panes.flatMap(\.tabs).map { Candidate(modelID: $0.id, names: [$0.id, $0.terminalResourceID, $0.terminalID].compactMap { $0 }) }
+            var result: [Candidate] = []
+            for workspace in topology.workspaces {
+                for screen in workspace.screens {
+                    for pane in screen.panes {
+                        for tab in pane.tabs {
+                            var names: [String] = [tab.id]
+                            if let res = tab.terminalResourceID { names.append(res) }
+                            if let term = tab.terminalID { names.append(term) }
+                            result.append(Candidate(modelID: tab.id, names: names))
+                        }
+                    }
+                }
+            }
+            return result
         case "window":
             return topology.windows.map { Candidate(modelID: $0.id, names: [$0.publicID, $0.id]) }
         case "workspacegroup":
             return topology.workspaceGroups.map { Candidate(modelID: $0.id, names: [$0.id]) }
         case "tabgroup":
-            return panes.flatMap(\.tabGroups).map { Candidate(modelID: $0.id, names: [$0.id]) }
+            var result: [Candidate] = []
+            for workspace in topology.workspaces {
+                for screen in workspace.screens {
+                    for pane in screen.panes {
+                        for group in pane.tabGroups {
+                            result.append(Candidate(modelID: group.id, names: [group.id]))
+                        }
+                    }
+                }
+            }
+            return result
         default:
             return nil
         }

@@ -75,6 +75,7 @@ import Testing
         let cli = CLI([Self.refusing(pointer.key), Self.refusing(pointer.key),
                        WebPiecesAnswerTests.answer(paneServe: "bundled", paneUpdate: nil)])
         let web = WebUpdates()
+        web.hostBridge = PagesWebBundleBridge()
         web.piecesCLI = { await cli.run($0) }
         // No switch file was ever taken and nothing was switched out: the launch runs no CLI.
         #expect(!(await web.restorePieces(updater)))
@@ -123,6 +124,7 @@ import Testing
         let cli = CLI([WebPiecesAnswerTests.answer(paneServe: "bundled", paneUpdate: nil, drillRefusedActive: true),
                        Self.nothingSwitched])
         let web = WebUpdates()
+        web.hostBridge = PagesWebBundleBridge()
         web.piecesDrill = true
         #expect(!(await web.readPiecesNow(updater, { await cli.run($0) }, offline: false, launch: false)))
         #expect(updater.state.active == pointer)

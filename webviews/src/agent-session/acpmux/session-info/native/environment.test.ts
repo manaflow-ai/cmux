@@ -31,12 +31,15 @@ function rows(input: Partial<EnvironmentInput>) {
   );
 }
 
-test("no plan: Cloud and AutoCloud are greyed in the machine row's menu, Local stays, and the gate row offers Subscribe", () => {
+test("no plan: Move to Cloud is greyed in the machine row's menu (never AutoCloud), and the gate row offers Subscribe", () => {
   const all = rows({ cloud: cloud({ blocked: { why: "no-plan" } }), machineMoves: true });
   const machine = all.find((row) => row.id === "machine");
-  expect(machine?.menu?.map((item) => item.disabled === true)).toEqual([false, true, true]);
+  expect(machine?.menu?.map((item) => ({ label: item.label, disabled: item.disabled === true }))).toEqual([
+    { label: translate("composer.moveToCloud"), disabled: true },
+  ]);
   const gate = all.find((row) => row.id === "place-gate");
   expect(gate?.title).toBe(translate("hybrid.gate.no-plan"));
+  expect(gate?.title?.toLowerCase()).not.toContain("autocloud");
   expect(gate?.buttons?.[0]?.label).toBe(translate("cloudStart.plans.subscribe"));
 });
 
@@ -82,23 +85,44 @@ test("the machine row's choices alone keep Remote Control's row", () => {
   expect(all.some((row) => row.id === "remoteControl")).toBe(true);
 });
 
-// https://github.com/manaflow-ai/cmux/issues/76198: the row says where the chat runs and moves nothing, for now.
-test("the machine row is no dropdown: no place choices, no chip menu, no Runs On, no gate line", () => {
-  const all = rows({
+test("the shipped machine row exposes the symmetric move dropdown with subtitles/symbols, and machineMoves: false hides it", () => {
+  const shipped = rows({
     cloud: cloud({ blocked: { why: "no-plan" } }),
-    machineMenu: [{ id: "move", label: "Move to Cloud", run: () => undefined }],
+    machineMenu: [
+      { id: "move-cloud", label: "Move to Cloud", symbol: "icloud.and.arrow.up", run: () => undefined },
+      {
+        id: "move-cloud:cloud-box",
+        label: "Move to Cloud (cloud-box)",
+        subtitle: "Connected",
+        symbol: "server.rack",
+        run: () => undefined,
+      },
+    ],
   });
-  const machine = all.find((row) => row.id === "machine");
-  expect(machine?.menu).toBeUndefined();
-  expect(machine?.menuLabel).toBeUndefined();
-  expect(all.some((row) => row.id === "runsOn")).toBe(false);
-  expect(all.some((row) => row.id === "place-gate")).toBe(false);
+  const shippedMachine = shipped.find((row) => row.id === "machine");
+  expect(shippedMachine?.menu?.map((item) => [item.label, item.subtitle, item.symbol])).toEqual([
+    ["Move to Cloud", undefined, "icloud.and.arrow.up"],
+    ["Move to Cloud (cloud-box)", "Connected", "server.rack"],
+  ]);
+  expect(shippedMachine?.menuLabel).toBe(translate("place.label"));
+  expect(shipped.some((row) => row.id === "runsOn")).toBe(false);
+
+  const disabled = rows({
+    machineMoves: false,
+    cloud: cloud({ blocked: { why: "no-plan" } }),
+    machineMenu: [{ id: "move-cloud", label: "Move to Cloud", run: () => undefined }],
+  });
+  const disabledMachine = disabled.find((row) => row.id === "machine");
+  expect(disabledMachine?.menu).toBeUndefined();
+  expect(disabledMachine?.menuLabel).toBeUndefined();
+  expect(disabled.some((row) => row.id === "runsOn")).toBe(false);
+  expect(disabled.some((row) => row.id === "place-gate")).toBe(false);
 });
 
-test("the machine row names the machine and says This Mac or Cloud at its end", () => {
+test("the machine row names the machine and says Local or Cloud at its end", () => {
   const local = rows({}).find((row) => row.id === "machine");
   expect(local?.title).toBe("Studio Mac");
-  expect(local?.trailing).toBe(translate("place.thisMac"));
+  expect(local?.trailing).toBe(translate("composer.envLocal"));
   const onCloud = rows({ summary: CLOUD_SUMMARY, machineTitle: "machine-3" }).find((row) => row.id === "machine");
   expect(onCloud?.title).toBe("machine-3");
   expect(onCloud?.trailing).toBe(translate("composer.cloud"));

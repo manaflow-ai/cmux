@@ -7,6 +7,7 @@
 // render it like this, in either here nor the iOS thing."). The prompt the agent got is unchanged
 // (`raw`). The iOS chat reads the same form (CmuxMobileAgentChat RelayEnvelope.swift).
 
+import { createTwoGenCache } from "./hiddenStringCache";
 import { bareSender } from "./senderIdentity";
 
 export type RelayEnvelope = {
@@ -36,60 +37,12 @@ const RELAY_PREFIX = "[message ";
 const CLOSING_PREFIX = "[end of message ";
 const WS_CHAR = /\s/;
 
-// Two-generation bounded string caches: O(1) read with ZERO Map mutations on hit,
-// bounded RAM (<= 2 * 256 entries, <= 4096 chars per key).
-const CACHE_GEN_LIMIT = 256;
-const CACHE_MAX_KEY_LEN = 4096;
-let labelCurr = new Map<string, string>();
-let labelPrev = new Map<string, string>();
-let msgLabelCurr = new Map<string, string>();
-let msgLabelPrev = new Map<string, string>();
-
-function cacheGetLabel(key: string): string | undefined {
-  const hit = labelCurr.get(key);
-  if (hit !== undefined) return hit;
-  const old = labelPrev.get(key);
-  if (old !== undefined) {
-    if (labelCurr.size >= CACHE_GEN_LIMIT) {
-      labelPrev = labelCurr;
-      labelCurr = new Map();
-    }
-    labelCurr.set(key, old);
-  }
-  return old;
-}
-
-function cacheSetLabel(key: string, value: string): void {
-  if (key.length > CACHE_MAX_KEY_LEN) return;
-  if (labelCurr.size >= CACHE_GEN_LIMIT) {
-    labelPrev = labelCurr;
-    labelCurr = new Map();
-  }
-  labelCurr.set(key, value);
-}
-
-function cacheGetMsgLabel(key: string): string | undefined {
-  const hit = msgLabelCurr.get(key);
-  if (hit !== undefined) return hit;
-  const old = msgLabelPrev.get(key);
-  if (old !== undefined) {
-    if (msgLabelCurr.size >= CACHE_GEN_LIMIT) {
-      msgLabelPrev = msgLabelCurr;
-      msgLabelCurr = new Map();
-    }
-    msgLabelCurr.set(key, old);
-  }
-  return old;
-}
-
-function cacheSetMsgLabel(key: string, value: string): void {
-  if (key.length > CACHE_MAX_KEY_LEN) return;
-  if (msgLabelCurr.size >= CACHE_GEN_LIMIT) {
-    msgLabelPrev = msgLabelCurr;
-    msgLabelCurr = new Map();
-  }
-  msgLabelCurr.set(key, value);
-}
+const labelCache = createTwoGenCache<string>(256, 4096);
+const msgLabelCache = createTwoGenCache<string>(256, 4096);
+const cacheGetLabel = labelCache.get;
+const cacheSetLabel = labelCache.set;
+const cacheGetMsgLabel = msgLabelCache.get;
+const cacheSetMsgLabel = msgLabelCache.set;
 
 function firstNonWsIndex(text: string): number {
   const len = text.length;

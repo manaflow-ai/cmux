@@ -181,10 +181,19 @@ final class MacScreenScopeSegment: NSButton, MacScreenInked {
             refresh()
         }
     }
+    private struct TitleKey: Equatable {
+        let showsTitle: Bool, font: NSFont, red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat
+    }
     private let text: String
     private var colors = MacScreenColors()
     private var hovering = false { didSet { if hovering != oldValue { refresh() } } }
     private var tracking: NSTrackingArea?
+    private var renderedSymbolPointSize: CGFloat?
+    private var renderedTitleKey: TitleKey?
+    private var renderedLayoutKey: (showsTitle: Bool, font: NSFont)?
+    var makeAttributedTitle: @MainActor (String, NSFont, NSColor) -> NSAttributedString = { text, font, ink in
+        NSAttributedString(string: text, attributes: [.foregroundColor: ink, .font: font])
+    }
 
     init(_ title: String, scope: SessionScope, symbol: String) {
         self.scope = scope
@@ -214,7 +223,7 @@ final class MacScreenScopeSegment: NSButton, MacScreenInked {
     @objc private func pressed() { onPress() }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override var isHighlighted: Bool { didSet { refresh() } }
+    override var isHighlighted: Bool { didSet { if isHighlighted != oldValue { refresh() } } }
 
     func apply(_ colors: MacScreenColors) {
         self.colors = colors
@@ -252,11 +261,27 @@ final class MacScreenScopeSegment: NSButton, MacScreenInked {
         layer?.cornerRadius = Metrics.buttonCornerRadius(nestedIn: Metrics.buttonCornerRadius, inset: MacScreenScopeSegments.inset)
         let ink = isSelected ? colors.primary : colors.secondary
         let font = MacScreenType.body
-        symbolConfiguration = NSImage.SymbolConfiguration(pointSize: font.pointSize - 1, weight: .regular)
+        let symbolPointSize = font.pointSize - 1
+        if renderedSymbolPointSize != symbolPointSize {
+            renderedSymbolPointSize = symbolPointSize
+            symbolConfiguration = NSImage.SymbolConfiguration(pointSize: symbolPointSize, weight: .regular)
+        }
         contentTintColor = ink
-        attributedTitle = NSAttributedString(string: showsTitle ? text : "", attributes: [.foregroundColor: ink, .font: font])
-        imagePosition = showsTitle ? .imageLeading : .imageOnly
-        invalidateIntrinsicContentSize()
+        var resolved: NSColor?
+        effectiveAppearance.performAsCurrentDrawingAppearance { resolved = ink.usingColorSpace(.extendedSRGB) }
+        let titleKey = resolved.map {
+            TitleKey(showsTitle: showsTitle, font: font, red: $0.redComponent, green: $0.greenComponent,
+                     blue: $0.blueComponent, alpha: $0.alphaComponent)
+        }
+        if titleKey == nil || renderedTitleKey != titleKey {
+            attributedTitle = makeAttributedTitle(showsTitle ? text : "", font, ink)
+            renderedTitleKey = titleKey
+        }
+        if renderedLayoutKey?.showsTitle != showsTitle || renderedLayoutKey?.font != font {
+            renderedLayoutKey = (showsTitle, font)
+            imagePosition = showsTitle ? .imageLeading : .imageOnly
+            invalidateIntrinsicContentSize()
+        }
     }
 }
 
@@ -268,6 +293,12 @@ final class MacScreenStatsPanel: MacScreenThemedView {
     private let text = NSTextField(labelWithString: "")
     private var rows: [(label: String, value: String)] = []
     private var strained = false
+    private(set) var cachedStatsParagraphStyle: (labels: [String], font: NSFont, tabGap: CGFloat, lineSpacing: CGFloat, style: NSParagraphStyle)?
+    private(set) var cachedFittingSize: NSSize?
+    private var cachedFittingPadding: (padX: CGFloat, padY: CGFloat)?
+    var measureLabelWidth: @MainActor (String, NSFont) -> CGFloat = { label, font in
+        ceil((label as NSString).size(withAttributes: [.font: font]).width)
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -303,12 +334,37 @@ final class MacScreenStatsPanel: MacScreenThemedView {
         paint()
     }
 
+    private func statsParagraphStyle(for font: NSFont) -> NSParagraphStyle {
+        let tabGap = Metrics.space4
+        let lineSpacing = Metrics.space1
+        if let cached = cachedStatsParagraphStyle,
+           cached.font == font,
+           cached.tabGap == tabGap,
+           cached.lineSpacing == lineSpacing,
+           cached.labels.count == rows.count,
+           zip(cached.labels, rows).allSatisfy({ $0 == $1.label }) {
+            return cached.style
+        }
+        var labelWidth: CGFloat = 0
+        var labels: [String] = []
+        labels.reserveCapacity(rows.count)
+        for row in rows {
+            labels.append(row.label)
+            labelWidth = max(labelWidth, measureLabelWidth(row.label, font))
+        }
+        let mutable = NSMutableParagraphStyle()
+        mutable.tabStops = [NSTextTab(textAlignment: .left, location: labelWidth + tabGap)]
+        mutable.lineSpacing = lineSpacing
+        let style = (mutable.copy() as? NSParagraphStyle) ?? mutable
+        cachedStatsParagraphStyle = (labels, font, tabGap, lineSpacing, style)
+        return style
+    }
+
     private func paint() {
+        cachedFittingSize = nil
+        cachedFittingPadding = nil
         let font = MacScreenType.stats
-        let labelWidth = rows.map { ceil(($0.label as NSString).size(withAttributes: [.font: font]).width) }.max() ?? 0
-        let style = NSMutableParagraphStyle()
-        style.tabStops = [NSTextTab(textAlignment: .left, location: labelWidth + Metrics.space4)]
-        style.lineSpacing = Metrics.space1
+        let style = statsParagraphStyle(for: font)
         let out = NSMutableAttributedString()
         let rateLabel = MacScreenQualityReadout.rateLabel
         for (index, row) in rows.enumerated() {
@@ -322,8 +378,15 @@ final class MacScreenStatsPanel: MacScreenThemedView {
     }
 
     override var fittingSize: NSSize {
+        let padX = Metrics.space4, padY = Metrics.space3
+        if let cachedFittingSize, cachedFittingPadding?.padX == padX, cachedFittingPadding?.padY == padY {
+            return cachedFittingSize
+        }
         let size = text.attributedStringValue.boundingRect(with: NSSize(width: 1000, height: 1000), options: [.usesLineFragmentOrigin]).size
-        return NSSize(width: ceil(size.width) + Metrics.space4 * 2 + 4, height: ceil(size.height) + Metrics.space3 * 2)
+        let measured = NSSize(width: ceil(size.width) + padX * 2 + 4, height: ceil(size.height) + padY * 2)
+        cachedFittingSize = measured
+        cachedFittingPadding = (padX, padY)
+        return measured
     }
 
     override func layout() {

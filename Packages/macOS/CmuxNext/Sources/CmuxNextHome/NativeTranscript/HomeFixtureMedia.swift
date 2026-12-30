@@ -42,7 +42,7 @@ nonisolated enum HomeFixtureMedia {
     /// A file's SHA-256 (hex) and byte count, read off the main actor.
     @concurrent static func digest(_ url: URL) async -> (String, Int)? {
         guard let data = try? Data(blockingContentsOf: url) else { return nil }
-        return (SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(), data.count)
+        return (HexEncoding.lowercase(SHA256.hash(data: data)), data.count)
     }
 
     static func writePNG(width: Int, height: Int, to url: URL, hue: CGFloat) throws {
@@ -64,8 +64,10 @@ nonisolated enum HomeFixtureMedia {
         return bytes as Data
     }
 
+    fileprivate nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
     private static func photo(width: Int, height: Int, hue: CGFloat) throws -> CGImage {
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let space = srgbSpace,
               let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw CocoaError(.fileWriteUnknown) }
         let colors = [CGColor(srgbRed: 0.95, green: 0.55 + hue, blue: 0.3, alpha: 1), CGColor(srgbRed: 0.2, green: 0.25, blue: 0.5, alpha: 1)]
@@ -158,7 +160,7 @@ nonisolated final class VideoJob: @unchecked Sendable {
         guard let buffer else { return nil }
         CVPixelBufferLockBaseAddress(buffer, [])
         defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let space = HomeFixtureMedia.srgbSpace,
               let ctx = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height, bitsPerComponent: 8,
                                   bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: space,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)

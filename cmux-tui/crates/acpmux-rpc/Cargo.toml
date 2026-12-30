@@ -1,0 +1,17 @@
+[package]
+name = "acpmux-rpc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "JSON-RPC 2.0 framing, method names, outgoing wire-size watch, and zero-alloc JSON byte sizing for acpmux"
+
+[dependencies]
+cmux-json.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

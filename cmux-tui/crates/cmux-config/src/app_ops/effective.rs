@@ -35,11 +35,11 @@ use serde_json::{Map, Value, json};
 use super::{OpError, string};
 use crate::domains::Domains;
 use crate::font_faces;
-use crate::keypath::key_path;
+use crate::keypath::{key_path, set_value_dotted, value_at_dotted};
 use crate::managed::is_setting_key;
 use crate::schema::Schema;
 use crate::sidebar_look::SidebarLook;
-use crate::value::{char_count, value_at, with_value};
+use crate::value::{char_count, set_value_in_place, value_at};
 
 /// The ops this area answers; `None` for an op of another area.
 pub fn call(op: &str, request: &Value) -> Option<Result<Value, OpError>> {
@@ -113,15 +113,14 @@ fn aliasing_root(root: Value, keys: &MergeKeys) -> Value {
         if value_at(&root, &replaced.row).is_none()
             && let Some(to) = crate::schema::replaced_value(&replaced.row, &root).cloned()
         {
-            root = with_value(&root, to, &replaced.row);
+            set_value_in_place(&mut root, to, &replaced.row);
         }
     }
     for (old, new) in &keys.legacy {
-        let new_path = key_path(new);
-        if value_at(&root, &new_path).is_none()
-            && let Some(value) = value_at(&root, &key_path(old)).cloned()
+        if value_at_dotted(&root, new).is_none()
+            && let Some(value) = value_at_dotted(&root, old).cloned()
         {
-            root = with_value(&root, value, &new_path);
+            set_value_dotted(&mut root, value, new);
         }
     }
     root
@@ -211,19 +210,18 @@ fn merge(request: &Value) -> Result<Value, OpError> {
     // Below the file: fill only absent keys; MDM recommended outranks team default.
     for layer in [&recommended, &team_defaults] {
         for (key, value) in sorted_setting_entries(layer, &keys) {
-            let path = key_path(key);
-            if value_at(&root, &path).is_none() {
-                root = with_value(&root, value.clone(), &path);
+            if value_at_dotted(&root, key).is_none() {
+                set_value_dotted(&mut root, value.clone(), key);
             }
         }
     }
     // Above the file: team enforced, then MDM forced overwrites.
     for (key, value) in sorted_setting_entries(&team_enforced, &keys) {
-        root = with_value(&root, value.clone(), &key_path(key));
+        set_value_dotted(&mut root, value.clone(), key);
         managed_keys.insert(key.clone(), Source::Team(team_name.clone()));
     }
     for (key, value) in sorted_setting_entries(&forced, &keys) {
-        root = with_value(&root, value.clone(), &key_path(key));
+        set_value_dotted(&mut root, value.clone(), key);
         managed_keys.insert(key.clone(), Source::Device);
     }
     for (key, team_value) in &team_enforced {
@@ -239,9 +237,8 @@ fn merge(request: &Value) -> Result<Value, OpError> {
         }
     }
     for key in managed_keys.keys() {
-        let path = key_path(key);
-        if let Some(mine) = value_at(&file, &path)
-            && Some(mine) != value_at(&root, &path)
+        if let Some(mine) = value_at_dotted(&file, key)
+            && Some(mine) != value_at_dotted(&root, key)
         {
             diagnostics.push(json!({
                 "kind": "managedOverride",
@@ -272,11 +269,10 @@ fn merge(request: &Value) -> Result<Value, OpError> {
         let mut all = chat_strings(file_roots);
         all.extend(managed_roots.iter().cloned());
         let all: Vec<Value> = unique(all).into_iter().map(Value::String).collect();
-        root = with_value(&root, Value::Array(all), &roots_path);
+        set_value_in_place(&mut root, Value::Array(all), &roots_path);
     }
     for key in &keys.booleans {
-        let path = key_path(key);
-        let in_file = value_at(&file, &path);
+        let in_file = value_at_dotted(&file, key);
         let user = in_file
             .and_then(Value::as_bool)
             .or_else(|| recommended.get(key).and_then(Value::as_bool))
@@ -285,7 +281,7 @@ fn merge(request: &Value) -> Result<Value, OpError> {
         let device_off = forced.get(key).and_then(Value::as_bool) == Some(false);
         let team_off = team_enforced.get(key).and_then(Value::as_bool) == Some(false);
         if !user || device_off || team_off || in_file.is_some() {
-            root = with_value(&root, Value::Bool(user && !device_off && !team_off), &path);
+            set_value_dotted(&mut root, Value::Bool(user && !device_off && !team_off), key);
         }
         if device_off {
             managed_keys.insert(key.clone(), Source::Device);
@@ -399,11 +395,22 @@ struct Protected {
     roots: Vec<ProtectedEntry>,
 }
 
+struct FoldedProtected {
+    roots: Vec<String>,
+    in_home: Vec<String>,
+}
+
 /// The one protected-folder list (cmux-tui/crates/acpmux/data/protected-folders.json), as
-/// `schema::chat_roots` reads it.
-fn protected() -> &'static Protected {
-    static LIST: OnceLock<Protected> = OnceLock::new();
-    LIST.get_or_init(|| serde_json::from_str(PROTECTED).unwrap_or_default())
+/// `schema::chat_roots` reads it, pre-folded once for zero-allocation path checks.
+fn protected() -> &'static FoldedProtected {
+    static LIST: OnceLock<FoldedProtected> = OnceLock::new();
+    LIST.get_or_init(|| {
+        let raw: Protected = serde_json::from_str(PROTECTED).unwrap_or_default();
+        FoldedProtected {
+            roots: raw.roots.iter().map(|entry| fold(&entry.path)).collect(),
+            in_home: raw.in_home.iter().map(|entry| entry.path.to_lowercase()).collect(),
+        }
+    })
 }
 
 /// The app's link answers: `Err(path)` while it has not answered for `path`.
@@ -420,15 +427,39 @@ fn split(path: &str) -> std::collections::VecDeque<String> {
 }
 
 fn fold(path: &str) -> String {
-    path.to_lowercase().trim_matches('/').to_owned()
+    path.trim_matches('/').to_lowercase()
 }
 
 fn joined(resolved: &[String], part: Option<&String>) -> String {
-    let mut parts: Vec<&str> = resolved.iter().map(String::as_str).collect();
-    if let Some(part) = part {
-        parts.push(part);
+    let total_len: usize = resolved
+        .iter()
+        .fold(0usize, |acc, s| acc.saturating_add(s.len()).saturating_add(1))
+        .saturating_add(part.map_or(0, |p| p.len().saturating_add(1)));
+    let mut out = String::with_capacity(total_len.max(1));
+    if resolved.is_empty() && part.is_none() {
+        out.push('/');
+        return out;
     }
-    format!("/{}", parts.join("/"))
+    for segment in resolved {
+        out.push('/');
+        out.push_str(segment);
+    }
+    if let Some(p) = part {
+        out.push('/');
+        out.push_str(p);
+    }
+    out
+}
+
+fn is_under(folded: &str, root: &str) -> bool {
+    folded == root || folded.strip_prefix(root).is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn is_under_home_entry(folded: &str, home: &str, entry: &str) -> bool {
+    let Some(after_home) = folded.strip_prefix(home).and_then(|rest| rest.strip_prefix('/')) else {
+        return false;
+    };
+    is_under(after_home, entry)
 }
 
 /// Why `path` (by spelling) may not be a chat root; `homes` are folded.
@@ -440,14 +471,13 @@ fn guarded(path: &str, last: bool, homes: &[String]) -> Option<&'static str> {
     if last && homes.contains(&folded) {
         return Some("home");
     }
-    let under = |root: &str| folded == root || folded.starts_with(&format!("{root}/"));
     let list = protected();
-    if list.roots.iter().any(|entry| under(&fold(&entry.path))) {
+    if list.roots.iter().any(|root| is_under(&folded, root)) {
         return Some("volume");
     }
-    let in_home = homes.iter().any(|home| {
-        list.in_home.iter().any(|entry| under(&format!("{home}/{}", entry.path.to_lowercase())))
-    });
+    let in_home = homes
+        .iter()
+        .any(|home| list.in_home.iter().any(|entry| is_under_home_entry(&folded, home, entry)));
     in_home.then_some("protected")
 }
 

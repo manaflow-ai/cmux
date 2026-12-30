@@ -137,13 +137,46 @@ function sortStatuses(statuses: Iterable<Status>): Status[] {
   return [...statuses].sort((a, b) => categoryRank(a.category) - categoryRank(b.category) || a.position - b.position);
 }
 
+const statusCategoryCache = new WeakMap<readonly Status[], Map<string, Category>>();
+
+function statusCategoryIndex(statuses: readonly Status[]): Map<string, Category> | undefined {
+  if (statuses.length <= 4) return undefined;
+  let index = statusCategoryCache.get(statuses);
+  if (!index) {
+    index = new Map<string, Category>();
+    for (let i = 0; i < statuses.length; i += 1) {
+      const status = statuses[i]!;
+      if (!index.has(status.id)) index.set(status.id, status.category);
+    }
+    statusCategoryCache.set(statuses, index);
+  }
+  return index;
+}
+
+function statusCategoryFor(
+  statuses: readonly Status[],
+  statusId: string,
+  index: Map<string, Category> | undefined,
+): Category | undefined {
+  if (index) return index.get(statusId);
+  for (let i = 0; i < statuses.length; i += 1) {
+    const candidate = statuses[i]!;
+    if (candidate.id === statusId) return candidate.category;
+  }
+  return undefined;
+}
+
 /** A task as the mirror keeps it: its key and category filled from the settings and its status. */
-function normalize(task: Task, mirror: Pick<Mirror, "settings" | "statuses">): Task {
-  const status = mirror.statuses.find((candidate) => candidate.id === task.status);
+function normalize(
+  task: Task,
+  mirror: Pick<Mirror, "settings" | "statuses">,
+  index: Map<string, Category> | undefined = statusCategoryIndex(mirror.statuses),
+): Task {
+  const category = statusCategoryFor(mirror.statuses, task.status, index) ?? task.category ?? "backlog";
   return {
     ...task,
     key: `${mirror.settings.key_prefix}-${task.number}`,
-    category: status?.category ?? task.category ?? "backlog",
+    category,
   };
 }
 
@@ -153,28 +186,52 @@ function normalize(task: Task, mirror: Pick<Mirror, "settings" | "statuses">): T
 function renormalize(
   tasks: ReadonlyMap<string, Task>,
   mirror: Pick<Mirror, "settings" | "statuses">,
+  recomputeKeys = true,
 ): Map<string, Task> {
-  const out = new Map<string, Task>();
+  const prefix = mirror.settings.key_prefix;
+  const statuses = mirror.statuses;
+  const index = statusCategoryIndex(statuses);
+  let out: Map<string, Task> | undefined;
   for (const [id, task] of tasks) {
-    const next = normalize(task, mirror);
-    out.set(id, next.key === task.key && next.category === task.category ? task : next);
+    const category = statusCategoryFor(statuses, task.status, index) ?? task.category ?? "backlog";
+    const key = recomputeKeys || !task.key ? `${prefix}-${task.number}` : task.key;
+    if (key !== task.key || category !== task.category) {
+      out ??= new Map(tasks);
+      out.set(id, { ...task, key, category });
+    }
   }
-  return out;
+  return out ?? (tasks as Map<string, Task>);
 }
 
 export function fromSnapshot(snapshot: Snapshot): Mirror {
   const seq = Number(snapshot.seq);
   const statuses = sortStatuses(snapshot.statuses);
   const base = { settings: snapshot.settings, statuses };
+  const statusIndex = statusCategoryIndex(statuses);
+  const labels = new Map<string, Label>();
+  for (let i = 0; i < snapshot.labels.length; i += 1) {
+    const label = snapshot.labels[i]!;
+    if (!label.archived) labels.set(label.id, label);
+  }
+  const tasks = new Map<string, Task>();
+  for (let i = 0; i < snapshot.tasks.length; i += 1) {
+    const task = snapshot.tasks[i]!;
+    tasks.set(task.id, normalize(task, base, statusIndex));
+  }
+  const sessions = new Map<string, Session>();
+  for (let i = 0; i < snapshot.sessions.length; i += 1) {
+    const session = snapshot.sessions[i]!;
+    sessions.set(session.id, session);
+  }
   return {
     seq,
     base: seq,
     me: snapshot.me,
     settings: snapshot.settings,
     statuses,
-    labels: new Map(snapshot.labels.filter((label) => !label.archived).map((label) => [label.id, label])),
-    tasks: new Map(snapshot.tasks.map((task) => [task.id, normalize(task, base)])),
-    sessions: new Map(snapshot.sessions.map((session) => [session.id, session])),
+    labels,
+    tasks,
+    sessions,
   };
 }
 
@@ -201,7 +258,7 @@ export function applyEvent(mirror: Mirror, event: TaskEvent): Mirror {
       const { entity: _entity, ...status } = value;
       next.statuses = sortStatuses([...mirror.statuses.filter((s) => s.id !== status.id), status]);
       // A status's category change reaches the tasks in it.
-      next.tasks = renormalize(mirror.tasks, next);
+      next.tasks = renormalize(mirror.tasks, next, false);
       break;
     }
     case "label": {
@@ -276,26 +333,40 @@ function byOrder(a: Task, b: Task): number {
  * way the owner will (its echo then confirms or corrects the row).
  */
 export function visibleTasks(mirror: Mirror, pending: readonly Intent[]): Task[] {
-  const tasks = new Map(mirror.tasks);
-  const moves: Extract<IntentKind, { type: "move" }>[] = [];
+  let tasks: Map<string, Task> | undefined;
+  let moves: Extract<IntentKind, { type: "move" }>[] | undefined;
   // Each pending create takes the next number in turn (the owner does not echo `next_number`).
-  let nextNumber = Math.max(mirror.settings.next_number ?? 0, maxNumber(tasks) + 1);
-  for (const { kind, unsent } of pending) {
+  let nextNumber = -1;
+  let statusIndex: Map<string, Category> | undefined;
+  let statusIndexLoaded = false;
+  for (let i = 0; i < pending.length; i += 1) {
+    const { kind, unsent } = pending[i]!;
     // An unsent change is not drawn: its row keeps its confirmed state and place (an unsent archive
     // or cancel would hide it), and the Unsent changes strip lists it. An unsent create's text is
     // back in the New Task field.
     if (unsent) continue;
     if (kind.type === "move") {
-      moves.push(kind);
+      if (moves) moves.push(kind);
+      else moves = [kind];
       continue;
     }
+    tasks ??= new Map(mirror.tasks);
     if (kind.type === "create") {
       if (tasks.has(kind.id)) continue;
+      if (nextNumber < 0) nextNumber = Math.max(mirror.settings.next_number ?? 0, maxNumber(tasks) + 1);
+      if (!statusIndexLoaded) {
+        statusIndex = statusCategoryIndex(mirror.statuses);
+        statusIndexLoaded = true;
+      }
       const status = kind.status ?? mirror.settings.default_status ?? firstStatus(mirror)?.id ?? "";
       const number = nextNumber++;
       tasks.set(
         kind.id,
-        normalize({ id: kind.id, number, title: kind.title, status, sort_key: "￿", updated_at: Date.now() }, mirror),
+        normalize(
+          { id: kind.id, number, title: kind.title, status, sort_key: "￿", updated_at: Date.now() },
+          mirror,
+          statusIndex,
+        ),
       );
       continue;
     }
@@ -303,7 +374,11 @@ export function visibleTasks(mirror: Mirror, pending: readonly Intent[]): Task[]
     if (!task) continue;
     switch (kind.type) {
       case "setStatus":
-        tasks.set(task.id, normalize({ ...task, status: kind.status }, mirror));
+        if (!statusIndexLoaded) {
+          statusIndex = statusCategoryIndex(mirror.statuses);
+          statusIndexLoaded = true;
+        }
+        tasks.set(task.id, normalize({ ...task, status: kind.status }, mirror, statusIndex));
         break;
       case "archive":
         tasks.set(task.id, { ...task, archived: true });
@@ -323,8 +398,18 @@ export function visibleTasks(mirror: Mirror, pending: readonly Intent[]): Task[]
       }
     }
   }
-  const order = [...tasks.values()].filter((task) => !task.archived && !task.deleted).sort(byOrder);
-  if (moves.length === 0 || order.length === 0) return order;
+  const source = tasks ?? mirror.tasks;
+  const order: Task[] = [];
+  let prev: Task | undefined;
+  let sorted = true;
+  for (const task of source.values()) {
+    if (task.archived || task.deleted) continue;
+    if (sorted && prev !== undefined && byOrder(prev, task) > 0) sorted = false;
+    prev = task;
+    order.push(task);
+  }
+  if (!sorted && order.length > 1) order.sort(byOrder);
+  if (!moves || moves.length === 0 || order.length === 0) return order;
   type Node = { task: Task; prev: Node | null; next: Node | null };
   const byId = new Map<string, Node>();
   let head: Node | null = null;
@@ -399,14 +484,18 @@ export interface StatusGroup {
 /** One group per status in workflow order, canceled left out (list sections, board columns). */
 export function statusGroups(statuses: readonly Status[], tasks: readonly Task[]): StatusGroup[] {
   const byStatus = new Map<string, Task[]>();
-  for (const task of tasks) {
+  for (let i = 0; i < tasks.length; i += 1) {
+    const task = tasks[i]!;
     const rows = byStatus.get(task.status);
     if (rows) rows.push(task);
     else byStatus.set(task.status, [task]);
   }
-  return statuses
-    .filter((status) => status.category !== "canceled")
-    .map((status) => ({ status, tasks: byStatus.get(status.id) ?? [] }));
+  const groups: StatusGroup[] = [];
+  for (let i = 0; i < statuses.length; i += 1) {
+    const status = statuses[i]!;
+    if (status.category !== "canceled") groups.push({ status, tasks: byStatus.get(status.id) ?? [] });
+  }
+  return groups;
 }
 
 export type InboxGroupId = "needsInput" | "review" | "failed" | "mine" | "rest";
@@ -559,23 +648,32 @@ export function choiceIntent(
     case "agent": {
       const me = stableId(mirror.me);
       // One working session per agent and task (owner invariant 10).
-      const active = [...mirror.sessions.values()].some(
-        (session) =>
+      for (const session of mirror.sessions.values()) {
+        if (
           session.task === task.id &&
           session.agent.harness === choice.harness &&
           (!me || session.agent.on_behalf_of === me) &&
-          !isTerminal(session.status),
-      );
-      return active ? undefined : { type: "delegate", task: task.id, session: newSession(), harness: choice.harness };
+          !isTerminal(session.status)
+        ) {
+          return undefined;
+        }
+      }
+      return { type: "delegate", task: task.id, session: newSession(), harness: choice.harness };
     }
   }
 }
 
+// l10n-allow: product names.
+const AGENT_NAMES: Readonly<Record<string, string>> = {
+  claude: "Claude",
+  codex: "Codex",
+  opencode: "OpenCode",
+  pi: "Pi",
+};
+
 /** Product names stay in English (as the agent marks do). */
 export function agentName(harness: string): string {
-  // l10n-allow: product names.
-  const names: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode", pi: "Pi" };
-  return names[harness] ?? harness;
+  return AGENT_NAMES[harness] ?? harness;
 }
 
 /** The first task the inbox selects when nothing is selected. */

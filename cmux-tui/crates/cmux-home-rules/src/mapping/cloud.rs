@@ -12,7 +12,7 @@ use super::{DISTANT_PAST, Identity, parse_date, sha256};
 use crate::ops::{self, OpError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// `CloudIdentity.cloudID`: `user_` once.
 pub fn cloud_id(stack_user_id: &str) -> String {
@@ -131,14 +131,15 @@ fn encoded(summary: &home::Summary) -> Value {
     serde_json::to_value(summary).unwrap_or(Value::Null)
 }
 
-/// `CloudHomeMapping.summary(_ entry:)`: a conversation known only from its inbox entry.
-pub fn entry_summary(entry: &InboxEntry, identity: &Identity) -> Value {
-    let mut participants = vec![home::Participant::new(
+/// Typed `CloudHomeMapping.summary(_ entry:)` with inbox fields applied directly (zero `Value`).
+pub(crate) fn entry_summary_typed(entry: &InboxEntry, identity: &Identity) -> home::Summary {
+    let mut participants = Vec::with_capacity(if entry.dm_peer.is_some() { 2 } else { 1 });
+    participants.push(home::Participant::new(
         identity.local_id.clone(),
         "human",
         identity.display_name.clone(),
         None,
-    )];
+    ));
     if let Some(peer) = &entry.dm_peer {
         let is_agent = peer.starts_with("agent_");
         participants.push(home::Participant::new(
@@ -150,8 +151,8 @@ pub fn entry_summary(entry: &InboxEntry, identity: &Identity) -> Value {
     }
     let at = parse_date(&entry.last_at).unwrap_or(DISTANT_PAST);
     // The entry's unread count excludes the user's own messages; the cursor it implies is a floor.
-    let cursor = entry.last_seq - entry.last_seq.min(entry.unread);
-    let mut summary = encoded(&home::Summary {
+    let cursor = entry.last_seq.saturating_sub(entry.unread);
+    home::Summary {
         id: entry.conversation.clone(),
         owner: "cloud".into(),
         title: entry.title.clone(),
@@ -163,16 +164,19 @@ pub fn entry_summary(entry: &InboxEntry, identity: &Identity) -> Value {
         last_message: None,
         read_cursors: vec![(identity.local_id.clone(), cursor)],
         read_cursor_times: Vec::new(),
-        pin_rank: None,
-        muted: false,
-        mention_count: 0,
-        declared_kind: None,
+        pin_rank: entry.pinned.then(|| entry.pin_position.unwrap_or(0)),
+        muted: entry.muted,
+        mention_count: i64::try_from(entry.mentions).unwrap_or(i64::MAX),
+        declared_kind: kind(Some(&entry.kind)).map(Into::into),
         member_count: None,
         chief_replies: None,
         channel_chief: None,
-    });
-    apply(entry, &mut summary);
-    summary
+    }
+}
+
+/// `CloudHomeMapping.summary(_ entry:)`: a conversation known only from its inbox entry.
+pub fn entry_summary(entry: &InboxEntry, identity: &Identity) -> Value {
+    encoded(&entry_summary_typed(entry, identity))
 }
 
 /// `CloudHomeMapping.apply`: the user-owned inbox fields (pin, mute) over a head; a newer entry also
@@ -270,11 +274,12 @@ impl State {
         self.heads.iter().find(|head| head_id(head) == Some(id))
     }
 
-    /// `joined`: the head with the inbox's pin and mute, or the entry alone.
-    pub fn joined(&self, id: &str) -> Option<Value> {
-        let identity = self.identity.as_ref()?;
-        let entry = self.entry(id);
-        let Some(head) = self.head(id) else {
+    fn joined_from(
+        identity: &Identity,
+        entry: Option<&InboxEntry>,
+        head: Option<&Value>,
+    ) -> Option<Value> {
+        let Some(head) = head else {
             return entry.map(|entry| entry_summary(entry, identity));
         };
         let mut summary = head.clone();
@@ -284,13 +289,35 @@ impl State {
         Some(summary)
     }
 
+    /// `joined`: the head with the inbox's pin and mute, or the entry alone.
+    pub fn joined(&self, id: &str) -> Option<Value> {
+        let identity = self.identity.as_ref()?;
+        Self::joined_from(identity, self.entry(id), self.head(id))
+    }
+
     /// `snapshot`: the listed conversations, the created ones not listed yet, then the open ones
     /// (subscribed, not listed, created or removed); each group by id. Bumps `inboxRev`.
     pub fn snapshot(&mut self) -> Vec<Value> {
-        self.inbox_rev += 1;
-        let listed: BTreeSet<&str> = self.entries.iter().map(|e| e.conversation.as_str()).collect();
+        self.inbox_rev = self.inbox_rev.saturating_add(1);
+        let Some(identity) = self.identity.as_ref() else {
+            return Vec::new();
+        };
+        let mut entries_by_id: HashMap<&str, &InboxEntry> =
+            HashMap::with_capacity(self.entries.len());
+        let mut listed: BTreeSet<&str> = BTreeSet::new();
+        for entry in &self.entries {
+            let id = entry.conversation.as_str();
+            entries_by_id.entry(id).or_insert(entry);
+            listed.insert(id);
+        }
+        let mut heads_by_id: HashMap<&str, &Value> = HashMap::with_capacity(self.heads.len());
+        for head in &self.heads {
+            if let Some(id) = head_id(head) {
+                heads_by_id.entry(id).or_insert(head);
+            }
+        }
         let created: BTreeSet<&str> = self.created.iter().map(String::as_str).collect();
-        let removed: BTreeSet<&str> = self.removed.iter().map(String::as_str).collect();
+        let removed: HashSet<&str> = self.removed.iter().map(String::as_str).collect();
         let open: BTreeSet<&str> = self
             .targets
             .iter()
@@ -301,7 +328,13 @@ impl State {
             .iter()
             .chain(created.difference(&listed))
             .chain(open.iter())
-            .filter_map(|id| self.joined(id))
+            .filter_map(|&id| {
+                Self::joined_from(
+                    identity,
+                    entries_by_id.get(id).copied(),
+                    heads_by_id.get(id).copied(),
+                )
+            })
             .collect()
     }
 
@@ -321,8 +354,28 @@ impl State {
 
     /// `missingHeads`: the listed conversations that need a head, by id.
     pub fn missing_heads(&self) -> Vec<String> {
-        let ids: BTreeSet<&str> = self.entries.iter().map(|e| e.conversation.as_str()).collect();
-        ids.into_iter().filter(|id| self.needs_head(id)).map(String::from).collect()
+        let mut entries_by_id: BTreeMap<&str, &InboxEntry> = BTreeMap::new();
+        for entry in &self.entries {
+            entries_by_id.entry(entry.conversation.as_str()).or_insert(entry);
+        }
+        let targets: HashSet<&str> = self.targets.iter().map(String::as_str).collect();
+        let mut heads_by_id: HashMap<&str, &Value> = HashMap::with_capacity(self.heads.len());
+        for head in &self.heads {
+            if let Some(id) = head_id(head) {
+                heads_by_id.entry(id).or_insert(head);
+            }
+        }
+        entries_by_id
+            .into_iter()
+            .filter(|&(id, entry)| {
+                !targets.contains(id)
+                    && match heads_by_id.get(id).and_then(|head| head.as_object()) {
+                        None => true,
+                        Some(head) => entry.last_seq > last_seq(head),
+                    }
+            })
+            .map(|(id, _)| String::from(id))
+            .collect()
     }
 
     /// `participantRecord`: a participant for `conversation.create`, as a known head names it.
@@ -331,7 +384,12 @@ impl State {
             .heads
             .iter()
             .filter_map(|head| head.get("participants"))
-            .filter_map(|list| serde_json::from_value::<Vec<home::Participant>>(list.clone()).ok())
+            .filter(|list| {
+                list.as_array().is_some_and(|arr| {
+                    arr.iter().any(|p| p.get("id").and_then(Value::as_str) == Some(id))
+                })
+            })
+            .filter_map(|list| Vec::<home::Participant>::deserialize(list).ok())
             .flatten()
             .find(|p| p.id == id)
             .or_else(|| self.directory.iter().find(|p| p.id == id).cloned());
@@ -539,4 +597,149 @@ pub fn participant_record_op(request: &Value) -> Result<Value, OpError> {
     ops::reply(&RecordReply {
         participant: request.state.participant_record(&request.id, identity),
     })
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum SnapshotConversation {
+    Head(Value),
+    Entry(Box<home::Summary>),
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SnapshotOwnedReply {
+    conversations: Vec<SnapshotConversation>,
+    rev: u64,
+}
+
+#[derive(Serialize)]
+struct SummaryTypedReply {
+    summary: home::Summary,
+}
+
+impl State {
+    fn snapshot_owned(mut self) -> SnapshotOwnedReply {
+        self.inbox_rev = self.inbox_rev.saturating_add(1);
+        let rev = self.inbox_rev;
+        let Some(identity) = self.identity.take() else {
+            return SnapshotOwnedReply { conversations: Vec::new(), rev };
+        };
+        let mut entries_by_id: HashMap<&str, &InboxEntry> =
+            HashMap::with_capacity(self.entries.len());
+        let mut listed: BTreeSet<&str> = BTreeSet::new();
+        for entry in &self.entries {
+            let id = entry.conversation.as_str();
+            entries_by_id.entry(id).or_insert(entry);
+            listed.insert(id);
+        }
+        let mut head_slots: Vec<Option<Value>> = self.heads.into_iter().map(Some).collect();
+        let mut head_index: HashMap<String, usize> = HashMap::with_capacity(head_slots.len());
+        for (idx, slot) in head_slots.iter().enumerate() {
+            if let Some(id) = slot.as_ref().and_then(head_id) {
+                head_index.entry(id.to_owned()).or_insert(idx);
+            }
+        }
+        let created: BTreeSet<&str> = self.created.iter().map(String::as_str).collect();
+        let removed: HashSet<&str> = self.removed.iter().map(String::as_str).collect();
+        let open: BTreeSet<&str> = self
+            .targets
+            .iter()
+            .map(String::as_str)
+            .filter(|id| !listed.contains(id) && !created.contains(id) && !removed.contains(id))
+            .collect();
+        let mut conversations = Vec::with_capacity(
+            listed.len().saturating_add(created.len()).saturating_add(open.len()),
+        );
+        for &id in listed.iter().chain(created.difference(&listed)).chain(open.iter()) {
+            let entry = entries_by_id.get(id).copied();
+            let head = head_index
+                .get(id)
+                .copied()
+                .and_then(|idx| head_slots.get_mut(idx).and_then(Option::take));
+            match (head, entry) {
+                (Some(mut head), Some(entry)) => {
+                    apply(entry, &mut head);
+                    conversations.push(SnapshotConversation::Head(head));
+                }
+                (Some(head), None) => {
+                    conversations.push(SnapshotConversation::Head(head));
+                }
+                (None, Some(entry)) => {
+                    conversations.push(SnapshotConversation::Entry(Box::new(entry_summary_typed(
+                        entry, &identity,
+                    ))));
+                }
+                (None, None) => {}
+            }
+        }
+        SnapshotOwnedReply { conversations, rev }
+    }
+}
+
+/// Runs `mapping` cloud ops directly from request bytes to reply bytes without `Value` trees.
+pub fn call_bytes(name: &str, bytes: &[u8]) -> Option<Result<Vec<u8>, OpError>> {
+    match name {
+        "cloudIdentity" => ops::typed_bytes_ok(bytes, |r: IdentityRequest| {
+            let project = r.stack_project_id.as_deref();
+            IdentityReply {
+                identity: identity(&r.stack_user_id, &r.display_name, &r.local_id, project),
+                worker_team_id: project
+                    .zip(r.stack_team_id.as_deref())
+                    .map(|(p, t)| worker_team_id(p, t)),
+            }
+        }),
+        "cloudParticipant" => ops::typed_bytes_ok(bytes, |r: ParticipantRequest| {
+            ParticipantReply { participant: participant(&r.participant, &r.identity) }
+        }),
+        "cloudMessage" => ops::typed_bytes_ok_sized(
+            bytes,
+            bytes.len().clamp(256, 1 << 20),
+            |r: MessageRequest| MessageReply {
+                message: super::core_owned::message_owned(r.message, Some(&r.identity)),
+            },
+        ),
+        "cloudSummary" => ops::typed_bytes_ok_sized(
+            bytes,
+            bytes.len().clamp(256, 1 << 20),
+            |r: SummaryRequest| SummaryTypedReply { summary: summary(&r.summary, &r.identity) },
+        ),
+        "inboxEntrySummary" => ops::typed_bytes_ok(bytes, |r: EntrySummaryRequest| {
+            #[derive(Serialize)]
+            struct EntrySummaryOut {
+                summary: SnapshotConversation,
+            }
+            let summary = match r.head {
+                Some(mut head) => {
+                    apply(&r.entry, &mut head);
+                    SnapshotConversation::Head(head)
+                }
+                None => SnapshotConversation::Entry(Box::new(entry_summary_typed(
+                    &r.entry,
+                    &r.identity,
+                ))),
+            };
+            EntrySummaryOut { summary }
+        }),
+        "cloudParts" => {
+            ops::typed_bytes_ok_sized(bytes, bytes.len().clamp(256, 1 << 20), |r: PartsRequest| {
+                PartsReply { parts: parts(&r.parts, &r.plain_texts, &r.identity) }
+            })
+        }
+        "cloudSnapshot" => {
+            ops::typed_bytes_ok_sized(bytes, bytes.len().clamp(512, 2 << 20), |s: State| {
+                s.snapshot_owned()
+            })
+        }
+        "cloudMissingHeads" => {
+            ops::typed_bytes_ok(bytes, |s: State| IdsReply { ids: s.missing_heads() })
+        }
+        "cloudParticipantRecord" => ops::typed_bytes(bytes, |r: RecordRequest| {
+            let Some(identity) = r.state.identity.as_ref() else {
+                return Err(OpError::Invalid("identity is required".into()));
+            };
+            Ok(RecordReply { participant: r.state.participant_record(&r.id, identity) })
+        }),
+        _ => None,
+    }
 }

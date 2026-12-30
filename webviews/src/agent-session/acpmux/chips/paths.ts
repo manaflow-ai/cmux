@@ -37,6 +37,15 @@ const MAX_TEXT_LINKS_KEY_CHARS = 4096;
 let textLinksCurr = new Map<string, TextLink[]>();
 let textLinksPrev = new Map<string, TextLink[]>();
 
+/// Drops pure text-link scan memoization maps when a page hides (recomputed lazily on render).
+export function trimTextLinksCacheForHidden(): number {
+  const dropped = textLinksCurr.size + textLinksPrev.size;
+  if (dropped === 0) return 0;
+  textLinksCurr = new Map();
+  textLinksPrev = new Map();
+  return dropped;
+}
+
 function isUrlStop(text: string, i: number): boolean {
   const c = text.charCodeAt(i);
   if (c < 128) return (CC[c]! & C_URL_STOP) !== 0;

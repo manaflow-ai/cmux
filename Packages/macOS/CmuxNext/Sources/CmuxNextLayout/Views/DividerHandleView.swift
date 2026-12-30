@@ -69,6 +69,7 @@ final class DividerHandleView: NSView, KeyNeutralPressTarget {
     /// Escape and modifier keys while a drag runs: this handle is never first responder, so it
     /// would hear neither. Installed on the press, removed when the drag ends.
     private var keyMonitor: Any?
+    private var dragFocusObservers: [NSObjectProtocol] = []
 
     init(kind: Kind, axis: SplitAxis) {
         self.kind = kind
@@ -332,11 +333,29 @@ final class DividerHandleView: NSView, KeyNeutralPressTarget {
             if event.keyCode == 53 { self.cancelOperation(nil) }
             return event.keyCode == 53 ? nil : event
         }
+        let names: [Notification.Name] = [NSApplication.didResignActiveNotification, NSWindow.didResignKeyNotification, NSWindow.didBecomeKeyNotification]
+        dragFocusObservers = names.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let target = note.object as? NSWindow, noteName = note.name
+                MainActor.assumeIsolated { // main-proof: observer on queue: .main
+                    if let self, self.dragLostFocus(noteName, target: target) { self.cancelOperation(nil) }
+                }
+            }
+        }
+    }
+
+    private func dragLostFocus(_ name: Notification.Name, target: NSWindow?) -> Bool {
+        if name == NSApplication.didResignActiveNotification { return true }
+        guard let myWindow = window, let target else { return false }
+        let inFamily = target === myWindow || target.parent === myWindow || myWindow.parent === target
+        return name == NSWindow.didResignKeyNotification ? inFamily : !inFamily
     }
 
     private func stopKeyMonitor() {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
+        for observer in dragFocusObservers { NotificationCenter.default.removeObserver(observer) }
+        dragFocusObservers.removeAll()
     }
 
     override func viewDidChangeEffectiveAppearance() {

@@ -1,5 +1,5 @@
 public import CmuxNextPages
-public import CmuxNextSettings
+public import CmuxNextCompat
 
 /// A ``PageChromiumHosting`` that hands out ``FakeChromiumPage``s, or fails.
 @MainActor

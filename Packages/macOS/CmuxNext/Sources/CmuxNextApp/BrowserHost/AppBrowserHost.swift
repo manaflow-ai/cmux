@@ -93,7 +93,7 @@ final class AppBrowserHost {
                 default: break
                 }
             }
-            guard let data = try? JSONSerialization.data(withJSONObject: event.foundationValue) else { return }
+            guard let data = event.jsonData() else { return }
             inputBridge.receive(data)
         }
         inputLeaseObservation = provider.observeLeases { [inputBridge] targetID, lease in

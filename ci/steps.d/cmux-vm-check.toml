@@ -36,24 +36,91 @@ if [ ! -x "$CI_TOOLS/bin/bun" ]; then
   flock "$CI_TOOLS/bun-setup.lock" bash -c '[ -x "$1/bin/bun" ] || scripts/ci/ensure-bun.sh 1.4.4 "$1/bin"' _ "$CI_TOOLS"
 fi
 case ":$PATH:" in *":$CI_TOOLS/bin:"*) ;; *) export PATH="$CI_TOOLS/bin:$PATH" ;; esac
+root="$PWD"
+log_dir="$(mktemp -d)"
+trap 'rm -rf "$log_dir"' EXIT
+
+names=()
+pids=()
+start_check() {
+  local name="$1"
+  shift
+  names+=("$name")
+  ( "$@" ) >"$log_dir/$name.log" 2>&1 &
+  pids+=("$!")
+}
+
 (
-  cd workers/cmux-vm
+  cd "$root/workers/cmux-vm"
   flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
-  bun run typecheck
-  bun run lint
-  bun run lint:selftest
-  bun run openapi:check
-  bun run coverage:upstream
-  bun run test:workers
-  bun scripts/test-generated-creation-compat.ts
-  bun scripts/test-snapshot-capture-compat.ts
-  bun scripts/test-snapshot-key-fence-compat.ts
-  bun scripts/test-fork-capture-compat.ts
-  bun scripts/test-pending-history-compat.ts
-  bun scripts/test-key-grants.ts
-  bun run test:pg
-  bun run bundle
-  bun run bundle:check
 )
-bun images/cmux-vm/auto-roll.ts check
+
+# Run independent checks concurrently with per-check buffered logs. Cap each concurrent Vitest
+# suite to 50% of available workers so test:workers and test:pg overlap cleanly without 2x CPU
+# oversubscription. The 5 ledger compat scripts temporarily write UUID-named .ts fixtures inside
+# src/limits/, so they start only after static checks (typecheck, lint, bundle) finish.
+start_check "test-workers" bash -euo pipefail -c 'cd "$1/workers/cmux-vm" && bun run test:workers -- --maxWorkers=50%' _ "$root"
+start_check "test-pg" bash -euo pipefail -c 'cd "$1/workers/cmux-vm" && bun run test:pg -- --maxWorkers=50%' _ "$root"
+start_check "static-and-compat" bash -euo pipefail -c '
+  root="$1"
+  sub_dir="$2"
+  sub_names=()
+  sub_pids=()
+  run_sub() {
+    local n="$1"; shift
+    sub_names+=("$n")
+    ( "$@" ) >"$sub_dir/sub-$n.log" 2>&1 &
+    sub_pids+=("$!")
+  }
+  collect_sub() {
+    local fail=0 i rc
+    for i in "${!sub_names[@]}"; do
+      rc=0
+      wait "${sub_pids[$i]}" || rc=$?
+      echo "=== cmux-vm-check: ${sub_names[$i]} (exit $rc) ==="
+      cat "$sub_dir/sub-${sub_names[$i]}.log"
+      if [ "$rc" -ne 0 ]; then fail=1; fi
+    done
+    sub_names=()
+    sub_pids=()
+    return "$fail"
+  }
+  cd "$root/workers/cmux-vm"
+  run_sub "typecheck" bun run typecheck
+  run_sub "lint" bash -euo pipefail -c "bun run lint && bun run lint:selftest"
+  run_sub "openapi" bun run openapi:check
+  run_sub "coverage-upstream" bun run coverage:upstream
+  run_sub "test-key-grants" bun scripts/test-key-grants.ts
+  run_sub "bundle" bash -euo pipefail -c "bun run bundle && bun run bundle:check"
+  run_sub "auto-roll" bun "$root/images/cmux-vm/auto-roll.ts" check
+  static_fail=0
+  collect_sub || static_fail=1
+
+  run_sub "compat-generated-creation" bun scripts/test-generated-creation-compat.ts
+  run_sub "compat-snapshot-capture" bun scripts/test-snapshot-capture-compat.ts
+  run_sub "compat-snapshot-key-fence" bun scripts/test-snapshot-key-fence-compat.ts
+  run_sub "compat-fork-capture" bun scripts/test-fork-capture-compat.ts
+  run_sub "compat-pending-history" bun scripts/test-pending-history-compat.ts
+  compat_fail=0
+  collect_sub || compat_fail=1
+
+  [ "$static_fail" -eq 0 ] && [ "$compat_fail" -eq 0 ]
+' _ "$root" "$log_dir"
+
+overall_fail=0
+failed_names=()
+for i in "${!names[@]}"; do
+  rc=0
+  wait "${pids[$i]}" || rc=$?
+  echo "=== cmux-vm-check: ${names[$i]} (exit $rc) ==="
+  cat "$log_dir/${names[$i]}.log"
+  if [ "$rc" -ne 0 ]; then
+    overall_fail=1
+    failed_names+=("${names[$i]}(exit=$rc)")
+  fi
+done
+if [ "$overall_fail" -ne 0 ]; then
+  echo "cmux-vm-check failed: ${failed_names[*]}" >&2
+  exit 1
+fi
 '''

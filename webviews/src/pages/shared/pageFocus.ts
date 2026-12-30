@@ -6,6 +6,8 @@
 // comes before the input exists (a lazy editor) is kept until focus takes: at mount, on the next
 // frame, and on each `retry()` (the page shows its document).
 
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
+
 /** Something that takes the keyboard: the page's primary input (`MonacoView`, a text field). */
 export interface Focusable {
   focus(): void;
@@ -39,13 +41,25 @@ export function nothingFocused(doc: Document): boolean {
 export function contentFocus(
   win: Window = window,
   doc: Document = document,
-  nextFrame: (run: () => void) => void = (run) => win.requestAnimationFrame(run),
+  nextFrame?: (run: () => void) => void,
 ): ContentFocus {
   let target: Focusable | null = null;
   let pending = false;
+  let disposed = false;
+  let frameId: number | undefined;
+  let deferredFrame = false;
+  const cancelQueued = () => {
+    deferredFrame = false;
+    if (frameId !== undefined) {
+      win.cancelAnimationFrame?.(frameId);
+      frameId = undefined;
+    }
+  };
   const request = () => {
+    if (disposed) return;
     if (!nothingFocused(doc)) {
       pending = false;
+      cancelQueued();
       return;
     }
     target?.focus();
@@ -54,19 +68,62 @@ export function contentFocus(
     pending = nothingFocused(doc);
   };
   const retry = () => {
-    if (target && pending) request();
+    if (!disposed && target && pending) request();
   };
+  const onFrame = () => {
+    frameId = undefined;
+    retry();
+  };
+  const scheduleRetryFrame = () => {
+    if (nextFrame) {
+      nextFrame(retry);
+      return;
+    }
+    if (isPageHidden(doc)) {
+      deferredFrame = true;
+      return;
+    }
+    deferredFrame = false;
+    frameId = win.requestAnimationFrame?.(onFrame);
+  };
+  const stopVisibility =
+    typeof doc?.addEventListener === "function"
+      ? onPageVisibilityChange((hidden) => {
+          if (disposed) return;
+          if (hidden) {
+            if (frameId !== undefined) {
+              win.cancelAnimationFrame?.(frameId);
+              frameId = undefined;
+              deferredFrame = true;
+            }
+            return;
+          }
+          if (deferredFrame && pending && target) {
+            deferredFrame = false;
+            retry();
+            if (pending && !disposed && frameId === undefined) scheduleRetryFrame();
+          }
+        }, doc)
+      : () => {};
   const onFocus = () => request();
   win.addEventListener("focus", onFocus);
   return {
     request,
     mount(next) {
+      if (disposed) return;
       target = next;
+      cancelQueued();
+      if (!next) return;
       retry();
-      if (next && pending) nextFrame(retry);
+      if (pending) scheduleRetryFrame();
     },
     retry,
     dispose() {
+      disposed = true;
+      target = null;
+      pending = false;
+      cancelQueued();
+      stopVisibility();
       win.removeEventListener("focus", onFocus);
     },
   };

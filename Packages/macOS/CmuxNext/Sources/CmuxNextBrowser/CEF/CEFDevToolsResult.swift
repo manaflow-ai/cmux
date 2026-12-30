@@ -43,13 +43,15 @@ nonisolated enum CEFDevToolsResult {
 
     /// `Page.getFrameTree` main frame id.
     static func mainFrameID(_ json: String) -> String? {
+        if let fast = BrowserJSONFastScan.devToolsMainFrameID(json) { return fast }
         let tree = parse(json)?["frameTree"] as? [String: Any]
         return (tree?["frame"] as? [String: Any])?["id"] as? String
     }
 
     /// `Page.createIsolatedWorld` execution context id.
     static func executionContextID(_ json: String) -> Int? {
-        (parse(json)?["executionContextId"] as? NSNumber)?.intValue
+        if let fast = BrowserJSONFastScan.devToolsExecutionContextID(json) { return fast }
+        return (parse(json)?["executionContextId"] as? NSNumber)?.intValue
     }
 
     /// JSON text for a parameters object, on the caller's actor: only for parameters ``isLarge(_:)`` refuses.

@@ -6,6 +6,9 @@
 //! mutate process-global state, declare helper submodules, or are invoked
 //! directly by `--test <name>`.
 
+#[path = "../common/mod.rs"]
+mod common;
+
 #[path = "../engine.rs"]
 mod engine;
 #[path = "../engine_edge_cases.rs"]
@@ -16,14 +19,22 @@ mod full_screen;
 mod input;
 #[path = "../layout.rs"]
 mod layout;
+#[path = "../prediction_break_delete.rs"]
+mod prediction_break_delete;
+#[path = "../prediction_break_engine.rs"]
+mod prediction_break_engine;
 #[path = "../prediction_break_perf.rs"]
 mod prediction_break_perf;
+#[path = "../prediction_break_render_race.rs"]
+mod prediction_break_render_race;
 #[path = "../prediction_break_secret.rs"]
 mod prediction_break_secret;
 #[path = "../quickcheck_oracle.rs"]
 mod quickcheck_oracle;
 #[path = "../scanner.rs"]
 mod scanner;
+#[path = "../simulation.rs"]
+mod simulation;
 
 #[test]
 fn every_test_file_in_tests_is_registered() {

@@ -44,6 +44,23 @@ async function cli(args: string[], o: { stdin?: string; url?: string; cmd?: stri
   return { code, stdout, stderr, json: () => JSON.parse(stdout) };
 }
 
+test("a local chat that cannot move is refused before registration", async () => {
+  const chats = async () => {
+    const list = await cli(["move", "ls", "--json"]);
+    expect(list.code).toBe(0);
+    return list.json<{ chats: unknown[] }>().chats;
+  };
+  const before = await chats();
+  expect(before).toBeArray();
+  for (const agent of ["gemini", "codex"]) {
+    const result = await cli(["move", "to-cloud", "--agent", agent, "--session", "local-personal", "--cwd", cfg, "--home", cfg, "--json"]);
+    expect(result.code).not.toBe(0);
+    const code = agent === "codex" ? "move.no_transcript" : expect.stringMatching(/^move\.(no_transcript|unsupported_harness)$/);
+    expect(result.json()).toMatchObject({ ok: false, error: { code } });
+    expect(await chats()).toEqual(before);
+  }
+});
+
 test("start-chat --wait --timings answers the reply and where the start's time went", async () => {
   const r = await cli(["start-chat", "--agent", "echo", "--prompt", "Reply with exactly: ok", "--wait", "--timings", "--json"]);
   expect(r.code).toBe(0);

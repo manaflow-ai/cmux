@@ -1,7 +1,7 @@
 // The approved plan's scope drift event (`planScopeDrift`, CmuxNextAgentPane): one edit area the
 // person can resolve. The host keeps the source of truth and pushes a new value after each action;
 // this store only makes an event that arrives before the composer mounts durable.
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 export type PlanScopeDrift = { sessionId: string; path: string; area: string };
 /** Most settled session scopes and pending edit sets retained in O(1) LRU order; unresolved drift banners are never evicted or rescanned. */
@@ -13,6 +13,13 @@ const states = new Map<string, ScopeState>();
 const settledStates = new Set<string>();
 const pendingEdits = new Map<string, Set<string>>();
 const listeners = new Set<() => void>();
+const LEADING_DOT_SLASH_RE = /^\.\//;
+const TRAILING_SLASH_RE = /\/+$/;
+const PLAN_FILE_RE = /(?:^|\/)\.claude\/plans\//;
+const LEADING_SLASH_RE = /^\/+/;
+const PLAN_SCOPE_TOKEN_RE =
+  /(?:^|[\s(`'"*])((?:\/|\.\.?\/)?[A-Za-z0-9_.@-]+(?:\/[A-Za-z0-9_.@*~-]+)+\/?|[A-Za-z0-9_.@-]+\.[A-Za-z0-9_-]+)(?=$|[\s)`'"*,.:;])/g;
+const TRAILING_GLOB_RE = /\/(?:\*\/?)+$/;
 
 function syncStateRetention(sessionId: string, state: ScopeState): void {
   states.set(sessionId, state);
@@ -42,12 +49,13 @@ const notify = () => {
 
 function pathOf(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
-  const path = value.replaceAll("\\", "/").replace(/^\.\//, "").trim();
+  const path = value.replaceAll("\\", "/").replace(LEADING_DOT_SLASH_RE, "").trim();
   return path && path !== "." ? path : undefined;
 }
 
 function inScope(path: string, scope: string): boolean {
-  const normalizedScope = scope.replace(/\/+$/, "");
+  const normalizedScope =
+    scope.length > 0 && scope.charCodeAt(scope.length - 1) === 47 ? scope.replace(TRAILING_SLASH_RE, "") : scope;
   if (path === normalizedScope || path.startsWith(`${normalizedScope}/`)) return true;
   return (
     !normalizedScope.startsWith("/") && (path.endsWith(`/${normalizedScope}`) || path.includes(`/${normalizedScope}/`))
@@ -56,7 +64,7 @@ function inScope(path: string, scope: string): boolean {
 
 // Claude Code writes its plan here before it asks for approval: the plan's own file is never drift.
 function isPlanFile(path: string): boolean {
-  return /(?:^|\/)\.claude\/plans\//.test(path);
+  return PLAN_FILE_RE.test(path);
 }
 
 function areaOf(path: string): string {
@@ -67,7 +75,7 @@ function areaOf(path: string): string {
     const slash = path.lastIndexOf("/");
     return slash > 0 ? `${path.slice(0, slash)}/` : path;
   }
-  const relative = path.replace(/^\/+/, "");
+  const relative = path.replace(LEADING_SLASH_RE, "");
   const slash = relative.indexOf("/");
   return slash < 0 ? relative : `${relative.slice(0, slash)}/`;
 }
@@ -75,12 +83,12 @@ function areaOf(path: string): string {
 /** Extract likely file and directory paths from a plan while ignoring prose. */
 export function planScopeFromMarkdown(markdown: string): string[] {
   const found = new Set<string>();
-  const token =
-    /(?:^|[\s(`'"*])((?:\/|\.\.?\/)?[A-Za-z0-9_.@-]+(?:\/[A-Za-z0-9_.@*~-]+)+\/?|[A-Za-z0-9_.@-]+\.[A-Za-z0-9_-]+)(?=$|[\s)`'"*,.:;])/g;
-  for (const match of markdown.matchAll(token)) {
+  PLAN_SCOPE_TOKEN_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = PLAN_SCOPE_TOKEN_RE.exec(markdown)) !== null) {
     const path = pathOf(match[1]);
     if (!path || path.startsWith("http://") || path.startsWith("https://")) continue;
-    found.add(path.replace(/\/(?:\*\/?)+$/, "/"));
+    found.add(path.replace(TRAILING_GLOB_RE, "/"));
   }
   return [...found];
 }
@@ -132,14 +140,26 @@ export function observePlanEdit(sessionId: string, paths: readonly string[]): Pl
   const state = states.get(sessionId);
   if (!state) return undefined;
   syncStateRetention(sessionId, state);
-  const named = paths.map(pathOf).filter((path): path is string => !!path && !isPlanFile(path));
   // One edit names one file, often twice (relative and absolute): any spelling in scope covers it.
-  if (named.some((path) => [...state.scope].some((scope) => inScope(path, scope)))) return undefined;
-  for (const path of named) {
-    const area = areaOf(path);
-    if (state.reported.has(area)) continue;
-    state.reported.add(area);
-    state.drift = { sessionId, path, area };
+  let firstUnreportedPath: string | undefined;
+  let firstUnreportedArea: string | undefined;
+  for (let i = 0; i < paths.length; i += 1) {
+    const path = pathOf(paths[i]);
+    if (!path || isPlanFile(path)) continue;
+    for (const scope of state.scope) {
+      if (inScope(path, scope)) return undefined;
+    }
+    if (firstUnreportedPath === undefined) {
+      const area = areaOf(path);
+      if (!state.reported.has(area)) {
+        firstUnreportedPath = path;
+        firstUnreportedArea = area;
+      }
+    }
+  }
+  if (firstUnreportedPath !== undefined && firstUnreportedArea !== undefined) {
+    state.reported.add(firstUnreportedArea);
+    state.drift = { sessionId, path: firstUnreportedPath, area: firstUnreportedArea };
     settledStates.delete(sessionId);
     notify();
     return state.drift;
@@ -148,29 +168,32 @@ export function observePlanEdit(sessionId: string, paths: readonly string[]): Pl
 }
 
 /** Paths named by an ACP edit call, preferring the agent's relative spelling for the banner. */
+function addEditPath(paths: string[], candidate: unknown): void {
+  const path = pathOf(candidate);
+  if (path && !paths.includes(path)) paths.push(path);
+}
+
 export function editPaths(update: unknown): string[] {
   if (!update || typeof update !== "object") return [];
   const value = update as Record<string, unknown>;
   const paths: string[] = [];
-  const add = (candidate: unknown) => {
-    const path = pathOf(candidate);
-    if (path && !paths.includes(path)) paths.push(path);
-  };
   const locations = value.locations;
   if (Array.isArray(locations)) {
-    for (const location of locations) {
-      if (location && typeof location === "object") add((location as Record<string, unknown>).path);
+    for (let i = 0; i < locations.length; i += 1) {
+      const location = locations[i];
+      if (location && typeof location === "object") addEditPath(paths, (location as Record<string, unknown>).path);
     }
   }
   const content = value.content;
   if (Array.isArray(content)) {
-    for (const item of content) {
+    for (let i = 0; i < content.length; i += 1) {
+      const item = content[i];
       if (item && typeof item === "object" && (item as Record<string, unknown>).type === "diff")
-        add((item as Record<string, unknown>).path);
+        addEditPath(paths, (item as Record<string, unknown>).path);
     }
   }
   const rawInput = value.rawInput;
-  if (rawInput && typeof rawInput === "object") add((rawInput as Record<string, unknown>).file_path);
+  if (rawInput && typeof rawInput === "object") addEditPath(paths, (rawInput as Record<string, unknown>).file_path);
   return paths;
 }
 
@@ -202,7 +225,7 @@ function subscribe(listener: () => void): () => void {
 }
 
 export function usePlanScopeDrift(sessionId?: string): PlanScopeDrift | undefined {
-  const read = () => currentPlanScopeDrift(sessionId);
+  const read = useCallback(() => currentPlanScopeDrift(sessionId), [sessionId]);
   return useSyncExternalStore(subscribe, read, read);
 }
 

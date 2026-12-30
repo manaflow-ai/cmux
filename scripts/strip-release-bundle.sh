@@ -198,7 +198,15 @@ for path in scandir_files(os.path.join(contents, "PlugIns"), max_depth=None, pat
     add_if_macho(path, mode="keep_globals")
 
 frameworks_dir = os.path.join(contents, "Frameworks")
+atom_targets: list[str] = []
 if os.path.isdir(frameworks_dir):
+    atom_script = os.path.join(script_dir, "find-atom-info-macho.py")
+    spec = importlib.util.spec_from_file_location("_find_atom_info_macho", atom_script)
+    assert spec is not None and spec.loader is not None
+    atom_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(atom_mod)
+    atom_targets = atom_mod.iter_atom_info_macho(frameworks_dir)
+    atom_target_set = set(atom_targets)
     for path in scandir_files(frameworks_dir, max_depth=1):
         if fnmatch.fnmatchcase(os.path.basename(path), "libcmux_*.dylib"):
             add_if_macho(path, mode="keep_globals")
@@ -206,6 +214,18 @@ if os.path.isdir(frameworks_dir):
         os.path.join(frameworks_dir, "MediaRemoteAdapter.framework", "Versions", "A", "MediaRemoteAdapter"),
         mode="keep_globals",
     )
+    # Sentry.framework may arrive without LC_ATOM_INFO (pre-stripped mergeable
+    # metadata or non-mergeable build) while still carrying ~525 KiB/arch of
+    # non-global local symbols. Strip it with -S -x unless the LC_ATOM_INFO pass
+    # below already handles it in a single pass.
+    for sentry_bin in (
+        os.path.join(frameworks_dir, "Sentry.framework", "Versions", "A", "Sentry"),
+        os.path.join(frameworks_dir, "Sentry.framework", "Sentry"),
+    ):
+        if os.path.isfile(sentry_bin) and not os.path.islink(sentry_bin):
+            if sentry_bin not in atom_target_set:
+                add_if_macho(sentry_bin, mode="keep_globals_nocodesig")
+            break
     for path in scandir_files(frameworks_dir, max_depth=4, pattern="*/cmux Helper*.app/Contents/MacOS/*"):
         add_if_macho(path, mode="keep_globals")
 
@@ -229,7 +249,12 @@ for path in scandir_files(os.path.join(library_dir, "SystemExtensions"), max_dep
 
 def run_strip_job(item: tuple[str, str, str]) -> str:
     path, mode, label = item
-    cmd = [strip_tool, path] if mode == "full" else [strip_tool, "-S", "-x", path]
+    if mode == "full":
+        cmd = [strip_tool, path]
+    elif mode == "keep_globals_nocodesig":
+        cmd = [strip_tool, "-S", "-x", "-no_code_signature_warning", path]
+    else:
+        cmd = [strip_tool, "-S", "-x", path]
     subprocess.run(cmd, check=True)
     return f"{label}: {path}"
 
@@ -254,16 +279,9 @@ else:
 # Mergeable frameworks (Sentry.framework) carry LC_ATOM_INFO, data that only a
 # static link into another image reads, never dyld. Remove it, debug stabs (-S),
 # and non-global local symbols (-x) while keeping all global exports and LC_UUID.
-if os.path.isdir(frameworks_dir):
-    atom_script = os.path.join(script_dir, "find-atom-info-macho.py")
-    spec = importlib.util.spec_from_file_location("_find_atom_info_macho", atom_script)
-    assert spec is not None and spec.loader is not None
-    atom_mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(atom_mod)
-    atom_targets = atom_mod.iter_atom_info_macho(frameworks_dir)
-    for binary in atom_targets:
-        print(f"removing LC_ATOM_INFO: {binary}")
-        subprocess.run([strip_tool, "-S", "-x", "-no_atom_info", "-no_code_signature_warning", binary], check=True)
+for binary in atom_targets:
+    print(f"removing LC_ATOM_INFO: {binary}")
+    subprocess.run([strip_tool, "-S", "-x", "-no_atom_info", "-no_code_signature_warning", binary], check=True)
 
 # Compiled String Catalogs ship as binary property lists (os.scandir + parallel conversion).
 resources_dir = os.path.join(contents, "Resources")

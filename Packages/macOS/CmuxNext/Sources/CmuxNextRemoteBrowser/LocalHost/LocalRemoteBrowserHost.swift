@@ -71,66 +71,17 @@ public final class LocalRemoteBrowserHost {
         timeout: Duration = LocalRemoteBrowserHost.defaultStartTimeout, clock: any Clock<Duration> = ContinuousClock(),
         secret: String? = nil
     ) async throws -> LocalRemoteBrowserHost {
-        let name = "cmux-rb-host-\(UUID().uuidString)"
-        let work = workRoot.appending(path: name, directoryHint: .isDirectory)
-        let cache = work.appending(path: "cache", directoryHint: .isDirectory)
-        let log = workRoot.appending(path: "\(name).log")
-        do {
-            try await Task.detached(priority: .userInitiated) {
-                try FileManager.checked.createDirectory(at: cache, withIntermediateDirectories: true)
-                _ = FileManager.checked.createFile(atPath: log.path, contents: nil)
-            }.value
-        } catch {
-            throw Failure.launch(String(describing: error))
-        }
         guard let secret = secret ?? Self.makeSecret() else {
             throw Failure.launch("no random bytes for the session secret")
         }
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments(pageURL: pageURL)
-        var childEnvironment = environment
-        childEnvironment["CMUX_RB_CACHE_DIR"] = cache.path
-        process.environment = childEnvironment
-        let input = Pipe()
-        let output = Pipe()
-        process.standardInput = input
-        process.standardOutput = output
-        let errorLog = try? FileHandle(forWritingTo: log)
-        process.standardError = errorLog ?? FileHandle.nullDevice
-        // The host's stdout is read for the host's whole life: the listening line below, then what
-        // it prints after that, dropped (nobody else reads it, and a full pipe, 64 KB, stops the
-        // host in its next write). Not `bytes`: Foundation reads every `bytes` reader in the app
-        // one at a time, so one that waits on a quiet pipe keeps the others from reading
-        // (``FileHandle/readyChunks()``).
-        let outputReader = output.fileHandleForReading
-        let (chunks, stopReading) = outputReader.readyChunks()
-        let (exits, exited) = AsyncStream.makeStream(of: Int32.self, bufferingPolicy: .bufferingNewest(1))
-        process.terminationHandler = { @Sendable finished in
-            // Runs on a Foundation queue, never the main thread.
-            try? FileManager.default.removeItem(at: work)
-            // The host is gone: the reading stops and our read end closes, also when a helper
-            // it left behind still holds the pipe open.
-            stopReading()
-            try? outputReader.close()
-            exited.yield(finished.terminationStatus)
-            exited.finish()
-        }
-        do {
-            try await Task.detached(priority: .userInitiated) { try process.run() }.value
-        } catch {
-            stopReading()
-            Task.detached(priority: .utility) { try? FileManager.checked.removeItem(at: work) }
-            throw Failure.launch(String(describing: error))
-        }
-        // The child holds its own ends now; closing ours makes the host's
-        // stdin end only when `lifeline` closes and stdout end at host exit.
-        try? input.fileHandleForReading.close()
-        try? output.fileHandleForWriting.close()
-        try? errorLog?.close()
+        let name = "cmux-rb-host-\(UUID().uuidString)"
+        let work = workRoot.appending(path: name, directoryHint: .isDirectory)
+        let log = workRoot.appending(path: "\(name).log")
+        let launcher = LocalRemoteBrowserHostLauncher(executable: executable, arguments: arguments(pageURL: pageURL), environment: environment)
+        let started = try await launcher.spawn(work: work, log: log)
         // The secret goes on the feed's queue, never the main actor's thread: a pipe write can
         // wait (the kernel's pipe memory used up), as ProcessRunner's did for 391 s (2026-11-09).
-        let lifeline = PipeFeed(input.fileHandleForWriting)
+        let lifeline = PipeFeed(started.inputWrite)
         lifeline.write(Data((secret + "\n").utf8))
         // The start deadline: when it fires first, stopping the host ends its
         // stdout, which ends the read below. Cancelled once the host listens.
@@ -148,21 +99,11 @@ public final class LocalRemoteBrowserHost {
             guard !Task.isCancelled else { return }
             deadline.fired = true
             lifeline.close()
-            process.terminate()
+            started.process.terminate()
         }
         defer { deadlineTask.cancel() }
-        var listening: RemoteBrowserHostListening?
-        var pending = Data()
         // Ends at the first listening line, or when the host's stdout ends (the host exited).
-        read: for await chunk in chunks {
-            pending.append(chunk)
-            while let newline = pending.firstIndex(of: 0x0A) {
-                let line = String(decoding: pending[pending.startIndex..<newline], as: UTF8.self)
-                pending.removeSubrange(pending.startIndex...newline)
-                listening = RemoteBrowserHostListening(line: line)
-                if listening != nil { break read }
-            }
-        }
+        let listening = await launcher.readListeningLine(from: started.chunks)
         deadlineTask.cancel()
         guard let listening, !deadline.fired else {
             lifeline.close()
@@ -172,9 +113,10 @@ public final class LocalRemoteBrowserHost {
             throw Failure.exitedBeforeListening(log: log)
         }
         // task-owner: reads and drops the host's stdout after the listening line; it ends when the host exits
+        let chunks = started.chunks
         Task.detached { for await _ in chunks {} }
-        return LocalRemoteBrowserHost(endpoint: listening.endpoint, secret: secret, process: process, lifeline: lifeline,
-                                      output: output, exits: exits, logURL: log)
+        return LocalRemoteBrowserHost(endpoint: listening.endpoint, secret: secret, process: started.process, lifeline: lifeline,
+                                      output: started.output, exits: started.exits, logURL: log)
     }
 
     private init(endpoint: RemoteRdLoopbackEndpoint, secret: String, process: Process, lifeline: PipeFeed, output: Pipe,
@@ -192,10 +134,20 @@ public final class LocalRemoteBrowserHost {
     /// 32 bytes from `SecRandomCopyBytes` as 64 lowercase hex characters
     /// (the rd session token format); nil when the generator fails, and then
     /// no host starts.
-    public static func makeSecret() -> String? {
+    private nonisolated static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
+
+    public nonisolated static func makeSecret() -> String? {
         var bytes = [UInt8](repeating: 0, count: 32)
         guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return nil }
-        return bytes.map { String(format: "%02x", $0) }.joined()
+        let table = Self.hexDigits
+        return String(unsafeUninitializedCapacity: 64) { buffer in
+            for i in 0..<32 {
+                let byte = bytes[i]
+                buffer[i &* 2] = table[Int(byte >> 4)]
+                buffer[i &* 2 &+ 1] = table[Int(byte & 0x0F)]
+            }
+            return 64
+        }
     }
 
     /// Closes the lifeline; the host quits on its own (idempotent).
@@ -216,4 +168,92 @@ public final class LocalRemoteBrowserHost {
 @MainActor
 private final class StartDeadline {
     var fired = false
+}
+
+/// Off-main process launcher and stdout listening-line reader for ``LocalRemoteBrowserHost``.
+package nonisolated struct LocalRemoteBrowserHostLauncher: Sendable {
+    let executable: URL
+    let arguments: [String]
+    let environment: [String: String]
+
+    package init(executable: URL, arguments: [String], environment: [String: String]) {
+        self.executable = executable
+        self.arguments = arguments
+        self.environment = environment
+    }
+
+    struct StartedHost: Sendable {
+        let process: Process
+        let inputWrite: FileHandle
+        let output: Pipe
+        let chunks: AsyncStream<Data>
+        let exits: AsyncStream<Int32>
+    }
+
+    @concurrent func spawn(work: URL, log: URL) async throws -> StartedHost {
+        let cache = work.appending(path: "cache", directoryHint: .isDirectory)
+        do {
+            try FileManager.checked.createDirectory(at: cache, withIntermediateDirectories: true)
+            _ = FileManager.checked.createFile(atPath: log.path, contents: nil)
+        } catch {
+            throw LocalRemoteBrowserHost.Failure.launch(String(describing: error))
+        }
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = arguments
+        var childEnvironment = environment
+        childEnvironment["CMUX_RB_CACHE_DIR"] = cache.path
+        process.environment = childEnvironment
+        let input = Pipe()
+        let output = Pipe()
+        process.standardInput = input
+        process.standardOutput = output
+        let errorLog = try? FileHandle(forWritingTo: log)
+        process.standardError = errorLog ?? FileHandle.nullDevice
+        // The host's stdout is read for the host's whole life: the listening line below, then what
+        // it prints after that, dropped (nobody else reads it, and a full pipe, 64 KB, stops the
+        // host in its next write). Not `bytes`: Foundation reads every `bytes` reader in the app
+        // one at a time, so one that waits on a quiet pipe keeps the others from reading
+        // (``FileHandle/readyChunks()``).
+        let outputReader = output.fileHandleForReading
+        let (chunks, stopReading) = outputReader.readyChunks()
+        let (exits, exited) = AsyncStream.makeStream(of: Int32.self, bufferingPolicy: .bufferingNewest(1))
+        process.terminationHandler = { @Sendable finished in
+            try? FileManager.checked.removeItem(at: work)
+            // The host is gone: the reading stops and our read end closes, also when a helper
+            // it left behind still holds the pipe open.
+            stopReading()
+            try? outputReader.close()
+            exited.yield(finished.terminationStatus)
+            exited.finish()
+        }
+        do {
+            try process.run()
+        } catch {
+            stopReading()
+            try? FileManager.checked.removeItem(at: work)
+            throw LocalRemoteBrowserHost.Failure.launch(String(describing: error))
+        }
+        // The child holds its own ends now; closing ours makes the host's
+        // stdin end only when `lifeline` closes and stdout end at host exit.
+        try? input.fileHandleForReading.close()
+        try? output.fileHandleForWriting.close()
+        try? errorLog?.close()
+        return StartedHost(process: process, inputWrite: input.fileHandleForWriting, output: output, chunks: chunks, exits: exits)
+    }
+
+    @concurrent package func readListeningLine(from chunks: AsyncStream<Data>) async -> RemoteBrowserHostListening? {
+        var pending = Data()
+        for await chunk in chunks {
+            pending.append(chunk)
+            var offset = pending.startIndex
+            while let newline = pending[offset...].firstIndex(of: 0x0A) {
+                let line = String(decoding: pending[offset..<newline], as: UTF8.self)
+                offset = pending.index(after: newline)
+                if let listening = RemoteBrowserHostListening(line: line) { return listening }
+            }
+            if offset > pending.startIndex { pending.removeSubrange(pending.startIndex..<offset) }
+        }
+        return nil
+    }
 }

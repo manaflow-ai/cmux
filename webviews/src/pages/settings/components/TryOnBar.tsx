@@ -6,7 +6,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Button } from "../../../ui/Button";
-import { startVisibleInterval } from "../../../ui/visibleInterval";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden, startVisibleInterval } from "../../../ui/visibleInterval";
 import { useSettingsSelector, useStore } from "../context";
 import type { CustomizeTryOn } from "../ops";
 import { LIBRARY_KEY, STANDUP_KEY } from "../sectionQueries";
@@ -94,13 +95,13 @@ export function TryOnSlot() {
     if (!connected) return;
     void read();
     const again = () => {
-      if (document.visibilityState === "visible") void read();
+      if (!isPageHidden(document)) void read();
     };
     window.addEventListener("focus", again);
-    document.addEventListener("visibilitychange", again);
+    const stopVisibility = subscribePageVisibilityWake(again);
     return () => {
       window.removeEventListener("focus", again);
-      document.removeEventListener("visibilitychange", again);
+      stopVisibility();
     };
   }, [connected, read]);
   // The countdown's tick, with its stop condition: no try-on, or its end time reached.

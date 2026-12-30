@@ -11,6 +11,8 @@
 // list of prompt ids and their tops. Read once per chat; written in idle time after the chat was
 // placed whole.
 
+import { getLru, writeStorageIfChanged } from "../../../ui/runtimeCache";
+
 const STORAGE_KEY = "cmux.agentPane.promptTops.v1";
 /// Chats kept; the least recently used goes first.
 const MAX_CHATS = 8;
@@ -36,14 +38,18 @@ function load(): Map<string, Entry> {
   try {
     const raw = storage()?.getItem(STORAGE_KEY);
     const stored = raw ? (JSON.parse(raw) as Stored[]) : [];
-    for (const chat of Array.isArray(stored) ? stored : []) {
-      if (typeof chat?.sessionId !== "string" || !Array.isArray(chat.ids) || !Array.isArray(chat.tops)) continue;
-      const tops = new Map<string, number>();
-      chat.ids.forEach((id, index) => {
-        const top = chat.tops[index];
-        if (typeof id === "string" && typeof top === "number" && Number.isFinite(top)) tops.set(id, top);
-      });
-      chats.set(chat.sessionId, { width: chat.width, tops });
+    if (Array.isArray(stored)) {
+      for (let c = 0; c < stored.length; c += 1) {
+        const chat = stored[c];
+        if (typeof chat?.sessionId !== "string" || !Array.isArray(chat.ids) || !Array.isArray(chat.tops)) continue;
+        const tops = new Map<string, number>();
+        for (let i = 0; i < chat.ids.length; i += 1) {
+          const id = chat.ids[i];
+          const top = chat.tops[i];
+          if (typeof id === "string" && typeof top === "number" && Number.isFinite(top)) tops.set(id, top);
+        }
+        chats.set(chat.sessionId, { width: chat.width, tops });
+      }
     }
   } catch {
     // A stored value from another build that does not parse is dropped; it is only a cache.
@@ -54,14 +60,19 @@ function load(): Map<string, Entry> {
 function save() {
   const store = storage();
   if (!store || !chats) return;
-  const out: Stored[] = [...chats].map(([sessionId, { width, tops }]) => ({
-    sessionId,
-    width,
-    ids: [...tops.keys()],
-    tops: [...tops.values()].map((top) => Math.round(top)),
-  }));
+  const out: Stored[] = [];
+  for (const [sessionId, { width, tops }] of chats) {
+    const ids: string[] = [];
+    const rounded: number[] = [];
+    for (const [id, top] of tops) {
+      ids.push(id);
+      rounded.push(Math.round(top));
+    }
+    out.push({ sessionId, width, ids, tops: rounded });
+  }
   try {
-    store.setItem(STORAGE_KEY, JSON.stringify(out));
+    const raw = JSON.stringify(out);
+    if (store.getItem(STORAGE_KEY) !== raw) store.setItem(STORAGE_KEY, raw);
   } catch {
     // Full or refused storage keeps the in-memory copy only.
   }
@@ -70,7 +81,7 @@ function save() {
 /// A prompt's top from the chat's start, from when the chat was last held whole at `width`.
 export function knownPromptTop(sessionId: string | undefined, width: number, rowId: string): number | undefined {
   if (!sessionId) return undefined;
-  const entry = load().get(sessionId);
+  const entry = getLru(load(), sessionId);
   if (!entry || Math.abs(entry.width - width) > 0.5) return undefined;
   return entry.tops.get(rowId);
 }
@@ -99,8 +110,13 @@ export function keepPromptTops(
     kept.every((prompt) => Math.abs((previous.tops.get(prompt.id) ?? Number.NaN) - prompt.top) < 1)
   )
     return;
+  const nextTops = new Map<string, number>();
+  for (let i = 0; i < kept.length; i += 1) {
+    const prompt = kept[i]!;
+    nextTops.set(prompt.id, prompt.top);
+  }
   all.delete(sessionId);
-  all.set(sessionId, { width, tops: new Map(kept.map((prompt) => [prompt.id, prompt.top])) });
+  all.set(sessionId, { width, tops: nextTops });
   while (all.size > MAX_CHATS) all.delete(all.keys().next().value!);
   save();
 }
@@ -109,7 +125,7 @@ export function keepPromptTops(
 export function resetPromptTops(): void {
   chats = new Map();
   try {
-    storage()?.removeItem(STORAGE_KEY);
+    writeStorageIfChanged(storage(), STORAGE_KEY, null);
   } catch {
     // Nothing kept.
   }

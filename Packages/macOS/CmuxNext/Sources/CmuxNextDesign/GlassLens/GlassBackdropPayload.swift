@@ -48,8 +48,10 @@ public nonisolated struct GlassBackdropPayload: Equatable, Sendable {
     }
 
     /// `rgba(r, g, b, a)` for `color` in sRGB, or `transparent` for none or a clear one.
+    private static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
     public static func css(_ color: CGColor?) -> String {
-        guard let color, let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let color, let space = Self.srgbSpace,
               let srgb = color.converted(to: space, intent: .defaultIntent, options: nil),
               let parts = srgb.components, parts.count >= 3, srgb.alpha > 0 else { return "transparent" }
         return WebTheme.css(ThemeRGB(red: Double(parts[0]), green: Double(parts[1]), blue: Double(parts[2]), alpha: Double(srgb.alpha)))

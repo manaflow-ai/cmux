@@ -64,15 +64,27 @@ export function toolOfHref(href: string): ToolMention | undefined {
   return TOOL_MENTIONS.find((tool) => tool.id === id);
 }
 
+const TOOL_WORDS_RE =
+  /(^|[\s\uFFFC(["'\u201C\u2018])@(computer-use|browser-use)(?=[\s\uFFFC]|$|[,;:!?)\]"'\u201D\u2019]|\.(?:\s|$|[)\]"'\u201D\u2019]))/gi;
+const TOOL_MENTIONS_RE =
+  /(^|[\s\uFFFC(["'\u201C\u2018])[*_~]*[@$](computer-use|browser-use)(?=[*_~]*(?:[\s\uFFFC]|$|[,;:!?)\]"'\u201D\u2019]|\.(?:\s|$|[)\]"'\u201D\u2019])))/gi;
+const NON_NEWLINE_RE = /[^\n]/g;
+const LIST_MARKER_RE = /^(?:[-*+]|[0-9]{1,9}[.)])/;
+const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})/;
+const FENCE_CLOSE_RE = /^ {0,3}(`+|~+)/;
+const THEMATIC_TRIM_RE = /[ \r]+$/;
+const THEMATIC_BREAK_RE = /^ {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})$/;
+const ATX_HEADING_RE = /^ {0,3}#{1,6}(?: |[ \r]*$)/;
+
 /// Each `@computer-use` / `@browser-use` word in one textblock's text (a leaf reads as U+FFFC), with
 /// the href its badge draws from. The same word rule as `toolMentionsIn`.
 export function toolWords(text: string): { start: number; end: number; href: string }[] {
   if (!text.includes("@")) return [];
   const out: { start: number; end: number; href: string }[] = [];
-  for (const match of text.matchAll(
-    /(^|[\s\uFFFC(["'\u201C\u2018])@(computer-use|browser-use)(?=[\s\uFFFC]|$|[,;:!?)\]"'\u201D\u2019]|\.(?:\s|$|[)\]"'\u201D\u2019]))/gi,
-  )) {
-    const start = match.index! + match[1]!.length;
+  TOOL_WORDS_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = TOOL_WORDS_RE.exec(text)) !== null) {
+    const start = match.index + match[1]!.length;
     out.push({ start, end: start + 1 + match[2]!.length, href: TOOL_HREF_PREFIX + match[2]!.toLowerCase() });
   }
   return out;
@@ -137,11 +149,14 @@ export function toolMentionsIn(text: string): readonly ToolMentionId[] {
   // as acpmux's tool_mentions.rs, which writes the agent's note: tool_mention_cases.json holds both.
   // A full stop ends it before a space, the end or a closing mark (`(@computer-use.)`), never before
   // more letters (`@computer-use.md` is a file).
-  for (const match of prose.matchAll(
-    /(^|[\s\uFFFC(["'\u201C\u2018])[*_~]*[@$](computer-use|browser-use)(?=[*_~]*(?:[\s\uFFFC]|$|[,;:!?)\]"'\u201D\u2019]|\.(?:\s|$|[)\]"'\u201D\u2019])))/gi,
-  ))
-    found.add(match[2]!.toLowerCase());
-  return TOOL_MENTIONS.filter((tool) => found.has(tool.id)).map((tool) => tool.id);
+  TOOL_MENTIONS_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = TOOL_MENTIONS_RE.exec(prose)) !== null) found.add(match[2]!.toLowerCase());
+  const out: ToolMentionId[] = [];
+  for (const tool of TOOL_MENTIONS) {
+    if (found.has(tool.id)) out.push(tool.id);
+  }
+  return out;
 }
 
 /// `text` as prose: each line's container markers (`>`, a list item's marker and indent) and its fenced
@@ -176,7 +191,7 @@ function withoutCode(text: string): string {
 
 /// Each character of `text` as a space, line breaks kept.
 function blankOut(text: string): string {
-  return text.replace(/[^\n]/g, " ");
+  return text.replace(NON_NEWLINE_RE, " ");
 }
 
 /// One line as `fenceLines` read it: whether it is a fenced block's (its opening, content or closing),
@@ -250,11 +265,17 @@ function expandTabs(line: string): string {
 
 /// Whether `s` holds only spaces (and a line's `\r`).
 function blank(s: string): boolean {
-  return /^[ \r]*$/.test(s);
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c !== 32 && c !== 13) return false;
+  }
+  return true;
 }
 
 function spaces(s: string): number {
-  return /^ */.exec(s)![0].length;
+  let n = 0;
+  while (n < s.length && s.charCodeAt(n) === 32) n += 1;
+  return n;
 }
 
 /// How many of `open` `line` continues, and the rest of it after their markers and indents.
@@ -279,7 +300,7 @@ function matchOpen(open: readonly (number | undefined)[], line: string): [number
 /// The length of the list marker `s` starts with (`-`, `*`, `+`, or 1 to 9 digits then `.` or `)`),
 /// when a space or the line's end follows it.
 function listMarker(s: string): number | undefined {
-  const marker = /^(?:[-*+]|[0-9]{1,9}[.)])/.exec(s);
+  const marker = LIST_MARKER_RE.exec(s);
   if (!marker) return undefined;
   const after = s.slice(marker[0].length);
   return blank(after) || after.startsWith(" ") ? marker[0].length : undefined;
@@ -316,7 +337,7 @@ function openNew(open: (number | undefined)[], rest: string): string {
 /// The fence `rest` opens: at most three spaces, then 3+ backticks or tildes, as its mark and length
 /// (a backtick fence's info has no backtick).
 function opens(rest: string): { mark: string; length: number } | undefined {
-  const run = /^ {0,3}(`{3,}|~{3,})/.exec(rest);
+  const run = FENCE_OPEN_RE.exec(rest);
   if (!run) return undefined;
   const mark = run[1]![0]!;
   if (mark === "`" && rest.slice(run[0].length).includes("`")) return undefined;
@@ -325,7 +346,7 @@ function opens(rest: string): { mark: string; length: number } | undefined {
 
 /// Whether `rest` closes the fence of `mark` and `length`.
 function closes(rest: string, mark: string, length: number): boolean {
-  const run = /^ {0,3}(`+|~+)/.exec(rest);
+  const run = FENCE_CLOSE_RE.exec(rest);
   return !!run && run[1]![0] === mark && run[1]!.length >= length && blank(rest.slice(run[0].length));
 }
 
@@ -344,12 +365,12 @@ function startsBlock(rest: string): boolean {
 /// between them allowed. It ends a paragraph (under one, `---` underlines a heading, which ends it too), so
 /// an inline code span never runs across it.
 function thematicBreak(rest: string): boolean {
-  return /^ {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})$/.test(rest.replace(/[ \r]+$/, ""));
+  return THEMATIC_BREAK_RE.test(rest.replace(THEMATIC_TRIM_RE, ""));
 }
 
 /// Whether `rest` is an ATX heading: at most three spaces, 1 to 6 `#`, then a space or the end.
 function heading(rest: string): boolean {
-  return /^ {0,3}#{1,6}(?: |[ \r]*$)/.test(rest);
+  return ATX_HEADING_RE.test(rest);
 }
 
 const NOTES: Record<ToolMentionId, string> = {

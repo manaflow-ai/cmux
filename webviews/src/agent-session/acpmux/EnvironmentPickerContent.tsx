@@ -17,6 +17,7 @@ import { KeyHint } from "../../ui/KeyHint";
 import { Popover } from "../../ui/Popover";
 import { Tooltip } from "../../ui/Tooltip";
 import { focusRoute } from "../../ui/focusRoute";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
 import { translate as t, type StringKey, usePaneLanguage } from "./i18n";
 import { experimentArm } from "../../experiments/experiment";
@@ -109,7 +110,24 @@ export function EnvironmentPickerContent(props: EnvironmentPickerContentProps) {
 }
 
 /// The connect choices that reach cmux Cloud: none run while it is off by release flag.
+function isAgentMachineRow(environment: Environment, sections: ReturnType<typeof environmentSections>): boolean {
+  return sections.get(environment.id) === "fleet" && environment.kind !== "cloud" && !isCloudMachineRow(environment);
+}
+
+function environmentSearchText(environment: Environment, sections: ReturnType<typeof environmentSections>): string {
+  return `${environment.label} ${t(SECTION_LABELS[sections.get(environment.id) ?? "fleet"])} ${t(KIND_LABELS[environment.kind])}`;
+}
+
 const CLOUD_CONNECT_KINDS: ReadonlySet<ConnectKind> = new Set(["cloud", "cloudSignIn", "cloudPage", "move"]);
+const EMPTY_QUERY_WORDS: readonly string[] = [];
+const EMPTY_SAVED_LABELS: ReadonlyMap<string, string> = new Map();
+const QUERY_SPLIT_RE = /\s+/;
+
+function splitQueryWords(query: string): readonly string[] {
+  const trimmed = query.trim();
+  if (trimmed === "") return EMPTY_QUERY_WORDS;
+  return trimmed.toLowerCase().split(QUERY_SPLIT_RE);
+}
 
 function EnvironmentPickerRows({
   label,
@@ -234,6 +252,14 @@ function EnvironmentPickerRows({
   const lastSeenStyle = lastSeenLook ?? experimentArm(cloudLastSeenLook);
   // Retry's fresh read is in flight (banner reads Checking cmux Cloud…).
   const [retrying, setRetrying] = useState(false);
+  const retryMountedRef = useRef(true);
+  const retryingRef = useRef(false);
+  useEffect(() => {
+    retryMountedRef.current = true;
+    return () => {
+      retryMountedRef.current = false;
+    };
+  }, []);
   // A picked saved environment is the current row, so every machine row is a change; a folder-only one leaves This Mac current.
   const listedSaved = useMemo(
     () => (saved?.environments ?? []).filter((environment) => !savedEnvironmentIsFolder(environment)),
@@ -269,8 +295,34 @@ function EnvironmentPickerRows({
   // search at the top, and the main menu stays open and clickable. Back is just moving the mouse back, and ← works
   // too."). The list each opens from keeps its rows, size and place. `focus`: opened by keys or press, so the side
   // list's search takes the keys; pointer rest leaves focus alone, like a Mac submenu.
-  const devicesSide = useSubmenu("the person opened Other devices");
-  const agentsSide = useSubmenu("the person opened the agent machines list");
+  const {
+    state: devicesState,
+    live: devicesLive,
+    query: devicesQuery,
+    setQuery: setDevicesQuery,
+    rowEl: devicesRowEl,
+    setRow: setDevicesRow,
+    input: devicesInput,
+    body: devicesBody,
+    open: openDevicesSide,
+    close: closeDevicesSide,
+    keep: keepDevicesSide,
+    leaveSoon: leaveDevicesSoon,
+  } = useSubmenu("the person opened Other devices");
+  const {
+    state: agentsState,
+    live: agentsLive,
+    query: agentsQuery,
+    setQuery: setAgentsQuery,
+    rowEl: agentsRowEl,
+    setRow: setAgentsRow,
+    input: agentsInput,
+    body: agentsBody,
+    open: openAgentsSide,
+    close: closeAgentsSide,
+    keep: keepAgentsSide,
+    leaveSoon: leaveAgentsSoon,
+  } = useSubmenu("the person opened the agent machines list");
   const mainInput = useRef<HTMLInputElement>(null);
   const mainHighlighted = useRef<string | undefined>(undefined);
   const devicesHighlighted = useRef<string | undefined>(undefined);
@@ -280,17 +332,17 @@ function EnvironmentPickerRows({
   const pressInLists = () => pressTarget.current?.closest(".acpmux-env-popover") != null;
   // ← (or the pointer moving back) closes a side list; the keys go back to the list it opened from.
   const closeAgents = (refocus: boolean) => {
-    agentsSide.close();
+    closeAgentsSide();
     if (refocus)
       focusRoute(
-        devicesSide.input.current ?? mainInput.current,
+        devicesInput.current ?? mainInput.current,
         "person",
         "the person went back from the agent machines list",
       );
   };
   const closeDevices = (refocus: boolean) => {
-    agentsSide.close();
-    devicesSide.close();
+    closeAgentsSide();
+    closeDevicesSide();
     if (refocus) focusRoute(mainInput.current, "person", "the person went back from Other devices");
   };
   const trigger = useRef<HTMLButtonElement>(null);
@@ -312,8 +364,8 @@ function EnvironmentPickerRows({
   const reset = () => {
     setQuery("");
     setList("main");
-    agentsSide.close();
-    devicesSide.close();
+    closeAgentsSide();
+    closeDevicesSide();
     setHighlightAuto(true);
     setShowUnavailable(unavailableExpanded);
   };
@@ -324,7 +376,9 @@ function EnvironmentPickerRows({
   useLocationOpener(menu, () => setOpen(true));
   const didInitialOpen = useRef(false);
   const openNowRef = useRef(() => setOpen(true));
-  openNowRef.current = () => setOpen(true);
+  useLayoutEffect(() => {
+    openNowRef.current = () => setOpen(true);
+  });
   useLayoutEffect(() => {
     if (!initialOpen || didInitialOpen.current) return;
     didInitialOpen.current = true;
@@ -349,7 +403,8 @@ function EnvironmentPickerRows({
     if (!closeOnTrustAsk || !open) return;
     setPopoverOpen(false);
     setQuery("");
-    setList("main");
+    setTrail([]);
+    setListOnly("main");
   }, [closeOnTrustAsk, open, setPopoverOpen]);
   // Sandboxed or Cloud picked: no machine row is checked; a machine pick returns to Persistent.
   const sandboxed = runMode?.mode === "sandboxed";
@@ -375,14 +430,25 @@ function EnvironmentPickerRows({
       current = next;
       setAlternate(next);
     };
-    const onKey = (event: KeyboardEvent | PointerEvent) => sync(event.altKey);
+    const doc = typeof document === "undefined" ? undefined : document;
+    const onKey = (event: KeyboardEvent | PointerEvent) => {
+      if (isPageHidden(doc)) return;
+      sync(event.altKey);
+    };
     const onBlur = () => sync(false);
+    const stopVisibility =
+      doc && typeof doc.addEventListener === "function"
+        ? onPageVisibilityChange((hidden) => {
+            if (hidden) sync(false);
+          }, doc)
+        : undefined;
     // ui-allow: ⌥ shows a menu row's alternate while open, like a Mac menu.
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", onKey, true);
     window.addEventListener("pointermove", onKey, { capture: true, passive: true });
     window.addEventListener("blur", onBlur);
     return () => {
+      stopVisibility?.();
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("keyup", onKey, true);
       window.removeEventListener("pointermove", onKey, true);
@@ -395,10 +461,12 @@ function EnvironmentPickerRows({
   const sections = useMemo(() => environmentSections(environments), [environments]);
   const isLocalId = (id: string) => sections.get(id) === "local";
   const isLocal = (environment: Environment) => isLocalId(environment.id);
-  const numbers = useMemo(
-    () => new Map(numberedEnvironments(environments).map((environment, index) => [environment.id, index + 1])),
-    [environments],
-  );
+  const numbers = useMemo(() => {
+    const numbered = numberedEnvironments(environments);
+    const map = new Map<string, number>();
+    for (let i = 0; i < numbered.length; i += 1) map.set(numbered[i]!.id, i + 1);
+    return map;
+  }, [environments]);
   // Only the machine list searches, and only when long (Leo, 2026-10-31): a few machines read at a glance.
   const machineList = list === "machines" || listRows === "machines";
   // Other devices: the person's own machines (neither This Mac nor Cloud; the machine control's `ownOnly`), in list order. Third row in Where; in combined only where a machine can be added.
@@ -415,77 +483,90 @@ function EnvironmentPickerRows({
     [offersDevices, cloudDevices, environments, sections],
   );
   // Its row's count: machines a chat can start on now, including ones still dialing.
-  const ownReady = devices.filter(
-    (environment) => !isCloudDevice(environment) && environmentPickable(environment),
-  ).length;
-  const devicesReady = ownReady || devices.filter((environment) => environmentPickable(environment)).length;
+  let ownReady = 0;
+  let totalPickable = 0;
+  for (let i = 0; i < devices.length; i += 1) {
+    const environment = devices[i]!;
+    if (!environmentPickable(environment)) continue;
+    totalPickable += 1;
+    if (!isCloudDevice(environment)) ownReady += 1;
+  }
+  const devicesReady = ownReady || totalPickable;
   // Other devices keeps own machines in its list; only agent machines (acpmux `group: agent`, or a numbered pool by name: environmentSections) sit behind one row opening to the side. Main list stays This Mac, AutoCloud, Cloud, Other devices (Leo 2026-11-27: "just bring it back to this mac / autocloud / cloud / remote or whatever it was before").
   // The person's own Cloud machines (live or kept, last seen) are theirs, not agent machines: environmentSections files
   // them as "fleet" for its section order, but Other devices lists them inline (`cloudDevices`, the user 2026-11-24;
   // Leo 2026-11-26: "Only the 47 agent machines cascade").
-  const isAgentMachine = (environment: Environment) =>
-    sections.get(environment.id) === "fleet" && environment.kind !== "cloud" && !isCloudMachineRow(environment);
   const ownDevices = useMemo(
-    () => devices.filter((environment) => !isAgentMachine(environment)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- isAgentMachine reads only sections
+    () => devices.filter((environment) => !isAgentMachineRow(environment, sections)),
     [devices, sections],
   );
   const agentMachines = useMemo(
-    () => devices.filter((environment) => isAgentMachine(environment)),
+    () => devices.filter((environment) => isAgentMachineRow(environment, sections)),
     [devices, sections],
   );
-  const agentsReady = agentMachines.filter((environment) => environmentPickable(environment)).length;
-  const agentWords = useMemo(
-    () => agentsSide.query.trim().toLowerCase().split(/\s+/).filter(Boolean),
-    [agentsSide.query],
-  );
-  const devicesWords = useMemo(
-    () => devicesSide.query.trim().toLowerCase().split(/\s+/).filter(Boolean),
-    [devicesSide.query],
-  );
+  let agentsReady = 0;
+  for (let i = 0; i < agentMachines.length; i += 1) {
+    if (environmentPickable(agentMachines[i]!)) agentsReady += 1;
+  }
+  const agentWords = useMemo(() => splitQueryWords(agentsQuery), [agentsQuery]);
+  const devicesWords = useMemo(() => splitQueryWords(devicesQuery), [devicesQuery]);
   // Other devices' search shows once its list is long, as the machine list's does.
   const devicesSearchable = devices.length >= ENVIRONMENT_SEARCH_MIN;
   const searchable = machineList && environments.length + listedSaved.length >= ENVIRONMENT_SEARCH_MIN;
-  const words = useMemo(() => query.trim().toLowerCase().split(/\s+/).filter(Boolean), [query]);
+  const words = useMemo(() => splitQueryWords(query), [query]);
   // The field names what the list holds: devices, machines, or (with saved environments listed) environments.
   const searchKey: StringKey =
     list === "machines" && listedSaved.length > 0 ? "composer.environmentSearch" : "composer.machineSearch";
   // What search matches on a machine row: its name, section and how it connects.
-  const searchText = (environment: Environment) =>
-    `${environment.label} ${t(SECTION_LABELS[sections.get(environment.id) ?? "fleet"])} ${t(KIND_LABELS[environment.kind])}`;
   const shown = useMemo(
-    () => ordered.filter((environment) => matches(words, searchText(environment))),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- searchText reads only sections
+    () =>
+      words.length === 0
+        ? ordered
+        : ordered.filter((environment) => matches(words, environmentSearchText(environment, sections))),
     [ordered, sections, words],
   );
   // Each saved environment's name (savedEnvironmentLabel); one that would read like a machine's row ("workstation-1", no folder) says it is saved.
   const savedLabels = useMemo(() => {
-    const machineNames = new Set(environments.map((environment) => environment.label.toLowerCase()));
-    return new Map(
-      listedSaved.map((environment) => {
-        const label = savedEnvironmentLabel(environment);
-        return [
-          environment.id,
-          machineNames.has(label.toLowerCase()) ? `${label} · ${t("composer.envSaved")}` : label,
-        ] as const;
-      }),
-    );
+    if (listedSaved.length === 0) return EMPTY_SAVED_LABELS;
+    const machineNames = new Set<string>();
+    for (let i = 0; i < environments.length; i += 1) machineNames.add(environments[i]!.label.toLowerCase());
+    const savedTag = t("composer.envSaved");
+    const map = new Map<string, string>();
+    for (let i = 0; i < listedSaved.length; i += 1) {
+      const environment = listedSaved[i]!;
+      const label = savedEnvironmentLabel(environment);
+      map.set(environment.id, machineNames.has(label.toLowerCase()) ? `${label} · ${savedTag}` : label);
+    }
+    return map;
   }, [environments, listedSaved]);
   // Saved environments first, ordered by name, machine and Saved section name.
   const savedShown = useMemo(
     () =>
-      listedSaved.filter((environment) =>
-        matches(words, `${savedLabels.get(environment.id) ?? environment.name} ${t("composer.envSaved")}`),
-      ),
+      words.length === 0
+        ? listedSaved
+        : listedSaved.filter((environment) =>
+            matches(words, `${savedLabels.get(environment.id) ?? environment.name} ${t("composer.envSaved")}`),
+          ),
     [listedSaved, savedLabels, words],
   );
   // Each shown row's environment and place in the list.
-  const positions = useMemo(
-    () => new Map(shown.map((environment, index) => [environment.id, { environment, index }])),
-    [shown],
-  );
+  const positions = useMemo(() => {
+    const map = new Map<string, { environment: Environment; index: number }>();
+    for (let i = 0; i < shown.length; i += 1) {
+      const environment = shown[i]!;
+      map.set(environment.id, { environment, index: i });
+    }
+    return map;
+  }, [shown]);
   // Every machine by id, as a row draws it whichever list (and search) shows it.
-  const byId = useMemo(() => new Map(ordered.map((environment) => [environment.id, { environment }])), [ordered]);
+  const byId = useMemo(() => {
+    const map = new Map<string, { environment: Environment }>();
+    for (let i = 0; i < ordered.length; i += 1) {
+      const environment = ordered[i]!;
+      map.set(environment.id, { environment });
+    }
+    return map;
+  }, [ordered]);
   // The list is two rows, as Codex's "Where should this chat run?" (Leo, 2026-10-31: "Just a little
   // cloud icon or the selection", then "we ideally also can just hide the machines too and
   // it's just a cloud button"): This Mac and Cloud. No machine list, no section headers and no
@@ -520,7 +601,7 @@ function EnvironmentPickerRows({
     ? targets.map((target) => ({
         value: MOVE_TO + target.id,
         text: target.kind === "local" ? t("composer.thisMac") : target.label,
-        kind: target.kind,
+        kind: target.kind === "local" ? "local" : "cloud",
         run: () => onMoveTo?.(target.id),
         ...(target.reason ? { reason: target.reason } : {}),
       }))
@@ -673,7 +754,8 @@ function EnvironmentPickerRows({
       environment !== undefined && !isCloudMachineRow(environment) && environmentUnavailable(environment, groupedAt)
     );
   };
-  const grouped = (rows: readonly string[], tail: readonly string[], searching = words.length > 0) =>
+  const hasQueryWords = words.length > 0;
+  const grouped = (rows: readonly string[], tail: readonly string[], searching = hasQueryWords) =>
     groupUnavailableRows({
       rows,
       actions: tail,
@@ -733,7 +815,7 @@ function EnvironmentPickerRows({
   // as their own category under a heading, never mixed in as if they were devices (Austin, 2026-12-07: "these are
   // not my other devices these are all the cloud machines ... prioritize the other devices that the user has first").
   const deviceRows = (devicesWords.length === 0 ? ownDevices : devices).filter((environment) =>
-    matches(devicesWords, searchText(environment)),
+    matches(devicesWords, environmentSearchText(environment, sections)),
   );
   const devicesGrouped = grouped(
     [
@@ -747,11 +829,11 @@ function EnvironmentPickerRows({
   );
   // While open, a status landing never moves a row (Leo 2026-12-10: "there's a few weird layout shifts taht jitter
   // it"): rows keep the order the list first showed until its search changes (useStableOrder).
-  const deviceList = useStableOrder(devicesGrouped.rows, open && devicesSide.state !== undefined, devicesSide.query);
+  const deviceList = useStableOrder(devicesGrouped.rows, open && devicesState !== undefined, devicesQuery);
   // Each category's heading sits on its first row as shown. Your devices is headed only when Cloud machines follow it.
   const deviceSections = useMemo(() => {
     const heads = new Map<string, string>();
-    if (!devicesSide.state) return heads;
+    if (!devicesState) return heads;
     const firstCloud = deviceList.find((value) => {
       const environment = byId.get(value)?.environment;
       return environment !== undefined && isCloudDevice(environment);
@@ -765,7 +847,7 @@ function EnvironmentPickerRows({
       heads.set(firstCloud, t("composer.cloudMachines"));
     }
     return heads;
-  }, [devicesSide.state, deviceList, byId]);
+  }, [devicesState, deviceList, byId]);
   // The agent machines' list: ready first, the rest greyed with their state, kept by its own search
   // (name and how each connects).
   const agentRows = readyFirst(
@@ -775,8 +857,8 @@ function EnvironmentPickerRows({
   ).map((environment) => environment.id);
   const agentList = useStableOrder(
     agentRows,
-    open && devicesSide.state !== undefined && agentsSide.state !== undefined,
-    agentsSide.query,
+    open && devicesState !== undefined && agentsState !== undefined,
+    agentsQuery,
   );
   const agentPicked = checkedRow !== undefined && agentMachines.some((environment) => environment.id === checkedRow);
   const machineChoices = choicesGrouped.rows;
@@ -825,7 +907,9 @@ function EnvironmentPickerRows({
   const firstKeptRow = lastSeenWhen !== undefined ? suggestions.find(keptCloudRow) : undefined;
 
   const latest = useRef({ ordered, current: checkedRow, onPick, persistent });
-  latest.current = { ordered, current: checkedRow, onPick, persistent };
+  useLayoutEffect(() => {
+    latest.current = { ordered, current: checkedRow, onPick, persistent };
+  });
   useMachineRefresh(open, onOpen);
 
   const close = () => {
@@ -845,15 +929,18 @@ function EnvironmentPickerRows({
     );
   };
   const focusPromptRef = useRef(focusPrompt);
-  focusPromptRef.current = focusPrompt;
   const closeRef = useRef(close);
-  closeRef.current = close;
   // ⌥⌘1–9: while the list is open or focus is in the composer this picker heads.
   const openRef = useRef(open);
-  openRef.current = open;
+  useLayoutEffect(() => {
+    focusPromptRef.current = focusPrompt;
+    closeRef.current = close;
+    openRef.current = open;
+  });
   useEffect(() => {
     if (!digits) return;
     const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       const digit = environmentDigit(event);
       if (digit === undefined) return;
       const scope = control.current?.closest(".acpmux-composer, .nt-composer");
@@ -900,11 +987,11 @@ function EnvironmentPickerRows({
     }
     // Other devices opens beside the main list, Agent machines beside Other devices; the lists they open from stay.
     if (value === AGENTS_MENU) {
-      agentsSide.open(true);
+      openAgentsSide(true);
       return;
     }
     if (value === DEVICES_MENU) {
-      devicesSide.open(true);
+      openDevicesSide(true);
       return;
     }
     close();
@@ -941,8 +1028,10 @@ function EnvironmentPickerRows({
     else if (machine) onPick(value);
   };
   const submitRef = useRef(submit);
-  submitRef.current = submit;
-  const sideOpen = open && devicesSide.state !== undefined;
+  useLayoutEffect(() => {
+    submitRef.current = submit;
+  });
+  const sideOpen = open && devicesState !== undefined;
   // Where each press lands while a side list is open (pressInLists), before any popup's outside press reads it.
   useEffect(() => {
     if (!sideOpen) return;
@@ -983,13 +1072,13 @@ function EnvironmentPickerRows({
       return (
         <span
           ref={(node) => {
-            agentsSide.row.current = node?.closest<HTMLElement>("[role='option']") ?? node;
+            setAgentsRow(node?.closest<HTMLElement>("[role='option']") ?? node);
           }}
           className="acpmux-location-row acpmux-env-row acpmux-env-new"
           data-kind="ssh"
           data-action="agentMachines"
-          data-expanded={agentsSide.state ? "" : undefined}
-          aria-expanded={agentsSide.state !== undefined}
+          data-expanded={agentsState ? "" : undefined}
+          aria-expanded={agentsState !== undefined}
           aria-haspopup="listbox"
           data-current={checked ? "" : undefined}
         >
@@ -1129,10 +1218,10 @@ function EnvironmentPickerRows({
           {...(opensDevices
             ? {
                 ref: (node: HTMLSpanElement | null) => {
-                  devicesSide.row.current = node?.closest<HTMLElement>("[role='option']") ?? node;
+                  setDevicesRow(node?.closest<HTMLElement>("[role='option']") ?? node);
                 },
-                "data-expanded": devicesSide.state ? "" : undefined,
-                "aria-expanded": devicesSide.state !== undefined,
+                "data-expanded": devicesState ? "" : undefined,
+                "aria-expanded": devicesState !== undefined,
                 "aria-haspopup": "listbox" as const,
               }
             : {})}
@@ -1353,7 +1442,7 @@ function EnvironmentPickerRows({
           open={open}
           onOpenChange={(next, details) => {
             // A press in a side list is no press outside this one; Escape closes the whole menu.
-            if (!next && devicesSide.live.current && !details?.escape && pressInLists()) return;
+            if (!next && devicesLive.current && !details?.escape && pressInLists()) return;
             if (!next && details?.escape) return escapeAll();
             setOpen(next);
             if (!next) reset();
@@ -1413,8 +1502,16 @@ function EnvironmentPickerRows({
                 onClick={() => {
                   // One fresh read (the app waits for the server, never re-answers the kept list); the notice reads
                   // Checking cmux Cloud… until it lands.
+                  if (retrying || retryingRef.current) return;
+                  retryingRef.current = true;
                   setRetrying(true);
-                  void retryCloudMachines().finally(() => setRetrying(false));
+                  void Promise.resolve()
+                    .then(() => retryCloudMachines())
+                    .catch(() => {})
+                    .finally(() => {
+                      retryingRef.current = false;
+                      if (retryMountedRef.current) setRetrying(false);
+                    });
                 }}
               >
                 {t("composer.envCloudRetry")}
@@ -1428,14 +1525,14 @@ function EnvironmentPickerRows({
             onSubmit={submit}
             // Focus moving into a side list is no cancel: the main list stays open (Escape is handled below).
             onCancel={() => {
-              if (!devicesSide.live.current) close();
+              if (!devicesLive.current) close();
             }}
             onCommand={(event) => {
               // → on Other devices opens it to the side, its search taking the keys.
               if (event.key === "ArrowRight" && mainHighlighted.current === DEVICES_MENU) {
                 event.preventDefault();
                 event.preventBaseUIHandler?.();
-                devicesSide.open(true);
+                openDevicesSide(true);
                 return;
               }
               // Escape closes the whole menu from here, once: it goes no further, so no popup's own Escape runs it again.
@@ -1466,15 +1563,15 @@ function EnvironmentPickerRows({
               mainHighlighted.current = highlighted;
               setHighlightAuto(by === "none");
               // Arrows onto another row close Other devices, as a Mac menu's do.
-              if (by === "keyboard" && highlighted !== DEVICES_MENU && devicesSide.live.current) closeDevices(false);
+              if (by === "keyboard" && highlighted !== DEVICES_MENU && devicesLive.current) closeDevices(false);
               // The pointer resting on Other devices opens it; moving onto another row closes it after a delay, and
               // later while the pointer still heads into it, so a slanted path into the list does not.
               if (by !== "pointer") return;
               if (highlighted === DEVICES_MENU) {
-                devicesSide.keep();
-                if (!devicesSide.live.current) devicesSide.open(false);
-              } else if (highlighted !== undefined && devicesSide.live.current)
-                devicesSide.leaveSoon(pointerTrail, () => closeDevices(devicesSide.live.current?.focus === true));
+                keepDevicesSide();
+                if (!devicesLive.current) openDevicesSide(false);
+              } else if (highlighted !== undefined && devicesLive.current)
+                leaveDevicesSoon(pointerTrail, () => closeDevices(devicesLive.current?.focus === true));
             }}
             inputRef={mainInput}
             label={searchable ? t(searchKey) : label}
@@ -1503,7 +1600,7 @@ function EnvironmentPickerRows({
             <div className="acpmux-location-empty">{t("composer.environmentNone")}</div>
           )}
         </Popover>
-        {open && devicesSide.state && devicesSide.row.current && (
+        {open && devicesState && devicesRowEl && (
           <Popover
             open
             onOpenChange={(next, details) => {
@@ -1513,7 +1610,7 @@ function EnvironmentPickerRows({
               if (pressInLists()) return;
               closeDevices(false);
             }}
-            anchor={devicesSide.row.current}
+            anchor={devicesRowEl}
             label={t("composer.otherDevices")}
             className={
               "acpmux-menu acpmux-location-menu acpmux-folder-popover acpmux-env-popover acpmux-env-machines acpmux-env-devices acpmux-env-side" +
@@ -1521,19 +1618,19 @@ function EnvironmentPickerRows({
             }
             side="inline-end"
             align="start"
-            initialFocus={devicesSide.state.focus ? devicesSide.input : false}
+            initialFocus={devicesState.focus ? devicesInput : false}
             finalFocus={false}
           >
             <div
-              ref={devicesSide.body}
+              ref={devicesBody}
               className="acpmux-env-side-body"
-              onPointerEnter={devicesSide.keep}
-              onPointerMove={devicesSide.keep}
+              onPointerEnter={keepDevicesSide}
+              onPointerMove={keepDevicesSide}
             >
               <Combobox
                 suggestions={deviceList}
                 // A short list has no search: the field only carries arrows, Return and Escape.
-                onQuery={devicesSearchable ? devicesSide.setQuery : () => undefined}
+                onQuery={devicesSearchable ? setDevicesQuery : () => undefined}
                 onSubmit={submit}
                 // Focus leaving for Agent machines' list, or back to the main list, closes nothing.
                 onCancel={() => undefined}
@@ -1542,7 +1639,7 @@ function EnvironmentPickerRows({
                   if (event.key === "ArrowRight" && devicesHighlighted.current === AGENTS_MENU) {
                     event.preventDefault();
                     event.preventBaseUIHandler?.();
-                    agentsSide.open(true);
+                    openAgentsSide(true);
                     return;
                   }
                   if (event.key === "Escape") {
@@ -1553,7 +1650,7 @@ function EnvironmentPickerRows({
                     return;
                   }
                   // ← with no search typed goes back to the main list, which never closed.
-                  if (event.key === "ArrowLeft" && devicesSide.query === "") {
+                  if (event.key === "ArrowLeft" && devicesQuery === "") {
                     event.preventDefault();
                     event.preventBaseUIHandler?.();
                     closeDevices(true);
@@ -1562,17 +1659,17 @@ function EnvironmentPickerRows({
                 }}
                 onHighlight={(highlighted, by) => {
                   devicesHighlighted.current = highlighted;
-                  if (by === "keyboard" && highlighted !== AGENTS_MENU && agentsSide.live.current) closeAgents(false);
+                  if (by === "keyboard" && highlighted !== AGENTS_MENU && agentsLive.current) closeAgents(false);
                   if (by !== "pointer") return;
                   if (highlighted === AGENTS_MENU) {
-                    agentsSide.keep();
-                    if (!agentsSide.live.current) agentsSide.open(false);
-                  } else if (highlighted !== undefined && agentsSide.live.current)
-                    agentsSide.leaveSoon(pointerTrail, () => closeAgents(agentsSide.live.current?.focus === true));
+                    keepAgentsSide();
+                    if (!agentsLive.current) openAgentsSide(false);
+                  } else if (highlighted !== undefined && agentsLive.current)
+                    leaveAgentsSoon(pointerTrail, () => closeAgents(agentsLive.current?.focus === true));
                 }}
                 label={devicesSearchable ? t("composer.deviceSearch") : t("composer.otherDevices")}
                 {...(devicesSearchable ? { placeholder: t("composer.deviceSearch") } : {})}
-                inputRef={devicesSide.input}
+                inputRef={devicesInput}
                 inputClassName="acpmux-location-search"
                 listClassName="acpmux-location-folders"
                 itemClassName="acpmux-menu-item"
@@ -1587,7 +1684,7 @@ function EnvironmentPickerRows({
             </div>
           </Popover>
         )}
-        {open && devicesSide.state && agentsSide.state && agentsSide.row.current && (
+        {open && devicesState && agentsState && agentsRowEl && (
           <Popover
             open
             onOpenChange={(next, details) => {
@@ -1596,29 +1693,29 @@ function EnvironmentPickerRows({
               if (pressInLists()) return;
               closeAgents(false);
             }}
-            anchor={agentsSide.row.current}
+            anchor={agentsRowEl}
             label={t("composer.agentMachines")}
             className="acpmux-menu acpmux-location-menu acpmux-folder-popover acpmux-env-popover acpmux-env-machines acpmux-env-devices acpmux-env-agents acpmux-env-side"
             side="inline-end"
             align="start"
-            initialFocus={agentsSide.state.focus ? agentsSide.input : false}
+            initialFocus={agentsState.focus ? agentsInput : false}
             finalFocus={false}
           >
             <div
-              ref={agentsSide.body}
+              ref={agentsBody}
               className="acpmux-env-side-body"
               onPointerEnter={() => {
-                devicesSide.keep();
-                agentsSide.keep();
+                keepDevicesSide();
+                keepAgentsSide();
               }}
               onPointerMove={() => {
-                devicesSide.keep();
-                agentsSide.keep();
+                keepDevicesSide();
+                keepAgentsSide();
               }}
             >
               <Combobox
                 suggestions={agentList}
-                onQuery={agentsSide.setQuery}
+                onQuery={setAgentsQuery}
                 onSubmit={submit}
                 onCancel={() => undefined}
                 onCommand={(event) => {
@@ -1630,7 +1727,7 @@ function EnvironmentPickerRows({
                     return;
                   }
                   // ← with no search typed goes back to Other devices, which never closed.
-                  if (event.key === "ArrowLeft" && agentsSide.query === "") {
+                  if (event.key === "ArrowLeft" && agentsQuery === "") {
                     event.preventDefault();
                     event.preventBaseUIHandler?.();
                     closeAgents(true);
@@ -1639,7 +1736,7 @@ function EnvironmentPickerRows({
                 }}
                 label={t("composer.machineSearch")}
                 placeholder={t("composer.machineSearch")}
-                inputRef={agentsSide.input}
+                inputRef={agentsInput}
                 inputClassName="acpmux-location-search"
                 listClassName="acpmux-location-folders"
                 itemClassName="acpmux-menu-item"
@@ -1647,7 +1744,7 @@ function EnvironmentPickerRows({
                 autoHighlight
                 inline
               />
-              {agentList.length === 0 && agentsSide.query.trim() !== "" && (
+              {agentList.length === 0 && agentsQuery.trim() !== "" && (
                 <div className="acpmux-location-empty">{t("composer.environmentNone")}</div>
               )}
             </div>
@@ -1709,8 +1806,12 @@ const SAVED = "\u0000saved:";
 
 /// Whether every search word is in `text`.
 function matches(words: readonly string[], text: string): boolean {
+  if (words.length === 0) return true;
   const lower = text.toLowerCase();
-  return words.every((word) => lower.includes(word));
+  for (let i = 0; i < words.length; i += 1) {
+    if (!lower.includes(words[i]!)) return false;
+  }
+  return true;
 }
 
 function PlusIcon() {

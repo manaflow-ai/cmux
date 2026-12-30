@@ -40,17 +40,20 @@ function hasNonWhitespace(text: string, start: number, end: number): boolean {
 }
 
 /// Pre-compiled closing-tag matchers for the four supported reasoning tag names.
-const CLOSE_TAG_PATTERNS: Readonly<Record<string, RegExp>> = {
-  think: /<(\/?)think>/gi,
-  thinking: /<(\/?)thinking>/gi,
-  thought: /<(\/?)thought>/gi,
-  reasoning: /<(\/?)reasoning>/gi,
-};
+const CLOSE_TAG_PATTERNS = new Map<string, RegExp>([
+  ["think", /<(\/?)think>/gi],
+  ["thinking", /<(\/?)thinking>/gi],
+  ["thought", /<(\/?)thought>/gi],
+  ["reasoning", /<(\/?)reasoning>/gi],
+]);
+
+const REASONING_TAG_HINT = /<\/?(?:think|thinking|thought|reasoning)>/i;
+const LEADING_BLANKS_RE = /^(?:[ \t]*\r?\n)+/;
 
 /// `text` as its reasoning and its reply, in order; undefined when it holds no reasoning block. An
 /// opening tag never closed (yet) makes the rest reasoning: the model is still thinking.
 export function inlineParts(text: string): InlinePart[] | undefined {
-  if (!text.includes("<")) return undefined;
+  if (!text.includes("<") || !REASONING_TAG_HINT.test(text)) return undefined;
   const parts: InlinePart[] = [];
   const push = (thought: boolean, part: string) => {
     if (!part) return;
@@ -148,13 +151,14 @@ export function inlineParts(text: string): InlinePart[] | undefined {
   }
   if (!found) return undefined;
   push(false, text.slice(from));
-  return parts
-    .map((part) => ({
-      thought: part.thought,
-      // A reply's leading blank lines go, never its indentation (an indented code block's).
-      text: part.thought ? part.text.trim() : part.text.replace(/^(?:[ \t]*\r?\n)+/, ""),
-    }))
-    .filter((part) => part.text.trim());
+  const cleaned: InlinePart[] = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    // A reply's leading blank lines go, never its indentation (an indented code block's).
+    const value = part.thought ? part.text.trim() : part.text.replace(LEADING_BLANKS_RE, "");
+    if (value.trim()) cleaned.push({ thought: part.thought, text: value });
+  }
+  return cleaned;
 }
 
 const EXTRA_CLOSE_TAG_CACHE_LIMIT = 64;
@@ -162,7 +166,7 @@ const EXTRA_CLOSE_TAG_PATTERNS = new Map<string, RegExp>();
 
 function closeTagPattern(name: string): RegExp {
   const lower = name.toLowerCase();
-  const builtIn = CLOSE_TAG_PATTERNS[lower];
+  const builtIn = CLOSE_TAG_PATTERNS.get(lower);
   if (builtIn) return builtIn;
   const cached = EXTRA_CLOSE_TAG_PATTERNS.get(lower);
   if (cached) {
@@ -215,24 +219,26 @@ function piecesOf(row: AcpmuxRow, parts: readonly InlinePart[]): AcpmuxRow[] {
   const { assistantPhase: _phase, textComplete: _complete, text: _text, ...rest } = row;
   return parts.map((part, index) => {
     const streaming = row.streaming === true && index === parts.length - 1;
-    if (!part.thought)
-      return {
+    if (!part.thought) {
+      const next: AcpmuxRow = {
         ...row,
         id: index === lastSaid ? row.id : `${row.id}:said-${index}`,
         text: part.text,
-        // Only the last of a final answer's words is the answer; the words before its reasoning are not.
-        ...(index !== lastSaid && {
-          assistantPhase: row.assistantPhase === "final_answer" ? "commentary" : row.assistantPhase,
-        }),
-        ...(row.streaming !== undefined && { streaming }),
       };
-    return {
+      // Only the last of a final answer's words is the answer; the words before its reasoning are not.
+      if (index !== lastSaid)
+        next.assistantPhase = row.assistantPhase === "final_answer" ? "commentary" : row.assistantPhase;
+      if (row.streaming !== undefined) next.streaming = streaming;
+      return next;
+    }
+    const thoughtRow: AcpmuxRow = {
       ...rest,
       id: `${row.id}:thought-${index}`,
       kind: "activity",
       toolCount: 0,
       items: [{ kind: "thought", text: part.text }],
-      ...(row.streaming !== undefined && { streaming }),
     };
+    if (row.streaming !== undefined) thoughtRow.streaming = streaming;
+    return thoughtRow;
   });
 }

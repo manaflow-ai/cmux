@@ -235,3 +235,127 @@ fn ssh_master_directory_stays_in_the_held_home() {
         |_, _| {},
     );
 }
+
+#[tokio::test]
+async fn open_tunnel_returns_recorded_listener_port_not_url_port() {
+    let fake = Fake::new();
+    let peer = fake.peer("p", "box", fake.plain());
+    let recorded: std::net::SocketAddr = "127.0.0.1:39815".parse().unwrap();
+    peer.note_remote_listener(Some(recorded));
+    let (_stream, port, _errors) = peer.open_tunnel().await.unwrap();
+    assert_eq!(port, 39815, "open_tunnel must report the dialed recorded port");
+    peer.end_tunnel().await;
+}
+
+#[tokio::test]
+async fn open_ssh_skips_doomed_tunnel_and_token_rereads_when_known_remote_daemon_is_down() {
+    let dir = tempfile::Builder::new().prefix("fr").tempdir_in("/tmp").unwrap();
+    let log = dir.path().join("log");
+    let program = dir.path().join("ssh");
+    let script = format!(
+        r#"#!/bin/sh
+log='{log}'
+prev=''
+for a in "$@"; do
+  if [ "$prev" = "-W" ]; then
+    echo "tunnel:$a" >> "$log"
+    echo "channel 0: open failed: connect failed: Connection refused" >&2
+    echo "stdio forwarding failed" >&2
+    exit 255
+  fi
+  prev="$a"
+done
+echo "read" >> "$log"
+printf '%s\000\000' '{{"websocket":{{"token":"dash"}}}}'
+"#,
+        log = log.display()
+    );
+    std::fs::write(&program, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let (tx, _notices) = mpsc::channel(16);
+    let peer = Peer::new("p", "ssh://box", None, None, tx);
+    peer.ssh_mux_override
+        .set(SshMux { program: program.into(), dir: None, channels: false })
+        .unwrap();
+    // Simulate a peer that previously had a recorded listener, restarted, and already saw a
+    // refused forward on the previous attempt.
+    peer.note_remote_listener(Some("127.0.0.1:39815".parse().unwrap()));
+    peer.note_remote_listener(None);
+    peer.set_forward_refused(true);
+
+    let err = peer.open_ssh(None).await.err().expect("down daemon must fail");
+    assert_eq!(err.fail, Some(crate::protocol::peer_state::DialFail::Refused));
+    assert!(err.text.contains(crate::peer::ssh_errors::FORWARD_REFUSED), "{err:?}");
+    assert!(peer.is_forward_refused());
+
+    let calls: Vec<String> =
+        std::fs::read_to_string(&log).unwrap().lines().map(str::to_owned).collect();
+    assert_eq!(
+        calls,
+        vec!["read"],
+        "must issue only one SSH config read with zero rereads, zero tunnels, and zero listener rereads"
+    );
+}
+
+#[tokio::test]
+async fn open_ssh_repoint_reads_fresh_peer_token_instead_of_reusing_none() {
+    let dir = tempfile::Builder::new().prefix("rp").tempdir_in("/tmp").unwrap();
+    let log = dir.path().join("log");
+    let program = dir.path().join("ssh");
+    let script = format!(
+        r#"#!/bin/sh
+log='{log}'
+prev=''
+for a in "$@"; do
+  if [ "$prev" = "-W" ]; then
+    echo "tunnel:$a" >> "$log"
+    echo "channel 0: open failed: connect failed: Connection refused" >&2
+    echo "stdio forwarding failed" >&2
+    exit 255
+  fi
+  prev="$a"
+done
+last=""
+for a in "$@"; do last="$a"; done
+case "$last" in
+  *config.json*)
+    echo "read" >> "$log"
+    printf '%s\000%s\000%s' '{{"websocket":{{"token":"dash"}}}}' '{PEER_TOKEN}' '127.0.0.1:39815'
+    ;;
+  *)
+    echo "listener" >> "$log"
+    printf '127.0.0.1:39815'
+    ;;
+esac
+"#,
+        log = log.display()
+    );
+    std::fs::write(&program, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let (tx, _notices) = mpsc::channel(16);
+    let peer = Peer::new("p", "ssh://box", None, None, tx);
+    peer.ssh_mux_override
+        .set(SshMux { program: program.into(), dir: None, channels: false })
+        .unwrap();
+
+    // Start with (token, None) as happens when the daemon was still down during the initial read,
+    // then finishes starting on port 39815 before `reread_listener` runs.
+    let _ = peer.open_ssh(Some((("dash".to_owned(), None), false))).await;
+    let calls: Vec<String> =
+        std::fs::read_to_string(&log).unwrap().lines().map(str::to_owned).collect();
+    assert_eq!(
+        calls,
+        vec!["tunnel:127.0.0.1:47811", "listener", "read", "tunnel:127.0.0.1:39815",],
+        "repointing to a newly discovered listener port must read fresh peer tokens before dialing"
+    );
+}

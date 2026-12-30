@@ -17,7 +17,16 @@
 // moment, and at once on hover, focus or press. A click before that read answers keeps the note
 // closed until it does (at most OPEN_HOLD_MS), then opens it whole; it never draws a stub that a
 // card replaces later, pushing the rows under it twice.
-import { useContext, useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import {
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useLayoutEffect,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 import { useT } from "../i18n";
 import type { AcpmuxBackgroundTask } from "../model";
 import { openProcessTerminal } from "../processTerminal";
@@ -32,9 +41,18 @@ import { commandSummary } from "./commandActions";
 import { currentCommandRules } from "../session-info/commandLabelSettings";
 import { spanDuration } from "./turns";
 import { DisclosureChevron } from "./DisclosureChevron";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// The longest a click waits for the registry before the note opens with what it has.
 export const OPEN_HOLD_MS = 1500;
+
+class ReservedRoomHolder {
+  value = false;
+
+  commit(next: boolean): void {
+    this.value = next;
+  }
+}
 
 export function BackgroundTaskNote({ task }: { task: AcpmuxBackgroundTask }) {
   const t = useT();
@@ -62,18 +80,50 @@ export function BackgroundTaskNote({ task }: { task: AcpmuxBackgroundTask }) {
       fold.toggle();
       return;
     }
+    const startNow = Date.now();
+    const dueAt = startNow + OPEN_HOLD_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    const clearTimer = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+    };
+    let unsubscribe: () => void = () => {};
     const stop = () => {
-      clearTimeout(timer);
+      if (stopped) return;
+      stopped = true;
+      clearTimer();
+      unsubscribe();
       if (holding.current === stop) holding.current = undefined;
     };
     const go = () => {
-      if (holding.current !== stop) return;
+      if (stopped || holding.current !== stop) return;
       stop();
       fold.setOpen(true);
     };
+    const arm = (now: number) => {
+      if (stopped || isPageHidden()) return;
+      clearTimer();
+      const remaining = Math.max(0, dueAt - now);
+      // timeout: hold background task note closed briefly while waiting for registry output
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (stopped) return;
+        const nowAt = Date.now();
+        if (dueAt - nowAt > 0) {
+          arm(nowAt);
+          return;
+        }
+        go();
+      }, remaining);
+    };
     holding.current = stop;
-    timer = setTimeout(go, OPEN_HOLD_MS);
+    unsubscribe = onPageVisibilityChange((hidden) => {
+      if (stopped) return;
+      if (hidden) clearTimer();
+      else arm(Date.now());
+    });
+    arm(startNow);
     void reading.then(go);
   };
   const named = task.description?.trim() || commandSummary(t, task.command, currentCommandRules());
@@ -98,6 +148,17 @@ export function BackgroundTaskNote({ task }: { task: AcpmuxBackgroundTask }) {
           openSubagent(task.ownerId!);
         },
         onKeyDown: (event: KeyboardEvent) => {
+          if (
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey ||
+            event.shiftKey
+          ) {
+            return;
+          }
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             event.stopPropagation();
@@ -111,9 +172,11 @@ export function BackgroundTaskNote({ task }: { task: AcpmuxBackgroundTask }) {
   // box, the exit code's line of a failed task) for as long as it stays open, so what lands fills that
   // room instead of growing or shrinking the card. Closed, it lets go.
   const pending = fold.present && !hasOutput && !settled;
-  const [reserved, setReserved] = useState(false);
-  if (pending && !reserved) setReserved(true);
-  if (!fold.present && reserved) setReserved(false);
+  const [reservedHolder] = useState(() => new ReservedRoomHolder());
+  const reserved = fold.present ? reservedHolder.value || pending : false;
+  useLayoutEffect(() => {
+    reservedHolder.commit(reserved);
+  }, [reservedHolder, reserved]);
   // The placeholder shows only while no answer has come. A read that failed or found the task still
   // running is not final either, but its re-reads are bounded (BACKGROUND_REREAD_LIMIT), so bars there
   // could pulse forever: the reserved box stays, empty, and a later answer still lands in it.

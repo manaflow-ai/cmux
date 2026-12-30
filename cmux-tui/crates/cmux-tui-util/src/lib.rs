@@ -14,9 +14,11 @@ use cmux_tui_platform::platform;
 pub mod backoff;
 pub mod debug_spans;
 pub mod machine_name;
+pub mod panic_free;
 pub mod published;
 pub mod retry;
 pub mod short_id;
+pub mod sort;
 pub mod stream_interrupt;
 pub mod terminal_respawn_text;
 #[cfg(feature = "user-settings")]

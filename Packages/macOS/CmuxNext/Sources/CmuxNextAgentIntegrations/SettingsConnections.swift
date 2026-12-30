@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+public import CmuxNextPageContract
 public import Foundation
 public import Observation
 import CmuxNextCompat

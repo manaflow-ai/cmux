@@ -33,6 +33,7 @@
 mod http;
 mod socket;
 
+use crate::block_on::BlockOnErased as _;
 use std::collections::HashMap;
 use std::io::{BufRead as _, Write as _};
 use std::sync::Arc;
@@ -80,7 +81,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
             }
         }
     });
-    runtime.block_on(serve(input, |line: Value| {
+    runtime.block_on_erased(serve(input, |line: Value| {
         let mut stdout = std::io::stdout().lock();
         let _ = writeln!(stdout, "{line}");
         let _ = stdout.flush();

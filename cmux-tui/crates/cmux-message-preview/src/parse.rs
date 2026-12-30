@@ -3,42 +3,114 @@
 //! as CmuxHomeCore's `PreviewParser` (Swift), read for read; only checked reads
 //! (`get`), so no input can panic it.
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 
-use crate::{Image, Piece, Table, append_folded, folded};
+use crate::{
+    FoldWriter, Image, Piece, Table, Words, append_folded, folded, format_images_count,
+    format_pieces_text,
+};
 
-/// Bytes that may start Markdown syntax (`*_`#>[]!|<\~-+=`).
+const MARKER_ANY: u8 = 1;
+const MARKER_INLINE: u8 = 2;
+const MARKER_IMAGE_ONLY: u8 = 4;
+
+/// 256-byte lookup table for Markdown marker classification.
+const MARKER_LUT: [u8; 256] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 7, 0, 1, 0, 0, 0, 0, 0, 0, 3, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1, 1, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 7, 1, 0, 3,
+    7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 3, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+
 #[inline]
-const fn is_marker(b: u8) -> bool {
-    matches!(
-        b,
-        b'*' | b'_'
-            | b'`'
-            | b'#'
-            | b'>'
-            | b'['
-            | b']'
-            | b'!'
-            | b'|'
-            | b'<'
-            | b'\\'
-            | b'~'
-            | b'-'
-            | b'+'
-            | b'='
-    )
+fn is_marker(b: u8) -> bool {
+    (MARKER_LUT.get(usize::from(b)).copied().unwrap_or(0) & MARKER_ANY) != 0
 }
 
-/// Bytes that trigger inline Markdown processing (`\`![<*_~`).
 #[inline]
-const fn is_inline_marker(b: u8) -> bool {
-    matches!(b, b'\\' | b'`' | b'!' | b'[' | b'<' | b'*' | b'_' | b'~')
+fn is_inline_marker(b: u8) -> bool {
+    (MARKER_LUT.get(usize::from(b)).copied().unwrap_or(0) & MARKER_INLINE) != 0
+}
+
+#[inline]
+fn is_image_only_marker(b: u8) -> bool {
+    (MARKER_LUT.get(usize::from(b)).copied().unwrap_or(0) & MARKER_IMAGE_ONLY) != 0
 }
 
 const NO_MATCH: u32 = u32::MAX;
 const CACHE_SCAN_LIMIT: usize = 64;
+
+/// Zero-allocation line splitter normalizing `\r\n` and bare `\r` to `\n`.
+/// Uses `str::split('\n')` for LF/CRLF chunks and only splits interior `\r`
+/// when a line actually contains a bare carriage return.
+struct NormalizedLines<'a> {
+    lf: std::str::Split<'a, char>,
+    pending_cr: Option<std::str::Split<'a, char>>,
+}
+
+impl<'a> NormalizedLines<'a> {
+    #[inline]
+    fn new(markdown: &'a str) -> Self {
+        Self { lf: markdown.split('\n'), pending_cr: None }
+    }
+}
+
+impl<'a> Iterator for NormalizedLines<'a> {
+    type Item = &'a str;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some(cr) = &mut self.pending_cr {
+            if let Some(piece) = cr.next() {
+                return Some(piece);
+            }
+            self.pending_cr = None;
+        }
+        let raw = self.lf.next()?;
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
+        if line.as_bytes().contains(&b'\r') {
+            let mut cr = line.split('\r');
+            let first = cr.next();
+            self.pending_cr = Some(cr);
+            first
+        } else {
+            Some(line)
+        }
+    }
+}
+
+enum Lines<'a> {
+    Lf(std::str::Split<'a, char>),
+    Cr(NormalizedLines<'a>),
+}
+
+impl<'a> Lines<'a> {
+    #[inline]
+    fn new(markdown: &'a str) -> Self {
+        if markdown.as_bytes().contains(&b'\r') {
+            Self::Cr(NormalizedLines::new(markdown))
+        } else {
+            Self::Lf(markdown.split('\n'))
+        }
+    }
+}
+
+impl<'a> Iterator for Lines<'a> {
+    type Item = &'a str;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Lf(it) => it.next(),
+            Self::Cr(it) => it.next(),
+        }
+    }
+}
 
 pub(crate) fn parse(markdown: &str) -> (Vec<Piece>, Vec<Image>) {
     if !markdown.bytes().any(is_marker) {
@@ -46,88 +118,63 @@ pub(crate) fn parse(markdown: &str) -> (Vec<Piece>, Vec<Image>) {
         let pieces = if text.is_empty() { Vec::new() } else { vec![Piece::Words(text)] };
         return (pieces, Vec::new());
     }
-    let mut p = Parser::default();
-    let normalized = if markdown.contains('\r') {
-        Cow::Owned(markdown.replace("\r\n", "\n").replace('\r', "\n"))
-    } else {
-        Cow::Borrowed(markdown)
-    };
-    let mut lines = normalized.split('\n').peekable();
-    let mut fence: Option<&str> = None;
-    let mut scratch = String::new();
-    if !markdown.contains('|') {
-        p.words.reserve(markdown.len());
-    }
-    while let Some(line) = lines.next() {
+    let mut p = Parser::new(true);
+    let mut header_buf = Vec::new();
+    let mut row_buf = Vec::new();
+    p.parse_markdown(markdown, &mut header_buf, &mut row_buf);
+    (p.pieces, p.images)
+}
+
+/// Reusable previewer for `crate::lines`: avoids allocating `Parser` buffers or
+/// `Image` strings on every line.
+#[derive(Default)]
+pub(crate) struct LinePreviewer {
+    parser: Parser,
+}
+
+impl LinePreviewer {
+    /// Preview a single non-table, non-fence line (already known to contain no
+    /// `\n` or `\r` and not start with ```` ``` ```` or `~~~`).
+    pub(crate) fn preview_single_line(&mut self, line: &str, words: &Words) -> String {
+        if !line.bytes().any(is_marker) {
+            return folded(line);
+        }
         let trimmed = line.trim_start_matches([' ', '\t']);
-        if let Some(open) = fence {
-            if trimmed.starts_with(open) {
-                fence = None;
-            } else {
-                p.append_folded(line);
-            }
-            continue;
-        }
-        if trimmed.starts_with("```") {
-            fence = Some("```");
-            continue;
-        }
-        if trimmed.starts_with("~~~") {
-            fence = Some("~~~");
-            continue;
-        }
-        if line.contains('|')
-            && let Some(&next) = lines.peek()
-            && let Some(columns) = delimiter_columns(next)
-        {
-            let header = cells(line);
-            if header.len() == columns {
-                let _ = lines.next();
-                let mut rows = 0usize;
-                while let Some(&row) = lines.peek() {
-                    if !row.contains('|') || row.bytes().all(|b| b == b' ' || b == b'\t') {
-                        break;
-                    }
-                    // Table body cells only contribute images (`![alt](src)`).
-                    if row.contains("![") {
-                        for cell in cells(row) {
-                            if cell.contains("![") {
-                                p.inline_into(&cell, None);
-                            }
-                        }
-                    }
-                    rows = rows.saturating_add(1);
-                    let _ = lines.next();
-                }
-                p.flush();
-                let columns = header
-                    .iter()
-                    .filter_map(|cell| {
-                        scratch.clear();
-                        p.inline_into(cell, Some(&mut scratch));
-                        let title = folded(&scratch);
-                        (!title.is_empty()).then_some(title)
-                    })
-                    .collect();
-                p.pieces.push(Piece::Table(Table { columns, rows }));
-                continue;
-            }
-        }
         let body = block_body(trimmed);
         if body.is_empty() {
-            continue;
+            return String::new();
         }
         if !body.bytes().any(is_inline_marker) {
-            p.append_folded(body);
+            return folded(body);
+        }
+        self.parser.image_count = 0;
+        self.parser.collect_images = false;
+        let mut out = String::with_capacity(body.len());
+        {
+            let mut fw = FoldWriter::new(&mut out);
+            self.parser.inline_folded(body, Some(&mut fw));
+        }
+        if !out.is_empty() || self.parser.image_count == 0 {
+            out
         } else {
-            scratch.clear();
-            scratch.reserve(body.len());
-            p.inline_into(body, Some(&mut scratch));
-            p.append_folded(&scratch);
+            format_images_count(self.parser.image_count, words)
         }
     }
-    p.flush();
-    (p.pieces, p.images)
+
+    /// Preview a multi-line block (such as a buffered pipe table).
+    pub(crate) fn preview_block(&mut self, markdown: &str, words: &Words) -> String {
+        if !markdown.bytes().any(is_marker) {
+            return folded(markdown);
+        }
+        self.parser.reset(false);
+        let mut header_buf = Vec::new();
+        let mut row_buf = Vec::new();
+        self.parser.parse_markdown(markdown, &mut header_buf, &mut row_buf);
+        if let [Piece::Words(text)] = self.parser.pieces.as_mut_slice() {
+            return std::mem::take(text);
+        }
+        format_pieces_text(&self.parser.pieces, self.parser.image_count, words)
+    }
 }
 
 #[derive(Default)]
@@ -135,18 +182,32 @@ struct Parser {
     pieces: Vec<Piece>,
     images: Vec<Image>,
     words: String,
+    image_count: usize,
+    collect_images: bool,
 }
 
 #[derive(Default)]
 struct InlineCache {
-    /// Lazily populated map of backtick run length -> highest byte index in the line.
-    bt_last_pos: Option<HashMap<usize, usize>>,
-    /// Cached autolink `>` scan state: `(valid_after, next_gt, last_space_before_gt, last_colon_before_gt)`.
-    angle: Option<AngleCache>,
     no_rbracket: bool,
     no_rparen: bool,
+    slow: Option<Box<SlowInlineCache>>,
+}
+
+#[derive(Default)]
+struct SlowInlineCache {
+    /// Lazily populated map of backtick run length -> highest byte index in the line.
+    bt_last_pos: Option<HashMap<usize, usize>>,
+    /// Cached autolink `>` scan state.
+    angle: Option<AngleCache>,
     bracket_matches: Option<Vec<u32>>,
     paren_matches: Option<Vec<u32>>,
+}
+
+impl InlineCache {
+    #[inline]
+    fn slow_mut(&mut self) -> &mut SlowInlineCache {
+        self.slow.get_or_insert_with(|| Box::new(SlowInlineCache::default()))
+    }
 }
 
 struct AngleCache {
@@ -156,6 +217,112 @@ struct AngleCache {
 }
 
 impl Parser {
+    fn new(collect_images: bool) -> Self {
+        Self { collect_images, ..Self::default() }
+    }
+
+    fn reset(&mut self, collect_images: bool) {
+        self.pieces.clear();
+        self.images.clear();
+        self.words.clear();
+        self.image_count = 0;
+        self.collect_images = collect_images;
+    }
+
+    fn parse_markdown<'a>(
+        &mut self,
+        markdown: &'a str,
+        header_buf: &mut Vec<&'a str>,
+        row_buf: &mut Vec<&'a str>,
+    ) {
+        let mut lines = Lines::new(markdown).peekable();
+        let mut fence: Option<&str> = None;
+        if !markdown.as_bytes().contains(&b'|') {
+            self.words.reserve(markdown.len());
+        } else {
+            self.words.reserve(markdown.len().min(512));
+        }
+        while let Some(line) = lines.next() {
+            let trimmed = line.trim_start_matches([' ', '\t']);
+            if let Some(open) = fence {
+                if trimmed.starts_with(open) {
+                    fence = None;
+                } else {
+                    self.append_folded(line);
+                }
+                continue;
+            }
+            if trimmed.starts_with("```") {
+                fence = Some("```");
+                continue;
+            }
+            if trimmed.starts_with("~~~") {
+                fence = Some("~~~");
+                continue;
+            }
+            if line.as_bytes().contains(&b'|')
+                && let Some(&next) = lines.peek()
+                && let Some(columns) = delimiter_columns(next)
+            {
+                cells_into(line, header_buf);
+                if header_buf.len() == columns {
+                    let _ = lines.next();
+                    let mut rows = 0usize;
+                    while let Some(&row) = lines.peek() {
+                        if !row.as_bytes().contains(&b'|')
+                            || row.bytes().all(|b| b == b' ' || b == b'\t')
+                        {
+                            break;
+                        }
+                        // Table body cells only contribute images (`![alt](src)`).
+                        if row.contains("![") {
+                            cells_into(row, row_buf);
+                            for &cell in row_buf.iter() {
+                                if cell.contains("![") {
+                                    self.inline_folded(cell, None);
+                                }
+                            }
+                        }
+                        rows = rows.saturating_add(1);
+                        let _ = lines.next();
+                    }
+                    self.flush();
+                    let mut col_titles = Vec::with_capacity(header_buf.len());
+                    for &cell in header_buf.iter() {
+                        let mut title = String::with_capacity(cell.len());
+                        if !cell.bytes().any(is_inline_marker) {
+                            append_folded(&mut title, cell);
+                        } else {
+                            let mut fw = FoldWriter::new(&mut title);
+                            self.inline_folded(cell, Some(&mut fw));
+                        }
+                        if !title.is_empty() {
+                            col_titles.push(title);
+                        }
+                    }
+                    self.pieces.push(Piece::Table(Table { columns: col_titles, rows }));
+                    continue;
+                }
+            }
+            let body = block_body(trimmed);
+            if body.is_empty() {
+                continue;
+            }
+            if !body.bytes().any(is_inline_marker) {
+                self.append_folded(body);
+            } else {
+                let mut words = std::mem::take(&mut self.words);
+                words.reserve(body.len());
+                {
+                    let mut fw = FoldWriter::new(&mut words);
+                    self.inline_folded(body, Some(&mut fw));
+                }
+                self.words = words;
+            }
+        }
+        self.flush();
+    }
+
     /// Appends `s` directly into `self.words` with runs of whitespace folded to a single space.
     #[inline]
     fn append_folded(&mut self, s: &str) {
@@ -168,13 +335,17 @@ impl Parser {
         }
     }
 
-    /// One line's inline Markdown as its words: links by their labels,
-    /// pictures left out (and listed), code by its text, emphasis and strike
-    /// markers gone, backslash escapes resolved.
-    fn inline_into(&mut self, s: &str, mut out: Option<&mut String>) {
+    /// One line's inline Markdown folded directly into `out`: links by their
+    /// labels, pictures left out (and listed), code by its text, emphasis and
+    /// strike markers gone, backslash escapes resolved.
+    fn inline_folded(&mut self, s: &str, mut out: Option<&mut FoldWriter<'_>>) {
         let bytes = s.as_bytes();
-        let len = bytes.len();
-        if !bytes.iter().any(|&b| is_inline_marker(b)) {
+        let image_only = out.is_none();
+        if image_only {
+            if !bytes.iter().any(|&b| is_image_only_marker(b)) {
+                return;
+            }
+        } else if !bytes.iter().any(|&b| is_inline_marker(b)) {
             if let Some(o) = out {
                 o.push_str(s);
             }
@@ -182,17 +353,26 @@ impl Parser {
         }
         let mut cache = InlineCache::default();
         let mut i = 0usize;
-        let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
-        let space = |c: Option<char>| c.is_none_or(char::is_whitespace);
         while let Some(&b) = bytes.get(i) {
-            if !is_inline_marker(b) {
+            if image_only {
+                if !is_image_only_marker(b) {
+                    i = i.saturating_add(1);
+                    while let Some(&nb) = bytes.get(i) {
+                        if is_image_only_marker(nb) {
+                            break;
+                        }
+                        i = i.saturating_add(1);
+                    }
+                    continue;
+                }
+            } else if !is_inline_marker(b) {
                 let start = i;
-                i += 1;
+                i = i.saturating_add(1);
                 while let Some(&nb) = bytes.get(i) {
                     if is_inline_marker(nb) {
                         break;
                     }
-                    i += 1;
+                    i = i.saturating_add(1);
                 }
                 if let Some(o) = out.as_deref_mut()
                     && let Some(plain) = s.get(start..i)
@@ -205,7 +385,7 @@ impl Parser {
             match b {
                 b'\\' if next.is_some_and(|c| c.is_ascii_punctuation()) => {
                     if let (Some(o), Some(escaped)) = (out.as_deref_mut(), next) {
-                        o.push(escaped as char);
+                        o.push_char(escaped as char);
                     }
                     i = i.saturating_add(2);
                     continue;
@@ -214,7 +394,8 @@ impl Parser {
                     let run = run_of_byte(bytes, i, b'`');
                     let after_open = i.saturating_add(run);
                     let mut close = None;
-                    let may_close = match &cache.bt_last_pos {
+                    let may_close = match cache.slow.as_ref().and_then(|sc| sc.bt_last_pos.as_ref())
+                    {
                         Some(map) => map.get(&run).is_some_and(|&last| last > i),
                         None => true,
                     };
@@ -232,8 +413,11 @@ impl Parser {
                                 j = j.saturating_add(1);
                             }
                         }
-                        if close.is_none() && cache.bt_last_pos.is_none() {
-                            cache.bt_last_pos = Some(index_backtick_runs(bytes, after_open));
+                        if close.is_none()
+                            && cache.slow.as_ref().is_none_or(|sc| sc.bt_last_pos.is_none())
+                        {
+                            cache.slow_mut().bt_last_pos =
+                                Some(index_backtick_runs(bytes, after_open));
                         }
                     }
                     if let Some(close) = close {
@@ -252,9 +436,12 @@ impl Parser {
                     if let Some((label, target, end)) =
                         find_link(s, i.saturating_add(1), &mut cache)
                     {
-                        let alt = s.get(label).unwrap_or_default().to_owned();
-                        let src = source(s.get(target).unwrap_or_default());
-                        self.images.push(Image { alt, source: src });
+                        self.image_count = self.image_count.saturating_add(1);
+                        if self.collect_images {
+                            let alt = s.get(label).unwrap_or_default().to_owned();
+                            let src = source(s.get(target).unwrap_or_default()).to_owned();
+                            self.images.push(Image { alt, source: src });
+                        }
                         i = end;
                         continue;
                     }
@@ -262,22 +449,22 @@ impl Parser {
                 b'[' => {
                     if let Some((label, _, end)) = find_link(s, i, &mut cache) {
                         let label_str = s.get(label).unwrap_or_default();
-                        self.inline_into(label_str, out.as_deref_mut());
+                        self.inline_folded(label_str, out.as_deref_mut());
                         i = end;
                         continue;
                     }
                 }
-                b'<' => {
+                b'<' if !image_only => {
                     // <https://…> autolink: the URL.
                     let after = i.saturating_add(1);
-                    let needs_refresh = match &cache.angle {
+                    let needs_refresh = match cache.slow.as_ref().and_then(|sc| sc.angle.as_ref()) {
                         None => true,
                         Some(ac) => ac.next_gt.is_some_and(|gt| gt < after),
                     };
                     if needs_refresh {
-                        cache.angle = Some(scan_angle(bytes, after));
+                        cache.slow_mut().angle = Some(scan_angle(bytes, after));
                     }
-                    if let Some(ac) = &cache.angle
+                    if let Some(ac) = cache.slow.as_ref().and_then(|sc| sc.angle.as_ref())
                         && let Some(close) = ac.next_gt
                         && close > after
                         && ac.last_colon.is_some_and(|co| co >= after)
@@ -292,15 +479,15 @@ impl Parser {
                         continue;
                     }
                 }
-                b'*' | b'_' | b'~' => {
+                b'*' | b'_' | b'~' if !image_only => {
                     let run = run_of_byte(bytes, i, b);
-                    let before = s.get(..i).and_then(|pre| pre.chars().next_back());
-                    let after = s.get(i.saturating_add(run)..).and_then(|suf| suf.chars().next());
+                    let (before_space, before_word) = neighbor_before(s, bytes, i);
+                    let (after_space, after_word) = neighbor_after(s, bytes, i.saturating_add(run));
                     // An emphasis or strike marker opens before a word or closes after one; `_` inside a word
                     // (snake_case) and a lone `*` between spaces stay.
-                    let opens = !space(after) && (space(before) || !word(before));
-                    let closes = !space(before) && (space(after) || !word(after));
-                    let intraword = word(before) && word(after);
+                    let opens = !after_space && (before_space || !before_word);
+                    let closes = !before_space && (after_space || !after_word);
+                    let intraword = before_word && after_word;
                     let sized = if b == b'~' { run == 2 } else { run <= 3 };
                     if !(sized && (opens || closes) && !(b == b'_' && intraword))
                         && let Some(o) = out.as_deref_mut()
@@ -314,11 +501,40 @@ impl Parser {
                 _ => {}
             }
             if let Some(o) = out.as_deref_mut() {
-                o.push(b as char);
+                o.push_char(b as char);
             }
             i = i.saturating_add(1);
         }
-        let _ = len;
+    }
+}
+
+#[inline]
+fn neighbor_before(s: &str, bytes: &[u8], i: usize) -> (bool, bool) {
+    if i == 0 {
+        return (true, false);
+    }
+    if let Some(&pb) = bytes.get(i.saturating_sub(1))
+        && pb < 0x80
+    {
+        return (matches!(pb, b' ' | b'\t'..=b'\r'), pb.is_ascii_alphanumeric());
+    }
+    match s.get(..i).and_then(|pre| pre.chars().next_back()) {
+        None => (true, false),
+        Some(c) => (c.is_whitespace(), c.is_alphanumeric()),
+    }
+}
+
+#[inline]
+fn neighbor_after(s: &str, bytes: &[u8], pos: usize) -> (bool, bool) {
+    let Some(&nb) = bytes.get(pos) else {
+        return (true, false);
+    };
+    if nb < 0x80 {
+        return (matches!(nb, b' ' | b'\t'..=b'\r'), nb.is_ascii_alphanumeric());
+    }
+    match s.get(pos..).and_then(|suf| suf.chars().next()) {
+        None => (true, false),
+        Some(c) => (c.is_whitespace(), c.is_alphanumeric()),
     }
 }
 
@@ -369,6 +585,11 @@ fn scan_angle(bytes: &[u8], from: usize) -> AngleCache {
 #[inline]
 fn skip_escape(s: &str, j: usize) -> usize {
     let next = j.saturating_add(1);
+    if let Some(&b) = s.as_bytes().get(next)
+        && b < 0x80
+    {
+        return next.saturating_add(1);
+    }
     let char_len = s.get(next..).and_then(|rest| rest.chars().next()).map_or(0, char::len_utf8);
     next.saturating_add(char_len)
 }
@@ -422,10 +643,12 @@ fn find_link(
     cache: &mut InlineCache,
 ) -> Option<(Range<usize>, Range<usize>, usize)> {
     let bytes = s.as_bytes();
-    if bytes.get(i) != Some(&b'[') || cache.no_rbracket {
+    if cache.no_rbracket {
         return None;
     }
-    let close = if let Some(table) = &cache.bracket_matches {
+
+    let close = if let Some(table) = cache.slow.as_ref().and_then(|sc| sc.bracket_matches.as_ref())
+    {
         let m = *table.get(i)?;
         if m == NO_MATCH {
             return None;
@@ -434,35 +657,30 @@ fn find_link(
     } else {
         let mut depth = 0usize;
         let mut j = i;
-        let mut found = None;
-        let mut saw_rbracket = false;
         let mut steps = 0usize;
+        let mut saw_rbracket = false;
+        let mut found = None;
         while let Some(&c) = bytes.get(j) {
             if c == b'\\' {
                 j = skip_escape(s, j);
-                steps = steps.saturating_add(2);
-                continue;
-            }
-            if c == b'[' {
-                depth = depth.saturating_add(1);
-            } else if c == b']' {
-                saw_rbracket = true;
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    found = Some(j);
-                    break;
+            } else {
+                if c == b'[' {
+                    depth = depth.saturating_add(1);
+                } else if c == b']' {
+                    saw_rbracket = true;
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        found = Some(j);
+                        break;
+                    }
                 }
+                j = j.saturating_add(1);
             }
-            j = j.saturating_add(1);
             steps = steps.saturating_add(1);
-            if steps > CACHE_SCAN_LIMIT && bytes.len() < NO_MATCH as usize {
-                if !saw_rbracket && !bytes.get(j..).is_some_and(|rest| rest.contains(&b']')) {
-                    cache.no_rbracket = true;
-                    return None;
-                }
+            if steps >= CACHE_SCAN_LIMIT {
                 let table = build_bracket_matches(s);
                 let m = table.get(i).copied().unwrap_or(NO_MATCH);
-                cache.bracket_matches = Some(table);
+                cache.slow_mut().bracket_matches = Some(table);
                 if m == NO_MATCH {
                     return None;
                 }
@@ -476,56 +694,53 @@ fn find_link(
         found?
     };
 
-    let open_paren = close.saturating_add(1);
-    if bytes.get(open_paren) != Some(&b'(') || cache.no_rparen {
+    if bytes.get(close.saturating_add(1)) != Some(&b'(') || cache.no_rparen {
         return None;
     }
+    let open_paren = close.saturating_add(1);
 
-    let close_paren = if let Some(table) = &cache.paren_matches {
-        let m = *table.get(open_paren)?;
-        if m == NO_MATCH {
-            return None;
-        }
-        m as usize
-    } else {
-        let mut k = close.saturating_add(2);
-        let mut parens = 1usize;
-        let mut found = None;
-        let mut saw_rparen = false;
-        let mut steps = 0usize;
-        while let Some(&c) = bytes.get(k) {
-            if c == b'(' {
-                parens = parens.saturating_add(1);
-            } else if c == b')' {
-                saw_rparen = true;
-                parens = parens.saturating_sub(1);
-                if parens == 0 {
-                    found = Some(k);
+    let close_paren =
+        if let Some(table) = cache.slow.as_ref().and_then(|sc| sc.paren_matches.as_ref()) {
+            let m = *table.get(open_paren)?;
+            if m == NO_MATCH {
+                return None;
+            }
+            m as usize
+        } else {
+            let mut depth = 0usize;
+            let mut j = open_paren;
+            let mut steps = 0usize;
+            let mut saw_rparen = false;
+            let mut found = None;
+            while let Some(&c) = bytes.get(j) {
+                if c == b'(' {
+                    depth = depth.saturating_add(1);
+                } else if c == b')' {
+                    saw_rparen = true;
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        found = Some(j);
+                        break;
+                    }
+                }
+                j = j.saturating_add(1);
+                steps = steps.saturating_add(1);
+                if steps >= CACHE_SCAN_LIMIT {
+                    let table = build_paren_matches(bytes);
+                    let m = table.get(open_paren).copied().unwrap_or(NO_MATCH);
+                    cache.slow_mut().paren_matches = Some(table);
+                    if m == NO_MATCH {
+                        return None;
+                    }
+                    found = Some(m as usize);
                     break;
                 }
             }
-            k = k.saturating_add(1);
-            steps = steps.saturating_add(1);
-            if steps > CACHE_SCAN_LIMIT && bytes.len() < NO_MATCH as usize {
-                if !saw_rparen && !bytes.get(k..).is_some_and(|rest| rest.contains(&b')')) {
-                    cache.no_rparen = true;
-                    return None;
-                }
-                let table = build_paren_matches(bytes);
-                let m = table.get(open_paren).copied().unwrap_or(NO_MATCH);
-                cache.paren_matches = Some(table);
-                if m == NO_MATCH {
-                    return None;
-                }
-                found = Some(m as usize);
-                break;
+            if found.is_none() && !saw_rparen {
+                cache.no_rparen = true;
             }
-        }
-        if found.is_none() && !saw_rparen {
-            cache.no_rparen = true;
-        }
-        found?
-    };
+            found?
+        };
 
     Some((
         i.saturating_add(1)..close,
@@ -577,20 +792,37 @@ fn block_body(line: &str) -> &str {
 /// The column count of a table's delimiter row (`| --- | :-: |`), or None (zero allocations).
 fn delimiter_columns(line: &str) -> Option<usize> {
     let bytes = line.as_bytes();
-    if !bytes.contains(&b'-') || !(bytes.contains(&b'|') || bytes.contains(&b':')) {
+    let mut has_dash = false;
+    let mut has_pipe_or_colon = false;
+    let mut has_non_ascii = false;
+    for &b in bytes {
+        match b {
+            b'-' => has_dash = true,
+            b'|' | b':' => has_pipe_or_colon = true,
+            b' ' | b'\t' | b'\r' | 0x0b | 0x0c => {}
+            0x80.. => has_non_ascii = true,
+            _ => return None,
+        }
+    }
+    if !has_dash || !has_pipe_or_colon {
         return None;
     }
-    // Escapes and backticks can never appear in a valid delimiter cell (every non-colon char is '-').
-    if bytes.contains(&b'\\') || bytes.contains(&b'`') {
-        return None;
+    if !has_non_ascii {
+        delimiter_columns_with(line, |s| s.trim_matches([' ', '\t', '\r', '\x0b', '\x0c']))
+    } else {
+        delimiter_columns_with(line, str::trim)
     }
-    let content = line.trim();
+}
+
+#[inline]
+fn delimiter_columns_with(line: &str, trim: impl Fn(&str) -> &str) -> Option<usize> {
+    let content = trim(line);
     let mut parts = line.split('|');
     let mut first = parts.next()?;
     let mut count = 0usize;
     let is_blank = |s: &str| s.bytes().all(|b| b == b' ' || b == b'\t');
     let is_delim_cell = |cell: &str| {
-        let c = cell.trim();
+        let c = trim(cell);
         let c = c.strip_prefix(':').unwrap_or(c);
         let c = c.strip_suffix(':').unwrap_or(c);
         !c.is_empty() && c.bytes().all(|x| x == b'-')
@@ -618,13 +850,29 @@ fn delimiter_columns(line: &str) -> Option<usize> {
 }
 
 /// A table row's cells, trimmed, its outer pipes dropped; `\|` and a pipe
-/// inside a code span stay in the cell.
-fn cells(line: &str) -> Vec<String> {
-    let mut cells: Vec<&str> = Vec::new();
+/// inside a code span stay in the cell. Reuses `out` with zero `String`
+/// allocations.
+fn cells_into<'a>(line: &'a str, out: &mut Vec<&'a str>) {
+    out.clear();
     let bytes = line.as_bytes();
     let mut code = false;
-    let mut start = 0usize;
+    let content = line.trim();
     let mut i = 0usize;
+    if content.starts_with('|') {
+        while let Some(&b) = bytes.get(i) {
+            if b == b' ' || b == b'\t' {
+                i = i.saturating_add(1);
+            } else {
+                break;
+            }
+        }
+        if bytes.get(i) == Some(&b'|') {
+            i = i.saturating_add(1);
+        } else {
+            i = 0;
+        }
+    }
+    let mut start = i;
     while let Some(&b) = bytes.get(i) {
         if b == b'\\' {
             i = skip_escape(line, i);
@@ -636,33 +884,31 @@ fn cells(line: &str) -> Vec<String> {
             continue;
         }
         if b == b'|' && !code {
-            cells.push(line.get(start..i).unwrap_or_default());
+            out.push(line.get(start..i).unwrap_or_default());
             i = i.saturating_add(1);
             start = i;
             continue;
         }
         i = i.saturating_add(1);
     }
-    cells.push(line.get(start..).unwrap_or_default());
+    out.push(line.get(start..).unwrap_or_default());
     let blank = |c: &&str| c.bytes().all(|x| x == b' ' || x == b'\t');
-    let content = line.trim();
-    let mut slice = cells.as_slice();
-    if content.starts_with('|') && slice.first().is_some_and(blank) {
-        slice = slice.split_first().map_or(slice, |(_, rest)| rest);
+    if content.ends_with('|') && !content.ends_with("\\|") && out.last().is_some_and(blank) {
+        out.pop();
     }
-    if content.ends_with('|') && !content.ends_with("\\|") && slice.last().is_some_and(blank) {
-        slice = slice.split_last().map_or(slice, |(_, rest)| rest);
+    for cell in out.iter_mut() {
+        *cell = cell.trim_matches([' ', '\t']);
     }
-    slice.iter().map(|cell| cell.trim_matches([' ', '\t']).to_owned()).collect()
 }
 
 /// A link target's source: without a title (`src "title"`) and angle brackets.
-fn source(target: &str) -> String {
+#[inline]
+fn source(target: &str) -> &str {
     let t = target.trim();
     if let Some(rest) = t.strip_prefix('<')
         && let Some(end) = rest.find('>')
     {
-        return rest.get(..end).unwrap_or_default().to_string();
+        return rest.get(..end).unwrap_or_default();
     }
-    t.split(' ').next().unwrap_or_default().to_string()
+    t.split(' ').next().unwrap_or_default()
 }

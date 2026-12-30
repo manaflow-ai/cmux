@@ -5,6 +5,7 @@
 //! is `continue`; `errors` maps every failure to one exit code and envelope.
 
 pub mod account;
+pub mod accounts;
 pub mod app_bridge;
 pub mod app_open;
 pub(crate) mod archive;
@@ -44,6 +45,8 @@ pub mod group;
 pub mod handoff;
 pub mod harness;
 pub mod harness_folder;
+pub mod history_read;
+pub mod switch_account;
 pub use crate::harness_login;
 pub use crate::harness_registry;
 pub mod harness_run;
@@ -120,6 +123,7 @@ pub mod retry;
 pub mod run;
 pub mod run_elsewhere_carrier;
 pub mod search_all;
+pub mod search_batch;
 pub(crate) mod select;
 pub(crate) mod send_notice;
 pub use crate::sender;

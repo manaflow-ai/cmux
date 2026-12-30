@@ -15,6 +15,7 @@ import type { EditorView } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
 import { markPointerDown } from "./pointerSelect";
 import { intl } from "../../ui/intl";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 const paddingSelectKey = new PluginKey("cmuxMarkdownPaddingSelect");
 const WORDS = intl.Segmenter(undefined, { granularity: "word" });
@@ -153,17 +154,31 @@ function onPress(view: EditorView, event: MouseEvent): void {
 
   // The drag: extends from the anchor to the pointer, scrolling while the pointer is past an edge.
   // Coalesces pointer moves and edge autoscroll into a single rAF per frame to avoid 240Hz hit-test thrash.
-  const window = view.dom.ownerDocument.defaultView!;
+  const doc = view.dom.ownerDocument;
+  const window = doc.defaultView!;
   let pointer = { x: event.clientX, y: event.clientY };
   let frame = 0;
   let dirty = false;
+  let pendingTick = false;
   const extend = () => {
     if (view.isDestroyed) return;
     select(view, anchor, nearestPosition(view, pointer.x, pointer.y));
   };
+  const scheduleTick = () => {
+    if (isPageHidden(doc)) {
+      pendingTick = true;
+      return;
+    }
+    if (!frame) frame = window.requestAnimationFrame(tick);
+  };
   const tick = () => {
     frame = 0;
     if (view.isDestroyed) return;
+    if (isPageHidden(doc)) {
+      pendingTick = true;
+      return;
+    }
+    pendingTick = false;
     let needsExtend = dirty;
     dirty = false;
     const edge = scroller.getBoundingClientRect();
@@ -180,20 +195,37 @@ function onPress(view: EditorView, event: MouseEvent): void {
       }
     }
     if (needsExtend) extend();
-    if (scrolled) frame = window.requestAnimationFrame(tick);
+    if (scrolled) scheduleTick();
   };
   const move = (moved: MouseEvent) => {
     if (moved.buttons === 0) return release();
     if (moved.clientX === pointer.x && moved.clientY === pointer.y) return;
     pointer = { x: moved.clientX, y: moved.clientY };
     dirty = true;
-    if (!frame) frame = window.requestAnimationFrame(tick);
+    scheduleTick();
   };
+  const stopVisibility =
+    typeof doc.addEventListener === "function"
+      ? onPageVisibilityChange((hidden) => {
+          if (hidden) {
+            if (frame) {
+              window.cancelAnimationFrame(frame);
+              frame = 0;
+              pendingTick = true;
+            }
+          } else if ((pendingTick || dirty) && !view.isDestroyed) {
+            pendingTick = false;
+            scheduleTick();
+          }
+        }, doc)
+      : () => {};
   // The release point ends the drag, as a native text view's: a busy engine can coalesce or drop
   // the last mousemove, which left the selection short of where the button came up.
   const release = (up?: Event) => {
+    stopVisibility();
     if (frame) window.cancelAnimationFrame(frame);
     frame = 0;
+    pendingTick = false;
     if (up instanceof MouseEvent && up.type === "mouseup") {
       pointer = { x: up.clientX, y: up.clientY };
       dirty = false;

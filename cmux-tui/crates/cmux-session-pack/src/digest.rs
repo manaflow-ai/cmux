@@ -9,11 +9,109 @@
 //! one tool result whole by its `seq`.
 
 use crate::Result;
-use crate::claude;
+use crate::claude::{self, FieldStr};
 use crate::manifest::RangeId;
 use crate::read::Pack;
+use serde::Deserialize;
 use serde_json::Value;
+use std::borrow::Cow;
 use std::fmt::Write as _;
+
+/// Preserves a present JSON `null` as `Some(Value::Null)` (absent keys default to `None`).
+fn deserialize_opt_value<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Value>, D::Error> {
+    Value::deserialize(d).map(Some)
+}
+
+/// Zero-DOM borrowed representation of the common acpmux record kinds in [`digest`].
+#[derive(Deserialize)]
+struct AcpLine<'a> {
+    #[serde(default)]
+    seq: u64,
+    #[serde(borrow)]
+    kind: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    msg: Option<AcpMsg<'a>>,
+}
+
+#[derive(Deserialize)]
+struct AcpMsg<'a> {
+    #[serde(rename = "promptLine", default, borrow)]
+    prompt_line: FieldStr<'a>,
+    #[serde(borrow)]
+    prompt: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    text: Option<Cow<'a, str>>,
+    #[serde(default, deserialize_with = "deserialize_opt_value")]
+    status: Option<Value>,
+    #[serde(rename = "modelCalls", default, deserialize_with = "deserialize_opt_value")]
+    model_calls: Option<Value>,
+    #[serde(rename = "outputTokens", default, deserialize_with = "deserialize_opt_value")]
+    output_tokens: Option<Value>,
+    #[serde(borrow)]
+    params: Option<AcpParams<'a>>,
+}
+
+#[derive(Deserialize)]
+struct AcpParams<'a> {
+    #[serde(borrow)]
+    update: Option<AcpUpdate<'a>>,
+}
+
+#[derive(Deserialize)]
+struct AcpUpdate<'a> {
+    #[serde(borrow)]
+    text: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    kind: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    status: Option<Cow<'a, str>>,
+    #[serde(rename = "_meta", borrow)]
+    meta: Option<AcpMeta<'a>>,
+    #[serde(rename = "rawInput", default, deserialize_with = "deserialize_opt_value")]
+    raw_input: Option<Value>,
+    #[serde(borrow)]
+    content: Option<AcpContent<'a>>,
+}
+
+#[derive(Deserialize)]
+struct AcpMeta<'a> {
+    #[serde(borrow)]
+    claude: Option<AcpClaudeMeta<'a>>,
+}
+
+#[derive(Deserialize)]
+struct AcpClaudeMeta<'a> {
+    #[serde(default, borrow)]
+    tool: FieldStr<'a>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum AcpContent<'a> {
+    #[serde(borrow)]
+    Obj(AcpContentObj<'a>),
+    #[serde(borrow)]
+    Arr(Vec<AcpContentItem<'a>>),
+    Other(serde::de::IgnoredAny),
+}
+
+#[derive(Deserialize)]
+struct AcpContentObj<'a> {
+    #[serde(borrow)]
+    text: Option<Cow<'a, str>>,
+    #[serde(rename = "type", default, borrow)]
+    kind: FieldStr<'a>,
+}
+
+#[derive(Deserialize)]
+struct AcpContentItem<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    content: Option<AcpContentObj<'a>>,
+}
 
 /// How much of a prompt, a tool's input and a tool's result a digest shows.
 #[derive(Debug, Clone, Copy)]
@@ -40,9 +138,9 @@ fn cut(s: &str, max: usize) -> (&str, usize) {
     let mut end = max;
     loop {
         if let Some(head) = s.get(..end) {
-            return (head, s.len() - end);
+            return (head, s.len().saturating_sub(end));
         }
-        end -= 1;
+        end = end.saturating_sub(1);
     }
 }
 
@@ -66,6 +164,136 @@ pub fn digest(pack: &Pack, range: &RangeId, limits: Limits) -> Result<String> {
     let (mut say, mut thought) = (String::new(), 0usize);
     let _ = writeln!(out, "# {range}: {} records", lines.len());
     for (line_no, line) in (range.first..).zip(&lines) {
+        // Fast path for acpmux records (`{"seq":...`): deserialize only the fields `digest` uses
+        // with borrowed strings instead of building a full `serde_json::Value` DOM.
+        if line.starts_with(b"{\"seq\":")
+            && let Ok(rec) = serde_json::from_slice::<AcpLine<'_>>(line)
+            && let Some(kind) = rec.kind.as_deref()
+        {
+            let seq = rec.seq;
+            let msg = rec.msg.as_ref();
+            let update = msg.and_then(|m| m.params.as_ref()).and_then(|p| p.update.as_ref());
+            match kind {
+                "turn_started" => {
+                    let asked = msg
+                        .and_then(|m| {
+                            if m.prompt_line.is_present() {
+                                m.prompt_line.as_str()
+                            } else {
+                                m.prompt.as_deref()
+                            }
+                        })
+                        .unwrap_or("");
+                    let (shown, _) = cut(asked, limits.prompt);
+                    let _ = writeln!(out, "\nasked (seq {seq}): {shown}");
+                }
+                "agent_message_chunk" => {
+                    if let Some(AcpContent::Obj(c)) = update.and_then(|u| u.content.as_ref())
+                        && let Some(t) = c.text.as_deref()
+                    {
+                        say.push_str(t);
+                    }
+                }
+                "agent_thought_chunk" => {
+                    if let Some(AcpContent::Obj(c)) = update.and_then(|u| u.content.as_ref())
+                        && let Some(t) = c.text.as_deref()
+                    {
+                        thought = thought.saturating_add(t.len());
+                    }
+                }
+                "user_message" => {
+                    flush(&mut out, &mut say, &mut thought);
+                    let text = msg.and_then(|m| m.text.as_deref()).unwrap_or("");
+                    let (shown, more) = cut(text, limits.prompt);
+                    let _ = writeln!(out, "\nuser (seq {seq}): {shown}");
+                    if more > 0 {
+                        let _ =
+                            writeln!(out, "  [{more} more bytes: session-pack seq {name} {seq}]");
+                    }
+                }
+                "tool_call" | "tool_call_update" => {
+                    let Some(u) = update else { continue };
+                    if let Some(input) = u.raw_input.as_ref() {
+                        flush(&mut out, &mut say, &mut thought);
+                        let meta_tool =
+                            u.meta.as_ref().and_then(|m| m.claude.as_ref()).map(|c| &c.tool);
+                        let tool = match meta_tool {
+                            Some(t) if t.is_present() => t.as_str(),
+                            _ => u.kind.as_deref(),
+                        }
+                        .unwrap_or("tool");
+                        let text = input.to_string();
+                        let (shown, more) = cut(&text, limits.input);
+                        if more > 0 {
+                            let _ = writeln!(
+                                out,
+                                "tool {tool} (seq {seq}): {shown} [{more} more bytes]"
+                            );
+                        } else {
+                            let _ = writeln!(out, "tool {tool} (seq {seq}): {shown}");
+                        }
+                    }
+                    let status = u.status.as_deref().unwrap_or("");
+                    if let Some(AcpContent::Arr(content)) = u.content.as_ref()
+                        && matches!(status, "completed" | "failed")
+                    {
+                        flush(&mut out, &mut say, &mut thought);
+                        let mut text = String::new();
+                        for c in content {
+                            match c.content.as_ref().and_then(|inner| inner.text.as_deref()) {
+                                Some(t) => text.push_str(t),
+                                None => {
+                                    let inner_kind = c.content.as_ref().map(|inner| &inner.kind);
+                                    let k = match inner_kind {
+                                        Some(k) if k.is_present() => k.as_str(),
+                                        _ => c.kind.as_deref(),
+                                    }
+                                    .unwrap_or("content");
+                                    let _ = write!(text, "[{k}]");
+                                }
+                            }
+                        }
+                        let (shown, more) = cut(&text, limits.result);
+                        let _ = writeln!(out, "  result ({status}, {} bytes): {shown}", text.len());
+                        if more > 0 {
+                            let _ = writeln!(
+                                out,
+                                "  [{more} more bytes: session-pack seq {name} {seq}]"
+                            );
+                        }
+                    }
+                }
+                "compaction_summary" => {
+                    flush(&mut out, &mut say, &mut thought);
+                    let len = update.and_then(|u| u.text.as_deref()).map_or(0, str::len);
+                    let _ = writeln!(
+                        out,
+                        "\n(context compacted here; its summary, {len} bytes: session-pack seq {name} {seq})"
+                    );
+                }
+                "turn_result" => {
+                    flush(&mut out, &mut say, &mut thought);
+                    let status = msg
+                        .and_then(|m| m.status.as_ref())
+                        .map(Value::to_string)
+                        .unwrap_or_default();
+                    let calls = msg
+                        .and_then(|m| m.model_calls.as_ref())
+                        .map(Value::to_string)
+                        .unwrap_or_default();
+                    let tokens = msg
+                        .and_then(|m| m.output_tokens.as_ref())
+                        .map(Value::to_string)
+                        .unwrap_or_default();
+                    let _ = writeln!(
+                        out,
+                        "(turn ended: {status}, {calls} model calls, {tokens} output tokens)"
+                    );
+                }
+                _ => {}
+            }
+            continue;
+        }
         let Ok(v) = serde_json::from_slice::<Value>(line) else { continue };
         if v.get("kind").is_none() && v.get("type").is_some() {
             let at = Line { name, line: line_no, limits };
@@ -74,14 +302,12 @@ pub fn digest(pack: &Pack, range: &RangeId, limits: Limits) -> Result<String> {
         }
         let seq = v.get("seq").and_then(Value::as_u64).unwrap_or(0);
         let kind = v.get("kind").and_then(Value::as_str).unwrap_or("");
-        let update = v.pointer("/msg/params/update");
+        let msg = v.get("msg");
+        let update = msg.and_then(|m| m.get("params")).and_then(|p| p.get("update"));
         match kind {
-            // A turn starts at its `turn_started` record, which follows the person's message: the
-            // message itself ends the turn before, so the ask is shown here too.
             "turn_started" => {
-                let asked = v
-                    .pointer("/msg/promptLine")
-                    .or_else(|| v.pointer("/msg/prompt"))
+                let asked = msg
+                    .and_then(|m| m.get("promptLine").or_else(|| m.get("prompt")))
                     .and_then(Value::as_str)
                     .unwrap_or("");
                 let (shown, _) = cut(asked, limits.prompt);
@@ -90,20 +316,24 @@ pub fn digest(pack: &Pack, range: &RangeId, limits: Limits) -> Result<String> {
             "agent_message_chunk" => {
                 say.push_str(
                     update
-                        .and_then(|u| u.pointer("/content/text"))
+                        .and_then(|u| u.get("content"))
+                        .and_then(|c| c.get("text"))
                         .and_then(Value::as_str)
                         .unwrap_or(""),
                 );
             }
             "agent_thought_chunk" => {
-                thought += update
-                    .and_then(|u| u.pointer("/content/text"))
-                    .and_then(Value::as_str)
-                    .map_or(0, str::len);
+                thought = thought.saturating_add(
+                    update
+                        .and_then(|u| u.get("content"))
+                        .and_then(|c| c.get("text"))
+                        .and_then(Value::as_str)
+                        .map_or(0, str::len),
+                );
             }
             "user_message" => {
                 flush(&mut out, &mut say, &mut thought);
-                let text = v.pointer("/msg/text").and_then(Value::as_str).unwrap_or("");
+                let text = msg.and_then(|m| m.get("text")).and_then(Value::as_str).unwrap_or("");
                 let (shown, more) = cut(text, limits.prompt);
                 let _ = writeln!(out, "\nuser (seq {seq}): {shown}");
                 if more > 0 {
@@ -115,17 +345,20 @@ pub fn digest(pack: &Pack, range: &RangeId, limits: Limits) -> Result<String> {
                 if let Some(input) = u.get("rawInput") {
                     flush(&mut out, &mut say, &mut thought);
                     let tool = u
-                        .pointer("/_meta/claude/tool")
+                        .get("_meta")
+                        .and_then(|m| m.get("claude"))
+                        .and_then(|c| c.get("tool"))
                         .or_else(|| u.get("kind"))
                         .and_then(Value::as_str)
                         .unwrap_or("tool");
                     let text = input.to_string();
                     let (shown, more) = cut(&text, limits.input);
-                    let _ = writeln!(
-                        out,
-                        "tool {tool} (seq {seq}): {shown}{}",
-                        if more > 0 { format!(" [{more} more bytes]") } else { String::new() }
-                    );
+                    if more > 0 {
+                        let _ =
+                            writeln!(out, "tool {tool} (seq {seq}): {shown} [{more} more bytes]");
+                    } else {
+                        let _ = writeln!(out, "tool {tool} (seq {seq}): {shown}");
+                    }
                 }
                 let status = u.get("status").and_then(Value::as_str).unwrap_or("");
                 if let Some(content) = u.get("content").and_then(Value::as_array)
@@ -134,17 +367,16 @@ pub fn digest(pack: &Pack, range: &RangeId, limits: Limits) -> Result<String> {
                     flush(&mut out, &mut say, &mut thought);
                     let mut text = String::new();
                     for c in content {
-                        match c.pointer("/content/text").and_then(Value::as_str) {
+                        let inner = c.get("content");
+                        match inner.and_then(|x| x.get("text")).and_then(Value::as_str) {
                             Some(t) => text.push_str(t),
                             None => {
-                                let _ = write!(
-                                    text,
-                                    "[{}]",
-                                    c.pointer("/content/type")
-                                        .or_else(|| c.get("type"))
-                                        .and_then(Value::as_str)
-                                        .unwrap_or("content")
-                                );
+                                let k = inner
+                                    .and_then(|x| x.get("type"))
+                                    .or_else(|| c.get("type"))
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("content");
+                                let _ = write!(text, "[{k}]");
                             }
                         }
                     }
@@ -167,9 +399,8 @@ pub fn digest(pack: &Pack, range: &RangeId, limits: Limits) -> Result<String> {
             }
             "turn_result" => {
                 flush(&mut out, &mut say, &mut thought);
-                let m = v.get("msg");
                 let field =
-                    |k: &str| m.and_then(|m| m.get(k)).map(Value::to_string).unwrap_or_default();
+                    |k: &str| msg.and_then(|m| m.get(k)).map(Value::to_string).unwrap_or_default();
                 let _ = writeln!(
                     out,
                     "(turn ended: {}, {} model calls, {} output tokens)",
@@ -239,7 +470,7 @@ fn transcript_line(
         return;
     }
     let (n, l) = (at.name, at.line);
-    let content = v.pointer("/message/content");
+    let content = v.get("message").and_then(|m| m.get("content"));
     match v.get("type").and_then(Value::as_str).unwrap_or("") {
         "assistant" => {
             let Some(Value::Array(blocks)) = content else { return };
@@ -252,11 +483,12 @@ fn transcript_line(
                         say.push_str(b.get("text").and_then(Value::as_str).unwrap_or(""));
                     }
                     "thinking" | "redacted_thinking" => {
-                        *thought += b
-                            .get("thinking")
-                            .or_else(|| b.get("data"))
-                            .and_then(Value::as_str)
-                            .map_or(0, str::len);
+                        *thought = thought.saturating_add(
+                            b.get("thinking")
+                                .or_else(|| b.get("data"))
+                                .and_then(Value::as_str)
+                                .map_or(0, str::len),
+                        );
                     }
                     "tool_use" => {
                         flush(out, say, thought);
@@ -334,7 +566,14 @@ fn transcript_line(
 
 /// `s` on one line: each run of whitespace a single space.
 fn one_line(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut out = String::with_capacity(s.len());
+    for word in s.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
 }
 
 /// One turn of an outline: its range, when it started (ms since 1970), how many records it
@@ -385,8 +624,9 @@ pub fn turns_window(pack: &Pack, from: usize, to: usize) -> Result<Vec<Turn>> {
                 .or_else(|| v.pointer("/msg/prompt"))
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            let has_prompt_field =
-                v.pointer("/msg/promptLine").is_some() || v.pointer("/msg/prompt").is_some();
+            let has_prompt_field = v
+                .get("msg")
+                .is_some_and(|m| m.get("promptLine").is_some() || m.get("prompt").is_some());
             if v.get("kind").is_some() && has_prompt_field && prompt.is_empty() {
                 again.push(i);
             }
@@ -414,11 +654,12 @@ pub fn turns_window(pack: &Pack, from: usize, to: usize) -> Result<Vec<Turn>> {
     }
     let mut out = Vec::with_capacity(rows.len());
     for (i, (first, (at, prompt))) in window.iter().zip(rows).enumerate() {
-        let last = starts.get(from + i + 1).copied().unwrap_or(m.lines) - 1;
+        let next_idx = from.saturating_add(i).saturating_add(1);
+        let last = starts.get(next_idx).copied().unwrap_or(m.lines).saturating_sub(1);
         out.push(Turn {
             range: RangeId { name: m.name.clone(), first: *first, last },
             at,
-            records: last - first + 1,
+            records: last.saturating_sub(*first).saturating_add(1),
             ask: cut(&prompt, 160).0.to_owned(),
         });
     }
@@ -433,4 +674,36 @@ pub fn outline(pack: &Pack) -> Result<String> {
         let _ = writeln!(out, "{}\t{}\t{}\t{}", t.range, t.at, t.records, t.ask);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod null_parity_tests {
+    use super::*;
+    use crate::store::Store;
+
+    #[test]
+    fn digest_preserves_present_null_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("store"));
+        let log = dir.path().join("session.jsonl");
+        let lines = [
+            r#"{"seq":1,"kind":"turn_started","msg":{"promptLine":null,"prompt":"fallback"}}"#,
+            r#"{"seq":2,"kind":"tool_call","msg":{"params":{"update":{"_meta":{"claude":{"tool":null}},"kind":"bash","rawInput":null}}}}"#,
+            r#"{"seq":3,"kind":"tool_call_update","msg":{"params":{"update":{"status":"completed","content":[{"type":"outer","content":{"type":null}}]}}}}"#,
+            r#"{"seq":4,"kind":"turn_result","msg":{"status":null,"modelCalls":null,"outputTokens":null}}"#,
+        ];
+        std::fs::write(&log, lines.join("\n") + "\n").unwrap();
+        let (m, _) = crate::pack(&store, "s", &[log], &crate::Params::default(), false).unwrap();
+        let pack = Pack::with_manifest(&store, m);
+        let got =
+            digest(&pack, &RangeId { name: "s".into(), first: 0, last: 3 }, Limits::default())
+                .unwrap();
+        assert!(got.contains("asked (seq 1): \n"), "got: {got}");
+        assert!(got.contains("tool tool (seq 2): null\n"), "got: {got}");
+        assert!(got.contains("result (completed, 9 bytes): [content]\n"), "got: {got}");
+        assert!(
+            got.contains("(turn ended: null, null model calls, null output tokens)"),
+            "got: {got}"
+        );
+    }
 }

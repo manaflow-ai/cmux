@@ -27,15 +27,15 @@ const SOCKET: Argument = Argument { name: "socket", title: t("ActionCatalog", "a
 /// `helper open`'s `args`: the helper's arguments. Several values (comma-joined in an `action.run`
 /// or MCP call), sent as a list, as the CLI sends them; there is nothing to suggest.
 #[rustfmt::skip]
-const HELPER_ARGS: Argument = Argument { name: "args", title: t("ActionCatalog", "argument.agent.harness.args", "Arguments"), kind: ArgKind::String, required: false, suggestions: Some(Suggestions { source: "", pinned: &[], other_title: None, allows_multiple: true }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+const HELPER_ARGS: Argument = Argument { name: "args", title: t("ActionCatalog", "argument.agent.harness.args", "Arguments"), kind: ArgKind::String, required: false, suggestions: Some(&Suggestions { source: "", pinned: &[], other_title: None, allows_multiple: true }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 /// An added helper app: its id, name or path. The palette lists the added ones
 /// (`op:remoteLayer.helpers.list`).
 #[rustfmt::skip]
-const HELPER: Argument = Argument { name: "helper", title: t("ActionCatalog", "argument.helper.helper", "Helper App"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "op:remoteLayer.helpers.list", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+const HELPER: Argument = Argument { name: "helper", title: t("ActionCatalog", "argument.helper.helper", "Helper App"), kind: ArgKind::String, required: true, suggestions: Some(&Suggestions { source: "op:remoteLayer.helpers.list", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 /// `helper.openNamed`'s helper: the sample helper this build carries or an added one, by id; the
 /// palette lists them (`op:remoteLayer.helpers.openable`).
 #[rustfmt::skip]
-const OPENABLE: Argument = Argument { name: "helper", title: t("ActionCatalog", "argument.helper.helper", "Helper App"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "op:remoteLayer.helpers.openable", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+const OPENABLE: Argument = Argument { name: "helper", title: t("ActionCatalog", "argument.helper.helper", "Helper App"), kind: ArgKind::String, required: true, suggestions: Some(&Suggestions { source: "op:remoteLayer.helpers.openable", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 /// `helper access`'s `access`: what the helper may do with cmux itself. Left out, the run reads it.
 #[rustfmt::skip]
 const ACCESS: Argument = Argument { name: "access", title: t("ActionCatalog", "argument.helper.access", "Access to cmux"), kind: ArgKind::Enumeration(&[
@@ -73,7 +73,7 @@ pub static ACTIONS: &[Action] = &[
         arguments: &[args::PATH.asked_in_palette(), HELPER_ARGS, SOCKET, args::PANE.optional(), args::FOCUS.optional()],
         cli_name: "helper open",
         waits_for_person: true,
-        request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.open", params: &[PATH, ARGS, SOCKET_PARAM, PANE, FOCUS] }),
+        request: Some(&Request { lane: RequestLane::App, operation: "remoteLayer.open", params: &[PATH, ARGS, SOCKET_PARAM, PANE, FOCUS] }),
         ..Action::DEFAULT
     },
     // The palette's way to a helper with no path to type: the sample helper this build carries,
@@ -91,7 +91,7 @@ pub static ACTIONS: &[Action] = &[
         arguments: &[OPENABLE, args::PANE.optional(), args::FOCUS.optional()],
         cli_name: "helper open-named",
         waits_for_person: true,
-        request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.open", params: &[HELPER_PARAM, PANE, FOCUS] }),
+        request: Some(&Request { lane: RequestLane::App, operation: "remoteLayer.open", params: &[HELPER_PARAM, PANE, FOCUS] }),
         ..Action::DEFAULT
     },
     Action {
@@ -107,7 +107,7 @@ pub static ACTIONS: &[Action] = &[
         arguments: &[args::PATH],
         cli_name: "helper add",
         waits_for_person: true,
-        request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.helpers.add", params: &[PATH] }),
+        request: Some(&Request { lane: RequestLane::App, operation: "remoteLayer.helpers.add", params: &[PATH] }),
         ..Action::DEFAULT
     },
     Action {
@@ -121,7 +121,7 @@ pub static ACTIONS: &[Action] = &[
         surfaces: KEYBOARD,
         surface_plan: SurfacePlan { palette: Decision::Exempt("noObject"), cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
         cli_name: "helper list",
-        request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.helpers.list", params: &[] }),
+        request: Some(&Request { lane: RequestLane::App, operation: "remoteLayer.helpers.list", params: &[] }),
         ..Action::DEFAULT
     },
     // Not destructive: removing narrows what cmux trusts; the helper's tabs stop showing it and
@@ -138,7 +138,7 @@ pub static ACTIONS: &[Action] = &[
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
         arguments: &[HELPER],
         cli_name: "helper remove",
-        request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.helpers.remove", params: &[HELPER_PARAM] }),
+        request: Some(&Request { lane: RequestLane::App, operation: "remoteLayer.helpers.remove", params: &[HELPER_PARAM] }),
         ..Action::DEFAULT
     },
     // Not in the palette: an agent runs it after a rebuild; it answers the tabs it restarted.
@@ -155,7 +155,7 @@ pub static ACTIONS: &[Action] = &[
         arguments: &[HELPER],
         cli_name: "helper reload",
         waits_for_result: true,
-        request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.helpers.reload", params: &[HELPER_PARAM] }),
+        request: Some(&Request { lane: RequestLane::App, operation: "remoteLayer.helpers.reload", params: &[HELPER_PARAM] }),
         ..Action::DEFAULT
     },
     // Not in the palette: it answers the helper's level, which the palette cannot show. Not
@@ -173,7 +173,7 @@ pub static ACTIONS: &[Action] = &[
         arguments: &[HELPER, ACCESS],
         cli_name: "helper access",
         waits_for_person: true,
-        request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.helpers.access", params: &[HELPER_PARAM, ACCESS_PARAM] }),
+        request: Some(&Request { lane: RequestLane::App, operation: "remoteLayer.helpers.access", params: &[HELPER_PARAM, ACCESS_PARAM] }),
         ..Action::DEFAULT
     },
     Action {
@@ -189,7 +189,7 @@ pub static ACTIONS: &[Action] = &[
         arguments: &[args::PATH.optional(), SOCKET],
         cli_name: "helper check",
         waits_for_result: true,
-        request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.helpers.check", params: &[PATH, SOCKET_PARAM] }),
+        request: Some(&Request { lane: RequestLane::App, operation: "remoteLayer.helpers.check", params: &[PATH, SOCKET_PARAM] }),
         ..Action::DEFAULT
     },
     Action {
@@ -204,7 +204,7 @@ pub static ACTIONS: &[Action] = &[
         surface_plan: SurfacePlan { palette: Decision::Exempt("noObject"), cli: Some(Decision::Offered), context_menu_exemption: Some("noTargetSurface"), ..SurfacePlan::DEFAULT },
         arguments: &[args::TAB.optional()],
         cli_name: "helper state",
-        request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.state", params: &[TAB] }),
+        request: Some(&Request { lane: RequestLane::App, operation: "remoteLayer.state", params: &[TAB] }),
         ..Action::DEFAULT
     },
     Action {
@@ -220,7 +220,7 @@ pub static ACTIONS: &[Action] = &[
         arguments: &[args::TAB],
         cli_name: "helper tree",
         waits_for_result: true,
-        request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.tree", params: &[TAB] }),
+        request: Some(&Request { lane: RequestLane::App, operation: "remoteLayer.tree", params: &[TAB] }),
         ..Action::DEFAULT
     },
     Action {
@@ -236,7 +236,7 @@ pub static ACTIONS: &[Action] = &[
         arguments: &[args::TAB],
         cli_name: "helper restart",
         waits_for_result: true,
-        request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.restart", params: &[TAB] }),
+        request: Some(&Request { lane: RequestLane::App, operation: "remoteLayer.restart", params: &[TAB] }),
         ..Action::DEFAULT
     },
     Action {
@@ -251,7 +251,7 @@ pub static ACTIONS: &[Action] = &[
         surface_plan: SurfacePlan { palette: Decision::Exempt("noTargetSurface"), cli: Some(Decision::Offered), context_menu_exemption: Some("noTargetSurface"), ..SurfacePlan::DEFAULT },
         arguments: &[args::TAB],
         cli_name: "helper quit",
-        request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.quit", params: &[TAB] }),
+        request: Some(&Request { lane: RequestLane::App, operation: "remoteLayer.quit", params: &[TAB] }),
         ..Action::DEFAULT
     },
 ];

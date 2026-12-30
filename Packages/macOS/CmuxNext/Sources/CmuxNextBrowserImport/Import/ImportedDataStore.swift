@@ -8,17 +8,6 @@ public import Foundation
 /// An actor: every read and write happens off the main thread.
 public actor ImportedDataStore {
     public nonisolated let directory: URL
-    private let encoder: JSONEncoder = {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        encoder.dateEncodingStrategy = .secondsSince1970
-        return encoder
-    }()
-    private let decoder: JSONDecoder = {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .secondsSince1970
-        return decoder
-    }()
 
     public init(directory: URL) {
         self.directory = directory
@@ -48,22 +37,22 @@ public actor ImportedDataStore {
         batch.history = batch.history.filter(batch.source.keeps)
         let file = batchFile(batch.source)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try encoder.encode(batch).write(to: file, options: .atomic)
+        try JSONCoders.encodeSecondsSince1970Sorted(batch).write(to: file, options: .atomic)
         var displaced: ImportBatch?
         for old in sources() where old.sourceKey == batch.source.sourceKey && old.targetProfileID != batch.source.targetProfileID {
-            displaced = (try? Data(contentsOf: batchFile(old))).flatMap { try? decoder.decode(ImportBatch.self, from: $0) }
+            displaced = (try? Data(contentsOf: batchFile(old))).flatMap { try? JSONCoders.decodeSecondsSince1970(ImportBatch.self, from: $0) }
             try? FileManager.default.removeItem(at: batchFile(old))
         }
         var records = sources().filter { $0.sourceKey != batch.source.sourceKey }
         records.append(batch.source)
-        try encoder.encode(records).write(to: sourcesFile, options: .atomic)
+        try JSONCoders.encodeSecondsSince1970Sorted(records).write(to: sourcesFile, options: .atomic)
         return (batch, displaced)
     }
 
     /// Every source mapping saved so far.
     public func sources() -> [ImportSourceRecord] {
         guard let data = try? Data(contentsOf: sourcesFile) else { return [] }
-        return (try? decoder.decode([ImportSourceRecord].self, from: data)) ?? []
+        return (try? JSONCoders.decodeSecondsSince1970([ImportSourceRecord].self, from: data)) ?? []
     }
 
     /// The proposed profile id already given to a source, so re-imports keep it.
@@ -93,14 +82,14 @@ public actor ImportedDataStore {
         var moved = old
         moved.targetProfileID = profile
         let from = batchFile(old), to = batchFile(moved)
-        if let data = try? Data(contentsOf: from), var batch = try? decoder.decode(ImportBatch.self, from: data) {
+        if let data = try? Data(contentsOf: from), var batch = try? JSONCoders.decodeSecondsSince1970(ImportBatch.self, from: data) {
             batch.source = moved
             try FileManager.default.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try encoder.encode(batch).write(to: to, options: .atomic)
+            try JSONCoders.encodeSecondsSince1970Sorted(batch).write(to: to, options: .atomic)
             try? FileManager.default.removeItem(at: from)
         }
         records[index] = moved
-        try encoder.encode(records).write(to: sourcesFile, options: .atomic)
+        try JSONCoders.encodeSecondsSince1970Sorted(records).write(to: sourcesFile, options: .atomic)
     }
 
     /// Keep in Sync's sources: those whose history is read again on change.
@@ -117,7 +106,7 @@ public actor ImportedDataStore {
     public func stopCookieSync(sourceKey: String) throws {
         var records = sources()
         for index in records.indices where records[index].sourceKey == sourceKey { records[index].syncedCookieFile = nil }
-        try encoder.encode(records).blockingWrite(to: sourcesFile, options: .atomic)
+        try JSONCoders.encodeSecondsSince1970Sorted(records).blockingWrite(to: sourcesFile, options: .atomic)
     }
 
     /// Keep in Sync: replaces one source's saved pages with a fresh read
@@ -127,14 +116,14 @@ public actor ImportedDataStore {
     public func replaceHistory(_ sourceKey: String, with read: [ImportedHistoryEntry]) throws
         -> (record: ImportSourceRecord, changed: [ImportedHistoryEntry])? {
         guard let record = sources().first(where: { $0.sourceKey == sourceKey && $0.syncedHistoryFile != nil }),
-              let data = try? Data(contentsOf: batchFile(record)), var batch = try? decoder.decode(ImportBatch.self, from: data) else { return nil }
+              let data = try? Data(contentsOf: batchFile(record)), var batch = try? JSONCoders.decodeSecondsSince1970(ImportBatch.self, from: data) else { return nil }
         let pages = read.filter(record.keeps)
         let old = Set(batch.history)
         let changed = pages.filter { !old.contains($0) }
         guard !changed.isEmpty || pages.count != batch.history.count else { return (record, []) }
         batch.history = pages
         batch.importedAt = Date()
-        try encoder.encode(batch).write(to: batchFile(record), options: .atomic)
+        try JSONCoders.encodeSecondsSince1970Sorted(batch).write(to: batchFile(record), options: .atomic)
         return (record, changed)
     }
 
@@ -145,7 +134,7 @@ public actor ImportedDataStore {
             && (sourceKey == nil || records[index].sourceKey == sourceKey) {
             records[index].syncedHistoryFile = nil
         }
-        try encoder.encode(records).write(to: sourcesFile, options: .atomic)
+        try JSONCoders.encodeSecondsSince1970Sorted(records).write(to: sourcesFile, options: .atomic)
     }
 
     /// Remove Imported Data: deletes every batch saved into `profile` and
@@ -194,13 +183,13 @@ public actor ImportedDataStore {
             add(&records[index])
             records[index] = records[index].compacted()
             guard let data = try? Data(contentsOf: batchFile(records[index])),
-                  var batch = try? decoder.decode(ImportBatch.self, from: data) else { continue }
+                  var batch = try? JSONCoders.decodeSecondsSince1970(ImportBatch.self, from: data) else { continue }
             let kept = batch.history.filter(records[index].keeps)
             guard kept.count != batch.history.count else { continue }
             batch.history = kept
-            try encoder.encode(batch).write(to: batchFile(records[index]), options: .atomic)
+            try JSONCoders.encodeSecondsSince1970Sorted(batch).write(to: batchFile(records[index]), options: .atomic)
         }
-        try encoder.encode(records).write(to: sourcesFile, options: .atomic)
+        try JSONCoders.encodeSecondsSince1970Sorted(records).write(to: sourcesFile, options: .atomic)
     }
 
     /// `ranges` sorted, with overlapping and touching ones merged: each Clear History
@@ -221,7 +210,7 @@ public actor ImportedDataStore {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         return files.filter { $0.pathExtension == "json" }.sorted { $0.path < $1.path }.compactMap { file in
             guard let data = try? Data(contentsOf: file) else { return nil }
-            return try? decoder.decode(ImportBatch.self, from: data)
+            return try? JSONCoders.decodeSecondsSince1970(ImportBatch.self, from: data)
         }
     }
 }

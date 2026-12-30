@@ -87,8 +87,7 @@
 //! the operation, and `allowed` or the refusal's word. Nothing is rate
 //! limited.
 
-mod commands;
-mod operations;
+use cmux_tui_stores::helper_control::{commands, operations};
 
 use serde_json::{Value, json};
 

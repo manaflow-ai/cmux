@@ -645,7 +645,7 @@ async fn outbox_status(
         if let Some(reply) = reply {
             return Ok(reply);
         }
-        let _ = tokio::time::timeout_at(deadline, changed).await;
+        let _ = crate::timeout_at(deadline, changed).await;
     }
 }
 
@@ -759,7 +759,7 @@ async fn deliver(hub: &Arc<Hub>, id: &str) {
         changed.as_mut().enable();
         if delivery.waits_behind(&hub.outbox).is_some() {
             drop(permit);
-            let _ = tokio::time::timeout(AFTER_RECHECK, changed).await;
+            let _ = crate::timeout(AFTER_RECHECK, changed).await;
             continue;
         }
         // Armed before the attempt: `notify_waiters` wakes only waits that exist, so a peer
@@ -826,7 +826,7 @@ async fn deliver(hub: &Arc<Hub>, id: &str) {
         } else if request.pointer("/_meta/acpmux/forwardProjection").is_some() {
             // A projection reconciles with the receiver's log; it never uses the link to send.
             link_unsent = false;
-            tokio::time::timeout(ATTEMPT_WAIT, reconcile_forward(hub, &delivery))
+            crate::timeout(ATTEMPT_WAIT, reconcile_forward(hub, &delivery))
                 .await
                 .unwrap_or_else(|_| Err(("peer message lookup timed out".into(), Next::Retry)))
         } else if delivery.relay_post.is_some() {
@@ -974,14 +974,12 @@ async fn deliver(hub: &Arc<Hub>, id: &str) {
                     // daemon that does not answer is tried again on the back-off.
                     Next::MovedToSocket { socket, session } => {
                         let handoff = hand_to_socket(&delivery, &socket, &session);
-                        match tokio::time::timeout(ATTEMPT_WAIT, handoff).await.unwrap_or_else(
-                            |_| {
-                                Err(format!(
-                                    "the daemon at {socket} did not answer within {} s",
-                                    ATTEMPT_WAIT.as_secs()
-                                ))
-                            },
-                        ) {
+                        match crate::timeout(ATTEMPT_WAIT, handoff).await.unwrap_or_else(|_| {
+                            Err(format!(
+                                "the daemon at {socket} did not answer within {} s",
+                                ATTEMPT_WAIT.as_secs()
+                            ))
+                        }) {
                             // Its attachment files stay: the request the sibling took may name
                             // them, and the settled sweep removes them with the record.
                             Ok(accepted) => {
@@ -1279,7 +1277,7 @@ async fn redeliver_one(
     let Some(pin) = d.pin.clone() else { return };
     let mut step = od::step_after_restore(d, (now, link), (ends, since), hub.at_27f3());
     if step == Step::Check {
-        let held = tokio::time::timeout(ATTEMPT_WAIT, hub.proof_held(d, link)).await;
+        let held = crate::timeout(ATTEMPT_WAIT, hub.proof_held(d, link)).await;
         step = od::checked(held.unwrap_or(None));
     }
     match step {
@@ -1643,9 +1641,7 @@ async fn attempt(
     if let Some(summary) = summary {
         let config = hub.config.read().await.machine_wake.clone();
         if let Some(config) = config {
-            match tokio::time::timeout(ATTEMPT_WAIT, crate::machine_wake::wake(&config, &summary))
-                .await
-            {
+            match crate::timeout(ATTEMPT_WAIT, crate::machine_wake::wake(&config, &summary)).await {
                 Ok(Ok(_)) => {}
                 Ok(Err(error)) => {
                     return Err((format!("machine wake failed: {error}"), Next::Retry));
@@ -1850,7 +1846,7 @@ fn follow_move(hub: &Hub, id: &str, to: &str, followed: u32) -> bool {
 async fn moved_on(hub: &Hub, target: &str) -> Option<String> {
     let (_, id) = target.split_once('/').filter(|(h, id)| !h.is_empty() && !id.is_empty())?;
     let mesh = hub.mesh.get()?;
-    let book = tokio::time::timeout(BOOK_WAIT, mesh.sessions()).await.ok()?.ok()?;
+    let book = crate::timeout(BOOK_WAIT, mesh.sessions()).await.ok()?.ok()?;
     super::send_check::qualified(&book, id).filter(|to| to != target)
 }
 

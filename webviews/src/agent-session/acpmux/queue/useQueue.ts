@@ -8,7 +8,8 @@
 // (`QueueCache.note`): a key that moved and came back (a peer chat's ask A, then running, then ask
 // B, which the snapshot keys alike) still reads on the return. A read that answers after a newer one started, or after the
 // page unmounted, is dropped.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useLayoutEffect } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { isOlderDaemon, keptItems, readQueue, type QueueReply } from "./queueModel";
 
 export type QueueState =
@@ -81,9 +82,11 @@ export function useQueue(load: () => Promise<unknown>, refreshKey: string, cache
   const request = useRef(0);
   const alive = useRef(true);
   const loadRef = useRef(load);
-  loadRef.current = load;
   const keyRef = useRef(refreshKey);
-  keyRef.current = refreshKey;
+  useLayoutEffect(() => {
+    loadRef.current = load;
+    keyRef.current = refreshKey;
+  }, [load, refreshKey]);
   useEffect(() => {
     cache?.keep(state);
   }, [cache, state]);
@@ -93,11 +96,10 @@ export function useQueue(load: () => Promise<unknown>, refreshKey: string, cache
     const key = keyRef.current;
     const generation = cache?.generation();
     cache?.readAt(undefined);
-    setState((previous) =>
-      previous.phase === "ready"
-        ? previous
-        : { phase: "loading", ...("reply" in previous && previous.reply ? { reply: previous.reply } : {}) },
-    );
+    setState((previous) => {
+      if (previous.phase === "ready") return previous;
+      return "reply" in previous && previous.reply ? { phase: "loading", reply: previous.reply } : { phase: "loading" };
+    });
     loadRef.current().then(
       (value) => {
         if (!alive.current || id !== request.current) return;
@@ -112,10 +114,9 @@ export function useQueue(load: () => Promise<unknown>, refreshKey: string, cache
         if (!alive.current || id !== request.current) return;
         if (isOlderDaemon(error)) setState({ phase: "older" });
         else
-          setState((previous) => ({
-            phase: "failed",
-            ...("reply" in previous && previous.reply ? { reply: previous.reply } : {}),
-          }));
+          setState((previous) =>
+            "reply" in previous && previous.reply ? { phase: "failed", reply: previous.reply } : { phase: "failed" },
+          );
       },
     );
   }, [cache]);
@@ -138,8 +139,48 @@ export function useQueue(load: () => Promise<unknown>, refreshKey: string, cache
       if (cache?.state()?.phase !== "ready" || cache.key() !== refreshKey) read();
       return;
     }
-    const timer = setTimeout(read, SETTLE_MS);
-    return () => clearTimeout(timer);
+    const start = Date.now();
+    const dueAt = start + SETTLE_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
+    let active = true;
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const stop = () => {
+      active = false;
+      clear();
+      unsubscribe?.();
+      unsubscribe = undefined;
+    };
+    const trigger = () => {
+      timer = undefined;
+      if (!active) return;
+      stop();
+      read();
+    };
+    const arm = (at: number) => {
+      if (!active || timer !== undefined) return;
+      const left = dueAt - at;
+      if (left <= 0) {
+        trigger();
+        return;
+      }
+      // timeout: review-queue refresh burst settle timer; hibernates while hidden.
+      timer = setTimeout(trigger, left);
+    };
+    if (!isPageHidden()) arm(start);
+    if (active) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (!active) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return stop;
   }, [refreshKey, read, cache]);
 
   return { state, refresh: read };

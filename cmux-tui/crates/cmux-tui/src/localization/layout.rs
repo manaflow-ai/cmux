@@ -100,7 +100,8 @@ impl LayoutMessages {
     }
 }
 
-pub(super) const ENGLISH: LayoutMessages = LayoutMessages {
+#[rustfmt::skip]
+pub(super) fn english() -> LayoutMessages { cmux_embed::packed_struct!(LayoutMessages {
     startup_shortcuts: "  g  new 2/3 column right   U    undo layout",
     verb_help_heading: "VERB HELP",
     new_pane_right_help: "Create a viewport pane to the right (default width: two-thirds).",
@@ -140,9 +141,10 @@ pub(super) const ENGLISH: LayoutMessages = LayoutMessages {
     unsupported_server_command: "{command} is not supported by this server",
     layout_undo_applied: "undone screen={screen} revision={revision}",
     layout_undo_confirmation_required: "confirmation required: rerun with --revision {revision} --confirm-close (closes panes {panes})",
-};
+}) }
 
-pub(super) const JAPANESE: LayoutMessages = LayoutMessages {
+#[rustfmt::skip]
+pub(super) fn japanese() -> LayoutMessages { cmux_embed::packed_struct!(LayoutMessages {
     startup_shortcuts: "  g  右に 2/3 幅の列を追加   U    レイアウトを元に戻す",
     verb_help_heading: "コマンドヘルプ",
     new_pane_right_help: "右側にビューポートペインを作成（既定の幅: 3 分の 2）。",
@@ -182,4 +184,4 @@ pub(super) const JAPANESE: LayoutMessages = LayoutMessages {
     unsupported_server_command: "{command} はこのサーバーではサポートされていません",
     layout_undo_applied: "元に戻しました screen={screen} revision={revision}",
     layout_undo_confirmation_required: "確認が必要です: --revision {revision} --confirm-close を付けて再実行してください（閉じるペイン: {panes}）",
-};
+}) }

@@ -39,12 +39,15 @@ export type OfflineOutcome =
   /// Refused: the caller has put it where it belongs (its failed row, the trust hold, the composer).
   | "dropped";
 
+const EMPTY_SENDS: readonly OfflineSend[] = Object.freeze([]);
+
 /// The queue: in page memory for drawing, on disk for a reload. Writes are per prompt.
 export class OfflineSends {
   private items: OfflineSend[] = [];
   private flushing = false;
   /// No flush before this (a send that lost the link backs off; `linkChanged` clears it).
   private retryAt = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private listeners = new Set<() => void>();
   private store: UnsentPromptStore | undefined;
   /// Bumped on every change, for `useSyncExternalStore`-style readers.
@@ -59,6 +62,13 @@ export class OfflineSends {
     return () => this.listeners.delete(listener);
   }
 
+  private clearRetryTimer(): void {
+    if (this.retryTimer !== undefined) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = undefined;
+    }
+  }
+
   private changed(): void {
     this.version += 1;
     for (const listener of this.listeners) listener();
@@ -66,13 +76,26 @@ export class OfflineSends {
 
   /// The queued prompts of chat `chat`, oldest first.
   in(chat: string | undefined): readonly OfflineSend[] {
-    if (!chat) return [];
-    return this.items.filter((item) => item.chat === chat);
+    if (!chat || this.items.length === 0) return EMPTY_SENDS;
+    let out: OfflineSend[] | undefined;
+    for (let i = 0; i < this.items.length; i += 1) {
+      const item = this.items[i]!;
+      if (item.chat === chat) {
+        if (!out) out = [item];
+        else out.push(item);
+      }
+    }
+    return out ?? EMPTY_SENDS;
   }
 
   /// Whether chat `chat` has prompts waiting or going: a prompt sent now goes after them.
   pending(chat: string | undefined): boolean {
-    return this.flushing || this.in(chat).length > 0;
+    if (this.flushing) return true;
+    if (!chat) return false;
+    for (let i = 0; i < this.items.length; i += 1) {
+      if (this.items[i]!.chat === chat) return true;
+    }
+    return false;
   }
 
   /// Takes a prompt sent now: kept on disk first, then drawn.
@@ -86,31 +109,50 @@ export class OfflineSends {
 
   /// Prompts a reload read back from the store (`queued` records) for chat `chat`: each once.
   adopt(chat: string, records: readonly UnsentPromptRecord[]): void {
-    const known = new Set(this.items.map((item) => item.id));
-    const adopted = records
-      .filter((record) => record.queued === true && !known.has(record.promptId))
-      .map((record) => ({
+    if (records.length === 0) return;
+    const known = new Set<string>();
+    for (let i = 0; i < this.items.length; i += 1) known.add(this.items[i]!.id);
+    const adopted: OfflineSend[] = [];
+    for (let i = 0; i < records.length; i += 1) {
+      const record = records[i]!;
+      if (record.queued !== true || known.has(record.promptId)) continue;
+      known.add(record.promptId);
+      adopted.push({
         id: record.promptId,
         chat,
         text: record.input,
         attachments: record.attachments,
         at: record.at,
-      }));
-    if (!adopted.length) return;
-    this.items = [...this.items, ...adopted].sort((a, b) => a.at - b.at);
+      });
+    }
+    if (adopted.length === 0) return;
+    const combined = this.items.length > 0 ? [...this.items, ...adopted] : adopted;
+    combined.sort((a, b) => a.at - b.at);
+    this.items = combined;
     this.changed();
   }
 
   /// A new link came up: the next flush goes at once.
   linkChanged(): void {
     this.retryAt = 0;
+    this.clearRetryTimer();
   }
 
   /// The person removed it, or it went back into the composer: off disk too.
   remove(id: string, forget = true): void {
-    const item = this.items.find((entry) => entry.id === id);
-    if (!item) return;
-    this.items = this.items.filter((entry) => entry.id !== id);
+    let index = -1;
+    for (let i = 0; i < this.items.length; i += 1) {
+      if (this.items[i]!.id === id) {
+        index = i;
+        break;
+      }
+    }
+    if (index < 0) return;
+    const item = this.items[index]!;
+    const next = this.items.slice();
+    next.splice(index, 1);
+    this.items = next;
+    if (this.items.length === 0) this.clearRetryTimer();
     if (forget) void this.store?.remove(item.chat, id).catch(() => undefined);
     this.changed();
   }
@@ -129,7 +171,13 @@ export class OfflineSends {
     this.changed();
     try {
       for (;;) {
-        const next = this.items.find((item) => item.chat === chat);
+        let next: OfflineSend | undefined;
+        for (let i = 0; i < this.items.length; i += 1) {
+          if (this.items[i]!.chat === chat) {
+            next = this.items[i]!;
+            break;
+          }
+        }
         if (!next || !linkUp()) break;
         try {
           await send(next);
@@ -140,12 +188,22 @@ export class OfflineSends {
             // Asked again after a short wait, not in a loop while a dying link still looks up; a
             // new link asks at once (its flush comes with the link).
             this.retryAt = Date.now() + OFFLINE_RETRY_MS;
-            setTimeout(() => this.changed(), OFFLINE_RETRY_MS);
+            this.clearRetryTimer();
+            this.retryTimer = setTimeout(() => {
+              this.retryTimer = undefined;
+              this.changed();
+            }, OFFLINE_RETRY_MS);
             break;
           }
         }
         // Sent or refused: the client's row (or the failed row, or the composer) has it now.
-        this.items = this.items.filter((item) => item.id !== next.id);
+        const remaining: OfflineSend[] = [];
+        for (let i = 0; i < this.items.length; i += 1) {
+          const entry = this.items[i]!;
+          if (entry.id !== next.id) remaining.push(entry);
+        }
+        this.items = remaining;
+        if (this.items.length === 0) this.clearRetryTimer();
         this.changed();
       }
     } finally {
@@ -179,12 +237,21 @@ export function offlineRow(send: OfflineSend): AcpmuxRow {
 /// (its row id or its prompt id) is the client's.
 export function withOfflineSends(raw: AcpmuxSnapshot, sends: readonly OfflineSend[]): AcpmuxSnapshot {
   if (!sends.length) return raw;
-  const drawn = new Set<string>();
-  for (const row of raw.rows) {
-    drawn.add(row.id);
-    if (row.promptId) drawn.add(row.promptId);
+  let drawn: Set<string> | undefined;
+  if (raw.rows.length > 0) {
+    drawn = new Set<string>();
+    for (let i = 0; i < raw.rows.length; i += 1) {
+      const row = raw.rows[i]!;
+      drawn.add(row.id);
+      if (row.promptId) drawn.add(row.promptId);
+    }
   }
-  const rows = sends.filter((send) => !drawn.has(`local-${send.id}`) && !drawn.has(send.id)).map(offlineRow);
+  const rows: AcpmuxRow[] = [];
+  for (let i = 0; i < sends.length; i += 1) {
+    const send = sends[i]!;
+    if (drawn && (drawn.has(`local-${send.id}`) || drawn.has(send.id))) continue;
+    rows.push(offlineRow(send));
+  }
   return rows.length ? { ...raw, rows: [...raw.rows, ...rows] } : raw;
 }
 

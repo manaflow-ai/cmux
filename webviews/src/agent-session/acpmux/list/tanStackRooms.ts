@@ -308,9 +308,53 @@ export function geometryFromMeasurements(
   };
 }
 
-/// Tail snapshot of `geometryFromMeasurements` into owned `Float64Array`s so committed `before`
-/// baselines stay immutable when `@tanstack/virtual-core` mutates its single-lane `flat` buffer
-/// in place on subsequent row resizes.
+type GeometrySlice = {
+  start: number;
+  end: number;
+  tops: Float64Array;
+  heights: Float64Array;
+  gaps: Float64Array;
+};
+
+type SnapshotCacheEntry = {
+  rows: readonly AcpmuxRow[];
+  measurements: readonly VirtualItem[];
+  estimateHeights: Float64Array;
+  estimateGaps: Float64Array;
+  shift: number;
+  viewTop: number;
+  result: LayoutGeometry;
+};
+
+// Same-turn 1-entry cache cleared via microtask: `TanStackTranscript` calls
+// `snapshotGeometryFromMeasurements` back-to-back in the same `useLayoutEffect` for
+// `stackTracker.commit` and `tailTracker.commit` with identical inputs; clearing in
+// `queueMicrotask` ensures subsequent ResizeObserver mutations never see a stale cache.
+let sameTurnSnapshotCache: SnapshotCacheEntry | undefined;
+
+const SNAPSHOT_VIEW_BEFORE = 8;
+const SNAPSHOT_VIEW_AFTER = 32;
+const SNAPSHOT_PROMPT_BEFORE = 4;
+const SNAPSHOT_PROMPT_AFTER = 12;
+const SNAPSHOT_TAIL_ROWS = 80;
+
+function mergeSnapshotWindows(windows: [number, number][]): [number, number][] {
+  windows.sort((a, b) => a[0] - b[0]);
+  const merged: [number, number][] = [];
+  for (const [start, end] of windows) {
+    if (start >= end) continue;
+    const prev = merged.at(-1);
+    if (prev && start <= prev[1]) prev[1] = Math.max(prev[1], end);
+    else merged.push([start, end]);
+  }
+  return merged;
+}
+
+/// Bounded O(1) snapshot of `geometryFromMeasurements` into owned `Float64Array`s so committed
+/// `before` baselines stay immutable when `@tanstack/virtual-core` mutates its single-lane `flat`
+/// buffer in place on subsequent row resizes. Captures only the narrow windows read by
+/// `grewInView`, `tailRoomFor`, and `boxesGave` (view, newest prompt, and tail <= 136 rows total),
+/// avoiding O(N) allocations on every scroll commit when scrolled near the top of long chats.
 export function snapshotGeometryFromMeasurements(
   rows: readonly AcpmuxRow[],
   measurements: readonly VirtualItem[],
@@ -319,53 +363,123 @@ export function snapshotGeometryFromMeasurements(
   shift: number,
   viewTop: number,
 ): LayoutGeometry {
+  const cached = sameTurnSnapshotCache;
+  if (
+    cached &&
+    cached.rows === rows &&
+    cached.measurements === measurements &&
+    cached.estimateHeights === estimateHeights &&
+    cached.estimateGaps === estimateGaps &&
+    cached.shift === shift &&
+    cached.viewTop === viewTop
+  ) {
+    return cached.result;
+  }
   const count = rows.length;
   const live = geometryFromMeasurements(count, measurements, estimateHeights, estimateGaps, shift);
   if (count === 0) return live;
   const viewIdx = Math.max(0, Math.min(count - 1, live.upperBoundTop(viewTop) - 1));
   const promptIdx = newestPromptIndex(rows);
-  const start = Math.max(0, Math.min(viewIdx, promptIdx >= 0 ? promptIdx : viewIdx, count - 256) - 16);
-  const len = count - start;
-  const tops = new Float64Array(len);
-  const heights = new Float64Array(len);
-  const gaps = new Float64Array(len);
-  for (let i = 0; i < len; i += 1) {
-    const idx = start + i;
-    tops[i] = live.topAt(idx);
-    heights[i] = live.heightAt(idx);
-    gaps[i] = live.gapAt(idx);
+  const rawWindows: [number, number][] = [
+    [Math.max(0, viewIdx - SNAPSHOT_VIEW_BEFORE), Math.min(count, viewIdx + SNAPSHOT_VIEW_AFTER)],
+    [Math.max(0, count - SNAPSHOT_TAIL_ROWS), count],
+  ];
+  if (promptIdx >= 0) {
+    rawWindows.push([
+      Math.max(0, promptIdx - SNAPSHOT_PROMPT_BEFORE),
+      Math.min(count, promptIdx + SNAPSHOT_PROMPT_AFTER),
+    ]);
   }
+  const ranges = mergeSnapshotWindows(rawWindows);
+  const slices: GeometrySlice[] = ranges.map(([start, end]) => {
+    const len = end - start;
+    const tops = new Float64Array(len);
+    const heights = new Float64Array(len);
+    const gaps = new Float64Array(len);
+    for (let i = 0; i < len; i += 1) {
+      const idx = start + i;
+      tops[i] = live.topAt(idx);
+      heights[i] = live.heightAt(idx);
+      gaps[i] = live.gapAt(idx);
+    }
+    return { start, end, tops, heights, gaps };
+  });
   const totalHeight = live.totalHeight;
-  const endTop = tops[len - 1]! + heights[len - 1]!;
-  const firstTop = tops[0]!;
+  const firstSlice = slices[0]!;
+  const lastSlice = slices[slices.length - 1]!;
+  const lastLen = lastSlice.end - lastSlice.start;
+  const endTop = lastSlice.tops[lastLen - 1]! + lastSlice.heights[lastLen - 1]!;
+  const firstTop = firstSlice.tops[0]!;
   const topAt = (index: number): number => {
     if (index < 0) return 0;
     if (index >= count) return endTop;
-    if (index < start) return firstTop - (start - index);
-    return tops[index - start]!;
+    for (let s = 0; s < slices.length; s += 1) {
+      const slice = slices[s]!;
+      if (index < slice.start) {
+        if (s === 0) return firstTop - (slice.start - index);
+        const prev = slices[s - 1]!;
+        const prevLast = prev.end - prev.start - 1;
+        const prevEnd = prev.tops[prevLast]! + prev.heights[prevLast]!;
+        const span = Math.max(1, slice.start - prev.end + 1);
+        return prevEnd + ((slice.tops[0]! - prevEnd) * (index - prev.end + 1)) / span;
+      }
+      if (index < slice.end) return slice.tops[index - slice.start]!;
+    }
+    return endTop;
   };
   const heightAt = (index: number): number => {
-    if (index < start || index >= count) return 0;
-    return heights[index - start]!;
+    if (index < 0 || index >= count) return 0;
+    for (let s = 0; s < slices.length; s += 1) {
+      const slice = slices[s]!;
+      if (index < slice.start) return 0;
+      if (index < slice.end) return slice.heights[index - slice.start]!;
+    }
+    return 0;
   };
-  return {
+  const gapAt = (index: number): number => {
+    if (index < 0 || index >= count) return 0;
+    for (let s = 0; s < slices.length; s += 1) {
+      const slice = slices[s]!;
+      if (index < slice.start) return 0;
+      if (index < slice.end) return slice.gaps[index - slice.start]!;
+    }
+    return 0;
+  };
+  const upperBoundTop = (target: number): number => {
+    let targetSlice = slices[0]!;
+    if (target < targetSlice.tops[0]!) return targetSlice.start;
+    for (let s = 1; s < slices.length; s += 1) {
+      const slice = slices[s]!;
+      if (slice.tops[0]! <= target) targetSlice = slice;
+      else break;
+    }
+    let lo = targetSlice.start;
+    let hi = targetSlice.end;
+    const { start, tops } = targetSlice;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (tops[mid - start]! <= target) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const result: LayoutGeometry = {
     count,
     totalHeight,
     topAt,
     heightAt,
-    gapAt: (index: number) => (index >= start && index < count ? gaps[index - start]! : 0),
-    upperBoundTop: (target: number) => {
-      let lo = start;
-      let hi = count;
-      while (lo < hi) {
-        const mid = (lo + hi) >>> 1;
-        if (tops[mid - start]! <= target) lo = mid + 1;
-        else hi = mid;
-      }
-      return lo;
-    },
+    gapAt,
+    upperBoundTop,
     scan: () => {},
   };
+  const wasEmpty = sameTurnSnapshotCache === undefined;
+  sameTurnSnapshotCache = { rows, measurements, estimateHeights, estimateGaps, shift, viewTop, result };
+  if (wasEmpty) {
+    queueMicrotask(() => {
+      sameTurnSnapshotCache = undefined;
+    });
+  }
+  return result;
 }
 
 export type TailPlanInput = {

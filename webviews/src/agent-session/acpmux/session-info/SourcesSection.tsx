@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useT } from "../i18n";
+import { useSessionScopedState } from "../useSessionScopedState";
 
 import { Icon } from "../icons/Icon";
 import { rowIconSize } from "../icons/iconSize";
@@ -84,6 +86,67 @@ export function SourcesSection({
   );
 }
 
+const FAILURE_CLEAR_MS = 4_000;
+
+function useAutoClearFailure(failure: string | undefined, setFailure: (value: string | undefined) => void) {
+  useEffect(() => {
+    if (!failure) return;
+    const start = Date.now();
+    // timeout: clear transient source action failure after 4s (hibernates while hidden)
+    const dueAt = start + FAILURE_CLEAR_MS;
+    let done = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe = () => {};
+    const finish = () => {
+      if (done) return;
+      done = true;
+      timer = undefined;
+      unsubscribe();
+      setFailure(undefined);
+    };
+    const arm = (now = Date.now()) => {
+      if (done || timer !== undefined || isPageHidden()) return;
+      const remaining = Math.max(0, dueAt - now);
+      if (remaining === 0) {
+        finish();
+        return;
+      }
+      // timeout: clear transient source action failure (hibernates while hidden)
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (done || isPageHidden()) return;
+        finish();
+      }, remaining);
+    };
+    arm(start);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (hidden) {
+          if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+          return;
+        }
+        arm();
+      });
+    }
+    return () => {
+      done = true;
+      unsubscribe();
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [failure, setFailure]);
+}
+
+function runAsyncAction<T>(action: () => Promise<T> | T): Promise<T> {
+  try {
+    return Promise.resolve(action());
+  } catch (error) {
+    return Promise.reject(error);
+  }
+}
+
 function FolderRow({
   folder,
   onRemove,
@@ -93,6 +156,23 @@ function FolderRow({
 }) {
   const t = useT();
   const [failure, setFailure] = useState<string>();
+  const mounted = useRef(true);
+  const pending = useRef(false);
+  const generation = useRef(0);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      generation.current += 1;
+      pending.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    generation.current += 1;
+    pending.current = false;
+    setFailure(undefined);
+  }, [folder]);
+  useAutoClearFailure(failure, setFailure);
   const name = extraFolderName(folder);
   return (
     // tooltip-allow: the row shows the folder's name; the tooltip is its full path
@@ -112,10 +192,18 @@ function FolderRow({
             className="acpmux-session-info-icon-button acpmux-session-info-source__more"
             aria-label={t("composer.removeFolder", { name })}
             onClick={() => {
+              if (pending.current) return;
+              pending.current = true;
+              const id = ++generation.current;
               setFailure(undefined);
-              Promise.resolve(onRemove(folder)).catch((error: unknown) =>
-                setFailure(error instanceof Error ? error.message : t("image.actionFailed")),
-              );
+              void runAsyncAction(() => onRemove(folder))
+                .catch((error: unknown) => {
+                  if (!mounted.current || generation.current !== id) return;
+                  setFailure(error instanceof Error ? error.message : t("image.actionFailed"));
+                })
+                .finally(() => {
+                  if (generation.current === id) pending.current = false;
+                });
             }}
           >
             <Icon name="action.close" size={14} />
@@ -136,12 +224,24 @@ function SourceRow({
   cwd,
 }: RowProps & { label: string }) {
   const t = useT();
-  const [failure, setFailure] = useState<string>();
+  const sourceScopeKey = `${source.kind ?? ""}\0${source.url ?? ""}\0${source.label ?? ""}\0${source.image?.id ?? ""}\0${source.image?.src ?? ""}`;
+  const [failure, setFailure] = useSessionScopedState<string | undefined>(sourceScopeKey, undefined);
+  const mounted = useRef(true);
+  const pending = useRef(false);
+  const generation = useRef(0);
   useEffect(() => {
-    if (!failure) return;
-    const timer = setTimeout(() => setFailure(undefined), 4_000);
-    return () => clearTimeout(timer);
-  }, [failure]);
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      generation.current += 1;
+      pending.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    generation.current += 1;
+    pending.current = false;
+  }, [sourceScopeKey]);
+  useAutoClearFailure(failure, setFailure);
   const icon = {
     file: "file.text",
     mcp: "extension",
@@ -165,13 +265,23 @@ function SourceRow({
         type="button"
         className="acpmux-session-info-source__link"
         onClick={() => {
+          if (pending.current) return;
+          pending.current = true;
+          const id = ++generation.current;
           setFailure(undefined);
-          Promise.resolve(image.src ?? readImage?.(image.id))
+          void runAsyncAction(() => image.src ?? readImage?.(image.id))
             .then((src) => {
+              if (!mounted.current || generation.current !== id) return;
               if (!src) throw new Error(t("image.unavailable"));
               onOpenImage(src, label || t("image.viewer"));
             })
-            .catch((error: unknown) => setFailure(error instanceof Error ? error.message : t("image.actionFailed")));
+            .catch((error: unknown) => {
+              if (!mounted.current || generation.current !== id) return;
+              setFailure(error instanceof Error ? error.message : t("image.actionFailed"));
+            })
+            .finally(() => {
+              if (generation.current === id) pending.current = false;
+            });
         }}
       >
         {content}
@@ -183,10 +293,18 @@ function SourceRow({
         type="button"
         className="acpmux-session-info-source__link"
         onClick={() => {
+          if (pending.current) return;
+          pending.current = true;
+          const id = ++generation.current;
           setFailure(undefined);
-          Promise.resolve()
-            .then(() => onOpenFile(path))
-            .catch((error: unknown) => setFailure(error instanceof Error ? error.message : t("changes.openFailed")));
+          void runAsyncAction(() => onOpenFile(path))
+            .catch((error: unknown) => {
+              if (!mounted.current || generation.current !== id) return;
+              setFailure(error instanceof Error ? error.message : t("changes.openFailed"));
+            })
+            .finally(() => {
+              if (generation.current === id) pending.current = false;
+            });
         }}
       >
         {content}
@@ -199,7 +317,16 @@ function SourceRow({
         href={source.url}
         onClick={(event) => {
           // A cmux app link keeps the anchor's own click, which the App opens (sessionInfoLinks.ts).
-          if (!onOpenBeside || !pageOpensLink(source.url) || event.metaKey || event.ctrlKey || event.shiftKey) return;
+          if (
+            !onOpenBeside ||
+            !pageOpensLink(source.url) ||
+            event.button !== 0 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey ||
+            event.shiftKey
+          )
+            return;
           event.preventDefault();
           onOpenBeside(source.url);
         }}

@@ -276,9 +276,9 @@ fn block_on<T>(
     fut: impl std::future::Future<Output = Result<T, DaemonError>>,
 ) -> Result<T, DaemonError> {
     match tokio::runtime::Handle::try_current() {
-        Ok(handle) => handle.block_on(fut),
+        Ok(handle) => crate::block_on::on_handle(&handle, fut),
         Err(_) => match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-            Ok(runtime) => runtime.block_on(fut),
+            Ok(runtime) => crate::block_on::run(&runtime, fut),
             Err(e) => {
                 Err(DaemonError::Unreachable(format!("no runtime for the acpmux daemon: {e}")))
             }

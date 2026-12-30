@@ -342,21 +342,26 @@ export class PrefixFlatCache<R, T> {
       : undefined;
     let bestKept = 0;
     const live: WeakRef<readonly R[]>[] = [];
-    const held: { ref: WeakRef<readonly R[]>; pass: PrefixFlat<R, T>; bound: number }[] = [];
-    for (const ref of this.refs) {
+    let held: { ref: WeakRef<readonly R[]>; pass: PrefixFlat<R, T>; bound: number }[] | undefined;
+    for (let i = 0; i < this.refs.length; i += 1) {
+      const ref = this.refs[i]!;
       const read = ref.deref();
       const pass = read && this.passes.get(read);
       if (!pass) continue;
       live.push(ref);
-      held.push({ ref, pass, bound: Math.min(rows.length, pass.rows.length) });
       if (read === predecessor) best = { ref, pass };
+      else if (!direct) {
+        (held ??= []).push({ ref, pass, bound: Math.min(rows.length, pass.rows.length) });
+      }
     }
     // No pass can keep more than both arrays hold, so the longest go first: this view's last pass,
     // which kept all but the rows the update changed. Once the best leaves few rows to gain against
     // a walk (a row's read costs about WALK_PER_READ steps of one), reading them again costs less
     // than walking the chat against another view's pass.
-    if (!best)
-      for (const { ref, pass, bound } of held.sort((a, b) => b.bound - a.bound)) {
+    if (!best && held) {
+      held.sort((a, b) => b.bound - a.bound);
+      for (let i = 0; i < held.length; i += 1) {
+        const { ref, pass, bound } = held[i]!;
         if (best && (bound - bestKept) * WALK_PER_READ <= bound) break;
         const prefix = keptPrefix(pass.rows, rows);
         const suffix = this.rowOnly && prefix < bound ? keptSuffix(pass.rows, rows) : 0;
@@ -366,12 +371,18 @@ export class PrefixFlatCache<R, T> {
           bestKept = count;
         }
       }
+    }
     const next = prefixFlatMap(rows, this.each, best?.pass, this.rowOnly);
     this.passes.set(rows, next);
     // A pass at least as long as the one it started from takes its place (the same view's next
     // snapshot); a shorter one is another view's, and both stay.
     const replaced = best && rows.length >= best.pass.rows.length ? best.ref : undefined;
-    this.refs = [new WeakRef(rows), ...live.filter((ref) => ref !== replaced)].slice(0, this.size);
+    const nextRefs: WeakRef<readonly R[]>[] = this.size > 0 ? [new WeakRef(rows)] : [];
+    for (let i = 0; i < live.length && nextRefs.length < this.size; i += 1) {
+      const ref = live[i]!;
+      if (ref !== replaced) nextRefs.push(ref);
+    }
+    this.refs = nextRefs;
     return next;
   }
 }
@@ -398,13 +409,14 @@ export class PrefixFold<R, T, V> {
     const { items } = this.cache.read(rows);
     const known = this.results.get(items);
     if (known) return known.value;
-    const live: WeakRef<readonly T[]>[] = [];
+    const nextRefs: WeakRef<readonly T[]>[] = this.size > 0 ? [new WeakRef(items)] : [];
     let same: { value: V } | undefined;
-    for (const ref of this.refs) {
+    for (let i = 0; i < this.refs.length; i += 1) {
+      const ref = this.refs[i]!;
       const before = ref.deref();
       const result = before && this.results.get(before);
       if (!result) continue;
-      live.push(ref);
+      if (nextRefs.length < this.size) nextRefs.push(ref);
       // The pass's own items say how many they kept of the last pass's (noteKeptPrefix/Suffix): no walk.
       if (
         !same &&
@@ -415,7 +427,7 @@ export class PrefixFold<R, T, V> {
     }
     const result = same ?? { value: this.fold(items) };
     this.results.set(items, result);
-    this.refs = [new WeakRef(items), ...live].slice(0, this.size);
+    this.refs = nextRefs;
     return result.value;
   }
 }

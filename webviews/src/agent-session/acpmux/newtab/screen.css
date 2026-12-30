@@ -6,7 +6,7 @@
    across that height moves the composer with it, never in a 55px jump (Leo 2026-10-20: "the new tab area
    resizing calculation is slow and wack"; new-tab-live-resize). */
 .nt-screen{padding-top:clamp(12px,calc(46vh - 154px),clamp(40px,14vh,140px))}
-.nt-screen>*{width:100%;min-width:0;max-width:100%}
+.nt-screen>:where(div, section, nav, aside, form, fieldset, output, header, footer, main, p, ul, ol, button, a, span){width:100%;min-width:0;max-width:100%}
 /* The box uses the same glass material as the chat composer (ComposerBox.tsx) and the popups: the
    shared tint, backdrop and rim are owned by .ui-glass (composerStates.css, ONE MATERIAL FAMILY), its
    drop is the popups' (--ui-popup-drop), and in a see-through Chromium page it is the App's popover
@@ -281,7 +281,7 @@
   --nt-rest-pad-top: calc(50vh - 102px);
   padding-top: max(32px, var(--nt-rest-pad-top));
 }
-.nt-screen[data-template="composer"] > :first-child {
+.nt-screen[data-template="composer"] > :where(div, section, nav, aside, form, fieldset, output, header, footer, main, p, ul, ol, button, a, span):first-child {
   margin-top: calc(-1 * min(var(--nt-composer-lift, 0px), max(0px, var(--nt-rest-pad-top) - 32px)));
 }
 /* When `.nt-composer` itself is `:first-child` (no `props.above`), it carries `--cmux-composer-zoom`,
@@ -958,11 +958,9 @@
    offset. The two never overlap, so a translucent fill reads as one even tile; the outline follows
    the box's corner, so the core radius is the tile's less its room. The glyph's box, and every
    measure of it (newtab-chip-scale, newtab-chip-ink-edges), stays as it was. */
-.nt-composer:is([data-icon-column="tiles"], [data-icon-column="appicon"], [data-icon-column="dock"]) :is(
-    .nt-above .acpmux-location-button > :is(svg, .acpmux-project-badge):first-child,
-    .nt-box .acpmux-composer-plus svg,
-    .nt-foot .acpmux-access-trigger > .acpmux-icon:first-child
-  ) {
+.nt-composer:is([data-icon-column="tiles"], [data-icon-column="appicon"], [data-icon-column="dock"]) .nt-above .acpmux-location-button > :is(svg, .acpmux-project-badge):first-child,
+.nt-composer:is([data-icon-column="tiles"], [data-icon-column="appicon"], [data-icon-column="dock"]) .nt-box .acpmux-composer-plus svg,
+.nt-composer:is([data-icon-column="tiles"], [data-icon-column="appicon"], [data-icon-column="dock"]) .nt-foot .acpmux-access-trigger > .acpmux-icon:first-child {
   overflow: visible;
   stroke-width: 1.25;
   color: var(--nt-tile-ink);
@@ -982,7 +980,7 @@
 .nt-composer:is([data-icon-column="tiles"], [data-icon-column="appicon"], [data-icon-column="dock"]) .nt-foot .acpmux-mode .acpmux-access-trigger > .acpmux-icon:first-child {
   margin-inline-end: calc((var(--ui-ghost-icon-size) - var(--acpmux-chip-glyph)) / 2 + var(--nt-tile-pad) + var(--nt-tile-after));
 }
-.nt-composer[data-icon-column="appicon"] .nt-above .acpmux-location-leading > .acpmux-location-picker:first-child .acpmux-location-button > :first-child {
+.nt-composer[data-icon-column="appicon"] .nt-above .acpmux-location-leading > .acpmux-location-picker:first-child .acpmux-location-button > :where(span, svg, img, div):first-child {
   --nt-tile-fill: var(--agent-accent);
   --nt-tile-ink: var(--agent-on-accent, var(--cmux-on-accent, var(--acpmux-base)));
 }
@@ -1048,15 +1046,15 @@
   padding: var(--ds-space-5) 0 var(--ds-space-4);
   box-sizing: border-box;
 }
-.nt-stage > * {
+.nt-stage > :where(div, section, nav, aside, form, fieldset, output, header, footer, main, p, ul, ol, button, a, span) {
   width: 100%;
 }
 /* Centered while it fits; once it does not, the auto margins are zero and the stage scrolls from
    its top (never a cut first card). */
-.nt-stage > :first-child {
+.nt-stage > :where(div, section, nav, aside, form, fieldset, output, header, footer, main, p, ul, ol, button, a, span):first-child {
   margin-top: auto;
 }
-.nt-stage > :last-child {
+.nt-stage > :where(div, section, nav, aside, form, fieldset, output, header, footer, main, p, ul, ol, button, a, span):last-child {
   margin-bottom: auto;
 }
 .nt-stage-cards {
@@ -1322,7 +1320,7 @@
   --nt-rest-pad-top: calc(50vh - 150px);
   padding-top: max(32px, var(--nt-rest-pad-top));
 }
-.nt-screen[data-minimal] > :first-child {
+.nt-screen[data-minimal] > :where(div, section, nav, aside, form, fieldset, output, header, footer, main, p, ul, ol, button, a, span):first-child {
   margin-top: calc(-1 * min(var(--nt-composer-lift, 0px), max(0px, var(--nt-rest-pad-top) - 32px)));
 }
 .nt-screen[data-minimal] .nt-create {
@@ -1700,7 +1698,7 @@ html:root :is(.nt-composer > .nt-composer-surface, .nt-popover.nt-composer-surfa
   margin-inline: calc(var(--uc-bar-inline) + var(--acpmux-composer-control) / 2 - var(--uc-chip-pad) - var(--acpmux-shield-box) / 2)
     var(--uc-bar-inline);
 }
-:root .nt-screen .nt-foot > * { flex: 1; min-width: 0; }
+:root .nt-screen .nt-foot > :where(div, section, nav, aside, form, fieldset, output, header, footer, main, p, ul, ol, button, a, span) { flex: 1; min-width: 0; }
 :root .nt-screen .nt-foot .acpmux-composer-foot {
   margin: 0;
   padding: 0;
@@ -1794,9 +1792,9 @@ html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpm
 /* The shield sits flush in its chip, as the folder's glyph does: the chip's gap alone spaces it from its label (an
    older column rule left it a -1 px end margin, so the mode's gap read 4 px against the folder's and This Mac's 5;
    cmux#68791). */
-html:root .nt-screen .nt-composer .nt-foot .acpmux-access-trigger > :first-child { margin-inline: 0; }
+html:root .nt-screen .nt-composer .nt-foot .acpmux-access-trigger > :where(span, svg, div):first-child { margin-inline: 0; }
 /* The agent mark: its ray tips are thinner than a pixel, so it draws at 16.6 px to read 13.5. */
-html:root .nt-screen .nt-composer .nt-foot .acpmux-model .acpmux-picker-button > :is(.agent-mark, :has(> .agent-mark)):first-child,
+html:root .nt-screen .nt-composer .nt-foot .acpmux-model .acpmux-picker-button > :is(.agent-mark, :where(span, div):has(> .agent-mark)):first-child,
 html:root .nt-screen .nt-composer .nt-foot .acpmux-model .acpmux-picker-button > :first-child > .agent-mark {
   --uc-glyph: 16.6px;
   width: var(--uc-glyph);
@@ -2042,6 +2040,13 @@ html:root .nt-screen .nt-composer .nt-pickers .acpmux-mic:is([data-state="starti
 }
 :where(#nt-boot .nt-boot-plus) {
   pointer-events: none;
+}
+:where(#nt-boot .nt-boot-mic) {
+  pointer-events: none;
+}
+:where(#nt-boot .nt-boot-mark) {
+  display: inline-block;
+  flex: none;
 }
 :where(#nt-boot[data-bare] .nt-above) {
   opacity: 0;

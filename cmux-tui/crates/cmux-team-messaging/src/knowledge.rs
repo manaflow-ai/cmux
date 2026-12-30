@@ -13,7 +13,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::feedback::VoteBoard;
-use crate::identity::{self, IdentityError, PrincipalKind};
+use crate::identity::{self, IdentityError};
 use crate::model::{Principal, RootKind, Space, Team, Thread, ThreadState};
 use crate::permission::{Capability, effective};
 use crate::refs::{LinkGraph, RefKey, RefKind, RefSource, StableRef};
@@ -151,79 +151,6 @@ pub fn thread_key(id: &str) -> RefKey {
 // ---------------------------------------------------------------------------------------------
 
 /// Lookups by id, built once per call in O(records).
-struct Ix<'a> {
-    threads: &'a [Thread],
-    principal_by: HashMap<&'a str, &'a Principal>,
-    team_by: HashMap<&'a str, &'a Team>,
-    space_by: HashMap<&'a str, &'a Space>,
-    thread_by: HashMap<&'a str, &'a Thread>,
-    members: HashMap<&'a str, HashSet<&'a str>>,
-}
-
-impl<'a> Ix<'a> {
-    fn new(c: &'a Corpus) -> Self {
-        Self {
-            threads: &c.threads,
-            principal_by: c.principals.iter().map(|p| (p.id.as_str(), p)).collect(),
-            team_by: c.teams.iter().map(|t| (t.id.as_str(), t)).collect(),
-            space_by: c.spaces.iter().map(|s| (s.id.as_str(), s)).collect(),
-            thread_by: c.threads.iter().map(|t| (t.id.as_str(), t)).collect(),
-            members: c
-                .spaces
-                .iter()
-                .map(|s| (s.id.as_str(), s.members.iter().map(String::as_str).collect()))
-                .collect(),
-        }
-    }
-
-    fn owner_of(&self, p: &Principal) -> Option<&'a Principal> {
-        match p.kind {
-            PrincipalKind::Agent => {
-                p.owner_person_id.as_deref().and_then(|o| self.principal_by.get(o).copied())
-            }
-            PrincipalKind::Person => None,
-        }
-    }
-
-    fn is_member(&self, space: &Space, id: &str) -> bool {
-        self.members.get(space.id.as_str()).is_some_and(|m| m.contains(id))
-    }
-
-    fn grants_has(&self, p: &Principal, space: &Space, cap: Capability) -> bool {
-        // `effective` needs the principal, and an agent's owner, to be members: an O(1) check first.
-        if !self.is_member(space, &p.id) {
-            return false;
-        }
-        let owner = self.owner_of(p);
-        if p.kind == PrincipalKind::Agent && !owner.is_some_and(|o| self.is_member(space, &o.id)) {
-            return false;
-        }
-        self.team_by
-            .get(space.team_id.as_str())
-            .is_some_and(|team| effective(p, owner, team, space).has(cap))
-    }
-
-    fn can_read_thread(&self, viewer: &Principal, id: &str) -> bool {
-        self.thread_by
-            .get(id)
-            .and_then(|t| self.space_by.get(t.space_id.as_str()))
-            .is_some_and(|s| self.grants_has(viewer, s, Capability::Read))
-    }
-
-    /// Threads and spaces carry cmux permissions; RFDs, sessions, PRs and issues carry their own
-    /// access and are only linked here.
-    fn can_read(&self, viewer: &Principal, key: &RefKey) -> bool {
-        match key.kind {
-            RefKind::Thread => self.can_read_thread(viewer, &key.id),
-            RefKind::Space => self
-                .space_by
-                .get(key.id.as_str())
-                .is_some_and(|s| self.grants_has(viewer, s, Capability::Read)),
-            _ => true,
-        }
-    }
-}
-
 impl Corpus {
     /// Check a template draft and build its thread, writing nothing. The author is validated as in
     /// the send path, must be able to post in the space, and becomes the first participant.
@@ -252,16 +179,18 @@ impl Corpus {
         {
             return Err(TemplateError::MissingRef { template: t, kinds });
         }
-        let ix = Ix::new(self);
-        let space = ix
-            .space_by
-            .get(draft.space_id.as_str())
-            .copied()
+        let space = self
+            .spaces
+            .iter()
+            .find(|s| s.id == draft.space_id)
             .ok_or_else(|| TemplateError::UnknownSpace(draft.space_id.clone()))?;
-        if !ix.team_by.contains_key(space.team_id.as_str()) {
-            return Err(TemplateError::UnknownTeam(space.team_id.clone()));
-        }
-        if !ix.grants_has(author, space, Capability::Post) {
+        let team = self
+            .teams
+            .iter()
+            .find(|t| t.id == space.team_id)
+            .ok_or_else(|| TemplateError::UnknownTeam(space.team_id.clone()))?;
+        let owner = crate::picker::viewer_owner(author, &self.principals);
+        if !effective(author, owner, team, space).has(Capability::Post) {
             return Err(TemplateError::CannotPost {
                 author: author.id.clone(),
                 space: space.id.clone(),
@@ -424,22 +353,86 @@ pub fn feedback_view(
     }
 }
 
-fn feedback_with(
-    ix: &Ix<'_>,
+struct SpaceReader<'a> {
+    corpus: &'a Corpus,
+    viewer: &'a Principal,
+    owner: Option<&'a Principal>,
+    space_by: Option<HashMap<&'a str, &'a Space>>,
+    team_by: Option<HashMap<&'a str, &'a Team>>,
+    cache: HashMap<&'a str, bool>,
+}
+
+impl<'a> SpaceReader<'a> {
+    fn new(corpus: &'a Corpus, viewer: &'a Principal) -> Self {
+        let owner = crate::picker::viewer_owner(viewer, &corpus.principals);
+        Self { corpus, viewer, owner, space_by: None, team_by: None, cache: HashMap::new() }
+    }
+
+    fn can_read_space_id(&mut self, space_id: &'a str) -> bool {
+        if let Some(&ok) = self.cache.get(space_id) {
+            return ok;
+        }
+        let corpus = self.corpus;
+        let s_map = self
+            .space_by
+            .get_or_insert_with(|| corpus.spaces.iter().map(|s| (s.id.as_str(), s)).collect());
+        let ok = if let Some(&space) = s_map.get(space_id) {
+            let t_map = self
+                .team_by
+                .get_or_insert_with(|| corpus.teams.iter().map(|t| (t.id.as_str(), t)).collect());
+            t_map.get(space.team_id.as_str()).is_some_and(|team| {
+                effective(self.viewer, self.owner, team, space).has(Capability::Read)
+            })
+        } else {
+            false
+        };
+        self.cache.insert(space_id, ok);
+        ok
+    }
+
+    fn can_read_space_str(&mut self, space_id: &str) -> bool {
+        if let Some(&ok) = self.cache.get(space_id) {
+            return ok;
+        }
+        let corpus = self.corpus;
+        let s_map = self
+            .space_by
+            .get_or_insert_with(|| corpus.spaces.iter().map(|s| (s.id.as_str(), s)).collect());
+        if let Some(&space) = s_map.get(space_id) {
+            let t_map = self
+                .team_by
+                .get_or_insert_with(|| corpus.teams.iter().map(|t| (t.id.as_str(), t)).collect());
+            let ok = t_map.get(space.team_id.as_str()).is_some_and(|team| {
+                effective(self.viewer, self.owner, team, space).has(Capability::Read)
+            });
+            self.cache.insert(space.id.as_str(), ok);
+            ok
+        } else {
+            false
+        }
+    }
+}
+
+fn feedback_with_corpus(
+    corpus: &Corpus,
     board: &VoteBoard,
     target: &RefKey,
     viewer: &Principal,
 ) -> FeedbackView {
     let summary = board.summary(target);
-    let advisory = board
-        .agent_votes(target)
+    let agent_votes = board.agent_votes(target);
+    let principal_by: Option<HashMap<&str, &Principal>> = (agent_votes.len() > 4)
+        .then(|| corpus.principals.iter().map(|p| (p.id.as_str(), p)).collect());
+    let advisory = agent_votes
         .into_iter()
         .filter_map(|f| {
             let owner_id = f.author.owner_person_id.clone();
-            let owner_name = owner_id
-                .as_deref()
-                .and_then(|o| ix.principal_by.get(o))
-                .map(|p| p.display_name.clone());
+            let owner_name = owner_id.as_deref().and_then(|o| match &principal_by {
+                Some(map) => map.get(o).map(|p| p.display_name.clone()),
+                None => {
+                    corpus.principals.iter().find(|p| p.id == o).map(|p| p.display_name.clone())
+                }
+            });
             Some(AdvisoryVote {
                 agent_id: f.author.id.clone(),
                 agent_name: f.author.display_name.clone(),
@@ -467,38 +460,44 @@ impl Corpus {
         board: &VoteBoard,
         titles: &BTreeMap<String, String>,
     ) -> RfdReader {
-        let ix = Ix::new(self);
+        let mut reader = SpaceReader::new(self, viewer);
         let title_of =
             |k: &RefKey| titles.get(&k.canonical()).cloned().unwrap_or_else(|| k.id.clone());
-        let mut hidden = 0;
-        let mut thread_ids: BTreeSet<&str> = BTreeSet::new();
+        let mut hidden = 0usize;
+        let mut linked_thread_ids: HashSet<&str> = HashSet::new();
         let mut sessions: Vec<RefRow> = Vec::new();
         let mut implementation: Vec<RefRow> = Vec::new();
-        let mut unreadable: HashSet<&str> = HashSet::new();
         for k in links.links_iter(rfd) {
-            if !ix.can_read(viewer, k) {
-                hidden += 1;
-                if k.kind == RefKind::Thread {
-                    unreadable.insert(k.id.as_str());
-                }
-                continue;
-            }
             match k.kind {
                 RefKind::Thread => {
-                    thread_ids.insert(k.id.as_str());
+                    linked_thread_ids.insert(k.id.as_str());
+                }
+                RefKind::Space if !reader.can_read_space_str(&k.id) => {
+                    hidden = hidden.saturating_add(1);
                 }
                 RefKind::Session => sessions.push(row(k.clone(), title_of(k))),
                 RefKind::Pr | RefKind::Issue => implementation.push(row(k.clone(), title_of(k))),
                 _ => {}
             }
         }
-        // A thread whose own record names the RFD is a discussion too, linked in the graph or not.
+        // Single pass over `self.threads` resolves both graph-linked threads and threads whose
+        // `linked_rfd_ids` name this RFD, without building an O(N) HashMap over all threads.
         let target_rfd_num = (rfd.kind == RefKind::Rfd && rfd.source == RefSource::Hq)
             .then(|| crate::refs::parse_rfd_number(&rfd.id))
             .flatten()
             .filter(|&n| format!("{n:04}") == rfd.id);
-        for t in ix.threads {
-            if thread_ids.contains(t.id.as_str()) || unreadable.contains(t.id.as_str()) {
+        let mut found_linked = 0usize;
+        let mut threads: Vec<&Thread> = Vec::new();
+        for t in &self.threads {
+            let is_linked =
+                !linked_thread_ids.is_empty() && linked_thread_ids.contains(t.id.as_str());
+            if is_linked {
+                found_linked = found_linked.saturating_add(1);
+                if reader.can_read_space_id(&t.space_id) {
+                    threads.push(t);
+                } else {
+                    hidden = hidden.saturating_add(1);
+                }
                 continue;
             }
             let names = match target_rfd_num {
@@ -511,14 +510,15 @@ impl Corpus {
             if !names {
                 continue;
             }
-            if ix.can_read_thread(viewer, &t.id) {
-                thread_ids.insert(t.id.as_str());
+            if reader.can_read_space_id(&t.space_id) {
+                threads.push(t);
             } else {
-                hidden += 1;
+                hidden = hidden.saturating_add(1);
             }
         }
-        let mut threads: Vec<&Thread> =
-            thread_ids.into_iter().filter_map(|id| ix.thread_by.get(id).copied()).collect();
+        // Any graph-linked thread id missing from `self.threads` is unreadable -> counts as hidden.
+        hidden = hidden.saturating_add(linked_thread_ids.len().saturating_sub(found_linked));
+
         threads.sort_by(|a, b| b.revision.cmp(&a.revision).then_with(|| a.id.cmp(&b.id)));
         let threads: Vec<RefRow> =
             threads.iter().map(|t| row(thread_key(&t.id), t.subject.clone())).collect();
@@ -536,7 +536,7 @@ impl Corpus {
             threads,
             sessions,
             implementation,
-            feedback: feedback_with(&ix, board, rfd, viewer),
+            feedback: feedback_with_corpus(self, board, rfd, viewer),
             hidden,
             actions,
         }
@@ -551,28 +551,39 @@ impl Corpus {
         links: &LinkGraph,
         titles: &BTreeMap<String, String>,
     ) -> Option<ThreadLinks> {
-        let ix = Ix::new(self);
-        if !ix.can_read_thread(viewer, thread_id) {
+        let t = self.threads.iter().find(|t| t.id == thread_id)?;
+        let mut reader = SpaceReader::new(self, viewer);
+        if !reader.can_read_space_id(&t.space_id) {
             return None;
         }
-        let t = ix.thread_by.get(thread_id)?;
         let title_of =
             |k: &RefKey| titles.get(&k.canonical()).cloned().unwrap_or_else(|| k.id.clone());
         let me = thread_key(thread_id);
         let mut rfds: BTreeSet<RefKey> = BTreeSet::new();
         let mut sessions: BTreeSet<RefKey> = BTreeSet::new();
-        let mut hidden = 0;
-        for k in links.links(&me) {
-            if !ix.can_read(viewer, &k) {
-                hidden += 1;
+        let mut hidden = 0usize;
+        let mut thread_by: Option<HashMap<&str, &Thread>> = None;
+        for k in links.links_iter(&me) {
+            let readable = match k.kind {
+                RefKind::Thread => {
+                    let map = thread_by.get_or_insert_with(|| {
+                        self.threads.iter().map(|th| (th.id.as_str(), th)).collect()
+                    });
+                    map.get(k.id.as_str()).is_some_and(|th| reader.can_read_space_id(&th.space_id))
+                }
+                RefKind::Space => reader.can_read_space_str(&k.id),
+                _ => true,
+            };
+            if !readable {
+                hidden = hidden.saturating_add(1);
                 continue;
             }
             match k.kind {
                 RefKind::Rfd => {
-                    rfds.insert(k);
+                    rfds.insert(k.clone());
                 }
                 RefKind::Session => {
-                    sessions.insert(k);
+                    sessions.insert(k.clone());
                 }
                 _ => {}
             }
@@ -660,43 +671,131 @@ fn tokens(s: &str) -> HashSet<String> {
 
 /// Computes `(shared, have_distinct)` token counts for `subject` against `want` without
 /// allocating per-word `String`s or per-thread `HashSet`s on ASCII subjects.
+#[inline]
+fn ascii_word_bit(b: u8) -> u64 {
+    let idx = match b {
+        b'a'..=b'z' => b.saturating_sub(b'a'),
+        b'0'..=b'9' => 26u8.saturating_add(b.saturating_sub(b'0')),
+        _ => 63,
+    };
+    1u64 << idx
+}
+
+struct PreparedWant {
+    set: HashSet<String>,
+    ascii_words: Vec<String>,
+    first_mask: u64,
+    len_mask: u64,
+}
+
+impl PreparedWant {
+    fn new(set: HashSet<String>) -> Self {
+        let mut first_mask = 0u64;
+        let mut len_mask = 0u64;
+        let mut ascii_words = Vec::with_capacity(set.len());
+        for w in &set {
+            if w.is_ascii()
+                && let Some(&b0) = w.as_bytes().first()
+            {
+                first_mask |= ascii_word_bit(b0);
+                let l = w.len().min(63);
+                len_mask |= 1u64 << l;
+                ascii_words.push(w.clone());
+            }
+        }
+        Self { set, ascii_words, first_mask, len_mask }
+    }
+
+    #[inline]
+    fn contains_ascii(&self, word: &[u8]) -> bool {
+        let Some(&b0) = word.first() else { return false };
+        let l = word.len().min(63);
+        if (self.first_mask & ascii_word_bit(b0.to_ascii_lowercase())) == 0
+            || (self.len_mask & (1u64 << l)) == 0
+        {
+            return false;
+        }
+        if self.ascii_words.len() <= 8 {
+            return self.ascii_words.iter().any(|w| w.as_bytes().eq_ignore_ascii_case(word));
+        }
+        if word.len() <= 64 {
+            let mut stack = [0u8; 64];
+            for (dst, &src) in stack.iter_mut().zip(word) {
+                *dst = src.to_ascii_lowercase();
+            }
+            if let Some(slice) = stack.get(..word.len())
+                && let Ok(s) = std::str::from_utf8(slice)
+            {
+                return self.set.contains(s);
+            }
+        }
+        let lower: String = word.iter().map(|b| b.to_ascii_lowercase() as char).collect();
+        self.set.contains(lower.as_str())
+    }
+}
+
 fn token_overlap(
     subject: &str,
-    want: &HashSet<String>,
+    want: &PreparedWant,
     ascii_buf: &mut String,
     seen_spans: &mut Vec<(usize, usize)>,
     unicode_seen: &mut HashSet<String>,
 ) -> (usize, usize) {
     if subject.is_ascii() {
+        let bytes = subject.as_bytes();
+        let len = bytes.len();
+        // Fast pass: check if ANY word in `subject` matches `want` before copying/lowercasing or
+        // building `seen_spans` (skips ~99% of non-matching threads with zero copies/allocs).
+        let mut any_match = false;
+        let mut i = 0usize;
+        while i < len {
+            while i < len && bytes.get(i).is_some_and(|b| !b.is_ascii_alphanumeric()) {
+                i = i.saturating_add(1);
+            }
+            let start = i;
+            while i < len && bytes.get(i).is_some_and(u8::is_ascii_alphanumeric) {
+                i = i.saturating_add(1);
+            }
+            if start < i
+                && let Some(word) = bytes.get(start..i)
+                && want.contains_ascii(word)
+            {
+                any_match = true;
+                break;
+            }
+        }
+        if !any_match {
+            return (0, 0);
+        }
+
         ascii_buf.clear();
         ascii_buf.push_str(subject);
         ascii_buf.make_ascii_lowercase();
         seen_spans.clear();
-        let bytes = ascii_buf.as_bytes();
+        let lower_bytes = ascii_buf.as_bytes();
         let mut shared = 0usize;
-        let mut i = 0usize;
-        let len = bytes.len();
-        while i < len {
-            while i < len && bytes.get(i).is_some_and(|b| !b.is_ascii_alphanumeric()) {
-                i += 1;
+        let mut j = 0usize;
+        while j < len {
+            while j < len && lower_bytes.get(j).is_some_and(|b| !b.is_ascii_alphanumeric()) {
+                j = j.saturating_add(1);
             }
-            let start = i;
-            while i < len && bytes.get(i).is_some_and(u8::is_ascii_alphanumeric) {
-                i += 1;
+            let start = j;
+            while j < len && lower_bytes.get(j).is_some_and(u8::is_ascii_alphanumeric) {
+                j = j.saturating_add(1);
             }
-            if start == i {
+            if start == j {
                 continue;
             }
-            let Some(word) = ascii_buf.get(start..i) else { continue };
+            let Some(word) = ascii_buf.get(start..j) else { continue };
             if is_stop(word) {
                 continue;
             }
             if seen_spans.iter().any(|&(s, e)| ascii_buf.get(s..e) == Some(word)) {
                 continue;
             }
-            seen_spans.push((start, i));
-            if want.contains(word) {
-                shared += 1;
+            seen_spans.push((start, j));
+            if want.set.contains(word) {
+                shared = shared.saturating_add(1);
             }
         }
         return (shared, seen_spans.len());
@@ -708,12 +807,9 @@ fn token_overlap(
         if is_stop(&lower) {
             continue;
         }
-        if unicode_seen.insert(lower) {
-            // Re-check against `want` only for newly inserted distinct tokens.
-            let lowered = raw.to_lowercase();
-            if want.contains(lowered.as_str()) {
-                shared += 1;
-            }
+        let in_want = want.set.contains(lower.as_str());
+        if unicode_seen.insert(lower) && in_want {
+            shared = shared.saturating_add(1);
         }
     }
     (shared, unicode_seen.len())
@@ -730,10 +826,12 @@ impl Corpus {
         min_score: u32,
         limit: usize,
     ) -> Vec<Similar> {
-        let want = tokens(subject);
-        if want.is_empty() {
+        let want_set = tokens(subject);
+        if want_set.is_empty() {
             return Vec::new();
         }
+        let want = PreparedWant::new(want_set);
+        let want_len = want.set.len();
         let kind = template.root_kind();
         let owner = crate::picker::viewer_owner(viewer, &self.principals);
         let mut team_by: Option<HashMap<&str, &Team>> = None;
@@ -758,8 +856,8 @@ impl Corpus {
             if shared == 0 {
                 continue;
             }
-            let union = want.len() + have_len - shared;
-            let score = (shared * 1000 / union) as u32;
+            let union = want_len.saturating_add(have_len).saturating_sub(shared);
+            let score = u32::try_from(shared.saturating_mul(1000) / union).unwrap_or(u32::MAX);
             if score < min_score {
                 continue;
             }

@@ -1,7 +1,7 @@
 @testable import CmuxNextMacScreen
 import CmuxNextDevices
 import CmuxNextRemoteView
-import CmuxNextSettings
+import CmuxNextPageContract
 import CmuxNextWakeups
 import Foundation
 import Testing
@@ -158,7 +158,7 @@ struct MacScreenStateControlTests {
         return MacScreenPages(store: MacScreenStore(file: file), work: BackgroundWork())
     }
 
-    private func rows(_ pages: MacScreenPages, tab: String? = nil) throws -> [[String: CmuxNextSettings.JSONValue]] {
+    private func rows(_ pages: MacScreenPages, tab: String? = nil) throws -> [[String: CmuxNextPageContract.JSONValue]] {
         let answer = pages.stateAnswer(tab.map { ["tab": .string($0)] } ?? [:])
         return try #require(answer.objectValue?["tabs"]?.arrayValue).compactMap(\.objectValue)
     }
@@ -209,21 +209,21 @@ struct MacScreenStateControlTests {
         #expect(idle["tab"]?.stringValue == "a")
         #expect(idle["device_id"]?.stringValue == deviceID)
         // Opened by automation that waits for the person: the Connect card, no stream started yet.
-        #expect(idle["phase"] == CmuxNextSettings.JSONValue.null)
+        #expect(idle["phase"] == CmuxNextPageContract.JSONValue.null)
         #expect(idle["hub_phase"]?.stringValue == "idle" && idle["state"]?.stringValue == "idle")
-        #expect(idle["started_by"] == CmuxNextSettings.JSONValue.null)
+        #expect(idle["started_by"] == CmuxNextPageContract.JSONValue.null)
         #expect(idle["connected"]?.boolValue == false && idle["has_frame"]?.boolValue == false)
-        #expect(idle["first_frame_ms"] == CmuxNextSettings.JSONValue.null && idle["connect_started_at"] == CmuxNextSettings.JSONValue.null)
-        #expect(idle["frame_interval_ms"] == CmuxNextSettings.JSONValue.null)
+        #expect(idle["first_frame_ms"] == CmuxNextPageContract.JSONValue.null && idle["connect_started_at"] == CmuxNextPageContract.JSONValue.null)
+        #expect(idle["frame_interval_ms"] == CmuxNextPageContract.JSONValue.null)
         // Nothing asked the hub: the read says so, rather than only "ended" and "no_answer".
         #expect(idle["hub_phase"]?.stringValue == "idle")
         #expect(idle["waits_to_show"]?.boolValue == false)
         // No window on screen yet: nothing for a capture to find; no hub session streams.
-        #expect(idle["window_id"] == CmuxNextSettings.JSONValue.null && idle["window_pid"] == CmuxNextSettings.JSONValue.null)
+        #expect(idle["window_id"] == CmuxNextPageContract.JSONValue.null && idle["window_pid"] == CmuxNextPageContract.JSONValue.null)
         #expect(idle["window_on_primary_display"]?.boolValue == false)
-        #expect(idle["hub_session"] == CmuxNextSettings.JSONValue.null && idle["session_scope"] == CmuxNextSettings.JSONValue.null)
+        #expect(idle["hub_session"] == CmuxNextPageContract.JSONValue.null && idle["session_scope"] == CmuxNextPageContract.JSONValue.null)
         // Nothing asked the hub: no answer says how it approved.
-        #expect(idle["hub_approval"] == CmuxNextSettings.JSONValue.null)
+        #expect(idle["hub_approval"] == CmuxNextPageContract.JSONValue.null)
 
         let start = ContinuousClock.now
         session.timings.connectStarted(at: Date(timeIntervalSince1970: 1_700_000_000), start)
@@ -263,7 +263,7 @@ struct MacScreenStateControlTests {
         #expect(first >= 0 && first < 10_000)
         #expect(live["frames_dropped"]?.doubleValue == 2)
         // No host `stats` line yet: nothing says whether the screen is still.
-        #expect(live["host_frames"] == CmuxNextSettings.JSONValue.null && live["screen_still"] == CmuxNextSettings.JSONValue.null)
+        #expect(live["host_frames"] == CmuxNextPageContract.JSONValue.null && live["screen_still"] == CmuxNextPageContract.JSONValue.null)
         #expect(live["rtt_ms_window"]?.objectValue?["p50"]?.doubleValue == 18)
         #expect(live["frame_interval_ms"]?.objectValue?["count"]?.doubleValue == 1)
         #expect(live["decode_ms"]?.objectValue?["p50"]?.doubleValue == 3)
@@ -328,7 +328,7 @@ struct MacScreenStateBoundTests {
     }
 
     @Test func aCachedReplySaysWhatIsPendingAndFiltersItsTab() throws {
-        let answer: CmuxNextSettings.JSONValue = [
+        let answer: CmuxNextPageContract.JSONValue = [
             "tabs": .array([["tab": "a", "store_tab": "s1"], ["tab": "b", "store_tab": .null]]),
             "hub": ["running": true],
         ]

@@ -489,3 +489,68 @@ fn turn_ends_go_with_the_next_line() {
     assert!(t.line(0, false, 0).is_none());
     assert_eq!(t.line(0, true, 0).unwrap()["acp_activity"]["turn_ends"], block);
 }
+
+#[test]
+fn activity_bus_drives_tracker_without_raw_events_subscription() {
+    let cfg: crate::config::Config =
+        serde_json::from_value(json!({"store": {"mode": "memory"}})).unwrap();
+    let hub = Hub::new(
+        cfg.clone(),
+        crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap(),
+    );
+    hub.insert_test_session(
+        serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "a",
+            "name": "a", "harness": "claude", "family": "claude",
+            "cwd": "/w", "status": "running", "createdAt": 1, "updatedAt": 1,
+        }))
+        .unwrap(),
+    );
+    let session = hub.resolve("a").unwrap();
+    let mut rx = hub.subscribe_activity();
+    assert_eq!(
+        hub.events.raw_receiver_count(),
+        0,
+        "cloud_activity subscription must not pin raw Events.tx"
+    );
+
+    let mut t = Tracker::default();
+    // Streaming chunks do not enter ActivityBus.
+    hub.append(&session, "in", "agent_message_chunk", json!({"text": "hello"}));
+    assert!(rx.try_recv().is_err());
+
+    // Tool lifecycle + unknown status + missing toolCallId + turn_result flow in order.
+    hub.append(
+        &session,
+        "in",
+        "tool_call",
+        json!({"params": {"update": {"toolCallId": "t1", "status": "pending"}}}),
+    );
+    assert!(t.apply_activity_event(&rx.try_recv().unwrap()));
+    t.observe(&[turn("a")], 1_000);
+    assert_eq!(phases(&t.line(1, false, 1_000).unwrap()), [("tool-starting".to_owned(), 1_000)]);
+
+    hub.append(
+        &session,
+        "in",
+        "tool_call_update",
+        json!({"params": {"update": {"toolCallId": "t1", "status": "in_progress"}}}),
+    );
+    assert!(t.apply_activity_event(&rx.try_recv().unwrap()));
+    t.observe(&[turn("a")], 2_000);
+    assert_eq!(phases(&t.line(1, false, 2_000).unwrap()), [("tool".to_owned(), 2_000)]);
+
+    // Unrecognized string status on tool_call must NOT open a starting entry (distinct from None).
+    hub.append(&session, "in", "tool_call", json!({"toolCallId": "t2", "status": "cancelled"}));
+    assert!(!t.apply_activity_event(&rx.try_recv().unwrap()));
+
+    // Missing toolCallId still records last_action without changing phase.
+    hub.append(&session, "in", "tool_call", json!({"status": "pending"}));
+    assert!(!t.apply_activity_event(&rx.try_recv().unwrap()));
+
+    // turn_result clears open tools in strict FIFO order on the same channel.
+    hub.append(&session, "mux", "turn_result", json!({"turnId": "turn-1", "status": "completed"}));
+    assert!(t.apply_activity_event(&rx.try_recv().unwrap()));
+    t.observe(&[turn("a")], 3_000);
+    assert_eq!(phases(&t.line(1, false, 3_000).unwrap()), [("model-wait".to_owned(), 3_000)]);
+}

@@ -11,8 +11,11 @@
 // scroller is shared by every card, so taking it over must not move it. A card's reveal waits for
 // `ready` (the scroller found and the rows near it drawn), so it scrolls the page once, to the card
 // as it settles.
+import { flushSync } from "react-dom";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
+import { insertSortedUnique } from "../../ui/virtualRange";
 import {
   createElement,
   useCallback,
@@ -30,6 +33,15 @@ const NO_KEYS: ReadonlySet<string> = new Set();
 
 /** About one viewport of rows each side (a row is 60 to 90 px; the page is 600 to 1,000 tall). */
 const OVERSCAN = 12;
+
+function mergeKeptIndexes(base: number[], kept: readonly number[], count: number): number[] {
+  if (count <= 0 || kept.length === 0) return base;
+  const max = count - 1;
+  for (let i = 0; i < kept.length; i += 1) {
+    insertSortedUnique(base, kept[i]!, max);
+  }
+  return base;
+}
 
 /** The page's scroller: Settings' `main.content`, else the nearest ancestor that scrolls. */
 function scrollParent(node: HTMLElement): HTMLElement | null {
@@ -84,25 +96,62 @@ export function useCardWindow(
     setScroller(next ? scrollParent(next) : undefined);
   }, []);
   const [scrollMargin, setScrollMargin] = useState(0);
+  const lastMarginRef = useRef(0);
   // The first row's top in the scroller's content (the first row always stays mounted; a card may
   // draw a line of help above its rows): read once per render of the card and when the page's
   // column changes size (a card above it opening), one rect each, never per row.
-  const measureMargin = useCallback(() => {
-    if (!node || !scroller) return;
+  const readMargin = useCallback((): number | undefined => {
+    if (!node || !scroller || scroller.clientHeight <= 0) return undefined;
     const first =
       node.querySelector<HTMLElement>(':scope > [data-index="0"], :scope > .card-busy > [data-index="0"]') ?? node;
-    const next = first.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-    setScrollMargin((previous) => (Math.abs(previous - next) < 0.5 ? previous : next));
+    return first.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
   }, [node, scroller]);
+  const measureMargin = useCallback(() => {
+    const next = readMargin();
+    if (next === undefined || Math.abs(lastMarginRef.current - next) < 0.5) return;
+    lastMarginRef.current = next;
+    setScrollMargin((previous) => (Math.abs(previous - next) < 0.5 ? previous : next));
+  }, [readMargin]);
   useLayoutEffect(measureMargin);
   useLayoutEffect(() => {
     const column = scroller?.querySelector(":scope > .column") ?? scroller?.firstElementChild;
     if (!column) return;
-    return observeElementResize(column, measureMargin);
-  }, [measureMargin, scroller]);
+    const doc = column.ownerDocument;
+    let observing = false;
+    let pending = false;
+    const stopResize = observeElementResize(column, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      const next = readMargin();
+      if (next === undefined || Math.abs(lastMarginRef.current - next) < 0.5) return;
+      const commit = () => {
+        lastMarginRef.current = next;
+        setScrollMargin((previous) => (Math.abs(previous - next) < 0.5 ? previous : next));
+      };
+      return observing ? () => flushSync(commit) : commit;
+    });
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        measureMargin();
+      }
+    }, doc);
+    return () => {
+      stopResize();
+      stopVisibility();
+    };
+  }, [measureMargin, readMargin, scroller]);
 
   // Built once per list: a key's row, so the focused row is found without a scan.
-  const place = useMemo(() => new Map(keys.map((key, index) => [key, index])), [keys]);
+  const place = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let index = 0; index < keys.length; index++) map.set(keys[index]!, index);
+    return map;
+  }, [keys]);
   const [focused, setFocused] = useState<string | null>(null);
   const focusedIndex = focused === null ? -1 : (place.get(focused) ?? -1);
   // The browser's next tab stops from the focused row, and into the list from either side.
@@ -132,11 +181,7 @@ export function useCardWindow(
     getItemKey,
     overscan: OVERSCAN,
     scrollMargin,
-    rangeExtractor: (range: Range) => {
-      const indexes = new Set(defaultRangeExtractor(range));
-      for (const index of kept) if (index >= 0 && index < keys.length) indexes.add(index);
-      return [...indexes].sort((a, b) => a - b);
-    },
+    rangeExtractor: (range: Range) => mergeKeptIndexes(defaultRangeExtractor(range), kept, keys.length),
   });
   const measure = useCallback(
     (row: HTMLElement | null) => {
@@ -256,7 +301,10 @@ export function useWaitingControls(
     };
     const node = root !== null && "current" in root ? root.current : root;
     if (!node) return;
-    for (const control of node.querySelectorAll<HTMLElement>(selector)) mark(control);
+    const scan = () => {
+      for (const control of node.querySelectorAll<HTMLElement>(selector)) mark(control);
+    };
+    scan();
     if (typeof MutationObserver === "undefined") return;
     const observer = new MutationObserver((records) => {
       for (const record of records) {
@@ -267,7 +315,27 @@ export function useWaitingControls(
         }
       }
     });
-    observer.observe(node, { childList: true, subtree: true });
-    return () => observer.disconnect();
+    const doc = node.ownerDocument;
+    let observing = false;
+    if (!isPageHidden(doc)) {
+      observer.observe(node, { childList: true, subtree: true });
+      observing = true;
+    }
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (observing) {
+          observer.disconnect();
+          observing = false;
+        }
+      } else if (!observing) {
+        scan();
+        observer.observe(node, { childList: true, subtree: true });
+        observing = true;
+      }
+    }, doc);
+    return () => {
+      stopVisibility();
+      if (observing) observer.disconnect();
+    };
   }, [root, selector, busy, mounted]);
 }

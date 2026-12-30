@@ -148,8 +148,27 @@ struct WorkspaceAutoNameTests {
         #expect(Self.persist.label(name: "workspace-3", title: nil, front: promptOnly) == "can you look at why the build fails")
     }
 
-    @Test func persistNeverWritesTheTabsOwnName() {
-        #expect(Self.persisted(.chat(userName: "Release notes", title: "Draft", generatedTitle: nil)) == nil)
+    @Test func persistWritesTheNameAPersonGaveTheChatTab() {
+        // 2026-12-26: a chat tab renamed "ollama harness" whose title request had failed left its workspace
+        // named after its folder ("cmuxterm-hq", automatic, revision 0) in the CLI, search and window title.
+        let renamed = WorkspaceAutoName.Front.chat(userName: "ollama harness", title: "can we check on the pr", generatedTitle: nil)
+        #expect(Self.persisted(renamed, name: "cmuxterm-hq") == "ollama harness")
+        #expect(Self.persisted(renamed, name: "workspace-192") == "ollama harness")
+        // The row shows the same name the daemon is given.
+        #expect(Self.persist.label(name: "cmuxterm-hq", title: nil, front: renamed) == "ollama harness")
+    }
+
+    @Test func aTabNameAPersonGaveWinsOverTheGeneratedTitle() {
+        #expect(Self.persisted(.chat(userName: "Release notes", title: "Draft", generatedTitle: "Draft the changelog")) == "Release notes")
+        #expect(Self.persisted(.chat(userName: "  ", title: "Draft", generatedTitle: "Draft the changelog")) == "Draft the changelog")
+        #expect(Self.persisted(.chat(userName: "Release notes", title: nil), name: "Release notes") == nil)
+    }
+
+    @Test func aTabNameNeverRenamesAUserNamedOrTitledWorkspace() {
+        let renamed = WorkspaceAutoName.Front.chat(userName: "ollama harness", title: nil)
+        #expect(Self.persisted(renamed, name: "api", nameSource: .user, nameRevision: 1) == nil)
+        #expect(Self.persisted(renamed, title: "Mine") == nil)
+        #expect(Self.persisted(renamed, rule: Self.live) == nil)
     }
 
     @Test func persistWaitsWhileNoNameIsAvailable() {

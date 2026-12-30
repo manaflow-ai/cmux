@@ -17,6 +17,7 @@
 //! `/favicon.ico` is missing or is not an image (www.rust-lang.org's answers with a page).
 
 use anyhow::{Result, bail};
+use cmux_tui_util::sort::SliceSortErased as _;
 
 use crate::session_icon::MAX_IMAGE_BYTES;
 
@@ -92,7 +93,7 @@ fn frames(ico: &[u8]) -> Vec<Frame<'_>> {
 /// The largest frame of `ico` that fits alone; else its largest PNG frame scaled down.
 fn ico_frame(ico: &[u8]) -> Option<(&'static str, Vec<u8>)> {
     let mut frames = frames(ico);
-    frames.sort_by_key(|f| std::cmp::Reverse(f.edge));
+    frames.sort_by_key_erased(|f| std::cmp::Reverse(f.edge));
     if let Some(alone) =
         frames.iter().map(Frame::alone).find(|(_, bytes)| bytes.len() <= MAX_IMAGE_BYTES)
     {
@@ -135,7 +136,7 @@ pub(crate) fn icon_links(html: &str) -> Vec<String> {
     let svg = |link: &String| {
         !link.to_ascii_lowercase().split(['?', '#']).next().unwrap_or_default().ends_with(".svg")
     };
-    links.sort_by_key(svg);
+    links.sort_by_key_erased(svg);
     links.dedup();
     links
 }

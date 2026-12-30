@@ -104,7 +104,7 @@ where
     Fut: Future<Output = Result<T, HubError>>,
 {
     loop {
-        let e = match tokio::time::timeout_at(deadline, call()).await {
+        let e = match crate::timeout_at(deadline, call()).await {
             Ok(Ok(value)) => return Ok(value),
             Ok(Err(e)) => e,
             Err(_) => return Err(HubError::unavailable("the mesh hub did not answer in time")),
@@ -146,7 +146,7 @@ where
     let mut attempt = 0;
     loop {
         let answered = match deadline {
-            Some(deadline) => tokio::time::timeout_at(deadline, call()).await,
+            Some(deadline) => crate::timeout_at(deadline, call()).await,
             None => Ok(call().await),
         };
         let e = match answered {
@@ -213,7 +213,7 @@ where
     let unlisted_until = Instant::now() + UNLISTED_RIDE;
     let mut held_nothing = true;
     loop {
-        let e = match tokio::time::timeout_at(deadline, call()).await {
+        let e = match crate::timeout_at(deadline, call()).await {
             Ok(Ok(value)) => return Ok(value),
             Ok(Err(e)) => e,
             Err(_) => {

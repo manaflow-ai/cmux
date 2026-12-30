@@ -8,6 +8,7 @@
 // its tab loaded kept the globe and no title, and the card said nothing (Leo, 2026-11-22: "if the
 // previews dont show up, what's the point? likewise, why do the favicons keep turning into globes
 // after stuff?"). The host never fetches anything for this.
+import { utf8ExceedsBytes } from "../../../ui/utf8";
 import { useMemo, useSyncExternalStore } from "react";
 import { callChipHost } from "./host";
 import { useTranscriptReadOnly } from "../conversation/readOnly";
@@ -42,9 +43,8 @@ const MAX_KEPT = 2000;
 /// has nothing for, and never sent: one oversized link would leave every other one unanswered.
 const MAX_URL_BYTES = 2048;
 const MAX_PATH_BYTES = 4096;
-const utf8 = new TextEncoder();
 const sendable = (value: string, limit: number) =>
-  value.length > 0 && !value.includes("\u0000") && utf8.encode(value).length <= limit;
+  value.length > 0 && !value.includes("\u0000") && !utf8ExceedsBytes(value, limit);
 
 const paths = new Map<string, PathInfo | null>();
 const sites = new Map<string, SiteInfo | null>();
@@ -67,14 +67,21 @@ let inFlight = false;
 let policyAsked = false;
 let notificationScheduled = false;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+
+function flushNotifications() {
+  notificationScheduled = false;
+  if (listeners.size === 0) return;
+  listenersSnapshot ??= Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 function changed() {
   if (!listeners.size || notificationScheduled) return;
   notificationScheduled = true;
-  queueMicrotask(() => {
-    notificationScheduled = false;
-    for (const listener of listeners) listener();
-  });
+  queueMicrotask(flushNotifications);
 }
 
 function scheduleFlush() {
@@ -100,11 +107,19 @@ function flush() {
         paths.set(path, value.paths?.[path] ?? null);
         asking.delete(path);
       }
-      for (const url of batchUrls) {
+      for (let i = 0; i < batchUrls.length; i += 1) {
+        const url = batchUrls[i]!;
         const answer = value.sites?.[url];
         const kept = sites.get(url);
         // A newer answer never takes away an icon or title an older one gave.
-        sites.set(url, answer || kept ? { ...kept, ...answer } : null);
+        if (!answer) {
+          if (!kept) sites.set(url, null);
+        } else if (!kept) {
+          sites.set(url, answer);
+        } else {
+          const merged = { ...kept, ...answer };
+          if (merged.icon !== kept.icon || merged.title !== kept.title) sites.set(url, merged);
+        }
       }
       if (value.policy) policy = { ...policy, ...value.policy };
     })
@@ -169,8 +184,13 @@ export function askSiteAgain(url: string | undefined): void {
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
+
+const getPolicy = (): ReplyPolicy => policy;
 
 /// Each hook reads the store through its snapshots, never beside them: the React Compiler caches a
 /// plain read of these maps by its arguments, so a host answer that only notified the listeners never
@@ -185,16 +205,27 @@ export function usePathInfo(path: string): { info: PathInfo | undefined; answere
   if (!readOnly) ask(path);
   const info = useStore(() => paths.get(path) ?? undefined);
   const answered = useStore(() => !readOnly && !asking.has(path));
-  return { info, answered, policy: useStore(() => policy) };
+  return { info, answered, policy: useStore(getPolicy) };
 }
 
 /// Which of `list` the host says are gone (a file the agent made, then deleted): asked as a path chip
 /// asks (one batched `link.inspect`), and the same set while the answer is the same.
 export function useMissingPaths(list: readonly string[]): ReadonlySet<string> {
   const readOnly = useTranscriptReadOnly();
-  if (!readOnly) for (const path of list) ask(path);
-  const key = useStore(() => list.filter((path) => paths.get(path)?.place === "missing").join("\u0000"));
-  return useMemo(() => new Set(key ? key.split("\u0000") : []), [key]);
+  if (!readOnly) {
+    for (let i = 0; i < list.length; i += 1) ask(list[i]!);
+  }
+  const key = useStore(() => {
+    let out = "";
+    for (let i = 0; i < list.length; i += 1) {
+      const path = list[i]!;
+      if (paths.get(path)?.place === "missing") {
+        out = out.length === 0 ? path : `${out}\u0000${path}`;
+      }
+    }
+    return out;
+  });
+  return useMemo(() => (key ? new Set(key.split("\u0000")) : EMPTY_STRING_SET), [key]);
 }
 
 /// What cmux already has for `url` (nothing while it is asked, or when it has nothing).
@@ -208,7 +239,7 @@ export function useSiteInfo(url: string | undefined): SiteInfo | undefined {
 export function useReplyPolicy(): ReplyPolicy {
   const readOnly = useTranscriptReadOnly();
   if (!readOnly) ask();
-  return useStore(() => policy);
+  return useStore(getPolicy);
 }
 
 /// Tests start from nothing.
@@ -232,8 +263,16 @@ export function seedLinkStore(seed: {
   sites?: Record<string, SiteInfo>;
   policy?: Partial<ReplyPolicy>;
 }): void {
-  for (const [path, info] of Object.entries(seed.paths ?? {})) paths.set(path, info);
-  for (const [url, info] of Object.entries(seed.sites ?? {})) sites.set(url, info);
+  if (seed.paths) {
+    for (const path in seed.paths) {
+      if (Object.hasOwn(seed.paths, path)) paths.set(path, seed.paths[path]!);
+    }
+  }
+  if (seed.sites) {
+    for (const url in seed.sites) {
+      if (Object.hasOwn(seed.sites, url)) sites.set(url, seed.sites[url]!);
+    }
+  }
   if (seed.policy) policy = { ...policy, ...seed.policy };
   policyAsked = true;
   changed();

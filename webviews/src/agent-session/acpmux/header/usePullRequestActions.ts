@@ -7,7 +7,8 @@ export type { PullRequestAction, PullRequestActionName } from "./pullRequestActi
 /// DOM and native menus share one view and one bounded read per target. Effects never arm a watch.
 export function usePullRequestActions(pr: HeaderPullRequest | undefined, run?: PullRequestAction, scope?: string) {
   const t = useT();
-  const identity = JSON.stringify([scope, pr?.url, pr?.number, pr?.headSha]);
+  const s = (v: string | undefined) => (v === undefined ? "-" : `s${v.length}:${v}`);
+  const identity = `${s(scope)}|${s(pr?.url)}|${pr?.number ?? "-"}|${s(pr?.headSha)}`;
   const [owned, setOwned] = useState(() => ({ identity, controller: new PullRequestActionView(pr, identity) }));
   let controller = owned.controller;
   if (owned.identity !== identity) {

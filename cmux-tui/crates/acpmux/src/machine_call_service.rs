@@ -169,7 +169,7 @@ where
     let (read, mut write) = tokio::io::split(io);
     let mut line = json!({"id": 1, "method": method, "params": params}).to_string().into_bytes();
     line.push(b'\n');
-    let answer = tokio::time::timeout(wait, async {
+    let answer = crate::timeout(wait, async {
         write.write_all(&line).await.ok()?;
         write.flush().await.ok()?;
         read_line(&mut BufReader::new(read), MAX_ANSWER_BYTES).await.ok()?

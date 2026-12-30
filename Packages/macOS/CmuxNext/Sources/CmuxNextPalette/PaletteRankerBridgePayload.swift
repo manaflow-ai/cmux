@@ -1,6 +1,6 @@
 import Foundation
 
-nonisolated struct PaletteRankerBridgeEntry: Encodable {
+nonisolated struct PaletteRankerBridgeEntry: Encodable, Sendable {
     let title: String
     let keywords: [String]
     let subtitle: String?
@@ -108,6 +108,6 @@ nonisolated struct PaletteRankerBridgeFrecency: Encodable {
     /// The query as learned picks key it (the daemon's rule, palette_usage.rs
     /// `normalized_query`): white space collapsed, lowercased.
     static func normalized(_ query: String) -> String {
-        query.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
+        FrecencyStore.normalizedQuery(query)
     }
 }

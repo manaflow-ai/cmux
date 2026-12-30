@@ -17,9 +17,9 @@ use std::net::TcpStream;
 use std::time::Duration;
 
 use super::Mux;
-use super::page_files::RequestHead;
 use crate::conversation_store::attachments::MAX_CHUNK_BYTES;
 use crate::conversation_store::attachments::links::{Link, valid_token};
+use cmux_tui_stores::page_files::RequestHead;
 
 /// The path prefix of download links.
 pub(super) const PREFIX: &str = "/attachments/";

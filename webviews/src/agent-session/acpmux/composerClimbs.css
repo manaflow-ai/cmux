@@ -207,7 +207,7 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--agent-text) 22%, transparent);
   background: var(--ds-surface-card);
 }
-:root:root:root .acpmux-composer.acpmux-composer[data-footer-controls="segment"] .acpmux-composer-actions > :not(:first-child) {
+:root:root:root .acpmux-composer.acpmux-composer[data-footer-controls="segment"] .acpmux-composer-actions > :where(button, span, div):not(:first-child) {
   box-shadow: inset 1px 0 0 color-mix(in srgb, var(--agent-text) 18%, transparent);
 }
 :root:root:root .acpmux-composer.acpmux-composer[data-footer-controls="segment"] .acpmux-composer-actions .acpmux-send {

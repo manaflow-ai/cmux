@@ -59,6 +59,7 @@
 //! browser that failed for good) are returned as they are and record
 //! nothing.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::cmp::Reverse;
 use std::sync::Arc;
 
@@ -387,7 +388,9 @@ fn right_side(state: &crate::State, workspace: &WorkspacePublicId) -> Option<Rig
         .filter_map(|pane| Some((pane, state.panes.get(&pane)?)))
         .collect::<Vec<_>>();
     // Stable: equal recency keeps the layout order.
-    right.sort_by_key(|(id, pane)| (Reverse(*id == screen.active_pane), Reverse(pane.focused_at)));
+    right.sort_by_key_erased(|(id, pane)| {
+        (Reverse(*id == screen.active_pane), Reverse(pane.focused_at))
+    });
     let ranked = right
         .into_iter()
         .filter_map(|(id, pane)| {

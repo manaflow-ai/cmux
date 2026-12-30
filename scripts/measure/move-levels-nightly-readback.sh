@@ -11,6 +11,8 @@
 # Prints MLV lines and the move lines; exit 0 when a warm move read a learned level, 1 when none did, 3 when the rig
 # could not run it.
 set -uo pipefail
+# shellcheck source=scripts/measure/nightly-dmg-cache.sh
+source "$(cd "$(dirname "$0")" && pwd)/nightly-dmg-cache.sh"
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/move-levels-nightly-readback"
@@ -35,11 +37,11 @@ echo "MLV dmg $dmg"
 work="$(mktemp -d "${TMPDIR:-/tmp}/move-levels-readback.XXXXXX")"
 mnt=""
 cleanup() {
-  [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
+  [[ -n "$mnt" ]] && measure_detach_dmg "$mnt"
   rm -rf "$work"
 }
 trap cleanup EXIT
-curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "MLV FAIL rig: download failed"; exit 3; }
+measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" "cmux-measure/1" "MLNR" || { echo "MLV FAIL rig: download failed"; exit 3; }
 mnt="$work/mnt"; mkdir -p "$mnt"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || { echo "MLV FAIL rig: attach failed"; exit 3; }
 app="$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)"
@@ -52,7 +54,7 @@ echo "MLV app build $(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$info
 bin="$app/Contents/Resources/bin/acpmux"
 [[ -x "$bin" ]] || { echo "MLV FAIL rig: no Contents/Resources/bin/acpmux in the app"; ls -la "$app/Contents/Resources/bin" 2>&1 | sed 's/^/MLV   /'; exit 3; }
 cp -L "$bin" "$work/acpmux"
-hdiutil detach "$mnt" >/dev/null; mnt=""
+measure_detach_dmg "$mnt"; mnt=""
 echo "MLV acpmux ${bin#"$app"/} $("$work/acpmux" --version 2>&1 | head -1)"
 
 mkdir -p "$out/learn"

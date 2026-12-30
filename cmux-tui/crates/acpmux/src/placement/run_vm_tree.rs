@@ -4,6 +4,7 @@
 //! path git does not ignore, its kind, mode and change stamp), sends the [`TreeDelta`] beside the
 //! patch, and this checkout takes it after the patch ([`apply`]).
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -153,7 +154,7 @@ pub fn apply(checkout: &Path, delta: &TreeDelta) -> Result<usize, String> {
     };
     let mut changed = 0;
     let mut dirs: Vec<&PathMode> = delta.dirs.iter().collect();
-    dirs.sort_by(|a, b| a.path.0.cmp(&b.path.0));
+    dirs.sort_by_erased(|a, b| a.path.0.cmp(&b.path.0));
     for d in &dirs {
         let path = at(&d.path);
         if std::fs::symlink_metadata(&path).is_err() {
@@ -170,7 +171,7 @@ pub fn apply(checkout: &Path, delta: &TreeDelta) -> Result<usize, String> {
         }
     }
     let mut gone: Vec<&B64> = delta.gone.iter().collect();
-    gone.sort_by(|a, b| b.0.cmp(&a.0));
+    gone.sort_by_erased(|a, b| b.0.cmp(&a.0));
     for g in gone {
         let path = at(g);
         if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir())

@@ -244,14 +244,39 @@ struct LineBuffer {
 
     /// The complete lines in `data` and what came before it.
     mutating func append(_ data: Data) -> [String] {
+        if data.isEmpty && pending.isEmpty { return [] }
         pending.append(data)
         var lines: [String] = []
-        while let newline = pending.firstIndex(of: 0x0A) {
-            lines.append(String(decoding: pending[pending.startIndex..<newline], as: UTF8.self))
-            pending.removeSubrange(pending.startIndex...newline)
+        var consumed = 0
+        pending.withUnsafeBytes { raw in
+            guard let rawBase = raw.baseAddress else { return }
+            let base = rawBase.assumingMemoryBound(to: UInt8.self)
+            let count = raw.count
+            var lineStart = 0
+            while lineStart < count {
+                guard let hit = memchr(rawBase + lineStart, 0x0A, count - lineStart) else { break }
+                let nl = UnsafeRawPointer(hit) - rawBase
+                lines.append(String(decoding: UnsafeBufferPointer(start: base + lineStart, count: nl - lineStart), as: UTF8.self))
+                lineStart = nl + 1
+            }
+            consumed = lineStart
         }
-        if keep > 0 {
-            kept = Array((kept + lines.map { $0.trimmingCharacters(in: .whitespaces) }).filter { !$0.isEmpty }.suffix(keep))
+        if consumed > 0 {
+            if consumed == pending.count {
+                pending.removeAll(keepingCapacity: true)
+            } else {
+                pending.removeSubrange(pending.startIndex..<pending.index(pending.startIndex, offsetBy: consumed))
+            }
+        }
+        if keep > 0, !lines.isEmpty {
+            let scanner = RemoteUTF8Scanner.shared
+            for line in lines {
+                let trimmed = scanner.trimASCIIWhitespaces(line)
+                if !trimmed.isEmpty { kept.append(trimmed) }
+            }
+            if kept.count > keep {
+                kept.removeFirst(kept.count - keep)
+            }
         }
         return lines
     }
@@ -261,5 +286,13 @@ struct LineBuffer {
         guard !pending.isEmpty else { return [] }
         defer { pending = Data() }
         return [String(decoding: pending, as: UTF8.self)]
+    }
+}
+
+public extension HostCLI {
+    /// Splits `text` into non-empty lines off the caller's actor.
+    @concurrent
+    nonisolated static func nonEmptyLines(in text: String) async -> [String] {
+        text.split(whereSeparator: \.isNewline).map(String.init)
     }
 }

@@ -4,23 +4,61 @@ import CmuxNextDesign
 /// Primary (inverted) or tactile secondary action button for the V3 Computer gate card and control bar.
 @MainActor
 final class HomeChiefActionButton: HomeChiefCardButton {
+    struct TitleRenderKey: Equatable {
+        let text: String
+        let font: NSFont
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(text: String, font: NSFont, ink: NSColor, appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = ink.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            self.text = text
+            self.font = font
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    static let centeredStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        return (style.copy() as? NSParagraphStyle) ?? style
+    }()
+
     var isPrimary: Bool {
         didSet { if isPrimary != oldValue { applyTheme() } }
     }
+    struct LayerState: Equatable {
+        let cornerRadius: CGFloat
+        let backgroundColor: CGColor
+        let borderColor: CGColor?
+        let borderWidth: CGFloat
+    }
     private var plainTitle = ""
+    private var cachedTitleWidth: (title: String, font: NSFont, width: CGFloat)?
+    private var renderedTitleKey: TitleRenderKey?
+    private(set) var appliedLayerState: LayerState?
+    var makeAttributedTitle: @MainActor (String, NSFont, NSColor, NSParagraphStyle) -> NSAttributedString = { text, font, ink, style in
+        NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink, .paragraphStyle: style])
+    }
 
     override var title: String {
         get { plainTitle }
         set {
+            guard newValue != plainTitle else { return }
             plainTitle = newValue
             setAccessibilityLabel(newValue)
             applyTheme()
             invalidateIntrinsicContentSize()
         }
-    }
-
-    override var isEnabled: Bool {
-        didSet { applyTheme() }
     }
 
     init(title: String = "", primary: Bool = false, height: CGFloat = 28, target: AnyObject? = nil, action: Selector? = nil) {
@@ -38,7 +76,13 @@ final class HomeChiefActionButton: HomeChiefCardButton {
 
     override var intrinsicContentSize: NSSize {
         let font = titleFont
-        let width = ceil((plainTitle as NSString).size(withAttributes: [.font: font]).width)
+        let width: CGFloat
+        if let cached = cachedTitleWidth, cached.title == plainTitle, cached.font == font {
+            width = cached.width
+        } else {
+            width = ceil((plainTitle as NSString).size(withAttributes: [.font: font]).width)
+            cachedTitleWidth = (plainTitle, font, width)
+        }
         return NSSize(width: width + 22, height: bounds.height > 0 ? bounds.height : 28)
     }
 
@@ -47,7 +91,7 @@ final class HomeChiefActionButton: HomeChiefCardButton {
     }
 
     override func applyTheme() {
-        layer?.cornerRadius = Metrics.buttonCornerRadius
+        let radius = Metrics.buttonCornerRadius
         let scale = window?.backingScaleFactor ?? 2
         let font = titleFont
         let text = plainTitle
@@ -86,13 +130,24 @@ final class HomeChiefActionButton: HomeChiefCardButton {
                 }
                 border = Palette.paneBorder
             }
-            layer?.backgroundColor = fill.cgColor
-            layer?.borderColor = border?.cgColor
-            layer?.borderWidth = border == nil ? 0 : Metrics.lineWidth(1 / scale)
-            attributedTitle = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink, .paragraphStyle: Self.centeredStyle])
+            let bg = fill.cgColor
+            let bc = border?.cgColor
+            let bw = border == nil ? 0 : Metrics.lineWidth(1 / scale)
+            let layerState = LayerState(cornerRadius: radius, backgroundColor: bg, borderColor: bc, borderWidth: bw)
+            if appliedLayerState != layerState {
+                appliedLayerState = layerState
+                if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
+                if layer?.backgroundColor != bg { layer?.backgroundColor = bg }
+                if layer?.borderColor != bc { layer?.borderColor = bc }
+                if layer?.borderWidth != bw { layer?.borderWidth = bw }
+            }
+            let titleKey = HomeChiefActionButton.TitleRenderKey(text: text, font: font, ink: ink, appearance: effectiveAppearance)
+            if titleKey == nil || renderedTitleKey != titleKey || attributedTitle.string != text {
+                attributedTitle = makeAttributedTitle(text, font, ink, HomeChiefActionButton.centeredStyle)
+                renderedTitleKey = titleKey
+            }
         }
     }
-    private static let centeredStyle: NSParagraphStyle = { let s = NSMutableParagraphStyle(); s.alignment = .center; return s }()
 }
 
 /// Quiet inline button for V3 Connections (`Connect` / `Disconnect`) and Automations (`Pause` / `Resume` / `Delete`).
@@ -104,13 +159,24 @@ final class HomeChiefQuietActionButton: HomeChiefCardButton {
     var actionTitle: String {
         get { plainTitle }
         set {
+            guard newValue != plainTitle else { return }
             plainTitle = newValue
             setAccessibilityLabel(newValue)
             applyTheme()
             invalidateIntrinsicContentSize()
         }
     }
+    struct LayerState: Equatable {
+        let cornerRadius: CGFloat
+        let backgroundColor: CGColor?
+    }
     private var plainTitle: String
+    private var cachedTitleWidth: (title: String, font: NSFont, width: CGFloat)?
+    private var renderedTitleKey: HomeChiefActionButton.TitleRenderKey?
+    private(set) var appliedLayerState: LayerState?
+    var makeAttributedTitle: @MainActor (String, NSFont, NSColor, NSParagraphStyle) -> NSAttributedString = { text, font, ink, style in
+        NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink, .paragraphStyle: style])
+    }
 
     init(title: String, destructive: Bool = false, target: AnyObject? = nil, action: Selector? = nil) {
         plainTitle = title
@@ -127,12 +193,18 @@ final class HomeChiefQuietActionButton: HomeChiefCardButton {
 
     override var intrinsicContentSize: NSSize {
         let font = Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
-        let width = ceil((plainTitle as NSString).size(withAttributes: [.font: font]).width)
+        let width: CGFloat
+        if let cached = cachedTitleWidth, cached.title == plainTitle, cached.font == font {
+            width = cached.width
+        } else {
+            width = ceil((plainTitle as NSString).size(withAttributes: [.font: font]).width)
+            cachedTitleWidth = (plainTitle, font, width)
+        }
         return NSSize(width: width + 14, height: 24)
     }
 
     override func applyTheme() {
-        layer?.cornerRadius = Metrics.buttonCornerRadius
+        let radius = Metrics.buttonCornerRadius
         let font = Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
         let text = plainTitle
         performWithTheme {
@@ -143,7 +215,13 @@ final class HomeChiefQuietActionButton: HomeChiefCardButton {
             } else {
                 nil
             }
-            layer?.backgroundColor = fill?.cgColor
+            let bg = fill?.cgColor
+            let layerState = LayerState(cornerRadius: radius, backgroundColor: bg)
+            if appliedLayerState != layerState {
+                appliedLayerState = layerState
+                if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
+                if layer?.backgroundColor != bg { layer?.backgroundColor = bg }
+            }
             let ink: NSColor = if isDestructive {
                 Palette.danger
             } else if isHovering || isPressed {
@@ -151,18 +229,29 @@ final class HomeChiefQuietActionButton: HomeChiefCardButton {
             } else {
                 Palette.textSecondary
             }
-            attributedTitle = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink, .paragraphStyle: Self.centeredStyle])
+            let titleKey = HomeChiefActionButton.TitleRenderKey(text: text, font: font, ink: ink, appearance: effectiveAppearance)
+            if titleKey == nil || renderedTitleKey != titleKey || attributedTitle.string != text {
+                attributedTitle = makeAttributedTitle(text, font, ink, HomeChiefActionButton.centeredStyle)
+                renderedTitleKey = titleKey
+            }
         }
     }
-    private static let centeredStyle: NSParagraphStyle = { let s = NSMutableParagraphStyle(); s.alignment = .center; return s }()
 }
 
 /// The `More settings…` button: a quiet text button, or (`card`) the popover's last card, one row
 /// as Messages' info panel ends on its own row.
 @MainActor
 final class HomeChiefFooterButton: HomeChiefCardButton {
+    struct LayerState: Equatable {
+        let cornerRadius: CGFloat
+        let borderWidth: CGFloat
+        let backgroundColor: CGColor?
+        let borderColor: CGColor?
+        let ink: ThemeInk
+    }
     private let label = ThemedLabel(labelWithString: "")
     private let card: Bool
+    private(set) var appliedLayerState: LayerState?
 
     /// The popover's footer: `button` across it, in line with the cards above (``HomeChiefSettingsView/inset``).
     static func bar(_ button: HomeChiefFooterButton) -> NSView {
@@ -212,7 +301,7 @@ final class HomeChiefFooterButton: HomeChiefCardButton {
 
     override func applyTheme() {
         guard !card else { return applyCardTheme() }
-        layer?.cornerRadius = Metrics.buttonCornerRadius
+        let radius = Metrics.buttonCornerRadius
         performWithTheme {
             let fill: NSColor? = if isPressed {
                 Palette.pressedFill
@@ -221,32 +310,52 @@ final class HomeChiefFooterButton: HomeChiefCardButton {
             } else {
                 nil
             }
-            layer?.backgroundColor = fill?.cgColor
-            let active = isHovering || isPressed
-            label.ink = active ? .primary : .secondary
+            let bg = fill?.cgColor
+            let ink: ThemeInk = (isHovering || isPressed) ? .primary : .secondary
+            let state = LayerState(cornerRadius: radius, borderWidth: 0, backgroundColor: bg, borderColor: nil, ink: ink)
+            guard appliedLayerState != state else { return }
+            appliedLayerState = state
+            if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
+            if layer?.backgroundColor != bg { layer?.backgroundColor = bg }
+            if label.ink != ink { label.ink = ink }
         }
     }
 
     /// The card: the cards' fill and rim (``HomeChiefFormGroup``), the rows' primary ink; on hover the
     /// raised fill the popups lift into (``HomeChiefQuietPopUpButton``), deeper on press.
     private func applyCardTheme() {
-        layer?.cornerRadius = HomeChiefFormGroup.corner
-        layer?.cornerCurve = .continuous
-        layer?.borderWidth = 1 / (window?.backingScaleFactor ?? 2)
+        let radius = HomeChiefFormGroup.corner
+        let borderWidth = 1 / (window?.backingScaleFactor ?? 2)
         performWithTheme {
-            let rest = themeTokens.groupFill
-            let lightHover = rest.withAlpha(1 - (1 - rest.alpha) * (1 - themeTokens.hoverFill.alpha)).nsColor
-            let lightPressed = rest.withAlpha(1 - (1 - rest.alpha) * (1 - themeTokens.pressedFill.alpha)).nsColor
-            let fill: NSColor = if isPressed {
-                themeTokens.isDark ? Palette.pressedFill : lightPressed
+            let fill: NSColor
+            if isPressed {
+                if themeTokens.isDark {
+                    fill = Palette.pressedFill
+                } else {
+                    let rest = themeTokens.groupFill
+                    fill = rest.withAlpha(1 - (1 - rest.alpha) * (1 - themeTokens.pressedFill.alpha)).nsColor
+                }
             } else if isHovering && DesignSettings.shared.showsHoverFills {
-                themeTokens.isDark ? ChromeHover.raisedHoverFill : lightHover
+                if themeTokens.isDark {
+                    fill = ChromeHover.raisedHoverFill
+                } else {
+                    let rest = themeTokens.groupFill
+                    fill = rest.withAlpha(1 - (1 - rest.alpha) * (1 - themeTokens.hoverFill.alpha)).nsColor
+                }
             } else {
-                Palette.groupFill
+                fill = Palette.groupFill
             }
-            layer?.backgroundColor = fill.cgColor
-            layer?.borderColor = Palette.groupStroke.cgColor
-            label.ink = .primary
+            let bg = fill.cgColor
+            let bc = Palette.groupStroke.cgColor
+            let state = LayerState(cornerRadius: radius, borderWidth: borderWidth, backgroundColor: bg, borderColor: bc, ink: .primary)
+            guard appliedLayerState != state else { return }
+            appliedLayerState = state
+            if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
+            if layer?.cornerCurve != .continuous { layer?.cornerCurve = .continuous }
+            if layer?.borderWidth != borderWidth { layer?.borderWidth = borderWidth }
+            if layer?.backgroundColor != bg { layer?.backgroundColor = bg }
+            if layer?.borderColor != bc { layer?.borderColor = bc }
+            if label.ink != .primary { label.ink = .primary }
         }
     }
 }

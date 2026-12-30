@@ -22,6 +22,7 @@
 //! into `chats`, the [`CHATS`] largest, and lists the idle cargo build output `disk_evict.rs`
 //! may clear when the disk runs low; that eviction, when one ran, rides in `evicted`.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -359,10 +360,10 @@ pub fn walk(home: &Path, budget: Duration, max_entries: u64) -> Walked {
         }
     }
     let mut buckets: Vec<(PathBuf, u64)> = buckets.into_iter().collect();
-    buckets.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    buckets.sort_by_erased(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     out.buckets = buckets;
     let mut chats: Vec<(String, u64)> = chats.into_iter().collect();
-    chats.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    chats.sort_by_erased(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     out.chats = chats;
     out
 }

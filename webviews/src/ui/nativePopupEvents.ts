@@ -16,24 +16,34 @@ export class NativePopupEventFence {
 
   update(model: NativePopupModel) {
     const next = new Map<string, Identity>();
-    const visit = (rows: NativePopupRow[], ancestry: string[]) => {
+    const field = (v: string | number | boolean | undefined): string =>
+      v === undefined
+        ? "-"
+        : typeof v === "string"
+          ? `s${v.length}:${v}`
+          : typeof v === "boolean"
+            ? v
+              ? "T"
+              : "F"
+            : `n${v}`;
+    const visit = (rows: NativePopupRow[], ancestryKey: string) => {
       for (const row of rows) {
         if (row.disabled) continue;
-        const fingerprint = JSON.stringify([
-          ancestry,
-          row.kind,
-          row.kind === "action" ? row.value : undefined,
-          // A toggle or choice rebuilt with a new state retires changes sent from the old one.
-          row.kind === "toggle" ? row.checked : undefined,
-          row.kind === "choice" ? row.value : undefined,
-          row.completion,
-          row.keepOpen,
-          row.options?.map((option) => [option.id, option.disabled]),
-          row.minimum,
-          row.maximum,
-          row.step,
-          row.slider?.stops.map((stop) => stop.value),
-        ]);
+        let opts = "-";
+        if (row.options) {
+          opts = `${row.options.length}[`;
+          for (let i = 0; i < row.options.length; i += 1) {
+            const option = row.options[i]!;
+            opts += `${field(option.id)},${field(option.disabled)};`;
+          }
+        }
+        let stops = "-";
+        if (row.slider) {
+          const list = row.slider.stops;
+          stops = `${list.length}[`;
+          for (let i = 0; i < list.length; i += 1) stops += `${field(list[i]!.value)},`;
+        }
+        const fingerprint = `${ancestryKey}|${row.kind}|${field(row.kind === "action" ? row.value : undefined)}|${field(row.kind === "toggle" ? row.checked : undefined)}|${field(row.kind === "choice" ? row.value : undefined)}|${field(row.completion)}|${field(row.keepOpen)}|${opts}|${field(row.minimum)}|${field(row.maximum)}|${field(row.step)}|${stops}`;
         const prior = this.rows.get(row.id);
         next.set(row.id, {
           fingerprint,
@@ -42,7 +52,7 @@ export class NativePopupEventFence {
         });
         for (const action of row.actions ?? []) {
           if (action.disabled) continue;
-          const identity = JSON.stringify([fingerprint, row.id, "accessory", action.keepOpen]);
+          const identity = `${fingerprint.length}:${fingerprint}|${row.id.length}:${row.id}|accessory|${field(action.keepOpen)}`;
           const old = this.rows.get(action.id);
           next.set(action.id, {
             fingerprint: identity,
@@ -50,10 +60,10 @@ export class NativePopupEventFence {
             row: { ...action, kind: "action" },
           });
         }
-        if (row.children) visit(row.children, [...ancestry, row.id]);
+        if (row.children) visit(row.children, `${ancestryKey}${row.id.length}:${row.id}/`);
       }
     };
-    visit(nativePopupRows(model), []);
+    visit(nativePopupRows(model), "");
     this.rows = next;
     this.railed = (model.rail?.length ?? 0) > 0;
     if (model.search && !model.search.disabled) {

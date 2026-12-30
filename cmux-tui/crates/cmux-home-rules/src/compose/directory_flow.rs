@@ -541,12 +541,12 @@ fn change(
                 let changed = match &change {
                     Change::Rename { name, .. } => parsed.unwrap_or(Record {
                         name: name.clone(),
-                        rev: record.rev + 1,
+                        rev: record.rev.saturating_add(1),
                         ..record
                     }),
                     Change::Primary { .. } => Record {
                         is_default: true,
-                        ..parsed.unwrap_or(Record { rev: record.rev + 1, ..record })
+                        ..parsed.unwrap_or(Record { rev: record.rev.saturating_add(1), ..record })
                     },
                 };
                 let primary = matches!(change, Change::Primary { .. });

@@ -170,3 +170,27 @@ fn route_misses_and_route_churn_are_no_change_on_macos() {
         assert!(imp::is_change(&message(kind)), "type {kind}");
     }
 }
+
+#[test]
+fn short_messages_are_not_changes_while_empty_overflow_is() {
+    assert!(imp::is_change(&[]));
+    for len in 1..24 {
+        let buf = vec![0xffu8; len];
+        #[cfg(target_os = "macos")]
+        assert!(!imp::is_change(&buf), "short macOS event of len {len}");
+        #[cfg(target_os = "linux")]
+        if len < 6 {
+            assert!(!imp::is_change(&buf), "short Linux netlink msg of len {len}");
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn poll_timeout_ms_handles_none_zero_and_huge_durations() {
+    assert_eq!(imp::poll_timeout_ms(None), -1);
+    assert_eq!(imp::poll_timeout_ms(Some(Duration::ZERO)), 1);
+    assert_eq!(imp::poll_timeout_ms(Some(Duration::from_nanos(500))), 1);
+    assert_eq!(imp::poll_timeout_ms(Some(Duration::from_millis(250))), 250);
+    assert_eq!(imp::poll_timeout_ms(Some(Duration::MAX)), i32::MAX);
+}

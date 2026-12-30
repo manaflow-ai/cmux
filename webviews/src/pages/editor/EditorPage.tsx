@@ -3,7 +3,7 @@
 // them: a toolbar (file, save status, word wrap and minimap toggles), the conflict banner, notes, the
 // Monaco host element and a status bar. Monaco mounts through a callback ref. Cmd/Ctrl chords (Cmd-S)
 // come from the app's key dispatcher as page commands, never from page key handlers.
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useAutoRetry } from "../../agent-session/acpmux/autoRetry";
 import type { Strings } from "../shared/i18n";
 import type { ReadOnlyReason } from "./host";
@@ -64,12 +64,28 @@ export function EditorPage({ store, status, find, strings, editorRef, vimLine, e
   // deadline says so, in one quiet line with no button. A file that cannot open at all (not found, too
   // large) says so at once; reading again in the background still opens it once it can.
   const [asking, setAsking] = useState(false);
+  const mountedRef = useRef(true);
+  const askingRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const down = state.phase === "disconnected" || state.phase === "failed";
   const { stillTrying } = useAutoRetry(
     down ? state.phase : false,
     () => {
+      if (askingRef.current) return;
+      askingRef.current = true;
       setAsking(true);
-      void store.start().finally(() => setAsking(false));
+      void Promise.resolve()
+        .then(() => store.start())
+        .catch(() => {})
+        .finally(() => {
+          askingRef.current = false;
+          if (mountedRef.current) setAsking(false);
+        });
     },
     { busy: asking },
   );

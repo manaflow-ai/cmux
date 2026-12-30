@@ -1101,12 +1101,11 @@ pub(in crate::cli) mod acp {
 
     fn block_on<T>(work: impl Future<Output = anyhow::Result<T>>) -> Result<T, String> {
         crate::acp::configure_home();
-        tokio::runtime::Builder::new_current_thread()
+        let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
-            .map_err(|error| error.to_string())?
-            .block_on(work)
-            .map_err(|error| format!("{error:#}"))
+            .map_err(|error| error.to_string())?;
+        crate::block_on::run(&rt, work).map_err(|error| format!("{error:#}"))
     }
 
     /// The socket `cmux acp` reaches from here (`ACPMUX_SOCKET`, else its home's).
@@ -1157,25 +1156,24 @@ pub(in crate::cli) mod acp {
             }
         };
         let key = socket.map(Path::to_path_buf);
-        runtime
-            .block_on(async {
-                let known = {
-                    let mut readers = readers();
-                    readers.retain(|(_, client)| !client.is_closed());
-                    readers.iter().find(|(at, _)| *at == key).map(|(_, client)| client.clone())
-                };
-                if let Some(client) = known {
-                    let answer = work(client.clone()).await;
-                    if answer.is_ok() || !client.is_closed() {
-                        return answer;
-                    }
-                    readers().retain(|(_, kept)| !Arc::ptr_eq(kept, &client));
+        crate::block_on::run(runtime, async {
+            let known = {
+                let mut readers = readers();
+                readers.retain(|(_, client)| !client.is_closed());
+                readers.iter().find(|(at, _)| *at == key).map(|(_, client)| client.clone())
+            };
+            if let Some(client) = known {
+                let answer = work(client.clone()).await;
+                if answer.is_ok() || !client.is_closed() {
+                    return answer;
                 }
-                let client = client(socket).await?;
-                readers().push((key.clone(), client.clone()));
-                work(client).await
-            })
-            .map_err(|error| format!("{error:#}"))
+                readers().retain(|(_, kept)| !Arc::ptr_eq(kept, &client));
+            }
+            let client = client(socket).await?;
+            readers().push((key.clone(), client.clone()));
+            work(client).await
+        })
+        .map_err(|error| format!("{error:#}"))
     }
 
     /// Whether `session`'s queue still holds prompt `prompt_id` (`_acpmux/queue_get` finds it);

@@ -152,12 +152,12 @@ impl App {
             }
             KeyCode::Enter if plain && !shift => self.answer_confirm(),
             KeyCode::Char(c) if plain && empty && shortcut(c) => {
-                self.answer_pick(c as usize - '1' as usize)
+                self.answer_pick((c as usize).saturating_sub('1' as usize))
             }
             KeyCode::Char(' ') if plain && empty && multi => self.answer_pick(highlight),
             KeyCode::Up if empty => self.answer_highlight(highlight.saturating_sub(1)),
             KeyCode::Down if empty => {
-                self.answer_highlight((highlight + 1).min(count.saturating_sub(1)))
+                self.answer_highlight(highlight.saturating_add(1).min(count.saturating_sub(1)))
             }
             _ => return false,
         }
@@ -175,7 +175,7 @@ impl App {
     fn answer_pick(&mut self, i: usize) {
         let Some(flow) = self.live_answering() else { return };
         if i >= flow.option_count() {
-            self.status = format!("no option {}", i + 1);
+            self.status = format!("no option {}", i.saturating_add(1));
             return;
         }
         flow.highlight = i;
@@ -218,7 +218,7 @@ impl App {
         }
         let used_text = choice.other.is_some();
         flow.choices.push(choice);
-        flow.item += 1;
+        flow.item = flow.item.saturating_add(1);
         flow.highlight = 0;
         flow.picked.clear();
         let done = flow.active().is_none();

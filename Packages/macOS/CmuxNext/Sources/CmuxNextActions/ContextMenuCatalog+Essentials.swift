@@ -105,15 +105,21 @@ nonisolated enum ContextMenuEssentials {
     /// its close rows. A listed row the menu does not place is left out; a listed folder is
     /// the menu's generated folder of that kind (left out when the menu has none).
     static func apply(_ rows: Rows, to entries: [ContextMenuEntry]) -> [ContextMenuEntry] {
-        let placed = Set(ContextMenuCatalog.referencedIDs(entries))
-        let keep = { (entry: ContextMenuEntry) in ContextMenuCatalog.referencedIDs([entry]).allSatisfy(placed.contains) }
+        var placed: Set<ActionID> = []
+        ContextMenuCatalog.insertReferencedIDs(of: entries, into: &placed)
+        let keep = { (entry: ContextMenuEntry) in ContextMenuCatalog.allReferencedIDsSatisfy(entry, placed.contains) }
         let flat = rows.more != nil
         let top = rows.top.compactMap { generated($0, in: entries, flat: flat) }.filter(keep), group = rows.group.filter(keep)
         let close = rows.close.filter(placed.contains), tail = rows.tail.filter(placed.contains)
         let beforeMore = rows.beforeMore.compactMap { generated($0, in: entries, flat: flat) }.filter(keep)
         // referencedIDs counts a choices row's trailer, so More drops New Group with Move to Group.
         // A section whose rows all went to the top leaves no empty section behind in More.
-        let shown = Set(ContextMenuCatalog.referencedIDs(top + group + beforeMore) + close + tail)
+        var shown: Set<ActionID> = []
+        ContextMenuCatalog.insertReferencedIDs(of: top, into: &shown)
+        ContextMenuCatalog.insertReferencedIDs(of: group, into: &shown)
+        ContextMenuCatalog.insertReferencedIDs(of: beforeMore, into: &shown)
+        for id in close { shown.insert(id) }
+        for id in tail { shown.insert(id) }
         let rest = if let list = rows.more {
             collapsingSeparators(ContextMenuCatalog.removing(shown, from: list.filter(keep)))
         } else {
@@ -138,11 +144,19 @@ nonisolated enum ContextMenuEssentials {
     /// More's top-level folders with at most `inlineFolderLimit` rows as sections, longer ones as
     /// they were. Copy ▸ stays one submenu wherever it is (a selection's More too), never loose rows.
     private static func inliningShortFolders(_ entries: [ContextMenuEntry]) -> [ContextMenuEntry] {
-        entries.flatMap { entry -> [ContextMenuEntry] in
+        var result: [ContextMenuEntry] = []
+        result.reserveCapacity(entries.count)
+        for entry in entries {
             guard case .folder(let folder, let children) = entry, folder != .copy,
-                  ContextMenuCatalog.referencedIDs(children).count <= inlineFolderLimit else { return [entry] }
-            return [.separator] + children + [.separator]
+                  ContextMenuCatalog.referencedIDCount(children) <= inlineFolderLimit else {
+                result.append(entry)
+                continue
+            }
+            result.append(.separator)
+            result.append(contentsOf: children)
+            result.append(.separator)
         }
+        return result
     }
 
     /// A listed folder as the menu's own folder of that kind, with its rows (`flat`: only its plain

@@ -174,7 +174,7 @@ pub(super) async fn relay(
     if saved_unreached && !hub.outbox.update_saved(&delivery.id, |d| d.relay_unreached = false) {
         return Some(Err(HubError::local("the outbox could not be saved; not posted")));
     }
-    let posted = tokio::time::timeout(RELAY_WAIT, mesh.send(&message)).await.unwrap_or_else(|_| {
+    let posted = crate::timeout(RELAY_WAIT, mesh.send(&message)).await.unwrap_or_else(|_| {
         Err(HubError::unavailable(format!("no answer within {}s", RELAY_WAIT.as_secs())))
     });
     note(hub, &posted);
@@ -260,10 +260,9 @@ pub(super) async fn post_or_queue(
         let why = "hub failing, retrying (backing off before it is asked again)".to_owned();
         return Posted::Queue { post: message, why, unreached: true };
     }
-    let posted =
-        tokio::time::timeout(INLINE_WAIT, mesh.send(&message)).await.unwrap_or_else(|_| {
-            Err(HubError::unavailable(format!("no answer within {} ms", INLINE_WAIT.as_millis())))
-        });
+    let posted = crate::timeout(INLINE_WAIT, mesh.send(&message)).await.unwrap_or_else(|_| {
+        Err(HubError::unavailable(format!("no answer within {} ms", INLINE_WAIT.as_millis())))
+    });
     note(hub, &posted);
     match posted {
         Ok(receipt) => {

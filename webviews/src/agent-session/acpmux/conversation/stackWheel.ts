@@ -4,6 +4,7 @@
 // has reached its end hands what is left of the wheel back to the transcript, in one gesture. macOS latches
 // a gesture to the box it started in, so native scroll chaining alone held the reader in the stack, and a
 // card half under the composer scrolled its lines out of sight.
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { forwardWheel, wheelPixels } from "../wheelPassThrough";
 import { isWheelNotch } from "../wheelGlide";
 
@@ -35,10 +36,12 @@ export function splitWheel(
 
 /// The transcript the stack lies in: its nearest ancestor that scrolls vertically.
 function transcriptOf(stack: HTMLElement): HTMLElement | null {
+  const own = stack.closest<HTMLElement>(".acpmux-scroll");
+  if (own && own !== stack && own.scrollHeight > own.clientHeight) return own;
+  const view = stack.ownerDocument.defaultView;
   for (let at = stack.parentElement; at; at = at.parentElement) {
-    if (at.scrollHeight <= at.clientHeight) continue;
-    const overflow = getComputedStyle(at).overflowY;
-    if (overflow === "auto" || overflow === "scroll") return at;
+    const overflow = view?.getComputedStyle(at).overflowY;
+    if ((overflow === "auto" || overflow === "scroll") && at.scrollHeight > at.clientHeight) return at;
   }
   return null;
 }
@@ -64,14 +67,26 @@ function wheelFor(event: WheelEvent, deltaY?: number): WheelEvent {
 /// `forwardWheel`, as a wheel over it, so the reader's scroll, the glide and the bottom stack's room all
 /// see it. A pinch or a mostly sideways wheel (a code row's) is left alone. Returns the remover.
 export function installStackWheel(stack: HTMLElement): () => void {
+  let cachedTranscript: HTMLElement | null = null;
+  let cachedCard: HTMLElement | null = null;
   const onWheel = (event: WheelEvent) => {
     if (event.defaultPrevented || event.ctrlKey || event.metaKey) return;
     if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
-    const transcript = transcriptOf(stack);
+    const transcript =
+      cachedTranscript &&
+      cachedTranscript.isConnected &&
+      cachedTranscript.contains(stack) &&
+      cachedTranscript.scrollHeight > cachedTranscript.clientHeight
+        ? cachedTranscript
+        : (cachedTranscript = transcriptOf(stack));
     if (!transcript) return;
     const delta = wheelPixels(event, stack.clientHeight);
     const room = delta > 0 ? stack.scrollHeight - stack.clientHeight - stack.scrollTop : stack.scrollTop;
-    const card = (stack.closest(".acpmux-edited") ?? stack).getBoundingClientRect();
+    const cardEl =
+      cachedCard && cachedCard.isConnected && cachedCard.contains(stack)
+        ? cachedCard
+        : (cachedCard = stack.closest<HTMLElement>(".acpmux-edited") ?? stack);
+    const card = cardEl.getBoundingClientRect();
     const box = transcript.getBoundingClientRect();
     const dock = Number.parseFloat(transcript.style.getPropertyValue("--acpmux-dock-space")) || 0;
     const view = { top: box.top, bottom: Math.max(box.top, box.bottom - dock) };
@@ -90,6 +105,27 @@ export function installStackWheel(stack: HTMLElement): () => void {
     if (own) stack.scrollTop += own;
     if (after) forwardWheel(transcript, wheelFor(event, after));
   };
-  stack.addEventListener("wheel", onWheel, { passive: false });
-  return () => stack.removeEventListener("wheel", onWheel);
+  const doc = stack.ownerDocument;
+  let attached = false;
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    stack.addEventListener("wheel", onWheel, { passive: false });
+  };
+  const detach = () => {
+    if (!attached) return;
+    attached = false;
+    stack.removeEventListener("wheel", onWheel);
+    cachedTranscript = null;
+    cachedCard = null;
+  };
+  if (!isPageHidden(doc)) attach();
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) detach();
+    else attach();
+  }, doc);
+  return () => {
+    stopVisibility();
+    detach();
+  };
 }

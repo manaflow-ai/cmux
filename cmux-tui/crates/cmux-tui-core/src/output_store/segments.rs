@@ -24,6 +24,7 @@
 //! 100 MB) and in total (`terminal.persistence.maxTotalBytes`, default
 //! 2 GB). Past a cap the oldest files go first.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -386,7 +387,7 @@ pub(super) fn read_after(
                 .map(|(place, header)| (header, index, place)),
         );
     }
-    headers.sort_by_key(|(header, index, place)| (header.start, *index, *place));
+    headers.sort_by_key_erased(|(header, index, place)| (header.start, *index, *place));
     // Per file: the open handle, and the first frame that failed to decode
     // (that frame and the ones after it in the file are not read).
     let mut open: Vec<Option<fs::File>> = files.iter().map(|_| None).collect();

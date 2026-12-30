@@ -37,7 +37,7 @@ public struct MobileHostMacIdentity: Sendable, Equatable {
     /// The first 8 bytes of the public key's SHA-256 as hex (what a phone may show).
     public var fingerprint: String { MobileHostPairedDevices.fingerprint(MobileHostMacIdentity.hex(publicKey)) }
 
-    static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
+    static func hex(_ data: Data) -> String { HexEncoding.lowercase(data) }
 }
 
 /// Why ``MobileHostMacIdentityStore/loadOrCreate(fileStoreOnRefusal:)`` has no key yet.

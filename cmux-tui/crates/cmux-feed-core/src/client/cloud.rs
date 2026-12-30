@@ -14,11 +14,16 @@
 
 use std::collections::{HashMap, HashSet};
 
+use std::fmt;
+
+use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
 use super::intent::{Intent, IntentKind};
 use super::item::FeedItem;
 use super::mirror::Reject;
+use super::wire_de::{KeyStr, LenientFeedItem, LenientString, lenient_ignore};
 
 /// The owner's path on the API origin.
 pub const FEED_WIRE_PATH: &str = "/v1/wire/feed";
@@ -60,67 +65,249 @@ pub enum Frame {
     Ignored,
 }
 
+struct LenientBool(Option<bool>);
+impl<'de> Deserialize<'de> for LenientBool {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = Option<bool>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("json")
+            }
+            fn visit_bool<E>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(Some(v))
+            }
+            lenient_ignore!(None; i64, u64, f64, str, unit, seq, map);
+        }
+        Ok(Self(d.deserialize_any(V)?))
+    }
+}
+
+struct LenientPrincipal(Option<String>);
+impl<'de> Deserialize<'de> for LenientPrincipal {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = Option<String>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("json")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut user = None;
+                while let Some(KeyStr(key)) = map.next_key::<KeyStr<'de>>()? {
+                    if key.as_ref() == "user" {
+                        user = map.next_value::<LenientString>()?.0;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(user)
+            }
+            lenient_ignore!(None; bool, i64, u64, f64, str, unit, seq);
+        }
+        Ok(Self(d.deserialize_any(V)?))
+    }
+}
+
+struct LenientItemMap(Vec<FeedItem>);
+impl<'de> Deserialize<'de> for LenientItemMap {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = Vec<FeedItem>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("json")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = Vec::with_capacity(map.size_hint().unwrap_or(0));
+                while let Some((_, item)) = map.next_entry::<IgnoredAny, LenientFeedItem>()? {
+                    if let Some(item) = item.0 {
+                        out.push(item);
+                    }
+                }
+                Ok(out)
+            }
+            lenient_ignore!(Vec::new(); bool, i64, u64, f64, str, unit, seq);
+        }
+        Ok(Self(d.deserialize_any(V)?))
+    }
+}
+
+#[derive(Default)]
+struct LenientSnapshotState {
+    user: String,
+    items: Vec<FeedItem>,
+}
+impl<'de> Deserialize<'de> for LenientSnapshotState {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = LenientSnapshotState;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("json")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut user = None;
+                let mut items = Vec::new();
+                while let Some(KeyStr(key)) = map.next_key::<KeyStr<'de>>()? {
+                    match key.as_ref() {
+                        "user" => user = map.next_value::<LenientString>()?.0,
+                        "items" => items = map.next_value::<LenientItemMap>()?.0,
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(LenientSnapshotState { user: user.unwrap_or_default(), items })
+            }
+            lenient_ignore!(LenientSnapshotState::default(); bool, i64, u64, f64, str, unit, seq);
+        }
+        d.deserialize_any(V)
+    }
+}
+
+struct LenientItemVec(Vec<FeedItem>);
+impl<'de> Deserialize<'de> for LenientItemVec {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = Vec<FeedItem>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("json")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+                while let Some(item) = seq.next_element::<LenientFeedItem>()? {
+                    if let Some(item) = item.0 {
+                        out.push(item);
+                    }
+                }
+                Ok(out)
+            }
+            lenient_ignore!(Vec::new(); bool, i64, u64, f64, str, unit, map);
+        }
+        Ok(Self(d.deserialize_any(V)?))
+    }
+}
+
+struct LenientPresent(Option<Vec<String>>);
+impl<'de> Deserialize<'de> for LenientPresent {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = Option<Vec<String>>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("json")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+                while let Some(id) = seq.next_element::<LenientString>()? {
+                    if let Some(id) = id.0 {
+                        out.push(id);
+                    }
+                }
+                Ok(Some(out))
+            }
+            lenient_ignore!(None; bool, i64, u64, f64, str, unit, map);
+        }
+        Ok(Self(d.deserialize_any(V)?))
+    }
+}
+
 impl Frame {
     pub fn decode(text: &str) -> Self {
-        let Ok(frame) = serde_json::from_str::<Value>(text) else { return Frame::Ignored };
-        let key = || frame.get("idempotency_key").and_then(Value::as_str).map(str::to_owned);
-        match frame.get("t").and_then(Value::as_str) {
-            Some("welcome") => frame
-                .pointer("/principal/user")
-                .and_then(Value::as_str)
-                .map_or(Frame::Ignored, |user| Frame::Welcome { user: user.to_owned() }),
-            Some("snapshot") => {
-                let state = frame.get("state");
-                let items = state
-                    .and_then(|state| state.get("items"))
-                    .and_then(Value::as_object)
-                    .map(|items| items.values().filter_map(FeedItem::from_value).collect())
-                    .unwrap_or_default();
-                let user = state
-                    .and_then(|state| state.get("user"))
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned();
-                Frame::Snapshot { user, items }
+        struct FrameVisitor;
+        impl<'de> Visitor<'de> for FrameVisitor {
+            type Value = Frame;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("frame")
             }
-            Some("event") => Frame::Event {
-                items: frame
-                    .get("items")
-                    .and_then(Value::as_array)
-                    .map(|items| items.iter().filter_map(FeedItem::from_value).collect())
-                    .unwrap_or_default(),
-                present: frame
-                    .get("present")
-                    .and_then(Value::as_array)
-                    .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_owned).collect()),
-            },
-            Some("reject") => match key() {
-                Some(key) => Frame::Reject {
-                    key,
-                    reject: reject(
-                        frame.get("code").and_then(Value::as_str).unwrap_or_default(),
-                        frame.get("message").and_then(Value::as_str).unwrap_or_default(),
-                        frame.get("details"),
-                    ),
-                },
-                None => Frame::Ignored,
-            },
-            Some("request-settled") => key().map_or(Frame::Ignored, |key| Frame::Settled { key }),
-            Some("integration.changed") => {
-                frame.get("provider").and_then(Value::as_str).map_or(Frame::Ignored, |provider| {
-                    Frame::IntegrationChanged { provider: provider.to_owned() }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Frame, A::Error> {
+                let (mut t, mut idempotency_key, mut principal_user, mut state) =
+                    (None, None, None, None);
+                let (mut items, mut present, mut code, mut message) = (None, None, None, None);
+                let (mut details, mut provider, mut live): (Option<Value>, _, _) =
+                    (None, None, None);
+                while let Some(KeyStr(key)) = map.next_key::<KeyStr<'de>>()? {
+                    match key.as_ref() {
+                        "t" => t = map.next_value::<LenientString>()?.0,
+                        "idempotency_key" => idempotency_key = map.next_value::<LenientString>()?.0,
+                        "principal" => principal_user = map.next_value::<LenientPrincipal>()?.0,
+                        "state" => state = Some(map.next_value::<LenientSnapshotState>()?),
+                        "items" => items = Some(map.next_value::<LenientItemVec>()?.0),
+                        "present" => present = map.next_value::<LenientPresent>()?.0,
+                        "code" => code = map.next_value::<LenientString>()?.0,
+                        "message" => message = map.next_value::<LenientString>()?.0,
+                        "details" => details = Some(map.next_value::<Value>()?),
+                        "provider" => provider = map.next_value::<LenientString>()?.0,
+                        "live" => live = map.next_value::<LenientBool>()?.0,
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(match t.as_deref() {
+                    Some("welcome") => {
+                        principal_user.map_or(Frame::Ignored, |user| Frame::Welcome { user })
+                    }
+                    Some("snapshot") => {
+                        let (user, items) = state
+                            .map_or_else(|| (String::new(), Vec::new()), |s| (s.user, s.items));
+                        Frame::Snapshot { user, items }
+                    }
+                    Some("event") => Frame::Event { items: items.unwrap_or_default(), present },
+                    Some("reject") => match idempotency_key {
+                        Some(key) => Frame::Reject {
+                            key,
+                            reject: reject_owned(
+                                code.as_deref().unwrap_or_default(),
+                                message.as_deref().unwrap_or_default(),
+                                details,
+                            ),
+                        },
+                        None => Frame::Ignored,
+                    },
+                    Some("request-settled") => {
+                        idempotency_key.map_or(Frame::Ignored, |key| Frame::Settled { key })
+                    }
+                    Some("integration.changed") => provider
+                        .map_or(Frame::Ignored, |provider| Frame::IntegrationChanged { provider }),
+                    Some("integration.watching") => match (provider, live) {
+                        (Some(provider), Some(live)) => {
+                            Frame::IntegrationWatching { provider, live }
+                        }
+                        _ => Frame::Ignored,
+                    },
+                    _ => Frame::Ignored,
                 })
             }
-            Some("integration.watching") => {
-                match (frame.get("provider").and_then(Value::as_str), frame.get("live")) {
-                    (Some(provider), Some(Value::Bool(live))) => {
-                        Frame::IntegrationWatching { provider: provider.to_owned(), live: *live }
-                    }
-                    _ => Frame::Ignored,
-                }
-            }
-            _ => Frame::Ignored,
+            lenient_ignore!(Frame::Ignored; bool, i64, u64, f64, str, unit, seq);
         }
+        struct Wrapper(Frame);
+        impl<'de> Deserialize<'de> for Wrapper {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                Ok(Self(d.deserialize_any(FrameVisitor)?))
+            }
+        }
+        serde_json::from_str::<Wrapper>(text).map_or(Frame::Ignored, |w| w.0)
+    }
+}
+
+fn reject_owned(code: &str, message: &str, details: Option<Value>) -> Reject {
+    match code {
+        "feed.closed" => details
+            .and_then(|d| match d {
+                Value::Object(mut map) => map.remove("item"),
+                _ => None,
+            })
+            .and_then(FeedItem::from_owned_value)
+            .map_or_else(
+                || Reject::Other(message.to_owned()),
+                |item| Reject::Closed(Box::new(item)),
+            ),
+        "feed.moving" => Reject::Moving,
+        "validation.invalid" => Reject::Invalid(message.to_owned()),
+        _ => Reject::Other(format!("{code}: {message}")),
     }
 }
 

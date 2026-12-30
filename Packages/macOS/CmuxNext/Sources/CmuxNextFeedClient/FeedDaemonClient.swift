@@ -96,7 +96,7 @@ package final class FeedDaemonClient {
         var out: [FeedDaemonItem] = []
         var start = ids.startIndex
         while start < ids.endIndex {
-            let end = ids.index(start, offsetBy: Self.maxItemIDs, limitedBy: ids.endIndex) ?? ids.endIndex
+            let end = min(start + Self.maxItemIDs, ids.endIndex)
             let params: [String: JSONValue] = ["ids": .array(ids[start..<end].map(JSONValue.string)), "confirmed": .bool(confirmed)]
             out += try await Self.decode(FeedDaemonItems.self, from: send("feed.item.get", params, nil)).items
             start = end

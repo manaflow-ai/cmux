@@ -52,7 +52,7 @@ pub async fn serve(
         () = restart.requested() => return Ok(()),
         () = restart.normal() => return Ok(()),
         _ = stopped(&mut stop) => return Ok(()),
-        result = tokio::time::timeout(HANDSHAKE_BOUND, opening) => {
+        result = crate::timeout(HANDSHAKE_BOUND, opening) => {
             let joined = result?;
             let listener = joined?;
             listener?
@@ -107,7 +107,7 @@ pub async fn serve(
                     let prepared = tokio::select! {
                         () = restart.closing() => return,
                         _ = stopped(&mut stop) => return,
-                        result = tokio::time::timeout(HANDSHAKE_BOUND, prepare) => result,
+                        result = crate::timeout(HANDSHAKE_BOUND, prepare) => result,
                     };
                     let Ok(Ok(Ok((tls, fqdn, slot)))) = prepared else { return };
                     drop(slot);
@@ -123,7 +123,7 @@ pub async fn serve(
         restart.close_clients();
     }
     close.send_replace(true);
-    if tokio::time::timeout(super::ws_shutdown::DRAIN_BUDGET, async {
+    if crate::timeout(super::ws_shutdown::DRAIN_BUDGET, async {
         while connections.join_next().await.is_some() {}
     })
     .await
@@ -264,7 +264,7 @@ where
         biased;
         () = restart.closing() => return Ok(()),
         _ = stopped(&mut stop) => return Ok(()),
-        result = tokio::time::timeout(HANDSHAKE_BOUND, handshake) => result??,
+        result = crate::timeout(HANDSHAKE_BOUND, handshake) => result??,
     };
     match admitted.ok_or_else(|| anyhow!("tailnet admission missing"))? {
         super::pairing::Admitted::Ticket(secret) => {

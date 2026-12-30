@@ -1,5 +1,5 @@
 import CmuxNextDesign
-import CmuxNextErrorJournal
+import CmuxNextErrorCapture
 import WebKit
 
 extension PageWebView {

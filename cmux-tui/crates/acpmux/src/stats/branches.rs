@@ -23,6 +23,7 @@
 //! the parent's log (not at all once that log is deleted or unreadable).
 
 use crate::store::{SessionMeta, TurnUsage};
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -97,7 +98,7 @@ impl Branches {
     /// Most working time first, at most `MAX_BRANCHES`.
     pub(super) fn finish(self) -> Vec<BranchStats> {
         let mut rows: Vec<BranchStats> = self.0.into_values().collect();
-        rows.sort_by(|a, b| b.working_ms.cmp(&a.working_ms).then(b.turns.cmp(&a.turns)));
+        rows.sort_by_erased(|a, b| b.working_ms.cmp(&a.working_ms).then(b.turns.cmp(&a.turns)));
         rows.truncate(MAX_BRANCHES);
         rows
     }

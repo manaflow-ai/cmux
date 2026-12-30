@@ -7,7 +7,11 @@
 // Rows are told apart by their keys, never by position. Only transform animates (Web Animations),
 // and a change mid-motion starts from what is on screen. Reduce Motion drops the slides (rule 7):
 // its move token is 0.
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
+import { motionTokens } from "../../../ui/motion/motionTokens";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
 import { hasDeliveredInitialResize, observeElementResizeBatch } from "../../../ui/sharedResizeObserver";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { type RefObject, useLayoutEffect, useRef } from "react";
 import { isAgentMotionOff } from "../../shared/motion";
 import { entranceAllowed } from "../../shared/pageReveal";
@@ -25,10 +29,12 @@ function seconds(value: string): number {
   return text.endsWith("ms") ? number / 1000 : number;
 }
 
+const ZERO_SHIFT = { x: 0, y: 0 } as const;
+
 /// The translation a running slide draws `element` at now.
-function drawnShift(element: HTMLElement): { x: number; y: number } {
+function drawnShift(element: HTMLElement): { readonly x: number; readonly y: number } {
   const transform = getComputedStyle(element).transform;
-  if (!transform || transform === "none") return { x: 0, y: 0 };
+  if (!transform || transform === "none") return ZERO_SHIFT;
   const matrix = new DOMMatrixReadOnly(transform);
   return { x: matrix.m41, y: matrix.m42 };
 }
@@ -68,19 +74,20 @@ type Size = { width: number; height: number };
 /// Reads each row's place in the list, and the list's own size into `size`.
 function measure(
   root: HTMLElement,
-  elements: HTMLElement[],
+  elements: ArrayLike<HTMLElement>,
   keys: readonly string[],
   size: { current: Size | null },
 ): Places {
   const origin = root.getBoundingClientRect();
   size.current = { width: origin.width, height: origin.height };
-  return new Map(
-    elements.map((element, index) => {
-      const rect = element.getBoundingClientRect();
-      const shift = drawnShift(element);
-      return [keys[index], { x: rect.left - origin.left - shift.x, y: rect.top - origin.top - shift.y }] as const;
-    }),
-  );
+  const places: Places = new Map();
+  for (let index = 0; index < elements.length; index += 1) {
+    const element = elements[index]!;
+    const rect = element.getBoundingClientRect();
+    const shift = drawnShift(element);
+    places.set(keys[index]!, { x: rect.left - origin.left - shift.x, y: rect.top - origin.top - shift.y });
+  }
+  return places;
 }
 
 /// Animates the rows of the list in `list` when `keys` change: `rows` selects them under the list's
@@ -97,9 +104,18 @@ export function useListMotion(list: RefObject<HTMLElement | null>, rows: string,
   const shown = useRef<string>("");
   const shownKeys = useRef<readonly string[]>([]);
   const keysRef = useRef(keys);
-  keysRef.current = keys;
-  const signature = JSON.stringify(keys);
-  const observed = useRef<{ root: HTMLElement; stop: () => void; settle: () => void } | null>(null);
+  useLayoutEffect(() => {
+    keysRef.current = keys;
+  });
+  let signature = `${keys.length}:`;
+  for (let i = 0; i < keys.length; i += 1) signature += `${keys[i]!.length}:${keys[i]!}|`;
+  const observed = useRef<{
+    root: HTMLElement;
+    stop: () => void;
+    settle: () => void;
+    pause: () => void;
+    resume: () => void;
+  } | null>(null);
   // The list resized since its places were read: they are read again when the size settles.
   const stale = useRef(false);
   // The list's size when its places were last read. A row arriving or leaving resizes the list
@@ -109,12 +125,16 @@ export function useListMotion(list: RefObject<HTMLElement | null>, rows: string,
     // A page hidden mid-motion (another New Tab opened over it) ends its motion there: WebKit
     // suspends a hidden page's animations, and this one would finish when the page shows again.
     const doc = list.current?.ownerDocument ?? (typeof document === "undefined" ? undefined : document);
-    const hid = () => {
-      if (doc?.visibilityState === "hidden") cancelRunning(running);
-    };
-    doc?.addEventListener("visibilitychange", hid);
+    const stopVisibility = subscribePageVisibilityWake(() => {
+      if (isPageHidden(doc)) {
+        cancelRunning(running);
+        observed.current?.pause();
+      } else {
+        observed.current?.resume();
+      }
+    }, doc);
     return () => {
-      doc?.removeEventListener("visibilitychange", hid);
+      stopVisibility();
       observed.current?.stop();
       observed.current?.settle();
       observed.current = null;
@@ -137,12 +157,34 @@ export function useListMotion(list: RefObject<HTMLElement | null>, rows: string,
       stale.current = false;
       if (root && typeof ResizeObserver !== "undefined") {
         let timer: ReturnType<typeof setTimeout> | undefined;
+        let dueAt = 0;
+        const pause = () => {
+          if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+        };
         const remeasure = () => {
           timer = undefined;
+          dueAt = 0;
           stale.current = false;
-          const elements = [...root.querySelectorAll<HTMLElement>(`:scope > ${rows}`)];
+          const elements = root.querySelectorAll<HTMLElement>(`:scope > ${rows}`);
           if (shown.current !== "" && elements.length === shownKeys.current.length)
             places.current = measure(root, elements, shownKeys.current, measuredSize);
+        };
+        const arm = (now = Date.now()) => {
+          if (!stale.current || timer !== undefined || isPageHidden(root.ownerDocument)) return;
+          const remaining = Math.max(0, dueAt - now);
+          if (remaining === 0) {
+            remeasure();
+            return;
+          }
+          // timeout: remeasure New Tab list places once resize settles (hibernates while hidden)
+          timer = setTimeout(() => {
+            timer = undefined;
+            if (!stale.current || isPageHidden(root.ownerDocument)) return;
+            remeasure();
+          }, remaining);
         };
         let first = !hasDeliveredInitialResize(root);
         const stop = observeElementResizeBatch(root, (entries) => {
@@ -156,21 +198,28 @@ export function useListMotion(list: RefObject<HTMLElement | null>, rows: string,
           if (box && read && Math.abs(box.inlineSize - read.width) < 0.5 && Math.abs(box.blockSize - read.height) < 0.5)
             return;
           stale.current = true;
-          if (timer !== undefined) clearTimeout(timer);
-          timer = setTimeout(remeasure, RESIZE_SETTLE_MS);
+          pause();
+          const now = Date.now();
+          // timeout: compute resize settle deadline for list remeasurement (hibernates while hidden)
+          dueAt = now + RESIZE_SETTLE_MS;
+          arm(now);
         });
         observed.current = {
           root,
           stop,
           settle: () => {
-            if (timer !== undefined) clearTimeout(timer);
-            timer = undefined;
+            dueAt = 0;
+            pause();
+          },
+          pause,
+          resume: () => {
+            if (stale.current) arm();
           },
         };
       }
     }
-    const elements = root ? [...root.querySelectorAll<HTMLElement>(`:scope > ${rows}`)] : [];
-    if (!root || elements.length !== currentKeys.length) {
+    const elements = root ? root.querySelectorAll<HTMLElement>(`:scope > ${rows}`) : null;
+    if (!root || !elements || elements.length !== currentKeys.length) {
       cancelRunning(running);
       places.current = new Map();
       shown.current = "";
@@ -197,7 +246,13 @@ export function useListMotion(list: RefObject<HTMLElement | null>, rows: string,
       !stale.current && shown.current !== "" && shown.current !== signature && !isLoad(shownKeys.current, currentKeys);
     const before = places.current;
     // Reads: where each row is drawn now (running slides included), then its new place.
-    const drawn = new Map(elements.map((element, index) => [currentKeys[index], drawnShift(element)] as const));
+    let drawn: Map<string, { readonly x: number; readonly y: number }> | undefined;
+    if (changed) {
+      drawn = new Map();
+      for (let index = 0; index < elements.length; index += 1) {
+        drawn.set(currentKeys[index]!, drawnShift(elements[index]!));
+      }
+    }
     if (shown.current !== signature) cancelRunning(running);
     const after = measure(root, elements, currentKeys, measuredSize);
     places.current = after;
@@ -205,22 +260,37 @@ export function useListMotion(list: RefObject<HTMLElement | null>, rows: string,
     shown.current = signature;
     shownKeys.current = currentKeys;
     if (!changed) return;
-    const style = getComputedStyle(root);
-    const reduced = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-    const move = reduced ? 0 : seconds(style.getPropertyValue("--agent-motion-move")) * 1000;
-    const easing = style.getPropertyValue("--agent-ease-out").trim() || "ease-out";
+    const reduced = prefersReducedMotion();
+    let moveRaw = "";
+    let easingRaw = "";
+    if (!reduced) {
+      [moveRaw, easingRaw] = motionTokens(root, ["--agent-motion-move", "--agent-ease-out"], root.ownerDocument);
+      if (
+        !moveRaw &&
+        !easingRaw &&
+        typeof getComputedStyle === "function" &&
+        getComputedStyle !== root.ownerDocument.defaultView?.getComputedStyle
+      ) {
+        const style = getComputedStyle(root);
+        moveRaw = style.getPropertyValue("--agent-motion-move").trim();
+        easingRaw = style.getPropertyValue("--agent-ease-out").trim();
+      }
+    }
+    const move = reduced ? 0 : seconds(moveRaw) * 1000;
+    const easing = easingRaw || "ease-out";
     // CSS cannot cancel Web Animations API instances. The explicit host policy is still honored
     // here when a list update races the theme's zero-motion transition.
     const motionOff = root.ownerDocument.documentElement.dataset.agentMotion === "off";
     if (motionOff) return;
     // Writes.
-    for (const [index, element] of elements.entries()) {
-      const key = currentKeys[index];
+    for (let index = 0; index < elements.length; index += 1) {
+      const element = elements[index]!;
+      const key = currentKeys[index]!;
       const was = before.get(key);
       const is = after.get(key);
       // A row that just arrived is already in its place: it moves nothing.
       if (!was || !is) continue;
-      const shift = drawn.get(key) ?? { x: 0, y: 0 };
+      const shift = drawn?.get(key) ?? ZERO_SHIFT;
       const x = was.x + shift.x - is.x;
       const y = was.y + shift.y - is.y;
       if (move > 0 && (Math.abs(x) > 0.5 || Math.abs(y) > 0.5)) {

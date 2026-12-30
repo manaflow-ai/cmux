@@ -1110,7 +1110,7 @@ class Sim:
             env_add = parse_kv((work / "env").read_text())
             notes = []
             for line in (proc.stdout + "\n" + proc.stderr).splitlines():
-                m = re.match(r"::(notice|warning|error)[^:]*::(.*)", line)
+                m = _ANNOTATION_RE.match(line) if line.startswith("::") else None
                 if m:
                     notes.append({"level": m.group(1), "message": m.group(2)})
             run.calls += [f"{name}: {c}" for c in (work / "calls").read_text().splitlines()]
@@ -1345,13 +1345,18 @@ def published(js: JobState) -> bool:
     return o.get("feed_written") == "true" or o.get("tag_status") == "updated"
 
 
+_ANNOTATION_RE = re.compile(r"::(notice|warning|error)[^:]*::(.*)")
+_HEREDOC_RE = re.compile(r"([A-Za-z_][\w-]*)<<(\S+)$")
+_SCRIPT_EXT_RE = re.compile(r"\.(?:sh|py|mjs|cjs|js)$")
+
+
 def parse_kv(text: str) -> dict:
     out = {}
     lines = text.splitlines()
     i = 0
     while i < len(lines):
         line = lines[i]
-        m = re.match(r"([A-Za-z_][\w-]*)<<(\S+)$", line)
+        m = _HEREDOC_RE.match(line) if "<<" in line else None
         if m:
             end = lines.index(m.group(2), i + 1) if m.group(2) in lines[i + 1:] else len(lines)
             out[m.group(1)] = "\n".join(lines[i + 1:end])
@@ -1411,6 +1416,14 @@ def _in_comment_or_quotes(line: str, pos: int) -> bool:
 def scripts_invoked(text: str):
     """(path, exit code when missing, guarded) for each script a run: block starts. A shell comment line
     starts nothing (a `# ... scripts/x.sh makes one` note is prose)."""
+    if (
+        "scripts/" not in text
+        and "PUBLISH_TOOLING" not in text
+        and "GITHUB_WORKSPACE" not in text
+        and ".publish-tooling/" not in text
+        and ".nightly-signing-control/" not in text
+    ):
+        return
     text = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
     for m in _INVOKE.finditer(text):
         line_start = text.rfind("\n", 0, m.start(2)) + 1
@@ -1425,7 +1438,7 @@ def scripts_invoked(text: str):
         if path.endswith("/") or "*" in path:
             continue
         code = 2 if interp == "python3" else 127
-        if interp is None and not re.search(r"\.(sh|py|mjs|cjs|js)$", path):
+        if interp is None and not _SCRIPT_EXT_RE.search(path):
             continue
         rel = repo_path(path)
         guarded = bool(rel) and (f"-f {path}" in text or f'-f "{path}"' in text or "[ -f \"$s\" ]" in text
@@ -1533,8 +1546,17 @@ def main(argv=None) -> int:
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("--no-expect", action="store_true", help="report only; do not check the scenario's expect")
     args = ap.parse_args(argv)
-    paths = [Path(p) for p in args.scenarios] or sorted(p for p in SCENARIOS.glob("*.json")
-                                                         if not p.name.startswith("_"))
+    if args.scenarios:
+        paths = [Path(p) for p in args.scenarios]
+    else:
+        names: list[str] = []
+        with os.scandir(SCENARIOS) as it:
+            for entry in it:
+                n = entry.name
+                if n.endswith(".json") and not n.startswith("_"):
+                    names.append(n)
+        names.sort()
+        paths = [SCENARIOS / n for n in names]
     failures = 0
     all_results = []
 

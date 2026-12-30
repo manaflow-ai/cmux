@@ -29,8 +29,13 @@ const STORAGE_KEY = "cmux.agentPane.newChatMode.v1";
 /// The agents kept per bucket; the oldest pick goes first.
 const MAX_AGENTS = 32;
 
+const BUCKETS: readonly NewChatModeBucket[] = ["cloud", "local"];
+const EMPTY_STORED: Stored = Object.freeze({});
+const getEmptyStored = (): Stored => EMPTY_STORED;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 const eventListeners = new Set<(event: ModeEvent, version: number) => void>();
+let eventListenersSnapshot: ((event: ModeEvent, version: number) => void)[] | null = null;
 const MAX_PAGE_EVENTS = 64;
 let pageVersion = 0;
 let pendingSubscribes = 0;
@@ -40,15 +45,17 @@ let fallback: Stored | undefined;
 
 function bucketOf(value: unknown): Record<string, string> | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const entries = Object.entries(value as Record<string, unknown>).filter(
-    (entry): entry is [string, string] =>
-      entry[0] !== "" &&
-      entry[0].length <= 128 &&
-      typeof entry[1] === "string" &&
-      entry[1] !== "" &&
-      entry[1].length <= 128,
-  );
-  return entries.length ? Object.fromEntries(entries) : undefined;
+  const record = value as Record<string, unknown>;
+  let out: Record<string, string> | undefined;
+  for (const key in record) {
+    if (!Object.prototype.hasOwnProperty.call(record, key) || key === "" || key === "__proto__" || key.length > 128)
+      continue;
+    const mode = record[key];
+    if (typeof mode !== "string" || mode === "" || mode.length > 128) continue;
+    if (!out) out = {};
+    out[key] = mode;
+  }
+  return out;
 }
 
 function readRaw(): string | null {
@@ -59,18 +66,37 @@ function readRaw(): string | null {
   }
 }
 
+let cachedParse: { raw: string; stored: Stored } | undefined;
+
+function cloneStored(stored: Stored): Stored {
+  const out: Stored = {};
+  if (stored.cloud) out.cloud = { ...stored.cloud };
+  if (stored.local) out.local = { ...stored.local };
+  return out;
+}
+
+function normalizeStored(value: Record<string, unknown> | null | undefined): Stored {
+  const cloud = bucketOf(value?.cloud);
+  const local = bucketOf(value?.local);
+  const out: Stored = {};
+  if (cloud) out.cloud = cloud;
+  if (local) out.local = local;
+  return out;
+}
+
 function parse(raw: string | null): Stored {
   if (fallback) return fallback;
   if (raw === null) return {};
+  if (cachedParse && cachedParse.raw === raw) return cloneStored(cachedParse.stored);
+  let stored: Stored = {};
   try {
-    const value = JSON.parse(raw) as Record<string, unknown> | null;
-    const cloud = bucketOf(value?.cloud);
-    const local = bucketOf(value?.local);
-    return { ...(cloud ? { cloud } : {}), ...(local ? { local } : {}) };
+    stored = normalizeStored(JSON.parse(raw) as Record<string, unknown> | null);
   } catch {
     // A value written by hand or by another build: as if nothing was picked.
-    return {};
+    stored = {};
   }
+  cachedParse = { raw, stored };
+  return cloneStored(stored);
 }
 
 function applyEvent(state: HookState, event: ModeEvent, version: number): HookState {
@@ -81,7 +107,7 @@ function applyEvent(state: HookState, event: ModeEvent, version: number): HookSt
     delete kept[event.harness];
     kept[event.harness] = event.modeId;
     const names = Object.keys(kept);
-    for (const name of names.slice(0, Math.max(0, names.length - MAX_AGENTS))) delete kept[name];
+    for (let i = 0; i < names.length - MAX_AGENTS; i += 1) delete kept[names[i]!];
   } else if (kept[event.harness] === event.modeId) {
     delete kept[event.harness];
   }
@@ -101,6 +127,7 @@ function createPageStore() {
         notify();
       };
       eventListeners.add(onEvent);
+      eventListenersSnapshot = null;
       let caughtUp = state;
       for (const entry of pageEvents) {
         if (entry.version > caughtUp.version) caughtUp = applyEvent(caughtUp, entry.event, entry.version);
@@ -115,7 +142,7 @@ function createPageStore() {
         notify();
       }
       return () => {
-        eventListeners.delete(onEvent);
+        if (eventListeners.delete(onEvent)) eventListenersSnapshot = null;
       };
     },
     getSnapshot: () => state.stored,
@@ -129,8 +156,24 @@ function emit(event: ModeEvent): void {
     pageEvents.push({ version: pageVersion, event });
     if (pageEvents.length > MAX_PAGE_EVENTS) pageEvents.splice(0, pageEvents.length - MAX_PAGE_EVENTS);
   }
-  for (const listener of eventListeners) listener(event, pageVersion);
-  for (const listener of listeners) listener();
+  if (eventListeners.size > 0) {
+    if (eventListenersSnapshot === null) {
+      const snap: ((event: ModeEvent, version: number) => void)[] = [];
+      for (const listener of eventListeners) snap.push(listener);
+      eventListenersSnapshot = snap;
+    }
+    const snap = eventListenersSnapshot;
+    for (let i = 0; i < snap.length; i += 1) snap[i]!(event, pageVersion);
+  }
+  if (listeners.size > 0) {
+    if (listenersSnapshot === null) {
+      const snap: (() => void)[] = [];
+      for (const listener of listeners) snap.push(listener);
+      listenersSnapshot = snap;
+    }
+    const snap = listenersSnapshot;
+    for (let i = 0; i < snap.length; i += 1) snap[i]!();
+  }
 }
 
 /// The mode last picked in `bucket` for `harness`, if any.
@@ -141,7 +184,7 @@ export function newChatModeFor(bucket: NewChatModeBucket, harness: string | unde
 
 /// Tells the app about a pick (or a forget), so it outlives the page's storage.
 function postToApp(bucket: NewChatModeBucket, harness: string, mode: string, forget = false): void {
-  const params = { newChatMode: { bucket, harness, mode, ...(forget ? { forget: true } : {}) } };
+  const params = { newChatMode: forget ? { bucket, harness, mode, forget: true } : { bucket, harness, mode } };
   try {
     const direct = globalThis.window?.cmuxAcpmuxActions?.["newTab.remember"];
     void Promise.resolve(direct ? direct(params) : postNative("newTab.remember", params)).catch(() => undefined);
@@ -165,14 +208,9 @@ export function rememberNewChatMode(bucket: NewChatModeBucket, harness: string |
   delete kept[harness];
   kept[harness] = modeId;
   const names = Object.keys(kept);
-  for (const name of names.slice(0, Math.max(0, names.length - MAX_AGENTS))) delete kept[name];
+  for (let i = 0; i < names.length - MAX_AGENTS; i += 1) delete kept[names[i]!];
   const next: Stored = { ...stored, [bucket]: kept };
-  try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(next));
-    fallback = undefined;
-  } catch {
-    fallback = next;
-  }
+  writeStoredModes(next);
   emit({ kind: "set", bucket, harness, modeId });
 }
 
@@ -188,12 +226,7 @@ export function forgetNewChatMode(bucket: NewChatModeBucket, harness: string | u
   const kept = { ...stored[bucket] };
   delete kept[harness];
   const next: Stored = { ...stored, [bucket]: kept };
-  try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(next));
-    fallback = undefined;
-  } catch {
-    fallback = next;
-  }
+  writeStoredModes(next);
   emit({ kind: "forget", bucket, harness, modeId });
 }
 
@@ -205,22 +238,28 @@ export function seedNewChatModes(value: unknown): void {
   const stored = parse(readRaw());
   const next: Stored = { ...stored };
   let changed = false;
-  for (const bucket of ["cloud", "local"] as const) {
+  for (let b = 0; b < BUCKETS.length; b += 1) {
+    const bucket = BUCKETS[b]!;
     const kept = bucketOf(app[bucket]);
     if (!kept) continue;
-    const merged = { ...kept, ...stored[bucket] };
-    if (Object.keys(merged).some((harness) => merged[harness] !== stored[bucket]?.[harness])) {
-      next[bucket] = merged;
+    const existing = stored[bucket];
+    let differs = false;
+    for (const harness in kept) {
+      if (
+        Object.prototype.hasOwnProperty.call(kept, harness) &&
+        !(existing && Object.prototype.hasOwnProperty.call(existing, harness))
+      ) {
+        differs = true;
+        break;
+      }
+    }
+    if (differs) {
+      next[bucket] = { ...kept, ...existing };
       changed = true;
     }
   }
   if (!changed) return;
-  try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(next));
-    fallback = undefined;
-  } catch {
-    fallback = next;
-  }
+  writeStoredModes(next);
   emit({ kind: "replace", stored: next });
 }
 
@@ -234,6 +273,7 @@ export function refreshNewChatModesForAdoption(): void {
 /// Tests only: forgets every pick.
 export function resetNewChatModesForTests(): void {
   fallback = undefined;
+  cachedParse = undefined;
   try {
     globalThis.localStorage?.removeItem(STORAGE_KEY);
   } catch {
@@ -246,8 +286,9 @@ export function resetNewChatModesForTests(): void {
 /// events are ignored so an already-open composer never changes its mode mid-compose.
 export function subscribeNewChatModes(listener: () => void): () => void {
   listeners.add(listener);
+  listenersSnapshot = null;
   return () => {
-    listeners.delete(listener);
+    if (listeners.delete(listener)) listenersSnapshot = null;
   };
 }
 
@@ -256,7 +297,7 @@ export function subscribeNewChatModes(listener: () => void): () => void {
 /// another tab.
 export function useNewChatModes(): (bucket: NewChatModeBucket, harness: string | undefined) => string | undefined {
   const [store] = useState(createPageStore);
-  const stored = useSyncExternalStore(store.subscribe, store.getSnapshot, () => ({}) as Stored);
+  const stored = useSyncExternalStore(store.subscribe, store.getSnapshot, getEmptyStored);
   return useCallback(
     (bucket: NewChatModeBucket, harness: string | undefined) => (harness ? stored[bucket]?.[harness] : undefined),
     [stored],
@@ -269,4 +310,16 @@ export function useNewChatModes(): (bucket: NewChatModeBucket, harness: string |
 export function useNewChatMode(bucket: NewChatModeBucket, harness: string | undefined): string | undefined {
   const modeFor = useNewChatModes();
   return modeFor(bucket, harness);
+}
+
+function writeStoredModes(next: Stored): void {
+  try {
+    const store = globalThis.localStorage;
+    const raw = JSON.stringify(next);
+    if (store && store.getItem(STORAGE_KEY) !== raw) store.setItem(STORAGE_KEY, raw);
+    cachedParse = { raw, stored: normalizeStored(next as Record<string, unknown>) };
+    fallback = undefined;
+  } catch {
+    fallback = next;
+  }
 }

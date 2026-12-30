@@ -43,7 +43,11 @@ const defaultStorage: PermissionStorage = {
   set(key, value) {
     memoryStorage.set(key, value);
     try {
-      globalThis.sessionStorage?.setItem(key, JSON.stringify(value));
+      const store = globalThis.sessionStorage;
+      if (store) {
+        const raw = JSON.stringify(value);
+        if (store.getItem(key) !== raw) store.setItem(key, raw);
+      }
     } catch {
       // Private browsing and test environments may not provide writable sessionStorage.
     }
@@ -51,22 +55,15 @@ const defaultStorage: PermissionStorage = {
   delete(key) {
     memoryStorage.delete(key);
     try {
-      globalThis.sessionStorage?.removeItem(key);
+      const store = globalThis.sessionStorage;
+      if (store && store.getItem(key) !== null) store.removeItem(key);
     } catch {
       // There is no durable receipt to remove when sessionStorage is unavailable.
     }
   },
 };
 
-function stable(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
-  if (value && typeof value === "object")
-    return `{${Object.entries(value as Record<string, unknown>)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([key, item]) => `${JSON.stringify(key)}:${stable(item)}`)
-      .join(",")}}`;
-  return JSON.stringify(value) ?? "null";
-}
+const EMPTY_GROUPS = Object.freeze([]) as unknown as PermissionClientState["groups"];
 
 function key(): string {
   try {
@@ -122,7 +119,7 @@ export class PermissionGroupClient {
   state: PermissionClientState = {
     supported: false,
     ready: false,
-    groups: [],
+    groups: EMPTY_GROUPS,
     chatAllowance: false,
     loading: false,
     busy: false,
@@ -160,7 +157,7 @@ export class PermissionGroupClient {
     this.state = {
       supported,
       ready: false,
-      groups: supported ? this.state.groups : [],
+      groups: supported ? this.state.groups : EMPTY_GROUPS,
       chatAllowance: supported ? this.state.chatAllowance : false,
       loading: false,
       busy: false,
@@ -185,7 +182,7 @@ export class PermissionGroupClient {
     this.state = {
       supported: this.state.supported,
       ready: false,
-      groups: this.state.supported ? (last?.groups ?? []) : [],
+      groups: this.state.supported ? (last?.groups ?? EMPTY_GROUPS) : EMPTY_GROUPS,
       chatAllowance: this.state.supported ? (last?.chatAllowance ?? false) : false,
       allowRefused: last?.allowRefused,
       loading: false,
@@ -301,7 +298,7 @@ export class PermissionGroupClient {
         this.authoritative = false;
         // Groups shown from the chat's last read may have been answered since: an unread chat shows none.
         this.state = this.restored
-          ? { ...this.state, ready: false, groups: [], chatAllowance: false }
+          ? { ...this.state, ready: false, groups: EMPTY_GROUPS, chatAllowance: false }
           : { ...this.state, ready: false };
         this.restored = false;
         this.markFailure(parsed, generation);
@@ -404,23 +401,19 @@ export class PermissionGroupClient {
     try {
       const existing = await this.savedPending(sessionId);
       if (generation !== this.generation || sessionId !== this.sessionId) throw this.selectionChanged();
-      const body = { sessionId, groupId, revision, decision };
       let pending: PendingDecision;
       if (existing) {
         if (
           existing.sessionId !== sessionId ||
-          stable({
-            sessionId: existing.sessionId,
-            groupId: existing.groupId,
-            revision: existing.revision,
-            decision: existing.decision,
-          }) !== stable(body)
+          existing.groupId !== groupId ||
+          existing.revision !== revision ||
+          existing.decision !== decision
         )
           // retry-prompt-ok: names the person's permission decision, re-sent only by Check and retry.
           throw localError("idempotency.conflict", translate("permission.error.awaitingRetry"));
         pending = existing;
       } else {
-        pending = { ...body, decisionKey: key() };
+        pending = { sessionId, groupId, revision, decision, decisionKey: key() };
         await this.savePending(pending);
         if (generation !== this.generation || sessionId !== this.sessionId) throw this.selectionChanged();
       }

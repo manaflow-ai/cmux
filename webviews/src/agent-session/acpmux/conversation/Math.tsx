@@ -8,39 +8,63 @@
 // stylesheet into a chunk that adds it with the fonts inlined as data URLs (katexStylePlugin.mjs),
 // so the page's CSP needs no font source and nothing loads from the network. A selection copies
 // each equation as the TeX it was written in (mathCopy.ts).
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { installMathCopy } from "./mathCopy";
 import { type KaTeX, typesetTeX } from "./mathModel";
 import { useUnsettledHeight } from "./unsettledHeights";
 
 let katex: KaTeX | null = null;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 let loading: Promise<void> | null = null;
-function load() {
-  loading ??= Promise.all([import("katex"), import("./katexStyle")])
-    .then(([module]) => {
-      katex = module.default;
-      installMathCopy();
-      for (const listener of listeners) listener();
-    })
-    .catch(() => {
-      // A chunk that failed to load is fetched again by the next equation drawn.
-      loading = null;
-    });
+const NOOP_UNSUBSCRIBE = () => {};
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    listenersSnapshot = Array.from(listeners);
+  }
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 }
+
+function load() {
+  if (katex === null && !loading) {
+    loading = Promise.all([import("katex"), import("./katexStyle")])
+      .then(([module]) => {
+        katex = module.default;
+        installMathCopy();
+        notifyListeners();
+      })
+      .catch(() => {
+        // A chunk that failed to load is fetched again by the next equation drawn.
+        loading = null;
+      });
+  }
+}
+
+function subscribeKaTeX(listener: () => void): () => void {
+  if (katex !== null) return NOOP_UNSUBSCRIBE;
+  load();
+  listeners.add(listener);
+  listenersSnapshot = null;
+  return () => {
+    listeners.delete(listener);
+    listenersSnapshot = null;
+  };
+}
+
+const readKaTeX = (): KaTeX | null => katex;
 
 /** KaTeX once its chunk has run; components drawing math draw again then. Until then the math is
  *  its source, at another height than the typeset equation: an opening chat waits for it
  *  (unsettledHeights.ts). */
 function useKaTeX(): KaTeX | null {
-  const loaded = useSyncExternalStore(
-    (listener) => {
-      load();
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => katex,
-  );
+  const loaded = useSyncExternalStore(subscribeKaTeX, readKaTeX);
+  // Retry chunk load on re-render of an existing equation if an earlier load failed and cleared `loading`.
+  useEffect(() => {
+    if (loaded === null) load();
+  });
   useUnsettledHeight(loaded === null);
   return loaded;
 }

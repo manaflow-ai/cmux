@@ -191,10 +191,13 @@ export function localTranscript(s: LocalSession, home: string = s.home ?? homedi
  */
 export async function moveToCloud(client: CloudClient, target: LocalSession | string, o: MoveToCloudOpts = {}): Promise<MoveToCloudResult> {
   const step = o.step ?? direct;
+  // A named chat needs a read to find its session. A local session can be checked before
+  // registration creates a chat or changes the folder of a previous move.
+  const checked = typeof target === "string" ? undefined : localTranscript(target, target.home ?? o.home);
   const { chat, s } = await step("register", () => resolveLocal(client, target, o));
   const home = s.home ?? o.home ?? homedir();
   const io = blobs(client);
-  const files = localTranscript(s, home);
+  const files = checked ?? localTranscript(s, home);
   // The harness is stopped, so the transcript is final: it goes up while the folder is snapshotted, bundled
   // and sent (the two share nothing but the connection).
   const transcriptUp = step("upload_transcript", () => uploadTranscript(io, files));

@@ -55,7 +55,7 @@ impl Hub {
         });
         if let Some(mut receiver) = receiver {
             // Removing the watch on exit, purge or daemon shutdown closes the channel.
-            let _ = tokio::time::timeout(bound, receiver.changed()).await;
+            let _ = crate::timeout(bound, receiver.changed()).await;
         }
         Ok(())
     }

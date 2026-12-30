@@ -56,21 +56,38 @@ final class TipUpdateCheck {
         case .stable, .rc, .development: return nil
         }
     }
+    /// How long a Download click on a delta-less update waits for a fresh feed check before downloading.
+    static let downloadClickProbeDeadline: Duration = .seconds(3)
     /// Starts the check that downloads the newer build; nil runs the driver's ``UpdateController/checkForUpdates()``.
     var startCheck: (() -> Void)?
+    /// Whether the update waiting on the update-found step is a Sparkle delta (`true`), a full archive
+    /// (`false`), or unknown/not waiting (`nil`).
+    var availableIsDelta: (() -> Bool?)?
     /// `updates.checkAutomatically` (``reschedule(automatic:updater:)``).
     private(set) var automatic = true
     /// The probe in flight, if any.
     private(set) var task: Task<Void, Never>?
     /// The newest build this check asked the driver for.
     private(set) var asked: String?
+    /// The waiting build already refreshed once after deltas appeared on the feed (prevents re-check loops
+    /// when this running build is not one of the feed's delta bases).
+    private var refreshedDeltasFor: String?
+    /// A Download click waiting on a bounded feed probe before accepting a full-archive update.
+    private struct PendingDownload {
+        let waiting: String
+        let download: @MainActor () -> Void
+    }
+    private var pendingDownload: PendingDownload?
+    private var downloadAfterRefresh = false
     let timer: DemandTimer
+    let downloadTimer: DemandTimer
     /// A DEV update-harness copy takes a NIGHTLY's fast check (``UpdaterService/debugReleasePush(_:)``),
     /// so a simulated release push runs the path a NIGHTLY's does.
     var simulatesNightly = false
 
     init(clock: any Clock<Duration>) {
         timer = DemandTimer(owner: "UpdaterService.tipCheck", clock: clock)
+        downloadTimer = DemandTimer(owner: "UpdaterService.downloadClick", clock: clock)
     }
 
     /// A changed `updates.checkAutomatically`: off ends the pending deadline, on arms one an interval from now.
@@ -111,7 +128,8 @@ final class TipUpdateCheck {
 
     private func mayCheck(_ updater: UpdaterService) -> Bool {
         guard readInterval(updater) != nil, automatic, updater.isStarted, updater.settingsApplied, updater.disabledReason == nil,
-              !updater.flow.installRequested, !updater.isSheetPresented(), !updater.isOffManagedChannel else { return false }
+              !updater.flow.installRequested, !updater.isSheetPresented(), !updater.isOffManagedChannel,
+              !downloadAfterRefresh, pendingDownload == nil else { return false }
         switch updater.flow.phase {
         case .hidden, .note: return true
         // A found update waiting on its ask reads on, unless it is the person's own check's card
@@ -136,17 +154,99 @@ final class TipUpdateCheck {
         }
     }
 
-    /// The feed answered: a build newer than the running one (and than a rollback's skip) is checked for once.
+    /// Download clicked on a waiting update: when Sparkle holds a delta-less full archive
+    /// (`availableIsDelta?() == false`), re-read the feed (bounded to ``downloadClickProbeDeadline``)
+    /// so post-publish deltas or a newer build replace the stale prompt on this single click.
+    func beforeDownload(updater: UpdaterService, download: @escaping @MainActor () -> Void) {
+        guard availableIsDelta?() == false, updater.disabledReason == nil,
+              let waiting = updater.availableBuild(), !waiting.isEmpty else {
+            return download()
+        }
+        guard pendingDownload == nil, !downloadAfterRefresh else { return }
+        pendingDownload = PendingDownload(waiting: waiting, download: download)
+        downloadTimer.schedule(after: Self.downloadClickProbeDeadline) { @MainActor [weak self, weak updater] in
+            guard let self, let updater, let pending = self.pendingDownload else { return }
+            self.pendingDownload = nil
+            guard case .available = updater.flow.phase else { return }
+            updater.log.append("download click: feed probe timed out; downloading \(pending.waiting)")
+            pending.download()
+        }
+        let probe = updater.probe()
+        Task { @MainActor [weak self, weak updater] in
+            let failure = await probe.value
+            guard let self, let updater, let pending = self.pendingDownload else { return }
+            self.pendingDownload = nil
+            self.downloadTimer.cancel()
+            guard case .available = updater.flow.phase else { return }
+            if failure == nil, case .updateAvailable(let item)? = updater.lastProbe?.outcome,
+               !updater.isKnownPulled(item.version) {
+                let isNewer = AppcastSelector.isOlder(pending.waiting, than: item.version)
+                let gainedDeltas = item.version == pending.waiting && item.listsDeltas
+                if isNewer || gainedDeltas {
+                    self.downloadAfterRefresh = true
+                    self.asked = item.version
+                    if !isNewer { self.refreshedDeltasFor = item.version }
+                    updater.log.append("download click: refreshing \(pending.waiting) for "
+                        + (isNewer ? "newer build \(item.version)" : "deltas"))
+                    updater.dismissAvailable()
+                    updater.send(.checkRequested)
+                    if let startCheck = self.startCheck { startCheck() } else { updater.controller?.checkForUpdates() }
+                    return
+                }
+            }
+            pending.download()
+        }
+    }
+
+    /// Follows Sparkle's phase after a Download click refreshed a delta-less prompt, carrying the
+    /// click over to the refreshed item without requiring a second click.
+    func followDownloadRefresh(_ phase: UpdateIndicatorPhase, previous: UpdateIndicatorPhase, updater: UpdaterService) {
+        if case .available = phase {} else if pendingDownload != nil {
+            pendingDownload = nil
+            downloadTimer.cancel()
+        }
+        guard downloadAfterRefresh else { return }
+        switch phase {
+        case .available:
+            downloadAfterRefresh = false
+            updater.send(.downloadRequested)
+        case .downloading:
+            downloadAfterRefresh = false
+            if updater.preferences.oneClickInstall { updater.send(.installRequested) }
+        case .note:
+            downloadAfterRefresh = false
+            updater.log.append("download click: the refreshed check failed")
+            updater.presentUpdateUI?()
+        case .ready, .installing:
+            downloadAfterRefresh = false
+        case .hidden where previous == .checking:
+            downloadAfterRefresh = false
+        case .checking, .hidden:
+            break
+        }
+    }
+
+    /// The feed answered: a build newer than the running one (and than a rollback's skip) is checked for once,
+    /// and a waiting full-archive prompt refreshes once when deltas appear for that same build.
     private func finish(failure: String?, updater: UpdaterService) {
         guard failure == nil, mayCheck(updater), case .updateAvailable(let item)? = updater.lastProbe?.outcome else { return }
         if let skip = updater.defaults.string(forKey: UpdaterService.skipsBuildsThroughKey),
            !AppcastSelector.isOlder(skip, than: item.version) { return }
-        if let asked, !AppcastSelector.isOlder(asked, than: item.version) { return }
         if case .available = updater.flow.phase {
-            // The waiting prompt offers this build or a newer one: nothing to replace.
-            guard let waiting = updater.availableBuild(), AppcastSelector.isOlder(waiting, than: item.version) else { return }
-            updater.log.append("fast check: build \(item.version) is newer than found build \(waiting): offering it instead")
+            guard let waiting = updater.availableBuild() else { return }
+            let isNewer = AppcastSelector.isOlder(waiting, than: item.version)
+            let gainedDeltas = waiting == item.version && item.listsDeltas
+                && availableIsDelta?() == false && refreshedDeltasFor != item.version
+            guard isNewer || gainedDeltas else { return }
+            if !isNewer {
+                refreshedDeltasFor = item.version
+                updater.log.append("fast check: deltas appeared for waiting build \(waiting): refreshing it")
+            } else {
+                updater.log.append("fast check: build \(item.version) is newer than found build \(waiting): offering it instead")
+            }
             updater.dismissAvailable()
+        } else if let asked, !AppcastSelector.isOlder(asked, than: item.version) {
+            return
         }
         asked = item.version
         updater.log.append("fast check: build \(item.version) is newer than build \(updater.identity.build): checking")

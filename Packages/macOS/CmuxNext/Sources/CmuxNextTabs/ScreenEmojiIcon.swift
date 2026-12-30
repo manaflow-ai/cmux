@@ -7,16 +7,21 @@ import CmuxNextDesign
 @MainActor
 public final class ScreenEmojiIcon {
     private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-    private var cache: [String: TabImage] = [:]
+    private struct CacheKey: Hashable {
+        let emoji: String
+        let scale: CGFloat
+    }
+
+    private var cache: [CacheKey: TabImage] = [:]
 
     public init() {}
 
     public func icon(_ emoji: String) -> TabIcon {
         let scale = WindowlessScale.current ?? 2
-        let key = "\(emoji)@\(scale)"
+        let key = CacheKey(emoji: emoji, scale: scale)
         if let image = cache[key] { return .image(image) }
         guard let image = Self.render(emoji, scale: scale) else { return .none }
-        if cache.count > 64 { cache.removeAll() }
+        if cache.count >= 64 { cache.removeAll(keepingCapacity: true) }
         cache[key] = image
         return .image(image)
     }

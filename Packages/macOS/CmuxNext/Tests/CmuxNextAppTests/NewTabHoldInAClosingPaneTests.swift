@@ -1,4 +1,5 @@
 #if DEBUG
+import CmuxNextDesignTestSupport
 import AppKit
 import CmuxNextActions
 @testable import CmuxNextAgentPane

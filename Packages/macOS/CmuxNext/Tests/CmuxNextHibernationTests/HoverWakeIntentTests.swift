@@ -116,4 +116,14 @@ import Testing
         #expect(HoverWakePanes(panes, zoomed: "gone").shownTabs() == ["t1", "t3"])
         #expect(HoverWakePanes(panes, zoomed: nil).shownTabs(limit: 1) == ["t1"])
     }
+
+    /// Hovering a screen tab resolves its panes' tabs through `screenTabs` and logs `screen-hover`.
+    @Test func screenTargetResolvesScreenTabsAndCause() {
+        let target = HoverWakeTarget.screen("s2", window: "w1")
+        let pages = target.pages({ _, _ in ["ws"] }, screenTabs: { screen, window in
+            screen == "s2" && window == "w1" ? ["b1", "b2"] : []
+        })
+        #expect(pages == ["b1", "b2"])
+        #expect(target.cause == "screen-hover")
+    }
 }

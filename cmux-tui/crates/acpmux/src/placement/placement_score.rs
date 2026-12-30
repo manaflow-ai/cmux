@@ -1,4 +1,5 @@
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 
 /// One host's verdict: its room in lanes, or why it is refused.
 #[derive(Clone, Debug)]
@@ -294,7 +295,7 @@ pub fn place_demoting(
         CapState::NoCount => 2,
         CapState::Full => 3,
     };
-    order.sort_by(|a, b| {
+    order.sort_by_erased(|a, b| {
         let room = |w: &Weighed| w.room.unwrap_or(-1.0);
         let best = |w: &Weighed| w.tier.as_ref().map_or(usize::MAX, |t| t.0);
         cap_rank(a)

@@ -42,7 +42,7 @@
     opacity: 0;
   }
 }
-.acpmux-stash-fold > * {
+.acpmux-stash-fold > :where(.acpmux-stash-button, button, span) {
   min-width: 0;
   overflow: hidden;
 }

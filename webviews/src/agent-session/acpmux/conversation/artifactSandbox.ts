@@ -6,19 +6,28 @@ export const SHARED_ARTIFACT_FRAME_URL = "cmux-page://cmux.agent/__artifact";
 /// Only the native agent pane origins and the Artifacts page (which shares the agent page's opaque
 /// artifact host) provide the offline script frame. Other shared pages and web pages retain
 /// source-only previews; the public gallery supplies its own fixture frame below.
+let cachedArtifactHref: string | undefined;
+let cachedArtifactEndpoint: string | undefined;
+
 export function artifactFrameURL(): string | undefined {
   if (typeof location === "undefined") return undefined;
+  const href = location.href;
+  if (href === cachedArtifactHref) return cachedArtifactEndpoint;
+  let endpoint: string | undefined;
   try {
-    const page = new URL(location.href);
-    if (page.username || page.password || page.port) return undefined;
-    const host = page.hostname.toLowerCase();
-    if (page.protocol === "cmux-agent:" && host === "pane") return ARTIFACT_FRAME_URL;
-    if (page.protocol === "cmux-page:" && (host === "cmux.agent" || host === "cmux.artifacts"))
-      return SHARED_ARTIFACT_FRAME_URL;
+    const page = new URL(href);
+    if (!page.username && !page.password && !page.port) {
+      const host = page.hostname.toLowerCase();
+      if (page.protocol === "cmux-agent:" && host === "pane") endpoint = ARTIFACT_FRAME_URL;
+      else if (page.protocol === "cmux-page:" && (host === "cmux.agent" || host === "cmux.artifacts"))
+        endpoint = SHARED_ARTIFACT_FRAME_URL;
+    }
   } catch {
     // A page with no usable URL has no native artifact endpoint.
   }
-  return undefined;
+  cachedArtifactHref = href;
+  cachedArtifactEndpoint = endpoint;
+  return endpoint;
 }
 export const artifactCanRender = () => artifactFrameURL() !== undefined;
 
@@ -43,7 +52,9 @@ export function artifactNeedsRun(code: string): boolean {
       template.innerHTML = code;
       for (const element of template.content.querySelectorAll("*")) {
         if (element.localName.toLowerCase() === "script") return true;
-        for (const attribute of Array.from(element.attributes)) {
+        const attrs = element.attributes;
+        for (let i = 0; i < attrs.length; i += 1) {
+          const attribute = attrs[i]!;
           if (attribute.name.toLowerCase().startsWith("on") || isJavaScriptURL(attribute.value)) return true;
         }
       }
@@ -53,28 +64,26 @@ export function artifactNeedsRun(code: string): boolean {
     }
   }
   const decoded = decodeEntities(code);
-  // oxlint-disable-next-line no-control-regex -- Match the browser's normalization of a URL scheme.
-  const normalized = decoded.replace(/[\u0000-\u0020\u007f-\u009f]/g, "");
-  return /<\s*script\b|(?:\s|\/)on[a-z][\w:-]*\s*=/i.test(decoded) || /javascript:/i.test(normalized);
+  const normalized = decoded.replace(CONTROL_CHARS_RE, "");
+  return SCRIPT_OR_HANDLER_RE.test(decoded) || JS_SCHEME_RE.test(normalized);
 }
 
+// oxlint-disable-next-line no-control-regex -- Match the browser's normalization of a URL scheme.
+const CONTROL_CHARS_RE = /[\u0000-\u0020\u007f-\u009f]/g;
+const SCRIPT_OR_HANDLER_RE = /<\s*script\b|(?:\s|\/)on[a-z][\w:-]*\s*=/i;
+const JS_SCHEME_RE = /javascript:/i;
+const NAMED_ENTITY_RE = /&(colon|tab|newline);?/gi;
+const NUMERIC_ENTITY_RE = /&#x([\da-f]+);?|&#(\d+);?/gi;
+const NAMED_ENTITIES: Record<string, string> = { colon: ":", tab: "\t", newline: "\n" };
+
 function isJavaScriptURL(value: string): boolean {
-  return (
-    value
-      // oxlint-disable-next-line no-control-regex -- URL parsing ignores these controls in a javascript scheme.
-      .replace(/[\u0000-\u0020\u007f-\u009f]/g, "")
-      .toLowerCase()
-      .startsWith("javascript:")
-  );
+  return value.replace(CONTROL_CHARS_RE, "").toLowerCase().startsWith("javascript:");
 }
 
 function decodeEntities(value: string): string {
   return value
-    .replace(
-      /&(colon|tab|newline);?/gi,
-      (_, name: string) => ({ colon: ":", tab: "\t", newline: "\n" })[name.toLowerCase()]!,
-    )
-    .replace(/&#x([\da-f]+);?|&#(\d+);?/gi, (_, hex: string | undefined, decimal: string | undefined) => {
+    .replace(NAMED_ENTITY_RE, (_, name: string) => NAMED_ENTITIES[name.toLowerCase()]!)
+    .replace(NUMERIC_ENTITY_RE, (_, hex: string | undefined, decimal: string | undefined) => {
       const codePoint = Number.parseInt(hex ?? decimal!, hex ? 16 : 10);
       return Number.isInteger(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff
         ? String.fromCodePoint(codePoint)

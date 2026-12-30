@@ -142,7 +142,9 @@ export function parseChoreography(value: unknown): Choreography | null {
   const formations = isRecord(value.formations) ? value.formations : {};
   if (!isRecord(value.phases)) return null;
   const phases = new Map<string, ChoreoPhase>();
-  for (const [name, raw] of Object.entries(value.phases)) {
+  for (const name in value.phases) {
+    if (!Object.hasOwn(value.phases, name)) continue;
+    const raw = value.phases[name];
     if (!isRecord(raw) || !finite(raw.duration) || raw.duration <= 0) return null;
     const ease = parseEase(raw.ease);
     if (ease === null) return null;
@@ -202,7 +204,9 @@ export function parseChoreography(value: unknown): Choreography | null {
   if (firstPhase === undefined) return null;
   const triggers = new Map<string, Program>();
   if (isRecord(value.triggers)) {
-    for (const [kind, raw] of Object.entries(value.triggers)) {
+    for (const kind in value.triggers) {
+      if (!Object.hasOwn(value.triggers, kind)) continue;
+      const raw = value.triggers[kind];
       const program = parseProgram(raw, phases);
       if (!program) return null;
       triggers.set(kind, program);

@@ -83,17 +83,32 @@ export function transcriptBlocks(rows: readonly AcpmuxRow[], fold: number): Tran
   let stretch: AcpmuxRow[] = [];
   const flush = () => {
     if (stretch.length === 0) return;
-    const items = stretch.flatMap((row) => row.items ?? []);
-    const tools = items.flatMap((item) => (item.kind === "tool" && item.tool ? [item.tool] : []));
-    if (fold > 0 && tools.length >= fold)
+    const items: AcpmuxActivity[] = [];
+    let calls = 0;
+    let failed = 0;
+    let running = false;
+    for (let i = 0; i < stretch.length; i += 1) {
+      const rowItems = stretch[i]!.items;
+      if (!rowItems) continue;
+      for (let j = 0; j < rowItems.length; j += 1) {
+        const item = rowItems[j]!;
+        items.push(item);
+        if (item.kind === "tool" && item.tool) {
+          calls += 1;
+          if (countsFailed(item.tool)) failed += 1;
+          if (!running && isRunning(item.tool)) running = true;
+        }
+      }
+    }
+    if (fold > 0 && calls >= fold)
       blocks.push({
         type: "run",
         id: stretch[0]!.id,
         rows: stretch,
         items,
-        calls: tools.length,
-        failed: tools.filter(countsFailed).length,
-        running: tools.some(isRunning),
+        calls,
+        failed,
+        running,
       });
     else for (const row of stretch) blocks.push({ type: "row", id: row.id, row });
     stretch = [];

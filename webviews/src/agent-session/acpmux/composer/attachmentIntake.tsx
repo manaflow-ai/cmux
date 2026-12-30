@@ -2,7 +2,7 @@
 // pictures in the new tab area but it works in the existing chats"): a chat's composer (Composer.tsx)
 // and the New Tab page's field (newtab/NewTabScreen.tsx) take a pasted or dropped image or file the
 // same way, show it as the same chip, and send it with the prompt.
-import React, { useCallback, useContext, useEffect, useId, useRef, useState } from "react";
+import React, { useLayoutEffect, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 
 import { ContextMenu } from "../../../ui/ContextMenu";
 import { Dialog } from "../../../ui/Dialog";
@@ -103,8 +103,12 @@ export function AttachmentStrip({
   const [announced, setAnnounced] = useState("");
   // The chips and the pane's language as they are now: the move below is made once.
   const live = useRef({ attachments, t });
-  live.current = { attachments, t };
-  const [move] = useState(() => (id: string, index: number) => {
+  const reorderTo = useRef(onReorder);
+  useLayoutEffect(() => {
+    live.current = { attachments, t };
+    reorderTo.current = onReorder;
+  });
+  const move = useCallback((id: string, index: number) => {
     const { attachments: chips, t: translate } = live.current;
     const chip = chips.find((attachment) => attachment.id === id);
     reorderTo.current?.(id, index);
@@ -116,18 +120,16 @@ export function AttachmentStrip({
           count: chips.length,
         }),
       );
-  });
-  const reorderTo = useRef(onReorder);
-  reorderTo.current = onReorder;
+  }, []);
   // A picture dragged out of the strip goes to the host, which drags its file to another app
   // (attachmentImageCopy.ts); any other chip stays the strip's to reorder.
-  const [dragOut] = useState(() => (id: string) => {
+  const dragOut = useCallback((id: string) => {
     const { attachments: chips, t: translate } = live.current;
     const chip = chips.find((attachment) => attachment.id === id);
     if (!chip || !copiesAsImage(chip)) return false;
     void dragAttachmentImage(chip, imageLabel(translate, { name: chip.name })).catch(() => {});
     return true;
-  });
+  }, []);
   const reorder = useStripReorder(
     attachments.map((attachment) => attachment.id),
     onReorder ? move : undefined,
@@ -849,6 +851,17 @@ export function BrokenImageChip({ remove }: { remove: React.ReactNode }) {
   );
 }
 
+function decodeBase64PdfUrl(data: string): string | undefined {
+  try {
+    const binary = atob(data);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+  } catch {
+    return undefined;
+  }
+}
+
 function PdfAttachmentChip({
   attachment,
   remove,
@@ -869,15 +882,10 @@ function PdfAttachmentChip({
       setPdfUrl(undefined);
       return;
     }
-    try {
-      const bytes = Uint8Array.from(atob(attachment.data), (char) => char.charCodeAt(0));
-      const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
-      setPdfUrl(url);
-      return () => URL.revokeObjectURL(url);
-    } catch {
-      setPdfUrl(undefined);
-      return;
-    }
+    const url = decodeBase64PdfUrl(attachment.data);
+    setPdfUrl(url);
+    if (!url) return;
+    return () => URL.revokeObjectURL(url);
   }, [attachment.data, pdfOpen]);
   const pageLabel = attachment.pageCount === undefined ? "PDF" : `${attachment.pageCount}p`;
   const deliveryLabel = codex ? `${pageLabel} · ${t(ATTACHMENT_LABELS.sentAsFileForCodex)}` : pageLabel;

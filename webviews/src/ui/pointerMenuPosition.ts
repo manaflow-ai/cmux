@@ -1,6 +1,9 @@
 import { useLayoutEffect, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { useUiDirection } from "./UiProvider";
 import { resolvePointerMenuPosition, scaleFor } from "./anchor";
+import { observeElementsResize } from "./sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
 export function pointerAnchor(x: number, y: number, width = 0) {
   return {
@@ -40,15 +43,17 @@ export function usePointerMenuPosition(
       setPlace(null);
       return;
     }
-    const view = popup.ownerDocument.defaultView ?? window;
+    const doc = popup.ownerDocument;
+    const view = doc.defaultView ?? window;
     let raf = 0;
+    let pending = false;
     let lastLeft = Number.NaN;
     let lastTop = Number.NaN;
     let lastSide: "top" | "bottom" | undefined;
     let lastAnchorX = Number.NaN;
     let lastAnchorY = Number.NaN;
     let lastAnchorW = Number.NaN;
-    const update = () => {
+    const readPlace = () => {
       const { left: x, top: y } = anchor.getBoundingClientRect();
       const size = popup.getBoundingClientRect();
       const direction = view.getComputedStyle(popup).direction === "rtl" ? "rtl" : uiDirection;
@@ -76,7 +81,7 @@ export function usePointerMenuPosition(
         anchorY === lastAnchorY &&
         size.width === lastAnchorW
       ) {
-        return;
+        return null;
       }
       lastLeft = nextLeft;
       lastTop = nextTop;
@@ -84,14 +89,26 @@ export function usePointerMenuPosition(
       lastAnchorX = left;
       lastAnchorY = anchorY;
       lastAnchorW = size.width;
-      setPlace({
+      return {
         left: nextLeft,
         top: nextTop,
         side: nextSide,
         anchor: pointerAnchor(left, anchorY, size.width),
-      });
+      };
+    };
+    const update = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      const next = readPlace();
+      if (next) setPlace(next);
     };
     const schedule = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       if (raf) return;
       if (typeof view.requestAnimationFrame !== "function") {
         update();
@@ -102,14 +119,41 @@ export function usePointerMenuPosition(
         update();
       });
     };
+    // Phase 1 reads rects cleanly; Phase 2 commits synchronously via flushSync before paint.
+    const onResize = (): (() => void) | undefined => {
+      if (raf && typeof view.cancelAnimationFrame === "function") {
+        view.cancelAnimationFrame(raf);
+        raf = 0;
+      }
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      const next = readPlace();
+      if (!next) return;
+      return () => {
+        flushSync(() => setPlace(next));
+      };
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (raf) {
+          if (typeof view.cancelAnimationFrame === "function") view.cancelAnimationFrame(raf);
+          raf = 0;
+          pending = true;
+        }
+      } else if (pending) {
+        pending = false;
+        schedule();
+      }
+    }, doc);
     update();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
-    observer?.observe(popup);
-    if (container) observer?.observe(container);
-    view.addEventListener("resize", schedule);
+    const stopResize = observeElementsResize([popup, container], onResize);
+    view.addEventListener("resize", schedule, { passive: true });
     return () => {
+      stopVisibility();
       if (raf && typeof view.cancelAnimationFrame === "function") view.cancelAnimationFrame(raf);
-      observer?.disconnect();
+      stopResize();
       view.removeEventListener("resize", schedule);
     };
   }, [container, popup, source, uiDirection]);

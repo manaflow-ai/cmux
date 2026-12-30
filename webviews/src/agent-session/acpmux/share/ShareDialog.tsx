@@ -92,6 +92,11 @@ export function ShareDialogBody({
           aria-label={t("share.addPeople")}
           autoComplete="off"
           spellCheck={false}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) {
+              event.preventDefault();
+            }
+          }}
           onChange={(event) => {
             setAccount(event.currentTarget.value);
             if (role === "drive") setRole("view");

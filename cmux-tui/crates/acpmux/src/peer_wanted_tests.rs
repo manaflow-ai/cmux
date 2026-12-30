@@ -372,3 +372,46 @@ fn a_ready_link_that_ends_is_wanted_unless_it_died_right_after_its_handshake() {
     assert!(!ended(Some(1_000), false), "a crash loop keeps its backoff");
     assert!(!ended(None, false), "a handshake that failed is no open chat");
 }
+
+/// When SSH logged in and proved no acpmux daemon is listening (`forward_refused`), a wanted peer
+/// grows its retry wait along `Backoff::wanted_cap(failures)` even during a young outage instead
+/// of hammering SSH every second for `WANTED_FAST_OUTAGE`. A normal network outage still retries
+/// within `WANTED_CAP`.
+#[tokio::test(start_paused = true)]
+async fn forward_refused_grows_wanted_backoff_during_young_outage() {
+    let peer = peer();
+    let now = crate::store::now_ms();
+    peer.with_link(|l| l.restarting(now.saturating_sub(10_000)));
+    peer.want();
+
+    // Network outage (forward_refused = false): young outage keeps 1s cap even at failures=5.
+    peer.set_forward_refused(false);
+    let start = Instant::now();
+    assert_eq!(peer.wait_backoff_after(Backoff::CAP, 5).await, BackoffWait::Done);
+    assert!(
+        start.elapsed() <= Backoff::WANTED_CAP + Duration::from_millis(50),
+        "network outage must stay within WANTED_CAP: {:?}",
+        start.elapsed()
+    );
+
+    // Forward refused (SSH ok, no daemon listening): failures=5 reaches wanted_cap(5)=4s (wait >= 2s).
+    peer.set_forward_refused(true);
+    peer.want();
+    let start = Instant::now();
+    assert_eq!(peer.wait_backoff_after(Backoff::CAP, 5).await, BackoffWait::Done);
+    assert!(
+        start.elapsed() >= Backoff::wanted_cap(5) / 2 - Duration::from_millis(50),
+        "forward_refused must back off past WANTED_CAP: {:?}",
+        start.elapsed()
+    );
+
+    // At failures=8 it reaches WANTED_SLOW_CAP (15s, wait >= 7.5s).
+    peer.want();
+    let start = Instant::now();
+    assert_eq!(peer.wait_backoff_after(Backoff::CAP, 8).await, BackoffWait::Done);
+    assert!(
+        start.elapsed() >= Backoff::WANTED_SLOW_CAP / 2 - Duration::from_millis(50),
+        "forward_refused must reach WANTED_SLOW_CAP: {:?}",
+        start.elapsed()
+    );
+}

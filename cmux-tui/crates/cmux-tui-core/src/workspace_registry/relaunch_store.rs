@@ -46,11 +46,11 @@ use serde_json::{Map, Value, json};
 use super::WorkspaceRegistry;
 use cmux_json::JsonSet as _;
 
-mod agent_launch;
 pub(crate) use agent_launch::{
     AGENT_JOB_ENV_KEYS, AgentLaunch, account_env_key, agent_launch_from_job, harness_program,
     job_is_non_interactive, kept_agent_args, kept_wrapper, resumable_harness,
 };
+use cmux_tui_stores::relaunch_agent_launch::agent_launch;
 
 mod hookless_agents;
 mod shown_title;
@@ -80,28 +80,12 @@ pub(crate) const ENV_KEYS: &[&str] = &[
     "CMUX_TAG",
 ];
 
-/// Words that mark a key as a secret, matched case-insensitively anywhere in
-/// the key. A matching key is never stored, even when it is allowlisted.
-const SECRET_WORDS: &[&str] =
-    &["TOKEN", "KEY", "SECRET", "PASSWORD", "AUTH", "COOKIE", "CREDENTIAL"];
-
-/// The largest argv (as JSON) a relaunch record stores; a longer one keeps
-/// only its program name.
-pub(crate) const ARGV_CAP: usize = 64 * 1024;
-
-/// Prefixes of well-known tokens (OpenAI and Anthropic `sk-`, GitHub,
-/// Slack `xox?-`). An argument or `name=value` value starting with one is
-/// never stored.
-pub(crate) const TOKEN_PREFIXES: &[&str] =
-    &["sk-", "ghp_", "gho_", "ghs_", "ghu_", "github_pat_", "xox"];
+pub(crate) use cmux_tui_stores::relaunch_agent_launch::{
+    absolute, basename, names_secret, stored_argv,
+};
 
 /// Shells whose argv may still be "the user's shell" with integration flags.
 const SHELLS: &[&str] = &["bash", "zsh", "fish", "nu", "elvish", "sh", "dash", "ksh", "tcsh"];
-
-pub(crate) fn names_secret(key: &str) -> bool {
-    let key = key.to_ascii_uppercase();
-    SECRET_WORDS.iter().any(|word| key.contains(word))
-}
 
 /// The history file of a terminal imported from classic cmux: its shell prints
 /// it above its first prompt, then removes it. While it is there it was not
@@ -173,95 +157,6 @@ impl RelaunchRecord {
         env.dedup_by(|later, earlier| later.0 == earlier.0);
         Self { cwd: cwd.and_then(absolute), kind, shell_path, program, argv, env }
     }
-}
-
-/// `argv` as a relaunch record keeps it, whole or not at all: None when any
-/// argument looks like it carries a credential ([`carries_secret`]) or
-/// holds a control character, for an empty argv, and for one over
-/// [`ARGV_CAP`]. Dropping single arguments would change what the offered
-/// command does (`find <path> -delete` offered as `find -delete`); without
-/// an argv the marker names the program instead.
-pub(crate) fn stored_argv(argv: &[String]) -> Option<Vec<String>> {
-    let (_, arguments) = argv.split_first()?;
-    if argv.iter().any(|argument| argument.chars().any(char::is_control))
-        || arguments.iter().any(|argument| carries_secret(argument))
-    {
-        return None;
-    }
-    let size = crate::json_bytes::serialized_bytes(argv).unwrap_or(usize::MAX);
-    (size <= ARGV_CAP).then(|| argv.to_vec())
-}
-
-/// Whether an argument may carry a credential: a flag whose name names a
-/// secret ([`names_secret`]: `--token`, `--password`, `--api-key`, ...; its
-/// value is the next argument), a `name=value` with such a name or a
-/// token-like value, a token-like argument ([`looks_like_credential`]), or
-/// text with a secret in it (a script for `sh -c`): a secret word next to
-/// whitespace, an `Authorization`-style `Bearer`/`Basic` value, or a URL
-/// with a password (`scheme://user:pass@host`).
-fn carries_secret(argument: &str) -> bool {
-    if argument.starts_with('-') && names_secret(argument.trim_start_matches('-')) {
-        return true;
-    }
-    if let Some((name, value)) = argument.split_once('=')
-        && (names_secret(name.trim_start_matches('-')) || looks_like_credential(value))
-    {
-        return true;
-    }
-    if looks_like_credential(argument) {
-        return true;
-    }
-    if argument.split_whitespace().nth(1).is_some()
-        && (names_secret(argument)
-            || argument.split_whitespace().any(|word| word == "Bearer" || word == "Basic"))
-    {
-        return true;
-    }
-    argument.split("://").skip(1).any(|rest| {
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-        authority.rsplit_once('@').is_some_and(|(user, _)| user.contains(':'))
-    })
-}
-
-/// Whether `value` looks like a token: a known token prefix
-/// ([`TOKEN_PREFIXES`]), or over 32 characters of token alphabet
-/// (`A-Za-z0-9+=_.-`) mixing upper case, lower case and digits with at
-/// least 4 bits of entropy per character. Paths (with `/`), URLs and hex
-/// digests (no upper case) are not tokens.
-fn looks_like_credential(value: &str) -> bool {
-    if TOKEN_PREFIXES.iter().any(|prefix| value.starts_with(prefix)) {
-        return true;
-    }
-    if value.len() <= 32
-        || !value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"+=_.-".contains(&byte))
-        || !value.bytes().any(|byte| byte.is_ascii_uppercase())
-        || !value.bytes().any(|byte| byte.is_ascii_lowercase())
-        || !value.bytes().any(|byte| byte.is_ascii_digit())
-    {
-        return false;
-    }
-    let mut counts = [0usize; 256];
-    value.bytes().for_each(|byte| counts[usize::from(byte)] += 1);
-    let length = value.len() as f64;
-    let entropy: f64 = counts
-        .iter()
-        .filter(|&&count| count > 0)
-        .map(|&count| {
-            let share = count as f64 / length;
-            -share * share.log2()
-        })
-        .sum();
-    entropy >= 4.0
-}
-
-fn basename(path: &str) -> String {
-    Path::new(path)
-        .file_name()
-        .map_or_else(|| path.to_string(), |name| name.to_string_lossy().into_owned())
-}
-
-fn absolute(path: &str) -> Option<String> {
-    Path::new(path).is_absolute().then(|| path.to_string())
 }
 
 /// Whether `argv` starts the user's interactive shell: a known shell with

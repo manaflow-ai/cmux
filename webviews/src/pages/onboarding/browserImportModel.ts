@@ -1,3 +1,4 @@
+import { intl } from "../../ui/intl";
 // Shared browser-import types, helpers, and icon-probing hook used by both ImmersiveOnboarding
 // (Stage 5) and the Command Palette standalone "Import from browser" window (ImportStep).
 import { useEffect, useState } from "react";
@@ -91,26 +92,30 @@ export const IMPORT_KIND_LABELS: Record<string, string> = {
 
 export function formatImmersiveCounts(counts?: BrowserImportCounts | null): string {
   if (!counts) return "";
+  const fmt = intl.NumberFormat();
   const parts: string[] = [];
-  if (counts.bookmarks > 0) parts.push(`${counts.bookmarks.toLocaleString()} bookmarks`);
-  if (counts.history > 0) parts.push(`${counts.history.toLocaleString()} history`);
-  if (counts.openTabs > 0) parts.push(`${counts.openTabs.toLocaleString()} tabs`);
-  if ((counts.extensions ?? 0) > 0) parts.push(`${(counts.extensions ?? 0).toLocaleString()} extensions`);
-  if (counts.cookies > 0) parts.push(`${counts.cookies.toLocaleString()} sign-ins`);
-  if (counts.passwords > 0) parts.push(`${counts.passwords.toLocaleString()} passwords`);
-  if (counts.searchEngines > 0) parts.push(`${counts.searchEngines.toLocaleString()} search engines`);
+  if (counts.bookmarks > 0) parts.push(`${fmt.format(counts.bookmarks)} bookmarks`);
+  if (counts.history > 0) parts.push(`${fmt.format(counts.history)} history`);
+  if (counts.openTabs > 0) parts.push(`${fmt.format(counts.openTabs)} tabs`);
+  if ((counts.extensions ?? 0) > 0) parts.push(`${fmt.format(counts.extensions ?? 0)} extensions`);
+  if (counts.cookies > 0) parts.push(`${fmt.format(counts.cookies)} sign-ins`);
+  if (counts.passwords > 0) parts.push(`${fmt.format(counts.passwords)} passwords`);
+  if (counts.searchEngines > 0) parts.push(`${fmt.format(counts.searchEngines)} search engines`);
   return parts.join(" · ");
 }
 
 /** Show one app icon per browser, in detection order, even with several profiles. */
 export function browserHeaderIcons(rows: readonly BrowserImportRow[], darkTemplateSrcs: ReadonlySet<string>) {
-  const icons = new Map<string, string>();
-  for (const { browserName, icon } of rows) {
-    if (!icon?.src || icon.template || darkTemplateSrcs.has(icon.src) || icons.has(browserName)) continue;
-    icons.set(browserName, icon.src);
-    if (icons.size === 4) break;
+  const seen = new Set<string>();
+  const out: Array<{ name: string; src: string }> = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const { browserName, icon } = rows[i]!;
+    if (!icon?.src || icon.template || darkTemplateSrcs.has(icon.src) || seen.has(browserName)) continue;
+    seen.add(browserName);
+    out.push({ name: browserName, src: icon.src });
+    if (out.length === 4) break;
   }
-  return Array.from(icons, ([name, src]) => ({ name, src }));
+  return out;
 }
 
 export interface FanSlot {
@@ -121,24 +126,28 @@ export interface FanSlot {
   z: number;
 }
 
+const FAN_SLOT_1: FanSlot = { x: 0, y: 0, rot: 0, scale: 1.08, z: 2 };
+const FAN_SLOTS_2: readonly FanSlot[] = [
+  { x: -17, y: 2, rot: -10, scale: 0.96, z: 1 },
+  { x: 17, y: -1, rot: 8, scale: 1.02, z: 2 },
+];
+const FAN_SLOTS_3: readonly FanSlot[] = [
+  { x: -29, y: 5, rot: -14, scale: 0.9, z: 1 },
+  { x: 0, y: -3, rot: 0, scale: 1.04, z: 3 },
+  { x: 29, y: 5, rot: 14, scale: 0.9, z: 2 },
+];
+const FAN_SLOTS_4: readonly FanSlot[] = [
+  { x: -43, y: 7, rot: -16, scale: 0.88, z: 1 },
+  { x: -15, y: -2, rot: -5.5, scale: 1.0, z: 3 },
+  { x: 15, y: -2, rot: 5.5, scale: 1.0, z: 4 },
+  { x: 43, y: 7, rot: 16, scale: 0.88, z: 2 },
+];
+
 export function fanSlot(index: number, count: number): FanSlot {
-  if (count <= 1) return { x: 0, y: 0, rot: 0, scale: 1.08, z: 2 };
-  if (count === 2) {
-    return index === 0 ? { x: -17, y: 2, rot: -10, scale: 0.96, z: 1 } : { x: 17, y: -1, rot: 8, scale: 1.02, z: 2 };
-  }
-  if (count === 3) {
-    return [
-      { x: -29, y: 5, rot: -14, scale: 0.9, z: 1 },
-      { x: 0, y: -3, rot: 0, scale: 1.04, z: 3 },
-      { x: 29, y: 5, rot: 14, scale: 0.9, z: 2 },
-    ][index]!;
-  }
-  return [
-    { x: -43, y: 7, rot: -16, scale: 0.88, z: 1 },
-    { x: -15, y: -2, rot: -5.5, scale: 1.0, z: 3 },
-    { x: 15, y: -2, rot: 5.5, scale: 1.0, z: 4 },
-    { x: 43, y: 7, rot: 16, scale: 0.88, z: 2 },
-  ][index]!;
+  if (count <= 1) return FAN_SLOT_1;
+  if (count === 2) return index === 0 ? FAN_SLOTS_2[0]! : FAN_SLOTS_2[1]!;
+  if (count === 3) return FAN_SLOTS_3[index]!;
+  return FAN_SLOTS_4[index]!;
 }
 
 export const MAX_DARK_TEMPLATE_CACHE_ENTRIES = 256;
@@ -191,16 +200,24 @@ export function useDarkTemplateIcons(rows: readonly BrowserImportRow[]): Set<str
     return init;
   });
 
-  const srcKey = rows
-    .map((r) => r.icon?.src ?? "")
-    .filter(Boolean)
-    .join("\0");
+  let srcKey = "";
+  for (let i = 0; i < rows.length; i += 1) {
+    const src = rows[i]!.icon?.src;
+    if (src) srcKey = srcKey ? `${srcKey}\0${src}` : src;
+  }
 
   useEffect(() => {
     if (typeof document === "undefined" || typeof Image === "undefined" || !srcKey) return;
     let cancelled = false;
-    const urls = Array.from(new Set(srcKey.split("\0").filter(Boolean)));
-    for (const url of urls) {
+    const pendingImages: HTMLImageElement[] = [];
+    const seen = new Set<string>();
+    let pos = 0;
+    while (pos < srcKey.length) {
+      const next = srcKey.indexOf("\0", pos);
+      const url = next < 0 ? srcKey.slice(pos) : srcKey.slice(pos, next);
+      pos = next < 0 ? srcKey.length : next + 1;
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
       const cached = readDarkTemplateCache(url);
       if (cached !== undefined) {
         if (cached) {
@@ -214,6 +231,7 @@ export function useDarkTemplateIcons(rows: readonly BrowserImportRow[]): Set<str
         continue;
       }
       const img = new Image();
+      pendingImages.push(img);
       img.onload = () => {
         if (cancelled) return;
         try {
@@ -253,6 +271,7 @@ export function useDarkTemplateIcons(rows: readonly BrowserImportRow[]): Set<str
     }
     return () => {
       cancelled = true;
+      for (let i = 0; i < pendingImages.length; i += 1) pendingImages[i]!.onload = null;
     };
   }, [srcKey]);
 

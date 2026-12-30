@@ -26,6 +26,8 @@ mod kitty_replay;
 mod mouse;
 mod render;
 mod render_cells;
+mod render_grid;
+mod render_layout;
 mod screen_text;
 mod snapshot;
 mod terminal;

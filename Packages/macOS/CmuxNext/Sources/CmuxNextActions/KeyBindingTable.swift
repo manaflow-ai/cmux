@@ -138,6 +138,66 @@ public nonisolated struct KeyBindingTable: Sendable {
         return resolution
     }
 
+    /// Fast zero-allocation winner lookup for `prefix + [next]` (stops at first winner or blocking entry).
+    func resolveWinner(after prefix: [Shortcut], reading next: Shortcut, in context: KeyContext,
+                       isRunnable: (ActionID) -> Bool) -> KeyBinding? {
+        let first = prefix.first ?? next
+        guard let offsets = byFirstKey[first] else { return nil }
+        if prefix.isEmpty {
+            for offset in offsets.reversed() {
+                let entry = entries[offset]
+                guard entry.keys.count == 1 else { continue }
+                if !entry.applies(in: context) { continue }
+                if !isRunnable(entry.command) {
+                    if entry.when != nil { return nil }
+                    continue
+                }
+                return entry
+            }
+            return nil
+        }
+        for offset in offsets.reversed() {
+            let entry = entries[offset]
+            guard Self.keys(entry.keys, matchesPrefix: prefix, then: next) else { continue }
+            if !entry.applies(in: context) { continue }
+            if !isRunnable(entry.command) {
+                if entry.when != nil { return nil }
+                continue
+            }
+            return entry
+        }
+        return nil
+    }
+
+    /// Fast zero-allocation continuation check for `prefix + [next]`.
+    func continues(after prefix: [Shortcut], reading next: Shortcut, in context: KeyContext,
+                   isRunnable: (ActionID) -> Bool) -> Bool {
+        let first = prefix.first ?? next
+        guard let offsets = byFirstKey[first] else { return false }
+        if prefix.isEmpty {
+            for offset in offsets {
+                let entry = entries[offset]
+                if entry.keys.count > 1 && entry.applies(in: context) && isRunnable(entry.command) { return true }
+            }
+            return false
+        }
+        for offset in offsets {
+            let entry = entries[offset]
+            if Self.keys(entry.keys, strictlyStartsWith: prefix, then: next)
+                && entry.applies(in: context) && isRunnable(entry.command) { return true }
+        }
+        return false
+    }
+
+    /// Whether any chord entry starts with `first` and has at least one more key.
+    func hasEntries(after first: Shortcut) -> Bool {
+        guard let offsets = byFirstKey[first] else { return false }
+        for offset in offsets {
+            if entries[offset].keys.count > 1 { return true }
+        }
+        return false
+    }
+
     /// Entries of one layer on the same keys and the same context (`when`)
     /// that run different actions: neither is meant to shadow the other.
     /// An entry with a context over one without is a scope, not a conflict.
@@ -147,28 +207,40 @@ public nonisolated struct KeyBindingTable: Sendable {
             var when: WhenClause?
             var source: KeyBinding.Source
         }
-        var slots: [Slot: [KeyBinding]] = [:]
-        var order: [Slot] = []
+        var slotIndex: [Slot: Int] = [:]
+        slotIndex.reserveCapacity(entries.count)
+        var groups: [[KeyBinding]] = []
+        groups.reserveCapacity(entries.count)
         for entry in entries {
             let slot = Slot(keys: entry.keys, when: entry.when, source: entry.source)
-            if slots[slot] == nil { order.append(slot) }
-            slots[slot, default: []].append(entry)
+            if let index = slotIndex[slot] {
+                groups[index].append(entry)
+            } else {
+                slotIndex[slot] = groups.count
+                groups.append([entry])
+            }
         }
-        return order.compactMap { slot in
-            let group = slots[slot] ?? []
-            return Set(group.map(\.command)).count > 1 ? group : nil
+        var result: [[KeyBinding]] = []
+        for group in groups where group.count > 1 {
+            let firstCommand = group[0].command
+            if group.dropFirst().contains(where: { $0.command != firstCommand }) {
+                result.append(group)
+            }
         }
+        return result
     }
 
     /// Whether `prefix` starts a longer entry that could run here: the next
     /// key may complete a chord.
     public func continues(_ prefix: [Shortcut], in context: KeyContext, isRunnable: (ActionID) -> Bool) -> Bool {
-        guard let first = prefix.first else { return false }
-        return (byFirstKey[first] ?? []).contains { offset in
+        guard let first = prefix.first, let offsets = byFirstKey[first] else { return false }
+        for offset in offsets {
             let entry = entries[offset]
-            return entry.keys.count > prefix.count && Array(entry.keys.prefix(prefix.count)) == prefix
-                && entry.applies(in: context) && isRunnable(entry.command)
+            if Self.keys(entry.keys, hasPrefix: prefix) && entry.applies(in: context) && isRunnable(entry.command) {
+                return true
+            }
         }
+        return false
     }
 
     /// One key that may follow an armed prefix (the which-key overlay).
@@ -188,30 +260,132 @@ public nonisolated struct KeyBindingTable: Sendable {
     /// `context` and whether more keys follow. A numbered family (entries
     /// with a digit argument) is listed once, by its `1`.
     public func nextKeys(after prefix: [Shortcut], in context: KeyContext, isRunnable: (ActionID) -> Bool) -> [NextKey] {
-        var grouped: [Shortcut: [KeyBinding]] = [:]
-        for entry in entries(after: prefix) where entry.keys.count <= Self.maxSequenceLength {
-            var key = entry.keys[prefix.count]
-            if entry.keys.count == prefix.count + 1, entry.argument != nil, ("1"..."9").contains(key.key) {
-                key = Shortcut("1", modifiers: key.modifiers)
-            }
-            grouped[key, default: []].append(entry)
+        guard let first = prefix.first, let offsets = byFirstKey[first] else { return [] }
+        let exactCount = prefix.count + 1
+        struct GroupInfo {
+            var firstExact: KeyBinding?
+            var hasContinuation = false
+            var firstActualOffset: Int = -1
+            var extraActualOffsets: [Int] = []
         }
-        return grouped.map { key, group in
-            let keys = prefix + [key]
-            let exact = group.filter { $0.keys.count == keys.count }
-            let winner = resolve(keys, in: context, isRunnable: isRunnable).winner
-            let continues = group.count > exact.count
-            let runnable = winner != nil || (continues && self.continues(keys, in: context, isRunnable: isRunnable))
-            return NextKey(key: key, binding: winner ?? exact.first, continues: continues, isRunnable: runnable)
-        }.sorted { ($0.key.key, $0.key.modifiers.rawValue) < ($1.key.key, $1.key.modifiers.rawValue) }
+        var grouped: [Shortcut: GroupInfo] = [:]
+        grouped.reserveCapacity(min(offsets.count, 48))
+        var collapsedDigits: [Shortcut: [Int]] = [:]
+        for offset in offsets {
+            let entry = entries[offset]
+            guard entry.keys.count <= Self.maxSequenceLength,
+                  Self.keys(entry.keys, hasPrefix: prefix) else { continue }
+            let actualKey = entry.keys[prefix.count]
+            var key = actualKey
+            var collapsed = false
+            if entry.keys.count == exactCount, entry.argument != nil, Self.isInDigitRange(key.key) {
+                if key.key != "1" {
+                    key = Shortcut("1", modifiers: key.modifiers)
+                    collapsed = true
+                    collapsedDigits[actualKey, default: []].append(offset)
+                }
+            }
+            if var info = grouped[key] {
+                if entry.keys.count == exactCount {
+                    if info.firstExact == nil { info.firstExact = entry }
+                } else {
+                    info.hasContinuation = true
+                }
+                if !collapsed {
+                    if info.firstActualOffset < 0 { info.firstActualOffset = offset } else { info.extraActualOffsets.append(offset) }
+                }
+                grouped[key] = info
+            } else {
+                grouped[key] = GroupInfo(
+                    firstExact: entry.keys.count == exactCount ? entry : nil,
+                    hasContinuation: entry.keys.count > exactCount,
+                    firstActualOffset: collapsed ? -1 : offset
+                )
+            }
+        }
+        var result: [NextKey] = []
+        result.reserveCapacity(grouped.count)
+        for (key, info) in grouped {
+            var winner: KeyBinding?
+            if collapsedDigits[key] != nil {
+                winner = resolveWinner(after: prefix, reading: key, in: context, isRunnable: isRunnable)
+            } else if info.extraActualOffsets.isEmpty {
+                if info.firstActualOffset >= 0 {
+                    let e = entries[info.firstActualOffset]
+                    if e.keys.count == exactCount && e.applies(in: context) && isRunnable(e.command) { winner = e }
+                }
+            } else {
+                var blocked = false
+                for offset in info.extraActualOffsets.reversed() {
+                    let e = entries[offset]
+                    guard e.keys.count == exactCount, e.applies(in: context) else { continue }
+                    if !isRunnable(e.command) { if e.when != nil { blocked = true; break }; continue }
+                    winner = e; break
+                }
+                if winner == nil && !blocked && info.firstActualOffset >= 0 {
+                    let e = entries[info.firstActualOffset]
+                    if e.keys.count == exactCount && e.applies(in: context) && isRunnable(e.command) { winner = e }
+                }
+            }
+            let continues = info.hasContinuation
+            var runnable = winner != nil
+            if !runnable && continues {
+                if info.firstActualOffset >= 0 {
+                    let e = entries[info.firstActualOffset]
+                    if e.keys.count > exactCount && e.applies(in: context) && isRunnable(e.command) { runnable = true }
+                }
+                if !runnable {
+                    for offset in info.extraActualOffsets {
+                        let e = entries[offset]
+                        if e.keys.count > exactCount && e.applies(in: context) && isRunnable(e.command) { runnable = true; break }
+                    }
+                }
+            }
+            result.append(NextKey(key: key, binding: winner ?? info.firstExact, continues: continues, isRunnable: runnable))
+        }
+        result.sort { ($0.key.key, $0.key.modifiers.rawValue) < ($1.key.key, $1.key.modifiers.rawValue) }
+        return result
     }
 
     /// Every entry under `prefix`, whatever its `when` clause (the which-key
     /// overlay lists what a prefix offers).
     public func entries(after prefix: [Shortcut]) -> [KeyBinding] {
-        guard let first = prefix.first else { return [] }
-        return (byFirstKey[first] ?? []).map { entries[$0] }.filter {
-            $0.keys.count > prefix.count && Array($0.keys.prefix(prefix.count)) == prefix
+        guard let first = prefix.first, let offsets = byFirstKey[first] else { return [] }
+        var result: [KeyBinding] = []
+        for offset in offsets {
+            let entry = entries[offset]
+            if Self.keys(entry.keys, hasPrefix: prefix) { result.append(entry) }
         }
+        return result
+    }
+
+    private static func isInDigitRange(_ key: String) -> Bool {
+        let utf8 = key.utf8
+        if utf8.count == 1, let byte = utf8.first { return byte >= 0x31 && byte <= 0x39 }
+        return key >= "1" && key <= "9"
+    }
+
+    private static func keys(_ entryKeys: [Shortcut], hasPrefix prefix: [Shortcut]) -> Bool {
+        guard entryKeys.count > prefix.count else { return false }
+        for index in prefix.indices {
+            if entryKeys[index] != prefix[index] { return false }
+        }
+        return true
+    }
+
+    private static func keys(_ entryKeys: [Shortcut], matchesPrefix prefix: [Shortcut], then next: Shortcut) -> Bool {
+        guard entryKeys.count == prefix.count + 1, entryKeys[prefix.count] == next else { return false }
+        for index in prefix.indices {
+            if entryKeys[index] != prefix[index] { return false }
+        }
+        return true
+    }
+
+    private static func keys(_ entryKeys: [Shortcut], strictlyStartsWith prefix: [Shortcut], then next: Shortcut) -> Bool {
+        guard entryKeys.count > prefix.count + 1, entryKeys[prefix.count] == next else { return false }
+        for index in prefix.indices {
+            if entryKeys[index] != prefix[index] { return false }
+        }
+        return true
     }
 }

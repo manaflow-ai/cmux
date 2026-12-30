@@ -585,7 +585,7 @@ impl ServerConnection {
         let next = tokio::select! {
             biased;
             _ = &mut close_requested => return Err(DaemonError::Closed),
-            result = tokio::time::timeout(remaining, reconnect) => {
+            result = crate::timeout(remaining, reconnect) => {
                 result.map_err(|_| DaemonError::Closed)??
             }
         };
@@ -622,7 +622,7 @@ impl ServerConnection {
             if let Some(window) = duplicate_window {
                 tokio::time::sleep(window).await;
             }
-            let _ = tokio::time::timeout(TERMINAL_CLOSE_TIMEOUT, previous.close()).await;
+            let _ = crate::timeout(TERMINAL_CLOSE_TIMEOUT, previous.close()).await;
         });
         Ok(())
     }
@@ -717,7 +717,7 @@ impl ServerConnection {
 
     async fn close_transport(&self) -> Result<(), DaemonError> {
         let session = self.session.read().await.clone();
-        tokio::time::timeout(TERMINAL_CLOSE_TIMEOUT, session.close()).await.map_err(|_| {
+        crate::timeout(TERMINAL_CLOSE_TIMEOUT, session.close()).await.map_err(|_| {
             DaemonError::Protocol("timed out closing remote session transport".into())
         })??;
         Ok(())
@@ -949,7 +949,7 @@ impl RemoteDaemon {
             refuse_handshake(raw, &refusal, &refusal.reason, false).await;
             return Err(DaemonError::HandshakeBusy);
         };
-        let verified = tokio::time::timeout(
+        let verified = crate::timeout(
             PREAUTH_HANDSHAKE_TIMEOUT,
             verify_secure_link(raw, &self.auth.identity(), &*self.auth, evidence),
         )
@@ -967,12 +967,11 @@ impl RemoteDaemon {
                 drop(approval);
                 accepted
             }
-            AuthKind::Carrier | AuthKind::Enrolled | AuthKind::Grant => tokio::time::timeout(
-                AUTHORIZATION_TIMEOUT,
-                authorize_secure_link(verified, &*self.auth),
-            )
-            .await
-            .map_err(|_| DaemonError::HandshakeTimeout)??,
+            AuthKind::Carrier | AuthKind::Enrolled | AuthKind::Grant => {
+                crate::timeout(AUTHORIZATION_TIMEOUT, authorize_secure_link(verified, &*self.auth))
+                    .await
+                    .map_err(|_| DaemonError::HandshakeTimeout)??
+            }
         };
         self.register(accepted).await
     }
@@ -1470,7 +1469,7 @@ async fn close_pending_links(pending: Option<PendingLinks>) {
     if let Some(mut pending) = pending {
         drop(pending.expiry_task.take());
         for route in pending.routes {
-            let _ = tokio::time::timeout(TERMINAL_CLOSE_TIMEOUT, route.link.close()).await;
+            let _ = crate::timeout(TERMINAL_CLOSE_TIMEOUT, route.link.close()).await;
         }
     }
 }

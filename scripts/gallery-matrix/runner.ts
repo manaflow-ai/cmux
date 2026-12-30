@@ -252,6 +252,93 @@ export async function captureClip(page: Page): Promise<{ x: number; y: number; w
   const bottom = Math.min(measured.viewportHeight, measured.bottom + DEFAULT_CAPTURE_CONTEXT);
   return right > left && bottom > top ? { x: left, y: top, width: right - left, height: bottom - top } : undefined;
 }
+/** Pauses every running infinite animation at a deterministic loop phase (0% of its loop,
+ *  cancelling out any wall-clock negative delay written under `data-cmux-loop-phase`) so
+ *  repeated captures of states with spinners, shimmers, or breathing indicators produce
+ *  identical pixels. Finite animations and already-paused animations (such as
+ *  `freeze=<step>:<ms>` frame strips) are left untouched. */
+export async function freezeInfiniteAnimations(page: Page, restore = false): Promise<boolean> {
+  const froze = await page.evaluate(async (saveForRestore: boolean) => {
+    if (typeof document === "undefined") return false;
+    const docs: Document[] = [];
+    const visit = (doc: Document) => {
+      docs.push(doc);
+      if (typeof doc.querySelectorAll !== "function") return;
+      for (const frame of doc.querySelectorAll("iframe")) {
+        try {
+          const child = (frame as HTMLIFrameElement).contentDocument;
+          if (child) visit(child);
+        } catch {
+          // Cross-origin iframes cannot be inspected from the parent document.
+        }
+      }
+    };
+    visit(document);
+    const saved: { animation: Animation; currentTime: CSSNumberish | null }[] = [];
+    const frozenDocs: Document[] = [];
+    for (const doc of docs) {
+      if (typeof doc.getAnimations !== "function") continue;
+      let docFroze = false;
+      for (const animation of doc.getAnimations()) {
+        if (animation.playState !== "running") continue;
+        const timing = animation.effect?.getTiming();
+        if (!timing || timing.iterations !== Infinity) continue;
+        if (saveForRestore) saved.push({ animation, currentTime: animation.currentTime });
+        const target = (animation.effect as { target?: Element | null } | null)?.target;
+        const phased = Boolean(target?.closest?.("[data-cmux-loop-phase]"));
+        const delay = phased && typeof timing.delay === "number" ? timing.delay : 0;
+        const duration = typeof timing.duration === "number" && timing.duration > 0 ? timing.duration : 0;
+        let time = 0;
+        if (phased && delay < 0 && duration > 0) {
+          const cycle = timing.direction === "alternate" || timing.direction === "alternate-reverse" ? duration * 2 : duration;
+          time = delay + Math.ceil(-delay / cycle) * cycle;
+        }
+        animation.pause();
+        animation.currentTime = time;
+        docFroze = true;
+      }
+      if (docFroze) frozenDocs.push(doc);
+    }
+    if (saveForRestore) {
+      (window as unknown as { __cmuxGalleryFrozenAnimations?: typeof saved }).__cmuxGalleryFrozenAnimations = saved;
+    }
+    if (frozenDocs.length > 0) {
+      await Promise.all(
+        frozenDocs.map((doc) => {
+          const raf = doc.defaultView?.requestAnimationFrame;
+          if (typeof raf !== "function") return Promise.resolve();
+          return new Promise<void>((resolve) => raf(() => raf(() => resolve())));
+        }),
+      );
+    }
+    return frozenDocs.length > 0;
+  }, restore);
+  return Boolean(froze);
+}
+
+async function restoreFrozenAnimations(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const store = window as unknown as { __cmuxGalleryFrozenAnimations?: { animation: Animation; currentTime: CSSNumberish | null }[] };
+    const saved = store.__cmuxGalleryFrozenAnimations;
+    delete store.__cmuxGalleryFrozenAnimations;
+    if (!saved?.length) return;
+    for (const { animation, currentTime } of saved) {
+      animation.currentTime = currentTime;
+      animation.play();
+    }
+  });
+}
+
+async function withFrozenInfiniteAnimations<T>(page: Page, enabled: boolean, run: () => Promise<T>): Promise<T> {
+  if (!enabled) return run();
+  const froze = await freezeInfiniteAnimations(page, true);
+  try {
+    return await run();
+  } finally {
+    if (froze) await restoreFrozenAnimations(page);
+  }
+}
+
 /** A CDP session on the page, or undefined when the context has none or refuses one; never throws. */
 async function openCpuSession(context: unknown, page: unknown): Promise<CDPSession | undefined> {
   const open = (context as { newCDPSession?: (page: unknown) => Promise<CDPSession> }).newCDPSession;
@@ -263,6 +350,7 @@ async function openCpuSession(context: unknown, page: unknown): Promise<CDPSessi
 
 async function renderCase(baseUrl: string, item: MatrixCase, engine: Engine, outputDir: string, baselineDir: string | undefined, threshold: number, browser: Browser): Promise<Record<string, unknown>> {
   const params = item.params ?? {};
+  const freezeLoops = params.freeze === undefined || params.freeze === "" || params.freeze === false;
   const width = Number(params.width ?? DEFAULT_WIDTH);
   const height = Number(params.height ?? DEFAULT_HEIGHT);
   const flag = (value: Scalar | undefined) => value === true || value === 1 || value === "1" || value === "true";
@@ -317,8 +405,10 @@ async function renderCase(baseUrl: string, item: MatrixCase, engine: Engine, out
         await captured(async () => {
           const index = beforeSteps.length;
           const screenshot = `${safeFilePart(item.id)}-${engine}--step-${String(index + 1).padStart(2, "0")}-before.png`;
-          const clip = await captureClip(page);
-          await page.screenshot({ path: join(outputDir, screenshot), ...(clip ? { clip } : { fullPage: true }) });
+          await withFrozenInfiniteAnimations(page, freezeLoops, async () => {
+            const clip = await captureClip(page);
+            await page.screenshot({ path: join(outputDir, screenshot), ...(clip ? { clip } : { fullPage: true }) });
+          });
           beforeSteps.push({ index, screenshot, axDigest: await axDigest() });
         });
         beforeEvidenceMs += Date.now() - started;
@@ -344,8 +434,10 @@ async function renderCase(baseUrl: string, item: MatrixCase, engine: Engine, out
       const started = Date.now();
       await captured(async () => {
         const name = `${safeFilePart(item.id)}-${engine}--step-${String(step.index + 1).padStart(2, "0")}.png`;
-        const clip = await captureClip(page);
-        await page.screenshot({ path: join(outputDir, name), ...(clip ? { clip } : { fullPage: true }) });
+        await withFrozenInfiniteAnimations(page, freezeLoops, async () => {
+          const clip = await captureClip(page);
+          await page.screenshot({ path: join(outputDir, name), ...(clip ? { clip } : { fullPage: true }) });
+        });
         stills.push({ index: step.index, step: String(step.step).slice(0, 200), screenshot: name });
         if (workflow) afterSteps.push({ index: step.index, screenshot: name, axDigest: await axDigest() });
       });
@@ -406,6 +498,7 @@ async function renderCase(baseUrl: string, item: MatrixCase, engine: Engine, out
     await page.evaluate((p) => { document.documentElement.dataset.galleryParams = JSON.stringify(p); }, params);
     const geometrySelections: GeometrySelection[] | undefined = process.env.CMUX_GEOMETRY_SELECTORS
       ? parseSelectorMap(JSON.parse(readFileSync(process.env.CMUX_GEOMETRY_SELECTORS, "utf8")), process.env.CMUX_GEOMETRY_SELECTORS)[item.id] : undefined;
+    if (freezeLoops) await freezeInfiniteAnimations(page);
     if (geometrySelections) await prepareGeometryCapture(page, typeof params.auditScroll === "string" ? params.auditScroll : undefined);
     const clip = await captureClip(page);
     await page.screenshot({ path: join(outputDir, `${safeFilePart(item.id)}-${engine}.png`), ...(clip ? { clip } : { fullPage: true }) });

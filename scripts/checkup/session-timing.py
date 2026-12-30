@@ -29,16 +29,24 @@ Test: python3 -I scripts/checkup/tests/session-timing.test.py
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import math
+import re
 import subprocess
 import sys
 from typing import Any
 
 LIMIT = 100  # InspectorTiming reads the latest 100 turns (direct.ts inspectorHistory).
+_UUID_RE = re.compile(r"\A[0-9a-fA-F]+(?:-[0-9a-fA-F]+){4}\Z")
 
 
 def is_ms(value: Any) -> bool:
+    t = type(value)
+    if t is int:
+        return True
+    if t is float:
+        return math.isfinite(value)
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
@@ -52,11 +60,15 @@ def percentile(values: list[float], q: float) -> float | None:
 
 
 def spread(values: list[float]) -> dict[str, Any]:
+    n = len(values)
+    if not n:
+        return {"n": 0, "p50": None, "p95": None, "max": None}
+    ordered = sorted(values)
     return {
-        "n": len(values),
-        "p50": percentile(values, 0.50),
-        "p95": percentile(values, 0.95),
-        "max": max(values) if values else None,
+        "n": n,
+        "p50": ordered[max(1, math.ceil(0.50 * n)) - 1],
+        "p95": ordered[max(1, math.ceil(0.95 * n)) - 1],
+        "max": ordered[-1],
     }
 
 
@@ -90,11 +102,16 @@ def check_history(
     idle_ms = 0.0
     previous_end: float | None = None
     open_turns = 0
+    start = None
     turns = history["turns"]
     for turn in turns:
         if not isinstance(turn, dict):
             find("bad_turn", f"turn is {type(turn).__name__}, not an object")
             continue
+        if start is None:
+            ag_start = turn.get("agentStart")
+            if ag_start:
+                start = ag_start
         seq = turn.get("seq")
         if seq in seen:
             find("repeated_seq", f"seq {seq} appears twice", seq)
@@ -103,32 +120,53 @@ def check_history(
         if not is_ms(started):
             find("bad_stamp", "startedAt is missing or not a number", seq)
             continue
+        ended_valid = False
         if ended is None:
             open_turns += 1
         elif not is_ms(ended):
             find("bad_stamp", "endedAt is not a number", seq)
             ended = None
-        elif ended < started:
-            find("ended_before_start", f"endedAt {ended} is before startedAt {started}", seq)
+        else:
+            ended_valid = True
+            if ended < started:
+                find("ended_before_start", f"endedAt {ended} is before startedAt {started}", seq)
         if previous_end is not None and started > previous_end:
             idle_ms += started - previous_end
-        if is_ms(ended):
-            previous_end = max(previous_end or ended, ended)
+        if ended_valid:
+            previous_end = ended if previous_end is None or ended > previous_end else previous_end
 
-        values: dict[str, float | None] = {}
-        for key in ("toAgentMs", "firstModelMs", "wallMs"):
-            value = turn.get(key)
-            if value is None:
-                values[key] = None
-                if key != "wallMs" or ended is not None:
-                    unknown[key] += 1
-            elif not is_ms(value) or value < 0:
-                find("bad_duration", f"{key} is {value!r}", seq)
-                values[key] = None
-            else:
-                values[key] = float(value)
-        send, first, wall = values["toAgentMs"], values["firstModelMs"], values["wallMs"]
-        if wall is not None and is_ms(ended) and ended >= started and wall != ended - started:
+        raw_send = turn.get("toAgentMs")
+        if raw_send is None:
+            send = None
+            unknown["toAgentMs"] += 1
+        elif not is_ms(raw_send) or raw_send < 0:
+            find("bad_duration", f"toAgentMs is {raw_send!r}", seq)
+            send = None
+        else:
+            send = float(raw_send)
+
+        raw_first = turn.get("firstModelMs")
+        if raw_first is None:
+            first = None
+            unknown["firstModelMs"] += 1
+        elif not is_ms(raw_first) or raw_first < 0:
+            find("bad_duration", f"firstModelMs is {raw_first!r}", seq)
+            first = None
+        else:
+            first = float(raw_first)
+
+        raw_wall = turn.get("wallMs")
+        if raw_wall is None:
+            wall = None
+            if ended is not None:
+                unknown["wallMs"] += 1
+        elif not is_ms(raw_wall) or raw_wall < 0:
+            find("bad_duration", f"wallMs is {raw_wall!r}", seq)
+            wall = None
+        else:
+            wall = float(raw_wall)
+
+        if wall is not None and ended_valid and ended >= started and wall != ended - started:
             find("wall_mismatch", f"wallMs {wall:g} is not endedAt - startedAt = {ended - started:g}", seq)
         if wall is not None and (send or 0) + (first or 0) > wall:
             find(
@@ -146,8 +184,6 @@ def check_history(
                 find("slow_first_output", f"first output {first:g} ms is over the {first_output_budget_ms:g} ms budget", seq)
         if wall is not None:
             walls.append(wall)
-
-    start = next((t.get("agentStart") for t in turns if isinstance(t, dict) and t.get("agentStart")), None)
     return {
         "session": session or asked,
         "readable": True,
@@ -164,8 +200,7 @@ def check_history(
 
 
 def looks_like_id(text: str) -> bool:
-    parts = text.split("-")
-    return len(parts) == 5 and all(p and all(c in "0123456789abcdef" for c in p.lower()) for p in parts)
+    return bool(_UUID_RE.match(text))
 
 
 def read_history(session: str, limit: int, timeout: float) -> tuple[Any, str | None]:
@@ -287,10 +322,19 @@ def main(argv: list[str]) -> int:
         listed, error = local_sessions(args.timeout)
         if error:
             reports.append({"session": "--all", "readable": False, "error": error, "findings": []})
-        sessions += [s for s in listed if s not in sessions]
+        known_sessions = set(sessions)
+        for s in listed:
+            if s not in known_sessions:
+                known_sessions.add(s)
+                sessions.append(s)
+    if len(sessions) > 1:
+        workers = min(8, len(sessions))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            fetched = list(pool.map(lambda s: read_history(s, args.limit, args.timeout), sessions))
+    else:
+        fetched = [read_history(s, args.limit, args.timeout) for s in sessions]
     checked: set[str] = set()
-    for session in sessions:
-        history, error = read_history(session, args.limit, args.timeout)
+    for session, (history, error) in zip(sessions, fetched):
         if error:
             reports.append({"session": session, "readable": False, "error": error, "findings": []})
             continue

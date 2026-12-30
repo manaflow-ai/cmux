@@ -300,4 +300,10 @@ final class MenuLookWebKitTarget: NSObject {
         count += 1
         self.sender = sender
     }
+
+    @Test func quotePrefixesEveryLineIncludingEmptyLines() {
+        #expect(AgentPaneContextMenu.quote("hello") == "> hello\n\n")
+        #expect(AgentPaneContextMenu.quote("a\n\nb") == "> a\n> \n> b\n\n")
+        #expect(AgentPaneContextMenu.quote("") == "> \n\n")
+    }
 }

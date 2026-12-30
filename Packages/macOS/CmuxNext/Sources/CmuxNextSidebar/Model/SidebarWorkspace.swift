@@ -311,7 +311,13 @@ nonisolated extension SidebarWorkspace {
     /// The folder and branch, for the hover card and the filter (not a row
     /// element: the row shows each through its own setting).
     public var folderLine: String? {
-        let parts = [directory, branch].compactMap { $0?.isEmpty == false ? $0 : nil }
-        return parts.isEmpty ? nil : parts.joined(separator: WorkspaceRowContent.separator)
+        let dir = directory?.isEmpty == false ? directory : nil
+        let br = branch?.isEmpty == false ? branch : nil
+        switch (dir, br) {
+        case let (d?, b?): return d + WorkspaceRowContent.separator + b
+        case let (d?, nil): return d
+        case let (nil, b?): return b
+        case (nil, nil): return nil
+        }
     }
 }

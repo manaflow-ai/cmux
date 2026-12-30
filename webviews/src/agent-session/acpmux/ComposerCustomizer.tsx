@@ -1,4 +1,5 @@
 import { useExperimentSwitch } from "../../experiments/switches";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { pointOnVisualViewport } from "../../ui/visualViewportBox";
 import { useT } from "./i18n";
 import { postNative } from "./native";
@@ -17,6 +18,7 @@ export function ComposerCustomizer() {
   const t = useT();
   if (!on) return null;
   const open = (event: React.MouseEvent<HTMLButtonElement>) => {
+    if (isPageHidden(event.currentTarget.ownerDocument)) return;
     const box = event.currentTarget.getBoundingClientRect();
     const point = pointOnVisualViewport({ x: box.left + box.width / 2, y: box.bottom }, window);
     // `customizations.menu` pops the app's Customizations menu (CustomizationsMenu.swift, the menu

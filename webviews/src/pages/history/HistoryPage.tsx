@@ -18,6 +18,7 @@ import {
 } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { useStableHandlers } from "../../agent-session/acpmux/stableHandlers";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { PageMenu, type PageMenuItem } from "../shared/PageMenu";
 import type { Strings } from "../shared/i18n";
 import { Button } from "../../ui/Button";
@@ -49,6 +50,7 @@ import {
 import type { HistoryStore } from "./store";
 import { HISTORY_ACTORS, HISTORY_RANGES, type HistoryEntry } from "./types";
 import { focusRoute } from "../../ui/focusRoute";
+import { insertSortedUnique } from "../../ui/virtualRange";
 import { type LinkClick, linkClick } from "../shared/linkClick";
 
 type OpenMenu = { session: number; x: number; y: number; items: PageMenuItem[]; returnFocus: HTMLElement | null };
@@ -70,7 +72,8 @@ const focusOnMount = (node: HTMLInputElement | null) => node?.focus();
 
 /** A plain key: no Cmd, Ctrl or Option (those belong to the app's key dispatcher). */
 function plain(event: KeyboardEvent): boolean {
-  return !event.metaKey && !event.ctrlKey && !event.altKey;
+  if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return false;
+  return !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
 }
 
 export function HistoryPage({
@@ -92,6 +95,7 @@ export function HistoryPage({
   // Even when two native menus open before the first reply, each owns its own actions.
   const menuSession = useRef(0);
   const { t, language } = strings;
+  const nowMs = now();
   // A lost history owner keeps the rows it had and says so only once it lasts (a launch, a daemon
   // restart: the store re-reads once the link is back), as a corner mark that takes no room.
   const down = snap.connection === "disconnected";
@@ -128,11 +132,8 @@ export function HistoryPage({
     // The selected and the focused rows stay mounted: Up/Down move from one, keys arrive at the other.
     rangeExtractor: (range: Range) => {
       const indexes = defaultRangeExtractor(range);
-      for (const kept of [selectedItem, focusedItem])
-        if (kept >= 0 && !indexes.includes(kept)) {
-          indexes.push(kept);
-          indexes.sort((a, b) => a - b);
-        }
+      insertSortedUnique(indexes, selectedItem);
+      insertSortedUnique(indexes, focusedItem);
       return indexes;
     },
   });
@@ -247,6 +248,7 @@ export function HistoryPage({
   });
 
   const headerMenu = (event: MouseEvent<HTMLButtonElement>, items: PageMenuItem[]) => {
+    if (isPageHidden(event.currentTarget.ownerDocument)) return;
     const rect = event.currentTarget.getBoundingClientRect();
     setMenu({
       session: ++menuSession.current,
@@ -398,7 +400,7 @@ export function HistoryPage({
                   key={`group:${item.group.id}`}
                   index={index}
                   top={start}
-                  title={groupTitle(item.group, snap.grouping, t, language, now())}
+                  title={groupTitle(item.group, snap.grouping, t, language, nowMs)}
                   measure={measure}
                 />
               ) : (
@@ -512,7 +514,7 @@ const HistoryRow = memo(function HistoryRow({
       }}
       onDoubleClick={() => onOpen(entry)}
       onKeyDown={(event) => {
-        if (event.key !== "Enter" || event.metaKey || event.ctrlKey || event.altKey) return;
+        if (event.key !== "Enter" || !plain(event)) return;
         event.preventDefault();
         event.stopPropagation();
         onOpen(entry);

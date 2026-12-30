@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{AgentTools, SKILL_FILES};
+use super::{AgentTools, skill_files};
 use crate::agent_guidance::UserSkill;
 
 /// Skills about one MCP server's tools, and that server: a session without the server is not
@@ -23,8 +23,8 @@ impl AgentTools {
     /// each with its folder in the plugin. Empty without a plugin folder.
     pub fn skill_index(&self) -> Vec<UserSkill> {
         let Some(plugin) = &self.plugin_dir else { return Vec::new() };
-        SKILL_FILES
-            .iter()
+        skill_files::inflate_kept(|p| p.ends_with("/SKILL.md"))
+            .into_iter()
             .filter_map(|(path, text)| {
                 let name = path.strip_suffix("/SKILL.md")?;
                 let needs = SKILL_SERVERS.iter().find(|(skill, _)| *skill == name);
@@ -32,7 +32,7 @@ impl AgentTools {
                 {
                     return None;
                 }
-                let (_, description) = crate::agent_guidance::frontmatter(&text.inflate())?;
+                let (_, description) = crate::agent_guidance::frontmatter(&text)?;
                 let dir = plugin.join("skills").join(name);
                 dir.join("SKILL.md").is_file().then(|| UserSkill {
                     name: name.to_owned(),

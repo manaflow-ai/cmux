@@ -29,6 +29,7 @@ final class WorkspaceRowView: SidebarRowView {
     weak var agentSignatures: SidebarAgentSignatures?
     /// A harness mark with no registered icon or brand takes its workspace's stable color (WorkspaceRowView+Rendering).
     private(set) var agentMarkFallbackColor: GroupColor?
+    var agentIconSymbolCache = AgentIconSymbolCache()
     /// The last configuration, so a Debug Settings switch of `sidebar.agentMark` redraws the row.
     internal(set) var lastConfiguration: (SidebarWorkspace, SidebarRow, SidebarRowBadgeStyle?)?
     /// What the row's accessibility label says, as of the last configure; the words are built when asked.
@@ -87,8 +88,7 @@ final class WorkspaceRowView: SidebarRowView {
     /// `experiments.agentBadges` (WorkspaceRowView+AgentPill): the setting this row drew with, the pill it shows (nil:
     /// none) and for which workspace (a pill cross-fades only when the same workspace's state changes). The views are
     /// made the first time the experiment is on; off, the row has neither.
-    var agentBadges = AgentBadgesExperiment.off
-    var agentPill: SidebarAgentPill?
+    var agentBadges = AgentBadgesExperiment.off, agentPill: SidebarAgentPill?, timeWidthCache = SidebarLabelWidthCache()
     var shownAgentPill: (workspace: WorkspaceID, pill: SidebarAgentPill?)?
     var agentPillView: SidebarAgentPillView?, agentBeamView: SidebarAgentBeamView?
     /// The agents acting in the workspace (`sidebar.presenceDots`, cx-gg84).
@@ -233,7 +233,7 @@ final class WorkspaceRowView: SidebarRowView {
         prBadge.isHidden = true
         prBadge.lineBreakMode = .byTruncatingTail
         tabCount.alignment = .right
-        tabCount.font = .monospacedDigitSystemFont(ofSize: SidebarStyle.subtitleFont.pointSize, weight: .regular)
+        tabCount.font = Typography.system(.monospacedDigit, size: SidebarStyle.subtitleFont.pointSize, weight: .regular)
         progressTrack.addSublayer(progressFill)
         progressTrack.isHidden = true
         layer?.addSublayer(progressTrack)
@@ -409,10 +409,9 @@ final class WorkspaceRowView: SidebarRowView {
                            glyph: activityHidden ? nil : ws.activityGlyph)
         activityState = shown.activity
         agentMarkVariant = content.agentMark
-        let markImage = Self.agentMarkImage(ws, variant: agentMarkVariant, placeholder: isShowingPlaceholder)
-        agentMarkFallbackColor = isShowingPlaceholder ? nil : Self.agentMarkFallbackColor(ws, variant: agentMarkVariant)
-        agentMark.image = markImage
-        agentMark.isHidden = markImage == nil || (pill != nil && agentMarkVariant == .replacesStatus)
+        let resolvedMark = agentIconSymbolCache.resolveAgentMark(ws, variant: agentMarkVariant, placeholder: isShowingPlaceholder)
+        (agentMark.image, agentMarkFallbackColor) = (resolvedMark.image, resolvedMark.fallbackColor)
+        agentMark.isHidden = resolvedMark.image == nil || (pill != nil && agentMarkVariant == .replacesStatus)
         configureSignature(isShowingPlaceholder ? nil : ws.agentSessionID.flatMap { id in signatureGlyph.map { (id: id, glyph: $0) } })
         badge.configure(badgesLead ? .none : ws.unread)
         // An agent driving the screen or a browser has its own mark, dots or not; the dots show the rest.

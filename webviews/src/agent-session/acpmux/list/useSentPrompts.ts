@@ -138,18 +138,20 @@ export function reconcileSentPrompts(
   return { ids: promptIds, unsettledCanonical: unsettled, pendingCount: pending, sendsAt: sends };
 }
 
-/// The rows of the last commit, taken after each commit and read by the renders before the next.
-class LastCommit {
-  constructor(private rows: readonly AcpmuxRow[]) {}
+/// The rows and reconciled prompt state of the last commit, saved after each commit so the next
+/// render computes `reconcileSentPrompts` on Pass 1 with zero render-phase `setState` retries.
+class SentPromptsHolder {
+  rows: readonly AcpmuxRow[];
+  state: SentPromptsState;
 
-  take(rows: readonly AcpmuxRow[]) {
+  constructor(rows: readonly AcpmuxRow[], state: SentPromptsState) {
     this.rows = rows;
+    this.state = state;
   }
 
-  /// The rows drawn before the commit of `rows` at `sends` sends. It names both, so a render with
-  /// other rows or another count of sends reads it again.
-  before(_rows: readonly AcpmuxRow[], _sends: number): readonly AcpmuxRow[] {
-    return this.rows;
+  commit(rows: readonly AcpmuxRow[], state: SentPromptsState): void {
+    this.rows = rows;
+    this.state = state;
   }
 }
 
@@ -159,14 +161,13 @@ class LastCommit {
  * `switched`: another chat is drawn, whose rows are no sends of this pane.
  */
 export function useSentPrompts(rows: readonly AcpmuxRow[], sends: number, switched: boolean): ReadonlySet<string> {
-  const [state, setState] = useState<SentPromptsState>(() => initialSentPromptsState(rows, sends));
-  // The rows of the last commit. A prompt's row that lands in the commit that raises `sends`, or
-  // later, is an arrival; one drawn a commit before is not (a new chat's first prompt enters by the mount).
-  const [committed] = useState(() => new LastCommit(rows));
+  // The rows and prompt state of the last commit. A prompt's row that lands in the commit that
+  // raises `sends`, or later, is an arrival; one drawn a commit before is not (a new chat's first
+  // prompt enters by the mount).
+  const [holder] = useState(() => new SentPromptsHolder(rows, initialSentPromptsState(rows, sends)));
+  const next = reconcileSentPrompts(holder.state, rows, holder.rows, sends, switched);
   useLayoutEffect(() => {
-    committed.take(rows);
-  });
-  const next = reconcileSentPrompts(state, rows, committed.before(rows, sends), sends, switched);
-  if (next !== state) setState(next);
+    holder.commit(rows, next);
+  }, [holder, rows, next]);
   return next.ids;
 }

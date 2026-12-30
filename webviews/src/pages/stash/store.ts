@@ -3,6 +3,7 @@
 // change re-reads after its owner confirms, and every stash change anywhere (`stash-changed`)
 // re-reads. Only a delete hides its members at once, while the app's Undo toast is up.
 import { AutoRetryLoop } from "../../agent-session/acpmux/autoRetry";
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
 import { isPageError, type PageClient } from "../shared/pageClient";
 import { userMessage } from "../shared/userMessage";
 import { LINK_CLOSED, subscribePageStreams } from "../shared/pageStreams";
@@ -139,6 +140,14 @@ export class StashStore {
     this.unwake?.();
     this.unwake = undefined;
     for (const stop of this.stops.splice(0)) stop();
+    const hadHidden = this.hidden.size > 0;
+    this.hidden.clear();
+    if (this.snapshot.busy || hadHidden) {
+      this.set({
+        ...(this.snapshot.busy ? { busy: false } : {}),
+        ...(hadHidden ? { groups: this.visible() } : {}),
+      });
+    }
   }
 
   /** The read's retry loop for this lifetime, woken when the page shows again. Kept apart from
@@ -150,10 +159,7 @@ export class StashStore {
       if (alive()) void this.reload();
     });
     this.readRetry = retry;
-    if (typeof document === "undefined") return;
-    const wake = () => retry.wake();
-    document.addEventListener("visibilitychange", wake);
-    this.unwake = () => document.removeEventListener("visibilitychange", wake);
+    this.unwake = subscribePageVisibilityWake(() => retry.wake());
   }
 
   /** Subscribes to `stash-changed` unless it already is; true when the page may read (subscribed,
@@ -241,7 +247,11 @@ export class StashStore {
       const records = await this.client.call<StashRecord[]>(StashOps.list, {});
       if (generation !== this.generation) return;
       // Unchanged members keep their objects, so the page's memoized rows draw only the changed ones.
-      this.loaded = keepUnchanged(this.loaded, (records ?? []).map(normalized));
+      const normalizedRecords: StashGroup[] = [];
+      if (records) {
+        for (let i = 0; i < records.length; i += 1) normalizedRecords.push(normalized(records[i]!));
+      }
+      this.loaded = keepUnchanged(this.loaded, normalizedRecords);
       this.readRetry?.succeed();
       const clearRead = this.noticeIsRead ? { notice: undefined } : {};
       this.noticeIsRead = false;
@@ -298,14 +308,17 @@ export class StashStore {
    * The members always go by id: an absent list means the daemon's whole stash, which would also
    * reopen a member whose delete still waits on its Undo toast. */
   restore(group: StashGroup, members: StashMember[] = group.members, newWorkspace = false): Promise<void> {
-    const shown = this.hidden.has(group.id)
-      ? []
-      : members.filter((member) => !this.hidden.has(memberKey(group.id, member.id)));
-    if (!shown.length) return Promise.resolve();
+    if (this.hidden.has(group.id)) return Promise.resolve();
+    const memberIds: string[] = [];
+    for (let i = 0; i < members.length; i += 1) {
+      const member = members[i]!;
+      if (!this.hidden.has(memberKey(group.id, member.id))) memberIds.push(member.id);
+    }
+    if (memberIds.length === 0) return Promise.resolve();
     return this.run((client) =>
       client.call(StashOps.restore, {
         stash: group.id,
-        members: shown.map((member) => member.id),
+        members: memberIds,
         new_workspace: newWorkspace,
       }),
     );

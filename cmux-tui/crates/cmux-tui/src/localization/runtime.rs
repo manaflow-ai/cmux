@@ -53,7 +53,9 @@ impl RuntimeMessages {
     }
 }
 
-pub(super) const ENGLISH: RuntimeMessages = RuntimeMessages {
+#[rustfmt::skip]
+pub(super) fn english() -> RuntimeMessages {
+    cmux_embed::packed_struct!(RuntimeMessages {
     unknown_panic: "unknown panic",
     terminal_capacity_exhausted: "No pseudo-terminals are available. Close an unused terminal session to open another.",
     renderer_panicked: "terminal renderer panicked: {message}",
@@ -64,9 +66,12 @@ pub(super) const ENGLISH: RuntimeMessages = RuntimeMessages {
     session_stopped: "session {session} stopped. Its daemon was stopped; run `cmux-tui --session {session}` to start it again.",
     signal_handlers_failed: "failed to install signal handlers: {error}",
     terminal_restore_also_failed: "{error}; host terminal restoration also failed: {restore_error}",
-};
+})
+}
 
-pub(super) const JAPANESE: RuntimeMessages = RuntimeMessages {
+#[rustfmt::skip]
+pub(super) fn japanese() -> RuntimeMessages {
+    cmux_embed::packed_struct!(RuntimeMessages {
     unknown_panic: "不明なパニック",
     terminal_capacity_exhausted: "疑似ターミナルの空きがありません。新しいターミナルを開くには、不要なターミナルセッションを閉じてください。",
     renderer_panicked: "ターミナル描画処理でパニックが発生しました: {message}",
@@ -77,4 +82,5 @@ pub(super) const JAPANESE: RuntimeMessages = RuntimeMessages {
     session_stopped: "セッション {session} は停止しました。デーモンが停止されました。`cmux-tui --session {session}` で再び起動できます。",
     signal_handlers_failed: "シグナルハンドラーの設定に失敗しました: {error}",
     terminal_restore_also_failed: "{error}; ホストターミナルの復元にも失敗しました: {restore_error}",
-};
+})
+}

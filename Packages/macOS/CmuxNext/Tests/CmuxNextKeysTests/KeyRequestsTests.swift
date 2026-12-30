@@ -1,5 +1,5 @@
 @testable import CmuxNextKeys
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 import Testing
 

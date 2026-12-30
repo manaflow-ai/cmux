@@ -26,6 +26,8 @@
 // Cost: three listeners per page, each a compare and at most one attribute write. The pointer-move
 // listener is attached only while the ring is earned, so moving the mouse costs nothing otherwise.
 
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
+
 /** The root attribute: `keyboard` while a navigation key earned the ring, `pointer` otherwise. */
 export const FOCUS_MODALITY_ATTRIBUTE = "data-focus-modality";
 
@@ -52,7 +54,22 @@ const NAVIGATION_KEYS = new Set([
 ]);
 
 /** Keys that only modify the next one; pressed alone they leave the ring as it is. */
-const MODIFIER_KEYS = new Set(["Shift", "Meta", "Control", "Alt", "CapsLock", "Fn", "FnLock", "Hyper", "Super", "OS"]);
+const MODIFIER_KEYS = new Set([
+  "Shift",
+  "Meta",
+  "Control",
+  "Alt",
+  "AltGraph",
+  "CapsLock",
+  "Fn",
+  "FnLock",
+  "Hyper",
+  "Super",
+  "OS",
+  "Dead",
+  "Process",
+  "Unidentified",
+]);
 
 /** How long after a navigation key a focus change still counts as that key's: the browser's own
  * Tab move and a handler's `focus()` both land within the key's own task, well inside this. */
@@ -106,6 +123,7 @@ export function earnFocusRing(doc: Document = document): void {
 }
 
 function isNavigationKey(event: KeyboardEvent): boolean {
+  if (event.isComposing || event.keyCode === 229) return false;
   return NAVIGATION_KEYS.has(event.key) && !event.metaKey && !event.ctrlKey && !event.altKey;
 }
 
@@ -124,7 +142,9 @@ export function installFocusModality(doc: Document = document): () => void {
   const onPointerMove = (event: PointerEvent) => {
     // The first move after the ring is earned measures from where it started (its own movement),
     // so one long move takes the ring away too.
-    anchor ??= { x: event.clientX - (event.movementX || 0), y: event.clientY - (event.movementY || 0) };
+    if (anchor === null) {
+      anchor = { x: event.clientX - (event.movementX || 0), y: event.clientY - (event.movementY || 0) };
+    }
     if (Math.abs(event.clientX - anchor.x) + Math.abs(event.clientY - anchor.y) > POINTER_SLOP_PX) clear();
   };
   const set = (next: FocusModality) => {
@@ -135,25 +155,50 @@ export function installFocusModality(doc: Document = document): () => void {
     else view.removeEventListener("pointermove", onPointerMove, true);
   };
 
+  let keyToken = 0;
+  let frame1: number | undefined;
+  let frame2: number | undefined;
+  const cancelFrames = () => {
+    if (frame1 !== undefined) {
+      view.cancelAnimationFrame?.(frame1);
+      frame1 = undefined;
+    }
+    if (frame2 !== undefined) {
+      view.cancelAnimationFrame?.(frame2);
+      frame2 = undefined;
+    }
+  };
   // Taking the ring away also forgets the last navigation key, so a focus move that follows (a
   // click's, or an Escape handler's within the key's window) cannot earn it back.
   const clear = () => {
+    keyToken += 1;
+    cancelFrames();
     navigationKeyAt = Number.NEGATIVE_INFINITY;
     set("pointer");
   };
   // A navigation key's focus moves happen in its own task and the frame after (a focus guard, a
   // handler, an effect, a list focusing its row once drawn). After the second frame the key is
   // spent, so a later focus from code, or from a key the app's router took, cannot borrow it.
-  let keyToken = 0;
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.isComposing || event.keyCode === 229) return;
     if (isNavigationKey(event)) {
       navigationKeyAt = now();
       const token = (keyToken += 1);
-      view.requestAnimationFrame?.(() =>
-        view.requestAnimationFrame(() => {
-          if (token === keyToken) navigationKeyAt = Number.NEGATIVE_INFINITY;
-        }),
-      );
+      cancelFrames();
+      if (!isPageHidden(doc) && view.requestAnimationFrame) {
+        frame1 = view.requestAnimationFrame(() => {
+          frame1 = undefined;
+          if (token !== keyToken) return;
+          if (isPageHidden(doc)) {
+            navigationKeyAt = Number.NEGATIVE_INFINITY;
+            return;
+          }
+          frame2 = view.requestAnimationFrame(() => {
+            frame2 = undefined;
+            if (token === keyToken) navigationKeyAt = Number.NEGATIVE_INFINITY;
+          });
+        });
+      }
     } else if (!MODIFIER_KEYS.has(event.key)) clear();
   };
   // Every focus change decides afresh: a navigation key just before it earns the ring; anything
@@ -177,7 +222,13 @@ export function installFocusModality(doc: Document = document): () => void {
   view.addEventListener("pointerdown", clear, true);
   view.addEventListener("wheel", clear, { capture: true, passive: true });
   view.addEventListener("blur", clear);
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) clear();
+  }, doc);
   return () => {
+    keyToken += 1;
+    cancelFrames();
+    stopVisibility();
     view.removeEventListener("keydown", onKeyDown, true);
     doc.removeEventListener("focusin", onFocusIn, true);
     view.removeEventListener("pointerdown", clear, true);

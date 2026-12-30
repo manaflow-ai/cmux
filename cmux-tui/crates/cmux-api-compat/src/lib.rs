@@ -40,6 +40,7 @@ pub mod pointer;
 pub mod registry;
 mod schema;
 mod stream;
+mod stream_leaf;
 mod trie;
 pub mod version;
 

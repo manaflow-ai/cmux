@@ -10,7 +10,7 @@ const GROUP: &str = "ProfileActionCatalog";
 /// A session (machine) of the home session's registry, by id; the App lists its personal state's
 /// sessions (`PersonalStore.sessions`), the ones a space can follow.
 #[rustfmt::skip]
-const FOLLOW_SESSION: Argument = Argument { name: "session", title: t("ProfileActions", "argument.space.followSession", "Session"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "personalSessions", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+const FOLLOW_SESSION: Argument = Argument { name: "session", title: t("ProfileActions", "argument.space.followSession", "Session"), kind: ArgKind::String, required: true, suggestions: Some(&Suggestions { source: "personalSessions", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 
 #[rustfmt::skip]
 pub static ACTIONS: &[Action] = &[
@@ -66,7 +66,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "macwindow.on.rectangle",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "create", 1).label(t("ProfileActions", "menu.space.openInNewWindow", "Open in New Window"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "create", 1).label(&t("ProfileActions", "menu.space.openInNewWindow", "Open in New Window"))], ..SurfacePlan::DEFAULT },
         arguments: &[args::SPACE],
         targets: &["room"],
         cli_name: "space open-in-new-window",
@@ -80,7 +80,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "macwindow",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "create", 2).label(t("ProfileActions", "menu.space.bringHere", "Move to This Window"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "create", 2).label(&t("ProfileActions", "menu.space.bringHere", "Move to This Window"))], ..SurfacePlan::DEFAULT },
         arguments: &[args::SPACE],
         targets: &["room"],
         cli_name: "space bring-here",
@@ -94,7 +94,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "plus.rectangle.on.rectangle",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "create", 0).label(t("ProfileActions", "menu.space.newWorkspace", "New Workspace"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "create", 0).label(&t("ProfileActions", "menu.space.newWorkspace", "New Workspace"))], ..SurfacePlan::DEFAULT },
         arguments: &[args::SPACE],
         targets: &["room"],
         cli_name: "space new-workspace",
@@ -123,7 +123,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "paintpalette",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 102).style("submenu").label(t("Localizable", "argument.color", "Color"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 102).style("submenu").label(&t("Localizable", "argument.color", "Color"))], ..SurfacePlan::DEFAULT },
         arguments: &[args::COLOR],
         targets: &["room"],
         cli_name: "space set-color",
@@ -137,7 +137,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 0).parent("space.setColor").label(t("Localizable", "argument.value.grey", "Grey"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 0).parent("space.setColor").label(&t("Localizable", "argument.value.grey", "Grey"))], ..SurfacePlan::DEFAULT },
         targets: &["room"],
         cli_name: "space color-grey",
         ..Action::DEFAULT
@@ -150,7 +150,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 1).parent("space.setColor").label(t("Localizable", "argument.value.blue", "Blue"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 1).parent("space.setColor").label(&t("Localizable", "argument.value.blue", "Blue"))], ..SurfacePlan::DEFAULT },
         targets: &["room"],
         cli_name: "space color-blue",
         ..Action::DEFAULT
@@ -163,7 +163,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 2).parent("space.setColor").label(t("Localizable", "argument.value.red", "Red"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 2).parent("space.setColor").label(&t("Localizable", "argument.value.red", "Red"))], ..SurfacePlan::DEFAULT },
         targets: &["room"],
         cli_name: "space color-red",
         ..Action::DEFAULT
@@ -176,7 +176,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 3).parent("space.setColor").label(t("Localizable", "argument.value.yellow", "Yellow"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 3).parent("space.setColor").label(&t("Localizable", "argument.value.yellow", "Yellow"))], ..SurfacePlan::DEFAULT },
         targets: &["room"],
         cli_name: "space color-yellow",
         ..Action::DEFAULT
@@ -189,7 +189,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 4).parent("space.setColor").label(t("Localizable", "argument.value.green", "Green"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 4).parent("space.setColor").label(&t("Localizable", "argument.value.green", "Green"))], ..SurfacePlan::DEFAULT },
         targets: &["room"],
         cli_name: "space color-green",
         ..Action::DEFAULT
@@ -202,7 +202,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 5).parent("space.setColor").label(t("Localizable", "argument.value.pink", "Pink"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 5).parent("space.setColor").label(&t("Localizable", "argument.value.pink", "Pink"))], ..SurfacePlan::DEFAULT },
         targets: &["room"],
         cli_name: "space color-pink",
         ..Action::DEFAULT
@@ -215,7 +215,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 6).parent("space.setColor").label(t("Localizable", "argument.value.purple", "Purple"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 6).parent("space.setColor").label(&t("Localizable", "argument.value.purple", "Purple"))], ..SurfacePlan::DEFAULT },
         targets: &["room"],
         cli_name: "space color-purple",
         ..Action::DEFAULT
@@ -228,7 +228,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 7).parent("space.setColor").label(t("Localizable", "argument.value.cyan", "Cyan"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 7).parent("space.setColor").label(&t("Localizable", "argument.value.cyan", "Cyan"))], ..SurfacePlan::DEFAULT },
         targets: &["room"],
         cli_name: "space color-cyan",
         ..Action::DEFAULT
@@ -241,7 +241,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 8).parent("space.setColor").label(t("Localizable", "argument.value.orange", "Orange"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 8).parent("space.setColor").label(&t("Localizable", "argument.value.orange", "Orange"))], ..SurfacePlan::DEFAULT },
         targets: &["room"],
         cli_name: "space color-orange",
         ..Action::DEFAULT
@@ -254,7 +254,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "circle.slash",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 100).parent("space.setColor").label(t("Localizable", "menu.object.removeColor", "Remove Color"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 100).parent("space.setColor").label(&t("Localizable", "menu.object.removeColor", "Remove Color"))], ..SurfacePlan::DEFAULT },
         targets: &["room"],
         cli_name: "space clear-color",
         ..Action::DEFAULT
@@ -267,7 +267,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "face.smiling",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 100).label(t("Localizable", "menu.icon.set", "Set Icon…"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 100).label(&t("Localizable", "menu.icon.set", "Set Icon…"))], ..SurfacePlan::DEFAULT },
         arguments: &[args::ICON.optional()],
         targets: &["room"],
         cli_name: "space set-icon",
@@ -281,7 +281,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "circle.dashed",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 100).label(t("Localizable", "menu.icon.remove", "Remove Icon"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 100).label(&t("Localizable", "menu.icon.remove", "Remove Icon"))], ..SurfacePlan::DEFAULT },
         targets: &["room"],
         cli_name: "space clear-icon",
         ..Action::DEFAULT
@@ -323,7 +323,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "folder.badge.plus",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "organize", 0).label(t("ProfileActions", "menu.space.newGroup", "New Group"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "organize", 0).label(&t("ProfileActions", "menu.space.newGroup", "New Group"))], ..SurfacePlan::DEFAULT },
         arguments: &[args::NAME.optional()],
         targets: &["room"],
         cli_name: "space new-group",
@@ -495,7 +495,7 @@ pub static ACTIONS: &[Action] = &[
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         targets: &["workspace"],
         cli_name: "room unpin",
-        request: Some(Request { lane: RequestLane::Session, operation: "room.unpin", params: &[RequestParam { name: "workspace", source: ParamSource::Target("workspace") }] }),
+        request: Some(&Request { lane: RequestLane::Session, operation: "room.unpin", params: &[RequestParam { name: "workspace", source: ParamSource::Target("workspace") }] }),
         ..Action::DEFAULT
     },
     // Follow Session in Space: the space shows that session's workspaces that are pinned to no
@@ -537,7 +537,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "arrow.right.circle",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "move", 312).style("choices").folder("move").label(t("Localizable", "menu.object.moveToSpace", "Move to Space…"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "move", 312).style("choices").folder("move").label(&t("Localizable", "menu.object.moveToSpace", "Move to Space…"))], ..SurfacePlan::DEFAULT },
         arguments: &[args::SPACE_2],
         targets: &["workspace-group"],
         cli_name: "workspace-group move-to-space",

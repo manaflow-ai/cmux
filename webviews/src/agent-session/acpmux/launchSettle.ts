@@ -17,6 +17,8 @@
 // moving, at CAP_MS, at the person's first press, key or wheel (what moves after is theirs), and when the
 // page is hidden (no report then: a hidden page draws no frames, so its count would be wrong).
 
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { SNAPSHOT_HOST_TAG } from "./chatSnapshot/shared";
 
 export type SettleBox = { x: number; y: number; w: number; h: number };
@@ -163,7 +165,7 @@ export function watchLaunchSettle(
   // Only while a launch harness reads the marks: the host's `__snapshot/chat.js` says so (AgentPaneChatSnapshots).
   // A person's launch runs nothing here.
   const measured = (view as (Window & { __cmuxLaunchMeasured?: boolean }) | null)?.__cmuxLaunchMeasured === true;
-  if (started || !view || !measured || doc.visibilityState === "hidden") return () => {};
+  if (started || !view || !measured || isPageHidden(doc)) return () => {};
   started = true;
   const settle = new LaunchSettle(Date.now());
   let frame: number | undefined;
@@ -177,16 +179,14 @@ export function watchLaunchSettle(
     view.clearTimeout(cap);
     observer?.disconnect();
     for (const name of inputs) view.removeEventListener(name, finish, true);
-    doc.removeEventListener("visibilitychange", hidden);
+    stopVisibility?.();
   };
   function finish() {
     if (ended) return;
     stop();
     void report("pane.launchSettle", settle.report()).catch(() => undefined);
   }
-  function hidden() {
-    if (doc.visibilityState === "hidden") stop();
-  }
+  let stopVisibility: (() => void) | undefined;
   const tick = () => {
     frame = undefined;
     const now = Date.now();
@@ -197,7 +197,7 @@ export function watchLaunchSettle(
   // A frame that never comes (the page hidden without a visibility change) still ends the watch.
   const cap = view.setTimeout(finish, CAP_MS);
   for (const name of inputs) view.addEventListener(name, finish, { capture: true, passive: true });
-  doc.addEventListener("visibilitychange", hidden);
+  stopVisibility = subscribePageVisibilityWake(() => isPageHidden(doc) && stop(), doc);
   try {
     // Entry times are the page's clock; the wall clock's offset to it is taken once, now.
     const offset = Date.now() - view.performance.now();

@@ -6,8 +6,19 @@
 // The mark is the listed chat's harness, else the message's `fromHarness`, else a small bot, never guessed from the name (a Codex lane called `claude-…` drew Claude's; cmux#30247).
 // Reply, at the line's end, answers in place via AcpmuxDirectClient.reply in the message's thread; an open reply and its draft last while the page does, and closing keeps the draft.
 // Text cleanup (Leo 2026-10-21: "just... idk make it all look nicer"): signature ("[lane] …") dropped, a PR written twice shows once (messageRefs.ts), commit SHAs in quiet monospace, another machine's files drawn with its name and a lock (chips/messageScope.ts).
-import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useHoverMarquee } from "../../../ui/hoverMarquee";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useT, type StringKey, usePaneLanguage } from "../i18n";
 import { intl } from "../../../ui/intl";
 import type { PromptImage } from "../model";
@@ -218,7 +229,9 @@ export function SenderChip({
         senderLabel((!message.app && sender.displayName) || recorded, sender.host));
   // Read only (a guest): the sender's chat is not the reader's to open.
   const readOnly = useTranscriptReadOnly();
-  const subagentNav = useContext(SubagentPaneContext) ?? useContext(SubagentNavContext);
+  const subagentPaneNav = useContext(SubagentPaneContext);
+  const subagentFallbackNav = useContext(SubagentNavContext);
+  const subagentNav = subagentPaneNav ?? subagentFallbackNav;
   const subagentId = message.lineOrigin === "subagent" && !readOnly && subagentNav ? message.sessionId : undefined;
   const listed = message.chief || message.lineOrigin === "subagent" || readOnly ? undefined : sender.sessionId;
   const notice = laneNotice(message);
@@ -381,9 +394,12 @@ function PersonName({ person }: { person: Participant }) {
   );
 }
 
-/// Messages with an open reply, and reply drafts, by the same key.
+/// Messages with an open reply and reply drafts (LRU-bounded).
+const MAX_REPLY_ENTRIES = 128;
 const replying = new Set<string>();
 const replyDrafts = new Map<string, string>();
+const cap = <T extends Set<string> | Map<string, string>>(c: T) =>
+  c.size > MAX_REPLY_ENTRIES && c.delete(c.keys().next().value!);
 
 export function IncomingMessageLine({
   id,
@@ -402,14 +418,10 @@ export function IncomingMessageLine({
 }: {
   /// Where the message was sent from (SentFromLine.tsx), first under the opened message; the shut line stays one row of the shared metric (rowMetric.ts).
   provenance?: ReactNode;
-  /// The row's id, which keeps the line open across remounts.
   id: string;
   message: IncomingMessage;
-  /// The containing transcript row's epoch timestamp, to date bare UTC times.
   messageAt?: number;
-  /// A person's message (QueuedMessageCard.tsx): their face and name ("<name> (guest)" for a link guest) replace an agent's.
   person?: Participant;
-  /// Drawn whole and open, text as sent (no cut, Minimal Mode fold, signature or reference rewriting): a guest's held message, approved as is.
   whole?: boolean;
   /// Files the message sent (`inlineParts`), drawn as a sent prompt's.
   files?: readonly FileAttachmentInfo[];
@@ -446,11 +458,16 @@ export function IncomingMessageLine({
   // The prompt as the agent got it (cmux's envelope) sits behind Details, open or closed per chat and row, so it survives virtualization.
   const [details, setDetails] = useTranscriptDisclosure(`message-details:${id}`);
   // Only the reader's own clicks play the motion, not Find opening a message.
-  const played = useRef(false);
-  const envelope = useAnchoredCollapse({
+  const [played] = useState(createPlayedFlag);
+  const {
+    present: envelopePresent,
+    bodyProps: envelopeBodyProps,
+    headerRef: envelopeHeaderRef,
+    toggle: envelopeToggle,
+  } = useAnchoredCollapse({
     open: details,
     onOpenChange: setDetails,
-    animates: () => !notice && played.current,
+    animates: () => !notice && played.read(),
     fadeIn: false,
   });
   // Find in Chat opens a closed message holding its match, as a folded thought opens; a match only in the envelope (Find searches the whole prompt) opens Details too.
@@ -465,14 +482,17 @@ export function IncomingMessageLine({
     ).includes(needle),
   );
   const inRaw = Boolean(needle && !inText && foldFind(message.raw).includes(needle));
+  const showRef = useRef(show);
+  useLayoutEffect(() => {
+    showRef.current = show;
+  }, [show]);
   useLayoutEffect(() => {
     if (!inText && !inRaw) return;
-    played.current = false;
-    show(true);
+    played.set(false);
+    showRef.current(true);
     if (inRaw) setDetails(true);
     reveal?.repaint();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new match opens, not a new callback
-  }, [inText, inRaw, reveal]);
+  }, [inText, inRaw, reveal, played, setDetails]);
   // A lane's report holds its own Details (laneReport.ts `detailsText`), only what its card does not
   // already show: its prompt as sent is the card's words again ("[name] headline · turn 2, idle"),
   // so with none left there are no Details (Leo: "idk what this output is supposed to be trying to do").
@@ -522,29 +542,53 @@ export function IncomingMessageLine({
     replying.has(key) ? "open" : "closed",
   );
   const setReply = (next: typeof reply) => {
-    if (next === "open" || next === "failed") replying.add(key);
-    else replying.delete(key);
+    replying.delete(key);
+    if (next === "open" || next === "failed") cap(replying.add(key));
     setReplyState(next);
   };
   const replyButton = useRef<HTMLButtonElement>(null);
+  const replyFocusFrame = useRef<number | null>(null);
+  const replyFocusStopVis = useRef<(() => void) | null>(null);
+  const cancelReplyFocus = useCallback(() => {
+    if (replyFocusFrame.current !== null) {
+      cancelAnimationFrame(replyFocusFrame.current);
+      replyFocusFrame.current = null;
+    }
+    replyFocusStopVis.current?.();
+    replyFocusStopVis.current = null;
+  }, []);
+  useEffect(() => cancelReplyFocus, [cancelReplyFocus]);
   // Focus the editor when opened, not on re-render.
   const [focusEditor, setFocusEditor] = useState(false);
   const closeReply = (next: "closed" | "sent") => {
     setReply(next);
+    cancelReplyFocus();
+    const doc = replyButton.current?.ownerDocument ?? (typeof document === "undefined" ? undefined : document);
+    if (isPageHidden(doc)) return;
+    if (doc && typeof doc.addEventListener === "function") {
+      replyFocusStopVis.current = onPageVisibilityChange((hidden) => {
+        if (hidden) cancelReplyFocus();
+      }, doc);
+    }
     // The editor unmounts holding focus; return it to Reply.
-    requestAnimationFrame(() => replyButton.current?.focus());
+    replyFocusFrame.current = requestAnimationFrame(() => {
+      replyFocusFrame.current = null;
+      replyFocusStopVis.current?.();
+      replyFocusStopVis.current = null;
+      if (!isPageHidden(doc)) replyButton.current?.focus();
+    });
   };
   const editing = reply === "open" || reply === "failed";
   // Reply opens the message too, so the editor sits under what it answers.
   const startReply = () => {
-    played.current = true;
+    played.set(true);
     setFocusEditor(true);
     show(true);
     setReply("open");
   };
   // The reader's toggle plays the fold; closing the message closes its reply too, draft kept.
   const toggled = (next: boolean) => {
-    played.current = true;
+    played.set(true);
     if (!next && editing) setReply("closed");
     show(next);
   };
@@ -606,20 +650,20 @@ export function IncomingMessageLine({
       {raw !== undefined && (
         <div className="cv-received__details">
           <button
-            ref={envelope.headerRef}
+            ref={envelopeHeaderRef}
             type="button"
             className="cv-received__more"
             aria-expanded={details}
             aria-controls={details ? rawId : undefined}
             onClick={(event) => {
-              if (envelope.toggle(event)) played.current = true;
+              if (envelopeToggle(event)) played.set(true);
             }}
           >
             {t("message.details")}
             <ChevronRight size={12} className={`cv-rotor${details ? " is-open" : ""}`} />
           </button>
-          {envelope.present && (
-            <div id={rawId} {...envelope.bodyProps}>
+          {envelopePresent && (
+            <div id={rawId} {...envelopeBodyProps}>
               <pre className="cv-tool-output selectable">{raw}</pre>
             </div>
           )}
@@ -635,8 +679,8 @@ export function IncomingMessageLine({
             // oxlint-disable-next-line jsx-a11y/no-autofocus
             autoFocus={focusEditor}
             onChange={(text) => {
-              if (text) replyDrafts.set(key, text);
-              else replyDrafts.delete(key);
+              replyDrafts.delete(key);
+              if (text) cap(replyDrafts.set(key, text));
             }}
             // Cancel drops the draft; closing the message keeps it.
             onCancel={() => {
@@ -692,7 +736,7 @@ export function IncomingMessageLine({
         label={t("message.collapsedLabel", { from, preview: preview || t("message.noText") })}
         open={open}
         onToggle={() => toggled(!open)}
-        animates={inPlace ? undefined : () => played.current}
+        animates={inPlace ? undefined : () => played.read()}
         actions={hover}
         peek={inPlace ? wordsOf(true) : undefined}
         body={wordsOf(inPlace)}
@@ -710,7 +754,7 @@ export function IncomingMessageLine({
       }
       open={open}
       onOpenChange={toggled}
-      animates={() => !notice && played.current}
+      animates={() => !notice && played.read()}
       leading={
         person ? (
           <PersonName person={person} />
@@ -763,4 +807,16 @@ export function IncomingNotice({ text }: { text: string }) {
       </div>
     </div>
   );
+}
+
+function createPlayedFlag() {
+  let value = false;
+  return {
+    read() {
+      return value;
+    },
+    set(next: boolean) {
+      value = next;
+    },
+  };
 }

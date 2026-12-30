@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CryptoKit
 public import Foundation
 
@@ -32,7 +33,7 @@ extension CloudMachineSecrets {
         let body = values.map { "\($0.name)=\($0.value)\n" }.joined()
         var encoded = Data(body.utf8).base64EncodedString(options: [.lineLength76Characters, .endLineWithLineFeed])
         if !encoded.isEmpty { encoded += "\n" }
-        let digest = SHA256.hash(data: Data((key + "\n" + encoded).utf8)).map { String(format: "%02x", $0) }.joined()
+        let digest = HexEncoding.lowercase(SHA256.hash(data: Data((key + "\n" + encoded).utf8)))
         return Data((encoded + "\(mac) \(digest)\n\(end) \(key)\n").utf8)
     }
 
@@ -113,13 +114,13 @@ extension CloudMachineSecrets {
     /// The receiver's proof of success: the first 128 bits (32 hex digits) of SHA-256 of the key,
     /// `\nok ` and the count it wrote, so its whole line fits a narrow (60-column) terminal unwrapped.
     static func okToken(key: String, count: Int) -> String {
-        String(SHA256.hash(data: Data("\(key)\nok \(count)".utf8)).map { String(format: "%02x", $0) }.joined().prefix(32))
+        HexEncoding.lowercase(SHA256.hash(data: Data("\(key)\nok \(count)".utf8)).prefix(16))
     }
 
     /// 32 random hex digits (128 bits).
     public static func randomHex() -> String {
         var generator = SystemRandomNumberGenerator()
-        return (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255, using: &generator)) }.joined()
+        return HexEncoding.lowercase((0..<16).map { _ in UInt8.random(in: 0...255, using: &generator) })
     }
 
     /// The receiver's error code on `screen`, or `unexpected`.

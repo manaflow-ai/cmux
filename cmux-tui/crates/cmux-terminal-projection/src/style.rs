@@ -64,7 +64,7 @@ impl Style {
                 3 => self.flags |= ITALIC,
                 4 => {
                     self.underline = match group.get(1) {
-                        Some(&kind) => kind.min(5) as u8,
+                        Some(&kind) => u8::try_from(kind.min(5)).unwrap_or(5),
                         None => 1,
                     }
                 }
@@ -80,40 +80,68 @@ impl Style {
                 27 => self.flags &= !INVERSE,
                 28 => self.flags &= !INVISIBLE,
                 29 => self.flags &= !STRIKE,
-                30..=37 => self.fg = Color::Indexed((code - 30) as u8),
+                30..=37 => {
+                    self.fg = Color::Indexed(u8::try_from(code.saturating_sub(30)).unwrap_or(0));
+                }
                 39 => self.fg = Color::Default,
-                40..=47 => self.bg = Color::Indexed((code - 40) as u8),
+                40..=47 => {
+                    self.bg = Color::Indexed(u8::try_from(code.saturating_sub(40)).unwrap_or(0));
+                }
                 49 => self.bg = Color::Default,
                 53 => self.flags |= OVERLINE,
                 55 => self.flags &= !OVERLINE,
                 59 => self.underline_color = Color::Default,
-                90..=97 => self.fg = Color::Indexed((code - 90 + 8) as u8),
-                100..=107 => self.bg = Color::Indexed((code - 100 + 8) as u8),
+                90..=97 => {
+                    self.fg = Color::Indexed(
+                        u8::try_from(code.saturating_sub(90).saturating_add(8)).unwrap_or(15),
+                    );
+                }
+                100..=107 => {
+                    self.bg = Color::Indexed(
+                        u8::try_from(code.saturating_sub(100).saturating_add(8)).unwrap_or(15),
+                    );
+                }
                 38 | 48 | 58 => {
                     let (color, used) = if group.len() > 1 {
                         (extended_color(group.get(1..).unwrap_or_default(), true), 0)
                     } else {
-                        let rem = params.len().saturating_sub(i + 1);
-                        let p1 = params.get(i + 1).and_then(|g| g.first()).copied().unwrap_or(0);
+                        let rem = params.len().saturating_sub(i.saturating_add(1));
+                        let p1 = params
+                            .get(i.saturating_add(1))
+                            .and_then(|g| g.first())
+                            .copied()
+                            .unwrap_or(0);
                         let (color, want) = match p1 {
                             5 if rem >= 2 => {
-                                let idx =
-                                    params.get(i + 2).and_then(|g| g.first()).copied().unwrap_or(0);
-                                (Some(Color::Indexed(idx.min(255) as u8)), 2)
+                                let idx = params
+                                    .get(i.saturating_add(2))
+                                    .and_then(|g| g.first())
+                                    .copied()
+                                    .unwrap_or(0);
+                                (Some(Color::Indexed(u8::try_from(idx.min(255)).unwrap_or(255))), 2)
                             }
                             5 => (None, 2),
                             2 if rem >= 4 => {
-                                let r =
-                                    params.get(i + 2).and_then(|g| g.first()).copied().unwrap_or(0);
-                                let g =
-                                    params.get(i + 3).and_then(|g| g.first()).copied().unwrap_or(0);
-                                let b =
-                                    params.get(i + 4).and_then(|g| g.first()).copied().unwrap_or(0);
+                                let r = params
+                                    .get(i.saturating_add(2))
+                                    .and_then(|g| g.first())
+                                    .copied()
+                                    .unwrap_or(0);
+                                let g = params
+                                    .get(i.saturating_add(3))
+                                    .and_then(|g| g.first())
+                                    .copied()
+                                    .unwrap_or(0);
+                                let b = params
+                                    .get(i.saturating_add(4))
+                                    .and_then(|g| g.first())
+                                    .copied()
+                                    .unwrap_or(0);
                                 (
                                     Some(Color::Rgb(
-                                        r.min(255) as u8,
-                                        g.min(255) as u8,
-                                        b.min(255) as u8,
+                                        u8::try_from(r.min(255)).unwrap_or(255),
+                                        u8::try_from(g.min(255)).unwrap_or(255),
+                                        u8::try_from(b.min(255)).unwrap_or(255),
                                     )),
                                     4,
                                 )
@@ -130,11 +158,11 @@ impl Style {
                             _ => self.underline_color = color,
                         }
                     }
-                    i += used;
+                    i = i.saturating_add(used);
                 }
                 _ => {}
             }
-            i += 1;
+            i = i.saturating_add(1);
         }
     }
 
@@ -156,7 +184,7 @@ impl Style {
                 3 => self.flags |= ITALIC,
                 4 => {
                     self.underline = match group.get(1) {
-                        Some(&kind) => kind.min(5) as u8,
+                        Some(&kind) => u8::try_from(kind.min(5)).unwrap_or(5),
                         None => 1,
                     }
                 }
@@ -172,36 +200,48 @@ impl Style {
                 27 => self.flags &= !INVERSE,
                 28 => self.flags &= !INVISIBLE,
                 29 => self.flags &= !STRIKE,
-                30..=37 => self.fg = Color::Indexed((code - 30) as u8),
+                30..=37 => {
+                    self.fg = Color::Indexed(u8::try_from(code.saturating_sub(30)).unwrap_or(0));
+                }
                 39 => self.fg = Color::Default,
-                40..=47 => self.bg = Color::Indexed((code - 40) as u8),
+                40..=47 => {
+                    self.bg = Color::Indexed(u8::try_from(code.saturating_sub(40)).unwrap_or(0));
+                }
                 49 => self.bg = Color::Default,
                 53 => self.flags |= OVERLINE,
                 55 => self.flags &= !OVERLINE,
                 59 => self.underline_color = Color::Default,
-                90..=97 => self.fg = Color::Indexed((code - 90 + 8) as u8),
-                100..=107 => self.bg = Color::Indexed((code - 100 + 8) as u8),
+                90..=97 => {
+                    self.fg = Color::Indexed(
+                        u8::try_from(code.saturating_sub(90).saturating_add(8)).unwrap_or(15),
+                    );
+                }
+                100..=107 => {
+                    self.bg = Color::Indexed(
+                        u8::try_from(code.saturating_sub(100).saturating_add(8)).unwrap_or(15),
+                    );
+                }
                 38 | 48 | 58 => {
                     let (color, used) = if group.len() > 1 {
                         (extended_color(group.get(1..).unwrap_or_default(), true), 0)
                     } else {
-                        let rem = total.saturating_sub(i + 1);
-                        let p1 = if rem >= 1 { params.first(i + 1) } else { 0 };
+                        let rem = total.saturating_sub(i.saturating_add(1));
+                        let p1 = if rem >= 1 { params.first(i.saturating_add(1)) } else { 0 };
                         let (color, want) = match p1 {
                             5 if rem >= 2 => {
-                                let idx = params.first(i + 2);
-                                (Some(Color::Indexed(idx.min(255) as u8)), 2)
+                                let idx = params.first(i.saturating_add(2));
+                                (Some(Color::Indexed(u8::try_from(idx.min(255)).unwrap_or(255))), 2)
                             }
                             5 => (None, 2),
                             2 if rem >= 4 => {
-                                let r = params.first(i + 2);
-                                let g = params.first(i + 3);
-                                let b = params.first(i + 4);
+                                let r = params.first(i.saturating_add(2));
+                                let g = params.first(i.saturating_add(3));
+                                let b = params.first(i.saturating_add(4));
                                 (
                                     Some(Color::Rgb(
-                                        r.min(255) as u8,
-                                        g.min(255) as u8,
-                                        b.min(255) as u8,
+                                        u8::try_from(r.min(255)).unwrap_or(255),
+                                        u8::try_from(g.min(255)).unwrap_or(255),
+                                        u8::try_from(b.min(255)).unwrap_or(255),
                                     )),
                                     4,
                                 )
@@ -218,11 +258,11 @@ impl Style {
                             _ => self.underline_color = color,
                         }
                     }
-                    i += used;
+                    i = i.saturating_add(used);
                 }
                 _ => {}
             }
-            i += 1;
+            i = i.saturating_add(1);
         }
     }
 
@@ -292,11 +332,11 @@ fn write_color(out: &mut Vec<u8>, color: Color, base: u8, bright: u8, extended: 
         Color::Default => {}
         Color::Indexed(n) if n < 8 => {
             out.push(b';');
-            push_u8_dec(out, base + n);
+            push_u8_dec(out, base.saturating_add(n));
         }
         Color::Indexed(n) if n < 16 => {
             out.push(b';');
-            push_u8_dec(out, bright + n - 8);
+            push_u8_dec(out, bright.saturating_add(n.saturating_sub(8)));
         }
         Color::Indexed(n) => {
             out.push(b';');
@@ -320,11 +360,11 @@ fn write_color(out: &mut Vec<u8>, color: Color, base: u8, bright: u8, extended: 
 /// `5;n` or `2;r;g;b` (with `colon`, `2::r:g:b` or `2:r:g:b` too).
 fn extended_color(rest: &[u16], colon: bool) -> Option<Color> {
     match rest.first()? {
-        5 => Some(Color::Indexed((*rest.get(1)?).min(255) as u8)),
+        5 => Some(Color::Indexed(u8::try_from((*rest.get(1)?).min(255)).unwrap_or(255))),
         2 => {
             // `38:2::r:g:b` carries a color space id first.
             let rgb = if colon && rest.len() >= 5 { rest.get(2..5)? } else { rest.get(1..4)? };
-            let c = |v: u16| v.min(255) as u8;
+            let c = |v: u16| u8::try_from(v.min(255)).unwrap_or(255);
             let &[r, g, b] = rgb else { return None };
             Some(Color::Rgb(c(r), c(g), c(b)))
         }
@@ -389,6 +429,11 @@ impl StyleTable {
     }
 
     #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.styles.len()
+    }
+
+    #[inline]
     pub fn get(&self, id: u16) -> Style {
         self.styles.get(usize::from(id)).copied().unwrap_or_default()
     }
@@ -405,7 +450,14 @@ pub struct Interner {
 impl Interner {
     /// About how many bytes the table holds.
     pub fn footprint(&self) -> usize {
-        self.items.iter().map(|i| 2 * (i.len() + size_of::<Box<str>>()) + size_of::<u32>()).sum()
+        self.items.iter().fold(0usize, |acc, i| {
+            acc.saturating_add(
+                i.len()
+                    .saturating_add(size_of::<Box<str>>())
+                    .saturating_mul(2)
+                    .saturating_add(size_of::<u32>()),
+            )
+        })
     }
 
     pub fn id(&mut self, item: &str) -> u32 {
@@ -426,7 +478,7 @@ impl Interner {
         let mut buf = [0u8; 8];
         let base_len = base.encode_utf8(&mut buf).len();
         let ch_len = buf.get_mut(base_len..).map_or(0, |tail| ch.encode_utf8(tail).len());
-        let total = base_len + ch_len;
+        let total = base_len.saturating_add(ch_len);
         if let Some(joined) = buf.get(..total).and_then(|s| std::str::from_utf8(s).ok()) {
             return self.id(joined);
         }
@@ -442,7 +494,7 @@ impl Interner {
         let mut ch_buf = [0u8; 4];
         let ch_bytes = ch.encode_utf8(&mut ch_buf).as_bytes();
         let prefix_len = self.get(prefix_id).len();
-        let total = prefix_len + ch_bytes.len();
+        let total = prefix_len.saturating_add(ch_bytes.len());
         if total <= 64 {
             let mut buf = [0u8; 64];
             if let Some(head) = buf.get_mut(..prefix_len) {

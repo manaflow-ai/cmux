@@ -15,7 +15,8 @@
 
 extension ActionContext {
     /// The context keys of ``bareKeyOwners``.
-    public nonisolated static let bareKeyOwnerKeys: Set<String> = Set(keyNames.filter { bareKeyOwners.contains($0.0) }.map(\.1))
+    public nonisolated static let bareKeyOwnerKeys: Set<String> = Set(bareKeyOwnerKeyList)
+    nonisolated static let bareKeyOwnerKeyList: [String] = keyNames.filter { bareKeyOwners.contains($0.0) }.map(\.1)
 }
 
 extension KeyContext {
@@ -28,7 +29,12 @@ extension KeyContext {
     /// The focused page owns bare keys now: a bare-key context holds and no text field (native or
     /// in the page) has the keyboard.
     public nonisolated var ownsBareKeys: Bool {
-        (!bits.isDisjoint(with: ActionContext.bareKeyOwners) || inKeyMode) && self[KeyContext.textInputFocus] != .bool(true)
+        if values[KeyContext.textInputFocus] == .bool(true) { return false }
+        if inKeyMode { return true }
+        for key in ActionContext.bareKeyOwnerKeyList {
+            if values[key]?.isTruthy == true { return true }
+        }
+        return false
     }
 
     /// A user key mode is on (``KeyContext/keyMode`` names one).
@@ -50,22 +56,31 @@ extension WhenClause {
     /// owner (or a user key mode: `keyMode == 'name'`, `keyMode`) as an `&&` term and no key that
     /// holds while a text field has the keyboard.
     public nonisolated var allowsBareKeys: Bool {
-        let required = requiredKeys
-        let owned = !required.isDisjoint(with: ActionContext.bareKeyOwnerKeys) || required.contains(KeyContext.keyMode)
-        return owned && required.isDisjoint(with: KeyContext.textFieldKeys)
+        var owned = false
+        let allowed = allConjuncts { term in
+            let key: String
+            switch term {
+            case .has(let name): key = name
+            case .equals(KeyContext.keyMode, let mode) where !mode.text.isEmpty: key = KeyContext.keyMode
+            default: return true
+            }
+            if KeyContext.textFieldKeys.contains(key) { return false }
+            if !owned && (key == KeyContext.keyMode || ActionContext.bareKeyOwnerKeys.contains(key)) {
+                owned = true
+            }
+            return true
+        }
+        return allowed && owned
     }
 
     /// Whether this clause holds only in a user key mode (`keyMode == 'name'` or `keyMode` as an `&&` term).
-    public nonisolated var requiresKeyMode: Bool { requiredKeys.contains(KeyContext.keyMode) }
-
-    /// The keys this clause requires as `&&` terms (`keyMode == 'name'` requires `keyMode`).
-    private nonisolated var requiredKeys: Set<String> {
-        Set(conjuncts.compactMap { term -> String? in
+    public nonisolated var requiresKeyMode: Bool {
+        !allConjuncts { term in
             switch term {
-            case .has(let key): key
-            case .equals(KeyContext.keyMode, let mode) where !mode.text.isEmpty: KeyContext.keyMode
-            default: nil
+            case .has(KeyContext.keyMode): return false
+            case .equals(KeyContext.keyMode, let mode) where !mode.text.isEmpty: return false
+            default: return true
             }
-        })
+        }
     }
 }

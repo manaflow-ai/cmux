@@ -11,9 +11,12 @@ export type HandedBack = { text: string; attachments: ComposerAttachment[] };
 
 const waiting = new Map<string, HandedBack>();
 const listeners = new Set<(back: HandedBack) => void>();
+let listenersSnapshot: ((back: HandedBack) => void)[] | null = null;
 // The prompts acpmux recorded lately, by id: a copy about to be handed back after its record came
 // (a held prompt the host's journal resent while its sender gave it up) is never handed back.
 const recorded = new Set<string>();
+const TRAILING_NEWLINES_RE = /\n{1,2}$/;
+const LEADING_NEWLINES_RE = /^\n{1,2}/;
 
 /// Prompt `promptId` went back to the composer although acpmux may have it.
 export function noteHandedBack(promptId: string, back: HandedBack): void {
@@ -31,7 +34,21 @@ export function promptRecorded(promptId: string): void {
   const back = waiting.get(promptId);
   if (!back) return;
   waiting.delete(promptId);
-  for (const listener of listeners) listener(back);
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!(back);
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener(back);
+  }
 }
 
 /// Whether acpmux recorded prompt `promptId` already: its copy must not go back into a composer or
@@ -42,7 +59,10 @@ export function wasRecorded(promptId: string): boolean {
 
 export function onHandedBackRecorded(listener: (back: HandedBack) => void): () => void {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 /// `draft` without the handed-back `text`, with the blank lines that joined it to its neighbours.
@@ -50,8 +70,8 @@ export function onHandedBackRecorded(listener: (back: HandedBack) => void): () =
 export function withoutHandedBack(draft: string, text: string): string {
   const at = text.trim() ? draft.indexOf(text) : -1;
   if (at < 0) return draft;
-  const before = draft.slice(0, at).replace(/\n{1,2}$/, "");
-  const after = draft.slice(at + text.length).replace(/^\n{1,2}/, "");
+  const before = draft.slice(0, at).replace(TRAILING_NEWLINES_RE, "");
+  const after = draft.slice(at + text.length).replace(LEADING_NEWLINES_RE, "");
   return before && after ? `${before}\n\n${after}` : before + after;
 }
 

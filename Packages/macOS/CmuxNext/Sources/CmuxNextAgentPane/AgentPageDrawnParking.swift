@@ -24,9 +24,9 @@ import CmuxNextWakeups
 @MainActor
 public final class AgentPageDrawnParking: NSView {
     /// Chats kept drawn per window.
-    public static let limit = 2
+    public static let limit = 4
     /// Pictures of chats gone hidden kept per window.
-    public static let coverLimit = 4
+    public static let coverLimit = 6
     /// How long one stays drawn after its pane stopped showing it.
     public static let keepFor: Duration = .seconds(30)
     /// How long the picture of a chat going hidden may take; past it, it goes hidden with none.
@@ -72,6 +72,13 @@ public final class AgentPageDrawnParking: NSView {
     override public var acceptsFirstResponder: Bool { false }
     override public func accessibilityChildren() -> [Any]? { [] }
 
+    override public func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        guard newWindow == nil else { return }
+        for entry in entries { entry.timer.cancel(); entry.cover = nil }
+        entries.removeAll()
+    }
+
     /// `window`'s keeper; nil before its first park.
     public static func of(_ window: NSWindow?) -> AgentPageDrawnParking? {
         window?.contentView?.subviews.lazy.compactMap { $0 as? AgentPageDrawnParking }.first
@@ -80,6 +87,15 @@ public final class AgentPageDrawnParking: NSView {
     /// The keeper `view` waits in, drawn or gone hidden there.
     static func holding(_ view: NSView) -> AgentPageDrawnParking? {
         view.superview?.superview as? AgentPageDrawnParking
+    }
+
+    /// Whether `view` currently waits in a drawn-parking keeper (so a swap takes it back before parking the outgoing tab).
+    public static func isHolding(_ view: NSView) -> Bool { holding(view) != nil }
+
+    /// Whether taking `view` back from drawn parking at `frame` can wait for a move frame without a saved cover picture.
+    public static func mayWaitForMove(_ view: NSView, at frame: NSRect) -> Bool {
+        guard holding(view) != nil, !view.isHidden else { return false }
+        return abs(view.frame.width - frame.width) > 0.5 || abs(view.frame.height - frame.height) > 0.5
     }
 
     /// The chats drawn here now (tests, debug).
@@ -147,7 +163,9 @@ public final class AgentPageDrawnParking: NSView {
         entry?.timer.cancel()
         view.parkedBack()
         view.placeAfterDrawnPark()
-        guard entry?.hidden ?? view.isHidden else { return .drawn }
+        // While `goHidden` awaits an async snapshot, `view` is still unhidden and drawn: return `.drawn`
+        // immediately so switching back mid-snapshot never forces a blank/cover redraw wait.
+        guard view.isHidden else { return .drawn }
         return .hidden(cover: entry?.cover)
     }
 

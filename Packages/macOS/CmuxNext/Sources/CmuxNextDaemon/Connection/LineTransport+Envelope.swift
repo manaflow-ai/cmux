@@ -1,6 +1,21 @@
 import Foundation
 
 extension LineTransport {
+    func takeWaiter(id: UInt64?, linesWrittenBeforeRead: UInt64?) -> (UInt64, Waiter)? {
+        state.withLock { state in
+            let id = id ?? state.order.first
+            guard let id, let waiter = state.pending.removeValue(forKey: id) else { return nil }
+            state.order.removeAll { $0 == id }
+            let sentAt = state.eventCountAtSend.removeValue(forKey: id)
+            return (state.barrier(linesWrittenBeforeRead: linesWrittenBeforeRead, sentAt: sentAt), waiter)
+        }
+    }
+
+    func resolveOkReply(_ okReply: LineTransportReplyScanner.OkReply, line: Data) {
+        guard let (barrier, waiter) = takeWaiter(id: okReply.id, linesWrittenBeforeRead: okReply.linesWrittenBeforeRead) else { return }
+        if case .reply(_, let slot) = waiter { slot.resolve(.success(Response(line: line, eventBarrier: barrier))) }
+    }
+
     /// Routing fields of a raw protocol line or a `cmux.protocol/2`
     /// response. Resource responses carry the request id as a decimal
     /// string and a structured `error` object `{code, message, details,

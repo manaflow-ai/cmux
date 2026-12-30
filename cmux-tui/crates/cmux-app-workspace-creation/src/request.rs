@@ -54,7 +54,7 @@ impl NewTerminalWorkspace {
     /// `request` asking for this workspace too, when it is a keyed first terminal of `key` (its
     /// workspace by this key, with a mutation identity and a terminal id); else `request` as it is.
     pub fn applied(&self, request: &CreateTerminal) -> CreateTerminal {
-        let keyed = request.workspace == WorkspaceRef::Key(self.key.clone())
+        let keyed = matches!(&request.workspace, WorkspaceRef::Key(key) if key == &self.key)
             && request.mutation.is_some()
             && request.terminal_id.is_some();
         if !keyed {
@@ -167,29 +167,36 @@ pub fn created_objects(
     asked_workspace: bool,
     reply: &CreatedReply,
 ) -> Vec<CreatedObject> {
-    let surface_created = |reply: &CreatedReply| {
-        let mut out = Vec::new();
+    let push_surface = |out: &mut Vec<CreatedObject>, reply: &CreatedReply| {
         if let Some(surface) = &reply.surface {
             out.push(CreatedObject::new(CreatedKind::Tab, surface.clone()));
         }
         if let Some(terminal) = &reply.terminal_id {
             out.push(CreatedObject::new(CreatedKind::Terminal, terminal.clone()));
         }
-        out
     };
     match command {
-        CreatingCommand::Surface => surface_created(reply),
+        CreatingCommand::Surface => {
+            let cap =
+                usize::from(reply.surface.is_some()) + usize::from(reply.terminal_id.is_some());
+            let mut out = Vec::with_capacity(cap);
+            push_surface(&mut out, reply);
+            out
+        }
         CreatingCommand::ScreenWithSpec => {
-            let mut out: Vec<CreatedObject> = reply
-                .screen
-                .iter()
-                .map(|screen| CreatedObject::new(CreatedKind::Screen, screen.clone()))
-                .collect();
-            out.extend(surface_created(reply));
+            let cap = usize::from(reply.screen.is_some())
+                + usize::from(reply.surface.is_some())
+                + usize::from(reply.terminal_id.is_some());
+            let mut out = Vec::with_capacity(cap);
+            if let Some(screen) = &reply.screen {
+                out.push(CreatedObject::new(CreatedKind::Screen, screen.clone()));
+            }
+            push_surface(&mut out, reply);
             out
         }
         CreatingCommand::CreateTerminal => {
-            let mut out = Vec::new();
+            let cap = 1 + usize::from(asked_workspace) + usize::from(reply.surface.is_some());
+            let mut out = Vec::with_capacity(cap);
             if asked_workspace {
                 out.push(CreatedObject::new(
                     CreatedKind::Workspace,

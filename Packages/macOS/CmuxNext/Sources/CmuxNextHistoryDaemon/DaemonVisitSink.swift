@@ -1,4 +1,4 @@
-public import CmuxNextBrowserCore
+public import CmuxNextCompat
 public import Foundation
 
 /// A profile's omnibox history persistence: the daemon's visit store (`history-v1`). Its writes go

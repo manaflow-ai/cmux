@@ -12,6 +12,8 @@ import { sectionHref } from "../router";
 import { providerById } from "../providerCatalog";
 import { stackById } from "./modelStacks";
 
+const loadBundledModelCatalog = () => import("../../../agent-session/acpmux/bundledModelCatalog");
+
 export type HarnessSettings = {
   id: string;
   name: string;
@@ -50,39 +52,55 @@ export function useModelHarnesses(enabled: boolean) {
       queryFn: async () => {
         const [reply, { BUNDLED_MODEL_CATALOG }] = await Promise.all([
           store.chiefCalls.call<{ harnesses: unknown; models: unknown }>("cmux.chief.backend.list", {}),
-          import("../../../agent-session/acpmux/bundledModelCatalog"),
+          loadBundledModelCatalog(),
         ]);
         const acpmux = mergeModelCatalog(reply.harnesses, reply.models);
-        const entries = buildPickerCatalog({
+        const rawHarnesses = buildPickerCatalog({
           catalog: BUNDLED_MODEL_CATALOG,
           acpmux,
-        }).harnesses.filter(
-          (entry) => entry.pickable && !picksOwnModel(entry.family) && entry.id !== "cloud-v2" && entry.id !== "unii",
-        );
-        const byId = new Map(entries.map((entry) => [entry.id, entry]));
-        // A picker tab can have several routes. Keep the setup for each, even before
-        // a probe returns any models (Cursor, Pi and other CLI-only harnesses).
-        const tabs = familyTabs(
-          entries.map((entry) => ({
+        }).harnesses;
+        const byId = new Map<string, PickerHarness>();
+        const tabInputs: { id: string; name: string; mark: string; models: []; more: [] }[] = [];
+        for (let i = 0; i < rawHarnesses.length; i += 1) {
+          const entry = rawHarnesses[i]!;
+          if (!entry.pickable || picksOwnModel(entry.family) || entry.id === "cloud-v2" || entry.id === "unii") {
+            continue;
+          }
+          byId.set(entry.id, entry);
+          tabInputs.push({
             id: entry.id,
             name: entry.name,
             mark: entry.brand ?? entry.id,
             models: [],
             more: [],
-          })),
-        );
-        return tabs
-          .map((tab): HarnessSettings => {
-            const routes = tab.routes.map((route) => byId.get(route.id)!);
-            const first = routes[0]!;
-            return {
-              id: stackId(tab.key === "gemini" ? "gemini" : first.id),
-              name: tab.name,
-              mark: tab.mark ?? first.brand ?? first.id,
-              routes,
-            };
-          })
-          .sort((a, b) => Number(b.routes.some((r) => r.installed)) - Number(a.routes.some((r) => r.installed)));
+          });
+        }
+        // A picker tab can have several routes. Keep the setup for each, even before
+        // a probe returns any models (Cursor, Pi and other CLI-only harnesses).
+        const tabs = familyTabs(tabInputs);
+        const installed: HarnessSettings[] = [];
+        const other: HarnessSettings[] = [];
+        for (let i = 0; i < tabs.length; i += 1) {
+          const tab = tabs[i]!;
+          const routes: PickerHarness[] = [];
+          let anyInstalled = false;
+          for (let j = 0; j < tab.routes.length; j += 1) {
+            const route = byId.get(tab.routes[j]!.id)!;
+            routes.push(route);
+            if (route.installed) anyInstalled = true;
+          }
+          const first = routes[0]!;
+          const item: HarnessSettings = {
+            id: stackId(tab.key === "gemini" ? "gemini" : first.id),
+            name: tab.name,
+            mark: tab.mark ?? first.brand ?? first.id,
+            routes,
+          };
+          if (anyInstalled) installed.push(item);
+          else other.push(item);
+        }
+        for (let i = 0; i < other.length; i += 1) installed.push(other[i]!);
+        return installed;
       },
     },
     store.queryClient,
@@ -105,16 +123,48 @@ export function harnessProvider(harness: HarnessSettings): string | undefined {
 /** The coding agents "Connect providers" adds beside the catalog: no catalog provider covers
  * them, and none has an account here yet (that one has its own stack). */
 export function pickerAgents(harnesses: HarnessSettings[] | undefined, stacks: { id: string }[]): HarnessSettings[] {
-  return (harnesses ?? []).filter(
-    (harness) => !harnessProvider(harness) && !stacks.some((stack) => matchesHarness(stack.id, harness)),
-  );
+  if (!harnesses?.length) return [];
+  const stackIds = new Set<string>();
+  for (let i = 0; i < stacks.length; i += 1) stackIds.add(stacks[i]!.id);
+  const out: HarnessSettings[] = [];
+  for (let i = 0; i < harnesses.length; i += 1) {
+    const harness = harnesses[i]!;
+    if (
+      !harnessProvider(harness) &&
+      !stackIds.has(harness.id) &&
+      !stackIds.has(`provider:${harness.id}`) &&
+      !stackIds.has(`endpoint:${harness.id}`)
+    ) {
+      out.push(harness);
+    }
+  }
+  return out;
 }
 
 /** The one installed route of an agent, if acpmux has it. */
 export function installedRoute(harness: HarnessSettings, state: HarnessesState | null): string | undefined {
-  return harness.routes
-    .map((route) => route.acpmuxHarness ?? route.id)
-    .find((id) => state?.harnesses.some((row) => row.id === id && isPickerHarness(row)));
+  const rows = state?.harnesses;
+  if (!rows?.length) return undefined;
+  const routes = harness.routes;
+  if (routes.length === 1) {
+    const id = routes[0]!.acpmuxHarness ?? routes[0]!.id;
+    for (let j = 0; j < rows.length; j += 1) {
+      const row = rows[j]!;
+      if (row.id === id && isPickerHarness(row)) return id;
+    }
+    return undefined;
+  }
+  const pickerIds = new Set<string>();
+  for (let j = 0; j < rows.length; j += 1) {
+    const row = rows[j]!;
+    if (isPickerHarness(row)) pickerIds.add(row.id);
+  }
+  for (let i = 0; i < routes.length; i += 1) {
+    const route = routes[i]!;
+    const id = route.acpmuxHarness ?? route.id;
+    if (pickerIds.has(id)) return id;
+  }
+  return undefined;
 }
 
 /** Sets up an agent from the picker: its own sign-in when installed, else its install docs, else

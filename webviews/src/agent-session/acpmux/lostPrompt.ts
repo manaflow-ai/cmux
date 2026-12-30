@@ -5,6 +5,7 @@
 // Leo, 2026-10-21: "why does it say it's not responding?"
 
 import type { ComposerAttachment } from "./attachments";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 /// How long a sender waits for the pane's next connection: until it comes. An acpmux restart for an app
 /// update can outlast any fixed wait, and the journal resends on that connection whenever it arrives, so
@@ -90,14 +91,51 @@ export function clientWaiter<Client>() {
     next(previous: Client, timeoutMs: number = Number.POSITIVE_INFINITY): Promise<Client | undefined> {
       if (current !== undefined && current !== previous) return Promise.resolve(current);
       return new Promise((resolve) => {
+        let finished = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let unsubscribe = () => {};
         const done = (client: Client | undefined) => {
-          if (timer !== undefined) clearTimeout(timer);
+          if (finished) return;
+          finished = true;
+          if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+          unsubscribe();
           waiting.delete(done);
           resolve(client);
         };
-        // No timer for an endless wait: a timer given `Infinity` fires at once.
-        const timer = Number.isFinite(timeoutMs) ? setTimeout(() => done(undefined), timeoutMs) : undefined;
         waiting.add(done);
+        // No timer for an endless wait: a timer given `Infinity` fires at once.
+        if (Number.isFinite(timeoutMs)) {
+          const start = Date.now();
+          const arm = (now = Date.now()) => {
+            if (finished || timer !== undefined || isPageHidden()) return;
+            const remaining = Math.max(0, timeoutMs - Math.max(0, now - start));
+            if (remaining === 0) {
+              done(undefined);
+              return;
+            }
+            // timeout: bound clientWaiter.next wait to finite timeoutMs (hibernates while hidden)
+            timer = setTimeout(() => {
+              timer = undefined;
+              if (!finished && !isPageHidden()) done(undefined);
+            }, remaining);
+          };
+          arm(start);
+          if (!finished) {
+            unsubscribe = onPageVisibilityChange((hidden) => {
+              if (hidden) {
+                if (timer !== undefined) {
+                  clearTimeout(timer);
+                  timer = undefined;
+                }
+                return;
+              }
+              arm();
+            });
+          }
+        }
       });
     },
   };
@@ -224,24 +262,27 @@ export async function keepLostPrompt<Client extends LostRowHolder>(
 export function lostPromptSlot() {
   const keyOf = (sessionId: string, text: string, attachmentIds: readonly string[]) =>
     JSON.stringify([sessionId, text, attachmentIds]);
-  const kept = new Map<string, string>();
+  const kept = new Map<string, { sessionId: string; promptId: string }>();
   /// Ids the host resent after all, even after the wait gave up: never kept again, since acpmux would
   /// answer a new prompt under one as a duplicate.
   const retired = new Set<string>();
   return {
     keep(sessionId: string, promptId: string, text: string, attachmentIds: readonly string[]): void {
       if (retired.has(promptId)) return;
-      kept.set(keyOf(sessionId, text, attachmentIds), promptId);
+      kept.set(keyOf(sessionId, text, attachmentIds), { sessionId, promptId });
     },
     /// The host resent `promptId` after all: a later identical prompt is new.
     forget(promptId: string): void {
       retired.add(promptId);
-      for (const [key, id] of kept) if (id === promptId) kept.delete(key);
+      for (const [key, entry] of kept) if (entry.promptId === promptId) kept.delete(key);
     },
     /// Forgets each kept prompt `shows` finds in its chat (history read before the pane heard of the
     /// connection), and names them.
     forgetShown(shows: (sessionId: string, promptId: string) => boolean): string[] {
-      const shown = [...kept].filter(([key, id]) => shows(JSON.parse(key)[0], id)).map(([, id]) => id);
+      const shown: string[] = [];
+      for (const entry of kept.values()) {
+        if (shows(entry.sessionId, entry.promptId)) shown.push(entry.promptId);
+      }
       for (const id of shown) this.forget(id);
       return shown;
     },
@@ -254,7 +295,7 @@ export function lostPromptSlot() {
       text: string,
       attachmentIds: readonly string[],
     ): { promptId: string | undefined; commit: () => void } {
-      const promptId = kept.get(keyOf(sessionId, text, attachmentIds));
+      const promptId = kept.get(keyOf(sessionId, text, attachmentIds))?.promptId;
       let done = false;
       return {
         promptId,
@@ -270,9 +311,9 @@ export function lostPromptSlot() {
       const taken = kept.get(key);
       if (taken !== undefined) {
         kept.delete(key);
-        return taken;
+        return taken.promptId;
       }
-      for (const other of kept.keys()) if (JSON.parse(other)[0] === sessionId) kept.delete(other);
+      for (const [other, entry] of kept) if (entry.sessionId === sessionId) kept.delete(other);
       return undefined;
     },
   };

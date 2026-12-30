@@ -15,8 +15,8 @@ use crate::error::{RateLimit, StackError};
 use crate::jwt::{is_token_expired, is_token_fresh_enough};
 use crate::refresh::{RefreshFailure, RefreshOutcome, RefreshRateLimiter, random_jitter};
 use crate::wire::{
-    BodyKind, Session, form, header, hexclave_header, http_client, redacted_endpoint,
-    retry_after_seconds, transport_words,
+    BodyKind, Session, form, header_str, hexclave_header, hexclave_header_str, http_client,
+    redacted_endpoint, retry_after_seconds, transport_words,
 };
 
 /// Stack's OAuth client secret for a project that needs no publishable key (the JS SDK's
@@ -120,9 +120,9 @@ pub(crate) async fn exchange(
     deadline: Duration,
 ) -> Result<Answer, NoAnswer> {
     let read = async {
-        let response = request.send().await?;
+        let mut response = request.send().await?;
         let status = response.status().as_u16();
-        let headers = response.headers().clone();
+        let headers = std::mem::take(response.headers_mut());
         let body = response.bytes().await?.to_vec();
         Ok::<_, reqwest::Error>((status, headers, body))
     };
@@ -132,7 +132,7 @@ pub(crate) async fn exchange(
         Ok(Err(error)) if error.is_connect() => Err(NoAnswer::Connect),
         Ok(Err(error)) => Err(NoAnswer::Failed(transport_words(&error))),
         Ok(Ok((status, headers, body))) => {
-            let status = hexclave_header(&headers, "actual-status")
+            let status = hexclave_header_str(&headers, "actual-status")
                 .and_then(|s| s.trim().parse().ok())
                 .unwrap_or(status);
             Ok(Answer { status, headers, body })
@@ -240,10 +240,10 @@ impl StackClient {
                 }
                 Err(no) => return Err(no.into()),
             };
-            let known_error = hexclave_header(&answer.headers, "known-error");
+            let known_error = hexclave_header_str(&answer.headers, "known-error");
             if answer.status == 401
                 && !refreshed
-                && known_error.as_deref() == Some("invalid_access_token")
+                && known_error == Some("invalid_access_token")
                 && let Some(session) = session.as_deref_mut()
                 && let TokenResolution::Valid(_) = self.force_refresh_access_token(session).await
             {
@@ -251,6 +251,7 @@ impl StackClient {
                 attempt = 0;
                 continue;
             }
+            let known_error = known_error.map(str::to_owned);
             return read_answer(answer, known_error, url.path());
         }
     }
@@ -295,7 +296,7 @@ impl StackClient {
             400 | 401 => RefreshOutcome::Rejected,
             429 => RefreshOutcome::RateLimited {
                 retry_after_s: retry_after_seconds(
-                    header(&answer.headers, RETRY_AFTER.as_str()).as_deref(),
+                    header_str(&answer.headers, RETRY_AFTER.as_str()),
                     SystemTime::now(),
                 ),
                 body_kind: body_kind(&answer),
@@ -431,7 +432,7 @@ pub(crate) fn refresh_failure_error(failure: RefreshFailure) -> StackError {
 }
 
 pub(crate) fn body_kind(answer: &Answer) -> BodyKind {
-    BodyKind::classify(header(&answer.headers, CONTENT_TYPE.as_str()).as_deref(), &answer.body)
+    BodyKind::classify(header_str(&answer.headers, CONTENT_TYPE.as_str()), &answer.body)
 }
 
 /// A 2xx answer, or its failure: a 429 by status alone (the edge answers HTML), then a known
@@ -441,13 +442,16 @@ fn read_answer(
     known_error: Option<String>,
     path: &str,
 ) -> Result<Answer, StackError> {
+    if known_error.is_none() && (200..300).contains(&answer.status) {
+        return Ok(answer);
+    }
     let request_id = hexclave_header(&answer.headers, "request-id");
     if answer.status == 429 {
         return Err(StackError::RateLimited(RateLimit {
             endpoint: redacted_endpoint(path),
             body_kind: body_kind(&answer),
             retry_after_s: retry_after_seconds(
-                header(&answer.headers, RETRY_AFTER.as_str()).as_deref(),
+                header_str(&answer.headers, RETRY_AFTER.as_str()),
                 SystemTime::now(),
             ),
             request_id,
@@ -466,9 +470,6 @@ fn read_answer(
             request_id,
             details: json.as_ref().and_then(|v| v.get("details")).cloned(),
         });
-    }
-    if (200..300).contains(&answer.status) {
-        return Ok(answer);
     }
     Err(StackError::Http { status: answer.status, request_id })
 }

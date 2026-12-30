@@ -5,6 +5,7 @@
 //! category totals remain complete for the lifetime of the chat.
 
 use crate::store::EventRecord;
+#[cfg(any(test, feature = "protocol-ir"))]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -97,7 +98,8 @@ impl Span {
     }
 }
 
-#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TimeCategory {
     pub id: String,
@@ -106,7 +108,8 @@ pub struct TimeCategory {
     pub tokens: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TimeSpan {
     pub turn_seq: u64,
@@ -126,7 +129,8 @@ pub struct TimeSpan {
     pub turn_tokens: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TimeBreakdown {
     pub total_ms: u64,

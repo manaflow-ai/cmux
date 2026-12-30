@@ -21,9 +21,13 @@ export type CloudV2MoveNow = {
   files?: readonly string[];
 };
 
-/// What the page knows of a chat for its place: whether it is the bridge's, and the bridge's word of a moved chat.
+/// What the page knows of a chat for its place: whether it is the bridge's, whether it runs on a remote/SSH/Cloud
+/// machine outside the bridge, and the bridge's word of a moved chat.
 export type CloudV2Chat = {
   onBridge: boolean;
+  /// True when the chat runs on a remote/Cloud/SSH machine rather than this computer. A non-bridge remote chat
+  /// must never be overwritten to `{ mode: "local", at: "local" }` by Cloud v2's local-chat fallback.
+  remote?: boolean | undefined;
   moved?: { place: "local" | "cloud"; policy: "here" | "auto" | "cloud" } | undefined;
 };
 
@@ -37,6 +41,8 @@ export type CloudV2Mover = {
   policy(session: string, policy: "here" | "auto" | "cloud"): Promise<CloudV2Meta | undefined>;
 };
 
+/// Maximum sessions retained in `chats` and `moves` (LRU) so long-lived sessions stay bounded.
+export const MAX_CLOUD_V2_SESSIONS = 256;
 const moves = new Map<string, CloudV2MoveNow>();
 const chats = new Map<string, CloudV2Chat>();
 const listeners = new Set<() => void>();
@@ -60,13 +66,26 @@ export function cloudV2Mover(): CloudV2Mover | undefined {
 }
 
 export function setCloudV2Move(session: string, move: CloudV2MoveNow | undefined): void {
-  if (move) moves.set(session, move);
-  else if (!moves.delete(session)) return;
+  if (move) {
+    moves.delete(session);
+    moves.set(session, move);
+    if (moves.size > MAX_CLOUD_V2_SESSIONS) {
+      // Never evict an active in-flight move; evict oldest settled/failed entries first.
+      for (const [key, entry] of moves) {
+        if (moves.size <= MAX_CLOUD_V2_SESSIONS) break;
+        if (entry.state !== "moving") moves.delete(key);
+      }
+    }
+  } else if (!moves.delete(session)) return;
   changed();
 }
 
 export function cloudV2MoveOf(session: string): CloudV2MoveNow | undefined {
-  return moves.get(session);
+  const entry = moves.get(session);
+  if (!entry) return undefined;
+  moves.delete(session);
+  moves.set(session, entry);
+  return entry;
 }
 
 export function setCloudV2Chat(session: string, chat: CloudV2Chat): void {
@@ -76,9 +95,18 @@ export function setCloudV2Chat(session: string, chat: CloudV2Chat): void {
     was.onBridge === chat.onBridge &&
     was.moved?.place === chat.moved?.place &&
     was.moved?.policy === chat.moved?.policy
-  )
+  ) {
+    chats.delete(session);
+    chats.set(session, was);
     return;
+  }
+  chats.delete(session);
   chats.set(session, chat);
+  while (chats.size > MAX_CLOUD_V2_SESSIONS) {
+    const oldest = chats.keys().next().value;
+    if (oldest === undefined) break;
+    chats.delete(oldest);
+  }
   changed();
 }
 
@@ -89,6 +117,12 @@ export function resetCloudV2Place(): void {
   mover = undefined;
   changed();
 }
+
+/// Tests only: current bounded cache sizes.
+export const cloudV2PlaceCacheSizesForTests = (): { moves: number; chats: number } => ({
+  moves: moves.size,
+  chats: chats.size,
+});
 
 const POLICY_MODE = { here: "local", cloud: "cloud", auto: "auto" } as const satisfies Record<string, PlaceMode>;
 
@@ -115,7 +149,7 @@ export function cloudV2MoveView(
   now: number,
 ): MoveView {
   const toCloud = move.kind === "move";
-  return {
+  const view: { -readonly [K in keyof MoveView]: MoveView[K] } = {
     session,
     direction: toCloud ? "toCloud" : "toLocal",
     trigger: "person",
@@ -134,9 +168,10 @@ export function cloudV2MoveView(
     runsAt: toCloud ? "local" : "cloud",
     carries: [],
     interruptsTurn: false,
-    ...(reason ? { reason } : {}),
     canRetry: move.state === "failed",
   };
+  if (reason) view.reason = reason;
+  return view;
 }
 
 /// The chat's place with Cloud v2 on. A bridge chat is in Cloud unless the bridge says it came back; it offers Local
@@ -156,22 +191,24 @@ export function cloudV2PlaceState(
     // `lab` remains in the options shape for older callers. AutoCloud is now a normal Cloud placement choice.
     const modes: PlaceMode[] = moved ? ["local", "cloud", "auto"] : [];
     const policy = moved ? POLICY_MODE[moved.policy] : "cloud";
-    return {
+    const out: { -readonly [K in keyof PlaceState]: PlaceState[K] } = {
       mode: policy,
       at: moved?.place ?? "cloud",
       modes,
-      ...(view ? { move: view } : {}),
     };
+    if (view) out.move = view;
+    return out;
   }
   // A chat of this computer: the app's own state without its Cloud's gate, and never its AutoCloud (the bridge
   // has none for a chat it has not moved).
-  return {
+  const out: { -readonly [K in keyof PlaceState]: PlaceState[K] } = {
     mode: "local",
     at: "local",
-    ...(place?.cloudName ? { cloudName: place.cloudName } : {}),
     modes: ["local", "cloud"],
-    ...(view ? { move: view } : {}),
   };
+  if (place?.cloudName) out.cloudName = place.cloudName;
+  if (view) out.move = view;
+  return out;
 }
 
 function subscribe(listener: () => void) {
@@ -204,8 +241,10 @@ export function cloudV2PlaceOf(
   own?: CloudV2Chat,
 ): PlaceState | undefined {
   if (!session) return place;
+  if (own?.remote && !own.onBridge) return place;
   if (!cloudV2Mover() && !own?.onBridge) return place;
   const chat = own?.onBridge ? own : (chats.get(session) ?? own);
+  if (chat?.remote && !chat.onBridge) return place;
   return cloudV2PlaceState(place, session, chat, moves.get(session), { lab });
 }
 

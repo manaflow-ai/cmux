@@ -9,13 +9,34 @@ import CmuxNextCompat
 /// code under `cmux.`.
 public struct DaemonPageValue {
     public init() {}
+    nonisolated public static func daemonJSON(_ value: CmuxNextSettings.JSONValue) -> CmuxNextDaemon.JSONValue {
+        switch value {
+        case .null: .null
+        case .bool(let flag): .bool(flag)
+        case .number(let number): .number(number)
+        case .string(let text): .string(text)
+        case .array(let items): .array(items.map(daemonJSON))
+        case .object(let fields): .object(fields.mapValues(daemonJSON))
+        }
+    }
+
+    nonisolated public static func pageJSON(_ value: CmuxNextDaemon.JSONValue) -> CmuxNextSettings.JSONValue {
+        switch value {
+        case .null: .null
+        case .bool(let flag): .bool(flag)
+        case .number(let number): .number(number)
+        case .string(let text): .string(text)
+        case .array(let items): .array(items.map(pageJSON))
+        case .object(let fields): .object(fields.mapValues(pageJSON))
+        }
+    }
+
     public static func daemonParams(_ members: [String: CmuxNextSettings.JSONValue]) throws -> [String: CmuxNextDaemon.JSONValue] {
-        try JSONCoders.decode([String: CmuxNextDaemon.JSONValue].self,
-                                 from: Data(CmuxNextSettings.JSONValue.object(members).compactText.utf8))
+        members.mapValues(daemonJSON)
     }
 
     public static func pageValue(_ value: CmuxNextDaemon.JSONValue) throws -> CmuxNextSettings.JSONValue {
-        try CmuxNextSettings.JSONValue.parse(JSONCoders.encode(value))
+        pageJSON(value)
     }
 
     public static func pageError(_ error: DaemonError) -> PageError {

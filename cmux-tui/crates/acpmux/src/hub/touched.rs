@@ -349,7 +349,7 @@ impl Hub {
             let asks = peers.into_iter().map(|p| {
                 let forward = forward.clone();
                 async move {
-                    let answer = tokio::time::timeout(
+                    let answer = crate::timeout(
                         PEER_DEADLINE,
                         p.request(crate::rpc::method::MUX_WHO_ELSE, forward),
                     )

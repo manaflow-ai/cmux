@@ -38,7 +38,11 @@
     "webviews/src/agent-session/acpmux/transcript/scrollAnchors.ts",
     "webviews/src/agent-session/acpmux/transcript/useLiveRows.ts",
     "webviews/src/agent-session/acpmux/transcript/transcriptShell.tsx",
-    "webviews/src/agent-session/acpmux/model.ts"
+    "webviews/src/agent-session/acpmux/model.ts",
+    "webviews/src/agent-session/acpmux/list/TanStackTranscript.tsx",
+    "webviews/src/agent-session/acpmux/list/AnchoredList.tsx",
+    "webviews/src/agent-session/acpmux/transcript/useHiddenRelease.ts",
+    "webviews/src/ui/useChatVirtualizer.ts"
   ],
   "steps": [
     {

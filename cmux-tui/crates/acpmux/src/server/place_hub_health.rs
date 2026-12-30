@@ -183,7 +183,7 @@ async fn refresh_drawn(
         }
     }
     if !first.is_empty() || !already_out.is_empty() {
-        let _ = tokio::time::timeout(wait, async {
+        let _ = crate::timeout(wait, async {
             tokio::join!(futures::future::join_all(first), wait_in_flight(&cache, already_out));
         })
         .await;

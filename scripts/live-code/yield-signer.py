@@ -1,12 +1,13 @@
 """Give primary Nightlies first use of the two signing Macs before submitting an optional variant."""
 
+import concurrent.futures
 import json
 import os
 import subprocess
 import time
 
 
-OPEN = ("queued", "requested", "pending", "waiting", "in_progress")
+OPEN = frozenset(("queued", "requested", "pending", "waiting", "in_progress"))
 
 
 def read(path):
@@ -19,28 +20,46 @@ def primary_pressure():
     # A single snapshot after the unsigned upload. No runner administration or signing credentials.
     # A run can itself be queued while its primary job waits for the signer.
     runs = read("workflows/nightly.yml/runs?branch=nightly-next&per_page=30")
-    others = [run for run in runs["workflow_runs"]
-              if run["status"] in OPEN and str(run["id"]) != os.environ["GITHUB_RUN_ID"]]
+    self_run_id = os.environ["GITHUB_RUN_ID"]
+    targets = [run["id"] for run in runs["workflow_runs"]
+               if run["status"] in OPEN and str(run["id"]) != self_run_id][:8]
+    if not targets:
+        return False
+    if len(targets) == 1:
+        job_lists = (read(f"runs/{targets[0]}/jobs?per_page=100")["jobs"],)
+    else:
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=len(targets))
+        futures = [pool.submit(read, f"runs/{run_id}/jobs?per_page=100") for run_id in targets]
+        job_lists = None
     active = 0
-    for run in others[:8]:
-        for job in read(f"runs/{run['id']}/jobs?per_page=100")["jobs"]:
-            if job["status"] not in OPEN:
-                continue
-            if job["name"] == "pick-nightly-next-signer":
-                return True
-            if job["name"] == "nightly-next-one":
-                if job["status"] != "in_progress":
+    try:
+        seq = job_lists if job_lists is not None else (fut.result()["jobs"] for fut in futures)
+        for jobs in seq:
+            for job in jobs:
+                status = job["status"]
+                if status not in OPEN:
+                    continue
+                name = job["name"]
+                if name == "pick-nightly-next-signer":
                     return True
-                active += 1
-            # The signer picker waits for the fallback upload. In 49252202619
-            # that left a packed primary invisible until the variant took its runner.
-            # A primary build in progress wants a signer within its ~13 min, sooner than the variant's signing
-            # (p50 19 min, max 48 min on 12-14/15) ends. Counting it only once packed let the variant take the Mac
-            # 49518497367's nightly-next-one then queued 6.4 min for.
-            elif job["name"] == "nightly-next-build" and job["status"] == "in_progress":
-                active += 1
-            if active >= 2:
-                return True
+                if name == "nightly-next-one":
+                    if status != "in_progress":
+                        return True
+                    active += 1
+                # The signer picker waits for the fallback upload. In 49252202619
+                # that left a packed primary invisible until the variant took its runner.
+                # A primary build in progress wants a signer within its ~13 min, sooner than the variant's signing
+                # (p50 19 min, max 48 min on 12-14/15) ends. Counting it only once packed let the variant take the Mac
+                # 49518497367's nightly-next-one then queued 6.4 min for.
+                elif name == "nightly-next-build" and status == "in_progress":
+                    active += 1
+                if active >= 2:
+                    return True
+    finally:
+        if job_lists is None:
+            for fut in futures:
+                fut.cancel()
+            pool.shutdown(wait=False)
     return False
 
 

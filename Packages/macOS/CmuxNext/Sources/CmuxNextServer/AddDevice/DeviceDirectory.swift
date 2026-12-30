@@ -28,8 +28,14 @@ public final class DeviceDirectory {
     /// Remove takes the computer out of the sidebar as well (HQ #4877 break 8). Nil: nothing more.
     @ObservationIgnored private let peerRemoved: ((String) async -> Void)?
     @ObservationIgnored private var reading = false
+    /// Whether a background peer link change should refresh now (the app: while Settings is open). Nil: always.
+    @ObservationIgnored private let shouldRefreshForPeerChange: (@MainActor () -> Bool)?
+    /// A peer link changed while no Devices UI was open; cleared by the next refresh or device list read.
+    @ObservationIgnored public private(set) var peerChangePending = false
     /// The last read a peer link change started (``refreshForPeerChange()``); tests wait on it.
     @ObservationIgnored private(set) var peerRead: Task<Void, Never>?
+    /// One on-demand device read started by ``warmDevicesIfNeeded()``, cleared on completion.
+    @ObservationIgnored private var warmRead: Task<Void, Never>?
     /// Pending from a peer-change read's start for ``peerReadEvery``: changes then wait for one trailing read.
     @ObservationIgnored private let peerReadWindow: DemandTimer
     /// A peer changed after the window's read started, so the window's end reads again.
@@ -46,13 +52,16 @@ public final class DeviceDirectory {
     ///   - setFullAccess: acpmux's `pair_set` over a connection proven as the person.
     ///   - peerRemoved: Called with a removed peer's ssh `[user@]host` after its remove succeeded.
     ///   - peerReadClock: The clock of ``peerReadEvery`` (tests pass a manual one).
+    ///   - shouldRefreshForPeerChange: Whether peer churn should spawn CLI reads now (nil: always).
     public init(run: @escaping ([String]) async -> Data?, removePhone: @escaping (String) async -> Void,
                 setFullAccess: ((String, Bool) async -> Bool)? = nil, peerRemoved: ((String) async -> Void)? = nil,
-                peerReadClock: any Clock<Duration> = ContinuousClock()) {
+                peerReadClock: any Clock<Duration> = ContinuousClock(),
+                shouldRefreshForPeerChange: (@MainActor () -> Bool)? = nil) {
         self.run = run
         self.removePhone = removePhone
         pairSet = setFullAccess
         self.peerRemoved = peerRemoved
+        self.shouldRefreshForPeerChange = shouldRefreshForPeerChange
         peerReadWindow = DemandTimer(owner: "devices.peer-read", clock: peerReadClock)
     }
 
@@ -89,6 +98,7 @@ public final class DeviceDirectory {
     public func refresh() async {
         guard !reading else { return }
         reading = true
+        peerChangePending = false
         defer { reading = false }
         if let data = await run(["device", "list", "--json"]), let listing = try? DeviceListing.parse(data) {
             self.listing = listing
@@ -99,13 +109,20 @@ public final class DeviceDirectory {
     }
 
     /// The read a peer that connects, drops or is added asks for: at most one per ``peerReadEvery``, and
-    /// changes inside that window share one trailing read, so the list still ends on the last state. A
-    /// person's own asks (Settings opening, an add or a remove) read at once through ``refresh()``.
+    /// changes inside that window share one trailing read, so the list still ends on the last state. When
+    /// ``shouldRefreshForPeerChange`` returns false (Settings closed), no subprocess or timer runs and
+    /// ``peerChangePending`` records that a read is owed on demand. A person's own asks (Settings opening,
+    /// an add or a remove) read at once through ``refresh()``.
     public func refreshForPeerChange() {
+        guard shouldRefreshForPeerChange?() ?? true else {
+            peerChangePending = true
+            return
+        }
         guard !peerReadWindow.isScheduled else {
             peerChangedInWindow = true
             return
         }
+        peerChangePending = false
         // task-owner: one peer-change read, held in `peerRead`; it ends when the read returns.
         peerRead = Task { [weak self] in
             // A change made before this read starts is in it.
@@ -121,10 +138,29 @@ public final class DeviceDirectory {
     /// Reads `cmux device list` alone and returns the listing (the last one when this read fails): Screen
     /// Sharing's refusal of a machine it does not list reads why that machine offers no screen.
     public func readDevices() async -> DeviceListing? {
+        peerChangePending = false
         if let data = await run(["device", "list", "--json"]), let listing = try? DeviceListing.parse(data) {
             self.listing = listing
         }
         return listing
+    }
+
+    /// Starts one on-demand device read when no listing is loaded yet (or a peer changed while unobserved),
+    /// even when Settings is closed, so `@Observable` watchers (Session Info move targets) update on completion.
+    public func warmDevicesIfNeeded() {
+        guard listing == nil || peerChangePending, !reading, warmRead == nil else { return }
+        // task-owner: one on-demand device read, held in `warmRead` and cleared on completion.
+        warmRead = Task { [weak self] in
+            defer { self?.warmRead = nil }
+            _ = await self?.readDevicesIfNeeded()
+        }
+    }
+
+    /// Reads `cmux device list` alone when no listing has been loaded yet or a peer changed while unobserved.
+    @discardableResult
+    public func readDevicesIfNeeded() async -> DeviceListing? {
+        guard listing == nil || peerChangePending else { return listing }
+        return await readDevices()
     }
 
     /// Reads `cmux device list` alone and returns this read's listing, nil when this read failed (never the last

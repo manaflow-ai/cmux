@@ -39,7 +39,8 @@ impl SessionResetMessages {
     }
 }
 
-pub(super) const ENGLISH: SessionResetMessages = SessionResetMessages {
+#[rustfmt::skip]
+pub(super) fn english() -> SessionResetMessages { cmux_embed::packed_struct!(SessionResetMessages {
     help: "  cmux session <name> reset-state [--force --confirm-reset <token>] [--state <path>]\n    Preview or confirm a scoped saved-state reset",
     exact_name_required: "session reset-state requires an exact session name",
     non_empty_name_required: "session reset-state requires a non-empty name",
@@ -67,9 +68,10 @@ pub(super) const ENGLISH: SessionResetMessages = SessionResetMessages {
     reason_filesystem: "the filesystem refused the scoped reset",
     recovery_filesystem: "check the state directory's permissions and free disk space",
     retry_after_preview: "rerun without --force to inspect the scoped reset plan",
-};
+}) }
 
-pub(super) const JAPANESE: SessionResetMessages = SessionResetMessages {
+#[rustfmt::skip]
+pub(super) fn japanese() -> SessionResetMessages { cmux_embed::packed_struct!(SessionResetMessages {
     help: "  cmux session <name> reset-state [--force --confirm-reset <token>] [--state <path>]\n    スコープ付き保存状態のリセットをプレビューまたは確認実行",
     exact_name_required: "session reset-state には正確なセッション名が必要です",
     non_empty_name_required: "session reset-state には空でない名前が必要です",
@@ -97,4 +99,4 @@ pub(super) const JAPANESE: SessionResetMessages = SessionResetMessages {
     reason_filesystem: "ファイルシステムがスコープ付きリセットを拒否しました",
     recovery_filesystem: "状態ディレクトリの権限と空きディスク容量を確認してください",
     retry_after_preview: "--force なしで再実行してスコープ付きリセット計画を確認してください",
-};
+}) }

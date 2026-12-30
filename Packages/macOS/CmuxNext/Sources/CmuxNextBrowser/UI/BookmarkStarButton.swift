@@ -35,12 +35,63 @@ final class BookmarkStarButton: NSView, PointerHoverReporting {
         }
     }
 
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        @MainActor
+        init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct GlyphKey: Hashable {
+        let active: Bool
+        let size: CGFloat
+    }
+
+    private struct TintKey: Equatable {
+        let color: ColorKey
+        let scale: CGFloat
+    }
+
+    private static let glyphCacheLimit = 4
     /// Re-applies the star's size when the density or `browser.omnibar.*` sizes change.
     private let density = DensityBinding()
+    private var cachedGlyphs: [GlyphKey: NSImage] = [:]
+    private var appliedGlyphKey: GlyphKey?
+    private var appliedTintKey: TintKey?
+    var resolveGlyph: @MainActor (Bool, CGFloat) -> NSImage = { active, size in
+        NSImage.icon(active ? .browserOmniboxStarActive : .browserOmniboxStar, size: size)
+    }
+    var onApplyTint: (@MainActor () -> Void)?
 
     /// The star draws at `OmnibarStyle.starIconSize`, its ink centered on the plate on whole pixels (`InkCenteredGlyphView`).
     private func applyImage(size: CGFloat = OmnibarStyle.starIconSize) {
-        image.glyph = NSImage.icon(state == .on ? .browserOmniboxStarActive : .browserOmniboxStar, size: size)
+        let key = GlyphKey(active: state == .on, size: size)
+        if appliedGlyphKey == key, image.glyph != nil { return }
+        let glyph: NSImage
+        if let cached = cachedGlyphs[key] {
+            glyph = cached
+        } else {
+            if cachedGlyphs.count >= Self.glyphCacheLimit {
+                cachedGlyphs.removeAll(keepingCapacity: true)
+            }
+            glyph = resolveGlyph(key.active, key.size)
+            cachedGlyphs[key] = glyph
+        }
+        image.glyph = glyph
+        appliedGlyphKey = key
     }
 
     override init(frame: NSRect) {
@@ -77,8 +128,9 @@ final class BookmarkStarButton: NSView, PointerHoverReporting {
     override func layout() {
         super.layout()
         // The bar's height can change live (density, `browser.omnibar.height`): the corner follows it.
-        layer?.cornerRadius = OmnibarStyle.starPlateCornerRadius(side: min(bounds.width, bounds.height))
-        image.frame = bounds
+        let radius = OmnibarStyle.starPlateCornerRadius(side: min(bounds.width, bounds.height))
+        if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
+        if image.frame != bounds { image.frame = bounds }
     }
 
     /// The badge takes the whole press (not its image or label) and the first
@@ -143,7 +195,14 @@ final class BookmarkStarButton: NSView, PointerHoverReporting {
         performWithTheme {
             // One ink, hollow or filled: the shape says bookmarked, not the color. The hollow star drew the secondary
             // tone and the filled one the primary, so a click turned a dim star white (issue 50986).
-            image.contentTintColor = state == .on ? OmnibarStyle.iconInk : OmnibarStyle.inBarIconInk(for: self)
+            let tint = state == .on ? OmnibarStyle.iconInk : OmnibarStyle.inBarIconInk(for: self)
+            let scale = window?.backingScaleFactor ?? 2
+            let tintKey = ColorKey(tint, in: effectiveAppearance).map { TintKey(color: $0, scale: scale) }
+            if tintKey == nil || appliedTintKey != tintKey {
+                image.contentTintColor = tint
+                appliedTintKey = tintKey
+                onApplyTint?()
+            }
         }
     }
 

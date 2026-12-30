@@ -63,6 +63,14 @@ type LiveRun = {
 
 const object = (value: unknown): value is Json => !!value && typeof value === "object" && !Array.isArray(value);
 const text = (value: unknown): string | undefined => (typeof value === "string" && value ? value : undefined);
+const TALK_SEGMENT_RE = /^talk:(\d+)$/;
+
+function talkSegmentOrder(key: string, place?: number): number {
+  if (place !== undefined) return place;
+  const match = TALK_SEGMENT_RE.exec(key);
+  return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER;
+}
+
 const sequence = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const date = (value: unknown) =>
   typeof value === "number" ? value : typeof value === "string" ? Date.parse(value) || 0 : 0;
@@ -110,7 +118,7 @@ export class ChiefWire {
   /** Rebuilt only on committed changes, never by a streamed token. */
   private committed: AcpmuxRow[] = [];
   private readonly runs = new Map<string, LiveRun>();
-  private readonly ended: string[] = [];
+  private readonly ended = new Set<string>();
   private loginRun = -1;
 
   constructor(
@@ -291,7 +299,7 @@ export class ChiefWire {
         this.messages.clear();
         this.committed = [];
         this.runs.clear();
-        this.ended.length = 0;
+        this.ended.clear();
         this.people.clear();
         this.publish();
       }
@@ -344,22 +352,17 @@ export class ChiefWire {
 
   private participants(head: Json): void {
     if (!Array.isArray(head.participants)) return;
-    this.people = new Map(
-      head.participants.flatMap((value) =>
-        object(value) && text(value.id)
-          ? [
-              [
-                value.id as string,
-                {
-                  agent: value.kind === "agent",
-                  name: text(value.display_name),
-                  chief: value.agent_class === "mux",
-                },
-              ] as const,
-            ]
-          : [],
-      ),
-    );
+    const next = new Map<string, { agent: boolean; name?: string; chief: boolean }>();
+    for (let i = 0; i < head.participants.length; i += 1) {
+      const value = head.participants[i];
+      if (!object(value) || !text(value.id)) continue;
+      next.set(value.id as string, {
+        agent: value.kind === "agent",
+        name: text(value.display_name),
+        chief: value.agent_class === "mux",
+      });
+    }
+    this.people = next;
   }
 
   private agent(author: string): boolean {
@@ -367,11 +370,14 @@ export class ChiefWire {
   }
 
   private author(value: unknown): string | undefined {
-    return (
-      text(value) ??
-      [...this.people].find(([, person]) => person.chief)?.[0] ??
-      [...this.people].find(([, person]) => person.agent)?.[0]
-    );
+    const explicit = text(value);
+    if (explicit !== undefined) return explicit;
+    let firstAgent: string | undefined;
+    for (const [id, person] of this.people) {
+      if (person.chief) return id;
+      if (firstAgent === undefined && person.agent) firstAgent = id;
+    }
+    return firstAgent;
   }
 
   private message(value: unknown): Message | undefined {
@@ -386,27 +392,35 @@ export class ChiefWire {
       return;
     const author = value.author as string;
     const previous = this.messages.get(value.id as string);
-    const parts = value.parts.flatMap((part) => {
-      if (!object(part)) return [];
-      if (part.type === "text" && typeof part.text === "string") return [part.text];
-      return text(part.url) ? [part.url as string] : [];
-    });
+    let body = "";
+    let partCount = 0;
+    for (let i = 0; i < value.parts.length; i += 1) {
+      const part = value.parts[i];
+      if (!object(part)) continue;
+      let piece: string | undefined;
+      if (part.type === "text" && typeof part.text === "string") piece = part.text;
+      else piece = text(part.url);
+      if (piece === undefined) continue;
+      body = partCount === 0 ? piece : `${body}\n\n${piece}`;
+      partCount += 1;
+    }
+    const person = this.people.get(author);
+    const isAgent = person?.agent ?? author.startsWith("agent_");
+    const row: AcpmuxRow = {
+      id: value.id as string,
+      version: (previous?.row.version ?? 0) + 1,
+      at: date(value.created_at),
+      kind: isAgent ? "assistant" : "user",
+      text: body,
+    };
+    if (!isAgent && person?.name) row.author = { id: author, name: person.name };
     return {
       id: value.id as string,
       seq: value.seq,
       author,
       clientId: text(value.client_msg_id) ?? (value.id as string),
       retracted: value.retracted_at !== undefined && value.retracted_at !== null,
-      row: {
-        id: value.id as string,
-        version: (previous?.row.version ?? 0) + 1,
-        at: date(value.created_at),
-        kind: this.agent(author) ? "assistant" : "user",
-        text: parts.join("\n\n"),
-        ...(!this.agent(author) && this.people.get(author)?.name
-          ? { author: { id: author, name: this.people.get(author)!.name! } }
-          : {}),
-      },
+      row,
     };
   }
 
@@ -517,7 +531,7 @@ export class ChiefWire {
 
   private run(author: string, id: string): LiveRun | undefined {
     const key = `${author}\0${id}`;
-    if (this.ended.includes(key)) return;
+    if (this.ended.has(key)) return;
     let run = this.runs.get(key);
     if (!run) {
       run = {
@@ -542,9 +556,14 @@ export class ChiefWire {
 
   private end(key: string): void {
     this.runs.delete(key);
-    if (!this.ended.includes(key)) this.ended.push(key);
-    // Match HomeLiveBook's bounded late-frame tombstones.
-    if (this.ended.length > 512) this.ended.shift();
+    if (!this.ended.has(key)) {
+      this.ended.add(key);
+      // Match HomeLiveBook's bounded late-frame tombstones.
+      if (this.ended.size > 512) {
+        const oldest = this.ended.values().next().value;
+        if (oldest !== undefined) this.ended.delete(oldest);
+      }
+    }
   }
 
   private live(frame: Json, kind: string): void {
@@ -556,7 +575,7 @@ export class ChiefWire {
         !text(frame.step) ||
         !sequence(frame.seq) ||
         typeof frame.text !== "string" ||
-        !["talk", "thought"].includes(String(frame.kind))
+        (frame.kind !== "talk" && frame.kind !== "thought")
       )
         return;
     } else if (typeof frame.line !== "string") return;
@@ -594,15 +613,23 @@ export class ChiefWire {
       kept.add(key);
       // The owner frees completed talk buffers. Their authoritative rows or final deltas keep
       // their text here until the exact posted reply replaces it, including a mid-run join.
-      const listed = new Set(entry.steps.flatMap((step) => (object(step) && text(step.step) ? [step.step] : [])));
-      const steps = new Map([...run.steps].filter(([id, step]) => step.talk && (step.final || !listed.has(id))));
-      for (const step of entry.steps) {
+      const listed = new Set<string>();
+      for (let i = 0; i < entry.steps.length; i += 1) {
+        const step = entry.steps[i];
+        if (object(step) && text(step.step)) listed.add(step.step as string);
+      }
+      const steps = new Map<string, LiveStep>();
+      for (const [id, step] of run.steps) {
+        if (step.talk && (step.final || !listed.has(id))) steps.set(id, step);
+      }
+      for (let i = 0; i < entry.steps.length; i += 1) {
+        const step = entry.steps[i];
         if (
           !object(step) ||
           !text(step.step) ||
           !sequence(step.seq) ||
           typeof step.text !== "string" ||
-          !["talk", "thought"].includes(String(step.kind))
+          (step.kind !== "talk" && step.kind !== "thought")
         )
           continue;
         const old = run.steps.get(step.step as string);
@@ -625,7 +652,14 @@ export class ChiefWire {
     }
     for (const [key, run] of this.runs) {
       if (kept.has(key) || run.done) continue;
-      if ([...run.steps.values()].some((step) => step.talk && step.text)) {
+      let hasTalk = false;
+      for (const step of run.steps.values()) {
+        if (step.talk && step.text) {
+          hasTalk = true;
+          break;
+        }
+      }
+      if (hasTalk) {
         // An absent run has finished at the owner, but its committed reply may still be in
         // flight. Keep its last text; an unrelated message by this Chief cannot settle it.
         run.done = true;
@@ -639,7 +673,10 @@ export class ChiefWire {
     if (
       !object(frame.run) ||
       !text(frame.run.id) ||
-      !["running", "done", "failed", "cancelled"].includes(String(frame.run.status))
+      (frame.run.status !== "running" &&
+        frame.run.status !== "done" &&
+        frame.run.status !== "failed" &&
+        frame.run.status !== "cancelled")
     )
       return;
     const author = this.author(frame.run.author ?? frame.run.agent);
@@ -653,11 +690,16 @@ export class ChiefWire {
     if (!run) return;
     run.turn = text(frame.run.turn) ?? run.turn;
     const status = frame.run.status;
-    if (
-      [...this.messages.values()].some((message) => message.author === author && message.clientId === run.turn) ||
-      (status !== "running" && status !== "done")
-    )
-      this.end(`${author}\0${run.id}`);
+    let settled = status !== "running" && status !== "done";
+    if (!settled) {
+      for (const message of this.messages.values()) {
+        if (message.author === author && message.clientId === run.turn) {
+          settled = true;
+          break;
+        }
+      }
+    }
+    if (settled) this.end(`${author}\0${run.id}`);
     else {
       // These are persisted run rows (`id`, `seq` placement, optional `rev`), not live
       // snapshots (`step`, frame `seq`). A completed step may predate this connection or its
@@ -697,27 +739,47 @@ export class ChiefWire {
   }
 
   private draw(run: LiveRun): void {
-    const reply = [...run.steps]
-      .filter(([, step]) => step.talk)
-      .sort(([a, left], [b, right]) => {
-        const segment = (value: string) => Number(/^talk:(\d+)$/.exec(value)?.[1] ?? Number.MAX_SAFE_INTEGER);
-        return (left.place ?? segment(a)) - (right.place ?? segment(b));
-      })
-      .map(([, step]) => step.text)
-      .join("\n\n");
+    let firstKey: string | undefined;
+    let firstStep: LiveStep | undefined;
+    let multiple: { order: number; text: string }[] | undefined;
+    for (const [key, step] of run.steps) {
+      if (!step.talk) continue;
+      if (firstStep === undefined) {
+        firstKey = key;
+        firstStep = step;
+      } else {
+        if (multiple === undefined) {
+          multiple = [{ order: talkSegmentOrder(firstKey!, firstStep.place), text: firstStep.text }];
+        }
+        multiple.push({ order: talkSegmentOrder(key, step.place), text: step.text });
+      }
+    }
+    let reply: string;
+    if (firstStep === undefined) {
+      reply = "";
+    } else if (multiple === undefined) {
+      reply = firstStep.text;
+    } else {
+      multiple.sort((a, b) => a.order - b.order);
+      reply = multiple[0]!.text;
+      for (let i = 1; i < multiple.length; i += 1) reply += `\n\n${multiple[i]!.text}`;
+    }
     run.row = { ...run.row, version: run.row.version + 1, text: reply, streaming: !run.done };
   }
 
   private rebuild(): void {
-    this.committed = [...this.messages.values()].sort((a, b) => a.seq - b.seq).map((message) => message.row);
+    const ordered = Array.from(this.messages.values());
+    ordered.sort((a, b) => a.seq - b.seq);
+    const committed: AcpmuxRow[] = [];
+    for (let i = 0; i < ordered.length; i += 1) committed.push(ordered[i]!.row);
+    this.committed = committed;
     this.publish();
   }
 
   private publish(): void {
-    if (!this.disposed)
-      this.callbacks.rows(
-        this.committed,
-        [...this.runs.values()].map((run) => run.row),
-      );
+    if (this.disposed) return;
+    const live: AcpmuxRow[] = [];
+    for (const run of this.runs.values()) live.push(run.row);
+    this.callbacks.rows(this.committed, live);
   }
 }

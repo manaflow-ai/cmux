@@ -208,7 +208,7 @@ fn transaction() -> Option<TransactionId> {
 
 /// One TCP binding request to `server` from local `port` (shared with the punch listener).
 pub async fn ask_tcp(port: u16, server: &str) -> Option<SocketAddr> {
-    tokio::time::timeout(ASK_BOUND, async {
+    crate::timeout(ASK_BOUND, async {
         let to = first_v4(server).await?;
         let socket = tokio::net::TcpSocket::new_v4().ok()?;
         socket.set_reuseaddr(true).ok()?;
@@ -244,7 +244,7 @@ pub async fn read_answer(
 
 /// One UDP binding request to `server`: its view of this machine's public address.
 pub async fn ask_udp(server: &str) -> Option<SocketAddr> {
-    tokio::time::timeout(ASK_BOUND, async {
+    crate::timeout(ASK_BOUND, async {
         let to = first_v4(server).await?;
         let socket = tokio::net::UdpSocket::bind(SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), 0))
             .await
@@ -256,7 +256,7 @@ pub async fn ask_udp(server: &str) -> Option<SocketAddr> {
         // timeout: STUN retransmit waits (a lost UDP datagram is resent); the whole ask is bounded by ASK_BOUND.
         for wait in [Duration::from_millis(700), Duration::from_millis(1200)] {
             socket.send_to(&request, to).await.ok()?;
-            if let Ok(Ok((n, from))) = tokio::time::timeout(wait, socket.recv_from(&mut buf)).await
+            if let Ok(Ok((n, from))) = crate::timeout(wait, socket.recv_from(&mut buf)).await
                 && from == to
                 && let Some(answer) = buf.get(..n)
                 && let Ok(address) = parse_binding_success(answer, &id)

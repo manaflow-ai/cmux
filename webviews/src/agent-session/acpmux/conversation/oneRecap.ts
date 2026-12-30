@@ -11,8 +11,9 @@ import { dismissedRecapKeys } from "./recapDismissed";
 /// A recap key's chat and seq (`chat:seq`, direct.ts).
 function parse(key: string): { chat: string; seq: number } | undefined {
   const at = key.lastIndexOf(":");
+  if (at < 0) return undefined;
   const seq = Number(key.slice(at + 1));
-  return at >= 0 && Number.isFinite(seq) ? { chat: key.slice(0, at), seq } : undefined;
+  return Number.isFinite(seq) ? { chat: key.slice(0, at), seq } : undefined;
 }
 
 /// The recap key a row carries: a recap's own, or the one drawn on "New since you looked".
@@ -41,7 +42,11 @@ function dividerWithout(row: AcpmuxRow): AcpmuxRow {
 /// set): it too reads only the rows past the kept prefix.
 let dropping: { key: string; pass: PrefixFlatCache<AcpmuxRow, AcpmuxRow> } | undefined;
 function dropPass(drop: ReadonlySet<AcpmuxRow>): PrefixFlatCache<AcpmuxRow, AcpmuxRow> {
-  const key = [...drop].map((row) => `${row.id}@${row.version}`).join("\n");
+  let key = "";
+  for (const row of drop) {
+    if (key) key += "\n";
+    key += `${row.id}@${row.version}`;
+  }
   if (dropping?.key !== key)
     dropping = {
       key,
@@ -78,15 +83,25 @@ export function oneRecap(rows: AcpmuxRow[], dismissed: () => readonly string[] =
       keep = recap.row;
     }
   }
-  const drop = new Set(recaps.map((recap) => recap.row).filter((row) => row !== keep));
+  const drop = new Set<AcpmuxRow>();
+  for (let i = 0; i < recaps.length; i += 1) {
+    const row = recaps[i]!.row;
+    if (row !== keep) drop.add(row);
+  }
   if (drop.size === 0) return rows;
   return dropPass(drop).read(rows).items as AcpmuxRow[];
 }
 
 /// Whether the one recap is dismissed, or older than one dismissed in its chat.
 function dismissedSome(recap: { chat: string; seq: number }, dismissed: () => readonly string[]): boolean {
-  return dismissed().some((key) => {
-    const parsed = parse(key);
-    return parsed?.chat === recap.chat && parsed.seq >= recap.seq;
-  });
+  const keys = dismissed();
+  const prefix = `${recap.chat}:`;
+  const colonAt = prefix.length - 1;
+  for (let i = 0; i < keys.length; i += 1) {
+    const key = keys[i]!;
+    if (!key.startsWith(prefix) || key.lastIndexOf(":") !== colonAt) continue;
+    const seq = Number(key.slice(prefix.length));
+    if (Number.isFinite(seq) && seq >= recap.seq) return true;
+  }
+  return false;
 }

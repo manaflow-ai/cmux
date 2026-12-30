@@ -221,7 +221,7 @@ nonisolated final class AcpmuxRequestIds: Sendable {
         // appears, use Foundation once to decode that rare spelling before deciding whether host
         // observers need the object; plain stream notifications and replies whose escapes are all
         // inside values (a transcript's text) never take this path.
-        if method?.contains("\\") == true || (!methodScan.found && methodScan.escapedKey) {
+        if methodScan.valueEscaped || (!methodScan.found && methodScan.escapedKey) {
             if let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] {
                 if let decoded = object["method"] as? String {
                     method = decoded
@@ -231,7 +231,7 @@ nonisolated final class AcpmuxRequestIds: Sendable {
                 }
             }
         }
-        if let method, Self.observedNotificationMethods.contains(method) {
+        if let method, method == "_acpmux/event" || method == "_acpmux/prompt_accepted" || method == "_acpmux/permission_pending" {
             // Most `_acpmux/event` frames are transcript chunks. The host only reads permission
             // records from that stream; pacing for turn boundaries uses the raw text path below.
             if method == "_acpmux/event" &&
@@ -328,124 +328,6 @@ nonisolated final class AcpmuxRequestIds: Sendable {
                 value = value * 10 + Int(byte - 0x30)
             }
             return value
-        }
-    }
-
-    /// `text` with the bytes at `span` (the relay id) replaced by `pageID` (a JSON value's text).
-    static func splice(_ text: String, _ span: Range<Int>, _ pageID: String) -> String {
-        var text = text
-        return text.withUTF8 { bytes in
-            var out = [UInt8]()
-            out.reserveCapacity(bytes.count + pageID.utf8.count)
-            out.append(contentsOf: bytes[..<span.lowerBound])
-            out.append(contentsOf: pageID.utf8)
-            out.append(contentsOf: bytes[span.upperBound...])
-            return String(decoding: out, as: UTF8.self)
-        }
-    }
-
-    /// A raw JSON id back to its value.
-    static func value(_ raw: String) -> Any? {
-        try? JSONSerialization.jsonObject(with: Data(raw.utf8), options: [.fragmentsAllowed])
-    }
-
-    static func encode(_ object: [String: Any]) -> String? {
-        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes]) else { return nil }
-        return String(decoding: data, as: UTF8.self)
-    }
-
-    /// Finds the top-level `method` key and value without constructing a JSON object. The duplicate-key
-    /// validator has already established that this is well-formed JSON, so this small scanner only
-    /// needs to track strings and nesting; it avoids mistaking a transcript field named `method`
-    /// for the frame's method when deciding whether a reply needs a full parse.
-    private struct MethodScan {
-        var found: Bool
-        var value: String?
-        /// The byte range of a top-level `"id"` whose value is a plain non-negative integer; nil
-        /// when there is none, or when any top-level key holds an escape (the parse decides then).
-        var id: Range<Int>?
-        /// Whether a top-level `result` or `error` key was seen (read only when no method was found).
-        var result = false
-        var error = false
-        /// Whether a top-level key holds an escape (read only when no method was found).
-        var escapedKey = false
-    }
-
-    private static func topLevelMethod(_ text: String) -> MethodScan {
-        var text = text
-        return text.withUTF8 { bytes in
-            guard let base = bytes.baseAddress, bytes.count > 0 else { return MethodScan(found: false, value: nil) }
-            var depth = 0
-            var i = 0
-            var reply = MethodScan(found: false, value: nil)
-            while i < bytes.count {
-                switch base[i] {
-                case 0x22: // string
-                    let start = i + 1
-                    i = start
-                    var escaped = false
-                    while i < bytes.count {
-                        let byte = base[i]
-                        if escaped { escaped = false }
-                        else if byte == 0x5C { escaped = true }
-                        else if byte == 0x22 { break }
-                        i += 1
-                    }
-                    if depth == 1 {
-                        // A top-level key: the reply's id, result and error.
-                        var next = i + 1
-                        while next < bytes.count, base[next] == 0x20 || base[next] == 0x09 || base[next] == 0x0A || base[next] == 0x0D { next += 1 }
-                        if next < bytes.count, base[next] == 0x3A {
-                            let key = UnsafeBufferPointer(rebasing: bytes[start..<min(i, bytes.count)])
-                            if key.contains(0x5C) { reply.escapedKey = true }
-                            if key.elementsEqual("result".utf8) { reply.result = true }
-                            if key.elementsEqual("error".utf8) { reply.error = true }
-                            if key.elementsEqual("id".utf8) {
-                                var value = next + 1
-                                while value < bytes.count, base[value] == 0x20 || base[value] == 0x09 || base[value] == 0x0A || base[value] == 0x0D { value += 1 }
-                                var end = value
-                                while end < bytes.count, (0x30...0x39).contains(base[end]) { end += 1 }
-                                // A plain integer: digits, then a separator (no fraction, exponent or sign).
-                                let plain = end > value && (end == bytes.count || [0x2C, 0x7D, 0x20, 0x09, 0x0A, 0x0D].contains(base[end]))
-                                reply.id = plain ? value..<end : nil
-                            }
-                        }
-                    }
-                    if depth == 1, i - start == 6 {
-                        var next = i + 1
-                        while next < bytes.count, base[next] == 0x20 || base[next] == 0x09 || base[next] == 0x0A || base[next] == 0x0D { next += 1 }
-                        if next < bytes.count, base[next] == 0x3A,
-                           base[start] == 0x6D, base[start + 1] == 0x65, base[start + 2] == 0x74,
-                           base[start + 3] == 0x68, base[start + 4] == 0x6F, base[start + 5] == 0x64 {
-                            var value = next + 1
-                            while value < bytes.count, base[value] == 0x20 || base[value] == 0x09 || base[value] == 0x0A || base[value] == 0x0D { value += 1 }
-                            guard value < bytes.count, base[value] == 0x22 else {
-                                return MethodScan(found: true, value: nil)
-                            }
-                            let valueStart = value + 1
-                            value = valueStart
-                            var valueEscaped = false
-                            while value < bytes.count {
-                                let byte = base[value]
-                                if valueEscaped { valueEscaped = false }
-                                else if byte == 0x5C { valueEscaped = true }
-                                else if byte == 0x22 { break }
-                                value += 1
-                            }
-                            if valueEscaped || value >= bytes.count {
-                                return MethodScan(found: true, value: nil)
-                            }
-                            return MethodScan(found: true, value: String(decoding: bytes[valueStart..<value], as: UTF8.self))
-                        }
-                    }
-                    i += 1
-                case 0x7B, 0x5B: depth += 1; i += 1
-                case 0x7D, 0x5D: depth -= 1; i += 1
-                default: i += 1
-                }
-            }
-            if reply.escapedKey { reply.id = nil }
-            return reply
         }
     }
 }

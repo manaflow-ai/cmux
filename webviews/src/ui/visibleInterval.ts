@@ -9,7 +9,11 @@ export function isPageHidden(
   doc: Document | null | undefined = typeof document === "undefined" ? undefined : document,
 ): boolean {
   if (!doc) return false;
-  if (doc.documentElement?.hasAttribute(PAGE_HIDDEN_ATTRIBUTE)) return true;
+  if (
+    typeof doc.documentElement?.hasAttribute === "function" &&
+    doc.documentElement.hasAttribute(PAGE_HIDDEN_ATTRIBUTE)
+  )
+    return true;
   if (doc.visibilityState === "hidden") return true;
   if (Object.prototype.hasOwnProperty.call(doc, "hidden")) return Boolean(doc.hidden);
   return false;
@@ -17,11 +21,14 @@ export function isPageHidden(
 
 type VisibilityHub = {
   listeners: Set<(hidden: boolean) => void>;
+  snapshot: ((hidden: boolean) => void)[] | null;
   hidden: boolean;
   stop: () => void;
 };
 
+const PAGE_HIDDEN_ATTRS = [PAGE_HIDDEN_ATTRIBUTE] as const;
 const hubs = new WeakMap<Document, VisibilityHub>();
+const NOOP = () => {};
 
 /**
  * Calls `listener(hidden)` whenever `isPageHidden(doc)` flips, sharing one `visibilitychange`
@@ -31,12 +38,13 @@ export function onPageVisibilityChange(
   listener: (hidden: boolean) => void,
   doc: Document | null | undefined = typeof document === "undefined" ? undefined : document,
 ): () => void {
-  if (!doc) return () => {};
+  if (!doc) return NOOP;
   let hub = hubs.get(doc);
   if (!hub) {
     const listeners = new Set<(hidden: boolean) => void>();
     const current: VisibilityHub = {
       listeners,
+      snapshot: null,
       hidden: isPageHidden(doc),
       stop: () => {},
     };
@@ -44,9 +52,22 @@ export function onPageVisibilityChange(
       const next = isPageHidden(doc);
       if (next === current.hidden) return;
       current.hidden = next;
-      for (const fn of Array.from(listeners)) fn(next);
+      const size = listeners.size;
+      if (size === 1) {
+        listeners.values().next().value!(next);
+      } else if (size > 1) {
+        let snapshot = current.snapshot;
+        if (snapshot === null) {
+          snapshot = [...listeners];
+          current.snapshot = snapshot;
+        }
+        for (let i = 0; i < snapshot.length; i += 1) {
+          const fn = snapshot[i]!;
+          if (listeners.has(fn)) fn(next);
+        }
+      }
     };
-    const stopRoot = observeRootAttributes(doc, [PAGE_HIDDEN_ATTRIBUTE], sync);
+    const stopRoot = observeRootAttributes(doc, PAGE_HIDDEN_ATTRS, sync);
     doc.addEventListener("visibilitychange", sync);
     current.stop = () => {
       stopRoot();
@@ -57,11 +78,12 @@ export function onPageVisibilityChange(
   }
   const current = hub;
   current.listeners.add(listener);
+  current.snapshot = null;
   let active = true;
   return () => {
     if (!active) return;
     active = false;
-    current.listeners.delete(listener);
+    if (current.listeners.delete(listener)) current.snapshot = null;
     if (current.listeners.size === 0) {
       current.stop();
       if (hubs.get(doc) === current) hubs.delete(doc);

@@ -23,7 +23,14 @@ export class TurnWindowCursors {
 
   /// Cursor for `sessionId`'s window before `before`.
   before(sessionId: string, before: number): string {
-    return this.bySeq.get(`${sessionId}\u0000${before}`) ?? `w1.${before}`;
+    const key = `${sessionId}\u0000${before}`;
+    const hit = this.bySeq.get(key);
+    if (hit !== undefined) {
+      this.bySeq.delete(key);
+      this.bySeq.set(key, hit);
+      return hit;
+    }
+    return `w1.${before}`;
   }
 
   /// Keeps a reply's cursor against its page's oldest record; a few at most (reads chain down).

@@ -51,17 +51,35 @@ export type FieldGrowthDetail = {
 
 export type FieldGrowthEvent = CustomEvent<FieldGrowthDetail>;
 
+const DEFAULT_PROGRESS: readonly number[] = [0, 1];
+
 /// `delta` px to 0 on the growth's curve, as translate keyframes (what moves with the field).
 export function growthTranslate(detail: FieldGrowthDetail, delta: number): Keyframe[] {
-  const progress = detail.progress ?? [0, 1];
-  return progress.map((value) => ({ translate: `0 ${delta * (1 - value)}px` }));
+  const progress = detail.progress ?? DEFAULT_PROGRESS;
+  const out: Keyframe[] = [];
+  for (let i = 0; i < progress.length; i += 1) {
+    out.push({ translate: `0 ${delta * (1 - progress[i]!)}px` });
+  }
+  return out;
 }
 
 /// `frames` (translate keyframes, as `growthTranslate` makes) moved by `by` px each: a move replayed on
 /// the same clock this far over draws where the first did, laid out `by` px higher.
 export function shiftTranslate(frames: readonly Keyframe[], by: number): Keyframe[] {
-  return frames.map((frame) => {
-    const y = Number.parseFloat(String(frame.translate ?? "0 0").split(" ")[1] ?? "") || 0;
-    return { ...frame, translate: `0 ${y + by}px` };
-  });
+  const out: Keyframe[] = [];
+  for (let i = 0; i < frames.length; i += 1) {
+    const frame = frames[i]!;
+    const raw = frame.translate;
+    let y = 0;
+    if (typeof raw === "string") {
+      const space = raw.indexOf(" ");
+      if (space >= 0) y = Number.parseFloat(raw.slice(space + 1)) || 0;
+    } else if (raw !== undefined) {
+      const text = String(raw);
+      const space = text.indexOf(" ");
+      if (space >= 0) y = Number.parseFloat(text.slice(space + 1)) || 0;
+    }
+    out.push({ ...frame, translate: `0 ${y + by}px` });
+  }
+  return out;
 }

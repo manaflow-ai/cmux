@@ -17,6 +17,10 @@
 # Prints the receipt (scripts/measure/hot-apply-nightly.py) and keeps it, with both hot-apply receipts
 # and the copy's log, in report.tgz. The copy is removed at the end; the Mac's own apps are untouched.
 set -uo pipefail
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh"
+fi
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/hot-apply-nightly"
@@ -50,16 +54,20 @@ export CMUX_HOT_APPLY_STATE_DIR="$work/state"
 side="$root/scripts/cmux-next/side-instance.sh"
 cleanup() {
   "$side" remove hotapply >/dev/null 2>&1 || true
-  [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
+  [[ -n "${mnt:-}" ]] && { if declare -F measure_detach_dmg >/dev/null 2>&1; then measure_detach_dmg "$mnt"; else hdiutil detach "$mnt" >/dev/null 2>&1; fi; }
   rm -rf "$work"
 }
 trap cleanup EXIT
 
-curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "HAN download failed"; exit 3; }
+if declare -F measure_download_nightly_dmg >/dev/null 2>&1; then
+  measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" cmux-hot-apply-nightly/1 "HAN" || { echo "HAN download failed"; exit 3; }
+else
+  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "HAN download failed"; exit 3; }
+fi
 mnt="$work/mnt"; mkdir -p "$mnt" "$work/app"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHTLY.app"
-hdiutil detach "$mnt" >/dev/null; mnt=""
+if declare -F measure_detach_dmg >/dev/null 2>&1; then measure_detach_dmg "$mnt"; else hdiutil detach "$mnt" >/dev/null; fi; mnt=""
 "$side" make hotapply --from "$work/app/cmux NIGHTLY.app" --label "cmux hot-apply" >&2 || exit 3
 app="$("$side" path hotapply)"
 eval "$("$side" env hotapply)"

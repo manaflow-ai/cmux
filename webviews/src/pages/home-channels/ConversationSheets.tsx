@@ -2,7 +2,7 @@
 // invite). Both pick from the directory (people met so far and the Chiefs). A new message with one
 // pick and no name opens my existing direct message with them, or makes it; a name or several
 // picks make a channel. The owner checks every rule; a refusal shows on the page.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Strings } from "../shared/i18n";
 import { DialogButton } from "../../ui/DialogButton";
 import { FormDialog } from "./FormDialog";
@@ -16,9 +16,14 @@ function useDirectory(sheets: HomeSheets, exclude: readonly string[] = []) {
   const key = exclude.join();
   useEffect(() => {
     let live = true;
-    void sheets.directory().then((found) => {
-      if (live) setPeople(found.filter((person) => !exclude.includes(person.id)));
-    });
+    void sheets.directory().then(
+      (found) => {
+        if (live) setPeople(found.filter((person) => !exclude.includes(person.id)));
+      },
+      () => {
+        if (live) setPeople([]);
+      },
+    );
     return () => {
       live = false;
     };
@@ -34,12 +39,27 @@ export function NewMessageSheet({ sheets, strings }: { sheets: HomeSheets; strin
   const [picked, setPicked] = useState<string[]>([]);
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
+  const mountedRef = useRef(true);
+  const submittingRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const channel = title.trim() !== "" || picked.length > 1;
   const ready = picked.length > 0 && !busy;
   const submit = () => {
-    if (!ready) return;
+    if (!ready || submittingRef.current) return;
+    submittingRef.current = true;
     setBusy(true);
-    void sheets.startConversation(picked, title).finally(() => setBusy(false));
+    void sheets
+      .startConversation(picked, title)
+      .catch(() => {})
+      .finally(() => {
+        submittingRef.current = false;
+        if (mountedRef.current) setBusy(false);
+      });
   };
   return (
     <FormDialog
@@ -100,11 +120,26 @@ export function InviteSheet({
   const people = useDirectory(sheets, members);
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const mountedRef = useRef(true);
+  const submittingRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const ready = picked.length > 0 && !busy;
   const submit = () => {
-    if (!ready) return;
+    if (!ready || submittingRef.current) return;
+    submittingRef.current = true;
     setBusy(true);
-    void sheets.invite(conversation, picked).finally(() => setBusy(false));
+    void sheets
+      .invite(conversation, picked)
+      .catch(() => {})
+      .finally(() => {
+        submittingRef.current = false;
+        if (mountedRef.current) setBusy(false);
+      });
   };
   return (
     <FormDialog

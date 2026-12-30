@@ -422,6 +422,64 @@ class Report(unittest.TestCase):
             self.assertEqual(summary.read_text().strip(), proc.stdout.strip())
 
 
+
+class FastPaths(unittest.TestCase):
+    """Verify band-diff reuse, shared-frame dedup, and filter ordering match the uncached paths exactly."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("flicker_check_mod", SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        cls.mod = mod
+
+    def test_cell_means_band_reuse_matches_full_computation(self) -> None:
+        w, h, cell = 48, 36, 12
+        f1 = bytes((x * 7 + y * 13) % 256 for y in range(h) for x in range(w))
+        # Mutate only the middle horizontal band (rows 12..23)
+        f2 = bytearray(f1)
+        for y in range(12, 24):
+            for x in range(w):
+                f2[y * w + x] = (f2[y * w + x] + 55) % 256
+        f2 = bytes(f2)
+        m1 = self.mod.cell_means(f1, w, h, cell)
+        m2_full = self.mod.cell_means(f2, w, h, cell)
+        m2_reuse = self.mod.cell_means(f2, w, h, cell, previous=f1, prev_means=m1)
+        self.assertEqual(m2_reuse, m2_full)
+
+    def test_shared_reference_series_matches_distinct_copies(self) -> None:
+        from array import array
+        cols, rows = 6, 4
+        base = array("f", [20.0] * (cols * rows))
+        lit = array("f", [20.0] * (cols * rows))
+        for c in (0, 1, 2, 6, 7, 8):
+            lit[c] = 180.0
+        # Build a sequence containing a blink (3 frames), a staggered burst, and a flash (12 frames)
+        pattern = (
+            [base] * 10 + [lit] * 3 + [base] * 15
+            + [lit] * 2 + [base] * 2 + [lit] * 2 + [base] * 2 + [lit] * 2 + [base] * 25
+            + [lit] * 12 + [base] * 20
+        )
+        shared = list(pattern)
+        distinct = [array("f", f) for f in pattern]
+        self.assertEqual(self.mod.find(shared, 6.0, 6), self.mod.find(distinct, 6.0, 6))
+        self.assertEqual(self.mod.staggered(shared, 6.0, 18, 3, cols, 12),
+                         self.mod.staggered(distinct, 6.0, 18, 3, cols, 12))
+        self.assertEqual(self.mod.flashes(shared, 6.0, 6, 180, 6, 3, cols, rows),
+                         self.mod.flashes(distinct, 6.0, 6, 180, 6, 3, cols, rows))
+
+    def test_best_offset_early_exit_matches_expected_shift_and_none(self) -> None:
+        # 20 textured rows shifted down by +3
+        before = [[float((i * 19 + k * 29) % 200) for k in range(8)] for i in range(30)]
+        after = [list(before[max(0, i - 3)]) for i in range(30)]
+        res = self.mod.best_offset(before, after, 4, 24, 10, 6.0, 4)
+        self.assertIsNotNone(res)
+        self.assertEqual(res[0], 3)
+        # Unrelated frames must still return None
+        other = [[float((i * 73 + k * 41 + 111) % 200) for k in range(8)] for i in range(30)]
+        self.assertIsNone(self.mod.best_offset(before, other, 4, 24, 10, 6.0, 4))
+
 _FORK_CLASSES.update({"SeededRecordings": SeededRecordings, "Flashes": Flashes, "Report": Report})
 
 

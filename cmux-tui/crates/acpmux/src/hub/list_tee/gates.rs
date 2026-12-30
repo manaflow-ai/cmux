@@ -108,7 +108,7 @@ async fn disk_fixture(count: usize) -> (Arc<Hub>, u128, tempfile::TempDir) {
 }
 
 async fn eventually(mut predicate: impl FnMut() -> bool) {
-    tokio::time::timeout(Duration::from_secs(30), async move {
+    crate::timeout(Duration::from_secs(30), async move {
         loop {
             if predicate() {
                 return;

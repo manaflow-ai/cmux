@@ -6,9 +6,7 @@ use cmux_daemon_launch_core::ffi::*;
 use serde_json::Value;
 use std::ffi::CString;
 
-#[path = "golden.rs"]
-#[allow(dead_code)]
-mod golden;
+use super::golden;
 
 fn take(slot: &mut CmuxDaemonLaunchBytes) -> Value {
     let bytes =

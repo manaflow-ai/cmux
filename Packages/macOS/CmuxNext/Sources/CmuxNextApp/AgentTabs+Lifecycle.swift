@@ -261,7 +261,7 @@ extension AgentTabStore {
         guard session.map({ spare.adoptSession($0, tab: key.key, revealTurn: revealTurn, place: wakeStates[key]?.place, moved: moved) }) ?? seed.map({ AgentPaneSeedAdopter(spare).adopt($0, moved: moved) }) ?? false else {
             AgentPaneSpareOutcome.refused.trace(note: spare.model.spareRefusal, why: spare.model.spareRefusalReason, into: retirer.sources)
             if let revealTurn { pendingTurns[key] = revealTurn }
-            if recycle?(spare) != true { retirer.retire(spare) }
+            spare.model.transport.beforePageWork?(); if recycle?(spare) != true { retirer.retire(spare) }
             return false
         }
         AgentPaneSpareOutcome.adopted.trace(into: retirer.sources)
@@ -303,12 +303,12 @@ extension AgentTabStore {
             let (outcome, sequence) = await self?.bindScoped(scoped, surface, expected, session, harness) ?? (.failed, nil)
             switch outcome {
             case .taken:
-                if let sequence { store.noteSettled(transaction, at: sequence) } else { store.noteSettledAtNextSnapshot(transaction) }
+                self?.views[scoped]?.model.tabFollower.bound(); if let sequence { store.noteSettled(transaction, at: sequence) } else { store.noteSettledAtNextSnapshot(transaction) }
             case .conflict:
-                store.rejectIntent(transaction)
+                if expected != session { self?.views[scoped]?.model.tabFollower.refused(session, kept: expected) }; store.rejectIntent(transaction)
                 if expected != session { self?.actionRegistry?.refuse(RefusalStrings.agentTabSessionConflict) } // a harness alone: silent
             case .failed:
-                store.rejectIntent(transaction)
+                if expected != session { self?.views[scoped]?.model.tabFollower.refused(session, kept: expected) }; store.rejectIntent(transaction)
                 if expected != session { self?.actionRegistry?.refuse(RefusalStrings.agentTabSessionNotSaved) }
             }
         }
@@ -375,10 +375,8 @@ extension AgentTabStore {
         let scoped = tabKey(key, machine: machine)
         let key = scoped.key
         if let view = views.removeValue(forKey: scoped) {
-            // Its machine link is no longer pushed; the last page gone ends that observation.
-            machineLink.forget(view)
-            // An untouched new tab page goes back to the pool (no teardown, no rebuild, R81); a
-            // page of another machine's chat never does (NewTabSparePool.recycle, cx-k21v).
+            view.model.transport.beforePageWork?(); machineLink.forget(view) // thaw frozen page before recycle/teardown; drop machine link
+            // An untouched new tab page goes back to the pool (R81); another machine's never does (cx-k21v).
             if newTabPages[scoped] != nil, recycle?(view) == true {
                 standaloneViews.add(view)
             } else {

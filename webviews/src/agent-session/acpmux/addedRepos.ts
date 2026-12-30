@@ -28,14 +28,26 @@ function storage(): Storage | undefined {
   }
 }
 
+const REPO_FULL_NAME_RE = /^[^/\s]+\/[^/\s]+$/;
+const TRAILING_SLASHES_RE = /(.)\/+$/;
+
 function isAddedRepo(value: unknown): value is AddedRepo {
   const repo = value as Partial<AddedRepo> | null;
   return (
     typeof repo?.fullName === "string" &&
-    /^[^/\s]+\/[^/\s]+$/.test(repo.fullName) &&
+    REPO_FULL_NAME_RE.test(repo.fullName) &&
     typeof repo.at === "number" &&
     Number.isFinite(repo.at)
   );
+}
+
+function cloneRepos(list: readonly AddedRepo[]): AddedRepo[] {
+  const out: AddedRepo[] = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const repo = list[i]!;
+    out.push({ fullName: repo.fullName, private: repo.private, at: repo.at });
+  }
+  return out;
 }
 
 /// The added repositories, most recently used first.
@@ -48,9 +60,7 @@ export function readAddedRepos(): AddedRepo[] {
     const store = storage();
     if (store) {
       const text = store.getItem(KEY);
-      if (cachedStored && cachedStored.raw === text) {
-        return cachedStored.list.map((repo) => ({ fullName: repo.fullName, private: repo.private, at: repo.at }));
-      }
+      if (cachedStored && cachedStored.raw === text) return cloneRepos(cachedStored.list);
       storeRaw = text;
       stored = text ? JSON.parse(text) : [];
     }
@@ -58,15 +68,17 @@ export function readAddedRepos(): AddedRepo[] {
     storeRaw = undefined;
     stored = memory;
   }
-  const list = Array.isArray(stored)
-    ? stored
-        .filter(isAddedRepo)
-        .map((repo) => ({ fullName: repo.fullName, private: repo.private === true, at: repo.at }))
-    : [];
-  list.sort((a, b) => b.at - a.at);
+  const list: AddedRepo[] = [];
+  if (Array.isArray(stored)) {
+    for (let i = 0; i < stored.length; i += 1) {
+      const repo = stored[i];
+      if (isAddedRepo(repo)) list.push({ fullName: repo.fullName, private: repo.private === true, at: repo.at });
+    }
+  }
+  if (list.length > 1) list.sort((a, b) => b.at - a.at);
   if (storeRaw !== undefined) {
     cachedStored = { raw: storeRaw, list };
-    return list.map((repo) => ({ fullName: repo.fullName, private: repo.private, at: repo.at }));
+    return cloneRepos(list);
   }
   return list;
 }
@@ -75,7 +87,13 @@ function write(next: AddedRepo[]): void {
   memory = next;
   cachedStored = undefined;
   try {
-    storage()?.setItem(KEY, JSON.stringify(next));
+    const store = storage();
+    if (!store) return;
+    const raw = JSON.stringify(next);
+    if (store.getItem(KEY) !== raw) store.setItem(KEY, raw);
+    const sorted = next.map((repo) => ({ fullName: repo.fullName, private: repo.private === true, at: repo.at }));
+    sorted.sort((a, b) => b.at - a.at);
+    cachedStored = { raw, list: sorted };
   } catch {
     // A full or blocked store: this page's copy still lists it.
   }
@@ -96,27 +114,40 @@ function postToApp(repo: AddedRepo): void {
 export function rememberAddedRepo(repo: { fullName: string; private: boolean }, at = Date.now()): void {
   const key = repo.fullName.toLowerCase();
   const added = { fullName: repo.fullName, private: repo.private, at };
-  write([added, ...readAddedRepos().filter((other) => other.fullName.toLowerCase() !== key)].slice(0, MAX_REPOS));
+  const existing = readAddedRepos();
+  const next: AddedRepo[] = [added];
+  for (let i = 0; i < existing.length && next.length < MAX_REPOS; i += 1) {
+    const other = existing[i]!;
+    if (other.fullName.toLowerCase() !== key) next.push(other);
+  }
+  write(next);
   postToApp(added);
 }
 
 /// The app's copy (`lastPicks.addedRepos` in the New Tab context, `addedRepos` in a chat page's
 /// `newTab.cloudPick` reply) seeds this page: per repository, the newer use wins.
 export function seedAddedRepos(value: unknown): void {
-  if (!Array.isArray(value)) return;
-  const fromApp = value.filter(isAddedRepo);
-  if (!fromApp.length) return;
-  const kept = readAddedRepos();
-  const byName = new Map(kept.map((repo) => [repo.fullName.toLowerCase(), repo]));
+  if (!Array.isArray(value) || value.length === 0) return;
+  let byName: Map<string, AddedRepo> | undefined;
   let changed = false;
-  for (const repo of fromApp) {
+  for (let i = 0; i < value.length; i += 1) {
+    const repo = value[i];
+    if (!isAddedRepo(repo)) continue;
+    if (!byName) {
+      byName = new Map<string, AddedRepo>();
+      const kept = readAddedRepos();
+      for (let j = 0; j < kept.length; j += 1) {
+        const entry = kept[j]!;
+        byName.set(entry.fullName.toLowerCase(), entry);
+      }
+    }
     const key = repo.fullName.toLowerCase();
     const mine = byName.get(key);
     if (mine && mine.at >= repo.at) continue;
     byName.set(key, { fullName: repo.fullName, private: repo.private === true, at: repo.at });
     changed = true;
   }
-  if (!changed) return;
+  if (!changed || !byName) return;
   write([...byName.values()].sort((a, b) => b.at - a.at).slice(0, MAX_REPOS));
 }
 
@@ -140,7 +171,7 @@ export function setFolderUseTimes(read: (folder: string) => number | undefined):
 }
 
 export function folderUsedAt(folder: string): number | undefined {
-  return folderUseTime(folder.replace(/(.)\/+$/, "$1"));
+  return folderUseTime(folder.endsWith("/") ? folder.replace(TRAILING_SLASHES_RE, "$1") : folder);
 }
 
 /// Merges the added repositories (and recent Cloud folders), newest first, into the folder blocks (newest first,

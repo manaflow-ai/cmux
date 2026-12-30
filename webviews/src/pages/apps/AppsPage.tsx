@@ -7,6 +7,7 @@ import {
   observeElementResize,
   type SharedResizeObserverHandle,
 } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import {
   memo,
   useCallback,
@@ -21,6 +22,8 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
+import { insertSortedUnique } from "../../ui/virtualRange";
+import { getMediaQuery } from "../../ui/mediaQuery";
 import type { Strings } from "../shared/i18n";
 import { AppDetailView } from "./AppDetailView";
 import { CloudFeature } from "./CloudFeature";
@@ -130,7 +133,16 @@ export function AppsPage({
   };
   const direction = useUiDirection() === "rtl" ? -1 : 1;
   const moveTab = (event: KeyboardEvent<HTMLButtonElement>, tab: ToolbarTab) => {
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    )
+      return;
     const step = event.key === "ArrowRight" ? direction : event.key === "ArrowLeft" ? -direction : null;
     if (event.key !== "Home" && event.key !== "End" && step === null) return;
     const index = tabs.indexOf(tab);
@@ -174,8 +186,18 @@ export function AppsPage({
             onCommunity ? community!.setQuery(event.target.value) : store.setQuery(event.target.value)
           }
           onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
+            if (
+              event.defaultPrevented ||
+              event.nativeEvent.isComposing ||
+              event.keyCode === 229 ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.altKey ||
+              event.shiftKey
+            )
+              return;
             const query = onCommunity ? communitySnap!.query : snap.query;
-            if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && query) {
+            if (event.key === "Escape" && query) {
               if (onCommunity) community!.setQuery("");
               else store.setQuery("");
               event.preventDefault();
@@ -317,10 +339,7 @@ function Discover({ snap, store, strings }: { snap: AppsSnapshot; store: AppsSto
 /** Whether the split view stacks its list above the detail (styles.css, max-width 640 px). */
 const STACKED = "(max-width: 640px)";
 function useStackedSplit(split: boolean): boolean {
-  const query = useMemo(
-    () => (split && typeof window.matchMedia === "function" ? window.matchMedia(STACKED) : undefined),
-    [split],
-  );
+  const query = useMemo(() => (split ? getMediaQuery(STACKED) : undefined), [split]);
   const subscribe = useCallback(
     (changed: () => void) => {
       query?.addEventListener("change", changed);
@@ -381,37 +400,81 @@ function CatalogList({
   // the new rows at the held row's new scroll, in one draw, before the frame paints: a frame of the
   // old rows at the new width shows other listings, and a draw at the old scroll mounts listings the
   // held row's scroll would unmount again.
-  const place = useCallback(
-    (resized = false) => {
+  const lastBoxRef = useRef({ width: 0, margin: 0 });
+  const preparePlace = useCallback(
+    (resized: boolean, sync: boolean): (() => void) | undefined => {
       const element = space.current;
       const scroll = scrollElement();
       if (!element || !scroll) return;
       const width = element.offsetWidth;
+      if (resized && width <= 0) return;
       const margin = Math.round(
         element.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop,
       );
-      const update = () => setBox((old) => (old.width === width && old.margin === margin ? old : { width, margin }));
+      if (resized && width === lastBoxRef.current.width && margin === lastBoxRef.current.margin) return;
       const target = resized ? anchor.current.hold(width, margin) : undefined;
-      if (target === undefined) return update();
-      flushSync(() => {
-        update();
-        anchor.current.remeasure();
-        // TanStack reads the new scroll in this same draw (its scroll handler draws it, with the
-        // new width, at once).
-        scroll.scrollTop = target;
-        scroll.dispatchEvent(new Event("scroll"));
-      });
-      anchor.current.restore();
+      return () => {
+        lastBoxRef.current = { width, margin };
+        const update = () => setBox((old) => (old.width === width && old.margin === margin ? old : { width, margin }));
+        if (target === undefined) {
+          if (sync) flushSync(update);
+          else update();
+          return;
+        }
+        const commit = () => {
+          update();
+          anchor.current.remeasure();
+          // TanStack reads the new scroll in this same draw (its scroll handler draws it, with the
+          // new width, at once).
+          scroll.scrollTop = target;
+          scroll.dispatchEvent(new Event("scroll"));
+        };
+        if (sync) flushSync(commit);
+        else commit();
+        anchor.current.restore();
+      };
     },
     [scrollElement],
   );
-  const placeLayout = useCallback(() => place(), [place]);
+  const pendingPlaceRef = useRef(false);
+  const pendingCardsRef = useRef(false);
+  const placeLayout = useCallback(() => {
+    const element = space.current;
+    if (element && isPageHidden(element.ownerDocument)) {
+      pendingPlaceRef.current = true;
+      return;
+    }
+    pendingPlaceRef.current = false;
+    preparePlace(false, false)?.();
+  }, [preparePlace]);
   useLayoutEffect(placeLayout, [placeLayout, apps.length === 0, layout, card]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const listing = space.current?.closest(".apps-discover-list");
     if (!listing) return;
-    return observeElementResize(listing, () => place(true));
-  }, [place]);
+    const doc = listing.ownerDocument;
+    let active = true;
+    let observing = false;
+    if (isPageHidden(doc)) pendingPlaceRef.current = true;
+    const stopResize = observeElementResize(listing, () => {
+      if (!active) return;
+      if (isPageHidden(doc)) {
+        pendingPlaceRef.current = true;
+        return;
+      }
+      pendingPlaceRef.current = false;
+      const commit = preparePlace(true, observing);
+      return commit
+        ? () => {
+            if (active) commit();
+          }
+        : undefined;
+    });
+    observing = true;
+    return () => {
+      active = false;
+      stopResize();
+    };
+  }, [preparePlace]);
   const columns = grid ? gridColumns(box.width) : 1;
   const previous = useRef<CatalogRows | undefined>(undefined);
   const model = useMemo(() => catalogRows(apps, columns, previous.current), [apps, columns]);
@@ -425,8 +488,7 @@ function CatalogList({
   // Tab and Shift-Tab go on in listing order, and into the catalog at its first or last listing.
   const [focused, setFocused] = useState<string | undefined>(undefined);
   const focusedRow = focused === undefined ? -1 : (rowOf.get(focused) ?? -1);
-  const kept = [0, rows.length - 1, selected === undefined ? -1 : (rowOf.get(selected) ?? -1)];
-  if (focusedRow >= 0) kept.push(focusedRow - 1, focusedRow, focusedRow + 1);
+  const selectedRow = selected === undefined ? -1 : (rowOf.get(selected) ?? -1);
   // A grid row's height follows its cards' width (a description wraps to more or fewer lines), so a
   // grid row's estimate is learned per column count.
   const kind = grid ? `grid:${card}:${columns}` : "list";
@@ -443,8 +505,16 @@ function CatalogList({
     scrollMargin: box.margin,
     rangeExtractor: (range: Range) => {
       const indexes = defaultRangeExtractor(range);
-      for (const index of kept) if (index >= 0 && index < rows.length && !indexes.includes(index)) indexes.push(index);
-      return indexes.sort((a, b) => a - b);
+      const max = rows.length - 1;
+      insertSortedUnique(indexes, 0, max);
+      insertSortedUnique(indexes, max, max);
+      insertSortedUnique(indexes, selectedRow, max);
+      if (focusedRow >= 0) {
+        insertSortedUnique(indexes, focusedRow - 1, max);
+        insertSortedUnique(indexes, focusedRow, max);
+        insertSortedUnique(indexes, focusedRow + 1, max);
+      }
+      return indexes;
     },
   });
   // A grid row is as tall as its tallest card, and each of its cards is stretched to that height:
@@ -461,7 +531,13 @@ function CatalogList({
     own.observer ??= createSharedResizeBatchObserver((entries) => {
       const { columns, rowOf, kind, virtualizer, notifies } = current.current;
       const element = space.current;
-      if (!element || gridColumns(element.offsetWidth) !== columns) return;
+      if (!element) return;
+      if (isPageHidden(element.ownerDocument)) {
+        pendingCardsRef.current = true;
+        return;
+      }
+      pendingCardsRef.current = false;
+      if (gridColumns(element.offsetWidth) !== columns) return;
       const resizeRows = () => {
         for (const entry of entries) {
           const row = rowOf.get((entry.target as HTMLElement).dataset.app ?? "");
@@ -498,6 +574,55 @@ function CatalogList({
       own.observed.delete(node);
     };
   }, []);
+  useLayoutEffect(() => {
+    const listing = space.current?.closest(".apps-discover-list");
+    if (!listing) return;
+    const doc = listing.ownerDocument;
+    let active = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      if (pendingPlaceRef.current) {
+        pendingPlaceRef.current = false;
+        const commit = preparePlace(true, true);
+        if (active && commit) commit();
+      }
+      if (pendingCardsRef.current) {
+        pendingCardsRef.current = false;
+        const { columns, rowOf, kind, virtualizer, notifies } = current.current;
+        const element = space.current;
+        if (!element || gridColumns(element.offsetWidth) !== columns) return;
+        const resizeRows = () => {
+          for (const node of cards.current.observed) {
+            const row = rowOf.get(node.dataset.app ?? "");
+            const size = Math.round(node.offsetHeight);
+            if (row === undefined || !(size > 0)) continue;
+            if (!sizes.current.has(kind)) sizes.current.set(kind, size);
+            virtualizer.resizeItem(row, size);
+          }
+        };
+        if (!notifies) {
+          resizeRows();
+          return;
+        }
+        const instance = virtualizer as unknown as PrivateNotify;
+        const notify = instance.notify;
+        let sync: boolean | undefined;
+        instance.notify = (now) => {
+          sync = sync === true || now;
+        };
+        try {
+          resizeRows();
+        } finally {
+          instance.notify = notify;
+        }
+        if (sync !== undefined) notify(sync);
+      }
+    }, doc);
+    return () => {
+      active = false;
+      stopVisibility();
+    };
+  }, [preparePlace]);
   useEffect(() => () => cards.current.observer?.disconnect(), []);
   // Across the draw between `hold` and `restore`.
   const held = useRef<{ id: string; offset: number } | undefined>(undefined);
@@ -729,6 +854,11 @@ function Shelf({
 }
 
 /** Few enough apps that each first-party one gets its own hero and no shelf follows. */
+const EMPTY_BROWSE_VIEW: { featured: CatalogApp[]; rest: CatalogApp[]; shelves: ReturnType<typeof categoryShelves> } = {
+  featured: [],
+  rest: [],
+  shelves: [],
+};
 const SMALL_STORE = 3;
 
 /**
@@ -752,10 +882,19 @@ function BrowseHome({
   // Once per catalog, not per render: the page draws again on each store change, and the grids
   // below are windowed (CatalogList), which keep their rows while their listings stay the same.
   const { featured, rest, shelves } = useMemo(() => {
-    if (snap.browse === "list") return { featured: [], rest: [], shelves: [] };
+    if (snap.browse === "list") return EMPTY_BROWSE_VIEW;
     const featured = featuredApps(apps, snap.browse === "pair" ? 2 : apps.length <= SMALL_STORE ? 2 : 1);
-    const ids = new Set(featured.map((app) => app.id));
-    const rest = apps.filter((app) => !ids.has(app.id));
+    let rest: CatalogApp[];
+    if (featured.length === 0) {
+      rest = apps as CatalogApp[];
+    } else if (featured.length === 1) {
+      const onlyId = featured[0]!.id;
+      rest = apps.filter((app) => app.id !== onlyId);
+    } else {
+      const ids = new Set<string>();
+      for (let i = 0; i < featured.length; i += 1) ids.add(featured[i]!.id);
+      rest = apps.filter((app) => !ids.has(app.id));
+    }
     return { featured, rest, shelves: snap.browse === "pair" ? [] : categoryShelves(rest) };
   }, [apps, snap.browse]);
   const grid = (list: readonly CatalogApp[]) => (

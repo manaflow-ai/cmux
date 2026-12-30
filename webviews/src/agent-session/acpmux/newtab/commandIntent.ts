@@ -276,13 +276,9 @@ const PROSE_WORDS = new Set([
   "all",
 ]);
 
-/// The words of a command line, `sudo` and leading `VAR=value` set aside.
-function commandWords(text: string): string[] {
-  const words = text.split(/\s+/).filter(Boolean);
-  let start = 0;
-  while (start < words.length - 1 && (words[start] === "sudo" || ASSIGNMENT.test(words[start]!))) start += 1;
-  return words.slice(start);
-}
+const NEWLINE_RE = /[\n\r]/;
+const WS_SPLIT_RE = /\s+/;
+const WORD_PUNCT_RE = /[,.!:]+$/;
 
 /// How `text` reads, for the Run row. `agents` are the harness ids the page can start; `recent` are
 /// command lines the host sent (`omnibar.commands`). It errs toward the prompt: a Run row that leads
@@ -293,28 +289,43 @@ export function commandLikeness(
 ): CommandLikeness {
   const line = text.trim();
   // A prompt on many lines or with an attachment's token is words for the agent.
-  if (!line || /[\n\r]/.test(line) || line.includes(INLINE_ATTACHMENT_MARK)) return "prose";
-  if (context.recent?.some((command) => command === line)) return "command";
+  if (!line || NEWLINE_RE.test(line) || line.includes(INLINE_ATTACHMENT_MARK)) return "prose";
+  if (context.recent) {
+    for (const command of context.recent) {
+      if (command === line) return "command";
+    }
+  }
   // A question is never run, whatever it names ("which file handles /api?").
   if (line.endsWith("?")) return "prose";
-  const words = commandWords(line);
-  const first = words[0]!.toLowerCase();
-  const rest = words.slice(1);
+  const rawWords = line.split(WS_SPLIT_RE);
+  let start = 0;
+  while (start < rawWords.length - 1 && (rawWords[start] === "sudo" || ASSIGNMENT.test(rawWords[start]!))) {
+    start += 1;
+  }
+  const wordCount = rawWords.length - start;
+  const first = rawWords[start]!.toLowerCase();
   const operator = SHELL_OPERATOR.test(line);
-  const flag = rest.some((word) => FLAG.test(word));
-  const prose = rest.some((word) => PROSE_WORDS.has(word.toLowerCase().replace(/[,.!:]+$/, "")));
+  let flag = false;
+  let prose = false;
+  let hasPath = false;
+  for (let i = start + 1; i < rawWords.length; i++) {
+    const word = rawWords[i]!;
+    if (!flag && FLAG.test(word)) flag = true;
+    if (!prose && PROSE_WORDS.has(word.toLowerCase().replace(WORD_PUNCT_RE, ""))) prose = true;
+    if (!hasPath && wordCount <= 3 && PATH.test(word)) hasPath = true;
+  }
   // A path makes a short line a command ("cd ~/fun", "open ."), never a sentence that names one.
-  const shaped = operator || flag || (!prose && words.length <= 3 && rest.some((word) => PATH.test(word)));
+  const shaped = operator || flag || (!prose && wordCount <= 3 && hasPath);
   // `./build.sh`, `../bin/x`: a path run as a program. A bare `/path` is an address (newTabIntent).
   if (first.startsWith("./") || first.startsWith("../")) return "command";
   // An agent's name with a folder ("codex ~/fun/cmux") starts that agent there (launchRows.ts).
   if (AGENT_COMMANDS.has(first) || context.agents?.includes(first)) {
     if (operator || flag) return "command";
-    return words.length === 1 ? "agent" : "prose";
+    return wordCount === 1 ? "agent" : "prose";
   }
   if (COMMANDS.has(first)) {
     if (shaped) return "command";
-    return prose || words.length > 5 ? "maybe" : "command";
+    return prose || wordCount > 5 ? "maybe" : "command";
   }
   // Alone, such a word is as much a prompt or a search as a program ("test", "history", "date"): a
   // person trying the composer types "test" (David Beyer 2026-11-20: a word he typed ran as a shell
@@ -322,13 +333,13 @@ export function commandLikeness(
   if (AMBIGUOUS.has(first)) {
     if (shaped) return "command";
     if (prose) return "prose";
-    return words.length <= 2 ? "maybe" : "prose";
+    return wordCount <= 2 ? "maybe" : "prose";
   }
   // An unknown program with shell syntax (`mytool --verbose`, `mytool | head`): maybe.
-  return (operator || flag) && !prose && words.length <= 6 ? "maybe" : "prose";
+  return (operator || flag) && !prose && wordCount <= 6 ? "maybe" : "prose";
 }
 
 /// Whether `text` is more than one line: a prompt, with fewer rows under it.
 export function isMultiline(text: string): boolean {
-  return /[\n\r]/.test(text.trim());
+  return NEWLINE_RE.test(text.trim());
 }

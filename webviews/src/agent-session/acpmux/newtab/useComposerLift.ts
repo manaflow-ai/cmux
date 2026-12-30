@@ -8,6 +8,7 @@
 // field height, below-composer siblings and portaled suggestions popover move as one rigid motion
 // with zero overshoot, zero bottom bounce on single-line wraps, and zero ResizeObserver loops.
 import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { declareMove } from "../../../layout/motionContract";
 import { MOTION_SPRINGS, springCurve } from "../../../files-panel-motion";
 import { motionMode } from "../../../ui/motion/motionMode";
@@ -178,6 +179,7 @@ export function useComposerLift(
     initialized: false,
     padLift: 0,
     roomLift: 0,
+    lastScreenWidth: 0,
     lastScreenHeight: 0,
     lastComposerHeight: 0,
   });
@@ -242,6 +244,7 @@ export function useComposerLift(
         initialized: false,
         padLift: 0,
         roomLift: 0,
+        lastScreenWidth: 0,
         lastScreenHeight: 0,
         lastComposerHeight: 0,
       };
@@ -429,9 +432,30 @@ export function useComposerLift(
       }
     };
 
+    let stopVisibleSync: (() => void) | null = null;
+    const deferUntilVisible = () => {
+      if (disposed || stopVisibleSync) return;
+      stopVisibleSync = onPageVisibilityChange((hidden) => {
+        if (hidden || disposed) return;
+        const stop = stopVisibleSync;
+        stopVisibleSync = null;
+        stop?.();
+        applyFromLayout(true);
+      }, screen.ownerDocument);
+    };
+    const clearVisibleSync = () => {
+      if (!stopVisibleSync) return;
+      stopVisibleSync();
+      stopVisibleSync = null;
+    };
+
     /** Handles `FIELD_GROWTH_EVENT` so the upward lift rides the field's exact spring and clock. */
     const onFieldGrowth = (event: Event) => {
       if (disposed) return;
+      if (isPageHidden(screen.ownerDocument)) {
+        deferUntilVisible();
+        return;
+      }
       const { detail, target } = event as FieldGrowthEvent;
       if (!(target instanceof view.HTMLElement)) return;
       // Outside value changes (e.g. send clear) land immediately unless claimed; resize observer handles them.
@@ -451,6 +475,10 @@ export function useComposerLift(
         if (seq === growthSeq) growthQueued = false;
         if (pendingGrowthRef.current === pending) pendingGrowthRef.current = null;
         if (disposed || seq !== growthSeq || !target.isConnected || !composer.isConnected) return;
+        if (isPageHidden(screen.ownerDocument)) {
+          deferUntilVisible();
+          return;
+        }
 
         const currentFieldHeight = target.getBoundingClientRect().height;
         const remainingFieldGrowth = detail.to - currentFieldHeight;
@@ -472,6 +500,7 @@ export function useComposerLift(
         const roomChanged = Math.abs(next.roomLift - prev.roomLift) >= LIFT_EPSILON_PX;
         const hadActive = activeRef.current !== null && activeRef.current.clock.playState === "running";
 
+        prev.lastScreenWidth = screen.clientWidth;
         prev.lastScreenHeight = g.screenHeight;
         prev.lastComposerHeight = g.targetComposerHeight;
         prev.initialized = true;
@@ -508,13 +537,21 @@ export function useComposerLift(
     /** Applies lift from ResizeObserver or anchor sync (mount, window resize, reduced motion, non-field edits). */
     const applyFromLayout = (fromSync = false) => {
       if (disposed) return;
+      if (isPageHidden(screen.ownerDocument)) {
+        deferUntilVisible();
+        return;
+      }
+      clearVisibleSync();
+      const screenWidth = screen.clientWidth;
       const screenHeight = screen.clientHeight;
       const composerRect = composer.getBoundingClientRect();
       const composerHeight = composerRect.height;
       if (!(screenHeight > 0) || !(composerHeight > 0)) return;
 
       const prev = stateRef.current;
-      const resized = prev.initialized && Math.abs(screenHeight - prev.lastScreenHeight) >= 0.5;
+      const resized =
+        prev.initialized &&
+        (Math.abs(screenHeight - prev.lastScreenHeight) >= 0.5 || Math.abs(screenWidth - prev.lastScreenWidth) >= 0.5);
       const active = activeRef.current;
       const fieldMoving = active?.fieldAnimation !== undefined && active.fieldAnimation.playState === "running";
 
@@ -552,6 +589,7 @@ export function useComposerLift(
         const zoom = readZoom(composer);
         const restBottomSpace = screenHeight - (composerRect.bottom - screenRect.top + screen.scrollTop);
         if (restBottomSpace > Math.max(150 * zoom, screenHeight * 0.25)) {
+          prev.lastScreenWidth = screenWidth;
           prev.lastScreenHeight = screenHeight;
           prev.lastComposerHeight = composerHeight;
           prev.initialized = true;
@@ -572,6 +610,7 @@ export function useComposerLift(
 
       const padChanged = Math.abs(next.padLift - prev.padLift) >= LIFT_EPSILON_PX;
       const roomChanged = Math.abs(next.roomLift - prev.roomLift) >= LIFT_EPSILON_PX;
+      prev.lastScreenWidth = screenWidth;
       prev.lastScreenHeight = g.screenHeight;
       prev.lastComposerHeight = g.targetComposerHeight;
 
@@ -654,6 +693,7 @@ export function useComposerLift(
 
     return () => {
       disposed = true;
+      clearVisibleSync();
       growthQueued = false;
       pendingGrowthRef.current = null;
       composer.removeEventListener(FIELD_GROWTH_EVENT, onFieldGrowth);

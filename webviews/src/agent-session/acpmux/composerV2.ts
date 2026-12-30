@@ -12,10 +12,12 @@ import { OnNewTab } from "./newTabComposer";
 let resolved: { arm: ComposerV2Look; armed: boolean } | undefined;
 
 function resolveLook(): { arm: ComposerV2Look; armed: boolean } {
-  resolved ??= {
-    arm: experimentArm(composerV2Look),
-    armed: isArm(composerV2Look, globalThis.cmuxExperiments?.[composerV2Look.id]),
-  };
+  if (!resolved) {
+    resolved = {
+      arm: experimentArm(composerV2Look),
+      armed: isArm(composerV2Look, globalThis.cmuxExperiments?.[composerV2Look.id]),
+    };
+  }
   return resolved;
 }
 

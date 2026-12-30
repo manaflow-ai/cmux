@@ -1,58 +1,25 @@
 import AppKit
+public import CmuxNextPageContract
 public import CmuxNextSettings
 import CmuxNextWakeups
 import WebKit
 
-/// App health's page half on the host (the shared health contract, part kind `page`): the page view
-/// reports what it sees, and the App's feed turns it into the Rust health model's signals. This
-/// module has no daemon and no health model, so it only calls the feed of the page host the view was
-/// made with (``PageWebView/healthFeed``, ``PageChromiumHosting/healthFeed``).
-@MainActor
-public protocol PageHealthFeed: AnyObject {
-    /// The page's heartbeat (`cmux.page.heartbeat`), with the key and pointer presses it handled.
-    /// `resting`: its last beat before a rest; it beats again when something happens in it (input, a
-    /// scroll, an edit, a host call) or it is shown, and its silence until then is no hang.
-    func pageBeat(_ page: PageWebView, handled: UInt64, resting: Bool)
-    /// Whether a page's `rest` beat stops the timing of its silence here (the linked health model
-    /// knows rest beats); false keeps the page beating every 2 s, as before rests.
-    var takesRestBeats: Bool { get }
-    /// A real key or mouse event reached the page's view (its first since the last beat matters).
-    func pageInput(_ page: PageWebView)
-    /// The page's view may have been shown or hidden; read ``PageWebView/isShownForHealth``.
-    func pageVisibilityChanged(_ page: PageWebView)
-    /// The page's document started loading: a navigation the host started (a reload for a web source
-    /// change, crash recovery, a repair) or a main-frame load WebKit began. The page loads and is not
-    /// hung until ``pageLoaded(_:)``.
-    func pageNavigationStarted(_ page: PageWebView)
-    /// A document finished loading.
-    func pageLoaded(_ page: PageWebView)
-    /// A main-frame load failed (not a cancelled one).
-    func pageLoadFailed(_ page: PageWebView)
-    /// The page's web content process or renderer ended.
-    func pageCrashed(_ page: PageWebView)
-    /// The page drew a long frame while visible: busy, not dead (``PageWebView/reportBusy()``).
-    func pageBusy(_ page: PageWebView)
-    /// The renderer of the page's Chromium tab stopped answering (true) or answers again (false).
-    func pageRenderer(_ page: PageWebView, unresponsive: Bool)
-    /// The tab closed: the page is gone for good.
-    func pageClosed(_ page: PageWebView)
-}
+public typealias PageHealthFeed = CmuxNextPageContract.PageHealthFeed
+public typealias PageHealthTarget = CmuxNextPageContract.PageHealthTarget
 
-extension PageWebView {
-    /// This view's health part (`page:<instance>`, the `debug.page` instance).
+extension PageWebView: PageHealthTarget {
+    public var healthInstanceID: UInt64 { PageRegistry.instance(of: self) }
+    public var healthResource: String { descriptor.resource }
+    public var healthDescriptorID: String { descriptor.id }
     public var healthPartID: String { "page:\(PageRegistry.instance(of: self))" }
-
-    /// The page in plain words for the health indicator ("Agent chat" for `agent-chat`).
+    public func followHealthSight(owner: AnyObject, onChange: @escaping @MainActor () -> Void) {
+        if let window { FrameScheduler.followSight(of: window, owner: owner, onChange) }
+    }
     public var healthLabel: String {
         let words = descriptor.resource.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
         return words.prefix(1).uppercased() + words.dropFirst()
     }
-
-    /// Whether the person can see the page now: in a window that is on screen (not occluded, not in
-    /// the Dock), under no hidden ancestor, and not told it is hidden in Chromium (a clear ancestor, the
-    /// off-screen parking: ``setChromiumVisibility(_:)``). A page that cannot be seen stops its heartbeat
-    /// (the document is hidden), so health never times it. A Chromium page told it is hidden was timed
-    /// here, read as silent and reloaded every 10 s at idle (cmux20-bench, 2026-11-25).
+    /// Visible on screen (not occluded, miniaturized, hidden, parked, drawn away, or Chromium-hidden).
     public var isShownForHealth: Bool {
         guard let window, !isHiddenOrHasHiddenAncestor, !isParkedSpare, !isDrawnAway,
               chromiumSession?.toldHidden != true else { return false }

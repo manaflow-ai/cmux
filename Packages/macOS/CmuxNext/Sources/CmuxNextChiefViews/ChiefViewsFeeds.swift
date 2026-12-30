@@ -1,4 +1,4 @@
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 
 /// The two outside reads of the Chief view gallery, as pure functions over the bytes, so the tests

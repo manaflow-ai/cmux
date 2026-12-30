@@ -3,6 +3,7 @@
 // Older hosts keep the legacy upload call; only a missing staging method selects that path.
 import { base64 } from "./attachments";
 import { translate } from "./i18n";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 /// Cancellation checks between chunks and notifications while the native finish is in flight.
 export type UploadCancelled = ((index: number) => boolean) & {
@@ -31,8 +32,16 @@ export function callWithin(call: Call, ms: number | null = null, signal?: AbortS
   return (method, params) =>
     new Promise((resolve, reject) => {
       let late = false;
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let unsubscribe = () => {};
       const stop = () => {
-        if (timer !== undefined) clearTimeout(timer);
+        settled = true;
+        unsubscribe();
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
         signal?.removeEventListener("abort", abort);
       };
       const abort = () => {
@@ -40,18 +49,45 @@ export function callWithin(call: Call, ms: number | null = null, signal?: AbortS
         stop();
         reject(CANCELLED);
       };
-      const timer =
-        ms === null
-          ? undefined
-          : setTimeout(() => {
-              late = true;
-              stop();
-              reject(new Error(UPLOAD_TIMED_OUT));
-            }, ms);
       signal?.addEventListener("abort", abort, { once: true });
       if (signal?.aborted) {
         abort();
         return;
+      }
+      if (ms !== null) {
+        const start = Date.now();
+        const timeout = () => {
+          if (settled) return;
+          late = true;
+          stop();
+          reject(new Error(UPLOAD_TIMED_OUT));
+        };
+        const arm = (now = Date.now()) => {
+          if (settled || timer !== undefined || isPageHidden()) return;
+          const remaining = Math.max(0, ms - Math.max(0, now - start));
+          if (remaining === 0) {
+            timeout();
+            return;
+          }
+          // timeout: bound upload IPC call to caller-supplied ms deadline (hibernates while hidden)
+          timer = setTimeout(() => {
+            timer = undefined;
+            if (!settled && !isPageHidden()) timeout();
+          }, remaining);
+        };
+        arm(start);
+        if (!settled) {
+          unsubscribe = onPageVisibilityChange((hidden) => {
+            if (hidden) {
+              if (timer !== undefined) {
+                clearTimeout(timer);
+                timer = undefined;
+              }
+              return;
+            }
+            arm();
+          });
+        }
       }
       Promise.resolve()
         .then(() => call(method, params))
@@ -114,12 +150,13 @@ function object(value: unknown): Record<string, unknown> {
 function uploadedPaths(value: unknown): string[] {
   const reply = object(value);
   if (typeof reply.path === "string" && reply.path.startsWith("/")) return [reply.path];
-  return Array.isArray(reply.uploads)
-    ? reply.uploads.flatMap((upload: unknown) => {
-        const path = object(upload).path;
-        return typeof path === "string" && path.startsWith("/") ? [path] : [];
-      })
-    : [];
+  if (!Array.isArray(reply.uploads)) return [];
+  const out: string[] = [];
+  for (const upload of reply.uploads) {
+    const path = object(upload).path;
+    if (typeof path === "string" && path.startsWith("/")) out.push(path);
+  }
+  return out;
 }
 
 /// `cancelled(index)`: the person took file `index` away (its tile's x). Checked before each chunk:
@@ -237,7 +274,10 @@ async function legacyUpload(
   cancelled: UploadCancelled = () => false,
 ): Promise<UploadResult> {
   try {
-    const sending = files.flatMap((file, index) => (cancelled(index) ? [] : [{ file, index }]));
+    const sending: Array<{ file: File; index: number }> = [];
+    for (let index = 0; index < files.length; index++) {
+      if (!cancelled(index)) sending.push({ file: files[index]!, index });
+    }
     if (!sending.length) return { paths: files.map(() => "") };
     const payload = await Promise.all(
       sending.map(async ({ file }) => ({ name: file.name, data: base64(new Uint8Array(await file.arrayBuffer())) })),

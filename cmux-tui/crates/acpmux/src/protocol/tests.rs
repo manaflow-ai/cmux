@@ -58,8 +58,11 @@ fn controls_snapshot_is_a_request_and_control_updates_are_notifications() {
 #[test]
 fn protocol_registry_names_every_served_method() {
     let names: BTreeSet<&str> = registry().iter().map(|d| d.name).collect();
-    let rpc = include_str!("../rpc.rs");
-    let module = rpc.split("pub mod method {").nth(1).unwrap_or_default();
+    let module = concat!(
+        include_str!("../../../acpmux-rpc/src/rpc/method/mod.rs"),
+        "\n",
+        include_str!("../../../acpmux-rpc/src/rpc/method/ext.rs"),
+    );
     let constant = regex::Regex::new(r#"pub const [A-Z0-9_]+: &str = "([^"]+)";"#).unwrap();
     let literal = regex::Regex::new(r#""((?:_acpmux/|catalog\.|acp\.)[A-Za-z0-9_./]+)""#).unwrap();
     let mut missing = BTreeSet::new();
@@ -301,4 +304,11 @@ fn protocol_abi_breaks_have_rules() {
     )
     .unwrap_or_else(|e| panic!("acpmux ABI check: {e}"));
     assert!(outcome.ok, "{}", outcome.message);
+}
+
+#[test]
+fn packed_protocol_ir_matches_live_schemars_ir() {
+    static PACKED: cmux_embed::PackedStr =
+        cmux_embed::packed_str!(include_str!("../../spec/acpmux-protocol.json"));
+    assert_eq!(PACKED.inflate(), super::ir_text());
 }

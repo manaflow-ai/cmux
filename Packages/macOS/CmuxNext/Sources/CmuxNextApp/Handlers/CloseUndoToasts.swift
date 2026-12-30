@@ -6,7 +6,7 @@ import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextTabs
-import CmuxNextWindowRules
+import CmuxNextDaemonService; import CmuxNextWindowRules
 import Observation
 
 /// REOPEN-CLOSED (R102/R103): tabs the user closes (Cmd-W, a tab's close

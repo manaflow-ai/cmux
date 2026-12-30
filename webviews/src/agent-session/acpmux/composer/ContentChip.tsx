@@ -124,7 +124,18 @@ export function ContentChip({
         sheet
           ? undefined
           : (event) => {
-              if (event.key !== "Escape" || !open) return;
+              if (
+                event.defaultPrevented ||
+                event.nativeEvent.isComposing ||
+                event.keyCode === 229 ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.altKey ||
+                event.shiftKey ||
+                event.key !== "Escape" ||
+                !open
+              )
+                return;
               event.preventDefault();
               event.stopPropagation();
               fold();

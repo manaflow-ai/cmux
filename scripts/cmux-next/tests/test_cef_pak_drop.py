@@ -303,6 +303,359 @@ def test_an_alias_a_kept_page_lists_keeps_the_entry_it_points_to():
         assert after.get(30011) == b"shared()" and after[30010] == b"<settings>", after
 
 
+def test_nested_webui_groups_match_full_html_set_and_keep_unmatched_nested_maps():
+    # Nested .html maps (reading mode side panel, New Tab page extension) match their full
+    # .html path set; top-level groups (Chrome feedback) still match top-level HTML even when
+    # nested helper HTMLs are present; unrelated nested maps (pdf/index.html) stay untouched.
+    read_anything = [("images/empty_state.svg", 40001), ("app/read_anything.html", 40002), ("read_anything.js", 40003)]
+    ntp_ext = [("new_tab_page_extension/new_tab_page.html", 40010), ("new_tab_page_extension/new_tab_page.js", 40011)]
+    feedback = [("feedback.html", 40020), ("report_unsafe_site.html", 40021),
+                ("html/system_info.html", 40022), ("feedback.js", 40023)]
+    pdf = [("pdf/index.html", 40030), ("pdf/main.js", 40031)]
+    mixed_nested = [("app/read_anything.html", 40040), ("app/extra.html", 40041)]
+    maps = [read_anything, ntp_ext, feedback, pdf, mixed_nested]
+    binary = macho(sorted({p for run in maps for p, _ in run}), maps)
+    ids = {rid for run in maps for _, rid in run}
+    pages, found = tool.webui_ids(tool.resource_maps(binary, ids), {})
+    assert sorted(found) == ["Chrome feedback", "New Tab page extension", "reading mode side panel"], found
+    assert set(pages) == {40001, 40002, 40003, 40010, 40011, 40020, 40021, 40022, 40023}, sorted(pages)
+    assert 40030 not in pages and 40031 not in pages
+    assert 40040 not in pages and 40041 not in pages
+
+
+def test_webui_path_prefixes_drop_dead_components_while_keeping_shared_and_kept_entries():
+    # A shared chrome://resources map holds both kept components (color_change_listener) and
+    # dead Chrome-only components (composebox, searchbox). GRIT's parallel IDR_* macro table
+    # must not block dropping dead component entries, while a kept WebUI entry sharing an id
+    # (or a header-named id) must still preserve it.
+    resources_map = [
+        ("cr_components/color_change_listener/colors.js", 50001),
+        ("cr_components/composebox/composebox.js", 50002),
+        ("cr_components/searchbox/searchbox.js", 50003),
+        ("cr_components/most_visited/most_visited.js", 50004),
+        ("cr_components/search/audio_wave.js", 50005),
+    ]
+    macro_map = [
+        ("IDR_CR_COMPONENTS_COLOR_CHANGE_LISTENER_COLORS_JS", 50001),
+        ("IDR_CR_COMPONENTS_COMPOSEBOX_COMPOSEBOX_JS", 50002),
+        ("IDR_CR_COMPONENTS_SEARCHBOX_SEARCHBOX_JS", 50003),
+        ("IDR_CR_COMPONENTS_MOST_VISITED_MOST_VISITED_JS", 50004),
+        ("IDR_CR_COMPONENTS_SEARCH_AUDIO_WAVE_JS", 50005),
+    ]
+    kept_page = [("settings.html", 50010), ("reused.js", 50004)]
+    maps = [resources_map, macro_map, kept_page]
+    binary = macho(sorted({p for run in maps for p, _ in run}), maps)
+    ids = {rid for run in maps for _, rid in run}
+    pages, found = tool.webui_ids(tool.resource_maps(binary, ids), {50005: "IDR_NAMED_SEARCH"})
+    assert 50001 not in pages, pages  # kept component
+    assert 50002 in pages and pages[50002] == "AI composebox component"
+    assert 50003 in pages and pages[50003] == "New Tab searchbox component"
+    assert 50004 not in pages, pages  # shared with kept settings.html map
+    assert 50005 not in pages, pages  # named in cef_pack_resources.h
+    assert "AI composebox component" in found and "New Tab searchbox component" in found
+
+
+def macho_with_named_table(strings, maps, named_rows):
+    """Minimal 64-bit Mach-O with both {ptr, id} WebUI maps and {id, pad, ptr} GRIT name rows."""
+    blob, offsets = b"", {}
+    for s in strings:
+        offsets[s] = len(blob)
+        blob += s.encode() + b"\0"
+    const = bytearray()
+    for run in maps:
+        for path, rid in run:
+            const += struct.pack("<QiI", (1 << 40) | (0x1000 + offsets[path]), rid, 0)
+        const += b"\0" * 40
+    for rid, name in named_rows:
+        const += struct.pack("<IIQ", rid, 0, (1 << 40) | (0x1000 + offsets[name]))
+    header = struct.pack("<IIIIIIII", 0xFEEDFACF, 0x0100000C, 0, 6, 1, 72 + 2 * 80, 0, 0)
+    cmd = struct.pack("<II16sQQQQIIII", 0x19, 72 + 2 * 80, b"__DATA_CONST", 0, 0, 0, 0, 0, 0, 2, 0)
+    s1 = struct.pack("<16s16sQQIIIIIIII", b"__cstring", b"__DATA_CONST", 0x1000, len(blob), 0x1000, 0, 0, 0, 0, 0, 0, 0)
+    s2 = struct.pack("<16s16sQQIIIIIIII", b"__const", b"__DATA_CONST", 0x8000, len(const), 0x8000, 0, 0, 0, 0, 0, 0, 0)
+    out = bytearray(0x8000 + len(const))
+    out[:len(header) + len(cmd) + len(s1) + len(s2)] = header + cmd + s1 + s2
+    out[0x1000:0x1000 + len(blob)] = blob
+    out[0x8000:0x8000 + len(const)] = const
+    return bytes(out)
+
+
+def test_drops_tracing_named_resources_and_chrome_internal_webui_pages():
+    # Verifies header/binary-named chrome://tracing resources (IDR_TRACING_ABOUT_TRACING_{HTML,JS}),
+    # dead Chrome internal WebUI maps (traces_internals, omnibox, bluetooth_internals, web_app_settings),
+    # and cr_components/app_management/ are dropped while preserving kept pages, native images,
+    # and unrelated binary-named entries (chrome_track_event_extension_descriptor).
+    traces = [("traces_internals.html", 60001), ("traces.js", 60002)]
+    omnibox = [("aim_eligibility.html", 60010), ("logs.html", 60011), ("ml/ml.html", 60012), ("omnibox.html", 60013)]
+    app_settings = [("web_app_settings.html", 60020), ("app.js", 60021)]
+    shared_res = [
+        ("cr_components/app_management/app_management.mojom-webui.js", 60030),
+        ("cr_components/color_change_listener/colors.js", 60031),
+    ]
+    kept_discards = [("discards.html", 60040), ("discards.js", 60041)]
+    named_rows = [
+        (60050, "chrome_track_event_extension_descriptor"),
+        (60051, "IDR_TRACING_ABOUT_TRACING_HTML"),
+        (60052, "IDR_TRACING_ABOUT_TRACING_JS"),
+    ]
+    maps = [traces, omnibox, app_settings, shared_res, kept_discards]
+    strings = sorted({p for run in maps for p, _ in run} | {n for _, n in named_rows})
+    fw = macho_with_named_table(strings, maps, named_rows)
+    source = pak([
+        (60001, b"<traces>"), (60002, b"traces()"),
+        (60010, b"<aim>"), (60011, b"<logs>"), (60012, b"<ml>"), (60013, b"<omnibox>"),
+        (60020, b"<app-settings>"), (60021, b"app()"),
+        (60030, b"appMgmt()"), (60031, b"colors()"),
+        (60040, b"<discards>"), (60041, b"discards()"),
+        (60050, b"proto-descriptor"),
+        (60051, b"<html>about_tracing</html>"),
+        (60052, b"// about_tracing.js"),
+    ])
+    with tempfile.TemporaryDirectory() as tmp:
+        path, header, bin_path = (os.path.join(tmp, n) for n in ("resources.pak", "cef_pack_resources.h", "CEF"))
+        Path(header).write_text(HEADER + "#define IDR_TRACING_ABOUT_TRACING_HTML 60051\n")
+        Path(bin_path).write_bytes(fw)
+        Path(path).write_bytes(source)
+        done = subprocess.run([sys.executable, "-I", str(SCRIPT), path, header, "--webui", bin_path],
+                              capture_output=True, text=True)
+        assert done.returncode == 0, done
+        after = read(Path(path).read_bytes())
+        for dropped_id in (60001, 60002, 60010, 60011, 60012, 60013, 60020, 60021, 60030, 60051, 60052):
+            assert dropped_id not in after, (dropped_id, sorted(after))
+        for kept_id in (60031, 60040, 60041, 60050):
+            assert kept_id in after, (kept_id, sorted(after))
+
+
+
+def test_keeps_web_distiller_and_shopping_while_dropping_histograms_and_chrome_only_webui_pages():
+    # Verifies histograms and Chrome-only WebUI maps (whats_new, app_home, data_sharing, etc.)
+    # and cr_components/page_image_service/ are dropped, while keeping IDR_WEB_DISTILLER_*
+    # (Chromium 159's ReadAnythingOmniboxController CHECK-crashes with SIGTRAP when
+    # IDR_WEB_DISTILLER_TRIGGERING_JS is missing), IDR_QUERY_SHOPPING_META_JS, batch_upload,
+    # help_bubble, d3, and IDR_LONG_PAGE_SERIALIZED_MODEL.
+    whats_new = [("whats_new.html", 61001), ("whats_new.js", 61002)]
+    app_home = [("app_home.html", 61010), ("app_home.js", 61011)]
+    data_sharing = [("data_sharing.html", 61020), ("data_sharing_api.html", 61021), ("api.js", 61022)]
+    shared_res = [
+        ("cr_components/page_image_service/browser_proxy.js", 61030),
+        ("cr_components/help_bubble/help_bubble.css.js", 61031),
+        ("d3/d3.min.js", 61032),
+    ]
+    kept_batch = [("batch_upload.html", 61040), ("batch_upload.js", 61041)]
+    named_rows = [
+        (61050, "IDR_QUERY_SHOPPING_META_JS"),
+        (61051, "IDR_WEB_DISTILLER_VIEWER_HTML"),
+        (61052, "IDR_HISTOGRAMS_HISTOGRAMS_INTERNALS_JS"),
+        (61053, "IDR_LONG_PAGE_SERIALIZED_MODEL"),
+        (61054, "IDR_WEB_DISTILLER_VIEWER_JS"),
+        (61055, "IDR_WEB_DISTILLER_JS"),
+        (61056, "IDR_WEB_DISTILLER_TRIGGERING_JS"),
+    ]
+    maps = [whats_new, app_home, data_sharing, shared_res, kept_batch]
+    strings = sorted({p for run in maps for p, _ in run} | {n for _, n in named_rows})
+    fw = macho_with_named_table(strings, maps, named_rows)
+    source = pak([
+        (61001, b"<whats-new>"), (61002, b"whatsNew()"),
+        (61010, b"<apps>"), (61011, b"apps()"),
+        (61020, b"<ds>"), (61021, b"<ds-api>"), (61022, b"ds()"),
+        (61030, b"imgSvc()"), (61031, b"helpBubble()"), (61032, b"d3()"),
+        (61040, b"<batch>"), (61041, b"batch()"),
+        (61050, b"shoppingMeta()"), (61051, b"<html>distiller</html>"),
+        (61052, b"histograms()"), (61053, b"model-bytes"),
+        (61054, b"viewerJs()"), (61055, b"distillerJs()"),
+        (61056, b"$$MIN_SCORE_PLACEHOLDER $$MIN_CONTENT_LENGTH_PLACEHOLDER"),
+    ])
+    with tempfile.TemporaryDirectory() as tmp:
+        path, header, bin_path = (os.path.join(tmp, n) for n in ("resources.pak", "cef_pack_resources.h", "CEF"))
+        Path(header).write_text(HEADER)
+        Path(bin_path).write_bytes(fw)
+        Path(path).write_bytes(source)
+        done = subprocess.run([sys.executable, "-I", str(SCRIPT), path, header, "--webui", bin_path],
+                              capture_output=True, text=True)
+        assert done.returncode == 0, done
+        after = read(Path(path).read_bytes())
+        for dropped_id in (61001, 61002, 61010, 61011, 61020, 61021, 61022, 61030, 61052):
+            assert dropped_id not in after, (dropped_id, sorted(after))
+        for kept_id in (61031, 61032, 61040, 61041, 61050, 61051, 61053, 61054, 61055, 61056):
+            assert kept_id in after, (kept_id, sorted(after))
+
+
+def test_drops_dead_index_html_webui_maps_small_pages_history_component_and_extra_strings():
+    # Verifies WEBUI_INDEX_PAGES drops Chrome-only index.html maps matched by unique marker
+    # (sync_internals, access_code_cast) while keeping unrelated index.html maps (net-internals),
+    # drops cr_components/history/ and small Chrome-only pages (gcm_internals, profile_internals),
+    # and empties new Chrome-only STRING_PREFIXES in --strings mode.
+    sync_int = [("index.html", 62001), ("sync_node_browser.css", 62002), ("about.js", 62003)]
+    net_int = [("index.html", 62010), ("dns_view.js", 62011), ("main.js", 62012)]
+    gcm_int = [("gcm_internals.html", 62020), ("gcm.js", 62021)]
+    shared_res = [
+        ("cr_components/history/history.mojom-webui.js", 62030),
+        ("cr_components/localized_link/localized_link.js", 62031),
+    ]
+    maps = [sync_int, net_int, gcm_int, shared_res]
+    strings = sorted({p for run in maps for p, _ in run})
+    fw = macho_with_named_table(strings, maps, [])
+    source = pak([
+        (62001, b"<sync>"), (62002, b".sync{}"), (62003, b"sync()"),
+        (62010, b"<net>"), (62011, b"dns()"), (62012, b"net()"),
+        (62020, b"<gcm>"), (62021, b"gcm()"),
+        (62030, b"hist()"), (62031, b"link()"),
+    ])
+    with tempfile.TemporaryDirectory() as tmp:
+        path, header, bin_path = (os.path.join(tmp, n) for n in ("resources.pak", "cef_pack_resources.h", "CEF"))
+        Path(header).write_text(HEADER)
+        Path(bin_path).write_bytes(fw)
+        Path(path).write_bytes(source)
+        done = subprocess.run([sys.executable, "-I", str(SCRIPT), path, header, "--webui", bin_path],
+                              capture_output=True, text=True)
+        assert done.returncode == 0, done
+        after = read(Path(path).read_bytes())
+        for dropped_id in (62001, 62002, 62003, 62020, 62021, 62030):
+            assert dropped_id not in after, (dropped_id, sorted(after))
+        for kept_id in (62010, 62011, 62012, 62031):
+            assert kept_id in after, (kept_id, sorted(after))
+
+        # Verify new Chrome-only STRING_PREFIXES in --strings mode.
+        str_hdr = os.path.join(tmp, "cef_pack_strings.h")
+        lpak_path = os.path.join(tmp, "locale.pak")
+        Path(str_hdr).write_text(
+            "#define IDS_MEDIA_ROUTER_CAST_BUTTON 63001\n"
+            "#define IDS_UPDATER_STATUS_TEXT 63002\n"
+            "#define IDS_ASH_SHELF_TOOLTIP 63003\n"
+            "#define IDS_SETTINGS_PRIVACY_TITLE 63004\n"
+        )
+        Path(lpak_path).write_bytes(pak([
+            (63001, b"Cast"), (63002, b"Checking for updates"),
+            (63003, b"Shelf"), (63004, b"Privacy and security"),
+        ]))
+        done_s = subprocess.run([sys.executable, "-I", str(SCRIPT), "--strings", str_hdr, lpak_path],
+                                capture_output=True, text=True)
+        assert done_s.returncode == 0, done_s
+        after_s = read(Path(lpak_path).read_bytes())
+        assert after_s[63001] == b"" and after_s[63002] == b"" and after_s[63003] == b""
+        assert after_s[63004] == b"Privacy and security"
+
+
+def test_keep_native_resources_blocks_known_check_fail_resources():
+    # Chromium C++ LoadDataResourceString + CHECK resources that must stay protected.
+    protected_samples = (
+        "IDR_WEB_DISTILLER_TRIGGERING_JS",
+        "IDR_WEB_DISTILLER_VIEWER_HTML",
+        "IDR_WEB_DISTILLER_VIEWER_JS",
+        "IDR_WEB_DISTILLER_JS",
+        "IDR_DISTILLER_IOS_JS",
+        "IDR_DOM_DISTILLER_VIEWER_JS",
+        "IDR_QUERY_SHOPPING_META_JS",
+        "IDR_EXTRACT_PAGE_FEATURES_JS",
+        "IDR_LONG_PAGE_SERIALIZED_MODEL",
+        "IDR_PHISHING_SERIALIZED_MODEL",
+        "IDR_SECURITY_INTERSTITIAL_HTML",
+        "IDR_NET_ERROR_HTML",
+        "IDR_PDF_VIEWER_HTML",
+        "IDR_PRINT_PREVIEW_HTML",
+    )
+    for name in protected_samples:
+        assert tool.is_protected_native_resource(name), f"{name} must match KEEP_NATIVE_RESOURCES"
+
+    # Synthetic overlap detection must flag any attempt to drop protected native resources.
+    synthetic_bad = (
+        "IDR_TRACING_ABOUT_TRACING_HTML",
+        "IDR_WEB_DISTILLER_TRIGGERING_JS",
+        "IDR_QUERY_SHOPPING_META_JS",
+        "IDR_EXTRACT_PAGE_FEATURES_JS",
+        "IDR_LONG_PAGE_SERIALIZED_MODEL",
+    )
+    violations = tool.validate_drop_config(named_drops=synthetic_bad)
+    flagged = {name for name, _ in violations}
+    assert flagged == {
+        "IDR_WEB_DISTILLER_TRIGGERING_JS",
+        "IDR_QUERY_SHOPPING_META_JS",
+        "IDR_EXTRACT_PAGE_FEATURES_JS",
+        "IDR_LONG_PAGE_SERIALIZED_MODEL",
+    }, violations
+
+
+def test_named_resource_drops_never_overlap_keep_native_resources():
+    # Static ratchet: no entry in NAMED_RESOURCE_DROPS may match KEEP_NATIVE_RESOURCES.
+    violations = tool.validate_drop_config()
+    assert violations == [], f"NAMED_RESOURCE_DROPS overlaps KEEP_NATIVE_RESOURCES: {violations}"
+    for name in tool.NAMED_RESOURCE_DROPS:
+        assert not tool.is_protected_native_resource(name), name
+
+
+def test_named_resource_drops_have_smoke_coverage_registry():
+    # Static ratchet: every entry in NAMED_RESOURCE_DROPS must be registered in
+    # NAMED_RESOURCE_DROP_SMOKE_COVERAGE with a valid case in scripts/cmux-next/cef-pak-smoke.py.
+    smoke_script = ROOT / "scripts/cmux-next/cef-pak-smoke.py"
+    assert smoke_script.is_file(), f"missing {smoke_script}"
+    smoke_spec = importlib.util.spec_from_file_location("cef_pak_smoke_ratchet", smoke_script)
+    smoke_mod = importlib.util.module_from_spec(smoke_spec)
+    smoke_spec.loader.exec_module(smoke_mod)
+
+    drops = set(tool.NAMED_RESOURCE_DROPS)
+    registry = dict(tool.NAMED_RESOURCE_DROP_SMOKE_COVERAGE)
+    assert set(registry) == drops, (
+        f"NAMED_RESOURCE_DROP_SMOKE_COVERAGE keys {sorted(registry)} must exactly match "
+        f"NAMED_RESOURCE_DROPS {sorted(drops)}"
+    )
+    for drop_name, smoke_case in registry.items():
+        assert smoke_case in smoke_mod.SMOKE_CASE_NAMES, (
+            f"{drop_name} references unknown smoke case {smoke_case!r}; "
+            f"known cases: {sorted(smoke_mod.SMOKE_CASE_NAMES)}"
+        )
+
+
+def test_trim_resources_protects_keep_native_resources_from_webui_maps_and_aliases():
+    # Even if a dropped WebUI resource map or alias collides with a KEEP_NATIVE_RESOURCES id
+    # (from header or binary GRIT name table), trim_resources must keep it intact.
+    dropped_page = [
+        ("whats_new.html", 64001),
+        ("whats_new.js", 64002),
+        ("distiller_trigger.js", 64003),  # id 64003 is IDR_WEB_DISTILLER_TRIGGERING_JS in binary table
+        ("shopping_meta.js", 64004),      # id 64004 is IDR_QUERY_SHOPPING_META_JS in header
+        ("page_features.js", 64005),      # id 64005 is IDR_EXTRACT_PAGE_FEATURES_JS in binary table
+        ("long_model.bin", 64006),        # id 64006 is IDR_LONG_PAGE_SERIALIZED_MODEL in binary table
+    ]
+    named_rows = [
+        (64003, "IDR_WEB_DISTILLER_TRIGGERING_JS"),
+        (64005, "IDR_EXTRACT_PAGE_FEATURES_JS"),
+        (64006, "IDR_LONG_PAGE_SERIALIZED_MODEL"),
+        (64010, "IDR_TRACING_ABOUT_TRACING_HTML"),
+    ]
+    maps = [dropped_page]
+    strings = sorted({p for run in maps for p, _ in run} | {n for _, n in named_rows})
+    fw = macho_with_named_table(strings, maps, named_rows)
+    # Alias 64099 points to entry index 1 (64002); keep an alias 64098 pointing to 64006 as well.
+    source = pak(
+        [
+            (64001, b"<html>whats-new</html>"),
+            (64002, b"whatsNew()"),
+            (64003, b"triggerDistiller()"),
+            (64004, b"queryShoppingMeta()"),
+            (64005, b"extractPageFeatures()"),
+            (64006, b"serialized-model-bytes"),
+            (64010, b"<html>tracing</html>"),
+        ],
+        aliases=[(64098, 5)],
+    )
+    ext_header = HEADER + "#define IDR_QUERY_SHOPPING_META_JS 64004\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        pak_path = os.path.join(tmp, "resources.pak")
+        hdr_path = os.path.join(tmp, "cef_pack_resources.h")
+        bin_path = os.path.join(tmp, "CEF")
+        Path(pak_path).write_bytes(source)
+        Path(hdr_path).write_text(ext_header)
+        Path(bin_path).write_bytes(fw)
+        done = subprocess.run(
+            [sys.executable, "-I", str(SCRIPT), pak_path, hdr_path, "--webui", bin_path],
+            capture_output=True, text=True,
+        )
+        assert done.returncode == 0, done.stderr
+        after = read(Path(pak_path).read_bytes())
+        for dropped_id in (64001, 64002, 64010):
+            assert dropped_id not in after, (dropped_id, sorted(after))
+        for kept_id in (64003, 64004, 64005, 64006, 64098):
+            assert kept_id in after, (kept_id, sorted(after))
+
 if __name__ == "__main__":
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     for test in tests:

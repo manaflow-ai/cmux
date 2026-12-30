@@ -1,4 +1,4 @@
-import CmuxUpdater
+import CmuxUpdater; public import CmuxNextCompat
 public import Foundation
 
 /// UPDATE-CARD: the staged update card's content, its release notes

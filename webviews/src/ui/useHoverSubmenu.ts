@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { MOTION_MS } from "../motion/scale.generated";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
 /** Grace window before a hovered submenu closes after pointer leave (diagonal travel across the corner). */
 export const HOVER_SUBMENU_CLOSE_GRACE_MS = MOTION_MS.standard;
@@ -10,6 +11,7 @@ export type HoverSubmenuTimers = {
 };
 
 const defaultTimers: HoverSubmenuTimers = {
+  // timeout: hover-submenu close grace delay; caller hibernates timer while hidden.
   set: (callback, delayMs) => window.setTimeout(callback, delayMs),
   clear: (id) => window.clearTimeout(id),
 };
@@ -32,17 +34,19 @@ export function useHoverSubmenu(options: UseHoverSubmenuOptions = {}) {
   const graceMs = options.graceMs ?? HOVER_SUBMENU_CLOSE_GRACE_MS;
   const timers = options.timers ?? defaultTimers;
   const timersRef = useRef(timers);
-  timersRef.current = timers;
+  useLayoutEffect(() => {
+    timersRef.current = timers;
+  }, [timers]);
 
   const [open, setOpen] = useState(false);
   const hoveredRef = useRef(false);
-  const closeTimerRef = useRef<number | null>(null);
+  const closeCleanupRef = useRef<(() => void) | null>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
 
   const cancelPendingClose = useCallback(() => {
-    if (closeTimerRef.current !== null) {
-      timersRef.current.clear(closeTimerRef.current);
-      closeTimerRef.current = null;
+    if (closeCleanupRef.current !== null) {
+      closeCleanupRef.current();
+      closeCleanupRef.current = null;
     }
     if (dragCleanupRef.current !== null) {
       dragCleanupRef.current();
@@ -51,13 +55,53 @@ export function useHoverSubmenu(options: UseHoverSubmenuOptions = {}) {
   }, []);
 
   const scheduleClose = useCallback(() => {
-    if (closeTimerRef.current !== null) {
-      timersRef.current.clear(closeTimerRef.current);
+    if (closeCleanupRef.current !== null) {
+      closeCleanupRef.current();
+      closeCleanupRef.current = null;
     }
-    closeTimerRef.current = timersRef.current.set(() => {
-      closeTimerRef.current = null;
+    const start = Date.now();
+    const dueAt = start + graceMs;
+    let timerId: number | null = null;
+    let done = false;
+    const clearTimer = () => {
+      if (timerId !== null) {
+        timersRef.current.clear(timerId);
+        timerId = null;
+      }
+    };
+    let unsubscribe = () => {};
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimer();
+      unsubscribe();
+      if (closeCleanupRef.current === cleanup) closeCleanupRef.current = null;
       if (!hoveredRef.current) setOpen(false);
-    }, graceMs);
+    };
+    const arm = (now: number) => {
+      if (done || timerId !== null) return;
+      const left = dueAt - now;
+      if (left <= 0) {
+        finish();
+        return;
+      }
+      timerId = timersRef.current.set(() => {
+        timerId = null;
+        finish();
+      }, left);
+    };
+    const cleanup = () => {
+      done = true;
+      clearTimer();
+      unsubscribe();
+    };
+    closeCleanupRef.current = cleanup;
+    unsubscribe = onPageVisibilityChange((hidden) => {
+      if (done) return;
+      if (hidden) clearTimer();
+      else arm(Date.now());
+    });
+    if (!isPageHidden()) arm(start);
   }, [graceMs]);
 
   const openNow = useCallback(() => {
@@ -88,6 +132,15 @@ export function useHoverSubmenu(options: UseHoverSubmenuOptions = {}) {
       cancelPendingClose();
       // Keep open while a mouse button is held (e.g. dragging a scrollbar thumb outside the popup).
       if (event.buttons !== 0) {
+        let attached = false;
+        let unsubscribe = () => {};
+        const detachDrag = () => {
+          if (!attached) return;
+          attached = false;
+          window.removeEventListener("pointerup", finishDrag, true);
+          window.removeEventListener("mouseup", finishDrag, true);
+          window.removeEventListener("blur", finishDrag);
+        };
         const finishDrag = () => {
           if (dragCleanupRef.current !== null) {
             dragCleanupRef.current();
@@ -95,14 +148,22 @@ export function useHoverSubmenu(options: UseHoverSubmenuOptions = {}) {
           }
           if (!hoveredRef.current) scheduleClose();
         };
-        window.addEventListener("pointerup", finishDrag, { capture: true, once: true });
-        window.addEventListener("mouseup", finishDrag, { capture: true, once: true });
-        window.addEventListener("blur", finishDrag, { once: true });
-        dragCleanupRef.current = () => {
-          window.removeEventListener("pointerup", finishDrag, true);
-          window.removeEventListener("mouseup", finishDrag, true);
-          window.removeEventListener("blur", finishDrag);
+        const attachDrag = () => {
+          if (attached) return;
+          attached = true;
+          window.addEventListener("pointerup", finishDrag, { capture: true, once: true });
+          window.addEventListener("mouseup", finishDrag, { capture: true, once: true });
+          window.addEventListener("blur", finishDrag, { once: true });
         };
+        unsubscribe = onPageVisibilityChange((hidden) => {
+          if (hidden) detachDrag();
+          else finishDrag();
+        });
+        dragCleanupRef.current = () => {
+          detachDrag();
+          unsubscribe();
+        };
+        if (!isPageHidden()) attachDrag();
         return;
       }
       scheduleClose();

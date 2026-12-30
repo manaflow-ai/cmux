@@ -191,7 +191,7 @@ export const MessageRow = memo(function MessageRow({
         onCopyLink={onCopyLink ? () => onCopyLink(message) : undefined}
         onEdit={() => onEditStart?.(message)}
         onDelete={() => setConfirmDelete(true)}
-        onCopy={() => void navigator.clipboard?.writeText(messageText(message))}
+        onCopy={() => void navigator.clipboard?.writeText(messageText(message)).catch(() => undefined)}
       >
         {body}
       </MessageActions>

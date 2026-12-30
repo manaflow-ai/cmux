@@ -33,23 +33,22 @@ export interface GridMetrics {
   readonly header: number;
 }
 
-/** A titled section's header: where a category jump scrolls to. */
+/** A titled section's header: its offset (for the sticky label) and its first item index (for jumps). */
 export interface GridSectionAnchor {
   readonly id: string;
   readonly title: string;
   readonly top: number;
-  /** Index in `GridLayout.items` of its first cell. */
   readonly first: number;
 }
 
 export interface GridLayout<T> {
   readonly columns: number;
-  /** Titled sections with items, in order. */
+  /** Non-empty titled sections, in order. */
   readonly sections: readonly GridSectionAnchor[];
   readonly rows: readonly GridRow<T>[];
-  /** Every item in display order (recents, then sections). */
+  /** Every cell in reading order; keyboard focus indexes this array. */
   readonly items: readonly T[];
-  /** For each item, the index of its row. */
+  /** For each index in `items`, the index in `rows` that renders it. */
   readonly rowOfItem: readonly number[];
   readonly height: number;
   readonly metrics: GridMetrics;
@@ -61,24 +60,65 @@ export function layoutGrid<T>(
   metrics: GridMetrics,
 ): GridLayout<T> {
   const cols = Math.max(1, Math.floor(columns));
-  const rows: GridRow<T>[] = [];
-  const items: T[] = [];
-  const rowOfItem: number[] = [];
-  const anchors: GridSectionAnchor[] = [];
-  let top = 0;
-  for (const section of sections) {
-    if (section.items.length === 0) continue;
+  const sectionCount = sections.length;
+
+  let totalItems = 0;
+  let totalRows = 0;
+  let totalAnchors = 0;
+  for (let s = 0; s < sectionCount; s += 1) {
+    const section = sections[s]!;
+    const len = section.items.length;
+    if (len === 0) continue;
+    totalItems += len;
     if (section.title) {
-      anchors.push({ id: section.id, title: section.title, top, first: items.length });
-      rows.push({ kind: "header", key: `h:${section.id}`, title: section.title, count: section.items.length, top });
-      top += metrics.header;
+      totalAnchors += 1;
+      totalRows += 1;
     }
-    for (let start = 0; start < section.items.length; start += cols) {
-      const slice = section.items.slice(start, start + cols);
-      for (let i = 0; i < slice.length; i++) rowOfItem.push(rows.length);
-      rows.push({ kind: "items", key: `r:${section.id}:${start}`, first: items.length, items: slice, top });
-      items.push(...slice);
-      top += metrics.cell;
+    totalRows += Math.ceil(len / cols);
+  }
+
+  const rows: GridRow<T>[] = [];
+  rows.length = totalRows;
+  const items: T[] = [];
+  items.length = totalItems;
+  const rowOfItem: number[] = [];
+  rowOfItem.length = totalItems;
+  const anchors: GridSectionAnchor[] = [];
+  anchors.length = totalAnchors;
+
+  let top = 0;
+  let rowIdx = 0;
+  let itemIdx = 0;
+  let anchorIdx = 0;
+  const cellHeight = metrics.cell;
+  const headerHeight = metrics.header;
+
+  for (let s = 0; s < sectionCount; s += 1) {
+    const section = sections[s]!;
+    const sectionItems = section.items;
+    const len = sectionItems.length;
+    if (len === 0) continue;
+    const id = section.id;
+    if (section.title) {
+      anchors[anchorIdx++] = { id, title: section.title, top, first: itemIdx };
+      rows[rowIdx++] = { kind: "header", key: `h:${id}`, title: section.title, count: len, top };
+      top += headerHeight;
+    }
+    for (let start = 0; start < len; start += cols) {
+      const end = start + cols < len ? start + cols : len;
+      const sliceLen = end - start;
+      const slice: T[] = [];
+      slice.length = sliceLen;
+      const first = itemIdx;
+      for (let i = 0; i < sliceLen; i += 1) {
+        const cell = sectionItems[start + i]!;
+        slice[i] = cell;
+        items[itemIdx] = cell;
+        rowOfItem[itemIdx] = rowIdx;
+        itemIdx += 1;
+      }
+      rows[rowIdx++] = { kind: "items", key: `r:${id}:${start}`, first, items: slice, top };
+      top += cellHeight;
     }
   }
   return { columns: cols, sections: anchors, rows, items, rowOfItem, height: top, metrics };
@@ -87,10 +127,17 @@ export function layoutGrid<T>(
 /** The id of the section at scroll offset `top` (the last header at or above it), or null. */
 export function sectionAt<T>(layout: GridLayout<T>, top: number): string | null {
   const { sections } = layout;
-  for (let index = sections.length - 1; index >= 0; index--) {
-    if (sections[index].top <= top) return sections[index].id;
+  const len = sections.length;
+  if (len === 0) return null;
+  if (sections[0]!.top > top) return sections[0]!.id;
+  let lo = 0;
+  let hi = len - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (sections[mid]!.top <= top) lo = mid;
+    else hi = mid - 1;
   }
-  return sections[0]?.id ?? null;
+  return sections[lo]!.id;
 }
 
 function rowHeight<T>(layout: GridLayout<T>, row: GridRow<T>): number {
@@ -103,7 +150,7 @@ export function rowAt<T>(layout: GridLayout<T>, y: number): number {
   let hi = layout.rows.length - 1;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    const row = layout.rows[mid];
+    const row = layout.rows[mid]!;
     if (row.top + rowHeight(layout, row) <= y) lo = mid + 1;
     else hi = mid;
   }
@@ -148,15 +195,15 @@ export function moveActive<T>(layout: GridLayout<T>, current: number, move: Grid
 }
 
 function verticalMove<T>(layout: GridLayout<T>, current: number, dir: number, steps: number): number {
-  const fromRow = layout.rows[layout.rowOfItem[current]];
+  const fromRow = layout.rows[layout.rowOfItem[current]!]!;
   if (fromRow.kind !== "items") return current;
   const column = current - fromRow.first;
-  let rowIndex = layout.rowOfItem[current];
+  let rowIndex = layout.rowOfItem[current]!;
   let target = current;
   for (let moved = 0; moved < steps;) {
     rowIndex += dir;
     if (rowIndex < 0 || rowIndex >= layout.rows.length) break;
-    const row = layout.rows[rowIndex];
+    const row = layout.rows[rowIndex]!;
     if (row.kind !== "items") continue;
     target = row.first + Math.min(column, row.items.length - 1);
     moved++;
@@ -173,7 +220,7 @@ export function scrollToReveal<T>(
 ): number | null {
   const rowIndex = layout.rowOfItem[item];
   if (rowIndex === undefined) return null;
-  const row = layout.rows[rowIndex];
+  const row = layout.rows[rowIndex]!;
   // Keep the section header above the first row visible.
   const previous = layout.rows[rowIndex - 1];
   const top = previous?.kind === "header" ? previous.top : row.top;

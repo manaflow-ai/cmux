@@ -8,10 +8,12 @@
 // fires once, or is cleared when the tile leaves (the read ended, or the chip was cancelled). The fades
 // are CSS (composerAttachments.css "Loading"): each runs once and ends.
 import { type ReactNode, useEffect, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { Spinner } from "../conversation/icons";
 
 /// How long a read runs before its tile shows an indicator: a quick paste never flashes one.
 const LATE_MS = 400;
+// Direct `data-late={late ? "" : undefined}` avoids per-render spread wrappers.
 
 /// What a loading tile shows inside its glass: an upload's progress ring (`upload`, its
 /// attachmentIntake.tsx UploadProgress), else the arm's late indicator; both stay hidden until the
@@ -29,23 +31,62 @@ export function PasteLoadingMark({
 }) {
   const [late, setLate] = useState(false);
   useEffect(() => {
-    // timeout: a quick read shows no indicator at all; cleared when the tile leaves.
-    const timer = setTimeout(() => setLate(true), LATE_MS);
-    return () => clearTimeout(timer);
+    const start = Date.now();
+    const dueAt = start + LATE_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
+    let active = true;
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const stop = () => {
+      active = false;
+      clear();
+      unsubscribe?.();
+      unsubscribe = undefined;
+    };
+    const reveal = () => {
+      timer = undefined;
+      if (!active) return;
+      stop();
+      setLate(true);
+    };
+    const arm = (at: number) => {
+      if (!active || timer !== undefined) return;
+      const left = dueAt - at;
+      if (left <= 0) {
+        reveal();
+        return;
+      }
+      // timeout: a quick read shows no indicator at all; hibernates while hidden and clears when the tile leaves.
+      timer = setTimeout(reveal, left);
+    };
+    if (!isPageHidden()) arm(start);
+    if (active) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (!active) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return stop;
   }, []);
-  const lateAttr = late ? { "data-late": "" } : {};
+  const lateAttr = late ? "" : undefined;
   if (upload)
     return (
-      <span className="acpmux-paste-late" {...lateAttr}>
+      <span className="acpmux-paste-late" data-late={lateAttr}>
         {upload}
       </span>
     );
   if (look === "glass-dim") return null;
   if (look === "glass-bar")
-    return <span className="acpmux-paste-late acpmux-paste-bar" aria-hidden="true" {...lateAttr} />;
+    return <span className="acpmux-paste-late acpmux-paste-bar" aria-hidden="true" data-late={lateAttr} />;
   return (
-    <span className="acpmux-paste-late" {...lateAttr}>
-      {late && <Spinner loading size={size} {...(className ? { className } : {})} />}
+    <span className="acpmux-paste-late" data-late={lateAttr}>
+      {late && <Spinner loading size={size} className={className || undefined} />}
     </span>
   );
 }

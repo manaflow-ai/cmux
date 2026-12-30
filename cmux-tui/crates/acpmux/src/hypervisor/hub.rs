@@ -22,6 +22,7 @@
 
 use super::source::{Command, CommandSource, Envelope, Outcome};
 use super::{ChildJoin, SlotName, SlotSpec};
+use crate::block_on::BlockOnErased as _;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -289,7 +290,7 @@ impl HubPost for JoinedHub {
             .bearer_auth(token.as_str())
             .timeout(std::time::Duration::from_secs(30))
             .json(body);
-        self.runtime.block_on(async move {
+        self.runtime.block_on_erased(async move {
             let response = request
                 .send()
                 .await

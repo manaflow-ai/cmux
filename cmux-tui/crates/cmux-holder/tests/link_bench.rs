@@ -14,8 +14,6 @@
 //!   64 MiB each through the holder, then on direct PTYs read by this
 //!   process. Prints MB/s and CPU time of each path.
 
-#![cfg(unix)]
-
 use std::collections::HashMap;
 use std::io::Read;
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -33,7 +31,7 @@ fn holder_binary() -> &'static Path {
     Path::new(env!("CARGO_BIN_EXE_cmux-holder"))
 }
 
-mod support;
+use crate::support;
 
 fn temp_dir() -> PathBuf {
     support::unique_dir("cmhb")

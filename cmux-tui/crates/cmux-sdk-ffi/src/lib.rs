@@ -19,12 +19,11 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
+mod encode;
+
 use cmux::raw::{Client as RawClient, ClientConfig as RawConfig};
-use cmux::{
-    CallKind, Error, MutationOptions, ResourceStream, StreamCancellation, StreamEndReason,
-    StreamPoll,
-};
-use serde_json::{Map, Value, json};
+use cmux::{CallKind, Error, MutationOptions, ResourceStream, StreamCancellation, StreamPoll};
+use serde_json::{Map, Value};
 
 /// The ABI version `cmux_sdk_ffi_abi_version` returns; bump it when a type
 /// or function changes.
@@ -108,7 +107,7 @@ pub unsafe extern "C" fn cmux_sdk_connect(
                 unsafe { *out_client = Box::into_raw(Box::new(handle)) };
             }
             // SAFETY: checked non-null above.
-            Err(error) => unsafe { *out = bytes(&failure(&error)) },
+            Err(error) => unsafe { *out = encode::error_envelope_bytes(&error) },
         }
         CMUX_SDK_OK
     })
@@ -172,13 +171,16 @@ pub unsafe extern "C" fn cmux_sdk_call(
             (CMUX_SDK_KIND_MUTATION, Some(key)) => match MutationOptions::new(key) {
                 Ok(options) => CallKind::Mutation(options),
                 Err(error) => {
-                    *out = bytes(&failure(&error));
+                    *out = encode::error_envelope_bytes(&error);
                     return CMUX_SDK_OK;
                 }
             },
             _ => return CMUX_SDK_ERR_INVALID,
         };
-        *out = bytes(&envelope(client.client.call(operation, kind, params)));
+        *out = match client.client.call(operation, kind, params) {
+            Ok(result) => encode::ok_envelope_bytes(&result),
+            Err(error) => encode::error_envelope_bytes(&error),
+        };
         CMUX_SDK_OK
     })
 }
@@ -209,8 +211,8 @@ pub unsafe extern "C" fn cmux_sdk_command(
         else {
             return CMUX_SDK_ERR_INVALID;
         };
-        body.insert("cmd".into(), json!(command));
-        *out = bytes(&client.command(body));
+        body.insert("cmd".into(), Value::String(command.to_owned()));
+        *out = client.command(body);
         CMUX_SDK_OK
     })
 }
@@ -248,16 +250,11 @@ pub unsafe extern "C" fn cmux_sdk_conversation_rule(
         else {
             return CMUX_SDK_ERR_INVALID;
         };
-        let reply = match cmux::conversation_rules::call(op, &request) {
+        *out = match cmux::conversation_rules::call(op, &request) {
             None => return CMUX_SDK_ERR_UNKNOWN_RULE,
-            Some(Ok(result)) => json!({"ok": true, "result": result}),
-            Some(Err(reject)) => {
-                let code = reject.code();
-                let message = format!("conversation rule {op} refused its request: {code}");
-                json!({"ok": false, "error": {"code": code, "message": message}})
-            }
+            Some(Ok(result)) => encode::ok_envelope_bytes(&result),
+            Some(Err(reject)) => encode::rule_error_bytes(op, reject.code()),
         };
-        *out = bytes(&reply);
         CMUX_SDK_OK
     })
 }
@@ -300,7 +297,7 @@ pub unsafe extern "C" fn cmux_sdk_subscribe(
                 // SAFETY: checked non-null above.
                 unsafe { *out_stream = Box::into_raw(Box::new(stream)) };
             }
-            Err(error) => *out = bytes(&failure(&error)),
+            Err(error) => *out = encode::error_envelope_bytes(&error),
         }
         CMUX_SDK_OK
     })
@@ -330,20 +327,17 @@ pub unsafe extern "C" fn cmux_sdk_next(
             0 => stream.recv().map(|item| item.map_or(StreamPoll::End, StreamPoll::Item)),
             ms => stream.recv_timeout(Duration::from_millis(u64::from(ms))),
         };
-        let reply = match polled {
-            Ok(StreamPoll::Item(item)) => json!({"item": {
-                "sequence": item.sequence,
-                "cursor": item.cursor.as_ref().map(cursor_json),
-                "value": item.value,
-            }}),
-            Ok(StreamPoll::End) => json!({"end": end_json(&stream)}),
-            Ok(StreamPoll::TimedOut) => json!({"timed_out": true}),
+        *out = match polled {
+            Ok(StreamPoll::Item(item)) => {
+                encode::stream_item_bytes(item.sequence, item.cursor.as_ref(), &item.value)
+            }
+            Ok(StreamPoll::End) => encode::stream_end_bytes(&stream),
+            Ok(StreamPoll::TimedOut) => encode::timed_out_bytes(),
             // A gap or error end comes back as an error; it is still the
             // stream's end, with its cursor, recovery and error.
-            Err(_) if stream.end().is_some() => json!({"end": end_json(&stream)}),
-            Err(error) => failure(&error),
+            Err(_) if stream.end().is_some() => encode::stream_end_bytes(&stream),
+            Err(error) => encode::error_envelope_bytes(&error),
         };
-        *out = bytes(&reply);
         CMUX_SDK_OK
     })
 }
@@ -391,26 +385,30 @@ pub unsafe extern "C" fn cmux_sdk_bytes_free(bytes: CmuxSdkBytes) {
     if bytes.ptr.is_null() {
         return;
     }
-    // SAFETY: built by `bytes()` from a boxed slice of exactly `len` bytes.
+    // SAFETY: built by `encode` from a boxed slice of exactly `len` bytes.
     drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(bytes.ptr, bytes.len)) });
 }
 
 impl CmuxSdkClient {
-    fn command(&self, body: Map<String, Value>) -> Value {
+    fn command(&self, body: Map<String, Value>) -> CmuxSdkBytes {
         let Ok(mut raw) = self.raw.lock() else {
-            return failure(&Error::Connection("command connection lock poisoned".into()));
+            return encode::error_envelope_bytes(&Error::Connection(
+                "command connection lock poisoned".into(),
+            ));
         };
         if raw.is_none() {
             let config = RawConfig::from_socket_path(&self.socket).with_timeout(self.timeout);
             match RawClient::connect(config) {
                 Ok(client) => *raw = Some(client),
-                Err(error) => return failure(&error),
+                Err(error) => return encode::error_envelope_bytes(&error),
             }
         }
-        let Some(client) = raw.as_mut() else { return failure(&Error::Closed) };
+        let Some(client) = raw.as_mut() else {
+            return encode::error_envelope_bytes(&Error::Closed);
+        };
         match client.request_raw_reply(body) {
             Ok(reply) if reply.get("ok").and_then(Value::as_bool) == Some(true) => {
-                json!({"ok": true, "result": reply.get("data").cloned().unwrap_or(Value::Null)})
+                encode::ok_envelope_bytes(reply.get("data").unwrap_or(&Value::Null))
             }
             Ok(reply) => {
                 let text = |key: &str| reply.get(key).and_then(Value::as_str).unwrap_or("");
@@ -418,91 +416,16 @@ impl CmuxSdkClient {
                     "" => "command.failed",
                     code => code,
                 };
-                json!({"ok": false, "error": {"code": code, "message": text("error"),
-                       "details": reply.clone()}})
+                encode::command_error_bytes(code, text("error"), &reply)
             }
             Err(error) => {
                 // A transport failure leaves the connection unusable; the
                 // next command opens a new one.
                 *raw = None;
-                failure(&error)
+                encode::error_envelope_bytes(&error)
             }
         }
     }
-}
-
-fn envelope(result: cmux::Result<Value>) -> Value {
-    match result {
-        Ok(result) => json!({"ok": true, "result": result}),
-        Err(error) => failure(&error),
-    }
-}
-
-/// An SDK error as the ABI's error envelope:
-/// `{"ok": false, "error": {"code", "message", "details"?, "retryable"?,
-/// "idempotency_key"?}}`.
-fn failure(error: &Error) -> Value {
-    let mut fields = Map::new();
-    let code = match error {
-        Error::Protocol { code, details, retryable, .. } => {
-            fields.insert("details".into(), details.clone());
-            fields.insert("retryable".into(), json!(retryable));
-            code.clone()
-        }
-        Error::ConfirmationRequired { details, .. } => {
-            let panes: Vec<&str> = details.closes_panes.iter().map(|pane| pane.as_str()).collect();
-            fields.insert(
-                "details".into(),
-                json!({"confirmation_token": details.confirmation_token,
-                       "revision": details.revision.to_string(), "closes_panes": panes}),
-            );
-            "confirmation.required".into()
-        }
-        Error::StreamEnded { reason, recovery, error } => {
-            let cause = error.as_deref().map(|cause| failure(cause)["error"].clone());
-            fields.insert(
-                "details".into(),
-                json!({"reason": reason, "recovery": recovery, "error": cause}),
-            );
-            "stream.ended".into()
-        }
-        Error::MutationTransport { idempotency_key, .. } => {
-            fields.insert("idempotency_key".into(), json!(idempotency_key));
-            "mutation.transport".into()
-        }
-        Error::Timeout(_) => "timeout".into(),
-        Error::Cancelled(_) => "cancelled".into(),
-        Error::Closed => "closed".into(),
-        Error::Connection(_) | Error::ConnectionIo { .. } => "connection".into(),
-        Error::InvalidArgument(_) => "invalid_argument".into(),
-        other => other.error_code().unwrap_or("sdk").to_owned(),
-    };
-    fields.insert("code".into(), json!(code));
-    fields.insert("message".into(), json!(error.to_string()));
-    json!({"ok": false, "error": fields})
-}
-
-fn end_json(stream: &ResourceStream) -> Value {
-    let Some(end) = stream.end() else { return json!({"reason": "closed"}) };
-    let reason = match end.reason {
-        StreamEndReason::Completed => "completed",
-        StreamEndReason::Canceled => "canceled",
-        StreamEndReason::Closed => "closed",
-        StreamEndReason::Gap => "gap",
-        StreamEndReason::Error => "error",
-    };
-    let cursor = end.cursor.as_ref().map(cursor_json);
-    let error = end.error.as_ref().map(|error| {
-        json!({"code": error.code, "message": error.message,
-               "details": error.details.deserialize::<Value>().unwrap_or(Value::Null),
-               "retryable": error.retryable})
-    });
-    json!({"reason": reason, "cursor": cursor, "recovery": end.recovery, "error": error})
-}
-
-/// A cursor as the wire has it: the revision is a decimal string.
-fn cursor_json(cursor: &cmux::Cursor) -> Value {
-    json!({"generation": cursor.generation, "revision": cursor.revision.to_string()})
 }
 
 fn guard(body: impl FnOnce() -> i32) -> i32 {
@@ -511,12 +434,6 @@ fn guard(body: impl FnOnce() -> i32) -> i32 {
 
 fn empty() -> CmuxSdkBytes {
     CmuxSdkBytes { ptr: std::ptr::null_mut(), len: 0 }
-}
-
-fn bytes(value: &Value) -> CmuxSdkBytes {
-    let boxed = value.to_string().into_bytes().into_boxed_slice();
-    let len = boxed.len();
-    CmuxSdkBytes { ptr: Box::into_raw(boxed).cast::<u8>(), len }
 }
 
 /// # Safety

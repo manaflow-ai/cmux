@@ -3,7 +3,7 @@
 //! session daemon running, so cmux reaches it over SSH after logouts and
 //! reboots.
 
-mod common;
+use crate::common;
 
 use sha2::Digest as _;
 use std::path::{Path, PathBuf};

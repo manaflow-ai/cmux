@@ -1,3 +1,4 @@
+import CmuxNextPageContract
 import Foundation
 import CmuxNextCompat
 
@@ -120,8 +121,7 @@ extension AgentPaneModel {
     /// `__cmuxNewTabShared` for the next join. A document that has another generation gets the own part only,
     /// and asks for its context again (webviews newtab/sharedPart.ts).
     func newTabScriptValue(_ page: AgentPaneNewTab, always: Bool = false) -> String? {
-        guard let parts = newTabParts(page, always: always), let data = try? JSONSerialization.data(withJSONObject: parts.own),
-              let own = String(data: data, encoding: .utf8) else { return nil }
+        guard let parts = newTabParts(page, always: always), let own = JSONValue(foundation: parts.own)?.compactText else { return nil }
         let shared = parts.shared.map { "," + $0 } ?? ""
         return "(" + AgentPaneModel.newTabJoin + ")(" + own + shared + ")"
     }

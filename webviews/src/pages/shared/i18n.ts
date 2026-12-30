@@ -8,21 +8,29 @@ import { appLanguages } from "./appLanguage";
 export type StringTable = Record<string, Record<string, string>>;
 
 const RTL_LANGUAGES = new Set(["ar", "fa", "he", "ur", "ps", "sd", "ug", "yi"]);
+const ZH_TRAD_RE = /^(hant|tw|hk|mo)$/i;
+const PRINTF_TOKEN_RE = /%(?:(\d+)\$)?(?:@|l{0,2}d)|%%/g;
 
 export function isRtlLanguage(language: string): boolean {
-  return RTL_LANGUAGES.has(language.split(/[-_]/)[0].toLowerCase());
+  let end = 0;
+  while (end < language.length) {
+    const code = language.charCodeAt(end);
+    if (code === 45 || code === 95) break;
+    end += 1;
+  }
+  return RTL_LANGUAGES.has((end === language.length ? language : language.slice(0, end)).toLowerCase());
 }
 
 /** Apple localization code for a BCP 47 language tag, among the codes the table has. */
 export function resolveLanguage(tags: readonly string[], available: readonly string[]): string {
   const has = new Set(available);
   for (const raw of tags) {
-    const tag = raw.replace(/_/g, "-");
+    const tag = raw.includes("_") ? raw.replaceAll("_", "-") : raw;
     if (has.has(tag)) return tag;
     const [base, ...rest] = tag.split("-");
     const lower = base.toLowerCase();
     if (lower === "zh") {
-      const traditional = rest.some((part) => /^(hant|tw|hk|mo)$/i.test(part));
+      const traditional = rest.some((part) => ZH_TRAD_RE.test(part));
       const code = traditional ? "zh-Hant" : "zh-Hans";
       if (has.has(code)) return code;
       continue;
@@ -47,8 +55,9 @@ export interface Strings {
  * position) with `args`; `%%` is a percent sign. A plural catalog string must use an integer
  * specifier, which Xcode's catalog compiler requires of a plural variation. */
 export function formatString(text: string, args: readonly string[]): string {
+  if (!text.includes("%")) return text;
   let next = 0;
-  return text.replace(/%(?:(\d+)\$)?(?:@|l{0,2}d)|%%/g, (match, position: string | undefined) => {
+  return text.replace(PRINTF_TOKEN_RE, (match, position: string | undefined) => {
     if (match === "%%") return "%";
     const index = position ? Number(position) - 1 : next++;
     return args[index] ?? "";

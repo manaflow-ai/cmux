@@ -14,8 +14,8 @@
 //! Run: `CMUX_TUI_BIN=<cmux-tui target>/debug/cmux-tui cargo test --test
 //! chiefs_daemon -- --ignored`.
 
-mod common;
-mod live_grants;
+use crate::common;
+use crate::live_grants;
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;

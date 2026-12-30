@@ -117,3 +117,53 @@ fn one_invalidation_costs_the_same_at_ten_entries_as_at_ten_thousand() {
     eprintln!("tag-cache invalidation: 10 entries {small:.1} ns, 10,000 entries {large:.1} ns");
     assert!(large < small * 4.0 + 50.0, "10 entries {small:.1} ns, 10,000 entries {large:.1} ns");
 }
+
+#[test]
+fn fresh_fast_path_and_in_place_sweep_preserve_exact_staleness_and_fifo() {
+    let mut c: TagCache<String, u32, String> = TagCache::new(4);
+    // Repeated overwrite of the same key at the tail does not bloat `order`.
+    for i in 0..32_u32 {
+        c.insert("hot".to_owned(), i, vec!["t1".to_owned(), "t2".to_owned()]);
+    }
+    assert_eq!(c.len(), 1);
+    assert_eq!(c.order.len(), 1);
+    assert_eq!(c.get("hot"), Lookup::Fresh(&31));
+
+    // Invalidate an unrelated tag, then overwrite "hot" so its written >= max_invalidated.
+    c.invalidate("other".to_owned());
+    assert_eq!(c.get("hot"), Lookup::Fresh(&31));
+    c.insert("hot".to_owned(), 32, vec!["t1".to_owned(), "t2".to_owned()]);
+    assert_eq!(c.get("hot"), Lookup::Fresh(&32));
+
+    // Fill cache to capacity and verify FIFO eviction after mid-queue overwrite.
+    c.insert("k1".to_owned(), 1, vec!["t1".to_owned()]);
+    c.insert("k2".to_owned(), 2, vec!["t2".to_owned()]);
+    c.insert("k3".to_owned(), 3, vec!["t3".to_owned()]);
+    c.insert("hot".to_owned(), 33, vec!["t1".to_owned()]);
+    // Oldest is now "k1".
+    c.insert("k4".to_owned(), 4, vec!["t4".to_owned()]);
+    assert_eq!(c.get("k1"), Lookup::Miss);
+    assert_eq!(c.get("k2"), Lookup::Fresh(&2));
+    assert_eq!(c.get("k3"), Lookup::Fresh(&3));
+    assert_eq!(c.get("hot"), Lookup::Fresh(&33));
+    assert_eq!(c.get("k4"), Lookup::Fresh(&4));
+
+    // Invalidate "t2" (affecting k2) and trigger multiple sweeps; k2 stays stale,
+    // while after overwriting k2 and sweeping again tracked_tags drops to 0.
+    c.invalidate("t2".to_owned());
+    assert_eq!(c.get("k2"), Lookup::Stale(&2));
+    for i in 0..300_u32 {
+        c.invalidate(format!("noise-{i}"));
+    }
+    assert_eq!(c.get("k2"), Lookup::Stale(&2));
+    assert_eq!(c.get("k3"), Lookup::Fresh(&3));
+    assert!(c.tracked_tags() >= 1);
+
+    // Revalidate k2, then sweep again: all entries are fresh so tracked_tags drops to 0.
+    c.insert("k2".to_owned(), 20, vec!["t2".to_owned()]);
+    for i in 0..300_u32 {
+        c.invalidate(format!("noise2-{i}"));
+    }
+    assert_eq!(c.get("k2"), Lookup::Fresh(&20));
+    assert_eq!(c.get("k3"), Lookup::Fresh(&3));
+}

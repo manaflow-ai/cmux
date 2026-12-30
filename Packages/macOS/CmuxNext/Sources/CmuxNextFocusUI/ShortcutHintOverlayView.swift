@@ -12,6 +12,12 @@ import CmuxNextDesign
 /// (``ShortcutHintChipFading``); a refresh while held moves kept chips without
 /// fading them again.
 public final class ShortcutHintOverlayView: NSView {
+    private struct ChipSizeKey: Hashable {
+        let text: String
+        let size: ShortcutHintChipView.Size
+        let userScale: CGFloat
+    }
+
     public struct Hint: Equatable {
         /// Where a chip goes: right-aligned in its target, or under a
         /// titlebar button (classic's titlebar pill: centered on the
@@ -65,6 +71,8 @@ public final class ShortcutHintOverlayView: NSView {
     /// Chips are reused while a modifier is held; a release removes them.
     private var badges: [ShortcutHintChipView] = []
     private let fader: any ShortcutHintChipFading
+    private var cachedChipSizes: [ChipSizeKey: CGSize] = [:]
+    var onMeasureChipSize: (@MainActor () -> Void)?
 
     /// Creates an empty overlay.
     ///
@@ -78,6 +86,16 @@ public final class ShortcutHintOverlayView: NSView {
     public required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     public override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    private func chipSize(for badge: ShortcutHintChipView, userScale: CGFloat) -> CGSize {
+        let key = ChipSizeKey(text: badge.text, size: badge.size, userScale: userScale)
+        if let cached = cachedChipSizes[key] { return cached }
+        let measured = badge.fittingSize
+        if cachedChipSizes.count >= 64 { cachedChipSizes.removeAll(keepingCapacity: true) }
+        cachedChipSizes[key] = measured
+        onMeasureChipSize?()
+        return measured
+    }
 
     private func applyHints() {
         // Leaving chips fade out, then go; kept chips move in place; new chips fade in from clear.
@@ -101,6 +119,7 @@ public final class ShortcutHintOverlayView: NSView {
         defer { if !arriving.isEmpty { fader.fadeIn(arriving, in: self) } }
         let lights = window.flatMap(WindowTitlebar.trafficLightsFrame(in:)).map { convert($0, from: nil) }
         let scale = max(window?.backingScaleFactor ?? 2, 1)
+        let userScale = Typography.userScale
         let ordered = zip(badges, hints).sorted { $0.1.rect.midX < $1.1.rect.midX }
         for (badge, hint) in ordered {
             badge.size = hint.row == .titlebar ? .titlebar : .standard
@@ -111,18 +130,19 @@ public final class ShortcutHintOverlayView: NSView {
         // traffic lights end) takes tight chips `titlebarTightGap` apart, grouped and centered on their buttons.
         let titlebar = ordered.filter { $0.1.row == .titlebar }
         let titlebarCenters = titlebar.map(\.1.rect.midX), lightsMaxX = lights?.maxX ?? -.infinity
-        let widths = titlebar.map { $0.0.fittingSize.width }
+        let widths = titlebar.map { chipSize(for: $0.0, userScale: userScale).width }
         var titlebarMinX = zip(titlebarCenters, widths).map { $0 - $1 / 2 }
         let fits = (titlebarMinX.first ?? .infinity) >= lightsMaxX
             && titlebarMinX.indices.dropLast().allSatisfy { titlebarMinX[$0] + widths[$0] <= titlebarMinX[$0 + 1] }
         if !fits {
             titlebar.forEach { $0.0.size = .titlebarTight }
-            titlebarMinX = Self.titlebarChipMinXs(centers: titlebarCenters, widths: titlebar.map { $0.0.fittingSize.width },
+            titlebarMinX = Self.titlebarChipMinXs(centers: titlebarCenters,
+                                                  widths: titlebar.map { chipSize(for: $0.0, userScale: userScale).width },
                                                   gap: Self.titlebarTightGap, floor: lightsMaxX + Self.titlebarTightGap)
         }
         let titlebarX = Dictionary(uniqueKeysWithValues: zip(titlebar.map { ObjectIdentifier($0.0) }, titlebarMinX))
         for (badge, hint) in ordered {
-            let size = badge.fittingSize
+            let size = chipSize(for: badge, userScale: userScale)
             var origin = CGPoint(x: hint.rect.maxX - size.width - hint.trailingInset, y: hint.rect.midY - size.height / 2)
             if hint.row == .target, hint.rect.width < size.width + Self.narrowTargetSlack {
                 // An icon tile (Home, the App Store in a tile band) is narrower than a trailing chip: center on it.
@@ -134,8 +154,9 @@ public final class ShortcutHintOverlayView: NSView {
             }
             // The origin on the nearest backing pixel, the size kept: `integral` grew a chip on a half point by a
             // point and moved its center off its row's (or the lights') line by half a point.
-            badge.frame = CGRect(x: (origin.x * scale).rounded() / scale, y: (origin.y * scale).rounded() / scale,
-                                 width: size.width, height: size.height)
+            let nextFrame = CGRect(x: (origin.x * scale).rounded() / scale, y: (origin.y * scale).rounded() / scale,
+                                   width: size.width, height: size.height)
+            if badge.frame != nextFrame { badge.frame = nextFrame }
         }
     }
 

@@ -219,9 +219,15 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
             titleLabel.textColor = Palette.textPrimary
             subtitleLabel.textColor = Palette.textSecondary
             nameField.textColor = Palette.textPrimary
-            nameField.placeholderAttributedString = NSAttributedString(string: Strings.spaceComposerNamePlaceholder, attributes: [
-                .foregroundColor: Palette.textTertiary, .font: NSFont.systemFont(ofSize: TypeScale.body, weight: .medium),
-            ])
+            let placeholderText = Strings.spaceComposerNamePlaceholder
+            let placeholderFont = NSFont.systemFont(ofSize: TypeScale.body, weight: .medium)
+            let placeholderInk = Palette.textTertiary
+            if cachedPlaceholderKey?.text != placeholderText || cachedPlaceholderKey?.font != placeholderFont || cachedPlaceholderKey?.ink != placeholderInk {
+                cachedPlaceholderKey = (placeholderText, placeholderFont, placeholderInk)
+                nameField.placeholderAttributedString = NSAttributedString(string: placeholderText, attributes: [
+                    .foregroundColor: placeholderInk, .font: placeholderFont,
+                ])
+            }
             iconDash.strokeColor = (icon == nil ? Palette.textTertiary : .clear).cgColor
             for label in [profileLabel, themeLabel, backgroundLabel] { label.textColor = Palette.textPrimary }
             for value in [profileValue, themeValue, backgroundValue] { value.textColor = Palette.textSecondary }
@@ -236,8 +242,11 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
         needsDisplay = true
     }
 
+    private var cachedPlaceholderKey: (text: String, font: NSFont, ink: NSColor)?
+    private static let plusSymbol = symbol("plus", size: 10)
+
     private func applyIcon() {
-        iconImage.image = icon ?? Self.symbol("plus", size: 10)
+        iconImage.image = icon ?? Self.plusSymbol
         needsDisplay = true
     }
 

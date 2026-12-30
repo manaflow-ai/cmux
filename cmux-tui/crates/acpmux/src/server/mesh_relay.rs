@@ -354,7 +354,7 @@ async fn read_book(
     let Some(own_user) = crate::cloud_join::machine_user_id() else {
         return;
     };
-    let book = match tokio::time::timeout(budget, client.sessions()).await {
+    let book = match crate::timeout(budget, client.sessions()).await {
         Ok(Ok(book)) => book,
         failed => {
             // The list stays as it was; say it is stale, so a lookup that misses in it is not
@@ -417,7 +417,7 @@ impl Beat {
         let want = self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let mut listed = self.listed.subscribe();
         self.nudge.notify_one();
-        let _ = tokio::time::timeout(within, listed.wait_for(|n| *n >= want)).await;
+        let _ = crate::timeout(within, listed.wait_for(|n| *n >= want)).await;
     }
 
     /// The requests a heartbeat reading the sessions now covers.

@@ -52,9 +52,24 @@ pub(crate) fn current() -> Messages {
     for_locale(&locale)
 }
 
+fn is_traditional_zh(locale: &str) -> bool {
+    let bytes = locale.as_bytes();
+    if bytes.windows(4).any(|w| w.eq_ignore_ascii_case(b"hant")) {
+        return true;
+    }
+    matches!(bytes.get(2), Some(b'-' | b'_'))
+        && bytes.get(3..5).is_some_and(|region| {
+            region.eq_ignore_ascii_case(b"tw") || region.eq_ignore_ascii_case(b"hk")
+        })
+}
+
 pub(crate) fn for_locale(locale: &str) -> Messages {
-    let locale = locale.to_ascii_lowercase().replace('_', "-");
-    let lang = locale.split(['-', '.', '@']).next().unwrap_or_default();
+    let raw_lang = locale.split(['_', '-', '.', '@']).next().unwrap_or_default();
+    let lang_bytes = match raw_lang.as_bytes() {
+        [a, b] => [a.to_ascii_lowercase(), b.to_ascii_lowercase()],
+        _ => [0, 0],
+    };
+    let lang = std::str::from_utf8(&lang_bytes).unwrap_or_default();
     match lang {
         "ja" => Messages {
             pair_help: "cmux アプリでこのサーバーをペアリング",
@@ -212,37 +227,32 @@ pub(crate) fn for_locale(locale: &str) -> Messages {
             unpair_nothing: "이 기기는 페어링되어 있지 않습니다. 변경한 것이 없습니다.",
             unpair_failed: "이 기기를 cmux Cloud에서 로그아웃하지 못했습니다. 아무것도 삭제하지 않았습니다. 다시 시도하거나 `cmux server unpair --local`로 이 기기의 기록만 삭제하세요",
         },
-        "zh" if locale.contains("hant")
-            || locale.starts_with("zh-tw")
-            || locale.starts_with("zh-hk") =>
-        {
-            Messages {
-                pair_help: "在 cmux App 中配對此伺服器",
-                status_help: "顯示此伺服器的配對狀態",
-                code: "配對碼：",
-                words: "驗證詞語：",
-                approve: "在 cmux App 中選擇「新增伺服器」，輸入配對碼，確認詞語相符後批准。",
-                paired: "已配對",
-                unpaired: "尚未配對",
-                pending: "等待批准",
-                network_pending: "等待網路註冊",
-                indeterminate: "配對結果未知",
-                failed: "伺服器配對失敗",
-                invite_confirm: "{inviter} 會在 cmux App 中確認這台機器。請確認這些詞語與對方螢幕上的相符。",
-                invite_confirm_anyone: "建立邀請的人會在 cmux App 中確認這台機器。請確認這些詞語與對方螢幕上的相符。",
-                paired_as: "已配對為",
-                invite_unknown: "邀請碼已過期或無效；請在 cmux App 中建立新的邀請碼",
-                invite_used: "邀請碼已被使用，或已被較新的邀請碼取代；請在 cmux App 中建立新的邀請碼",
-                invite_voided: "邀請在確認前已被取消（另一台機器使用了它，或被較新的邀請取代）",
-                unpair_help: "讓這台機器離開 cmux Cloud 並刪除配對",
-                unpair_signed_out: "已將這台機器登出 cmux Cloud，並從團隊的伺服器中移除（{host}）。",
-                unpair_already_revoked: "cmux Cloud 已撤銷這台機器。",
-                unpair_skipped: "未連線 cmux Cloud（--local）：請在 cmux App 中移除此伺服器。",
-                unpair_removed: "已刪除這台機器的配對身分與金鑰。",
-                unpair_nothing: "這台機器尚未配對；沒有需要做的事。",
-                unpair_failed: "無法將這台機器登出 cmux Cloud；未刪除任何內容。請再試一次，或執行 `cmux server unpair --local` 只在此處刪除",
-            }
-        }
+        "zh" if is_traditional_zh(locale) => Messages {
+            pair_help: "在 cmux App 中配對此伺服器",
+            status_help: "顯示此伺服器的配對狀態",
+            code: "配對碼：",
+            words: "驗證詞語：",
+            approve: "在 cmux App 中選擇「新增伺服器」，輸入配對碼，確認詞語相符後批准。",
+            paired: "已配對",
+            unpaired: "尚未配對",
+            pending: "等待批准",
+            network_pending: "等待網路註冊",
+            indeterminate: "配對結果未知",
+            failed: "伺服器配對失敗",
+            invite_confirm: "{inviter} 會在 cmux App 中確認這台機器。請確認這些詞語與對方螢幕上的相符。",
+            invite_confirm_anyone: "建立邀請的人會在 cmux App 中確認這台機器。請確認這些詞語與對方螢幕上的相符。",
+            paired_as: "已配對為",
+            invite_unknown: "邀請碼已過期或無效；請在 cmux App 中建立新的邀請碼",
+            invite_used: "邀請碼已被使用，或已被較新的邀請碼取代；請在 cmux App 中建立新的邀請碼",
+            invite_voided: "邀請在確認前已被取消（另一台機器使用了它，或被較新的邀請取代）",
+            unpair_help: "讓這台機器離開 cmux Cloud 並刪除配對",
+            unpair_signed_out: "已將這台機器登出 cmux Cloud，並從團隊的伺服器中移除（{host}）。",
+            unpair_already_revoked: "cmux Cloud 已撤銷這台機器。",
+            unpair_skipped: "未連線 cmux Cloud（--local）：請在 cmux App 中移除此伺服器。",
+            unpair_removed: "已刪除這台機器的配對身分與金鑰。",
+            unpair_nothing: "這台機器尚未配對；沒有需要做的事。",
+            unpair_failed: "無法將這台機器登出 cmux Cloud；未刪除任何內容。請再試一次，或執行 `cmux server unpair --local` 只在此處刪除",
+        },
         "zh" => Messages {
             pair_help: "在 cmux 应用中配对此服务器",
             status_help: "显示此服务器的配对状态",
@@ -295,5 +305,26 @@ pub(crate) fn for_locale(locale: &str) -> Messages {
             unpair_nothing: "This machine was not paired; nothing to do.",
             unpair_failed: "Could not sign this machine out of cmux Cloud; nothing was removed. Try again, or run `cmux server unpair --local` to forget it here only",
         },
+    }
+}
+
+#[cfg(test)]
+mod locale_tests {
+    use super::*;
+
+    #[test]
+    fn for_locale_matches_expected_languages_and_chinese_variants() {
+        assert_eq!(for_locale("ja_JP.UTF-8").paired, "ペアリング済み");
+        assert_eq!(for_locale("DE-de@euro").paired, "Gekoppelt");
+        assert_eq!(for_locale("fr_FR").paired, "Associé");
+        assert_eq!(for_locale("es-ES").paired, "Vinculado");
+        assert_eq!(for_locale("ar_SA").paired, "مقترن");
+        assert_eq!(for_locale("ko_KR.UTF-8").paired, "페어링됨");
+        assert_eq!(for_locale("zh_CN.UTF-8").paired, "已配对");
+        assert_eq!(for_locale("zh_TW.UTF-8").paired, "已配對");
+        assert_eq!(for_locale("ZH-HK").paired, "已配對");
+        assert_eq!(for_locale("zh_Hant_MO").paired, "已配對");
+        assert_eq!(for_locale("en_US.UTF-8").paired, "Paired");
+        assert_eq!(for_locale("").paired, "Paired");
     }
 }

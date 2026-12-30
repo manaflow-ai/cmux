@@ -9,16 +9,18 @@
 // of the cmux window in a turn that customized the app (issue 73995). Off, nothing draws and the chat
 // never asks acpmux for a frame.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
-import { startVisibleInterval } from "../../../ui/visibleInterval";
+import { isPageHidden, onPageVisibilityChange, startVisibleInterval } from "../../../ui/visibleInterval";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useReducer,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
   memo,
 } from "react";
+import { flushSync } from "react-dom";
 import { useT } from "../i18n";
 import { useFramesPreviewOn } from "../chatDisplay";
 import {
@@ -69,18 +71,65 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
   );
   const loaded = useRef(false);
   // The first measure: a place never saved is the pane's corner; a saved one is fitted to the pane.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (loaded.current || !frame) return;
+    const box = layer.current?.getBoundingClientRect();
+    if (box && (box.width <= 0 || box.height <= 0)) return;
     loaded.current = true;
-    dispatch({ type: "fit", pane: bounds() });
+    dispatch({ type: "fit", pane: box ? { width: box.width, height: box.height } : bounds() });
   }, [frame]);
   useEffect(() => {
     saveDock(pane, dock);
   }, [pane, dock]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = layer.current;
     if (!element) return;
-    return observeElementResize(element, () => dispatch({ type: "fit", pane: bounds() }));
+    const doc = element.ownerDocument;
+    const visibilityDoc = doc && typeof doc.addEventListener === "function" ? doc : undefined;
+    let lastW = 0;
+    let lastH = 0;
+    let pendingFit = false;
+    if (isPageHidden(visibilityDoc)) {
+      pendingFit = true;
+    } else {
+      const initial = element.getBoundingClientRect();
+      if (initial.width > 0 && initial.height > 0) {
+        lastW = initial.width;
+        lastH = initial.height;
+      }
+    }
+    const stopResize = observeElementResize(element, () => {
+      if (isPageHidden(visibilityDoc)) {
+        pendingFit = true;
+        return;
+      }
+      pendingFit = false;
+      const box = element.getBoundingClientRect();
+      if (box.width <= 0 || box.height <= 0) return;
+      if (loaded.current && box.width === lastW && box.height === lastH) return;
+      lastW = box.width;
+      lastH = box.height;
+      loaded.current = true;
+      const next = { width: box.width, height: box.height };
+      return () => {
+        flushSync(() => dispatch({ type: "fit", pane: next }));
+      };
+    });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pendingFit) return;
+      pendingFit = false;
+      const box = element.getBoundingClientRect();
+      if (box.width <= 0 || box.height <= 0) return;
+      if (loaded.current && box.width === lastW && box.height === lastH) return;
+      lastW = box.width;
+      lastH = box.height;
+      loaded.current = true;
+      dispatch({ type: "fit", pane: { width: box.width, height: box.height } });
+    }, visibilityDoc);
+    return () => {
+      stopVisibility();
+      stopResize();
+    };
   }, [hasFrame]);
 
   // A new chat starts from its own frames.

@@ -58,11 +58,11 @@ pub fn numstat(bytes: &[u8]) -> HashMap<String, Option<LineCounts>> {
             continue;
         }
         let Some(t1) = find_byte(token, b'\t') else { continue };
-        let rest1 = token.get(t1 + 1..).unwrap_or_default();
+        let rest1 = token.get(t1.saturating_add(1)..).unwrap_or_default();
         let Some(t2) = find_byte(rest1, b'\t') else { continue };
         let additions = token.get(..t1).unwrap_or_default();
         let deletions = rest1.get(..t2).unwrap_or_default();
-        let path_bytes = rest1.get(t2 + 1..).unwrap_or_default();
+        let path_bytes = rest1.get(t2.saturating_add(1)..).unwrap_or_default();
         // A rename leaves the path empty and names old, then new, next.
         let path = if path_bytes.is_empty() {
             let _old = tokens.next();
@@ -138,7 +138,7 @@ fn parse_diff_sections(bytes: &[u8], want_patches: bool, want_fingerprints: bool
 fn next_section_start(bytes: &[u8], from: usize) -> Option<usize> {
     let mut pos = from;
     while let Some(rel) = find_byte(bytes.get(pos..)?, b'\n') {
-        let cand = pos + rel + 1;
+        let cand = pos.saturating_add(rel).saturating_add(1);
         let tail = bytes.get(cand..).unwrap_or_default();
         if tail.first() == Some(&b'd')
             && (tail.starts_with(b"diff --git ") || tail.starts_with(b"diff --cc "))
@@ -174,7 +174,7 @@ fn parse_section(
     while offset < section.len() {
         let rest = section.get(offset..).unwrap_or_default();
         let line_len = match find_byte(rest, b'\n') {
-            Some(nl) => nl + 1,
+            Some(nl) => nl.saturating_add(1),
             None => rest.len(),
         };
         let line = rest.get(..line_len).unwrap_or_default();
@@ -201,7 +201,7 @@ fn parse_section(
                 let trimmed = trim_ascii_end(line);
                 if let Some(slot) = inline_modes.get_mut(inline_modes_len) {
                     *slot = trimmed;
-                    inline_modes_len += 1;
+                    inline_modes_len = inline_modes_len.saturating_add(1);
                 } else {
                     extra_modes.push(trimmed);
                 }
@@ -211,7 +211,7 @@ fn parse_section(
                 git_raw = Some(line);
             }
         }
-        offset += line_len;
+        offset = offset.saturating_add(line_len);
     }
 
     let need_patch = want_patches && hunk_offset.is_some();
@@ -280,7 +280,7 @@ fn git_path_token(input: &str) -> Option<(String, &str)> {
             } else if byte == b'\\' {
                 escaped = true;
             } else if byte == b'"' {
-                let (quoted, rest) = input.split_at_checked(index + 1)?;
+                let (quoted, rest) = input.split_at_checked(index.saturating_add(1))?;
                 return Some((unquote(quoted)?, rest));
             }
         }
@@ -312,7 +312,7 @@ fn format_blob_fingerprint(hash: u32) -> String {
     let mut out = String::with_capacity(13);
     out.push_str("blob:");
     for shift in (0..8).rev() {
-        let nibble = ((hash >> (shift * 4)) & 0x0f) as usize;
+        let nibble = ((hash >> (shift << 2)) & 0x0f) as usize;
         if let Some(&ch) = HEX.get(nibble) {
             out.push(char::from(ch));
         }
@@ -402,11 +402,11 @@ pub fn truncate_patch(patch: &mut String, limit: usize) -> bool {
         .get(..limit)
         .and_then(|head| head.iter().rposition(|&byte| byte == b'\n'))
     {
-        Some(newline) => newline + 1,
+        Some(newline) => newline.saturating_add(1),
         None => {
             let mut end = limit;
             while !patch.is_char_boundary(end) {
-                end -= 1;
+                end = end.saturating_sub(1);
             }
             end
         }
@@ -464,22 +464,24 @@ pub fn file_list(bytes: &[u8]) -> Vec<String> {
 }
 
 /// Safe SWAR byte search (8 bytes per step) for `\0`, `\n`, and `\t` delimiters.
-#[inline]
-fn find_byte(bytes: &[u8], needle: u8) -> Option<usize> {
+#[inline(always)]
+pub(crate) fn find_byte(bytes: &[u8], needle: u8) -> Option<usize> {
     const LO: u64 = 0x0101_0101_0101_0101;
     const HI: u64 = 0x8080_8080_8080_8080;
     let splat = u64::from_le_bytes([needle; 8]);
-    let mut i = 0usize;
-    while let Some(chunk) = bytes.get(i..i + 8) {
+    let chunks = bytes.chunks_exact(8);
+    let rem = chunks.remainder();
+    let mut offset = 0usize;
+    for chunk in chunks {
         let arr: [u8; 8] = chunk.try_into().unwrap_or([0; 8]);
         let eq = u64::from_le_bytes(arr) ^ splat;
         let has_zero = eq.wrapping_sub(LO) & !eq & HI;
         if has_zero != 0 {
-            return Some(i + (has_zero.trailing_zeros() as usize >> 3));
+            return Some(offset.wrapping_add((has_zero.trailing_zeros() as usize) >> 3));
         }
-        i += 8;
+        offset = offset.wrapping_add(8);
     }
-    bytes.get(i..)?.iter().position(|&b| b == needle).map(|p| i + p)
+    rem.iter().position(|&b| b == needle).map(|p| offset.wrapping_add(p))
 }
 
 struct NulTokens<'a> {
@@ -502,7 +504,7 @@ impl<'a> Iterator for NulTokens<'a> {
         match find_byte(rest, 0) {
             Some(pos) => {
                 let token = rest.get(..pos).unwrap_or_default();
-                self.rest = Some(rest.get(pos + 1..).unwrap_or_default());
+                self.rest = Some(rest.get(pos.saturating_add(1)..).unwrap_or_default());
                 Some(token)
             }
             None => {
@@ -533,7 +535,7 @@ fn parse_ascii_u64(bytes: &[u8]) -> Option<u64> {
         if !b.is_ascii_digit() {
             return None;
         }
-        acc = acc.checked_mul(10)?.checked_add(u64::from(b - b'0'))?;
+        acc = acc.checked_mul(10)?.checked_add(u64::from(b.wrapping_sub(b'0')))?;
     }
     Some(acc)
 }

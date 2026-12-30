@@ -1,7 +1,7 @@
 import CmuxNextDaemon
 import CmuxNextHistory
 import CmuxNextHistoryDaemon
-import Foundation
+import CmuxNextCompat; import Foundation
 
 /// The daemon's location trail (cx-hnmbt.12): the app reports each step and reads the rows back.
 extension DaemonHistoryClient {
@@ -28,7 +28,7 @@ extension DaemonHistoryClient {
     /// focus move reports a step, and the codec must not run between the move and its frame (a515).
     @concurrent static func place(_ location: HistoryTrailLocation) async throws -> JSONValue {
         if pthread_main_np() != 0 { await DebugPaneFocus.noteMainWork("trail_encodes") }
-        return try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(location))
+        return try JSONCoders.decode(JSONValue.self, from: JSONCoders.encode(location))
     }
 
     /// The daemon's trail, oldest first (at most its 200 entries): every step of its trail document,

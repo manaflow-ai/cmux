@@ -2,6 +2,7 @@
 
 /// Below this many samples a p95 is the top value or next to it: one outlier decides it. Such a
 /// p95 is marked low-n and gets no budget verdict.
+use cmux_tui_core::sort::SliceSortErased as _;
 pub(super) const LOW_N: usize = 20;
 
 /// `count` samples are too few for a p95.
@@ -45,7 +46,7 @@ pub(super) fn summarize(values: &[f64], budget: f64) -> Option<Summary> {
     if sorted.is_empty() {
         return None;
     }
-    sorted.sort_by(f64::total_cmp);
+    sorted.sort_by_erased(f64::total_cmp);
     let total: f64 = sorted.iter().sum();
     Some(Summary {
         count: sorted.len(),

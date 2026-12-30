@@ -11,6 +11,7 @@
 //! {"api": "https://api.cmux.dev", "credential": "…"|null, "request": {"op": "automation.list", "params": {}}}
 //! ```
 
+use crate::block_on::BlockOnErased as _;
 use std::io::{Read as _, Write as _};
 use std::time::Duration;
 
@@ -50,7 +51,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
 fn relay_blocking(input: &[u8]) -> Value {
     let _ = rustls::crypto::ring::default_provider().install_default();
     match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-        Ok(runtime) => runtime.block_on(relay(input)),
+        Ok(runtime) => runtime.block_on_erased(relay(input)),
         Err(error) => automation::refusal("owner.unreachable", &error.to_string()),
     }
 }

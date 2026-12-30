@@ -97,6 +97,41 @@ test("a split's inputToken keeps the prepared screen; a draft or another folder 
   );
 });
 
+test("a Cmd-D split adopting startAs from a parked spare keeps the screen mounted; clearing or changing startAs remounts", () => {
+  const prepared = newTabHost({ newTab: { kind: "agent", cwd: PROJECT } })!;
+  const localSplit = newTabHost({
+    newTab: {
+      kind: "agent",
+      cwd: PROJECT,
+      inputToken: "split-1",
+      startAs: { harness: "codex", model: "gpt-5.4", place: "local" },
+    },
+  })!;
+  const cloudSplit = newTabHost({
+    newTab: {
+      kind: "agent",
+      cwd: PROJECT,
+      inputToken: "split-2",
+      startAs: { harness: "claude-code", model: "claude-opus-4-6", effort: "high", place: "cloud" },
+    },
+  })!;
+  const localSplitSame = newTabHost({
+    newTab: {
+      kind: "agent",
+      cwd: PROJECT,
+      inputToken: "split-3",
+      startAs: { harness: "codex", model: "gpt-5.4", place: "local" },
+    },
+  })!;
+
+  expect(sameNewTabScreen(prepared, localSplit)).toBe(true);
+  expect(sameNewTabScreen(prepared, cloudSplit)).toBe(true);
+  expect(sameNewTabScreen(localSplit, localSplitSame)).toBe(true);
+  // Recycling or replacing an already-applied split pick still remounts so runMode / machine / folder reset cleanly.
+  expect(sameNewTabScreen(localSplit, prepared)).toBe(false);
+  expect(sameNewTabScreen(cloudSplit, localSplit)).toBe(false);
+});
+
 // CMUX-682: a New Tab whose chats start on another machine says so from its first render, so a send
 // naming `@computer-use` holds as that machine's before the page's client connects.
 test("a New Tab on another machine reads startsRemote from its context; this Mac's has none", () => {

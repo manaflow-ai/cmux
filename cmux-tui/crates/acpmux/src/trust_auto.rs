@@ -22,7 +22,8 @@ pub const SETTING_ROOTS: &str = "agents.trust.projectRoots";
 pub const SETTING_ORGS: &str = "agents.trust.ownOrgs";
 
 /// The rows the daemon reads, from the shared settings source.
-const CATALOG_SOURCE: &str = include_str!("../../../../schemas/settings/source/trust.json");
+static CATALOG_SOURCE: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../../../schemas/settings/source/trust.json"));
 
 /// Why a folder needs no question.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -148,7 +149,7 @@ struct Defaults {
 fn defaults() -> &'static Defaults {
     static DEFAULTS: std::sync::OnceLock<Defaults> = std::sync::OnceLock::new();
     DEFAULTS.get_or_init(|| {
-        parse_defaults(CATALOG_SOURCE).unwrap_or(Defaults {
+        parse_defaults(&CATALOG_SOURCE.inflate()).unwrap_or(Defaults {
             enabled: false,
             roots: Vec::new(),
             orgs: Vec::new(),

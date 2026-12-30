@@ -449,3 +449,39 @@ fn a_routine_change_never_interrupts_and_only_a_new_or_deleted_thing_asks() {
     // A machine action no rule lists asks: a new op an agent can call is gated until it is listed.
     assert_eq!(change_gate("cloudSomethingNew"), ChangeGate { asks: true, toast: false });
 }
+
+#[test]
+fn palette_status_case_insensitive_all_known_states() {
+    let cases = [
+        ("READY", PaletteTargetState::Ready),
+        ("Active", PaletteTargetState::Ready),
+        ("Running", PaletteTargetState::Ready),
+        ("Connected", PaletteTargetState::Ready),
+        ("PAUSED", PaletteTargetState::Resume),
+        ("Suspended", PaletteTargetState::Resume),
+        ("Pausing", PaletteTargetState::Resume),
+        ("Booting", PaletteTargetState::Starting),
+        ("Starting", PaletteTargetState::Starting),
+        ("Creating", PaletteTargetState::Starting),
+        ("Resuming", PaletteTargetState::Starting),
+        ("Provisioning", PaletteTargetState::Starting),
+        ("Deleting", PaletteTargetState::Unavailable),
+        ("unknown", PaletteTargetState::Unavailable),
+    ];
+    let machines: Vec<PaletteMachine> = cases
+        .iter()
+        .enumerate()
+        .map(|(i, (status, _))| PaletteMachine {
+            id: format!("m-{i}"),
+            title: format!("M {i}"),
+            status: format!("  {status}  "),
+            desktop: true,
+        })
+        .collect();
+    let rows = palette_targets(true, &machines);
+    for (i, (_, expected)) in cases.iter().enumerate() {
+        let id = format!("m-{i}");
+        let row = rows.iter().find(|r| r.id == id).unwrap();
+        assert_eq!(row.state, *expected, "case {i}");
+    }
+}

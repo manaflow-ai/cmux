@@ -88,3 +88,26 @@ fn a_torn_or_foreign_file_is_unknown_never_dead() {
     assert_eq!(owner_liveness(&path), Liveness::Unknown);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn read_health_loads_snapshot_directly_and_owner_parts_match_identity() -> std::io::Result<()> {
+    let dir = dir("health");
+    let who = Identity { pid: 42, start_time: 7, pgid: 42, boot_id: "boot-a".into() };
+    let owner = OwnerRecord::new(who, None, vec!["/bin/thing".into(), "--secret".into()]);
+    assert_eq!(owner.argv, ["/bin/thing"]);
+    assert!(!owner.is_current());
+    assert_eq!(owner.liveness(), Liveness::Dead);
+    let health = crate::supervisor::Health {
+        name: "thing".into(),
+        state: "running".into(),
+        owner: Some(owner),
+        budget: crate::budget::BudgetState::Within { faults: 0, budget: 5 },
+        reason: None,
+    };
+    let bytes = serde_json::to_vec(&health).map_err(std::io::Error::other)?;
+    write_file(&dir.join("thing.health.json"), &bytes)?;
+    assert_eq!(crate::supervisor::read_health(&dir, "thing"), Some(health));
+    assert_eq!(crate::supervisor::read_health(&dir, "missing"), None);
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}

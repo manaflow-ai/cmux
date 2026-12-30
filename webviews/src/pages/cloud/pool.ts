@@ -47,16 +47,27 @@ export interface PoolStanding {
  * `cloud.spend_limit.plan_required` (a limit above $0 off NEXT Max). Read from the app server's
  * `cmux.cloud.*` code or, from a server that does not declare them yet, from `upstream_code`.
  */
-export function spendLimitRefusal(error: unknown): "forbidden" | "off" | "invalid" | "plan_required" | undefined {
-  const e = (error && typeof error === "object" ? error : {}) as { code?: unknown; upstream_code?: unknown };
-  const codes = [e.code, e.upstream_code].filter((code): code is string => typeof code === "string");
-  for (const code of codes) {
-    if (code === "cmux.cloud.forbidden" || /spend_limit[._]forbidden$/.test(code)) return "forbidden";
-    if (/spend_limit[._]off$/.test(code)) return "off";
-    if (/spend_limit[._]invalid$/.test(code)) return "invalid";
-    if (/spend_limit[._]plan_required$/.test(code)) return "plan_required";
-  }
+const REFUSAL_FORBIDDEN_RE = /spend_limit[._]forbidden$/;
+const REFUSAL_OFF_RE = /spend_limit[._]off$/;
+const REFUSAL_INVALID_RE = /spend_limit[._]invalid$/;
+const REFUSAL_PLAN_RE = /spend_limit[._]plan_required$/;
+const LEADING_DOLLAR_RE = /^\$/;
+const COMMAS_RE = /,/g;
+const DECIMAL_RE = /^\d*\.?\d*$/;
+
+function refusalOfCode(code: unknown): "forbidden" | "off" | "invalid" | "plan_required" | undefined {
+  if (typeof code !== "string") return undefined;
+  if (code === "cmux.cloud.forbidden" || REFUSAL_FORBIDDEN_RE.test(code)) return "forbidden";
+  if (REFUSAL_OFF_RE.test(code)) return "off";
+  if (REFUSAL_INVALID_RE.test(code)) return "invalid";
+  if (REFUSAL_PLAN_RE.test(code)) return "plan_required";
   return undefined;
+}
+
+export function spendLimitRefusal(error: unknown): "forbidden" | "off" | "invalid" | "plan_required" | undefined {
+  if (!error || typeof error !== "object") return undefined;
+  const e = error as { code?: unknown; upstream_code?: unknown };
+  return refusalOfCode(e.code) ?? refusalOfCode(e.upstream_code);
 }
 
 /** The setter, run as a native action: a money change, so the host confirms it (ops.ts NATIVE_ACTIONS rule). */
@@ -83,7 +94,14 @@ export function poolOf(plan: CloudPlan | undefined): PoolStanding | undefined {
   const pool = (plan as (CloudPlan & { pool?: unknown }) | undefined)?.pool as Partial<PoolStanding> | undefined;
   if (!pool || typeof pool !== "object") return undefined;
   const { included_minutes, used_minutes, percent, overage_usd, spend_limit_usd } = pool;
-  if (![included_minutes, used_minutes, percent, overage_usd, spend_limit_usd].every(finite)) return undefined;
+  if (
+    !finite(included_minutes) ||
+    !finite(used_minutes) ||
+    !finite(percent) ||
+    !finite(overage_usd) ||
+    !finite(spend_limit_usd)
+  )
+    return undefined;
   return pool as PoolStanding;
 }
 
@@ -127,8 +145,8 @@ export function poolState(pool: PoolStanding): PoolState {
  * parseSpendLimitUsd, so the page refuses what the server would). A leading "$" and thousands commas are allowed.
  */
 export function parseSpendLimit(raw: string): number | null {
-  const text = raw.trim().replace(/^\$/, "").replace(/,/g, "").trim();
-  if (text === "" || !/^\d*\.?\d*$/.test(text)) return null;
+  const text = raw.trim().replace(LEADING_DOLLAR_RE, "").replace(COMMAS_RE, "").trim();
+  if (text === "" || !DECIMAL_RE.test(text)) return null;
   const value = Number(text);
   if (!Number.isFinite(value) || value < 0 || value > MAX_SPEND_LIMIT_USD) return null;
   return Math.floor(Math.round(value * 1_000) / 10) / 100;

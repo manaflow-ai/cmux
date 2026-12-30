@@ -3,6 +3,7 @@
 // owner's list replaces it as soon as it answers; it is only what the page last showed, never a source
 // of truth: no action runs from it (`CloudStore.canChange` waits for the link), and a sign-out, another
 // account or another team drops it.
+import { writeStorageIfChanged } from "../../ui/runtimeCache";
 import type { CloudMachine } from "./ops";
 
 const KEY = "cmux.cloud.machines.v1";
@@ -20,23 +21,38 @@ export interface CachedMachines {
 
 export type CacheStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
+const cachedMachinesByStorage = new WeakMap<CacheStorage, { raw: string; parsed: CachedMachines | undefined }>();
+
 export function readCachedMachines(storage: CacheStorage | undefined): CachedMachines | undefined {
   try {
-    const raw = storage?.getItem(KEY);
+    if (!storage) return undefined;
+    const raw = storage.getItem(KEY);
     if (!raw) return undefined;
+    const cached = cachedMachinesByStorage.get(storage);
+    if (cached && cached.raw === raw) {
+      return cached.parsed ? { ...cached.parsed, machines: cached.parsed.machines.slice() } : undefined;
+    }
     const value = JSON.parse(raw) as Partial<CachedMachines> | null;
-    if (!value || !Array.isArray(value.machines) || typeof value.revision !== "number") return undefined;
-    const machines = value.machines.filter(
-      (machine): machine is CloudMachine =>
-        !!machine && typeof machine === "object" && typeof (machine as CloudMachine).id === "string",
-    );
-    if (machines.length === 0) return undefined;
-    return {
-      team: typeof value.team === "string" ? value.team : null,
-      user: typeof value.user === "string" ? value.user : value.user === null ? null : undefined,
-      machines,
-      revision: value.revision,
-    };
+    let parsed: CachedMachines | undefined;
+    if (value && Array.isArray(value.machines) && typeof value.revision === "number") {
+      const machines: CloudMachine[] = [];
+      for (let i = 0; i < value.machines.length; i += 1) {
+        const machine = value.machines[i];
+        if (machine && typeof machine === "object" && typeof (machine as CloudMachine).id === "string") {
+          machines.push(machine as CloudMachine);
+        }
+      }
+      if (machines.length > 0) {
+        parsed = {
+          team: typeof value.team === "string" ? value.team : null,
+          user: typeof value.user === "string" ? value.user : value.user === null ? null : undefined,
+          machines,
+          revision: value.revision,
+        };
+      }
+    }
+    cachedMachinesByStorage.set(storage, { raw, parsed });
+    return parsed ? { ...parsed, machines: parsed.machines.slice() } : undefined;
   } catch {
     return undefined;
   }
@@ -44,8 +60,15 @@ export function readCachedMachines(storage: CacheStorage | undefined): CachedMac
 
 export function writeCachedMachines(storage: CacheStorage | undefined, value: CachedMachines): void {
   try {
-    if (value.machines.length === 0) return storage?.removeItem(KEY);
-    storage?.setItem(KEY, JSON.stringify({ ...value, machines: value.machines.slice(0, CACHED_MACHINES_MAX) }));
+    if (value.machines.length === 0) {
+      writeStorageIfChanged(storage, KEY, null);
+      return;
+    }
+    const payload =
+      value.machines.length > CACHED_MACHINES_MAX
+        ? { ...value, machines: value.machines.slice(0, CACHED_MACHINES_MAX) }
+        : value;
+    writeStorageIfChanged(storage, KEY, JSON.stringify(payload));
   } catch {
     // A full or refused store: the next open waits for the owner, as before.
   }
@@ -53,7 +76,7 @@ export function writeCachedMachines(storage: CacheStorage | undefined, value: Ca
 
 export function clearCachedMachines(storage: CacheStorage | undefined): void {
   try {
-    storage?.removeItem(KEY);
+    writeStorageIfChanged(storage, KEY, null);
   } catch {
     // Nothing kept, nothing to drop.
   }

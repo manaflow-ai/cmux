@@ -4,6 +4,7 @@
 //! what each holds, without touching the writer that drains it.
 
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::sync::Weak;
 
 /// The connections the status lists by name, the largest queues first.
@@ -51,7 +52,7 @@ pub(crate) fn status() -> Value {
     let live = live();
     let mut rows: Vec<(usize, Value)> = live.iter().map(|conn| row(conn)).collect();
     let total: usize = rows.iter().map(|(b, _)| b).sum();
-    rows.sort_by_key(|(b, _)| std::cmp::Reverse(*b));
+    rows.sort_by_key_erased(|(b, _)| std::cmp::Reverse(*b));
     let top: Vec<Value> = rows.into_iter().take(TOP).map(|(_, row)| row).collect();
     json!({
         "connections": live.len(),

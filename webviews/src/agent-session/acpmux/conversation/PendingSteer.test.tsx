@@ -472,3 +472,126 @@ test("canStepNow=false still shows the pending row for slow-sending and auto-ret
   expect(container.querySelector(".cv-user__send-now")).not.toBeNull();
   expect(container.querySelector(".cv-test-footer")).toBeNull();
 });
+
+test("chat switch clears kept/sending state immediately and ignores late take-back refusals from the previous chat", async () => {
+  const container = installDom();
+  root = createRoot(container);
+  let resolveChatA!: (result: "back" | "refused" | "failed") => void;
+  let resolveChatB!: (result: "back" | "refused" | "failed") => void;
+  const unsteerA = () =>
+    new Promise<"back" | "refused" | "failed">((resolve) => {
+      resolveChatA = resolve;
+    });
+  const unsteerB = () =>
+    new Promise<"back" | "refused" | "failed">((resolve) => {
+      resolveChatB = resolve;
+    });
+  const rowA: AcpmuxRow = { ...waiting, id: "user-shared", steerPromptId: "p-chat-a" };
+  const rowB: AcpmuxRow = { ...waiting, id: "user-shared", steerPromptId: "p-chat-b" };
+
+  await act(async () =>
+    root!.render(
+      <SteerChatContext.Provider value="chat-a">
+        <TurnActionsContext.Provider value={{ unsteer: unsteerA }}>
+          <PendingSteer row={rowA} send={async () => false} />
+        </TurnActionsContext.Provider>
+      </SteerChatContext.Provider>,
+    ),
+  );
+
+  // Start take-back in chat A, then switch to chat B while chat A is still in flight.
+  await act(async () => container.querySelector<HTMLButtonElement>(".cv-user__take-back")!.click());
+  expect(container.querySelector<HTMLButtonElement>(".cv-user__take-back")!.disabled).toBe(true);
+
+  await act(async () =>
+    root!.render(
+      <SteerChatContext.Provider value="chat-b">
+        <TurnActionsContext.Provider value={{ unsteer: unsteerB }}>
+          <PendingSteer row={rowB} send={async () => false} />
+        </TurnActionsContext.Provider>
+      </SteerChatContext.Provider>,
+    ),
+  );
+  // Chat B's controls must be immediately enabled with no leaked note.
+  expect(container.querySelector<HTMLButtonElement>(".cv-user__take-back")!.disabled).toBe(false);
+  expect(container.querySelector(".cv-user__kept")).toBeNull();
+
+  // Start take-back in chat B, then let chat A resolve late with "refused".
+  await act(async () => container.querySelector<HTMLButtonElement>(".cv-user__take-back")!.click());
+  expect(container.querySelector<HTMLButtonElement>(".cv-user__take-back")!.disabled).toBe(true);
+
+  await act(async () => {
+    resolveChatA("refused");
+    await Promise.resolve();
+  });
+  // Chat A's late refusal must not stamp "Read after this step" onto chat B or unlock chat B's button.
+  expect(container.querySelector(".cv-user__kept")).toBeNull();
+  expect(container.querySelector<HTMLButtonElement>(".cv-user__take-back")!.disabled).toBe(true);
+
+  await act(async () => {
+    resolveChatB("refused");
+    await Promise.resolve();
+  });
+  expect(container.querySelector(".cv-user__kept")).not.toBeNull();
+  expect(container.querySelector<HTMLButtonElement>(".cv-user__take-back")!.disabled).toBe(false);
+
+  // Switching to chat C clears chat B's "Read after this step" note immediately.
+  const rowC: AcpmuxRow = { ...waiting, id: "user-shared", steerPromptId: "p-chat-c" };
+  await act(async () =>
+    root!.render(
+      <SteerChatContext.Provider value="chat-c">
+        <TurnActionsContext.Provider value={{ unsteer: async () => "back" as const }}>
+          <PendingSteer row={rowC} send={async () => false} />
+        </TurnActionsContext.Provider>
+      </SteerChatContext.Provider>,
+    ),
+  );
+  expect(container.querySelector(".cv-user__kept")).toBeNull();
+});
+
+test("take-back recovers from synchronous throws and deduplicates same-tick clicks", async () => {
+  const container = installDom();
+  root = createRoot(container);
+  let calls = 0;
+  let shouldThrow = true;
+  let resolveSecond!: (result: "back" | "refused" | "failed") => void;
+  const unsteer = () => {
+    calls += 1;
+    if (shouldThrow) {
+      shouldThrow = false;
+      throw new Error("sync unsteer failure");
+    }
+    return new Promise<"back" | "refused" | "failed">((resolve) => {
+      resolveSecond = resolve;
+    });
+  };
+
+  await act(async () =>
+    root!.render(
+      <SteerChatContext.Provider value="chat-sync">
+        <TurnActionsContext.Provider value={{ unsteer }}>
+          <PendingSteer row={{ ...waiting, steerPromptId: "p-sync-1" }} send={async () => false} />
+        </TurnActionsContext.Provider>
+      </SteerChatContext.Provider>,
+    ),
+  );
+
+  const button = () => container.querySelector<HTMLButtonElement>(".cv-user__take-back")!;
+  await act(async () => button().click());
+  await act(async () => {});
+  expect(calls).toBe(1);
+  expect(button().disabled).toBe(false);
+
+  await act(async () => {
+    button().click();
+    button().click();
+  });
+  expect(calls).toBe(2);
+  expect(button().disabled).toBe(true);
+
+  await act(async () => {
+    resolveSecond("back");
+    await Promise.resolve();
+  });
+  expect(button().disabled).toBe(false);
+});

@@ -126,7 +126,59 @@ function pretty(text: string | undefined, fallback: unknown): string {
   return fallback === undefined ? "" : JSON.stringify(fallback, null, 2);
 }
 
+type WireRowCache = {
+  t: Translate;
+  seq: number;
+  at: number;
+  dir: string;
+  kind: string;
+  event: string | undefined;
+  method: string | undefined;
+  id: string | number | undefined;
+  text: string | undefined;
+  detail: unknown;
+  latencyMs: number | undefined;
+  size: number | undefined;
+  truncated: boolean | undefined;
+  row: InspectorRow;
+};
+const wireRowCache = new WeakMap<WireEntry, WireRowCache>();
+
+type SessionRowCache = {
+  t: Translate;
+  seq: number;
+  at: number;
+  dir: string;
+  kind: string;
+  msg: EventRecord["msg"];
+  row: InspectorRow;
+};
+const sessionRowCache = new WeakMap<EventRecord, SessionRowCache>();
+
 export function wireRow(entry: WireEntry, t: Translate = translate): InspectorRow {
+  const cacheable =
+    entry.text !== undefined || entry.detail === undefined || typeof entry.detail !== "object" || entry.detail === null;
+  if (cacheable) {
+    const cached = wireRowCache.get(entry);
+    if (
+      cached &&
+      cached.t === t &&
+      cached.seq === entry.seq &&
+      cached.at === entry.at &&
+      cached.dir === entry.dir &&
+      cached.kind === entry.kind &&
+      cached.event === entry.event &&
+      cached.method === entry.method &&
+      cached.id === entry.id &&
+      cached.text === entry.text &&
+      cached.detail === entry.detail &&
+      cached.latencyMs === entry.latencyMs &&
+      cached.size === entry.size &&
+      cached.truncated === entry.truncated
+    ) {
+      return cached.row;
+    }
+  }
   const name =
     entry.kind === "lifecycle"
       ? (entry.event ?? "")
@@ -142,7 +194,7 @@ export function wireRow(entry: WireEntry, t: Translate = translate): InspectorRo
     (entry.truncated
       ? `\n${t("inspector.truncated", { shown: entry.text?.length ?? 0, total: entry.size ?? 0 })}`
       : "");
-  return withPointed(
+  const row = withPointed(
     {
       key: `w${entry.seq}`,
       at: entry.at,
@@ -155,15 +207,46 @@ export function wireRow(entry: WireEntry, t: Translate = translate): InspectorRo
     },
     entry.text,
   );
+  if (cacheable) {
+    wireRowCache.set(entry, {
+      t,
+      seq: entry.seq,
+      at: entry.at,
+      dir: entry.dir,
+      kind: entry.kind,
+      event: entry.event,
+      method: entry.method,
+      id: entry.id,
+      text: entry.text,
+      detail: entry.detail,
+      latencyMs: entry.latencyMs,
+      size: entry.size,
+      truncated: entry.truncated,
+      row,
+    });
+  }
+  return row;
 }
 
 export function sessionRow(event: EventRecord, t: Translate = translate): InspectorRow {
+  const cached = sessionRowCache.get(event);
+  if (
+    cached &&
+    cached.t === t &&
+    cached.seq === event.seq &&
+    cached.at === event.at &&
+    cached.dir === event.dir &&
+    cached.kind === event.kind &&
+    cached.msg === event.msg
+  ) {
+    return cached.row;
+  }
   const method = typeof event.msg?.method === "string" ? event.msg.method : undefined;
   const rawUpdate = event.msg?.params?.update?.sessionUpdate;
   const update = typeof rawUpdate === "string" ? rawUpdate : undefined;
   const name = method && update ? `${method} ${update}` : method || update || event.kind;
   const body = JSON.stringify(event.msg, null, 2);
-  return withPointed(
+  const row = withPointed(
     {
       key: `s${event.seq}`,
       at: event.at,
@@ -174,6 +257,16 @@ export function sessionRow(event: EventRecord, t: Translate = translate): Inspec
     },
     body,
   );
+  sessionRowCache.set(event, {
+    t,
+    seq: event.seq,
+    at: event.at,
+    dir: event.dir,
+    kind: event.kind,
+    msg: event.msg,
+    row,
+  });
+  return row;
 }
 
 function rowMatchesNeedle(row: InspectorRow, needle: string): boolean {

@@ -51,18 +51,33 @@ pub fn claude_sessions(config_dirs: &[PathBuf]) -> Result<Vec<Process>, String> 
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => return Err(format!("{}: {error}", sessions.display())),
         };
-        let (mut records, mut read) = (0, 0);
+        let (mut records, mut read) = (0usize, 0usize);
+        let mut stack = [0u8; 4096];
+        let mut overflow = Vec::new();
         for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            let fname = entry.file_name();
+            let raw = fname.as_encoded_bytes();
+            if raw.len() <= 5 || !raw.ends_with(b".json") {
                 continue;
             }
-            records += 1;
+            records = records.saturating_add(1);
             // A record being written reads as not JSON yet; its session
             // registers again on its next update.
-            let Ok(bytes) = std::fs::read(&path) else { continue };
-            let Ok(session) = serde_json::from_slice::<ClaudeSession>(&bytes) else { continue };
-            read += 1;
+            let Ok(mut file) = std::fs::File::open(entry.path()) else { continue };
+            let slice: &[u8] = match std::io::Read::read(&mut file, &mut stack) {
+                Ok(n) if n < stack.len() => stack.get(..n).unwrap_or(&[]),
+                Ok(n) => {
+                    overflow.clear();
+                    overflow.extend_from_slice(stack.get(..n).unwrap_or(&[]));
+                    if std::io::Read::read_to_end(&mut file, &mut overflow).is_err() {
+                        continue;
+                    }
+                    &overflow
+                }
+                Err(_) => continue,
+            };
+            let Ok(session) = serde_json::from_slice::<ClaudeSession>(slice) else { continue };
+            read = read.saturating_add(1);
             if runs(session.pid) {
                 found.push(Process {
                     pid: session.pid,
@@ -112,26 +127,26 @@ pub fn owner_runs(pid: u32) -> bool {
 /// Whether `host` names this machine, by its short name (before the
 /// first dot), as `wt` compares hosts.
 pub fn is_this_host(host: &str) -> bool {
-    let short = |name: &str| name.split('.').next().unwrap_or_default().to_ascii_lowercase();
-    hostname().is_none_or(|here| short(&here) == short(host))
-}
-
-#[cfg(unix)]
-fn hostname() -> Option<String> {
-    let mut buffer = [0u8; 256];
-    // SAFETY: the buffer outlives the call and its length is passed.
-    let result = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
-    if result != 0 {
-        return None;
+    #[cfg(unix)]
+    {
+        let target = host.split('.').next().unwrap_or_default();
+        let mut buffer = [0u8; 256];
+        // SAFETY: the buffer outlives the call and its length is passed.
+        let result = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
+        if result != 0 {
+            return true;
+        }
+        let end = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
+        let short_end =
+            buffer.get(..end).and_then(|name| name.iter().position(|&b| b == b'.')).unwrap_or(end);
+        let here = buffer.get(..short_end).unwrap_or_default();
+        here.eq_ignore_ascii_case(target.as_bytes())
     }
-    let name = buffer.split(|b| *b == 0).next().unwrap_or_default();
-    Some(String::from_utf8_lossy(name).into_owned())
-}
-
-/// Elsewhere this machine's name is not read: every host is this one.
-#[cfg(not(unix))]
-fn hostname() -> Option<String> {
-    None
+    #[cfg(not(unix))]
+    {
+        let _ = host;
+        true
+    }
 }
 
 /// The first program working in `folder` or below it, other than this one.
@@ -297,6 +312,7 @@ pub(crate) fn parse_lsof(text: &str, own: u32) -> HashSet<PathBuf> {
             mine = pid.trim().parse::<u32>().ok() == Some(own);
         } else if let Some(name) = line.strip_prefix('n')
             && !mine
+            && !set.contains(Path::new(name))
         {
             set.insert(PathBuf::from(name));
         }
@@ -314,8 +330,9 @@ pub(crate) fn parse_lsof_pids(text: &str, own: u32) -> HashMap<PathBuf, u32> {
             pid = value.trim().parse::<u32>().ok().filter(|pid| *pid != own);
         } else if let Some(name) = line.strip_prefix('n')
             && let Some(pid) = pid
+            && !map.contains_key(Path::new(name))
         {
-            map.entry(PathBuf::from(name)).or_insert(pid);
+            map.insert(PathBuf::from(name), pid);
         }
     }
     map

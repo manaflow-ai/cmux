@@ -30,6 +30,7 @@
 //! scan. The setting is read from the settings file at each pass.
 
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 
 /// After how many days with no activity a closed chat's history is deleted; 0 (the default) is
 /// never.
@@ -256,7 +257,7 @@ impl Hub {
                 ))
             })
             .collect();
-        chats.sort_by_key(|c| std::cmp::Reverse(c.0));
+        chats.sort_by_key_erased(|c| std::cmp::Reverse(c.0));
         json!({"undoDays": UNDO_DAYS, "chats": chats.into_iter().map(|(_, row)| row).collect::<Vec<_>>()})
     }
 
@@ -350,7 +351,7 @@ impl Hub {
         }
         let hosted = Self::live_host_sessions();
         let mut sessions = self.session_handles();
-        sessions.sort_by_key(|s| s.read_meta(|m| m.updated_at));
+        sessions.sort_by_key_erased(|s| s.read_meta(|m| m.updated_at));
         let (mut count, mut purged, mut bytes) = (0u64, 0u64, 0u64);
         let mut chats = Vec::new();
         let mut skipped: std::collections::BTreeMap<&'static str, u64> = Default::default();

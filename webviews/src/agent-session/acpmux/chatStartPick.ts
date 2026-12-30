@@ -27,6 +27,12 @@ export type ChatStartPick = {
   peer?: string;
 };
 
+/// Canonical key for a `startAs` pick so NewTabScreen tracks which split pick it applied in place.
+export function startAsKey(pick: ChatStartPick | undefined): string | undefined {
+  if (!pick) return undefined;
+  return `${pick.place ?? ""}\0${pick.peer ?? ""}\0${pick.harness ?? ""}\0${pick.model ?? ""}\0${pick.effort ?? ""}`;
+}
+
 /// Where a started chat runs, as a new chat's Where names it: Cloud for a chat on a Cloud machine, the peer
 /// for a chat acpmux runs on another machine it lists, This Mac for one this Mac's acpmux runs. Undefined for
 /// a chat reached over the app's wire to another machine that is no Cloud of the person's: this Mac's New Tab
@@ -51,15 +57,14 @@ export function chatStartPick(
 ): ChatStartPick | undefined {
   if (!chat.harness) return undefined;
   const where = chatStartPlace(snapshot);
-  const model = chat.model && !isDefaultChoice({ id: chat.model }) ? chat.model : undefined;
-  const effort = where?.place === "cloud" && chat.effort && chat.effort !== "default" ? chat.effort : undefined;
-  return {
-    harness: chat.harness,
-    ...(model ? { model } : {}),
-    ...(effort ? { effort } : {}),
-    ...(where ? { place: where.place } : {}),
-    ...(where?.peer ? { peer: where.peer } : {}),
-  };
+  const out: ChatStartPick = { harness: chat.harness };
+  if (chat.model && !isDefaultChoice({ id: chat.model })) out.model = chat.model;
+  if (where?.place === "cloud" && chat.effort && chat.effort !== "default") out.effort = chat.effort;
+  if (where) {
+    out.place = where.place;
+    if (where.peer) out.peer = where.peer;
+  }
+  return out;
 }
 
 /// Sends `pick` to the app each time it changes (`chat.startPick`). Undefined (a New Tab's chips, a harness
@@ -104,11 +109,15 @@ export function readStartAs(value: unknown): ChatStartPick | undefined {
   const place: ChatStartPlace | undefined =
     named === "local" || named === "cloud" || (named === "machine" && peer) ? named : undefined;
   if (!harness && !place) return undefined;
-  return {
-    ...(harness ? { harness } : {}),
-    ...(harness && model ? { model } : {}),
-    ...(harness && effort ? { effort } : {}),
-    ...(place ? { place } : {}),
-    ...(place === "machine" && peer ? { peer } : {}),
-  };
+  const out: ChatStartPick = {};
+  if (harness) {
+    out.harness = harness;
+    if (model) out.model = model;
+    if (effort) out.effort = effort;
+  }
+  if (place) {
+    out.place = place;
+    if (place === "machine" && peer) out.peer = peer;
+  }
+  return out;
 }

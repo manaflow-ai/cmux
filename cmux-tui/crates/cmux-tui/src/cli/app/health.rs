@@ -654,7 +654,7 @@ mod acp {
             .enable_all()
             .build()
             .map_err(|error| ("acpmux.runtime", error.to_string()))?;
-        runtime.block_on(async {
+        crate::block_on::run(&runtime, async {
             match tokio::time::timeout(deadline, work).await {
                 Ok(result) => result,
                 Err(_) => Err(("deadline", format!("no answer in {} s", deadline.as_secs()))),

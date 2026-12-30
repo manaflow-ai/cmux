@@ -1,6 +1,5 @@
 public import CmuxNextCloud
-import CmuxNextPages
-public import CmuxNextSettings
+public import CmuxNextPageContract
 public import Foundation
 import CmuxNextCompat
 

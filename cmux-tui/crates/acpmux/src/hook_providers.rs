@@ -27,6 +27,7 @@
 //! restart, and read again by name for a callback whose provider the chat does not hold (a chat
 //! a new daemon adopted).
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -197,7 +198,7 @@ pub fn load(home: &Path) -> Vec<Provider> {
             }
         })
         .collect();
-    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out.sort_by_erased(|a, b| a.name.cmp(&b.name));
     out
 }
 

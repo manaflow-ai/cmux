@@ -128,7 +128,7 @@ pub(super) async fn ask_socket(socket: &std::path::Path, line: &Value) -> Result
         serde_json::from_str::<Value>(&reply)
             .map_err(|_| "this machine's cmux Cloud agent sent no answer".to_owned())
     };
-    tokio::time::timeout(ASK_BOUND, exchange)
+    crate::timeout(ASK_BOUND, exchange)
         .await
         .map_err(|_| "no answer from this machine's cmux Cloud agent in 90 s".to_owned())?
 }

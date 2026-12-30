@@ -27,6 +27,7 @@
 //! now, whatever the setting. `acpmux restore ID` brings one back.
 
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::{BTreeMap, HashSet};
 
 /// Whether done chats are archived and offloaded on their own.
@@ -96,11 +97,7 @@ fn has_tag(meta: &SessionMeta, key: &str, now: u64) -> bool {
 
 /// When `meta`'s chat last did anything of its own: its last turn's end, else its start.
 pub(crate) fn last_active(meta: &SessionMeta) -> u64 {
-    meta.last_turn
-        .as_ref()
-        .and_then(|t| t.get("endedAt"))
-        .and_then(Value::as_u64)
-        .unwrap_or(meta.created_at)
+    meta.last_turn.as_ref().and_then(|t| t.get_u64("endedAt")).unwrap_or(meta.created_at)
 }
 
 /// Whether `meta` names a pull request still open: opened (or, with no time kept, created)
@@ -211,12 +208,16 @@ impl Hub {
     }
 
     /// Whether a pass already took `session` as far as it goes here: archived and cold, and
-    /// offloaded when `cloud` (or never offloadable here).
+    /// offloaded when `cloud` (or never offloadable here, such as an archive over the 64 MiB
+    /// single-blob cap).
     fn lifecycle_finished(&self, session: &Session, now: u64, cloud: bool) -> bool {
         let (archived, cold) = session.read_meta(|m| {
-            (has_tag(m, super::inactive_archive::ARCHIVED_TAG, now), m.cold.is_some())
+            (has_tag(m, super::inactive_archive::ARCHIVED_TAG, now), m.cold.clone())
         });
-        archived && cold && self.store.is_cold(&session.id) && (!cloud || self.offloaded(session))
+        let Some(cold) = cold else { return false };
+        archived
+            && self.store.is_cold(&session.id)
+            && (!cloud || self.offloaded(session) || self.cold_offload_oversize(&session.id, &cold))
     }
 
     /// The chat's archive went to cloud history: cold, and no local archive left to offload.
@@ -230,13 +231,15 @@ impl Hub {
         &self,
         session: &Arc<Session>,
         reason: &str,
+        cloud: bool,
         hosted: &HashSet<String>,
     ) -> Result<Taken, &'static str> {
         let now = now_ms();
         let Ok(_turn) = session.turn_lock.try_lock() else { return Err("busy") };
         let archived =
             session.read_meta(|m| has_tag(m, super::inactive_archive::ARCHIVED_TAG, now));
-        if !archived {
+        let archived_now = !archived;
+        if archived_now {
             // The tag is a logged record: a cold chat's log comes back first, whole, so the
             // record lands in it, and goes cold again below.
             if session.read_meta(|m| m.cold.clone()).is_some()
@@ -253,31 +256,74 @@ impl Hub {
                 tracing::warn!(session = %session.id, "lifecycle: archive: {}", e.message);
                 return Err("error");
             }
+        } else if !self.store.is_cold(&session.id) && self.cold_held_after_rehydrate(session, now) {
+            return Err("rehydrated");
         }
-        let preview = match self.cold_archive_chat(session, None, hosted) {
-            Ok(preview) => Some(preview),
-            Err("archived") => session.read_meta(|m| m.cold.clone()),
+        let (preview, cold_archived_now, cold_skip) = match self
+            .cold_archive_chat_at(session, None, hosted, true)
+        {
+            Ok(preview) => (Some(preview), true, None),
+            Err("archived") => (session.read_meta(|m| m.cold.clone()), false, None),
             Err(why) => {
-                tracing::info!(session = %session.id, "lifecycle: archived, not cold: {why}");
-                None
+                if archived_now {
+                    tracing::info!(session = %session.id, "lifecycle: archived, not cold: {why}");
+                } else {
+                    tracing::debug!(session = %session.id, "lifecycle: archived, not cold: {why}");
+                }
+                (None, false, Some(why))
             }
         };
-        let (bytes_before, mut bytes_after) =
-            preview.as_ref().map_or((0, 0), |p| (p.bytes_before, p.bytes_after));
+        let (mut bytes_before, mut bytes_after) = if cold_archived_now {
+            preview.as_ref().map_or((0, 0), |p| (p.bytes_before, p.bytes_after))
+        } else {
+            (0, 0)
+        };
         let mut offloaded = false;
-        if preview.is_some() {
-            match crate::qos::background(|| self.store.offload_cold(&session.id)) {
-                Ok(Some(freed)) => {
-                    offloaded = true;
-                    bytes_after = bytes_after.saturating_sub(freed);
+        let mut offloaded_now = false;
+        let mut offload_skip: Option<&'static str> = None;
+        if let Some(preview) = preview.as_ref() {
+            if !cloud || self.offloaded(session) {
+                offloaded = self.offloaded(session);
+            } else if self.cold_offload_oversize(&session.id, preview) {
+                offload_skip = Some("too large");
+                if archived_now || cold_archived_now {
+                    tracing::info!(
+                        session = %session.id,
+                        bytes = preview.bytes_after,
+                        limit = cmux_session_cloud::store::MAX_BLOB,
+                        "lifecycle: offload skipped (cold archive over 64 MiB blob limit; staying local)"
+                    );
                 }
-                Ok(None) => offloaded = self.offloaded(session),
-                Err(e) => tracing::warn!(session = %session.id, "lifecycle: offload: {e:#}"),
+            } else {
+                match crate::qos::background(|| self.store.offload_cold(&session.id)) {
+                    Ok(Some(freed)) => {
+                        offloaded = true;
+                        offloaded_now = true;
+                        if cold_archived_now {
+                            bytes_after = bytes_after.saturating_sub(freed);
+                        } else {
+                            bytes_before = preview.bytes_after;
+                            bytes_after = preview.bytes_after.saturating_sub(freed);
+                        }
+                    }
+                    Ok(None) => offloaded = self.offloaded(session),
+                    Err(e) if cmux_session_cloud::offload::is_too_large(&e) => {
+                        self.note_offload_oversize(&session.id, preview.archived_at);
+                        offload_skip = Some("too large");
+                        tracing::info!(
+                            session = %session.id,
+                            "lifecycle: offload skipped (staying local): {e:#}"
+                        );
+                    }
+                    Err(e) => {
+                        offload_skip = Some("offload error");
+                        tracing::warn!(session = %session.id, "lifecycle: offload: {e:#}");
+                    }
+                }
             }
         }
-        if offloaded && bytes_after == preview.as_ref().map_or(0, |p| p.bytes_after) {
-            // Offloaded before this pass: only the search copy and stub stay here.
-            bytes_after = 0;
+        if !archived_now && !cold_archived_now && !offloaded_now {
+            return Err(cold_skip.or(offload_skip).unwrap_or("done"));
         }
         Ok(Taken {
             id: session.id.clone(),
@@ -308,7 +354,7 @@ impl Hub {
         let leaders = self.lifecycle_leaders();
         let cloud = self.store.cloud_configured();
         let mut sessions = self.session_handles();
-        sessions.sort_by_key(|s| s.read_meta(last_active));
+        sessions.sort_by_key_erased(|s| s.read_meta(last_active));
         let (mut archived, mut offloaded, mut before, mut after) = (0u64, 0u64, 0u64, 0u64);
         let mut chats = Vec::new();
         let mut skipped: BTreeMap<String, u64> = BTreeMap::new();
@@ -333,6 +379,19 @@ impl Hub {
             }
             if dry_run {
                 let meta = session.meta();
+                let archived_already = has_tag(&meta, super::inactive_archive::ARCHIVED_TAG, now);
+                if archived_already
+                    && !self.store.is_cold(&session.id)
+                    && self.cold_held_after_rehydrate(&session, now)
+                {
+                    *skipped.entry("rehydrated".into()).or_default() += 1;
+                    continue;
+                }
+                let would_offload = cloud
+                    && !meta
+                        .cold
+                        .as_ref()
+                        .is_some_and(|c| self.cold_offload_oversize(&session.id, c));
                 archived += 1;
                 let bytes = meta.cold.as_ref().map(|c| (c.bytes_before, c.bytes_after));
                 before += bytes.map_or(0, |b| b.0);
@@ -340,12 +399,12 @@ impl Hub {
                 if chats.len() < PASS_MAX {
                     chats.push(json!({
                         "id": session.id, "name": meta.name, "reason": reason,
-                        "cold": meta.cold.is_some(), "wouldOffload": cloud,
+                        "cold": meta.cold.is_some(), "wouldOffload": would_offload,
                     }));
                 }
                 continue;
             }
-            let taken = match self.lifecycle_take(&session, &reason, &hosted) {
+            let taken = match self.lifecycle_take(&session, &reason, cloud, &hosted) {
                 Ok(taken) => taken,
                 Err(why) => {
                     *skipped.entry(why.into()).or_default() += 1;

@@ -256,3 +256,30 @@ fn wide_columns_share_the_room_narrow_ones_keep_theirs() {
     assert_eq!(widths, [70.0, 405.0, 225.0]);
     assert_eq!(column_widths(&[60.0, 120.0, 1000.0, 400.0], 450.0), [60.0, 120.0, 192.0, 77.0]);
 }
+
+#[test]
+fn pull_request_percent_encoded_hash_and_wide_column_widths_parity() {
+    assert_eq!(
+        pull_request_key("https://GITHUB.COM:443/Org%20Name/Repo/pull/77?w=1#diff"),
+        Some("org name/repo#77".into())
+    );
+    assert_eq!(
+        pull_request_url("https://GITHUB.COM:443/Org%20Name/Repo/pull/77?w=1#diff"),
+        Some("https://github.com/org name/repo/pull/77".into())
+    );
+    // Percent-encoded '#' in owner/repo matches the key split_once('#') guard in pull_request_url.
+    assert_eq!(pull_request_key("https://github.com/a%23b/repo/pull/5"), Some("a#b/repo#5".into()));
+    assert_eq!(pull_request_url("https://github.com/a%23b/repo/pull/5"), None);
+
+    // Heap fallback path (>16 columns) in column_widths matches proportional layout.
+    let natural: Vec<f64> = (0..20).map(|i| if i % 2 == 0 { 60.0 } else { 300.0 }).collect();
+    let widths = column_widths(&natural, 2000.0);
+    assert_eq!(widths.len(), 20);
+    for (idx, &w) in widths.iter().enumerate() {
+        if idx % 2 == 0 {
+            assert_eq!(w, 60.0);
+        } else {
+            assert!(w >= MIN_COLUMN);
+        }
+    }
+}

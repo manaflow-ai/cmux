@@ -1,5 +1,5 @@
 package import CmuxNextAgentPane
-public import CmuxNextOnboarding
+public import CmuxNextPageContract
 import CmuxNextPages
 public import CmuxNextSettings
 import Foundation

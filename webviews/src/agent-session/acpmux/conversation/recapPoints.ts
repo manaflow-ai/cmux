@@ -1,19 +1,66 @@
 /** Recaps arrive as plain sentences or a short list. Keep their words as compact bullet points. */
 import { intl } from "../../../ui/intl";
-export function recapPoints(text: string, language: string): string[] {
-  const lines = text
-    .split(/\n+/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  const bullet = /^(?:[-*•]|\d+[.)])\s+/;
-  if (lines.some((line) => bullet.test(line))) return lines.map((line) => line.replace(bullet, "")).filter(Boolean);
+
+const BULLET = /^(?:[-*•]|\d+[.)])\s+/;
+const RECAP_CACHE_LIMIT = 128;
+const recapPointsCache = new Map<string, readonly string[]>();
+
+function computeRecapPoints(text: string, language: string): readonly string[] {
+  const rawLines = text.split(/\n+/);
+  const lines: string[] = [];
+  let hasBullet = false;
+  for (let i = 0; i < rawLines.length; i += 1) {
+    const trimmed = rawLines[i]!.trim();
+    if (!trimmed) continue;
+    if (!hasBullet && BULLET.test(trimmed)) hasBullet = true;
+    lines.push(trimmed);
+  }
+  if (lines.length === 0) return [];
+  const out: string[] = [];
+  if (hasBullet) {
+    for (let i = 0; i < lines.length; i += 1) {
+      const cleaned = lines[i]!.replace(BULLET, "");
+      if (cleaned) out.push(cleaned);
+    }
+    return out;
+  }
   const sentences = intl.Segmenter(language, { granularity: "sentence" });
-  return lines.flatMap((line) => [...sentences.segment(line)].map(({ segment }) => segment.trim()).filter(Boolean));
+  for (let i = 0; i < lines.length; i += 1) {
+    for (const part of sentences.segment(lines[i]!)) {
+      const trimmed = part.segment.trim();
+      if (trimmed) out.push(trimmed);
+    }
+  }
+  return out;
+}
+
+function recapPointsCached(text: string, language: string): readonly string[] {
+  const key = `${language}\u0000${text}`;
+  const hit = recapPointsCache.get(key);
+  if (hit !== undefined) {
+    recapPointsCache.delete(key);
+    recapPointsCache.set(key, hit);
+    return hit;
+  }
+  const computed = computeRecapPoints(text, language);
+  if (recapPointsCache.size >= RECAP_CACHE_LIMIT) {
+    const oldest = recapPointsCache.keys().next().value;
+    if (oldest !== undefined) recapPointsCache.delete(oldest);
+  }
+  recapPointsCache.set(key, computed);
+  return computed;
+}
+
+export function recapPoints(text: string, language: string): string[] {
+  return [...recapPointsCached(text, language)];
 }
 
 export function recapHeight(text: string, width: number, lineHeight: number, language: string, lead = true): number {
-  const points = recapPoints(text, language);
+  const points = recapPointsCached(text, language);
   const columns = Math.max(24, Math.floor(width / 8) - 6);
-  const lines = points.reduce((total, point) => total + Math.max(1, Math.ceil(point.length / columns)), 0);
+  let lines = 0;
+  for (let i = 0; i < points.length; i += 1) {
+    lines += Math.max(1, Math.ceil(points[i]!.length / columns));
+  }
   return 24 + (lines + (lead ? 1 : 0)) * lineHeight + Math.max(0, points.length - 1) * 4 + (lead ? 4 : 0);
 }

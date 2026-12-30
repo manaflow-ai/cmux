@@ -21,17 +21,38 @@ public nonisolated struct HistogramBucket: Codable, Sendable, Equatable {
 
     /// `buckets` merged by edges (MetricKit can repeat an edge pair), nonzero only, sorted, capped.
     public static func normalized(_ buckets: [HistogramBucket]) -> [HistogramBucket] {
-        var counts: [Edges: Int] = [:]
-        for bucket in buckets where bucket.count > 0 {
-            counts[Edges(low: bucket.lowMs, high: bucket.highMs), default: 0] += bucket.count
+        guard !buckets.isEmpty else { return [] }
+        if buckets.count == 1 {
+            let b = buckets[0]
+            return b.count > 0 ? [HistogramBucket(lowMs: b.lowMs, highMs: b.highMs, count: b.count)] : []
         }
-        let sorted = counts.keys.sorted { ($0.low, $0.high) < ($1.low, $1.high) }
-        return sorted.prefix(maxBuckets).map { HistogramBucket(lowMs: $0.low, highMs: $0.high, count: counts[$0] ?? 0) }
-    }
-
-    /// A bucket's edges, the merge key of ``normalized(_:)``.
-    private struct Edges: Hashable {
-        let low: Int
-        let high: Int
+        var nonzero: [HistogramBucket] = []
+        nonzero.reserveCapacity(buckets.count)
+        for bucket in buckets where bucket.count > 0 {
+            nonzero.append(bucket)
+        }
+        guard !nonzero.isEmpty else { return [] }
+        nonzero.sort { ($0.lowMs, $0.highMs) < ($1.lowMs, $1.highMs) }
+        var writeIndex = 0
+        for readIndex in 1..<nonzero.count {
+            let current = nonzero[readIndex]
+            if nonzero[writeIndex].lowMs == current.lowMs && nonzero[writeIndex].highMs == current.highMs {
+                nonzero[writeIndex].count += current.count
+            } else {
+                writeIndex &+= 1
+                if writeIndex >= maxBuckets {
+                    nonzero.removeSubrange(maxBuckets...)
+                    return nonzero.map { HistogramBucket(lowMs: $0.lowMs, highMs: $0.highMs, count: $0.count) }
+                }
+                nonzero[writeIndex] = current
+            }
+        }
+        let finalCount = min(writeIndex &+ 1, maxBuckets)
+        if nonzero.count > finalCount { nonzero.removeSubrange(finalCount...) }
+        for i in 0..<nonzero.count {
+            let b = nonzero[i]
+            nonzero[i] = HistogramBucket(lowMs: b.lowMs, highMs: b.highMs, count: b.count)
+        }
+        return nonzero
     }
 }

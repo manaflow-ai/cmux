@@ -11,6 +11,7 @@
 //! server runs on another machine (Cloud, ssh) never gets frames of a same-named file on the
 //! Mac; it is told so, and to use that machine's own tools.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::time::Duration;
 
 use cmux_json::JsonSet as _;
@@ -284,11 +285,11 @@ fn scene_times(samples: &[Sample], count: usize) -> Vec<(u64, f64)> {
         })
         .filter(|(at, change)| *change >= SCENE_MIN_CHANGE && *at != first.at_ms)
         .collect::<Vec<_>>();
-    changes.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    changes.sort_by_erased(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
     changes.truncate(count.saturating_sub(1));
     let mut picked = vec![(first.at_ms, 0.0)];
     picked.extend(changes);
-    picked.sort_by_key(|(at, _)| *at);
+    picked.sort_by_key_erased(|(at, _)| *at);
     picked
 }
 

@@ -27,11 +27,39 @@ export function subagentsIn(
   const found = new Map<string, Subagent>();
   // The chat calls this on every snapshot: its agents come from a pass that reads only the rows the
   // snapshot changed (prefixFlatMap.ts), and a view's from the last read of that same view.
-  for (const agent of agentReads.read(rows).items) found.set(agent.id, agent);
-  for (const view of Object.values(views)) {
-    for (const row of viewGroups(view)) for (const agent of row.subagents ?? []) found.set(agent.id, agent);
+  const topAgents = agentReads.read(rows).items;
+  for (let i = 0; i < topAgents.length; i += 1) {
+    const agent = topAgents[i]!;
+    found.set(agent.id, agent);
+  }
+  for (const key in views) {
+    if (!Object.hasOwn(views, key)) continue;
+    const groups = viewGroups(views[key]!);
+    for (let i = 0; i < groups.length; i += 1) {
+      const subagents = groups[i]!.subagents;
+      if (!subagents) continue;
+      for (let j = 0; j < subagents.length; j += 1) {
+        const agent = subagents[j]!;
+        found.set(agent.id, agent);
+      }
+    }
   }
   return found;
+}
+
+function rowsVersionHash(rows: readonly AcpmuxRow[]): number {
+  let sum = rows.length;
+  for (let i = 0; i < rows.length; i += 1) sum = (sum * 31 + rows[i]!.version) % 2_147_483_647;
+  return sum;
+}
+
+function hasRunningSubagent(row: AcpmuxRow): boolean {
+  if (row.kind !== SUBAGENTS || !row.subagents) return false;
+  const subagents = row.subagents;
+  for (let i = 0; i < subagents.length; i += 1) {
+    if (subagents[i]!.state === "running") return true;
+  }
+  return false;
 }
 
 const NO_AGENTS: readonly Subagent[] = [];
@@ -92,7 +120,7 @@ export function subagentFooter(agent: Subagent, rows: readonly AcpmuxRow[]): Acp
     id: `${agent.id}:end`,
     kind: "turnSummary",
     // The memoized footer redraws when the subagent's rows do.
-    version: rows.reduce((sum, row) => (sum * 31 + row.version) % 2_147_483_647, rows.length),
+    version: rowsVersionHash(rows),
     at: ended,
     // A failed subagent says so on its own line (SubagentDoneLine.tsx), not on a failure card here.
     status: "completed",
@@ -126,9 +154,18 @@ export function runningGroups(rows: readonly AcpmuxRow[], views: Record<string, 
   )
     start -= 1;
   const found: string[] = [];
-  for (const list of [rows.slice(start), ...Object.values(views)])
-    for (const row of list)
-      if (row.kind === SUBAGENTS && row.subagents?.some((agent) => agent.state === "running")) found.push(row.id);
+  for (let i = start; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (hasRunningSubagent(row)) found.push(row.id);
+  }
+  for (const key in views) {
+    if (!Object.hasOwn(views, key)) continue;
+    const list = views[key]!;
+    for (let i = 0; i < list.length; i += 1) {
+      const row = list[i]!;
+      if (hasRunningSubagent(row)) found.push(row.id);
+    }
+  }
   return found;
 }
 
@@ -157,11 +194,12 @@ function drawnGroup(row: AcpmuxRow, expanded: Folds): readonly AcpmuxRow[] {
   const open = expanded.has(kept?.id ?? row.id);
   if (kept?.open === open) return kept.drawn;
   const drawn: AcpmuxRow[] = [{ ...row, version: row.version * 2 + (open ? 1 : 0) }];
-  if (open) {
-    const agents = row.subagents ?? [];
-    agents.forEach((agent, index) => {
-      const edge =
-        agents.length === 1 ? "only" : index === 0 ? "first" : index === agents.length - 1 ? "last" : "middle";
+  if (open && row.subagents) {
+    const agents = row.subagents;
+    const len = agents.length;
+    for (let index = 0; index < len; index += 1) {
+      const agent = agents[index]!;
+      const edge = len === 1 ? "only" : index === 0 ? "first" : index === len - 1 ? "last" : "middle";
       drawn.push({
         id: `${row.id}:${agent.id}`,
         version: row.version,
@@ -170,7 +208,7 @@ function drawnGroup(row: AcpmuxRow, expanded: Folds): readonly AcpmuxRow[] {
         subagents: [agent],
         status: edge,
       });
-    });
+    }
   }
   drawnGroups.set(row, { id: row.id, open, drawn });
   return drawn;

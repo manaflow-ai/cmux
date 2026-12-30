@@ -1,14 +1,14 @@
 public import AppKit
 public import CmuxNextCloud
+public import CmuxNextDaemon
 public import CmuxNextDesign
 import CmuxNextPages
 public import CmuxNextSettings
 public import Foundation
 public import Observation
 
-/// One agent pane's host-side state: which acpmux session it shows. The
-/// session, its transcript and every chat action live in acpmux and the
-/// page; this only answers the page's host requests.
+/// One agent pane's host-side state: which acpmux session it shows. The session, its transcript
+/// and every chat action live in acpmux and the page; this only answers the page's host requests.
 @Observable
 public final class AgentPaneModel {
     /// The session the page last reported, nil for a new chat that has not sent its first prompt.
@@ -71,7 +71,7 @@ public final class AgentPaneModel {
     /// Called when acpmux reports the agent the pane's session runs (its `session/new` or
     /// `_acpmux/attach` reply; ``AcpmuxPaneSessions/harness(of:)``), so the App records the
     /// harness on the tab (cx-w4bbw). Only for the session the pane shows.
-    @ObservationIgnored public var onSessionHarness: ((_ session: String) -> Void)?
+    @ObservationIgnored public var onSessionHarness: ((_ session: String) -> Void)?; @ObservationIgnored public let tabFollower = AgentPaneTabFollower() // and the chat another device moves the tab to
     @ObservationIgnored public var onUnsentDraft: ((String) -> Void)? // a new chat's typed text, until it has a session
     @ObservationIgnored public var onNewChatLeftover: ((String) -> Void)? // what a new chat leaves when its tab opens another chat
     @ObservationIgnored public var onNewChatLeftoverTaken: ((String) -> Void)? // a New Tab page showed that text as its draft
@@ -321,7 +321,7 @@ public final class AgentPaneModel {
     /// never this Mac's): New Worktree makes the worktree there. Unset: never.
     @ObservationIgnored public var gitWritesOnChatMachine: (@MainActor () -> Bool)?
     /// Moves a file the turn created to the Trash (`turn.undo`); tests replace it.
-    @ObservationIgnored public var trashFile: @Sendable (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+    @ObservationIgnored public var trashFile: @Sendable (URL) throws -> Void = AgentPaneTurnUndo.defaultTrashFile
 
     /// Whether this pane's tab may turn into a terminal or browser tab (`tab.open`, `tab.typeAhead`): a local tab's, also one that adopted the spare (cx-ckt2z).
     @ObservationIgnored public package(set) var allowsTabConversion: Bool
@@ -404,7 +404,7 @@ public final class AgentPaneModel {
     @ObservationIgnored public internal(set) var display = AgentPaneDisplaySetting.fallback
     /// The app's feature tip records (`tips.state`); a test gives its own defaults.
     @ObservationIgnored public var featureTipRecords = AgentPaneFeatureTipRecords()
-    @ObservationIgnored public var onDisplaySetting: (@MainActor ([String], JSONValue?) async throws -> Void)?
+    @ObservationIgnored public var onDisplaySetting: (@MainActor ([String], CmuxNextSettings.JSONValue?) async throws -> Void)?
     /// The chat's tool cards (``AgentPaneToolCard``), and the App's answer to a click on one: the card's id, the button's
     /// and what the person typed in the card's field, if the button sends it.
     @ObservationIgnored public internal(set) var toolCards: [AgentPaneToolCard] = []
@@ -495,7 +495,7 @@ public final class AgentPaneModel {
         transport.sessions.onHarness { [weak self] session, _ in
             // task-owner: one hop to the main actor per reply that names a session's harness
             Task { @MainActor in
-                guard let self, session == self.sessionId else { return }
+                guard let self, session == self.sessionId, !self.tabFollower.moved(from: session) else { return }
                 self.onSessionHarness?(session)
             }
         }

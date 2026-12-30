@@ -13,6 +13,31 @@ import QuartzCore
 /// turns on mid-track; nothing flashes. The card sizes the view's height to
 /// the controls' glyph.
 final class SidebarNowPlayingLevels: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ThemeKey: Equatable {
+        let color: ColorKey
+        let scale: CGFloat
+    }
+
+    private struct UpdateKey: Equatable {
+        let size: CGSize
+        let moves: Bool
+    }
+
     static let width: CGFloat = 13
     static let levelsKey = "levels"
     private static let barWidth: CGFloat = 2.5
@@ -28,7 +53,11 @@ final class SidebarNowPlayingLevels: NSView {
     private let bars = (0..<3).map { _ in CALayer() }
     private(set) var isPlaying = false
     /// Pins Reduce Motion for these bars only (tests); nil follows `Motion.animatesLoops`.
-    var reduceMotionOverride: Bool? { didSet { update() } }
+    var reduceMotionOverride: Bool? { didSet { if reduceMotionOverride != oldValue { update() } } }
+    private var appliedThemeKey: ThemeKey?
+    private var appliedUpdateKey: UpdateKey?
+    var onApplyColors: (@MainActor () -> Void)?
+    var onUpdateBars: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -42,7 +71,7 @@ final class SidebarNowPlayingLevels: NSView {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     /// The motion observers while the bars are in a window (``observeMotion(_:)``).
     private var motionObservers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
@@ -78,8 +107,15 @@ final class SidebarNowPlayingLevels: NSView {
 
     /// The bars' fill, in the theme's secondary text color.
     func applyColors() {
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
-            for bar in bars { bar.backgroundColor = Palette.textSecondary.cgColor }
+            let color = Palette.textSecondary
+            let key = ColorKey(color).map { ThemeKey(color: $0, scale: scale) }
+            if let key, appliedThemeKey == key { return }
+            let cgColor = color.cgColor
+            for bar in bars { bar.backgroundColor = cgColor }
+            appliedThemeKey = key
+            onApplyColors?()
         }
     }
 
@@ -100,6 +136,16 @@ final class SidebarNowPlayingLevels: NSView {
         update()
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        applyColors()
+    }
+
     override func viewDidHide() {
         super.viewDidHide()
         update()
@@ -111,12 +157,14 @@ final class SidebarNowPlayingLevels: NSView {
     }
 
     private func update() {
+        let moves = moves
+        let key = UpdateKey(size: bounds.size, moves: moves)
+        if appliedUpdateKey == key { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let height = bounds.height, width = Self.barWidth
         let gap = bars.count > 1 ? max(0, (bounds.width - CGFloat(bars.count) * width) / CGFloat(bars.count - 1)) : 0
-        let moves = moves
         for (index, bar) in bars.enumerated() {
             bar.removeAnimation(forKey: Self.levelsKey)
             bar.cornerRadius = width / 2 // radius-allow: an equalizer bar, not a button
@@ -125,6 +173,8 @@ final class SidebarNowPlayingLevels: NSView {
             guard moves, height > 0 else { continue }
             bar.add(Self.loop(index, height: height), forKey: Self.levelsKey)
         }
+        appliedUpdateKey = key
+        onUpdateBars?()
     }
 
     /// One bar's endless rise and fall.

@@ -84,7 +84,7 @@ class ScriptsSyscallForkWave9Tests(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             logged = strip_log.read_text(encoding="utf-8").splitlines()
             self.assertIn(str(macho_bin), logged)
-            self.assertIn(f"-S -no_atom_info -no_code_signature_warning {atom_bin}", logged)
+            self.assertIn(f"-S -x -no_atom_info -no_code_signature_warning {atom_bin}", logged)
             self.assertFalse(any("helper-script" in line for line in logged), logged)
             self.assertTrue((sdir / "Localizable.strings").read_bytes().startswith(b"bplist00"))
 

@@ -44,7 +44,7 @@ public final class SettingsTailnet: PageProvider {
         guard let environment = environment(), let line = await AcpmuxPersonLine.open(environment) else { return .null }
         defer { line.close() }
         guard line.isPerson, let reply = await line.call("_acpmux/tailnet/\(verb)", [:]) else { return .null }
-        return (try? JSONValue.parse(JSONSerialization.data(withJSONObject: reply))) ?? .null
+        return JSONValue(foundation: reply) ?? .null
     }
 
     private func runVM(verb: String, params: JSONValue) async throws -> JSONValue {

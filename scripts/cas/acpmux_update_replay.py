@@ -25,6 +25,7 @@ Usage:
 It reports, it does not gate.
 """
 import argparse
+import importlib.util
 import json
 import os
 import shutil
@@ -39,7 +40,26 @@ FILES = "https://files.cmux.com/cmux-tui/tree"
 # The CDN answers urllib's default User-Agent with 403 (as mac_update_replay.py and derived_data_replay.py note).
 USER_AGENT = "cmux-cas-replay-a1"
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-TREE_KEY = os.path.join(ROOT, "scripts/ci/cmux_tui_tree_key.py")
+_DEFAULT_TREE_KEY = os.path.join(ROOT, "scripts/ci/cmux_tui_tree_key.py")
+TREE_KEY = _DEFAULT_TREE_KEY
+_TREE_KEY_MOD = None
+
+
+def _inprocess_tree_key():
+    global _TREE_KEY_MOD
+    if TREE_KEY != _DEFAULT_TREE_KEY or not os.path.isfile(TREE_KEY):
+        return None
+    if _TREE_KEY_MOD is None:
+        try:
+            spec = importlib.util.spec_from_file_location("_cmux_tui_tree_key", TREE_KEY)
+            if spec is None or spec.loader is None:
+                return None
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _TREE_KEY_MOD = mod
+        except Exception:  # noqa: BLE001
+            return None
+    return _TREE_KEY_MOD
 
 
 def binary_url(key, target):
@@ -56,6 +76,12 @@ def head_ok(url):
 
 
 def tree_key(commit):
+    mod = _inprocess_tree_key()
+    if mod is not None:
+        try:
+            return mod.tree_key(commit)
+        except Exception:  # noqa: BLE001
+            return None
     out = subprocess.run([sys.executable, TREE_KEY, commit], capture_output=True, text=True)
     return out.stdout.strip() if out.returncode == 0 else None
 
@@ -64,19 +90,26 @@ def discover(rev, walk, count, target, jobs=16):
     """The newest `count` published keys, oldest first."""
     commits = subprocess.run(["git", "-C", ROOT, "rev-list", "--first-parent", "-n", str(walk), rev],
                              check=True, capture_output=True, text=True).stdout.split()
+    # Warm in-process module before spawning worker threads.
+    _inprocess_tree_key()
     with ThreadPoolExecutor(jobs) as pool:
         keys = list(pool.map(tree_key, commits))
     distinct = []
+    seen = set()
     for k in keys:
-        if k and k not in distinct:
+        if k and k not in seen:
+            seen.add(k)
             distinct.append(k)
     found = []
+    batch_size = max(jobs, count * 2)
     with ThreadPoolExecutor(jobs) as pool:
-        for k, ok in zip(distinct, pool.map(lambda k: head_ok(binary_url(k, target)), distinct)):
-            if ok:
-                found.append(k)
-            if len(found) >= count:
-                break
+        for i in range(0, len(distinct), batch_size):
+            batch = distinct[i:i + batch_size]
+            for k, ok in zip(batch, pool.map(lambda k: head_ok(binary_url(k, target)), batch)):
+                if ok:
+                    found.append(k)
+                    if len(found) >= count:
+                        return list(reversed(found))
     return list(reversed(found))
 
 
@@ -101,8 +134,19 @@ def zstd_bytes(path, patch_from=None):
     cmd = ["zstd", "-19", "-T0", "-q", "-c"]
     if patch_from:
         cmd += ["--long=27", f"--patch-from={patch_from}"]
-    out = subprocess.run(cmd + [path], check=True, capture_output=True)
-    return len(out.stdout)
+    total = 0
+    buf = bytearray(1 << 20)
+    mv = memoryview(buf)
+    with subprocess.Popen(cmd + [path], stdout=subprocess.PIPE) as p:
+        assert p.stdout is not None
+        while True:
+            n = p.stdout.readinto(mv)
+            if not n:
+                break
+            total += n
+    if p.returncode:
+        raise subprocess.CalledProcessError(p.returncode, cmd + [path])
+    return total
 
 
 def replay(cas_replay, dirs):
@@ -178,7 +222,11 @@ def main():
         raise SystemExit(f"A1 needs two published builds; found {len(keys)} in {a.walk} commits of {a.rev}"
                          f" (none answering 200 on {FILES} usually means the CDN refused the request: 403)")
     os.makedirs(a.work, exist_ok=True)
-    dirs = [fetch(k, a.target, a.work, a.from_dir) for k in keys]
+    if len(keys) > 1:
+        with ThreadPoolExecutor(max_workers=min(len(keys), 8)) as pool:
+            dirs = list(pool.map(lambda k: fetch(k, a.target, a.work, a.from_dir), keys))
+    else:
+        dirs = [fetch(k, a.target, a.work, a.from_dir) for k in keys]
     bins = [os.path.join(d, "acpmux") for d in dirs]
     sizes = [os.path.getsize(b) for b in bins]
     zstd = [zstd_bytes(b) for b in bins]

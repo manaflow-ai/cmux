@@ -1,5 +1,6 @@
 [package]
 name = "cmux-codecs"
+autotests = false
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
@@ -24,6 +25,9 @@ av1 = ["dep:rav1e", "dep:rav1d"]
 # The codecs' x86 and Arm assembly (needs nasm on x86_64): what a shipped build
 # would use, so the bench's timing rows are built with it.
 asm = ["rav1e?/asm", "rav1d?/asm"]
+
+[lib]
+doctest = false
 
 [dependencies]
 cmux-encode = { path = "../cmux-encode", features = ["openh264-source"] }
@@ -51,3 +55,7 @@ debug = 1
 # is unchanged.
 [profile.release.build-override]
 strip = false
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

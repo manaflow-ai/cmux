@@ -20,6 +20,7 @@
 //! A terminal is parked when the workspace store keeps a tab of it and no shell of it runs (`Mux::parked_terminal_ids`),
 //! so a file parked before a daemon restart still trims.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
@@ -124,7 +125,7 @@ pub(crate) fn plan(
         _ => file.bytes / 2,
     };
     let mut total: u64 = wants.iter().map(|(_, file, keep)| estimate(file, *keep)).sum();
-    wants.sort_by_key(|(index, file, _)| (file.written_at_ms, *index));
+    wants.sort_by_key_erased(|(index, file, _)| (file.written_at_ms, *index));
     while total > max_total_bytes {
         let mut stepped = false;
         for (_, file, keep) in &mut wants {

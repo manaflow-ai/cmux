@@ -1,9 +1,8 @@
-#![cfg(unix)]
 //! A link's first dial runs like a recovery (cmuxterm-hq#7766): the same budget and bursts as a
 //! later drop, a network change or a caller's wait dials at once, a permanent error ends it, and
 //! the link's own socket answers from the start.
 //!
-//! Run (from `cmux-tui/`): `cargo test -p cmux-remote --test first_dial_e2e`.
+//! Run (from `cmux-tui/`): `cargo test -p cmux-remote --test it_e2e first_dial_e2e::`.
 
 use std::fmt;
 use std::sync::Arc;

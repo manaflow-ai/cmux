@@ -1,4 +1,4 @@
-import CmuxNextCompat
+public import CmuxNextCompat
 public import Observation
 
 /// What every toolbar's media hub button shows (`BrowserToolbarMedia`), kept from one follow per page: a change of

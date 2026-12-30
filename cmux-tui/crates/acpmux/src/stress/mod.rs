@@ -25,6 +25,7 @@
 //! milliseconds and a seed replays a run draw for draw.
 
 // Test-only as the whole module is; said here too, for check-spawn-owner.py's file walk.
+use cmux_tui_util::sort::SliceSortErased as _;
 #[cfg(all(test, acpmux_tests_rest))]
 mod god_chat;
 #[cfg(all(test, acpmux_tests_rest))]
@@ -96,7 +97,7 @@ pub(crate) fn slope(ys: &[f64]) -> f64 {
     if pairs.is_empty() {
         return 0.0;
     }
-    pairs.sort_by(f64::total_cmp);
+    pairs.sort_by_erased(f64::total_cmp);
     let mid = pairs.len() / 2;
     if !pairs.len().is_multiple_of(2) { pairs[mid] } else { (pairs[mid - 1] + pairs[mid]) / 2.0 }
 }

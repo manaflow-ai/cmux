@@ -80,7 +80,7 @@ public final class AgentPaneDraftAttachments {
 
     /// Chat `sessionId`'s folder: a digest of its id, so any id is a safe name.
     func folder(for sessionId: String) -> URL? {
-        let digest = SHA256.hash(data: Data(sessionId.utf8)).map { String(format: "%02x", $0) }.joined()
+        let digest = HexEncoding.lowercase(SHA256.hash(data: Data(sessionId.utf8)))
         return directory?.appending(path: String(digest.prefix(32)), directoryHint: .isDirectory)
     }
 

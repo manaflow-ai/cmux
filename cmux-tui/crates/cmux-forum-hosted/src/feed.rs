@@ -114,7 +114,11 @@ impl FeedFollower {
                     break;
                 }
                 FeedResponse::Page { page, etag } => {
-                    events.extend(page.events);
+                    if events.is_empty() {
+                        events = page.events;
+                    } else {
+                        events.extend(page.events);
+                    }
                     let progressed = page.next > after;
                     after = after.max(page.next);
                     head = page.head;

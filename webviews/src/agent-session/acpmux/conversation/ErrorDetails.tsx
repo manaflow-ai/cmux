@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { ChevronRight } from "./icons";
 import { ChipDisclosureChevron } from "../chips/ChipDisclosureChevron";
 import { copyTextResult } from "./clipboard";
+import { COPIED_MS } from "./copyButtonModel";
 import { useT } from "../i18n";
 
 /// An error's own words, one click away (Lawrence, 2026-11-07: "we need better error messages in the
@@ -24,7 +26,33 @@ export function ErrorDetails({
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copiedFor, setCopiedFor] = useState<string | undefined>(undefined);
+  const copied = copiedFor === text;
+  const mounted = useRef(true);
+  const request = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const stopVisibility = useRef<(() => void) | undefined>(undefined);
+  const clearCopiedWatch = () => {
+    if (timer.current !== undefined) {
+      clearTimeout(timer.current);
+      timer.current = undefined;
+    }
+    stopVisibility.current?.();
+    stopVisibility.current = undefined;
+  };
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      request.current += 1;
+      clearCopiedWatch();
+    };
+  }, []);
+  useEffect(() => {
+    request.current += 1;
+    clearCopiedWatch();
+    setCopiedFor((current) => (current === text ? current : undefined));
+  }, [text]);
   return (
     <details
       className={className ? `cv-turn-error__details ${className}` : "cv-turn-error__details"}
@@ -45,12 +73,69 @@ export function ErrorDetails({
         <button
           type="button"
           className="cv-turn-auth-action"
-          onClick={() =>
-            void copyTextResult(text).then(
-              (accepted) => setCopied(accepted),
-              () => setCopied(false),
-            )
-          }
+          onClick={() => {
+            const target = text;
+            const id = ++request.current;
+            clearCopiedWatch();
+            setCopiedFor(undefined);
+            let reply: Promise<boolean>;
+            try {
+              reply = Promise.resolve(copyTextResult(target));
+            } catch {
+              reply = Promise.resolve(false);
+            }
+            void reply.then(
+              (accepted) => {
+                if (!mounted.current || request.current !== id) return;
+                if (!accepted) {
+                  setCopiedFor(undefined);
+                  return;
+                }
+                setCopiedFor(target);
+                const startNow = Date.now();
+                const deadline = startNow + COPIED_MS;
+                const arm = (now = Date.now()) => {
+                  if (!mounted.current || request.current !== id) {
+                    clearCopiedWatch();
+                    return;
+                  }
+                  if (isPageHidden()) {
+                    if (timer.current !== undefined) {
+                      clearTimeout(timer.current);
+                      timer.current = undefined;
+                    }
+                    return;
+                  }
+                  const remaining = deadline - now;
+                  if (remaining <= 0) {
+                    clearCopiedWatch();
+                    setCopiedFor(undefined);
+                    return;
+                  }
+                  if (timer.current !== undefined) clearTimeout(timer.current);
+                  timer.current = setTimeout(() => {
+                    clearCopiedWatch();
+                    if (mounted.current && request.current === id) setCopiedFor(undefined);
+                  }, remaining);
+                };
+                stopVisibility.current?.();
+                stopVisibility.current = onPageVisibilityChange((hidden) => {
+                  if (hidden) {
+                    if (timer.current !== undefined) {
+                      clearTimeout(timer.current);
+                      timer.current = undefined;
+                    }
+                  } else {
+                    arm();
+                  }
+                });
+                arm(startNow);
+              },
+              () => {
+                if (mounted.current && request.current === id) setCopiedFor(undefined);
+              },
+            );
+          }}
         >
           {copied ? t("turn.copied") : t("turn.failure.copyError")}
         </button>

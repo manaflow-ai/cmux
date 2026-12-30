@@ -492,3 +492,151 @@ async fn fresh_install_sends_no_usage_telemetry_until_opt_in() {
     }
     assert_eq!(sender.0.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
+
+#[test]
+fn wave38c_ids_spool_and_upload_parity() {
+    use crate::ids::{Identity, normalize_remote, origin_in_config};
+    use crate::record::{Event, Outcome, Record, SessionEvent, TurnEvent, token};
+    use crate::spool::{day_file, is_day_file};
+    use crate::upload::{Sent, canonicalize_record_line, classify, refusal_code};
+    use sha2::{Digest, Sha256};
+
+    // Identity::hash parity against uncached SHA-256 + hex::encode + truncate(24).
+    let id = Identity::from_parts(SALT, SECRET);
+    for input in ["", "short", "a".repeat(64).as_str(), "session-utf8-λ-🚀-long-value"] {
+        let mut h = Sha256::new();
+        h.update(SALT.as_bytes());
+        h.update(input.as_bytes());
+        let mut expected = hex::encode(h.finalize());
+        expected.truncate(24);
+        assert_eq!(id.hash(input), expected);
+    }
+
+    // normalize_remote & origin_in_config parity.
+    assert_eq!(
+        normalize_remote("ssh://git@GitHub.COM:22/Org/Repo.git/"),
+        Some("github.com/Org/Repo".to_owned())
+    );
+    let cfg = "[core]\n\trepositoryformatversion = 0\n[remote   \"origin\"]\n\turl = git@GitHub.com:Org/Repo.git\n[branch \"main\"]\n\tremote = origin\n";
+    assert_eq!(origin_in_config(cfg), Some("git@GitHub.com:Org/Repo.git".to_owned()));
+
+    // Exhaustive day_file & is_day_file parity vs chrono across leap/non-leap/extreme dates.
+    let samples = [
+        0u64,
+        86_400_000 - 1,
+        86_400_000,
+        1_709_164_800_000,   // 2024-02-29
+        1_709_251_200_000,   // 2024-03-01
+        4_107_456_000_000,   // 2100-02-28
+        4_107_542_400_000,   // 2100-03-01
+        253_402_300_799_999, // 9999-12-31T23:59:59.999Z
+        253_402_300_800_000, // 10000-01-01
+        u64::MAX,
+    ];
+    for at_ms in samples {
+        let ref_day = i64::try_from(at_ms)
+            .ok()
+            .and_then(chrono::DateTime::from_timestamp_millis)
+            .map_or_else(|| "1970-01-01".to_owned(), |at| at.format("%Y-%m-%d").to_string());
+        assert_eq!(day_file(at_ms), format!("{ref_day}.jsonl"), "at_ms={at_ms}");
+    }
+    for name in [
+        "2024-02-29.jsonl",
+        "2023-02-29.jsonl",
+        "2000-02-29.jsonl",
+        "1900-02-29.jsonl",
+        "0000-02-29.jsonl",
+        "2026-12-31.jsonl",
+        "2026-00-10.jsonl",
+        "2026-13-01.jsonl",
+        "2026-04-31.jsonl",
+        "2026-4-01.jsonl",
+        "cursor.json",
+        "2026-12-31.json",
+    ] {
+        let ref_ok = name.strip_suffix(".jsonl").is_some_and(|day| {
+            chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_ok() && day.len() == 10
+        });
+        assert_eq!(is_day_file(name), ref_ok, "name={name}");
+    }
+
+    // token parity across every ASCII byte.
+    for b in 0u8..=127 {
+        let s = String::from(char::from(b));
+        let ref_ok = b.is_ascii_alphanumeric() || b".:_[]-".contains(&b);
+        assert_eq!(token(&s).is_some(), ref_ok, "byte={b}");
+    }
+
+    // canonicalize_record_line parity: normal order, escaped strings, reordered keys, unknown fields.
+    let records = [
+        Record {
+            at: 1_700_000_000_000,
+            src: "acpmux".into(),
+            ev: Event::Session(SessionEvent {
+                session: "a".repeat(24),
+                harness: "claude".into(),
+                machine: "local".into(),
+            }),
+        },
+        Record {
+            at: 1_700_000_001_000,
+            src: "acpmux".into(),
+            ev: Event::Turn(TurnEvent {
+                session: "b".repeat(24),
+                harness: "claude".into(),
+                model: Some("claude-opus-4-5".into()),
+                ms: 1234,
+                input_tokens: 100,
+                output_tokens: 200,
+                cache_read_tokens: 300,
+                cache_write_tokens: 400,
+                tool_calls: 3,
+                subagents: 1,
+                repo: Some("c".repeat(24)),
+                machine: Some("local".into()),
+                cost_usd: Some(0.125),
+                outcome: Some(Outcome::Done),
+            }),
+        },
+    ];
+    let mut buf = Vec::new();
+    for r in &records {
+        let line = serde_json::to_vec(r).unwrap();
+        assert!(canonicalize_record_line(&line, &mut buf));
+        assert_eq!(buf, line);
+    }
+    // Reordered keys (tag not first) + extra unknown field + escaped string must still match Record.
+    let reordered = br#"{"at":42,"src":"acp\"mux","ev":{"machine":"m","harness":"h","extra":{"nested":[1,2]},"session":"s","t":"session"}}"#;
+    let ref_reordered =
+        serde_json::to_vec(&serde_json::from_slice::<Record>(reordered).unwrap()).unwrap();
+    assert!(canonicalize_record_line(reordered, &mut buf));
+    assert_eq!(buf, ref_reordered);
+
+    // refusal_code & classify parity against serde_json::Value across edge types.
+    for body in [
+        br#"{"accepted":5,"duplicates":2,"extra":[1,2,3]}"#.as_slice(),
+        br#"{"accepted":-1,"duplicates":1.5}"#.as_slice(),
+        br#"{"accepted":"5","duplicates":null}"#.as_slice(),
+        br#"{"code":"usage.invalid","detail":{"a":1}}"#.as_slice(),
+        br#"{"code":123}"#.as_slice(),
+        br#"{"code":"bad space"}"#.as_slice(),
+        br#"[1,2,3]"#.as_slice(),
+        br#"not json"#.as_slice(),
+    ] {
+        let ref_code = serde_json::from_slice::<Value>(body)
+            .ok()
+            .and_then(|v| v.get("code")?.as_str().map(str::to_owned))
+            .filter(|c| {
+                c.len() <= 64
+                    && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_')
+            });
+        assert_eq!(refusal_code(body), ref_code);
+
+        let ref_200 = {
+            let answer = serde_json::from_slice::<Value>(body).unwrap_or_default();
+            let n = |k: &str| answer.get(k).and_then(Value::as_u64).unwrap_or(0);
+            Sent::Accepted { accepted: n("accepted"), duplicates: n("duplicates") }
+        };
+        assert_eq!(classify(200, body), ref_200);
+    }
+}

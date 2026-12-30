@@ -33,7 +33,7 @@ pub mod testing;
 #[cfg(feature = "tokio")]
 mod tokio_driver;
 
-use std::fmt::Debug;
+use std::fmt::{self, Debug, Write as _};
 use std::time::Duration;
 
 pub use cmux_deadline::{Clock, Deadline};
@@ -83,6 +83,66 @@ impl<E> Wait<E> {
     }
 }
 
+const LABEL_STACK_CAP: usize = 64;
+
+struct LabelWriter {
+    buf: [u8; LABEL_STACK_CAP],
+    len: usize,
+    overflow: Option<String>,
+}
+
+impl LabelWriter {
+    const fn new() -> Self {
+        Self { buf: [0u8; LABEL_STACK_CAP], len: 0, overflow: None }
+    }
+
+    fn push_str(&mut self, chunk: &str) {
+        if let Some(overflow) = &mut self.overflow {
+            overflow.push_str(chunk);
+            return;
+        }
+        let bytes = chunk.as_bytes();
+        let new_len = self.len.saturating_add(bytes.len());
+        if let Some(slot) = self.buf.get_mut(self.len..new_len) {
+            slot.copy_from_slice(bytes);
+            self.len = new_len;
+        } else {
+            let mut s = String::with_capacity(new_len);
+            if let Some(existing) = self.buf.get(..self.len)
+                && let Ok(prefix) = std::str::from_utf8(existing)
+            {
+                s.push_str(prefix);
+            }
+            s.push_str(chunk);
+            self.overflow = Some(s);
+        }
+    }
+
+    fn into_string(self) -> String {
+        if let Some(s) = self.overflow {
+            return s;
+        }
+        self.buf
+            .get(..self.len)
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .unwrap_or_default()
+            .to_owned()
+    }
+}
+
+impl fmt::Write for LabelWriter {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        if let Some(stop) = s.bytes().position(|b| matches!(b, b'(' | b'{' | b' ')) {
+            if let Some(prefix) = s.get(..stop) {
+                self.push_str(prefix);
+            }
+            return Err(fmt::Error);
+        }
+        self.push_str(s);
+        Ok(())
+    }
+}
+
 /// A state machine whose every state declares its [`Wait`].
 pub trait BoundedMachine {
     /// Compared after each step: a step that changes it enters a new state (the driver re-arms
@@ -106,7 +166,8 @@ pub trait BoundedMachine {
     /// A short name for `state` in telemetry and a [`WaitReport`]: by default its `Debug` text up
     /// to the first `(`, `{` or space (the variant's name).
     fn label(state: &Self::State) -> String {
-        let text = format!("{state:?}");
-        text.split(['(', '{', ' ']).next().unwrap_or_default().to_owned()
+        let mut writer = LabelWriter::new();
+        let _ = write!(&mut writer, "{state:?}");
+        writer.into_string()
     }
 }

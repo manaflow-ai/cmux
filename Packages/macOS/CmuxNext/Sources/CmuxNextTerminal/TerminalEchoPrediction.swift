@@ -3,6 +3,11 @@ import CmuxNextCompat
 import CmuxNextWakeups
 import Foundation
 import QuartzCore
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 /// One terminal's predictive local echo engine: the shared Rust engine
 /// (`cmux-terminal-prediction`, `cmux_terminal_prediction_*` over the app FFI)
@@ -166,24 +171,29 @@ nonisolated final class TerminalEchoPrediction: Sendable {
     static func parseDECSCUSR(_ bytes: Data) -> UInt8? {
         guard bytes.count >= 4 else { return nil }
         return bytes.withUnsafeBytes { raw -> UInt8? in
-            let buf = raw.bindMemory(to: UInt8.self)
+            guard let rawBase = raw.baseAddress else { return nil }
+            let base = rawBase.assumingMemoryBound(to: UInt8.self)
+            let count = raw.count
+            let limit = count - 3
             var found: UInt8?
             var i = 0
-            while i + 3 < buf.count {
-                if buf[i] == 0x1B, buf[i + 1] == 0x5B {
-                    if buf[i + 2] == 0x20, buf[i + 3] == 0x71 {
+            while i < limit {
+                guard let hit = memchr(base + i, 0x1B, limit - i) else { break }
+                let pos = base.distance(to: hit.assumingMemoryBound(to: UInt8.self))
+                if base[pos + 1] == 0x5B {
+                    if base[pos + 2] == 0x20, base[pos + 3] == 0x71 {
                         found = 0
-                        i += 4
+                        i = pos + 4
                         continue
                     }
-                    if i + 4 < buf.count, buf[i + 2] >= 0x30, buf[i + 2] <= 0x36,
-                       buf[i + 3] == 0x20, buf[i + 4] == 0x71 {
-                        found = buf[i + 2] - 0x30
-                        i += 5
+                    if pos + 4 < count, base[pos + 2] >= 0x30, base[pos + 2] <= 0x36,
+                       base[pos + 3] == 0x20, base[pos + 4] == 0x71 {
+                        found = base[pos + 2] - 0x30
+                        i = pos + 5
                         continue
                     }
                 }
-                i += 1
+                i = pos + 1
             }
             return found
         }

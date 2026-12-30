@@ -1,6 +1,6 @@
 public import CmuxNextAgentPane
 public import CmuxNextControl
-import CmuxNextSettings
+import CmuxNextPageContract
 
 extension CaptureToChat {
     /// `chat.capture.toChat`: runs the system's pick, where the person chooses what to take. Answers

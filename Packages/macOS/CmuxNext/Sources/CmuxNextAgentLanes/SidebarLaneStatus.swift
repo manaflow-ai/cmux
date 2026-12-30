@@ -156,7 +156,7 @@ enum SidebarLaneStatus {
     /// turn's activity instead, or the lane step only when it has no prompt source.
     static func step(_ lanes: [AgentActivityLane]) -> String? {
         func firstLine(_ text: String?) -> String? {
-            text?.split(whereSeparator: \.isNewline).first
+            text?.split(maxSplits: 1, omittingEmptySubsequences: true, whereSeparator: \.isNewline).first
                 .map { $0.trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 }
         }
         return lanes.filter { $0.state == .working }.compactMap { lane -> (Date, String)? in

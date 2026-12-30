@@ -409,6 +409,8 @@ impl Hub {
             // and its claim on (review 122 of #23322): an off it lived through holds for the take,
             // the report check and the cap, though an unset followed.
             let off = off.merge(&pooled.lived_off());
+            let pooled_guard =
+                super::cold_start::ColdStartGuard::new(self.clone(), session.clone());
             match self.adopt_pooled(session, pooled).await {
                 // MDM forces full access off (#23322, reviews 71 and 77): a report of full access
                 // held past the take's check may not have reached the chat when its start is
@@ -417,6 +419,7 @@ impl Hub {
                     if reported_off.load(Ordering::SeqCst) || (reported && off.off()) =>
                 {
                     self.stop_full_access_agent(session, true).await;
+                    pooled_guard.disarm();
                     return Err(crate::hub::start_mode::full_access_off());
                 }
                 // A harness whose own settings started it in full access: capped like a cold
@@ -435,17 +438,22 @@ impl Hub {
                     .await
                     {
                         Ok(result) => {
+                            pooled_guard.disarm();
                             result.map(|()| self.keep_account_home(session, profile, child))
                         }
                         Err(_) => {
                             let harness = Self::starting_harness(session).await;
                             self.abandon_cold_start(session, budget).await;
+                            pooled_guard.disarm();
                             Err(start_deadline_exceeded(budget, &harness))
                         }
                     };
                 }
                 // Not promotable: it was ended; start cold below.
-                Err(e) => tracing::warn!(session = %session.id, "pooled session not taken: {e:#}"),
+                Err(e) => {
+                    pooled_guard.disarm();
+                    tracing::warn!(session = %session.id, "pooled session not taken: {e:#}");
+                }
             }
         }
 
@@ -455,6 +463,7 @@ impl Hub {
         // session, forever. Re-adoption and pool adoption above keep their
         // own bounds: they serve agents that may be mid-turn.
         let budget = self.config.read().await.agent_start_timeout();
+        let cold_guard = super::cold_start::ColdStartGuard::new(self.clone(), session.clone());
         let mut retried = false;
         loop {
             // Boxed: a cold start is a deep future, and this loop keeps it beside the retry's
@@ -481,16 +490,21 @@ impl Hub {
             };
             let Some(started) = raced else {
                 self.end_cold_start(session).await;
+                cold_guard.disarm();
                 self.append(session, "mux", "agent_start_stopped", json!({}));
                 return Err(crate::hub::turns::stopped_before_prompt());
             };
-            let failed = match started {
-                Some(Ok(child)) => return Ok(self.keep_account_home(session, profile, child)),
-                Some(Err(e)) => Some(e),
-                None => None,
+            let (failed, harness) = match started {
+                Some(Ok(child)) => {
+                    cold_guard.disarm();
+                    return Ok(self.keep_account_home(session, profile, child));
+                }
+                // `cold_start` already sampled `harness` and ran `end_cold_start` on failure.
+                Some(Err(failure)) => (Some(failure.error), failure.harness),
+                // Timed out or hung: `cold_start` was dropped before cleanup, so sample before
+                // ending it.
+                None => (None, Self::starting_harness(session).await),
             };
-            // What its harness was doing, read before it is ended (`cpu_class.rs`).
-            let harness = Self::starting_harness(session).await;
             // A start that failed with its harness at background class anyway (set again during
             // the start by another process: acpmux clears it at the spawn) runs once more
             // (`cpu_class.rs`, item 3). Each try has the whole budget: a caller waits up to twice
@@ -522,9 +536,19 @@ impl Hub {
                 continue;
             }
             return Err(match failed {
-                Some(e) => e,
+                Some(e) => {
+                    if session.child.lock().await.is_some()
+                        || Self::host_record_live(&session.id)
+                        || session.loading.load(Ordering::SeqCst)
+                    {
+                        self.end_cold_start(session).await;
+                    }
+                    cold_guard.disarm();
+                    e
+                }
                 None => {
                     self.abandon_cold_start(session, budget).await;
+                    cold_guard.disarm();
                     if hung {
                         start_hung(&harness, hung_after)
                     } else {

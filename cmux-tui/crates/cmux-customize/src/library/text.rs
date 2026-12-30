@@ -1,6 +1,8 @@
 //! The library's words and looks: entry names from the words that asked,
 //! the light thumbnail, and messages that never quote what they read.
 
+use serde_json::Value;
+
 use super::{Entry, Thumbnail};
 use crate::profile::{Profile, valid_name};
 
@@ -9,38 +11,94 @@ const MAX_THUMB_KEYS: usize = 12;
 
 /// The colors and keys an entry sets.
 pub fn thumbnail(profile: &Profile) -> Thumbnail {
-    let mut swatches: Vec<String> = Vec::new();
-    let mut add = |text: &str| {
-        for color in colors(text) {
-            if swatches.len() < MAX_SWATCHES && !swatches.contains(&color) {
-                swatches.push(color);
-            }
-        }
-    };
+    let mut swatches: Vec<String> = Vec::with_capacity(MAX_SWATCHES);
     for value in profile.settings.values() {
-        add(&value.to_string());
+        if swatches.len() >= MAX_SWATCHES {
+            break;
+        }
+        collect_value_colors(value, &mut swatches);
     }
     for text in profile.files.values() {
-        add(text);
+        if swatches.len() >= MAX_SWATCHES {
+            break;
+        }
+        collect_colors(text, &mut swatches);
     }
     let keys =
         profile.settings.keys().chain(profile.files.keys()).take(MAX_THUMB_KEYS).cloned().collect();
     Thumbnail { swatches, keys }
 }
 
-/// `#rgb` and `#rrggbb` colors in `text`, lowercase.
-fn colors(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
+fn collect_value_colors(value: &Value, swatches: &mut Vec<String>) {
+    if swatches.len() >= MAX_SWATCHES {
+        return;
+    }
+    match value {
+        Value::String(text) => collect_colors(text, swatches),
+        Value::Array(items) => {
+            for item in items {
+                if swatches.len() >= MAX_SWATCHES {
+                    break;
+                }
+                collect_value_colors(item, swatches);
+            }
+        }
+        Value::Object(map) => {
+            for (k, v) in map {
+                if swatches.len() >= MAX_SWATCHES {
+                    break;
+                }
+                collect_colors(k, swatches);
+                if swatches.len() >= MAX_SWATCHES {
+                    break;
+                }
+                collect_value_colors(v, swatches);
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
+}
+
+/// `#rgb` and `#rrggbb` colors in `text`, lowercase, appended up to `limit`.
+fn collect_colors_with_limit(text: &str, swatches: &mut Vec<String>, limit: usize, dedup: bool) {
+    if swatches.len() >= limit || !text.contains('#') {
+        return;
+    }
     let mut rest = text;
-    while let Some((_, after)) = rest.split_once('#') {
-        let run: String = after.chars().take_while(char::is_ascii_hexdigit).collect();
-        let next = after.chars().nth(run.len());
-        let ends = next.is_none_or(|c| !c.is_ascii_alphanumeric());
-        if (run.len() == 6 || run.len() == 3) && ends {
-            out.push(format!("#{}", run.to_ascii_lowercase()));
+    while swatches.len() < limit
+        && let Some((_, after)) = rest.split_once('#')
+    {
+        let run_len = after.bytes().take_while(u8::is_ascii_hexdigit).count();
+        if (run_len == 6 || run_len == 3)
+            && after
+                .get(run_len..)
+                .and_then(|tail| tail.chars().next())
+                .is_none_or(|c| !c.is_ascii_alphanumeric())
+            && let Some(hex) = after.get(..run_len)
+        {
+            let already = dedup
+                && swatches.iter().any(|s| s.get(1..).is_some_and(|h| h.eq_ignore_ascii_case(hex)));
+            if !already {
+                let mut color = String::with_capacity(run_len + 1);
+                color.push('#');
+                for b in hex.bytes() {
+                    color.push(char::from(b.to_ascii_lowercase()));
+                }
+                swatches.push(color);
+            }
         }
         rest = after;
     }
+}
+
+fn collect_colors(text: &str, swatches: &mut Vec<String>) {
+    collect_colors_with_limit(text, swatches, MAX_SWATCHES, true);
+}
+
+#[cfg(test)]
+fn colors(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    collect_colors_with_limit(text, &mut out, usize::MAX, false);
     out
 }
 
@@ -48,7 +106,7 @@ fn colors(text: &str) -> Vec<String> {
 /// `make-the-sidebar-compact`.
 pub(super) fn slug(words: &str) -> String {
     let words = words.strip_prefix("profile ").unwrap_or(words);
-    let mut out = String::new();
+    let mut out = String::with_capacity(words.len().min(40));
     for c in words.chars() {
         if c.is_ascii_alphanumeric() {
             out.push(c.to_ascii_lowercase());
@@ -59,7 +117,9 @@ pub(super) fn slug(words: &str) -> String {
             break;
         }
     }
-    let out = out.trim_matches('-').to_owned();
+    while out.ends_with('-') {
+        out.pop();
+    }
     if valid_name(&out) { out } else { "change".to_owned() }
 }
 
@@ -73,13 +133,34 @@ pub(super) fn unique_name(entries: &[Entry], wanted: &str) -> String {
 }
 
 pub(super) fn one_line(text: &str) -> String {
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if line.chars().count() > 200 {
-        let mut short: String = line.chars().take(200).collect();
-        short.push('…');
-        return short;
+    let mut out = String::with_capacity(text.len().min(204));
+    let mut count = 0usize;
+    let mut truncated = false;
+    for (idx, word) in text.split_whitespace().enumerate() {
+        if idx > 0 {
+            if count == 200 {
+                truncated = true;
+                break;
+            }
+            out.push(' ');
+            count += 1;
+        }
+        for ch in word.chars() {
+            if count == 200 {
+                truncated = true;
+                break;
+            }
+            out.push(ch);
+            count += 1;
+        }
+        if truncated {
+            break;
+        }
     }
-    line
+    if truncated {
+        out.push('…');
+    }
+    out
 }
 
 /// A serde message without the value it quoted.

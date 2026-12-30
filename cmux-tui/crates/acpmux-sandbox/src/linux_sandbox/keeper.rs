@@ -65,7 +65,7 @@ impl SupervisorHandle {
         // SAFETY: stop is an eventfd and the pointer references one u64.
         let written =
             unsafe { libc::write(self.stop.as_raw_fd(), (&one as *const u64).cast(), size as _) };
-        if written == size as isize
+        if usize::try_from(written).ok() == Some(size)
             || (written < 0 && io::Error::last_os_error().kind() == io::ErrorKind::WouldBlock)
         {
             Ok(())
@@ -204,7 +204,7 @@ fn parse(args: Vec<OsString>) -> Result<Options> {
             "a remote API port excludes a loopback one and must differ from the proxy".into()
         );
     }
-    let program = args.get(end + 1).ok_or("missing program after --")?;
+    let program = args.get(end.saturating_add(1)).ok_or("missing program after --")?;
     absolute(program)?;
     Ok(Options {
         paths: Paths {
@@ -218,7 +218,7 @@ fn parse(args: Vec<OsString>) -> Result<Options> {
         api: api_port.map(|p| SocketAddr::new(Ipv4Addr::LOCALHOST.into(), p)),
         api_remote,
         program: program.clone(),
-        args: args.get(end + 2..).unwrap_or_default().to_vec(),
+        args: args.get(end.saturating_add(2)..).unwrap_or_default().to_vec(),
     })
 }
 fn validate_handoff_with_notify(
@@ -227,8 +227,8 @@ fn validate_handoff_with_notify(
     proxy_port: u16,
     api_port: Option<u16>,
 ) -> Result<(Vec<TcpListener>, OwnedFd)> {
-    let expected = 1 + usize::from(api_port.is_some());
-    if fds.len() != expected + 1 {
+    let expected = 1usize.saturating_add(usize::from(api_port.is_some()));
+    if fds.len() != expected.saturating_add(1) {
         return Err("handoff missing supervisor notification fd".into());
     }
     let notify = fds.pop().ok_or("handoff missing supervisor notification fd")?;
@@ -273,7 +273,7 @@ fn validate_handoff_inner(
     let ports: Ports = serde_json::from_slice(payload).map_err(|e| format!("handoff JSON: {e}"))?;
     if ports.proxy != proxy_port
         || ports.api != serde_json::json!(api_port)
-        || fds.len() != 1 + usize::from(api_port.is_some())
+        || fds.len() != 1usize.saturating_add(usize::from(api_port.is_some()))
         || proxy_port == 0
     {
         return Err("handoff descriptor count or JSON ports mismatch".into());
@@ -287,7 +287,7 @@ fn validate_handoff_inner(
                 (libc::SO_PROTOCOL, libc::IPPROTO_TCP),
             ] {
                 let mut value: libc::c_int = 0;
-                let mut len = size_of_val(&value) as libc::socklen_t;
+                let mut len = libc::socklen_t::try_from(size_of_val(&value)).unwrap_or(0);
                 let raw = fd.as_raw_fd();
                 let output = (&mut value as *mut libc::c_int).cast();
                 // SAFETY: fd is live and the correctly sized output buffers are writable.
@@ -377,7 +377,10 @@ fn recv_chunk(fd: RawFd, bytes: &mut [u8]) -> io::Result<(usize, Vec<OwnedFd>)> 
                 if length < libc::CMSG_LEN(0) as usize {
                     return Err(io::Error::other("invalid handoff control length"));
                 }
-                let count = (length - libc::CMSG_LEN(0) as usize) / size_of::<RawFd>();
+                let count = length
+                    .saturating_sub(libc::CMSG_LEN(0) as usize)
+                    .checked_div(size_of::<RawFd>())
+                    .unwrap_or(0);
                 for index in 0..count {
                     fds.push(OwnedFd::from_raw_fd(std::ptr::read_unaligned(
                         libc::CMSG_DATA(header).cast::<RawFd>().add(index),
@@ -391,7 +394,7 @@ fn recv_chunk(fd: RawFd, bytes: &mut [u8]) -> io::Result<(usize, Vec<OwnedFd>)> 
         if unexpected || msg.msg_flags & (libc::MSG_CTRUNC | libc::MSG_TRUNC) != 0 {
             return Err(io::Error::other("unexpected or truncated handoff control data"));
         }
-        Ok((n as usize, fds))
+        Ok((usize::try_from(n).map_err(|_| io::Error::other("negative recvmsg"))?, fds))
     }
 }
 /// Stops at newline, EOF/error, 1024 bytes or excess descriptors. The caller's
@@ -403,7 +406,10 @@ async fn handoff(socket: &AsyncFd<UnixStream>) -> Result<(Vec<u8>, Vec<OwnedFd>)
         let mut chunk = [0u8; 1024];
         let mut ready = socket.readable().await.map_err(|e| e.to_string())?;
         let result = ready.try_io(|s| {
-            recv_chunk(s.as_raw_fd(), chunk.get_mut(..1024 - bytes.len()).unwrap_or_default())
+            recv_chunk(
+                s.as_raw_fd(),
+                chunk.get_mut(..1024usize.saturating_sub(bytes.len())).unwrap_or_default(),
+            )
         });
         let (n, received) = match result {
             Err(_) => continue,
@@ -421,7 +427,7 @@ async fn handoff(socket: &AsyncFd<UnixStream>) -> Result<(Vec<u8>, Vec<OwnedFd>)
     Err("oversized handoff JSON".into())
 }
 fn exit_code(status: ExitStatus) -> i32 {
-    status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(libc::SIGKILL))
+    status.code().unwrap_or_else(|| 128i32.saturating_add(status.signal().unwrap_or(libc::SIGKILL)))
 }
 fn secure_ancestors(path: &Path) -> Result<()> {
     for ancestor in path.ancestors() {
@@ -481,12 +487,15 @@ fn executable(denies: &[PathBuf], writable: &[PathBuf]) -> Result<(OwnedFd, Path
 }
 // Pin before any wait/reap; the descriptor cannot target a recycled PID.
 fn open_pidfd(pid: u32) -> io::Result<OwnedFd> {
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0 as libc::c_uint) };
+    let pid_t =
+        libc::pid_t::try_from(pid).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid_t, 0 as libc::c_uint) };
     if fd < 0 {
         return Err(io::Error::last_os_error());
     }
     // SAFETY: a successful pidfd_open returns a new owned descriptor.
-    Ok(unsafe { OwnedFd::from_raw_fd(fd as _) })
+    let raw_fd = RawFd::try_from(fd).map_err(|_| io::Error::from_raw_os_error(libc::EMFILE))?;
+    Ok(unsafe { OwnedFd::from_raw_fd(raw_fd) })
 }
 fn signal_pidfd(fd: RawFd, number: libc::c_int) -> io::Result<()> {
     // SAFETY: null siginfo requests the kernel-generated signal information.
@@ -562,7 +571,8 @@ async fn session(
     pinned: &mut Option<Vec<OwnedFd>>,
 ) -> Result<i32> {
     socket.set_nonblocking(true).map_err(|e| e.to_string())?;
-    let socket = AsyncFd::new(socket).map_err(|e| e.to_string())?;
+    // SAFETY: `socket` is an owned `UnixStream` whose descriptor stays valid for the lifetime of `AsyncFd`.
+    let socket = unsafe { AsyncFd::register(socket) }.map_err(|e| e.to_string())?;
     let (payload, fds) = tokio::select! {
         status = child.wait() => {
             relay_stop.cancel();
@@ -729,7 +739,7 @@ async fn tries<S>(
         }
         eprintln!("remote sandbox keeper: {REPLACED}{kind} try={n}");
         state = back;
-        n += 1;
+        n = n.saturating_add(1);
     }
 }
 
@@ -882,7 +892,8 @@ async fn attempt_inner(
     argv.extend(options.args.iter().cloned());
     let pinned_argv = argv.clone();
     let child_fd = child_end.as_raw_fd();
-    let keeper_pid = std::process::id() as libc::pid_t;
+    let keeper_pid =
+        libc::pid_t::try_from(std::process::id()).map_err(|_| "keeper pid out of range")?;
     let bwrap_raw = bwrap_fd.as_raw_fd();
     let inherited: Vec<_> = bind_fds
         .iter()

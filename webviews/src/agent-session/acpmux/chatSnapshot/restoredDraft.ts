@@ -22,13 +22,31 @@ export const RESTORED_CHAT_EVENT = "cmux-restored-chat";
 /// (the composer then opens as before), so the copy stays inside the host's bound.
 export const SNAPSHOT_DRAFT_MAX_CHARS = 64 * 1024;
 
+/// Maximum per-session entries retained in `replaced` and `copySlots` (LRU) for bounded RAM.
+export const MAX_RESTORED_DRAFT_ENTRIES = 256;
+
 /// Chats whose stood-in prompt an acpmux read replaced: never drawn again on this page.
 const replaced = new Set<string>();
+
+function markSetBounded(set: Set<string>, key: string): void {
+  set.delete(key);
+  set.add(key);
+  while (set.size > MAX_RESTORED_DRAFT_ENTRIES) {
+    const oldest = set.values().next().value;
+    if (oldest === undefined) break;
+    set.delete(oldest);
+  }
+}
 
 /// The prompt the host served for chat `sessionId`, or undefined: none served, another chat's, an
 /// empty prompt, or one an acpmux read of this page already answered for.
 export function restoredDraft(sessionId: string | undefined): string | undefined {
-  if (!sessionId || replaced.has(sessionId) || typeof window === "undefined") return undefined;
+  if (!sessionId || typeof window === "undefined") return undefined;
+  if (replaced.has(sessionId)) {
+    replaced.delete(sessionId);
+    replaced.add(sessionId);
+    return undefined;
+  }
   const globals = window as unknown as Record<string, unknown>;
   if (globals[RESTORED_CHAT] !== sessionId) return undefined;
   const draft = globals[RESTORED_DRAFT];
@@ -38,7 +56,7 @@ export function restoredDraft(sessionId: string | undefined): string | undefined
 /// An acpmux read of `sessionId`'s draft answered: from here the prompt is acpmux's, and a composer
 /// that mounts again on this page never draws the copy's.
 export function replacedRestoredDraft(sessionId: string | undefined): void {
-  if (sessionId) replaced.add(sessionId);
+  if (sessionId) markSetBounded(replaced, sessionId);
 }
 
 /// The draft the copy (or miss) being written carries: the composer's text, or none when it is
@@ -60,12 +78,22 @@ const COPY_SLOT = ".acpmux-composer > .acpmux-composer-strip-placeholder";
 export function restoredStripSlot(sessionId: string | undefined, doc?: Document): boolean {
   if (!sessionId || typeof window === "undefined") return false;
   const known = copySlots.get(sessionId);
-  if (known !== undefined) return known;
+  if (known !== undefined) {
+    copySlots.delete(sessionId);
+    copySlots.set(sessionId, known);
+    return known;
+  }
   if ((window as unknown as Record<string, unknown>)[RESTORED_CHAT] !== sessionId) return false;
   const copy = (doc ?? document).querySelector(SNAPSHOT_HOST_TAG)?.shadowRoot;
   if (!copy) return false;
   const held = copy.querySelector(COPY_SLOT) !== null;
+  copySlots.delete(sessionId);
   copySlots.set(sessionId, held);
+  while (copySlots.size > MAX_RESTORED_DRAFT_ENTRIES) {
+    const oldest = copySlots.keys().next().value;
+    if (oldest === undefined) break;
+    copySlots.delete(oldest);
+  }
   return held;
 }
 
@@ -74,3 +102,9 @@ export function resetRestoredDraftsForTests(): void {
   replaced.clear();
   copySlots.clear();
 }
+
+/// Tests only: current bounded cache sizes.
+export const restoredDraftCacheSizesForTests = (): { replaced: number; copySlots: number } => ({
+  replaced: replaced.size,
+  copySlots: copySlots.size,
+});

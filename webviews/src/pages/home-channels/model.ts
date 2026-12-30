@@ -55,11 +55,22 @@ export function channelIds(conversations: Iterable<HomeConversation>, me?: strin
       else byMember.set(otherId, [c]);
     }
   }
-  const created = (c: HomeConversation) => c.createdAt ?? c.updatedAt;
   for (const list of byMember.values()) {
     if (list.length <= 1) continue;
-    list.sort((a, b) => created(a) - created(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    let oldestIdx = 0;
+    let oldestAt = list[0]!.createdAt ?? list[0]!.updatedAt;
+    let oldestId = list[0]!.id;
     for (let i = 1; i < list.length; i += 1) {
+      const c = list[i]!;
+      const at = c.createdAt ?? c.updatedAt;
+      if (at < oldestAt || (at === oldestAt && c.id < oldestId)) {
+        oldestIdx = i;
+        oldestAt = at;
+        oldestId = c.id;
+      }
+    }
+    for (let i = 0; i < list.length; i += 1) {
+      if (i === oldestIdx) continue;
       const c = list[i]!;
       if (c.title) channels.add(c.id);
     }
@@ -82,14 +93,27 @@ export function withChiefNames(
     return conversations;
   }
   let changed: Map<string, HomeConversation> | undefined;
-  const seen = new Set<string>();
+  let seen: Set<string> | undefined;
   for (const c of conversations.values()) {
     if (channels.has(c.id)) continue;
-    const others = c.participants.filter((p) => p.id !== me);
-    const record = others.length === 1 && others[0]!.chief ? chiefs.get(others[0]!.id) : undefined;
-    if (!record || (c.title === record.name && others[0]!.name === record.name)) continue;
+    let other: HomeConversation["participants"][number] | undefined;
+    let otherCount = 0;
+    const participants = c.participants;
+    for (let i = 0; i < participants.length; i += 1) {
+      const p = participants[i]!;
+      if (p.id !== me) {
+        other = p;
+        otherCount += 1;
+        if (otherCount > 1) break;
+      }
+    }
+    const record = otherCount === 1 && other?.chief ? chiefs.get(other.id) : undefined;
+    if (!record || (c.title === record.name && other!.name === record.name)) continue;
     changed ??= new Map(conversations);
-    seen.add(c.id);
+    if (cache) {
+      seen ??= new Set<string>();
+      seen.add(c.id);
+    }
     // The same conversation under the same name is the object the list already holds: its memo row
     // draws again only when the conversation or the Chief's name changed.
     const held = cache?.get(c.id);
@@ -97,15 +121,19 @@ export function withChiefNames(
       changed.set(c.id, held.output);
       continue;
     }
+    const otherId = other!.id;
     const output = {
       ...c,
       title: record.name,
-      participants: c.participants.map((p) => (p.id === others[0]!.id ? { ...p, name: record.name } : p)),
+      participants: participants.map((p) => (p.id === otherId ? { ...p, name: record.name } : p)),
     };
     cache?.set(c.id, { input: c, name: record.name, output });
     changed.set(c.id, output);
   }
-  if (cache) for (const id of cache.keys()) if (!seen.has(id)) cache.delete(id);
+  if (cache && cache.size > 0) {
+    if (!seen) cache.clear();
+    else for (const id of cache.keys()) if (!seen.has(id)) cache.delete(id);
+  }
   return changed ?? conversations;
 }
 
@@ -487,9 +515,15 @@ export interface ThreadNode {
  * `replyTo` (threads nest without a limit, conversation-tree-v1); a reply whose parent is the root,
  * is not loaded, or is outside the thread is a first-level reply. */
 export function threadTree(replies: readonly HomeMessage[], root: string): ThreadNode[] {
-  const byId = new Map(replies.map((message) => [message.id, message]));
+  if (replies.length === 0) return [];
+  const byId = new Map<string, HomeMessage>();
+  for (let i = 0; i < replies.length; i += 1) {
+    const message = replies[i]!;
+    byId.set(message.id, message);
+  }
   const children = new Map<string, HomeMessage[]>();
-  for (const message of replies) {
+  for (let i = 0; i < replies.length; i += 1) {
+    const message = replies[i]!;
     const parent = message.replyTo?.message;
     const key = parent && parent !== root && parent !== message.id && byId.has(parent) ? parent : root;
     const list = children.get(key);
@@ -501,7 +535,16 @@ export function threadTree(replies: readonly HomeMessage[], root: string): Threa
   const walk = (id: string, depth: number) => {
     const list = children.get(id);
     if (!list) return;
-    if (list.length > 1) list.sort((a, b) => a.seq - b.seq);
+    if (list.length > 1) {
+      let sorted = true;
+      for (let i = 1; i < list.length; i += 1) {
+        if (list[i]!.seq < list[i - 1]!.seq) {
+          sorted = false;
+          break;
+        }
+      }
+      if (!sorted) list.sort((a, b) => a.seq - b.seq);
+    }
     const parent = id === root ? undefined : byId.get(id);
     for (let i = 0; i < list.length; i += 1) {
       const message = list[i]!;
@@ -661,14 +704,17 @@ export function withThreadRoots(messages: HomeMessage[]): HomeMessage[] {
     return root;
   };
   let resolved: HomeMessage[] | undefined;
-  messages.forEach((message, index) => {
-    if (message.threadRoot || !message.replyTo) return;
-    const root = rootOf(message, new Set());
+  const seen = new Set<string>();
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index]!;
+    if (message.threadRoot || !message.replyTo) continue;
+    seen.clear();
+    const root = rootOf(message, seen);
     // The answered message itself is what `threadOf` reads already: the message stays as it is.
-    if (!root || root === message.id || root === message.replyTo.message) return;
-    resolved ??= [...messages];
+    if (!root || root === message.id || root === message.replyTo.message) continue;
+    resolved ??= messages.slice();
     resolved[index] = { ...message, threadRoot: root };
-  });
+  }
   return resolved ?? messages;
 }
 
@@ -720,33 +766,45 @@ export function pendingMessages(
   me: string | undefined,
   afterSeq: number,
 ): HomeMessage[] {
-  if (!conversation || !me) return [];
-  return pending
-    .filter((entry) => entry.conversation === conversation)
-    .map((entry, index) => {
-      const message: HomeMessage = {
-        id: `${PENDING_PREFIX}${entry.key}`,
-        conversation,
-        seq: afterSeq + 1 + index,
-        author: me,
-        createdAt: entry.createdAt,
-        retracted: false,
-        parts: [
-          ...(entry.text ? [{ type: "text" as const, text: entry.text, mentions: [] }] : []),
-          ...(entry.attachments ?? []),
-        ],
-        reactions: [],
-        clientMessageId: entry.key,
-      };
-      if (entry.threadRoot) message.threadRoot = entry.threadRoot;
-      if (entry.replyTo) message.replyTo = { message: entry.replyTo, partIndex: 0 };
-      return message;
-    });
+  if (!conversation || !me || pending.length === 0) return [];
+  const out: HomeMessage[] = [];
+  for (let i = 0; i < pending.length; i += 1) {
+    const entry = pending[i]!;
+    if (entry.conversation !== conversation) continue;
+    const parts: HomePart[] = [];
+    if (entry.text) parts.push({ type: "text", text: entry.text, mentions: [] });
+    if (entry.attachments) {
+      for (let j = 0; j < entry.attachments.length; j += 1) parts.push(entry.attachments[j]!);
+    }
+    const message: HomeMessage = {
+      id: `${PENDING_PREFIX}${entry.key}`,
+      conversation,
+      seq: afterSeq + 1 + out.length,
+      author: me,
+      createdAt: entry.createdAt,
+      retracted: false,
+      parts,
+      reactions: [],
+      clientMessageId: entry.key,
+    };
+    if (entry.threadRoot) message.threadRoot = entry.threadRoot;
+    if (entry.replyTo) message.replyTo = { message: entry.replyTo, partIndex: 0 };
+    out.push(message);
+  }
+  return out;
+}
+
+function compareChronological(a: HomeConversation, b: HomeConversation): number {
+  return activityAt(b) - activityAt(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+function comparePinned(a: HomeConversation, b: HomeConversation): number {
+  return (a.pinPosition ?? 0) - (b.pinPosition ?? 0) || compareChronological(a, b);
 }
 
 /** Every conversation, newest activity first (the one chronological list: rooms and people). */
 export function chronological(conversations: Iterable<HomeConversation>): HomeConversation[] {
-  return [...conversations].sort((a, b) => activityAt(b) - activityAt(a) || (a.id < b.id ? -1 : 1));
+  return [...conversations].sort(compareChronological);
 }
 
 /** The list as it shows: my pinned conversations first, in my pin order (lower position first),
@@ -757,9 +815,12 @@ export function listOrder(conversations: Iterable<HomeConversation>): {
 } {
   const pinned: HomeConversation[] = [];
   const rest: HomeConversation[] = [];
-  for (const conversation of chronological(conversations)) (conversation.pinned ? pinned : rest).push(conversation);
-  // Stable: equal positions (an owner without positions) keep the chronological order.
-  pinned.sort((a, b) => (a.pinPosition ?? 0) - (b.pinPosition ?? 0));
+  for (const conversation of conversations) {
+    if (conversation.pinned) pinned.push(conversation);
+    else rest.push(conversation);
+  }
+  if (pinned.length > 1) pinned.sort(comparePinned);
+  if (rest.length > 1) rest.sort(compareChronological);
   return { pinned, rest };
 }
 

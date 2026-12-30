@@ -1,6 +1,7 @@
+import { escapeSurfaceOpen } from "./paneSurface";
 import type React from "react";
 import { runResumedSubmit } from "./composer/resumedSend";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useLayoutEffect } from "react";
 import {
   applyDictation,
   type DictationAnchor,
@@ -23,20 +24,50 @@ import { focusRoute } from "../../ui/focusRoute";
 type Call = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 
 const listeners = new Set<(update: DictationUpdate) => void>();
+let listenersSnapshot: ((update: DictationUpdate) => void)[] | null = null;
 /// The host's `cmuxAcpmuxBridge.dictation(update)`. The waveform takes one sample per update,
 /// however many composers listen.
 export function deliverDictation(update: DictationUpdate): void {
   setLevel(update.level, isActive(update.state));
-  for (const listener of listeners) listener(update);
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!(update);
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener(update);
+  }
 }
 
 const handoffListeners = new Set<(code: string) => void>();
+let handoffListenersSnapshot: ((code: string) => void)[] | null = null;
 /// The host's `dictationHandoff {code}`: the Toggle Dictation shortcut's hand-off to the picked app
 /// did not happen; each composer shows why, as for the mic's click (dictationSources.ts).
 export function deliverHandoffFailure(value: unknown): void {
   const code = (value as { code?: unknown } | null | undefined)?.code;
   if (typeof code !== "string") return;
-  for (const listener of handoffListeners) listener(code);
+  const size = handoffListeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    handoffListeners.values().next().value!(code);
+    return;
+  }
+  let snapshot = handoffListenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...handoffListeners];
+    handoffListenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (handoffListeners.has(listener)) listener(code);
+  }
 }
 
 let autoSend = false;
@@ -56,17 +87,45 @@ export function configureDictation(layout: Record<string, unknown> | undefined):
 /// (DictationWave): it moves about 12 times a second without re-rendering the pane.
 const WAVE_BARS = 11;
 const silence: readonly number[] = Array(WAVE_BARS).fill(0);
-const level = { samples: silence, listeners: new Set<() => void>() };
+const level = {
+  samples: silence,
+  listeners: new Set<() => void>(),
+  snapshot: null as (() => void)[] | null,
+};
 /// Adds the latest level while a session runs; anything else clears the waveform.
 function setLevel(value: number, active: boolean): void {
   if (!active && level.samples === silence) return;
-  level.samples = active ? [...level.samples.slice(1), value] : silence;
-  for (const listener of level.listeners) listener();
+  if (active) {
+    const prev = level.samples;
+    const next: number[] = [];
+    next.length = WAVE_BARS;
+    for (let i = 1; i < WAVE_BARS; i += 1) next[i - 1] = prev[i]!;
+    next[WAVE_BARS - 1] = value;
+    level.samples = next;
+  } else {
+    level.samples = silence;
+  }
+  const size = level.listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    level.listeners.values().next().value!();
+    return;
+  }
+  let snapshot = level.snapshot;
+  if (snapshot === null) {
+    snapshot = [...level.listeners];
+    level.snapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (level.listeners.has(listener)) listener();
+  }
 }
 export const subscribeLevel = (listener: () => void) => {
   level.listeners.add(listener);
+  level.snapshot = null;
   return () => {
-    level.listeners.delete(listener);
+    if (level.listeners.delete(listener)) level.snapshot = null;
   };
 };
 export const readLevel = () => level.samples;
@@ -129,17 +188,19 @@ export function useDictation(
   /// What `finish(then)` waits to run: the send, once the session's last words are in the prompt.
   const afterFinish = useRef<(() => void) | null>(null);
   const attachAudio = useRef(audio?.attach);
-  attachAudio.current = audio?.attach;
   const omitAudio = useRef(audio?.omitted);
-  omitAudio.current = audio?.omitted;
   const shownChat = useRef(audio?.chat);
-  shownChat.current = audio?.chat;
   const audioElsewhere = useRef(audio?.elsewhere);
-  audioElsewhere.current = audio?.elsewhere;
   const acceptsAudio = audio?.accepts === true;
   /// A session that ends after the chat moved to a harness without audio keeps its words only.
   const acceptsAudioNow = useRef(acceptsAudio);
-  acceptsAudioNow.current = acceptsAudio;
+  useLayoutEffect(() => {
+    attachAudio.current = audio?.attach;
+    omitAudio.current = audio?.omitted;
+    shownChat.current = audio?.chat;
+    audioElsewhere.current = audio?.elsewhere;
+    acceptsAudioNow.current = acceptsAudio;
+  });
 
   // The host decides for every start (the mic, its shortcut, the palette), so it hears each change.
   useEffect(() => {
@@ -246,8 +307,9 @@ export function useDictation(
     document.addEventListener("compositionstart", compositionStart, true);
     document.addEventListener("compositionend", compositionEnd, true);
     listeners.add(receive);
+    listenersSnapshot = null;
     return () => {
-      listeners.delete(receive);
+      if (listeners.delete(receive)) listenersSnapshot = null;
       document.removeEventListener("compositionstart", compositionStart, true);
       document.removeEventListener("compositionend", compositionEnd, true);
     };
@@ -264,8 +326,9 @@ export function useDictation(
         message: handoffFailure(code, composerSettingsSnapshot().dictationSource, t),
       });
     handoffListeners.add(listener);
+    handoffListenersSnapshot = null;
     return () => {
-      handoffListeners.delete(listener);
+      if (handoffListeners.delete(listener)) handoffListenersSnapshot = null;
     };
   }, [t]);
 
@@ -275,7 +338,18 @@ export function useDictation(
     if (!active) return;
     const onKey = (event: KeyboardEvent) => {
       // Esc that closes an input method's candidates is the input method's.
-      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey ||
+        escapeSurfaceOpen(document)
+      )
+        return;
       event.preventDefault();
       event.stopPropagation();
       void call("dictation.cancel").catch(() => {});
@@ -286,7 +360,9 @@ export function useDictation(
 
   // A closed composer must not leave the microphone on.
   const latest = useRef(state);
-  latest.current = state;
+  useLayoutEffect(() => {
+    latest.current = state;
+  }, [state]);
   useEffect(
     () => () => {
       if (isActive(latest.current) || requested.current) void call("dictation.cancel").catch(() => {});

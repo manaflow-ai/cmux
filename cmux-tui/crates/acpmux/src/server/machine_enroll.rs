@@ -200,7 +200,7 @@ async fn reconcile_relay(
             // the old relay stops, or after, when the new one does not start.
             hub.mesh.clear();
             // timeout: a relay that will not stop is dropped; the new one starts regardless.
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(6), old.stop()).await;
+            let _ = crate::timeout(std::time::Duration::from_secs(6), old.stop()).await;
         }
     }
     start_relay_with(hub, &mut slot, relay).await
@@ -282,7 +282,7 @@ async fn stop_joined(hub: &Arc<Hub>) {
     }
     if let Some(relay) = relay {
         // timeout: a relay that will not stop is dropped; the leave goes on regardless.
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(6), relay.stop()).await;
+        let _ = crate::timeout(std::time::Duration::from_secs(6), relay.stop()).await;
     }
 }
 
@@ -534,7 +534,7 @@ pub(crate) async fn stop_at_shutdown(hub: &Arc<Hub>) {
         let _ = start.await;
     }
     // timeout: an enroll's hub calls are bounded, but shutdown does not wait on them for long.
-    let _join = tokio::time::timeout(
+    let _join = crate::timeout(
         // timeout: shutdown waits at most this long for an enroll in progress.
         std::time::Duration::from_secs(10),
         Arc::clone(&hub.join_transition).lock_owned(),
@@ -549,7 +549,7 @@ pub(crate) async fn stop_at_shutdown(hub: &Arc<Hub>) {
     }
     if let Some(relay) = relay {
         // timeout: shutdown does not wait on a relay that will not stop.
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(6), relay.stop()).await;
+        let _ = crate::timeout(std::time::Duration::from_secs(6), relay.stop()).await;
     }
 }
 

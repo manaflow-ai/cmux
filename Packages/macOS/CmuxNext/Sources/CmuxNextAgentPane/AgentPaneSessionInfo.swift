@@ -13,6 +13,7 @@ public nonisolated struct AgentPaneSessionInfoModel: Codable, Equatable, Sendabl
 
     public struct Button: Codable, Equatable, Sendable {
         public var label: String
+        public var subtitle: String?
         public var symbol: String?
         public var action: String
         public var disabled: Bool?

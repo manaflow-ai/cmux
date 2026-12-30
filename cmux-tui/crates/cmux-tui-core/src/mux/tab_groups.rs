@@ -25,6 +25,7 @@ use crate::workspace_registry::{
     TabGroupState, new_saved_tab_group_id, new_tab_group_id, validate_tab_group_color,
     validate_tab_group_name, validate_workspace_group_id,
 };
+use cmux_tui_util::sort::SliceSortErased as _;
 mod blocks;
 pub(crate) use blocks::place_block;
 mod public_ids;
@@ -309,7 +310,7 @@ impl Mux {
                         members.push(*surface);
                     }
                 }
-                members.sort_by_key(|surface| tabs.iter().position(|tab| tab == surface));
+                members.sort_by_key_erased(|surface| tabs.iter().position(|tab| tab == surface));
                 let anchor = tabs.iter().position(|tab| *tab == members[0]).unwrap_or(0);
                 place_block(state, pane, &members, anchor);
                 edit.groups.groups.insert(

@@ -18,6 +18,7 @@
 //! fresh clients and a keyed mutation (a body with an `idempotency_key`) is sent once more after a
 //! connection failure, with the same key ([`replay`]).
 
+use crate::block_on::BlockOnErased as _;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::io::{Read as _, Write as _};
@@ -56,7 +57,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
 fn post_blocking(input: &[u8]) -> Value {
     let _ = rustls::crypto::ring::default_provider().install_default();
     match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-        Ok(runtime) => runtime.block_on(post(input)),
+        Ok(runtime) => runtime.block_on_erased(post(input)),
         Err(error) => failure("transport", &error.to_string()),
     }
 }

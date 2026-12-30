@@ -9,7 +9,7 @@ import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
 import { Switch } from "../../ui/Switch";
 import { focusRoute } from "../../ui/focusRoute";
-import { startVisibleInterval } from "../../ui/visibleInterval";
+import { isPageHidden, onPageVisibilityChange, startVisibleInterval } from "../../ui/visibleInterval";
 import type { PageClient } from "../shared/pageClient";
 import { AddDeviceOps, type AddDevicePlatformId, type AddDeviceSnapshot, type PairInvitePhase } from "./types";
 
@@ -37,6 +37,17 @@ function isPairingCodeReady(code: string): boolean {
   return clean.length === 8;
 }
 
+function callCopy(client: PageClient, target: string): Promise<boolean> {
+  try {
+    return Promise.resolve(client.call<{ ok?: boolean } | null>(AddDeviceOps.copy, { target })).then(
+      (res) => res?.ok !== false,
+      () => false,
+    );
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+
 function formatRemaining(ms: number): string {
   const totalSec = Math.max(0, Math.ceil(ms / 1000));
   const min = Math.floor(totalSec / 60);
@@ -58,13 +69,20 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
 
   const rootRef = useRef<HTMLDivElement>(null);
   const codeInputRef = useRef<HTMLInputElement>(null);
-  const copyTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  const refreshSeqRef = useRef(0);
+  const screenGenRef = useRef(0);
+  const copyGenRef = useRef(0);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const submittingCodeRef = useRef(false);
+  const confirmingPairRef = useRef(false);
   const lastReviewMachineRef = useRef<string | null>(null);
 
   const refresh = useCallback(async () => {
     if (!client) return;
+    const seq = ++refreshSeqRef.current;
     const next = await client.call<AddDeviceSnapshot>(AddDeviceOps.state, {}).catch(() => null);
-    if (!next) return;
+    if (!mountedRef.current || refreshSeqRef.current !== seq || !next) return;
     setSnapshot(next);
     if (next.pairingCodeError) setCodeError(next.pairingCodeError);
     if (
@@ -103,19 +121,57 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
     };
   }, [client, refresh]);
 
-  // Report tight rendered height to AddDeviceSheetPanel on every layout change.
+  // Report tight rendered height to AddDeviceSheetPanel synchronously before paint and on layout changes.
+  const lastReportedHeightRef = useRef<{ client: PageClient; height: number } | null>(null);
   useLayoutEffect(() => {
-    const reportSize = () => {
-      const el = rootRef.current;
-      if (!el || !client) return;
+    const el = rootRef.current;
+    if (!el || !client) return;
+    const doc = el.ownerDocument;
+    let active = true;
+    let pending = false;
+    const readHeight = (): number | undefined => {
       const height = Math.ceil(el.getBoundingClientRect().height);
-      if (height > 0) void client.call(AddDeviceOps.ready, { height }).catch(() => undefined);
+      if (height <= 0) return undefined;
+      if (lastReportedHeightRef.current?.client === client && lastReportedHeightRef.current.height === height) {
+        return undefined;
+      }
+      return height;
     };
-    const frame = requestAnimationFrame(reportSize);
-    const stopResize = rootRef.current ? observeElementResize(rootRef.current, reportSize) : undefined;
+    const sendHeight = (height: number | undefined) => {
+      if (!active || height === undefined) return;
+      if (lastReportedHeightRef.current?.client === client && lastReportedHeightRef.current.height === height) {
+        return;
+      }
+      const report = { client, height };
+      lastReportedHeightRef.current = report;
+      void client.call(AddDeviceOps.ready, { height }).catch(() => {
+        if (lastReportedHeightRef.current === report) lastReportedHeightRef.current = null;
+      });
+    };
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else {
+      sendHeight(readHeight());
+    }
+    const stopResize = observeElementResize(el, () => {
+      if (!active) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      const height = readHeight();
+      if (height === undefined) return;
+      return () => sendHeight(height);
+    });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!active || hidden || !pending) return;
+      pending = false;
+      sendHeight(readHeight());
+    }, doc);
     return () => {
-      cancelAnimationFrame(frame);
-      stopResize?.();
+      active = false;
+      stopVisibility();
+      stopResize();
     };
   }, [client, snapshot?.screen, snapshot?.invite?.kind, showQr, installMode]);
 
@@ -140,11 +196,32 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
     }
   }, [snapshot?.screen]);
 
+  const navigate = useCallback(
+    async (screen: AddDeviceSnapshot["screen"]) => {
+      screenGenRef.current += 1;
+      copyGenRef.current += 1;
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+      setCopiedKey(null);
+      setCodeError(undefined);
+      setConfirmError(undefined);
+      if (screen === "home") {
+        setShowQr(false);
+        setInstallMode(false);
+      }
+      await client?.call(AddDeviceOps.navigate, { screen }).catch(() => undefined);
+      if (!mountedRef.current) return;
+      await refresh();
+    },
+    [client, refresh],
+  );
+
   // Global keyboard shortcuts: Escape closes, Cmd+[ goes back.
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (event.key === "Escape") {
+        if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
         event.preventDefault();
         void client?.call(AddDeviceOps.close, {}).catch(() => undefined);
         return;
@@ -160,11 +237,19 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [client, snapshot]);
+  }, [client, navigate, snapshot]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
-      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      mountedRef.current = false;
+      refreshSeqRef.current += 1;
+      screenGenRef.current += 1;
+      copyGenRef.current += 1;
+      submittingCodeRef.current = false;
+      confirmingPairRef.current = false;
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
     };
   }, []);
 
@@ -172,47 +257,67 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
     void client?.call(AddDeviceOps.close, {}).catch(() => undefined);
   };
 
-  const navigate = async (screen: AddDeviceSnapshot["screen"]) => {
-    setCopiedKey(null);
-    setCodeError(undefined);
-    setConfirmError(undefined);
-    if (screen === "home") {
-      setShowQr(false);
-      setInstallMode(false);
-    }
-    await client?.call(AddDeviceOps.navigate, { screen }).catch(() => undefined);
-    await refresh();
-  };
-
   const triggerCopy = async (key: string, target: string) => {
     if (!client) return;
-    await client.call(AddDeviceOps.copy, { target }).catch(() => undefined);
+    const gen = ++copyGenRef.current;
+    const ok = await callCopy(client, target);
+    if (!mountedRef.current || copyGenRef.current !== gen) return;
+    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = null;
+    if (!ok) {
+      setCopiedKey(null);
+      return;
+    }
     setCopiedKey(key);
-    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = window.setTimeout(() => setCopiedKey(null), 1500);
+    const handle = setTimeout(() => {
+      if (copyTimerRef.current !== handle) return;
+      copyTimerRef.current = null;
+      if (mountedRef.current) setCopiedKey(null);
+    }, 1500);
+    copyTimerRef.current = handle;
   };
 
   const submitCode = async () => {
+    if (submittingCodeRef.current) return;
     if (!isPairingCodeReady(codeDraft)) {
       setCodeError("Enter the full pairing code shown on the other machine.");
       return;
     }
+    if (!client) return;
+    submittingCodeRef.current = true;
+    const gen = screenGenRef.current;
     setCodeError(undefined);
-    const res = await client
-      ?.call<{ ok?: boolean; error?: string }>(AddDeviceOps.submitCode, { code: codeDraft })
-      .catch(() => ({ ok: false, error: "Could not submit pairing code." }));
-    if (res && res.error) setCodeError(res.error);
+    try {
+      const res = await client
+        .call<{ ok?: boolean; error?: string }>(AddDeviceOps.submitCode, { code: codeDraft })
+        .catch(() => ({ ok: false, error: "Could not submit pairing code." }));
+      if (!mountedRef.current || screenGenRef.current !== gen) return;
+      if (res && res.error) setCodeError(res.error);
+    } finally {
+      submittingCodeRef.current = false;
+    }
   };
 
   const onCodeKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    if (
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    )
+      return;
+    if (event.key === "Enter") {
       event.preventDefault();
       void submitCode();
     }
   };
 
   const confirmPair = async () => {
-    if (!client) return;
+    if (!client || confirmingPairRef.current) return;
+    confirmingPairRef.current = true;
+    const gen = screenGenRef.current;
     setConfirmError(undefined);
     try {
       await client.call(AddDeviceOps.inviteConfirm, {
@@ -220,7 +325,10 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
         runChief: runChiefDraft,
       });
     } catch (err) {
+      if (!mountedRef.current || screenGenRef.current !== gen) return;
       setConfirmError(err instanceof Error ? err.message : "Click Confirm to approve this machine.");
+    } finally {
+      confirmingPairRef.current = false;
     }
   };
 
@@ -384,6 +492,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
             <div className="ad-card">
               <div className="ad-card__head">
                 <span className="ad-card__label">Run in terminal on the other machine</span>
+                {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role */}
                 <div className="ad-seg" role="group" aria-label="Command mode">
                   <button
                     type="button"
@@ -557,6 +666,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
               />
             </div>
 
+            {/* oxlint-disable-next-line jsx-a11y/label-has-associated-control */}
             <label className="ad-switch-row">
               <span className="ad-switch-row__label">Run Chief on this machine</span>
               <Switch size="md" checked={runChiefDraft} onCheckedChange={(checked) => setRunChiefDraft(checked)} />
@@ -748,6 +858,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
         </header>
 
         <div className="ad-body">
+          {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role */}
           <div className="ad-seg ad-seg--full" role="group" aria-label="Platform">
             {PLATFORM_OPTIONS.map((option) => (
               <button

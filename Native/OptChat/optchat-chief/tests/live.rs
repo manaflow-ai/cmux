@@ -8,7 +8,7 @@
 //! cache the first turn wrote (section 8), and each turn's later steps
 //! should read what the step before wrote.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};

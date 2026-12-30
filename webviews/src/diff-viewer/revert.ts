@@ -1,3 +1,4 @@
+import { isPageHidden } from "../ui/visibleInterval";
 // The diff tab's Revert and hunk Stage (D3, the Codex Review pane's): the host's
 // `cmux.diff.git.discard`, `.discardHunk`, `.undoDiscard`, `.stageHunk` and `.unstageHunk`
 // (DiffPageProvider+Revert.swift, +Git.swift). The host runs each in the tab's own repository,
@@ -76,31 +77,33 @@ export function diffRevertSource(
 ): DiffRevertSource | undefined {
   if (!page) return undefined;
   const call = (op: string, params: Record<string, unknown>) => page.call<unknown>(op, params);
-  const reverts = Object.values(DIFF_REVERT_OPS).every((op) => ops?.includes(op));
-  const stages = Object.values(DIFF_HUNK_STAGE_OPS).every((op) => ops?.includes(op));
+  const opsSet = ops && ops.length > 0 ? new Set(ops) : undefined;
+  const reverts =
+    opsSet !== undefined &&
+    opsSet.has(DIFF_REVERT_OPS.discard) &&
+    opsSet.has(DIFF_REVERT_OPS.discardHunk) &&
+    opsSet.has(DIFF_REVERT_OPS.undoDiscard);
+  const stages =
+    opsSet !== undefined && opsSet.has(DIFF_HUNK_STAGE_OPS.stage) && opsSet.has(DIFF_HUNK_STAGE_OPS.unstage);
   if (!reverts && !stages) return undefined;
-  return {
-    ...(reverts
-      ? {
-          revert: {
-            discard: (paths: string[], scope: RevertScope, sources?: string[]) =>
-              call(DIFF_REVERT_OPS.discard, { paths, scope, ...(sources && sources.length > 0 ? { sources } : {}) }),
-            discardHunk: async (paths: string[], hunk: string[], scope: RevertScope) => {
-              const value = await call(DIFF_REVERT_OPS.discardHunk, { paths, hunk, scope });
-              const undo = (value as { undo?: unknown } | null)?.undo;
-              return typeof undo === "string" ? undo : undefined;
-            },
-            undo: (token: string) => call(DIFF_REVERT_OPS.undoDiscard, { undo: token }),
-          },
-        }
-      : {}),
-    ...(stages
-      ? {
-          stageHunk: (paths: string[], hunk: string[], unstage: boolean) =>
-            call(unstage ? DIFF_HUNK_STAGE_OPS.unstage : DIFF_HUNK_STAGE_OPS.stage, { paths, hunk }),
-        }
-      : {}),
-  };
+  const result: DiffRevertSource = {};
+  if (reverts) {
+    result.revert = {
+      discard: (paths: string[], scope: RevertScope, sources?: string[]) =>
+        call(DIFF_REVERT_OPS.discard, sources && sources.length > 0 ? { paths, scope, sources } : { paths, scope }),
+      discardHunk: async (paths: string[], hunk: string[], scope: RevertScope) => {
+        const value = await call(DIFF_REVERT_OPS.discardHunk, { paths, hunk, scope });
+        const undo = (value as { undo?: unknown } | null)?.undo;
+        return typeof undo === "string" ? undo : undefined;
+      },
+      undo: (token: string) => call(DIFF_REVERT_OPS.undoDiscard, { undo: token }),
+    };
+  }
+  if (stages) {
+    result.stageHunk = (paths: string[], hunk: string[], unstage: boolean) =>
+      call(unstage ? DIFF_HUNK_STAGE_OPS.unstage : DIFF_HUNK_STAGE_OPS.stage, { paths, hunk });
+  }
+  return result;
 }
 
 /** The file's paths as the host names them: its path, then a rename's previous path. */
@@ -152,10 +155,10 @@ export function hunkFirstChange(
       continue;
     }
     if (content.additions + content.deletions === 0) continue;
-    return {
-      ...(content.deletions > 0 ? { deletions: hunk.deletionStart + deletions } : {}),
-      ...(content.additions > 0 ? { additions: hunk.additionStart + additions } : {}),
-    };
+    const change: { additions?: number; deletions?: number } = {};
+    if (content.deletions > 0) change.deletions = hunk.deletionStart + deletions;
+    if (content.additions > 0) change.additions = hunk.additionStart + additions;
+    return change;
   }
   return undefined;
 }
@@ -173,20 +176,29 @@ export function hunkAnchorRow(
   const first = hunkFirstChange(fileDiff, index);
   const file = lineElement.closest("pre");
   if (!first || !file) return undefined;
-  const rows = [
+  const delRow =
     first.deletions === undefined
       ? null
-      : file.querySelector(`[data-line-type="change-deletion"][data-line="${first.deletions}"]`),
+      : file.querySelector(`[data-line-type="change-deletion"][data-line="${first.deletions}"]`);
+  const addRow =
     first.additions === undefined
       ? null
-      : file.querySelector(`[data-line-type="change-addition"][data-line="${first.additions}"]`),
-  ].filter((row): row is Element => row !== null);
-  return rows.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
+      : file.querySelector(`[data-line-type="change-addition"][data-line="${first.additions}"]`);
+  if (!delRow) return addRow ?? undefined;
+  if (!addRow) return delRow;
+  if (isPageHidden(delRow.ownerDocument)) {
+    return (delRow.compareDocumentPosition(addRow) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 ? delRow : addRow;
+  }
+  return delRow.getBoundingClientRect().top <= addRow.getBoundingClientRect().top ? delRow : addRow;
 }
 
 /** A diff line's text without its line ending: the host matches git's lines with `\r` dropped. */
 function bare(line: string | undefined): string {
-  return (line ?? "").replace(/\n$/, "").replace(/\r$/, "");
+  if (!line) return "";
+  let end = line.length;
+  if (end > 0 && line.charCodeAt(end - 1) === 10) end -= 1;
+  if (end > 0 && line.charCodeAt(end - 1) === 13) end -= 1;
+  return end === line.length ? line : line.slice(0, end);
 }
 
 /**
@@ -224,20 +236,27 @@ export function allPaths(
   withPrevious: boolean,
 ): string[] {
   const seen = new Set<string>();
-  for (const item of items) {
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
     const path = pathOf(item);
-    const previous = typeof item.fileDiff?.prevName === "string" ? item.fileDiff.prevName : null;
-    for (const each of withPrevious ? filePaths(path, previous) : [path]) seen.add(each);
+    seen.add(path);
+    if (withPrevious) {
+      const previous = item.fileDiff?.prevName;
+      if (typeof previous === "string" && previous && previous !== path) seen.add(previous);
+    }
   }
-  return [...seen];
+  return Array.from(seen);
 }
 
 /** The rename sources among `items`: the previous paths Revert all names besides the new ones. */
 export function renameSources(items: readonly DiffItem[], pathOf: (item: DiffItem) => string): string[] {
-  return items.flatMap((item) => {
+  const out: string[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
     const previous = item.fileDiff?.prevName;
-    return typeof previous === "string" && previous !== pathOf(item) ? [previous] : [];
-  });
+    if (typeof previous === "string" && previous !== pathOf(item)) out.push(previous);
+  }
+  return out;
 }
 
 /** `list` in runs of at most `size`. */

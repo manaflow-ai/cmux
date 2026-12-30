@@ -1,7 +1,7 @@
 public import AppKit
-public import CmuxNextDesign
+public import CmuxNextDesignTokens
 public import CmuxNextHistory
-public import CmuxNextSettings
+public import CmuxNextPageContract
 import Foundation
 import os
 
@@ -39,15 +39,13 @@ public final class HistoryCookieBackupsPageProvider: PageProvider {
     /// The page view the dialog attaches to.
     public var anchor: () -> NSView? = { nil }
     /// The person's answer to the delete question (tests answer it).
-    public var confirm: (CmuxDialogSpec, NSWindow?) async -> Bool = { spec, window in
-        await CmuxDialogCenter.shared.present(spec, in: window.map { .window($0) } ?? .app).button == "confirm"
-    }
+    public var confirm: (CmuxDialogSpec, NSWindow?) async -> Bool = { _, _ in false }
 
     public init(personOnlyMessage: @escaping () -> String = { "Only you can start this, with a click or key in the page." }, backups: @escaping () -> CookieBackupStore?) {
         (self.personOnlyMessage, self.backups) = (personOnlyMessage, backups)
     }
 
-    public func call(_ op: String, params: CmuxNextSettings.JSONValue, context: PageCallContext) async throws -> CmuxNextSettings.JSONValue {
+    public func call(_ op: String, params: CmuxNextPageContract.JSONValue, context: PageCallContext) async throws -> CmuxNextPageContract.JSONValue {
         switch op {
         case Self.prefix + "list":
             return ["backups": .array(await list().map(Self.json))]
@@ -57,15 +55,15 @@ public final class HistoryCookieBackupsPageProvider: PageProvider {
             // script cannot stack confirmation dialogs on one click.
             try spendGesture(context)
             guard await confirm(Self.question, anchor()?.window) else { return ["confirmed": false] }
-            return ["confirmed": true, "deleted": CmuxNextSettings.JSONValue(await delete(ids))]
+            return ["confirmed": true, "deleted": CmuxNextPageContract.JSONValue(await delete(ids))]
         default:
             guard let relay, op.hasPrefix("cmux.history.") else { throw PageError.unknownOp(op) }
             if op == "cmux.history.entries.list", let history {
                 let read = try await history.list(params)
                 shown = Dictionary(read.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                 // The daemon's row shape (webviews/src/pages/history/types.ts), and its `pending_kinds` when the list is not complete.
-                var reply: [String: CmuxNextSettings.JSONValue] = ["entries": .array(read.entries.map(\.pageJSON)), "revision": .number(0)]
-                if !read.pending.isEmpty { reply["pending_kinds"] = .array(read.pending.map(\.rawValue).sorted().map(CmuxNextSettings.JSONValue.string)) }
+                var reply: [String: CmuxNextPageContract.JSONValue] = ["entries": .array(read.entries.map(\.pageJSON)), "revision": .number(0)]
+                if !read.pending.isEmpty { reply["pending_kinds"] = .array(read.pending.map(\.rawValue).sorted().map(CmuxNextPageContract.JSONValue.string)) }
                 return .object(reply)
             }
             guard Self.gestureOperations.contains(op) else { return try await relay.call(op, params: params, context: context) }
@@ -76,8 +74,8 @@ public final class HistoryCookieBackupsPageProvider: PageProvider {
         }
     }
 
-    public func subscribe(_ stream: String, filter: CmuxNextSettings.JSONValue, context: PageCallContext,
-                          onEvent: @escaping @MainActor (CmuxNextSettings.JSONValue) -> Void) async throws -> PageSubscription {
+    public func subscribe(_ stream: String, filter: CmuxNextPageContract.JSONValue, context: PageCallContext,
+                          onEvent: @escaping @MainActor (CmuxNextPageContract.JSONValue) -> Void) async throws -> PageSubscription {
         guard let relay else { throw PageError.unknownOp(stream) }
         return try await relay.subscribe(stream, filter: filter, context: context, onEvent: onEvent)
     }
@@ -104,8 +102,8 @@ public final class HistoryCookieBackupsPageProvider: PageProvider {
         return deleted
     }
 
-    private static func json(_ summary: CookieBackupSummary) -> CmuxNextSettings.JSONValue {
-        var object: [String: CmuxNextSettings.JSONValue] = [
+    private static func json(_ summary: CookieBackupSummary) -> CmuxNextPageContract.JSONValue {
+        var object: [String: CmuxNextPageContract.JSONValue] = [
             "id": .string(summary.restoreID),
             "created_at_ms": .number((summary.createdAt.timeIntervalSince1970 * 1_000).rounded()),
         ]
@@ -115,7 +113,7 @@ public final class HistoryCookieBackupsPageProvider: PageProvider {
 
     /// `ids`: a non-empty array of distinct non-empty backup ids; anything else is refused (a
     /// mixed array is not read as its string part).
-    static func ids(_ params: CmuxNextSettings.JSONValue) throws -> [String] {
+    static func ids(_ params: CmuxNextPageContract.JSONValue) throws -> [String] {
         let refused = PageError.invalidParams("ids must be a non-empty array of backup ids")
         guard case .array(let items)? = params["ids"], !items.isEmpty else { throw refused }
         let ids = try items.map { item -> String in
@@ -128,7 +126,7 @@ public final class HistoryCookieBackupsPageProvider: PageProvider {
 
     static var question: CmuxDialogSpec {
         CmuxDialogSpec(usesTransientMaterial: true, title: HistoryCookieBackupStrings.confirmTitle, lines: [HistoryCookieBackupStrings.confirmMessage],
-                       buttons: [.cancel(), CmuxDialogButton(id: "confirm", title: HistoryCookieBackupStrings.confirmDelete, role: .destructive)],
+                       buttons: [CmuxDialogButton(id: "cancel", title: HistoryCookieBackupStrings.cancel, role: .cancel), CmuxDialogButton(id: "confirm", title: HistoryCookieBackupStrings.confirmDelete, role: .destructive)],
                        identifier: "cmux.history.cookieBackups.confirm")
     }
 
@@ -145,5 +143,6 @@ nonisolated enum HistoryCookieBackupStrings {
     static var confirmMessage: String {
         t("cookieBackups.confirm.message", "An agent can no longer undo these cookie clears. You cannot undo this.")
     }
+    static var cancel: String { t("cookieBackups.confirm.cancel", "Cancel") }
     static var confirmDelete: String { t("cookieBackups.confirm.delete", "Delete Backups") }
 }

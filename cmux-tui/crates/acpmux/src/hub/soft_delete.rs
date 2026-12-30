@@ -23,6 +23,7 @@
 //! ignores `grace` and deletes at once, so a new client never keeps a chat it meant to delete.
 
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 
 /// The tag a deleted chat carries: when it was deleted (Unix ms).
 pub(crate) const DELETED_TAG: &str = "deleted";
@@ -140,7 +141,7 @@ impl Hub {
         let mut rows: Vec<&SessionMeta> = Vec::new();
         let deleted = self.deleted.lock();
         rows.extend(deleted.values());
-        rows.sort_by_key(|m| (deleted_until(m), m.id.clone()));
+        rows.sort_by_key_erased(|m| (deleted_until(m), m.id.clone()));
         json!({"sessions": rows.into_iter().map(deleted_row).collect::<Vec<_>>()})
     }
 

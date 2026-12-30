@@ -60,10 +60,14 @@ type Entry = MountedPanel & {
  * component encoded once, so a decoded `%2F` can never become a separator. */
 export function bundleAssetURL(base: string, path: string): string | undefined {
   try {
-    const parts = path.split("/").map((part) => decodeURIComponent(part));
-    if (parts.some((part) => !part || part === "." || part === ".." || part.includes("/") || part.includes("\\")))
-      return undefined;
-    return base + parts.map(encodeURIComponent).join("/");
+    const rawParts = path.split("/");
+    let encoded = base;
+    for (let i = 0; i < rawParts.length; i += 1) {
+      const part = decodeURIComponent(rawParts[i]!);
+      if (!part || part === "." || part === ".." || part.includes("/") || part.includes("\\")) return undefined;
+      encoded += i > 0 ? `/${encodeURIComponent(part)}` : encodeURIComponent(part);
+    }
+    return encoded;
   } catch {
     return undefined;
   }
@@ -72,26 +76,31 @@ const EMPTY: readonly MountedPanel[] = [];
 
 function readPanels(value: unknown): AppPanel[] {
   const panels = (value as { panels?: unknown } | null)?.panels;
-  if (!Array.isArray(panels)) return [];
+  if (!Array.isArray(panels) || panels.length === 0) return [];
   const seen = new Set<string>();
-  return panels
-    .filter((panel): panel is AppPanel => {
-      if (
-        !panel ||
-        typeof panel !== "object" ||
-        typeof panel.app !== "string" ||
-        !panel.app ||
-        typeof panel.section !== "string" ||
-        !panel.section ||
-        typeof panel.title !== "string"
-      )
-        return false;
-      const id = panelId(panel);
-      if (seen.has(id)) return false;
-      seen.add(id);
-      return true;
-    })
-    .map(({ app, section, title, symbol }) => ({ app, section, title, ...(typeof symbol === "string" && { symbol }) }));
+  const out: AppPanel[] = [];
+  for (let i = 0; i < panels.length; i += 1) {
+    const panel = panels[i] as Record<string, unknown> | null;
+    if (
+      !panel ||
+      typeof panel !== "object" ||
+      typeof panel.app !== "string" ||
+      !panel.app ||
+      typeof panel.section !== "string" ||
+      !panel.section ||
+      typeof panel.title !== "string"
+    )
+      continue;
+    const item: AppPanel =
+      typeof panel.symbol === "string"
+        ? { app: panel.app, section: panel.section, title: panel.title, symbol: panel.symbol }
+        : { app: panel.app, section: panel.section, title: panel.title };
+    const id = panelId(item);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(item);
+  }
+  return out;
 }
 
 /** One pane/context's mount lifetime. Scene events notify the touched scene nodes only, never the
@@ -159,7 +168,8 @@ export class AppPanelsClient {
       panels = [];
     } // An older host offers no sections and no user-facing error.
     if (!this.active || listing !== this.listing) return;
-    const wanted = new Set(panels.map(panelId));
+    const wanted = new Set<ReturnType<typeof panelId>>();
+    for (let i = 0; i < panels.length; i += 1) wanted.add(panelId(panels[i]!));
     for (const [id, entry] of this.entries) {
       if (wanted.has(id)) continue;
       this.release(entry);

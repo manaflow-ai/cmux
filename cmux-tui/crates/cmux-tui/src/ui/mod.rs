@@ -60,6 +60,17 @@ impl ReusableRowBuffer {
 /// Ratatui stores a wide glyph in its lead cell and leaves its following
 /// cell blank. Blanking a lead or tail cut by either crop boundary prevents
 /// the terminal renderer from overwriting an adjacent pane or wrapping.
+#[inline]
+fn fast_symbol_width(symbol: &str) -> u16 {
+    let bytes = symbol.as_bytes();
+    if let &[byte] = bytes
+        && (0x20..0x7f).contains(&byte)
+    {
+        return 1;
+    }
+    symbol.cell_width()
+}
+
 pub(crate) fn copy_buffer_row_cropped(
     source: &Buffer,
     source_row: u16,
@@ -85,14 +96,33 @@ pub(crate) fn copy_buffer_row_cropped(
         .width
         .min(source_right.saturating_sub(source_left))
         .min(target_right.saturating_sub(target_rect.x));
+    let width_usize = usize::from(width);
+    let src_row_base = usize::from(source_y.saturating_sub(source.area.y))
+        .saturating_mul(usize::from(source.area.width));
+    let src_x_off = usize::from(source_left.saturating_sub(source.area.x));
+    let src_start = src_row_base.saturating_add(src_x_off);
+    let dst_row_base = usize::from(target_rect.y.saturating_sub(target.area.y))
+        .saturating_mul(usize::from(target.area.width));
+    let dst_start =
+        dst_row_base.saturating_add(usize::from(target_rect.x.saturating_sub(target.area.x)));
+
     let partial_left = source_left > source.area.x
-        && source[(source_left - 1, source_y)].symbol().cell_width() > 1;
-    for dx in 0..width {
-        let source_cell = &source[(source_left + dx, source_y)];
-        let target_cell = &mut target[(target_rect.x + dx, target_rect.y)];
+        && source
+            .content
+            .get(src_start.saturating_sub(1))
+            .is_some_and(|cell| fast_symbol_width(cell.symbol()) > 1);
+    let Some(src_slice) = source.content.get(src_start..src_start.saturating_add(width_usize))
+    else {
+        return 0;
+    };
+    let Some(dst_slice) = target.content.get_mut(dst_start..dst_start.saturating_add(width_usize))
+    else {
+        return 0;
+    };
+    for (dx, (source_cell, target_cell)) in src_slice.iter().zip(dst_slice.iter_mut()).enumerate() {
         *target_cell = source_cell.clone();
-        let symbol_width = source_cell.symbol().cell_width();
-        if (dx == 0 && partial_left) || symbol_width > width.saturating_sub(dx) {
+        let symbol_width = usize::from(fast_symbol_width(source_cell.symbol()));
+        if (dx == 0 && partial_left) || symbol_width > width_usize.saturating_sub(dx) {
             target_cell.set_symbol(" ");
         }
     }
@@ -384,7 +414,20 @@ fn sanitize_render_buffer(buffer: &mut Buffer) {
     // final invariant across titles, plugin UI, browser text, and future
     // renderers so one malformed cell cannot take down the frontend.
     for cell in &mut buffer.content {
-        if cell.symbol().chars().any(char::is_control) {
+        let sym = cell.symbol();
+        let bytes = sym.as_bytes();
+        if let &[byte] = bytes {
+            if (0x20..0x7f).contains(&byte) {
+                continue;
+            }
+            cell.set_symbol(" ");
+            continue;
+        }
+        if bytes.is_ascii() {
+            if bytes.iter().any(|&b| b < 0x20 || b == 0x7f) {
+                cell.set_symbol(" ");
+            }
+        } else if sym.chars().any(char::is_control) {
             cell.set_symbol(" ");
         }
     }
@@ -449,7 +492,9 @@ fn draw_status_bar(app: &mut App, frame: &mut Frame) {
             // Powerline transition: the separator's foreground takes this
             // segment's background and its background the next segment's
             // (or the bar's own, after the last segment).
-            let next_bg = left_segments[index + 1..]
+            let next_bg = left_segments
+                .get(index.saturating_add(1)..)
+                .unwrap_or_default()
                 .iter()
                 .find(|next| !next.text.is_empty())
                 .map(segment_bg)
@@ -546,8 +591,7 @@ fn draw_status_bar(app: &mut App, frame: &mut Frame) {
     let right_separator = app.config.status_bar.right_separator.as_deref();
     // Empty texts are normal before a command's first result; later
     // segments still draw.
-    for index in (0..right_segments.len()).rev() {
-        let segment = &right_segments[index];
+    for (index, segment) in right_segments.iter().enumerate().rev() {
         if segment.text.is_empty() {
             continue;
         }
@@ -571,7 +615,9 @@ fn draw_status_bar(app: &mut App, frame: &mut Frame) {
             // Mirrored powerline transition: the separator sits left of its
             // segment, foreground from the segment, background from the
             // next segment to the left (or the bar itself).
-            let left_bg = right_segments[..index]
+            let left_bg = right_segments
+                .get(..index)
+                .unwrap_or_default()
                 .iter()
                 .rev()
                 .find(|previous| !previous.text.is_empty())
@@ -724,9 +770,26 @@ fn draw_prefix_help_bar(app: &App, frame: &mut Frame, bar_x: u16, y: u16) {
 const TRUNCATE_BYTES_PER_CELL: usize = 128;
 const TRUNCATE_MAX_OUTPUT_BYTES: usize = 4_096;
 
+#[inline]
+fn is_printable_ascii(s: &str) -> bool {
+    s.bytes().all(|b| (0x20..0x7f).contains(&b))
+}
+
 pub(crate) fn truncate(s: &str, max: usize) -> String {
     if max == 0 {
         return String::new();
+    }
+    if is_printable_ascii(s) {
+        if s.len() <= max {
+            return s.to_string();
+        }
+        let keep = max.saturating_sub(1);
+        let mut out = String::with_capacity(keep.saturating_add('…'.len_utf8()));
+        if let Some(prefix) = s.get(..keep) {
+            out.push_str(prefix);
+        }
+        out.push('…');
+        return out;
     }
 
     // Display width alone does not bound combining marks or other zero-width
@@ -735,11 +798,11 @@ pub(crate) fn truncate(s: &str, max: usize) -> String {
         .saturating_mul(TRUNCATE_BYTES_PER_CELL)
         .clamp(TRUNCATE_BYTES_PER_CELL, TRUNCATE_MAX_OUTPUT_BYTES);
     let mut prefix_end = s.len().min(output_byte_budget);
-    while !s.is_char_boundary(prefix_end) {
-        prefix_end -= 1;
+    while prefix_end > 0 && !s.is_char_boundary(prefix_end) {
+        prefix_end = prefix_end.saturating_sub(1);
     }
     let byte_truncated = prefix_end < s.len();
-    let bounded_prefix = &s[..prefix_end];
+    let bounded_prefix = s.get(..prefix_end).unwrap_or_default();
 
     if !byte_truncated && usize::from(bounded_prefix.cell_width()) <= max {
         return bounded_prefix.to_string();
@@ -751,11 +814,11 @@ pub(crate) fn truncate(s: &str, max: usize) -> String {
     let complete_prefix = if byte_truncated {
         let last_grapheme_start =
             bounded_prefix.grapheme_indices(true).next_back().map(|(index, _)| index).unwrap_or(0);
-        &bounded_prefix[..last_grapheme_start]
+        bounded_prefix.get(..last_grapheme_start).unwrap_or_default()
     } else {
         bounded_prefix
     };
-    let content_width = max - 1;
+    let content_width = max.saturating_sub(1);
     let content_byte_budget = output_byte_budget.saturating_sub('…'.len_utf8());
     let mut width: usize = 0;
     let mut out = String::with_capacity(
@@ -769,7 +832,7 @@ pub(crate) fn truncate(s: &str, max: usize) -> String {
             break;
         }
         out.push_str(grapheme);
-        width += grapheme_width;
+        width = width.saturating_add(grapheme_width);
     }
     out.push('…');
     out
@@ -779,13 +842,34 @@ pub(crate) fn middle_truncate(input: &str, max_width: usize) -> String {
     if max_width == 0 {
         return String::new();
     }
+    if is_printable_ascii(input) {
+        if input.len() <= max_width {
+            return input.to_string();
+        }
+        if max_width <= 3 {
+            return ".".repeat(max_width);
+        }
+        let keep_width = max_width.saturating_sub(3);
+        let front_width = keep_width.div_ceil(2);
+        let back_width = keep_width / 2;
+        let mut output = String::with_capacity(max_width);
+        if let Some(front) = input.get(..front_width) {
+            output.push_str(front);
+        }
+        output.push_str("...");
+        let back_start = input.len().saturating_sub(back_width);
+        if let Some(back) = input.get(back_start..) {
+            output.push_str(back);
+        }
+        return output;
+    }
     if usize::from(input.cell_width()) <= max_width {
         return input.to_string();
     }
     if max_width <= 3 {
         return ".".repeat(max_width);
     }
-    let keep_width = max_width - 3;
+    let keep_width = max_width.saturating_sub(3);
     let front_width = keep_width.div_ceil(2);
     let back_width = keep_width / 2;
     let graphemes = input.graphemes(true).collect::<Vec<_>>();
@@ -797,7 +881,7 @@ pub(crate) fn middle_truncate(input: &str, max_width: usize) -> String {
             break;
         }
         front.push_str(grapheme);
-        width += grapheme_width;
+        width = width.saturating_add(grapheme_width);
     }
     let mut back = Vec::new();
     width = 0;
@@ -807,7 +891,7 @@ pub(crate) fn middle_truncate(input: &str, max_width: usize) -> String {
             break;
         }
         back.push(grapheme);
-        width += grapheme_width;
+        width = width.saturating_add(grapheme_width);
     }
     let mut output = front;
     output.push_str("...");

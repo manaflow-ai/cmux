@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import QuartzCore
 
 // The shoot core every UI shell host shares: the leaf shell (cmux-ui-layer, UiShellShoot.swift) and the heavy-module
 // hosts (cmux-ui-home, cmux-ui-settings, cmux-ui-cloud), each with its own scenes.
@@ -185,7 +186,7 @@ extension UiShellScene {
     /// build of the hosts, ui shells build run 46275212249, failed here.)
     public init(name: String, module: String, keeping open: @escaping @MainActor () -> [AnyObject]) {
         let kept = UiShellKept()
-        self.init(name: name, module: module) { kept.objects += open() }
+        self.init(name: name, module: module) { kept.objects = open() }
     }
 }
 
@@ -308,12 +309,17 @@ public enum UiShellShooter {
 
     /// Shoots `options.scenes` of `all` (every scene when empty) into `options.output` and writes receipt.json there.
     public static func run(_ options: UiShellShootOptions, scenes all: [UiShellScene]) throws -> UiShellReceipt {
-        try run(options) { all }
+        try run(options, tearDown: false) { all }
     }
 
     /// Shoots as `run(_:scenes:)` does, calling `make` once per `--appearance` so each look opens fresh windows (a
     /// playground that keeps its window would otherwise draw the second look in the first's).
     public static func run(_ options: UiShellShootOptions, scenes make: @MainActor () -> [UiShellScene]) throws -> UiShellReceipt {
+        try run(options, tearDown: true, scenes: make)
+    }
+
+    private static func run(_ options: UiShellShootOptions, tearDown: Bool,
+                            scenes make: @MainActor () -> [UiShellScene]) throws -> UiShellReceipt {
         let start = ContinuousClock.now
         try FileManager.default.createDirectory(at: options.output, withIntermediateDirectories: true)
         let looks: [UiShellAppearance?] = options.appearances.isEmpty ? [nil] : options.appearances
@@ -321,15 +327,19 @@ public enum UiShellShooter {
         defer { NSApp.appearance = saved }
         var shots: [UiShellShot] = []
         for look in looks {
-            if let look { NSApp.appearance = NSAppearance(named: look.name) }
-            let all = make()
-            let unknown = options.scenes.filter { name in !all.contains { $0.name == name } }
-            guard unknown.isEmpty else {
-                throw UiShellShootError.unknownScenes(unknown, known: all.map(\.name))
-            }
-            let chosen = options.scenes.isEmpty ? all : all.filter { options.scenes.contains($0.name) }
-            for scene in chosen {
-                shots.append(shoot(scene, variant: options.variant, appearance: look, into: options.output))
+            try autoreleasepool {
+                if let look { NSApp.appearance = NSAppearance(named: look.name) }
+                let all = make()
+                let unknown = options.scenes.filter { name in !all.contains { $0.name == name } }
+                guard unknown.isEmpty else {
+                    throw UiShellShootError.unknownScenes(unknown, known: all.map(\.name))
+                }
+                let chosen = options.scenes.isEmpty ? all : all.filter { options.scenes.contains($0.name) }
+                for scene in chosen {
+                    shots.append(autoreleasepool {
+                        shoot(scene, variant: options.variant, appearance: look, into: options.output, tearDown: tearDown)
+                    })
+                }
             }
         }
         let receipt = UiShellReceipt(shots: shots, totalMs: milliseconds(since: start), themes: options.themes.path)
@@ -345,11 +355,24 @@ public enum UiShellShooter {
             if !scene.variants.isEmpty {
                 return .init(name: scene.name, module: scene.module, variants: scene.variants, variantSource: "scene")
             }
-            let opened = open(scene.open)
-            defer { opened.forEach { $0.orderOut(nil) } }
-            return .init(name: scene.name, module: scene.module, variants: UiShellVariants.segmentSlugs(in: opened),
-                         variantSource: "segments")
+            return autoreleasepool {
+                let opened = open(scene.open)
+                defer { dismiss(opened, tearDown: true) }
+                return .init(name: scene.name, module: scene.module, variants: UiShellVariants.segmentSlugs(in: opened),
+                             variantSource: "segments")
+            }
         })
+    }
+
+    private static func dismiss(_ windows: [NSWindow], tearDown: Bool) {
+        for window in windows {
+            window.orderOut(nil)
+            if tearDown {
+                window.contentView = nil
+                window.close()
+            }
+        }
+        if tearDown && !windows.isEmpty { CATransaction.flush() }
     }
 
     /// Runs `body` and gives the visible windows it opened, after one settle turn. A window counts when it was not
@@ -369,7 +392,7 @@ public enum UiShellShooter {
     }
 
     private static func shoot(_ scene: UiShellScene, variant: String?, appearance: UiShellAppearance?,
-                              into output: URL) -> UiShellShot {
+                              into output: URL, tearDown: Bool) -> UiShellShot {
         let start = ContinuousClock.now
         var shot = UiShellShot(scene: scene.name, module: scene.module, variant: variant, appearance: appearance)
         let opened: [NSWindow]
@@ -393,7 +416,7 @@ public enum UiShellShooter {
             } else {
                 shot.error = UiShellShootError.unknownVariant(variant, scene: scene.name,
                                                               known: UiShellVariants.segmentSlugs(in: opened)).description
-                opened.forEach { $0.orderOut(nil) }
+                dismiss(opened, tearDown: tearDown)
                 shot.ms = milliseconds(since: start)
                 return shot
             }
@@ -408,7 +431,7 @@ public enum UiShellShooter {
             } catch {
                 shot.error = "\(file): \(error)"
             }
-            window.orderOut(nil)
+            dismiss([window], tearDown: tearDown)
         }
         shot.ms = milliseconds(since: start)
         return shot
@@ -419,18 +442,20 @@ public enum UiShellShooter {
     /// a window's vibrancy), so a light shot's dark text and a dark shot's white text would sit on whatever the
     /// viewer's page is (cmux#71776's menu bar shots read as dark-on-dark). Every shot is opaque.
     public static func snapshot(_ window: NSWindow, to path: URL) throws {
-        guard let view = window.contentView else { throw UiShellShootError.noContentView }
-        view.layoutSubtreeIfNeeded()
-        view.displayIfNeeded()
-        let rect = view.bounds
-        guard rect.width > 0, rect.height > 0, let bitmap = view.bitmapImageRepForCachingDisplay(in: rect) else {
-            throw UiShellShootError.noBitmap
+        try autoreleasepool {
+            guard let view = window.contentView else { throw UiShellShootError.noContentView }
+            view.layoutSubtreeIfNeeded()
+            view.displayIfNeeded()
+            let rect = view.bounds
+            guard rect.width > 0, rect.height > 0, let bitmap = view.bitmapImageRepForCachingDisplay(in: rect) else {
+                throw UiShellShootError.noBitmap
+            }
+            view.cacheDisplay(in: rect, to: bitmap)
+            let opaque = try opaqueCopy(of: bitmap, backdrop: window.backgroundColor ?? .windowBackgroundColor,
+                                        appearance: view.effectiveAppearance)
+            guard let data = opaque.representation(using: .png, properties: [:]) else { throw UiShellShootError.noBitmap }
+            try data.write(to: path, options: .atomic)
         }
-        view.cacheDisplay(in: rect, to: bitmap)
-        let opaque = try opaqueCopy(of: bitmap, backdrop: window.backgroundColor ?? .windowBackgroundColor,
-                                    appearance: view.effectiveAppearance)
-        guard let data = opaque.representation(using: .png, properties: [:]) else { throw UiShellShootError.noBitmap }
-        try data.write(to: path, options: .atomic)
     }
 
     /// `bitmap` drawn over `backdrop` resolved in `appearance`: every pixel's alpha is 1.

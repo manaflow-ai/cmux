@@ -1,4 +1,5 @@
 import { observeElementsResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { use, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { naturalHeight } from "../../ui/popupHost";
@@ -119,7 +120,13 @@ export function ComposerListLayer({ children }: { children: ReactNode }) {
         }
       }
     };
+    const doc = node.ownerDocument;
+    let pending = false;
     const schedule = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       if (typeof requestAnimationFrame !== "function") {
         place();
         return;
@@ -129,6 +136,21 @@ export function ComposerListLayer({ children }: { children: ReactNode }) {
     const scheduleWithRadius = () => {
       radiusDirty = true;
       schedule();
+    };
+    const placeOnResize = (): (() => void) | undefined => {
+      radiusDirty = true;
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      if (isPageHidden(doc)) {
+        pending = true;
+        return undefined;
+      }
+      const at = box.getBoundingClientRect();
+      // Ignore hidden-tab 0x0 collapse once placed so the composer list layer keeps its geometry across tab switches.
+      if (initialized && at.width <= 0 && at.height <= 0) return undefined;
+      return () => place();
     };
     place();
     // A scroller around the box but not the layer moves one without the other; the transcript's
@@ -146,13 +168,29 @@ export function ComposerListLayer({ children }: { children: ReactNode }) {
       resizeTargets.push(ancestor);
       if (ancestor === host) break;
     }
-    const stopResize = observeElementsResize(resizeTargets, scheduleWithRadius);
-    window.addEventListener("resize", scheduleWithRadius);
+    // Place synchronously pre-paint on ResizeObserver: `node` is an absolutely-positioned portal
+    // outside `resizeTargets`, so aligning it before paint causes zero ResizeObserver loop and avoids
+    // a one-frame detached backdrop on pane split, close, or resize.
+    const stopResize = observeElementsResize(resizeTargets, placeOnResize);
+    window.addEventListener("resize", scheduleWithRadius, { passive: true });
     window.addEventListener("scroll", onScroll, { capture: true, passive: true });
     // The list's rows change as the query narrows it: its natural height decides the side.
     const rows = typeof MutationObserver === "undefined" ? undefined : new MutationObserver(schedule);
     rows?.observe(node, { childList: true, subtree: true });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+          pending = true;
+        }
+      } else if (pending) {
+        pending = false;
+        schedule();
+      }
+    }, doc);
     return () => {
+      stopVisibility();
       if (frame) cancelAnimationFrame(frame);
       rows?.disconnect();
       stopResize();

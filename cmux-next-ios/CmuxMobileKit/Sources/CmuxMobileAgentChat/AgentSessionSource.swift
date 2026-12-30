@@ -340,6 +340,8 @@ public struct AgentAttachment: Hashable, Sendable, Codable, Identifiable {
 @MainActor
 public protocol AgentSessionSource: AnyObject {
     var summary: AgentSessionSummary { get }
+    /// The Mac's session this source reads and sends to; nil for one that has none (not started, a mock).
+    var boundSessionID: String? { get }
     /// Every record from the start of the session (history replay), then live records.
     func events() -> AsyncStream<AgentSessionEvent>
     /// ``events()`` for a reader that applies what the source already holds before the run loop
@@ -453,6 +455,7 @@ public protocol AgentSessionSource: AnyObject {
 }
 
 extension AgentSessionSource {
+    public var boundSessionID: String? { nil }
     public var attachmentUploader: AttachmentUploads.Uploader? { nil }
     public func openEvents() -> (held: [AgentSessionEvent], later: AsyncStream<AgentSessionEvent>) { ([], events()) }
     public func attachmentData(_ attachment: AgentAttachment) async -> Data? { nil }

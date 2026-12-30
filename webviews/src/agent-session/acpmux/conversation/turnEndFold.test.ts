@@ -512,3 +512,73 @@ test("playTurnEnd settles and removes copies immediately when document becomes h
     dom.window.close();
   }
 });
+
+test("a mid-turn steer (steeredLiveTurn) closing worked-<prompt> while the turn keeps running is not a turn end", () => {
+  const running: AcpmuxRow[] = [
+    row("u1", "user"),
+    { ...row("worked-u1", "worked"), turnPhase: "running" },
+    row("r1", "assistant"),
+    row(LIVE_THINKING, "thinking"),
+  ];
+  // Optimistic mid-turn steer (`delivery.queued: true`, synthetic `superseded-*` footer)
+  const afterOptSteer: AcpmuxRow[] = [
+    row("u1", "user"),
+    row("worked-u1", "worked"),
+    row("r1", "assistant"),
+    row("superseded-p2", "turnSummary"),
+    {
+      ...row("local-p2", "user"),
+      pending: true,
+      delivery: { state: "sending", promptId: "p2", sessionId: "s1", sentAt: 10, queued: true },
+    },
+    row(LIVE_THINKING, "thinking"),
+  ];
+  expect(endsTurn(running, afterOptSteer)).toBe(false);
+
+  // Recorded steer (`steer: "waiting"` or `steer: "landed"`) arriving without a prior optimistic frame
+  const afterWaitingSteer: AcpmuxRow[] = [
+    row("u1", "user"),
+    row("worked-u1", "worked"),
+    row("r1", "assistant"),
+    row("superseded-p2", "turnSummary"),
+    { ...row("user-9", "user"), steer: "waiting" },
+    row(LIVE_THINKING, "thinking"),
+  ];
+  expect(endsTurn(running, afterWaitingSteer)).toBe(false);
+
+  const afterLandedSteer: AcpmuxRow[] = [
+    row("u1", "user"),
+    row("worked-u1", "worked"),
+    row("r1", "assistant"),
+    row("superseded-p2", "turnSummary"),
+    { ...row("user-9", "user"), steer: "landed" },
+    row(LIVE_THINKING, "thinking"),
+  ];
+  expect(endsTurn(running, afterLandedSteer)).toBe(false);
+
+  // Real turn end + next prompt after a turn that had an earlier landed steer still counts as a turn end.
+  const steeredRunning: AcpmuxRow[] = [
+    row("u1", "user"),
+    row("worked-u1", "worked"),
+    row("r1", "assistant"),
+    row("superseded-s0", "turnSummary"),
+    { ...row("s0", "user"), steer: "landed" },
+    { ...row("worked-s0", "worked"), turnPhase: "running" },
+    row("work-2", "activity"),
+    row(LIVE_THINKING, "thinking"),
+  ];
+  const steeredEndedPlusNext: AcpmuxRow[] = [
+    row("u1", "user"),
+    row("worked-u1", "worked"),
+    row("r1", "assistant"),
+    row("superseded-s0", "turnSummary"),
+    { ...row("s0", "user"), steer: "landed" },
+    row("worked-s0", "worked"),
+    row("r2", "assistant"),
+    row("summary-1", "turnSummary"),
+    row("u2", "user"),
+    { ...row("worked-u2", "worked"), turnPhase: "running" },
+    row(LIVE_THINKING, "thinking"),
+  ];
+  expect(endsTurn(steeredRunning, steeredEndedPlusNext)).toBe(true);
+});

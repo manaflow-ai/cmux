@@ -10,6 +10,8 @@ import { createPageClient, type PageClient } from "../shared/pageClient";
 import { holdFirstPaint } from "../shared/paintGate";
 import { createStrings, type Strings } from "../shared/i18n";
 import { subscribePageStreams } from "../shared/pageStreams";
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { DiagramLibraries, renderDiagram } from "./diagrams";
 import { DiagramLightboxStore } from "./diagramLightboxStore";
 import { parseComments } from "./comments";
@@ -402,9 +404,7 @@ export function mountMarkdownPage(root: HTMLElement, client: PageClient | null =
     store.flushPreferences();
     void store.save();
   });
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") void store.save();
-  });
+  subscribePageVisibilityWake(() => isPageHidden(document) && void store.save(), document);
   // The look (settings, theme.css, terminal appearance) applies in place whenever the host sends
   // one: CSS variables, the user stylesheet, the code font and the code theme. Never a reload.
   // Code colors follow the terminal theme in place, through the page's syntax variables.

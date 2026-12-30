@@ -166,12 +166,16 @@ export interface PullRequestReply {
   reading?: boolean;
 }
 
+const GITHUB_PULL_URL_RE = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d{0,9})$/;
+const GITHUB_REPO_RE = /^[\w.-]+\/[\w.-]+$/;
+const GITHUB_ISSUE_URL_RE = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/([1-9]\d{0,9})$/;
+
 /** The pull request a route names (`#/pull?url=<address>`), else undefined. */
 export function routedPullRequest(hash: string): { url: string; repo: string; number: number } | undefined {
   const route = hash.startsWith("#") ? hash.slice(1) : hash;
   if (!route.startsWith("/pull?")) return undefined;
   const address = new URLSearchParams(route.slice("/pull?".length)).get("url");
-  const match = address ? /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d{0,9})$/.exec(address) : null;
+  const match = address ? GITHUB_PULL_URL_RE.exec(address) : null;
   return match ? { url: address!, repo: match[1]!, number: Number(match[2]) } : undefined;
 }
 
@@ -213,9 +217,12 @@ export function routedIssues(hash: string): { repo: string } | undefined {
   if (!route.startsWith("/issues?")) return undefined;
   const repo = new URLSearchParams(route.slice("/issues?".length)).get("repo");
   // An owner/name pair; a "." or ".." part is a path step, never a repository ("../x").
-  return repo && /^[\w.-]+\/[\w.-]+$/.test(repo) && !repo.split("/").some((part) => /^\.{1,2}$/.test(part))
-    ? { repo }
-    : undefined;
+  if (!repo || !GITHUB_REPO_RE.test(repo)) return undefined;
+  const slash = repo.indexOf("/");
+  const owner = repo.slice(0, slash);
+  const name = repo.slice(slash + 1);
+  if (owner === "." || owner === ".." || name === "." || name === "..") return undefined;
+  return { repo };
 }
 
 /** The issue a route names (`#/issue?url=<address>`), else undefined. */
@@ -223,7 +230,7 @@ export function routedIssue(hash: string): { url: string; repo: string; number: 
   const route = hash.startsWith("#") ? hash.slice(1) : hash;
   if (!route.startsWith("/issue?")) return undefined;
   const address = new URLSearchParams(route.slice("/issue?".length)).get("url");
-  const match = address ? /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/([1-9]\d{0,9})$/.exec(address) : null;
+  const match = address ? GITHUB_ISSUE_URL_RE.exec(address) : null;
   return match ? { url: address!, repo: match[1]!, number: Number(match[2]) } : undefined;
 }
 

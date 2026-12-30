@@ -88,7 +88,7 @@ public actor MarkdownTableWidthRepository: MarkdownTableWidthStoring {
     }
 
     private func copyURL(for path: String) -> URL? {
-        let name = SHA256.hash(data: Data(path.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+        let name = HexEncoding.lowercase(SHA256.hash(data: Data(path.utf8)).prefix(16))
         return fallback?.appending(path: "\(name).json")
     }
 

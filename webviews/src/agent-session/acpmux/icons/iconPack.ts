@@ -23,7 +23,7 @@ let loadedCustom: IconPack | undefined;
 let customLoad: Promise<IconPack> | undefined;
 
 function notifyFamilyListeners(): void {
-  familyListeners.forEach((notify) => notify());
+  for (const notify of familyListeners) notify();
 }
 
 /// The cmux custom icon pack once its lazy chunk has loaded, or undefined before first use.
@@ -35,17 +35,19 @@ export function loadedCustomIconPack(): IconPack | undefined {
 /// is active, then notifies icon-family subscribers so components and CSS masks refresh.
 export const loadCustomIconPack = lazyChunk((): Promise<IconPack> => {
   if (loadedCustom) return Promise.resolve(loadedCustom);
-  customLoad ??= import("./customIconPack").then(
-    (module) => {
-      loadedCustom = module.customIconPack;
-      notifyFamilyListeners();
-      return module.customIconPack;
-    },
-    (error: unknown) => {
-      customLoad = undefined;
-      throw error;
-    },
-  );
+  if (!customLoad) {
+    customLoad = import("./customIconPack").then(
+      (module) => {
+        loadedCustom = module.customIconPack;
+        notifyFamilyListeners();
+        return module.customIconPack;
+      },
+      (error: unknown) => {
+        customLoad = undefined;
+        throw error;
+      },
+    );
+  }
   return customLoad;
 });
 

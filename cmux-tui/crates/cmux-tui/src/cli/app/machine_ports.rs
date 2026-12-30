@@ -9,6 +9,7 @@
 //! Exit 0 with the list, 1 when the far machine or the relay refused, 3 when no app or acpmux
 //! answered.
 
+use crate::block_on::BlockOnErased as _;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -138,7 +139,7 @@ fn ask(socket: &Path, machine: &str) -> Result<Value, Failure> {
         .build()
         .map_err(|error| Failure::Daemon("acpmux.runtime", error.to_string()))?;
     let until = Instant::now().checked_add(CALL_DEADLINE).unwrap_or_else(Instant::now);
-    runtime.block_on(async {
+    runtime.block_on_erased(async {
         let work = async {
             let client = acpmux::client::Client::connect_without_caller(socket)
                 .await

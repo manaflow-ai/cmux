@@ -1,4 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { getMediaQuery, prefersReducedMotion, REDUCED_MOTION_QUERY } from "../../../ui/mediaQuery";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { StreamReveal, wordEdge } from "../streamReveal";
 import { pageAway } from "../../shared/pageReveal";
 import { MOTION_MS } from "../../../motion/scale.generated";
@@ -25,8 +27,7 @@ export const revealFrames = {
 /// long, and a held last word shows too. When frames come they do the work, and the timer finds none.
 export const REVEAL_BACKSTOP_MS = 250;
 
-const reducedMotion = () =>
-  typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+const reducedMotion = () => typeof window !== "undefined" && prefersReducedMotion(window);
 
 /// Text revealed `count` characters at a time; each step fades in for FRESH_FADE_STEPS of the
 /// host's `--agent-motion-in` from `born`.
@@ -86,10 +87,32 @@ export const revealClock = {
   /// last ran.
   backstop: undefined as unknown,
   ranAt: -Infinity,
+  stopVisibility: undefined as (() => void) | undefined,
+  watchVisibility(): void {
+    if (this.stopVisibility || typeof document === "undefined" || typeof document.addEventListener !== "function") {
+      return;
+    }
+    this.stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        this.pauseSchedule();
+        if (this.rows.size) revealFrame(revealFrames.now());
+      } else if (this.rows.size && !this.handle) {
+        this.request();
+      }
+    }, document);
+  },
+  pauseSchedule(): void {
+    if (this.handle) revealFrames.cancel(this.handle);
+    this.handle = 0;
+    this.frame += 1;
+    if (this.backstop !== undefined) revealFrames.clear(this.backstop);
+    this.backstop = undefined;
+  },
   /// Runs `tick` from the next display frame on, until it returns false or is removed.
   add(tick: RevealTick): void {
     this.rows.add(tick);
-    if (!this.handle) this.request();
+    this.watchVisibility();
+    if (!this.handle && !isPageHidden()) this.request();
   },
   /// Takes `tick` off the clock; the clock gives its frame back when no row is left.
   remove(tick: RevealTick): void {
@@ -100,6 +123,7 @@ export const revealClock = {
     return this.rows.has(tick);
   },
   request(): void {
+    if (isPageHidden()) return;
     const frame = (this.frame += 1);
     this.handle = revealFrames.request((now) => {
       if (frame === this.frame) revealFrame(now);
@@ -109,21 +133,19 @@ export const revealClock = {
   /// One timer for the whole clock, not one a frame: while frames do the work it waits out what is left
   /// of REVEAL_BACKSTOP_MS again; once none has for that long, it does the work itself.
   armBackstop(wait: number): void {
-    if (this.backstop !== undefined) return;
+    if (this.backstop !== undefined || isPageHidden()) return;
     this.backstop = revealFrames.later(() => {
       this.backstop = undefined;
-      if (!this.rows.size) return;
+      if (!this.rows.size || isPageHidden()) return;
       const idle = revealFrames.now() - this.ranAt;
       if (idle < REVEAL_BACKSTOP_MS) this.armBackstop(REVEAL_BACKSTOP_MS - idle);
       else revealFrame(revealFrames.now());
     }, wait);
   },
   stop(): void {
-    if (this.handle) revealFrames.cancel(this.handle);
-    this.handle = 0;
-    this.frame += 1;
-    if (this.backstop !== undefined) revealFrames.clear(this.backstop);
-    this.backstop = undefined;
+    this.pauseSchedule();
+    this.stopVisibility?.();
+    this.stopVisibility = undefined;
   },
 };
 
@@ -146,7 +168,7 @@ function revealFrame(now: number): void {
     }
   } finally {
     if (clock.rows.size) {
-      if (!clock.handle) clock.request();
+      if (!clock.handle && !isPageHidden()) clock.request();
     } else clock.stop();
   }
 }
@@ -172,7 +194,11 @@ function nextShown(
   if (reduce || away || style === "instant") return { text, done, length: text.length, fresh: [], now };
   const edge = style === "lines" ? lineEdge : wordEdge;
   const length = edge(text, text.length, done || release, kept);
-  const fresh = before.fresh.filter((step) => now - step.born < fadeMs);
+  const fresh: Reveal[] = [];
+  for (let i = 0; i < before.fresh.length; i += 1) {
+    const step = before.fresh[i]!;
+    if (now - step.born < fadeMs) fresh.push(step);
+  }
   if (length > kept) fresh.push({ id: id(), count: length - kept, born: now });
   return { text, done, length, fresh, now: length > kept ? now : before.now };
 }
@@ -185,18 +211,27 @@ function nextShown(
 /// growth fed the follow chase (cmuxterm-hq docs/design/agent-transcript-clean-slate.md, step 3).
 /// A frame loop runs only to show a held last word once text stops arriving and to drop finished fades.
 /// `style` is `agentPane.display.streaming` (streamingStyle.ts); `words`, the default, is the reveal above.
+function createRevealIdGenerator() {
+  let nextId = 0;
+  return () => (nextId += 1);
+}
+
 export function useStreamReveal(
   text: string,
   streaming: boolean,
   style: StreamingStyle = "words",
+  options?: { allowShrink?: boolean },
 ): { visible: string; fresh: Reveal[]; now: number } {
-  const reduce = useRef<boolean | null>(null);
-  reduce.current ??= reducedMotion();
+  const [reduce, setReduce] = useState(reducedMotion);
+  const reduceRef = useRef(reduce);
+  const [nextRevealId] = useState(createRevealIdGenerator);
+  const allowShrink = options?.allowShrink === true;
   // Assistant text is append-only. A reconnect can briefly deliver a shorter prefix; keep the
-  // last complete body on screen until the replacement page restores it.
+  // last complete body on screen until the replacement page restores it, unless the caller
+  // authoritatively trimmed a leaked trailer or hidden error chunk (`allowShrink`).
   const [knownText, setKnownText] = useState(text);
-  if (text.length >= knownText.length && text !== knownText) setKnownText(text);
-  const displayText = text.length < knownText.length ? knownText : text;
+  if ((allowShrink || text.length >= knownText.length) && text !== knownText) setKnownText(text);
+  const displayText = !allowShrink && text.length < knownText.length ? knownText : text;
   // Text there when the row mounts shows at once; only what arrives after it fades in.
   const [shown, setShown] = useState<Shown>(() => ({
     text: displayText,
@@ -205,8 +240,6 @@ export function useStreamReveal(
     fresh: [],
     now: 0,
   }));
-  const nextId = useRef(0);
-  const id = () => (nextId.current += 1);
   const done = !streaming;
   let current = shown;
   if (displayText !== shown.text || done !== shown.done) {
@@ -216,10 +249,10 @@ export function useStreamReveal(
       done && shown.done
         ? { text: displayText, done, length: displayText.length, fresh: [], now: shown.now }
         : nextShown(shown, displayText, done, revealFrames.now(), {
-            reduce: reduce.current,
+            reduce,
             away: pageAway(),
             release: false,
-            id,
+            id: nextRevealId,
             style,
           });
     // Set during render: React draws this component again before its children, so the reply's
@@ -227,9 +260,12 @@ export function useStreamReveal(
     setShown(current);
   }
   const latestStyle = useRef(style);
-  latestStyle.current = style;
   const latest = useRef(current);
-  latest.current = current;
+  useLayoutEffect(() => {
+    reduceRef.current = reduce;
+    latestStyle.current = style;
+    latest.current = current;
+  });
   // This row's work on the page's one reveal clock (revealClock), made once: while the last word is
   // held, or a step still fades, once a frame. It reads the latest state itself; a new chunk puts it
   // on the clock only when it is off.
@@ -237,19 +273,30 @@ export function useStreamReveal(
     const before = latest.current;
     let next = before;
     const held = before.length < before.text.length;
-    // The last word counts as whole once text stops arriving: before a tool call it has no space
-    // after it, and the agent may work on the call for seconds.
-    if (held && now - before.now >= StreamReveal.stallMs)
+    const away = pageAway();
+    if (away && (held || before.fresh.length > 0)) {
+      next = { ...before, length: before.text.length, fresh: [] };
+    } else if (held && now - before.now >= StreamReveal.stallMs) {
+      // The last word counts as whole once text stops arriving: before a tool call it has no space
+      // after it, and the agent may work on the call for seconds.
       next = nextShown(before, before.text, before.done, now, {
-        reduce: reduce.current!,
-        away: pageAway(),
+        reduce: reduceRef.current,
+        away,
         release: true,
-        id,
+        id: nextRevealId,
         style: latestStyle.current,
       });
-    // A finished fade's span goes in a commit that draws text anyway, or once every fade is done.
-    else if (before.fresh.length && before.fresh.every((step) => now - step.born >= fadeMs))
-      next = { ...before, fresh: [] };
+    } else if (before.fresh.length > 0) {
+      // A finished fade's span goes in a commit that draws text anyway, or once every fade is done.
+      let allExpired = true;
+      for (let i = 0; i < before.fresh.length; i += 1) {
+        if (now - before.fresh[i]!.born < fadeMs) {
+          allExpired = false;
+          break;
+        }
+      }
+      if (allExpired) next = { ...before, fresh: [] };
+    }
     if (next !== before) {
       latest.current = next;
       setShown(next);
@@ -266,12 +313,13 @@ export function useStreamReveal(
   // Turned on, the whole reply shows now and no step is left fading; later text shows as it arrives
   // with no fade. Turned off, later text fades in again.
   useLayoutEffect(() => {
-    const query = typeof window === "undefined" ? undefined : window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const query = typeof window === "undefined" ? undefined : getMediaQuery(REDUCED_MOTION_QUERY, window);
     if (!query) return;
     const changed = () => {
       const on = query.matches;
-      if (reduce.current === on) return;
-      reduce.current = on;
+      if (reduceRef.current === on) return;
+      reduceRef.current = on;
+      setReduce(on);
       if (!on) return;
       revealClock.remove(tick);
       const before = latest.current;

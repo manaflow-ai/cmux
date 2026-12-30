@@ -316,7 +316,7 @@ impl FitPolicy {
                 (Escape::None, b) => {
                     // UTF-8 lead bytes and ASCII printables count once per character.
                     if (0x20..0x7f).contains(&b) || b >= 0xc0 {
-                        count += 1;
+                        count = count.saturating_add(1);
                     }
                     Escape::None
                 }

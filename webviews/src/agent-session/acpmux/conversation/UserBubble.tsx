@@ -43,6 +43,7 @@ import { useT } from "../i18n";
 import { imageLabel } from "../imageLabel";
 import { liftInlineImages, withoutDataUris } from "../inlineImages";
 import { PendingDelivery } from "./PromptDelivery";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { resendsItself, usePendingShown } from "./promptDeliveryModel";
 import { ImageIcon, Pencil } from "./icons";
 import { Button } from "../../../ui/Button";
@@ -171,24 +172,47 @@ export function UserBubble({
   // Legacy bands draw `images` and files only when recorded parts do not: an attachment-only row carries both shapes, and drawing both showed every attachment twice.
   const legacyBands = !hasInterleaved && !inlineAttachmentOnly;
   // An attachment-only row whose recorded parts hold fewer images than `images` (one recorded only in the legacy shape beside an inline file) still draws those images.
-  const inlineImages = orderedParts?.filter((part) => part.kind === "image") ?? [];
-  const looseImages =
-    inlineAttachmentOnly && (row.images?.length ?? 0) > inlineImages.length
-      ? row.images!.filter((image) => !inlineImages.some((part) => part.id === image.id))
-      : [];
+  let looseImages: PromptImage[] = [];
+  if (inlineAttachmentOnly && row.images && row.images.length > 0) {
+    let inlineImageIds: Set<string> | undefined;
+    let inlineCount = 0;
+    if (orderedParts) {
+      for (let i = 0; i < orderedParts.length; i += 1) {
+        const part = orderedParts[i]!;
+        if (part.kind === "image") {
+          inlineCount += 1;
+          if (!inlineImageIds) inlineImageIds = new Set();
+          inlineImageIds.add(part.id);
+        }
+      }
+    }
+    if (row.images.length > inlineCount) {
+      if (!inlineImageIds) {
+        looseImages = row.images;
+      } else {
+        for (let i = 0; i < row.images.length; i += 1) {
+          const image = row.images[i]!;
+          if (!inlineImageIds.has(image.id)) looseImages.push(image);
+        }
+      }
+    }
+  }
   // The inline view bands nothing: an attachment left in the composer's strip (unmarked, beside placed ones) draws at the bubble's end (bubbleParts.ts `inlineOrder`).
-  const banded = (part: PromptContentPart) => strip && isStripMedia(part);
   // A video attached twice is one tile (sentVideos.ts `withoutRepeatedVideos`), as the row's estimate measures it (bubbleParts.ts `bubbleLayout`).
-  const stripMedia = withoutRepeatedVideos(orderedParts?.filter(isStripMedia).filter(banded) ?? [], videos);
+  const stripMedia =
+    strip && orderedParts && orderedParts.length > 0
+      ? withoutRepeatedVideos(orderedParts.filter(isStripMedia), videos)
+      : [];
   // These are bubbleParts.ts `bubbleParts` in the pane's view, which Find and the row's estimate read.
-  const shownParts = withoutRepeatedVideos(
-    !orderedParts
+  const shownParts =
+    !orderedParts || orderedParts.length === 0
       ? []
-      : strip
-        ? orderedParts.filter((part) => !banded(part))
-        : inlineOrder(orderedParts, inlineBubbleParts(orderedParts) ?? orderedParts),
-    videos,
-  );
+      : withoutRepeatedVideos(
+          strip
+            ? orderedParts.filter((part) => !isStripMedia(part))
+            : inlineOrder(orderedParts, inlineBubbleParts(orderedParts) ?? orderedParts),
+          videos,
+        );
   const renderImage = useCallback((image: PromptImage) => <SentImage image={image} />, []);
   const renderFile = useCallback(
     (part: Exclude<PromptContentPart, { kind: "text" | "image" }>) => {
@@ -619,6 +643,14 @@ function SentLinkedImage({
 }
 
 /// A prompt open for typing: Enter sends, Shift-Enter breaks the line, Escape cancels. Used by edit and resend, and a message card's Reply (IncomingMessageCard.tsx) under `label`, keeping its draft via `onChange`; a redraw after scrolling back leaves focus alone (`autoFocus` false).
+function runPromptSend(onSend: (text: string) => Promise<void>, value: string): Promise<void> {
+  try {
+    return Promise.resolve(onSend(value)).catch(() => undefined);
+  } catch {
+    return Promise.resolve();
+  }
+}
+
 export function PromptEditor({
   initial,
   canSend,
@@ -639,7 +671,16 @@ export function PromptEditor({
   const t = useT();
   const [value, setValue] = useState(initial);
   const [sending, setSending] = useState(false);
+  const mounted = useRef(true);
+  const sendingRef = useRef(false);
   const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      sendingRef.current = false;
+    };
+  }, []);
   // Opened to type: caret at the end, field as tall as the prompt. Focused once, when it opens:
   // `autoFocus` is read then, never a reason to focus again.
   const focusOnOpen = useEffectEvent(() => {
@@ -652,14 +693,41 @@ export function PromptEditor({
   useLayoutEffect(() => {
     const element = field.current;
     if (!element) return;
-    element.style.height = "auto";
-    element.style.height = `${element.scrollHeight}px`;
+    const doc = element.ownerDocument;
+    const sizeField = () => {
+      const current = field.current;
+      if (!current || isPageHidden(doc)) return false;
+      current.style.height = "auto";
+      current.style.height = `${current.scrollHeight}px`;
+      return true;
+    };
+    if (sizeField()) return;
+    let done = false;
+    let stop = () => {};
+    const replay = () => {
+      if (done || isPageHidden(doc)) return;
+      done = true;
+      stop();
+      sizeField();
+    };
+    stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) replay();
+    }, doc);
+    if (!isPageHidden(doc)) replay();
+    return () => {
+      done = true;
+      stop();
+    };
   }, [value]);
   const ready = canSend && !sending && value.trim() !== "";
   const send = () => {
-    if (!ready) return;
+    if (!ready || sendingRef.current) return;
+    sendingRef.current = true;
     setSending(true);
-    void onSend(value).finally(() => setSending(false));
+    void runPromptSend(onSend, value).then(() => {
+      sendingRef.current = false;
+      if (mounted.current) setSending(false);
+    });
   };
   return (
     <div className="ui-glass cv-user__edit">
@@ -677,11 +745,14 @@ export function PromptEditor({
         onKeyDown={(event) => {
           // WebKit may end an IME composition before Enter's keydown, which then says only 229.
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-          if (event.key === "Escape") {
+          if (event.metaKey || event.ctrlKey || event.altKey) return;
+          if (event.key === "Escape" && !event.shiftKey) {
             event.preventDefault();
+            event.stopPropagation();
             onCancel();
           } else if (event.key === "Enter" && !event.shiftKey) {
             event.preventDefault();
+            event.stopPropagation();
             send();
           }
         }}

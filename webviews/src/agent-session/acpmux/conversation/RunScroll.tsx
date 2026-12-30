@@ -2,6 +2,7 @@
 // scroll box, faded at the top and bottom where more is hidden
 // (runScroll.experiment.ts; Lucas, 2026-11-11). A short run draws as before: no fade, nothing to scroll.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useCallback, useContext, useLayoutEffect, useRef, type ReactNode } from "react";
 import { experimentArm } from "../../../experiments/experiment";
 import { FindReveal } from "./chatFind";
@@ -42,7 +43,7 @@ function useScrollFades(follow: boolean) {
     // cannot flip `atEnd` back to false (or miss a reader scrolling away from the bottom).
     atEnd.current = top >= end - 1;
     pendingFades.current = { top: top > 1, bottom: top < end - 1 };
-    if (scrollFrame.current) return;
+    if (scrollFrame.current || isPageHidden(node.ownerDocument)) return;
     const win = node.ownerDocument.defaultView;
     if (win?.requestAnimationFrame) {
       scrollFrame.current = win.requestAnimationFrame(() => {
@@ -69,10 +70,14 @@ function useScrollFades(follow: boolean) {
         scrollFrame.current = 0;
       }
     };
-    const stopResize = observeElementResize(inner, () => {
+    let pendingResize = false;
+    let pendingFollow = false;
+    const planResize = (followEnd: boolean) => {
       const scrollHeight = node.scrollHeight;
-      const end = scrollHeight - node.clientHeight;
-      if (following.current && atEnd.current) {
+      const clientHeight = node.clientHeight;
+      if (clientHeight <= 0 && scrollHeight <= 0) return undefined;
+      const end = scrollHeight - clientHeight;
+      if (followEnd && atEnd.current) {
         const nextTop = Math.max(0, end);
         atEnd.current = true;
         return () => {
@@ -87,8 +92,47 @@ function useScrollFades(follow: boolean) {
         cancelPendingScrollFades();
         writeFades(node, top > 1, top < end - 1);
       };
+    };
+    const stopResize = observeElementResize(inner, () => {
+      if (isPageHidden(node.ownerDocument)) {
+        pendingResize = true;
+        if (following.current && atEnd.current) pendingFollow = true;
+        return undefined;
+      }
+      const shouldFollow = following.current || pendingFollow;
+      pendingResize = false;
+      pendingFollow = false;
+      return planResize(shouldFollow);
     });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (scrollFrame.current) {
+          node.ownerDocument.defaultView?.cancelAnimationFrame?.(scrollFrame.current);
+          scrollFrame.current = 0;
+        }
+      } else if (pendingResize) {
+        const shouldFollow = following.current || pendingFollow;
+        pendingResize = false;
+        pendingFollow = false;
+        if (node.isConnected) planResize(shouldFollow)?.();
+      } else if (pendingFades.current && !scrollFrame.current) {
+        const win = node.ownerDocument.defaultView;
+        if (win?.requestAnimationFrame) {
+          scrollFrame.current = win.requestAnimationFrame(() => {
+            scrollFrame.current = 0;
+            const next = pendingFades.current;
+            pendingFades.current = null;
+            if (next && node.isConnected) writeFades(node, next.top, next.bottom);
+          });
+        } else {
+          const next = pendingFades.current;
+          pendingFades.current = null;
+          if (next) writeFades(node, next.top, next.bottom);
+        }
+      }
+    }, node.ownerDocument);
     return () => {
+      stopVisibility();
       stopResize();
       cancelPendingScrollFades();
     };

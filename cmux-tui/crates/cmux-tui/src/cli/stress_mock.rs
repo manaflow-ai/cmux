@@ -47,6 +47,7 @@ mod plan;
 mod tally;
 mod target;
 
+use crate::block_on::BlockOnErased as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -193,7 +194,7 @@ fn run(o: &Options) -> i32 {
                 return 1;
             }
         };
-    let result = runtime.block_on(async {
+    let result = runtime.block_on_erased(async {
         match o.command.as_str() {
             "seed" => seed(o, &target).await,
             "run" => drive(o, &target).await,

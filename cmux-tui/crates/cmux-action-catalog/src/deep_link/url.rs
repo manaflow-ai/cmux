@@ -3,6 +3,8 @@
 //! host and path percent-decoded, the query items split on `&` and the first `=` and decoded,
 //! and the fragment decoded.
 
+use std::borrow::Cow;
+
 /// One `name[=value]` query item, decoded. A value is absent when the item has no `=`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QueryItem {
@@ -35,6 +37,14 @@ pub fn is_scheme(text: &str) -> bool {
     let Some(first) = bytes.first() else { return false };
     first.is_ascii_alphabetic()
         && bytes.iter().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+}
+
+/// `text` percent-decoded, borrowing when no `%` is present.
+pub(super) fn percent_decode_cow(text: &str, keep_slash: bool) -> Option<Cow<'_, str>> {
+    if !text.as_bytes().contains(&b'%') {
+        return Some(Cow::Borrowed(text));
+    }
+    percent_decode(text, keep_slash).map(Cow::Owned)
 }
 
 /// `text` percent-decoded, nil when an escape is malformed or the bytes are not UTF-8. With
@@ -129,14 +139,19 @@ impl Components {
         self.has_port = !port.is_empty();
     }
 
+    /// The path, percent-decoded (`URLComponents.path`), borrowing when unescaped.
+    pub(super) fn path_cow(&self) -> Cow<'_, str> {
+        percent_decode_cow(&self.encoded_path, false).unwrap_or(Cow::Borrowed(""))
+    }
+
     /// The path, percent-decoded (`URLComponents.path`).
     pub fn path(&self) -> String {
-        percent_decode(&self.encoded_path, false).unwrap_or_default()
+        self.path_cow().into_owned()
     }
 
     /// The path's segments, empty ones omitted.
     pub fn segments(&self) -> Vec<String> {
-        self.path().split('/').filter(|s| !s.is_empty()).map(str::to_owned).collect()
+        self.path_cow().split('/').filter(|s| !s.is_empty()).map(str::to_owned).collect()
     }
 
     /// `URL.path`: decoded but for `%2F`, without one trailing slash.
@@ -176,8 +191,38 @@ impl Components {
         self.scheme.as_ref().map(|s| s.to_ascii_lowercase())
     }
 
+    /// Whether the scheme matches `target` case-insensitively without allocating.
+    pub(super) fn scheme_eq_lower(&self, target: &str) -> bool {
+        let Some(scheme) = self.scheme.as_deref() else { return false };
+        if scheme.is_ascii() && target.is_ascii() {
+            scheme.eq_ignore_ascii_case(target)
+        } else {
+            scheme.to_ascii_lowercase() == target.to_lowercase()
+        }
+    }
+
     /// The host, lowercased.
     pub fn lower_host(&self) -> Option<String> {
         self.host.as_ref().map(|h| h.to_lowercase())
+    }
+
+    /// The host, lowercased, borrowing when already lowercase ASCII.
+    pub(super) fn lower_host_cow(&self) -> Option<Cow<'_, str>> {
+        let host = self.host.as_deref()?;
+        if host.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase()) {
+            Some(Cow::Borrowed(host))
+        } else {
+            Some(Cow::Owned(host.to_lowercase()))
+        }
+    }
+
+    /// Whether the host lowercases to `lower_target` (which must already be lowercase ASCII).
+    pub(super) fn host_eq_lower(&self, lower_target: &str) -> bool {
+        let Some(host) = self.host.as_deref() else { return false };
+        if host.is_ascii() {
+            host.eq_ignore_ascii_case(lower_target)
+        } else {
+            host.to_lowercase() == lower_target
+        }
     }
 }

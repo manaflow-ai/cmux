@@ -34,13 +34,116 @@ public extension AgentPaneBrowserApps {
 }
 
 @MainActor public final class AgentPaneWorkspaceBrowsers: AgentPaneBrowserApps {
+    private nonisolated final class BrowserListCache: Sendable {
+        private struct State {
+            var apps: [URL]?
+            var refreshedAt: ContinuousClock.Instant?
+            var refreshing = false
+        }
+
+        private let state = Mutex<State>(State())
+        private let ttl: Duration
+        private let now: @Sendable () -> ContinuousClock.Instant
+        private let compute: @Sendable () -> [URL]
+
+        init(
+            ttl: Duration = LaunchServicesBundleURLCache.defaultTTL,
+            now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+            compute: @escaping @Sendable () -> [URL]
+        ) {
+            self.ttl = ttl
+            self.now = now
+            self.compute = compute
+        }
+
+        func applications() -> [URL] {
+            enum Decision {
+                case fresh([URL])
+                case stale([URL], shouldRefresh: Bool)
+                case missing
+            }
+
+            let current = now()
+            let decision = state.withLock { entry -> Decision in
+                guard let apps = entry.apps, let refreshedAt = entry.refreshedAt else { return .missing }
+                if refreshedAt.duration(to: current) < ttl {
+                    return .fresh(apps)
+                }
+                let shouldRefresh = !entry.refreshing
+                if shouldRefresh {
+                    entry.refreshing = true
+                }
+                return .stale(apps, shouldRefresh: shouldRefresh)
+            }
+
+            switch decision {
+            case let .fresh(apps):
+                return apps
+            case let .stale(apps, shouldRefresh):
+                if shouldRefresh {
+                    // task-owner: one LaunchServices refresh for the https browser list; updates cache and exits
+                    Task.detached(priority: .utility) { [self] in
+                        let fresh = compute()
+                        let stamp = now()
+                        state.withLock { entry in
+                            entry.apps = fresh
+                            entry.refreshedAt = stamp
+                            entry.refreshing = false
+                        }
+                    }
+                }
+                return apps
+            case .missing:
+                let resolved = compute()
+                let stamp = now()
+                state.withLock { entry in
+                    entry.apps = resolved
+                    entry.refreshedAt = stamp
+                    entry.refreshing = false
+                }
+                return resolved
+            }
+        }
+    }
+
     private let workspace: NSWorkspace
+    private let listCache: BrowserListCache?
+    private let displayNameLookup: @MainActor (URL) -> String
 
     public init(workspace: NSWorkspace = .shared) {
         self.workspace = workspace
+        self.listCache = workspace === NSWorkspace.shared ? BrowserListCache(compute: Self.sharedApplications) : nil
+        self.displayNameLookup = { app in
+            FileManager.default.displayName(atPath: app.path).replacingOccurrences(of: ".app", with: "")
+        }
+    }
+
+    init(
+        ttl: Duration = LaunchServicesBundleURLCache.defaultTTL,
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+        computeApps: @escaping @Sendable () -> [URL],
+        displayNameLookup: @escaping @MainActor (URL) -> String = { app in
+            FileManager.default.displayName(atPath: app.path).replacingOccurrences(of: ".app", with: "")
+        },
+        workspace: NSWorkspace = .shared
+    ) {
+        self.workspace = workspace
+        self.listCache = BrowserListCache(ttl: ttl, now: now, compute: computeApps)
+        self.displayNameLookup = displayNameLookup
+    }
+
+    private nonisolated static func sharedApplications() -> [URL] {
+        guard let probe = URL(string: "https://example.com/") else { return [] }
+        let shared = NSWorkspace.shared
+        var apps = shared.urlsForApplications(toOpen: probe)
+        if let preferred = shared.urlForApplication(toOpen: probe), let index = apps.firstIndex(of: preferred) {
+            apps.insert(apps.remove(at: index), at: 0)
+        }
+        return apps
     }
 
     public func applications() -> [URL] {
+        if let listCache { return listCache.applications() }
         guard let probe = URL(string: "https://example.com/") else { return [] }
         var apps = workspace.urlsForApplications(toOpen: probe)
         if let preferred = workspace.urlForApplication(toOpen: probe), let index = apps.firstIndex(of: preferred) {
@@ -54,13 +157,18 @@ public extension AgentPaneBrowserApps {
     }
 
     public func displayName(of app: URL) -> String {
-        FileManager.default.displayName(atPath: app.path).replacingOccurrences(of: ".app", with: "")
+        if let cached = displayNames[app.path] { return cached }
+        let name = displayNameLookup(app)
+        if displayNames.count >= Self.maxIcons { displayNames.removeAll(keepingCapacity: true) }
+        displayNames[app.path] = name
+        return name
     }
 
-    /// Each app's icon PNG, by path. The "Open in" menu asked for up to 16 icons on every open,
-    /// each a draw and a PNG encode on the main actor. No stat to notice an app update (that is
-    /// disk I/O on the main actor): an updated browser shows its old icon until the pane reopens.
+    /// Each app's icon PNG and display name, by path. The "Open in" menu asked for up to 16 icons
+    /// and display names on every open, each a draw/PNG encode or filesystem display-name read on
+    /// the main actor. No stat to notice an app update: an updated browser refreshes when reopened.
     private static let maxIcons = 64
+    private var displayNames: [String: String] = [:]
     private var icons: [String: Data?] = [:]
 
     public func iconPNG(of app: URL) -> Data? {
@@ -101,7 +209,9 @@ public extension AgentPaneBrowserApps {
 /// The browsers the page was last shown, by opaque id. A new list replaces the ids, so an old or
 /// made-up id opens nothing.
 @MainActor final class AgentPaneBrowserChoices {
+    private static let maxIconDataURLs = 64
     private(set) var apps: [String: URL] = [:]
+    private var iconDataURLs: [String: (png: Data, url: String)] = [:]
     /// This app, which is never offered (its own browser pane is the menu's first item).
     var ownBundle: URL? = Bundle.main.bundleURL
 
@@ -118,7 +228,16 @@ public extension AgentPaneBrowserApps {
             let id = UUID().uuidString
             apps[id] = standard
             var entry = ["id": id, "name": source.displayName(of: standard)]
-            if let png = source.iconPNG(of: standard) { entry["icon"] = "data:image/png;base64," + png.base64EncodedString() }
+            if let png = source.iconPNG(of: standard) {
+                if let cached = iconDataURLs[standard.path], cached.png == png {
+                    entry["icon"] = cached.url
+                } else {
+                    let url = "data:image/png;base64," + png.base64EncodedString()
+                    if iconDataURLs.count >= Self.maxIconDataURLs { iconDataURLs.removeAll(keepingCapacity: true) }
+                    iconDataURLs[standard.path] = (png, url)
+                    entry["icon"] = url
+                }
+            }
             entries.append(entry)
         }
         return entries

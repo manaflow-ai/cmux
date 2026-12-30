@@ -147,7 +147,7 @@ async fn sleep_grace(grace: std::time::Duration) {
 
 /// The agent in the chat's slot now, waiting at most [`SLOT_WAIT`] for the slot.
 async fn slot_agent(session: &Session) -> Result<Option<Arc<ChildAgent>>, SlotHeld> {
-    match tokio::time::timeout(SLOT_WAIT, session.child.lock()).await {
+    match crate::timeout(SLOT_WAIT, session.child.lock()).await {
         Ok(slot) => Ok(slot.clone()),
         Err(_) => Err(SlotHeld),
     }
@@ -356,7 +356,7 @@ impl Hub {
         let mut written = false;
         if let Some(sid) = sid {
             let cancel = child.notify(method::SESSION_CANCEL, json!({"sessionId": sid}));
-            match tokio::time::timeout_at(deadline, cancel).await {
+            match crate::timeout_at(deadline, cancel).await {
                 Ok(Ok(())) => written = true,
                 Ok(Err(e)) => tracing::debug!(session = %session.id, "{label}: {e}"),
                 Err(_) => tracing::debug!(session = %session.id, "{label}: not written"),
@@ -587,7 +587,7 @@ impl Hub {
         {
             // Under the agent slot: it is still this agent's, and the turn still runs, as the
             // marks are set, so the turn's end (`finish_turn`) reads them, whenever it comes.
-            let Ok(mut slot) = tokio::time::timeout(SLOT_WAIT, session.child.lock()).await else {
+            let Ok(mut slot) = crate::timeout(SLOT_WAIT, session.child.lock()).await else {
                 self.end_past_held_slot(session, turn);
                 return;
             };
@@ -865,7 +865,7 @@ impl Hub {
         let input_handoff = match acquired {
             std::task::Poll::Ready(guard) => guard,
             std::task::Poll::Pending => match write_deadline {
-                Some(deadline) => match tokio::time::timeout_at(deadline, input_handoff).await {
+                Some(deadline) => match crate::timeout_at(deadline, input_handoff).await {
                     Ok(guard) => guard,
                     // Stop was accepted; the independent escalation owns recovery.
                     Err(_) => return Ok(()),

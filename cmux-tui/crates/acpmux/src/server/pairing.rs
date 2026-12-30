@@ -258,7 +258,7 @@ pub(super) async fn serve_redeem<S>(
 ) where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
-    let first = tokio::time::timeout(REDEEM_WAIT, async {
+    let first = crate::timeout(REDEEM_WAIT, async {
         while let Some(Ok(frame)) = ws.next().await {
             if let Frame::Text(t) = frame {
                 return Some(t.to_string());

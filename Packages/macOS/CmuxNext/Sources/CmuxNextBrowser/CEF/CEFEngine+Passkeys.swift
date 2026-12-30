@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import Foundation; public import CmuxNextWakeups
 
 /// The Passwords page's passkey section (plans/cmux-next/passwords.md 1.4): the fork's

@@ -15,7 +15,7 @@
 
 #[path = "engine_offer/change_harness.rs"]
 mod change_harness;
-mod common;
+use crate::common;
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
@@ -1459,7 +1459,7 @@ fn the_summary_picker_reads_one_catalog_and_only_probes_an_explicit_agent() {
         child
             .args([
                 "--exact",
-                "the_summary_picker_reads_one_catalog_and_only_probes_an_explicit_agent",
+                "engine_offer::the_summary_picker_reads_one_catalog_and_only_probes_an_explicit_agent",
                 "--nocapture",
             ])
             .env("TEST_PI_PICKER_DIR", home.path())

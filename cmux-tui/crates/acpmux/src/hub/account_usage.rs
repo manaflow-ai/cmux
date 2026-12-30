@@ -11,6 +11,7 @@
 //! (and its likely cause) of those chats, for the account row's hover line ("the last cache-miss
 //! cause"). Reads only the metas in memory; starts nothing.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -75,7 +76,7 @@ pub(crate) fn freshest_windows<'a>(
         _ => 2,
     };
     let mut windows: Vec<(String, Value)> = best.into_iter().collect();
-    windows.sort_by(|(a, _), (b, _)| rank(a).cmp(&rank(b)).then_with(|| a.cmp(b)));
+    windows.sort_by_erased(|(a, _), (b, _)| rank(a).cmp(&rank(b)).then_with(|| a.cmp(b)));
     let mut out = json!({"windows": windows.into_iter().map(|(_, w)| w).collect::<Vec<_>>()});
     if let Some(plan) = plan {
         out["plan"] = plan;
@@ -110,8 +111,11 @@ impl Hub {
         for session in self.session_handles() {
             // Cheap first: only chats that saved limits or a miss are read further.
             let (limits, miss) = session.read_meta(|m| {
-                let miss =
-                    m.usage.as_ref().and_then(|u| u.pointer("/_meta/acpmux/cacheMiss")).cloned();
+                let miss = m
+                    .usage
+                    .as_ref()
+                    .filter(|u| u.as_str().contains("cacheMiss"))
+                    .and_then(|u| u.to_value().pointer("/_meta/acpmux/cacheMiss").cloned());
                 (m.usage_limits.clone(), miss)
             });
             if limits.is_none() && miss.is_none() {
@@ -133,7 +137,7 @@ impl Hub {
             if claude_home(runs_in.as_deref()).as_ref() != Some(&want) {
                 continue;
             }
-            saved.extend(limits);
+            saved.extend(limits.map(|l| l.to_value()));
             misses.extend(miss);
         }
         let miss = newest_miss(&misses);

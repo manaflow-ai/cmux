@@ -2,6 +2,7 @@
 //! over stdio: started with the chat, listed once, called by name.
 
 use anyhow::{Result, anyhow, bail};
+use cmux_json::{JsonGet as _, JsonSet as _};
 use cmux_process::{Command, OwnedChild, Stdio};
 use cmux_scope::Scope;
 use serde_json::{Value, json};
@@ -48,9 +49,9 @@ impl Tool {
         let params = json!({"name": self.its_name, "arguments": arguments});
         let result = self.server.request("tools/call", params).await?;
         let mut said = Said { text: String::new(), images: Vec::new() };
-        for part in result["content"].as_array().into_iter().flatten() {
-            if let Some(text) = part["text"].as_str().or_else(|| part["resource"]["text"].as_str())
-            {
+        for part in result.get_array("content") {
+            let inner = || part.get("resource")?.get_str("text");
+            if let Some(text) = part.get_str("text").or_else(inner) {
                 if !said.text.is_empty() {
                     said.text.push('\n');
                 }
@@ -67,7 +68,7 @@ impl Tool {
                 None => "Done.".into(),
             };
         }
-        if result["isError"] == true {
+        if result.get_bool("isError") == Some(true) {
             bail!(said.text);
         }
         Ok(said)
@@ -79,7 +80,7 @@ impl Tool {
 pub(super) async fn start(servers: &Value, cwd: &Path, tasks: &Scope) -> Vec<Tool> {
     let starts = servers.as_array().into_iter().flatten().map(|entry| async move {
         let name = entry["name"].as_str().unwrap_or("mcp");
-        match tokio::time::timeout(START_TIMEOUT, open(name, entry, cwd, tasks)).await {
+        match crate::timeout(START_TIMEOUT, open(name, entry, cwd, tasks)).await {
             Ok(Ok(tools)) => tools,
             Ok(Err(error)) => {
                 eprintln!("MCP server {name} did not start: {error}");
@@ -122,18 +123,18 @@ async fn open(name: &str, entry: &Value, cwd: &Path, tasks: &Scope) -> Result<Ve
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
-                if let Some(method) = message["method"].as_str() {
+                if let Some(method) = message.get_str("method") {
                     // It asks something of its client, which offers it nothing but a ping.
                     let Some(id) = message.get("id") else { continue };
                     let mut answer = json!({"jsonrpc": "2.0", "id": id});
                     if method == "ping" {
-                        answer["result"] = json!({});
+                        answer.set("result", json!({}));
                     } else {
-                        answer["error"] = json!({"code": -32601, "message": "not supported"});
+                        answer.set("error", json!({"code": -32601, "message": "not supported"}));
                     }
                     let Some(out) = out.upgrade() else { break };
                     let _ = out.send(answer);
-                } else if let Some(id) = message["id"].as_u64() {
+                } else if let Some(id) = message.get_u64("id") {
                     let mut waiting = waiting.lock().unwrap_or_else(PoisonError::into_inner);
                     if let Some(asker) = waiting.as_mut().and_then(|all| all.remove(&id)) {
                         let _ = asker.send(message);
@@ -156,7 +157,7 @@ async fn open(name: &str, entry: &Value, cwd: &Path, tasks: &Scope) -> Result<Ve
     loop {
         let params = if cursor.is_null() { json!({}) } else { json!({"cursor": cursor}) };
         let page = server.request("tools/list", params).await?;
-        for tool in page["tools"].as_array().into_iter().flatten() {
+        for tool in page.get_array("tools") {
             let Some(its_name) = tool["name"].as_str() else { continue };
             let called = called(name, its_name);
             tools.push(Tool {
@@ -170,7 +171,7 @@ async fn open(name: &str, entry: &Value, cwd: &Path, tasks: &Scope) -> Result<Ve
                 server: server.clone(),
             });
         }
-        cursor = page["nextCursor"].clone();
+        cursor = page.get("nextCursor").cloned().unwrap_or_default();
         if !cursor.is_string() {
             return Ok(tools);
         }
@@ -236,6 +237,6 @@ impl Server {
         if let Some(error) = answer.get("error") {
             bail!("{}", error["message"].as_str().unwrap_or("the server refused the call"));
         }
-        Ok(answer["result"].take())
+        Ok(answer.get_mut("result").map(Value::take).unwrap_or_default())
     }
 }

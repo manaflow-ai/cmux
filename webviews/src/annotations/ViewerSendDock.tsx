@@ -10,6 +10,7 @@ import { Button } from "../ui/Button";
 import { Menu, MenuButton, MenuGroup, MenuItem, MenuPopup } from "../ui/Menu";
 import { MenuCheckGlyph } from "../ui/MenuCheckGlyph";
 import { Surface } from "../ui/surface/Surface";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import { currentTarget, type SendTarget, type SendTargets } from "./sendTargets";
 import "./viewerSendDock.css";
 
@@ -26,6 +27,17 @@ const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform)
 const EDGE = 8;
 /** The shortcut drawn in Send (Lucas, 2026-12-06: "show Cmd Enter shortcut on Send"). */
 const SEND_KEYS = isMac ? "⌘↩" : "Ctrl ↩";
+
+function runDockSend(
+  send: (targetId: string | undefined) => Promise<boolean>,
+  id: string | undefined,
+): Promise<boolean> {
+  try {
+    return Promise.resolve(send(id)).catch(() => false);
+  } catch {
+    return Promise.resolve(false);
+  }
+}
 
 const path = (d: string) => (
   <path d={d} fill="none" stroke="currentColor" strokeWidth="1.875" strokeLinecap="round" strokeLinejoin="round" />
@@ -44,12 +56,22 @@ function Glyph({ paths, size = 16 }: { paths: string[]; size?: number }) {
     </svg>
   );
 }
+const CARET_PATHS = ["M8 14L12 10L16 14"];
+const GRIP_DOTS = [
+  [9, 6],
+  [15, 6],
+  [9, 12],
+  [15, 12],
+  [9, 18],
+  [15, 18],
+] as const;
+
 function GripGlyph() {
   return (
     <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
-      {[6, 12, 18].flatMap((y) =>
-        [9, 15].map((x) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.6" fill="currentColor" />),
-      )}
+      {GRIP_DOTS.map(([x, y]) => (
+        <circle key={`${x}-${y}`} cx={x} cy={y} r="1.6" fill="currentColor" />
+      ))}
     </svg>
   );
 }
@@ -88,35 +110,107 @@ export function ViewerSendDock({
   }, [failedTick]);
   useEffect(() => {
     if (!failed) return;
-    const timer = window.setTimeout(() => setFailed(false), 3000);
-    return () => window.clearTimeout(timer);
+    const deadline = Date.now() + 3000;
+    let timer: number | undefined;
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const arm = () => {
+      if (isPageHidden()) {
+        clearTimer();
+        return;
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        clearTimer();
+        setFailed(false);
+        return;
+      }
+      clearTimer();
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        setFailed(false);
+      }, remaining);
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) clearTimer();
+      else arm();
+    });
+    arm();
+    return () => {
+      clearTimer();
+      stopVisibility();
+    };
   }, [failed]);
   const dock = useRef<HTMLDivElement>(null);
   const shown = count > 0;
   // Spawned at the host's spot (a page's first annotation): placed before the first paint, kept in the window.
   const [spawned, setSpawned] = useState(false);
+  const [visibleRetry, setVisibleRetry] = useState(0);
+  const deferredSpawn = useRef(false);
   useLayoutEffect(() => {
-    if (!shown) return setSpawned(false);
-    const box = dock.current?.getBoundingClientRect();
-    const at = box && spawn?.({ width: box.width, height: box.height });
-    if (!box || !at) return;
+    if (!shown) {
+      deferredSpawn.current = false;
+      return setSpawned(false);
+    }
+    const el = dock.current;
+    if (!el) return;
+    if (isPageHidden(el.ownerDocument)) {
+      deferredSpawn.current = true;
+      return;
+    }
+    deferredSpawn.current = false;
+    const box = el.getBoundingClientRect();
+    const at = spawn?.({ width: box.width, height: box.height });
+    if (!at) return;
+    const view = el.ownerDocument.defaultView ?? window;
     setMoved({
-      left: Math.min(Math.max(EDGE, at.left), window.innerWidth - box.width - EDGE),
-      top: Math.min(Math.max(EDGE, at.top), window.innerHeight - box.height - EDGE),
+      left: Math.min(Math.max(EDGE, at.left), view.innerWidth - box.width - EDGE),
+      top: Math.min(Math.max(EDGE, at.top), view.innerHeight - box.height - EDGE),
     });
     setSpawned(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown, visibleRetry]);
+  useEffect(() => {
+    if (!shown) return;
+    const doc = dock.current?.ownerDocument ?? document;
+    const retry = () => {
+      if (deferredSpawn.current && !isPageHidden(doc)) {
+        deferredSpawn.current = false;
+        setVisibleRetry((tick) => tick + 1);
+      }
+    };
+    const stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) retry();
+    }, doc);
+    retry();
+    return stop;
   }, [shown]);
 
   // The targets, fetched when the dock shows and when the pointer comes to it, never while the menu is
   // open: a list that came back then moved its rows under the pointer (Lucas, 2026-12-06: "sometimes
   // there's also a jitter when opening it"). The same list keeps the old one, so nothing redraws.
+  const mounted = useRef(true);
+  const refreshSeq = useRef(0);
+  const sendingRef = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      refreshSeq.current += 1;
+      sendingRef.current = false;
+    };
+  }, []);
   const menuOpen = useRef(false);
   menuOpen.current = menu;
   const refresh = () => {
+    const seq = ++refreshSeq.current;
     void loadTargets().then(
       (next) => {
-        if (menuOpen.current) return;
+        if (!mounted.current || refreshSeq.current !== seq || menuOpen.current) return;
         setList((current) => (sameJson(current, next) ? current : next));
       },
       () => undefined,
@@ -131,15 +225,16 @@ export function ViewerSendDock({
   const target = currentTarget(list, picked);
   useEffect(() => onTarget?.(target?.id), [onTarget, target?.id]);
   const sendNow = (id = target?.id) => {
-    if (sending) return;
+    if (sendingRef.current || sending) return;
+    sendingRef.current = true;
     setSending(true);
     setFailed(false);
-    void send(id)
-      .then(
-        (ok) => setFailed(!ok),
-        () => setFailed(true),
-      )
-      .finally(() => setSending(false));
+    void runDockSend(send, id).then((ok) => {
+      sendingRef.current = false;
+      if (!mounted.current) return;
+      setFailed(!ok);
+      setSending(false);
+    });
   };
   const latestSend = useRef(sendNow);
   latestSend.current = sendNow;
@@ -148,8 +243,14 @@ export function ViewerSendDock({
   useEffect(() => {
     if (!shown) return;
     const keyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Enter" || !(isMac ? event.metaKey : event.ctrlKey) || event.shiftKey || event.altKey) return;
-      if (event.defaultPrevented || event.isComposing || !event.isTrusted) return;
+      if (
+        event.key !== "Enter" ||
+        !(isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) ||
+        event.shiftKey ||
+        event.altKey
+      )
+        return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || !event.isTrusted) return;
       const at = event.target instanceof Element ? event.target : null;
       if (at?.closest("textarea, input, .cv-annotation-editor")) return;
       event.preventDefault();
@@ -170,6 +271,7 @@ export function ViewerSendDock({
     event.preventDefault();
     stopDrag.current?.();
     const grip = event.currentTarget;
+    const doc = grip.ownerDocument;
     grip.setPointerCapture(event.pointerId);
     const dx = event.clientX - box.left;
     const dy = event.clientY - box.top;
@@ -186,6 +288,7 @@ export function ViewerSendDock({
       setMoved((prev) => (prev && prev.left === left && prev.top === top ? prev : { left, top }));
     };
     const move = (next: PointerEvent) => {
+      if (isPageHidden(doc)) return;
       latestX = next.clientX;
       latestY = next.clientY;
       dirty = true;
@@ -195,7 +298,11 @@ export function ViewerSendDock({
       }
       if (!frame) frame = requestAnimationFrame(commit);
     };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) cancel();
+    }, doc);
     const cleanup = () => {
+      stopVisibility();
       if (frame) {
         cancelAnimationFrame(frame);
         frame = 0;
@@ -203,6 +310,8 @@ export function ViewerSendDock({
       grip.removeEventListener("pointermove", move);
       grip.removeEventListener("pointerup", up);
       grip.removeEventListener("pointercancel", cancel);
+      grip.removeEventListener("lostpointercapture", cancel);
+      window.removeEventListener("blur", cancel);
       if (stopDrag.current === cleanup) stopDrag.current = undefined;
     };
     const up = (next: PointerEvent) => {
@@ -224,6 +333,8 @@ export function ViewerSendDock({
     grip.addEventListener("pointermove", move, { passive: true });
     grip.addEventListener("pointerup", up);
     grip.addEventListener("pointercancel", cancel);
+    grip.addEventListener("lostpointercapture", cancel);
+    window.addEventListener("blur", cancel);
   };
 
   if (!shown) return null;
@@ -231,6 +342,7 @@ export function ViewerSendDock({
   return (
     <Surface
       ref={dock}
+      // oxlint-disable-next-line jsx-a11y/aria-role -- Surface visual role prop, not an ARIA role
       role="popover"
       className="cv-send-dock"
       data-moved={moved ? "" : undefined}
@@ -267,7 +379,7 @@ export function ViewerSendDock({
         </Button>
         <Menu open={menu} onOpenChange={setMenu}>
           <MenuButton className="cv-send-dock__caret" label={labels.sendTo} title={labels.sendTo} aria-haspopup="menu">
-            <Glyph paths={["M8 14L12 10L16 14"]} />
+            <Glyph paths={CARET_PATHS} />
           </MenuButton>
           <MenuPopup side="top" align="end" className="cv-send-dock__menu">
             <MenuGroup label={labels.sendTo}>

@@ -1,5 +1,6 @@
 // A tool call's input as the opened call draws it (ToolDetail.tsx): one labeled field per argument,
 // each value as the text it draws, so Find (chatFind.ts) reads what the fields show.
+import { parseToolInputObject } from "../toolInputCache";
 import { cleanText, prettyValue } from "./mcpCalls";
 import { losesNumbers } from "./toolResult";
 
@@ -87,7 +88,8 @@ export function inputFields(args: unknown, source?: string): InputField[] | unde
     // An empty argument is still one the agent passed: it shows as the JSON it is, so the opened
     // call names every argument (generic calls have no Raw to fall back on).
     if (value === null || value === "" || (typeof value === "object" && isEmptyObject(value))) {
-      fields.push({ key, text: JSON.stringify(value), look: "value" });
+      const emptyJson = value === null ? "null" : value === "" ? '""' : Array.isArray(value) ? "[]" : "{}";
+      fields.push({ key, text: emptyJson, look: "value" });
     } else if (typeof value === "string") {
       // Without the context a host injects into it (`<system-reminder>`), as the request reads.
       const cleaned = cleanText(value);
@@ -135,39 +137,50 @@ export function requestText(args: unknown, source: string | undefined): string |
 
 /// One JSON token: a string, a number, a literal, or one punctuation mark.
 const TOKEN = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null|[{}[\],:]/g;
+const INDENTS = ["\n", "\n  ", "\n    ", "\n      ", "\n        ", "\n          ", "\n            "];
+const indentLine = (depth: number) =>
+  depth <= 0 ? "\n" : depth < INDENTS.length ? INDENTS[depth]! : `\n${"  ".repeat(depth)}`;
 
 /// Valid JSON `text` indented as `JSON.stringify(value, null, 2)` indents it, each number as it is
 /// spelled (never parsed and rounded) and each string without the context a host injects into it
 /// (mcpCalls.ts cleanText), as prettyValue prints the rest.
 export function exactPretty(text: string): string {
-  const tokens = text.match(TOKEN) ?? [];
+  const tokens = text.match(TOKEN);
+  if (!tokens) return "";
   let out = "";
   let depth = 0;
-  const line = () => `\n${"  ".repeat(depth)}`;
-  tokens.forEach((token, index) => {
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index]!;
     const next = tokens[index + 1];
     if (token === "{" || token === "[") {
       const empty = next === (token === "{" ? "}" : "]");
       out += token;
       if (!empty) {
-        depth++;
-        out += line();
+        depth += 1;
+        out += indentLine(depth);
       }
     } else if (token === "}" || token === "]") {
       const previous = tokens[index - 1];
       if (previous !== "{" && previous !== "[") {
-        depth--;
-        out += line();
+        depth -= 1;
+        out += indentLine(depth);
       }
       out += token;
-    } else if (token === ",") out += `,${line()}`;
+    } else if (token === ",") out += `,${indentLine(depth)}`;
     else if (token === ":") out += ": ";
-    else if (token.startsWith('"')) {
-      const value = JSON.parse(token) as string;
+    else if (token.charCodeAt(0) === 34) {
       // A key stays as it came; a value loses the injected context, as the fields show it.
-      out += next === ":" ? token : JSON.stringify(cleanText(value).replace(/\n$/, ""));
+      if (next === ":") {
+        out += token;
+      } else {
+        const value = JSON.parse(token) as string;
+        const cleaned = cleanText(value);
+        out += JSON.stringify(
+          cleaned.length > 0 && cleaned.charCodeAt(cleaned.length - 1) === 10 ? cleaned.slice(0, -1) : cleaned,
+        );
+      }
     } else out += token;
-  });
+  }
   return out;
 }
 
@@ -184,11 +197,7 @@ function parseJSONText(text: string): unknown {
 export function rawMembers(text: string): Map<string, string> | undefined {
   const source = text.trim();
   if (!source.startsWith("{")) return undefined;
-  try {
-    JSON.parse(source);
-  } catch {
-    return undefined;
-  }
+  if (parseToolInputObject(source) === undefined) return undefined;
   const members = new Map<string, string>();
   const len = source.length;
   let nextBackslash = source.indexOf("\\");
@@ -197,7 +206,17 @@ export function rawMembers(text: string): Map<string, string> | undefined {
   const take = (end: number) => {
     const member = source.slice(start, end);
     const colon = keyEnd(member);
-    if (colon > 0) members.set(JSON.parse(member.slice(0, colon).trim()) as string, member.slice(colon + 1).trim());
+    if (colon > 0) {
+      const rawKey = member.slice(0, colon).trim();
+      const key =
+        rawKey.length >= 2 &&
+        rawKey.charCodeAt(0) === 34 &&
+        rawKey.charCodeAt(rawKey.length - 1) === 34 &&
+        rawKey.indexOf("\\") < 0
+          ? rawKey.slice(1, -1)
+          : (JSON.parse(rawKey) as string);
+      members.set(key, member.slice(colon + 1).trim());
+    }
   };
   for (let index = 1; index < len; index += 1) {
     const code = source.charCodeAt(index);
@@ -240,15 +259,7 @@ function keyEnd(member: string): number {
   return -1;
 }
 
-function parseObject(text: string): unknown {
-  const trimmed = text.trim();
-  if (!trimmed.startsWith("{")) return undefined;
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    return undefined;
-  }
-}
+const parseObject = parseToolInputObject;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -257,5 +268,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /// What Find reads of the fields: each value as it draws (a Markdown value as its words, by
 /// `plain`); the keys are labels it skips.
 export function fieldsText(fields: readonly InputField[], plain: (markdown: string) => string): string {
-  return fields.map((field) => (field.look === "markdown" ? plain(field.text) : field.text)).join("\n");
+  let out = "";
+  for (let i = 0; i < fields.length; i += 1) {
+    const field = fields[i]!;
+    const part = field.look === "markdown" ? plain(field.text) : field.text;
+    out = i === 0 ? part : `${out}\n${part}`;
+  }
+  return out;
 }

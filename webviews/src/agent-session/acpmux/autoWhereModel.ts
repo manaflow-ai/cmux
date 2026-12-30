@@ -8,6 +8,7 @@
 /// bring it back. No daemon that answers, no Cloud, or not signed in: the chat runs here and the line
 /// says why; never an error.
 
+import { writeStorageIfChanged } from "../../ui/runtimeCache";
 import type { StringKey } from "./i18n";
 
 /// The daemon request (acpmux rpc.rs `MUX_PLACE_CHAT`).
@@ -71,9 +72,17 @@ export function parseAutoDecision(reply: unknown): AutoDecision | undefined {
   const place = (placement as { place?: unknown }).place;
   const code = (reason as { code?: unknown }).code;
   if (typeof code !== "string") return undefined;
-  const parsed = { reason: reason as AutoDecision["reason"], ...(typeof why === "string" ? { why } : {}) };
-  if (at === "here") return { placement: { at: "here" }, ...parsed };
-  if (at === "there" && typeof place === "string") return { placement: { at: "there", place }, ...parsed };
+  const parsedReason = reason as AutoDecision["reason"];
+  if (at === "here") {
+    return typeof why === "string"
+      ? { placement: { at: "here" }, reason: parsedReason, why }
+      : { placement: { at: "here" }, reason: parsedReason };
+  }
+  if (at === "there" && typeof place === "string") {
+    return typeof why === "string"
+      ? { placement: { at: "there", place }, reason: parsedReason, why }
+      : { placement: { at: "there", place }, reason: parsedReason };
+  }
   return undefined;
 }
 
@@ -134,7 +143,7 @@ const LANDING_TTL_MS = 30 * 60_000;
 
 export function keepCloudLanding(landing: AutoLanding, startKey: string, now = Date.now()): void {
   try {
-    globalThis.localStorage?.setItem(LANDING_PREFIX + startKey, JSON.stringify({ landing, at: now }));
+    writeStorageIfChanged(globalThis.localStorage, LANDING_PREFIX + startKey, JSON.stringify({ landing, at: now }));
   } catch {
     // The chat can still start when its page has no storage.
   }
@@ -156,7 +165,9 @@ export function takeCloudLanding(startKey: string | undefined, now = Date.now())
       landing?.went === "cloud" &&
       typeof landing.code === "string"
     )
-      return { went: "cloud", code: landing.code, ...(typeof landing.why === "string" ? { why: landing.why } : {}) };
+      return typeof landing.why === "string"
+        ? { went: "cloud", code: landing.code, why: landing.why }
+        : { went: "cloud", code: landing.code };
   } catch {
     // Storage may be unavailable or hold an unreadable entry.
   }

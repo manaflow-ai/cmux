@@ -190,7 +190,7 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
         .as_ref()
         .and_then(|(_, wait)| *wait)
         .map_or(BG_CALL_BOUND, |wait| wait.bound + BG_CALL_BOUND);
-    let reply = match tokio::time::timeout(call_bound, daemon.request(m, params)).await {
+    let reply = match crate::timeout(call_bound, daemon.request(m, params)).await {
         Ok(reply) => reply,
         Err(_) => {
             // retry-prompt-ok: an MCP tool result the agent reads; a bg_start or bg_stop that did

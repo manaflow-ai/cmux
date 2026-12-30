@@ -18,13 +18,23 @@ export function shouldFoldToolRun(row: AcpmuxRow, groups: readonly ToolGroup[]):
 /// (a run only grows at its end, and grouping keeps the order), so its open state stays with it when
 /// a call that finished joins it to a group (Codex review of #24075).
 export function thoughtIds(groups: readonly ToolGroup[]): number[] {
+  const out: number[] = [];
   let thoughts = 0;
-  return groups.map((group) => {
-    const before = thoughts;
-    const items = "items" in group ? group.items : [group.item];
-    thoughts += items.filter((item) => !item.tool && item.kind !== "note").length;
-    return before;
-  });
+  for (let i = 0; i < groups.length; i += 1) {
+    out.push(thoughts);
+    const group = groups[i]!;
+    if ("items" in group) {
+      const items = group.items;
+      for (let j = 0; j < items.length; j += 1) {
+        const item = items[j]!;
+        if (!item.tool && item.kind !== "note") thoughts += 1;
+      }
+    } else {
+      const item = group.item;
+      if (!item.tool && item.kind !== "note") thoughts += 1;
+    }
+  }
+  return out;
 }
 
 /// The open state's key of a group's line: its kind and its first call's id, never its place, count
@@ -53,7 +63,7 @@ export function keyCallId(items: readonly AcpmuxActivity[]): string | undefined 
   for (const item of items) {
     if (!item.tool) continue;
     if (!isToolDiscoveryNoise(item.tool)) return item.tool.id || undefined;
-    first ??= item.tool.id || undefined;
+    if (first === undefined) first = item.tool.id || undefined;
   }
   return first;
 }
@@ -79,13 +89,14 @@ export function runLinks(stretch: RunStretch, rowId: string) {
   const inherits: string[] = [];
   const passesDown: string[] = [];
   const closedBy: string[] = [];
-  stretch.groups.forEach((group, offset) => {
+  for (let offset = 0; offset < stretch.groups.length; offset += 1) {
+    const group = stretch.groups[offset]!;
     const key = groupDisclosureKey(group, stretch.from + offset, rowId);
-    if (!key) return;
+    if (!key) continue;
     inherits.push(key);
-    if (group.type === "group" && group.kind === "edits") return;
+    if (group.type === "group" && group.kind === "edits") continue;
     passesDown.push(key);
     if (group.type === "group") closedBy.push(key);
-  });
+  }
   return { inherits, passesDown, closedBy };
 }

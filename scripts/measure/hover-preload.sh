@@ -18,6 +18,10 @@
 #   cmux-ci run --class exclusive --label measure --measurement --script scripts/measure/hover-preload.sh --ref <sha> \
 #     [--arg=--arms=OFF,ON,OFF,ON] [--arg=--base-ref=<sha>] [--arg=--engine=chromium]
 set -euo pipefail
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh" ]]; then
+  # shellcheck source=scripts/measure/build-cache-env.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh"
+fi
 cd "$(git rev-parse --show-toplevel)"
 . scripts/measure/arm-derived-data.sh  # before the base is checked out: a base may predate it
 # --arms=OFF,ON,OFF,ON (the default) runs the bench once per arm, in that order, on
@@ -49,6 +53,7 @@ set -- ${bench_args[@]+"${bench_args[@]}"}
 # needs Ghostty's headers and ghostty-next for the bundled cmux-tui.
 build() {
   git submodule update --init --depth 1 ghostty ghostty-next >/dev/null
+  if declare -F measure_configure_build_caches >/dev/null 2>&1; then measure_configure_build_caches hover-preload; fi
   CMUX_DERIVED_DATA="$(measure_arm_derived_data "$([[ "$1" == hoverbase ]] && echo base || echo head)")" \
     CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$1" ${reload_config[@]+"${reload_config[@]}"} >"$out/reload-$1.log" 2>&1 \
     || { tail -n 40 "$out/reload-$1.log" >&2; grep -E "error:|BUILD FAILED" "$out/reload-$1.log" | head -n 60 >&2 || true; return 1; }

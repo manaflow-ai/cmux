@@ -9,6 +9,27 @@ import QuartzCore
 /// horizontally (trackpad or wheel) when the chips overflow. Click reopens a
 /// group; right-click asks `contextMenuProvider` with `.savedGroup(id)`.
 public final class SavedGroupsBarView: NSView {
+    private struct SyncKey: Equatable {
+        let groups: [SavedTabGroupItem]
+        let metrics: TabStripMetrics
+        let font: NSFont
+    }
+
+    private struct LayoutKey: Equatable {
+        let size: CGSize
+        let scale: CGFloat
+        let order: [TabGroupID]
+        let padding: CGFloat
+        let space1: CGFloat
+        let slotWidths: [CGFloat]
+    }
+
+    private struct ScrollKey: Equatable {
+        let bounds: CGRect
+        let scrollOffset: CGFloat
+        let order: [TabGroupID]
+    }
+
     public static var preferredHeight: CGFloat { Metrics.controlHeight }
 
     public let model: SavedGroupsBarModel
@@ -28,6 +49,12 @@ public final class SavedGroupsBarView: NSView {
     /// Horizontal scroll position, 0...maxScrollOffset.
     private(set) var scrollOffset: CGFloat = 0
     var maxScrollOffset: CGFloat { max(0, contentWidth - bounds.width) }
+    private var appliedSyncKey: SyncKey?
+    private var appliedLayoutKey: LayoutKey?
+    private var appliedScrollKey: ScrollKey?
+    var onSync: (@MainActor () -> Void)?
+    var onLayoutPass: (@MainActor () -> Void)?
+    var onApplyScroll: (@MainActor () -> Void)?
 
     public init(model: SavedGroupsBarModel) {
         self.model = model
@@ -94,20 +121,29 @@ public final class SavedGroupsBarView: NSView {
     }
 
     func sync() {
-        metrics = TabStripMetrics()
-        let ids = model.groups.map(\.id)
+        let nextMetrics = TabStripMetrics()
+        let font = Typography.caption
+        let groups = model.groups
+        let key = SyncKey(groups: groups, metrics: nextMetrics, font: font)
+        if appliedSyncKey == key { return }
+        appliedSyncKey = key
+        metrics = nextMetrics
+        let ids = groups.map(\.id)
         for (id, chip) in chips where !ids.contains(id) {
             chip.layer.removeFromSuperlayer()
             chips[id] = nil
         }
-        for saved in model.groups {
+        for saved in groups {
             let item = TabGroupItem(id: saved.id, name: saved.name, tint: saved.tint, icon: saved.icon)
             let chip = chips[saved.id] ?? makeChip(item, count: saved.tabCount)
             chip.update(group: item, memberCount: saved.tabCount)
             chip.metrics = metrics
-            chip.font = Typography.caption
+            chip.font = font
         }
         order = ids
+        appliedLayoutKey = nil
+        appliedScrollKey = nil
+        onSync?()
         needsLayout = true
     }
 
@@ -127,34 +163,62 @@ public final class SavedGroupsBarView: NSView {
     public override func layout() {
         super.layout()
         let scale = window?.backingScaleFactor ?? 2
-        var x = metrics.stripHorizontalPadding
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        let padding = metrics.stripHorizontalPadding
+        let space1 = Metrics.space1
+        var slotWidths: [CGFloat] = []
+        slotWidths.reserveCapacity(order.count)
         for id in order {
             guard let chip = chips[id] else { continue }
-            chip.scale = scale
-            let width = chip.slotWidth
-            chip.frame = CGRect(x: x, y: 0, width: width, height: bounds.height)
-            x += width + Metrics.space1
+            if chip.scale != scale { chip.scale = scale }
+            slotWidths.append(chip.slotWidth)
         }
-        contentWidth = order.isEmpty ? 0 : x - Metrics.space1 + metrics.stripHorizontalPadding
+        let key = LayoutKey(
+            size: bounds.size,
+            scale: scale,
+            order: order,
+            padding: padding,
+            space1: space1,
+            slotWidths: slotWidths
+        )
+        if appliedLayoutKey == key { return }
+        var x = padding
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        var widthIndex = 0
+        for id in order {
+            guard let chip = chips[id] else { continue }
+            let width = slotWidths[widthIndex]
+            widthIndex += 1
+            let frame = CGRect(x: x, y: 0, width: width, height: bounds.height)
+            if chip.frame != frame { chip.frame = frame }
+            x += width + space1
+        }
+        contentWidth = order.isEmpty ? 0 : x - space1 + padding
         scrollOffset = min(max(0, scrollOffset), maxScrollOffset)
+        appliedScrollKey = nil
         applyScroll()
         CATransaction.commit()
+        appliedLayoutKey = key
+        onLayoutPass?()
     }
 
     /// Moves the content layer to `scrollOffset` and keeps accessibility
     /// frames in view coordinates.
     private func applyScroll() {
+        let key = ScrollKey(bounds: bounds, scrollOffset: scrollOffset, order: order)
+        if appliedScrollKey == key { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        contentLayer.frame = bounds
-        contentLayer.bounds = CGRect(x: scrollOffset, y: 0, width: bounds.width, height: bounds.height)
+        if contentLayer.frame != bounds { contentLayer.frame = bounds }
+        let targetBounds = CGRect(x: scrollOffset, y: 0, width: bounds.width, height: bounds.height)
+        if contentLayer.bounds != targetBounds { contentLayer.bounds = targetBounds }
         CATransaction.commit()
         for id in order {
             guard let chip = chips[id] else { continue }
             chip.accessibility.setAccessibilityFrameInParentSpace(chip.frame.offsetBy(dx: -scrollOffset, dy: 0))
         }
+        appliedScrollKey = key
+        onApplyScroll?()
     }
 
     /// Scrolls horizontally by `delta` points (positive reveals chips to the

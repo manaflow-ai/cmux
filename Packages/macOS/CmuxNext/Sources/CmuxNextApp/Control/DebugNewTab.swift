@@ -156,7 +156,7 @@ enum DebugNewTab {
                                     focused: !!field && field.contains(document.activeElement) });
             """
         guard let text = try? await view.callPageScript(script) as? String,
-              let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)), let value = JSONValue(foundation: object) else {
+              let value = await JSONValue.parseOffMain(text) else {
             return .object(["error": .string("the page returned no JSON")])
         }
         return value

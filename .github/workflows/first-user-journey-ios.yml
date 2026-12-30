@@ -203,6 +203,7 @@ jobs:
             udid="$(python3 -I cmux-next-ios/scripts/app_review_pick_simulator.py --family iphone --print-udid)"
             echo "device: review gate's iPhone ($udid)"
           fi
+          trap 'xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true' EXIT INT TERM
           # A fresh install: nothing installed, no permission ever answered.
           xcrun simctl shutdown "$udid" 2>/dev/null || true
           xcrun simctl erase "$udid"
@@ -266,6 +267,15 @@ jobs:
       - name: Remove the run's simulator
         if: always()
         run: |
-          # Only the device this run created (named fuj-<run id>).
+          # Shut down the booted device first, remove fuj-<run id>, and clean up any review-gate fallback device.
+          [ -n "${SIM:-}" ] && xcrun simctl shutdown "$SIM" >/dev/null 2>&1 || true
           udid="$(xcrun simctl list devices -j | python3 -I -c "import json,sys; print(next((d['udid'] for v in json.load(sys.stdin)['devices'].values() for d in v if d['name']==sys.argv[1]), ''))" "fuj-$GITHUB_RUN_ID")"
-          [ -n "$udid" ] && xcrun simctl delete "$udid" || true
+          if [ -n "$udid" ]; then
+            xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true
+            xcrun simctl delete "$udid" || true
+          fi
+          if [ -f cmux-next-ios/scripts/app_review_pick_simulator.py ]; then
+            args=(--reap-stale)
+            [ -n "${SIM:-}" ] && args=(--cleanup-udid "$SIM" --reap-stale)
+            python3 -I cmux-next-ios/scripts/app_review_pick_simulator.py "${args[@]}" || true
+          fi

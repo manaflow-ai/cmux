@@ -57,18 +57,26 @@ function readLayout(views: ViewDefaults): Layout | undefined {
     const text = globalThis.localStorage?.getItem(LAYOUT_KEY);
     const value: unknown = text ? JSON.parse(text) : undefined;
     if (!value || typeof value !== "object") return undefined;
-    const known = new Set(views.map((view) => view.id));
+    const known = new Set<string>();
+    for (let i = 0; i < views.length; i += 1) known.add(views[i]!.id);
     const raw = value as Partial<Layout>;
-    const enabled = Array.isArray(raw.enabled) ? raw.enabled.filter((id) => known.has(id)) : [];
-    const main = raw.main && enabled.includes(raw.main) ? raw.main : enabled[0];
+    const enabledSet = new Set<string>();
+    if (Array.isArray(raw.enabled)) {
+      for (let i = 0; i < raw.enabled.length; i += 1) {
+        const id = raw.enabled[i];
+        if (typeof id === "string" && known.has(id)) enabledSet.add(id);
+      }
+    }
+    const orderedEnabled = orderSet(enabledSet, views);
+    const main = raw.main && enabledSet.has(raw.main) ? raw.main : orderedEnabled[0];
     const side =
       raw.side &&
-      enabled.includes(raw.side.id) &&
+      enabledSet.has(raw.side.id) &&
       raw.side.id !== main &&
-      ["split", "sidebar"].includes(raw.side.placement)
+      (raw.side.placement === "split" || raw.side.placement === "sidebar")
         ? raw.side
         : undefined;
-    return { enabled: order(enabled, views), main, side };
+    return { enabled: orderedEnabled, main, side };
   } catch {
     // No storage (a sandboxed page) or a malformed value: the defaults.
     return undefined;
@@ -77,23 +85,44 @@ function readLayout(views: ViewDefaults): Layout | undefined {
 
 function writeLayout(layout: Layout) {
   try {
-    globalThis.localStorage?.setItem(LAYOUT_KEY, JSON.stringify(layout));
+    const store = globalThis.localStorage;
+    const raw = JSON.stringify(layout);
+    if (store && store.getItem(LAYOUT_KEY) !== raw) store.setItem(LAYOUT_KEY, raw);
   } catch {
     // No storage: the layout lasts as long as the page.
   }
 }
 
-const order = (ids: readonly string[], views: ViewDefaults) =>
-  views.map((view) => view.id).filter((id) => ids.includes(id));
+function orderSet(ids: ReadonlySet<string>, views: ViewDefaults): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < views.length; i += 1) {
+    const id = views[i]!.id;
+    if (ids.has(id)) out.push(id);
+  }
+  return out;
+}
+
+const EMPTY_AGENTS: ChiefAgent[] = [];
+
+function orderWithAdded(ids: readonly string[], added: string, views: ViewDefaults): string[] {
+  const present = new Set(ids);
+  present.add(added);
+  return orderSet(present, views);
+}
 
 export function defaultLayout(views: ViewDefaults): Layout {
-  const enabled = views.filter((view) => view.defaultOn).map((view) => view.id);
+  const enabled: string[] = [];
+  for (let i = 0; i < views.length; i += 1) {
+    const view = views[i]!;
+    if (view.defaultOn) enabled.push(view.id);
+  }
   return { enabled, main: enabled[0] };
 }
 
 export class ChiefViewsStore {
   private snapshot: ChiefViewsSnapshot;
   private listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private unsubscribe?: () => void;
   private reads = { fleet: 0, landing: 0 };
   private readonly persist: boolean;
@@ -117,7 +146,10 @@ export class ChiefViewsStore {
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   };
 
   getSnapshot = () => this.snapshot;
@@ -128,8 +160,8 @@ export class ChiefViewsStore {
     await Promise.all([
       this.client
         .subscribe<ChiefAgentsReply>(ChiefViewsOps.agentsChanged, (reply) => {
-          const previous = this.snapshot.agents.status === "ready" ? this.snapshot.agents.reply : [];
-          this.set({ agents: { status: "ready", reply: keptAgents(previous, reply.agents ?? []) } });
+          const previous = this.snapshot.agents.status === "ready" ? this.snapshot.agents.reply : EMPTY_AGENTS;
+          this.set({ agents: { status: "ready", reply: keptAgents(previous, reply.agents ?? EMPTY_AGENTS) } });
         })
         .then((unsubscribe) => {
           this.unsubscribe = unsubscribe;
@@ -163,10 +195,8 @@ export class ChiefViewsStore {
 
   /** Reads again what the shown views need (the Refresh button). */
   refresh(needs: readonly ViewNeed[]) {
-    for (const need of ["fleet", "landing"] as const) {
-      const status = this.snapshot[need].status;
-      if (needs.includes(need) && status !== "loading") void this.load(need);
-    }
+    if (needs.includes("fleet") && this.snapshot.fleet.status !== "loading") void this.load("fleet");
+    if (needs.includes("landing") && this.snapshot.landing.status !== "loading") void this.load("landing");
   }
 
   private async load(kind: "fleet" | "landing"): Promise<void> {
@@ -231,13 +261,26 @@ export class ChiefViewsStore {
   toggle(id: string) {
     const { layout } = this.snapshot;
     if (layout.enabled.includes(id)) {
-      const enabled = layout.enabled.filter((other) => other !== id);
+      const enabled: string[] = [];
+      for (let i = 0; i < layout.enabled.length; i += 1) {
+        const other = layout.enabled[i]!;
+        if (other !== id) enabled.push(other);
+      }
       const side = layout.side?.id === id ? undefined : layout.side;
-      let main = layout.main === id ? enabled.find((other) => other !== side?.id) : layout.main;
+      let main = layout.main;
+      if (main === id) {
+        main = undefined;
+        for (let i = 0; i < enabled.length; i += 1) {
+          if (enabled[i] !== side?.id) {
+            main = enabled[i];
+            break;
+          }
+        }
+      }
       if (!main && side) main = side.id;
       this.setLayout({ enabled, main, side: side && side.id !== main ? side : undefined });
     } else {
-      const enabled = order([...layout.enabled, id], this.views);
+      const enabled = orderWithAdded(layout.enabled, id, this.views);
       this.setLayout({ ...layout, enabled, main: layout.main ?? id });
     }
   }
@@ -245,7 +288,7 @@ export class ChiefViewsStore {
   /** Opens `id` in the pane, or beside the pane's view as a split or a sidebar (turning it on). */
   show(id: string, placement: Placement) {
     const { layout } = this.snapshot;
-    const enabled = layout.enabled.includes(id) ? layout.enabled : order([...layout.enabled, id], this.views);
+    const enabled = layout.enabled.includes(id) ? layout.enabled : orderWithAdded(layout.enabled, id, this.views);
     if (placement === "pane" || !layout.main || layout.main === id) {
       // The view that was in the pane moves beside it when the new one was the side view.
       const side = layout.side?.id === id && layout.main ? { ...layout.side, id: layout.main } : layout.side;
@@ -267,6 +310,20 @@ export class ChiefViewsStore {
 
   private set(change: Partial<ChiefViewsSnapshot>) {
     this.snapshot = { ...this.snapshot, ...change };
-    for (const listener of this.listeners) listener();
+    const size = this.listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    let snapshot = this.listenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...this.listeners];
+      this.listenersSnapshot = snapshot;
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (this.listeners.has(listener)) listener();
+    }
   }
 }

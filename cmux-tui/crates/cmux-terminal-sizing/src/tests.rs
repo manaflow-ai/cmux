@@ -199,3 +199,82 @@ fn sizing_policy_state_matches_contract_wire_shape() {
     let decoded: TerminalSizingState = serde_json::from_value(wire).unwrap();
     assert_eq!(&decoded, engine.state());
 }
+
+#[test]
+fn priority_key_matching_and_noop_mutations_preserve_exact_semantics()
+-> Result<(), serde_json::Error> {
+    let with_device = TerminalSizingParticipant {
+        id: "c1".into(),
+        user_id: Some("u1".into()),
+        device_kind: TerminalDeviceKind::Mac,
+        device_id: Some("d42".into()),
+        ..TerminalSizingParticipant::default()
+    };
+    assert_eq!(with_device.legacy_priority_key(), "u1/mac");
+    assert_eq!(with_device.priority_key(), "u1/mac/d42");
+    assert!(with_device.matches_priority_key("u1/mac"));
+    assert!(with_device.matches_priority_key("u1/mac/d42"));
+    assert!(!with_device.matches_priority_key("u1/mac/d43"));
+    assert!(!with_device.matches_priority_key("u1/mac/d42/extra"));
+    assert!(!with_device.matches_priority_key("u1/macx"));
+
+    let anon_empty_dev = TerminalSizingParticipant {
+        id: "c2".into(),
+        user_id: None,
+        device_kind: TerminalDeviceKind::Linux,
+        device_id: Some(String::new()),
+        ..TerminalSizingParticipant::default()
+    };
+    assert_eq!(anon_empty_dev.legacy_priority_key(), "anon:c2/linux");
+    assert_eq!(anon_empty_dev.priority_key(), "anon:c2/linux");
+    assert!(anon_empty_dev.matches_priority_key("anon:c2/linux"));
+    assert!(!anon_empty_dev.matches_priority_key("anon:c2/linux/"));
+    assert!(!anon_empty_dev.matches_priority_key("c2/linux"));
+
+    assert_eq!(
+        serde_json::from_str::<TerminalDeviceKind>(r#""future""#)?,
+        TerminalDeviceKind::Unknown
+    );
+    assert_eq!(
+        serde_json::from_str::<TerminalDeviceKind>(r#""windows""#)?,
+        TerminalDeviceKind::Windows
+    );
+
+    let mut engine =
+        TerminalSizingEngine::new(TerminalGridSize::new(80, 24), TerminalSizingPolicy::default());
+    assert!(engine.attach(TerminalSizingParticipant {
+        viewport: Some(TerminalGridSize::new(100, 30)),
+        ..with_device.clone()
+    }));
+    let gen_after_attach = engine.state().generation;
+    assert!(!engine.note_activity("c1"));
+    assert!(!engine.report("c1", TerminalGridSize::new(100, 30)));
+    assert!(!engine.set_counts_override("c1", None));
+    assert!(!engine.set_policy(TerminalSizingPolicy::default()));
+    assert!(!engine.update_identity(&with_device));
+    assert_eq!(engine.state().generation, gen_after_attach);
+    assert!(engine.clear_viewport("c1"));
+    assert!(!engine.clear_viewport("c1"));
+
+    // Constructing with an initial `Fixed` policy leaves `state.reason == Held`
+    // until the first publish; calling `set_policy` with the same `Fixed`
+    // policy must still apply the fixed size, then treat a repeat as a no-op.
+    let fixed_policy = TerminalSizingPolicy::new(
+        TerminalSizingMode::Fixed,
+        Vec::new(),
+        Some(TerminalGridSize::new(120, 40)),
+    );
+    let mut fixed_engine =
+        TerminalSizingEngine::new(TerminalGridSize::new(80, 24), fixed_policy.clone());
+    assert_eq!(fixed_engine.state().reason, TerminalSizingReason::Held);
+    assert_eq!(fixed_engine.state().cols, 80);
+    assert_eq!(fixed_engine.state().rows, 24);
+    assert!(fixed_engine.set_policy(fixed_policy.clone()));
+    assert_eq!(fixed_engine.state().reason, TerminalSizingReason::Fixed);
+    assert_eq!(fixed_engine.state().cols, 120);
+    assert_eq!(fixed_engine.state().rows, 40);
+    assert_eq!(fixed_engine.state().generation, 1);
+    assert!(!fixed_engine.set_policy(fixed_policy));
+    assert_eq!(fixed_engine.state().generation, 1);
+    Ok(())
+}

@@ -82,7 +82,8 @@ impl TimerFd {
         }
         // SAFETY: initialized by the successful call above.
         let now = unsafe { now.assume_init() };
-        let value = libc::timespec { tv_sec: now.tv_sec + 10 * 365 * 86_400, tv_nsec: 0 };
+        let value =
+            libc::timespec { tv_sec: now.tv_sec.saturating_add(10 * 365 * 86_400), tv_nsec: 0 };
         match self.settime(libc::TFD_TIMER_ABSTIME | libc::TFD_TIMER_CANCEL_ON_SET, value) {
             Ok(()) => Ok(()),
             Err(err) if err.raw_os_error() == Some(libc::ECANCELED) => Err(ArmError::Cancelled),

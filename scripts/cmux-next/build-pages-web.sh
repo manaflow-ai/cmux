@@ -122,6 +122,10 @@ if [ -s "$WORK/oops-dropped" ]; then
   PAGES="$kept"
 fi
 [ -s "$WORK/__shared/page-base.css" ] || { echo "error: pages builder did not emit __shared/page-base.css" >&2; exit 1; }
+if find "$WORK/__shared" -maxdepth 1 -name '*-latin-wght-*.js*' | grep -q .; then
+  echo "error: duplicate chat font chunks emitted in $WORK/__shared (sharedChatFontsPlugin.mjs)" >&2
+  exit 1
+fi
 if [ -n "${CMUX_PAGES_METAFILE:-}" ]; then cp "$WORK/metafile.json" "$CMUX_PAGES_METAFILE"; fi
 for page in $PAGES; do
   src="$ROOT/webviews/src/pages/$page"

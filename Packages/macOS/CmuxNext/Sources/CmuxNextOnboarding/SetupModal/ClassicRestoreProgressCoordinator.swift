@@ -21,19 +21,37 @@ public final class ClassicRestoreProgressCoordinator {
     private var progress: ClassicImportProgress?
     private var deferred: ClassicRestoreDisplay?
     public private(set) var waitingForWelcome: Bool
+    /// A run is making classic's workspaces. They keep classic's order and groups meanwhile: a resumed agent that
+    /// notified before its workspace was in its group moved it to the top, out of that group.
+    public private(set) var isRestoring = false
+    private var restoredAt: ContinuousClock.Instant?
+    private let now: () -> ContinuousClock.Instant
+    /// How long after a run its last rows may still reach a sidebar (a daemon round trip and a paced pass, on a busy Mac).
+    static let lastRows: Duration = .seconds(10)
+    /// Classic's workspaces are filling the sidebar: a run is on, or its last rows are still on their way.
+    public var fillsSidebar: Bool { isRestoring || restoredAt.map { now() - $0 <= Self.lastRows } ?? false }
 
     public init(
         waitingForWelcome: Bool = false,
         modal: @escaping () -> SetupModalController?,
         showPanel: @escaping (ClassicImportProgress) -> Void,
         updatePanel: @escaping (ClassicImportProgress) -> Void,
-        dismissPanel: @escaping () -> Void
+        dismissPanel: @escaping () -> Void,
+        now: @escaping () -> ContinuousClock.Instant = { .now }
     ) {
+        self.now = now
         self.waitingForWelcome = waitingForWelcome
         self.modal = modal
         self.showPanel = showPanel
         self.updatePanel = updatePanel
         self.dismissPanel = dismissPanel
+    }
+
+    /// Runs `work`, which makes classic's workspaces, with ``isRestoring`` on. Runs never overlap (`migrateClassic`).
+    public func restoring<Result>(_ work: @MainActor () async throws -> Result) async rethrows -> Result {
+        isRestoring = true
+        defer { (isRestoring, restoredAt) = (false, now()) }
+        return try await work()
     }
 
     public func publish(_ update: ClassicImportProgress) {

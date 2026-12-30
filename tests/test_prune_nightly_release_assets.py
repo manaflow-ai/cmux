@@ -231,6 +231,67 @@ class SourceArchiveRetentionTests(unittest.TestCase):
         for option in options:
             self.assertNotRegex(option, r"age|day|hour|time|older", option)
 
+    def test_combined_extract_build_fallback_and_keepalive_reuse(self) -> None:
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        import threading
+
+        # Custom pattern without single-group assumption falls back cleanly.
+        custom = [re.compile(r"^foo-(bar)-(?P<build>\d+)$")]
+        self.assertEqual(MODULE.extract_build("foo-bar-42", custom), 42)
+        self.assertIsNone(MODULE.extract_build("foo-baz-42", custom))
+
+        connections: set[int] = set()
+        requests_seen = 0
+
+        class KeepAliveHandler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_DELETE(self):
+                nonlocal requests_seen
+                connections.add(self.client_address[1])
+                requests_seen += 1
+                if requests_seen == 2:
+                    # Force connection close after 2nd response to test seamless reconnect.
+                    self.send_response(204)
+                    self.send_header("Content-Length", "0")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.close_connection = True
+                    return
+                self.send_response(204)
+                self.send_header("Content-Length", "0")
+                self.send_header("Connection", "keep-alive")
+                self.end_headers()
+
+            def log_message(self, *_args):
+                pass
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), KeepAliveHandler)
+        srv.daemon_threads = True
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            env = {
+                "GITHUB_API_URL": f"http://127.0.0.1:{port}",
+                "GH_TOKEN": "test-token",
+            }
+            prev_app = MODULE._app_token[0]
+            MODULE._app_token[0] = ""
+            try:
+                with mock.patch.dict(MODULE.os.environ, env, clear=False):
+                    for i in range(4):
+                        self.assertEqual(MODULE.github_api_json("DELETE", f"repos/o/r/releases/assets/{i}"), {})
+            finally:
+                MODULE._app_token[0] = prev_app
+                MODULE._reset_keepalive_conn()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+        self.assertEqual(requests_seen, 4)
+        # Req 1 & 2 share socket #1; req 2 closes; req 3 & 4 share socket #2 -> 2 sockets for 4 calls.
+        self.assertEqual(len(connections), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

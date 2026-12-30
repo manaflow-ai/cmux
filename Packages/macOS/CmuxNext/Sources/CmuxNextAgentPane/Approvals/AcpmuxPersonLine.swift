@@ -110,7 +110,7 @@ public final class AcpmuxPersonLine {
         // The first line's deadline runs from its connect: closed here, and the answer is a fresh line.
         line.close()
         let outcome = await AcpmuxPersonKey.enrollOutcome(status, environment: environment, mayHandOff: false,
-                                                          retryDelays: enrollRetryDelays)
+                                                          retryDelays: enrollRetryDelays, force: true)
         // A key that never reached the daemon (cancelled, or a refusal that may pass) gives the claim
         // back, so a later read enrolls that instance once more; a refusal for good keeps it.
         if outcome == .unsent || Task.isCancelled {

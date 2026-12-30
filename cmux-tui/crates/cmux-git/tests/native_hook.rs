@@ -1,4 +1,3 @@
-#![cfg(unix)]
 use cmux_git::{native_hook, sync_barrier::Sync};
 use serde_json::json;
 use std::{sync::mpsc, time::Duration};

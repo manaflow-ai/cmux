@@ -41,6 +41,10 @@ final class TabStripGoo {
     private var necked: TabID?
     private var clipToHost = CGAffineTransform.identity
     private var hostBounds = CGRect.zero
+    private(set) var cachedDividerRect: CGRect?
+    private static let noLayerActions: [String: any CAAction] = [
+        "path": NSNull(), "fillColor": NSNull(), "position": NSNull(), "bounds": NSNull(), "hidden": NSNull(),
+    ]
 
     /// Draws `strip`'s goo for its state now and returns whether it does (the in-card tone then draws nothing). Off,
     /// or no selected tab running into the card: tears down what it made and returns false.
@@ -114,6 +118,7 @@ final class TabStripGoo {
         shade.path = nil
         dividerMask.path = nil
         divider.path = nil
+        cachedDividerRect = nil
         guard strip.cells.isEmpty, let blob, let left, let right, strip.window != nil else {
             fill.path = nil
             self.blob = nil
@@ -269,11 +274,9 @@ final class TabStripGoo {
     private func install(_ strip: TabStripView) {
         guard let host = strip.layer, let clip = strip.tabsClip.layer else { return }
         if fill.superlayer !== clip {
-            for layer in [fill, shade, divider, dividerMask] {
-                layer.actions = ["path": NSNull(), "fillColor": NSNull(), "position": NSNull(), "bounds": NSNull(),
-                                 "hidden": NSNull()]
-            }
+            for layer in [fill, shade, divider, dividerMask] { layer.actions = Self.noLayerActions }
             shade.fillRule = .evenOdd
+            shade.masksToBounds = true
             dividerMask.fillRule = .evenOdd
             dividerMask.fillColor = NSColor.black.cgColor
             divider.mask = dividerMask
@@ -281,14 +284,17 @@ final class TabStripGoo {
             host.insertSublayer(divider, at: 0)
             host.insertSublayer(shade, at: 0)
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        fill.frame = CGRect(origin: .zero, size: clip.bounds.size)
-        shade.frame = host.bounds
-        shade.masksToBounds = true
-        divider.frame = host.bounds
-        dividerMask.frame = divider.bounds
-        CATransaction.commit()
+        let fillFrame = CGRect(origin: .zero, size: clip.bounds.size), hostRect = host.bounds
+        let maskRect = CGRect(origin: .zero, size: hostRect.size)
+        if fill.frame != fillFrame || shade.frame != hostRect || divider.frame != hostRect || dividerMask.frame != maskRect {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if fill.frame != fillFrame { fill.frame = fillFrame }
+            if shade.frame != hostRect { shade.frame = hostRect }
+            if divider.frame != hostRect { divider.frame = hostRect }
+            if dividerMask.frame != maskRect { dividerMask.frame = maskRect }
+            CATransaction.commit()
+        }
         let o = host.convert(CGPoint.zero, from: clip), x = host.convert(CGPoint(x: 1, y: 0), from: clip)
         let y = host.convert(CGPoint(x: 0, y: 1), from: clip)
         let map = CGAffineTransform(a: x.x - o.x, b: x.y - o.y, c: y.x - o.x, d: y.y - o.y, tx: o.x, ty: o.y)
@@ -318,13 +324,22 @@ final class TabStripGoo {
         let ink = strip.themeScope.perform { Palette.chromeDivider }
         let strength = Metrics.tabRowDividerStrength
         let weight = Metrics.lineWidth(Metrics.dividerThickness)
+        let shadeColor = Metrics.chromeFrameInk(tokens).withAlphaComponent(alpha).cgColor
+        let dividerColor = ink.withAlphaComponent(ink.alphaComponent * strength).cgColor
+        let dividerRect: CGRect? = strength > 0 && !strip.meetsToolbar
+            ? CGRect(x: 0, y: hostBounds.maxY - weight, width: hostBounds.width, height: weight) : nil
+        let shadeChanged = shade.fillColor != shadeColor
+        let divColorChanged = divider.fillColor != dividerColor
+        let divPathChanged = cachedDividerRect != dividerRect || (dividerRect != nil) != (divider.path != nil)
+        guard shadeChanged || divColorChanged || divPathChanged else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        shade.fillColor = Metrics.chromeFrameInk(tokens).withAlphaComponent(alpha).cgColor
-        divider.fillColor = ink.withAlphaComponent(ink.alphaComponent * strength).cgColor
-        divider.path = strength > 0 && !strip.meetsToolbar
-            ? CGPath(rect: CGRect(x: 0, y: hostBounds.maxY - weight, width: hostBounds.width, height: weight), transform: nil)
-            : nil
+        if shadeChanged { shade.fillColor = shadeColor }
+        if divColorChanged { divider.fillColor = dividerColor }
+        if divPathChanged {
+            cachedDividerRect = dividerRect
+            divider.path = dividerRect.map { CGPath(rect: $0, transform: nil) }
+        }
         CATransaction.commit()
     }
 
@@ -355,9 +370,8 @@ final class TabStripGoo {
     }
 
     private static func same(_ a: CmuxGooBlob, _ b: CmuxGooBlob) -> Bool {
-        let edges = [a.left - b.left, a.right - b.right, a.top - b.top, a.baseline - b.baseline]
-        let radii = [a.corner_radius - b.corner_radius, a.feet_radius - b.feet_radius]
-        return (edges + radii).allSatisfy { $0 == 0 } && a.skips_leading == b.skips_leading
+        a.left == b.left && a.right == b.right && a.top == b.top && a.baseline == b.baseline
+            && a.corner_radius == b.corner_radius && a.feet_radius == b.feet_radius && a.skips_leading == b.skips_leading
     }
 
     private static func spring(_ event: CmuxGooEvent, _ tuning: CmuxGooTuning) -> CmuxGooSpring {

@@ -37,17 +37,24 @@ export function cloudPickerState(served: CloudServed | undefined, harness: strin
   return ready === undefined ? undefined : ready ? "ready" : "disconnected";
 }
 
-/// The picker's note for a locked Cloud family, drawn beside its Connect action (ModelPicker `signInActionFor`). The
-/// labels live here, not in a module map, so the connection check follows them one hop to that drawing.
+const CLOUD_REASON_LABELS = {
+  none: "composer.envNotConnected",
+  signedOut: "turn.signInAgain",
+  off: "picker.cloud.connectionOff",
+  cloudOff: "picker.cloud.connectionOff",
+} as const satisfies Record<CloudConnectionReason, string>;
+
+const EMPTY_CLOUD_SERVED_OPTS: {
+  watchKey?: typeof watchPageKey;
+  isKey?: typeof pageIsKey;
+  readMachine?(): string | null | undefined;
+  environment?: string;
+} = {};
+
+/// The picker's note for a locked Cloud family, drawn beside its Connect action (ModelPicker `signInActionFor`).
 export function cloudPickerReason(served: CloudServed | undefined, harness: string) {
-  const reasonLabels = {
-    none: "composer.envNotConnected",
-    signedOut: "turn.signInAgain",
-    off: "picker.cloud.connectionOff",
-    cloudOff: "picker.cloud.connectionOff",
-  } as const satisfies Record<CloudConnectionReason, string>;
   const family = cloudPickerFamily(served, harness);
-  return reasonLabels[(family && served?.reasons?.[family]) || "none"];
+  return CLOUD_REASON_LABELS[(family && served?.reasons?.[family]) || "none"];
 }
 
 /// No readiness answer (including a host that predates runnableFamilies) leaves the local picker.
@@ -63,38 +70,43 @@ export function readCloudServed(reply: unknown): CloudServed | undefined {
       reasons?: unknown;
     };
   if (!families || typeof families !== "object" || !Array.isArray(runnableFamilies)) return undefined;
-  const runnable = runnableFamilies.filter((family): family is string => typeof family === "string");
-  const decided = runnable.flatMap((family) => {
+  const runnable: string[] = [];
+  const familyMap: Partial<Record<string, boolean>> = {};
+  let decidedCount = 0;
+  const reasonMap: Partial<Record<string, CloudConnectionReason>> = {};
+  let reasonCount = 0;
+  const hasReasons = Boolean(reasons && typeof reasons === "object");
+  for (const family of runnableFamilies) {
+    if (typeof family !== "string") continue;
+    runnable.push(family);
     const value = Object.getOwnPropertyDescriptor(families, family)?.value;
-    return typeof value === "boolean" ? [[family, value] as const] : [];
-  });
-  const exact = Array.isArray(servedHarnesses)
-    ? servedHarnesses.filter((id): id is string => typeof id === "string" && id.length > 0)
-    : [];
-  const unavailable = Array.isArray(unavailableEndpointHarnesses)
-    ? unavailableEndpointHarnesses.filter((id): id is string => typeof id === "string" && id.length > 0)
-    : [];
-  const pending = Array.isArray(pendingHarnesses)
-    ? pendingHarnesses.filter((id): id is string => typeof id === "string" && id.length > 0)
-    : [];
-  if (!decided.length && !exact.length && !pending.length && !unavailable.length) return undefined;
-  const locked =
-    reasons && typeof reasons === "object"
-      ? decided.flatMap(([family, ready]) => {
-          const value: unknown = Object.getOwnPropertyDescriptor(reasons, family)?.value;
-          return !ready && (value === "none" || value === "signedOut" || value === "off" || value === "cloudOff")
-            ? [[family, value] as const]
-            : [];
-        })
-      : [];
-  return {
-    runnableFamilies: runnable,
-    ...(exact.length ? { servedHarnesses: exact } : {}),
-    ...(pending.length ? { pendingHarnesses: pending } : {}),
-    ...(unavailable.length ? { unavailableEndpointHarnesses: unavailable } : {}),
-    families: Object.fromEntries(decided),
-    ...(locked.length ? { reasons: Object.fromEntries(locked) } : {}),
+    if (typeof value !== "boolean") continue;
+    familyMap[family] = value;
+    decidedCount += 1;
+    if (!value && hasReasons) {
+      const reason: unknown = Object.getOwnPropertyDescriptor(reasons, family)?.value;
+      if (reason === "none" || reason === "signedOut" || reason === "off" || reason === "cloudOff") {
+        reasonMap[family] = reason;
+        reasonCount += 1;
+      }
+    }
+  }
+  const readNonEmpty = (raw: unknown): string[] => {
+    const out: string[] = [];
+    if (!Array.isArray(raw)) return out;
+    for (const id of raw) if (typeof id === "string" && id.length > 0) out.push(id);
+    return out;
   };
+  const exact = readNonEmpty(servedHarnesses);
+  const unavailable = readNonEmpty(unavailableEndpointHarnesses);
+  const pending = readNonEmpty(pendingHarnesses);
+  if (!decidedCount && !exact.length && !pending.length && !unavailable.length) return undefined;
+  const result: CloudServed = { runnableFamilies: runnable, families: familyMap };
+  if (exact.length) result.servedHarnesses = exact;
+  if (pending.length) result.pendingHarnesses = pending;
+  if (unavailable.length) result.unavailableEndpointHarnesses = unavailable;
+  if (reasonCount) result.reasons = reasonMap;
+  return result;
 }
 
 /** Apply the returned family only if the composer is still on the same unsent pick. */
@@ -153,7 +165,7 @@ export function useCloudServed(
     isKey?: typeof pageIsKey;
     readMachine?(): string | null | undefined;
     environment?: string;
-  } = {},
+  } = EMPTY_CLOUD_SERVED_OPTS,
 ) {
   const [served, setServed] = useState<CloudServed>();
   const reads = useRef(0);
@@ -172,27 +184,25 @@ export function useCloudServed(
       setServed(undefined);
     }
     if (machine === null) return;
-    void callRef
-      .current("cloud.setup.state", {
-        ...(machine ? { machine } : {}),
-        ...(environment ? { environment } : {}),
-      })
-      .then(
-        (reply) => {
-          if (id !== reads.current || readMachine?.() !== machine) return;
-          const next = readCloudServed(reply);
-          setServed(next);
-          const wanted = returned.current;
-          returned.current = undefined;
-          const state = wanted && cloudPickerState(next, wanted.family);
-          if (wanted && wanted.machine === machine && (state === "ready" || state === "pending")) wanted.onReady();
-        },
-        () => {
-          if (id !== reads.current) return;
-          returned.current = undefined;
-          setServed(undefined);
-        },
-      );
+    const stateParams: Record<string, unknown> = {};
+    if (machine) stateParams.machine = machine;
+    if (environment) stateParams.environment = environment;
+    void callRef.current("cloud.setup.state", stateParams).then(
+      (reply) => {
+        if (id !== reads.current || readMachine?.() !== machine) return;
+        const next = readCloudServed(reply);
+        setServed(next);
+        const wanted = returned.current;
+        returned.current = undefined;
+        const state = wanted && cloudPickerState(next, wanted.family);
+        if (wanted && wanted.machine === machine && (state === "ready" || state === "pending")) wanted.onReady();
+      },
+      () => {
+        if (id !== reads.current) return;
+        returned.current = undefined;
+        setServed(undefined);
+      },
+    );
   }, [environment, readMachine]);
   const disarm = useCallback(() => {
     pendingReturn.current?.unwatch();
@@ -233,20 +243,17 @@ export function useCloudServed(
         }),
       };
       pendingReturn.current = wanted;
-      void callRef
-        .current("cloud.connect", {
-          family,
-          ...(machine ? { machine } : {}),
-          ...(environment ? { environment } : {}),
-        })
-        .catch(() => {
-          if (pendingReturn.current === wanted) disarm();
-        });
+      const connectParams: Record<string, unknown> = { family };
+      if (machine) connectParams.machine = machine;
+      if (environment) connectParams.environment = environment;
+      void callRef.current("cloud.connect", connectParams).catch(() => {
+        if (pendingReturn.current === wanted) disarm();
+      });
     },
     [active, disarm, environment, isKey, read, readMachine, watchKey],
   );
   return useMemo(
-    () => ({ ...(active && served ? { served } : {}), refresh, openSettings }),
+    () => (active && served ? { served, refresh, openSettings } : { refresh, openSettings }),
     [active, served, refresh, openSettings],
   );
 }

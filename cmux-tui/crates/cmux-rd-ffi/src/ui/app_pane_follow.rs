@@ -24,10 +24,10 @@
 
 use cmux_rd_proto::app_pane::fold;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::app_pane::Window;
-use super::{Answer, answer, args};
+use super::{Answer, RawArgs, answer, args};
 
 /// Between polls while waiting for the app, for the first [`FAST_POLL_FOR_MS`].
 pub(crate) const FAST_POLL_MS: u64 = 250;
@@ -46,17 +46,44 @@ pub(crate) const SETTLE_MS: u64 = 200;
 /// A size the app did not take is not asked again for this long.
 pub(crate) const RETRY_MS: u64 = 3_000;
 
-pub(crate) fn handle(name: &str, a: &Value) -> Answer {
+pub(crate) fn handle_raw(name: &str, a: RawArgs<'_>) -> Answer {
     Some(match name {
-        "match" => args::<MatchArgs>(a).map(|m| match find(&m.target, &m.windows, m.exclude) {
-            Some(w) => json!({"id": w.id, "pid": w.pid}),
-            None => Value::Null,
-        }),
+        "match" => {
+            args::<MatchArgs>(a).and_then(|m| match find(&m.target, &m.windows, m.exclude) {
+                Some(w) => {
+                    #[derive(Serialize)]
+                    struct Found {
+                        id: u32,
+                        pid: i32,
+                    }
+                    answer(&Found { id: w.id, pid: w.pid })
+                }
+                None => answer(&Value::Null),
+            })
+        }
         "follow" => args::<FollowArgs>(a).and_then(|f| answer(&step(f.state, f.event))),
-        "resize" => args::<ResizeArgs>(a).map(|r| match resize(&r) {
-            Resize::Size(width, height) => json!({"size": {"width": width, "height": height}}),
-            Resize::Wait(ms) => json!({"waitMs": ms}),
-            Resize::Keep => Value::Null,
+        "resize" => args::<ResizeArgs>(a).and_then(|r| match resize(&r) {
+            Resize::Size(width, height) => {
+                #[derive(Serialize)]
+                struct Dims {
+                    width: f64,
+                    height: f64,
+                }
+                #[derive(Serialize)]
+                struct Out {
+                    size: Dims,
+                }
+                answer(&Out { size: Dims { width, height } })
+            }
+            Resize::Wait(ms) => {
+                #[derive(Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Out {
+                    wait_ms: u64,
+                }
+                answer(&Out { wait_ms: ms })
+            }
+            Resize::Keep => answer(&Value::Null),
         }),
         _ => return None,
     })

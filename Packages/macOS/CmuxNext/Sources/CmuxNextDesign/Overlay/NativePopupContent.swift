@@ -301,7 +301,7 @@ final class NativePopupContent: NSView, NSTextFieldDelegate, NSSearchFieldDelega
     }
 
     override func keyDown(with event: NSEvent) {
-        if handleKey(event.keyCode) { return }
+        if !(event.keyCode == 53 && !event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty), handleKey(event.keyCode) { return }
         if event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
            let key = event.charactersIgnoringModifiers, key.count == 1,
            key.first?.isNumber == true,

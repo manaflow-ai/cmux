@@ -2,6 +2,7 @@
 //! 0.40.26 `agent/approval.go` and `agent/auto_review.go`): Ask asks before every action, Auto has
 //! a reviewer model judge each one and asks about what it does not allow, Full runs everything.
 
+use cmux_json::JsonGet as _;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::time::Duration;
@@ -168,7 +169,7 @@ pub(super) fn verdict(answer: &Message) -> Verdict {
     if call.function.name != DECIDE {
         return unclear();
     }
-    let said = |key: &str| call.function.arguments[key].as_str().unwrap_or_default();
+    let said = |key: &str| call.function.arguments.get_str(key).unwrap_or_default();
     let why = said("rationale").to_owned();
     match (said("risk_level"), said("outcome")) {
         ("critical", _) => Verdict::Refuse(why),

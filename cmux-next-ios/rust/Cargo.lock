@@ -502,20 +502,12 @@ name = "cmux-action-catalog"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "zstd",
 ]
 
 [[package]]
 name = "cmux-agent-pane-policy"
 version = "0.1.0"
-dependencies = [
- "cmux-unix-socket",
- "regex",
- "serde",
- "serde_json",
- "sha2",
- "unicode-normalization",
- "unicode-segmentation",
-]
 
 [[package]]
 name = "cmux-braid-class"
@@ -799,13 +791,6 @@ dependencies = [
 
 [[package]]
 name = "cmux-transport"
-version = "0.1.0"
-dependencies = [
- "libc",
-]
-
-[[package]]
-name = "cmux-unix-socket"
 version = "0.1.0"
 dependencies = [
  "libc",

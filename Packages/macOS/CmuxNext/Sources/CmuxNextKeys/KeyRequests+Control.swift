@@ -1,5 +1,5 @@
-package import CmuxNextSettings
-import CmuxNextWakeups
+import CmuxNextCompat
+package import CmuxNextPageContract
 import Foundation
 
 /// Validation error thrown by ``KeyRequestParams/init(_:)`` without depending on `CmuxNextControl`.

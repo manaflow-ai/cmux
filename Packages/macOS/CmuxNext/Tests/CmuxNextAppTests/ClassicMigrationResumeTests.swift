@@ -4,6 +4,7 @@ import CmuxNextCompat
 @testable import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextOnboarding
+import CmuxNextSidebar
 import CmuxNextTestSupport
 import Foundation
 import Testing
@@ -114,6 +115,65 @@ extension ClassicMigrationTests {
         #expect(ledger.state == "completed" && ledger.runs == 2, "\(ledger)")
     }
 
+    /// The app's copy of the sidebar may trail a group write on a busy Mac: the group's row moves, and the workspace
+    /// stays in its group. No wait between the write and the move, so the copy still shows the workspace loose.
+    @Test func aGroupsFirstWorkspaceStaysInItWhenTheSidebarTrails() async throws {
+        let mac = try mixedMac()
+        _ = try await launch(mac, answer: .unanswered) { services in
+            let store = services.daemon.store, connection = try #require(services.daemon.connection)
+            let window = try #require(services.windows.active?.state.id), session = try #require(store.registryID)
+            for turn in 0..<5 {
+                let id = try await services.windows.createWorkspace(WorkspaceSpawn(cwd: mac.root.path, name: "member \(turn)"), into: window)
+                _ = try await services.daemon.appliedThroughSyncBarrier()
+                await services.placementsSettled()
+                let row = try #require(store.workspace(id: id)), key = try #require(row.key)
+                let group = WorkspaceGroupID(rawValue: GroupID.make().rawValue)
+                _ = try await connection.createPersonalGroup(name: "Group \(turn)", id: group, room: .defaultProfile, color: nil, index: Int(Int32.max))
+                try await connection.state.placePersonalWorkspace(session: session, key: key, resource: store.personalStateID(session: session, key: key), group: .set(group), index: nil)
+                await services.sidebarDoc.placeLast(row, in: group, session: session)
+                _ = try await services.daemon.appliedThroughSyncBarrier()
+                await services.placementsSettled()
+                let records = try #require(services.sidebarDoc.store?.records)
+                let item = try #require(records.items.values.first { $0.body.workspace?.workspaceID == row.resourceID?.rawValue }, "no row for member \(turn)")
+                #expect(item.parent != nil && item.parent == records.groupItem(personal: group.rawValue), "member \(turn) left its group")
+            }
+        }
+    }
+
+    /// Resumed agents notify while the restore still makes workspaces (one before it was in its group ended loose at the
+    /// top): nothing moves until the restore ends, and a notification after it moves its workspace as ever.
+    @Test func agentsThatNotifyDuringTheRestoreMoveNothing() async throws {
+        let mac = try mixedMac()
+        _ = try await launch(mac, answer: .unanswered) { services in
+            let onboarding = services.onboarding, store = services.daemon.store
+            let defaults = try #require(UserDefaults(testSuiteName: "cn-migrate-notify-\(UUID().uuidString)"))
+            onboarding.firstLaunchDefaults = defaults
+            FirstLaunchOnboarding(defaults: defaults).recordClassicUpgrade()
+            onboarding.classicMigrationConfirmation = nil
+            services.notifications.services = services
+            let window = try #require(services.windows.active?.state.id)
+            var notified = 0
+            let agents = Task { @MainActor in
+                for await _ in ObservationStream({ store.workspaces.map(\.name) }) where onboarding.classicRestoreProgress.isRestoring {
+                    for workspace in store.workspaces where Self.order.contains(workspace.name) {
+                        notified += 1
+                        services.notifications.moveToTop(workspace, finishedTurn: true)
+                    }
+                }
+            }
+            _ = await AppOnboardingServices(owner: onboarding).migrateClassicAtLaunch(firstWorkspace: nil)
+            agents.cancel()
+            #expect(notified > 0, "fixture: nothing notified during the restore")
+            let names = await rows(services, window).filter(Self.order.contains)
+            #expect(names == Self.order, "\(names)")
+
+            let delta = try #require(store.workspaces.first { $0.name == "delta" })
+            services.notifications.moveToTop(delta, finishedTurn: true)
+            let after = await rows(services, window).filter(Self.order.contains)
+            #expect(after != Self.order, "a notification after the restore moved nothing")
+        }
+    }
+
     enum JustMade: String, CaseIterable, Sendable {
         case first = "alpha", grouped = "in one b", loose = "beta", dock = "Dock", group = "Second"
     }
@@ -176,7 +236,7 @@ extension ClassicMigrationTests {
             let store = services.daemon.store
             _ = try await services.windows.createWorkspace(WorkspaceSpawn(cwd: mac.root.path, name: "mine"), into: window)
             let alpha = try #require(store.workspaces.first { $0.name == "alpha" })
-            await services.sidebarDoc.placeLast(alpha, session: store.registryID)
+            await services.sidebarDoc.placeLast(alpha, in: nil, session: store.registryID)
             await services.placementsSettled()
             let before = services.sidebarRows(window: window).filter { $0 != start }
             #expect(before.last == alpha.id && before.contains { store.workspace(id: $0)?.name == "mine" }, "fixture: \(before)")

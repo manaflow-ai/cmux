@@ -943,7 +943,7 @@ class NightlyGateTest(unittest.TestCase):
         # shell-guards-reading-changes (#70777) is land_gate too: a ci-guards.yml shell guard reads Cargo.lock
         # (ci/shell-guard-reads.txt, its `inputs_from`).
         self.assertEqual(only, ["web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
-                                "acpmux-client-unit", "android-parity", "cmux-computer-use-lib", "cmux-next-tui-extracted-crates", "cmux-rd-link-net", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
+                                "acpmux-client-unit", "android-parity", "cmux-computer-use-lib", "cmux-next-tui-apps", "cmux-next-tui-extracted-crates", "cmux-rd-link-net", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
                                 "session-move-tests", "shell-guards-reading-changes", "phone-speed-icount"])
         # A .sh file also routes three land_gate steps from ci/steps.d: bash32-scripts (#71998, inputs **/*.sh),
         # shell-guards-reading-changes (#70777: a ci-guards.yml shell guard reads this script) and, for one under
@@ -1076,7 +1076,7 @@ class NightlyGateTest(unittest.TestCase):
                                 ["egress-scan-guards", "persisted-formats",
                                  "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety", "android-parity",
                                  "ios-link-echo-budget", "phone-speed-icount"],
-                            "cmux-tui/Cargo.lock": ["rust-notices", "acpmux-client-unit", "android-parity", "cmux-computer-use-lib", "cmux-next-tui-extracted-crates", "cmux-rd-link-net", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
+                            "cmux-tui/Cargo.lock": ["rust-notices", "acpmux-client-unit", "android-parity", "cmux-computer-use-lib", "cmux-next-tui-apps", "cmux-next-tui-extracted-crates", "cmux-rd-link-net", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
                                                     "session-move-tests", "shell-guards-reading-changes", "phone-speed-icount"]
                             }.get(path, [*self.reading_parts([path]), "phone-speed-icount"])
                 self.assertEqual(only, expected)
@@ -4464,6 +4464,15 @@ class CrateResults(unittest.TestCase):
         store = CrateStore()
         crate_results.post(state, {}, store=store)
         self.assertIn((keys["a"], "crate.a", "pass", True), store.posted)
+
+    def test_daemon_tests_step_aligns_acpmux_shard_profile_and_giant_lock(self):
+        step = ci_steps.load().steps["cmux-next-daemon-tests"]
+        self.assertIn("scripts/ci/acpmux-test-shards.py", step.inputs)
+        self.assertIn("scripts/ci/cargo-giant-lock.sh", step.inputs)
+        self.assertIn("acpmux-test-shards.py cmux_next_", step.run)
+        self.assertIn("profile.dev.package.acpmux.debug=", step.run)
+        self.assertIn("profile.dev.package.acpmux.codegen-units=", step.run)
+        self.assertIn("scripts/ci/cargo-giant-lock.sh", step.run)
 
     def test_what_it_cannot_split_or_ask_runs_every_crate(self):
         self.assertEqual(self.plan(CrateStore(), ["--workspace"])[0], ["--workspace"])

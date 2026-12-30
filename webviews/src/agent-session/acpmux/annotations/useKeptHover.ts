@@ -1,5 +1,6 @@
 // The annotation chip's and a reply's "Annotation N" hover card (AnnotationChip.tsx, AnnotationRef.tsx).
 import { useCallback, useEffect, useRef, useState } from "react";
+import { onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 const CLOSE_DELAY_MS = 100;
 
@@ -43,13 +44,27 @@ export function useKeptHover(anchor: HTMLElement | null) {
     // Escape closes the list; it stops there only when the list was kept open, so over a hovered list
     // it still reaches the composer (stopping the agent).
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey
+      )
+        return;
       if (kept.current) event.stopPropagation();
       close();
     };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden && !kept.current) close();
+    }, doc);
     doc.addEventListener("pointerdown", outside, true);
     doc.addEventListener("keydown", escape, true);
     return () => {
+      stopVisibility();
       doc.removeEventListener("pointerdown", outside, true);
       doc.removeEventListener("keydown", escape, true);
     };

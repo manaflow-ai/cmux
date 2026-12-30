@@ -30,6 +30,7 @@
 //   the host's fault-injection tests. It exists only when the host set `__cmuxHealthInjectAllowed`
 //   before page code ran; no other page gets the function.
 import { installScrollingMarks, lastScrolledElement, SHOWN_SCROLLER_ATTRIBUTE } from "../../scrollers";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { slackTimersFor } from "./slackTimers";
 
 /** Page to host, `{handled, edits?, rest?}` → `{rest}`: the page is alive; `handled` is its input
@@ -128,7 +129,6 @@ export function installPageHealth(client: HealthClient, doc: Document = document
   );
 
   const key = () => KEPT_STATE_PREFIX + view.location.href;
-  let lastSaved = "";
   // Until the last load's state is back, an autosave would only write over it.
   let restoring = true;
   const save = () => {
@@ -136,24 +136,58 @@ export function installPageHealth(client: HealthClient, doc: Document = document
     // Keyed by URL too: a route change at the same place still saves the new route.
     const at = key();
     const state = JSON.stringify(captureState(doc));
-    if (at + "\n" + state === lastSaved) return;
-    lastSaved = at + "\n" + state;
     try {
-      if (state === "{}") view.sessionStorage.removeItem(at);
-      else view.sessionStorage.setItem(at, state);
+      const cur = view.sessionStorage.getItem(at);
+      if (state === "{}" && cur !== null) view.sessionStorage.removeItem(at);
+      else if (state !== "{}" && cur !== state) view.sessionStorage.setItem(at, state);
     } catch {
       // Storage may be full or off; the page keeps working, only the reload loses its place.
     }
   };
 
   let timer: number | undefined;
+  let editTimer: number | undefined;
+  let pendingInputTarget: Element | null = null;
+  let markedEditEl: Element | null = null;
   let refused = false;
+  const visibleNow = () => !isPageHidden(doc);
+  const clearEditTimer = () => {
+    if (editTimer !== undefined) {
+      view.clearTimeout(editTimer);
+      editTimer = undefined;
+    }
+    pendingInputTarget = null;
+  };
   const stop = () => {
     if (timer !== undefined) view.clearInterval(timer);
     timer = undefined;
+    clearEditTimer();
   };
   let edits = false;
-  const holdsEdits = () => doc.querySelector(`[${UNSAVED_EDITS_ATTRIBUTE}]`) !== null;
+  const editSelector = `[${UNSAVED_EDITS_ATTRIBUTE}]`;
+  // O(1) for documentElement / cached marked editor, O(depth) on `input` targets instead of walking the
+  // entire DOM tree (5,000-15,000+ nodes in long agent transcripts) on every single keystroke.
+  const holdsEdits = (inputHint?: Element | null): boolean => {
+    if (doc.documentElement?.hasAttribute(UNSAVED_EDITS_ATTRIBUTE)) return true;
+    if (markedEditEl?.isConnected && markedEditEl.hasAttribute(UNSAVED_EDITS_ATTRIBUTE)) return true;
+    markedEditEl = null;
+    if (inputHint !== undefined) {
+      if (inputHint?.isConnected && typeof inputHint.closest === "function") {
+        const found = inputHint.closest(editSelector);
+        if (found) {
+          markedEditEl = found;
+          return true;
+        }
+      }
+      if (!edits) return false;
+    }
+    const found = doc.querySelector(editSelector);
+    if (found) {
+      markedEditEl = found;
+      return true;
+    }
+    return false;
+  };
   const beat = (rest = false): Promise<void> | undefined => {
     save();
     if (client.holding) return undefined;
@@ -218,11 +252,11 @@ export function installPageHealth(client: HealthClient, doc: Document = document
     });
   };
   wake = () => {
-    if (!refused && doc.visibilityState === "visible" && timer === undefined) start();
+    if (!refused && visibleNow() && timer === undefined) start();
   };
   const follow = () => {
     // A hidden page saves its place even on an app that refused the beat.
-    if (doc.visibilityState !== "visible") {
+    if (!visibleNow()) {
       stop();
       save();
       return;
@@ -231,13 +265,27 @@ export function installPageHealth(client: HealthClient, doc: Document = document
     start(true);
   };
   // After the input's render (its mark is set or cleared by then), not at the next beat.
-  const editChanged = () => {
+  const editChanged = (inputHint?: Element | null) => {
     active();
-    if (!refused && doc.visibilityState === "visible" && holdsEdits() !== edits) void beat();
+    if (!refused && visibleNow() && holdsEdits(inputHint) !== edits) void beat();
   };
-  view.addEventListener("input", () => view.setTimeout(editChanged, 0), { capture: true, passive: true });
-  doc.addEventListener(UNSAVED_EDITS_EVENT, editChanged);
-  doc.addEventListener("visibilitychange", follow);
+  view.addEventListener(
+    "input",
+    (event) => {
+      const target = event.target as Element | null;
+      pendingInputTarget = target && typeof target.closest === "function" ? target : null;
+      if (editTimer !== undefined) return;
+      editTimer = view.setTimeout(() => {
+        const hint = pendingInputTarget;
+        editTimer = undefined;
+        pendingInputTarget = null;
+        editChanged(hint);
+      }, 0);
+    },
+    { capture: true, passive: true },
+  );
+  doc.addEventListener(UNSAVED_EDITS_EVENT, () => editChanged());
+  onPageVisibilityChange(() => follow(), doc);
   view.addEventListener("pagehide", () => {
     stop();
     save();

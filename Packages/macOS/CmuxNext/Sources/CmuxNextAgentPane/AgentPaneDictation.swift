@@ -322,9 +322,54 @@ final class AgentPaneDictation {
     }
 
     static func script(_ update: DictationUpdate) -> String? {
-        guard let data = try? JSONSerialization.data(withJSONObject: payload(update)),
-              let json = String(data: data, encoding: .utf8) else { return nil }
-        return "window.cmuxAcpmuxBridge?.dictation?.(\(json));"
+        let level = (Double(update.level) * 1000).rounded() / 1000
+        guard level.isFinite else { return nil }
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(128 + update.text.utf8.count)
+        bytes.append(contentsOf: #"window.cmuxAcpmuxBridge?.dictation?.({"state":"#.utf8)
+        JSONCoders.appendJSONString(state(update.phase), to: &bytes, escapeLineSeparators: true)
+        bytes.append(contentsOf: #","text":"#.utf8)
+        JSONCoders.appendJSONString(update.text, to: &bytes, escapeLineSeparators: true)
+        bytes.append(contentsOf: #","level":"#.utf8)
+        bytes.append(contentsOf: String(level).utf8)
+        bytes.append(contentsOf: update.cancelled ? #","cancelled":true"#.utf8 : #","cancelled":false"#.utf8)
+        if let chat = update.chat {
+            bytes.append(contentsOf: #","session":"#.utf8)
+            JSONCoders.appendJSONString(chat, to: &bytes, escapeLineSeparators: true)
+        }
+        switch update.phase {
+        case .denied(let permission):
+            bytes.append(contentsOf: #","permission":"#.utf8)
+            JSONCoders.appendJSONString(permission.rawValue, to: &bytes, escapeLineSeparators: true)
+            bytes.append(contentsOf: #","message":"#.utf8)
+            JSONCoders.appendJSONString(deniedMessage(permission), to: &bytes, escapeLineSeparators: true)
+            bytes.append(contentsOf: #","settingsLabel":"#.utf8)
+            JSONCoders.appendJSONString(openSettingsTitle, to: &bytes, escapeLineSeparators: true)
+        case .failed(let failure):
+            bytes.append(contentsOf: #","message":"#.utf8)
+            JSONCoders.appendJSONString(failureMessage(failure), to: &bytes, escapeLineSeparators: true)
+        default:
+            break
+        }
+        if let audio = update.audio {
+            bytes.append(contentsOf: #","audio":{"mimeType":"audio/wav","byteCount":"#.utf8)
+            bytes.append(contentsOf: String(audio.byteCount).utf8)
+            if let data = audio.data {
+                bytes.append(contentsOf: #","data":"#.utf8)
+                JSONCoders.appendJSONString(data.base64EncodedString(), to: &bytes, escapeLineSeparators: true)
+            }
+            if let file = audio.file {
+                bytes.append(contentsOf: #","path":"#.utf8)
+                JSONCoders.appendJSONString(file.path, to: &bytes, escapeLineSeparators: true)
+            }
+            bytes.append(0x7D)
+        }
+        if let omitted = update.audioOmitted {
+            bytes.append(contentsOf: #","audioOmitted":"#.utf8)
+            JSONCoders.appendJSONString(omitted.rawValue, to: &bytes, escapeLineSeparators: true)
+        }
+        bytes.append(contentsOf: "});".utf8)
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     /// The Privacy & Security pane for `permission`.

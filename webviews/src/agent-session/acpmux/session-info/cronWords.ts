@@ -8,8 +8,17 @@ import { intl } from "../../../ui/intl";
 
 type Fields = { minute: string; hour: string; day: string; month: string; weekday: string };
 
+const WS_SPLIT_RE = /\s+/;
+const ONE_OR_TWO_DIGITS_RE = /^\d{1,2}$/;
+const STEP_RE = /^\*\/(\d{1,2})$/;
+const CRON_PART_RE = /^(\*|\d{1,2}(?:-\d{1,2})?)(?:\/(\d{1,2}))?$/;
+const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
+const TIME_OF_DAY_OPTS: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
+const WEEKDAY_OPTS: Intl.DateTimeFormatOptions = { weekday: "long" };
+const MONTH_DAY_OPTS: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
+
 function fieldsOf(expression: string): Fields | undefined {
-  const parts = expression.trim().split(/\s+/);
+  const parts = expression.trim().split(WS_SPLIT_RE);
   if (parts.length !== 5) return undefined;
   const [minute, hour, day, month, weekday] = parts as [string, string, string, string, string];
   return { minute, hour, day, month, weekday };
@@ -17,14 +26,14 @@ function fieldsOf(expression: string): Fields | undefined {
 
 /// A plain number in `min...max`, or undefined.
 function single(field: string, min: number, max: number): number | undefined {
-  if (!/^\d{1,2}$/.test(field)) return undefined;
+  if (!ONE_OR_TWO_DIGITS_RE.test(field)) return undefined;
   const value = Number(field);
   return value >= min && value <= max ? value : undefined;
 }
 
 /// `*/N` with N in `2...max`, or undefined.
 function step(field: string, max: number): number | undefined {
-  const match = /^\*\/(\d{1,2})$/.exec(field);
+  const match = STEP_RE.exec(field);
   if (!match) return undefined;
   const value = Number(match[1]);
   return value >= 2 && value <= max ? value : undefined;
@@ -35,9 +44,7 @@ const pad = (value: number) => String(value).padStart(2, "0");
 /// `hour:minute` as the pane's language writes a time of day ("9:00 AM", "09:00").
 function timeOfDay(hour: number, minute: number, language: PaneLanguage): string {
   try {
-    return intl
-      .DateTimeFormat(language, { hour: "numeric", minute: "2-digit" })
-      .format(new Date(2026, 0, 5, hour, minute));
+    return intl.DateTimeFormat(language, TIME_OF_DAY_OPTS).format(new Date(2026, 0, 5, hour, minute));
   } catch {
     return `${hour}:${pad(minute)}`;
   }
@@ -48,16 +55,16 @@ function weekdayName(day: number, language: PaneLanguage): string {
   // 2026-01-04 is a Sunday.
   const date = new Date(2026, 0, 4 + (day % 7));
   try {
-    return intl.DateTimeFormat(language, { weekday: "long" }).format(date);
+    return intl.DateTimeFormat(language, WEEKDAY_OPTS).format(date);
   } catch {
-    return ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][day % 7]!;
+    return WEEKDAY_NAMES[day % 7]!;
   }
 }
 
 function monthDay(month: number, day: number, language: PaneLanguage): string {
   const date = new Date(2026, month - 1, day);
   try {
-    return intl.DateTimeFormat(language, { month: "short", day: "numeric" }).format(date);
+    return intl.DateTimeFormat(language, MONTH_DAY_OPTS).format(date);
   } catch {
     return `${month}/${day}`;
   }
@@ -107,8 +114,11 @@ export function cronWords(expression: string, t: Translate, language: PaneLangua
 /// for anything else (names, `L`, `?`).
 function allowed(field: string, min: number, max: number): Set<number> | undefined {
   const values = new Set<number>();
-  for (const part of field.split(",")) {
-    const match = /^(\*|\d{1,2}(?:-\d{1,2})?)(?:\/(\d{1,2}))?$/.exec(part);
+  let start = 0;
+  while (true) {
+    const comma = field.indexOf(",", start);
+    const part = comma < 0 ? (start === 0 ? field : field.slice(start)) : field.slice(start, comma);
+    const match = CRON_PART_RE.exec(part);
     if (!match) return undefined;
     const [, range, by] = match;
     const every = by === undefined ? 1 : Number(by);
@@ -116,12 +126,19 @@ function allowed(field: string, min: number, max: number): Set<number> | undefin
     let low = min;
     let high = max;
     if (range !== "*") {
-      const [a, b] = range!.split("-").map(Number) as [number, number | undefined];
-      low = a;
-      high = b ?? (by === undefined ? a : max);
+      const dash = range!.indexOf("-");
+      if (dash < 0) {
+        low = Number(range);
+        high = by === undefined ? low : max;
+      } else {
+        low = Number(range!.slice(0, dash));
+        high = Number(range!.slice(dash + 1));
+      }
     }
     if (low < min || high > max || low > high) return undefined;
     for (let value = low; value <= high; value += every) values.add(value);
+    if (comma < 0) break;
+    start = comma + 1;
   }
   return values;
 }

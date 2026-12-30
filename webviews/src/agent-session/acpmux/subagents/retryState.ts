@@ -9,6 +9,7 @@
 //
 // The daemon's field names live in ``readRetry`` and ``RETRY_METHOD`` alone.
 import type { ConnectionQuietKeys } from "../../../ui/lasting";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
 import { AutoRetryLoop, type AutoRetryOptions } from "../autoRetry";
 import type { StringKey, Translate } from "../i18n";
 import type { RetrySummary } from "../protocol/generated/types";
@@ -308,15 +309,25 @@ export function untilNotBusy(
 ): { answer: Promise<RetryNote | undefined>; stop: () => void } {
   let stopped = false;
   let loop: AutoRetryLoop | undefined;
-  const onVisibility = () => loop?.wake();
+  let stopVisibility: (() => void) | undefined;
   const end = () => {
     loop?.dispose();
-    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+    stopVisibility?.();
+    stopVisibility = undefined;
   };
   const answer = new Promise<RetryNote | undefined>((resolve, reject) => {
     const ask = () => {
       loop?.pause();
-      attempt().then(
+      let pending: Promise<RetryNote | undefined>;
+      try {
+        pending = Promise.resolve(attempt());
+      } catch (error) {
+        if (stopped) return;
+        end();
+        reject(error);
+        return;
+      }
+      pending.then(
         (note) => {
           if (stopped) return;
           if (note === "retry.busy") return loop?.fail();
@@ -331,7 +342,7 @@ export function untilNotBusy(
       );
     };
     loop = new AutoRetryLoop(ask, options);
-    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    stopVisibility = subscribePageVisibilityWake(() => loop?.wake());
     ask();
   });
   return {

@@ -149,6 +149,20 @@ struct WorkspaceAutoNamerTests {
         #expect(fixture.sent == ["Second chat"])
     }
 
+    /// 2026-12-26: a chat whose title request failed (its title only its first prompt, `asked`) and whose tab the
+    /// person renamed "ollama harness" left its workspace named after its folder in the daemon, so the CLI and
+    /// search read "cmuxterm-hq". The tab's name is the workspace's.
+    @Test func aChatTabThePersonRenamedNamesItsFolderNamedWorkspace() {
+        var tab = TabSnapshot(surface: 1, kind: .conversation, name: "ollama harness", title: "about:blank")
+        tab.conversation = ConversationTabRef(agentSession: AgentSessionRef(host: Self.host, session: "s1", harness: "claude"))
+        let fixture = Fixture(name: "cmuxterm-hq", tabs: [tab])
+        fixture.title("can we check on the pr that i made regarding ollama harness?", source: "asked")
+        fixture.namer.apply(fixture.namer.pending())
+        #expect(fixture.sent == ["ollama harness"])
+        fixture.update(name: "ollama harness", revision: 1, tabs: [tab])
+        #expect(fixture.namer.pending().isEmpty)
+    }
+
     @Test func aPromptFallbackNeverBecomesAPersistedName() {
         let fixture = Fixture(name: "First title", revision: 1)
         fixture.title("Look at this failing build", source: "prompt")

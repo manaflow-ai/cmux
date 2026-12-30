@@ -134,3 +134,32 @@ test("DiagramViewer ignores IME composition keys", () => {
   expect(closed).toBe(0);
   expect(doc.querySelector(".acpmux-diagram-viewer-zoom")?.textContent).toBe("100%");
 });
+
+test("DiagramViewer ignores defaultPrevented Space and zoom keys", () => {
+  const doc = installDom();
+  const win = doc.defaultView!;
+  let closed = 0;
+  act(() => {
+    root!.render(
+      <DiagramViewer
+        svg={makeSvg(doc, "Flow")}
+        title="Flow"
+        onClose={() => {
+          closed += 1;
+        }}
+      />,
+    );
+  });
+  const stage = doc.querySelector<HTMLElement>(".acpmux-image-viewer-stage")!;
+  expect(stage).toBeTruthy();
+
+  const preventedSpace = new win.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+  preventedSpace.preventDefault();
+  act(() => void stage.dispatchEvent(preventedSpace));
+  expect(closed).toBe(0);
+
+  act(() => {
+    stage.dispatchEvent(new win.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+  });
+  expect(closed).toBe(1);
+});

@@ -52,7 +52,7 @@ export function JsonEditor({ row, value, disabled, labelId }: EditorProps) {
       <textarea
         className="ui-field field json-field"
         spellCheck={false}
-        rows={Math.min(8, Math.max(2, (draft ?? stored).split("\n").length))}
+        rows={jsonRows(draft ?? stored)}
         value={draft ?? stored}
         placeholder={row.shape?.type === "object" ? "{}" : "[]"}
         disabled={disabled}
@@ -78,4 +78,16 @@ export function JsonEditor({ row, value, disabled, labelId }: EditorProps) {
       )}
     </span>
   );
+}
+
+function jsonRows(text: string): number {
+  let lines = 1;
+  let pos = 0;
+  while (lines < 8) {
+    const nl = text.indexOf("\n", pos);
+    if (nl === -1) break;
+    lines += 1;
+    pos = nl + 1;
+  }
+  return lines < 2 ? 2 : lines;
 }

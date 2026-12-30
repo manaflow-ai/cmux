@@ -20,7 +20,7 @@ const SINGLE_PICK_REMOVES: &[&str] = &["history.removeSite", "closed.delete"];
 const RESOLVED_TARGETS: &[&str] = &["workspace", "pane"];
 
 fn well_formed(action: &Action) -> Result<(), String> {
-    let Some(request) = &action.request else { return Ok(()) };
+    let Some(request) = action.request else { return Ok(()) };
     let id = action.id;
     if action.cli_name.is_empty() || !action.cli() {
         return Err(format!("{id}: a request row needs its CLI verb, which the CLI test compares"));
@@ -107,7 +107,7 @@ const CLOSED: Argument = Argument {
     title: Text::raw("Closed"),
     kind: ArgKind::String,
     required: true,
-    suggestions: Some(Suggestions {
+    suggestions: Some(&Suggestions {
         source: "op:closed.list",
         pinned: &[],
         other_title: None,
@@ -128,7 +128,7 @@ const DELETE: Action = Action {
     arguments: &[CLOSED],
     targets: &["workspace"],
     is_destructive: true,
-    request: Some(Request {
+    request: Some(&Request {
         lane: RequestLane::Session,
         operation: "closed.delete",
         params: &[
@@ -176,7 +176,7 @@ fn malformed_rows_are_refused() {
     let no_cli = Action { surface_plan: SurfacePlan::DEFAULT, ..DELETE };
     assert!(well_formed(&no_cli).unwrap_err().contains("CLI verb"));
     let stray = Action {
-        request: Some(Request {
+        request: Some(&Request {
             lane: RequestLane::Session,
             operation: "closed.delete",
             params: &[RequestParam { name: "x", source: ParamSource::Argument("missing") }],
@@ -185,13 +185,13 @@ fn malformed_rows_are_refused() {
     };
     assert!(well_formed(&stray).unwrap_err().contains("undeclared argument"));
     let spaced = Action {
-        request: Some(Request { lane: RequestLane::App, operation: "rm -rf", params: &[] }),
+        request: Some(&Request { lane: RequestLane::App, operation: "rm -rf", params: &[] }),
         ..DELETE
     };
     assert!(well_formed(&spaced).unwrap_err().contains("not an operation name"));
     let tab = Action {
         targets: &["tab"],
-        request: Some(Request {
+        request: Some(&Request {
             lane: RequestLane::Session,
             operation: "closed.delete",
             params: &[RequestParam { name: "tab", source: ParamSource::Target("tab") }],
@@ -203,7 +203,7 @@ fn malformed_rows_are_refused() {
 
 #[test]
 fn params_take_each_source_and_leave_out_omitted_ones() {
-    let request = DELETE.request.as_ref().unwrap();
+    let request = DELETE.request.unwrap();
     let sent = params(request, |source| match source {
         ParamSource::Argument("closed") => Some(json!("cl_1")),
         _ => None,

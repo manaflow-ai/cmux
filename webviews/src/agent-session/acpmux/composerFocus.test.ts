@@ -3,7 +3,13 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import React from "react";
-import { ACTIVATION_SETTLE_MS, shouldBlurComposerOnPress, useComposerKeyboard } from "./composerFocus";
+import {
+  ACTIVATION_SETTLE_MS,
+  shouldBlurComposerOnPress,
+  useComposerKeyboard,
+  routesToComposer,
+  tabsToComposer,
+} from "./composerFocus";
 import { settleReact } from "../../../test/support/domTeardown";
 import { CARET_STILL_CLASS, caretStill } from "./idleCaret";
 
@@ -306,5 +312,32 @@ describe("an idle composer's caret", () => {
     } finally {
       caretStill.ms = was;
     }
+  });
+});
+
+describe("composerFocus IME keyCode 229 and alertdialog guards", () => {
+  test("ignores WebKit IME keyCode 229 in routesToComposer and tabsToComposer, and respects alertdialog", () => {
+    const host = installDom();
+    const base = {
+      key: "a",
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      isComposing: false,
+      defaultPrevented: false,
+    };
+    expect(routesToComposer({ ...base, keyCode: 229 }, null)).toBe(false);
+    expect(routesToComposer(base, null)).toBe(true);
+
+    const alertDialog = document.createElement("div");
+    alertDialog.setAttribute("role", "alertdialog");
+    const inside = document.createElement("span");
+    alertDialog.append(inside);
+    host.append(alertDialog);
+    expect(routesToComposer(base, inside)).toBe(false);
+
+    const tabBase = { ...base, key: "Tab", shiftKey: false };
+    expect(tabsToComposer({ ...tabBase, keyCode: 229 }, document)).toBe(false);
+    expect(tabsToComposer(tabBase, document)).toBe(true);
   });
 });

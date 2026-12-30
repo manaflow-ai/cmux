@@ -141,12 +141,18 @@ jobs:
           mkdir -p "$RUNNER_TEMP/results"
           log="$RUNNER_TEMP/fleet.log"
           status=0
+          # Bound queue wait to 2400 s (40 min; normal exclusive-Linux queue waits run ~25-30 min) so a saturated
+          # queue cannot pin this packed slot for 120 min, and cancel on exit 75 before falling back to `benches`.
           "$client" run --class exclusive --measurement --os linux --label measure \
             --script scripts/measure/interaction-latency-linux.sh --ref "$GITHUB_SHA" --timeout 6600 \
+            --queue-timeout 2400 \
             --key "interaction-latency-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
             --artifact artifacts/interaction-latency/results.json --arg "interactions=$keys" \
-            2>&1 | tee "$log" || status=1
+            2>&1 | tee "$log" || status=${PIPESTATUS[0]}
           step="$(grep -o -E '\b[0-9a-f]{24}\b' "$log" | head -1 || true)"
+          if [[ "$status" == 75 && -n "$step" ]]; then
+            "$client" cancel "$step" --reason "interaction latency: queued past 2400s; falling back" || true
+          fi
           if [[ -n "$step" ]] && { "$client" artifact "$step" "$RUNNER_TEMP/results/results.json" || "$client" artifact --failed "$step" "$RUNNER_TEMP/results/results.json"; } \
             && python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$RUNNER_TEMP/results/results.json"; then
             echo "ok=true" >> "$GITHUB_OUTPUT"

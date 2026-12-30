@@ -81,27 +81,33 @@ impl UrlFilter {
         if self.blocked.is_empty() {
             return false;
         }
+        if has_exempt_scheme_prefix(url) {
+            return false;
+        }
         let Some(parts) = url_parts(url) else {
             return false;
         };
-        let prepared = PreparedUrl::new(&parts);
-        if EXEMPT_SCHEMES.contains(&prepared.scheme.as_ref()) {
+        if is_exempt_scheme(&parts.scheme) {
             return false;
         }
-        let best = |rules: &[UrlFilterRule]| {
-            rules
-                .iter()
-                .filter(|rule| rule.matches_prepared(&prepared))
-                .map(UrlFilterRule::specificity)
-                .max()
-        };
-        let Some(block) = best(&self.blocked) else {
+        let prepared = PreparedUrl::new(&parts);
+        let mut best_block: Option<Specificity> = None;
+        for rule in &self.blocked {
+            let spec = rule.specificity();
+            if best_block.is_some_and(|best| spec <= best) {
+                continue;
+            }
+            if rule.matches_prepared(&prepared) {
+                best_block = Some(spec);
+            }
+        }
+        let Some(block) = best_block else {
             return false;
         };
-        let Some(allow) = best(&self.allowed) else {
-            return true;
-        };
-        block > allow
+        !self
+            .allowed
+            .iter()
+            .any(|rule| rule.specificity() >= block && rule.matches_prepared(&prepared))
     }
 }
 
@@ -269,12 +275,26 @@ impl UrlFilterRule {
     }
 }
 
+#[inline]
+fn is_exempt_scheme(scheme: &str) -> bool {
+    EXEMPT_SCHEMES.iter().any(|exempt| scheme.eq_ignore_ascii_case(exempt))
+}
+
+#[inline]
+fn has_exempt_scheme_prefix(url: &str) -> bool {
+    let trimmed = url.trim_start();
+    let Some(colon) = trimmed.as_bytes().iter().position(|&b| b == b':') else {
+        return false;
+    };
+    trimmed.get(..colon).is_some_and(is_exempt_scheme)
+}
+
 /// Pre-normalized URL parts shared across all rules in a [`UrlFilter::blocks`] pass so scheme
-/// lowercasing, host percent-decoding/lowercasing, and default-port resolution run once per URL
-/// rather than once per filter rule.
+/// lowercasing, host percent-decoding/lowercasing/bracket-stripping, and default-port resolution
+/// run once per URL rather than once per filter rule.
 struct PreparedUrl<'a> {
     scheme: Cow<'a, str>,
-    host: Cow<'a, str>,
+    bare_host: Cow<'a, str>,
     effective_port: Option<i64>,
     path: &'a str,
     query: Option<&'a str>,
@@ -284,26 +304,29 @@ impl<'a> PreparedUrl<'a> {
     fn new(parts: &'a UrlParts) -> Self {
         let scheme = lowercase_cow(&parts.scheme);
         let raw_host = parts.host.as_deref().unwrap_or("");
-        let decoded = percent_decode_cow(raw_host);
-        let host = match decoded {
-            Cow::Borrowed(text) => lowercase_cow(text),
+        let bare_host = match percent_decode_cow(raw_host) {
+            Cow::Borrowed(text) => lowercase_cow(strip_brackets(text.trim_end_matches('.'))),
             Cow::Owned(mut owned) => {
-                if owned.is_ascii() {
-                    owned.make_ascii_lowercase();
-                    Cow::Owned(owned)
+                let trimmed_len = owned.trim_end_matches('.').len();
+                owned.truncate(trimmed_len);
+                let bare = strip_brackets(&owned);
+                let mut result = if bare.len() == owned.len() { owned } else { bare.to_owned() };
+                if result.is_ascii() {
+                    result.make_ascii_lowercase();
+                    Cow::Owned(result)
                 } else {
-                    Cow::Owned(owned.to_lowercase())
+                    Cow::Owned(result.to_lowercase())
                 }
             }
         };
         let effective_port = parts.port.or_else(|| default_port(&scheme));
         let path = if parts.path.is_empty() { "/" } else { parts.path.as_str() };
-        Self { scheme, host, effective_port, path, query: parts.query.as_deref() }
+        Self { scheme, bare_host, effective_port, path, query: parts.query.as_deref() }
     }
 
     #[inline]
     fn bare_host(&self) -> &str {
-        strip_brackets(self.host.trim_end_matches('.'))
+        self.bare_host.as_ref()
     }
 }
 
@@ -369,10 +392,9 @@ fn percent_decode_cow(text: &str) -> Cow<'_, str> {
     while let Some(&byte) = bytes.get(index) {
         let hex = (byte == b'%')
             .then(|| {
-                bytes
-                    .get(index + 1..index + 3)
-                    .and_then(|pair| std::str::from_utf8(pair).ok())
-                    .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+                let hi = hex_nibble(*bytes.get(index + 1)?)?;
+                let lo = hex_nibble(*bytes.get(index + 2)?)?;
+                Some((hi << 4) | lo)
             })
             .flatten();
         match hex {
@@ -390,4 +412,14 @@ fn percent_decode_cow(text: &str) -> Cow<'_, str> {
         String::from_utf8(out)
             .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned()),
     )
+}
+
+#[inline]
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }

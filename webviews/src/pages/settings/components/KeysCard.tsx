@@ -8,7 +8,8 @@
 // `#/settings/keys` (the request's notification). The list is read with the section
 // (sectionQueries), after each gesture and on the host's `cmux.settings.keys.changed`; no polling.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Fragment, memo, useMemo, useRef, useState, type FormEvent } from "react";
+import { useRevealWhenVisible } from "./useRevealWhenVisible";
 import { useStableHandlers } from "../../../agent-session/acpmux/stableHandlers";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
@@ -56,9 +57,7 @@ export function KeysCard({ reveal = false }: { reveal?: boolean }) {
   // The list's ref apart from the window: the compiler takes a property set as a `ref` for a ref
   // object and every other read of the window for a ref read during render.
   const { list: rowList, ready } = rowWindow;
-  useLayoutEffect(() => {
-    if (drawn && reveal && ready) (asking ? requestsCard : card).current?.scrollIntoView?.({ block: "start" });
-  }, [drawn, reveal, asking, ready]);
+  useRevealWhenVisible(asking ? requestsCard : card, drawn && reveal && ready);
   // A row's dates need only whether a date is today.
   const today = startOfDay(now);
   const refresh = () => queryClient.invalidateQueries({ queryKey: KEYS_KEY });

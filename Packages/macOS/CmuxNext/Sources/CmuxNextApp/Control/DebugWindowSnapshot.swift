@@ -41,7 +41,7 @@ enum DebugWindowSnapshot {
         if params["webviews"]?.boolValue == false { rendered = await WindowSnapshotRenderer.captureNative(window: window, kind: kind, path: path, backend: backend) } else {
 #if DEBUG || CMUX_BENCH_HOOKS
             // An inactive floating palette can have a blank standalone window-server image.
-            if services.palette.owns(window) { return DebugPaletteCapture.capture(params.merging(["path": .string(path)]) { $1 }, services: services) }
+            if services.palette.owns(window) { return await DebugPaletteCapture.capture(params.merging(["path": .string(path)]) { $1 }, services: services) }
 #endif
             rendered = await WindowSnapshotRenderer.capturePages(window: window, kind: kind, path: path, includeChromiumPages: params["chromium_pages"]?.boolValue != false, backend: backend, isSuspended: { $0.cmuxIsSuspended }) { skip in
                 await AppWindowImage.pageLayers(in: window, services: services, skip: skip)

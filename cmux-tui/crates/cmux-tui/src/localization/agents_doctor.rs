@@ -69,7 +69,8 @@ pub(crate) struct AgentsDoctorMessages {
     pub remove_older_cli: &'static str,
 }
 
-pub(super) const ENGLISH: AgentsDoctorMessages = AgentsDoctorMessages {
+#[rustfmt::skip]
+pub(super) fn english() -> AgentsDoctorMessages { cmux_embed::packed_struct!(AgentsDoctorMessages {
     title: "cmux agents doctor: agent readiness on this machine (read-only)",
     header_check: "Check",
     header_status: "Status",
@@ -120,9 +121,10 @@ pub(super) const ENGLISH: AgentsDoctorMessages = AgentsDoctorMessages {
     no_older_cli: "no cmux on PATH is older than this one",
     older_cli_on_path: "{list} is older than this cmux ({own}); a login shell that lists it first (agents run commands in one) loses this cmux's commands",
     remove_older_cli: "remove {paths} (a PyPI install: uv tool uninstall cmux, or pip uninstall cmux); agents that cmux starts already put this cmux first",
-};
+}) }
 
-pub(super) const JAPANESE: AgentsDoctorMessages = AgentsDoctorMessages {
+#[rustfmt::skip]
+pub(super) fn japanese() -> AgentsDoctorMessages { cmux_embed::packed_struct!(AgentsDoctorMessages {
     title: "cmux agents doctor: このマシンのエージェント準備状況 (読み取り専用)",
     header_check: "項目",
     header_status: "状態",
@@ -173,4 +175,4 @@ pub(super) const JAPANESE: AgentsDoctorMessages = AgentsDoctorMessages {
     no_older_cli: "この cmux より古い cmux は PATH にありません",
     older_cli_on_path: "{list} はこの cmux ({own}) より古いバージョンです。これを先に見つけるログインシェル (エージェントはコマンドをその中で実行します) では、この cmux のコマンドが使えません",
     remove_older_cli: "{paths} を削除してください (PyPI 版: uv tool uninstall cmux または pip uninstall cmux)。cmux が起動するエージェントはすでにこの cmux を先に使います",
-};
+}) }

@@ -11,11 +11,15 @@
 // ask `entranceAllowed`. `installRevealSettle` finishes the page's finite animations when it hides
 // and when it shows, so nothing started while hidden plays on return.
 
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
+
 type RevealState = {
   /// Set from the page showing again until its first frame has passed.
   settling: boolean;
   /// Bumped on every visibility change, so a late settle from an older reveal does nothing.
   generation: number;
+  /// Cancels any queued settle frame/timer when the page hides or reveals again before settling.
+  cancelPending?: () => void;
 };
 
 const states = new WeakMap<Document, RevealState>();
@@ -24,11 +28,18 @@ function defaultDocument(): Document | undefined {
   return typeof document === "undefined" ? undefined : document;
 }
 
-function nextFrame(doc: Document, run: () => void): void {
+function nextFrame(doc: Document, run: () => void): () => void {
   const view = doc.defaultView as (Window & typeof globalThis) | null;
-  const raf = view?.requestAnimationFrame?.bind(view) ?? globalThis.requestAnimationFrame;
-  if (typeof raf === "function") raf(() => run());
-  else setTimeout(run, 16);
+  if (typeof view?.requestAnimationFrame === "function") {
+    const id = view.requestAnimationFrame(() => run());
+    return () => view.cancelAnimationFrame?.(id);
+  }
+  if (typeof globalThis.requestAnimationFrame === "function") {
+    const id = globalThis.requestAnimationFrame(() => run());
+    return () => globalThis.cancelAnimationFrame?.(id);
+  }
+  const timer = setTimeout(run, 16);
+  return () => clearTimeout(timer);
 }
 
 /// Finishes every running animation with an end (CSS animations and transitions, Web Animations);
@@ -58,23 +69,29 @@ function watch(doc: Document): RevealState {
   const created: RevealState = { settling: false, generation: 0 };
   state = created;
   states.set(doc, created);
-  doc.addEventListener("visibilitychange", () => {
-    created.generation += 1;
-    finishPageAnimations(doc);
-    if (doc.visibilityState === "hidden") {
-      created.settling = false;
-      return;
-    }
-    // Shown again: changes that land before its first frame has painted were made while the user
-    // was away. Two frames: the first runs before that paint, the second after it.
-    created.settling = true;
-    const generation = created.generation;
-    nextFrame(doc, () =>
-      nextFrame(doc, () => {
-        if (created.generation === generation) created.settling = false;
-      }),
-    );
-  });
+  if (typeof doc.addEventListener === "function") {
+    onPageVisibilityChange((hidden) => {
+      created.generation += 1;
+      created.cancelPending?.();
+      created.cancelPending = undefined;
+      finishPageAnimations(doc);
+      if (hidden) {
+        created.settling = false;
+        return;
+      }
+      // Shown again: changes that land before its first frame has painted were made while the user
+      // was away. Two frames: the first runs before that paint, the second after it.
+      created.settling = true;
+      const generation = created.generation;
+      created.cancelPending = nextFrame(doc, () => {
+        if (created.generation !== generation) return;
+        created.cancelPending = nextFrame(doc, () => {
+          created.cancelPending = undefined;
+          if (created.generation === generation) created.settling = false;
+        });
+      });
+    }, doc);
+  }
   return created;
 }
 
@@ -98,5 +115,5 @@ export function entranceAllowed(doc: Document | undefined = defaultDocument()): 
 export function pageAway(doc: Document | undefined = defaultDocument()): boolean {
   if (!doc) return false;
   const state = watch(doc);
-  return doc.visibilityState === "hidden" || state.settling;
+  return isPageHidden(doc) || state.settling;
 }

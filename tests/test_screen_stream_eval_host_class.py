@@ -238,5 +238,17 @@ class ScreenStreamEvalVerdict(unittest.TestCase):
         self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
 
 
+    def test_screen_stream_eval_builds_preflight_before_grants_and_heavy_tools_after(self) -> None:
+        harness = (Path(__file__).resolve().parents[1] / "scripts/measure/screen-stream-eval.sh").read_text()
+        lines = harness.splitlines()
+        preflight_idx = next(i for i, l in enumerate(lines) if 'swiftc -O -o "$EVAL_BIN/screen-eval-preflight"' in l)
+        grants_idx = next(i for i, l in enumerate(lines) if 'SCREEN-STREAM-EVAL-GRANTS' in l)
+        granted_step_idx = next(i for i, l in enumerate(lines) if 'if [[ -n "$granted_step" ]]; then' in l)
+        heavy_idx = next(i for i, l in enumerate(lines) if 'for tool in scene ocr marker-locate; do' in l)
+        self.assertLess(preflight_idx, grants_idx, "preflight must compile before grant check")
+        self.assertLess(grants_idx, heavy_idx, "heavy Swift tools must compile after grant check")
+        self.assertLess(granted_step_idx, heavy_idx, "granted-step= must not compile unused scene/ocr/marker tools")
+
+
 if __name__ == "__main__":
     unittest.main()

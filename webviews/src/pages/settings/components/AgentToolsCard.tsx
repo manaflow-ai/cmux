@@ -3,6 +3,8 @@
 // inside cmux, plus clean per-agent commands with copy confirmation for running agents outside cmux.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { AgentMark } from "../../../agent-session/shared/AgentMark";
 import { useCardMemory, useStore } from "../context";
 import type { AgentToolsCardRow, AgentToolsCardRun, AgentToolsCardState } from "../ops";
@@ -14,8 +16,15 @@ function parseManualAgent(line: string): { id: string | null; label: string } {
   if (/^codex\b/i.test(trimmed)) return { id: "codex", label: "Codex" };
   if (/^cursor\b/i.test(trimmed)) return { id: "cursor", label: "Cursor" };
   if (/^gemini\b/i.test(trimmed)) return { id: "gemini", label: "Gemini CLI" };
-  const cmd = trimmed.split(/\s+/)[0] ?? "Terminal";
-  return { id: null, label: cmd };
+  let end = trimmed.length;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const code = trimmed.charCodeAt(i);
+    if (code === 32 || code === 9 || code === 10 || code === 13) {
+      end = i;
+      break;
+    }
+  }
+  return { id: null, label: end > 0 ? (end < trimmed.length ? trimmed.slice(0, end) : trimmed) : "Terminal" };
 }
 
 function statusPillFor(state: AgentToolsCardRow["state"]): { status: string; label: string; warn: boolean } {
@@ -29,7 +38,7 @@ export function AgentToolsCard() {
   const [state, setState] = useCardMemory<AgentToolsCardState>("agentTools");
   const [busy, setBusy] = useState(false);
   const [copiedLine, setCopiedLine] = useState<string | null>(null);
-  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyCleanup = useRef<(() => void) | null>(null);
   // One read when the card first mounts (it writes nothing).
   const read = useRef(false);
   const mounted = useCallback(
@@ -38,25 +47,26 @@ export function AgentToolsCard() {
       read.current = true;
       void store.runAgentTools({ action: "refresh" }).then(setState);
     },
-    [store],
+    [store, setState],
   );
   // Re-check when returning from an external terminal after running a manual command.
   useEffect(() => {
     const onReturn = () => {
-      if (document.visibilityState === "visible" && read.current) {
+      if (!isPageHidden(document) && read.current) {
         void store.runAgentTools({ action: "refresh" }).then((next) => {
           if (next) setState(next);
         });
       }
     };
     window.addEventListener("focus", onReturn);
-    document.addEventListener("visibilitychange", onReturn);
+    const stopVisibility = subscribePageVisibilityWake(onReturn);
     return () => {
       window.removeEventListener("focus", onReturn);
-      document.removeEventListener("visibilitychange", onReturn);
-      if (copyTimer.current) clearTimeout(copyTimer.current);
+      stopVisibility();
+      copyCleanup.current?.();
+      copyCleanup.current = null;
     };
-  }, [store]);
+  }, [store, setState]);
 
   const run = (gesture: AgentToolsCardRun) => {
     setBusy(true);
@@ -71,10 +81,54 @@ export function AgentToolsCard() {
   const copyCommand = (line: string) => {
     void store.copy(line);
     setCopiedLine(line);
-    if (copyTimer.current) clearTimeout(copyTimer.current);
-    copyTimer.current = setTimeout(() => {
+    copyCleanup.current?.();
+    copyCleanup.current = null;
+    const start = Date.now();
+    const dueAt = start + 1800;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    let unsubscribe = () => {};
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clear();
+      unsubscribe();
+      if (copyCleanup.current === cleanup) copyCleanup.current = null;
       setCopiedLine((current) => (current === line ? null : current));
-    }, 1800);
+    };
+    const arm = (now: number) => {
+      if (done || timer !== undefined) return;
+      const left = dueAt - now;
+      if (left <= 0) {
+        finish();
+        return;
+      }
+      // timeout: reset Copied label on manual agent command; hibernates while hidden.
+      timer = setTimeout(() => {
+        timer = undefined;
+        finish();
+      }, left);
+    };
+    const cleanup = () => {
+      done = true;
+      clear();
+      unsubscribe();
+    };
+    copyCleanup.current = cleanup;
+    if (!isPageHidden()) arm(start);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
   };
 
   const rows = state?.rows ?? [];

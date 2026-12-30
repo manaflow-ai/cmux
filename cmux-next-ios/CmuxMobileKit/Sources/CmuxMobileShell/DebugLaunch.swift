@@ -1,7 +1,7 @@
 #if os(iOS)
 import CmuxMobileFeed
 import CmuxMobileModel
-import SwiftUI
+import Foundation
 
 #if DEBUG
 /// DEBUG launch arguments: `-CmuxMobileDemo chat-feed` runs the Feed + agent chat demo driver;

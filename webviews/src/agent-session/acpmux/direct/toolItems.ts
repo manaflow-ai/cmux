@@ -27,39 +27,45 @@ export function toolDiffs(content: any, locations: any): AcpmuxFileDiff[] | unde
       !lines.has(location.path)
     )
       lines.set(location.path, location.line);
-  const diffs = content
-    .filter((item: any) => item?.type === "diff" && typeof item.path === "string" && typeof item.newText === "string")
-    .map((item: any): AcpmuxFileDiff => ({
+  const diffs: AcpmuxFileDiff[] = [];
+  for (const item of content) {
+    if (item?.type !== "diff" || typeof item.path !== "string" || typeof item.newText !== "string") continue;
+    const diff: AcpmuxFileDiff = {
       path: item.path,
       oldText: typeof item.oldText === "string" ? item.oldText : undefined,
       newText: item.newText,
       line: lines.get(item.path),
-      ...(item.fragment === true || item._meta?.acpmux?.fragment === true ? { fragment: true as const } : {}),
-      ...canonicalOf(item),
-    }));
+    };
+    if (item.fragment === true || item._meta?.acpmux?.fragment === true) diff.fragment = true;
+    const canonical = canonicalPathOf(item);
+    if (canonical) diff.canonical = canonical;
+    diffs.push(diff);
+  }
   return diffs.length ? diffs : undefined;
 }
 
 /// The canonical path acpmux recorded beside an item's path (hub/tool_paths.rs), as `canonical`:
 /// a `diff` item's or location's `_meta.acpmux.canonicalPath`, or a diff this page placed again.
 /// Composed (NFC), as every canonical path the page compares is (turnCheckpoint.ts `checkpointFiles`).
-function canonicalOf(item: any): { canonical?: string } {
+function canonicalPathOf(item: any): string | undefined {
   const canonical = item?._meta?.acpmux?.canonicalPath ?? item?.canonical;
-  return typeof canonical === "string" && canonical ? { canonical: canonical.normalize("NFC") } : {};
+  return typeof canonical === "string" && canonical ? canonical.normalize("NFC") : undefined;
 }
 
-/// A call's locations with their canonical paths read (`canonicalOf`).
+/// A call's locations with their canonical paths read (`canonicalPathOf`).
 function readLocations(locations: any): AcpmuxLocation[] | undefined {
   if (!Array.isArray(locations)) return undefined;
-  return locations.map((location: any) =>
-    location && typeof location === "object" ? { ...location, ...canonicalOf(location) } : location,
-  );
+  return locations.map((location: any) => {
+    if (!location || typeof location !== "object") return location;
+    const canonical = canonicalPathOf(location);
+    return canonical ? { ...location, canonical } : { ...location };
+  });
 }
 
 /// The input's file and the canonical path acpmux recorded for it on the update (`_meta.acpmux`).
 function inputPath(update: any): { path: string; canonical: string } | undefined {
   const path = update.rawInput?.file_path;
-  const { canonical } = canonicalOf(update);
+  const canonical = canonicalPathOf(update);
   return typeof path === "string" && canonical ? { path, canonical } : undefined;
 }
 
@@ -76,24 +82,26 @@ const CREATED_RESULT = /^\s*File created successfully at\b/;
 export function inputDiffs(rawInput: any, result?: string, canonical?: string): AcpmuxFileDiff[] | undefined {
   const path = rawInput?.file_path;
   if (typeof path !== "string" || !path) return undefined;
-  const mark = {
-    fragment: true as const,
-    fromInput: true as const,
-    ...(canonical ? { canonical } : {}),
+  const mark: { fragment: true; fromInput: true; canonical?: string } = {
+    fragment: true,
+    fromInput: true,
   };
+  if (canonical) mark.canonical = canonical;
   if (typeof rawInput.content === "string")
     return result !== undefined && CREATED_RESULT.test(result)
       ? [{ path, newText: rawInput.content, ...mark }]
       : undefined;
   const edits: any[] = Array.isArray(rawInput.edits) ? rawInput.edits : [rawInput];
-  const diffs = edits
-    .filter((edit) => typeof edit?.old_string === "string" && typeof edit.new_string === "string")
-    .map((edit): AcpmuxFileDiff => ({
+  const diffs: AcpmuxFileDiff[] = [];
+  for (const edit of edits) {
+    if (typeof edit?.old_string !== "string" || typeof edit.new_string !== "string") continue;
+    diffs.push({
       path,
       oldText: edit.old_string,
       newText: edit.new_string,
       ...mark,
-    }));
+    });
+  }
   return diffs.length ? diffs : undefined;
 }
 
@@ -137,15 +145,15 @@ export function mergeToolItem(
   at?: number,
 ): AcpmuxActivity {
   const before = previous?.tool;
-  const provenance =
-    typeof update._meta?.claude?.tool === "string" || typeof update._meta?.claudeCode?.toolName === "string"
-      ? {
-          ...(typeof update._meta?.claude?.tool === "string" ? { claudeTool: update._meta.claude.tool } : {}),
-          ...(typeof update._meta?.claudeCode?.toolName === "string"
-            ? { claudeCodeToolName: update._meta.claudeCode.toolName }
-            : {}),
-        }
-      : before?.provenance;
+  const claudeTool = typeof update._meta?.claude?.tool === "string" ? update._meta.claude.tool : undefined;
+  const claudeCodeToolName =
+    typeof update._meta?.claudeCode?.toolName === "string" ? update._meta.claudeCode.toolName : undefined;
+  let provenance = before?.provenance;
+  if (claudeTool !== undefined || claudeCodeToolName !== undefined) {
+    provenance = {};
+    if (claudeTool !== undefined) provenance.claudeTool = claudeTool;
+    if (claudeCodeToolName !== undefined) provenance.claudeCodeToolName = claudeCodeToolName;
+  }
   // The subagent a SendMessage goes to, as the daemon names it: a v1 update's `recipient` (from its
   // record's `_meta.acpmux.recipient`, `withRecipient`) or a v2 tool row's field of that name.
   const recipient = typeof update.recipient === "string" && update.recipient ? update.recipient : before?.recipient;
@@ -181,40 +189,41 @@ export function mergeToolItem(
         ? undefined
         : (inputDiffs(rawInput ?? storedInput(before?.inputSummary), result, input?.canonical) ?? placed);
   }
+  const tool: NonNullable<AcpmuxActivity["tool"]> = {
+    id: callId,
+    title: String(update.title ?? update.name ?? before?.title ?? callId),
+    kind,
+    status,
+    inputSummary: hasRawInput ? JSON.stringify(rawInput) : before?.inputSummary,
+    output:
+      output ||
+      formattedOutput(update.rawOutput) ||
+      terminalOutput(update, before?.output) ||
+      (update.content === undefined ? before?.output : undefined),
+    command: shellCommand(rawInput) ?? before?.command,
+    description: callDescription(rawInput) ?? before?.description,
+    exitCode: exitCode(update) ?? before?.exitCode,
+    startedAt: before?.startedAt ?? at,
+    endedAt: before?.endedAt ?? (ended ? at : undefined),
+    locations,
+    images: update.content === undefined ? before?.images : imagesFromContent(update.content),
+    diffs,
+  };
+  // A shell that went to the background stays there as its call's result comes in.
+  if (before?.background) tool.background = before.background;
+  // An approval stays on its call as the call's result comes in.
+  if (before?.approved) tool.approved = true;
+  // A call whose oldest output went with its records stays marked as later output comes in.
+  if (before?.earlierOutput) tool.earlierOutput = true;
+  // What a background task's end left on it (`attachReaction`) stays as later updates come in.
+  if (before?.reaction) tool.reaction = before.reaction;
+  if (input) tool.inputPath = input;
+  if (provenance) tool.provenance = provenance;
+  if (recipient) tool.recipient = recipient;
   return {
     kind: "tool",
     text: String(title ?? previous?.text ?? callId),
-    tool: {
-      id: callId,
-      title: String(update.title ?? update.name ?? before?.title ?? callId),
-      kind,
-      status,
-      inputSummary: hasRawInput ? JSON.stringify(rawInput) : before?.inputSummary,
-      output:
-        output ||
-        formattedOutput(update.rawOutput) ||
-        terminalOutput(update, before?.output) ||
-        (update.content === undefined ? before?.output : undefined),
-      command: shellCommand(rawInput) ?? before?.command,
-      description: callDescription(rawInput) ?? before?.description,
-      exitCode: exitCode(update) ?? before?.exitCode,
-      startedAt: before?.startedAt ?? at,
-      endedAt: before?.endedAt ?? (ended ? at : undefined),
-      // A shell that went to the background stays there as its call's result comes in.
-      ...(before?.background ? { background: before.background } : {}),
-      // An approval stays on its call as the call's result comes in.
-      ...(before?.approved ? { approved: true as const } : {}),
-      // A call whose oldest output went with its records stays marked as later output comes in.
-      ...(before?.earlierOutput ? { earlierOutput: true as const } : {}),
-      // What a background task's end left on it (`attachReaction`) stays as later updates come in.
-      ...(before?.reaction ? { reaction: before.reaction } : {}),
-      locations,
-      ...(input ? { inputPath: input } : {}),
-      images: update.content === undefined ? before?.images : imagesFromContent(update.content),
-      diffs,
-      ...(provenance ? { provenance } : {}),
-      ...(recipient ? { recipient } : {}),
-    },
+    tool,
   };
 }
 
@@ -228,16 +237,26 @@ export function callDescription(rawInput: any): string | undefined {
 /// The command line a shell call ran, from `rawInput.command`: a string, or an argv array. An
 /// argv that runs a script through a shell (`zsh -lc "cd x && bun test"`) shows the script;
 /// otherwise a part with spaces or quotes is single-quoted, so the line reads as typed.
+const SHELL_PROG_RE = /(?:^|\/)(?:ba|z|da|fi)?sh$/;
+const SHELL_FLAG_RE = /^-l?c$/;
+const SHELL_SAFE_ARG_RE = /^[\w@%+=:,./-]+$/;
+const SINGLE_QUOTE_RE = /'/g;
+const IMAGE_MIME_RE = /^image\/(?:png|jpeg|gif|webp)$/;
+
 export function shellCommand(rawInput: any): string | undefined {
   const command = rawInput?.command;
   if (typeof command === "string") return command;
-  if (!Array.isArray(command) || !command.every((part) => typeof part === "string") || !command.length)
-    return undefined;
+  if (!Array.isArray(command) || !command.length) return undefined;
+  for (const part of command) if (typeof part !== "string") return undefined;
   const [program, flag, script] = command as string[];
-  if (command.length === 3 && /(^|\/)(ba|z|da|fi)?sh$/.test(program!) && /^-l?c$/.test(flag!)) return script;
-  return (command as string[])
-    .map((part) => (/^[\w@%+=:,./-]+$/.test(part) ? part : `'${part.replace(/'/g, "'\\''")}'`))
-    .join(" ");
+  if (command.length === 3 && SHELL_PROG_RE.test(program!) && SHELL_FLAG_RE.test(flag!)) return script;
+  let joined = "";
+  for (let i = 0; i < command.length; i++) {
+    const part = command[i] as string;
+    const formatted = SHELL_SAFE_ARG_RE.test(part) ? part : `'${part.replace(SINGLE_QUOTE_RE, "'\\''")}'`;
+    joined = i === 0 ? formatted : `${joined} ${formatted}`;
+  }
+  return joined;
 }
 
 const CLAIM_KINDS = new Set(["tests", "build", "lint", "typecheck", "ran"]);
@@ -246,20 +265,27 @@ const CLAIM_VERDICTS = new Set(["backed", "failed", "none"]);
 /// The claims of a `claim_checks` record a page can draw; one of a kind or verdict this page does
 /// not know draws nothing.
 export function readClaims(raw: unknown[]): ClaimCheck[] {
-  return raw.flatMap((item): ClaimCheck[] => {
+  const out: ClaimCheck[] = [];
+  for (const item of raw) {
     const claim = item as Record<string, unknown> | null;
-    if (!claim || typeof claim.text !== "string" || !claim.text.trim()) return [];
-    if (!CLAIM_KINDS.has(String(claim.kind)) || !CLAIM_VERDICTS.has(String(claim.verdict))) return [];
-    return [
-      {
-        text: claim.text,
-        kind: claim.kind as ClaimCheck["kind"],
-        verdict: claim.verdict as ClaimCheck["verdict"],
-        ...(typeof claim.toolCallId === "string" ? { toolCallId: claim.toolCallId } : {}),
-        ...(typeof claim.command === "string" ? { command: claim.command } : {}),
-      },
-    ];
-  });
+    if (!claim || typeof claim.text !== "string" || !claim.text.trim()) continue;
+    if (
+      typeof claim.kind !== "string" ||
+      typeof claim.verdict !== "string" ||
+      !CLAIM_KINDS.has(claim.kind) ||
+      !CLAIM_VERDICTS.has(claim.verdict)
+    )
+      continue;
+    const parsed: ClaimCheck = {
+      text: claim.text,
+      kind: claim.kind as ClaimCheck["kind"],
+      verdict: claim.verdict as ClaimCheck["verdict"],
+    };
+    if (typeof claim.toolCallId === "string") parsed.toolCallId = claim.toolCallId;
+    if (typeof claim.command === "string") parsed.command = claim.command;
+    out.push(parsed);
+  }
+  return out;
 }
 
 /// A finished shell call's exit status: `rawOutput.exit_code` (Codex; acpmux puts the others'
@@ -290,7 +316,11 @@ export function textFromContent(content: any): string {
   if (content?.type === "text") return String(content.text ?? "");
   // A tool call's content blocks wrap their text: `{ type: "content", content: { type: "text" } }`.
   if (content?.type === "content") return textFromContent(content.content);
-  if (Array.isArray(content)) return content.map(textFromContent).join("");
+  if (Array.isArray(content)) {
+    let out = "";
+    for (const part of content) out += textFromContent(part);
+    return out;
+  }
   return "";
 }
 
@@ -306,7 +336,7 @@ function imagesFromContent(content: any): string[] | undefined {
     if (block?.type === "content") return visit(block.content);
     if (block?.type !== "image" || typeof block.data !== "string") return;
     const type = String(block.mimeType ?? "");
-    if (/^image\/(png|jpeg|gif|webp)$/.test(type) && block.data.length <= MAX_TOOL_IMAGE_LENGTH)
+    if (IMAGE_MIME_RE.test(type) && block.data.length <= MAX_TOOL_IMAGE_LENGTH)
       found.push(`data:${type};base64,${block.data}`);
   };
   visit(content);
@@ -318,7 +348,17 @@ function imagesFromContent(content: any): string[] | undefined {
 /// a folded thought can read "Thought for 12s" (conversation/ThoughtRow.tsx `thoughtDuration`).
 export function appendThought(items: AcpmuxActivity[], text: string, at?: number): AcpmuxActivity[] {
   const last = items.at(-1);
-  if (last?.kind === "thought" && !last.tool)
-    return [...items.slice(0, -1), { ...last, text: last.text + text, ...(at !== undefined && { endedAt: at }) }];
-  return [...items, { kind: "thought", text, ...(at !== undefined && { startedAt: at, endedAt: at }) }];
+  if (last?.kind === "thought" && !last.tool) {
+    const next = items.slice();
+    const updated: AcpmuxActivity = { ...last, text: last.text + text };
+    if (at !== undefined) updated.endedAt = at;
+    next[next.length - 1] = updated;
+    return next;
+  }
+  const added: AcpmuxActivity = { kind: "thought", text };
+  if (at !== undefined) {
+    added.startedAt = at;
+    added.endedAt = at;
+  }
+  return [...items, added];
 }

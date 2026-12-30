@@ -4,7 +4,7 @@
 // record, which is also its row id (`user-<seq>`, direct.ts). The pane keeps a copy per session:
 // loaded once from acpmux, changed at once on a toggle (taken back when acpmux refuses it), and
 // replaced by acpmux's answer and by the `bookmarks` record another pane's change logs.
-import { useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 
 /// The mux record acpmux logs when a session's marks change; the pane attaches with it (attachParams.ts).
 export { BOOKMARKS_KIND } from "../attachParams";
@@ -27,9 +27,24 @@ let loaded = new Set<string>();
 /// Toggles acpmux has not answered yet, by session: an older answer or record leaves them shown.
 const pending = new Map<string, Map<number, boolean>>();
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 
 const emit = () => {
-  for (const listener of listeners) listener();
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
 };
 
 /// The seqs in a reply or record, or undefined when it holds no list.
@@ -37,7 +52,12 @@ function seqs(value: unknown): number[] | undefined {
   const list =
     value && typeof value === "object" && "bookmarks" in value ? (value as { bookmarks: unknown }).bookmarks : value;
   if (!Array.isArray(list)) return undefined;
-  return list.filter((seq): seq is number => Number.isSafeInteger(seq) && seq > 0);
+  const out: number[] = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const seq = list[i];
+    if (typeof seq === "number" && Number.isSafeInteger(seq) && seq > 0) out.push(seq);
+  }
+  return out;
 }
 
 /// The marks acpmux holds for `sessionId`, with this pane's unanswered toggles over them.
@@ -50,7 +70,16 @@ function settle(sessionId: string, list: number[]): void {
   // The same marks as shown (a chat's first read finding none, most often): the set stays, so no
   // rail or pin renders again for it, a chat switch's frame included.
   const was = marks.get(sessionId) ?? NONE;
-  if (was.size === next.size && [...next].every((seq) => was.has(seq))) return;
+  if (was.size === next.size) {
+    let same = true;
+    for (const seq of next) {
+      if (!was.has(seq)) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return;
+  }
   marks = new Map(marks).set(sessionId, next);
   emit();
 }
@@ -84,9 +113,14 @@ function load(sessionId: string): void {
       if (via !== transport) return;
       const held = seqs(reply) ?? [];
       settle(sessionId, held);
-      for (const { key, seq } of localMarks(sessionId))
-        if (seq === undefined || held.includes(seq)) forgetLocalMark(key);
+      const migrated = localMarks(sessionId);
+      if (migrated.length === 0) return;
+      const heldSet = held.length > 0 ? new Set(held) : undefined;
+      for (let i = 0; i < migrated.length; i += 1) {
+        const { key, seq } = migrated[i]!;
+        if (seq === undefined || heldSet?.has(seq)) forgetLocalMark(key);
         else toggleWith(via, sessionId, seq, true, () => forgetLocalMark(key));
+      }
     },
     () => {
       // Unreachable or an older acpmux: no marks (the ones kept from the connection before go too),
@@ -138,9 +172,12 @@ function toggleWith(via: BookmarkTransport, sessionId: string, seq: number, on: 
   );
 }
 
+const PROMPT_SEQ_RE = /^user-(\d+)$/;
+const MARK_SEQ_RE = /^(?:user-(\d+)(?::inbox:.+)?|summary-(\d+))$/;
+
 /// The seq of a prompt row (`user-<seq>`), or undefined for a row acpmux has not logged yet.
 export function promptSeq(rowId: string): number | undefined {
-  const match = /^user-(\d+)$/.exec(rowId);
+  const match = PROMPT_SEQ_RE.exec(rowId);
   const seq = match ? Number(match[1]) : NaN;
   return Number.isSafeInteger(seq) && seq > 0 ? seq : undefined;
 }
@@ -152,7 +189,7 @@ export function promptSeq(rowId: string): number | undefined {
 /// so its rail tick and row carry a bookmark like every other prompt (Leo, 2026-11-03: "it's also
 /// sometimes a bit weird how there's no bookmarks available").
 export function markSeq(rowId: string): number | undefined {
-  const match = /^(?:user-(\d+)(?::inbox:.+)?|summary-(\d+))$/.exec(rowId);
+  const match = MARK_SEQ_RE.exec(rowId);
   const seq = match ? Number(match[1] ?? match[2]) : NaN;
   return Number.isSafeInteger(seq) && seq > 0 ? seq : undefined;
 }
@@ -171,19 +208,23 @@ export function useBookmarks(
   useEffect(() => {
     if (sessionId) load(sessionId);
   }, [sessionId, connected]);
-  const snapshot = () => (sessionId ? (marks.get(sessionId) ?? NONE) : NONE);
+  const snapshot = useCallback(() => (sessionId ? (marks.get(sessionId) ?? NONE) : NONE), [sessionId]);
   const shown = useSyncExternalStore(subscribe, snapshot, snapshot);
-  return {
-    marks: shown,
-    toggle: (seq) => {
+  const toggle = useCallback(
+    (seq: number) => {
       if (sessionId && transport) toggleWith(transport, sessionId, seq, !shown.has(seq));
     },
-  };
+    [sessionId, shown],
+  );
+  return { marks: shown, toggle };
 }
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 const currentVersion = () => version;
@@ -191,26 +232,78 @@ const currentVersion = () => version;
 /// The marks this pane kept for `sessionId` in localStorage: each key and its seq (none if unreadable).
 function localMarks(sessionId: string): { key: string; seq: number | undefined }[] {
   const prefix = `${sessionId}#user-`;
-  return readLocalMarks()
-    .filter((key) => key.startsWith(prefix))
-    .map((key) => ({ key, seq: promptSeq(key.slice(sessionId.length + 1).split("#")[0] ?? "") }));
+  const all = readLocalMarks();
+  const out: { key: string; seq: number | undefined }[] = [];
+  const start = sessionId.length + 1;
+  for (let i = 0; i < all.length; i += 1) {
+    const key = all[i]!;
+    if (!key.startsWith(prefix)) continue;
+    const hash = key.indexOf("#", start);
+    const rowId = hash >= 0 ? key.slice(start, hash) : key.slice(start);
+    out.push({ key, seq: promptSeq(rowId) });
+  }
+  return out;
 }
+
+const EMPTY_LOCAL_MARKS: readonly string[] = [];
+let cachedLocalMarks: { raw: string | null; list: readonly string[] } | undefined;
 
 function forgetLocalMark(key: string): void {
   try {
-    const rest = readLocalMarks().filter((kept) => kept !== key);
-    if (rest.length) globalThis.localStorage.setItem(STORAGE_KEY, JSON.stringify(rest));
-    else globalThis.localStorage.removeItem(STORAGE_KEY);
+    const existing = readLocalMarks();
+    let found = false;
+    for (let i = 0; i < existing.length; i += 1) {
+      if (existing[i] === key) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) return;
+    const rest: string[] = [];
+    for (let i = 0; i < existing.length; i += 1) {
+      const kept = existing[i]!;
+      if (kept !== key) rest.push(kept);
+    }
+    const storage = globalThis.localStorage;
+    if (!storage) return;
+    if (rest.length) {
+      const serialized = JSON.stringify(rest);
+      storage.setItem(STORAGE_KEY, serialized);
+      cachedLocalMarks = { raw: serialized, list: rest };
+    } else {
+      storage.removeItem(STORAGE_KEY);
+      cachedLocalMarks = { raw: null, list: EMPTY_LOCAL_MARKS };
+    }
   } catch {
     // Storage blocked: the key stays, and acpmux already holds its mark.
   }
 }
 
-function readLocalMarks(): string[] {
+function readLocalMarks(): readonly string[] {
   try {
-    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? "[]");
-    return Array.isArray(parsed) ? parsed.filter((key): key is string => typeof key === "string") : [];
+    const raw = globalThis.localStorage?.getItem(STORAGE_KEY) ?? null;
+    if (cachedLocalMarks && cachedLocalMarks.raw === raw) return cachedLocalMarks.list;
+    if (raw === null) {
+      cachedLocalMarks = { raw: null, list: EMPTY_LOCAL_MARKS };
+      return EMPTY_LOCAL_MARKS;
+    }
+    let list: readonly string[] = EMPTY_LOCAL_MARKS;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const clean: string[] = [];
+        for (let i = 0; i < parsed.length; i += 1) {
+          const item = parsed[i];
+          if (typeof item === "string") clean.push(item);
+        }
+        list = clean.length > 0 ? clean : EMPTY_LOCAL_MARKS;
+      }
+    } catch {
+      list = EMPTY_LOCAL_MARKS;
+    }
+    cachedLocalMarks = { raw, list };
+    return list;
   } catch {
-    return [];
+    return EMPTY_LOCAL_MARKS;
   }
 }

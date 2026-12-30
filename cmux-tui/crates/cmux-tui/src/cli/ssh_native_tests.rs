@@ -111,14 +111,14 @@ fn native_ssh_forwards_session_binary_state_dir_name_and_no_focus() {
     );
 }
 
+/// A cmux terminal has no `CMUX_WORKSPACE_ID`: it names itself, and the app finds its workspace.
 #[test]
-fn the_calling_workspace_is_named_only_when_known() {
+fn the_calling_terminal_is_named_only_when_known() {
     let mut params = json!({"destination": "dev@box"});
-    name_caller(&mut params, None);
-    name_caller(&mut params, Some(" ".to_owned()));
+    name_caller(&mut params, |_| None);
     assert_eq!(params, json!({"destination": "dev@box"}));
-    name_caller(&mut params, Some("ws-1".to_owned()));
-    assert_eq!(params, json!({"destination": "dev@box", "workspace": "ws-1"}));
+    name_caller(&mut params, |key| (key == "CMUX_TUI_TERMINAL_ID").then(|| "term_1".to_owned()));
+    assert_eq!(params, json!({"destination": "dev@box", "caller": {"terminal_id": "term_1"}}));
 }
 
 #[test]

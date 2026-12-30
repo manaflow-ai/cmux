@@ -16,6 +16,11 @@ export const UI_PICK_ID_PREFIX = "ui-pointer-";
 const NAME_PREFIX = "UI: ";
 /// The longest snippet of the picked element's text the label shows, cut at a word's end.
 export const UI_PICK_SNIPPET_CHARS = 28;
+const LINE_SPLIT_RE = /\r\n|\n|\r/;
+const FIELD_LINE_RE = /^(Component|Source|Selector|Text|Computed styles|DOM): ?(.*)$/;
+const WS_RUN_RE = /\s+/g;
+const TRAILING_PUNCT_RE = /[\s.,;:!?·-]+$/;
+const NEWLINE_RE = /\r|\n/;
 
 /// What a report says, as its labelled lines give it; a field the report leaves out, or marks
 /// "unavailable", is unset.
@@ -30,12 +35,13 @@ export function isUIPick(attachment: { id?: string; text?: string }): boolean {
 
 /// The report's fields. `Text:` may run over several lines, up to the next labelled line.
 export function parseUIPick(report: string): UIPick | undefined {
-  const lines = report.split(/\r\n|\n|\r/);
+  const lines = report.split(LINE_SPLIT_RE);
   if (lines[0]?.trim() !== UI_PICK_HEADER) return undefined;
   const fields = new Map<string, string>();
   let current: string | undefined;
-  for (const line of lines.slice(1)) {
-    const match = /^(Component|Source|Selector|Text|Computed styles|DOM): ?(.*)$/.exec(line);
+  for (let i = 1; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const match = FIELD_LINE_RE.exec(line);
     if (match) {
       current = match[1]!;
       fields.set(current, match[2]!);
@@ -51,18 +57,18 @@ export function parseUIPick(report: string): UIPick | undefined {
   const text = value("Text");
   if (component) pick.component = component;
   if (selector) pick.selector = selector;
-  if (text) pick.text = text.replace(/\s+/g, " ");
+  if (text) pick.text = text.replace(WS_RUN_RE, " ");
   return pick;
 }
 
 /// The element's text cut to `chars` at a word's end, "…" after it when cut; never through a word.
 /// A first word longer than `chars` is cut at `chars` (it would otherwise show nothing).
 export function pickSnippet(text: string, chars = UI_PICK_SNIPPET_CHARS): string {
-  const flat = text.replace(/\s+/g, " ").trim();
+  const flat = text.replace(WS_RUN_RE, " ").trim();
   if (flat.length <= chars) return flat;
   const cut = flat.slice(0, chars + 1);
   const space = cut.lastIndexOf(" ");
-  const kept = (space > 0 ? cut.slice(0, space) : flat.slice(0, chars)).replace(/[\s.,;:!?·-]+$/, "");
+  const kept = (space > 0 ? cut.slice(0, space) : flat.slice(0, chars)).replace(TRAILING_PUNCT_RE, "");
   return `${kept}…`;
 }
 
@@ -117,6 +123,6 @@ export function uiPickRows(
 }
 
 function firstLine(text: string): string {
-  const end = text.search(/\r|\n/);
+  const end = text.search(NEWLINE_RE);
   return (end < 0 ? text : text.slice(0, end)).trim();
 }

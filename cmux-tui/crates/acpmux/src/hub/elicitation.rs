@@ -21,6 +21,7 @@
 
 use super::*;
 use cmux_json::JsonSet as _;
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::Map;
 use std::collections::{HashMap, HashSet};
 
@@ -197,7 +198,7 @@ fn ordered_keys<'a>(
     }
     let mut rest: Vec<&'a str> =
         props.keys().map(String::as_str).filter(|k| !seen.contains(*k)).collect();
-    rest.sort_by(|a, b| match (numbered_key(a), numbered_key(b)) {
+    rest.sort_by_erased(|a, b| match (numbered_key(a), numbered_key(b)) {
         (Some(na), Some(nb)) => na.cmp(&nb),
         (Some(_), None) => std::cmp::Ordering::Less,
         (None, Some(_)) => std::cmp::Ordering::Greater,
@@ -904,7 +905,7 @@ impl Hub {
                 "agentRequestId": agent_request_id.clone(),
             }),
         );
-        self.set_waiting(session, super::WaitReason::of_request(&request));
+        self.set_waiting(session, super::wait_reason_of_request(&request));
         self.refresh_parent_asks_below(session);
         let hub = self.clone();
         let s = session.clone();

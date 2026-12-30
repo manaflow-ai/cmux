@@ -6,6 +6,7 @@
 //! rename, a state mutation) carries the same fields a fresh snapshot shows,
 //! and a client that replaces a value never loses them.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension};
@@ -396,7 +397,7 @@ pub(crate) fn fresh_upserts(
         }
     }
     // The order the stored topology lists them in: by pane, then position.
-    rows.sort_by(|(left, _), (right, _)| {
+    rows.sort_by_erased(|(left, _), (right, _)| {
         (left.pane_id.as_str(), left.position).cmp(&(right.pane_id.as_str(), right.position))
     });
     for (tab, focused) in rows {

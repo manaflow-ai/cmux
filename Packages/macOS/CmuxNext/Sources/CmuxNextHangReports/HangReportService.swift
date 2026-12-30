@@ -202,7 +202,7 @@ public actor HangReportService {
         guard generation == started else { return }
         await store.enqueue(body, reportId: report.reportId)
         // The readable copy (View Hang Report) is the queued body's, written only while reports are on.
-        if generation == started, let readable = try? HangReport.readableEncoder.encode(report) { await store.saveLastReport(readable) }
+        if generation == started, let readable = try? JSONCoders.encodePrettySortedWithoutEscapingSlashes(report) { await store.saveLastReport(readable) }
         await flushOutbox()
     }
 
@@ -268,7 +268,7 @@ public actor HangReportService {
     /// exceptions, then intervals go first.
     static func fitted(_ report: HangReport) -> HangReport {
         var report = report
-        while (try? HangReport.encoder.encode(report).count) ?? 0 > HangReport.maxBodyBytes {
+        while (try? JSONCoders.encodeSortedWithoutEscapingSlashes(report).count) ?? 0 > HangReport.maxBodyBytes {
             if !report.hangs.isEmpty { report.hangs.removeLast() } else if !report.cpuExceptions.isEmpty {
                 report.cpuExceptions.removeLast()
             } else if !report.intervals.isEmpty { report.intervals.removeLast() } else { break }

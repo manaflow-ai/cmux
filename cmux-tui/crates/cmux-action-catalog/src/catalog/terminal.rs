@@ -10,7 +10,7 @@ const GROUP: &str = "TerminalActionCatalog";
 /// A terminal of the session, by its `term_…` id; the palette lists them from the daemon's
 /// `terminal.list` (`op:terminal.list`), by title.
 #[rustfmt::skip]
-const PROJECT_TERMINAL: Argument = Argument { name: "terminal", title: t("LayoutActions", "argument.terminal.project", "Terminal"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "op:terminal.list", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+const PROJECT_TERMINAL: Argument = Argument { name: "terminal", title: t("LayoutActions", "argument.terminal.project", "Terminal"), kind: ArgKind::String, required: true, suggestions: Some(&Suggestions { source: "op:terminal.list", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 
 #[rustfmt::skip]
 pub static ACTIONS: &[Action] = &[
@@ -227,7 +227,7 @@ pub static ACTIONS: &[Action] = &[
         category: "terminal",
         symbol: "magnifyingglass",
         surfaces: PALETTE | KEYBOARD | MENU | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("liveInput")), context_menus: &[Placement::at("agentChat", "layout", 100).label(t("AgentChatMenu", "menu.agentChat.findInChat", "Find in Chat…"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("liveInput")), context_menus: &[Placement::at("agentChat", "layout", 100).label(&t("AgentChatMenu", "menu.agentChat.findInChat", "Find in Chat…"))], ..SurfacePlan::DEFAULT },
         arguments: &[args::TEXT.optional()],
         targets: &["pane"],
         cli_name: "terminal find",

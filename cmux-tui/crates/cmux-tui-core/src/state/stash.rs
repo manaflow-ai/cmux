@@ -25,6 +25,7 @@
 //!   http(s) pages are kept. Pages without an engine reopen as
 //!   daemon-rendered browsers, so the app passes its engine.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::{HashMap, HashSet};
 
 use rusqlite::OptionalExtension;
@@ -176,7 +177,7 @@ impl Mux {
             // Restore order: ascending position per pane (as closed history
             // records a close), so each tab goes back to its own index after
             // the lower ones are in place.
-            pages.sort_by(|(_, left), (_, right)| {
+            pages.sort_by_erased(|(_, left), (_, right)| {
                 (left["pane_id"].as_str(), left["index"].as_i64())
                     .cmp(&(right["pane_id"].as_str(), right["index"].as_i64()))
             });

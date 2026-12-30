@@ -153,6 +153,7 @@ impl Hub {
             op_once: Default::default(),
             list_order: Default::default(),
             requests_in_flight: Default::default(),
+            read_profile_cache: Default::default(),
             usage_stats,
             usage_answers: Default::default(),
             ledger,

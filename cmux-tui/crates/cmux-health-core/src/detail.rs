@@ -6,6 +6,7 @@
 //! counts.
 
 use crate::{Kind, RepairAction};
+use std::fmt::Write as _;
 
 /// Why a part is not healthy, with the numbers its words need.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -61,85 +62,187 @@ pub enum Cause {
     },
 }
 
-/// `bytes` with one decimal and no trailing `.0`: "12.4 GB", "59 GB".
-pub fn human_bytes(bytes: u64) -> String {
+/// Appends decimal digits of `n` directly to `out` without `fmt` overhead.
+#[inline]
+pub(crate) fn push_u64(out: &mut String, mut n: u64) {
+    let mut buf = [0u8; 20];
+    let mut i = buf.len();
+    loop {
+        i = i.saturating_sub(1);
+        let digit = u8::try_from(n % 10).unwrap_or(0);
+        if let Some(slot) = buf.get_mut(i) {
+            *slot = b'0'.wrapping_add(digit);
+        }
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    if let Some(slice) = buf.get(i..)
+        && let Ok(text) = std::str::from_utf8(slice)
+    {
+        out.push_str(text);
+    }
+}
+
+/// Appends `bytes` with one decimal and no trailing `.0`: "12.4 GB", "59 GB".
+pub(crate) fn write_human_bytes(out: &mut String, bytes: u64) {
     const UNITS: &[&str] = &["KB", "MB", "GB", "TB", "PB"];
     if bytes < 1_000 {
-        return format!("{bytes} bytes");
+        push_u64(out, bytes);
+        out.push_str(" bytes");
+        return;
     }
     let mut value = bytes as f64 / 1_000.0;
-    let mut unit = 0;
-    while value >= 999.95 && unit + 1 < UNITS.len() {
+    let mut unit: usize = 0;
+    while value >= 999.95 && unit.saturating_add(1) < UNITS.len() {
         value /= 1_000.0;
-        unit += 1;
+        unit = unit.saturating_add(1);
     }
-    let text = format!("{value:.1}");
-    let text = text.strip_suffix(".0").unwrap_or(&text);
-    format!("{text} {}", UNITS.get(unit).copied().unwrap_or("PB"))
+    let _ = write!(out, "{value:.1}");
+    if out.ends_with(".0") {
+        out.truncate(out.len().saturating_sub(2));
+    }
+    out.push(' ');
+    out.push_str(UNITS.get(unit).copied().unwrap_or("PB"));
+}
+
+/// `bytes` with one decimal and no trailing `.0`: "12.4 GB", "59 GB".
+pub fn human_bytes(bytes: u64) -> String {
+    let mut out = String::with_capacity(16);
+    write_human_bytes(&mut out, bytes);
+    out
 }
 
 /// Whole units: "59 GB" (a size the user compares, not a counter).
-fn whole_bytes(bytes: u64) -> String {
+fn write_whole_bytes(out: &mut String, bytes: u64) {
     let gb = (bytes as f64 / 1e9).round() as u64;
-    if gb >= 1 { format!("{gb} GB") } else { human_bytes(bytes) }
+    if gb >= 1 {
+        push_u64(out, gb);
+        out.push_str(" GB");
+    } else {
+        write_human_bytes(out, bytes);
+    }
+}
+
+/// Appends "12 s" or "6 min" directly to `out`.
+#[inline]
+pub(crate) fn write_duration(out: &mut String, ms: u64) {
+    let secs = ms / 1_000;
+    if secs < 120 {
+        push_u64(out, secs);
+        out.push_str(" s");
+    } else {
+        push_u64(out, secs.saturating_add(30) / 60);
+        out.push_str(" min");
+    }
 }
 
 /// "12 s", "6 min".
 pub fn duration(ms: u64) -> String {
-    let secs = ms / 1_000;
-    if secs < 120 { format!("{secs} s") } else { format!("{} min", (secs + 30) / 60) }
+    let mut out = String::with_capacity(10);
+    write_duration(&mut out, ms);
+    out
+}
+
+/// Appends the cause sentence directly to `out`.
+pub(crate) fn write_cause(out: &mut String, cause: Cause) {
+    match cause {
+        Cause::Healthy => {}
+        Cause::PageSilent { ms } => {
+            out.push_str("Not answering for ");
+            write_duration(out, ms);
+            out.push('.');
+        }
+        Cause::PageInput { ms } => {
+            out.push_str("Has not handled your clicks or typing for ");
+            write_duration(out, ms);
+            out.push('.');
+        }
+        Cause::PagesStalled { ms } => {
+            out.push_str("Not answering for ");
+            write_duration(out, ms);
+            out.push_str(
+                ", along with other open pages: the Mac or their shared renderer is busy.",
+            );
+        }
+        Cause::PageCrashed | Cause::RendererCrashed => out.push_str("Stopped unexpectedly."),
+        Cause::PageLoading { ms } => {
+            out.push_str("Loading for ");
+            write_duration(out, ms);
+            out.push('.');
+        }
+        Cause::RendererUnresponsive { ms } => {
+            out.push_str("Not responding for ");
+            write_duration(out, ms);
+            out.push('.');
+        }
+        Cause::AcpmuxDisconnected => out.push_str("Agent sessions are disconnected."),
+        Cause::AcpmuxSilent { ms } => {
+            out.push_str("Agent sessions have not answered for ");
+            write_duration(out, ms);
+            out.push('.');
+        }
+        Cause::HostListenerMissing => {
+            out.push_str("Pages cannot load: their server is not running.");
+        }
+        Cause::HostLoadFailed => out.push_str("Pages keep failing to load."),
+        Cause::DaemonLoop { starts, span_ms } => {
+            out.push_str("The session service restarted ");
+            let _ = write!(out, "{starts}");
+            out.push_str(" times in ");
+            write_duration(out, span_ms);
+            out.push_str(
+                " without finishing startup. Holding restarts so the current one can finish \
+                 restoring.",
+            );
+        }
+        // Read over size only estimates how far a restore got (it rereads some pages and skips others),
+        // so it says "about" and caps at 99: never done before ready.
+        Cause::DaemonRestoring { bytes: 0, .. } => out.push_str("Restoring workspaces"),
+        Cause::DaemonRestoring { bytes, total } if total > 0 => {
+            out.push_str("Restoring workspaces, about ");
+            push_u64(out, (bytes.saturating_mul(100) / total).min(99));
+            out.push('%');
+        }
+        Cause::DaemonRestoring { bytes, .. } => {
+            out.push_str("Restoring workspaces, ");
+            write_human_bytes(out, bytes);
+            out.push_str(" read");
+        }
+        Cause::DaemonStalled { bytes, ms } => {
+            out.push_str("Restoring workspaces has made no progress for ");
+            write_duration(out, ms);
+            out.push_str(" (");
+            write_human_bytes(out, bytes);
+            out.push_str(" read). Waiting; a restore is never interrupted.");
+        }
+        Cause::DaemonOversize { bytes } => {
+            out.push_str("Workspace data is ");
+            write_whole_bytes(out, bytes);
+            out.push_str("; startup will be slow");
+        }
+        Cause::RosterSlow { ms } => {
+            out.push_str("Restoring workspaces is taking ");
+            write_duration(out, ms);
+            out.push('.');
+        }
+        Cause::RosterStuck { ms } => {
+            out.push_str("Restoring workspaces has run for ");
+            write_duration(out, ms);
+            out.push_str(" without finishing.");
+        }
+    }
 }
 
 /// The cause alone, a full sentence.
 pub fn cause(cause: Cause) -> String {
-    match cause {
-        Cause::Healthy => String::new(),
-        Cause::PageSilent { ms } => format!("Not answering for {}.", duration(ms)),
-        Cause::PageInput { ms } => {
-            format!("Has not handled your clicks or typing for {}.", duration(ms))
-        }
-        Cause::PagesStalled { ms } => format!(
-            "Not answering for {}, along with other open pages: the Mac or their shared renderer \
-             is busy.",
-            duration(ms)
-        ),
-        Cause::PageCrashed | Cause::RendererCrashed => "Stopped unexpectedly.".into(),
-        Cause::PageLoading { ms } => format!("Loading for {}.", duration(ms)),
-        Cause::RendererUnresponsive { ms } => format!("Not responding for {}.", duration(ms)),
-        Cause::AcpmuxDisconnected => "Agent sessions are disconnected.".into(),
-        Cause::AcpmuxSilent { ms } => {
-            format!("Agent sessions have not answered for {}.", duration(ms))
-        }
-        Cause::HostListenerMissing => "Pages cannot load: their server is not running.".into(),
-        Cause::HostLoadFailed => "Pages keep failing to load.".into(),
-        Cause::DaemonLoop { starts, span_ms } => format!(
-            "The session service restarted {starts} times in {} without finishing startup. \
-             Holding restarts so the current one can finish restoring.",
-            duration(span_ms)
-        ),
-        // Read over size only estimates how far a restore got (it rereads some pages and skips others),
-        // so it says "about" and caps at 99: never done before ready.
-        Cause::DaemonRestoring { bytes: 0, .. } => "Restoring workspaces".into(),
-        Cause::DaemonRestoring { bytes, total } if total > 0 => {
-            format!("Restoring workspaces, about {}%", (bytes.saturating_mul(100) / total).min(99))
-        }
-        Cause::DaemonRestoring { bytes, .. } => {
-            format!("Restoring workspaces, {} read", human_bytes(bytes))
-        }
-        Cause::DaemonStalled { bytes, ms } => format!(
-            "Restoring workspaces has made no progress for {} ({} read). Waiting; a restore is \
-             never interrupted.",
-            duration(ms),
-            human_bytes(bytes)
-        ),
-        Cause::DaemonOversize { bytes } => {
-            format!("Workspace data is {}; startup will be slow", whole_bytes(bytes))
-        }
-        Cause::RosterSlow { ms } => format!("Restoring workspaces is taking {}.", duration(ms)),
-        Cause::RosterStuck { ms } => {
-            format!("Restoring workspaces has run for {} without finishing.", duration(ms))
-        }
+    if matches!(cause, Cause::Healthy) {
+        return String::new();
     }
+    let mut out = String::with_capacity(64);
+    write_cause(&mut out, cause);
+    out
 }
 
 /// What a repair does, in words.
@@ -161,29 +264,72 @@ fn kept(kind: Kind) -> &'static str {
     if kind == Kind::Page { "; your draft is kept" } else { "" }
 }
 
+/// Writes the repairing message directly into `out`.
+pub(crate) fn write_repairing(
+    out: &mut String,
+    kind: Kind,
+    why: Cause,
+    action: RepairAction,
+    attempt: u32,
+    max: u32,
+) {
+    write_cause(out, why);
+    out.push(' ');
+    out.push_str(doing(action));
+    if action == RepairAction::ProbePage {
+        out.push('.');
+        return;
+    }
+    out.push_str(" (attempt ");
+    push_u64(out, u64::from(attempt));
+    out.push_str(" of ");
+    push_u64(out, u64::from(max));
+    out.push(')');
+    out.push_str(kept(kind));
+    out.push('.');
+}
+
 /// A part a repair is out for: "Not answering for 12 s. Reloading it
 /// (attempt 1 of 3); your draft is kept."
 pub fn repairing(kind: Kind, why: Cause, action: RepairAction, attempt: u32, max: u32) -> String {
-    if action == RepairAction::ProbePage {
-        return format!("{} {}.", cause(why), doing(action));
-    }
-    format!("{} {} (attempt {attempt} of {max}){}.", cause(why), doing(action), kept(kind))
+    let mut out = String::with_capacity(96);
+    write_repairing(&mut out, kind, why, action, attempt, max);
+    out
+}
+
+/// Writes the busy message directly into `out`.
+pub(crate) fn write_busy(out: &mut String, why: Cause, hung_ms: u64) {
+    write_cause(out, why);
+    out.push_str(" Busy; reloads it after ");
+    write_duration(out, hung_ms);
+    out.push_str(" with no progress.");
 }
 
 /// A visible page whose probe went unanswered while its process lives: "Not answering for 14 s.
 /// Busy; reloads it after 60 s with no progress."
 pub fn busy(why: Cause, hung_ms: u64) -> String {
-    format!("{} Busy; reloads it after {} with no progress.", cause(why), duration(hung_ms))
+    let mut out = String::with_capacity(96);
+    write_busy(&mut out, why, hung_ms);
+    out
+}
+
+/// Writes the failed message directly into `out`.
+pub(crate) fn write_failed(out: &mut String, kind: Kind, why: Cause, max: u32) {
+    write_cause(out, why);
+    out.push_str(" Tried ");
+    push_u64(out, u64::from(max));
+    out.push_str(" repairs without luck; it tries again by itself within ");
+    write_duration(out, crate::policy::REPAIR_WINDOW_MS);
+    out.push_str(", or click to try now");
+    out.push_str(kept(kind));
+    out.push('.');
 }
 
 /// A part whose repairs ran out.
 pub fn failed(kind: Kind, why: Cause, max: u32) -> String {
-    format!(
-        "{} Tried {max} repairs without luck; it tries again by itself within {}, or click to try now{}.",
-        cause(why),
-        duration(crate::policy::REPAIR_WINDOW_MS),
-        kept(kind)
-    )
+    let mut out = String::with_capacity(144);
+    write_failed(&mut out, kind, why, max);
+    out
 }
 
 /// The receipt of an attempt sent to the host.
@@ -191,7 +337,16 @@ pub fn receipt_started(kind: Kind, action: RepairAction, attempt: u32, max: u32)
     if action == RepairAction::HoldReplace {
         return "Asked the launcher to let the current session service finish starting.".into();
     }
-    format!("{} (attempt {attempt} of {max}){}.", doing(action), kept(kind))
+    let mut out = String::with_capacity(64);
+    out.push_str(doing(action));
+    out.push_str(" (attempt ");
+    push_u64(&mut out, u64::from(attempt));
+    out.push_str(" of ");
+    push_u64(&mut out, u64::from(max));
+    out.push(')');
+    out.push_str(kept(kind));
+    out.push('.');
+    out
 }
 
 /// The receipt of the host's result.
@@ -219,5 +374,11 @@ pub fn receipt_recovered(kind: Kind) -> String {
 /// person to try again.
 pub fn receipt_gave_up(max: u32) -> String {
     let minutes = crate::policy::REPAIR_WINDOW_MS / 60_000;
-    format!("Stopped after {max} repairs; cmux starts over by itself within {minutes} minutes.")
+    let mut out = String::with_capacity(88);
+    out.push_str("Stopped after ");
+    push_u64(&mut out, u64::from(max));
+    out.push_str(" repairs; cmux starts over by itself within ");
+    push_u64(&mut out, minutes);
+    out.push_str(" minutes.");
+    out
 }

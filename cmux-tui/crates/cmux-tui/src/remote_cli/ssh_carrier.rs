@@ -16,6 +16,7 @@
 //! Cost: one local `_acpmux/machine_routes` read before the attach (a second only after a
 //! refused attach, to read why); no extra circuit, since the attach's circuit is the probe.
 
+use crate::block_on::BlockOnErased as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -205,7 +206,7 @@ fn open(host: &str) -> Result<Arc<RemoteSession>, Refusal> {
         .enable_all()
         .build()
         .map_err(|e| Refusal::new("acpmux.off", format!("could not start Tokio: {e}")))?;
-    let routes = |runtime: &tokio::runtime::Runtime| runtime.block_on(read_routes(&acpmux));
+    let routes = |runtime: &tokio::runtime::Runtime| runtime.block_on_erased(read_routes(&acpmux));
     let route = pick(&routes(&runtime)?, host)?;
     RemoteSession::connect(&route.socket).map_err(|error| {
         // The route records the far end's refusal before it lets the connection go.

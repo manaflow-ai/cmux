@@ -224,6 +224,16 @@ impl Envelope {
             _ => None,
         }
     }
+
+    /// Consumes an `err` envelope into its [`ErrorBody`] without cloning its fields.
+    pub fn into_error_body(self) -> Option<ErrorBody> {
+        match self {
+            Self::Err { code, message, retryable, details, .. } => {
+                Some(ErrorBody { code, message, retryable, details })
+            }
+            _ => None,
+        }
+    }
 }
 
 /// `<ns>.<family>.<verb>`: at least three dot-separated labels of

@@ -1,4 +1,4 @@
-public import Foundation
+public import Foundation; public import CmuxNextPageContract
 public import Observation
 
 /// Whether Home shows the Set Up cmux card (goal next-first-run-setup; Lawrence 2026-10-09: "i do not want new

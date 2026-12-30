@@ -87,6 +87,7 @@ final class SidebarAgentPillView: NSView {
     /// This row's last measured reserve (the font changes only with the text size setting), so a layout pass measures
     /// the labels once per font, not on every pass.
     private var reserve: (font: NSFont, width: CGFloat)?
+    private(set) var cachedPillTextWidth: (pill: SidebarAgentPill, title: String, font: NSFont, width: CGFloat)?
 
     /// `SidebarAgentPill.reservedWidth(font:)`, measured once per font.
     func reservedWidth(font: NSFont) -> CGFloat {
@@ -94,6 +95,19 @@ final class SidebarAgentPillView: NSView {
         let width = SidebarAgentPill.reservedWidth(font: font)
         reserve = (font, width)
         return width
+    }
+
+    /// `pill.width(font:)`, caching the CoreText text width per `(pill, title, font)` while keeping live padding reactive.
+    func pillWidth(for pill: SidebarAgentPill, font: NSFont) -> CGFloat {
+        let title = pill.title
+        let textWidth: CGFloat
+        if let cached = cachedPillTextWidth, cached.pill == pill, cached.title == title, cached.font == font {
+            textWidth = cached.width
+        } else {
+            textWidth = ceil((title as NSString).size(withAttributes: [.font: font]).width)
+            cachedPillTextWidth = (pill, title, font, textWidth)
+        }
+        return textWidth + 2 * SidebarAgentPill.padding
     }
 
     override init(frame: NSRect) {
@@ -140,7 +154,7 @@ final class SidebarAgentPillView: NSView {
         guard let pill else { return }
         let font = SidebarAgentPill.font
         label.setFont(font)
-        let w = min(bounds.width, pill.width(font: font)), h = min(bounds.height, SidebarAgentPill.height(font: font))
+        let w = min(bounds.width, pillWidth(for: pill, font: font)), h = min(bounds.height, SidebarAgentPill.height(font: font))
         let scale = window?.backingScaleFactor ?? 2
         let rect = CGRect(x: SidebarStyle.pixelSnapped(bounds.maxX - w, scale: scale),
                           y: SidebarStyle.pixelSnapped((bounds.height - h) / 2, scale: scale), width: w, height: h)

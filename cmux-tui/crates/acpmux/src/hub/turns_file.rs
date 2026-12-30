@@ -69,7 +69,9 @@ impl Hub {
     /// Writes the count immediately on local turn transitions and keeps `turns.json` fresh every
     /// `HEARTBEAT` (5 s) while turns run or `IDLE_HEARTBEAT` (10 s, < `FRESH` 15 s) while idle.
     pub(crate) fn start_turns_file(self: &Arc<Self>) {
-        let events = self.subscribe();
+        // Every local `dir == "mux"` record rides `ControlBus`; using it avoids pinning the raw
+        // 8,192-slot `Events.tx` ring and avoids waking `turns-file` on streaming token chunks.
+        let events = self.subscribe_control();
         let hub = Arc::downgrade(self);
         self.scope.spawn_until_cancelled("turns-file", async move {
             drive_turns_file(
@@ -141,5 +143,61 @@ mod tests {
 
         drop(tx);
         task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn control_bus_drives_turns_file_without_raw_events_receiver() {
+        let cfg: Config = serde_json::from_value(json!({"store": {"mode": "memory"}})).unwrap();
+        let hub = Hub::new(
+            cfg.clone(),
+            crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap(),
+        );
+        hub.insert_test_session(
+            serde_json::from_value(json!({
+                "schema": crate::store::META_SCHEMA, "id": "s-turns",
+                "name": "s-turns", "harness": "claude", "family": "claude",
+                "cwd": "/w", "status": "running", "createdAt": 1, "updatedAt": 1,
+            }))
+            .unwrap(),
+        );
+        let session = hub.resolve("s-turns").unwrap();
+        let events = hub.subscribe_control();
+        assert_eq!(
+            hub.events.raw_receiver_count(),
+            0,
+            "turns-file subscription must not pin raw Events.tx"
+        );
+        let count = Arc::new(AtomicU64::new(0));
+        let writes: Arc<Mutex<Vec<u64>>> = Arc::new(Mutex::new(Vec::new()));
+        let (c, w) = (count.clone(), writes.clone());
+        let task = tokio::spawn(drive_turns_file(
+            events,
+            |ev: &HubEvent| ev.remote.is_none() && ev.record.dir == "mux",
+            move || Some((c.load(Ordering::SeqCst), true, 10_000)),
+            move |n, _| w.lock().unwrap().push(n),
+        ));
+        tokio::task::yield_now().await;
+        assert_eq!(*writes.lock().unwrap(), vec![0]);
+
+        // Streaming chunks never reach ControlBus or wake turns-file.
+        for _ in 0..64 {
+            hub.append(&session, "in", "agent_message_chunk", json!({"text": "x"}));
+        }
+        tokio::task::yield_now().await;
+        assert_eq!(*writes.lock().unwrap(), vec![0]);
+
+        // Local mux turn transition wakes turns-file immediately.
+        count.store(1, Ordering::SeqCst);
+        hub.append(&session, "mux", "turn_started", json!({"turnId": "t-1"}));
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while writes.lock().unwrap().last().copied() != Some(1) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("turns-file should observe local mux transition via ControlBus");
+
+        task.abort();
+        let _ = task.await;
     }
 }

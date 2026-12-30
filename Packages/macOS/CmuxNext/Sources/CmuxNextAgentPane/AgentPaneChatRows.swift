@@ -1,5 +1,5 @@
 import AppKit
-import CmuxNextAgentList
+import CmuxNextCompat
 import CmuxNextWakeups
 public import CmuxNextPages
 public import CmuxNextSettings
@@ -36,26 +36,25 @@ final class AgentPaneChatRows: PageProvider {
     /// Whether nobody can see the page (tests replace it).
     var isHidden: @MainActor () -> Bool = { true }
     /// Makes the host for a socket; tests give one on the driver's feed seam.
-    var makeHost: @MainActor (String, @escaping @Sendable (String) -> Void) -> AcpmuxChatRowsHost = { path, deliver in
-        AcpmuxChatRowsHost(socketPath: path, deliver: deliver)
-    }
+    var makeHost: @MainActor (String, @escaping @Sendable (String) -> Void) -> (any ChatRowsHosting)? = { _, _ in nil }
     /// Runs the page's call for a batch, given the batch's JSON text, on the main actor (tests record it).
     var evaluate: @MainActor (String) -> Void = { _ in }
 
-    private(set) var host: AcpmuxChatRowsHost?
+    private(set) var host: (any ChatRowsHosting)?
     private var probe: AgentPaneVisibilityProbe?
     private var hiddenSent: Bool?
 
-    init(model: AgentPaneModel?) {
+    init(model: AgentPaneModel?, makeHost: (@MainActor (String, @escaping @Sendable (String) -> Void) -> any ChatRowsHosting)? = nil) {
         socket = { [weak model] in model?.pendingAsksSocket }
         isRemote = { [weak model] in model.map { $0.remoteChat || $0.transport.remoteWire } ?? true }
         holdsSession = { [weak model] session in model?.transport.sessions.contains(session) ?? false }
+        if let makeHost { self.makeHost = { path, deliver in makeHost(path, deliver) } }
     }
 
     /// Reads hidden from `page` and hands each batch to it.
     func watch(_ page: PageWebView) {
         isHidden = { [weak page] in page.map(AgentPaneFramePacer.nobodySees) ?? true }
-        evaluate = { [weak page] batch in page?.evaluate(AcpmuxChatRowsHost.receiveBody, argument: "batch", text: batch) }
+        evaluate = { [weak page] batch in page?.evaluate(ChatRowsContract.receiveBody, argument: "batch", text: batch) }
         let probe = AgentPaneVisibilityProbe(frame: .zero)
         probe.onChange = { [weak self] in self?.refreshHidden() }
         // Set first: AppKit may call the probe back inside addSubview.
@@ -64,20 +63,19 @@ final class AgentPaneChatRows: PageProvider {
     }
 
     func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
-        guard op.hasPrefix(Self.prefix), let body = params.foundationObject as? [String: Any] else { throw PageError.invalidParams(op) }
+        guard op.hasPrefix(Self.prefix), case .object(let body) = params else { throw PageError.invalidParams(op) }
         let name = String(op.dropFirst(Self.prefix.count))
         if name == "taken" {
-            guard let batch = (body["batch"] as? NSNumber)?.intValue else { throw PageError.invalidParams(op) }
+            guard let batch = body["batch"]?.intValue else { throw PageError.invalidParams(op) }
             refreshHidden()
             host?.taken(batch: batch)
             return .null
         }
-        guard let sid = body["sid"] as? String, let request = try? JSONSerialization.data(withJSONObject: body) else {
-            throw PageError.invalidParams(op)
-        }
+        guard let sid = body["sid"]?.stringValue else { throw PageError.invalidParams(op) }
+        let request = params.utf8JSONData(sortedKeys: false)
         switch name {
         case "open":
-            guard let chat = body["chat"] as? String else { throw PageError.invalidParams(op) }
+            guard let chat = body["chat"]?.stringValue else { throw PageError.invalidParams(op) }
             guard holdsSession(chat) else {
                 throw PageError(code: AgentPaneTransportError.sessionNotInPane.rawValue, message: "This chat is not one of the pane's")
             }
@@ -93,7 +91,7 @@ final class AgentPaneChatRows: PageProvider {
             try await Self.value(host.page(sid: sid, request: request))
             return .null
         case "blob":
-            guard let id = body["id"] as? String else { throw PageError.invalidParams(op) }
+            guard let id = body["id"]?.stringValue else { throw PageError.invalidParams(op) }
             guard let host else { throw Self.refusal(.name) }
             let asked = try await Self.value(host.blob(sid: sid, id: id, request: request))
             return .object(["id": .string(asked)])
@@ -111,16 +109,16 @@ final class AgentPaneChatRows: PageProvider {
 
     /// The pane's host, made at the first open. Another machine is `chat.rows.off` for the
     /// document; a local pane with no socket yet refuses this chat alone.
-    private func openHost() throws -> AcpmuxChatRowsHost {
+    private func openHost() throws -> any ChatRowsHosting {
         if let host { return host }
         guard !isRemote() else { throw Self.refusal(.off) }
         guard let path = socket(), !path.isEmpty else {
             throw PageError(code: AgentPaneTransportError.noConnection.rawValue, message: "The pane has no connection yet")
         }
-        let host = makeHost(path) { [weak self] batch in
+        guard let host = makeHost(path, { [weak self] batch in
             // The host calls from its own queue, once a batch: one main-queue turn runs the page's one call.
             MainDelivery().run { self?.evaluate(batch) }
-        }
+        }) else { throw Self.refusal(.off) }
         self.host = host
         refreshHidden()
         return host
@@ -134,12 +132,12 @@ final class AgentPaneChatRows: PageProvider {
         host.setHidden(hidden)
     }
 
-    private static func refusal(_ refusal: AcpmuxChatRowsHost.Refusal) -> PageError {
+    private static func refusal(_ refusal: ChatRowsRefusal) -> PageError {
         PageError(code: refusal.rawValue, message: "The chat's rows are not available")
     }
 
     @discardableResult
-    private static func value<T>(_ result: Result<T, AcpmuxChatRowsHost.Refusal>) throws -> T {
+    private static func value<T>(_ result: Result<T, ChatRowsRefusal>) throws -> T {
         switch result {
         case .success(let value): return value
         case .failure(let refusal): throw Self.refusal(refusal)

@@ -203,7 +203,7 @@ async fn git(cwd: Option<&str>, args: &[&str]) -> Option<String> {
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
-    let out = tokio::time::timeout(GIT_TIMEOUT, cmd.output()).await.ok()?.ok()?;
+    let out = crate::timeout(GIT_TIMEOUT, cmd.output()).await.ok()?.ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 

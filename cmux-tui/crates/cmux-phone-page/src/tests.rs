@@ -110,3 +110,92 @@ fn every_verb_has_a_bounded_wait() {
         assert!(wait >= Duration::from_secs(15) && wait <= Duration::from_secs(35), "{verb}");
     }
 }
+
+#[test]
+fn verb_names_and_supports_match_verbs_table() {
+    let expected =
+        VERBS.iter().map(|v| v.trim_start_matches("browser.page.")).collect::<Vec<_>>().join(", ");
+    assert_eq!(VERB_NAMES, expected);
+    for verb in VERBS {
+        assert!(supports(verb), "{verb}");
+    }
+    for bad in ["", "browser.page.", "browser.page.cookies", "navigate", "browser.page.eval "] {
+        assert!(!supports(bad), "{bad}");
+    }
+}
+
+#[test]
+fn address_parse_whitespace_parity_across_all_ascii_and_unicode() {
+    for b in 0u8..=127u8 {
+        let ch = b as char;
+        if ch == '@' {
+            continue;
+        }
+        let target = format!("tab_1@dev{ch}x");
+        let parsed = Address::parse(&target);
+        assert_eq!(
+            parsed.is_none(),
+            ch.is_whitespace(),
+            "byte {b:#04x} ({ch:?}) whitespace parity mismatch"
+        );
+    }
+    // Non-ASCII Unicode whitespace must also be rejected, while non-whitespace Unicode passes.
+    assert_eq!(Address::parse("tab_1@dev\u{00a0}x"), None);
+    assert_eq!(Address::parse("tab_1@dev\u{2003}x"), None);
+    assert_eq!(
+        Address::parse("tab_1@Léo"),
+        Some(Address { tab: "tab_1".into(), device: Some("Léo".into()) })
+    );
+}
+
+#[test]
+fn wire_lines_match_serde_json_dom_byte_for_byte_with_escaping() {
+    let mut params = Map::new();
+    params.insert("tab".into(), json!("tab_1"));
+    params.insert("script".into(), json!("return \"a\\b\nc\t\x00\u{1f600}\";"));
+    for id in [0u64, 1, 9, 10, 42, u64::MAX] {
+        for method in ["browser.page.eval", "method\"with\\quote\n"] {
+            let mut expected =
+                json!({"id": id, "method": method, "params": &params}).to_string().into_bytes();
+            expected.push(b'\n');
+            assert_eq!(request_line(id, method, &params), expected);
+        }
+        let val = json!({"value": "ok\"\\\n", "n": [1, 2, 3]});
+        let mut expected_ok = json!({"id": id, "ok": true, "value": &val}).to_string().into_bytes();
+        expected_ok.push(b'\n');
+        assert_eq!(answer_line(id, Ok(val)), expected_ok);
+
+        let mut expected_err =
+            json!({"id": id, "error": {"code": "err\"1", "message": "line1\nline2\\x"}})
+                .to_string()
+                .into_bytes();
+        expected_err.push(b'\n');
+        assert_eq!(answer_line(id, Err(("err\"1", "line1\nline2\\x"))), expected_err);
+    }
+}
+
+#[test]
+fn parse_request_and_answer_edge_cases() {
+    // Non-object JSON inputs
+    for raw in [b"42".as_slice(), b"[]", b"\"hi\"", b"null"] {
+        let (id, refusal) = parse_request(raw).unwrap_err();
+        assert_eq!((id, refusal.code), (None, BAD_REQUEST));
+        assert_eq!(parse_answer(raw), None);
+    }
+    // Unsupported method takes precedence over missing/invalid params
+    let (id, refusal) =
+        parse_request(br#"{"id":5,"method":"browser.page.nope","params":7}"#).unwrap_err();
+    assert_eq!((id, refusal.code), (Some(5), UNSUPPORTED));
+    // Missing value on ok:true yields Value::Null
+    assert_eq!(parse_answer(br#"{"id":11,"ok":true}"#), Some((11, Ok(Value::Null))));
+    // Non-object error falls back to default code and empty message
+    assert_eq!(
+        parse_answer(br#"{"id":12,"error":"boom"}"#),
+        Some((12, Err(json!({"code": "operation.failed", "message": ""}))))
+    );
+    // Listing phones with empty names omits parentheses
+    let phones = [phone("dev-1", ""), phone("dev-2", "Leo")];
+    let refusal = pick(&phones, None).unwrap_err();
+    assert_eq!(refusal.code, AMBIGUOUS);
+    assert!(refusal.message.contains("dev-1, Leo (dev-2)"), "{}", refusal.message);
+}

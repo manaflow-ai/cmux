@@ -136,6 +136,50 @@ import Testing
         #expect(leading[.current] != leading[.adaptive], "the adaptive column draws the dark mono favicon as fetched")
     }
 
+    @Test func cropCopyDetachesBackingStoreAndPreservesPixels() throws {
+        let fullW = 200, fullH = 200
+        let ctx = try #require(CGContext(data: nil, width: fullW, height: fullH, bitsPerComponent: 8, bytesPerRow: fullW * 4,
+                                         space: CGColorSpaceCreateDeviceRGB(),
+                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.setFillColor(red: 0.1, green: 0.2, blue: 0.3, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: fullW, height: fullH))
+        ctx.setFillColor(red: 0.9, green: 0.4, blue: 0.2, alpha: 1)
+        ctx.fill(CGRect(x: 40, y: 140, width: 20, height: 10))
+        let full = try #require(ctx.makeImage())
+        let rect = CGRect(x: 40, y: 50, width: 20, height: 10)
+        let direct = try #require(full.cropping(to: rect))
+        let detached = try #require(SidebarStatesPlaygroundRenderer.cropCopy(full, to: rect))
+        #expect(detached.width == 20 && detached.height == 10)
+        #expect(detached.dataProvider !== full.dataProvider)
+        let detachedData = try #require(detached.dataProvider?.data)
+        let fullData = try #require(full.dataProvider?.data)
+        #expect(CFDataGetLength(detachedData) < CFDataGetLength(fullData) / 10, "cropped copy must not retain the full parent buffer")
+        func rgba(_ img: CGImage) throws -> [UInt8] {
+            var buf = [UInt8](repeating: 0, count: img.width * img.height * 4)
+            let ok = buf.withUnsafeMutableBytes { ptr -> Bool in
+                guard let c = CGContext(data: ptr.baseAddress, width: img.width, height: img.height, bitsPerComponent: 8,
+                                        bytesPerRow: img.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                c.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
+                return true
+            }
+            #expect(ok)
+            return buf
+        }
+        #expect(try rgba(detached) == rgba(direct), "cropped copy pixels must match direct cropping")
+    }
+
+    @Test func cellsSubsetRendersOnlyRequestedStates() throws {
+        let renderer = SidebarStatesPlaygroundRenderer(design: .shared, themes: SidebarStatesPlaygroundThemes(colors: [:]))
+        let column = SidebarStatesPlaygroundColumn(density: .compact, textSize: .standard, faviconStyle: .adaptive)
+        let subset = renderer.cells(column, .dark, states: SidebarStatesPlaygroundState.favicons)
+        #expect(Set(subset.keys) == Set(SidebarStatesPlaygroundState.favicons))
+        #expect(subset[.pinnedHoverCard] == nil)
+        for state in SidebarStatesPlaygroundState.favicons {
+            #expect(subset[state]?.image != nil, "\(state) missing image")
+        }
+    }
+
     /// The RGBA bytes of `cell`'s row left of where a title after an icon starts: the leading inset guide plus the icon
     /// column. A leading icon's ink starts on the guide (Lawrence 2026-11-09, one left edge), so its pixels are right of it.
     static func leadingPixels(_ cell: SidebarStatesPlaygroundCell) throws -> [UInt8] {

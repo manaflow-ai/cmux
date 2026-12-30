@@ -29,7 +29,7 @@ impl Peer {
             let mut retry_delay = 100u64;
             loop {
                 let generation = *resync.borrow_and_update();
-                let result = tokio::time::timeout(me.timings.request, me.controls_snapshot(link)).await
+                let result = crate::timeout(me.timings.request, me.controls_snapshot(link)).await
                     .unwrap_or_else(|_| Err(RpcError::internal("controls snapshot deadline expired")));
                 if me.link_epoch() != link || !me.open.load(Ordering::SeqCst) { return; }
                 if let Err(error) = result {

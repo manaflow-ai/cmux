@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 /// Where the page is shown. The host's `ready` reply says `"surface": "quick"` for the Quick
 /// Composer panel; any other value, or none, is the agent pane in a tab.
@@ -37,37 +38,50 @@ type EscapeDismissOptions = {
   capture?: boolean;
 };
 
+const ESCAPE_SURFACE_SELECTOR =
+  '[role="menu"], [role="listbox"], [role="dialog"], .ui-popup, [aria-haspopup][data-popup-open], ' +
+  '.acpmux-summary-card[data-placement="popover"], .acpmux-minimap__card:focus-within';
+const HIDDEN_SURFACE_SELECTOR = '[hidden], [inert], [aria-hidden="true"], [data-closed], [data-ending-style]';
+
 export function escapeSurfaceOpen(document: Document): boolean {
-  return [
-    ...document.querySelectorAll<HTMLElement>(
-      '[role="menu"], [role="listbox"], [role="dialog"], .ui-popup, [aria-haspopup][data-popup-open], ' +
-        '.acpmux-summary-card[data-placement="popover"], .acpmux-minimap__card:focus-within',
-    ),
-  ].some((element) => {
+  const nodes = document.querySelectorAll<HTMLElement>(ESCAPE_SURFACE_SELECTOR);
+  const view = document.defaultView;
+  for (let i = 0; i < nodes.length; i += 1) {
+    const element = nodes[i]!;
     // Summary is a popover only in its narrow placement; the minimap claims Escape only while
     // its preview has focus. Their inline or hover-only forms must not block status dismissal.
     // Base UI keeps closing surfaces mounted for their fade after their Escape owner has stopped.
     // They must not defer the next press to the composer or Quick Composer behind the card.
-    if (element.closest('[hidden], [inert], [aria-hidden="true"], [data-closed], [data-ending-style]')) return false;
+    if (element.closest(HIDDEN_SURFACE_SELECTOR)) continue;
+    let visible = true;
     for (let current: HTMLElement | null = element; current; current = current.parentElement) {
-      const style = document.defaultView?.getComputedStyle(current);
-      if (style?.display === "none" || style?.visibility === "hidden") return false;
+      const style = view?.getComputedStyle(current);
+      if (style?.display === "none" || style?.visibility === "hidden") {
+        visible = false;
+        break;
+      }
     }
-    return true;
-  });
+    if (visible) return true;
+  }
+  return false;
 }
 
 export function useEscapeToDismiss(enabled: boolean, onDismiss: () => void, options: EscapeDismissOptions = {}) {
   const latest = useRef(onDismiss);
-  latest.current = onDismiss;
+  useLayoutEffect(() => {
+    latest.current = onDismiss;
+  }, [onDismiss]);
   useEffect(() => {
     if (!enabled) return;
+    let active = true;
+    let attached = false;
+    const capture = options.capture;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       // During IME composition Escape cancels the composition, and closes nothing.
       if (event.isComposing || event.keyCode === 229) return;
       if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return;
-      if (options.capture) {
+      if (capture) {
         // Menus and popovers own Escape. Their portalled surface or open trigger is present by
         // the time this event is dispatched, so the card waits for them instead of stealing it.
         if (escapeSurfaceOpen(document)) return;
@@ -77,12 +91,30 @@ export function useEscapeToDismiss(enabled: boolean, onDismiss: () => void, opti
         return;
       }
       queueMicrotask(() => {
-        if (event.defaultPrevented) return;
+        if (!active || event.defaultPrevented) return;
         event.preventDefault();
         latest.current();
       });
     };
-    document.addEventListener("keydown", onKey, options.capture);
-    return () => document.removeEventListener("keydown", onKey, options.capture);
+    const attach = () => {
+      if (attached) return;
+      attached = true;
+      document.addEventListener("keydown", onKey, capture);
+    };
+    const detach = () => {
+      if (!attached) return;
+      attached = false;
+      document.removeEventListener("keydown", onKey, capture);
+    };
+    if (!isPageHidden()) attach();
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) detach();
+      else attach();
+    });
+    return () => {
+      active = false;
+      stopVisibility();
+      detach();
+    };
   }, [enabled, options.capture]);
 }

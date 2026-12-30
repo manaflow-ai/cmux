@@ -8,7 +8,7 @@
 //! or `sleep` with a seen person message still unanswered is refused inside
 //! the turn, which then replies in the same turn.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::Duration;

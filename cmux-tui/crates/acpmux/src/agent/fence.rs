@@ -184,7 +184,7 @@ impl Fence {
             Some(Writer::Hosted(record)) => {
                 let running = self.0.ending.lock().unwrap_or_else(|e| e.into_inner()).take();
                 let mut ending = running.unwrap_or_else(|| end_hosted(record.clone()));
-                let Ok(ended) = tokio::time::timeout(budget * 4, &mut ending).await else {
+                let Ok(ended) = crate::timeout(budget * 4, &mut ending).await else {
                     *self.0.ending.lock().unwrap_or_else(|e| e.into_inner()) = Some(ending);
                     return false;
                 };
@@ -197,7 +197,7 @@ impl Fence {
             Some(Writer::Unresolved(session)) => {
                 let running = self.0.ending.lock().unwrap_or_else(|e| e.into_inner()).take();
                 let mut ending = running.unwrap_or_else(|| end_unresolved(session.clone()));
-                let Ok(ended) = tokio::time::timeout(budget * 4, &mut ending).await else {
+                let Ok(ended) = crate::timeout(budget * 4, &mut ending).await else {
                     *self.0.ending.lock().unwrap_or_else(|e| e.into_inner()) = Some(ending);
                     return false;
                 };
@@ -226,14 +226,14 @@ async fn end_direct(
     if let Some(stop) = stop {
         stop.abort.abort();
         let mut ended = stop.ended.clone();
-        if tokio::time::timeout(budget, ended.wait_for(|e| *e)).await.is_err() {
+        if crate::timeout(budget, ended.wait_for(|e| *e)).await.is_err() {
             return false;
         }
     }
     // The agent is gone: its child was killed when it went (`kill_on_drop`).
     let Some(slot) = child.upgrade() else { return true };
     // Its reaper holds the slot while it reaps (`wait_exit`), at most its own bound.
-    let Ok(mut slot) = tokio::time::timeout(budget * 2, slot.lock()).await else { return false };
+    let Ok(mut slot) = crate::timeout(budget * 2, slot.lock()).await else { return false };
     let Some(child) = slot.as_mut() else { return true };
     // Exited (now reaped): its group may be another's now, so it is not signalled; its writer
     // stopped above, so a descendant that kept its stdin gets nothing more of the message. A
@@ -251,7 +251,7 @@ async fn end_direct(
     #[cfg(not(unix))]
     let _ = pid;
     let _ = child.start_kill();
-    tokio::time::timeout(budget, child.wait()).await.is_ok()
+    crate::timeout(budget, child.wait()).await.is_ok()
 }
 
 /// Ends the host behind `record` (`Fence::cut_or_end`) by its start nonce: proven by its live

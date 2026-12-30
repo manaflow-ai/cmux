@@ -23,9 +23,21 @@ export function commandFolder(command: string): { folder?: string; rest: string 
   for (;;) {
     const match = LEADING_CD.exec(rest);
     if (!match) break;
-    dir = match[1]!.replace(/^["']|["']$/g, "").replace(/\/+$/, "");
+    let raw = match[1]!;
+    const first = raw.charCodeAt(0);
+    if ((first === 34 || first === 39) && raw.length >= 2 && raw.charCodeAt(raw.length - 1) === first) {
+      raw = raw.slice(1, -1);
+    }
+    let end = raw.length;
+    while (end > 0 && raw.charCodeAt(end - 1) === 47) end -= 1;
+    dir = end < raw.length ? raw.slice(0, end) : raw;
     rest = rest.slice(match[0].length);
   }
-  const folder = dir?.split("/").at(-1);
-  return folder && rest.trim() && !["~", ".", "..", "-"].includes(folder) ? { folder, rest } : { rest: command };
+  if (dir === undefined) return { rest: command };
+  const slash = dir.lastIndexOf("/");
+  const folder = slash < 0 ? dir : dir.slice(slash + 1);
+  if (!folder || folder === "~" || folder === "." || folder === ".." || folder === "-" || !rest.trim()) {
+    return { rest: command };
+  }
+  return { folder, rest };
 }

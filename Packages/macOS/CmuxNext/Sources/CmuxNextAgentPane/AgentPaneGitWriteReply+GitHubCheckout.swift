@@ -9,8 +9,8 @@ extension AgentPaneGitWriteReply {
     static func gitHubCheckout(repo: String, candidates: [String], key: String, userGesture: Bool, in model: AgentPaneModel) async -> [String: Any] {
         let message = AgentPaneModel.gitWriteFailedMessage
         // Only a new chat on this Mac: a Cloud or SSH chat's repository is that machine's to clone.
-        guard !model.remoteChat, model.gitWritesHere?() == true else { return AgentPaneModel.gitFailure(.noSessionFolder, message: message) }
-        guard model.sessionId == nil else { return AgentPaneModel.gitFailure(.sessionChanged, message: message) }
+        guard !model.remoteChat, model.gitWritesHere?() == true else { return await AgentPaneModel.gitFailure(.noSessionFolder, message: message) }
+        guard model.sessionId == nil else { return await AgentPaneModel.gitFailure(.sessionChanged, message: message) }
         guard let checkout = model.gitHub?.checkout else {
             return AgentPaneReply.failure(code: "github.unavailable", message: AgentPaneModel.gitHubUnavailableMessage)
         }
@@ -28,7 +28,7 @@ extension AgentPaneGitWriteReply {
             return AgentPaneReply.failure(code: "github.clone_no_folder", message: AgentPaneModel.gitHubCloneNoFolderMessage(repo))
         }
         guard pick == model.pickSequence, model.sessionId == nil else {
-            return AgentPaneModel.gitFailure(.sessionChanged, message: message)
+            return await AgentPaneModel.gitFailure(.sessionChanged, message: message)
         }
         var reply = await newWorktree(.worktree(cwd: found.path, name: nil, key: key), in: found.path, model: model, gestureSpent: true)
         if var value = reply["value"] as? [String: Any] {

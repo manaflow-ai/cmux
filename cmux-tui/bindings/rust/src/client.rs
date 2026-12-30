@@ -230,8 +230,9 @@ impl ClientConfig {
 
 impl Default for ClientConfig {
     fn default() -> Self {
-        Self::try_from_env_or_default_session("main")
-            .expect("the built-in main session name is valid")
+        Self::try_from_env_or_default_session("main").unwrap_or_else(|_| {
+            Self::from_socket_path(std::env::temp_dir().join("cmux-tui-main.sock"))
+        })
     }
 }
 
@@ -274,25 +275,25 @@ impl CmuxClient {
             config.timeout,
             config.max_frame_bytes,
         );
-        if let Err(CmuxError::ConnectionIo { kind, .. }) = &connection
-            && matches!(kind, std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused)
-            && is_hashed_socket(&config.socket_path)
-            && allow_legacy_fallback
-        {
-            let Some(legacy) = hashed_socket_legacy_path(&config.socket_path) else {
-                return match connection {
-                    Ok(_) => unreachable!("connection error was matched above"),
-                    Err(error) => Err(error),
-                };
-            };
-            if let Ok(candidate) = JsonLineConnection::connect(
-                &legacy,
-                config.timeout,
-                config.timeout,
-                config.max_frame_bytes,
-            ) {
+        if let Err(error) = connection {
+            if matches!(
+                &error,
+                CmuxError::ConnectionIo { kind, .. }
+                    if matches!(kind, std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused)
+            ) && is_hashed_socket(&config.socket_path)
+                && allow_legacy_fallback
+                && let Some(legacy) = hashed_socket_legacy_path(&config.socket_path)
+                && let Ok(candidate) = JsonLineConnection::connect(
+                    &legacy,
+                    config.timeout,
+                    config.timeout,
+                    config.max_frame_bytes,
+                )
+            {
                 config.socket_path = legacy;
                 connection = Ok(candidate);
+            } else {
+                return Err(error);
             }
         }
         let connection = connection?;
@@ -589,10 +590,7 @@ pub(crate) fn hashed_socket_legacy_path(path: &Path) -> Option<PathBuf> {
     }
     let canonical = fallback_root().join(format!("cmux-tui-{uid}"));
     let sibling = parent.parent()?.join(format!("cmux-tui-{uid}"));
-    let mut roots = vec![canonical];
-    if sibling != roots[0] {
-        roots.push(sibling);
-    }
+    let roots = if sibling == canonical { vec![canonical] } else { vec![canonical, sibling] };
     for dir in roots {
         let Ok(entries) = std::fs::read_dir(dir) else { continue };
         for entry in entries.flatten().take(256) {

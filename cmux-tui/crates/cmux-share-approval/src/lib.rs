@@ -151,10 +151,22 @@ impl ShareApproval {
     /// (`CmuxRemoteShareApproval.canonical`); `share_approval_vectors.json`
     /// holds both sides to it.
     pub fn canonical(&self) -> String {
-        format!(
+        use std::fmt::Write as _;
+        let cap = self
+            .v
+            .len()
+            .saturating_add(self.target.len())
+            .saturating_add(self.asker.len())
+            .saturating_add(self.confirmed_by.len())
+            .saturating_add(self.nonce.len())
+            .saturating_add(68);
+        let mut out = String::with_capacity(cap);
+        let _ = write!(
+            out,
             "{}\ntarget={}\nasker={}\nconfirmed_by={}\nconfirmed_at={}\nnonce={}",
             self.v, self.target, self.asker, self.confirmed_by, self.confirmed_at, self.nonce
-        )
+        );
+        out
     }
 
     /// The approval as it travels: the JSON object the target reads back.

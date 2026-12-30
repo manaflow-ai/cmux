@@ -39,12 +39,22 @@ impl CronExpr {
             "@yearly" | "@annually" => "0 0 1 1 *",
             other => other,
         };
-        let fields: Vec<&str> = expanded.split_whitespace().collect();
-        let &[minute, hour, day, month, weekday] = fields.as_slice() else {
-            return Err(format!(
-                "cron \"{text}\" needs 5 fields (minute hour day month weekday), not {}",
-                fields.len()
-            ));
+        let mut fields = expanded.split_whitespace();
+        let (minute, hour, day, month, weekday) = match (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        ) {
+            (Some(m), Some(h), Some(d), Some(mo), Some(w), None) => (m, h, d, mo, w),
+            (f1, f2, f3, f4, f5, f6) => {
+                let count = [f1, f2, f3, f4, f5, f6].into_iter().flatten().count() + fields.count();
+                return Err(format!(
+                    "cron \"{text}\" needs 5 fields (minute hour day month weekday), not {count}"
+                ));
+            }
         };
         let minutes = field(minute, 0, 59, &[], "minute")?;
         let hours = field(hour, 0, 23, &[], "hour")?;
@@ -190,10 +200,9 @@ fn value(text: &str, names: &[&str], base: u32) -> Result<u32, String> {
     if let Ok(v) = text.parse::<u32>() {
         return Ok(v);
     }
-    let lower = text.to_ascii_lowercase();
     names
         .iter()
-        .position(|n| *n == lower)
+        .position(|n| text.eq_ignore_ascii_case(n))
         .map(|i| i as u32 + base)
         .ok_or_else(|| format!("cron value \"{text}\" is not a number or a name"))
 }

@@ -15,6 +15,7 @@
 //! that has its WebContent process to itself. Without one the ratios are null and `empty` says why.
 //! A shared process is no baseline: it holds other pages' memory too.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::os::unix::net::UnixStream;
@@ -217,7 +218,7 @@ pub(super) fn report(
             _ => None,
         })
         .collect();
-    ratios.sort_by(f64::total_cmp);
+    ratios.sort_by_erased(f64::total_cmp);
     let (ratio_median, ratio_max) = match ratios.last() {
         Some(max) => (json!(round4(median(&ratios))), json!(round4(*max))),
         None => (Value::Null, Value::Null),

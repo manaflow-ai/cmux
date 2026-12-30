@@ -48,8 +48,12 @@ public nonisolated struct JSONCoders {
         }
 
         let prettySortedEncoder = Storage.makeEncoder([.sortedKeys, .prettyPrinted])
+        let prettySortedWithoutEscapingSlashesEncoder = Storage.makeEncoder([.sortedKeys, .prettyPrinted, .withoutEscapingSlashes])
+        let iso8601PrettySortedEncoder = Storage.makeEncoder([.sortedKeys, .prettyPrinted], dates: .iso8601)
         let secondsSince1970Encoder = Storage.makeEncoder(dates: .secondsSince1970)
+        let secondsSince1970SortedEncoder = Storage.makeEncoder([.sortedKeys], dates: .secondsSince1970)
         let millisecondsSince1970Encoder = Storage.makeEncoder(dates: .millisecondsSince1970)
+        let millisecondsSince1970SortedEncoder = Storage.makeEncoder([.sortedKeys], dates: .millisecondsSince1970)
         let sortedNonConformingFloatsEncoder = Storage.makeEncoder(
             [.sortedKeys], nonConformingFloats: .convertToString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan"))
         let defaultDecoder = JSONDecoder()
@@ -91,8 +95,12 @@ public nonisolated struct JSONCoders {
     public static func encodeISO8601<T: Encodable>(_ value: T) throws -> Data { try storage().iso8601Encoder.encode(value) }
     public static func encodeISO8601Sorted<T: Encodable>(_ value: T) throws -> Data { try storage().iso8601SortedEncoder.encode(value) }
     public static func encodePrettySorted<T: Encodable>(_ value: T) throws -> Data { try storage().prettySortedEncoder.encode(value) }
+    public static func encodePrettySortedWithoutEscapingSlashes<T: Encodable>(_ value: T) throws -> Data { try storage().prettySortedWithoutEscapingSlashesEncoder.encode(value) }
+    public static func encodeISO8601PrettySorted<T: Encodable>(_ value: T) throws -> Data { try storage().iso8601PrettySortedEncoder.encode(value) }
     public static func encodeSecondsSince1970<T: Encodable>(_ value: T) throws -> Data { try storage().secondsSince1970Encoder.encode(value) }
+    public static func encodeSecondsSince1970Sorted<T: Encodable>(_ value: T) throws -> Data { try storage().secondsSince1970SortedEncoder.encode(value) }
     public static func encodeMillisecondsSince1970<T: Encodable>(_ value: T) throws -> Data { try storage().millisecondsSince1970Encoder.encode(value) }
+    public static func encodeMillisecondsSince1970Sorted<T: Encodable>(_ value: T) throws -> Data { try storage().millisecondsSince1970SortedEncoder.encode(value) }
     public static func encodeSortedNonConformingFloats<T: Encodable>(_ value: T) throws -> Data { try storage().sortedNonConformingFloatsEncoder.encode(value) }
     public static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T { try storage().defaultDecoder.decode(type, from: data) }
     public static func decodeISO8601<T: Decodable>(_ type: T.Type, from data: Data) throws -> T { try storage().iso8601Decoder.decode(type, from: data) }
@@ -103,4 +111,93 @@ public nonisolated struct JSONCoders {
     /// Runs `body` with this thread's cached default `JSONDecoder`. Callers must not mutate the
     /// decoder or escape it across threads.
     public static func withDefaultDecoder<R>(_ body: (JSONDecoder) throws -> R) rethrows -> R { try body(storage().defaultDecoder) }
+
+    /// Appends `string` as an RFC 8259 quoted JSON string (UTF-8 bytes) to `bytes`.
+    /// When `escapeLineSeparators` is true, U+2028 and U+2029 are also escaped so the result is safe
+    /// to embed inside an evaluated JavaScript string literal.
+    public static func appendJSONString(_ string: String, to bytes: inout [UInt8], escapeLineSeparators: Bool = false) {
+        bytes.append(0x22)
+        let hex: StaticString = "0123456789abcdef"
+        var copy = string
+        copy.withUTF8 { utf8 in
+            for b in utf8 {
+                if b < 0x20 || b == 0x22 || b == 0x5C || (escapeLineSeparators && b == 0xE2) {
+                    var index = 0
+                    let count = utf8.count
+                    while index < count {
+                        let c = utf8[index]
+                        switch c {
+                        case 0x22: bytes.append(0x5C); bytes.append(0x22)
+                        case 0x5C: bytes.append(0x5C); bytes.append(0x5C)
+                        case 0x08: bytes.append(0x5C); bytes.append(0x62)
+                        case 0x09: bytes.append(0x5C); bytes.append(0x74)
+                        case 0x0A: bytes.append(0x5C); bytes.append(0x6E)
+                        case 0x0C: bytes.append(0x5C); bytes.append(0x66)
+                        case 0x0D: bytes.append(0x5C); bytes.append(0x72)
+                        case 0x00..<0x20:
+                            bytes.append(contentsOf: [0x5C, 0x75, 0x30, 0x30])
+                            hex.withUTF8Buffer { h in
+                                bytes.append(h[Int(c >> 4)])
+                                bytes.append(h[Int(c & 0x0F)])
+                            }
+                        case 0xE2 where escapeLineSeparators && index + 2 < count
+                            && utf8[index + 1] == 0x80 && (utf8[index + 2] == 0xA8 || utf8[index + 2] == 0xA9):
+                            bytes.append(contentsOf: [0x5C, 0x75, 0x32, 0x30, 0x32, utf8[index + 2] == 0xA8 ? 0x38 : 0x39])
+                            index += 2
+                        default:
+                            bytes.append(c)
+                        }
+                        index += 1
+                    }
+                    return
+                }
+            }
+            bytes.append(contentsOf: utf8)
+        }
+        bytes.append(0x22)
+    }
+
+    /// Returns `string` as an RFC 8259 quoted JSON string (optionally escaping U+2028/U+2029 for JS).
+    public static func jsonString(_ string: String, escapeLineSeparators: Bool = false) -> String {
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(string.utf8.count + 2)
+        appendJSONString(string, to: &bytes, escapeLineSeparators: escapeLineSeparators)
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    /// Encodes a `[String: String]` dictionary directly into a JSON object string (UTF-8).
+    public static func jsonObjectString(
+        _ entries: [String: String],
+        sortedKeys: Bool = false,
+        escapeLineSeparators: Bool = false
+    ) -> String {
+        var bytes: [UInt8] = [0x7B]
+        bytes.reserveCapacity(entries.count * 32 + 2)
+        var first = true
+        if sortedKeys {
+            for (key, value) in entries.sorted(by: { $0.key < $1.key }) {
+                if !first { bytes.append(0x2C) }
+                first = false
+                appendJSONString(key, to: &bytes, escapeLineSeparators: escapeLineSeparators)
+                bytes.append(0x3A)
+                appendJSONString(value, to: &bytes, escapeLineSeparators: escapeLineSeparators)
+            }
+        } else {
+            for (key, value) in entries {
+                if !first { bytes.append(0x2C) }
+                first = false
+                appendJSONString(key, to: &bytes, escapeLineSeparators: escapeLineSeparators)
+                bytes.append(0x3A)
+                appendJSONString(value, to: &bytes, escapeLineSeparators: escapeLineSeparators)
+            }
+        }
+        bytes.append(0x7D)
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    /// Decodes a UTF-8 JSON object off the caller's actor, preserving exact Foundation types (`sending`).
+    @concurrent
+    public static func decodeObjectOffMain(_ data: Data) async -> sending [String: Any]? {
+        (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
 }

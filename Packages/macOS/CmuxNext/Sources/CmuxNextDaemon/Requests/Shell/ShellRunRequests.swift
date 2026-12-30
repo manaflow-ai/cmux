@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Foundation
 
 // `shell-runs-v1` (cmux-tui `crates/cmux-tui-core/src/shell_runs.rs`, `server/shell_wire.rs`):
@@ -10,7 +11,7 @@ extension ShellRunRequest {
     /// A new run id in the daemon's form: `run_` and 32 lowercase hex digits (128 random bits).
     public static func newRunID() -> String {
         var generator = SystemRandomNumberGenerator()
-        return "run_" + (0..<16).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max, using: &generator)) }.joined()
+        return "run_" + HexEncoding.lowercase((0..<16).map { _ in UInt8.random(in: .min ... .max, using: &generator) })
     }
 
     public nonisolated struct Response: Decodable, Sendable, Equatable {

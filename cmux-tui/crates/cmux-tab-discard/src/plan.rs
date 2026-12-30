@@ -2,6 +2,7 @@
 
 use crate::setting::{Mode, Setting};
 use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
 
 /// The system's memory pressure (the app's `MemoryPressureLevel`).
@@ -237,6 +238,39 @@ struct Ranked<'a> {
     kept: bool,
 }
 
+impl Ranked<'_> {
+    fn cmp_rank(&self, other: &Self) -> Ordering {
+        self.kept
+            .cmp(&other.kept)
+            .then_with(|| other.idleness.total_cmp(&self.idleness))
+            .then_with(|| self.key.cmp(other.key))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DueTier {
+    FreshDue,
+    FreshAny,
+    OldDue,
+    OldAny,
+    None,
+}
+
+impl DueTier {
+    fn matches(self, page: &Ranked<'_>, minimum_hidden: f64, threshold: f64) -> bool {
+        if page.hidden_for < minimum_hidden {
+            return false;
+        }
+        match self {
+            DueTier::FreshDue => !page.kept && page.idleness >= threshold,
+            DueTier::FreshAny => !page.kept,
+            DueTier::OldDue => page.idleness >= threshold,
+            DueTier::OldAny => true,
+            DueTier::None => false,
+        }
+    }
+}
+
 /// The pages to discard now, least valuable first, and when to look again.
 ///
 /// A page is due once its idleness reaches the timeout (10 minutes at most under pressure).
@@ -263,7 +297,11 @@ pub fn plan(setting: &Setting, pressure: Pressure, candidates: &[Candidate]) -> 
         return plan;
     };
     let pace = Pace::at(pressure);
-    let mut ranked: Vec<Ranked<'_>> = Vec::new();
+    let mut ranked: Vec<Ranked<'_>> = Vec::with_capacity(candidates.len());
+    let mut has_fresh_due = false;
+    let mut has_fresh_any = false;
+    let mut has_old_due = false;
+    let mut has_old_any = false;
     for candidate in candidates {
         if let Some(reason) = exemption(candidate, setting) {
             plan.exemptions.insert(candidate.key.clone(), reason);
@@ -274,41 +312,78 @@ pub fn plan(setting: &Setting, pressure: Pressure, candidates: &[Candidate]) -> 
             plan.exemptions.insert(candidate.key.clone(), Exemption::Notifications);
             continue;
         }
-        ranked.push(Ranked {
+        let page = Ranked {
             key: &candidate.key,
             idleness: idleness(candidate, pressure, threshold),
             hidden_for: candidate.hidden_for,
             kept: pressure != Pressure::Normal && candidate.recently_kept,
-        });
+        };
+        if page.hidden_for >= pace.minimum_hidden {
+            has_old_any = true;
+            let past_threshold = page.idleness >= threshold;
+            if past_threshold {
+                has_old_due = true;
+            }
+            if !page.kept {
+                has_fresh_any = true;
+                if past_threshold {
+                    has_fresh_due = true;
+                }
+            }
+        }
+        ranked.push(page);
     }
-    ranked.sort_by(|a, b| {
-        a.kept
-            .cmp(&b.kept)
-            .then_with(|| b.idleness.total_cmp(&a.idleness))
-            .then_with(|| a.key.cmp(b.key))
-    });
-    // A page the person just left never goes, whatever its memory or the mode.
-    let old_enough: Vec<&Ranked<'_>> =
-        ranked.iter().filter(|page| page.hidden_for >= pace.minimum_hidden).collect();
-    // Pages the probe just kept come last: only when no other page can go.
-    let fresh: Vec<&Ranked<'_>> = old_enough.iter().copied().filter(|page| !page.kept).collect();
-    let mut due: Vec<&Ranked<'_>> =
-        fresh.iter().copied().filter(|page| page.idleness >= threshold).collect();
-    if due.is_empty() && pressure != Pressure::Normal {
-        due = fresh.clone();
+
+    // Pick the first non-empty tier in priority order (fresh past timeout, fresh under pressure,
+    // any past timeout, any old enough under pressure) in O(N) without sorting every candidate.
+    let active_tier = if has_fresh_due {
+        DueTier::FreshDue
+    } else if has_fresh_any && pressure != Pressure::Normal {
+        DueTier::FreshAny
+    } else if has_old_due {
+        DueTier::OldDue
+    } else if has_old_any && pressure != Pressure::Normal {
+        DueTier::OldAny
+    } else {
+        DueTier::None
+    };
+
+    let mut top: Vec<&Ranked<'_>> = Vec::with_capacity(pace.per_pass);
+    let mut due_count = 0usize;
+    if active_tier != DueTier::None {
+        for page in &ranked {
+            if !active_tier.matches(page, pace.minimum_hidden, threshold) {
+                continue;
+            }
+            due_count += 1;
+            if pace.per_pass == 0 {
+                continue;
+            }
+            let pos = top.iter().position(|cur| page.cmp_rank(cur) == Ordering::Less);
+            match pos {
+                Some(idx) => {
+                    if top.len() == pace.per_pass {
+                        top.pop();
+                    }
+                    top.insert(idx, page);
+                }
+                None if top.len() < pace.per_pass => top.push(page),
+                None => {}
+            }
+        }
     }
-    if due.is_empty() {
-        due = old_enough.iter().copied().filter(|page| page.idleness >= threshold).collect();
-    }
-    if due.is_empty() && pressure != Pressure::Normal {
-        due = old_enough.clone();
-    }
-    plan.due = due.iter().take(pace.per_pass).map(|page| page.key.to_owned()).collect();
-    if due.len() > plan.due.len() || (pressure != Pressure::Normal && !plan.due.is_empty()) {
+    plan.due = top.into_iter().map(|page| page.key.to_owned()).collect();
+    if due_count > plan.due.len() || (pressure != Pressure::Normal && !plan.due.is_empty()) {
         plan.next_check = Some(pace.interval);
     }
-    let due_keys: HashSet<&str> = due.iter().map(|page| page.key).collect();
-    for page in ranked.iter().filter(|page| !due_keys.contains(page.key)) {
+
+    // Lazily populate `due_keys` only when a non-due page could actually tighten `next_check`,
+    // preserving exact duplicate-key semantics while avoiding HashSet allocation in the common case.
+    let mut due_keys: Option<HashSet<&str>> = None;
+    for page in &ranked {
+        if active_tier.matches(page, pace.minimum_hidden, threshold) {
+            continue;
+        }
         let young = pace.minimum_hidden - page.hidden_for;
         let mut wait = (threshold - page.idleness).max(young);
         // Under pressure any page old enough is relief: look again once this one is.
@@ -316,7 +391,24 @@ pub fn plan(setting: &Setting, pressure: Pressure, candidates: &[Candidate]) -> 
             wait = wait.min(young.max(pace.interval));
         }
         let wait = wait.max(0.001);
-        plan.next_check = Some(plan.next_check.map_or(wait, |next| next.min(wait)));
+        if plan.next_check.is_some_and(|next| wait.partial_cmp(&next) != Some(Ordering::Less)) {
+            continue;
+        }
+        if due_count > 0 {
+            let keys = due_keys.get_or_insert_with(|| {
+                let mut set = HashSet::with_capacity(due_count);
+                for p in &ranked {
+                    if active_tier.matches(p, pace.minimum_hidden, threshold) {
+                        set.insert(p.key);
+                    }
+                }
+                set
+            });
+            if keys.contains(page.key) {
+                continue;
+            }
+        }
+        plan.next_check = Some(wait);
     }
     plan
 }

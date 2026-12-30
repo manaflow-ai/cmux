@@ -15,6 +15,7 @@
 //!   in every state from a creation-time cursor, and a line for each pull
 //!   request created since the source started.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
 use std::time::Duration;
@@ -296,7 +297,7 @@ impl PullRequestCursor {
                     && !(created == self.since && self.at_since.contains(url))
             })
             .collect();
-        fresh.sort_by(|a, b| field(a, "createdAt").cmp(&field(b, "createdAt")));
+        fresh.sort_by_erased(|a, b| field(a, "createdAt").cmp(&field(b, "createdAt")));
         for pr in &fresh {
             let (created, url) =
                 (field(pr, "createdAt").unwrap_or(""), field(pr, "url").unwrap_or(""));

@@ -24,7 +24,7 @@ public struct SessionJournalRead: Sendable {
     public func read(socketPath: String, kinds: [String], cursor: (generation: String, sequence: UInt64)?,
                             limit: Int = 20_000, deadline: Duration = .seconds(5)) async throws -> Result {
         let transport = try LineTransport(path: socketPath)
-        let streamID = "stream_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let streamID = DaemonUTF8Formatters.uuidCompactHex(UUID(), prefix: "stream_")
         let collector = Collector(limit: limit)
         let (ended, endContinuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         transport.setStreamHandler { id, line in
@@ -88,19 +88,29 @@ public struct SessionJournalRead: Sendable {
 
         /// Takes one stream line; true once the stream is over.
         func accept(_ line: Data) -> Bool {
+            if let fast = SessionJournalLineScanner.scan(line) {
+                return apply(type: fast.type, reason: fast.reason, generation: fast.generation,
+                             revision: fast.revision, item: { fast.item })
+            }
             guard let parsed = try? JSONCoders.decode(Line.self, from: line) else { return false }
-            return state.withLock { state in
+            return apply(type: parsed.type, reason: parsed.reason, generation: parsed.cursor?.generation,
+                         revision: parsed.cursor?.revision.flatMap(UInt64.init), item: { item(of: line) })
+        }
+
+        private func apply(type: String, reason: String?, generation: String?, revision: UInt64?,
+                           item: () -> Data?) -> Bool {
+            state.withLock { state in
                 guard !state.done else { return true }
-                if let generation = parsed.cursor?.generation { state.generation = generation }
-                switch parsed.type {
+                if let generation { state.generation = generation }
+                switch type {
                 case "stream_item":
-                    if let item = item(of: line) {
-                        state.records.append(item)
-                        if let revision = parsed.cursor?.revision.flatMap(UInt64.init) { state.lastSequence = revision }
+                    if let record = item() {
+                        state.records.append(record)
+                        if let revision { state.lastSequence = revision }
                     }
                     if state.records.count >= limit { state.done = true }
                 case "stream_end":
-                    state.complete = parsed.reason == "completed"
+                    state.complete = reason == "completed"
                     state.done = true
                 default:
                     break

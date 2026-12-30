@@ -36,14 +36,26 @@ pub fn browser_url(url: &str, path: &str) -> Option<String> {
     let (base, query) = before_fragment
         .split_once('?')
         .map_or((before_fragment, None), |(base, query)| (base, Some(query)));
-    let mut items: Vec<&str> = query
-        .into_iter()
-        .flat_map(|query| query.split('&'))
-        .filter(|item| !item.is_empty() && item.split('=').next() != Some("return_to"))
-        .collect();
-    let return_to = format!("return_to={}", encode(path));
-    items.push(&return_to);
-    let mut opened = format!("{base}?{}", items.join("&"));
+    let mut opened = String::with_capacity(url.len() + path.len() + 16);
+    opened.push_str(base);
+    opened.push('?');
+    let mut has_item = false;
+    if let Some(query) = query {
+        for item in query.split('&') {
+            if !item.is_empty() && item.split('=').next() != Some("return_to") {
+                if has_item {
+                    opened.push('&');
+                }
+                opened.push_str(item);
+                has_item = true;
+            }
+        }
+    }
+    if has_item {
+        opened.push('&');
+    }
+    opened.push_str("return_to=");
+    push_encoded(&mut opened, path);
     if let Some(fragment) = fragment {
         opened.push('#');
         opened.push_str(fragment);
@@ -51,17 +63,39 @@ pub fn browser_url(url: &str, path: &str) -> Option<String> {
     Some(opened)
 }
 
-/// `value` percent-encoded for a query value: unreserved characters and `/` `:` `@` stay.
-fn encode(value: &str) -> String {
-    let mut out = String::new();
+const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
+
+/// Appends `value` percent-encoded for a query value: unreserved characters and `/` `:` `@` stay.
+fn push_encoded(out: &mut String, value: &str) {
     for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~/:@!$'()*,;".contains(&byte) {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
+        if byte.is_ascii_alphanumeric()
+            || matches!(
+                byte,
+                b'-' | b'.'
+                    | b'_'
+                    | b'~'
+                    | b'/'
+                    | b':'
+                    | b'@'
+                    | b'!'
+                    | b'$'
+                    | b'\''
+                    | b'('
+                    | b')'
+                    | b'*'
+                    | b','
+                    | b';'
+            )
+        {
+            out.push(char::from(byte));
+        } else if let (Some(&hi), Some(&lo)) =
+            (HEX_UPPER.get(usize::from(byte >> 4)), HEX_UPPER.get(usize::from(byte & 0x0f)))
+        {
+            out.push('%');
+            out.push(char::from(hi));
+            out.push(char::from(lo));
         }
     }
-    out
 }
 
 #[cfg(test)]

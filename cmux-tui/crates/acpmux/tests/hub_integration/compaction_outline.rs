@@ -270,3 +270,108 @@ async fn a_50_mb_chat_reads_its_outline_a_digest_and_a_record_in_milliseconds() 
         let _ = std::fs::remove_dir_all(d);
     }
 }
+
+#[tokio::test]
+async fn history_read_supports_batch_seq_ranges_around_seqs_kinds_contains_and_unpacked_tail() {
+    let (_dirs, mut c, _other) = two_local().await;
+    let s = c.request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []})).await.unwrap();
+    let id = s["sessionId"].as_str().unwrap().to_owned();
+    say(&mut c, &id, "alpha needle: first question").await;
+    say(&mut c, &id, "tool-turn: 6000").await;
+    say(&mut c, &id, "compact-summary: the summary text").await;
+    // Wait until the pack exists through the compaction summary.
+    let _outline = outline_record(&mut c, &id, 1).await;
+    // Add an unpacked turn AFTER the compaction pack so we also verify tail scanning.
+    say(&mut c, &id, "omega needle: unpacked tail question").await;
+
+    // 1. Filter by kind + case-insensitive substring across both packed + unpacked tail in 1 call!
+    let filtered = c
+        .request(
+            READ,
+            json!({
+                "sessionId": id,
+                "kinds": ["turn_started"],
+                "contains": "NEEDLE",
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(filtered["mode"], "records");
+    let seqs: Vec<u64> =
+        filtered["seqs"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect();
+    assert_eq!(seqs.len(), 2, "{filtered}");
+    let text = filtered["text"].as_str().unwrap();
+    assert!(text.contains("alpha needle"), "{text}");
+    assert!(text.contains("omega needle"), "{text}");
+    assert_eq!(filtered["truncated"], false);
+    assert_eq!(filtered["nextFromSeq"], Value::Null);
+
+    // 2. aroundSeq + window fetches surrounding records in 1 call, capping giant payloads per record.
+    let center = seqs[0];
+    let around =
+        c.request(READ, json!({"sessionId": id, "aroundSeq": center, "window": 3})).await.unwrap();
+    assert_eq!(around["mode"], "records");
+    let around_seqs: Vec<u64> =
+        around["seqs"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect();
+    assert!(around_seqs.contains(&center), "{around_seqs:?}");
+    assert!(around_seqs.iter().all(|&sq| sq >= center.saturating_sub(3) && sq <= center + 3));
+
+    // 3. Explicit seqs list fetches exact seqs (including packed + unpacked).
+    let exact =
+        c.request(READ, json!({"sessionId": id, "seqs": [seqs[1], seqs[0]]})).await.unwrap();
+    assert_eq!(exact["mode"], "records");
+    let exact_seqs: Vec<u64> =
+        exact["seqs"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect();
+    assert_eq!(exact_seqs, seqs);
+
+    // 4. Pagination with limit sets truncated + nextFromSeq accurately.
+    let page1 = c.request(READ, json!({"sessionId": id, "fromSeq": 1, "limit": 2})).await.unwrap();
+    assert_eq!(page1["count"], 2);
+    assert_eq!(page1["truncated"], true);
+    let next_from = page1["nextFromSeq"].as_u64().unwrap();
+    let page2 =
+        c.request(READ, json!({"sessionId": id, "fromSeq": next_from, "limit": 2})).await.unwrap();
+    assert_eq!(page2["seqs"][0].as_u64().unwrap(), next_from);
+
+    // 5. Explicit `seqs` pagination preserves only remaining explicit seqs (never widens to a range).
+    let seq_p1 = c
+        .request(READ, json!({"sessionId": id, "seqs": [seqs[0], seqs[1]], "limit": 1}))
+        .await
+        .unwrap();
+    assert_eq!(seq_p1["seqs"], json!([seqs[0]]));
+    assert_eq!(seq_p1["nextFromSeq"], Value::Null);
+    assert_eq!(seq_p1["nextSeqs"], json!([seqs[1]]));
+    let mut seq_next_req = seq_p1["nextParams"].clone();
+    seq_next_req.as_object_mut().unwrap().insert("sessionId".into(), json!(id));
+    let seq_p2 = c.request(READ, seq_next_req).await.unwrap();
+    assert_eq!(seq_p2["seqs"], json!([seqs[1]]));
+    assert_eq!(seq_p2["truncated"], false);
+
+    // 6. Filtered pagination preserves `kinds`, `contains`, and `limit` in `nextParams`.
+    let filt_p1 = c
+        .request(
+            READ,
+            json!({"sessionId": id, "kinds": ["turn_started"], "contains": "NEEDLE", "limit": 1}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(filt_p1["seqs"], json!([seqs[0]]));
+    let mut filt_next_req = filt_p1["nextParams"].clone();
+    assert_eq!(filt_next_req["kinds"], json!(["turn_started"]));
+    assert_eq!(filt_next_req["contains"], json!("NEEDLE"));
+    assert_eq!(filt_next_req["limit"], json!(1));
+    filt_next_req.as_object_mut().unwrap().insert("sessionId".into(), json!(id));
+    let filt_p2 = c.request(READ, filt_next_req).await.unwrap();
+    assert_eq!(filt_p2["seqs"], json!([seqs[1]]));
+    assert_eq!(filt_p2["truncated"], false);
+
+    // 7. Giant single record in batch mode is capped cleanly at 4 KiB with a seq pointer.
+    let big_batch = c
+        .request(READ, json!({"sessionId": id, "fromSeq": 1, "contains": "rrrrrr"}))
+        .await
+        .unwrap();
+    assert!(
+        big_batch["text"].as_str().unwrap().contains("more bytes; call with seq="),
+        "{big_batch}"
+    );
+}

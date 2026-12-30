@@ -27,7 +27,8 @@
 //
 // The state is pure (injected clock); App.tsx feeds it the tray's running keys and ended candidates
 // (runningTray.ts `finishedTrayItems`, plus ended background commands).
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { trayItemKey, type TrayItem } from "./runningTray";
 
 /// How long a finished line stays in the hat, counting only seen, unheld time: three minutes (two
@@ -110,7 +111,7 @@ export function stepLinger(
   const looked = state.holding && !hold;
   state.holding = hold;
   const active = activeAt(state, now);
-  const liveKeys = new Set(live);
+  const liveKeys: ReadonlySet<string> = live.length > 0 ? new Set(live) : EMPTY_STRING_SET;
   for (const key of liveKeys) {
     // It runs (again): a later end starts a fresh grace.
     state.seenLive.add(key);
@@ -142,7 +143,13 @@ export function stepLinger(
     shown.push({ key, record });
   }
   // When one is due, every line due within `together` leaves with it.
-  const dueNow = shown.some(({ record }) => record.due <= active);
+  let dueNow = false;
+  for (let i = 0; i < shown.length; i += 1) {
+    if (shown[i]!.record.due <= active) {
+      dueNow = true;
+      break;
+    }
+  }
   const kept = new Map<string, number>();
   let next: number | undefined;
   for (const { key, record } of shown) {
@@ -159,7 +166,7 @@ export function stepLinger(
   for (const key of state.expired) if (!endedKeys.has(key)) state.expired.delete(key);
   for (const key of state.ends.keys()) if (!endedKeys.has(key)) state.ends.delete(key);
   for (const key of state.seenLive) if (!liveKeys.has(key) && !endedKeys.has(key)) state.seenLive.delete(key);
-  return { kept, ends: new Map(state.ends), next };
+  return { kept: kept.size > 0 ? kept : NO_KEPT, ends: state.ends.size > 0 ? new Map(state.ends) : NO_KEPT, next };
 }
 
 const sameKept = (a: ReadonlyMap<string, number>, b: ReadonlyMap<string, number>) => {
@@ -168,6 +175,7 @@ const sameKept = (a: ReadonlyMap<string, number>, b: ReadonlyMap<string, number>
   return true;
 };
 
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 const NO_KEPT: ReadonlyMap<string, number> = new Map();
 
 /// What the hat shows of what ended: `kept` (by key, at its end) and every recorded end (`ends`), for
@@ -192,6 +200,30 @@ export type LingerOptions = {
 /// The linger for one chat's hat: what stays, by key; a new map only when that changes. At most one
 /// timeout, for the next expiry; none while held, out of sight or empty; cleared on unmount, chat
 /// switch and input change. `offsetMs` (the snapshot's `clockOffsetMs`) lets it read the session's time.
+function createTrayLingerStepper() {
+  let own: { chat: string | undefined; linger: Linger; shown: Lingering } | undefined;
+  return (
+    chat: string | undefined,
+    live: readonly string[],
+    ended: readonly LingerCandidate[],
+    hold: boolean,
+    seen: boolean,
+    now: number,
+    grace: number,
+    cooldown: number,
+    together: number,
+    _tick: number,
+  ) => {
+    if (!own || own.chat !== chat) {
+      own = { chat, linger: createLinger(), shown: NO_LINGERING };
+    }
+    const result = stepLinger(own.linger, { live, ended, hold, seen, now, grace, cooldown, together });
+    if (!sameKept(result.kept, own.shown.kept) || !sameKept(result.ends, own.shown.ends))
+      own.shown = { kept: result.kept, ends: result.ends };
+    return { shown: own.shown, next: result.next };
+  };
+}
+
 export function useTrayLinger(
   chat: string | undefined,
   live: readonly string[],
@@ -207,24 +239,61 @@ export function useTrayLinger(
   }: LingerOptions = {},
 ): Lingering {
   const clock = useCallback(() => localClock() - offsetMs, [localClock, offsetMs]);
-  const state = useRef<{ chat: string | undefined; linger: Linger; shown: Lingering }>(undefined);
+  const [runStep] = useState(createTrayLingerStepper);
   const [tick, setTick] = useState(0);
-  const step = useMemo(() => {
-    let own = state.current;
-    if (!own || own.chat !== chat) {
-      own = { chat, linger: createLinger(), shown: NO_LINGERING };
-      state.current = own;
-    }
-    const result = stepLinger(own.linger, { live, ended, hold, seen, now: clock(), grace, cooldown, together });
-    if (!sameKept(result.kept, own.shown.kept) || !sameKept(result.ends, own.shown.ends))
-      own.shown = { kept: result.kept, ends: result.ends };
-    return { shown: own.shown, next: result.next };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `tick` re-runs the pass when the next expiry is due
-  }, [chat, live, ended, hold, seen, grace, cooldown, together, clock, tick]);
+  const step = useMemo(
+    () => runStep(chat, live, ended, hold, seen, clock(), grace, cooldown, together, tick),
+    [runStep, chat, live, ended, hold, seen, grace, cooldown, together, clock, tick],
+  );
   useEffect(() => {
-    if (step.next === undefined) return undefined;
-    const timer = setTimeout(() => setTick((current) => current + 1), Math.max(0, step.next - clock()));
-    return () => clearTimeout(timer);
+    const dueAt = step.next;
+    if (dueAt === undefined) return undefined;
+    const start = clock();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    let unsubscribe = () => {};
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const fire = () => {
+      if (done) return;
+      done = true;
+      clear();
+      unsubscribe();
+      setTick((current) => current + 1);
+    };
+    const arm = (at: number, initial: boolean) => {
+      if (done || timer !== undefined) return;
+      const left = dueAt - at;
+      if (!initial && left <= 0) {
+        fire();
+        return;
+      }
+      // timeout: expire lingering composer-hat tray row; hibernates while hidden.
+      timer = setTimeout(
+        () => {
+          timer = undefined;
+          fire();
+        },
+        Math.max(0, left),
+      );
+    };
+    if (!isPageHidden()) arm(start, true);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) clear();
+        else arm(clock(), false);
+      });
+    }
+    return () => {
+      done = true;
+      clear();
+      unsubscribe();
+    };
   }, [step, clock]);
   return step.shown;
 }
@@ -271,8 +340,16 @@ export function lingeringTrayItems(
             : item,
     );
   }
-  return groups
-    .filter((group) => group.at !== Number.NEGATIVE_INFINITY)
-    .sort((a, b) => b.at - a.at || a.index - b.index)
-    .flatMap((group) => group.items);
+  const keptGroups: { at: number; index: number; items: TrayItem[] }[] = [];
+  for (let i = 0; i < groups.length; i += 1) {
+    const group = groups[i]!;
+    if (group.at !== Number.NEGATIVE_INFINITY) keptGroups.push(group);
+  }
+  if (keptGroups.length > 1) keptGroups.sort((a, b) => b.at - a.at || a.index - b.index);
+  const out: TrayItem[] = [];
+  for (let i = 0; i < keptGroups.length; i += 1) {
+    const items = keptGroups[i]!.items;
+    for (let j = 0; j < items.length; j += 1) out.push(items[j]!);
+  }
+  return out;
 }

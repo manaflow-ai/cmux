@@ -303,6 +303,20 @@ fn the_reviewer_sees_the_request_and_the_real_place() {
     assert!(told.contains("OUTSIDE the working directory") && told.contains("/secret"), "{told}");
 }
 
+/// JSON that is no request at all is passed over: the chats go on.
+#[test]
+fn a_line_that_is_no_request_ends_nothing() {
+    let home = tempfile::tempdir().unwrap();
+    let ollama = fake(allow());
+    let mut agent = Agent::start(&ollama, home.path());
+    let (chat, _) = agent.new_chat();
+    for line in [json!([1]), json!("hello"), json!(7), json!(null)] {
+        agent.send(&line);
+    }
+    let (done, _) = agent.prompt(&chat, "hello", "allow");
+    assert_eq!(done, "end_turn");
+}
+
 /// A Stop right behind the prompt, before its turn began, is that prompt's.
 #[test]
 fn a_cancel_right_behind_the_prompt_counts() {

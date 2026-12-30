@@ -55,7 +55,7 @@ impl Callback {
                     let (stream, _) = accepted.map_err(|_| "network")?;
                     let path = self.path.clone();
                     connections.spawn(async move {
-                        tokio::time::timeout(REQUEST_TIMEOUT, callback_code(stream, &path))
+                        crate::timeout(REQUEST_TIMEOUT, callback_code(stream, &path))
                             .await
                             .ok()
                             .flatten()
@@ -136,7 +136,7 @@ pub async fn openrouter_login(show: impl FnOnce(&str)) -> Result<Zeroizing<Strin
     let origin = &oauth.endpoints.openrouter;
     let callback = Callback::start(origin).await?;
     show(callback.url.as_str());
-    tokio::time::timeout(LOGIN_TIMEOUT, callback.exchange(client, origin))
+    crate::timeout(LOGIN_TIMEOUT, callback.exchange(client, origin))
         .await
         .map_err(|_| "expired_token")?
 }
@@ -186,7 +186,7 @@ impl Service {
                 let status = tokio::select! {
                     biased;
                     _ = async { let _ = cancelled.wait_for(|yes| *yes).await; } => Status::Cancelled,
-                    outcome = tokio::time::timeout_at(started + timeout, callback.exchange(&client, &origin)) => {
+                    outcome = crate::timeout_at(started + timeout, callback.exchange(&client, &origin)) => {
                         match outcome {
                             Err(_) => Status::Failed("expired_token"),
                             Ok(Err(code)) => Status::Failed(code),

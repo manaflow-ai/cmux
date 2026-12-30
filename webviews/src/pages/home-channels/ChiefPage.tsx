@@ -15,6 +15,7 @@ import {
   type TextareaHTMLAttributes,
 } from "react";
 import type { Strings } from "../shared/i18n";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { Avatar } from "./Avatar";
 import { ChiefBackendPicker, type BackendCheck } from "./ChiefBackendPicker";
 import { describeError, engineChange, type ChiefEditorService } from "./chiefEditing";
@@ -113,9 +114,7 @@ export function ChiefPage({
   const startProfile = profileOf(chief);
   const startGrant = grantOf(chief);
   // Only the fields the person changed are sent.
-  const grantChange: HomeChiefGrantChange = {
-    ...(same(grant.tools, startGrant.tools) ? {} : { tools: grant.tools }),
-  };
+  const grantChange: HomeChiefGrantChange = same(grant.tools, startGrant.tools) ? {} : { tools: grant.tools };
   const engineChanged = engineChange(chief, engine);
   const profileChanged =
     profile.name !== startProfile.name ||
@@ -138,6 +137,14 @@ export function ChiefPage({
   const engineSeq = useRef(0);
   const pendingTools = useRef(0);
   const pendingEngine = useRef(0);
+  const mountedRef = useRef(true);
+  const submittingRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   useEffect(() => {
     if (!embedded || !chief || chief.rev === lastRev.current) return;
     lastRev.current = chief.rev;
@@ -226,7 +233,7 @@ export function ChiefPage({
     if (embedded && chief && grants) {
       if (!commit) return;
       const patch = engineChange(chief, next);
-      if (Object.keys(patch).length === 0) return;
+      if (!hasOwnKeys(patch)) return;
       const seq = ++engineSeq.current;
       pendingEngine.current += 1;
       setError(undefined);
@@ -256,13 +263,21 @@ export function ChiefPage({
       byo.querySelector<HTMLButtonElement>("[data-chief-byo-add]:not(:disabled)")?.click();
       return;
     }
-    if (!ready) return;
+    if (!ready || submittingRef.current) return;
+    submittingRef.current = true;
     setBusy(true);
     setError(undefined);
     let sent = image === null ? null : image && { mediaType: image.mediaType, data: image.data };
     if (placing) {
-      const drawn = await preparePicture(placing.file, crop, placing.size);
+      const drawn = await preparePicture(placing.file, crop, placing.size).catch(() => ({
+        error: "unreadable" as const,
+      }));
+      if (!mountedRef.current) {
+        submittingRef.current = false;
+        return;
+      }
       if ("error" in drawn) {
+        submittingRef.current = false;
         setBusy(false);
         return refuse(drawn.error);
       }
@@ -272,20 +287,26 @@ export function ChiefPage({
       ? { profile, picture: sent }
       : {
           profile,
-          ...(grants && Object.keys(grantChange).length > 0 ? { grant: grantChange } : {}),
-          ...(grants && Object.keys(engineChanged).length > 0 ? { engine: engineChanged } : {}),
+          ...(grants && hasOwnKeys(grantChange) ? { grant: grantChange } : {}),
+          ...(grants && hasOwnKeys(engineChanged) ? { engine: engineChanged } : {}),
           picture: sent,
         };
     const done = chief ? service.update(chief, save) : service.create(save);
     void done
-      .then((ok) => {
-        if (ok && embedded) {
-          setProfile((p) => ({ ...p, name: p.name.trim(), role: p.role.trim() }));
-          setImage(undefined);
-          setPlacing(undefined);
-        }
-      })
-      .finally(() => setBusy(false));
+      .then(
+        (ok) => {
+          if (ok && embedded && mountedRef.current) {
+            setProfile((p) => ({ ...p, name: p.name.trim(), role: p.role.trim() }));
+            setImage(undefined);
+            setPlacing(undefined);
+          }
+        },
+        () => {},
+      )
+      .finally(() => {
+        submittingRef.current = false;
+        if (mountedRef.current) setBusy(false);
+      });
   };
   const shownPicture = image === null ? undefined : (image?.url ?? picture);
   const lead =
@@ -573,9 +594,25 @@ function ResizableTextarea({ disabled, ...props }: TextareaHTMLAttributes<HTMLTe
     lastHeight: string;
   } | null>(null);
   const [resizing, setResizing] = useState(false);
+  const stopDragVisibility = useRef<(() => void) | null>(null);
+  const stopDragWatch = () => {
+    stopDragVisibility.current?.();
+    stopDragVisibility.current = null;
+  };
+  const cancelResize = () => {
+    stopDragWatch();
+    const drag = dragRef.current;
+    if (!drag) return;
+    if (drag.frame) cancelAnimationFrame(drag.frame);
+    dragRef.current = null;
+    document.documentElement.style.cursor = "";
+    setResizing(false);
+  };
 
   useEffect(
     () => () => {
+      stopDragVisibility.current?.();
+      stopDragVisibility.current = null;
       const drag = dragRef.current;
       if (drag) {
         if (drag.frame) cancelAnimationFrame(drag.frame);
@@ -587,7 +624,7 @@ function ResizableTextarea({ disabled, ...props }: TextareaHTMLAttributes<HTMLTe
   );
 
   const onPointerDown = (event: ReactPointerEvent<HTMLSpanElement>) => {
-    if (disabled || event.button !== 0) return;
+    if (disabled || event.button !== 0 || isPageHidden(event.currentTarget.ownerDocument)) return;
     const el = textareaRef.current;
     if (!el) return;
     event.preventDefault();
@@ -602,6 +639,10 @@ function ResizableTextarea({ disabled, ...props }: TextareaHTMLAttributes<HTMLTe
       pendingHeight: null,
       lastHeight: el.style.height,
     };
+    stopDragWatch();
+    stopDragVisibility.current = onPageVisibilityChange((hidden) => {
+      if (hidden) cancelResize();
+    }, event.currentTarget.ownerDocument);
     event.currentTarget.setPointerCapture(event.pointerId);
     document.documentElement.style.cursor = "ns-resize";
     setResizing(true);
@@ -611,6 +652,10 @@ function ResizableTextarea({ disabled, ...props }: TextareaHTMLAttributes<HTMLTe
     const drag = dragRef.current;
     const el = textareaRef.current;
     if (!drag || !el || drag.pointerId !== event.pointerId) return;
+    if (isPageHidden(event.currentTarget.ownerDocument)) {
+      cancelResize();
+      return;
+    }
     const next = Math.round(Math.min(600, Math.max(drag.minHeight, drag.startHeight + (event.clientY - drag.startY))));
     drag.pendingHeight = next;
     if (drag.frame) return;
@@ -629,6 +674,7 @@ function ResizableTextarea({ disabled, ...props }: TextareaHTMLAttributes<HTMLTe
   const endResize = (event: ReactPointerEvent<HTMLSpanElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    stopDragWatch();
     if (drag.frame) cancelAnimationFrame(drag.frame);
     const el = textareaRef.current;
     if (el && drag.pendingHeight !== null) {
@@ -674,4 +720,11 @@ function ResizableTextarea({ disabled, ...props }: TextareaHTMLAttributes<HTMLTe
       )}
     </div>
   );
+}
+
+function hasOwnKeys(obj: object): boolean {
+  for (const key in obj) {
+    if (Object.hasOwn(obj, key)) return true;
+  }
+  return false;
 }

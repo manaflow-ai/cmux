@@ -32,6 +32,8 @@ const LOCAL_PREFIX_RE = /^(?:file:\/\/|~\/|\.{0,2}\/)/i;
 const LINE_SUFFIX_RE = /:\d+(?::\d+)?$/;
 const LABEL_CLEAN_RE = /\*\*|__|:/g;
 const INLINE_MEDIA_HINT = /\.(?:png|jpe?g|gif|webp|svg|mp4|m4v|mov|webm)(?![A-Za-z0-9])/i;
+const FAST_HTTPS_PATH_RE =
+  /^https:\/\/(?:(?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*)(?:(\/[A-Za-z0-9\-._~!$&'()*+,;=:@/]*))?(?:[?#][A-Za-z0-9\-._~!$&'()*+,;=:@/?#%]*)?$/i;
 
 /// Whether `path` (no line suffix) is a local file the reply draws inline: a raster image or an SVG
 /// (the host rebuilds an SVG without script before the page sees it), or a video.
@@ -97,7 +99,9 @@ export function imageOnlyItems(text: string): ThumbItem[] | undefined {
         const target = match[4];
         const src = target !== undefined ? (match[2] ? target : bareImageSource(target)) : bareImageSource(match[5]!);
         if (!src) return undefined;
-        items.push({ src, alt: match[3] || label || "", ...(label ? { label } : {}) });
+        const item: ThumbItem = { src, alt: match[3] || label || "" };
+        if (label) item.label = label;
+        items.push(item);
         at = IMAGE_TOKEN.lastIndex;
       }
     }
@@ -168,8 +172,13 @@ export function videoPair(items: ThumbItem[]): [ThumbItem, ThumbItem] | undefine
 }
 
 function webPath(src: string): string {
+  if (!HTTPS_PREFIX_RE.test(src)) return src;
+  if (!src.includes("/.")) {
+    const fast = FAST_HTTPS_PATH_RE.exec(src);
+    if (fast) return fast[1] ?? "/";
+  }
   try {
-    return /^https:\/\//i.test(src) ? new URL(src).pathname : src;
+    return new URL(src).pathname;
   } catch {
     return src;
   }

@@ -1,6 +1,6 @@
 public import CmuxNextAgentPane
 public import CmuxNextControl
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 
 /// `agent.chat.memory` on the app control socket (`cmux app chat memory`, every build): the process ids the

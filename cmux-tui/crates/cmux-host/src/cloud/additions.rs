@@ -17,7 +17,7 @@
 //!
 //! The listing and the send run on their own thread (`additions_thread.rs`), never the poll loop.
 
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 
 use serde_json::{Value, json};
 use sha2::Digest as _;
@@ -94,29 +94,64 @@ impl Gate {
 /// [`MAX_NAME_LEN`] of `[A-Za-z0-9@._+/-]` with no `..`.
 pub fn valid_line(line: &str) -> bool {
     let Some((kind, name)) = line.split_once(' ') else { return false };
-    KINDS.contains(&kind)
-        && (1..=MAX_NAME_LEN).contains(&name.len())
-        && !name.contains("..")
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"@._+/-".contains(&b))
+    if !KINDS.contains(&kind) || !(1..=MAX_NAME_LEN).contains(&name.len()) {
+        return false;
+    }
+    let mut prev_dot = false;
+    for b in name.bytes() {
+        let ok = b.is_ascii_alphanumeric() || matches!(b, b'@' | b'.' | b'_' | b'+' | b'/' | b'-');
+        if !ok || (b == b'.' && prev_dot) {
+            return false;
+        }
+        prev_dot = b == b'.';
+    }
+    true
 }
 
 /// The additions: every line of `now` not in `baseline` (`comm -13 baseline -`), each one the
 /// route takes, sorted and unique, at most [`MAX_NAMES`].
 pub fn additions(now: impl IntoIterator<Item = String>, baseline: &str) -> Vec<String> {
-    let image: BTreeSet<&str> = baseline.lines().map(str::trim_end).collect();
-    let set: BTreeSet<String> =
+    let image: HashSet<&str> = baseline.lines().map(str::trim_end).collect();
+    let mut out: Vec<String> =
         now.into_iter().filter(|l| !image.contains(l.as_str()) && valid_line(l)).collect();
-    set.into_iter().take(MAX_NAMES).collect()
+    out.sort_unstable();
+    out.dedup();
+    out.truncate(MAX_NAMES);
+    out
 }
 
 /// The sha256 (lowercase hex) of a sorted list, one name per line.
 pub fn list_hash(names: &[String]) -> String {
     let mut digest = sha2::Sha256::new();
+    let mut buf = [0u8; 512];
+    let mut len = 0usize;
     for name in names {
-        digest.update(name.as_bytes());
-        digest.update(b"\n");
+        let bytes = name.as_bytes();
+        let need = bytes.len() + 1;
+        if len + need > buf.len() {
+            if let Some(filled) = buf.get(..len) {
+                digest.update(filled);
+            }
+            len = 0;
+            if need >= buf.len() {
+                digest.update(bytes);
+                digest.update(b"\n");
+                continue;
+            }
+        }
+        if let Some(dst) = buf.get_mut(len..len + bytes.len()) {
+            dst.copy_from_slice(bytes);
+        }
+        if let Some(nl) = buf.get_mut(len + bytes.len()) {
+            *nl = b'\n';
+        }
+        len += need;
     }
-    digest.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    if let Some(filled) = buf.get(..len) {
+        digest.update(filled);
+    }
+    let out: [u8; 32] = digest.finalize().into();
+    crate::hex_lower(&out)
 }
 
 /// The route's body: the batch is the list's own hash (its first 24 hex), so a resent list is

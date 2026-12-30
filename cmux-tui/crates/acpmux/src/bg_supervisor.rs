@@ -637,7 +637,7 @@ async fn serve_start(stream: tokio::net::UnixStream, mut wakes: Wakes, n: u64) {
     let (read, mut write) = stream.into_split();
     let mut read = tokio::io::BufReader::new(read);
     let mut line = String::new();
-    let spec = match tokio::time::timeout(SPEC_WAIT, read.read_line(&mut line)).await {
+    let spec = match crate::timeout(SPEC_WAIT, read.read_line(&mut line)).await {
         Ok(Ok(_)) => serde_json::from_str::<Spec>(&line),
         _ => return,
     };
@@ -656,7 +656,7 @@ async fn serve_start(stream: tokio::net::UnixStream, mut wakes: Wakes, n: u64) {
     let mut answered = write.write_all(format!("{answer}\n").as_bytes()).await.is_ok();
     if started.gate.is_some() {
         line.clear();
-        let go = tokio::time::timeout(SPEC_WAIT, read.read_line(&mut line)).await;
+        let go = crate::timeout(SPEC_WAIT, read.read_line(&mut line)).await;
         if answered && matches!(go, Ok(Ok(_))) && line.trim() == "go" {
             started.open_gate();
         } else {
@@ -730,7 +730,7 @@ async fn launch(runner: &crate::self_command::SelfCommand, socket: &Path) -> any
     let stdout = child.stdout.take().context("supervisor stdout")?;
     let mut ready = String::new();
     // A local child's first line; past it the start fails loudly and can be run again.
-    let read = tokio::time::timeout(
+    let read = crate::timeout(
         // timeout: bounded local handshake, above.
         Duration::from_secs(5),
         tokio::io::BufReader::new(stdout).read_line(&mut ready),
@@ -797,7 +797,7 @@ pub async fn start_on_supervisor(
         let (read, mut write) = stream.into_split();
         let mut read = tokio::io::BufReader::new(read);
         let mut answer = String::new();
-        let exchange = tokio::time::timeout(wait, async {
+        let exchange = crate::timeout(wait, async {
             write.write_all(format!("{line}\n").as_bytes()).await?;
             read.read_line(&mut answer).await?;
             anyhow::Ok(())

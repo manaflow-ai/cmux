@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
+import CmuxScreenKit
 import Observation
 
 /// Look B's status strip: one fixed 28 pt row at window-chrome level above the picture. Left, the machine (icon and
@@ -40,8 +41,20 @@ final class MacScreenStatusStripBar: MacScreenThemedView {
     private(set) var keyButton: MacScreenButton?
     private var shownState: MacScreenStripState?
     private var announced: String?
+    private struct TitleKey: Equatable {
+        let title: String, name: String, bodyFont: NSFont, emphasizedFont: NSFont
+        let r1: CGFloat, g1: CGFloat, b1: CGFloat, a1: CGFloat
+        let r2: CGFloat, g2: CGFloat, b2: CGFloat, a2: CGFloat
+    }
+    private static let viewOnlySymbol = NSImage(systemSymbolName: "eye", accessibilityDescription: nil)
+    private static let controlSymbol = NSImage(systemSymbolName: "cursorarrow", accessibilityDescription: nil)
+    private static let enterFullScreenSymbol = NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: nil)
+    private static let exitFullScreenSymbol = NSImage(systemSymbolName: "arrow.down.right.and.arrow.up.left", accessibilityDescription: nil)
     private var isFullScreen: Bool?
     private var viewOnlyShown: Bool?
+    private var shownDisplay: (index: Int, language: String?)?
+    private var shownQuality: (quality: ScreenQuality, language: String?)?
+    private var renderedTitleKey: TitleKey?
 
     init(model: MacScreenPaneModel, actions: MacScreenChromeActions, menus: MacScreenToolbarView) {
         self.model = model
@@ -134,11 +147,19 @@ final class MacScreenStatusStripBar: MacScreenThemedView {
             if chipText.stringValue != text { chipText.stringValue = text }
             // The stats redraw every second: tooltips are set only when they change.
             if chip.themedToolTip != line { chip.themedToolTip = line }
-            let title = MacScreenToolbarView.qualityTitle(session.preferences.quality)
-            quality.retitle(title)
-            for button in [quality, qualityIcon] where button.themedToolTip != title { button.themedToolTip = title }
+            let lang = DesignSettings.shared.appLanguage
+            if shownQuality?.quality != session.preferences.quality || shownQuality?.language != lang {
+                shownQuality = (session.preferences.quality, lang)
+                let title = MacScreenToolbarView.qualityTitle(session.preferences.quality)
+                quality.retitle(title)
+                for button in [quality, qualityIcon] where button.themedToolTip != title { button.themedToolTip = title }
+            }
         }
-        display.retitle(String(format: L.t("macScreen.toolbar.displayShort", "Display %d"), model.currentDisplay + 1))
+        let lang = DesignSettings.shared.appLanguage
+        if shownDisplay?.index != model.currentDisplay || shownDisplay?.language != lang {
+            shownDisplay = (model.currentDisplay, lang)
+            display.retitle(String(format: L.t("macScreen.toolbar.displayShort", "Display %d"), model.currentDisplay + 1))
+        }
         _ = model.displays.count
         _ = model.capturesKeyboard
         let viewOnly = model.viewOnly
@@ -148,8 +169,9 @@ final class MacScreenStatusStripBar: MacScreenThemedView {
             access.retitle(title)
             accessIcon.setAccessibilityLabel(title)
             accessIcon.themedToolTip = title
+            let symbol = viewOnly ? Self.viewOnlySymbol : Self.controlSymbol
             for button in [access, accessIcon] {
-                button.image = NSImage(systemSymbolName: viewOnly ? "eye" : "cursorarrow", accessibilityDescription: nil)
+                if button.image !== symbol { button.image = symbol }
                 button.ink = viewOnly ? \.attention : \.secondary
             }
         }
@@ -199,15 +221,32 @@ final class MacScreenStatusStripBar: MacScreenThemedView {
     /// The state beside the name: its title in the state's ink, the machine's name emphasized inside it when it names it.
     private func renderTitle() {
         guard let state = shownState else {
-            stateLabel.attributedStringValue = NSAttributedString()
+            renderedTitleKey = nil
+            if stateLabel.attributedStringValue.length > 0 { stateLabel.attributedStringValue = NSAttributedString() }
             return
         }
-        let text = NSMutableAttributedString(string: state.title, attributes: [.font: MacScreenType.body, .foregroundColor: colors[keyPath: state.ink]])
+        let bodyFont = MacScreenType.body, emphasizedFont = MacScreenType.emphasized
+        let baseColor = colors[keyPath: state.ink], primaryColor = colors.primary
+        var c1: NSColor?, c2: NSColor?
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            c1 = baseColor.usingColorSpace(.extendedSRGB)
+            c2 = primaryColor.usingColorSpace(.extendedSRGB)
+        }
+        let key = c1.flatMap { a in
+            c2.map { b in
+                TitleKey(title: state.title, name: model.name, bodyFont: bodyFont, emphasizedFont: emphasizedFont,
+                         r1: a.redComponent, g1: a.greenComponent, b1: a.blueComponent, a1: a.alphaComponent,
+                         r2: b.redComponent, g2: b.greenComponent, b2: b.blueComponent, a2: b.alphaComponent)
+            }
+        }
+        if let key, renderedTitleKey == key, stateLabel.attributedStringValue.length == state.title.utf16.count { return }
+        let text = NSMutableAttributedString(string: state.title, attributes: [.font: bodyFont, .foregroundColor: baseColor])
         let range = (state.title as NSString).range(of: model.name)
         if !model.name.isEmpty, range.location != NSNotFound {
-            text.addAttributes([.font: MacScreenType.emphasized, .foregroundColor: colors.primary], range: range)
+            text.addAttributes([.font: emphasizedFont, .foregroundColor: primaryColor], range: range)
         }
         stateLabel.attributedStringValue = text
+        renderedTitleKey = key
     }
 
     /// A transient state's words wait ~300 ms before they show (arch: no extra state for a blink), on the layer's clock.
@@ -238,8 +277,8 @@ final class MacScreenStatusStripBar: MacScreenThemedView {
         let title = expanded ? L.t("macScreen.toolbar.exitFullScreen", "Exit Full Screen") : L.t("macScreen.toolbar.fullScreen", "Full Screen")
         fullScreen.setAccessibilityLabel(title)
         fullScreen.themedToolTip = title
-        fullScreen.image = NSImage(systemSymbolName: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                                   accessibilityDescription: title)
+        let symbol = expanded ? Self.exitFullScreenSymbol : Self.enterFullScreenSymbol
+        if fullScreen.image !== symbol { fullScreen.image = symbol }
     }
 
     private func moreMenu() -> NSMenu {

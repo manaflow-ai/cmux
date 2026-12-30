@@ -19,7 +19,20 @@ public final class ScreenshotsView: NSView {
     private let count = NSTextField(labelWithString: "")
     private let saver: ScreenshotDropSaver
     private let commands: ScreenshotsCommands
+    private struct SourceMenuItemKey: Equatable {
+        let id: String
+        let label: String
+        let path: String
+        let count: Int
+        let unreadable: Bool
+    }
+    private struct SourceMenuKey: Equatable {
+        let totalCount: Int
+        let selectedID: String?
+        let items: [SourceMenuItemKey]
+    }
     private var shownSources: [ScreenshotSource] = []
+    private var cachedSourceMenuKey: SourceMenuKey?
     private static let headerHeight: CGFloat = 36
     /// Show Screenshots: up until the person clicks it (once: a later launch's page lists when on screen,
     /// ``startsWhenShown``), so a page an agent showed or a tab restored at launch reads no folder (macOS guards
@@ -92,23 +105,29 @@ public final class ScreenshotsView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    private func place(_ view: NSView, _ rect: NSRect) { if view.frame != rect { view.frame = rect } }
+
     public override func layout() {
         super.layout()
         let pad: CGFloat = 10
         let top = bounds.height - Self.headerHeight
         let controlHeight: CGFloat = 22
         let y = top + (Self.headerHeight - controlHeight) / 2
-        let menuWidth = min(max(sourceMenu.intrinsicContentSize.width, 140), 260)
-        sourceMenu.frame = CGRect(x: pad, y: y, width: menuWidth, height: controlHeight)
-        let countWidth: CGFloat = 64
-        count.frame = CGRect(x: bounds.width - pad - countWidth, y: y + 3, width: countWidth, height: controlHeight - 4)
-        let searchX = sourceMenu.frame.maxX + 8
-        search.frame = CGRect(x: searchX, y: y, width: max(80, count.frame.minX - 8 - searchX), height: controlHeight)
-        grid.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, top))
-        let promptWidth = min(max(0, bounds.width - 2 * pad), 360)
-        let promptSize = prompt.fittingSize
-        prompt.frame = CGRect(x: (bounds.width - promptWidth) / 2, y: (bounds.height - promptSize.height) / 2,
-                              width: promptWidth, height: promptSize.height)
+        if !sourceMenu.isHidden {
+            let menuWidth = min(max(sourceMenu.intrinsicContentSize.width, 140), 260)
+            place(sourceMenu, CGRect(x: pad, y: y, width: menuWidth, height: controlHeight))
+            let countWidth: CGFloat = 64
+            place(count, CGRect(x: bounds.width - pad - countWidth, y: y + 3, width: countWidth, height: controlHeight - 4))
+            let searchX = sourceMenu.frame.maxX + 8
+            place(search, CGRect(x: searchX, y: y, width: max(80, count.frame.minX - 8 - searchX), height: controlHeight))
+            place(grid, CGRect(x: 0, y: 0, width: bounds.width, height: max(0, top)))
+        }
+        if !prompt.isHidden {
+            let promptWidth = min(max(0, bounds.width - 2 * pad), 360)
+            let promptSize = prompt.fittingSize
+            place(prompt, CGRect(x: (bounds.width - promptWidth) / 2, y: (bounds.height - promptSize.height) / 2,
+                                 width: promptWidth, height: promptSize.height))
+        }
     }
 
     /// Runs when the page starts listing, from the person's click or a remembered one (the app remembers the tab
@@ -230,20 +249,40 @@ public final class ScreenshotsView: NSView {
     private func refresh() {
         reconcileAccess()
         let gated = !model.isListing
-        prompt.isHidden = !gated
-        for view in [sourceMenu, search, count, grid] as [NSView] { view.isHidden = gated }
+        let visibilityChanged = prompt.isHidden != !gated
+        if prompt.isHidden != !gated { prompt.isHidden = !gated }
+        if sourceMenu.isHidden != gated { sourceMenu.isHidden = gated }
+        if search.isHidden != gated { search.isHidden = gated }
+        if count.isHidden != gated { count.isHidden = gated }
+        if grid.isHidden != gated { grid.isHidden = gated }
+        if visibilityChanged { needsLayout = true }
         let items = model.visibleItems
         grid.show(items)
-        grid.emptyText = model.listing.count == 0 ? ScreenshotsStrings.empty : ScreenshotsStrings.noMatches
-        count.stringValue = items.count.formatted()
+        let empty = model.listing.count == 0 ? ScreenshotsStrings.empty : ScreenshotsStrings.noMatches
+        if grid.emptyText != empty { grid.emptyText = empty }
+        let formattedCount = items.count.formatted()
+        if count.stringValue != formattedCount { count.stringValue = formattedCount }
         rebuildSourceMenu()
     }
 
     private func rebuildSourceMenu() {
         let counts = model.listing.countsBySource
-        shownSources = model.sources
+        let sources = model.sources
+        let total = model.listing.count
+        let selected = model.selectedSourceID
+        let key = SourceMenuKey(
+            totalCount: total,
+            selectedID: selected,
+            items: sources.map { source in
+                SourceMenuItemKey(id: source.id, label: source.label, path: source.folder.path,
+                                  count: counts[source.id] ?? 0, unreadable: model.unreadableSourceIDs.contains(source.id))
+            }
+        )
+        guard cachedSourceMenuKey != key else { return }
+        cachedSourceMenuKey = key
+        shownSources = sources
         let menu = NSMenu()
-        let all = NSMenuItem(title: "\(ScreenshotsStrings.allSources) (\(model.listing.count.formatted()))", action: nil, keyEquivalent: "")
+        let all = NSMenuItem(title: "\(ScreenshotsStrings.allSources) (\(total.formatted()))", action: nil, keyEquivalent: "")
         menu.addItem(all)
         menu.addItem(.separator())
         for source in shownSources {
@@ -255,7 +294,7 @@ public final class ScreenshotsView: NSView {
             menu.addItem(item)
         }
         sourceMenu.menu = menu
-        if let selected = model.selectedSourceID, let index = menu.items.firstIndex(where: { ($0.representedObject as? String) == selected }) {
+        if let selected, let index = menu.items.firstIndex(where: { ($0.representedObject as? String) == selected }) {
             sourceMenu.selectItem(at: index)
         } else {
             sourceMenu.selectItem(at: 0)

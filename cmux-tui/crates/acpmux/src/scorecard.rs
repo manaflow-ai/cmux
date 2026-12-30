@@ -49,6 +49,7 @@
 
 use crate::store::{EventRecord, SessionMeta, Store, TurnUsage};
 use anyhow::Result;
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -746,7 +747,7 @@ pub fn summarize_with(
         }
         by_feature.insert(f, FeatureSplit { on: on.metrics(), off: off.metrics() });
     }
-    rows.sort_by_key(|r| std::cmp::Reverse(r.metrics.total_tokens));
+    rows.sort_by_key_erased(|r| std::cmp::Reverse(r.metrics.total_tokens));
     Ok(Scorecard {
         since: options.since,
         until: options.until,

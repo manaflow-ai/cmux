@@ -95,8 +95,7 @@ final class AgentPaneBridge: NSObject, WKScriptMessageHandlerWithReply {
             AgentPaneTailCache.keepHandOver(of: method, params: body["params"] as? [String: Any], pageGeneration: tailGeneration)
         }
         let request = AgentPaneRequest(body: message.body)
-        if case .uiPointerReport(let text) = request, let value = try? JSONSerialization.jsonObject(with: Data(text.utf8)),
-           let json = JSONValue(foundation: value), let view {
+        if case .uiPointerReport(let text) = request, let json = try? JSONValue.parse(Data(text.utf8)), let view {
             view.uiPointerReport?(json)
             return replyHandler(["ok": true], nil)
         }

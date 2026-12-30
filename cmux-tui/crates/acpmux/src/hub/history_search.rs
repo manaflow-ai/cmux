@@ -252,7 +252,7 @@ impl Hub {
             .map(|peer| {
                 let params = forward.clone();
                 async move {
-                    let reply = tokio::time::timeout(
+                    let reply = crate::timeout(
                         peer_timeout,
                         peer.request(method::MUX_SESSION_SEARCH, params),
                     )

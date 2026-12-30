@@ -4,6 +4,7 @@
 //! concurrent usage trackers never stall behind one slow home scan, prunes expired roots on every
 //! refresh and on idle eviction sweeps (`prune_transcript_index`), and caps cached roots.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
@@ -108,7 +109,7 @@ impl TranscriptIndex {
                         days.extend(list(&m.path()).into_iter().map(|d| d.path()));
                     }
                 }
-                days.sort_by(|a, b| b.cmp(a));
+                days.sort_by_erased(|a, b| b.cmp(a));
                 for day in days {
                     for entry in list(&day) {
                         let Ok(name) = entry.file_name().into_string() else { continue };

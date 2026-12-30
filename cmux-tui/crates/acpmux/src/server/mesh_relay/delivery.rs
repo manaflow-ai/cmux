@@ -34,7 +34,7 @@ pub(super) async fn run(
         }
     };
     // timeout: a hung delivery frees its slot at its bound.
-    if tokio::time::timeout(bound, delivery).await.is_err() {
+    if crate::timeout(bound, delivery).await.is_err() {
         tracing::warn!(
             "mesh relay: delivery of {} ran past {bound:?}; its slot is freed",
             message.message_id

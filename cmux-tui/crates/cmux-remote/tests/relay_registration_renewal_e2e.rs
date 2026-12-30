@@ -19,7 +19,7 @@
 //! between two echoes on the open circuit, and requires none, none, and a gap
 //! under [`GAP_BOUND`].
 //!
-//! `cargo test -p cmux-remote --test relay_registration_renewal_e2e -- --nocapture`
+//! `cargo test -p cmux-remote --test it_e2e relay_registration_renewal_e2e:: -- --nocapture`
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};

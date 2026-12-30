@@ -23,6 +23,7 @@ use cmux_team_messaging::{
     Grants, LinkGraph, Principal, PrincipalKind, Space, SpaceKind, StoredMessage, Team, Thread,
     VoteBoard,
 };
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 
@@ -91,7 +92,7 @@ impl TeamView {
         }
         self.team_here = team_here;
         let mut newest: Vec<&Thread> = self.threads.iter().collect();
-        newest.sort_by(|a, b| b.revision.cmp(&a.revision).then_with(|| a.id.cmp(&b.id)));
+        newest.sort_by_erased(|a, b| b.revision.cmp(&a.revision).then_with(|| a.id.cmp(&b.id)));
         let mut recent: HashMap<String, Vec<Thread>> = HashMap::new();
         let mut session_threads: HashMap<String, Vec<Thread>> = HashMap::new();
         for t in newest {

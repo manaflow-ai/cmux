@@ -3,7 +3,7 @@ import CmuxNextActions
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextHomeModel
-package import CmuxNextSettings
+package import CmuxNextPageContract
 import Foundation
 import CmuxNextCompat
 
@@ -124,13 +124,13 @@ public final class HomeChiefSettingsView: NSView {
     /// This Mac's `_acpmux/harnesses` answer, which the Harness picker lists as Settings > Chief's
     /// Backend menu does (``HomeChiefBackendList``) for a Chief whose brain runs on this Mac. The app
     /// sets it; nil (unset, or no answer) offers the official engines.
-    package var listHarnesses: @MainActor () async -> CmuxNextSettings.JSONValue? = { nil }
+    package var listHarnesses: @MainActor () async -> CmuxNextPageContract.JSONValue? = { nil }
     /// What ``listHarnesses`` last returned.
-    var listedAnswer: CmuxNextSettings.JSONValue?
+    var listedAnswer: CmuxNextPageContract.JSONValue?
     /// The harness ids ``listedAnswer`` offers, for the brain's own titles.
     var listedHarnesses: [String] { listedAnswer.map { HomeChiefBackendList.parse($0, particleOpen: DesignSettings.shared.releaseGate("particleInferenceRelease")).map(\.id) } ?? [] }
     /// This Mac's model catalog (`_acpmux/models`): the Model and Effort rows until the brain lists its own.
-    package var listModels: @MainActor () async -> CmuxNextSettings.JSONValue? = { nil }
+    package var listModels: @MainActor () async -> CmuxNextPageContract.JSONValue? = { nil }
     /// What ``listModels`` last returned, as the daemon's JSON type the catalog readers take.
     var catalog: CmuxNextDaemon.JSONValue?
     /// Connect other models…, the Harness picker's last item: the app opens Settings > Models.

@@ -18,6 +18,7 @@
 // text through `acpmux send` at a shell; `legacyNotice` reads that head (only from a shell's or the
 // outbox's `acpmux send`, never a prompt the person typed in the pane) so today's pages read too.
 
+import { createTwoGenCache } from "./hiddenStringCache";
 import type { NoticeBodyLook } from "./noticeLook";
 
 export type NoticeSeverity = "info" | "warn" | "fire";
@@ -56,58 +57,12 @@ const SEVERITIES: readonly string[] = ["info", "warn", "fire"];
 /// The names cmux's own parts sign their notices with. The reader never sees them: cmux's
 /// components are cmux to the person (user, 2026-11-09: "generally in gui we should not mention
 /// stuff like \"acpmux\"").
-const NOTICE_CACHE_GEN = 256;
-const NOTICE_CACHE_MAX_LEN = 4096;
-let noticeBodyCurr = new Map<string, string>();
-let noticeBodyPrev = new Map<string, string>();
-let linkLabelCurr = new Map<string, string>();
-let linkLabelPrev = new Map<string, string>();
-
-function bodyCacheGet(key: string): string | undefined {
-  const hit = noticeBodyCurr.get(key);
-  if (hit !== undefined) return hit;
-  const old = noticeBodyPrev.get(key);
-  if (old !== undefined) {
-    if (noticeBodyCurr.size >= NOTICE_CACHE_GEN) {
-      noticeBodyPrev = noticeBodyCurr;
-      noticeBodyCurr = new Map();
-    }
-    noticeBodyCurr.set(key, old);
-  }
-  return old;
-}
-
-function bodyCacheSet(key: string, value: string): void {
-  if (key.length > NOTICE_CACHE_MAX_LEN) return;
-  if (noticeBodyCurr.size >= NOTICE_CACHE_GEN) {
-    noticeBodyPrev = noticeBodyCurr;
-    noticeBodyCurr = new Map();
-  }
-  noticeBodyCurr.set(key, value);
-}
-
-function linkCacheGet(key: string): string | undefined {
-  const hit = linkLabelCurr.get(key);
-  if (hit !== undefined) return hit;
-  const old = linkLabelPrev.get(key);
-  if (old !== undefined) {
-    if (linkLabelCurr.size >= NOTICE_CACHE_GEN) {
-      linkLabelPrev = linkLabelCurr;
-      linkLabelCurr = new Map();
-    }
-    linkLabelCurr.set(key, old);
-  }
-  return old;
-}
-
-function linkCacheSet(key: string, value: string): void {
-  if (key.length > NOTICE_CACHE_MAX_LEN) return;
-  if (linkLabelCurr.size >= NOTICE_CACHE_GEN) {
-    linkLabelPrev = linkLabelCurr;
-    linkLabelCurr = new Map();
-  }
-  linkLabelCurr.set(key, value);
-}
+const noticeBodyCache = createTwoGenCache<string>(256, 4096);
+const linkLabelCache = createTwoGenCache<string>(256, 4096);
+const bodyCacheGet = noticeBodyCache.get;
+const bodyCacheSet = noticeBodyCache.set;
+const linkCacheGet = linkLabelCache.get;
+const linkCacheSet = linkLabelCache.set;
 
 function isJsWs(c: number): boolean {
   if (c <= 32) return c === 32 || c === 9 || c === 10 || c === 13 || c === 11 || c === 12;

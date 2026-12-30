@@ -84,42 +84,52 @@ pub fn read(html: &str) -> Document {
     // Lists open below the depth limit: counted, never built.
     let mut beyond = 0usize;
     let mut too_deep = false;
-    while let Some(tag) = scanner.next_tag() {
+    while let Some(tag) = scanner.next_tag(beyond > 0) {
         if beyond > 0 {
-            match tag.name.as_str() {
-                "dl" => beyond += 1,
-                "/dl" => beyond -= 1,
-                _ => {}
+            match tag {
+                Tag::Dl => beyond = beyond.saturating_add(1),
+                Tag::CloseDl => beyond = beyond.saturating_sub(1),
+                Tag::H3 { .. } | Tag::A { .. } | Tag::Other => {}
             }
             continue;
         }
-        match tag.name.as_str() {
-            "h3" => {
-                let title = decode(&scanner.text_until("h3"));
+        match tag {
+            Tag::H3 { add_date, toolbar } => {
+                let title = decode(scanner.text_until(b"</h3"));
                 queued = Some(OpenFolder {
                     title,
-                    created_ms: date_ms(tag.attribute("add_date")),
-                    toolbar: tag
-                        .attribute("personal_toolbar_folder")
-                        .is_some_and(|value| value.eq_ignore_ascii_case("true")),
+                    created_ms: date_ms(add_date),
+                    toolbar: toolbar.is_some_and(|value| value.eq_ignore_ascii_case("true")),
                     anonymous: false,
                 });
             }
-            "a" => {
-                let title = decode(&scanner.text_until("a"));
-                let Some(href) = tag.attribute("href").map(decode) else { continue };
-                let href = href.trim();
+            Tag::A { href, add_date } => {
+                let title = decode(scanner.text_until(b"</a"));
+                let Some(raw_href) = href else { continue };
+                let decoded_href;
+                let href = if raw_href.as_bytes().contains(&b'&') {
+                    decoded_href = decode(raw_href);
+                    decoded_href.as_str()
+                } else {
+                    raw_href.trim()
+                };
                 // A link the store would refuse (no scheme, unparsable, too long) is
                 // skipped, so one bad entry never refuses the whole file.
                 if validate_url(href).is_err() {
                     continue;
                 }
-                let created = date_ms(tag.attribute("add_date"));
+                let created = date_ms(add_date);
                 if let Some(level) = stack.last_mut() {
-                    level.push(link(&title, href, created));
+                    level.push(BookmarkImportNode {
+                        kind: "url".into(),
+                        title,
+                        url: Some(href.into()),
+                        created_ms: created,
+                        children: None,
+                    });
                 }
             }
-            "dl" => {
+            Tag::Dl => {
                 if !saw_root_list && queued.is_none() {
                     // The file's outer list is the root itself.
                     saw_root_list = true;
@@ -142,7 +152,7 @@ pub fn read(html: &str) -> Document {
                 }));
                 stack.push(Vec::new());
             }
-            "/dl" => {
+            Tag::CloseDl => {
                 if stack.len() > 1
                     && let Some(folder) = open.pop()
                     && let Some(children) = stack.pop()
@@ -150,7 +160,7 @@ pub fn read(html: &str) -> Document {
                     close(folder, children, &mut stack, &mut bar);
                 }
             }
-            _ => {}
+            Tag::Other => {}
         }
     }
     // Unclosed lists at the end of a truncated file still count.
@@ -163,7 +173,13 @@ pub fn read(html: &str) -> Document {
     if let Some(open) = queued
         && let Some(level) = stack.last_mut()
     {
-        level.push(folder(&open.title, open.created_ms, Vec::new()));
+        level.push(BookmarkImportNode {
+            kind: "folder".into(),
+            title: open.title,
+            url: None,
+            created_ms: open.created_ms,
+            children: Some(Vec::new()),
+        });
     }
     Document { bar, other: stack.into_iter().next().unwrap_or_default(), too_deep }
 }
@@ -181,7 +197,13 @@ fn close(
     } else if open.anonymous {
         level.extend(children);
     } else {
-        level.push(folder(&open.title, open.created_ms, children));
+        level.push(BookmarkImportNode {
+            kind: "folder".into(),
+            title: open.title,
+            url: None,
+            created_ms: open.created_ms,
+            children: Some(children),
+        });
     }
 }
 
@@ -202,7 +224,7 @@ fn date_ms(value: Option<&str>) -> Option<u64> {
 /// HTML character references (the named ones files use and numeric
 /// forms), then trimmed.
 pub fn decode(text: &str) -> String {
-    if !text.contains('&') {
+    if !text.as_bytes().contains(&b'&') {
         return text.trim().to_string();
     }
     let mut result = String::with_capacity(text.len());
@@ -211,13 +233,11 @@ pub fn decode(text: &str) -> String {
         let (head, tail) = rest.split_at(start);
         result.push_str(head);
         let window = tail.char_indices().take(12).find(|(_, c)| *c == ';').map(|(index, _)| index);
-        let scalar = window
-            .and_then(|end| tail.get(1..end))
-            .and_then(|entity| entity_scalar(&entity.to_ascii_lowercase()));
+        let scalar = window.and_then(|end| tail.get(1..end)).and_then(entity_scalar);
         match (window, scalar) {
             (Some(end), Some(scalar)) => {
                 result.push(scalar);
-                rest = tail.get(end + 1..).unwrap_or("");
+                rest = tail.get(end.saturating_add(1)..).unwrap_or("");
             }
             _ => {
                 result.push('&');
@@ -226,25 +246,27 @@ pub fn decode(text: &str) -> String {
         }
     }
     result.push_str(rest);
-    result.trim().to_string()
+    let trimmed = result.trim();
+    if trimmed.len() == result.len() { result } else { trimmed.to_string() }
 }
 
 fn entity_scalar(entity: &str) -> Option<char> {
-    match entity {
-        "amp" => Some('&'),
-        "lt" => Some('<'),
-        "gt" => Some('>'),
-        "quot" => Some('"'),
-        "apos" => Some('\''),
-        "nbsp" => Some('\u{a0}'),
-        _ => {
-            let value = if let Some(hex) = entity.strip_prefix("#x") {
-                u32::from_str_radix(hex, 16).ok()
-            } else {
-                entity.strip_prefix('#').and_then(|digits| digits.parse().ok())
-            };
-            value.and_then(char::from_u32)
-        }
+    if entity.eq_ignore_ascii_case("amp") {
+        Some('&')
+    } else if entity.eq_ignore_ascii_case("lt") {
+        Some('<')
+    } else if entity.eq_ignore_ascii_case("gt") {
+        Some('>')
+    } else if entity.eq_ignore_ascii_case("quot") {
+        Some('"')
+    } else if entity.eq_ignore_ascii_case("apos") {
+        Some('\'')
+    } else if entity.eq_ignore_ascii_case("nbsp") {
+        Some('\u{a0}')
+    } else if let Some(hex) = entity.strip_prefix("#x").or_else(|| entity.strip_prefix("#X")) {
+        u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
+    } else {
+        entity.strip_prefix('#').and_then(|digits| digits.parse().ok()).and_then(char::from_u32)
     }
 }
 
@@ -252,13 +274,12 @@ fn entity_scalar(entity: &str) -> Option<char> {
 
 /// A profile's tree as a Netscape bookmark file.
 pub fn write(tree: &Tree, bar_title: &str) -> String {
-    let mut out = String::from(
-        "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<!-- This is an automatically generated file.\n     It will be read and overwritten.\n     DO NOT EDIT! -->\n<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n",
+    let mut out = String::with_capacity(512);
+    out.push_str(
+        "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<!-- This is an automatically generated file.\n     It will be read and overwritten.\n     DO NOT EDIT! -->\n<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n    <DT><H3 PERSONAL_TOOLBAR_FOLDER=\"true\">",
     );
-    out.push_str(&format!(
-        "    <DT><H3 PERSONAL_TOOLBAR_FOLDER=\"true\">{}</H3>\n    <DL><p>\n",
-        escape(bar_title)
-    ));
+    push_escaped(&mut out, bar_title);
+    out.push_str("</H3>\n    <DL><p>\n");
     append(tree, BOOKMARKS_BAR, 2, &mut out);
     out.push_str("    </DL><p>\n");
     append(tree, OTHER_BOOKMARKS, 1, &mut out);
@@ -266,204 +287,90 @@ pub fn write(tree: &Tree, bar_title: &str) -> String {
     out
 }
 
+fn push_indent(out: &mut String, depth: usize) {
+    const SPACES: &str = "                                ";
+    let mut rem = depth.saturating_mul(4);
+    while rem > 0 {
+        let take = rem.min(SPACES.len());
+        out.push_str(SPACES.get(..take).unwrap_or_default());
+        rem = rem.saturating_sub(take);
+    }
+}
+
+fn push_u64(out: &mut String, mut value: u64) {
+    let mut buf = [0_u8; 20];
+    let mut pos = buf.len();
+    loop {
+        pos = pos.saturating_sub(1);
+        if let Some(slot) = buf.get_mut(pos) {
+            *slot = b'0'.saturating_add((value % 10) as u8);
+        }
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    if let Ok(s) = std::str::from_utf8(buf.get(pos..).unwrap_or_default()) {
+        out.push_str(s);
+    }
+}
+
 fn append(tree: &Tree, parent: &str, depth: usize, out: &mut String) {
-    let indent = "    ".repeat(depth);
     for node in tree.children(parent) {
-        let added = format!(" ADD_DATE=\"{}\"", node.created_ms / 1000);
+        let secs = node.created_ms / 1000;
         if node.kind == "folder" {
-            out.push_str(&format!("{indent}<DT><H3{added}>{}</H3>\n", escape(&node.title)));
-            out.push_str(&format!("{indent}<DL><p>\n"));
+            push_indent(out, depth);
+            out.push_str("<DT><H3 ADD_DATE=\"");
+            push_u64(out, secs);
+            out.push_str("\">");
+            push_escaped(out, &node.title);
+            out.push_str("</H3>\n");
+            push_indent(out, depth);
+            out.push_str("<DL><p>\n");
             if depth <= MAX_BOOKMARK_DEPTH {
-                append(tree, &node.id, depth + 1, out);
+                append(tree, &node.id, depth.saturating_add(1), out);
             }
-            out.push_str(&format!("{indent}</DL><p>\n"));
+            push_indent(out, depth);
+            out.push_str("</DL><p>\n");
         } else if let Some(url) = &node.url {
-            out.push_str(&format!(
-                "{indent}<DT><A HREF=\"{}\"{added}>{}</A>\n",
-                escape(url),
-                escape(&node.title)
-            ));
+            push_indent(out, depth);
+            out.push_str("<DT><A HREF=\"");
+            push_escaped(out, url);
+            out.push_str("\" ADD_DATE=\"");
+            push_u64(out, secs);
+            out.push_str("\">");
+            push_escaped(out, &node.title);
+            out.push_str("</A>\n");
         }
     }
 }
 
-fn escape(text: &str) -> String {
-    let mut result = String::with_capacity(text.len());
-    for character in text.chars() {
-        match character {
-            '&' => result.push_str("&amp;"),
-            '<' => result.push_str("&lt;"),
-            '>' => result.push_str("&gt;"),
-            '"' => result.push_str("&quot;"),
-            '\n' | '\r' => result.push(' '),
-            other => result.push(other),
+fn push_escaped(out: &mut String, text: &str) {
+    let bytes = text.as_bytes();
+    let mut start = 0usize;
+    while let Some(rel) = bytes
+        .get(start..)
+        .and_then(|s| s.iter().position(|b| matches!(b, b'&' | b'<' | b'>' | b'"' | b'\n' | b'\r')))
+    {
+        let idx = start.saturating_add(rel);
+        if let Some(chunk) = text.get(start..idx) {
+            out.push_str(chunk);
         }
+        match bytes.get(idx).copied() {
+            Some(b'&') => out.push_str("&amp;"),
+            Some(b'<') => out.push_str("&lt;"),
+            Some(b'>') => out.push_str("&gt;"),
+            Some(b'"') => out.push_str("&quot;"),
+            Some(b'\n' | b'\r') => out.push(' '),
+            _ => {}
+        }
+        start = idx.saturating_add(1);
     }
-    result
-}
-
-// MARK: Scanner
-
-struct Tag {
-    /// Lowercased; `/dl` for a closing tag.
-    name: String,
-    /// Names lowercased.
-    attributes: Vec<(String, String)>,
-}
-
-impl Tag {
-    fn attribute(&self, name: &str) -> Option<&str> {
-        self.attributes.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
+    if let Some(rest) = text.get(start..) {
+        out.push_str(rest);
     }
 }
 
-/// A minimal tag tokenizer over chars: comments, `<!DOCTYPE>` and `<?...>`
-/// are skipped.
-struct Scanner {
-    chars: Vec<char>,
-    position: usize,
-}
-
-impl Scanner {
-    fn new(text: &str) -> Self {
-        Self { chars: text.chars().collect(), position: 0 }
-    }
-
-    fn at(&self, offset: usize) -> Option<char> {
-        self.chars.get(self.position + offset).copied()
-    }
-
-    fn next_tag(&mut self) -> Option<Tag> {
-        while let Some(current) = self.at(0) {
-            if current != '<' {
-                self.position += 1;
-                continue;
-            }
-            if self.matches("<!--", false) {
-                self.skip_past("-->");
-                continue;
-            }
-            self.position += 1;
-            if matches!(self.at(0), Some('!' | '?')) {
-                self.skip_past(">");
-                continue;
-            }
-            let mut name = String::new();
-            if self.at(0) == Some('/') {
-                name.push('/');
-                self.position += 1;
-            }
-            while let Some(c) = self.at(0).filter(|c| is_name_char(*c)) {
-                name.push(c);
-                self.position += 1;
-            }
-            if name.is_empty() || name == "/" {
-                continue;
-            }
-            let attributes = self.read_attributes();
-            return Some(Tag { name: name.to_ascii_lowercase(), attributes });
-        }
-        None
-    }
-
-    /// Raw text up to the closing `</name>` (past it), or up to the next tag
-    /// that opens an entry, for files that forget to close.
-    fn text_until(&mut self, name: &str) -> String {
-        let closing = format!("</{name}");
-        let mut text = String::new();
-        while let Some(c) = self.at(0) {
-            if c == '<' {
-                if self.matches(&closing, true) {
-                    self.skip_past(">");
-                    return text;
-                }
-                if self.matches("<dt", true)
-                    || self.matches("<dl", true)
-                    || self.matches("</dl", true)
-                {
-                    return text;
-                }
-            }
-            text.push(c);
-            self.position += 1;
-        }
-        text
-    }
-
-    fn read_attributes(&mut self) -> Vec<(String, String)> {
-        let mut attributes = Vec::new();
-        while self.at(0).is_some() {
-            self.skip_whitespace();
-            let Some(current) = self.at(0) else { break };
-            if current == '>' {
-                self.position += 1;
-                break;
-            }
-            if current == '/' {
-                self.position += 1;
-                continue;
-            }
-            let mut name = String::new();
-            while let Some(c) = self.at(0).filter(|c| is_name_char(*c) || *c == '-') {
-                name.push(c);
-                self.position += 1;
-            }
-            if name.is_empty() {
-                self.position += 1;
-                continue;
-            }
-            self.skip_whitespace();
-            let mut value = String::new();
-            if self.at(0) == Some('=') {
-                self.position += 1;
-                self.skip_whitespace();
-                if let Some(quote) = self.at(0).filter(|c| *c == '"' || *c == '\'') {
-                    self.position += 1;
-                    while let Some(c) = self.at(0).filter(|c| *c != quote) {
-                        value.push(c);
-                        self.position += 1;
-                    }
-                    self.position += 1;
-                } else {
-                    while let Some(c) = self.at(0).filter(|c| !c.is_whitespace() && *c != '>') {
-                        value.push(c);
-                        self.position += 1;
-                    }
-                }
-            }
-            let name = name.to_ascii_lowercase();
-            attributes.retain(|(key, _): &(String, String)| *key != name);
-            attributes.push((name, value));
-        }
-        attributes
-    }
-
-    fn matches(&self, pattern: &str, case_insensitive: bool) -> bool {
-        pattern.chars().enumerate().all(|(offset, expected)| {
-            self.at(offset).is_some_and(|actual| {
-                if case_insensitive {
-                    actual.eq_ignore_ascii_case(&expected)
-                } else {
-                    actual == expected
-                }
-            })
-        })
-    }
-
-    fn skip_past(&mut self, terminator: &str) {
-        while self.position < self.chars.len() && !self.matches(terminator, false) {
-            self.position += 1;
-        }
-        self.position = (self.position + terminator.chars().count()).min(self.chars.len());
-    }
-
-    fn skip_whitespace(&mut self) {
-        while self.at(0).is_some_and(char::is_whitespace) {
-            self.position += 1;
-        }
-    }
-}
-
-fn is_name_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
-}
+#[path = "netscape_scanner.rs"]
+mod scanner;
+use scanner::{Scanner, Tag};

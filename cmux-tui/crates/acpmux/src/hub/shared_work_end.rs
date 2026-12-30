@@ -24,7 +24,7 @@ impl Hub {
     pub(super) async fn end_agent_and_shared_work(&self, session: &Session, child: &ChildAgent) {
         self.end_shared_work(session, child).await;
         let grace = crate::hub::shutdown::SHUTDOWN_GRACE;
-        if tokio::time::timeout(grace * 2, child.terminate(grace)).await.is_err() {
+        if crate::timeout(grace * 2, child.terminate(grace)).await.is_err() {
             tracing::warn!(session = %session.id, "its agent did not end in time; its host is ended");
         }
     }

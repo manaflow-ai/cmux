@@ -80,6 +80,9 @@ final class CEFPageRendererGC {
     /// What the collector did, for `debug.cef_pages` (a bench reads why a renderer was or was not collected).
     private(set) var stats: [String: Int] = [:]
     private func count(_ key: String, _ value: Int? = nil) { stats[key] = value ?? (stats[key, default: 0] + 1) }
+    /// Runs at the start of every check before reading live pages (sweeps unowned hidden agent pages so
+    /// leaked pages are retired and cannot block `CEFChatRendererRecycle` indefinitely).
+    var beforeCheck: (@MainActor () -> Void)?
     /// Runs at the end of every check (the App's chat renderer recycle, `CEFChatRendererRecycle`).
     var checked: (@MainActor () async -> Void)?
 
@@ -141,6 +144,7 @@ final class CEFPageRendererGC {
         }
         checking = true
         defer { checking = false }
+        beforeCheck?()
         let runSecondPass = doubleCollect ?? quiet
         let targets = Self.targets(pages())
         count(quiet ? "quiet_checks" : "checks")

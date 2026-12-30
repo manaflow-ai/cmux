@@ -65,16 +65,20 @@ export function cloudV2MachineRows(meta: unknown): CloudV2MachineRow[] | undefin
   for (const raw of list) {
     const { id, name, stage, size, folders, last } = (raw ?? {}) as Record<string, unknown>;
     if (typeof id !== "string" || !id || typeof name !== "string" || !name || typeof stage !== "string") continue;
-    rows.push({
-      id,
-      name,
-      stage,
-      ...(size && typeof size === "object" ? { size: size as CloudV2MachineRow["size"] } : {}),
-      folders: Array.isArray(folders)
-        ? folders.filter((folder): folder is string => typeof folder === "string" && folder.startsWith("/"))
-        : [],
-      ...(typeof last === "string" && last.trim() ? { last: last.trim() } : {}),
-    });
+    const cleanFolders: string[] = [];
+    if (Array.isArray(folders)) {
+      for (let i = 0; i < folders.length; i += 1) {
+        const folder = folders[i];
+        if (typeof folder === "string" && folder.startsWith("/")) cleanFolders.push(folder);
+      }
+    }
+    const row: CloudV2MachineRow = { id, name, stage, folders: cleanFolders };
+    if (size && typeof size === "object") row.size = size as CloudV2MachineRow["size"];
+    if (typeof last === "string") {
+      const trimmed = last.trim();
+      if (trimmed) row.last = trimmed;
+    }
+    rows.push(row);
   }
   return rows;
 }
@@ -88,14 +92,20 @@ export function cloudV2Plan(meta: unknown): { state: "active" | "none"; max_size
   const cloud = (meta as Record<string, unknown> | null | undefined)?.["cmux.cloud"];
   const sizes = (cloud as { machines?: { sizes?: unknown } } | undefined)?.machines?.sizes;
   if (!Array.isArray(sizes) || sizes.length === 0) return undefined;
-  const allowed = new Set(
-    sizes.flatMap((raw) => {
-      const { id, allowed } = (raw ?? {}) as Record<string, unknown>;
-      return typeof id === "string" && allowed === true ? [id] : [];
-    }),
-  );
+  const allowed = new Set<string>();
+  for (const raw of sizes) {
+    const entry = raw as Record<string, unknown> | null | undefined;
+    if (typeof entry?.id === "string" && entry.allowed === true) allowed.add(entry.id);
+  }
   // The largest of the ladder (cloudPlans.ts CLOUD_SIZES) the backend allows.
-  const largest = [...CLOUD_SIZES].reverse().find((size) => allowed.has(size));
+  let largest: string | undefined;
+  for (let i = CLOUD_SIZES.length - 1; i >= 0; i--) {
+    const size = CLOUD_SIZES[i]!;
+    if (allowed.has(size)) {
+      largest = size;
+      break;
+    }
+  }
   return largest ? { state: "active", max_size: largest } : { state: "none" };
 }
 
@@ -109,15 +119,22 @@ export function cloudV2MachinesError(meta: unknown): string | undefined {
 
 /// The machines last read, for what is not a host call: which ids are Cloud v2's, and their folders.
 let known: readonly CloudV2MachineRow[] = [];
+const knownById = new Map<string, CloudV2MachineRow>();
+
+function setKnown(rows: readonly CloudV2MachineRow[]): void {
+  known = rows;
+  knownById.clear();
+  for (const row of rows) knownById.set(row.id, row);
+}
 
 /// Whether `id` is one of the person's Cloud v2 machines, as last read.
 export function isCloudV2Machine(id: string | undefined): boolean {
-  return id !== undefined && known.some((machine) => machine.id === id);
+  return id !== undefined && knownById.has(id);
 }
 
 /// The Cloud v2 machine of id `id`, as last read.
 export function cloudV2MachineById(id: string | undefined): CloudV2MachineRow | undefined {
-  return id === undefined ? undefined : known.find((machine) => machine.id === id);
+  return id === undefined ? undefined : knownById.get(id);
 }
 
 /// The Cloud v2 machines' folders for the composer: each folder a chat worked in on one, under the machine's row
@@ -129,30 +146,47 @@ export function cloudV2MachineById(id: string | undefined): CloudV2MachineRow | 
 /// never reads "None yet" beside machines, and the folder menu itself leaves it out (it listed every machine there
 /// as "~ /home/cmux", rows that all read the same). `stage`: the machine's state in the machine list's own words
 /// (none for one a chat can start on at once); `note`: the chat it ran last.
+const NO_STAGE = (): string | undefined => undefined;
+const EMPTY_PARAMS: Record<string, unknown> = {};
+
 export function cloudV2MachineFolders(
   rowId: (machineId: string) => string,
   label: (path: string) => string,
   machines: readonly CloudV2MachineRow[] = known,
-  stage: (peer: string) => string | undefined = () => undefined,
+  stage: (peer: string) => string | undefined = NO_STAGE,
 ): CloudFolder[] {
-  return machines
-    .filter((machine) => machine.stage !== "failed")
-    .flatMap((machine) => {
-      const peer = rowId(machine.id);
-      const said = stage(peer);
-      const row = {
+  const out: CloudFolder[] = [];
+  for (const machine of machines) {
+    if (machine.stage === "failed") continue;
+    const peer = rowId(machine.id);
+    const said = stage(peer);
+    let added = 0;
+    let inferredHome: string | undefined;
+    for (const path of machine.folders) {
+      if (offered(path)) {
+        const entry: CloudFolder = { id: path, label: label(path), peer, machine: machine.name };
+        if (said) entry.stage = said;
+        if (machine.last) entry.note = machine.last;
+        out.push(entry);
+        added += 1;
+      } else if (inferredHome === undefined) {
+        inferredHome = MACHINE_HOME.exec(path)?.[1];
+      }
+    }
+    if (added === 0) {
+      const entry: CloudFolder = {
+        id: inferredHome ?? CLOUD_V2_MACHINE_HOME,
+        label: CLOUD_V2_MACHINE_HOME,
+        home: true,
         peer,
         machine: machine.name,
-        ...(said ? { stage: said } : {}),
-        ...(machine.last ? { note: machine.last } : {}),
       };
-      const folders = machine.folders.filter(offered);
-      if (folders.length === 0) {
-        const home = machine.folders.map((path) => MACHINE_HOME.exec(path)?.[1]).find(Boolean);
-        return [{ id: home ?? CLOUD_V2_MACHINE_HOME, label: CLOUD_V2_MACHINE_HOME, home: true as const, ...row }];
-      }
-      return folders.map((path) => ({ id: path, label: label(path), ...row }));
-    });
+      if (said) entry.stage = said;
+      if (machine.last) entry.note = machine.last;
+      out.push(entry);
+    }
+  }
+  return out;
 }
 
 /// A machine's home as a folder row's label, and its id when no chat's folder says where home is: a pick of it
@@ -217,7 +251,7 @@ export function cloudV2MachinesCall(
   let plan: ReturnType<typeof cloudV2Plan>;
   const keep = (rows: CloudV2MachineRow[]) => {
     last = { at: now(), rows };
-    known = rows;
+    setKnown(rows);
     return rows;
   };
   // What the bridge tells of the machines; undefined when it said nothing (an older bridge, Cloud v2 unreachable).
@@ -261,7 +295,7 @@ export function cloudV2MachinesCall(
     else last = undefined;
     return {};
   };
-  return async (method, params = {}) => {
+  return async (method, params = EMPTY_PARAMS) => {
     if (!port.on()) return host(method, params);
     if (method === "cloudMachine.list") {
       // The app's answer carries the account, its teams and the plan; its machines are the current Cloud's.
@@ -270,15 +304,15 @@ export function cloudV2MachinesCall(
         if (own === undefined) throw new Error("cloud v2: no machine list"); // l10n-allow: never shown.
         return own;
       }
-      return {
-        ...(own && typeof own === "object" ? own : {}),
-        signedIn: cloudV2ListSignedIn(own, listError),
-        // Cloud v2 decides the sizes of a v2 start: its own word replaces the current Cloud's plan.
-        ...(plan ? { plan } : {}),
-        loaded: true,
-        machines: rows,
-        lastSeenAt: undefined,
-      };
+      const reply: Record<string, unknown> =
+        own && typeof own === "object" ? { ...(own as Record<string, unknown>) } : {};
+      reply.signedIn = cloudV2ListSignedIn(own, listError);
+      // Cloud v2 decides the sizes of a v2 start: its own word replaces the current Cloud's plan.
+      if (plan) reply.plan = plan;
+      reply.loaded = true;
+      reply.machines = rows;
+      reply.lastSeenAt = undefined;
+      return reply;
     }
     const id = typeof params.id === "string" ? params.id : undefined;
     if (!isCloudV2Machine(id)) return host(method, params);
@@ -298,6 +332,6 @@ export function cloudV2MachinesCall(
 
 /// Tests start from nothing read and nothing picked.
 export function resetCloudV2MachinesForTest(): void {
-  known = [];
+  setKnown([]);
   picked = undefined;
 }

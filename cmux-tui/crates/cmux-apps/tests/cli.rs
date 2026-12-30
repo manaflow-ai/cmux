@@ -1,5 +1,5 @@
 //! `cmux app publish|versions|rollback|ls`: argument parsing and the `--json` answers.
-mod common;
+use crate::common;
 
 use std::path::PathBuf;
 

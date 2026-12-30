@@ -58,9 +58,13 @@ public final class AgentPanePendingAsks {
     /// proof (acpmux `server/requests.rs` answers it on any local connection), so none is made:
     /// this read holds no more authority than the pane's own socket gives.
     public convenience init() {
+        self.init(pool: AcpmuxStatusPool())
+    }
+
+    convenience init(pool: AcpmuxStatusPool) {
         self.init { socket, session in
-            try? await AcpmuxStatusClient.call(socketPath: socket, method: "_acpmux/info", params: ["sessionId": session],
-                                               deadline: .seconds(5))
+            try? await pool.call(socketPath: socket, method: "_acpmux/info", params: ["sessionId": session],
+                                 deadline: .seconds(5))
         }
     }
 

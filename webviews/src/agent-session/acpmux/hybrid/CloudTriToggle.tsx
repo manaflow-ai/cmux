@@ -289,6 +289,16 @@ export function CloudTriToggle({
             data-waiting={mode === pin && mode === "auto" && waiting ? "" : undefined}
             onClick={() => pick(mode)}
             onKeyDown={(event) => {
+              if (
+                event.defaultPrevented ||
+                event.nativeEvent.isComposing ||
+                event.keyCode === 229 ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.altKey ||
+                event.shiftKey
+              )
+                return;
               const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
               if (!step) return;
               event.preventDefault();

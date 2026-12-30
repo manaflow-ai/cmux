@@ -17,10 +17,12 @@ export function ensurePaneStrings(): Promise<void> {
     setPaneLanguage(paneLanguage());
     return Promise.resolve();
   }
-  loading ??= import("./generated/pane-strings.json").then((mod) => {
-    globalThis.__cmuxPaneStrings = { ...mod.default, ...globalThis.__cmuxPaneStrings };
-    setPaneLanguage(paneLanguage());
-  });
+  if (!loading) {
+    loading = import("./generated/pane-strings.json").then((mod) => {
+      globalThis.__cmuxPaneStrings = { ...mod.default, ...globalThis.__cmuxPaneStrings };
+      setPaneLanguage(paneLanguage());
+    });
+  }
   return loading;
 }
 

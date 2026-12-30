@@ -330,14 +330,14 @@ export class AcpSession implements AgentSession {
       const acp = this.acp!;
       this.emit({ t: "turn_start", id: item.id });
       // Cancelled before the prompt left (the agent would not know which turn to stop).
-      if (this.cancelled) return this.emit({ t: "turn_end", stop: "cancelled" });
+      if (this.cancelled) return this.emit({ t: "turn_end", id: item.id, stop: "cancelled" });
       const r = await acp.request<Json>("session/prompt", { sessionId: this.acpSessionId, prompt: this.blocks(item) });
       const usage = turnUsage(r);
       if (usage) this.emit(r._meta ? { t: "usage", usage, raw: { _meta: r._meta } } : { t: "usage", usage });
-      this.emit({ t: "turn_end", stop: String(r.stopReason ?? "end_turn") });
+      this.emit({ t: "turn_end", id: item.id, stop: String(r.stopReason ?? "end_turn") });
     } catch (e) {
       this.emit({ t: "error", message: (e as Error).message });
-      this.emit({ t: "turn_end", stop: "error" });
+      this.emit({ t: "turn_end", id: item.id, stop: "error" });
     }
   }
 

@@ -450,7 +450,7 @@ fn search(
 
 /// The first `most` bytes of `text`, at a character's edge.
 pub(super) fn cut(text: &str, most: usize) -> String {
-    text[..text.floor_char_boundary(most)].to_owned()
+    text.get(..text.floor_char_boundary(most)).unwrap_or(text).to_owned()
 }
 
 /// `text` in at most about `most` bytes: its start and, three times as much, its end, with what is
@@ -460,7 +460,8 @@ pub(super) fn shorten(text: &str, most: usize) -> String {
         return text.to_owned();
     }
     let head = cut(text, most / 4);
-    let tail = &text[text.ceil_char_boundary(text.len() - (most - most / 4))..];
+    let tail =
+        text.get(text.ceil_char_boundary(text.len() - (most - most / 4))..).unwrap_or_default();
     let left = text.len() - head.len() - tail.len();
     format!("{head}\n[{left} bytes left out here]\n{tail}")
 }
@@ -476,9 +477,10 @@ struct Output {
 impl Output {
     fn push(&mut self, bytes: &[u8], room: usize) {
         let half = room / 2;
-        let to_head = half.saturating_sub(self.head.len()).min(bytes.len());
-        self.head.extend_from_slice(&bytes[..to_head]);
-        self.tail.extend(&bytes[to_head..]);
+        let to_head = half.saturating_sub(self.head.len());
+        let (head, tail) = bytes.split_at_checked(to_head).unwrap_or((bytes, &[]));
+        self.head.extend_from_slice(head);
+        self.tail.extend(tail);
         let over = self.tail.len().saturating_sub(half);
         self.tail.drain(..over);
         self.dropped += over;
@@ -547,7 +549,7 @@ async fn run_command(command: &str, cwd: &Path, most: Duration, room: usize) -> 
     drop(ends);
     if !all_read {
         // timeout: a process that left the command's group can hold its pipes for good.
-        let _ = tokio::time::timeout(Duration::from_secs(2), read).await;
+        let _ = crate::timeout(Duration::from_secs(2), read).await;
     }
     let text = output.lock().unwrap_or_else(PoisonError::into_inner).text();
     let ended = match status {
@@ -565,7 +567,10 @@ async fn run_command(command: &str, cwd: &Path, most: Duration, room: usize) -> 
 async fn collect(mut pipe: impl AsyncRead + Unpin, output: &Mutex<Output>, room: usize) {
     let mut buffer = [0; 8192];
     while let Ok(read @ 1..) = pipe.read(&mut buffer).await {
-        output.lock().unwrap_or_else(PoisonError::into_inner).push(&buffer[..read], room);
+        output
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(buffer.get(..read).unwrap_or_default(), room);
     }
 }
 

@@ -32,7 +32,7 @@ public struct FileEntry: Sendable, Hashable, Identifiable {
     public var id: String { name }
 
     /// The file extension, lowercased; empty for none.
-    public var pathExtension: String { (name as NSString).pathExtension.lowercased() }
+    public var pathExtension: String { FilePathFastScanner().lowercasedPathExtension(of: name) }
 
     /// Makes an entry.
     /// - Parameters:

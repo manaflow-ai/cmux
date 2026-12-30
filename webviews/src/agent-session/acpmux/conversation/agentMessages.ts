@@ -4,6 +4,7 @@
 // server, acpmux_mcp.rs), team_send and inbox_reply. The transcript draws them as message cards (MessageCard.tsx) instead of
 // raw shell or JSON. A shell `acpmux send` is acpmuxSends.ts's.
 import type { AcpmuxActivity } from "../model";
+import { registerHiddenCacheTrimmer } from "./hiddenStringCache";
 import { createStringLru } from "./jsonParseCache";
 import { mcpCall } from "./mcpCalls";
 import { unwrapTruncatedJsonString } from "../subagents/subagent";
@@ -204,19 +205,46 @@ const FEEDS = new Set(["echo", "printf", "cat"]);
 /// A shell command line's message: a command that does nothing but send one. A command that
 /// also builds, pushes or tests (`git push && tell-coordinator "pushed"`) stays a command row,
 /// so its output stays reachable.
+const COMMAND_MESSAGES_KEPT = 2000;
+const COMMAND_MESSAGES_MAX_KEY_CHARS = 16_384;
+const COMMAND_MESSAGES_MAX_TOTAL_CHARS = 512_000;
+
 export function commandMessage(command: string): AgentMessage | undefined {
-  // Read for every shell row on every reshape of the running turn: the same command line is split
-  // and tokenized once. A copy goes out, so no caller shares the kept one.
+  if (command.length > COMMAND_MESSAGES_MAX_KEY_CHARS) {
+    const direct = readCommandMessage(command);
+    return direct ? { ...direct } : undefined;
+  }
   let kept = commandMessages.get(command);
-  if (kept === undefined) {
-    if (commandMessages.size >= 2000) commandMessages.clear();
-    kept = readCommandMessage(command) ?? null;
+  if (kept !== undefined) {
+    commandMessages.delete(command);
     commandMessages.set(command, kept);
+    return kept ? { ...kept } : undefined;
+  }
+  kept = readCommandMessage(command) ?? null;
+  commandMessages.set(command, kept);
+  commandMessagesChars += command.length;
+  while (
+    commandMessages.size > COMMAND_MESSAGES_KEPT ||
+    (commandMessages.size > 1 && commandMessagesChars > COMMAND_MESSAGES_MAX_TOTAL_CHARS)
+  ) {
+    const oldest = commandMessages.keys().next().value;
+    if (oldest === undefined) break;
+    commandMessages.delete(oldest);
+    commandMessagesChars = Math.max(0, commandMessagesChars - oldest.length);
   }
   return kept ? { ...kept } : undefined;
 }
 
 const commandMessages = new Map<string, AgentMessage | null>();
+let commandMessagesChars = 0;
+
+registerHiddenCacheTrimmer(() => {
+  const dropped = commandMessages.size;
+  if (dropped === 0) return 0;
+  commandMessages.clear();
+  commandMessagesChars = 0;
+  return dropped;
+});
 
 /// Finds `needle` in `haystack` at or after `from`, allowing only quote/backslash chars (`'`, `"`, `\`)
 /// between consecutive characters of `needle`. Returns the index past the match, or -1 if absent.
@@ -420,11 +448,12 @@ function hasNonAscii(value: string): boolean {
 
 function toStripRegex(target: string): RegExp {
   let re = TO_STRIP_CACHE.get(target);
-  if (!re) {
+  if (re) TO_STRIP_CACHE.delete(target);
+  else {
     re = new RegExp(`\\bto\\s+${target.replace(ESCAPE_RE, "\\$&")}(?![\\w-])`, "gi");
     if (TO_STRIP_CACHE.size >= 64) TO_STRIP_CACHE.delete(TO_STRIP_CACHE.keys().next().value!);
-    TO_STRIP_CACHE.set(target, re);
   }
+  TO_STRIP_CACHE.set(target, re);
   return re;
 }
 

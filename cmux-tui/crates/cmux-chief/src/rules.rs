@@ -4,7 +4,9 @@
 
 use cmux_conversation::{AgentClass, Message, Part, ParticipantKind, Summary, WorkStatus};
 
-use crate::acp::{SessionStatus, SessionSummary, js_trim, utf16_prefix};
+use std::fmt::Write as _;
+
+use crate::acp::{SessionStatus, SessionSummary, js_trim, utf16_prefix_slice};
 
 /// The Mac user's participant id.
 pub const USER_LOCAL: &str = "user_local";
@@ -159,7 +161,7 @@ pub fn wakes_as(
             return false;
         };
         if install.is_empty()
-            || message.author != format!("{REMOTE_PREFIX}{install}")
+            || message.author.strip_prefix(REMOTE_PREFIX) != Some(install.as_str())
             || author.person.as_deref() != Some(USER_LOCAL)
         {
             return false;
@@ -174,20 +176,38 @@ pub fn wakes_as(
     }
     // Count persons, not participant ids: a paired device (`person`) is the
     // same human as its person, so pairing does not change the rule
-    // (decision D-C).
-    let mut persons: Vec<&str> = summary
-        .participants
-        .iter()
-        .filter(|p| p.kind == ParticipantKind::Human)
-        .map(|p| p.person.as_deref().unwrap_or(&p.id))
-        .collect();
-    persons.sort_unstable();
-    persons.dedup();
-    let agents = summary.participants.iter().filter(|p| p.kind == ParticipantKind::Agent).count();
-    if persons.len() == 1 && agents == 1 {
+    // (decision D-C). Only counts 0, 1, 2, or >=3 matter here, so track up to
+    // two distinct person ids on the stack in one pass with zero allocations.
+    let mut first_person: Option<&str> = None;
+    let mut second_person: Option<&str> = None;
+    let mut more_persons = false;
+    let mut agents = 0usize;
+    for p in &summary.participants {
+        match p.kind {
+            ParticipantKind::Human => {
+                let id = p.person.as_deref().unwrap_or(&p.id);
+                if first_person.is_none() || first_person == Some(id) {
+                    first_person = Some(id);
+                } else if second_person.is_none() || second_person == Some(id) {
+                    second_person = Some(id);
+                } else {
+                    more_persons = true;
+                }
+            }
+            ParticipantKind::Agent => agents = agents.saturating_add(1),
+        }
+    }
+    let person_count = if more_persons {
+        3
+    } else if second_person.is_some() {
+        2
+    } else {
+        usize::from(first_person.is_some())
+    };
+    if person_count == 1 && agents == 1 {
         return true;
     }
-    if summary.id.starts_with("conv_dm_") && persons.len() + agents == 2 {
+    if summary.id.starts_with("conv_dm_") && person_count.saturating_add(agents) == 2 {
         return true;
     }
     let mentioned = message.parts.iter().any(|part| match part {
@@ -205,29 +225,30 @@ pub fn wakes_as(
 /// without it a link-only message read as empty and never reached the
 /// Chief, and "<link>" then "fix this" read as just "fix this".
 pub fn message_text(message: &Message) -> String {
-    let texts: Vec<&str> = message
-        .parts
-        .iter()
-        .filter_map(|part| match part {
-            Part::Text { text, .. } if !text.is_empty() => Some(text.as_str()),
-            _ => None,
-        })
-        .collect();
-    message
-        .parts
-        .iter()
-        .filter_map(|part| match part {
+    let mut out = String::new();
+    for part in &message.parts {
+        let piece = match part {
             Part::Text { text, .. } if !text.is_empty() => Some(text.as_str()),
             // A URL a text part already carries is not repeated.
             Part::LinkPreview { url, .. }
-                if !url.is_empty() && !texts.iter().any(|t| t.contains(url.as_str())) =>
+                if !url.is_empty()
+                    && !message.parts.iter().any(|p| match p {
+                        Part::Text { text, .. } if !text.is_empty() => text.contains(url.as_str()),
+                        _ => false,
+                    }) =>
             {
                 Some(url.as_str())
             }
             _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+        };
+        if let Some(piece) = piece {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(piece);
+        }
+    }
+    out
 }
 
 /// The prompt for a human message.
@@ -254,10 +275,24 @@ pub fn turn_key(session_id: &str, turn_seq: u64, epoch: Option<u64>) -> String {
 /// ellipsis, never splitting a surrogate pair.
 pub fn excerpt(text: &str, limit: usize) -> String {
     let flat = js_trim(text);
-    if flat.encode_utf16().count() <= limit {
-        return flat.to_owned();
+    let prefix_limit = limit.saturating_sub(1);
+    let mut units = 0usize;
+    let mut cut_byte = 0usize;
+    for (byte_idx, ch) in flat.char_indices() {
+        let next_units = units.saturating_add(ch.len_utf16());
+        if next_units <= prefix_limit {
+            cut_byte = byte_idx.saturating_add(ch.len_utf8());
+        }
+        units = next_units;
+        if units > limit {
+            let head = flat.get(..cut_byte).unwrap_or("");
+            let mut out = String::with_capacity(head.len().saturating_add(3));
+            out.push_str(head);
+            out.push('…');
+            return out;
+        }
     }
-    format!("{}…", utf16_prefix(flat, limit - 1))
+    flat.to_owned()
 }
 
 pub fn child_finished_prompt(child: &SessionSummary, reply: &str) -> String {
@@ -278,22 +313,25 @@ pub fn child_permission_prompt(child: &SessionSummary, request: &serde_json::Val
         .and_then(|call| call.get("title"))
         .and_then(serde_json::Value::as_str)
         .unwrap_or("a tool call");
-    let input = match tool_call.and_then(|call| call.get("rawInput")) {
-        Some(raw) => format!("\nInput: {}", utf16_prefix(&raw.to_string(), EXCERPT)),
+    let raw_str = tool_call.and_then(|call| call.get("rawInput")).map(|raw| raw.to_string());
+    let input_prefix = raw_str.as_deref().map(|s| utf16_prefix_slice(s, EXCERPT));
+    let mut options = String::new();
+    for option in request.get("options").and_then(serde_json::Value::as_array).into_iter().flatten()
+    {
+        if !options.is_empty() {
+            options.push_str(", ");
+        }
+        let text = |key| option.get(key).and_then(serde_json::Value::as_str);
+        let label = text("name").or_else(|| text("kind")).unwrap_or("");
+        let _ = write!(options, "{} ({label})", text("optionId").unwrap_or(""));
+    }
+    if options.is_empty() {
+        options.push_str("(none)");
+    }
+    let input = match input_prefix {
+        Some(prefix) => format!("\nInput: {prefix}"),
         None => String::new(),
     };
-    let options: Vec<String> = request
-        .get("options")
-        .and_then(serde_json::Value::as_array)
-        .into_iter()
-        .flatten()
-        .map(|option| {
-            let text = |key| option.get(key).and_then(serde_json::Value::as_str);
-            let label = text("name").or_else(|| text("kind")).unwrap_or("");
-            format!("{} ({label})", text("optionId").unwrap_or(""))
-        })
-        .collect();
-    let options = if options.is_empty() { "(none)".to_owned() } else { options.join(", ") };
     format!(
         "{EVENT_PREFIX} child {} asks permission: {title}{input}\nOptions: {options}\nAnswer with `mux agents allow {} OPTION_ID` or `mux agents deny {}`. Ask the user first if it is destructive or outward-facing.",
         child.name, child.name, child.name
@@ -324,5 +362,116 @@ pub fn work_part(session: &str, status: WorkStatus, preview: Option<&str>) -> Pa
         host: None,
         status,
         preview: preview.filter(|p| !p.is_empty()).map(|p| excerpt(p, 200)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn wakes_as_stack_person_counter_and_remote_author_match_rules() {
+        // 1 human + paired device (same person) + 1 agent => wakes without mention.
+        let s: Summary = serde_json::from_value(json!({
+            "id": "conv_1",
+            "title": "Chief",
+            "participants": [
+                {"id": USER_LOCAL, "kind": "human", "display_name": "You"},
+                {"id": "remote_dev1", "kind": "human", "display_name": "Phone", "person": USER_LOCAL},
+                {"id": AGENT_MUX, "kind": "agent", "display_name": "Chief", "agent_class": "mux"}
+            ],
+            "read_cursors": {},
+            "last_seq": 1,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z", "owner": "local", "rev": 1
+        }))
+        .unwrap();
+        let remote_ok: Message = serde_json::from_value(json!({
+            "id": "m1",
+            "conversation": "conv_1",
+            "seq": 1,
+            "client_msg_id": "cm1",
+            "author": "remote_dev1",
+            "created_at": "2026-01-01T00:00:00Z",
+            "parts": [{"type": "text", "text": "hi"}],
+            "origin": {"kind": "remote", "install": "dev1"}
+        }))
+        .unwrap();
+        assert!(wakes(&s, &remote_ok, |_| false));
+
+        let remote_bad: Message = serde_json::from_value(json!({
+            "id": "m2",
+            "conversation": "conv_1",
+            "seq": 2,
+            "client_msg_id": "cm2",
+            "author": "remote_dev1",
+            "created_at": "2026-01-01T00:00:00Z",
+            "parts": [{"type": "text", "text": "hi"}],
+            "origin": {"kind": "remote", "install": "dev2"}
+        }))
+        .unwrap();
+        assert!(!wakes(&s, &remote_bad, |_| false));
+
+        // 2 distinct humans + 1 agent requires mention or reply.
+        let group: Summary = serde_json::from_value(json!({
+            "id": "conv_group",
+            "title": "Team",
+            "participants": [
+                {"id": USER_LOCAL, "kind": "human", "display_name": "You"},
+                {"id": "user_other", "kind": "human", "display_name": "Alice"},
+                {"id": AGENT_MUX, "kind": "agent", "display_name": "Chief", "agent_class": "mux"}
+            ],
+            "read_cursors": {},
+            "last_seq": 1,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z", "owner": "local", "rev": 1
+        }))
+        .unwrap();
+        let plain: Message = serde_json::from_value(json!({
+            "id": "m3",
+            "conversation": "conv_group",
+            "seq": 1,
+            "client_msg_id": "cm1",
+            "author": USER_LOCAL,
+            "created_at": "2026-01-01T00:00:00Z",
+            "parts": [{"type": "text", "text": "hello"}]
+        }))
+        .unwrap();
+        assert!(!wakes(&group, &plain, |_| false));
+        let reply: Message = serde_json::from_value(json!({
+            "id": "m4",
+            "conversation": "conv_group",
+            "seq": 2,
+            "client_msg_id": "cm2",
+            "author": USER_LOCAL,
+            "created_at": "2026-01-01T00:00:00Z",
+            "parts": [{"type": "text", "text": "hello"}],
+            "reply_to": {"message_id": "mux_1", "part_index": 0}
+        }))
+        .unwrap();
+        assert!(wakes(&group, &reply, |id| id == "mux_1"));
+    }
+
+    #[test]
+    fn message_text_dedups_link_preview_and_excerpt_respects_utf16() {
+        let m: Message = serde_json::from_value(json!({
+            "id": "m1",
+            "conversation": "c1",
+            "seq": 1,
+            "client_msg_id": "cm1",
+            "author": USER_LOCAL,
+            "created_at": "2026-01-01T00:00:00Z",
+            "parts": [
+                {"type": "text", "text": "see https://a.example"},
+                {"type": "link_preview", "url": "https://a.example"},
+                {"type": "link_preview", "url": "https://b.example"}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(message_text(&m), "see https://a.example\nhttps://b.example");
+        assert_eq!(excerpt("  a🚀b  ", 4), "a🚀b");
+        assert_eq!(excerpt("  a🚀bc  ", 4), "a🚀…");
+        assert_eq!(excerpt("  a🚀bc  ", 3), "a…");
     }
 }

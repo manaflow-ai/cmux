@@ -191,38 +191,7 @@ extension GhosttyRuntime {
     /// binding parser finds it (flags, then the first `=` that is not
     /// followed by `+` or `=`).
     nonisolated static func unsupportedKeybindActions(in text: String) -> [(Int, (name: String, support: GhosttyUnsupported))] {
-        var found: [(Int, (name: String, support: GhosttyUnsupported))] = []
-        for (index, raw) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
-            let line = raw.trimmingCharacters(in: GhosttyColorOverride.lineTrimSet)
-            guard !line.hasPrefix("#"), let equals = line.firstIndex(of: "="),
-                  line[..<equals].trimmingCharacters(in: .whitespaces) == "keybind" else { continue }
-            var value = line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)
-            if value.count >= 2, value.hasPrefix("\""), value.hasSuffix("\"") { value = String(value.dropFirst().dropLast()) }
-            guard let action = keybindAction(value) else { continue }
-            let name = action.split(separator: ":", maxSplits: 1).first.map(String.init) ?? action
-            if let support = GhosttyActionSupport.unsupported[name] { found.append((index + 1, (name, support))) }
-        }
-        return found
-    }
-
-    /// The action of one `keybind` value, or nil (`clear`, no action).
-    private nonisolated static func keybindAction(_ value: String) -> String? {
-        var input = Substring(value)
-        while let colon = input.firstIndex(of: ":"),
-              ["global", "all", "unconsumed", "performable"].contains(String(input[..<colon])) {
-            input = input[input.index(after: colon)...]
-        }
-        var search = input.startIndex
-        while let equals = input[search...].firstIndex(of: "=") {
-            let next = input.index(after: equals)
-            if next < input.endIndex, input[next] == "+" || input[next] == "=" {
-                search = next
-                continue
-            }
-            let action = input[next...].trimmingCharacters(in: .whitespaces)
-            return action.isEmpty ? nil : action
-        }
-        return nil
+        GhosttyConfigLineScanner.unsupportedKeybindActions(in: text)
     }
 
     /// One spelling per file (`/var` and `/private/var` are the same file).

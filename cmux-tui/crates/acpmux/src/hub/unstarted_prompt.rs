@@ -21,6 +21,7 @@
 //! under another turn id, and a Stop (`logged_prompt`, checked when it would go back).
 
 use crate::store::EventRecord;
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 
@@ -110,7 +111,7 @@ impl Unstarted {
     /// The `user_message` records of the prompts left unstarted, oldest first.
     pub(super) fn finish(self) -> Vec<EventRecord> {
         let mut left: Vec<EventRecord> = self.by_turn.into_values().collect();
-        left.sort_by_key(|e| e.seq);
+        left.sort_by_key_erased(|e| e.seq);
         left
     }
 }

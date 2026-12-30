@@ -71,13 +71,13 @@ fn random<const N: usize>() -> Result<[u8; N], String> {
     Ok(bytes)
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 /// A new `host:<32 hex>` restore id (128 bits from the OS random source).
 pub fn new_restore_id() -> Result<String, String> {
-    Ok(format!("{RESTORE_PREFIX}{}", hex(&random::<16>()?)))
+    let bytes = random::<16>()?;
+    let mut out = String::with_capacity(RESTORE_PREFIX.len() + 32);
+    out.push_str(RESTORE_PREFIX);
+    crate::push_hex_lower(&mut out, &bytes);
+    Ok(out)
 }
 
 /// A restore id's file stem, if it is one of ours.
@@ -199,7 +199,7 @@ impl CookieBackups {
             return Err(full);
         }
         let cipher = self.cipher()?;
-        let stem = hex(&random::<16>()?);
+        let stem = crate::hex_lower(&random::<16>()?);
         let nonce = random::<NONCE_LEN>()?;
         let sealed = cipher
             .encrypt(XNonce::from_slice(&nonce), Payload { msg: &plain, aad: stem.as_bytes() })

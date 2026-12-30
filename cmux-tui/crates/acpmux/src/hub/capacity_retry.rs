@@ -86,7 +86,7 @@ impl Hub {
                     && s.turn().is_some_and(|t| t.turn_id == turn_id)
                     && !super::cancel::is_stopping(s, &turn_id)
             };
-            let _ = tokio::time::timeout(super::stalled_turn::CANCEL_SEND, async {
+            let _ = crate::timeout(super::stalled_turn::CANCEL_SEND, async {
                 // Cancel names the session, not the turn. Hold the next prompt behind this
                 // write so a delayed cancel cannot end the automatic retry's new turn.
                 let _input = session.input_handoff.lock().await;

@@ -30,6 +30,17 @@
 #                (sidebar_film in l5.json; a bench-hooks build); shift_gate=1 also fails a round on any shift
 # Prints L5-ROUND lines per relaunch and one L5 {json} verdict; keeps l5.json, report.json and app.log in report.tgz.
 set -uo pipefail
+_cmux_measure_dmg_cache="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/measure/nightly-dmg-cache.sh"
+if [[ -f "$_cmux_measure_dmg_cache" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$_cmux_measure_dmg_cache"
+else
+  measure_download_nightly_dmg() { curl -fsSL --proto "=https" --retry 3 --retry-all-errors -A "${3:-cmux-measure/1}" -o "$2" "$1"; }
+fi
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh" ]]; then
+  # shellcheck source=scripts/measure/build-cache-env.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh"
+fi
 cd "$(dirname "$0")/../.." || exit 3
 out="$PWD/.build/relaunch-restore"
 rm -rf "$out" && mkdir -p "$out"
@@ -190,6 +201,7 @@ elif [[ "$dmg" == build ]]; then
     fi
     ./scripts/download-prebuilt-ghosttykit.sh || exit 3
   fi
+  if declare -F measure_configure_build_caches >/dev/null 2>&1; then measure_configure_build_caches relaunch-restore; fi
   CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag l5relaunch --no-global-cli-links ${configuration[@]+"${configuration[@]}"} >"$out/reload.log" 2>&1
   app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/reload.log" | tail -n 1)"
   if [[ -z "$app" || ! -d "$app" ]]; then
@@ -211,7 +223,7 @@ else
     dmg="$(sed -n 's/^url=//p' < <(printf '%s\n' "$picked"))"
   fi
   echo "L5 dmg $dmg"
-  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-relaunch-restore/1 -o "$out/in.dmg" "$dmg" || { echo "L5 download failed"; exit 3; }
+  measure_download_nightly_dmg "$dmg" "$out/in.dmg" "cmux-relaunch-restore/1" "L5" || { echo "L5 download failed"; exit 3; }
   python3 scripts/ci/relaunch_restore_check.py --dmg "$out/in.dmg" --out "$out/run" ${extra[@]+"${extra[@]}"} 2>&1 | tee "$out/run.log"
   rc=${PIPESTATUS[0]}
   rm -f "$out/in.dmg"

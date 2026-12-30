@@ -67,7 +67,7 @@ extension AddMachineServices {
                 guard let result = await cli.run(command.arguments, secret: access, deadline: .seconds(30), label: "machine doctor") else {
                     return continuation.finish(throwing: HostCLIStop(status: nil, message: RemoteStrings.checkStopped))
                 }
-                for line in result.stdout.split(whereSeparator: \.isNewline) { continuation.yield(String(line)) }
+                for line in await HostCLI.nonEmptyLines(in: result.stdout) { continuation.yield(line) }
                 if result.status == 0 { continuation.finish() } else {
                     continuation.finish(throwing: HostCLIStop(status: result.status, message: RemoteStrings.checkStopped))
                 }

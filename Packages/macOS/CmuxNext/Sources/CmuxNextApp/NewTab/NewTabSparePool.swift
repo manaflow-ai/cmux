@@ -132,7 +132,7 @@ final class NewTabSparePool {
         // connected one: a younger page that still connects stays here, and with none connected the tab opens cold as before
         // (adopted, such a page would hold the open behind its chat list).
         services.agentTabs.takeConnectedSpare = { [weak self] in
-            guard let self else { return nil }
+            guard let self else { return nil }; self.parked.settleReturns(until: { $0.model.servesExistingChat })
             guard !slot.all.isEmpty, let window = self.services.keyWindowSource().flatMap(self.mainWindow) ?? self.target else {
                 AgentPaneSpareOutcome.empty.trace(gap: .empty(pressured: pressured, held: held, webKitReady: webKit.state == .ready), into: services.agentTabs.retirer.sources)
                 return nil
@@ -232,8 +232,8 @@ final class NewTabSparePool {
         observeWindows()
         if target == nil, let window { retarget(window) }
         let fits: (AgentPaneView) -> Bool = { view in size.map { abs(view.frame.width - $0.width) <= 1 && abs(view.frame.height - $0.height) <= 1 } ?? false }
-        if slot.count == 0 { parked.settleReturned() } // no page ready: a closed one that waits for its turn at rest is made the spare now
-        guard let view = (serving.map { serves in slot.take(serving: serves, preferring: fits) } ?? slot.take(preferring: fits)) as AgentPaneView? else { if pressured { scheduleWarm() }; return nil } // the warm asks the level again
+        parked.settleReturns(until: serving ?? { $0.model.hasPainted }) // promote returned closed pages before an unpainted spare or cold load
+        guard let view = slot.takeReady(serving: serving, ready: { $0.model.hasPainted }, preferring: fits) else { if pressured { scheduleWarm() }; return nil } // the warm asks the level again
         parked.acted() // no layout: a page a split prefetch left at a split's size is sized by its pane (`refit`)
         // Hand the parked page out now; its replacement comes once this open settled (`still`), the quiet-input warm
         // as the backstop. The next spare already has its own cover: the key's turn captures nothing.

@@ -472,7 +472,7 @@ type ShownRepoQueryEntry = {
   rows: { group: RepoGroup<RepoFolder>; worktrees: RepoFolder[] }[];
 };
 const SHOWN_REPO_HISTORY = 8;
-const shownRepoQueryCache = new WeakMap<readonly RepoGroup<RepoFolder>[], ShownRepoQueryEntry[]>();
+const shownRepoQueryCache = new WeakMap<readonly RepoGroup<RepoFolder>[], Map<string, ShownRepoQueryEntry>>();
 
 function wordsNarrow(prevWords: readonly string[], nextWords: readonly string[]): boolean {
   for (let p = 0; p < prevWords.length; p += 1) {
@@ -518,19 +518,14 @@ export function shownRepoRows<T extends RepoFolder>(
   let words: string[] | undefined;
   let narrowed: ShownRepoQueryEntry | undefined;
   if (history) {
-    for (let i = history.length - 1; i >= 0; i -= 1) {
-      const entry = history[i]!;
-      if (entry.lower === lower) {
-        if (i !== history.length - 1) {
-          history.splice(i, 1);
-          history.push(entry);
-        }
-        return entry.rows as { group: RepoGroup<T>; worktrees: T[] }[];
-      }
+    const exact = history.get(lower);
+    if (exact) {
+      history.delete(lower);
+      history.set(lower, exact);
+      return exact.rows as { group: RepoGroup<T>; worktrees: T[] }[];
     }
     words = lower.split(QUERY_WS_RE);
-    for (let i = history.length - 1; i >= 0; i -= 1) {
-      const entry = history[i]!;
+    for (const entry of history.values()) {
       if ((!narrowed || entry.rows.length < narrowed.rows.length) && wordsNarrow(entry.words, words)) {
         narrowed = entry;
       }
@@ -581,11 +576,16 @@ export function shownRepoRows<T extends RepoFolder>(
     if (any) rows.push({ group, worktrees });
   }
   if (!history) {
-    history = [];
+    history = new Map<string, ShownRepoQueryEntry>();
     shownRepoQueryCache.set(groups, history);
   }
-  history.push({ lower, words, rows });
-  if (history.length > SHOWN_REPO_HISTORY) history.shift();
+  history.delete(lower);
+  history.set(lower, { lower, words, rows });
+  while (history.size > SHOWN_REPO_HISTORY) {
+    const oldest = history.keys().next().value;
+    if (oldest === undefined) break;
+    history.delete(oldest);
+  }
   return rows;
 }
 

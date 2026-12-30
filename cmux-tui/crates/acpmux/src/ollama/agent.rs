@@ -4,6 +4,7 @@
 //! keeps each conversation (`store.rs`), so a chat goes on after a restart.
 
 use anyhow::Result;
+use cmux_json::{JsonGet as _, JsonSet as _};
 use cmux_scope::Scope;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -130,9 +131,9 @@ pub(super) async fn run() -> Result<()> {
 impl Agent {
     /// One message of the client's. A request runs on its own, so a turn holds up nothing.
     fn take(self: &Arc<Self>, mut message: Value) {
-        let params = message["params"].take();
+        let params = message.get_mut("params").map(Value::take).unwrap_or_default();
         let id = message.get("id").filter(|id| !id.is_null()).cloned();
-        match (message["method"].as_str(), id) {
+        match (message.get_str("method"), id) {
             (Some(method), Some(id)) => {
                 let (agent, method) = (self.clone(), method.to_owned());
                 // Here, not in its task: a cancel right behind the prompt is this prompt's.
@@ -159,7 +160,8 @@ impl Agent {
             }
             (None, Some(id)) => {
                 if let Some(asker) = id.as_u64().and_then(|id| lock(&self.asked).remove(&id)) {
-                    let _ = asker.send(message["result"].take());
+                    let result = message.get_mut("result").map(Value::take);
+                    let _ = asker.send(result.unwrap_or_default());
                 }
             }
             _ => {}
@@ -196,11 +198,11 @@ impl Agent {
                 let id = format!("ollama-{}", uuid::Uuid::now_v7());
                 let session = self.open(id, &params, None).await?;
                 let mut answer = session.state();
-                answer["sessionId"] = json!(session.id);
+                answer.set("sessionId", json!(session.id));
                 Ok(answer)
             }
             "session/load" | "session/resume" => {
-                let id = params["sessionId"].as_str().unwrap_or_default().to_owned();
+                let id = params.get_str("sessionId").unwrap_or_default().to_owned();
                 let kept = self
                     .store
                     .load(&id)
@@ -219,18 +221,19 @@ impl Agent {
             }
             "session/set_mode" => {
                 let session = self.session(&params)?;
-                session.set_mode(&params["modeId"])?;
+                session.set_mode(params.get("modeId").unwrap_or(&Value::Null))?;
                 Ok(json!({}))
             }
             "session/set_model" => {
                 let session = self.session(&params)?;
-                self.set_model(&session, &params["modelId"]).await?;
+                let picked = params.get("modelId").unwrap_or(&Value::Null);
+                self.set_model(&session, picked).await?;
                 Ok(json!({}))
             }
             "session/set_config_option" => {
                 let session = self.session(&params)?;
-                let picked = &params["value"];
-                match params["configId"].as_str() {
+                let picked = params.get("value").unwrap_or(&Value::Null);
+                match params.get_str("configId") {
                     Some("model") => self.set_model(&session, picked).await?,
                     Some("effort") => session.set_effort(picked)?,
                     Some("mode") => session.set_mode(picked)?,
@@ -243,7 +246,7 @@ impl Agent {
     }
 
     fn session(&self, params: &Value) -> Result<Arc<Session>, Failure> {
-        let id = params["sessionId"].as_str().unwrap_or_default();
+        let id = params.get_str("sessionId").unwrap_or_default();
         lock(&self.sessions).get(id).cloned().ok_or_else(|| (INVALID, format!("no session {id}")))
     }
 
@@ -261,7 +264,10 @@ impl Agent {
         let probe = self.env.contains_key(PROBE_ENV);
         let survey = super::ready(&self.env, probe).await.map_err(|e| (INTERNAL, e.to_string()))?;
         if !probe && !survey.ready() {
-            return Err((AUTH_REQUIRED, format!("Authentication required: {}", survey.refusal())));
+            return Err(match survey.unreached() {
+                true => (INTERNAL, survey.refusal()),
+                false => (AUTH_REQUIRED, format!("Authentication required: {}", survey.refusal())),
+            });
         }
         let kept = kept.unwrap_or_default();
         let first = survey.models.first().map(|m| m.name.clone()).unwrap_or_default();
@@ -477,11 +483,11 @@ impl Agent {
             Some(Ok(ours)) => ours.shown(&session.cwd),
             _ => json!({"title": name, "kind": "other"}),
         };
-        shown["toolCallId"] = json!(call.id);
-        shown["rawInput"] = arguments.clone();
-        shown["status"] = json!("pending");
+        shown.set("toolCallId", json!(call.id));
+        shown.set("rawInput", arguments.clone());
+        shown.set("status", json!("pending"));
         let mut update = shown.clone();
-        update["sessionUpdate"] = json!("tool_call");
+        update.set("sessionUpdate", json!("tool_call"));
         self.update(session, update);
         let done = match ours {
             Some(Err(error)) => Done::Failed(error.to_string()),
@@ -529,7 +535,9 @@ impl Agent {
         let mut content =
             vec![json!({"type": "content", "content": {"type": "text", "text": text}})];
         // An update replaces the content, and a change keeps showing what it changed.
-        if let Some(diff) = shown["content"].as_array().filter(|_| status == "completed") {
+        if let Some(diff) =
+            shown.get("content").and_then(Value::as_array).filter(|_| status == "completed")
+        {
             content.clone_from(diff);
         }
         self.update(
@@ -558,7 +566,7 @@ impl Agent {
             Mode::Auto => {
                 // What the reviewer did not allow is the person's: no policy answers it
                 // (`hub/permissions.rs`).
-                shown["_meta"] = json!({"cmux": {"asksPerson": true}});
+                shown.set("_meta", json!({"cmux": {"asksPerson": true}}));
                 let chat = self.route(session, &picks.model);
                 if let Some(model) = reviewer(&picks.model, chat.cloud, picks.ability.window) {
                     let route = self.route(session, model);
@@ -574,9 +582,11 @@ impl Agent {
                                 "type": "content",
                                 "content": {"type": "text", "text": format!("Auto review: {why}")},
                             });
-                            match shown["content"].as_array_mut() {
+                            match shown.get_mut("content").and_then(Value::as_array_mut) {
                                 Some(content) => content.push(note),
-                                None => shown["content"] = json!([note]),
+                                None => {
+                                    shown.set("content", json!([note]));
+                                }
                             }
                         }
                         Verdict::Refuse(why) => {
@@ -601,7 +611,8 @@ impl Agent {
             ]},
         }));
         let answer = answer.await.unwrap_or_default();
-        match (answer["outcome"]["outcome"].as_str(), answer["outcome"]["optionId"].as_str()) {
+        let outcome = answer.get("outcome").unwrap_or(&Value::Null);
+        match (outcome.get_str("outcome"), outcome.get_str("optionId")) {
             (Some("selected"), Some("allow")) => Some(Verdict::Allow),
             (Some("selected"), _) => Some(Verdict::Refuse(
                 "The user declined this action. Do not try it another way.".into(),
@@ -630,10 +641,10 @@ impl Agent {
             }
         }
         let start = messages.iter().rposition(|m| m.role == "user").unwrap_or(0);
-        let summed = start == 2 && messages[0].content.starts_with(SUMMARY);
+        let summed = start == 2 && messages.first().is_some_and(|m| m.content.starts_with(SUMMARY));
         if start > 1 && !summed {
             self.say(session, "agent_thought_chunk", "Summarizing the earlier conversation.\n");
-            let mut earlier = messages[..start].to_vec();
+            let mut earlier: Vec<Message> = messages.iter().take(start).cloned().collect();
             drop_results(&mut earlier, 0);
             earlier.push(Message::new(
                 "user",

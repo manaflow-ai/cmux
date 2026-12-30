@@ -38,7 +38,7 @@
      included: a multiword recipient never wraps inside its chip. */
   white-space: nowrap;
 }
-.cv-agentmsg__sentence > :not(.cv-agentmsg__toggle, .cv-agentmsg__preview) {
+.cv-agentmsg__sentence > :where(span, button, svg, a):not(.cv-agentmsg__toggle, .cv-agentmsg__preview) {
   flex: none;
 }
 /* A delivery word the call gives in lower case ("queued") reads as the status column's word does
@@ -411,12 +411,12 @@ button.cv-agentmsg__name:focus-visible {
   max-height: none;
   overflow: visible;
 }
-.cv-agentmsg__card > .cv-md > :first-child,
-.cv-agentmsg__card .cv-received__text > .cv-md > :first-child {
+.cv-agentmsg__card > .cv-md > :where(p, div, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, table, hr, section, figure, details, dl):first-child,
+.cv-agentmsg__card .cv-received__text > .cv-md > :where(p, div, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, table, hr, section, figure, details, dl):first-child {
   margin-top: 0;
 }
-.cv-agentmsg__card > .cv-md > :last-child,
-.cv-agentmsg__card .cv-received__text > .cv-md > :last-child {
+.cv-agentmsg__card > .cv-md > :where(p, div, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, table, hr, section, figure, details, dl):last-child,
+.cv-agentmsg__card .cv-received__text > .cv-md > :where(p, div, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, table, hr, section, figure, details, dl):last-child {
   margin-bottom: 0;
 }
 .cv-agentmsg[data-look="card"] .cv-agentmsg__card .cv-received__text,
@@ -424,7 +424,7 @@ button.cv-agentmsg__name:focus-visible {
   margin-top: 0;
 }
 /* What a caller adds under the card (Raw, Details, a reply) sits on the card's left edge. */
-.cv-agentmsg:is([data-look="card"], [data-look="corner"]) .cv-agentmsg__open > :not(.cv-agentmsg__card) {
+.cv-agentmsg:is([data-look="card"], [data-look="corner"]) .cv-agentmsg__open > :where(div, section, nav, aside, form, fieldset, output, header, footer, main, p, ul, ol, button, a, span):not(.cv-agentmsg__card) {
   margin-inline-start: var(--grid-icon-box);
 }
 /* A body that is a row, not words (a sent call with no text, AgentMessageRow `bare`): the row opens

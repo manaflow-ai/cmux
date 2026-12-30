@@ -4,9 +4,9 @@
 //! cmux-conversation (`src/types.rs`) models the same rows on the daemon side; this crate takes no
 //! dependency on it, so these are the read-only subset the mapping needs.
 
-use super::lenient;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 /// `ConversationParticipant`.
@@ -131,93 +131,6 @@ impl Part {
     }
 }
 
-fn decode<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
-    value: Value,
-) -> Result<T, D::Error> {
-    use serde::de::Error;
-    serde_json::from_value(value).map_err(D::Error::custom)
-}
-
-impl<'de> Deserialize<'de> for Part {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        use serde::de::Error;
-        let value = Value::deserialize(deserializer)?;
-        let kind = value
-            .get("type")
-            .and_then(Value::as_str)
-            .ok_or_else(|| D::Error::custom("a part without a type"))?
-            .to_string();
-        let field = |name: &str| value.get(name).cloned().unwrap_or(Value::Null);
-        Ok(match kind.as_str() {
-            "text" => Part::Text {
-                text: decode::<D, _>(field("text"))?,
-                runs: match field("runs") {
-                    Value::Null => Vec::new(),
-                    runs => decode::<D, _>(runs)?,
-                },
-            },
-            "work" => Part::Work {
-                session: decode::<D, _>(field("session"))?,
-                host: decode::<D, _>(field("host"))?,
-                status: decode::<D, _>(field("status"))?,
-                preview: decode::<D, _>(field("preview"))?,
-            },
-            "attachment" => Part::Attachment(decode::<D, _>(value)?),
-            "link_preview" => Part::LinkPreview(decode::<D, _>(value)?),
-            _ => Part::Unknown { kind, payload: value },
-        })
-    }
-}
-
-impl Serialize for Part {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::Error;
-        let with_type = |kind: &str, body: Value| -> Value {
-            let mut object = Map::new();
-            object.insert("type".into(), Value::String(kind.into()));
-            if let Value::Object(fields) = body {
-                object.extend(fields);
-            }
-            Value::Object(object)
-        };
-        let value = match self {
-            Part::Text { text, runs } => {
-                let mut object = Map::new();
-                object.insert("type".into(), "text".into());
-                object.insert("text".into(), text.clone().into());
-                if !runs.is_empty() {
-                    object.insert(
-                        "runs".into(),
-                        serde_json::to_value(runs).map_err(S::Error::custom)?,
-                    );
-                }
-                Value::Object(object)
-            }
-            Part::Work { session, host, status, preview } => {
-                let mut object = Map::new();
-                object.insert("type".into(), "work".into());
-                object.insert("session".into(), session.clone().into());
-                if let Some(host) = host {
-                    object.insert("host".into(), host.clone().into());
-                }
-                object.insert("status".into(), status.clone().into());
-                if let Some(preview) = preview {
-                    object.insert("preview".into(), preview.clone().into());
-                }
-                Value::Object(object)
-            }
-            Part::Attachment(a) => {
-                with_type("attachment", serde_json::to_value(a).map_err(S::Error::custom)?)
-            }
-            Part::LinkPreview(l) => {
-                with_type("link_preview", serde_json::to_value(l).map_err(S::Error::custom)?)
-            }
-            Part::Unknown { payload, .. } => payload.clone(),
-        };
-        value.serialize(serializer)
-    }
-}
-
 /// `ConversationReactionKind`: `{"tapback": ...}` or `{"emoji": ...}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -289,10 +202,122 @@ pub struct Message {
     pub thread: Option<ThreadObject>,
 }
 
+fn lenient_string<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    struct LenientStr;
+    impl<'de> serde::de::Visitor<'de> for LenientStr {
+        type Value = Option<String>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("any JSON value")
+        }
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(Some(v.to_owned()))
+        }
+        fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Self::Value, E> {
+            Ok(Some(v))
+        }
+        fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_none<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Self::Value, A::Error> {
+            while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
+            while map.next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+    }
+    deserializer.deserialize_any(LenientStr)
+}
+
+fn lenient_settings<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Settings>, D::Error> {
+    struct LenientSettings;
+    impl<'de> serde::de::Visitor<'de> for LenientSettings {
+        type Value = Option<Settings>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("any JSON value")
+        }
+        fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_none<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Self::Value, A::Error> {
+            while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut wake_policy = None;
+            while let Some(k) = map.next_key::<Cow<'de, str>>()? {
+                if k.as_ref() == "wake_policy" {
+                    wake_policy = map.next_value::<LenientStringBox>()?.0;
+                } else {
+                    let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                }
+            }
+            Ok(Some(Settings { wake_policy }))
+        }
+    }
+    struct LenientStringBox(Option<String>);
+    impl<'de> Deserialize<'de> for LenientStringBox {
+        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            lenient_string(deserializer).map(Self)
+        }
+    }
+    deserializer.deserialize_any(LenientSettings)
+}
+
 /// `ConversationSummary.Settings`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
-    #[serde(default, deserialize_with = "lenient")]
+    #[serde(default, deserialize_with = "lenient_string")]
     pub wake_policy: Option<String>,
 }
 
@@ -319,7 +344,7 @@ pub struct Summary {
     #[serde(default)]
     pub member_count: Option<i64>,
     /// `settings` read with `try?`: a wrong shape is no settings.
-    #[serde(default, deserialize_with = "lenient")]
+    #[serde(default, deserialize_with = "lenient_settings")]
     pub settings: Option<Settings>,
     #[serde(default)]
     pub channel_chief: Option<String>,
@@ -391,4 +416,110 @@ pub struct InboxEntry {
 
 fn group_kind() -> String {
     "group".into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn part_round_trips_both_type_first_and_out_of_order() -> Result<(), serde_json::Error> {
+        let parts = vec![
+            Part::Text {
+                text: "hello @chief".into(),
+                runs: vec![TextRun {
+                    start: 6,
+                    length: 6,
+                    mention: Some("chief".into()),
+                    link: None,
+                }],
+            },
+            Part::Text { text: "plain".into(), runs: Vec::new() },
+            Part::Work {
+                session: "s1".into(),
+                host: Some("worker-1".into()),
+                status: "running".into(),
+                preview: Some("building".into()),
+            },
+            Part::Attachment(Attachment {
+                hash: "abc".into(),
+                name: "shot.png".into(),
+                mime_type: "image/png".into(),
+                byte_count: 1024,
+                width: Some(800),
+                height: Some(600),
+                duration_ms: None,
+                poster: None,
+                preview: Some(DerivedImage {
+                    hash: "prev".into(),
+                    mime_type: "image/jpeg".into(),
+                    byte_count: 128,
+                }),
+            }),
+            Part::LinkPreview(LinkPreview {
+                url: "https://example.com".into(),
+                title: Some("Example".into()),
+                site: Some("example.com".into()),
+                image: None,
+            }),
+            Part::Unknown {
+                kind: "future_widget".into(),
+                payload: json!({"type": "future_widget", "url": "https://x.test", "extra": 7}),
+            },
+        ];
+        for part in &parts {
+            let encoded = serde_json::to_string(part)?;
+            let decoded: Part = serde_json::from_str(&encoded)?;
+            assert_eq!(&decoded, part);
+        }
+        // Out-of-order keys (fallback path) match fast path identically.
+        let ooo_text: Part =
+            serde_json::from_str(r#"{"runs":null,"text":"late type","type":"text"}"#)?;
+        assert_eq!(ooo_text, Part::Text { text: "late type".into(), runs: Vec::new() });
+        let ooo_unknown: Part = serde_json::from_str(r#"{"extra":9,"type":"custom_card"}"#)?;
+        assert_eq!(
+            ooo_unknown,
+            Part::Unknown {
+                kind: "custom_card".into(),
+                payload: json!({"extra": 9, "type": "custom_card"}),
+            }
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn repeated_type_key_rejects_typed_and_matches_value_path_in_history_page()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dup_part =
+            r#"{"type":"text","text":"hello","type":"link_preview","url":"https://example.com"}"#;
+        assert!(serde_json::from_str::<Part>(dup_part).is_err());
+
+        let req_bytes = format!(
+            r#"{{"page":{{"messages":[{{"id":"m1","conversation":"c1","seq":1,"client_msg_id":"cm1","author":"u1","parts":[{dup_part}],"created_at":"2026-01-01T00:00:00Z"}}],"threads":[]}}}}"#,
+        );
+        let from_bytes: Value = serde_json::from_slice(&crate::ops::call_json(
+            "mapping.historyPage",
+            req_bytes.as_bytes(),
+        )?)?;
+        let req_value: Value = serde_json::from_str(&req_bytes)?;
+        let from_value = crate::ops::call("mapping.historyPage", &req_value)?;
+        assert_eq!(from_bytes, from_value);
+        // Verify the resolved part is LinkPreview (last `type` wins), not Text.
+        let part_json = from_bytes
+            .get("messages")
+            .and_then(|m| m.get(0))
+            .and_then(|m| m.get("parts"))
+            .and_then(|p| p.get(0));
+        assert!(
+            part_json.and_then(|p| p.get("linkPreview")).is_some(),
+            "expected linkPreview part, got {part_json:?}"
+        );
+
+        // Unknown first `type` overridden by a later known `type` also resolves last-value-wins.
+        let dup_unknown: Part =
+            serde_json::from_str(r#"{"type":"future_widget","text":"later","type":"text"}"#)?;
+        assert_eq!(dup_unknown, Part::Text { text: "later".into(), runs: Vec::new() });
+        Ok(())
+    }
 }

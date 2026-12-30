@@ -22,12 +22,16 @@ export function keptCloudIncluded(now = Date.now()): string | null {
 
 export function keepCloudIncluded(tiers: unknown) {
   try {
+    const store = globalThis.localStorage;
+    if (!store) return;
     if (tiers) {
-      localStorage.setItem(AT_KEY, String(Date.now()));
-      localStorage.setItem(CLOUD_INCLUDED_KEPT_KEY, JSON.stringify(tiers));
+      const now = String(Date.now());
+      if (store.getItem(AT_KEY) !== now) store.setItem(AT_KEY, now);
+      const raw = JSON.stringify(tiers);
+      if (store.getItem(CLOUD_INCLUDED_KEPT_KEY) !== raw) store.setItem(CLOUD_INCLUDED_KEPT_KEY, raw);
     } else {
-      localStorage.removeItem(CLOUD_INCLUDED_KEPT_KEY);
-      localStorage.removeItem(AT_KEY);
+      if (store.getItem(CLOUD_INCLUDED_KEPT_KEY) !== null) store.removeItem(CLOUD_INCLUDED_KEPT_KEY);
+      if (store.getItem(AT_KEY) !== null) store.removeItem(AT_KEY);
     }
   } catch {
     // No storage here: the next page asks, as before.

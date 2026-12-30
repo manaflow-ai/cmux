@@ -2,13 +2,18 @@
 
 pub mod chat;
 pub mod ffi;
+mod ffi_wire;
+mod frame_hints;
 pub mod page;
+mod page_types;
+mod row_meta;
 pub mod sender_token;
 pub mod tokio_list;
 mod upgrade;
 pub mod wire;
 
 use acpmux_list_types::{OriginState, RowKey, Summary};
+use frame_hints::ChangeCredit;
 
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -99,10 +104,12 @@ pub enum Change<T> {
 /// Encodes a list summary using the object shape expected by the v1 app.
 /// Opaque extension fields are retained and typed fields win when both exist.
 pub fn v1_row(summary: &Summary, origin_state: OriginState, parent: Option<&Summary>) -> Value {
-    let mut object = serde_json::from_str::<Value>(summary.extra.get())
-        .ok()
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default();
+    let mut object = if summary.extra.get() == "{}" {
+        serde_json::Map::new()
+    } else {
+        serde_json::from_str::<serde_json::Map<String, Value>>(summary.extra.get())
+            .unwrap_or_default()
+    };
     object.insert("sessionId".into(), Value::String(summary.chat_id.clone()));
     object.insert("title".into(), Value::String(summary.title.clone()));
     object.insert("harness".into(), Value::String(summary.harness.clone()));
@@ -277,9 +284,7 @@ pub struct SkipCounters {
 
 struct QueuedChange<T> {
     pub(crate) change: Change<T>,
-    pub(crate) sid: Option<String>,
-    pub(crate) bytes: u64,
-    pub(crate) charge: bool,
+    pub(crate) credit: ChangeCredit,
 }
 
 impl<T> Client<T>
@@ -466,7 +471,7 @@ where
     }
     pub fn next_change(&mut self) -> Option<Change<T>> {
         let queued = self.next_change_uncredited()?;
-        self.acknowledge_change(&queued);
+        self.acknowledge_change(&queued.credit);
         Some(queued.change)
     }
 
@@ -478,11 +483,11 @@ where
     }
 
     /// Returns credit for a change previously removed with [`Self::next_change_uncredited`].
-    pub(crate) fn acknowledge_change(&mut self, queued: &QueuedChange<T>) {
-        if queued.charge
-            && let Some(sid) = queued.sid.as_deref()
+    pub(crate) fn acknowledge_change(&mut self, credit: &ChangeCredit) {
+        if credit.charge
+            && let Some(sid) = credit.sid.as_deref()
         {
-            self.charge_frame_now(Some(sid), queued.bytes);
+            self.charge_frame_now(Some(sid), credit.bytes);
         }
     }
 
@@ -539,7 +544,7 @@ where
                 ));
             }
         }
-        let need = self.frame_total.map_or(4, |total| total).saturating_sub(self.frame_buf.len());
+        let need = self.frame_total.unwrap_or(4).saturating_sub(self.frame_buf.len());
         let used = need.min(bytes.len());
         self.frame_buf.extend_from_slice(bytes.get(..used).unwrap_or_default());
         if self.frame_total.is_none() && self.frame_buf.len() >= 4 {
@@ -799,7 +804,8 @@ where
     }
 
     fn push_change(&mut self, change: Change<T>, sid: Option<String>, bytes: u64, charge: bool) {
-        self.changes.push_back(QueuedChange { change, sid, bytes, charge });
+        self.changes
+            .push_back(QueuedChange { change, credit: ChangeCredit { sid, bytes, charge } });
     }
 
     fn queue_subscriptions(&mut self) {
@@ -816,17 +822,8 @@ where
         self.queue_chat_requests();
     }
 
-    fn row_key(value: &Value) -> Option<ListKey> {
-        Some(ListKey {
-            last_activity: value.get("lastActivity")?.as_u64()?,
-            chat_id: value.get("chatId").or_else(|| value.get("sessionId"))?.as_str()?.to_owned(),
-            origin: value.get("origin").and_then(Value::as_str).unwrap_or("local").to_owned(),
-            past: false,
-        })
-    }
-
     fn value_key<U: Serialize>(row: &U) -> Option<ListKey> {
-        serde_json::to_value(row).ok().and_then(|value| Self::row_key(&value))
+        row_meta::extract_row_meta(row).and_then(row_meta::RowMeta::into_list_key)
     }
 
     fn rows_v1(&self, sid: &str) -> bool {
@@ -927,19 +924,19 @@ where
         }
     }
 
-    fn prepare_rows(&mut self, sid: &str, rows: &[T]) {
+    fn prepare_rows(&mut self, sid: &str, rows: &[T]) -> Vec<Option<Summary>> {
         if !self.rows_v1(sid) {
-            return;
+            return Vec::new();
         }
-        let summaries: Vec<Summary> = rows
+        let mut scratch = Vec::with_capacity(512);
+        let summaries: Vec<Option<Summary>> = rows
             .iter()
-            .filter_map(|row| {
-                serde_json::to_value(row).ok().and_then(|value| serde_json::from_value(value).ok())
-            })
+            .map(|row| frame_hints::decode_summary_with_buf(row, &mut scratch))
             .collect();
-        for summary in &summaries {
+        for summary in summaries.iter().flatten() {
             self.record_summary(sid, summary);
         }
+        summaries
     }
 
     fn record_origin_state(&mut self, sid: &str, origin: String, state: OriginState) {
@@ -968,29 +965,26 @@ where
         Self::detach_child(mirror, child);
     }
 
-    fn render_row(&self, sid: &str, row: T) -> T {
-        if !self.rows_v1(sid) {
-            return row;
-        }
-        let Ok(value) = serde_json::to_value(&row) else { return row };
-        let Ok(summary) = serde_json::from_value::<Summary>(value) else { return row };
+    fn render_row(&self, sid: &str, row: T, summary: &Summary) -> T {
         let origin_state = self
             .subscriptions
             .get(sid)
             .and_then(|sub| sub.mirror.as_ref())
             .and_then(|mirror| mirror.origin_states.get(&summary.origin).copied())
             .unwrap_or(OriginState::Connected);
-        let parent = Self::parent_identity(&summary).and_then(|id| self.synthetic_parent(sid, &id));
-        let rendered = v1_row(&summary, origin_state, parent.as_ref());
+        let parent = Self::parent_identity(summary).and_then(|id| self.synthetic_parent(sid, &id));
+        let rendered = v1_row(summary, origin_state, parent.as_ref());
         serde_json::from_value(rendered).unwrap_or(row)
     }
 
-    fn render_rows(&self, sid: &str, rows: Vec<T>) -> Vec<T> {
-        rows.into_iter().map(|row| self.render_row(sid, row)).collect()
-    }
-
-    fn summary_is_live(value: &Value) -> bool {
-        value.get("state").and_then(Value::as_str).is_none_or(acpmux_list_types::is_live_state)
+    fn render_rows(&self, sid: &str, rows: Vec<T>, summaries: Vec<Option<Summary>>) -> Vec<T> {
+        rows.into_iter()
+            .zip(summaries)
+            .map(|(row, summary)| match summary {
+                Some(summary) => self.render_row(sid, row, &summary),
+                None => row,
+            })
+            .collect()
     }
 
     fn row_identity(key: &ListKey) -> (String, String) {
@@ -1298,10 +1292,7 @@ where
                 self.queue_subscriptions();
             }
             FrameKind::Window => {
-                let sid_hint = frame
-                    .decode_json::<Value>()
-                    .ok()
-                    .and_then(|value| value.get("sid").and_then(Value::as_str).map(str::to_owned));
+                let sid_hint = frame_hints::sid_hint(frame.payload());
                 let is_folders = sid_hint.as_deref().is_some_and(|sid| {
                     self.subscriptions
                         .get(sid)
@@ -1358,13 +1349,14 @@ where
                     self.subscriptions.get(&sid).map(|sub| sub.replaying).unwrap_or(false);
                 let mirror =
                     self.subscriptions.get(&sid).and_then(|sub| sub.mirror.as_ref()).is_some();
-                let raw_rows = window.rows.clone();
-                if mirror {
+                let summaries = if mirror {
                     for origin in &window.origins {
                         self.record_origin_state(&sid, origin.id.clone(), origin.state);
                     }
-                    self.prepare_rows(&sid, &raw_rows);
-                }
+                    self.prepare_rows(&sid, &window.rows)
+                } else {
+                    Vec::new()
+                };
                 if let Some(sub) = self.subscriptions.get_mut(&sid) {
                     sub.cursor = Cursor(window.cursor);
                     sub.edition = window.edition;
@@ -1373,8 +1365,13 @@ where
                     if let Some(mirror) = sub.mirror.as_mut() {
                         mirror.read_error_since_progress = false;
                         mirror.reads_stopped = false;
-                        for row in &raw_rows {
-                            if let Some(key) = Self::value_key(row) {
+                        for (idx, row) in window.rows.iter().enumerate() {
+                            let key = summaries
+                                .get(idx)
+                                .and_then(Option::as_ref)
+                                .map(frame_hints::summary_list_key)
+                                .or_else(|| Self::value_key(row));
+                            if let Some(key) = key {
                                 let id = Self::row_identity(&key);
                                 mirror.seen.insert(id.clone(), key.clone());
                                 mirror.held.insert(id, key);
@@ -1387,8 +1384,8 @@ where
                 {
                     Self::prune_parent_tracking(mirror);
                 }
-                if mirror {
-                    window.rows = self.render_rows(&sid, raw_rows);
+                if mirror && !summaries.is_empty() {
+                    window.rows = self.render_rows(&sid, window.rows, summaries);
                 }
                 self.push_change(Change::Window(window), Some(sid.clone()), frame_bytes, true);
                 if replaying {
@@ -1399,10 +1396,7 @@ where
                 }
             }
             FrameKind::Page => {
-                let sid_hint = frame
-                    .decode_json::<Value>()
-                    .ok()
-                    .and_then(|value| value.get("sid").and_then(Value::as_str).map(str::to_owned));
+                let sid_hint = frame_hints::sid_hint(frame.payload());
                 if let Some(sid) = sid_hint.as_deref()
                     && self.is_relay_page(sid)
                 {
@@ -1470,31 +1464,26 @@ where
                     mirror.read_error_since_progress = false;
                 }
                 let state = self.pages.remove(&sid).unwrap_or_default();
-                let raw_rows = page.rows.clone();
-                if self.rows_v1(&sid) && matches!(state.purpose, PagePurpose::User) {
-                    self.prepare_rows(&sid, &raw_rows);
-                }
-                if matches!(state.purpose, PagePurpose::User | PagePurpose::MirrorWalk) {
-                    page.rows.retain(|row| {
-                        let Some(value) = serde_json::to_value(row).ok() else { return true };
-                        let key = value
-                            .get("chatId")
-                            .or_else(|| value.get("sessionId"))
-                            .and_then(Value::as_str)
-                            .map(str::to_owned);
-                        let origin = value.get("origin").and_then(Value::as_str).unwrap_or("local");
-                        if let Some(key) = key
-                            && state.changed_keys.contains(&(origin.to_owned(), key))
-                        {
-                            return false;
-                        }
-                        !state.removed_origins.contains(origin)
-                    });
+                let mut summaries =
+                    if self.rows_v1(&sid) && matches!(state.purpose, PagePurpose::User) {
+                        self.prepare_rows(&sid, &page.rows)
+                    } else {
+                        Vec::new()
+                    };
+                if (!state.changed_keys.is_empty() || !state.removed_origins.is_empty())
+                    && matches!(state.purpose, PagePurpose::User | PagePurpose::MirrorWalk)
+                {
+                    frame_hints::filter_page_rows(
+                        &mut page.rows,
+                        &mut summaries,
+                        &state.changed_keys,
+                        &state.removed_origins,
+                    );
                 }
                 match state.purpose {
                     PagePurpose::User => {
-                        if self.rows_v1(&sid) {
-                            page.rows = self.render_rows(&sid, page.rows);
+                        if !summaries.is_empty() {
+                            page.rows = self.render_rows(&sid, page.rows, summaries);
                         }
                         self.push_change(Change::Page(page), Some(sid.clone()), frame_bytes, true);
                         let restart_walk = self
@@ -1528,11 +1517,7 @@ where
                 }
             }
             FrameKind::Delta => {
-                let Ok(value) = frame.decode_json::<Value>() else {
-                    self.protocol_error("malformed delta");
-                    return;
-                };
-                self.accept_delta_value(value, frame_bytes);
+                self.accept_delta_frame(&frame, frame_bytes);
             }
             FrameKind::Dropped => {
                 let Ok(drop) = frame.decode_json::<wire::Dropped>() else {
@@ -1650,16 +1635,17 @@ where
     }
 
     fn accept_mirror_walk_page(&mut self, page: PageResult<T>, frame_bytes: u64) {
-        let sid = page.sid.clone();
+        let sid = page.sid;
         let cursor = self.subscriptions.get(&sid).map(|sub| sub.cursor).unwrap_or_default();
-        let raw_rows = page.rows.clone();
-        if self.rows_v1(&sid) {
-            self.prepare_rows(&sid, &raw_rows);
-        }
+        let summaries = self.prepare_rows(&sid, &page.rows);
+        let has_summaries = summaries.len() == page.rows.len();
+        let mut summaries_iter = summaries.into_iter();
         let mut emitted = false;
-        for row in raw_rows {
-            let key = Self::value_key(&row);
-            if let Some(key) = key.clone()
+        for row in page.rows {
+            let typed = if has_summaries { summaries_iter.next().flatten() } else { None };
+            let key =
+                typed.as_ref().map(frame_hints::summary_list_key).or_else(|| Self::value_key(&row));
+            if let Some(key) = key
                 && let Some(sub) = self.subscriptions.get_mut(&sid)
                 && let Some(mirror) = sub.mirror.as_mut()
             {
@@ -1667,7 +1653,10 @@ where
                 mirror.seen.insert(id.clone(), key.clone());
                 mirror.held.insert(id, key);
             }
-            let row = self.render_row(&sid, row);
+            let row = match typed.as_ref() {
+                Some(summary) => self.render_row(&sid, row, summary),
+                None => row,
+            };
             self.push_change(
                 Change::Summary { sid: sid.clone(), seq: cursor.0, summary: row, replay: false },
                 Some(sid.clone()),
@@ -1720,19 +1709,24 @@ where
         frame_bytes: u64,
         requested_keys: Vec<ListKey>,
     ) {
-        let sid = page.sid.clone();
-        let raw_rows = page.rows.clone();
-        if self.rows_v1(&sid) {
-            self.prepare_rows(&sid, &raw_rows);
-        }
+        let sid = page.sid;
+        let summaries = self.prepare_rows(&sid, &page.rows);
+        let has_summaries = summaries.len() == page.rows.len();
+        let mut summaries_iter = summaries.into_iter();
         let mut emitted = false;
         let mut answered = 0usize;
-        for row in raw_rows {
-            let Some(key) = Self::value_key(&row) else { continue };
+        for row in page.rows {
+            let typed = if has_summaries { summaries_iter.next().flatten() } else { None };
+            let (key, live) = if let Some(summary) = typed.as_ref() {
+                (frame_hints::summary_list_key(summary), summary.is_live())
+            } else {
+                let Some(meta) = row_meta::extract_row_meta(&row) else { continue };
+                let live = meta.is_live();
+                let Some(key) = meta.into_list_key() else { continue };
+                (key, live)
+            };
             let id = Self::row_identity(&key);
             answered = answered.saturating_add(1);
-            let live =
-                serde_json::to_value(&row).ok().is_some_and(|value| Self::summary_is_live(&value));
             let internal_only =
                 self.subscriptions.get(&sid).and_then(|sub| sub.mirror.as_ref()).is_some_and(
                     |mirror| {
@@ -1743,20 +1737,19 @@ where
                 && let Some(mirror) = sub.mirror.as_mut()
             {
                 if live || mirror.caller_wanted.contains(&id) {
-                    mirror.held.insert(id.clone(), key.clone());
+                    mirror.held.insert(id.clone(), key);
                 } else {
                     Self::remove_held(mirror, &id);
                 }
             }
             let cursor = self.subscriptions.get(&sid).map(|sub| sub.cursor.0).unwrap_or_default();
             if !internal_only {
+                let summary = match typed.as_ref() {
+                    Some(summary) => self.render_row(&sid, row, summary),
+                    None => row,
+                };
                 self.push_change(
-                    Change::Summary {
-                        sid: sid.clone(),
-                        seq: cursor,
-                        summary: self.render_row(&sid, row),
-                        replay: false,
-                    },
+                    Change::Summary { sid: sid.clone(), seq: cursor, summary, replay: false },
                     Some(sid.clone()),
                     frame_bytes,
                     !emitted,
@@ -1870,15 +1863,15 @@ where
     }
 
     fn skip_unknown(&mut self, _kind: u8, frame: &Frame, frame_bytes: u64) {
-        let Ok(value) = frame.decode_json::<Value>() else {
+        let Some((sid, seq)) = frame_hints::sid_seq_hint(frame.payload()) else {
             self.charge_frame_now(None, frame_bytes);
             return;
         };
-        let sid = value.get("sid").and_then(Value::as_str);
+        let sid = sid.as_deref();
         if sid.is_some_and(|sid| !self.subscriptions.contains_key(sid)) {
             self.skips.unheld_sid = self.skips.unheld_sid.saturating_add(1);
         }
-        if let (Some(sid), Some(seq)) = (sid, value.get("seq").and_then(Value::as_u64)) {
+        if let (Some(sid), Some(seq)) = (sid, seq) {
             self.advance(sid, seq);
             if self.subscriptions.contains_key(sid) {
                 self.charge_frame_now(Some(sid), frame_bytes);
@@ -1888,14 +1881,23 @@ where
         }
     }
 
-    fn accept_delta_value(&mut self, value: Value, frame_bytes: u64) {
-        let sid = value.get("sid").and_then(Value::as_str).unwrap_or_default().to_owned();
-        if !self.subscriptions.contains_key(&sid) {
+    fn accept_delta_frame(&mut self, frame: &Frame, frame_bytes: u64) {
+        let Ok(envelope) = frame_hints::parse_delta_envelope(frame.payload()) else {
+            self.protocol_error("malformed delta");
+            return;
+        };
+        let Some(envelope) = envelope else {
+            self.skips.unheld_sid = self.skips.unheld_sid.saturating_add(1);
+            self.charge_frame_now(None, frame_bytes);
+            return;
+        };
+        if !self.subscriptions.contains_key(envelope.sid.as_ref()) {
             self.skips.unheld_sid = self.skips.unheld_sid.saturating_add(1);
             self.charge_frame_now(None, frame_bytes);
             return;
         }
-        let replay = match value.get("replay").and_then(Value::as_str) {
+        let sid = envelope.sid.into_owned();
+        let replay = match envelope.replay.as_deref() {
             Some("replay") | Some("end") => {
                 self.subscriptions.get(&sid).is_some_and(|sub| sub.replaying)
             }
@@ -1905,39 +1907,55 @@ where
                 return;
             }
         };
-        let replay_end = value.get("replay").and_then(Value::as_str) == Some("end");
+        let replay_end = envelope.replay.as_deref() == Some("end");
         if let Some(sub) = self.subscriptions.get_mut(&sid) {
             sub.window_taken = true;
         }
-        let Some(ops) = value.get("ops").and_then(Value::as_array) else {
+        let Some(ops) = envelope.ops.and_then(frame_hints::parse_ops_slice) else {
             self.protocol_error("malformed delta operations");
             return;
         };
+        let rows_v1 = self.rows_v1(&sid);
         let mut charged = false;
         let mut emitted = false;
         for raw in ops {
-            let Some(seq) = raw.get("seq").and_then(Value::as_u64) else {
-                self.skips.missing_seq = self.skips.missing_seq.saturating_add(1);
-                continue;
-            };
-            match serde_json::from_value::<DeltaOp<T>>(raw.clone()) {
+            match serde_json::from_str::<DeltaOp<T>>(raw.get()) {
                 Ok(DeltaOp::Summary { seq, summary }) => {
                     self.advance(&sid, seq);
-                    self.note_page_summary(&sid, &summary);
-                    let value = serde_json::to_value(&summary).ok();
-                    let key = value.as_ref().and_then(Self::row_key);
-                    let live = value.as_ref().is_some_and(Self::summary_is_live);
-                    if self.rows_v1(&sid)
-                        && let Ok(typed) = value.clone().map(serde_json::from_value).transpose()
-                        && let Some(typed) = typed
+                    let typed =
+                        if rows_v1 { frame_hints::parse_summary_op(raw.get()) } else { None };
+                    let track_page = self.pages.contains_key(&sid);
+                    let (key, live, page_key) = if let Some(typed) = typed.as_ref() {
+                        (
+                            Some(frame_hints::summary_list_key(typed)),
+                            typed.is_live(),
+                            track_page.then(|| (typed.origin.clone(), typed.chat_id.clone())),
+                        )
+                    } else if let Some(meta) = row_meta::extract_row_meta(&summary) {
+                        let live = meta.is_live();
+                        let page_key = if track_page {
+                            meta.chat_id()
+                                .map(|chat_id| (meta.origin().to_owned(), chat_id.to_owned()))
+                        } else {
+                            None
+                        };
+                        (meta.into_list_key(), live, page_key)
+                    } else {
+                        (None, false, None)
+                    };
+                    if let Some(page_key) = page_key
+                        && let Some(page) = self.pages.get_mut(&sid)
                     {
-                        self.record_summary(&sid, &typed);
+                        page.changed_keys.insert(page_key);
                     }
-                    let (live_view, held, wanted, mirrored) = self
+                    if let Some(typed) = typed.as_ref() {
+                        self.record_summary(&sid, typed);
+                    }
+                    let id = key.as_ref().map(Self::row_identity);
+                    let (live_view, held, wanted, mirrored, internal_only) = self
                         .subscriptions
                         .get(&sid)
                         .map(|sub| {
-                            let id = key.as_ref().map(Self::row_identity);
                             let mirror = sub.mirror.as_ref();
                             (
                                 Self::sub_view_is_live(sub),
@@ -1948,19 +1966,15 @@ where
                                     mirror.is_some_and(|mirror| mirror.wanted.contains_key(id))
                                 }),
                                 mirror.is_some(),
+                                id.as_ref().is_some_and(|id| {
+                                    mirror.is_some_and(|mirror| {
+                                        mirror.internal_wanted.contains(id)
+                                            && !mirror.caller_wanted.contains(id)
+                                    })
+                                }),
                             )
                         })
-                        .unwrap_or((false, false, false, false));
-                    let internal_only = key.as_ref().is_some_and(|key| {
-                        let id = Self::row_identity(key);
-                        self.subscriptions
-                            .get(&sid)
-                            .and_then(|sub| sub.mirror.as_ref())
-                            .is_some_and(|mirror| {
-                                mirror.internal_wanted.contains(&id)
-                                    && !mirror.caller_wanted.contains(&id)
-                            })
-                    });
+                        .unwrap_or((false, false, false, false, false));
                     let left = live_view && !live && held && !wanted;
                     let deliver =
                         !mirrored || (!internal_only && (!live_view || live || held || wanted));
@@ -1978,39 +1992,23 @@ where
                             Self::remove_held(mirror, &id);
                         }
                     }
-                    if !live && let Some(key) = value.as_ref().and_then(Self::row_key) {
-                        self.release_parent_if_unused(&sid, &Self::row_identity(&key));
+                    if !live && let Some(id) = id.as_ref() {
+                        self.release_parent_if_unused(&sid, id);
                     }
-                    if left {
+                    if left || deliver {
                         let charge = !charged;
                         charged = true;
                         emitted = true;
-                        self.push_change(
-                            Change::Left {
-                                sid: sid.clone(),
-                                seq,
-                                summary: self.render_row(&sid, summary),
-                                replay,
-                            },
-                            Some(sid.clone()),
-                            frame_bytes,
-                            charge,
-                        );
-                    } else if deliver {
-                        let charge = !charged;
-                        charged = true;
-                        emitted = true;
-                        self.push_change(
-                            Change::Summary {
-                                sid: sid.clone(),
-                                seq,
-                                summary: self.render_row(&sid, summary),
-                                replay,
-                            },
-                            Some(sid.clone()),
-                            frame_bytes,
-                            charge,
-                        );
+                        let summary = match typed.as_ref() {
+                            Some(typed) => self.render_row(&sid, summary, typed),
+                            None => summary,
+                        };
+                        let change = if left {
+                            Change::Left { sid: sid.clone(), seq, summary, replay }
+                        } else {
+                            Change::Summary { sid: sid.clone(), seq, summary, replay }
+                        };
+                        self.push_change(change, Some(sid.clone()), frame_bytes, charge);
                     }
                 }
                 Ok(DeltaOp::Gone { seq, origin, chat_id }) => {
@@ -2036,7 +2034,7 @@ where
                         mirror.pending_wanted_ids.remove(&id);
                     }
                     self.release_parent_if_unused(&sid, &(origin.clone(), chat_id.clone()));
-                    let why = raw.get("why").and_then(Value::as_str).map(str::to_owned);
+                    let why = frame_hints::parse_gone_why(raw.get());
                     self.push_change(
                         Change::Gone { sid: sid.clone(), seq, origin, chat_id, why, replay },
                         Some(sid.clone()),
@@ -2119,19 +2117,24 @@ where
                     );
                 }
                 Err(_) => {
+                    let meta = frame_hints::parse_unknown_op_meta(raw.get());
+                    let Some(seq) = meta.seq else {
+                        self.skips.missing_seq = self.skips.missing_seq.saturating_add(1);
+                        continue;
+                    };
                     self.skips.unknown_op = self.skips.unknown_op.saturating_add(1);
                     self.advance(&sid, seq);
                     if let Some(page) = self.pages.get_mut(&sid)
-                        && let Some(chat_id) = raw.get("chatId").and_then(Value::as_str)
+                        && let Some(chat_id) = meta.chat_id
                     {
-                        let origin = raw.get("origin").and_then(Value::as_str).unwrap_or("local");
+                        let origin = meta.origin.as_deref().unwrap_or("local");
                         if let Some(sub) = self.subscriptions.get_mut(&sid)
                             && let Some(mirror) = sub.mirror.as_mut()
                             && mirror.walking
                         {
-                            mirror.touched.insert((origin.to_owned(), chat_id.to_owned()));
+                            mirror.touched.insert((origin.to_owned(), chat_id.to_string()));
                         }
-                        page.changed_keys.insert((origin.to_owned(), chat_id.to_owned()));
+                        page.changed_keys.insert((origin.to_owned(), chat_id.into_owned()));
                     }
                 }
             }
@@ -2230,17 +2233,6 @@ where
             0,
             false,
         );
-    }
-
-    fn note_page_summary(&mut self, sid: &str, summary: &T) {
-        let Some(page) = self.pages.get_mut(sid) else { return };
-        let Ok(value) = serde_json::to_value(summary) else { return };
-        if let Some(key) =
-            value.get("chatId").or_else(|| value.get("sessionId")).and_then(Value::as_str)
-        {
-            let origin = value.get("origin").and_then(Value::as_str).unwrap_or("local");
-            page.changed_keys.insert((origin.to_owned(), key.to_owned()));
-        }
     }
 
     fn note_page_folder(&mut self, sid: &str, row: &wire::FolderRow) {

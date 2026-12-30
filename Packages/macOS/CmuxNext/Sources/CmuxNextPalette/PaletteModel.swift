@@ -109,8 +109,8 @@ public final class PaletteModel {
     /// Cmd-K on a row that runs a registry action: opens the shortcut
     /// recorder. Returns false when it cannot (then the Actions menu opens).
     @ObservationIgnored public var onEditShortcut: (@MainActor (ActionID) -> Bool)?
-    /// A page change dropped an open shortcut recorder.
     @ObservationIgnored var onDropShortcutRecorder: (() -> Void)?
+    @ObservationIgnored public var onHighlightTarget: (@MainActor (ActionTargetRef?) -> Void)?
     /// Accessibility announcement of the scope now on top (the controller
     /// posts it).
     @ObservationIgnored public var onAnnounce: (@MainActor (String) -> Void)?

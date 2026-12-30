@@ -9,6 +9,7 @@
 // long dashboard mounts only the lines near the viewport (useDashboardWindow, over the page's own
 // scroll), each row is a memoized CiRow that draws again only when its own jobs change, and the
 // clock's tick redraws only the rows with a running job.
+import { flushSync } from "react-dom";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { startVisibleInterval } from "../../ui/visibleInterval";
 import {
@@ -46,6 +47,8 @@ import {
   type DashboardItem,
   type DashboardRow,
   type DashboardSize,
+  countGridTracks,
+  mergeHeldIndices,
 } from "./checksModel";
 import { DashboardList } from "./DashboardList";
 import type { GitHubStore } from "./store";
@@ -362,12 +365,18 @@ function useColumns(list: RefObject<HTMLElement | null>, drawn: boolean): number
     const element = list.current;
     const probe = element?.querySelector<HTMLElement>(".gh-ci-probe");
     if (!element || !probe) return undefined;
-    const read = () => {
-      const tracks = getComputedStyle(probe).gridTemplateColumns.split(" ").filter(Boolean).length;
-      setColumns(Math.max(1, tracks));
-    };
-    read();
-    return observeElementResize(element, read);
+    const countTracks = () => countGridTracks(getComputedStyle(probe).gridTemplateColumns);
+    let lastColumns = countTracks();
+    setColumns(lastColumns);
+    return observeElementResize(element, (entry) => {
+      if (entry?.contentRect && entry.contentRect.width <= 0 && element.clientWidth <= 0) return;
+      const next = countTracks();
+      if (next === lastColumns) return;
+      lastColumns = next;
+      return () => {
+        flushSync(() => setColumns(next));
+      };
+    });
   }, [list, drawn]);
   return columns;
 }
@@ -394,10 +403,26 @@ function useDashboardWindow(list: RefObject<HTMLElement | null>, items: readonly
   useLayoutEffect(() => {
     const element = list.current;
     if (!windowed || !element) return undefined;
-    const place = () =>
-      setTop(Math.round(element.getBoundingClientRect().top + (element.ownerDocument.defaultView?.scrollY ?? 0)));
-    place();
-    return observeElementResize(element.closest("main") ?? element, place);
+    const readTop = () =>
+      Math.round(element.getBoundingClientRect().top + (element.ownerDocument.defaultView?.scrollY ?? 0));
+    let lastTop = readTop();
+    setTop(lastTop);
+    return observeElementResize(element.closest("main") ?? element, (entry) => {
+      if (
+        entry?.contentRect &&
+        entry.contentRect.width <= 0 &&
+        entry.contentRect.height <= 0 &&
+        element.clientWidth <= 0 &&
+        element.clientHeight <= 0
+      )
+        return;
+      const next = readTop();
+      if (next === lastTop) return;
+      lastTop = next;
+      return () => {
+        flushSync(() => setTop(next));
+      };
+    });
   }, [list, windowed]);
   // A row's parent line can change across a refresh or a column resize. Pin its current line by
   // row identity, so focus can follow the same control even when it is well outside the viewport.
@@ -446,8 +471,7 @@ function useDashboardWindow(list: RefObject<HTMLElement | null>, items: readonly
       const near = defaultRangeExtractor(range);
       const held =
         focused < 0 ? ends : [focused, stopFrom(items, focused - 1, -1), stopFrom(items, focused + 1, 1), ...ends];
-      const far = held.filter((index) => index >= 0 && index < range.count && !near.includes(index));
-      return far.length === 0 ? near : [...new Set([...near, ...far])].sort((a, b) => a - b);
+      return mergeHeldIndices(near, held, range.count);
     },
     [focused, ends, items],
   );

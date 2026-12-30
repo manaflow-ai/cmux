@@ -108,17 +108,14 @@ public final class AgentCursorInputBridge {
     /// The event without its `typing` field (which the vendored decoder
     /// does not know yet), and the typing; a `typing` the schema rejects
     /// rejects the event, as the decoder rejects any other bad field.
+    private nonisolated static let typingKeyBytes = Data(#""typing""#.utf8)
+    private nonisolated static let unicodeEscapeBytes = Data(#"\u"#.utf8)
+
     static func splitTyping(_ data: Data) throws -> (data: Data, typing: AgentTyping?) {
-        guard var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let raw = object.removeValue(forKey: "typing") else {
+        guard data.range(of: typingKeyBytes) != nil || data.range(of: unicodeEscapeBytes) != nil else {
             return (data, nil)
         }
-        guard let typing = AgentTyping.parse(raw) else { throw AutomationInputEventError.invalidField("typing") }
-        let kind = object["kind"] as? String
-        guard kind == AutomationInputEvent.Kind.type.rawValue || kind == AutomationInputEvent.Kind.key.rawValue else {
-            throw AutomationInputEventError.invalidField("typing")
-        }
-        return (try JSONSerialization.data(withJSONObject: object), typing)
+        return try AgentCursorTypingScanner(data).split()
     }
 
     /// A lease frame (`observeLeases`): a session that holds no lease any

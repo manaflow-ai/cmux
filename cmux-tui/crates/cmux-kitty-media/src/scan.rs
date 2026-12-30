@@ -42,6 +42,66 @@ enum State {
     Payload,
 }
 
+/// Result of inspecting a Kitty graphics control header in place when `;` is
+/// present inside the current input slice.
+enum InlineControl {
+    /// Direct, unknown, or invalid control header ending at `semi`: stream
+    /// straight into `ApcBody` without diverting or copying into `held`.
+    PassThrough { semi: usize, next_direct_open: Option<bool> },
+    /// File/temp/shm control header ending at `semi`: must be held in `Payload`.
+    HoldFile { semi: usize },
+    /// Control header does not end at `;` within this slice or exceeds the cap;
+    /// fall back to buffered `State::Control`.
+    Buffer,
+}
+
+/// Scans `rest` (bytes immediately after `ESC _ G`) for a printable ASCII
+/// control header terminated by `;` within `max_held_bytes`.
+#[inline]
+fn inspect_inline_control(rest: &[u8], max_held_bytes: usize, open: bool) -> InlineControl {
+    let limit = rest.len().min(max_held_bytes);
+    let mut pos = 0usize;
+    while pos < limit {
+        let Some(&byte) = rest.get(pos) else { break };
+        if byte == b';' || !(0x20..=0x7e).contains(&byte) {
+            break;
+        }
+        pos = pos.saturating_add(1);
+    }
+    if rest.get(pos) != Some(&b';') {
+        return InlineControl::Buffer;
+    }
+    let control_bytes = rest.get(..pos).unwrap_or(&[]);
+    match Control::parse(control_bytes) {
+        Some(control) => match control.medium() {
+            Medium::File | Medium::TempFile | Medium::SharedMemory => {
+                InlineControl::HoldFile { semi: pos }
+            }
+            Medium::Direct | Medium::Unknown => InlineControl::PassThrough {
+                semi: pos,
+                next_direct_open: Some(next_load_open(open, &control)),
+            },
+        },
+        None => InlineControl::PassThrough { semi: pos, next_direct_open: None },
+    }
+}
+
+/// Count leading printable ASCII bytes (`0x20..=0x7e`), stopping at `;`
+/// if requested, capped at `limit`.
+#[inline]
+fn printable_run(rest: &[u8], limit: usize, stop_at_semi: bool) -> usize {
+    let cap = rest.len().min(limit);
+    let mut run = 0usize;
+    while run < cap {
+        let Some(&byte) = rest.get(run) else { break };
+        if !(0x20..=0x7e).contains(&byte) || (stop_at_semi && byte == b';') {
+            break;
+        }
+        run = run.saturating_add(1);
+    }
+    run
+}
+
 /// Rewrites one terminal's output stream. Keep one per PTY: an APC split
 /// across reads is carried to the next [`Self::rewrite`].
 #[derive(Debug, Default)]
@@ -75,6 +135,10 @@ impl KittyMediaRewriter {
     // perf-hot: <1% of a 64 KiB copy, terminal-host PTY reader
     pub fn rewrite(&mut self, input: &[u8], out: &mut Vec<u8>) {
         self.read_budget = self.limits.max_file_bytes;
+        self.rewrite_slice(input, out);
+    }
+
+    fn rewrite_slice(&mut self, input: &[u8], out: &mut Vec<u8>) {
         let mut index = 0;
         // Start of the run not yet copied to `out`.
         let mut copied = 0;
@@ -108,12 +172,41 @@ impl KittyMediaRewriter {
                 }
                 State::ApcIntroducer => {
                     if input.get(index) == Some(&b'G') {
-                        index = index.saturating_add(1);
-                        out.extend_from_slice(input.get(copied..index).unwrap_or(&[]));
-                        copied = index;
-                        self.held.clear();
-                        self.held_escape = false;
-                        self.state = State::Control;
+                        let after_g = index.saturating_add(1);
+                        let rest = input.get(after_g..).unwrap_or(&[]);
+                        match inspect_inline_control(
+                            rest,
+                            self.limits.max_held_bytes,
+                            self.direct_load_open,
+                        ) {
+                            InlineControl::PassThrough { semi, next_direct_open } => {
+                                if let Some(open) = next_direct_open {
+                                    self.direct_load_open = open;
+                                }
+                                // Skip past `;` directly into ApcBody without
+                                // flushing `out` or copying into `held`.
+                                index = after_g.saturating_add(semi).saturating_add(1);
+                                self.state = State::ApcBody;
+                            }
+                            InlineControl::HoldFile { semi } => {
+                                out.extend_from_slice(input.get(copied..after_g).unwrap_or(&[]));
+                                self.held.clear();
+                                self.held_escape = false;
+                                let with_semi = semi.saturating_add(1);
+                                self.held.extend_from_slice(rest.get(..with_semi).unwrap_or(&[]));
+                                index = after_g.saturating_add(with_semi);
+                                copied = index;
+                                self.state = State::Payload;
+                            }
+                            InlineControl::Buffer => {
+                                out.extend_from_slice(input.get(copied..after_g).unwrap_or(&[]));
+                                index = after_g;
+                                copied = after_g;
+                                self.held.clear();
+                                self.held_escape = false;
+                                self.state = State::Control;
+                            }
+                        }
                     } else {
                         self.state = State::ApcBody;
                     }
@@ -134,6 +227,21 @@ impl KittyMediaRewriter {
                     }
                 }
                 State::Control | State::Payload => {
+                    if !self.held_escape {
+                        let room = self.limits.max_held_bytes.saturating_sub(self.held.len());
+                        if room > 0 {
+                            let rest = input.get(index..).unwrap_or(&[]);
+                            let run = printable_run(rest, room, self.state == State::Control);
+                            if run > 0 {
+                                self.held.extend_from_slice(rest.get(..run).unwrap_or(&[]));
+                                index = index.saturating_add(run);
+                                copied = index;
+                                if index >= input.len() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
                     let Some(&byte) = input.get(index) else { break };
                     if self.hold(byte, out) == Step::Consumed {
                         index = index.saturating_add(1);
@@ -166,7 +274,99 @@ impl KittyMediaRewriter {
             };
             return input;
         }
-        self.rewrite(input, scratch);
+        self.read_budget = self.limits.max_file_bytes;
+        if !self.is_holding() {
+            let mut index = 0usize;
+            while index < input.len() {
+                match self.state {
+                    State::Ground => {
+                        let rest = input.get(index..).unwrap_or(&[]);
+                        match APC_INTRODUCER.find(rest) {
+                            Some(offset) => {
+                                index = index.saturating_add(offset).saturating_add(2);
+                                self.state = State::ApcIntroducer;
+                            }
+                            None => {
+                                index = input.len();
+                                if rest.last() == Some(&ESC) {
+                                    self.state = State::Escape;
+                                }
+                            }
+                        }
+                    }
+                    State::Escape => {
+                        if input.get(index) == Some(&b'_') {
+                            index = index.saturating_add(1);
+                            self.state = State::ApcIntroducer;
+                        } else {
+                            self.state = State::Ground;
+                        }
+                    }
+                    State::ApcIntroducer => {
+                        if input.get(index) == Some(&b'G') {
+                            let after_g = index.saturating_add(1);
+                            let rest = input.get(after_g..).unwrap_or(&[]);
+                            match inspect_inline_control(
+                                rest,
+                                self.limits.max_held_bytes,
+                                self.direct_load_open,
+                            ) {
+                                InlineControl::PassThrough { semi, next_direct_open } => {
+                                    if let Some(open) = next_direct_open {
+                                        self.direct_load_open = open;
+                                    }
+                                    index = after_g.saturating_add(semi).saturating_add(1);
+                                    self.state = State::ApcBody;
+                                }
+                                InlineControl::HoldFile { semi } => {
+                                    scratch.extend_from_slice(input.get(..after_g).unwrap_or(&[]));
+                                    self.held.clear();
+                                    self.held_escape = false;
+                                    let with_semi = semi.saturating_add(1);
+                                    self.held
+                                        .extend_from_slice(rest.get(..with_semi).unwrap_or(&[]));
+                                    self.state = State::Payload;
+                                    let resume = after_g.saturating_add(with_semi);
+                                    self.rewrite_slice(input.get(resume..).unwrap_or(&[]), scratch);
+                                    return scratch;
+                                }
+                                InlineControl::Buffer => {
+                                    scratch.extend_from_slice(input.get(..after_g).unwrap_or(&[]));
+                                    self.held.clear();
+                                    self.held_escape = false;
+                                    self.state = State::Control;
+                                    self.rewrite_slice(
+                                        input.get(after_g..).unwrap_or(&[]),
+                                        scratch,
+                                    );
+                                    return scratch;
+                                }
+                            }
+                        } else {
+                            self.state = State::ApcBody;
+                        }
+                    }
+                    State::ApcBody => {
+                        let rest = input.get(index..).unwrap_or(&[]);
+                        match memchr::memchr3(ESC, CAN, SUB, rest) {
+                            Some(offset) => {
+                                let at = index.saturating_add(offset);
+                                index = at.saturating_add(1);
+                                self.state = if input.get(at) == Some(&ESC) {
+                                    State::Escape
+                                } else {
+                                    State::Ground
+                                };
+                            }
+                            None => index = input.len(),
+                        }
+                    }
+                    State::Control | State::Payload => break,
+                }
+            }
+            return input;
+        }
+        self.rewrite_slice(input, scratch);
         scratch
     }
 

@@ -3,6 +3,8 @@
 // on its own and the card asked once per open, so an index that failed three times (a reconnect, a peer's read
 // deadline) left the card blank until the pointer left and came back.
 
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
+
 /// The first retry's wait, doubled each failure up to `capMs`.
 export const INDEX_RETRY = { firstMs: 250, capMs: 8_000 } as const;
 
@@ -35,28 +37,67 @@ export function retryIndexWhileOpen(
   } = {},
 ): () => void {
   let stopped = false;
+  let paused = false;
   let timer: unknown;
   let attempt = 0;
+  let stopVisibility: (() => void) | undefined;
+  const clearTimer = () => {
+    if (timer !== undefined) {
+      timers.clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+  const stop = () => {
+    stopped = true;
+    paused = false;
+    clearTimer();
+    stopVisibility?.();
+    stopVisibility = undefined;
+  };
   const run = () => {
     timer = undefined;
     if (stopped) return;
     const read = ask();
-    if (!read) return;
+    if (!read) {
+      stop();
+      return;
+    }
     read.then(
       (named) => next(named),
       () => next(false),
     );
   };
   const next = (named: boolean) => {
-    if (stopped || named) return;
+    if (stopped) return;
+    if (named) {
+      stop();
+      return;
+    }
+    if (isPageHidden()) {
+      clearTimer();
+      paused = true;
+      return;
+    }
+    paused = false;
     const ms = indexRetryDelay(attempt++, random);
     onDelay?.(ms);
     timer = timers.setTimeout(run, ms);
   };
-  run();
-  return () => {
-    stopped = true;
-    if (timer !== undefined) timers.clearTimeout(timer);
-    timer = undefined;
-  };
+  stopVisibility = onPageVisibilityChange((hidden) => {
+    if (stopped) return;
+    if (hidden) {
+      if (timer !== undefined) {
+        clearTimer();
+        paused = true;
+      }
+      return;
+    }
+    if (paused) {
+      paused = false;
+      run();
+    }
+  });
+  if (isPageHidden()) paused = true;
+  else run();
+  return stop;
 }

@@ -9,6 +9,7 @@ public import CmuxNextDesign
 public struct StatusNotificationImage {
     public init() {}
     public static let side: CGFloat = 64
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
 
     private static let maxCacheEntries = 64
     /// PNG data per reason, icon set and theme.
@@ -32,7 +33,7 @@ public struct StatusNotificationImage {
         let tokens = ThemeScope.app.tokens
         let scale: CGFloat = 2
         let pixels = Int(side * scale)
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let space = Self.srgbSpace,
               let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: space,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }

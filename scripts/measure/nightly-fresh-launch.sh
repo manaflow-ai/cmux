@@ -29,6 +29,15 @@ source "${NFL_BUILD_PROGRESS:-$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-pars
 
 # One function, called on the last line: bash has read all of it before a base=SHA checkout changes this file.
 . "$(git rev-parse --show-toplevel)/scripts/measure/arm-derived-data.sh"  # before an arm is checked out: a base may predate it
+__nfl_measure_dir="$(git rev-parse --show-toplevel)/scripts/measure"
+if [[ -f "$__nfl_measure_dir/build-cache-env.sh" ]]; then
+  # shellcheck source=scripts/measure/build-cache-env.sh
+  . "$__nfl_measure_dir/build-cache-env.sh"
+fi
+if [[ -f "$__nfl_measure_dir/nightly-dmg-cache.sh" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$__nfl_measure_dir/nightly-dmg-cache.sh"
+fi
 
 main() {
   cd "$(dirname "$0")/../.." || exit 3
@@ -63,13 +72,18 @@ main() {
   fi
   [[ "$dmg" == https://* ]] || { echo "NFL no nightly DMG in the feed"; exit 3; }
   echo "NFL dmg $dmg"
-  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-nightly-fresh-launch/1 -o "$out/in.dmg" "$dmg" || { echo "NFL download failed"; exit 3; }
+  local dmg_path="$out/in.dmg" remove_dmg=1
+  if declare -F measure_download_nightly_dmg >/dev/null 2>&1; then
+    measure_download_nightly_dmg "$dmg" "$dmg_path" cmux-nightly-fresh-launch/1 "NFL" || { echo "NFL download failed"; exit 3; }
+  else
+    curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-nightly-fresh-launch/1 -o "$dmg_path" "$dmg" || { echo "NFL download failed"; exit 3; }
+  fi
   source scripts/ci/lib/signing-runtime-guard.sh
   cmux_signing_runtime_guard || exit 3
   GITHUB_WORKSPACE="$PWD" scripts/ci/frame-pacing/console-session.sh python3 -I "$PWD/scripts/measure/nightly-fresh-launch.py" \
-    --dmg "$out/in.dmg" --out "$out/run" --rounds "$rounds" --arms "$arms" 2>&1 | tee "$out/run.log"
+    --dmg "$dmg_path" --out "$out/run" --rounds "$rounds" --arms "$arms" 2>&1 | tee "$out/run.log"
   local rc=${PIPESTATUS[0]}
-  rm -f "$out/in.dmg"
+  [[ "$remove_dmg" == 1 ]] && rm -f "$dmg_path"
   tar -czf "$out.tgz" -C "$out" . 2>/dev/null && mv "$out.tgz" "$out/report.tgz"
   exit "$rc"
 }
@@ -128,6 +142,9 @@ build_dmg() {
   if [[ -n "${NFL_SCREEN_HELPER_PHASE:-}" && -f "$NFL_SCREEN_HELPER_PHASE" && -f "$phase" ]] \
     && ! cmp -s "$NFL_SCREEN_HELPER_PHASE" "$phase"; then
     cp "$NFL_SCREEN_HELPER_PHASE" "$phase" && overlaid=1 && echo "NFL $name builds with this checkout's $phase"
+  fi
+  if declare -F measure_configure_build_caches >/dev/null 2>&1; then
+    measure_configure_build_caches nightly-fresh-launch
   fi
   local started=$SECONDS
   measure_quiet "NFL build $name" "$out/build-$name.log" \

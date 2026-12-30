@@ -20,6 +20,7 @@ pub const TCPS_LISTEN: i32 = 1;
 pub const INP_IPV4: u8 = 0x1;
 pub const INP_IPV6: u8 = 0x2;
 pub const IN6P_IPV6_V6ONLY: i32 = 0x8000;
+
 /// One TCP socket in LISTEN.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Listener {
@@ -31,20 +32,39 @@ pub struct Listener {
 }
 
 /// A little-endian u32 at `at`.
+#[inline]
 pub fn u32_at(data: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(data.get(at..at.checked_add(4)?)?.try_into().ok()?))
 }
 
-/// A socket's local address from its vflag and 16-byte address union
-/// (IPv4 in the last 4 bytes); a v4-mapped IPv6 address is IPv4.
-pub fn local_addr(vflag: u8, laddr: &[u8]) -> Option<IpAddr> {
-    let bytes: [u8; 16] = laddr.try_into().ok()?;
+#[inline]
+fn record_u32(record: &[u8; XTCPCB64_SIZE], at: usize) -> Option<u32> {
+    let chunk: [u8; 4] = record.get(at..at.checked_add(4)?)?.try_into().ok()?;
+    Some(u32::from_le_bytes(chunk))
+}
+
+#[inline]
+fn record_u16_be(record: &[u8; XTCPCB64_SIZE], at: usize) -> Option<u16> {
+    let chunk: [u8; 2] = record.get(at..at.checked_add(2)?)?.try_into().ok()?;
+    Some(u16::from_be_bytes(chunk))
+}
+
+#[inline]
+fn local_addr_bytes(vflag: u8, bytes: [u8; 16]) -> Option<IpAddr> {
     if vflag & INP_IPV6 != 0 {
         let v6 = Ipv6Addr::from(bytes);
         return Some(v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4));
     }
     let [.., a, b, c, d] = bytes;
     (vflag & INP_IPV4 != 0).then(|| IpAddr::V4(Ipv4Addr::new(a, b, c, d)))
+}
+
+/// A socket's local address from its vflag and 16-byte address union
+/// (IPv4 in the last 4 bytes); a v4-mapped IPv6 address is IPv4.
+#[inline]
+pub fn local_addr(vflag: u8, laddr: &[u8]) -> Option<IpAddr> {
+    let bytes: [u8; 16] = laddr.try_into().ok()?;
+    local_addr_bytes(vflag, bytes)
 }
 
 /// The LISTEN sockets in a `net.inet.tcp.pcblist64` answer: an `xinpgen`
@@ -56,29 +76,35 @@ pub fn parse_pcblist64(data: &[u8]) -> Option<Vec<Listener>> {
     {
         return None;
     }
-    let mut out = Vec::new();
-    let mut at = XINPGEN_SIZE;
-    while at < trailer {
-        let end = at.checked_add(XTCPCB64_SIZE)?;
-        if u32_at(data, at)? as usize != XTCPCB64_SIZE || end > trailer {
+    if trailer < XINPGEN_SIZE {
+        return Some(Vec::new());
+    }
+    let body = data.get(XINPGEN_SIZE..trailer)?;
+    let (records, remainder) = body.as_chunks::<XTCPCB64_SIZE>();
+    if !remainder.is_empty() {
+        return None;
+    }
+    if records.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut out = Vec::with_capacity(records.len().min(64));
+    for record in records {
+        if record_u32(record, 0)? as usize != XTCPCB64_SIZE {
             return None;
         }
-        let record = data.get(at..end)?;
-        at = end;
-        let vflag = *record.get(XT_VFLAG)?;
-        if u32_at(record, XT_STATE)? as i32 != TCPS_LISTEN {
+        if record_u32(record, XT_STATE)? as i32 != TCPS_LISTEN {
             continue;
         }
-        let laddr = record.get(XT_LADDR..XT_LADDR.checked_add(16)?)?;
-        let Some(addr) = local_addr(vflag, laddr) else { continue };
-        let flags = u32_at(record, XT_FLAGS)? as i32;
+        let vflag = *record.get(XT_VFLAG)?;
+        let laddr: [u8; 16] = record.get(XT_LADDR..XT_LADDR + 16)?.try_into().ok()?;
+        let Some(addr) = local_addr_bytes(vflag, laddr) else { continue };
+        let flags = record_u32(record, XT_FLAGS)? as i32;
         let dual =
             vflag & INP_IPV6 != 0 && (vflag & INP_IPV4 != 0 || flags & IN6P_IPV6_V6ONLY == 0);
-        let port: [u8; 2] = record.get(XT_LPORT..XT_LPORT.checked_add(2)?)?.try_into().ok()?;
         out.push(Listener {
             addr,
-            port: u16::from_be_bytes(port),
-            uid: u32_at(record, XT_UID)?,
+            port: record_u16_be(record, XT_LPORT)?,
+            uid: record_u32(record, XT_UID)?,
             v4_too: dual && addr.is_unspecified(),
         });
     }
@@ -90,6 +116,7 @@ pub fn parse_pcblist64(data: &[u8]) -> Option<Vec<Listener>> {
 #[cfg(target_os = "macos")]
 pub fn system_listeners() -> Option<Vec<Listener>> {
     let name = c"net.inet.tcp.pcblist64";
+    let mut buffer = Vec::new();
     for _ in 0..4 {
         let mut len: libc::size_t = 0;
         // SAFETY: a size query (null buffer) with a valid length pointer.
@@ -107,7 +134,10 @@ pub fn system_listeners() -> Option<Vec<Listener>> {
         }
         // Room for sockets opened between the two calls.
         let room = len.checked_div(4)?.checked_add(4096)?;
-        let mut buffer = vec![0u8; len.checked_add(room)?];
+        let need = len.checked_add(room)?;
+        if buffer.len() < need {
+            buffer.resize(need, 0);
+        }
         let mut filled = buffer.len();
         // SAFETY: the buffer is writable for `filled` bytes, which is passed.
         let read = unsafe {
@@ -120,8 +150,7 @@ pub fn system_listeners() -> Option<Vec<Listener>> {
             )
         };
         if read == 0 {
-            buffer.truncate(filled);
-            return parse_pcblist64(&buffer);
+            return parse_pcblist64(buffer.get(..filled)?);
         }
         if std::io::Error::last_os_error().raw_os_error() != Some(libc::ENOMEM) {
             return None;
@@ -132,7 +161,13 @@ pub fn system_listeners() -> Option<Vec<Listener>> {
 
 /// The distinct port numbers of `listeners`, sorted.
 pub fn ports(listeners: &[Listener]) -> Vec<u16> {
-    let mut out: Vec<u16> = listeners.iter().map(|l| l.port).collect();
+    if listeners.is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<u16> = Vec::with_capacity(listeners.len());
+    for l in listeners {
+        out.push(l.port);
+    }
     out.sort_unstable();
     out.dedup();
     out

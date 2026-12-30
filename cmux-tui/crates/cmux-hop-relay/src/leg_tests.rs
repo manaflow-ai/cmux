@@ -386,3 +386,35 @@ fn poll_transmit_into_reuses_buffer_and_delivers_identically() -> Result<(), Str
     }
     Ok(())
 }
+
+#[test]
+fn hard_cap_batch_eviction_protects_current_key_with_equal_timestamps() -> Result<(), String> {
+    let now = Instant::now();
+    let mut a = HopLeg::new(now);
+    let hard_cap = crate::leg_ring::LATEST_HARD_CAP as u32;
+    let trigger_key = hard_cap;
+
+    // Fill past LATEST_HARD_CAP with equal timestamps (single receive batch).
+    for key in 0..=trigger_key {
+        a.push(1, Some((key, 10)), b"s", now);
+    }
+
+    // Batch eviction must drop below LATEST_HARD_CAP (to LATEST_HARD_TARGET), avoiding per-insert scans.
+    if a.latest_len() > crate::leg_ring::LATEST_HARD_TARGET {
+        return Err(format!(
+            "expected batch eviction to <= {}, got {}",
+            crate::leg_ring::LATEST_HARD_TARGET,
+            a.latest_len()
+        ));
+    }
+
+    // The key inserted right at the hard cap must still be protected and reject an older key_seq.
+    let before_sup = a.stats().superseded;
+    a.push(1, Some((trigger_key, 9)), b"older", now);
+    if a.stats().superseded != before_sup + 1 {
+        return Err(
+            "trigger key inserted at hard cap was evicted and admitted older key_seq".to_owned()
+        );
+    }
+    Ok(())
+}

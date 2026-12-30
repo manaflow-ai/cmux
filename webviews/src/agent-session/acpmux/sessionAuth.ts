@@ -82,34 +82,31 @@ export function readSessionAuth(reply: unknown): SessionAuth {
   )
     return UNKNOWN_AUTH;
 
-  return {
+  const auth: SessionAuth = {
     state: row.state as SessionAuthState,
     source: row.source as SessionAuthSource,
     evidenceAt: typeof row.evidenceAt === "number" && Number.isFinite(row.evidenceAt) ? row.evidenceAt : null,
-    ...(typeof row.detail === "string" ? { detail: row.detail } : {}),
-    ...(typeof row.harness === "string" ? { harness: row.harness } : {}),
-    ...(typeof row.host === "string" || row.host === null ? { host: row.host as string | null } : {}),
-    ...(typeof row.routeId === "string" || row.routeId === null ? { routeId: row.routeId as string | null } : {}),
-    ...(typeof row.fromSessionId === "string" || row.fromSessionId === null
-      ? { fromSessionId: row.fromSessionId as string | null }
-      : {}),
-    ...(row.credential === "login" || row.credential === "apiKey" || row.credential === "cmux"
-      ? { credential: row.credential }
-      : {}),
-    ...(typeof row.provider === "string" && row.provider ? { provider: row.provider } : {}),
-    ...(login && (login.kind === "terminal" || login.kind === "route")
-      ? {
-          login: {
-            kind: login.kind,
-            ...(typeof login.command === "string" ? { command: login.command } : {}),
-            ...(typeof login.host === "string" || login.host === null ? { host: login.host as string | null } : {}),
-            ...(typeof login.routeId === "string" || login.routeId === null
-              ? { routeId: login.routeId as string | null }
-              : {}),
-          },
-        }
-      : {}),
   };
+  if (typeof row.detail === "string") auth.detail = row.detail;
+  if (typeof row.harness === "string") auth.harness = row.harness;
+  if (typeof row.host === "string" || row.host === null) auth.host = row.host as string | null;
+  if (typeof row.routeId === "string" || row.routeId === null) auth.routeId = row.routeId as string | null;
+  if (typeof row.fromSessionId === "string" || row.fromSessionId === null) {
+    auth.fromSessionId = row.fromSessionId as string | null;
+  }
+  if (row.credential === "login" || row.credential === "apiKey" || row.credential === "cmux") {
+    auth.credential = row.credential;
+  }
+  if (typeof row.provider === "string" && row.provider) auth.provider = row.provider;
+  if (login && (login.kind === "terminal" || login.kind === "route")) {
+    const loginEntry: NonNullable<SessionAuth["login"]> = { kind: login.kind };
+    if (typeof login.command === "string") loginEntry.command = login.command;
+    if (typeof login.host === "string" || login.host === null) loginEntry.host = login.host as string | null;
+    if (typeof login.routeId === "string" || login.routeId === null)
+      loginEntry.routeId = login.routeId as string | null;
+    auth.login = loginEntry;
+  }
+  return auth;
 }
 export function isAuthPreflightPending(
   routeChanging: string | undefined,
@@ -118,6 +115,44 @@ export function isAuthPreflightPending(
   authPending: boolean,
 ): boolean {
   return authPending || (routeAuthPending && routeChanging !== undefined && routeChanging === sessionId);
+}
+
+async function runRouteAuthSwitch({
+  apply,
+  onEpoch,
+  sessionId,
+  routeId,
+  request,
+  serial,
+  setRouteChanging,
+  setRouteAuthPending,
+  setRouteAuthStarted,
+}: {
+  apply: (sessionId: string, routeId: string | null) => Promise<string | void>;
+  onEpoch: () => void;
+  sessionId: string;
+  routeId: string | null;
+  request: number;
+  serial: { current: number };
+  setRouteChanging: (next: string | undefined) => void;
+  setRouteAuthPending: (next: boolean) => void;
+  setRouteAuthStarted: (next: boolean) => void;
+}) {
+  try {
+    const nextSessionId = await apply(sessionId, routeId);
+    if (request !== serial.current) return;
+    if (typeof nextSessionId === "string" && nextSessionId && nextSessionId !== sessionId) {
+      setRouteChanging(nextSessionId);
+    }
+    onEpoch();
+    setRouteAuthStarted(true);
+  } catch (error) {
+    if (request === serial.current) {
+      setRouteAuthPending(false);
+      setRouteChanging(undefined);
+    }
+    throw error;
+  }
 }
 
 export function useRouteAuthSwitch(
@@ -143,21 +178,17 @@ export function useRouteAuthSwitch(
       setRouteChanging(sessionId);
       setRouteAuthPending(true);
       setRouteAuthStarted(false);
-      try {
-        const nextSessionId = await apply(sessionId, routeId);
-        if (request !== serial.current) return;
-        if (typeof nextSessionId === "string" && nextSessionId && nextSessionId !== sessionId) {
-          setRouteChanging(nextSessionId);
-        }
-        onEpoch();
-        setRouteAuthStarted(true);
-      } catch (error) {
-        if (request === serial.current) {
-          setRouteAuthPending(false);
-          setRouteChanging(undefined);
-        }
-        throw error;
-      }
+      await runRouteAuthSwitch({
+        apply,
+        onEpoch,
+        sessionId,
+        routeId,
+        request,
+        serial,
+        setRouteChanging,
+        setRouteAuthPending,
+        setRouteAuthStarted,
+      });
     },
     [apply, onEpoch],
   );
@@ -341,11 +372,31 @@ export type ReadSessionAuth = (query: SessionAuthQuery, refresh?: boolean) => Pr
 /// between"). Kept outside the hook, so an adoption that remounts the screen keeps it too.
 const lastVerdicts = new WeakMap<ReadSessionAuth, Map<string, SessionAuth>>();
 
+function encodeOptionalString(value: string | null | undefined): string {
+  if (value === undefined) return "-";
+  if (value === null) return "n";
+  return `${value.length}:${value}`;
+}
+
+function encodeEpoch(epoch: string | number): string {
+  return typeof epoch === "number" ? `n:${epoch}` : `s:${epoch.length}:${epoch}`;
+}
+
+/// Deterministic injective key for a `SessionAuthQuery` without per-render `JSON.stringify`.
+export function sessionAuthQueryKey(query: SessionAuthQuery | undefined): string | undefined {
+  if (!query) return undefined;
+  if ("sessionId" in query) return `s|${query.sessionId.length}:${query.sessionId}`;
+  const { harness, host, routeId, cwd } = query.target;
+  return `t|${harness.length}:${harness}|${encodeOptionalString(host)}|${encodeOptionalString(routeId)}|${encodeOptionalString(cwd)}`;
+}
+
 /// What a target check names but its folder (and the auth epoch); none for a chat's own check.
 function verdictKey(query: SessionAuthQuery | undefined, epoch: string | number): string | undefined {
-  return query && "target" in query
-    ? JSON.stringify([query.target.harness, query.target.host ?? null, query.target.routeId ?? null, epoch])
-    : undefined;
+  if (!query || !("target" in query)) return undefined;
+  const { harness, host, routeId } = query.target;
+  const hostPart = host == null ? "-" : `${host.length}:${host}`;
+  const routePart = routeId == null ? "-" : `${routeId.length}:${routeId}`;
+  return `${harness.length}:${harness}|${hostPart}|${routePart}|${encodeEpoch(epoch)}`;
 }
 
 /// How many chats' last sign-in answers a pane keeps (useSessionAuth `answered`).
@@ -355,6 +406,55 @@ const ANSWERS_KEPT = 32;
 /// only one that may hold a send. `drawn` is what the page shows: the same, or while a check of another
 /// folder runs, the last verdict for this harness, machine and route (`lastVerdicts`).
 
+function createSessionAuthCache(initialRead: ReadSessionAuth | undefined) {
+  let state: {
+    read: ReadSessionAuth | undefined;
+    byKey: Map<string, SessionAuth>;
+    latestByQuery: Map<string, SessionAuth>;
+  } = { read: initialRead, byKey: new Map(), latestByQuery: new Map() };
+  const ensureRead = (read: ReadSessionAuth | undefined) => {
+    if (state.read !== read) state = { read, byKey: new Map(), latestByQuery: new Map() };
+    return state;
+  };
+  return {
+    known(read: ReadSessionAuth | undefined, answerKey: string, _result: unknown): SessionAuth | undefined {
+      return ensureRead(read).byKey.get(answerKey);
+    },
+    stale(
+      read: ReadSessionAuth | undefined,
+      key: string | undefined,
+      _selection: unknown,
+      _result: unknown,
+      _version: string,
+    ): SessionAuth | undefined {
+      return key ? ensureRead(read).latestByQuery.get(key) : undefined;
+    },
+    markMismatch(read: ReadSessionAuth | undefined, key: string | undefined) {
+      if (key) ensureRead(read).latestByQuery.set(key, UNKNOWN_AUTH);
+    },
+    record(
+      read: ReadSessionAuth | undefined,
+      answerKey: string,
+      key: string | undefined,
+      auth: SessionAuth,
+    ): SessionAuth | undefined {
+      const current = ensureRead(read);
+      const kept = current.byKey;
+      const before = kept.get(answerKey);
+      kept.delete(answerKey);
+      kept.set(answerKey, auth);
+      if (kept.size > ANSWERS_KEPT) kept.delete(kept.keys().next().value as string);
+      if (key) {
+        const latest = current.latestByQuery;
+        latest.delete(key);
+        latest.set(key, auth);
+        if (latest.size > ANSWERS_KEPT) latest.delete(latest.keys().next().value as string);
+      }
+      return before;
+    },
+  };
+}
+
 export function useSessionAuth(
   query: SessionAuthQuery | undefined,
   read: ReadSessionAuth | undefined,
@@ -362,11 +462,25 @@ export function useSessionAuth(
   refreshEpoch = 0,
   observationEpoch = 0,
 ) {
-  const key = JSON.stringify(query);
-  const selected = useMemo(() => (key ? (JSON.parse(key) as SessionAuthQuery) : undefined), [key]);
+  const key = sessionAuthQueryKey(query);
+  const querySessionId = query && "sessionId" in query ? query.sessionId : undefined;
+  const queryTarget = query && "target" in query ? query.target : undefined;
+  const targetHarness = queryTarget?.harness;
+  const targetHost = queryTarget?.host;
+  const targetRouteId = queryTarget?.routeId;
+  const targetCwd = queryTarget?.cwd;
+  const selected = useMemo<SessionAuthQuery | undefined>(() => {
+    if (querySessionId !== undefined) return { sessionId: querySessionId };
+    if (targetHarness === undefined) return undefined;
+    const target: { harness: string; host?: string; routeId?: string; cwd?: string } = { harness: targetHarness };
+    if (targetHost !== undefined) target.host = targetHost;
+    if (targetRouteId !== undefined) target.routeId = targetRouteId;
+    if (targetCwd !== undefined) target.cwd = targetCwd;
+    return { target };
+  }, [querySessionId, targetHarness, targetHost, targetRouteId, targetCwd]);
   const [refresh, setRefresh] = useState(0);
   const selection = useMemo(() => ({ selected, read, epoch }), [selected, read, epoch]);
-  const version = JSON.stringify([refresh, refreshEpoch, observationEpoch]);
+  const version = `${refresh}|${refreshEpoch}|${observationEpoch}`;
   const checked = useRef<{ selection: typeof selection | undefined; refresh: number; refreshEpoch: number }>({
     selection: undefined,
     refresh: 0,
@@ -378,14 +492,9 @@ export function useSessionAuth(
   /// chat switch rendered the whole pane once more for it before its first frame painted).
   /// `latestByQuery` keeps the last verdict for `key` across background/focus epoch bumps
   /// (stale-while-revalidate) so Cmd-Tab rechecks never wipe to `pending: true` and flicker the UI.
-  const answered = useRef<{
-    read: typeof read;
-    byKey: Map<string, SessionAuth>;
-    latestByQuery: Map<string, SessionAuth>;
-  }>({ read, byKey: new Map(), latestByQuery: new Map() });
-  if (answered.current.read !== read) answered.current = { read, byKey: new Map(), latestByQuery: new Map() };
-  const answerKey = JSON.stringify([key, epoch]);
-  const known = answered.current.byKey.get(answerKey);
+  const [answered] = useState(() => createSessionAuthCache(read));
+  const answerKey = `${key === undefined ? "-" : `${key.length}:${key}`}|${encodeEpoch(epoch)}`;
+  const known = answered.known(read, answerKey, result);
   useEffect(() => {
     if (!read || !selected) return;
     let live = true;
@@ -409,7 +518,7 @@ export function useSessionAuth(
                 (auth.host ?? undefined) !== selected.target.host ||
                 (selected.target.routeId !== undefined && auth.routeId !== selected.target.routeId)));
           if (scopeMismatch) {
-            if (key) answered.current.latestByQuery.set(key, UNKNOWN_AUTH);
+            answered.markMismatch(read, key);
             setResult((previous) => (previous?.selection === selection ? previous : { selection, auth: UNKNOWN_AUTH }));
             return;
           }
@@ -420,17 +529,7 @@ export function useSessionAuth(
             if (auth.state === "unknown") verdicts.delete(verdict);
             else verdicts.set(verdict, auth);
           }
-          const kept = answered.current.byKey;
-          const before = kept.get(answerKey);
-          kept.delete(answerKey);
-          kept.set(answerKey, auth);
-          if (kept.size > ANSWERS_KEPT) kept.delete(kept.keys().next().value as string);
-          if (key) {
-            const latest = answered.current.latestByQuery;
-            latest.delete(key);
-            latest.set(key, auth);
-            if (latest.size > ANSWERS_KEPT) latest.delete(latest.keys().next().value as string);
-          }
+          const before = answered.record(read, answerKey, key, auth);
           // The chat drawn from its last answer, and this one says the same: nothing changes on screen.
           setResult((previous) =>
             previous?.selection !== selection && before && sameSessionAuth(before, auth)
@@ -453,7 +552,7 @@ export function useSessionAuth(
   }, [read, selected, selection, refresh, refreshEpoch, version]);
   const recheck = useCallback(() => setRefresh((n) => n + 1), []);
   const exact = result?.selection === selection ? result.auth : known;
-  const stale = exact ?? (key ? answered.current.latestByQuery.get(key) : undefined);
+  const stale = exact ?? answered.stale(read, key, selection, result, version);
   const current = exact ?? stale;
   const revalidating = Boolean(read && selected) && exact === undefined;
   const fallback = current ? undefined : verdictKey(selected, epoch);

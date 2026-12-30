@@ -243,3 +243,93 @@ fn ops_answer_like_the_types() {
     assert_eq!(call("nope", &json!({})), Err(OpError::Unknown));
     assert_eq!(call("op_answer", &json!({"item": 1})), Err(OpError::Invalid));
 }
+
+#[test]
+fn limited_utf16_preserves_crlf_grapheme_and_unicode_boundaries() {
+    // CRLF at the exact limit boundary must not split \r and \n.
+    let s = format!("{}\r\ntail", "a".repeat(79));
+    assert_eq!(limited_utf16(&s, 80), "a".repeat(79));
+    // Fits within limit untouched.
+    let short = format!("{}\r\n", "a".repeat(78));
+    assert_eq!(limited_utf16(&short, 80), short);
+    // Zero limit always empty.
+    assert_eq!(limited_utf16("hello", 0), "");
+    // Non-ASCII surrogate pairs & ZWJ emoji never split.
+    let emoji = "a".repeat(79) + "🚀";
+    assert_eq!(limited_utf16(&emoji, 80), "a".repeat(79));
+}
+
+#[test]
+fn cloud_op_reply_decode_handles_non_bool_non_object_and_malformed_fields() {
+    // Non-boolean ok fails closed.
+    assert_eq!(
+        CloudOpReply::decode(br#"{"ok":"true"}"#),
+        CloudOpReply::Rejected { code: "invalid_reply".into(), retryable: true }
+    );
+    // Non-boolean replayed reads as false.
+    assert_eq!(
+        CloudOpReply::decode(br#"{"ok":true,"replayed":"yes","extra":[1,{"a":2}]}"#),
+        CloudOpReply::Committed { replayed: false }
+    );
+    // Non-object error falls back to unknown / false.
+    assert_eq!(
+        CloudOpReply::decode(br#"{"ok":false,"error":"oops"}"#),
+        CloudOpReply::Rejected { code: "unknown".into(), retryable: false }
+    );
+    // Malformed JSON inside ignored field fails closed.
+    assert_eq!(
+        CloudOpReply::decode(br#"{"ok":true,"extra":[1,2"#),
+        CloudOpReply::Rejected { code: "invalid_reply".into(), retryable: true }
+    );
+    // Top-level array fails closed.
+    assert_eq!(
+        CloudOpReply::decode(br#"[true]"#),
+        CloudOpReply::Rejected { code: "invalid_reply".into(), retryable: true }
+    );
+}
+
+#[test]
+fn cloud_op_body_matches_body_value_string_and_shown_sha256_matches_canonical() {
+    let reg = CloudOp::register_push_target(
+        &[0x00, 0x0f, 0xab, 0xff],
+        "com.cmux.app",
+        ApnsEnvironment::Development,
+        "Dev Mac",
+        "key-1",
+    );
+    assert_eq!(reg.body(), reg.body_value().to_string());
+    let op_reg = call(
+        "op_register_push_target",
+        &json!({
+            "token": [0, 15, 171, 255],
+            "topic": "com.cmux.app",
+            "environment": "development",
+            "device_name": "Dev Mac",
+            "idempotency_key": "key-1",
+        }),
+    )
+    .expect("op_register_push_target");
+    assert_eq!(op_reg["body"].as_str(), Some(reg.body().as_str()));
+
+    let shown = ShownText {
+        tool: "Bash".into(),
+        summary: "Run\nmulti-line".into(),
+        command: "ls -la".into(),
+        input: [("z".into(), "1".into()), ("a".into(), "2".into())].into_iter().collect(),
+        truncated: true,
+    };
+    let via_ops = call(
+        "shown_text",
+        &json!({"action": {
+            "tool": "Bash",
+            "summary": "Run\nmulti-line",
+            "command": "ls -la",
+            "input": {"z": "1", "a": "2", "ignored": 42},
+            "truncated": true,
+        }}),
+    )
+    .expect("shown_text");
+    assert_eq!(via_ops["canonical"].as_str(), Some(shown.canonical().as_str()));
+    assert_eq!(via_ops["sha256"].as_str(), Some(shown.sha256().as_str()));
+    assert_eq!(via_ops["truncated"].as_bool(), Some(true));
+}

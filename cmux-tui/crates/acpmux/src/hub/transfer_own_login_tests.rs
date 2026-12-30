@@ -77,3 +77,159 @@ fn a_finish_carrying_a_login_is_refused_off_a_cloud_vm() {
     assert!(refuse_carried_login(credential.as_ref(), true).is_ok());
     assert!(refuse_carried_login(None, false).is_ok());
 }
+
+#[test]
+fn signed_out_error_formats_antigravity_nicely() {
+    let e = signed_out_error(
+        "antigravity",
+        "antigravity",
+        "leo-home",
+        Some("agy acp --login"),
+        "no token",
+    );
+    assert!(
+        e.message.starts_with("transfer.signed_out: Antigravity is not signed in on leo-home"),
+        "{}",
+        e.message
+    );
+    assert!(e.message.contains("`agy acp --login` there"), "{}", e.message);
+    let data = e.data.expect("structured error data");
+    assert_eq!(data["reason"], "transfer.signed_out");
+    assert_eq!(data["harness"], "antigravity");
+    assert_eq!(data["machine"], "leo-home");
+}
+
+#[test]
+fn cloud_vm_own_login_skip_distinguishes_team_and_owner_v3_vms() {
+    // Non-cloud machines always check own login.
+    assert!(!skip_own_login_on_cloud(false, false, false, "claude", false));
+    assert!(!skip_own_login_on_cloud(false, false, false, "antigravity", true));
+
+    // Managed/team Cloud VMs and tests modeling one skip own login.
+    assert!(skip_own_login_on_cloud(true, false, false, "claude", false));
+    assert!(skip_own_login_on_cloud(false, true, false, "claude", false));
+    assert!(skip_own_login_on_cloud(false, true, false, "antigravity", false));
+
+    // Owner Cloud V3 VMs: Antigravity never uses the Cloud model plane, so always check.
+    assert!(!skip_own_login_on_cloud(false, true, true, "antigravity", true));
+    assert!(!skip_own_login_on_cloud(false, true, true, "antigravity", false));
+
+    // Owner Cloud V3 VMs: Claude/Codex check own login when no model plane is configured,
+    // and skip when backed by a Cloud model plane.
+    assert!(!skip_own_login_on_cloud(false, true, true, "claude", false));
+    assert!(!skip_own_login_on_cloud(false, true, true, "codex", false));
+    assert!(skip_own_login_on_cloud(false, true, true, "claude", true));
+    assert!(skip_own_login_on_cloud(false, true, true, "codex", true));
+}
+
+#[test]
+fn signed_in_route_for_family_recognizes_isolated_multi_account_routes() {
+    let root = tempfile::tempdir().unwrap();
+    let routes_dir = root.path().join("routes");
+    let state_dir = root.path().join("state");
+    std::fs::create_dir_all(&routes_dir).unwrap();
+    std::fs::create_dir_all(&state_dir).unwrap();
+
+    // No routes yet -> None.
+    assert!(signed_in_route_for_family(Some(&routes_dir), &state_dir, "claude", 1_000).is_none());
+
+    // Signed-out Claude direct-subscription route is ignored.
+    let claude_empty = root.path().join("claude-empty");
+    std::fs::create_dir_all(&claude_empty).unwrap();
+    std::fs::write(
+        routes_dir.join("claude-empty.toml"),
+        format!(
+            "kind = \"direct-subscription\"\nname = \"Claude Empty\"\nfamilies = [\"claude\"]\naccount_home = {:?}\n",
+            claude_empty.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    assert!(signed_in_route_for_family(Some(&routes_dir), &state_dir, "claude", 1_000).is_none());
+
+    // Signed-in isolated Claude route is recognized.
+    let claude_work = root.path().join("claude-work");
+    std::fs::create_dir_all(&claude_work).unwrap();
+    std::fs::write(
+        claude_work.join(".claude.json"),
+        r#"{"oauthAccount":{"emailAddress":"work@example.com"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        routes_dir.join("claude-work.toml"),
+        format!(
+            "kind = \"direct-subscription\"\nname = \"Claude Work\"\nfamilies = [\"claude\"]\naccount_home = {:?}\n",
+            claude_work.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    let found = signed_in_route_for_family(Some(&routes_dir), &state_dir, "claude", 1_000).unwrap();
+    assert_eq!(found.id, "claude-work");
+    assert_eq!(found.name, "Claude Work");
+    assert!(!found.is_default);
+
+    // A second signed-in route bound as the family default wins with `is_default = true`.
+    let claude_two = root.path().join("claude-2");
+    std::fs::create_dir_all(&claude_two).unwrap();
+    std::fs::write(
+        claude_two.join(".claude.json"),
+        r#"{"oauthAccount":{"emailAddress":"two@example.com"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        routes_dir.join("claude-2.toml"),
+        format!(
+            "kind = \"direct-subscription\"\nname = \"Claude 2\"\nfamilies = [\"claude\"]\naccount_home = {:?}\n",
+            claude_two.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir_all(state_dir.join("routes")).unwrap();
+    std::fs::write(state_dir.join("routes/bindings.json"), r#"{"families":{"claude":"claude-2"}}"#)
+        .unwrap();
+    let bound = signed_in_route_for_family(Some(&routes_dir), &state_dir, "claude", 1_000).unwrap();
+    assert_eq!(bound.id, "claude-2");
+    assert!(bound.is_default);
+
+    // Disabled bound route is skipped and falls back to the remaining signed-in route.
+    std::fs::write(
+        routes_dir.join("claude-2.toml"),
+        format!(
+            "kind = \"direct-subscription\"\nname = \"Claude 2\"\ndisabled = true\nfamilies = [\"claude\"]\naccount_home = {:?}\n",
+            claude_two.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    let fallback =
+        signed_in_route_for_family(Some(&routes_dir), &state_dir, "claude", 1_000).unwrap();
+    assert_eq!(fallback.id, "claude-work");
+    assert!(!fallback.is_default);
+
+    // Antigravity isolated route with oauth token file is recognized.
+    let agy_home = root.path().join("antigravity-2");
+    std::fs::create_dir_all(agy_home.join("antigravity-cli")).unwrap();
+    std::fs::write(agy_home.join("antigravity-cli/antigravity-oauth-token"), "ya29.test-token")
+        .unwrap();
+    std::fs::write(
+        routes_dir.join("antigravity-2.toml"),
+        format!(
+            "kind = \"direct-subscription\"\nname = \"Antigravity 2\"\nfamilies = [\"antigravity\"]\naccount_home = {:?}\n",
+            agy_home.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    let agy =
+        signed_in_route_for_family(Some(&routes_dir), &state_dir, "antigravity", 1_000).unwrap();
+    assert_eq!(agy.id, "antigravity-2");
+    assert_eq!(agy.name, "Antigravity 2");
+
+    // Expired claude-token is ignored; unexpired is accepted.
+    std::fs::remove_file(routes_dir.join("claude-work.toml")).unwrap();
+    std::fs::write(
+        routes_dir.join("claude-tok.toml"),
+        "kind = \"claude-token\"\nname = \"Claude Token\"\nfamilies = [\"claude\"]\nsecret = \"env:TOK\"\nclaude_token_expires_at = 500\n",
+    )
+    .unwrap();
+    assert!(signed_in_route_for_family(Some(&routes_dir), &state_dir, "claude", 1_000).is_none());
+    let tok = signed_in_route_for_family(Some(&routes_dir), &state_dir, "claude", 100).unwrap();
+    assert_eq!(tok.id, "claude-tok");
+}

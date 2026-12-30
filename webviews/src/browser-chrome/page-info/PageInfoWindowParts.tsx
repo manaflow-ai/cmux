@@ -22,11 +22,27 @@ export function WindowFrame({
 }) {
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     // A menu or list that answered the key itself keeps it.
-    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    )
+      return;
     if (event.key === "Escape") {
       event.preventDefault();
       onClose();
-    } else if (event.key === "Enter" && onReturn && !(event.target as Element).closest("button, input, [role]")) {
+    } else if (
+      event.key === "Enter" &&
+      onReturn &&
+      !(
+        event.target instanceof Element &&
+        event.target.closest("button, input, textarea, select, a[href], [contenteditable], [role]")
+      )
+    ) {
       event.preventDefault();
       onReturn();
     }

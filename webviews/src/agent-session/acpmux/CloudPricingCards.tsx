@@ -58,7 +58,16 @@ export function CloudPricingCards({
   const busy = pendingPlan !== undefined;
 
   const onGridKeyDown = (event: KeyboardEvent<HTMLElement>, index: number) => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    )
+      return;
     const horizontal = getComputedStyle(event.currentTarget).direction === "rtl" ? -1 : 1;
     const step = { ArrowLeft: -horizontal, ArrowUp: -1, ArrowRight: horizontal, ArrowDown: 1 }[event.key];
     if (!step) return;

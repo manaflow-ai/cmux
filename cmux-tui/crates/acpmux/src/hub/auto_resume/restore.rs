@@ -221,7 +221,7 @@ impl Hub {
         }
         // Refresh the durable last-turn summary before every skip/configuration decision.
         session.meta.lock().unwrap_or_else(|e| e.into_inner()).last_turn =
-            Some(last_turn_summary(&last));
+            Some(crate::store::CompactJson::from(last_turn_summary(&last)));
 
         // A copied machine's first start (`clone_boot.rs`): the wait belongs to the machine it
         // was copied from. Settle it here for good, so no later start of the copy restores it.
@@ -492,10 +492,10 @@ impl Hub {
         let logged = last.msg.get("turnId");
         if let Some(saved) = meta.last_turn.as_ref()
             && logged.is_some()
-            && saved.get("turnId") != logged
-            && saved.get("endedAt").and_then(Value::as_u64).is_none_or(|ended| ended < last.at)
+            && saved.to_value().get("turnId") != logged
+            && saved.get_u64("endedAt").is_none_or(|ended| ended < last.at)
         {
-            meta.last_turn = Some(last_turn_summary(last));
+            meta.last_turn = Some(crate::store::CompactJson::from(last_turn_summary(last)));
         }
     }
 }

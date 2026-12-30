@@ -30,6 +30,7 @@
 //!   a serve child per session.
 //! - It exits 0 once stdin ended and every session's supervisor returned.
 
+use crate::block_on::BlockOnErased as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -105,7 +106,7 @@ pub(super) fn run(args: &[String]) -> i32 {
         true => Config::serve_here(exe.clone(), machine, socket),
         false => Config::serve(exe.clone(), machine, socket),
     });
-    let code = runtime.block_on(async move {
+    let code = runtime.block_on_erased(async move {
         let (lines, app) = mpsc::unbounded_channel();
         let stdin = Scope::new("carrier supervise-hub stdin");
         stdin.spawn_until_cancelled("app lines", async move {

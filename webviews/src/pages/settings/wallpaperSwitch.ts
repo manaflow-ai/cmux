@@ -98,9 +98,16 @@ export function rememberBackground(memory: WallpaperMemory, background: string):
   return next;
 }
 
+const DYNAMIC_EXT_RE = /\.(?:madesktop|heic)$/i;
+const NEXT_WHEN_CANDIDATES = ["sunrise", "sunset", "noon", "dusk", "dawn"] as const;
+
 /** The value to store: only the members that hold something. */
 export function memoryValue(memory: WallpaperMemory): Record<string, string> {
-  return Object.fromEntries(Object.entries(memory).filter((entry): entry is [string, string] => entry[1] !== null));
+  const out: Record<string, string> = {};
+  if (memory.rotate !== null) out.rotate = memory.rotate;
+  if (memory.folder !== null) out.folder = memory.folder;
+  if (memory.off !== null) out.off = memory.off;
+  return out;
 }
 
 /** A macOS dynamic wallpaper: the host marks it (`dynamic`); without the mark, a system `.madesktop`
@@ -109,7 +116,7 @@ export function isDynamicPicture(id: string, choices: readonly PictureChoice[]):
   if (!id.startsWith("system:")) return false;
   const choice = choices.find((item) => item.id === id);
   if (choice?.dynamic !== undefined) return choice.dynamic;
-  return /\.(madesktop|heic)$/i.test(id);
+  return DYNAMIC_EXT_RE.test(id);
 }
 
 /** The mode the values mean. A dynamic macOS picture following its own light and dark frames is
@@ -125,8 +132,18 @@ export function modeOf(values: WallpaperValues, choices: readonly PictureChoice[
 
 /** The dynamic pictures Sun can use, downloaded ones first. */
 export function dynamicChoices(choices: readonly PictureChoice[]): PictureChoice[] {
-  const dynamic = choices.filter((choice) => isDynamicPicture(choice.id, choices) && !choice.video);
-  return [...dynamic.filter((choice) => choice.downloaded !== false), ...dynamic.filter((c) => c.downloaded === false)];
+  const downloaded: PictureChoice[] = [];
+  const other: PictureChoice[] = [];
+  for (let i = 0; i < choices.length; i += 1) {
+    const choice = choices[i]!;
+    if (choice.video || !choice.id.startsWith("system:")) continue;
+    const isDynamic = choice.dynamic !== undefined ? choice.dynamic : DYNAMIC_EXT_RE.test(choice.id);
+    if (!isDynamic) continue;
+    if (choice.downloaded === false) other.push(choice);
+    else downloaded.push(choice);
+  }
+  for (let i = 0; i < other.length; i += 1) downloaded.push(other[i]!);
+  return downloaded;
 }
 
 /** The one picture Off shows: the one on screen when the values hold one, else the light picture,
@@ -230,11 +247,13 @@ export function typicalMinutes(when: When): number {
 
 /** A key for a new row: the first of noon, sunrise, sunset, dusk, then whole hours, not yet used. */
 export function nextWhen(schedule: Record<string, string>): string {
-  const used = new Set(Object.keys(schedule));
-  for (const candidate of ["sunrise", "sunset", "noon", "dusk", "dawn"]) if (!used.has(candidate)) return candidate;
+  for (let i = 0; i < NEXT_WHEN_CANDIDATES.length; i += 1) {
+    const candidate = NEXT_WHEN_CANDIDATES[i]!;
+    if (!Object.prototype.hasOwnProperty.call(schedule, candidate)) return candidate;
+  }
   for (let hour = 0; hour < 24; hour += 1) {
     const key = formatWhen({ kind: "time", minutes: hour * 60 });
-    if (!used.has(key)) return key;
+    if (!Object.prototype.hasOwnProperty.call(schedule, key)) return key;
   }
   return "00:30";
 }
@@ -243,7 +262,13 @@ export function nextWhen(schedule: Record<string, string>): string {
 export function renameWhen(schedule: Record<string, string>, from: string, to: string): Record<string, string> | null {
   if (from === to) return schedule;
   if (to in schedule) return null;
-  return Object.fromEntries(Object.entries(schedule).map(([key, value]) => [key === from ? to : key, value]));
+  const out: Record<string, string> = {};
+  for (const key in schedule) {
+    if (Object.prototype.hasOwnProperty.call(schedule, key)) {
+      out[key === from ? to : key] = schedule[key]!;
+    }
+  }
+  return out;
 }
 
 /** The schedule with `key` set to `picture` (a new key goes last). */

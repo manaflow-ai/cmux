@@ -42,10 +42,9 @@ export const SESSION_INFO_MACHINE_WORDS: Readonly<Record<"local" | "ssh" | "clou
   cloud: "composer.cloud",
 };
 
-/// Whether Session Info's machine row offers moving the chat (the composer chip's menu, Local, AutoCloud and Cloud).
-/// Off for now (https://github.com/manaflow-ai/cmux/issues/76198): the row says where the chat runs and is no
-/// dropdown. A move already under way still shows its line, Cancel and Retry under the row.
-export const SESSION_INFO_MACHINE_MOVES: boolean = false;
+/// Whether Session Info's machine row offers moving the chat (1-click bidirectional Move to Cloud / Move to Local).
+/// On by default: the top-right machine row opens the machine dropdown directly from Session Info.
+export const SESSION_INFO_MACHINE_MOVES: boolean = true;
 
 /// What Save keeps of the chat's environment (environments.ts, the New Tab page's saved
 /// environments): this Mac or the SSH machine, and the chat's folder, named after its project. Only

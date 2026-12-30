@@ -626,3 +626,93 @@ fn duress_first_seal_after_a_nightly_update() {
         next.stats.encoded_bytes >> 10,
     );
 }
+
+#[test]
+fn pack_store_and_seal_do_not_materialize_lazy_fork() {
+    use crate::store::{ForkView, HistoryRef};
+
+    let root = tempfile::tempdir().unwrap();
+    let sessions = root.path().join("sessions");
+    let local = LocalStore::new(sessions.clone(), LOG_SEGMENT).unwrap();
+    let view = ForkView::new(Box::new(local));
+    let fake = crate::manifest_path("/tests/fake_agent.py");
+    let mut cfg: crate::config::Config = serde_json::from_value(json!({
+        "harnesses": {"fake": {"argv": ["python3", fake]}},
+        "defaultHarness": "fake",
+    }))
+    .unwrap();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let hub = Hub::new(cfg, Box::new(view));
+
+    let parent = chat(&hub, "parent-chat");
+    let mut text = Text(0x1234_5678_9abc_def0);
+    grow(&hub, &parent, &sessions, 256 << 10, &mut text);
+    let fork_seq = parent.read_meta(|m| m.last_seq);
+    assert!(fork_seq > 10);
+
+    // Create a lazy fork referencing parent through `fork_seq`.
+    let fork_id = "lazy-fork-chat";
+    let mut fork_meta: SessionMeta = serde_json::from_value(json!({
+        "schema": META_SCHEMA, "id": fork_id, "name": fork_id, "harness": "fake", "cwd": "/w",
+        "status": "idle", "createdAt": 2, "updatedAt": 2, "forkSeq": fork_seq, "lastSeq": fork_seq,
+    }))
+    .unwrap();
+    fork_meta.history_from = Some(HistoryRef { session: parent.id.clone(), through_seq: fork_seq });
+    hub.store.reserve_reference(fork_id, fork_meta.history_from.as_ref().unwrap()).unwrap();
+    hub.store.save(&fork_meta).unwrap();
+    let fork = hub.make_session(fork_meta);
+    hub.sessions.lock().unwrap().insert(fork_id.to_owned(), fork.clone());
+    hub.append(
+        &fork,
+        "in",
+        "agent_message_chunk",
+        json!({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": fork_id, "update": {"sessionUpdate": "agent_message_chunk",
+            "content": {"type": "text", "text": "post-fork line"}}}}),
+    );
+
+    let fork_events = sessions.join(fork_id).join("events");
+    assert!(
+        !fork_events.join("000000.ndjson").exists(),
+        "precondition: lazy fork has no materialized 000000.ndjson"
+    );
+
+    // Opening pack_store and sealing the fork must NOT materialize `000000.ndjson`.
+    let _store = hub.pack_store(fork_id).unwrap();
+    assert!(
+        !fork_events.join("000000.ndjson").exists(),
+        "pack_store must use session_path and never materialize a lazy fork"
+    );
+    let sealed = hub.seal_pack(fork_id).unwrap().unwrap();
+    assert!(sealed.manifest.lines > 10);
+    assert!(
+        !fork_events.join("000000.ndjson").exists(),
+        "seal_pack must not materialize a lazy fork"
+    );
+    // And the pack still reads back every line of the fork (parent prefix + fork suffix).
+    let want = export_lines(&hub, &fork, root.path());
+    let mut back = Vec::new();
+    pack::Pack::open(&hub.pack_store(fork_id).unwrap(), fork_id).unwrap().cat(&mut back).unwrap();
+    assert_eq!(back, want, "lazy fork pack must match full exported log");
+}
+
+#[test]
+fn pack_sweep_throttle_respects_interval_and_clears_on_forget() {
+    let root = tempfile::tempdir().unwrap();
+    let sessions = root.path().join("sessions");
+    let hub = hub(&sessions);
+    let id = "throttle-chat";
+    let _session = chat(&hub, id);
+    let interval = Duration::from_secs(900);
+
+    let store = hub.pack_store(id).unwrap();
+    assert!(pack_sweep_due(store.root(), interval), "first sweep is always due");
+    note_pack_swept(store.root());
+    assert!(!pack_sweep_due(store.root(), interval), "second sweep within interval is skipped");
+    assert!(
+        pack_sweep_due(store.root(), Duration::ZERO),
+        "zero interval (test mode) always sweeps"
+    );
+    hub.forget_pack_trust(id);
+    assert!(pack_sweep_due(store.root(), interval), "forget_pack_trust clears sweep throttle");
+}

@@ -154,7 +154,7 @@ impl Hub {
         self.append(session, "mux", "mcp_connect_request", card.clone());
         let prev = session.status();
         self.set_waiting(session, crate::store::WaitReason::McpConnect);
-        let mut answer = tokio::time::timeout(ASK_TTL, rx).await.ok().and_then(Result::ok);
+        let mut answer = crate::timeout(ASK_TTL, rx).await.ok().and_then(Result::ok);
         self.mcp_connects.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&request_id);
         let key = answer.as_mut().and_then(|a| a.key.take());
         let (status, scope) = match &answer {

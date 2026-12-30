@@ -65,4 +65,33 @@ import Testing
         #expect(first == second)
         #expect(first.lastPathComponent == "frame-sim-6A05764C-FFD1-4B40-AA2E-AD27ADAC7A56.png")
     }
+
+    @Test func phoneElementCountFlattenedAndSortedJSONMatchTreeOrder() async throws {
+        let rect = PhoneRect(x: 0, y: 0, width: 10, height: 10)
+        let leafA = PhoneElement(role: "Button", label: "A", frame: rect)
+        let leafB = PhoneElement(role: "StaticText", label: "B", frame: rect)
+        let group = PhoneElement(role: "Group", label: "G", frame: rect, children: [leafA, leafB])
+        let tree = PhoneElement(role: "Window", label: "Root", frame: rect, children: [group])
+        #expect(tree.elementCount == 4)
+        #expect(tree.flattened.map(\.label) == ["Root", "G", "A", "B"])
+        let json = try await tree.encodedSortedJSON()
+        let decoded = try JSONDecoder().decode(PhoneElement.self, from: Data(json.utf8))
+        #expect(decoded == tree)
+    }
+
+    @Test func encodedDeviceListJSONProducesSortedKeyRows() async throws {
+        let phones = try service(FakePhoneRunner())
+        let devices = try await phones.reload()
+        let encoded = try await phones.encodedDeviceListJSON(devices)
+        let parsed = try #require(JSONSerialization.jsonObject(with: Data(encoded.utf8)) as? [[String: Any]])
+        #expect(parsed.count == devices.count)
+        let first = try #require(parsed.first)
+        #expect(first["id"] as? String == devices[0].id.description)
+        #expect(first["name"] as? String == devices[0].name)
+        #expect(first["ready"] as? Bool == devices[0].state.isReady)
+        #expect(first["capabilities"] as? [String] == phones.capabilities(devices[0]).names)
+        let keyOrder = try #require(encoded.range(of: #""capabilities""#)).lowerBound
+            < (try #require(encoded.range(of: #""id""#)).lowerBound)
+        #expect(keyOrder)
+    }
 }

@@ -24,38 +24,117 @@ export const HELD_FAST_ON = "on";
 /// (composerPickerModel.ts `effortTakes`). A New Tab holds it as its effort pick.
 export const ULTRACODE = "ultracode";
 
+function isEffortId(id: string): boolean {
+  switch (id) {
+    case "effort":
+    case "reasoning_effort":
+    case "reasoning":
+    case "thinking":
+    case "thinking_level":
+    case "thought_level":
+      return true;
+    default:
+      return false;
+  }
+}
+
 /// The session's reasoning option, whatever the harness calls it (matches acpmux `model_catalog::effort_option_id`,
 /// including Antigravity's `thinking_level`).
 export function isEffortOption(option: { id: string; category?: string | null }): boolean {
-  return (
-    option.category === "thought_level" ||
-    option.id === "effort" ||
-    option.id === "reasoning_effort" ||
-    option.id === "reasoning" ||
-    option.id === "thinking" ||
-    option.id === "thinking_level" ||
-    option.id === "thought_level"
-  );
+  return option.category === "thought_level" || isEffortId(option.id);
+}
+
+function isFastModeId(id: string): boolean {
+  return id === "fast-mode" || id === "fast_mode" || id === "fast";
+}
+
+function hasFastModeName(name: string): boolean {
+  const len = name.length;
+  if (len < 8) return false;
+  if (name === "Fast Mode" || name === "Fast mode" || name === "fast mode") return true;
+  // ASCII case-insensitive match for /fast[ _-]?mode/i without invoking RegExp.
+  for (let i = 0; i <= len - 8; i += 1) {
+    if ((name.charCodeAt(i) | 32) !== 102) continue; // 'f'
+    if (
+      (name.charCodeAt(i + 1) | 32) === 97 && // 'a'
+      (name.charCodeAt(i + 2) | 32) === 115 && // 's'
+      (name.charCodeAt(i + 3) | 32) === 116 // 't'
+    ) {
+      let next = i + 4;
+      const sep = name.charCodeAt(next);
+      if (sep === 32 || sep === 95 || sep === 45) next += 1;
+      if (
+        next + 4 <= len &&
+        (name.charCodeAt(next) | 32) === 109 && // 'm'
+        (name.charCodeAt(next + 1) | 32) === 111 && // 'o'
+        (name.charCodeAt(next + 2) | 32) === 100 && // 'd'
+        (name.charCodeAt(next + 3) | 32) === 101 // 'e'
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /// The session's Fast mode option, whatever the harness calls it.
 export function isFastModeOption(option: { id: string; name?: string | null }): boolean {
-  return (
-    option.id === "fast-mode" ||
-    option.id === "fast_mode" ||
-    option.id === "fast" ||
-    /fast[ _-]?mode/i.test(option.name ?? "")
-  );
+  if (isFastModeId(option.id)) return true;
+  const name = option.name;
+  return typeof name === "string" && hasFastModeName(name);
 }
 
-const ON = /^(on|true|enabled)$/i;
-const OFF = /^(off|false|disabled)$/i;
+/// A tiered Fast option's tier with Fast off: the session's standard, the catalog's default.
+function isOffOrStandard(value: string): boolean {
+  switch (value) {
+    case "off":
+    case "false":
+    case "disabled":
+    case "standard":
+    case "default":
+      return true;
+  }
+  const len = value.length;
+  if (len !== 3 && len !== 5 && len !== 7 && len !== 8) return false;
+  const lower = value.toLowerCase();
+  return lower === "off" || lower === "false" || lower === "disabled" || lower === "standard" || lower === "default";
+}
+
 /// A tiered Fast option's plain tier, as acpmux's session options (fast) or the model catalog's
 /// service tiers (priority, pendingSpeed.ts) name it.
-const FAST_TIER = /^(fast|priority)$/i;
-/// A tiered Fast option's tier with Fast off: the session's standard, the catalog's default.
-const STANDARD = /^(standard|default)$/i;
-const ULTRA = /ultra/i;
+function isFastTier(value: string): boolean {
+  if (value === "fast" || value === "priority") return true;
+  const len = value.length;
+  if (len !== 4 && len !== 8) return false;
+  const lower = value.toLowerCase();
+  return lower === "fast" || lower === "priority";
+}
+
+function isOnValue(value: string): boolean {
+  if (value === "on" || value === "true" || value === "enabled") return true;
+  const len = value.length;
+  if (len !== 2 && len !== 4 && len !== 7) return false;
+  const lower = value.toLowerCase();
+  return lower === "on" || lower === "true" || lower === "enabled";
+}
+
+function isUltraValue(value: string): boolean {
+  const len = value.length;
+  if (len < 5) return false;
+  if (value.includes("ultra")) return true;
+  for (let i = 0; i <= len - 5; i += 1) {
+    if (
+      (value.charCodeAt(i) | 32) === 117 && // 'u'
+      (value.charCodeAt(i + 1) | 32) === 108 && // 'l'
+      (value.charCodeAt(i + 2) | 32) === 116 && // 't'
+      (value.charCodeAt(i + 3) | 32) === 114 && // 'r'
+      (value.charCodeAt(i + 4) | 32) === 97 // 'a'
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /// The value a Fast pick takes on an option that lists `values` but not the pick itself, read by
 /// what the pick means. Off (off, false, standard, default) is the option's off-like or standard
@@ -64,15 +143,59 @@ const ULTRA = /ultra/i;
 /// the option's plain fast tier, else its on-like value, else its second value unless that is a
 /// higher tier. On never becomes a higher tier: the user asked for fast, not more.
 export function fastValue(value: string, values: readonly string[]): string | undefined {
-  if (OFF.test(value) || STANDARD.test(value))
-    return values.find((candidate) => OFF.test(candidate) || STANDARD.test(candidate)) ?? values[0];
-  if (ULTRA.test(value)) return values.find((candidate) => ULTRA.test(candidate));
-  const on = values.find((candidate) => FAST_TIER.test(candidate)) ?? values.find((candidate) => ON.test(candidate));
-  if (on !== undefined) return on;
+  const len = values.length;
+  if (len === 0) return undefined;
+  if (isOffOrStandard(value)) {
+    for (let i = 0; i < len; i += 1) {
+      const candidate = values[i]!;
+      if (isOffOrStandard(candidate)) return candidate;
+    }
+    return values[0];
+  }
+  if (isUltraValue(value)) {
+    for (let i = 0; i < len; i += 1) {
+      const candidate = values[i]!;
+      if (isUltraValue(candidate)) return candidate;
+    }
+    return undefined;
+  }
+  let onMatch: string | undefined;
+  for (let i = 0; i < len; i += 1) {
+    const candidate = values[i]!;
+    if (isFastTier(candidate)) return candidate;
+    if (onMatch === undefined && isOnValue(candidate)) onMatch = candidate;
+  }
+  if (onMatch !== undefined) return onMatch;
   const second = values[1];
-  return second !== undefined && !ULTRA.test(second) && !OFF.test(second) && !STANDARD.test(second)
-    ? second
-    : undefined;
+  return second !== undefined && !isUltraValue(second) && !isOffOrStandard(second) ? second : undefined;
+}
+
+function fastValueFromChoices(value: string, choices: readonly { value: string }[]): string | undefined {
+  const len = choices.length;
+  if (len === 0) return undefined;
+  if (isOffOrStandard(value)) {
+    for (let i = 0; i < len; i += 1) {
+      const candidate = choices[i]!.value;
+      if (isOffOrStandard(candidate)) return candidate;
+    }
+    return choices[0]!.value;
+  }
+  if (isUltraValue(value)) {
+    for (let i = 0; i < len; i += 1) {
+      const candidate = choices[i]!.value;
+      if (isUltraValue(candidate)) return candidate;
+    }
+    return undefined;
+  }
+  let onMatch: string | undefined;
+  for (let i = 0; i < len; i += 1) {
+    const candidate = choices[i]!.value;
+    if (isFastTier(candidate)) return candidate;
+    if (onMatch === undefined && isOnValue(candidate)) onMatch = candidate;
+  }
+  if (onMatch !== undefined) return onMatch;
+  const second = choices[1]?.value;
+  return second !== undefined && !isUltraValue(second) && !isOffOrStandard(second) ? second : undefined;
 }
 
 /// The `configId: value` an opened session takes for a held pick, given the options it names: the
@@ -89,22 +212,41 @@ export function heldOptionPick(
   offered: readonly ConfigOption[],
   { anyEffortLevel = false }: { anyEffortLevel?: boolean } = {},
 ): { configId: string; value: string } | undefined {
-  const kind = isEffortOption({ id: configId })
-    ? isEffortOption
-    : isFastModeOption({ id: configId })
-      ? isFastModeOption
-      : undefined;
-  const option = offered.find((candidate) => candidate.id === configId) ?? (kind && offered.find(kind));
+  const kind = isEffortId(configId) ? 1 : isFastModeId(configId) ? 2 : 0;
+  let exact: ConfigOption | undefined;
+  let fallback: ConfigOption | undefined;
+  let hasUltracode = false;
+  const checkUltracode = kind === 1 && value === ULTRACODE;
+  for (let i = 0; i < offered.length; i += 1) {
+    const candidate = offered[i]!;
+    if (exact === undefined && candidate.id === configId) {
+      exact = candidate;
+      if (!checkUltracode) break;
+    } else if (fallback === undefined && exact === undefined && kind !== 0) {
+      if (kind === 1 ? isEffortOption(candidate) : isFastModeOption(candidate)) fallback = candidate;
+    }
+    if (checkUltracode && !hasUltracode && candidate.id === ULTRACODE) {
+      hasUltracode = true;
+      if (exact !== undefined) break;
+    }
+  }
+  const option = exact ?? fallback;
   if (!option) return undefined;
-  if (!kind) return { configId: option.id, value };
-  const values = option.options?.map((choice) => choice.value) ?? [];
-  if (values.includes(value) || (kind === isEffortOption && anyEffortLevel)) return { configId: option.id, value };
-  // A held Ultracode goes where the session offers its switch on a model that runs Extra High: the
-  // start dropped it as an unlisted level, and a New Tab's "opus ultracode" ran at Medium (2026-12-06).
-  if (kind === isEffortOption)
-    return value === ULTRACODE && values.includes("xhigh") && offered.some((candidate) => candidate.id === ULTRACODE)
-      ? { configId: option.id, value }
-      : undefined;
-  const spelled = fastValue(value, values);
-  return spelled === undefined ? undefined : { configId: option.id, value: spelled };
+  if (kind === 0) return { configId: option.id, value };
+  if (kind === 1 && anyEffortLevel) return { configId: option.id, value };
+  const choices = option.options;
+  if (choices && choices.length > 0) {
+    let hasXhigh = false;
+    for (let i = 0; i < choices.length; i += 1) {
+      const candidate = choices[i]!.value;
+      if (candidate === value) return { configId: option.id, value };
+      if (checkUltracode && candidate === "xhigh") hasXhigh = true;
+    }
+    // A held Ultracode goes where the session offers its switch on a model that runs Extra High: the
+    // start dropped it as an unlisted level, and a New Tab's "opus ultracode" ran at Medium (2026-12-06).
+    if (kind === 1) return checkUltracode && hasXhigh && hasUltracode ? { configId: option.id, value } : undefined;
+    const spelled = fastValueFromChoices(value, choices);
+    return spelled === undefined ? undefined : { configId: option.id, value: spelled };
+  }
+  return undefined;
 }

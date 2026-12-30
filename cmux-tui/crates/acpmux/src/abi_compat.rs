@@ -22,8 +22,9 @@ use cmux_api_compat::Compat;
 use serde_json::Value;
 use std::sync::OnceLock;
 
-/// The compat file, built in: the rules this build was gated against.
-const SPEC: &[u8] = include_bytes!("../spec/acpmux-abi.compat.json");
+/// The compat file, built in compressed: the rules this build was gated against.
+static SPEC: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../spec/acpmux-abi.compat.json"));
 
 /// The process's compat runtime; none when the built-in file does not parse (the gate's test
 /// keeps it parsing), and then nothing is translated.
@@ -31,7 +32,8 @@ pub fn compat() -> Option<&'static Compat> {
     static COMPAT: OnceLock<Option<Compat>> = OnceLock::new();
     COMPAT
         .get_or_init(|| {
-            let built = cmux_api_compat::Schema::from_json(SPEC).and_then(Compat::new);
+            let spec = SPEC.inflate();
+            let built = cmux_api_compat::Schema::from_json(spec.as_bytes()).and_then(Compat::new);
             match built {
                 Ok(compat) => Some(compat),
                 Err(error) => {

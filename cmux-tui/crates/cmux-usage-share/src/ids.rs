@@ -10,24 +10,37 @@ use std::path::{Path, PathBuf};
 /// The salt file: two lines, the salt (64 hex) and the install uuid (32 hex).
 pub const SALT_FILE: &str = "salt";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+
+#[derive(Debug, Clone)]
 pub struct Identity {
     salt: String,
+    salt_hasher: Sha256,
     /// The install id the uploads name (24 hex).
     pub install: String,
 }
+
+impl PartialEq for Identity {
+    fn eq(&self, other: &Self) -> bool {
+        self.salt == other.salt && self.install == other.install
+    }
+}
+
+impl Eq for Identity {}
 
 impl Identity {
     /// An identity from a known salt and install secret (tests).
     pub fn from_parts(salt: &str, install_secret: &str) -> Self {
         let salt = salt.to_owned();
-        let install = hash_with(&salt, install_secret);
-        Self { salt, install }
+        let mut salt_hasher = Sha256::new();
+        salt_hasher.update(salt.as_bytes());
+        let install = hash_with_state(&salt_hasher, install_secret);
+        Self { salt, salt_hasher, install }
     }
 
     /// `value` hashed with this install's salt.
     pub fn hash(&self, value: &str) -> String {
-        hash_with(&self.salt, value)
+        hash_with_state(&self.salt_hasher, value)
     }
 
     /// The identity kept in `dir`, made (and written 0600) on first use. None when the folder
@@ -59,13 +72,29 @@ impl Identity {
     }
 }
 
-fn hash_with(salt: &str, value: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(salt.as_bytes());
+fn hex_encode_slice(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(char::from(HEX_LOWER.get(usize::from(b >> 4)).copied().unwrap_or(b'0')));
+        out.push(char::from(HEX_LOWER.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0')));
+    }
+    out
+}
+
+fn hash_with_state(salt_hasher: &Sha256, value: &str) -> String {
+    let mut hasher = salt_hasher.clone();
     hasher.update(value.as_bytes());
-    let mut hex = hex::encode(hasher.finalize());
-    hex.truncate(24);
-    hex
+    let digest = hasher.finalize();
+    let mut buf = [b'0'; 24];
+    for (i, &b) in digest.iter().take(12).enumerate() {
+        if let Some(hi) = buf.get_mut(i * 2) {
+            *hi = HEX_LOWER.get(usize::from(b >> 4)).copied().unwrap_or(b'0');
+        }
+        if let Some(lo) = buf.get_mut(i * 2 + 1) {
+            *lo = HEX_LOWER.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0');
+        }
+    }
+    std::str::from_utf8(&buf).unwrap_or_default().to_owned()
 }
 
 fn is_hex(text: &str, len: usize) -> bool {
@@ -75,7 +104,7 @@ fn is_hex(text: &str, len: usize) -> bool {
 fn random_hex<const N: usize>() -> Option<String> {
     let mut bytes = [0u8; N];
     getrandom::fill(&mut bytes).ok()?;
-    Some(hex::encode(bytes))
+    Some(hex_encode_slice(&bytes))
 }
 
 /// Writes `bytes` to a new 0600 file at `path`, replacing one that holds no valid identity.
@@ -120,7 +149,19 @@ pub fn normalize_remote(url: &str) -> Option<String> {
     if host.is_empty() || path.is_empty() {
         return None;
     }
-    Some(format!("{}/{}", host.to_ascii_lowercase(), path))
+    let mut out = String::with_capacity(host.len() + 1 + path.len());
+    if host.is_ascii() {
+        for b in host.bytes() {
+            out.push(char::from(b.to_ascii_lowercase()));
+        }
+    } else {
+        for c in host.chars() {
+            out.push(c.to_ascii_lowercase());
+        }
+    }
+    out.push('/');
+    out.push_str(path);
+    Some(out)
 }
 
 /// The `origin` remote URL of the git repository holding `cwd`, read from its config (a worktree's
@@ -141,13 +182,21 @@ pub fn origin_url(cwd: &Path) -> Option<String> {
     origin_in_config(&config)
 }
 
+fn is_origin_section_header(line: &str) -> bool {
+    const TARGET: &str = "[remote\"origin\"]";
+    if line.is_ascii() {
+        line.bytes().filter(|b| !b.is_ascii_whitespace()).eq(TARGET.bytes())
+    } else {
+        line.chars().filter(|c| !c.is_whitespace()).eq(TARGET.chars())
+    }
+}
+
 /// `remote "origin"`'s `url` in a git config's text.
 pub fn origin_in_config(config: &str) -> Option<String> {
     let mut in_origin = false;
     for line in config.lines().map(str::trim) {
         if line.starts_with('[') {
-            let header: String = line.chars().filter(|c| !c.is_whitespace()).collect();
-            in_origin = header == "[remote\"origin\"]";
+            in_origin = is_origin_section_header(line);
             continue;
         }
         if in_origin

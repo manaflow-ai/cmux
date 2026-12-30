@@ -1,4 +1,4 @@
-import { useContext, useId, useLayoutEffect, type ReactNode } from "react";
+import { useContext, useId, useLayoutEffect, type ReactNode, useRef } from "react";
 import type { AcpmuxRow } from "../model";
 import { useT } from "../i18n";
 import { TranscriptActivityRow } from "./TranscriptActivityRow";
@@ -36,21 +36,39 @@ export function LaneNoticeBatch({ row, renderMessage }: { row: AcpmuxRow; render
   // The messages open and close with the transcript's fold (fold.ts), as a tool group's steps do; at
   // the very bottom the text above glides up with it (App.tsx `beginBottomStackFold`). Leo,
   // 2026-11-04: "how come there aren't animatiosn for expanding/collapsing tool calls anymore???"
-  const fold = useFold(open, foldPlays);
+  const { present: foldPresent, ref: foldRef } = useFold(open, foldPlays);
   const reveal = useContext(FindReveal);
   const match = reveal && (reveal.rowId === row.id || row.joined?.includes(reveal.matchRowId ?? reveal.rowId));
+  const openStateRef = useRef({ open, show });
   useLayoutEffect(() => {
-    if (!match || open) return;
-    show(true);
+    openStateRef.current = { open, show };
+  });
+  useLayoutEffect(() => {
+    const state = openStateRef.current;
+    if (!match || state.open) return;
+    state.show(true);
     reveal?.repaint();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- Find opens only its target batch.
   }, [match, reveal]);
   const batch = row.laneNoticeBatch;
   if (!batch) return null;
-  const verdicts = Object.entries(batch.verdicts)
-    .map(([verdict, n]) => `${n} ${verdict}`)
-    .join(", ");
-  const names = [...new Set(batch.threads.map(({ sender }) => senderName(sender)).filter(Boolean))].join(", ");
+  let verdicts = "";
+  let verdictTotal = 0;
+  for (const verdict in batch.verdicts) {
+    if (!Object.hasOwn(batch.verdicts, verdict)) continue;
+    const count = batch.verdicts[verdict as keyof typeof batch.verdicts];
+    verdictTotal += count ?? 0;
+    const part = `${count} ${verdict}`;
+    verdicts = verdicts ? `${verdicts}, ${part}` : part;
+  }
+  const seenNames = new Set<string>();
+  let names = "";
+  for (let i = 0; i < batch.threads.length; i += 1) {
+    const name = senderName(batch.threads[i]!.sender);
+    if (name && !seenNames.has(name)) {
+      seenNames.add(name);
+      names = names ? `${names}, ${name}` : name;
+    }
+  }
   // Delivered messages read "Received N messages", N the messages, with no session names at rest:
   // the senders' short names are its hover (Leo, 2026-11-02: "can't we simply just display most of
   // these as recieved x messages and all of them get revealed then we can expand the messages").
@@ -58,9 +76,7 @@ export function LaneNoticeBatch({ row, renderMessage }: { row: AcpmuxRow; render
   // Tools' notices alone read "Received N notices"; mixed with messages, they count as messages.
   const folded = foldSeverity(batch.rows);
   // A report batch whose every report gave a verdict is a batch of reviews.
-  const reviews =
-    batch.kind === "report" &&
-    Object.values(batch.verdicts).reduce((n, count) => n + (count ?? 0), 0) === batch.rows.length;
+  const reviews = batch.kind === "report" && verdictTotal === batch.rows.length;
   const count =
     received && folded.allNotices
       ? batch.rows.length === 1
@@ -72,9 +88,17 @@ export function LaneNoticeBatch({ row, renderMessage }: { row: AcpmuxRow; render
           ? t(reviews ? "message.reviewsEnded" : "message.reportsEnded", { n: batch.rows.length })
           : t("message.inboxThreads", { n: batch.threads.length || batch.rows.length });
   const detail = batch.kind === "report" ? verdicts : names && t("message.inboxFrom", { names });
-  const shortNames = received
-    ? [...new Set(batch.threads.map(({ sender }) => senderShortName(sender)).filter(Boolean))].join(", ")
-    : "";
+  let shortNames = "";
+  if (received) {
+    const seenShort = new Set<string>();
+    for (let i = 0; i < batch.threads.length; i += 1) {
+      const shortName = senderShortName(batch.threads[i]!.sender);
+      if (shortName && !seenShort.has(shortName)) {
+        seenShort.add(shortName);
+        shortNames = shortNames ? `${shortNames}, ${shortName}` : shortName;
+      }
+    }
+  }
   return (
     <div className="cv-lane-batch" data-kind={batch.kind} data-open={open || undefined}>
       {batch.kind === "inbox" ? (
@@ -118,9 +142,9 @@ export function LaneNoticeBatch({ row, renderMessage }: { row: AcpmuxRow; render
           onClick={() => show(!open)}
         />
       )}
-      {fold.present && (
+      {foldPresent && (
         <div
-          ref={fold.ref}
+          ref={foldRef}
           className="cv-fold cv-lane-batch__body"
           id={bodyId}
           aria-hidden={open ? undefined : true}

@@ -17,7 +17,7 @@ import {
   type UpdateOffer,
   updatedVersion,
 } from "./harnessHealthNoticeModel";
-import { installName, oneRowPerInstall, sameInstall } from "./harnessInstalls";
+import { bestRowInInstallGroup, groupByInstall, installName, sameInstall } from "./harnessInstalls";
 
 /// One agent CLI with an update, as a menu row shows it.
 export type HarnessUpdateRow = {
@@ -59,17 +59,37 @@ export function outdatedHarnesses(
   except?: string,
   offered: (id: string) => boolean = () => true,
 ): HarnessHealth[] {
-  const health = rows.filter((row): row is HarnessHealth => !!row && typeof (row as HarnessHealth).id === "string");
-  const own = except === undefined ? undefined : health.find((row) => row.id === except);
-  const due = health.filter(
-    (row) => row.outdated && !!row.version && !!row.latest && !!row.update && !row.update.elevated,
-  );
-  return oneRowPerInstall(due, (row) => offered(row.id)).filter((row) => {
-    const profiles = due.filter((other) => sameInstall(other, row));
-    if (profiles.some((other) => other.id === except || (own && sameInstall(other, own)))) return false;
-    if (profiles.some((other) => skippedVersions[other.id] === other.latest)) return false;
-    return profiles.some((other) => offered(other.id));
-  });
+  let own: HarnessHealth | undefined;
+  const due: HarnessHealth[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (!row || typeof (row as HarnessHealth).id !== "string") continue;
+    const h = row as HarnessHealth;
+    if (except !== undefined && own === undefined && h.id === except) own = h;
+    if (h.outdated && h.version && h.latest && h.update && !h.update.elevated) due.push(h);
+  }
+  if (due.length === 0) return [];
+  const groups = groupByInstall(due);
+  const out: HarnessHealth[] = [];
+  const preferOffered = (row: HarnessHealth) => offered(row.id);
+  for (let i = 0; i < groups.length; i += 1) {
+    const group = groups[i]!;
+    const best = bestRowInInstallGroup(group, preferOffered);
+    let exclude = false;
+    let hasOffered = false;
+    // Check profiles sharing an install key with `best` (preserves direct `sameInstall(other, best)` parity).
+    for (let j = 0; j < group.length; j += 1) {
+      const other = group[j]!;
+      if (other !== best && !sameInstall(other, best)) continue;
+      if (other.id === except || (own && sameInstall(other, own)) || skippedVersions[other.id] === other.latest) {
+        exclude = true;
+        break;
+      }
+      if (!hasOffered && offered(other.id)) hasOffered = true;
+    }
+    if (!exclude && hasOffered) out.push(best);
+  }
+  return out;
 }
 
 type Progress = Record<string, { latest: string; phase: "updating" | "failed" | "done" }>;
@@ -125,7 +145,8 @@ export function useHarnessUpdateList({
     if (stored) {
       setMemorySkipped((now) => {
         if (!(id in now)) return now;
-        const { [id]: _, ...rest } = now;
+        const rest = { ...now };
+        delete rest[id];
         return rest;
       });
     } else {
@@ -157,17 +178,19 @@ export function useHarnessUpdateList({
     const ownRow = offer
       ? (rows as readonly (HarnessHealth | null)[]).find((row) => row?.id === offer.harness)
       : undefined;
-    if (offer)
-      out.push({
+    if (offer) {
+      const ownItem: HarnessUpdateRow = {
         harness: offer.harness,
         agent: ownRow ? installName(ownRow, () => offer.agent) : offer.agent,
         version: offer.version,
         latest: offer.latest,
         own: true,
         update: offer.update,
-        ...(offer.updateWith ? { updateWith: offer.updateWith } : {}),
         skip: offer.skip,
-      });
+      };
+      if (offer.updateWith) ownItem.updateWith = offer.updateWith;
+      out.push(ownItem);
+    }
     // dismissedTick forces recomputation when another row or pane persists a skip to localStorage.
     void dismissedTick;
     const skippedVersions = Object.keys(memorySkipped).length > 0 ? { ...skipped(), ...memorySkipped } : skipped();
@@ -178,16 +201,17 @@ export function useHarnessUpdateList({
       const state = progress[id]?.latest === latest ? progress[id] : undefined;
       // Updated: hidden until the health read again says it is current (or names a newer one).
       if (state?.phase === "done") continue;
-      out.push({
+      const item: HarnessUpdateRow = {
         harness: id,
         agent: installName(health, nameFor),
         version: health.version ?? "",
         latest,
-        ...(state ? { phase: state.phase } : {}),
         update: () => start(id, latest, health.version ?? ""),
         updateWith: (reply) => start(id, latest, health.version ?? "", reply),
         skip: () => dismiss(id, latest),
-      });
+      };
+      if (state) item.phase = state.phase;
+      out.push(item);
     }
     return distinctNames(out);
   }, [rows, offer, own, progress, dismissedTick, memorySkipped, nameFor, start, dismiss, offered, ownOnly]);
@@ -209,14 +233,24 @@ export function useHarnessUpdateList({
 
 /// The rows with each name once: a row whose name another shares is named with what its id adds to
 /// its brand, as the model picker's rail names it ("opencode-v2" is "OpenCode (v2)"), else its id.
+const LEADING_SEP_RE = /^[-_\s]+/;
+
 function distinctNames(rows: HarnessUpdateRow[]): HarnessUpdateRow[] {
+  if (rows.length <= 1) return rows;
   const count = new Map<string, number>();
-  for (const row of rows) count.set(row.agent, (count.get(row.agent) ?? 0) + 1);
+  let hasDup = false;
+  for (let i = 0; i < rows.length; i += 1) {
+    const agent = rows[i]!.agent;
+    const next = (count.get(agent) ?? 0) + 1;
+    count.set(agent, next);
+    if (next === 2) hasDup = true;
+  }
+  if (!hasDup) return rows;
   return rows.map((row) => {
     if ((count.get(row.agent) ?? 0) < 2) return row;
     const base = agentKey(row.harness) ?? "";
     const suffix = row.harness.toLowerCase().startsWith(base)
-      ? row.harness.slice(base.length).replace(/^[-_\s]+/, "")
+      ? row.harness.slice(base.length).replace(LEADING_SEP_RE, "")
       : row.harness;
     return suffix ? { ...row, agent: `${row.agent} (${suffix})` } : row;
   });

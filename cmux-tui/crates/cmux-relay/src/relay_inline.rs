@@ -58,7 +58,9 @@ pub(super) enum Allocation {
 impl StandbyRegistration {
     fn takeable(&self, now: Instant) -> bool {
         self.peer.shutdown.borrow().is_none()
-            && self.expiry.is_none_or(|expiry| expiry > now + STANDBY_MIN_REMAINING)
+            && self
+                .expiry
+                .is_none_or(|expiry| expiry.saturating_duration_since(now) > STANDBY_MIN_REMAINING)
     }
 }
 
@@ -112,9 +114,14 @@ impl Relay {
             .as_ref()
             .map(|claims| expiry_as_instant(claims.expires_at_unix, system_now, instant_now))
             .transpose()?;
-        let deadline = expiry.map_or(instant_now + self.inner.config.lease_duration, |expiry| {
-            expiry.min(instant_now + self.inner.config.lease_duration)
-        });
+        let lease_deadline =
+            instant_now.checked_add(self.inner.config.lease_duration).ok_or_else(|| {
+                RelayError::internal(
+                    "lease-overflow",
+                    "relay lease deadline exceeded monotonic time",
+                )
+            })?;
+        let deadline = expiry.map_or(lease_deadline, |expiry| expiry.min(lease_deadline));
 
         let (paired, receiver) = oneshot::channel();
         {
@@ -136,8 +143,8 @@ impl Relay {
         self.inner.cleanup_wake.notify_one();
 
         let lease_seconds =
-            deadline.saturating_duration_since(instant_now).as_secs().min(u64::from(u32::MAX))
-                as u32;
+            u32::try_from(deadline.saturating_duration_since(instant_now).as_secs())
+                .unwrap_or(u32::MAX);
         peer.send_control(RelayControl::Registered { lease_seconds })?;
         Ok(receiver)
     }
@@ -232,8 +239,9 @@ pub(super) fn pair_inline(
     generation: u64,
     now: Instant,
 ) -> Result<Option<(CircuitId, Peer)>, RelayError> {
-    let registration_ticket =
-        state.controls.get(slot).map(|control| control.provider_ticket.clone());
+    let registration_ticket = (!limits.signed)
+        .then(|| state.controls.get(slot).map(|control| control.provider_ticket.as_str()))
+        .flatten();
     let Some(index) = state.standbys.get(slot).and_then(|held| {
         held.iter()
             .enumerate()
@@ -241,7 +249,6 @@ pub(super) fn pair_inline(
             .filter(|(_, standby)| {
                 limits.signed
                     || registration_ticket
-                        .as_deref()
                         .is_some_and(|ticket| tickets_equal(ticket, &standby.ticket))
             })
             .max_by_key(|(_, standby)| standby.last_seen)
@@ -312,7 +319,8 @@ pub(super) fn pair_inline(
             ready: true,
         },
     );
-    state.slot_usage.entry(slot.to_owned()).or_default().active_circuits += 1;
+    let active = &mut state.slot_usage.entry(slot.to_owned()).or_default().active_circuits;
+    *active = active.saturating_add(1);
     state.attachments.insert(
         client.id,
         Attachment::Circuit { circuit: circuit.clone(), role: RelayRole::Client },
@@ -386,7 +394,7 @@ pub(super) fn expire_standbys(
                     active_expired.push(standby.peer);
                 }
             } else {
-                index += 1;
+                index = index.saturating_add(1);
             }
         }
     }

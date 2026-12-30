@@ -15,7 +15,7 @@ import CmuxNextCompat
 nonisolated final class IconRasters: Sendable {
     /// The app-wide cache: immutable bitmaps keyed by value, no app state (arch exception
     /// plans/cmux-next/arch-exceptions/icon-rasters.json: ~105 callers of the static `NSImage.icon` API).
-    fileprivate static let shared = IconRasters()
+    static let shared = IconRasters()
 
     /// The scales a chrome glyph is drawn at: every Mac display is 1x or 2x.
     static let scales: [CGFloat] = [1, 2]
@@ -127,9 +127,11 @@ nonisolated final class IconRasters: Sendable {
     }
 
     /// Draws `drawing` in black on a clear `side` x `side` point square at `scale`.
+    static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
     private static func draw(_ drawing: IconResolution, side: CGFloat, scale: CGFloat) -> CGImage? {
         let pixels = Int((side * scale).rounded())
-        guard pixels > 0, let space = CGColorSpace(name: CGColorSpace.sRGB), let context = CGContext(
+        guard pixels > 0, let space = Self.srgbSpace, let context = CGContext(
             data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
             space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
@@ -139,7 +141,7 @@ nonisolated final class IconRasters: Sendable {
             // `drawIcon` draws y-down.
             context.translateBy(x: 0, y: CGFloat(pixels))
             context.scaleBy(x: 1, y: -1)
-            context.drawIcon(layers, in: rect, grid: IconPack.bundled.grid, ink: CGColor(gray: 0, alpha: 1))
+            context.drawIcon(layers, in: rect, grid: IconPack.bundled.grid, ink: CGColor.black)
         case .system(let symbol):
             // Lay out like a pack icon: the symbol fitted and centered in the square, keeping its proportions.
             let configuration = NSImage.SymbolConfiguration(pointSize: side, weight: .regular)

@@ -112,12 +112,12 @@ export function peerStatusFromStatus(status: unknown): Record<string, PeerStatus
   for (const peer of peers) {
     const { name, connected, state, lastSeen, attempts } = (peer ?? {}) as Record<string, unknown>;
     if (typeof name !== "string" || !name) continue;
-    out[name] = {
-      ...(typeof connected === "boolean" ? { connected } : {}),
-      ...(typeof state === "string" && state ? { state } : {}),
-      ...(typeof lastSeen === "number" && Number.isFinite(lastSeen) && lastSeen > 0 ? { lastSeen } : {}),
-      ...(typeof attempts === "number" && Number.isFinite(attempts) ? { attempts } : {}),
-    };
+    const status: PeerStatus = {};
+    if (typeof connected === "boolean") status.connected = connected;
+    if (typeof state === "string" && state) status.state = state;
+    if (typeof lastSeen === "number" && Number.isFinite(lastSeen) && lastSeen > 0) status.lastSeen = lastSeen;
+    if (typeof attempts === "number" && Number.isFinite(attempts)) status.attempts = attempts;
+    out[name] = status;
   }
   return out;
 }
@@ -177,29 +177,43 @@ export function chatUnavailable(input: {
     if (status && settled(status)) return { reason: "deleted", machine: peer };
     if (status && grace && stillConnecting(status)) return { reason: "connecting", machine: peer };
     const why = offlineWhy(input.links?.[peer]);
-    return {
-      reason: "offline",
-      machine: peer,
-      ...(status?.lastSeen !== undefined ? { lastSeen: status.lastSeen } : {}),
-      ...(why ? { why } : {}),
-    };
+    const out: Extract<ChatUnavailable, { reason: "offline" }> = { reason: "offline", machine: peer };
+    if (status?.lastSeen !== undefined) out.lastSeen = status.lastSeen;
+    if (why) out.why = why;
+    return out;
   }
   // The chat's machine is not known. A machine still connecting may list it once acpmux has its
   // chats (loading); past that, any machine not connected may hold it.
-  const connecting = Object.entries(peers).filter(([, status]) => stillConnecting(status));
-  if (grace && connecting.length > 0)
-    return connecting.length === 1 ? { reason: "connecting", machine: connecting[0]![0] } : { reason: "connecting" };
-  const down = Object.entries(peers).filter(([, status]) => !settled(status));
-  if (down.length === 1) {
-    const [machine, status] = down[0]!;
-    const why = offlineWhy(input.links?.[machine]);
-    return {
-      reason: "offline",
-      machine,
-      ...(status.lastSeen !== undefined ? { lastSeen: status.lastSeen } : {}),
-      ...(why ? { why } : {}),
-    };
+  let connectingCount = 0;
+  let connectingMachine: string | undefined;
+  let downCount = 0;
+  let downMachine: string | undefined;
+  let downStatus: PeerStatus | undefined;
+  for (const machine in peers) {
+    if (!Object.prototype.hasOwnProperty.call(peers, machine)) continue;
+    const status = peers[machine]!;
+    if (grace && stillConnecting(status)) {
+      connectingCount += 1;
+      if (connectingCount === 1) connectingMachine = machine;
+    }
+    if (!settled(status)) {
+      downCount += 1;
+      if (downCount === 1) {
+        downMachine = machine;
+        downStatus = status;
+      }
+    }
   }
-  if (down.length > 1) return { reason: "offline" };
+  if (grace && connectingCount > 0) {
+    return connectingCount === 1 ? { reason: "connecting", machine: connectingMachine } : { reason: "connecting" };
+  }
+  if (downCount === 1 && downMachine !== undefined && downStatus !== undefined) {
+    const why = offlineWhy(input.links?.[downMachine]);
+    const out: Extract<ChatUnavailable, { reason: "offline" }> = { reason: "offline", machine: downMachine };
+    if (downStatus.lastSeen !== undefined) out.lastSeen = downStatus.lastSeen;
+    if (why) out.why = why;
+    return out;
+  }
+  if (downCount > 1) return { reason: "offline" };
   return seenListed ? { reason: "deleted" } : { reason: "notFound" };
 }

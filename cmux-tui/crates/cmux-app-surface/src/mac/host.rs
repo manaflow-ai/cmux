@@ -83,10 +83,11 @@ impl Host {
     /// Waits up to `timeout_ms` for the next thing the app did. Messages that need no caller
     /// action (a hello replaced, a stale frame) are handled here and the wait goes on.
     pub fn poll(&self, timeout_ms: u32) -> Result<Option<HostEvent>, MachError> {
-        let deadline = now_ns() + u64::from(timeout_ms) * 1_000_000;
+        let deadline = now_ns().saturating_add(u64::from(timeout_ms).saturating_mul(1_000_000));
         loop {
-            let left = deadline.saturating_sub(now_ns()) / 1_000_000;
-            let Some(msg) = port::receive(self.port.0, left as u32)? else { return Ok(None) };
+            let left =
+                u32::try_from(deadline.saturating_sub(now_ns()) / 1_000_000).unwrap_or(u32::MAX);
+            let Some(msg) = port::receive(self.port.0, left)? else { return Ok(None) };
             if let Some(event) = self.handle(msg)? {
                 return Ok(Some(event));
             }
@@ -99,7 +100,7 @@ impl Host {
     fn handle(&self, mut msg: Incoming) -> Result<Option<HostEvent>, MachError> {
         match msg.id {
             proto::msg::HELLO => {
-                let Some(hello) = Hello::decode(&msg.body) else { return Ok(None) };
+                let Some(hello) = Hello::decode(msg.body()) else { return Ok(None) };
                 let app = msg.take_reply();
                 if app == MACH_PORT_NULL || hello.version != proto::VERSION {
                     port::deallocate(app);
@@ -128,7 +129,7 @@ impl Host {
                 Ok(Some(HostEvent::Connected { pid: hello.pid, width, height, generation }))
             }
             proto::msg::FRAME => {
-                let Some(frame) = Frame::decode(&msg.body) else { return Ok(None) };
+                let Some(frame) = Frame::decode(msg.body()) else { return Ok(None) };
                 let received_at = now_ns();
                 let mut state = self.lock();
                 let current = state.current.as_ref().map(|g| g.id);
@@ -148,7 +149,7 @@ impl Host {
             MACH_NOTIFY_DEAD_NAME => {
                 // Body: NDR record (8 bytes), then the dead name.
                 let dead =
-                    msg.body.get(8..12).and_then(|b| b.try_into().ok()).map(u32::from_ne_bytes);
+                    msg.body().get(8..12).and_then(|b| b.try_into().ok()).map(u32::from_ne_bytes);
                 let mut state = self.lock();
                 if dead != Some(state.app) {
                     // An app replaced by a newer hello: drop the notice's reference, keep going.
@@ -172,11 +173,18 @@ impl Host {
             return Err(MachError(-2));
         }
         let id = state.next_generation;
-        state.next_generation += 1;
-        let ports: Vec<(mach_port_t, u32)> =
-            surfaces.iter().map(|s| (s.port(), MACH_MSG_TYPE_MOVE_SEND)).collect();
-        let body =
-            Surfaces { generation: id, width, height, count: surfaces.len() as u32 }.encode();
+        state.next_generation = state.next_generation.saturating_add(1);
+        let mut port_buf = [(MACH_PORT_NULL, 0u32); proto::MAX_BUFFERS];
+        let mut port_len = 0usize;
+        for s in &surfaces {
+            if let Some(slot) = port_buf.get_mut(port_len) {
+                *slot = (s.port(), MACH_MSG_TYPE_MOVE_SEND);
+                port_len = port_len.saturating_add(1);
+            }
+        }
+        let ports = port_buf.get(..port_len).unwrap_or(&[]);
+        let count = u32::try_from(surfaces.len()).unwrap_or(u32::MAX);
+        let body = Surfaces { generation: id, width, height, count }.encode();
         let sent = port::send(
             &Outgoing {
                 remote: state.app,
@@ -184,13 +192,13 @@ impl Host {
                 local: MACH_PORT_NULL,
                 local_disposition: 0,
                 id: proto::msg::SURFACES,
-                ports: &ports,
+                ports,
                 body: &body,
             },
-            SEND_TIMEOUT_MS * 10,
+            SEND_TIMEOUT_MS.saturating_mul(10),
         );
         if sent.is_err() {
-            for (p, _) in ports {
+            for &(p, _) in ports {
                 port::deallocate(p);
             }
         }

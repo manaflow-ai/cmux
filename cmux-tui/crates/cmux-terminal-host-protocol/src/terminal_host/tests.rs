@@ -41,3 +41,16 @@ fn no_common_protocol_is_typed_version_incompatible_with_update_side() {
     assert!(negotiate_version(0, 0, served_versions()).is_err());
     assert!(negotiate_version(4, 3, served_versions()).is_err());
 }
+
+#[test]
+fn terminal_id_hex_lut_roundtrip_and_strict_lowercase() {
+    let raw = [
+        0x00, 0x12, 0x34, 0x56, 0x78, 0x9a, 0x4b, 0xcd, 0x8e, 0xf0, 0xab, 0xcd, 0xef, 0x01, 0x23,
+        0x45,
+    ];
+    let id = TerminalId::from_bytes(raw);
+    let hex = id.to_hex();
+    assert_eq!(hex, "00123456789a4bcd8ef0abcdef012345");
+    assert_eq!(TerminalId::from_hex(&hex), Some(id));
+    assert_eq!(TerminalId::from_hex(&hex.to_uppercase()), None);
+}

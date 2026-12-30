@@ -305,7 +305,7 @@ impl HubCarrier {
         wait: Duration,
     ) -> Result<Result<(), ServiceRefusal>, String> {
         secure.send(hello).await.map_err(|e| e.to_string())?;
-        let answer = tokio::time::timeout(wait, secure.receive())
+        let answer = crate::timeout(wait, secure.receive())
             .await
             .map_err(|_| "the machine did not answer the service hello in time".to_owned())?
             .map_err(|e| e.to_string())?

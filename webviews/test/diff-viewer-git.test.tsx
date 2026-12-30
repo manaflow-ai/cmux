@@ -355,3 +355,73 @@ test("a merge_in_progress refusal from a stale status reads the status again, so
   expect(commit().disabled).toBe(true);
   await act(async () => root.render(null));
 });
+
+test("CommitForm restarts Include new files listing when refreshed while on Staged with a pending list request", async () => {
+  const pendingLists: Array<(files: { paths: string[]; skipped: number }) => void> = [];
+  const git = {
+    available: true,
+    status: { head: HEAD, branch: "main", upstream: "origin/main", detached: false, ahead: 0 },
+    statusFailed: false,
+    state: undefined,
+    commit: async () => {},
+    push: async () => {},
+    stage: async () => {},
+    unstage: async () => {},
+    createPr: async () => {},
+    dismiss: () => {},
+    listNewFiles: () =>
+      new Promise<{ paths: string[]; skipped: number }>((resolve) => {
+        pendingLists.push(resolve);
+      }),
+  };
+
+  let bumpReload!: () => void;
+  function Harness() {
+    const [reloadKey, setReloadKey] = useState(0);
+    bumpReload = () => setReloadKey((value) => value + 1);
+    return <GitWriteBar git={git as never} formOpen onCloseForm={() => {}} reloadKey={reloadKey} />;
+  }
+
+  await act(async () => root.render(<Harness />));
+
+  const message = dom.window.document.querySelector<HTMLTextAreaElement>(".acpmux-git-message")!;
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value")!.set!;
+    setter.call(message, "Include fresh untracked files");
+    message.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  });
+
+  const allRadio = dom.window.document.querySelector<HTMLInputElement>('input[type="radio"][value="all"]')!;
+  const stagedRadio = dom.window.document.querySelector<HTMLInputElement>('input[type="radio"][value="staged"]')!;
+  const includeNewBox = dom.window.document.querySelector<HTMLInputElement>(
+    '.acpmux-git-include-new input[type="checkbox"]',
+  )!;
+  const submitButton = () => dom.window.document.querySelector<HTMLButtonElement>(".acpmux-git-primary")!;
+
+  // Select All and enable Include new files: starts listNewFiles #1, Commit waits on the list.
+  await act(async () => allRadio.click());
+  await act(async () => includeNewBox.click());
+  expect(pendingLists).toHaveLength(1);
+  expect(submitButton().disabled).toBe(true);
+
+  // Switch to Staged and trigger a reload while request #1 is still pending.
+  await act(async () => stagedRadio.click());
+  await act(async () => bumpReload());
+
+  // Resolving stale request #1 must not leave stale/loading state stuck when returning to All.
+  await act(async () => {
+    pendingLists[0]!({ paths: ["stale.ts"], skipped: 0 });
+    await Promise.resolve();
+  });
+
+  // Returning to All starts fresh request #2; once it resolves, Commit is enabled again.
+  await act(async () => allRadio.click());
+  expect(pendingLists).toHaveLength(2);
+  expect(submitButton().disabled).toBe(true);
+
+  await act(async () => {
+    pendingLists[1]!({ paths: ["fresh.ts"], skipped: 0 });
+    await Promise.resolve();
+  });
+  expect(submitButton().disabled).toBe(false);
+});

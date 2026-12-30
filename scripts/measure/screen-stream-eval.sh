@@ -335,12 +335,22 @@ if [[ "$tools_only" == 1 ]]; then
   # macOS 14, so they run on a Mac older than this worker's SDK.
   swift_target="$(uname -m)-apple-macos14.0"
   # window-id and marker-locate: the third-party viewers' tools (gui-viewer.sh), for a prebuilt= viewer Mac.
+  # Compile all 6 independent Swift tools concurrently alongside cmux-rd so tools-only=1 is bound by the slowest one.
+  tool_pids=()
   for tool in preflight scene ocr window-id marker-locate; do
-    swiftc -O -target "$swift_target" -o "$EVAL_BIN/screen-eval-$tool" "$here/$tool.swift" || exit 4
+    swiftc -O -target "$swift_target" -o "$EVAL_BIN/screen-eval-$tool" "$here/$tool.swift" &
+    tool_pids+=($!)
   done
   swiftc -O -target "$swift_target" -o "$EVAL_BIN/cmux-rd-marker" \
-    "$root/cmux-tui/crates/cmux-rd-host/scripts/mac-marker/main.swift" || exit 4
-  bash "$here/targets/rd.sh" build || exit 4
+    "$root/cmux-tui/crates/cmux-rd-host/scripts/mac-marker/main.swift" &
+  tool_pids+=($!)
+  bash "$here/targets/rd.sh" build &
+  tool_pids+=($!)
+  tool_failed=0
+  for pid in ${tool_pids[@]+"${tool_pids[@]}"}; do
+    wait "$pid" || tool_failed=1
+  done
+  [[ "$tool_failed" == 0 ]] || exit 4
   git rev-parse HEAD >"$EVAL_BIN/rev"
   mv "$EVAL_BIN" "$work/tools"
   tar -czf "$out/tools.tar.gz" -C "$work" tools || exit 4
@@ -477,19 +487,13 @@ for name in "${names[@]}"; do
 done
 [[ -n "$viewer_of" && "$viewer_grants" == 0 && -z "$stage_table" ]] && serve_viewer
 
-echo "SCREEN-STREAM-EVAL-STAGE tools"
+echo "SCREEN-STREAM-EVAL-STAGE preflight"
 if [[ -n "$prebuilt" ]]; then
-  for tool in screen-eval-preflight screen-eval-scene screen-eval-ocr cmux-rd-marker; do
-    cp "$prebuilt/$tool" "$EVAL_BIN/$tool" || { finish "prebuilt=: no $tool in $prebuilt"; exit 4; }
-  done
-  # marker-locate places the source marker for calibrated OCR; older tool folders lack it (OCR then says why).
-  [[ ! -x "$prebuilt/screen-eval-marker-locate" ]] || cp "$prebuilt/screen-eval-marker-locate" "$EVAL_BIN/"
+  cp "$prebuilt/screen-eval-preflight" "$EVAL_BIN/screen-eval-preflight" ||
+    { finish "prebuilt=: no screen-eval-preflight in $prebuilt"; exit 4; }
 else
-  for tool in preflight scene ocr marker-locate; do
-    swiftc -O -o "$EVAL_BIN/screen-eval-$tool" "$here/$tool.swift" || { finish "could not build $tool.swift"; exit 4; }
-  done
-  swiftc -O -o "$EVAL_BIN/cmux-rd-marker" "$root/cmux-tui/crates/cmux-rd-host/scripts/mac-marker/main.swift" ||
-    { finish "could not build the marker"; exit 4; }
+  swiftc -O -o "$EVAL_BIN/screen-eval-preflight" "$here/preflight.swift" ||
+    { finish "could not build preflight.swift"; exit 4; }
 fi
 granted() { grep -q '"accessibility":true' < <(printf '%s\n' "$1") && grep -q '"screen_recording":true' < <(printf '%s\n' "$1"); }
 # launcher_grants_mode: how this run reads CmuxScreenEvalLauncher.app's grants. --status reads them without asking
@@ -620,6 +624,40 @@ if [[ -n "$granted_step" ]]; then
   bash "$root/scripts/measure/$granted_step.sh" --granted "$granted_args" || status=$?
   finish "granted-step=$granted_step: its own report holds the numbers (exit $status)"
   exit "$status"
+fi
+# Only build/copy the heavier scene/ocr/marker tools once this process actually holds grants
+# and is running stage-table or targets (not before launcher re-exec, ungranted exit 3, or granted-step=).
+echo "SCREEN-STREAM-EVAL-STAGE tools"
+if [[ -n "$prebuilt" ]]; then
+  for tool in screen-eval-scene screen-eval-ocr cmux-rd-marker; do
+    cp "$prebuilt/$tool" "$EVAL_BIN/$tool" || { finish "prebuilt=: no $tool in $prebuilt"; exit 4; }
+  done
+  # marker-locate places the source marker for calibrated OCR; older tool folders lack it (OCR then says why).
+  [[ ! -x "$prebuilt/screen-eval-marker-locate" ]] || cp "$prebuilt/screen-eval-marker-locate" "$EVAL_BIN/"
+else
+  # Compile the 4 independent Swift tools concurrently so tool prep is bound by the slowest one.
+  eval_tool_names=(scene ocr marker-locate marker)
+  eval_tool_pids=()
+  for tool in scene ocr marker-locate; do
+    swiftc -O -o "$EVAL_BIN/screen-eval-$tool" "$here/$tool.swift" &
+    eval_tool_pids+=($!)
+  done
+  swiftc -O -o "$EVAL_BIN/cmux-rd-marker" "$root/cmux-tui/crates/cmux-rd-host/scripts/mac-marker/main.swift" &
+  eval_tool_pids+=($!)
+  eval_tool_failed=""
+  for i in "${!eval_tool_pids[@]}"; do
+    if ! wait "${eval_tool_pids[$i]}"; then
+      [[ -n "$eval_tool_failed" ]] || eval_tool_failed="${eval_tool_names[$i]}"
+    fi
+  done
+  if [[ -n "$eval_tool_failed" ]]; then
+    if [[ "$eval_tool_failed" == marker ]]; then
+      finish "could not build the marker"
+    else
+      finish "could not build $eval_tool_failed.swift"
+    fi
+    exit 4
+  fi
 fi
 # stage-table=: the stage ledger in place of the targets, both halves inside this process's grants.
 if [[ -n "$stage_table" ]]; then

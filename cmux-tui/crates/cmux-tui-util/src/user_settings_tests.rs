@@ -294,3 +294,44 @@ fn a_changed_settings_file_is_read_again() {
         "a directory is not read"
     );
 }
+
+#[test]
+fn non_object_roots_escaped_keys_and_flat_null_precedence() {
+    use super::*;
+    // Non-object valid JSON roots behave identically to Value::from_str + get -> None.
+    for root in ["[]", "null", "42", "\"text\"", "true"] {
+        assert_eq!(NewWorkspacePlacement::from_config_text(root), NewWorkspacePlacement::Top);
+        assert!(resume_agents_from_config_text(root));
+        assert!(agent_resume_ask_from_config_text(root, "claude"));
+        assert_eq!(tailnet_carrier_from_config_text(root), TailnetCarrier::Off);
+        assert_eq!(ultra_from_config_text(root), UltraConnection::Auto);
+        assert_eq!(
+            agent_share_idle_minutes_from_config_text(root),
+            AGENT_SHARE_IDLE_MINUTES_DEFAULT
+        );
+        assert_eq!(auto_cloud_from_config_text(root), None);
+        assert_eq!(AgentsCmuxMcp::from_config_text_for(root, "claude"), AgentsCmuxMcp::On);
+    }
+    // Escaped key names still match via Owned BorrowedKey fallback.
+    assert_eq!(
+        NewWorkspacePlacement::from_config_text(
+            r#"{"\u0077orkspaces": {"newPlacement": "bottom"}}"#
+        ),
+        NewWorkspacePlacement::Bottom
+    );
+    // Flat null blocks nested fallback for labs.autoCloud and per-agent cmuxMcpClaude.
+    assert_eq!(
+        AgentsCmuxMcp::from_config_text_for(
+            r#"{"agents.cmuxMcpClaude": null, "agents": {"cmuxMcpClaude": false}}"#,
+            "claude"
+        ),
+        AgentsCmuxMcp::On
+    );
+    // Nested null blocks flat fallback for tailnetCarrier.
+    assert_eq!(
+        tailnet_carrier_from_config_text(
+            r#"{"transport": {"tailnetCarrier": null}, "transport.tailnetCarrier": "on"}"#
+        ),
+        TailnetCarrier::Off
+    );
+}

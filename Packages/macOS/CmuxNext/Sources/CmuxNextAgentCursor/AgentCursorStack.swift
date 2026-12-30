@@ -31,10 +31,7 @@ public final class AgentCursorStack {
     /// the lease badge and the activity rows use for that session.
     nonisolated public static func sessionColor(_ session: String) -> CGColor {
         let mid = AgentCursorPalette.forSession(session).cursorMid
-        guard mid.count == 4, let space = CGColorSpace(name: CGColorSpace.sRGB) else {
-            return CGColor(gray: 0.96, alpha: 1)
-        }
-        let components = mid.map { CGFloat($0) / 255 }
-        return CGColor(colorSpace: space, components: components) ?? CGColor(gray: 0.96, alpha: 1)
+        guard mid.count == 4 else { return CGColor(gray: 0.96, alpha: 1) }
+        return CGColor(srgbRed: CGFloat(mid[0]) / 255, green: CGFloat(mid[1]) / 255, blue: CGFloat(mid[2]) / 255, alpha: CGFloat(mid[3]) / 255)
     }
 }

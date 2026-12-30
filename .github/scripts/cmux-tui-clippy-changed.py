@@ -146,6 +146,7 @@ import os
 import posixpath
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -173,7 +174,10 @@ WHOLE_WORKSPACE = frozenset({
 })
 # The workspace manifest and the lockfile are read, not taken as "every member" (narrowed()).
 MANIFEST, LOCKFILE = f"{ROOT}/Cargo.toml", f"{ROOT}/Cargo.lock"
+BASELINE_PATH = "scripts/cmux-next/rust-panic-baseline.json"
 EVERY_MEMBER = WHOLE_WORKSPACE - {MANIFEST, LOCKFILE}
+# Non-baseline workspace-wide ratchet inputs that cannot be narrowed by crate row.
+ALWAYS_WHOLE_RATCHET = EVERY_MEMBER - {BASELINE_PATH}
 # The root package's own tables in the workspace manifest (the root is a package too): a change there is the root
 # package's own change.
 PACKAGE_TABLES = frozenset({"package", "lib", "bin", "test", "bench", "example", "dependencies", "dev-dependencies",
@@ -342,7 +346,249 @@ def workspace_of(repo: Path) -> tuple[dict[str, str], dict[str, set[str]], set[s
                 dependents[target].add(package["name"])
     libs = {package["name"] for package in packages
             if any(LIB_KINDS & set(target.get("kind", [])) for target in package.get("targets", []))}
+    _WORKSPACE_FEATURE_META[top] = ({package["name"]: package for package in packages}, by_dir)
     return names, dependents, libs, uses, requires, borrowed_sources(packages, top)
+
+
+_WORKSPACE_FEATURE_META: dict[Path, tuple[dict[str, dict], dict[Path, str]]] = {}
+
+
+def _target_matches_host(target: str | None) -> bool:
+    """Whether a Cargo dependency `target` cfg applies on the current host (conservative on complex expressions)."""
+    if not target:
+        return True
+    norm = "".join(target.split())
+    if norm == "cfg(unix)":
+        return os.name == "posix"
+    if norm == "cfg(windows)":
+        return os.name == "nt"
+    if norm == 'cfg(target_os="linux")':
+        return sys.platform.startswith("linux")
+    if norm == 'cfg(target_os="macos")':
+        return sys.platform == "darwin"
+    if norm == 'cfg(target_os="windows")':
+        return os.name == "nt"
+    return False
+
+
+def _compute_ws_features(selected_names: list[str], by_name: dict[str, dict], by_dir: dict[Path, str],
+                         *, include_dev_when_example: bool, include_all_dev: bool) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    """Fixed-point propagation of workspace-member features for SELECTED_NAMES from cargo metadata --no-deps."""
+    active: dict[str, set[str]] = {}
+    enabled_opt: dict[str, set[str]] = defaultdict(set)
+    has_example = {
+        name: any("example" in target.get("kind", []) for target in pkg.get("targets", []))
+        for name, pkg in by_name.items()
+    }
+    ws_deps: dict[str, list[dict]] = {}
+    ws_dep_by_alias: dict[str, dict[str, dict]] = {}
+    for name, pkg in by_name.items():
+        deps = []
+        aliases = {}
+        for dep in pkg.get("dependencies", []):
+            dep_path = dep.get("path")
+            if not dep_path or not _target_matches_host(dep.get("target")):
+                continue
+            target = by_dir.get(Path(dep_path).resolve())
+            if not target or target not in by_name:
+                continue
+            alias = dep.get("rename") or dep["name"]
+            entry = {
+                "target": target,
+                "alias": alias,
+                "features": list(dep.get("features", [])),
+                "default_features": bool(dep.get("uses_default_features", True)),
+                "kind": dep.get("kind"),
+                "optional": bool(dep.get("optional", False)),
+            }
+            deps.append(entry)
+            # Cargo [features] can only reference normal/build dependencies, never dev-dependencies.
+            # Letting a dev-dependency overwrite aliases[alias] leaks dev-only features into Part 0.
+            if entry["kind"] != "dev":
+                aliases[alias] = entry
+        ws_deps[name] = deps
+        ws_dep_by_alias[name] = aliases
+
+    def activate_pkg(name: str, with_default: bool) -> bool:
+        changed_any = False
+        if name not in active:
+            active[name] = set()
+            changed_any = True
+        if with_default and "default" in by_name[name].get("features", {}) and "default" not in active[name]:
+            active[name].add("default")
+            changed_any = True
+        return changed_any
+
+    def activate_feat(name: str, feat: str) -> bool:
+        if name not in by_name:
+            return False
+        changed_any = False
+        if name not in active:
+            active[name] = set()
+            changed_any = True
+        if feat in by_name[name].get("features", {}) and feat not in active[name]:
+            active[name].add(feat)
+            changed_any = True
+        return changed_any
+
+    selected_set = set(selected_names)
+    for name in selected_names:
+        if name in by_name:
+            activate_pkg(name, True)
+
+    progress = True
+    while progress:
+        progress = False
+        for name in list(active.keys()):
+            feats_map = by_name[name].get("features", {})
+            dev_on = (name in selected_set) and (include_all_dev or (include_dev_when_example and has_example[name]))
+            for dep in ws_deps[name]:
+                if dep["optional"]:
+                    continue
+                if dep["kind"] == "dev" and not dev_on:
+                    continue
+                if activate_pkg(dep["target"], dep["default_features"]):
+                    progress = True
+                for feat in dep["features"]:
+                    if activate_feat(dep["target"], feat):
+                        progress = True
+            for feat in list(active[name]):
+                for rhs in feats_map.get(feat, []):
+                    if rhs.startswith("dep:"):
+                        alias = rhs[4:]
+                        dep = ws_dep_by_alias[name].get(alias)
+                        if dep:
+                            if dep["optional"] and alias not in enabled_opt[name]:
+                                enabled_opt[name].add(alias)
+                                progress = True
+                            if activate_pkg(dep["target"], dep["default_features"]):
+                                progress = True
+                            for df in dep["features"]:
+                                if activate_feat(dep["target"], df):
+                                    progress = True
+                    elif "?/" in rhs:
+                        alias, _, sub = rhs.partition("?/")
+                        dep = ws_dep_by_alias[name].get(alias)
+                        if dep and dep["target"] in active:
+                            if activate_feat(dep["target"], sub):
+                                progress = True
+                    elif "/" in rhs:
+                        alias, _, sub = rhs.partition("/")
+                        dep = ws_dep_by_alias[name].get(alias)
+                        if dep:
+                            if dep["optional"] and alias not in enabled_opt[name]:
+                                enabled_opt[name].add(alias)
+                                progress = True
+                            if activate_pkg(dep["target"], dep["default_features"]):
+                                progress = True
+                            for df in dep["features"]:
+                                if activate_feat(dep["target"], df):
+                                    progress = True
+                            if activate_feat(dep["target"], sub):
+                                progress = True
+                    else:
+                        if rhs in feats_map:
+                            if activate_feat(name, rhs):
+                                progress = True
+                        elif rhs in ws_dep_by_alias[name]:
+                            dep = ws_dep_by_alias[name][rhs]
+                            if dep["optional"] and rhs not in enabled_opt[name]:
+                                enabled_opt[name].add(rhs)
+                                progress = True
+                            if activate_pkg(dep["target"], dep["default_features"]):
+                                progress = True
+                            for df in dep["features"]:
+                                if activate_feat(dep["target"], df):
+                                    progress = True
+    return active, enabled_opt
+
+
+def _extra_features_for(target_pkgs: list[str], src_feats: dict[str, set[str]], src_opt: dict[str, set[str]],
+                        dst_feats: dict[str, set[str]], by_name: dict[str, dict], by_dir: dict[Path, str]) -> list[str]:
+    """Workspace-member `--features` flags in SRC_FEATS - DST_FEATS reachable from TARGET_PKGS or their direct
+    workspace deps on the current host."""
+    extra: set[str] = set()
+    for pkg_name in target_pkgs:
+        pkg = by_name.get(pkg_name)
+        if not pkg:
+            continue
+        p_feats = pkg.get("features", {})
+        for feat in sorted(src_feats.get(pkg_name, set()) - dst_feats.get(pkg_name, set())):
+            if feat in p_feats:
+                extra.add(f"{pkg_name}/{feat}")
+        for dep in pkg.get("dependencies", []):
+            dep_path = dep.get("path")
+            if not dep_path or not _target_matches_host(dep.get("target")):
+                continue
+            target = by_dir.get(Path(dep_path).resolve())
+            if not target or target not in src_feats:
+                continue
+            alias = dep.get("rename") or dep["name"]
+            if dep.get("optional") and alias not in src_opt[pkg_name]:
+                continue
+            t_feats = by_name[target].get("features", {})
+            for feat in sorted(src_feats.get(target, set()) - dst_feats.get(target, set())):
+                if feat in t_feats:
+                    extra.add(f"{alias}/{feat}")
+    return sorted(extra)
+
+
+def part0_extra_features(own_names: list[str], all_names: list[str], repo: Path | None) -> list[str]:
+    """Workspace-member `--features` flags that Part 1 (OWN_NAMES, --tests --benches) enables via dev-dependencies
+    of crates without example targets (e.g. cmux-tui, cmux-tui-lib) that Part 0 (ALL_NAMES, --lib --bins --examples)
+    would otherwise drop, preventing Part 0 from missing the --all-targets warm seed and preventing Part 1 from
+    re-checking production libs under a second feature hash."""
+    if repo is None or os.environ.get("CMUX_CLIPPY_UNIFY_SPLIT_FEATURES", "1") == "0":
+        return []
+    cached = _WORKSPACE_FEATURE_META.get(repo.resolve())
+    if cached is None:
+        return []
+    by_name, by_dir = cached
+    f0, _ = _compute_ws_features(all_names, by_name, by_dir, include_dev_when_example=True, include_all_dev=False)
+    f1, opt1 = _compute_ws_features(own_names, by_name, by_dir, include_dev_when_example=False, include_all_dev=True)
+    return _extra_features_for(all_names, f1, opt1, f0, by_name, by_dir)
+
+
+def part1_extra_features(own_names: list[str], all_names: list[str], repo: Path | None) -> list[str]:
+    """Workspace-member `--features` flags that Part 0 (all selected packages, --lib --bins --examples) enabled on
+    OWN_NAMES or their direct workspace deps that Part 1 (OWN_NAMES only, --tests --benches) would otherwise drop,
+    preventing Cargo from recompiling shared workspace crates (e.g. acpmux + 30 deps) under a second feature hash."""
+    if repo is None or os.environ.get("CMUX_CLIPPY_UNIFY_SPLIT_FEATURES", "1") == "0":
+        return []
+    cached = _WORKSPACE_FEATURE_META.get(repo.resolve())
+    if cached is None:
+        return []
+    by_name, by_dir = cached
+    f0, opt0 = _compute_ws_features(all_names, by_name, by_dir, include_dev_when_example=True, include_all_dev=False)
+    f1, _ = _compute_ws_features(own_names, by_name, by_dir, include_dev_when_example=False, include_all_dev=True)
+    return _extra_features_for(own_names, f0, opt0, f1, by_name, by_dir)
+
+
+def baseline_change(before: str, after: str, members: set[str]) -> set[str] | None:
+    """The workspace members whose rust-panic-baseline.json rows changed between BEFORE and AFTER, or None when the
+    baseline file cannot be narrowed safely (invalid JSON, schema change, lints/deny_lints changed, or non-member
+    diff) so the caller fails closed to --workspace."""
+    try:
+        old = json.loads(before)
+        new = json.loads(after)
+    except ValueError:
+        return None
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return None
+    old_crates = old.get("crates")
+    new_crates = new.get("crates")
+    if not isinstance(old_crates, dict) or not isinstance(new_crates, dict):
+        return None
+    ignore_top = {"crates", "_doc"}
+    if {k: v for k, v in old.items() if k not in ignore_top} != {k: v for k, v in new.items() if k not in ignore_top}:
+        return None
+    diff_keys = {k for k in old_crates.keys() | new_crates.keys() if old_crates.get(k) != new_crates.get(k)}
+    if not diff_keys:
+        return set()
+    hit = {k for k in diff_keys if k in members}
+    if not hit:
+        return None
+    return hit
 
 
 def at(repo: Path, rev: str, path: str) -> str:
@@ -538,14 +784,156 @@ def seeded_scope(packages: list[str], skipped: list[str], hack: bool = False) ->
 # The targets a dependent the change does not touch is checked with (split_targets): its production code, and its
 # examples so cargo turns dev-dependency features on as `--all-targets` does (ratchet_targets' reason).
 DEPENDENT_TARGETS = ["--lib", "--bins", "--examples"]
+# The test and bench targets of changed members, run after the unified production pass in split_targets.
+OWN_TEST_TARGETS = ["--tests", "--benches"]
+RATCHET_HANDOFF_VERSION = 1
+RATCHET_HANDOFF_JSONL = ".cmux-clippy-ratchet-handoff.jsonl"
+RATCHET_HANDOFF_STDERR = ".cmux-clippy-ratchet-handoff.stderr"
+RATCHET_HANDOFF_META = ".cmux-clippy-ratchet-handoff.meta.json"
 
 
-def split_targets(command: list[str], changed: set[str]) -> list[list[str]]:
-    """COMMAND as the cargo commands to run: one, or for a `-p` run over the seeded target with the workspace-hack,
-    the members in CHANGED (and the hack) with `--all-targets`, then the other members (the dependents the change
-    does not touch) with DEPENDENT_TARGETS, each with the hack so both resolve as the seed did (module docstring).
-    A `--workspace` run, a run without the hack (two `-p` resolves would build shared dependencies twice), or one
-    with no untouched dependent stays one command."""
+def ratchet_handoff_dir() -> Path | None:
+    """The target directory holding a one-shot production JSONL handoff from the clippy step to --panic-ratchet,
+    or None when CARGO_TARGET_DIR is unset or fusion is disabled via CMUX_CLIPPY_FUSE_RATCHET=0."""
+    if os.environ.get("CMUX_CLIPPY_FUSE_RATCHET", "1") == "0":
+        return None
+    target = os.environ.get("CARGO_TARGET_DIR", "")
+    return Path(target) if target else None
+
+
+def clear_ratchet_handoff(target_dir: Path | None) -> None:
+    """Remove any previous one-shot ratchet handoff files in TARGET_DIR."""
+    if target_dir is None:
+        return
+    for name in (RATCHET_HANDOFF_META, RATCHET_HANDOFF_JSONL, RATCHET_HANDOFF_STDERR):
+        try:
+            (target_dir / name).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def rust_tree_clean(repo: Path) -> bool:
+    """Whether cmux-tui/ has no uncommitted tracked or untracked changes (fail closed on git errors)."""
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(repo), "status", "--porcelain", "--untracked-files=normal", "--", ROOT],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0 and done.stdout == ""
+
+
+def prod_handoff_spec(command: list[str], flags: list[str]) -> tuple[list[str], list[str]] | None:
+    """(packages, targets) when COMMAND is a production-only clippy JSON command whose flags match the panic ratchet,
+    else None. Only a command with no test/bench targets can hand off JSON to --panic-ratchet."""
+    if not flags or "--message-format=json" not in command or "--" not in command:
+        return None
+    if any(flag in command for flag in ("--all-targets", "--tests", "--benches")):
+        return None
+    sep = command.index("--")
+    if command[sep + 1:] != [*flags, *CAP_LINTS]:
+        return None
+    if "--lib" in command and "--bins" in command and "--examples" in command:
+        targets = ["--lib", "--bins", "--examples"]
+        first_target = command.index("--lib")
+    elif "--bins" in command and "--examples" in command and "--lib" not in command:
+        targets = ["--bins", "--examples"]
+        first_target = command.index("--bins")
+    else:
+        return None
+    if "--workspace" in command:
+        first_pkg = command.index("--workspace")
+    elif "-p" in command:
+        first_pkg = command.index("-p")
+    else:
+        return None
+    if first_target <= first_pkg or command[first_target:first_target + len(targets)] != targets:
+        return None
+    pkg_slice = command[first_pkg:first_target]
+    packages: list[str] = []
+    idx = 0
+    while idx < len(pkg_slice):
+        if pkg_slice[idx] == "--features" and idx + 1 < len(pkg_slice):
+            idx += 2
+            continue
+        if pkg_slice[idx].startswith("--features="):
+            idx += 1
+            continue
+        packages.append(pkg_slice[idx])
+        idx += 1
+    if not packages:
+        return None
+    return packages, targets
+
+
+def jsonl_build_finished_ok(path: Path) -> bool:
+    """Whether PATH ends with a Cargo `build-finished` record reporting `success: true`."""
+    finished = None
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if line.startswith("{") and "build-finished" in line[:48]:
+                    try:
+                        item = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(item, dict) and item.get("reason") == "build-finished":
+                        finished = bool(item.get("success"))
+    except OSError:
+        return False
+    return finished is True
+
+
+def try_reuse_ratchet_handoff(repo: Path, target_dir: Path | None, packages: list[str], targets: list[str],
+                              flags: list[str], out: Path, cargo_log: Path) -> bool:
+    """Consume a one-shot production JSONL handoff from Pass 1 into OUT and CARGO_LOG when every invariant matches
+    EXACTLY (fail closed: any mismatch, dirty tree, HEAD change, or incomplete JSON returns False)."""
+    if target_dir is None:
+        return False
+    meta_path = target_dir / RATCHET_HANDOFF_META
+    jsonl_path = target_dir / RATCHET_HANDOFF_JSONL
+    stderr_path = target_dir / RATCHET_HANDOFF_STDERR
+    if os.environ.get("ACPMUX_TEST_SHARD"):
+        clear_ratchet_handoff(target_dir)
+        return False
+    if not meta_path.is_file():
+        return False
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        if not isinstance(meta, dict) or meta.get("version") != RATCHET_HANDOFF_VERSION:
+            return False
+        head = fmt_changed.git(repo, "rev-parse", "HEAD").strip()
+        if (meta.get("head") != head
+                or meta.get("packages") != packages
+                or meta.get("targets") != targets
+                or meta.get("flags") != flags
+                or meta.get("cap_lints") != CAP_LINTS
+                or not rust_tree_clean(repo)
+                or not jsonl_path.is_file()
+                or not stderr_path.is_file()
+                or not jsonl_build_finished_ok(jsonl_path)):
+            return False
+        shutil.copyfile(jsonl_path, out)
+        shutil.copyfile(stderr_path, cargo_log)
+        return True
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return False
+    finally:
+        clear_ratchet_handoff(target_dir)
+
+
+def split_targets(command: list[str], changed: set[str], *, repo: Path | None = None,
+                  fuse_ratchet: bool = False) -> list[list[str]]:
+    """COMMAND as the cargo commands to run: one, or for a `-p` run over the seeded target with the workspace-hack
+    (when untouched dependents exist, or when fuse_ratchet is enabled for non-hack leaf crates), two:
+      1. ALL selected members (and the hack) with DEPENDENT_TARGETS (`--lib --bins --examples`), unifying
+         changed + dependents' features once and producing the exact production JSON the panic ratchet needs.
+      2. The members in CHANGED (and the hack) with OWN_TEST_TARGETS (`--tests --benches`) plus any workspace
+         `--features` that Part 0 enabled via untouched dependents (preventing Cargo from recompiling changed
+         crates and their deps under a second feature hash), skipped if none of the remaining members are in CHANGED.
+    A `--workspace` run, a run without the hack (two `-p` resolves would build shared dependencies twice), or a
+    hack-only run stays one command."""
     if "--workspace" in command or "--all-targets" not in command or "-p" not in command:
         return [command]
     first = command.index("-p")
@@ -557,31 +945,83 @@ def split_targets(command: list[str], changed: set[str]) -> list[list[str]]:
     if HACK not in names:
         return [command]
     users = [name for name in names if name not in changed and name != HACK]
-    if not users:
-        return [command]
     own = [name for name in names if name in changed]
-    dependents = [*head, *[arg for name in [*users, HACK] for arg in ("-p", name)],
-                  *[arg for part in tail for arg in (DEPENDENT_TARGETS if part == "--all-targets" else [part])]]
+    own_non_hack = [name for name in own if name != HACK]
+    if not users and not (fuse_ratchet and own_non_hack):
+        return [command]
+    own_pkgs = [*own, *([] if HACK in own else [HACK])] if own else []
+    extra0 = part0_extra_features(own_pkgs, names, repo) if own_pkgs else []
+    feat0_args = ["--features", ",".join(extra0)] if extra0 else []
+    prod = [*head, *[arg for name in names for arg in ("-p", name)], *feat0_args,
+            *[arg for part in tail for arg in (DEPENDENT_TARGETS if part == "--all-targets" else [part])]]
     if not own:
-        return [dependents]
-    own_args = [arg for name in [*own, *([] if HACK in own else [HACK])] for arg in ("-p", name)]
-    return [[*head, *own_args, *tail], dependents]
+        return [prod]
+    own_args = [arg for name in own_pkgs for arg in ("-p", name)]
+    extra = part1_extra_features(own_pkgs, names, repo) if users else []
+    feat_args = ["--features", ",".join(extra)] if extra else []
+    own_tests = [*head, *own_args, *feat_args,
+                 *[arg for part in tail for arg in (OWN_TEST_TARGETS if part == "--all-targets" else [part])]]
+    return [prod, own_tests]
 
 
 def run_split(command: list[str], changed: set[str], cwd: Path, repo: Path, text: list[str] | None = None,
-              hidden: frozenset[str] = frozenset(), soft: bool = True) -> ClippyRun:
+              hidden: frozenset[str] = frozenset(), soft: bool = True,
+              handoff_dir: Path | None = None, handoff_flags: list[str] = (),
+              fuse_ratchet: bool = False) -> ClippyRun:
     """run_clippy over split_targets(COMMAND): one result, the first failing exit code and every command's
-    diagnostics. After a command with compile errors the next is not run: its dependents build the red crate again
-    (cargo caches no failed unit) only to fail on it."""
-    parts = split_targets(command, changed)
+    diagnostics. After a command with compile errors (or a killed compiler) the next is not run: cargo caches no
+    failed unit and test targets would rebuild the failing production code only to fail again. When Part 0 is a
+    production-only pass and HANDOFF_DIR is set, stream its raw JSONL/stderr into a one-shot handoff so a following
+    --panic-ratchet reuses it with 0 cargo invocations."""
+    parts = split_targets(command, changed, repo=repo, fuse_ratchet=fuse_ratchet)
     runs: list[ClippyRun] = []
     for index, part in enumerate(parts):
         if len(parts) > 1:
             print(" ".join(part), flush=True)
-        run = run_clippy(warnings_soft(part, repo) if soft else part, cwd, repo, text, hidden)
+        part_text: list[str] = []
+        spec = (prod_handoff_spec(part, list(handoff_flags))
+                if index == 0 and handoff_dir is not None and not os.environ.get("ACPMUX_TEST_SHARD")
+                else None)
+        if spec is not None:
+            pid = os.getpid()
+            tmp_jsonl = handoff_dir / f"{RATCHET_HANDOFF_JSONL}.tmp.{pid}"
+            tmp_stderr = handoff_dir / f"{RATCHET_HANDOFF_STDERR}.tmp.{pid}"
+            tmp_meta = handoff_dir / f"{RATCHET_HANDOFF_META}.tmp.{pid}"
+            finished: list[bool] = []
+            try:
+                handoff_dir.mkdir(parents=True, exist_ok=True)
+                with tmp_jsonl.open("w", encoding="utf-8") as jh, tmp_stderr.open("w", encoding="utf-8") as sh:
+                    run = run_clippy(warnings_soft(part, repo) if soft else part, cwd, repo, part_text, hidden,
+                                     jsonl_out=jh, stderr_out=sh, finished_out=finished)
+                if (run.rc == 0 and not run.lock and not run.compile_errors
+                        and finished and finished[-1] is True and rust_tree_clean(repo)):
+                    meta = {
+                        "version": RATCHET_HANDOFF_VERSION,
+                        "head": fmt_changed.git(repo, "rev-parse", "HEAD").strip(),
+                        "packages": spec[0],
+                        "targets": spec[1],
+                        "flags": list(handoff_flags),
+                        "cap_lints": list(CAP_LINTS),
+                    }
+                    tmp_meta.write_text(json.dumps(meta, sort_keys=True) + "\n", encoding="utf-8")
+                    os.replace(tmp_jsonl, handoff_dir / RATCHET_HANDOFF_JSONL)
+                    os.replace(tmp_stderr, handoff_dir / RATCHET_HANDOFF_STDERR)
+                    os.replace(tmp_meta, handoff_dir / RATCHET_HANDOFF_META)
+            except (OSError, subprocess.CalledProcessError):
+                pass
+            finally:
+                for tmp_file in (tmp_jsonl, tmp_stderr, tmp_meta):
+                    try:
+                        tmp_file.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+        else:
+            run = run_clippy(warnings_soft(part, repo) if soft else part, cwd, repo, part_text, hidden)
+        if text is not None:
+            text.extend(part_text)
         runs.append(run)
-        if run.compile_errors and index + 1 < len(parts):
-            print("cmux-tui-clippy-changed: the changed members fail to compile; their dependents' check is not run",
+        if (run.compile_errors or (run.rc and killed_units(part_text))) and index + 1 < len(parts):
+            print("cmux-tui-clippy-changed: production targets fail to compile; test/bench check is not run",
                   flush=True)
             break
     files = [path for run in runs for path in run.red_files]
@@ -809,6 +1249,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lints-on-changed-lines", action="store_true",
                         help="fail on a lint whose primary span is on a line the change adds or edits (git diff "
                              "--base..HEAD); lints on lines it does not touch stay warnings (cmux-next fast gates)")
+    parser.add_argument("--report-changed-lines-verdict", action="store_true",
+                        help="also print a single changed-lines-verdict line (pass/fail) without changing exit status, "
+                             "so fast-gates compile-rust can reuse this clippy-changed run (also via "
+                             "CMUX_CLIPPY_REPORT_CHANGED_LINES_VERDICT=1)")
     parser.add_argument("--seed-members", default="", metavar="NAME,...",
                         help="cmux-tui-clippy-seed.yml: lint these members and their dependents as a pull request "
                              "touching them would, to put that selection's dependency units in the seed (never fails)")
@@ -829,13 +1273,22 @@ def main(argv: list[str] | None = None) -> int:
     paths = fmt_changed.changed(repo, base)
     compare = base if args.compare_base and paths is not None else ""
     ratchet_inputs_changed = False
+    baseline_reached: set[str] | None = set()
     if args.panic_ratchet and base and set(base) != {"0"}:
         try:
             all_changed = [path for path in fmt_changed.git(repo, "diff", "--name-only", "-z", base, "HEAD").split("\0") if path]
-            ratchet_inputs_changed = any(path in EVERY_MEMBER for path in all_changed)
+            if any(path in ALWAYS_WHOLE_RATCHET for path in all_changed):
+                ratchet_inputs_changed = True
+            elif BASELINE_PATH in all_changed:
+                baseline_reached = baseline_change(at(repo, base, BASELINE_PATH), at(repo, "HEAD", BASELINE_PATH),
+                                                   set(workspace.values()))
+                if baseline_reached is None:
+                    ratchet_inputs_changed = True
         except subprocess.CalledProcessError:
             ratchet_inputs_changed = True
     reached = None if paths is None else narrowed(repo, base, paths, workspace, uses)
+    if reached is not None and baseline_reached:
+        reached = reached | baseline_reached
     skipped: list[str] = []
     excluded: list[str] = []
     # The members the change touches: they keep every target; the dependents they pull in do not (split_targets).
@@ -860,6 +1313,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"cmux-tui-clippy-changed: {', '.join(via_sources)} build(s) the changed sources from another "
                   f"member's directory")
             changed |= set(via_sources)
+        own_changed = set(changed)
         if via_manifest := sorted(reached - changed):
             print(f"cmux-tui-clippy-changed: the workspace manifest or Cargo.lock change reaches {', '.join(via_manifest)}")
         changed |= reached
@@ -895,20 +1349,25 @@ def main(argv: list[str] | None = None) -> int:
                                  args.panic_ratchet, compare, libs)
         command = ["cargo", "clippy", "--locked", "--keep-going", *seeded_scope(packages, excluded, HACK in workspace.values()), *args_for_lint]
         scope = ", ".join(selected)
-        touched_members = changed
+        touched_members = own_changed
     if args.size_out:
         names = sorted(set(workspace.values())) if scope.startswith("the whole") else list(selected)
         args.size_out.write_text(f"{len(workspace) if scope.startswith('the whole') else len(selected)}\n")
         if args.selected_out:
             args.selected_out.write_text("".join(f"{name}\n" for name in names))
         return 0
+    handoff_dir = ratchet_handoff_dir()
+    fuse_ratchet = bool(handoff_dir is not None and not args.lints_on_changed_lines and flags)
     print(f"cmux-tui-clippy-changed: linting {scope}", flush=True)
-    if len(split_targets(command, touched_members)) == 1:
+    if len(split_targets(command, touched_members, repo=repo, fuse_ratchet=fuse_ratchet)) == 1:
         print(" ".join(command), flush=True)
     # From cmux-tui/ so rustup uses its rust-toolchain.toml pin and cargo its workspace.
+    if raw_target := os.environ.get("CARGO_TARGET_DIR", ""):
+        clear_ratchet_handoff(Path(raw_target))
     text: list[str] = []
     lint_started = time.monotonic()
-    result = run_split(command, touched_members, repo / ROOT, repo, text, hidden)
+    result = run_split(command, touched_members, repo / ROOT, repo, text, hidden,
+                       handoff_dir=handoff_dir, handoff_flags=flags, fuse_ratchet=fuse_ratchet)
     if (result.rc and not result.lock and not result.compile_errors
             and os.environ.get("CARGO_BUILD_JOBS") == "1"
             and not os.environ.get("ACPMUX_TEST_SHARD")
@@ -936,17 +1395,29 @@ def main(argv: list[str] | None = None) -> int:
         if skipped:
             report_base_red_skips(skipped, base_reds, dependents, base, verdict_sha, scope, False)
         return KILLED_RC
-    if result.rc and not killed and not result.lock and args.autofixed_ok and paths is not None and autofix_fits(lint_seconds) \
-            and autofixed(repo, command, paths, workspace, args.autofixed_ok, touched_members):
-        return 0
+    if result.rc and not killed and not result.lock and args.autofixed_ok and paths is not None and autofix_fits(lint_seconds):
+        clear_ratchet_handoff(handoff_dir)
+        if autofixed(repo, command, paths, workspace, args.autofixed_ok, touched_members):
+            return 0
+    report_verdict = (
+        (args.report_changed_lines_verdict or os.environ.get("CMUX_CLIPPY_REPORT_CHANGED_LINES_VERDICT") == "1")
+        and not args.lints_on_changed_lines
+        and not args.panic_ratchet
+        and paths is not None
+        and bool(base)
+    )
     if result.rc and result.lock:
         print(stale_lock_error("cmux-tui clippy", result.lock))
+        if report_verdict:
+            print("cmux-tui-clippy-changed: changed-lines-verdict: fail (stale lock)")
         return 1
     if result.rc and not result.compile_errors and result.lint_errors:
         # Cargo stopped only on lints (a level --cap-lints did not reach): a lint is never a stop.
         if args.lints_on_changed_lines and changed_line_lints(repo, base if paths is not None else "", result.lints,
                                                               scope):
             return 1
+        if report_verdict:
+            report_changed_lines_verdict(repo, base, result.lints)
         print(f"::warning title=cmux-tui clippy::cargo exited {result.rc} on lints only for {scope}; "
               f"lints never fail this check, so it passes (fix them forward)")
         return 0
@@ -954,6 +1425,7 @@ def main(argv: list[str] | None = None) -> int:
     if rc and (oops := load_isolate(repo)):
         # ci-oops fault isolation: on a pull request, an optional member (scripts/ci/oops/optional-units.json)
         # that alone fails is left out, the rest is linted again, and a CI_OOPS line asks for the follow-up.
+        clear_ratchet_handoff(handoff_dir)
         def again(argv: list[str]) -> tuple[int, str]:
             nonlocal red_files
             print(" ".join(argv), flush=True)
@@ -972,11 +1444,15 @@ def main(argv: list[str] | None = None) -> int:
         own_lints = changed_line_lints(repo, base if paths is not None else "", result.lints, scope)
     if rc:
         print(f"::error title=cmux-tui clippy::clippy found compile errors in {scope}; "
-              f"run `{' && '.join(' '.join(part) for part in split_targets(command, touched_members))}` in "
+              f"run `{' && '.join(' '.join(part) for part in split_targets(command, touched_members, repo=repo, fuse_ratchet=fuse_ratchet))}` in "
               f"cmux-tui and fix each error"
               f"{'' if args.lints_on_changed_lines else ' (lints alone never fail this check)'}")
         name_base_reds(repo, base if paths is not None else "", red_files)
+        if report_verdict:
+            print("cmux-tui-clippy-changed: changed-lines-verdict: fail (compile errors)")
         return 1
+    if report_verdict:
+        report_changed_lines_verdict(repo, base, result.lints)
     return 1 if own_lints else 0
 
 
@@ -1058,23 +1534,14 @@ def orphaned(lint: dict, orphans: dict[str, set[str]]) -> bool:
     return lint["code"] in ORPHAN_LINTS and bool(lint_names(lint["message"]) & names)
 
 
-def changed_line_lints(repo: Path, base: str, lints: list[dict], scope: str) -> int:
-    """Fail-level report of LINTS on lines the change adds or edits; return how many.
-
-    Leo, 2026-11-29: "a lot of these should be deterministic/should honestly block changes from going in, like this
-    is lint level stuff you would've seen block scompiles and thereforeshouldnt merge". With lints capped to warnings
-    and the clippy job skipped on feat-cmux-next pull requests (Tier B), eight pull requests on 11-28..30 merged lints
-    in their own new lines (#65983, #66818, #68807, #68452, #68993, #68105, #68642, #68475) and `lint (linux)` went
-    red on the base. A lint on a line the change does not touch is the base's (the base still carries hundreds), so
-    it stays a warning and never blocks: only the change's own lines are held to `-D warnings`."""
+def _find_own_lints(repo: Path, base: str, lints: list[dict]) -> tuple[list[dict], list[str]] | None:
+    """Return (own_lints, reasons) on lines BASE..HEAD adds/edits or orphans, or None if diff is unavailable."""
     if not base:
-        print("cmux-tui-clippy-changed: no base, so no changed lines: lints stay warnings")
-        return 0
+        return None
     try:
         touched = changed_lines(repo, base)
     except subprocess.CalledProcessError:
-        print(f"::warning title=cmux-tui clippy::could not diff {base[:12]}..HEAD; lints stay warnings")
-        return 0
+        return None
     try:
         orphans = orphan_names(repo, base) if any(lint["code"] in ORPHAN_LINTS for lint in lints) else {}
     except subprocess.CalledProcessError:
@@ -1089,6 +1556,38 @@ def changed_line_lints(repo: Path, base: str, lints: list[dict], scope: str) -> 
         elif orphaned(lint, orphans):
             own.append(lint)
             why.append("this change deletes its last use")
+    return own, why
+
+
+def report_changed_lines_verdict(repo: Path, base: str, lints: list[dict]) -> None:
+    """Emit a single machine-readable changed-lines verdict line without annotations or failing the run."""
+    found = _find_own_lints(repo, base, lints)
+    if found is None:
+        return
+    own, _ = found
+    if own:
+        print(f"cmux-tui-clippy-changed: changed-lines-verdict: fail ({len(own)} own lint(s))")
+    else:
+        print(f"cmux-tui-clippy-changed: changed-lines-verdict: pass (0 own lint(s), {len(lints)} elsewhere)")
+
+
+def changed_line_lints(repo: Path, base: str, lints: list[dict], scope: str) -> int:
+    """Fail-level report of LINTS on lines the change adds or edits; return how many.
+
+    Leo, 2026-11-29: "a lot of these should be deterministic/should honestly block changes from going in, like this
+    is lint level stuff you would've seen block scompiles and thereforeshouldnt merge". With lints capped to warnings
+    and the clippy job skipped on feat-cmux-next pull requests (Tier B), eight pull requests on 11-28..30 merged lints
+    in their own new lines (#65983, #66818, #68807, #68452, #68993, #68105, #68642, #68475) and `lint (linux)` went
+    red on the base. A lint on a line the change does not touch is the base's (the base still carries hundreds), so
+    it stays a warning and never blocks: only the change's own lines are held to `-D warnings`."""
+    if not base:
+        print("cmux-tui-clippy-changed: no base, so no changed lines: lints stay warnings")
+        return 0
+    found = _find_own_lints(repo, base, lints)
+    if found is None:
+        print(f"::warning title=cmux-tui clippy::could not diff {base[:12]}..HEAD; lints stay warnings")
+        return 0
+    own, why = found
     for lint, reason in list(zip(own, why))[:MAX_ANNOTATIONS]:
         print(f"::error file={escape_property(f'{ROOT}/' + lint['file'])},line={lint['line']},col={lint['column']},"
               f"title={escape_property('clippy ' + lint['code'] + ' (' + reason + ')')}::"
@@ -1271,7 +1770,8 @@ class ClippyRun(NamedTuple):
 
 
 def run_clippy(command: list[str], cwd: Path, repo: Path, text: list[str] | None = None,
-               hidden: frozenset[str] = frozenset(), env: dict[str, str] | None = None) -> ClippyRun:
+               hidden: frozenset[str] = frozenset(), env: dict[str, str] | None = None,
+               jsonl_out=None, stderr_out=None, finished_out: list[bool] | None = None) -> ClippyRun:
     """Run clippy (`--message-format=json`) with each diagnostic's rendered text and cargo's own lines
     passed to stderr as they come, and sort what it said into lints and compile errors. TEXT, when given,
     collects every raw line (ci-oops fault isolation reads cargo's `could not compile` lines from it).
@@ -1294,6 +1794,15 @@ def run_clippy(command: list[str], cwd: Path, repo: Path, text: list[str] | None
             if (line.startswith(_SKIP_CARGO_JSON_PREFIXES)
                     and '"compiler-message"' not in line
                     and line.rstrip("\r\n").endswith("}")):
+                if jsonl_out is not None:
+                    jsonl_out.write(line)
+                if finished_out is not None and "build-finished" in line[:48]:
+                    try:
+                        bf = json.loads(line)
+                    except ValueError:
+                        bf = None
+                    if isinstance(bf, dict) and bf.get("reason") == "build-finished":
+                        finished_out.append(bool(bf.get("success")))
                 continue
             try:
                 item = json.loads(line)
@@ -1301,6 +1810,8 @@ def run_clippy(command: list[str], cwd: Path, repo: Path, text: list[str] | None
                 item = None
         if not isinstance(item, dict):
             sys.stderr.write(line)
+            if stderr_out is not None:
+                stderr_out.write(line)
             if (path := red_file(line)) and path not in files_set:
                 files_set.add(path)
                 files.append(path)
@@ -1309,6 +1820,10 @@ def run_clippy(command: list[str], cwd: Path, repo: Path, text: list[str] | None
             if CARGO_ERROR.match(line) and not ERROR_SUMMARY.match(line[len("error: "):]):
                 compile_errors += 1
             continue
+        if jsonl_out is not None:
+            jsonl_out.write(line)
+        if finished_out is not None and item.get("reason") == "build-finished":
+            finished_out.append(bool(item.get("success")))
         if item.get("reason") != "compiler-message":
             continue
         message = item.get("message") or {}
@@ -1503,6 +2018,42 @@ def write_verdict(repo: Path, out: Path, result: ClippyRun, workspace: dict[str,
           + (f"red in {', '.join(sorted(red))}" if red else "green" if complete else "no verdict (unattributed red)"))
 
 
+def _is_ancestor_deepening(repo: Path, sha: str, base: str) -> bool:
+    """Whether SHA is an ancestor of BASE; on a shallow checkout (e.g. Blacksmith overflow),
+    deepen commit history only (--filter=tree:0, zero blobs/trees) before giving up."""
+    if not sha:
+        return False
+    check = ["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, base]
+    if subprocess.run(check, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+        return True
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        return False
+    shallow = subprocess.run(["git", "-C", str(repo), "rev-parse", "--is-shallow-repository"],
+                             capture_output=True, text=True)
+    if shallow.returncode != 0 or shallow.stdout.strip() != "true":
+        return False
+    remote = os.environ.get("CMUX_CLIPPY_VERDICT_REMOTE", "").strip()
+    if not remote:
+        if subprocess.run(["git", "-C", str(repo), "remote", "get-url", "origin"],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+            return False
+        remote = "origin"
+    for _ in range(2):
+        try:
+            res = subprocess.run(
+                ["git", "-C", str(repo), "fetch", "--no-tags", "--no-recurse-submodules",
+                 "--quiet", "--filter=tree:0", "--deepen=200", remote, base],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20,
+            )
+        except (OSError, subprocess.SubprocessError):
+            break
+        if res.returncode != 0:
+            break
+        if subprocess.run(check, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+            return True
+    return False
+
+
 def trusted_base_reds(repo: Path, base: str, workspace: dict[str, str]) -> tuple[dict[str, dict], str]:
     """The members the base fails to compile, from the recorded verdict at $CMUX_CLIPPY_BASE_VERDICT (write_verdict(),
     for the base or an earlier feat-cmux-next commit), and that verdict's commit. A member counts only when every
@@ -1521,8 +2072,7 @@ def trusted_base_reds(repo: Path, base: str, workspace: dict[str, str]) -> tuple
     # A verdict from after the base (the newest one, read while a PR's base is older) says nothing of the base: the
     # red it records may have landed after it, and its file ids match the base's whenever the red's own files are
     # older than both. clippy-base-seed.sh reads the newest at or before the base; this keeps any other one out.
-    if not sha or subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, base],
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+    if not sha or not _is_ancestor_deepening(repo, sha, base):
         print(f"cmux-tui-clippy-changed: the verdict at {sha[:12] or '?'} is not at or before the base "
               f"{base[:12]}; trusting none of it", flush=True)
         return {}, ""
@@ -1734,24 +2284,27 @@ def panic_ratchet(repo: Path, packages: list[str], has_lib: bool, scope: str, ou
     judge = [sys.executable, str(ratchet), "--repo", str(repo), "--clippy-json", str(out),
              "--cargo-log", str(cargo_log)]
     print(f"cmux-tui-clippy-changed: panic ratchet on {scope}", flush=True)
-    print(" ".join(command), flush=True)
-    stderr_lines: list[str] = []
-    with out.open("w", encoding="utf-8") as handle, cargo_log.open("w", encoding="utf-8") as log:
-        process = subprocess.Popen(command, cwd=repo / ROOT, stdout=handle, stderr=subprocess.PIPE,
-                                   text=True, errors="replace")
-        assert process.stderr is not None
-        lock = None
-        for line in process.stderr:
-            sys.stderr.write(line)
-            log.write(line)
-            stderr_lines.append(line)
-            lock = lock or stale_lock(line, repo)
-        sys.stderr.flush()
-        cargo_rc = process.wait()
-    if cargo_rc and (killed := killed_units(stderr_lines)):
-        print(f"::error title=cmux-tui panic ratchet::the compiler was killed ({killed[0]}) on "
-              f"{', '.join(killed[1:]) or 'a unit'} for {scope}: the runner ran out of memory, not a code error.")
-        return KILLED_RC
+    lock = None
+    if try_reuse_ratchet_handoff(repo, ratchet_handoff_dir(), packages, targets, flags, out, cargo_log):
+        print("cmux-tui-clippy-changed: reusing production clippy JSON from the clippy step (0s cargo)", flush=True)
+    else:
+        print(" ".join(command), flush=True)
+        stderr_lines: list[str] = []
+        with out.open("w", encoding="utf-8") as handle, cargo_log.open("w", encoding="utf-8") as log:
+            process = subprocess.Popen(command, cwd=repo / ROOT, stdout=handle, stderr=subprocess.PIPE,
+                                       text=True, errors="replace")
+            assert process.stderr is not None
+            for line in process.stderr:
+                sys.stderr.write(line)
+                log.write(line)
+                stderr_lines.append(line)
+                lock = lock or stale_lock(line, repo)
+            sys.stderr.flush()
+            cargo_rc = process.wait()
+        if cargo_rc and (killed := killed_units(stderr_lines)):
+            print(f"::error title=cmux-tui panic ratchet::the compiler was killed ({killed[0]}) on "
+                  f"{', '.join(killed[1:]) or 'a unit'} for {scope}: the runner ran out of memory, not a code error.")
+            return KILLED_RC
     if only is not None:
         keep_packages(out, only)
     # The ratchet refuses a run with no build-finished success line, so a failed build is red there.

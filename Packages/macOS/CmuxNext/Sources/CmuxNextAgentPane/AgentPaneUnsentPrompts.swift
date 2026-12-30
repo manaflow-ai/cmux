@@ -96,7 +96,7 @@ public nonisolated final class AgentPaneUnsentPrompts: Sendable {
     public func settle() async { await onQueue {} }
 
     func file(for sessionId: String) -> URL {
-        let digest = SHA256.hash(data: Data(sessionId.utf8)).map { String(format: "%02x", $0) }.joined()
+        let digest = HexEncoding.lowercase(SHA256.hash(data: Data(sessionId.utf8)))
         return directory.appending(path: String(digest.prefix(32)) + ".json")
     }
 

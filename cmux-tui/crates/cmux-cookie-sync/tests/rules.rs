@@ -1,6 +1,6 @@
 //! The fingerprint, the diff and the baseline rules on Chrome-schema stores.
 
-mod common;
+use crate::common;
 
 use cmux_cookie_sync::{Config, Core, Reason, Report, ScanError, Source, diff, fingerprint};
 use common::{MODERN, OLD, create, insert, insert_at};

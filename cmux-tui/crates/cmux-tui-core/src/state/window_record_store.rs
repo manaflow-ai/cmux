@@ -33,9 +33,6 @@ use serde_json::{Value, json};
 
 /// The resource kind of window records on `session.events`.
 pub(crate) const RESOURCE: &str = "window_record";
-/// Owner of the records migrated from the `windows` projection until an app
-/// adopts them. Reserved: no request may put under it.
-pub(crate) const PLACEHOLDER_INSTALL_ID: &str = "install_unadopted";
 /// The largest record body, in serialized JSON bytes.
 ///
 /// A record lists every workspace of its window (`workspace_keys`, 39 bytes
@@ -57,7 +54,10 @@ pub(crate) const PLACEHOLDER_INSTALL_ID: &str = "install_unadopted";
 /// message with no paging, so their size is the sum of the records: 16
 /// windows at the bound are past the 16 MiB a Python or Java client reads.
 /// A record past the bound is refused with [`record_too_large`], never cut.
-pub(crate) const MAX_RECORD_BYTES: usize = 1024 * 1024;
+pub(crate) use cmux_tui_runtime::window_record_parts::MAX_RECORD_BYTES;
+/// Owner of the records migrated from the `windows` projection until an app
+/// adopts them. Reserved: no request may put under it.
+pub(crate) use cmux_tui_runtime::window_record_parts::PLACEHOLDER_INSTALL_ID;
 /// `details.extra.reason_code` of the refusal of a record past
 /// [`MAX_RECORD_BYTES`].
 pub(crate) const RECORD_TOO_LARGE: &str = "record_too_large";

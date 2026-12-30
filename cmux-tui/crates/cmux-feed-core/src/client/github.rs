@@ -9,7 +9,8 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use cmux_json::JsonGet as _;
+use std::borrow::Cow;
+
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -95,35 +96,147 @@ pub struct Response {
 /// Splits `gh api --include` output into status, ETag and body. Output
 /// without headers is a 200 body.
 pub fn parse_http(output: &[u8]) -> Response {
-    let split = find(output, b"\r\n\r\n")
-        .map(|at| (at, 4))
-        .or_else(|| find(output, b"\n\n").map(|at| (at, 2)));
+    let split =
+        find_crlf_crlf(output).map(|at| (at, 4)).or_else(|| find_lf_lf(output).map(|at| (at, 2)));
     let Some((at, len)) = split else {
         return Response { status: 200, etag: None, body: output.to_vec() };
     };
     let (head, rest) = output.split_at_checked(at).unwrap_or((output, &[]));
-    let header = String::from_utf8_lossy(head);
+    let header: Cow<'_, str> = match std::str::from_utf8(head) {
+        Ok(s) => Cow::Borrowed(s),
+        Err(_) => String::from_utf8_lossy(head),
+    };
     let mut lines = header.lines();
     let status = lines
         .next()
         .and_then(|line| line.split_whitespace().nth(1))
         .and_then(|code| code.parse().ok())
         .unwrap_or(200);
-    let etag = header
-        .lines()
-        .filter_map(|line| line.split_once(':'))
-        .filter(|(name, _)| name.trim().eq_ignore_ascii_case("etag"))
-        .map(|(_, value)| value.trim().to_owned())
-        .next_back();
-    Response { status, etag, body: rest.get(len..).unwrap_or_default().to_vec() }
+    let mut etag: Option<&str> = None;
+    for line in lines {
+        if let Some((name, value)) = line.split_once(':')
+            && name.trim().eq_ignore_ascii_case("etag")
+        {
+            etag = Some(value.trim());
+        }
+    }
+    Response {
+        status,
+        etag: etag.map(str::to_owned),
+        body: rest.get(len..).unwrap_or_default().to_vec(),
+    }
 }
 
-fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|window| window == needle)
+#[inline]
+fn find_crlf_crlf(bytes: &[u8]) -> Option<usize> {
+    let mut pos = 0;
+    while let Some(rel) = bytes.get(pos..)?.iter().position(|&b| b == b'\r') {
+        let idx = pos.saturating_add(rel);
+        if bytes.get(idx..idx.saturating_add(4)) == Some(b"\r\n\r\n") {
+            return Some(idx);
+        }
+        pos = idx.saturating_add(1);
+    }
+    None
+}
+
+#[inline]
+fn find_lf_lf(bytes: &[u8]) -> Option<usize> {
+    let mut pos = 0;
+    while let Some(rel) = bytes.get(pos..)?.iter().position(|&b| b == b'\n') {
+        let idx = pos.saturating_add(rel);
+        if bytes.get(idx.saturating_add(1)) == Some(&b'\n') {
+            return Some(idx);
+        }
+        pos = idx.saturating_add(1);
+    }
+    None
+}
+
+#[inline]
+fn dec2(a: u8, b: u8) -> Option<u32> {
+    if a.is_ascii_digit() && b.is_ascii_digit() {
+        Some(
+            u32::from(a.wrapping_sub(b'0'))
+                .saturating_mul(10)
+                .saturating_add(u32::from(b.wrapping_sub(b'0'))),
+        )
+    } else {
+        None
+    }
+}
+
+#[inline]
+fn parse_rfc3339_utc_seconds(text: &str) -> Option<i64> {
+    let b = text.as_bytes();
+    if b.len() != 20 {
+        return None;
+    }
+    if *b.get(4)? != b'-'
+        || *b.get(7)? != b'-'
+        || !matches!(*b.get(10)?, b'T' | b't')
+        || *b.get(13)? != b':'
+        || *b.get(16)? != b':'
+        || !matches!(*b.get(19)?, b'Z' | b'z')
+    {
+        return None;
+    }
+    let y_hi = dec2(*b.first()?, *b.get(1)?)?;
+    let y_lo = dec2(*b.get(2)?, *b.get(3)?)?;
+    let year = i64::from(y_hi.saturating_mul(100).saturating_add(y_lo));
+    let month = dec2(*b.get(5)?, *b.get(6)?)?;
+    let day = dec2(*b.get(8)?, *b.get(9)?)?;
+    let hour = dec2(*b.get(11)?, *b.get(12)?)?;
+    let minute = dec2(*b.get(14)?, *b.get(15)?)?;
+    let second = dec2(*b.get(17)?, *b.get(18)?)?;
+    if !(1..=12).contains(&month) || day == 0 || hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    let leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return None,
+    };
+    if day > max_day {
+        return None;
+    }
+    // Howard Hinnant civil-from-days algorithm (days since 1970-01-01).
+    let y = if month <= 2 { year.saturating_sub(1) } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let m_adj = if month > 2 {
+        i64::from(month).saturating_sub(3)
+    } else {
+        i64::from(month).saturating_add(9)
+    };
+    let doy = m_adj
+        .saturating_mul(153)
+        .saturating_add(2)
+        .div_euclid(5)
+        .saturating_add(i64::from(day))
+        .saturating_sub(1);
+    let doe = yoe
+        .saturating_mul(365)
+        .saturating_add(yoe.div_euclid(4))
+        .saturating_sub(yoe.div_euclid(100))
+        .saturating_add(doy);
+    let days = era.saturating_mul(146_097).saturating_add(doe).saturating_sub(719_468);
+    let secs = days
+        .saturating_mul(86_400)
+        .saturating_add(i64::from(hour).saturating_mul(3_600))
+        .saturating_add(i64::from(minute).saturating_mul(60))
+        .saturating_add(i64::from(second));
+    Some(secs.saturating_mul(1_000))
 }
 
 /// `2026-11-06T10:00:00Z` as Unix ms.
 pub fn parse_time(text: &str) -> Option<i64> {
+    if let Some(ms) = parse_rfc3339_utc_seconds(text) {
+        return Some(ms);
+    }
     chrono::DateTime::parse_from_rfc3339(text).ok().map(|time| time.timestamp_millis())
 }
 
@@ -138,23 +251,6 @@ pub struct Notification {
     pub repository: String,
     pub repository_url: Option<String>,
     pub updated_at: i64,
-}
-
-impl Notification {
-    fn from_value(value: &Value) -> Option<Self> {
-        let subject = value.get("subject")?;
-        let repository = value.get("repository")?;
-        Some(Self {
-            id: value.get_string("id")?,
-            reason: value.get_string("reason")?,
-            title: subject.get_string("title")?,
-            subject_url: subject.get_string("url"),
-            subject_type: subject.get_string("type"),
-            repository: repository.get_string("full_name")?,
-            repository_url: repository.get_string("html_url"),
-            updated_at: parse_time(value.get("updated_at")?.as_str()?)?,
-        })
-    }
 }
 
 /// An issue or pull request of GitHub's issue search.
@@ -177,49 +273,33 @@ pub struct Pull {
     pub updated_at: i64,
 }
 
-impl Pull {
-    fn from_value(value: &Value) -> Option<Self> {
-        let repo = value
-            .pointer("/repository/full_name")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .or_else(|| {
-                let url = value.get("repository_url")?.as_str()?;
-                let parts: Vec<&str> = url.split('/').filter(|part| !part.is_empty()).collect();
-                Some(parts.get(parts.len().saturating_sub(2)..).unwrap_or_default().join("/"))
-            })
-            .unwrap_or_default();
-        Some(Self {
-            id: value.get("id")?.as_i64()?,
-            number: value.get("number")?.as_i64()?,
-            title: value.get_string("title")?,
-            url: value.get_string("html_url")?,
-            repo,
-            body: value.get_string("body"),
-            state: value.get_string("state"),
-            branch: value
-                .pointer("/pull_request/head/ref")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            author: value.pointer("/user/login").and_then(Value::as_str).map(str::to_owned),
-            updated_at: parse_time(value.get("updated_at")?.as_str()?)?,
-        })
+pub(super) fn repo_from_api_url(url: &str) -> String {
+    let mut rev = url.rsplit('/').filter(|part| !part.is_empty());
+    let Some(repo) = rev.next() else {
+        return String::new();
+    };
+    match rev.next() {
+        Some(owner) => {
+            let mut out =
+                String::with_capacity(owner.len().saturating_add(repo.len()).saturating_add(1));
+            out.push_str(owner);
+            out.push('/');
+            out.push_str(repo);
+            out
+        }
+        None => repo.to_owned(),
     }
 }
 
 /// The rows of a search answer (`{items: [...]}`); rows that do not decode
 /// are skipped.
 pub fn pulls(body: &[u8]) -> Result<Vec<Pull>, String> {
-    let value: Value = serde_json::from_slice(body).map_err(|error| error.to_string())?;
-    let items = value.get("items").and_then(Value::as_array).ok_or("a search answer has items")?;
-    Ok(items.iter().filter_map(Pull::from_value).collect())
+    super::github_de::pulls(body)
 }
 
 /// The rows of a notifications answer.
 pub fn notifications(body: &[u8]) -> Result<Vec<Notification>, String> {
-    let value: Value = serde_json::from_slice(body).map_err(|error| error.to_string())?;
-    let rows = value.as_array().ok_or("a notifications answer is a list")?;
-    Ok(rows.iter().filter_map(Notification::from_value).collect())
+    super::github_de::notifications(body)
 }
 
 /// One check of a detail.
@@ -492,7 +572,9 @@ fn notification_item(row: &Notification, now: i64) -> (FeedItem, Detail) {
         (None, _, base) => base.clone(),
         (Some(_), Some(number), Some(base)) => {
             let kind =
-                if row.subject_type.as_deref().is_some_and(|t| t.to_lowercase().contains("pull")) {
+                if row.subject_type.as_deref().is_some_and(|t| {
+                    t.as_bytes().windows(4).any(|w| w.eq_ignore_ascii_case(b"pull"))
+                }) {
                     "pull"
                 } else {
                     "issues"
@@ -600,4 +682,43 @@ pub fn actions(item: &FeedItem, detail: Option<&Detail>) -> Option<Vec<&'static 
     }
     actions.push("comment");
     Some(actions)
+}
+
+#[cfg(test)]
+mod perf_parity_tests {
+    use super::*;
+
+    #[test]
+    fn parse_time_fast_path_matches_chrono_on_edge_dates() {
+        for ts in [
+            "1970-01-01T00:00:00Z",
+            "2000-02-29T12:34:56Z",
+            "2024-02-29T23:59:59Z",
+            "2026-12-28T18:30:45Z",
+            "2026-12-28t18:30:45z",
+            "2026-12-28T18:30:45.123Z",
+            "2026-12-28T18:30:45+02:00",
+            "1900-02-29T00:00:00Z",
+            "2100-02-29T00:00:00Z",
+            "2026-02-29T00:00:00Z",
+            "2026-13-01T00:00:00Z",
+            "not-a-timestamp",
+        ] {
+            let expected =
+                chrono::DateTime::parse_from_rfc3339(ts).ok().map(|dt| dt.timestamp_millis());
+            assert_eq!(parse_time(ts), expected, "timestamp {ts}");
+        }
+    }
+
+    #[test]
+    fn streaming_pulls_and_notifications_skip_malformed_rows_and_preserve_errors() {
+        assert_eq!(pulls(br#"{"total_count":0}"#), Err("a search answer has items".to_owned()));
+        assert_eq!(notifications(br#"{}"#), Err("a notifications answer is a list".to_owned()));
+        let raw = br#"{"items":[null,42,{"id":1,"number":7,"title":"ok","html_url":"https://github.com/o/r/pull/7","repository_url":"https://api.github.com/repos/o/r","updated_at":"2026-12-28T18:30:45Z","pull_request":{"head":{"ref":"main"}},"user":{"login":"alice"}}]}"#;
+        let parsed = pulls(raw).expect("pulls");
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].repo, "o/r");
+        assert_eq!(parsed[0].branch.as_deref(), Some("main"));
+        assert_eq!(parsed[0].author.as_deref(), Some("alice"));
+    }
 }

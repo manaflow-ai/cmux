@@ -165,7 +165,8 @@ fn antigravity_turn_usage_populates_tokens_context_window_and_compaction_signals
     assert_eq!(fields.get("modelCalls"), Some(&json!(3)));
     assert_eq!(spent, Some(50_500));
 
-    let stored_usage = session.read_meta(|m| m.usage.clone()).expect("meta.usage updated");
+    let stored_usage =
+        session.read_meta(|m| m.usage.clone()).expect("meta.usage updated").to_value();
     assert_eq!(stored_usage["used"], json!(62_000));
     assert_eq!(stored_usage["size"], json!(1_000_000));
 

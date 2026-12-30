@@ -43,8 +43,18 @@ public nonisolated struct ScrollAreaGeometry: Hashable, Sendable {
     /// The cells of `root`'s horizontal chain: a horizontal split's sides, recursively, until a
     /// leaf or a vertical split, which is one cell.
     static func cells(of root: SplitNode) -> [SplitNode] {
-        if case let .split(_, .horizontal, _, a, b) = root { return cells(of: a) + cells(of: b) }
-        return [root]
+        var result: [SplitNode] = []
+        collectCells(of: root, into: &result)
+        return result
+    }
+
+    private static func collectCells(of node: SplitNode, into result: inout [SplitNode]) {
+        if case let .split(_, .horizontal, _, a, b) = node {
+            collectCells(of: a, into: &result)
+            collectCells(of: b, into: &result)
+        } else {
+            result.append(node)
+        }
     }
 
     /// The area `root` makes in `window`, or nil when the tree fits (G1): its minimum width

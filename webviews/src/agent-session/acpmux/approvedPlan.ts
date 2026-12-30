@@ -19,13 +19,14 @@ export function approvedPlanOf(raw: unknown): ApprovedPlan | undefined {
   const markdown = typeof value.markdown === "string" ? value.markdown.trim() : "";
   const permissionId = typeof value.permissionId === "string" ? value.permissionId : "";
   if (!markdown || !permissionId) return undefined;
-  return {
+  const plan: ApprovedPlan = {
     markdown,
     edited: value.edited === true,
     permissionId,
-    ...(typeof value.turn === "number" ? { turn: value.turn } : {}),
-    ...(typeof value.at === "number" ? { at: value.at } : {}),
   };
+  if (typeof value.turn === "number") plan.turn = value.turn;
+  if (typeof value.at === "number") plan.at = value.at;
+  return plan;
 }
 
 // The plans the person closed on this device, as `chat:permissionId` (as recapDismissed.ts keeps
@@ -57,12 +58,19 @@ export function approvedPlanClosed(key: string): boolean {
 
 export function rememberApprovedPlanClosed(key: string): void {
   try {
-    const kept = read().list.filter((other) => other !== key);
-    const next = [...kept, key].slice(-MAX_CLOSED);
+    const existing = read().list;
+    if (existing.length > 0 && existing[existing.length - 1] === key) return;
+    const kept: string[] = [];
+    for (let i = 0; i < existing.length; i += 1) {
+      const other = existing[i]!;
+      if (other !== key) kept.push(other);
+    }
+    kept.push(key);
+    const next = kept.length > MAX_CLOSED ? kept.slice(kept.length - MAX_CLOSED) : kept;
     const raw = JSON.stringify(next);
     const storage = globalThis.localStorage;
     if (!storage) return;
-    storage.setItem(CLOSED, raw);
+    if (storage.getItem(CLOSED) !== raw) storage.setItem(CLOSED, raw);
     cachedClosed = { raw, list: next, set: new Set(next) };
   } catch {
     // Storage refused: the plan is closed in this view only.

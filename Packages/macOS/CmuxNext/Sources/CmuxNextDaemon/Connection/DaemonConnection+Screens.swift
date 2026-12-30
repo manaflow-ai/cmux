@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import Foundation
 
 // Screen metadata, order, and screen groups (`screen-metadata-v1`,

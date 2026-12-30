@@ -24,7 +24,7 @@ public final class SidebarView: NSView {
     /// Height reserved at the top for the window's traffic lights (the
     /// toolbar buttons sit in this row, trailing). Nil follows
     /// `Metrics.titlebarHeight`, read at layout time.
-    public var titlebarHeightOverride: CGFloat? { didSet { needsLayout = true } }
+    public var titlebarHeightOverride: CGFloat? { didSet { if titlebarHeightOverride != oldValue { needsLayout = true } } }
     /// Where the titlebar row's accessory may start: after the window's
     /// toolbar band (R68).
     public var titlebarLeadingReserve: CGFloat = 0 { didSet { if oldValue != titlebarLeadingReserve { titlebarReserveChanged() } } }

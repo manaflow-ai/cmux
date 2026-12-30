@@ -1155,7 +1155,7 @@ impl MoveConsent {
             .enable_all()
             .build()
             .map_err(|_| failed())?;
-        let route = runtime.block_on(async {
+        let route = crate::block_on::run(&runtime, async {
             tokio::time::timeout(Duration::from_secs(10), async {
                 let daemon = acpmux::client::Client::connect_without_caller(&self.socket).await?;
                 daemon.request(acpmux::rpc::method::MUX_ROUTE_SHOW, json!({"id": self.id})).await

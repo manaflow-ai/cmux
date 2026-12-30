@@ -73,8 +73,13 @@ const DATE_BEFORE = new RegExp(
 );
 const MAX_JOIN = 12;
 
+const EMPTY_CLOCK_LISTS: readonly { start: number; end: number; plain?: boolean }[] = [];
+
 /** Spans of two or more clock times joined by commas, "and", "to" or a dash, ending in a zone. */
-function clockLists(text: string): Array<{ start: number; end: number; plain?: boolean }> {
+function clockLists(text: string): readonly { start: number; end: number; plain?: boolean }[] {
+  // A list needs at least two clock times, so at least two colons.
+  const firstColon = text.indexOf(":");
+  if (firstColon < 0 || text.indexOf(":", firstColon + 1) < 0) return EMPTY_CLOCK_LISTS;
   const lists: Array<{ start: number; end: number; plain?: boolean }> = [];
   let run: { start: number; end: number; count: number } | undefined;
   const close = () => {
@@ -205,30 +210,44 @@ export function decorateTimes(text: string, messageAt?: number): string {
 
 function decorateProse(text: string, messageAt?: number): string {
   if (!text || !mayHaveTime(text)) return text;
-  const ranges = mergeRanges([
-    ...textLinks(text).map((link) => ({ start: link.start, end: link.end })),
-    ...markdownDestinations(text),
-  ]);
-  if (ranges.length) {
-    let out = "";
-    let from = 0;
-    for (const range of ranges) {
-      if (range.start < from) continue;
-      out += decorateProseSegment(text.slice(from, range.start), messageAt);
-      out += text.slice(range.start, range.end);
-      from = range.end;
+  const links = textLinks(text);
+  const dests = text.includes("](") ? markdownDestinations(text) : undefined;
+  const totalRanges = links.length + (dests ? dests.length : 0);
+  if (totalRanges === 0) return decorateProseSegment(text, messageAt);
+  let ranges: { start: number; end: number }[];
+  if (totalRanges === 1) {
+    ranges = links.length === 1 ? [{ start: links[0]!.start, end: links[0]!.end }] : dests!;
+  } else {
+    const combined: { start: number; end: number }[] = [];
+    for (let i = 0; i < links.length; i += 1) {
+      const link = links[i]!;
+      combined.push({ start: link.start, end: link.end });
     }
-    return out + decorateProseSegment(text.slice(from), messageAt);
+    if (dests) {
+      for (let i = 0; i < dests.length; i += 1) combined.push(dests[i]!);
+    }
+    ranges = mergeRanges(combined);
   }
-  return decorateProseSegment(text, messageAt);
+  let out = "";
+  let from = 0;
+  for (let i = 0; i < ranges.length; i += 1) {
+    const range = ranges[i]!;
+    if (range.start < from) continue;
+    out += decorateProseSegment(text.slice(from, range.start), messageAt);
+    out += text.slice(range.start, range.end);
+    from = range.end;
+  }
+  return out + decorateProseSegment(text.slice(from), messageAt);
 }
 
 function mergeRanges(ranges: { start: number; end: number }[]): { start: number; end: number }[] {
+  ranges.sort((a, b) => a.start - b.start || a.end - b.end);
   const merged: { start: number; end: number }[] = [];
-  for (const range of ranges.sort((a, b) => a.start - b.start || a.end - b.end)) {
-    const previous = merged.at(-1);
+  for (let i = 0; i < ranges.length; i += 1) {
+    const range = ranges[i]!;
+    const previous = merged.length > 0 ? merged[merged.length - 1]! : undefined;
     if (previous && range.start <= previous.end) previous.end = Math.max(previous.end, range.end);
-    else merged.push({ ...range });
+    else merged.push({ start: range.start, end: range.end });
   }
   return merged;
 }
@@ -240,17 +259,19 @@ function markdownDestinations(text: string): { start: number; end: number }[] {
   const ranges: { start: number; end: number }[] = [];
   for (let marker = text.indexOf("]("); marker >= 0; marker = text.indexOf("](", marker + 2)) {
     const open = text.lastIndexOf("[", marker);
-    if (open < 0 || text.slice(open + 1, marker).includes("]")) continue;
+    if (open < 0) continue;
+    const closeBracket = text.indexOf("]", open + 1);
+    if (closeBracket >= 0 && closeBracket < marker) continue;
     let depth = 0;
-    for (let at = marker + 2; at < text.length; at++) {
-      const char = text[at];
-      if (char === "(") depth++;
-      else if (char === ")") {
+    for (let at = marker + 2; at < text.length; at += 1) {
+      const code = text.charCodeAt(at);
+      if (code === 40) depth += 1;
+      else if (code === 41) {
         if (depth === 0) {
           ranges.push({ start: marker + 2, end: at });
           break;
         }
-        depth--;
+        depth -= 1;
       }
     }
   }
@@ -258,35 +279,43 @@ function markdownDestinations(text: string): { start: number; end: number }[] {
 }
 
 function decorateProseSegment(text: string, messageAt?: number): string {
+  const lists = clockLists(text);
+  if (lists.length === 0) return decorateSingles(text, messageAt);
   let out = "";
   let from = 0;
-  const flush = (to: number) => {
-    out += decorateSingles(text.slice(from, to), messageAt);
-  };
-  for (const list of clockLists(text)) {
+  for (let i = 0; i < lists.length; i += 1) {
+    const list = lists[i]!;
     const encoded = list.plain
       ? text.slice(list.start, list.end)
       : encodeMatch(text.slice(list.start, list.end), messageAt);
     if (encoded === undefined) continue;
-    flush(list.start);
+    out += decorateSingles(text.slice(from, list.start), messageAt);
     out += encoded;
     from = list.end;
   }
-  flush(text.length);
-  return out;
+  return out + decorateSingles(text.slice(from), messageAt);
 }
 
 function decorateSingles(text: string, messageAt?: number): string {
   DETECT.lastIndex = 0;
   let out = "";
   let from = 0;
-  for (const match of text.matchAll(DETECT)) {
+  for (let match = DETECT.exec(text); match !== null; match = DETECT.exec(text)) {
     const source = match[0]!;
-    if (BARE_CLOCK.test(source) && looksLikeNotAClock(text, match.index!, match.index! + source.length)) continue;
+    const idx = match.index;
+    const lastCode = source.charCodeAt(source.length - 1);
+    if (
+      lastCode >= 48 &&
+      lastCode <= 57 &&
+      BARE_CLOCK.test(source) &&
+      looksLikeNotAClock(text, idx, idx + source.length)
+    ) {
+      continue;
+    }
     const resolved = resolveTimestamp(source, messageAt);
     if (resolved === undefined) continue;
-    out += text.slice(from, match.index) + encodeToken({ source, at: resolved, messageAt });
-    from = match.index! + source.length;
+    out += text.slice(from, idx) + encodeToken({ source, at: resolved, messageAt });
+    from = idx + source.length;
   }
   return from ? out + text.slice(from) : text;
 }
@@ -334,11 +363,13 @@ function encodeMatch(source: string, messageAt?: number): string | undefined {
  *  with no year is in the year nearest `messageAt`. An hour written with no leading zero, AM/PM
  *  or zone ("at 3:22") is whichever half of the day is nearer. */
 export function resolveTimestamp(source: string, messageAt?: number): number | undefined {
-  if (ISO.test(source)) {
+  const c0 = source.charCodeAt(0);
+  const isClockStart = c0 >= 48 && c0 <= 57 && (source.charCodeAt(1) === 58 || source.charCodeAt(2) === 58);
+  if (!isClockStart && source.length >= 17 && source.charCodeAt(4) === 45 && ISO.test(source)) {
     const parsed = Date.parse(source);
     return Number.isFinite(parsed) ? parsed : undefined;
   }
-  const dated = source.match(DATED);
+  const dated = isClockStart ? null : DATED.exec(source);
   const time = parseTimeOfDay(dated ? dated.groups!.time! : source);
   if (!time) return undefined;
   if (dated) return resolveDated(dated.groups!, time, messageAt);
@@ -420,8 +451,11 @@ function atDate(year: number, month: number, day: number, clock: Clock, zone: Zo
 }
 
 function parseClock(time: string): Clock {
-  const [hour, minute, second] = time.split(":").map(Number);
-  return { hour: hour!, minute: minute!, second: second ?? 0 };
+  const c1 = time.indexOf(":");
+  const c2 = time.indexOf(":", c1 + 1);
+  const hour = Number(time.slice(0, c1));
+  if (c2 < 0) return { hour, minute: Number(time.slice(c1 + 1)), second: 0 };
+  return { hour, minute: Number(time.slice(c1 + 1, c2)), second: Number(time.slice(c2 + 1)) };
 }
 
 /** `clock` on `reference`'s calendar day in `zone`, moved by `shift` days. */
@@ -511,14 +545,19 @@ export function splitTimeTokens(text: string): Array<string | TimeToken> {
 /** How a hover names its date (timeHoverDate.experiment.ts). */
 export type TimeHoverDate = "date" | "other-day" | "time";
 
-function sameLocalDay(a: number, b: number): boolean {
-  return new Date(a).toDateString() === new Date(b).toDateString();
+function sameLocalDayDates(da: Date, db: Date): boolean {
+  const ay = da.getFullYear();
+  const by = db.getFullYear();
+  if (Number.isNaN(ay) && Number.isNaN(by)) return true;
+  return ay === by && da.getMonth() === db.getMonth() && da.getDate() === db.getDate();
 }
 
 /** "Nov 7, 3:14 PM PST" (the year only when it is not `now`'s), or "3:14 PM PST" with no date. */
 function localTime(at: number, now: number, date: TimeHoverDate, locale?: string): string {
-  const withDate = date === "date" || (date === "other-day" && !sameLocalDay(at, now));
-  const sameYear = new Date(at).getFullYear() === new Date(now).getFullYear();
+  const da = new Date(at);
+  const db = new Date(now);
+  const withDate = date === "date" || (date === "other-day" && !sameLocalDayDates(da, db));
+  const sameYear = da.getFullYear() === db.getFullYear();
   const fields: Intl.DateTimeFormatOptions = {
     ...(withDate ? { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) } : {}),
     hour: "numeric",

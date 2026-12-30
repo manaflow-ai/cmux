@@ -6,6 +6,7 @@
 // carries `data-under` and `--stack-under` (how far it is under, px), and EditedFilesCard.css masks it there.
 
 import { createSharedResizeObserver } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// On a file's body while part of it lies under its file name.
 export const UNDER_ATTRIBUTE = "data-under";
@@ -82,7 +83,13 @@ export function installStackEdge(stack: HTMLElement): () => void {
       }
     }
   };
+  const doc = stack.ownerDocument;
+  let pending = false;
   const schedule = () => {
+    if (isPageHidden(doc)) {
+      pending = true;
+      return;
+    }
     if (!frame) frame = requestAnimationFrame(update);
   };
   const scheduleDirty = () => {
@@ -120,8 +127,21 @@ export function installStackEdge(stack: HTMLElement): () => void {
           schedule();
         });
   sections?.observe(stack, { childList: true });
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        pending = true;
+      }
+    } else if (pending) {
+      pending = false;
+      schedule();
+    }
+  }, doc);
   schedule();
   return () => {
+    stopVisibility();
     stack.removeEventListener("scroll", schedule);
     resize.disconnect();
     observed.clear();

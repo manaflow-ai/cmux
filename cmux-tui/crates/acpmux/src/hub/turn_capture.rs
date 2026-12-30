@@ -2,6 +2,7 @@
 //! app's links off the prompt path, including after an app restart.
 
 use super::{MAX_CAPTURE_BYTES, Session, WINDOW_LIMIT, live_socket};
+use crate::block_on::BlockOnErased as _;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Default)]
@@ -119,7 +120,7 @@ fn bounded_shot(binary: &std::ffi::OsStr, args: &[&str], out: &Path, app: Option
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
-    let ran = runtime.block_on(async {
+    let ran = runtime.block_on_erased(async {
         tokio::time::timeout(WINDOW_LIMIT, command.status()).await.ok().and_then(Result::ok)
     });
     ran.is_some_and(|status| status.success())

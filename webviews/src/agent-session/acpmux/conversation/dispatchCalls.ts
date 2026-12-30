@@ -58,6 +58,11 @@ export function dispatchCall(item: AcpmuxActivity): DispatchCall | undefined {
 }
 
 const PLAIN_TITLE = /^(dispatch|steer|report|briefs?)$/i;
+const CODEX_SERVERS: ReadonlySet<string> = new Set(["acpmux", "cmux", "codex_apps", "agent_dispatch"]);
+const CODEX_TOOLS: ReadonlySet<string> = new Set(["dispatch", "steer", "report", "briefs", "briefs_ls", "briefs_list"]);
+const AGENT_PREFIX_RE = /^agent_/;
+const WS_ALL_RE = /\s+/g;
+const IDENTITY_FIELDS = ["actor_id", "actorId", "name", "id", "session_id", "session", "harness", "host"] as const;
 
 function startsWithJsonObject(value: string | undefined): boolean {
   if (!value) return false;
@@ -124,7 +129,11 @@ function readDispatchCall(tool: Tool): DispatchCall | undefined {
   if (!operation) return undefined;
   const parsedArgs = getArgs();
   const parsedOutput = getOutput();
-  const values = [parsedArgs, parsedOutput, ...records(parsedArgs), ...records(parsedOutput)];
+  const outputRecords: RecordValue[] = [];
+  collectRecords(parsedOutput, outputRecords, 0);
+  const values: unknown[] = [parsedArgs, parsedOutput];
+  collectRecords(parsedArgs, values as RecordValue[], 0);
+  for (const rec of outputRecords) values.push(rec);
   const call: DispatchCall = {
     kind: operation,
     briefId: firstString(values, ["briefId", "brief_id", "id"]),
@@ -137,7 +146,7 @@ function readDispatchCall(tool: Tool): DispatchCall | undefined {
     sessionId:
       identityField(values, "to", ["sessionId", "session_id", "session"]) ??
       firstString(values, ["sessionId", "session_id", "session"]),
-    status: dispatchStatus(tool, parsedOutput),
+    status: dispatchStatus(tool, parsedOutput, outputRecords),
     stopCondition: firstString(values, ["stopCondition", "stop_condition"]),
     text:
       firstString(
@@ -179,9 +188,9 @@ function operationName(tool: Tool, getArgs: () => unknown, getOutput: () => unkn
     const input = getArgs();
     if (isRecord(input) && typeof input.server === "string" && typeof input.tool === "string" && "arguments" in input) {
       const server = input.server.toLowerCase();
-      if (!["acpmux", "cmux", "codex_apps", "agent_dispatch"].includes(server)) return undefined;
-      const codexTool = input.tool.toLowerCase().replace(/^agent_/, "");
-      if (["dispatch", "steer", "report", "briefs", "briefs_ls", "briefs_list"].includes(codexTool)) {
+      if (!CODEX_SERVERS.has(server)) return undefined;
+      const codexTool = input.tool.toLowerCase().replace(AGENT_PREFIX_RE, "");
+      if (CODEX_TOOLS.has(codexTool)) {
         return codexTool === "dispatch"
           ? "dispatch"
           : codexTool === "steer"
@@ -206,7 +215,7 @@ function operationName(tool: Tool, getArgs: () => unknown, getOutput: () => unkn
     const fromArgs = mayContainDispatchEvent(tool.inputSummary) ? eventKindOf(getArgs()) : "";
     matched = fromArgs || (mayContainDispatchEvent(tool.output) ? eventKindOf(getOutput()) : "");
   }
-  const operation = (matched ?? "").toLowerCase().replace(/\s+/g, "");
+  const operation = (matched ?? "").toLowerCase().replace(WS_ALL_RE, "");
   if (!operation) return undefined;
   if (operation === "dispatch") return "dispatch";
   if (operation === "steer") return "steer";
@@ -214,12 +223,16 @@ function operationName(tool: Tool, getArgs: () => unknown, getOutput: () => unkn
   return "briefs";
 }
 
-function dispatchStatus(tool: Tool, output: unknown): string | undefined {
+function dispatchStatus(tool: Tool, output: unknown, outputRecords: readonly RecordValue[]): string | undefined {
   if (tool.status === "failed" || (tool.exitCode !== undefined && tool.exitCode !== 0)) return "failed";
   if (tool.status === "pending" || tool.status === "in_progress") return "running";
   // Input is a requested transition; prose is the report's content. Only the
   // structured acknowledgement can confirm a brief's lifecycle transition.
-  return firstString([output, ...records(output)], ["status", "state"]) ?? (tool.status || undefined);
+  return (
+    (isRecord(output) ? firstStringInRecord(output, ["status", "state"]) : undefined) ??
+    firstString(outputRecords, ["status", "state"]) ??
+    (tool.status || undefined)
+  );
 }
 
 /// A plain-text output as the report's text, whole: the card's panel scrolls a long one (Leo,
@@ -243,20 +256,35 @@ function parseJSON(value: string | undefined): unknown {
   }
 }
 
-function records(value: unknown, depth = 0): RecordValue[] {
-  if (depth > 4 || value === undefined || value === null) return [];
-  if (Array.isArray(value)) return value.flatMap((entry) => records(entry, depth + 1));
-  if (!isRecord(value)) return [];
-  return [value, ...Object.values(value).flatMap((entry) => records(entry, depth + 1))];
+function collectRecords(value: unknown, out: RecordValue[], depth: number): void {
+  if (depth > 4 || value === undefined || value === null) return;
+  if (Array.isArray(value)) {
+    for (const entry of value) collectRecords(entry, out, depth + 1);
+    return;
+  }
+  if (!isRecord(value)) return;
+  out.push(value);
+  for (const key in value) {
+    if (Object.prototype.hasOwnProperty.call(value, key)) collectRecords(value[key], out, depth + 1);
+  }
+}
+
+function firstStringInRecord(record: RecordValue, keys: readonly string[]): string | undefined {
+  for (const key of keys) {
+    const found = record[key];
+    if (typeof found === "string") {
+      const trimmed = found.trim();
+      if (trimmed) return trimmed;
+    }
+  }
+  return undefined;
 }
 
 function firstString(values: readonly unknown[], keys: readonly string[]): string | undefined {
   for (const value of values) {
     if (!isRecord(value)) continue;
-    for (const key of keys) {
-      const found = value[key];
-      if (typeof found === "string" && found.trim()) return found.trim();
-    }
+    const found = firstStringInRecord(value, keys);
+    if (found) return found;
   }
   return undefined;
 }
@@ -266,12 +294,11 @@ function identityString(values: readonly unknown[], keys: readonly string[]): st
     if (!isRecord(value)) continue;
     for (const key of keys) {
       const found = value[key];
-      if (typeof found === "string" && found.trim()) return found.trim();
-      if (isRecord(found)) {
-        const identity = firstString(
-          [found],
-          ["actor_id", "actorId", "name", "id", "session_id", "session", "harness", "host"],
-        );
+      if (typeof found === "string") {
+        const trimmed = found.trim();
+        if (trimmed) return trimmed;
+      } else if (isRecord(found)) {
+        const identity = firstStringInRecord(found, IDENTITY_FIELDS);
         if (identity) return identity;
       }
     }
@@ -281,8 +308,10 @@ function identityString(values: readonly unknown[], keys: readonly string[]): st
 
 function identityField(values: readonly unknown[], key: string, fields: readonly string[]): string | undefined {
   for (const value of values) {
-    if (!isRecord(value) || !isRecord(value[key])) continue;
-    const found = firstString([value[key]], fields);
+    if (!isRecord(value)) continue;
+    const nested = value[key];
+    if (!isRecord(nested)) continue;
+    const found = firstStringInRecord(nested, fields);
     if (found) return found;
   }
   return undefined;

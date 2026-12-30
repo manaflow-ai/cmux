@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use cmux_forum_hosted::{
     Credential, FeedFollower, ForumClient, ForumError, PullStatus, ThreadCache, TransportError,

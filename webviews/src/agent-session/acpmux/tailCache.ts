@@ -459,31 +459,48 @@ export function hostTailOf(tail: KeptTail): KeptTail | undefined {
   // ``KEPT_EVENTS`` bound via `keptEvents`.
   // Only the newest command catalog is current; keeping several large copies can leave the
   // byte-bounded tail with no reply.
-  let commandsKept = false;
-  const eventsToPack: EventRecord[] = [];
+  let commandEvents = 0;
   for (let index = tail.events.length - 1; index >= 0; index -= 1) {
-    const event = tail.events[index]!;
-    if (event.kind === "available_commands_update") {
-      if (commandsKept) continue;
-      commandsKept = true;
+    if (tail.events[index]!.kind === "available_commands_update") {
+      commandEvents += 1;
+      if (commandEvents > 1) break;
     }
-    eventsToPack.push(event);
   }
-  const packed = packStreamed(eventsToPack.reverse());
+  let eventsForPack: EventRecord[];
+  if (commandEvents <= 1) {
+    eventsForPack = tail.events;
+  } else {
+    let commandsKept = false;
+    const filtered: EventRecord[] = [];
+    for (let index = tail.events.length - 1; index >= 0; index -= 1) {
+      const event = tail.events[index]!;
+      if (event.kind === "available_commands_update") {
+        if (commandsKept) continue;
+        commandsKept = true;
+      }
+      filtered.push(event);
+    }
+    filtered.reverse();
+    eventsForPack = filtered;
+  }
+  const packed = packStreamed(eventsForPack);
   const room = Math.max(0, HOST_TAIL_BYTES - bytesOf(rest));
-  const newest = newestWithin(packed, room);
-  let events = newest;
-  let turnOpener = openerOf(packed, events, tail.turnOpener);
+  const { events: newest, sizes, totalBytes } = newestWithinWithBytes(packed, room);
+  let start = 0;
+  let turnOpener = openerOf(packed, newest, tail.turnOpener);
   // The opener counts toward the bound as the records do: the oldest ones go until both fit.
-  let bytes = events.reduce((sum, event) => sum + bytesOf(event), 0);
-  let opener = { of: turnOpener, bytes: turnOpener ? bytesOf(turnOpener) : 0 };
-  // ends: each pass drops one record.
-  while (events.length > 0 && turnOpener && bytes + opener.bytes > room) {
-    bytes -= bytesOf(events[0]);
-    events = events.slice(1);
-    turnOpener = openerOf(packed, events, tail.turnOpener);
-    if (turnOpener !== opener.of) opener = { of: turnOpener, bytes: turnOpener ? bytesOf(turnOpener) : 0 };
+  // Because `turnOpener` is defined only when `newest[start]` does not start a turn, dropping
+  // `newest[start]` leaves `turnOpener` unchanged until either the tail empties or the next event
+  // starts a turn itself (making `turnOpener` undefined).
+  let bytes = totalBytes;
+  const openerBytes = turnOpener ? bytesOf(turnOpener) : 0;
+  // ends: each pass advances `start` by one record.
+  while (start < newest.length && turnOpener && bytes + openerBytes > room) {
+    bytes -= sizes[start]!;
+    start += 1;
+    if (start === newest.length || startsTurn(newest[start]!)) turnOpener = undefined;
   }
+  let events = start === 0 ? newest : newest.slice(start);
   // The newest turn's own prompt is past the bound (a pasted log): its newest records go over with
   // no opener, as a tail with no prompt to name does, so the chat is not opened cold for it.
   if (events.length === 0) {
@@ -520,23 +537,103 @@ function bytesOf(value: unknown): number {
   return JSON.stringify(value)?.length ?? 0;
 }
 
-/// Newest records of `events` whose JSON fits `maxBytes`; none if even the newest does not.
-function newestWithin(events: EventRecord[], maxBytes: number): EventRecord[] {
+/// Newest records of `events` whose JSON fits `maxBytes`, alongside each kept record's JSON byte
+/// length and their sum; empty if even the newest does not fit.
+function newestWithinWithBytes(
+  events: EventRecord[],
+  maxBytes: number,
+): { events: EventRecord[]; sizes: number[]; totalBytes: number } {
   const kept: EventRecord[] = [];
+  const sizes: number[] = [];
   let bytes = 0;
   for (let at = events.length - 1; at >= 0; at -= 1) {
     const event = events[at]!;
-    bytes += JSON.stringify(event).length;
-    if (bytes > maxBytes) break;
+    const size = JSON.stringify(event).length;
+    if (bytes + size > maxBytes) break;
+    bytes += size;
     kept.push(event);
+    sizes.push(size);
   }
   kept.reverse();
-  return kept;
+  sizes.reverse();
+  return { events: kept, sizes, totalBytes: bytes };
 }
 
 /// Kinds streamed a few words per record (acpmux journals each chunk), thinking above all: 5,906
 /// of one Claude chat's 8,300 records, beside 227 tool calls.
 const STREAMED_KINDS = new Set(["agent_message_chunk", "agent_thought_chunk"]);
+
+function isStreamedTextChunk(event: EventRecord): boolean {
+  if (!STREAMED_KINDS.has(event.kind)) return false;
+  const content = event.msg?.params?.update?.content;
+  return content?.type === "text" && typeof content.text === "string";
+}
+
+function sameJsonValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      const av = a[i] === undefined ? null : a[i];
+      const bv = b[i] === undefined ? null : b[i];
+      if (!sameJsonValue(av, bv)) return false;
+    }
+    return true;
+  }
+  if (Array.isArray(b)) return false;
+  return sameJsonObject(a as Record<string, unknown>, b as Record<string, unknown>);
+}
+
+function sameJsonObject(
+  a: Record<string, unknown>,
+  b: Record<string, unknown>,
+  skip1?: string,
+  skip2?: string,
+  skip3?: string,
+): boolean {
+  if (a === b) return true;
+  let countA = 0;
+  for (const key in a) {
+    if (!Object.prototype.hasOwnProperty.call(a, key)) continue;
+    if (key === skip1 || key === skip2 || key === skip3) continue;
+    const av = a[key];
+    if (av === undefined) continue;
+    countA += 1;
+    if (!Object.prototype.hasOwnProperty.call(b, key)) return false;
+    if (!sameJsonValue(av, b[key])) return false;
+  }
+  let countB = 0;
+  for (const key in b) {
+    if (!Object.prototype.hasOwnProperty.call(b, key)) continue;
+    if (key === skip1 || key === skip2 || key === skip3) continue;
+    if (b[key] !== undefined) countB += 1;
+  }
+  return countA === countB;
+}
+
+/// Whether two streamed text chunks share every field except `seq`, `at`, and `content.text`,
+/// without allocating intermediate objects or invoking `JSON.stringify`.
+function sameStreamedRun(a: EventRecord, b: EventRecord): boolean {
+  if (a === b) return true;
+  if (a.kind !== b.kind || a.dir !== b.dir || a.sessionId !== b.sessionId) return false;
+  if (!sameJsonObject(a as Record<string, unknown>, b as Record<string, unknown>, "seq", "at", "msg")) return false;
+  const msgA = a.msg;
+  const msgB = b.msg;
+  if (msgA === msgB) return true;
+  if (!sameJsonObject(msgA, msgB, "params")) return false;
+  const paramsA = msgA.params as Record<string, unknown>;
+  const paramsB = msgB.params as Record<string, unknown>;
+  if (paramsA === paramsB) return true;
+  if (!sameJsonObject(paramsA, paramsB, "update")) return false;
+  const updateA = paramsA.update as Record<string, unknown>;
+  const updateB = paramsB.update as Record<string, unknown>;
+  if (updateA === updateB) return true;
+  if (!sameJsonObject(updateA, updateB, "content")) return false;
+  const contentA = updateA.content as Record<string, unknown>;
+  const contentB = updateB.content as Record<string, unknown>;
+  return sameJsonObject(contentA, contentB, "text");
+}
 
 /// Newest records a tail keeps: the last ``KEPT_EVENTS`` messages, each run of streamed chunks
 /// counted once. A run is never cut: the tail starts where one starts. Records stay unchanged;
@@ -544,15 +641,16 @@ const STREAMED_KINDS = new Set(["agent_message_chunk", "agent_thought_chunk"]);
 export function keptEvents(events: EventRecord[]): EventRecord[] {
   let count = 0;
   let start = events.length;
-  let newerKey: string | undefined;
+  let newerEvent: EventRecord | undefined;
   for (let at = events.length - 1; at >= 0; at -= 1) {
-    const key = streamedRun(events[at]!);
-    if (key === undefined || key !== newerKey) {
+    const event = events[at]!;
+    const streamed = isStreamedTextChunk(event);
+    if (!streamed || !newerEvent || !sameStreamedRun(event, newerEvent)) {
       if (count === KEPT_EVENTS) break;
       count += 1;
     }
     start = at;
-    newerKey = key;
+    newerEvent = streamed ? event : undefined;
   }
   return events.slice(start);
 }
@@ -566,35 +664,47 @@ type PackedRecord = EventRecord & { chunks?: PackedChunk[] };
 /// `newestSeq`), and `chunks` for `unpackStreamed`. Lossless.
 export function packStreamed(events: EventRecord[]): EventRecord[] {
   const out: EventRecord[] = [];
-  let run: EventRecord[] = [];
-  let runKey: string | undefined;
+  const run: EventRecord[] = [];
   const close = () => {
-    if (run.length === 1) out.push(run[0]!);
-    else if (run.length > 1) {
+    const len = run.length;
+    if (len === 0) return;
+    if (len === 1) {
+      out.push(run[0]!);
+    } else {
       const first = run[0]!;
-      const last = run.at(-1)!;
+      const last = run[len - 1]!;
       const update = first.msg.params.update;
-      const texts = run.map((event) => event.msg.params.update.content.text as string);
+      let joined = "";
+      const chunks: PackedChunk[] = [];
+      for (let i = 0; i < len; i += 1) {
+        const event = run[i]!;
+        const chunkText = event.msg.params.update.content.text as string;
+        joined += chunkText;
+        chunks.push([event.seq, event.at, chunkText.length]);
+      }
       const packed: PackedRecord = {
         ...first,
         seq: last.seq,
         at: last.at,
         msg: {
           ...first.msg,
-          params: { ...first.msg.params, update: { ...update, content: { ...update.content, text: texts.join("") } } },
+          params: { ...first.msg.params, update: { ...update, content: { ...update.content, text: joined } } },
         },
-        chunks: run.map((event, index) => [event.seq, event.at, texts[index]!.length]),
+        chunks,
       };
       out.push(packed);
     }
-    run = [];
+    run.length = 0;
   };
-  for (const event of events) {
-    const key = streamedRun(event);
-    if (key === undefined || key !== runKey) close();
-    runKey = key;
-    if (key === undefined) out.push(event);
-    else run.push(event);
+  for (let i = 0; i < events.length; i += 1) {
+    const event = events[i]!;
+    if (!isStreamedTextChunk(event)) {
+      if (run.length > 0) close();
+      out.push(event);
+      continue;
+    }
+    if (run.length > 0 && !sameStreamedRun(event, run[0]!)) close();
+    run.push(event);
   }
   close();
   return out;
@@ -604,29 +714,36 @@ export function packStreamed(events: EventRecord[]): EventRecord[] {
 /// chat opens without that message until attach reads it, as with a missed live chunk.
 export function unpackStreamed(events: EventRecord[]): EventRecord[] {
   const out: EventRecord[] = [];
-  for (const event of events as PackedRecord[]) {
+  for (let i = 0; i < events.length; i += 1) {
+    const event = events[i] as PackedRecord;
     const { chunks, ...record } = event;
     if (chunks === undefined) {
       out.push(event);
       continue;
     }
     const text = record.msg?.params?.update?.content?.text;
-    const valid =
-      Array.isArray(chunks) &&
-      typeof text === "string" &&
-      chunks.every(
-        (chunk) =>
-          Array.isArray(chunk) &&
-          typeof chunk[0] === "number" &&
-          typeof chunk[1] === "number" &&
-          typeof chunk[2] === "number" &&
-          chunk[2] >= 0,
-      ) &&
-      chunks.reduce((sum, chunk) => sum + chunk[2], 0) === text.length;
-    if (!valid) continue;
+    if (!Array.isArray(chunks) || typeof text !== "string") continue;
+    let valid = true;
+    let totalLength = 0;
+    for (let c = 0; c < chunks.length; c += 1) {
+      const chunk = chunks[c];
+      if (
+        !Array.isArray(chunk) ||
+        typeof chunk[0] !== "number" ||
+        typeof chunk[1] !== "number" ||
+        typeof chunk[2] !== "number" ||
+        chunk[2] < 0
+      ) {
+        valid = false;
+        break;
+      }
+      totalLength += chunk[2];
+    }
+    if (!valid || totalLength !== text.length) continue;
     let from = 0;
-    for (const [seq, at, length] of chunks) {
-      const update = record.msg.params.update;
+    const update = record.msg.params.update;
+    for (let c = 0; c < chunks.length; c += 1) {
+      const [seq, at, length] = chunks[c]!;
       out.push({
         ...record,
         seq,
@@ -643,20 +760,6 @@ export function unpackStreamed(events: EventRecord[]): EventRecord[] {
     }
   }
   return out;
-}
-
-/// What a streamed chunk shares with its message's other chunks (all but seq, time and text), or
-/// undefined if the record is not streamed text.
-function streamedRun(event: EventRecord): string | undefined {
-  if (!STREAMED_KINDS.has(event.kind)) return undefined;
-  const update = event.msg?.params?.update;
-  const content = update?.content;
-  if (content?.type !== "text" || typeof content.text !== "string") return undefined;
-  const { seq: _seq, at: _at, msg, ...rest } = event;
-  return JSON.stringify([
-    rest,
-    { ...msg, params: { ...msg.params, update: { ...update, content: { ...content, text: "" } } } },
-  ]);
 }
 
 /// The host's answer as a tail, or undefined if none or unrelated. Only the shape the page wrote

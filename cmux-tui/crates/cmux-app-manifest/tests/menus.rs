@@ -47,7 +47,7 @@ fn an_unknown_menu_is_refused() {
 
 #[test]
 fn the_schema_offers_exactly_the_menu_targets() {
-    let schema: Value = serde_json::from_str(cmux_app_manifest::SCHEMA).expect("schema");
+    let schema: Value = serde_json::from_str(&cmux_app_manifest::schema()).expect("schema");
     let targets: Vec<&str> = schema["$defs"]["menuItem"]["properties"]["target"]["enum"]
         .as_array()
         .expect("enum")

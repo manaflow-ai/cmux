@@ -200,6 +200,8 @@ LINT = ["--all-targets", "--message-format=json", *SHARED]
 PANIC = ["--message-format=json", *SHARED]
 # A dependent the change does not touch: its production code and examples, not its tests or benches (split_targets).
 DEPENDENT = ["--lib", "--bins", "--examples", "--message-format=json", *SHARED]
+# Changed members' test and bench targets, run after the unified production pass in split_targets.
+OWN_TESTS = ["--tests", "--benches", "--message-format=json", *SHARED]
 
 
 _FORK_CLASSES = {}
@@ -734,11 +736,12 @@ class ClippyChangedTests(unittest.TestCase):
         result = self.run_check("--base", self.base, env_extra={"CMUX_CLIPPY_BASE_VERDICT": str(verdict),
                                                                  "CARGO_TARGET_DIR": str(target)})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        # pkg-a (changed) keeps every target; pkg-c only depends on it: its lib, bins and examples.
-        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "cmux-workspace-hack",
-                                         *LINT],
-                                        ["clippy", "--locked", "--keep-going", "-p", "pkg-c", "-p", "cmux-workspace-hack",
-                                         *DEPENDENT]])
+        # Part 0 checks all selected members' production code (+ examples) in one unified resolve; Part 1 checks
+        # only the changed member's tests and benches (pkg-c's tests stay skipped).
+        self.assertEqual(self.calls(), [
+            ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p", "cmux-workspace-hack",
+             *DEPENDENT],
+            ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "cmux-workspace-hack", *OWN_TESTS]])
         # The panic ratchet after it lints the same resolve (#69780's handoff), not `--workspace`.
         self.assertEqual((target / ".cmux-clippy-workspace-scope").read_text(), "hack\n")
 
@@ -757,29 +760,32 @@ class ClippyChangedTests(unittest.TestCase):
     @_fork_case("ClippyChangedTests")
     def test_seeded_dependents_the_change_does_not_touch_skip_their_tests(self) -> None:
         # Job 142203384937 changed acpmux and checked its 10 dependents' tests and benches too (cmux-tui's 12 test
-        # targets: 5.2 of 15.5 min). A changed member keeps --all-targets; an untouched dependent gets lib, bins and
-        # examples, each run with the hack so both keep the seed's resolve.
+        # targets: 5.2 of 15.5 min). Part 0 checks all selected members' lib/bins/examples in one unified resolve
+        # (matching the panic ratchet's exact resolve), and Part 1 checks only the changed members' tests/benches.
         target = self.seed_hack()
         self.change("cmux-tui/crates/a/src/lib.rs")
         self.change("cmux-tui/crates/d/src/lib.rs")
         result = self.run_check("--base", self.base, env_extra={"CARGO_TARGET_DIR": str(target)})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.calls(), [
-            ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-d", "-p", "cmux-workspace-hack", *LINT],
-            ["clippy", "--locked", "--keep-going", "-p", "pkg-c", "-p", "cmux-workspace-hack", *DEPENDENT]])
+            ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p", "pkg-d",
+             "-p", "cmux-workspace-hack", *DEPENDENT],
+            ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-d", "-p", "cmux-workspace-hack",
+             *OWN_TESTS]])
 
     @_fork_case("ClippyChangedTests")
     def test_a_changed_member_that_fails_to_compile_stops_before_its_dependents(self) -> None:
-        # Cargo caches no failed unit: the dependents' run would compile pkg-a again only to fail on it.
+        # Cargo caches no failed unit: when production compilation fails, skip Part 1 (--tests --benches).
         target = self.seed_hack()
         self.change("cmux-tui/crates/a/src/lib.rs")
         result = self.run_check("--base", self.base, env_extra={"CARGO_TARGET_DIR": str(target),
                                                                  "FAIL_PACKAGE": "pkg-a"})
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p",
-                                         "cmux-workspace-hack", *LINT]])
-        self.assertIn("their dependents' check is not run", result.stdout)
-        self.assertIn("-p pkg-c -p pkg-d -p cmux-workspace-hack --lib --bins --examples", result.stdout)
+        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c",
+                                         "-p", "pkg-d", "-p", "cmux-workspace-hack", *DEPENDENT]])
+        self.assertIn("production targets fail to compile; test/bench check is not run", result.stdout)
+        self.assertIn("-p pkg-a -p cmux-workspace-hack --tests --benches", result.stdout)
+        self.assertFalse((target / MODULE.RATCHET_HANDOFF_META).exists())
 
     @_fork_case("ClippyChangedTests")
     def test_a_dependent_that_fails_to_compile_fails_the_step(self) -> None:
@@ -788,7 +794,8 @@ class ClippyChangedTests(unittest.TestCase):
         result = self.run_check("--base", self.base, env_extra={"CARGO_TARGET_DIR": str(target),
                                                                  "FAIL_PACKAGE": "pkg-c"})
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertEqual(len(self.calls()), 2, self.calls())
+        self.assertEqual(len(self.calls()), 1, self.calls())
+        self.assertFalse((target / MODULE.RATCHET_HANDOFF_META).exists())
 
     @_fork_case("ClippyChangedTests")
     def test_an_unseeded_run_keeps_one_command_with_every_target(self) -> None:
@@ -803,14 +810,17 @@ class ClippyChangedTests(unittest.TestCase):
     def test_split_targets(self) -> None:
         hack, lint = "cmux-workspace-hack", ["--all-targets", "--", "-W", "x"]
         dep = ["--lib", "--bins", "--examples", "--", "-W", "x"]
+        own_tests = ["--tests", "--benches", "--", "-W", "x"]
         cargo = ["cargo", "clippy"]
         command = [*cargo, "-p", "a", "-p", "c", "-p", hack, *lint]
         self.assertEqual(MODULE.split_targets(command, {"a"}),
-                         [[*cargo, "-p", "a", "-p", hack, *lint], [*cargo, "-p", "c", "-p", hack, *dep]])
+                         [[*cargo, "-p", "a", "-p", "c", "-p", hack, *dep],
+                          [*cargo, "-p", "a", "-p", hack, *own_tests]])
         # The hack itself changed: it is a changed member, named once.
         self.assertEqual(MODULE.split_targets([*cargo, "-p", "c", "-p", hack, *lint], {hack}),
-                         [[*cargo, "-p", hack, *lint], [*cargo, "-p", "c", "-p", hack, *dep]])
-        # Every changed member left out (ci-oops dropped it): only the dependents' run.
+                         [[*cargo, "-p", "c", "-p", hack, *dep],
+                          [*cargo, "-p", hack, *own_tests]])
+        # Every changed member left out (ci-oops dropped it): only the production run.
         self.assertEqual(MODULE.split_targets([*cargo, "-p", "c", "-p", hack, *lint], {"a"}),
                          [[*cargo, "-p", "c", "-p", hack, *dep]])
         for whole in ([*cargo, "-p", "a", "-p", hack, *lint], [*cargo, "-p", "a", "-p", "c", *lint],
@@ -1588,33 +1598,124 @@ class ClippyChangedTests(unittest.TestCase):
 
     @_fork_case("ClippyChangedTests")
     def test_a_hack_seeded_clippy_step_hands_the_ratchet_the_selection_plus_the_hack(self) -> None:
-        # With the workspace-hack the clippy step lints `-p SELECTION -p HACK` over the seed; the ratchet after it
-        # lints that same resolve, never `--workspace` (it would check every member, what #69312 removes).
-        self.write("cmux-tui/crates/hack/Cargo.toml", '[package]\nname = "cmux-workspace-hack"\n')
-        self.write("cmux-tui/crates/hack/src/lib.rs", "\n")
-        self.git("add", "-A")
-        self.git("commit", "-qm", "hack")
-        self.base = self.git("rev-parse", "HEAD").strip()
-        self.members["crates/hack"] = "cmux-workspace-hack"
-        target = self.tmp / "target"
-        target.mkdir()
+        # With the workspace-hack the clippy step's Part 0 lints `-p SELECTION -p HACK --lib --bins --examples`
+        # (matching the ratchet's exact resolve), and Part 1 lints changed members' `--tests --benches`. The ratchet
+        # after it reuses Part 0's exact production JSONL with 0 cargo invocations, keeping only ratchet_reach().
+        target = self.seed_hack()
+        self.change("cmux-tui/crates/a/src/lib.rs")
+        artifacts = "\n".join(json.dumps({"reason": "compiler-artifact", "target": {"kind": ["lib"]},
+                                         "package_id": f"path+file:///w/cmux-tui/crates/{d}#{name}@0.1.0"})
+                              for d, name in (("a", "pkg-a"), ("c", "pkg-c"), ("d", "pkg-d"),
+                                              ("hack", "cmux-workspace-hack")))
+        env = {"CARGO_TARGET_DIR": str(target), "ARTIFACTS": artifacts}
+        r1 = self.run_check("--base", self.base, env_extra=env)
+        self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+        self.assertTrue((target / MODULE.RATCHET_HANDOFF_META).is_file())
+        out = self.tmp / "out" / "panic-clippy.jsonl"
+        r2 = self.run_check("--base", self.base, "--panic-ratchet", str(out), env_extra=env)
+        self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+        self.assertIn("reusing production clippy JSON from the clippy step (0s cargo)", r2.stdout)
+        calls = self.calls()
+        self.assertEqual(len(calls), 2, calls)
+        self.assertEqual(calls[0], ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p", "pkg-d",
+                                    "-p", "cmux-workspace-hack", *DEPENDENT])
+        self.assertEqual(calls[1], ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "cmux-workspace-hack",
+                                    *OWN_TESTS])
+        # keep_packages dropped cmux-workspace-hack, keeping the exact ratchet_reach packages.
+        self.assertEqual(self.ratchet_packages(out), ["pkg-a", "pkg-c", "pkg-d"])
+        self.assertIn('"build-finished"', out.read_text())
+        self.assertEqual(self.ratchet_calls(), [self.judged(out)])
+        self.assertFalse((target / ".cmux-clippy-workspace-scope").exists())
+        self.assertFalse((target / MODULE.RATCHET_HANDOFF_META).exists())
+
+    @_fork_case("ClippyChangedTests")
+    def test_fused_ratchet_handoff_preserves_hidden_ratchet_diagnostics_and_compare_base(self) -> None:
+        # Pass 1 suppresses ratchet warnings from its own stderr/annotations, but MUST preserve them verbatim in the
+        # handoff JSONL so --panic-ratchet (including --compare-base base-lint fallback) sees identical diagnostics.
+        target = self.seed_hack()
+        self.change("cmux-tui/crates/a/src/lib.rs")
+        env = {"CARGO_TARGET_DIR": str(target), "CLIPPY_JSON": "ratchet"}
+        r1 = self.run_check("--base", self.base, env_extra=env)
+        self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+        self.assertNotIn("unwrap_used", "\n".join(line for line in r1.stdout.splitlines() if line.startswith("::")))
+        self.assertNotIn("unwrap()", r1.stderr)
+        out = self.tmp / "out" / "panic-clippy.jsonl"
+        r2 = self.run_check("--base", self.base, "--panic-ratchet", str(out), "--compare-base", env_extra=env)
+        self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+        self.assertIn("reusing production clippy JSON from the clippy step (0s cargo)", r2.stdout)
+        self.assertIn("clippy::unwrap_used", out.read_text())
+        self.assertEqual(len(self.calls()), 2, self.calls())
+
+        # When --compare-base finds HEAD over baseline in a touched file, Pass 2 reuses HEAD JSONL (0 cargo) and
+        # still runs cargo at the base commit cleanly.
+        self.log.unlink()
         (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
+        env2 = {"CARGO_TARGET_DIR": str(target), "ARTIFACTS": PKG_A_ARTIFACTS}
+        self.assertEqual(self.run_check("--base", self.base, env_extra=env2).returncode, 0)
+        out2 = self.tmp / "out" / "panic-compare.jsonl"
+        r3 = self.run_check("--base", self.base, "--panic-ratchet", str(out2), "--compare-base",
+                            env_extra={**env2, "RATCHET_RC": "1",
+                                       "RATCHET_UNTOUCHED_OUT": "  pkg-a: clippy::unwrap_used 2 > baseline 1\n"})
+        self.assertEqual(r3.returncode, 1, r3.stdout + r3.stderr)
+        self.assertIn("reusing production clippy JSON from the clippy step (0s cargo)", r3.stdout)
+        # 2 calls from Pass 1 + 1 base-commit call (0 HEAD calls in Pass 2).
+        self.assertEqual(len(self.calls()), 3, self.calls())
+        self.assertIn("--no-default-features", self.calls()[2])
+
+    @_fork_case("ClippyChangedTests")
+    def test_fused_ratchet_handoff_fails_closed_on_mismatches_and_disable_flag(self) -> None:
+        # Any mismatch (dirty tree, moved HEAD, altered flags/packages, or CMUX_CLIPPY_FUSE_RATCHET=0) must fail
+        # closed to running cargo clippy in --panic-ratchet.
+        target = self.seed_hack()
         self.change("cmux-tui/crates/a/src/lib.rs")
         env = {"CARGO_TARGET_DIR": str(target)}
-        self.run_check("--base", self.base, env_extra=env)
-        out = self.tmp / "out" / "panic-clippy.jsonl"
-        self.run_check("--base", self.base, "--panic-ratchet", str(out), env_extra=env)
-        calls = self.calls()
-        self.assertEqual(len(calls), 3, calls)
-        self.assertEqual(calls[0], ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "cmux-workspace-hack",
-                                    *LINT])
-        self.assertEqual(calls[1], ["clippy", "--locked", "--keep-going", "-p", "pkg-c", "-p", "pkg-d",
-                                    "-p", "cmux-workspace-hack", *DEPENDENT])
-        # The ratchet's targets are the dependents' own: every unit it builds is Fresh after the two runs.
-        self.assertNotIn("--workspace", calls[2])
-        self.assertEqual(calls[2][calls[2].index("-p"):calls[2].index("--lib")],
-                         ["-p", "pkg-a", "-p", "pkg-c", "-p", "pkg-d", "-p", "cmux-workspace-hack"])
-        self.assertFalse((target / ".cmux-clippy-workspace-scope").exists())
+
+        # 1) Dirty cmux-tui working tree between Pass 1 and Pass 2.
+        self.assertEqual(self.run_check("--base", self.base, env_extra=env).returncode, 0)
+        self.write("cmux-tui/crates/a/src/lib.rs", "pub fn dirty_uncommitted() {}\n")
+        out = self.tmp / "out" / "dirty.jsonl"
+        r = self.run_check("--base", self.base, "--panic-ratchet", str(out), env_extra=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("reusing production clippy JSON", r.stdout)
+        self.assertEqual(len(self.calls()), 3, self.calls())
+        self.git("checkout", "--", "cmux-tui")
+
+        # 2) HEAD moved between Pass 1 and Pass 2.
+        self.log.unlink()
+        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
+        self.assertEqual(self.run_check("--base", self.base, env_extra=env).returncode, 0)
+        self.change("cmux-tui/crates/a/src/lib.rs", "pub fn moved_head() {}\n")
+        out2 = self.tmp / "out" / "head-moved.jsonl"
+        r2 = self.run_check("--base", self.base, "--panic-ratchet", str(out2), env_extra=env)
+        self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+        self.assertNotIn("reusing production clippy JSON", r2.stdout)
+        self.assertEqual(len(self.calls()), 3, self.calls())
+
+        # 3) Tampered meta flags mismatch.
+        self.log.unlink()
+        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
+        self.assertEqual(self.run_check("--base", self.base, env_extra=env).returncode, 0)
+        meta_path = target / MODULE.RATCHET_HANDOFF_META
+        meta = json.loads(meta_path.read_text())
+        meta["flags"] = ["-W", "clippy::different"]
+        meta_path.write_text(json.dumps(meta))
+        out3 = self.tmp / "out" / "flags-mismatch.jsonl"
+        r3 = self.run_check("--base", self.base, "--panic-ratchet", str(out3), env_extra=env)
+        self.assertEqual(r3.returncode, 0, r3.stdout + r3.stderr)
+        self.assertNotIn("reusing production clippy JSON", r3.stdout)
+        self.assertEqual(len(self.calls()), 3, self.calls())
+
+        # 4) CMUX_CLIPPY_FUSE_RATCHET=0 disables both writing and reusing handoff.
+        self.log.unlink()
+        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
+        off = {**env, "CMUX_CLIPPY_FUSE_RATCHET": "0"}
+        self.assertEqual(self.run_check("--base", self.base, env_extra=off).returncode, 0)
+        self.assertFalse((target / MODULE.RATCHET_HANDOFF_META).exists())
+        out4 = self.tmp / "out" / "disabled.jsonl"
+        r4 = self.run_check("--base", self.base, "--panic-ratchet", str(out4), env_extra=off)
+        self.assertEqual(r4.returncode, 0, r4.stdout + r4.stderr)
+        self.assertNotIn("reusing production clippy JSON", r4.stdout)
+        self.assertEqual(len(self.calls()), 3, self.calls())
 
     @_fork_case("ClippyChangedTests")
     def test_a_stale_lockfile_is_named_instead_of_a_lint(self) -> None:
@@ -1841,6 +1942,135 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertEqual(self.ratchet_calls(), [self.judged(out)])
 
 
+    @_fork_case("ClippyChangedTests")
+    def test_split_targets_unifies_part1_workspace_features_from_dependents(self) -> None:
+        fake_repo = self.tmp / "feat-meta-repo"
+        fake_repo.mkdir()
+        by_dir = {
+            (fake_repo / "cmux-tui/crates/a").resolve(): "pkg-a",
+            (fake_repo / "cmux-tui/crates/c").resolve(): "pkg-c",
+            (fake_repo / "cmux-tui/crates/dep").resolve(): "pkg-dep",
+            (fake_repo / "cmux-tui/crates/unused").resolve(): "pkg-unused",
+            (fake_repo / "cmux-tui/crates/hack").resolve(): MODULE.HACK,
+        }
+        by_name = {
+            "pkg-a": {
+                "name": "pkg-a",
+                "features": {"default": [], "hub-carrier": ["dep:pkg-dep"], "test-support": [], "unwanted": ["dep:pkg-unused"]},
+                "targets": [{"kind": ["lib"]}],
+                "dependencies": [
+                    {"name": "pkg-dep", "path": str(fake_repo / "cmux-tui/crates/dep"), "features": [], "uses_default_features": True, "optional": True, "kind": None},
+                    {"name": "pkg-unused", "path": str(fake_repo / "cmux-tui/crates/unused"), "features": [], "uses_default_features": True, "optional": True, "kind": None},
+                ],
+            },
+            "pkg-c": {
+                "name": "pkg-c",
+                "features": {"default": []},
+                "targets": [{"kind": ["lib"]}],
+                "dependencies": [
+                    {"name": "pkg-a", "path": str(fake_repo / "cmux-tui/crates/a"), "features": ["hub-carrier", "test-support"], "uses_default_features": True, "optional": False, "kind": None},
+                    {"name": "pkg-dep", "path": str(fake_repo / "cmux-tui/crates/dep"), "features": ["extra"], "uses_default_features": True, "optional": False, "kind": None},
+                ],
+            },
+            "pkg-dep": {"name": "pkg-dep", "features": {"default": [], "extra": []}, "targets": [{"kind": ["lib"]}], "dependencies": []},
+            "pkg-unused": {"name": "pkg-unused", "features": {"default": [], "x": []}, "targets": [{"kind": ["lib"]}], "dependencies": []},
+            MODULE.HACK: {"name": MODULE.HACK, "features": {}, "targets": [{"kind": ["lib"]}], "dependencies": []},
+        }
+        MODULE._WORKSPACE_FEATURE_META[fake_repo.resolve()] = (by_name, by_dir)
+        try:
+            cmd = ["cargo", "clippy", "-p", "pkg-a", "-p", "pkg-c", "-p", MODULE.HACK, "--all-targets", "--", "-W", "x"]
+            parts = MODULE.split_targets(cmd, {"pkg-a"}, repo=fake_repo)
+            self.assertEqual(len(parts), 2)
+            self.assertEqual(parts[0], ["cargo", "clippy", "-p", "pkg-a", "-p", "pkg-c", "-p", MODULE.HACK,
+                                        "--lib", "--bins", "--examples", "--", "-W", "x"])
+            self.assertEqual(parts[1], ["cargo", "clippy", "-p", "pkg-a", "-p", MODULE.HACK,
+                                        "--features", "pkg-a/hub-carrier,pkg-a/test-support,pkg-dep/default,pkg-dep/extra",
+                                        "--tests", "--benches", "--", "-W", "x"])
+            old = os.environ.get("CMUX_CLIPPY_UNIFY_SPLIT_FEATURES")
+            os.environ["CMUX_CLIPPY_UNIFY_SPLIT_FEATURES"] = "0"
+            try:
+                parts_off = MODULE.split_targets(cmd, {"pkg-a"}, repo=fake_repo)
+                self.assertEqual(parts_off[1], ["cargo", "clippy", "-p", "pkg-a", "-p", MODULE.HACK,
+                                                "--tests", "--benches", "--", "-W", "x"])
+            finally:
+                if old is None:
+                    os.environ.pop("CMUX_CLIPPY_UNIFY_SPLIT_FEATURES", None)
+                else:
+                    os.environ["CMUX_CLIPPY_UNIFY_SPLIT_FEATURES"] = old
+        finally:
+            MODULE._WORKSPACE_FEATURE_META.pop(fake_repo.resolve(), None)
+
+    @_fork_case("ClippyChangedTests")
+    def test_leaf_crate_fuses_ratchet_handoff_when_seeded_with_hack(self) -> None:
+        self.write("cmux-tui/crates/hack/Cargo.toml", '[package]\nname = "cmux-workspace-hack"\n')
+        self.write("cmux-tui/crates/hack/src/lib.rs", "\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "hack")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.members["crates/hack"] = MODULE.HACK
+        self.change("cmux-tui/crates/d/src/lib.rs", "pub fn leaf_edit() {}\n")
+
+        target = self.tmp / "leaf-target"
+        target.mkdir()
+        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
+        env = {"CARGO_TARGET_DIR": str(target)}
+
+        p1 = self.run_check("--base", self.base, env_extra=env)
+        self.assertEqual(p1.returncode, 0, p1.stdout + p1.stderr)
+        self.assertEqual(len(self.calls()), 2, self.calls())
+        self.assertIn("--lib", self.calls()[0])
+        self.assertIn("--tests", self.calls()[1])
+        out = self.tmp / "out" / "leaf.jsonl"
+        p2 = self.run_check("--base", self.base, "--panic-ratchet", str(out), env_extra=env)
+        self.assertEqual(p2.returncode, 0, p2.stdout + p2.stderr)
+        self.assertIn("reusing production clippy JSON from the clippy step (0s cargo)", p2.stdout)
+        self.assertEqual(len(self.calls()), 2, self.calls())
+
+        self.log.unlink()
+        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
+        cr = self.run_check("--base", self.base, "--lints-on-changed-lines", env_extra=env)
+        self.assertEqual(cr.returncode, 0, cr.stdout + cr.stderr)
+        self.assertEqual(len(self.calls()), 1, self.calls())
+        self.assertIn("--all-targets", self.calls()[0])
+
+    @_fork_case("ClippyChangedTests")
+    def test_baseline_crate_row_change_narrows_ratchet_and_reuses_pass1_handoff(self) -> None:
+        base_doc = json.dumps({"_doc": "t", "lints": ["unwrap_used"], "deny_lints": ["unwrap_used"],
+                               "crates": {"pkg-a": {"unwrap_used": 2}, "pkg-b": {"unwrap_used": 1}}}) + "\n"
+        self.write("cmux-tui/crates/hack/Cargo.toml", '[package]\nname = "cmux-workspace-hack"\n')
+        self.write("cmux-tui/crates/hack/src/lib.rs", "\n")
+        self.write(MODULE.BASELINE_PATH, base_doc)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "baseline-and-hack")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.members["crates/hack"] = MODULE.HACK
+
+        updated_a = json.dumps({"_doc": "t", "lints": ["unwrap_used"], "deny_lints": ["unwrap_used"],
+                                "crates": {"pkg-a": {"unwrap_used": 1}, "pkg-b": {"unwrap_used": 1}}}) + "\n"
+        self.write("cmux-tui/crates/a/src/lib.rs", "pub fn edited_with_baseline() {}\n")
+        self.write(MODULE.BASELINE_PATH, updated_a)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "edit-a-and-baseline")
+        target = self.tmp / "baseline-target"
+        target.mkdir()
+        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
+        env = {"CARGO_TARGET_DIR": str(target)}
+        p1 = self.run_check("--base", self.base, env_extra=env)
+        self.assertEqual(p1.returncode, 0, p1.stdout + p1.stderr)
+        out = self.tmp / "out" / "narrow-baseline.jsonl"
+        p2 = self.run_check("--base", self.base, "--panic-ratchet", str(out), env_extra=env)
+        self.assertEqual(p2.returncode, 0, p2.stdout + p2.stderr)
+        self.assertIn("reusing production clippy JSON from the clippy step (0s cargo)", p2.stdout)
+        self.assertEqual(len(self.calls()), 2, self.calls())
+
+        self.assertIsNone(MODULE.baseline_change(
+            base_doc,
+            json.dumps({"_doc": "t", "lints": ["unwrap_used", "panic"], "deny_lints": ["unwrap_used"],
+                        "crates": {"pkg-a": {"unwrap_used": 2}, "pkg-b": {"unwrap_used": 1}}}),
+            {"pkg-a", "pkg-b"},
+        ))
+        self.assertEqual(MODULE.baseline_change(base_doc, updated_a, {"pkg-a", "pkg-b"}), {"pkg-a"})
+
 def clippy_jsonl(hits: int, finished: bool = True, lint: str = "indexing_slicing",
                  file_name: str = "crates/acpmux/src/lib.rs", extra: tuple[str, ...] = ()) -> str:
     """A ratchet clippy run of the `acpmux` crate with `hits` hits of `lint` in `file_name` (each on
@@ -2008,6 +2238,350 @@ class SeedSelectionTest(unittest.TestCase):
         self.assertEqual(seen, [["cargo", "clippy", "--locked", "--keep-going", "-p", "app", "-p", "core",
                                  "-p", MODULE.HACK, "--all-targets"]])
 
+
+
+class Part0FeatureUnificationTests(unittest.TestCase):
+    def test_part0_unifies_dev_dep_features_without_example_target_and_matches_handoff(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td).resolve()
+            tui_dir = repo / "cmux-tui" / "crates" / "tui"
+            core_dir = repo / "cmux-tui" / "crates" / "core"
+            egress_dir = repo / "cmux-tui" / "crates" / "egress"
+            mock_dir = repo / "cmux-tui" / "crates" / "mock"
+            hack_dir = repo / "cmux-tui" / "crates" / MODULE.HACK
+            for d in (tui_dir, core_dir, egress_dir, mock_dir, hack_dir):
+                d.mkdir(parents=True)
+            by_name = {
+                "tui": {
+                    "name": "tui",
+                    "targets": [{"kind": ["bin"]}],
+                    "features": {"default": ["egress"]},
+                    "dependencies": [
+                        {"name": "core", "path": str(core_dir), "kind": None, "features": [], "uses_default_features": True, "optional": False, "target": None},
+                        {"name": "core", "path": str(core_dir), "kind": "dev", "features": ["bundled-identify"], "uses_default_features": True, "optional": False, "target": None},
+                        {"name": "egress", "path": str(egress_dir), "kind": None, "features": [], "uses_default_features": True, "optional": False, "target": None},
+                        {"name": "egress", "path": str(egress_dir), "kind": "dev", "features": ["capture"], "uses_default_features": True, "optional": False, "target": None},
+                        {"name": "mock", "path": str(mock_dir), "kind": None, "features": [], "uses_default_features": True, "optional": False, "target": "cfg(unix)"},
+                        {"name": "mock", "path": str(mock_dir), "kind": "dev", "features": ["mock-net"], "uses_default_features": True, "optional": False, "target": "cfg(unix)"},
+                    ],
+                },
+                "core": {"name": "core", "targets": [{"kind": ["lib"]}], "features": {"bundled-identify": []}, "dependencies": []},
+                "egress": {"name": "egress", "targets": [{"kind": ["lib"]}], "features": {"capture": []}, "dependencies": []},
+                "mock": {"name": "mock", "targets": [{"kind": ["lib"]}], "features": {"mock-net": []}, "dependencies": []},
+                MODULE.HACK: {"name": MODULE.HACK, "targets": [{"kind": ["lib"]}], "features": {}, "dependencies": []},
+            }
+            by_dir = {
+                tui_dir.resolve(): "tui",
+                core_dir.resolve(): "core",
+                egress_dir.resolve(): "egress",
+                mock_dir.resolve(): "mock",
+                hack_dir.resolve(): MODULE.HACK,
+            }
+            MODULE._WORKSPACE_FEATURE_META[repo] = (by_name, by_dir)
+            try:
+                cmd = [
+                    "cargo", "clippy", "--locked", "--keep-going",
+                    "-p", "tui", "-p", MODULE.HACK,
+                    "--all-targets", "--message-format=json", "--", "-W", "clippy::unwrap_used", *MODULE.CAP_LINTS,
+                ]
+                parts = MODULE.split_targets(cmd, {"tui"}, repo=repo, fuse_ratchet=True)
+                self.assertEqual(len(parts), 2)
+                prod, own_tests = parts
+                self.assertIn("--features", prod)
+                feats = prod[prod.index("--features") + 1].split(",")
+                self.assertIn("core/bundled-identify", feats)
+                # Duplicate normal+dev dep must not leak dev feature into Part 0 baseline
+                self.assertIn("egress/capture", feats)
+                if os.name == "posix":
+                    self.assertIn("mock/mock-net", feats)
+                # prod_handoff_spec strips --features so panic_ratchet handoff still matches -p packages
+                spec = MODULE.prod_handoff_spec(prod, ["-W", "clippy::unwrap_used"])
+                self.assertEqual(spec, (["-p", "tui", "-p", MODULE.HACK], ["--lib", "--bins", "--examples"]))
+                self.assertNotIn("--features", own_tests)
+            finally:
+                MODULE._WORKSPACE_FEATURE_META.pop(repo, None)
+
+    def test_target_matches_host(self) -> None:
+        self.assertTrue(MODULE._target_matches_host(None))
+        self.assertEqual(MODULE._target_matches_host("cfg(unix)"), os.name == "posix")
+        self.assertEqual(MODULE._target_matches_host("cfg(windows)"), os.name == "nt")
+        self.assertFalse(MODULE._target_matches_host("cfg(all(unix, target_arch = \"wasm32\"))"))
+class ChangedLinesVerdictReportTest(unittest.TestCase):
+    """--report-changed-lines-verdict / CMUX_CLIPPY_REPORT_CHANGED_LINES_VERDICT=1 emits a single
+    machine-readable verdict line without altering clippy-changed exit status or annotations."""
+
+    def _run_report(self, lints: list[dict], *, touched: dict[str, set[int]], orphans: dict[str, set[str]] | None = None) -> str:
+        import contextlib, io
+        from unittest import mock
+
+        out = io.StringIO()
+        with mock.patch.object(MODULE, "changed_lines", return_value=touched), \
+                mock.patch.object(MODULE, "orphan_names", return_value=orphans or {}), \
+                contextlib.redirect_stdout(out):
+            MODULE.report_changed_lines_verdict(Path("/repo"), "a" * 40, lints)
+        return out.getvalue()
+
+    def test_pass_when_all_lints_are_on_untouched_lines(self) -> None:
+        lints = [{"file": "crates/a/src/lib.rs", "line": 10, "column": 1, "code": "clippy::needless_return", "message": "unneeded return"}]
+        out = self._run_report(lints, touched={"crates/a/src/lib.rs": {20, 21}})
+        self.assertEqual(out.strip(), "cmux-tui-clippy-changed: changed-lines-verdict: pass (0 own lint(s), 1 elsewhere)")
+        self.assertNotIn("::error", out)
+
+    def test_fail_when_lint_is_on_added_line_without_error_annotations(self) -> None:
+        lints = [
+            {"file": "crates/a/src/lib.rs", "line": 20, "column": 1, "code": "clippy::needless_return", "message": "unneeded return"},
+            {"file": "crates/a/src/lib.rs", "line": 10, "column": 1, "code": "clippy::needless_return", "message": "other"},
+        ]
+        out = self._run_report(lints, touched={"crates/a/src/lib.rs": {20}})
+        self.assertEqual(out.strip(), "cmux-tui-clippy-changed: changed-lines-verdict: fail (1 own lint(s))")
+        self.assertNotIn("::error", out)
+
+    def test_fail_when_lint_is_orphaned_by_deleted_use(self) -> None:
+        lints = [{"file": "crates/a/src/lib.rs", "line": 3, "column": 1, "code": "dead_code", "message": "function `helper` is never used"}]
+        out = self._run_report(lints, touched={}, orphans={"crates/a": {"helper"}})
+        self.assertEqual(out.strip(), "cmux-tui-clippy-changed: changed-lines-verdict: fail (1 own lint(s))")
+
+    def test_main_emits_verdict_via_env_without_failing_clippy_changed(self) -> None:
+        import contextlib, io
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            lib = repo / "cmux-tui" / "crates" / "a" / "src" / "lib.rs"
+            lib.parent.mkdir(parents=True)
+            (repo / "cmux-tui" / "crates" / "a" / "Cargo.toml").write_text("[package]\nname = \"a\"\nversion = \"0.1.0\"\n")
+            def git(*args: str) -> str:
+                return subprocess.run(
+                    ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                    check=True, capture_output=True, text=True,
+                ).stdout.strip()
+            git("init", "-q")
+            lib.write_text("pub fn keep() {}\n")
+            git("add", "-A")
+            git("commit", "-q", "-m", "base")
+            base_sha = git("rev-parse", "HEAD")
+            lib.write_text("pub fn keep() {}\nfn f() {}\n")
+            git("add", "-A")
+            git("commit", "-q", "-m", "head")
+
+            lint = {"file": "crates/a/src/lib.rs", "line": 2, "column": 1, "code": "dead_code", "message": "function `f` is never used"}
+            fake_run = MODULE.ClippyRun(0, [], None, [lint], 0, 0)
+            out = io.StringIO()
+            with mock.patch.object(MODULE.fmt_changed, "packages", return_value={"crates/a"}), \
+                    mock.patch.object(MODULE.fmt_changed, "touched", return_value={"crates/a"}), \
+                    mock.patch.object(MODULE.fmt_changed, "changed", return_value=["crates/a/src/lib.rs"]), \
+                    mock.patch.object(MODULE, "ratchet_flags", return_value=[]), \
+                    mock.patch.object(MODULE, "workspace_of", return_value=({"crates/a": "a"}, {"a": set()}, {}, {}, {}, {})), \
+                    mock.patch.object(MODULE, "run_split", return_value=fake_run), \
+                    mock.patch.dict(os.environ, {"CMUX_CLIPPY_REPORT_CHANGED_LINES_VERDICT": "1"}), \
+                    contextlib.redirect_stdout(out):
+                rc = MODULE.main(["--repo", str(repo), "--base", base_sha])
+            # clippy-changed still passes (exit 0) and emits no ::error annotations,
+            # while reporting changed-lines-verdict: fail so fast-compile-rust sees the own lint.
+            self.assertEqual(rc, 0, out.getvalue())
+            self.assertIn("cmux-tui-clippy-changed: changed-lines-verdict: fail (1 own lint(s))", out.getvalue())
+            self.assertNotIn("::error", out.getvalue())
+
+            # Untouched line lint -> pass verdict
+            lint_old = {"file": "crates/a/src/lib.rs", "line": 1, "column": 1, "code": "dead_code", "message": "function `keep` is never used"}
+            fake_pass = MODULE.ClippyRun(0, [], None, [lint_old], 0, 0)
+            out2 = io.StringIO()
+            with mock.patch.object(MODULE.fmt_changed, "packages", return_value={"crates/a"}), \
+                    mock.patch.object(MODULE.fmt_changed, "touched", return_value={"crates/a"}), \
+                    mock.patch.object(MODULE.fmt_changed, "changed", return_value=["crates/a/src/lib.rs"]), \
+                    mock.patch.object(MODULE, "ratchet_flags", return_value=[]), \
+                    mock.patch.object(MODULE, "workspace_of", return_value=({"crates/a": "a"}, {"a": set()}, {}, {}, {}, {})), \
+                    mock.patch.object(MODULE, "run_split", return_value=fake_pass), \
+                    mock.patch.dict(os.environ, {"CMUX_CLIPPY_REPORT_CHANGED_LINES_VERDICT": "1"}), \
+                    contextlib.redirect_stdout(out2):
+                rc2 = MODULE.main(["--repo", str(repo), "--base", base_sha])
+            self.assertEqual(rc2, 0, out2.getvalue())
+            self.assertIn("cmux-tui-clippy-changed: changed-lines-verdict: pass (0 own lint(s), 1 elsewhere)", out2.getvalue())
+
+    def test_silent_fail_closed_when_base_empty_or_diff_fails(self) -> None:
+        import contextlib, io
+        from unittest import mock
+
+        out1 = io.StringIO()
+        with contextlib.redirect_stdout(out1):
+            MODULE.report_changed_lines_verdict(Path("/repo"), "", [])
+        self.assertEqual(out1.getvalue(), "")
+
+        out2 = io.StringIO()
+        with mock.patch.object(MODULE, "changed_lines", side_effect=subprocess.CalledProcessError(1, "git")), \
+                contextlib.redirect_stdout(out2):
+            MODULE.report_changed_lines_verdict(Path("/repo"), "a" * 40, [])
+        self.assertEqual(out2.getvalue(), "")
+
+
+class LockReachAndShallowVerdictTests(unittest.TestCase):
+    """Regression tests for:
+    1) Untouched Cargo.lock / workspace-manifest reached members only run Pass 0 (--lib --bins --examples)
+       under the hack-seeded split, not Pass 1 (--tests --benches).
+    2) Shallow checkouts (e.g. overflow runners) deepen commit-only history (--filter=tree:0) before
+       discarding an ancestor R2 clippy base verdict."""
+
+    def test_lock_reached_members_skip_pass1_tests_and_benches(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            def write(rel: str, content: str) -> None:
+                path = repo / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content)
+
+            def git(*args: str) -> str:
+                return subprocess.run(
+                    ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                    check=True, capture_output=True, text=True,
+                ).stdout.strip()
+
+            manifest = (
+                "[workspace]\n"
+                "members = [\"crates/a\", \"crates/b\", \"crates/hack\"]\n"
+                "[workspace.dependencies]\n"
+                "serde = \"1\"\n"
+            )
+            write("cmux-tui/Cargo.toml", manifest)
+            write("cmux-tui/crates/a/Cargo.toml", "[package]\nname = \"pkg-a\"\nversion = \"0.1.0\"\n")
+            write("cmux-tui/crates/a/src/lib.rs", "pub fn a() {}\n")
+            write("cmux-tui/crates/b/Cargo.toml", "[package]\nname = \"pkg-b\"\nversion = \"0.1.0\"\n[dependencies]\nserde = { workspace = true }\n")
+            write("cmux-tui/crates/b/src/lib.rs", "pub fn b() {}\n")
+            write("cmux-tui/crates/hack/Cargo.toml", f"[package]\nname = \"{MODULE.HACK}\"\nversion = \"0.1.0\"\n")
+            write("cmux-tui/crates/hack/src/lib.rs", "")
+            write("cmux-tui/Cargo.lock", lock())
+
+            git("init", "-q")
+            git("add", "-A")
+            git("commit", "-q", "-m", "base")
+            base = git("rev-parse", "HEAD")
+
+            # Case 1: pkg-a source changes AND Cargo.lock bumps itoa (reaching pkg-b only via Cargo.lock).
+            write("cmux-tui/crates/a/src/lib.rs", "pub fn a() -> u8 { 1 }\n")
+            write("cmux-tui/Cargo.lock", lock(itoa="1.0.9"))
+            git("add", "-A")
+            git("commit", "-q", "-m", "pkg-a + lock")
+
+            ws = {"cmux-tui/crates/a": "pkg-a", "cmux-tui/crates/b": "pkg-b", "cmux-tui/crates/hack": MODULE.HACK}
+            uses = {"pkg-a": [], "pkg-b": [("serde", None)], MODULE.HACK: []}
+            calls: list[list[str]] = []
+            target_dir = repo / "target"
+            target_dir.mkdir(parents=True, exist_ok=True)
+            (target_dir / MODULE.SEED_MARKER).write_text("seed\n")
+
+            def fake_run_clippy(cmd: list[str], cwd: Path, text_buf=None, hidden=frozenset(), soft=True, capture_handoff=None):
+                calls.append(list(cmd))
+                return MODULE.ClippyRun(0, [], None, [], 0, 0)
+
+            from unittest import mock
+            with mock.patch.dict(os.environ, {"CARGO_TARGET_DIR": str(target_dir)}), \
+                    mock.patch.object(MODULE, "workspace_of", return_value=(ws, {n: set() for n in ws.values()}, uses, {}, {}, {})), \
+                    mock.patch.object(MODULE, "ratchet_flags", return_value=[]), \
+                    mock.patch.object(MODULE, "run_clippy", side_effect=fake_run_clippy):
+                rc = MODULE.main(["--repo", str(repo), "--base", base])
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(calls), 2, calls)
+            prod, tests = calls
+            self.assertIn("--lib", prod)
+            self.assertIn("pkg-a", prod)
+            self.assertIn("pkg-b", prod)
+            self.assertIn(MODULE.HACK, prod)
+            self.assertIn("--tests", tests)
+            self.assertIn("pkg-a", tests)
+            self.assertNotIn("pkg-b", tests)
+            self.assertIn(MODULE.HACK, tests)
+
+            # Case 2: Pure Cargo.lock bump (no source edits) runs only Pass 0 (--lib --bins --examples).
+            base2 = git("rev-parse", "HEAD")
+            write("cmux-tui/Cargo.lock", lock(itoa="1.0.10"))
+            git("add", "-A")
+            git("commit", "-q", "-m", "lock only")
+            calls.clear()
+            (target_dir / MODULE.SEED_MARKER).write_text("seed\n")
+            with mock.patch.dict(os.environ, {"CARGO_TARGET_DIR": str(target_dir)}), \
+                    mock.patch.object(MODULE, "workspace_of", return_value=(ws, {n: set() for n in ws.values()}, uses, {}, {}, {})), \
+                    mock.patch.object(MODULE, "ratchet_flags", return_value=[]), \
+                    mock.patch.object(MODULE, "run_clippy", side_effect=fake_run_clippy):
+                rc2 = MODULE.main(["--repo", str(repo), "--base", base2])
+            self.assertEqual(rc2, 0)
+            self.assertEqual(len(calls), 1, calls)
+            self.assertIn("--lib", calls[0])
+            self.assertIn("pkg-b", calls[0])
+            self.assertNotIn("--tests", calls[0])
+
+    def test_trusted_base_reds_deepens_shallow_clone_for_ancestor_verdict(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            origin = root / "origin"
+            shallow = root / "shallow"
+            origin.mkdir()
+
+            def git(repo: Path, *args: str) -> str:
+                return subprocess.run(
+                    ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                    check=True, capture_output=True, text=True,
+                ).stdout.strip()
+
+            git(origin, "init", "-q", "-b", "main")
+            (origin / "cmux-tui/crates/a/src").mkdir(parents=True)
+            (origin / "cmux-tui/crates/a/Cargo.toml").write_text("[package]\nname = \"pkg-a\"\n")
+            (origin / "cmux-tui/crates/a/src/lib.rs").write_text("pub fn a() {}\n")
+            git(origin, "add", "-A")
+            git(origin, "commit", "-q", "-m", "c1")
+            verdict_sha = git(origin, "rev-parse", "HEAD")
+
+            for idx in range(2, 6):
+                (origin / "unrelated.txt").write_text(f"step {idx}\n")
+                git(origin, "add", "-A")
+                git(origin, "commit", "-q", "-m", f"c{idx}")
+            base_sha = git(origin, "rev-parse", "HEAD")
+
+            # Also create a future commit after base_sha on origin to ensure after-base verdicts stay rejected.
+            (origin / "unrelated.txt").write_text("future\n")
+            git(origin, "add", "-A")
+            git(origin, "commit", "-q", "-m", "future")
+            future_sha = git(origin, "rev-parse", "HEAD")
+            git(origin, "checkout", "-q", base_sha)
+            git(origin, "branch", "-f", "main", base_sha)
+            git(origin, "checkout", "-q", "main")
+
+            subprocess.run(
+                ["git", "clone", "-q", "--depth=1", f"file://{origin}", str(shallow)],
+                check=True,
+            )
+            self.assertEqual(git(shallow, "rev-parse", "--is-shallow-repository"), "true")
+            # Before deepening, shallow checkout does not know verdict_sha is an ancestor of base_sha.
+            self.assertNotEqual(
+                subprocess.run(
+                    ["git", "-C", str(shallow), "merge-base", "--is-ancestor", verdict_sha, base_sha],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                ).returncode,
+                0,
+            )
+            tree_oid = git(shallow, "rev-parse", f"{base_sha}:cmux-tui/crates/a")
+            verdict_file = root / "verdict.json"
+            verdict_file.write_text(json.dumps({
+                "version": 1,
+                "sha": verdict_sha,
+                "complete": True,
+                "red": {"pkg-a": {"inputs": {"cmux-tui/crates/a": tree_oid}, "files": ["crates/a/src/lib.rs"]}},
+            }))
+            from unittest import mock
+            with mock.patch.dict(os.environ, {"CMUX_CLIPPY_BASE_VERDICT": str(verdict_file)}):
+                reds, used_sha = MODULE.trusted_base_reds(shallow, base_sha, {"crates/a": "pkg-a"})
+            self.assertEqual(used_sha, verdict_sha)
+            self.assertIn("pkg-a", reds)
+
+            # A verdict from after base_sha is still rejected even after deepening.
+            verdict_file.write_text(json.dumps({
+                "version": 1,
+                "sha": future_sha,
+                "complete": True,
+                "red": {"pkg-a": {"inputs": {"cmux-tui/crates/a": tree_oid}, "files": ["crates/a/src/lib.rs"]}},
+            }))
+            with mock.patch.dict(os.environ, {"CMUX_CLIPPY_BASE_VERDICT": str(verdict_file)}):
+                reds2, used_sha2 = MODULE.trusted_base_reds(shallow, base_sha, {"crates/a": "pkg-a"})
+            self.assertEqual(reds2, {})
+            self.assertEqual(used_sha2, "")
 
 _FORK_CLASSES.update({"ClippyChangedTests": ClippyChangedTests, "RatchetAgainstBaseTests": RatchetAgainstBaseTests})
 

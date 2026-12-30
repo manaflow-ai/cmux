@@ -5,7 +5,24 @@ import { intl } from "../../ui/intl";
 
 /** Rows the page can update with one click (outdated, no sudo needed, a channel the owner runs). */
 export function updatable(state: HarnessesState | null | undefined): HarnessRow[] {
-  return (state?.harnesses ?? []).filter((row) => offersUpdate(row) && !updateUnsettled(state, row.id));
+  const harnesses = state?.harnesses;
+  if (!harnesses || harnesses.length === 0) return [];
+  const jobs = state.jobs;
+  let unsettled: Set<string> | undefined;
+  if (jobs && jobs.length > 0) {
+    for (let i = 0; i < jobs.length; i += 1) {
+      const job = jobs[i]!;
+      if (job.state === "exited") continue;
+      if (!unsettled) unsettled = new Set();
+      for (let j = 0; j < job.profiles.length; j += 1) unsettled.add(job.profiles[j]!);
+    }
+  }
+  const out: HarnessRow[] = [];
+  for (let i = 0; i < harnesses.length; i += 1) {
+    const row = harnesses[i]!;
+    if (offersUpdate(row) && !unsettled?.has(row.id)) out.push(row);
+  }
+  return out;
 }
 
 /** Whether a row shows Update: the owner refuses elevated plans and channels it cannot run. */
@@ -34,9 +51,13 @@ export function harnessFamily(row: HarnessRow): string | null {
 /** The ids of the rows that carry their family's accounts: the first row of each family. */
 export function accountRows(state: HarnessesState | null | undefined): Map<string, string> {
   const rows = new Map<string, string>();
+  const seenFamilies = new Set<string>();
   for (const row of state?.harnesses ?? []) {
     const family = harnessFamily(row);
-    if (family && ![...rows.values()].includes(family)) rows.set(row.id, family);
+    if (family && !seenFamilies.has(family)) {
+      seenFamilies.add(family);
+      rows.set(row.id, family);
+    }
   }
   return rows;
 }
@@ -44,8 +65,15 @@ export function accountRows(state: HarnessesState | null | undefined): Map<strin
 /** A family's accounts, the CLI's own login first; null when the daemon lists no accounts. */
 export function accountsFor(state: HarnessesState | null | undefined, family: string): ProviderAccount[] | null {
   if (!state?.accounts) return null;
-  const mine = state.accounts.filter((account) => account.family === family);
-  return [...mine.filter((account) => account.builtin), ...mine.filter((account) => !account.builtin)];
+  const builtin: ProviderAccount[] = [];
+  const extra: ProviderAccount[] = [];
+  for (const account of state.accounts) {
+    if (account.family !== family) continue;
+    if (account.builtin) builtin.push(account);
+    else extra.push(account);
+  }
+  for (const account of extra) builtin.push(account);
+  return builtin;
 }
 
 /** The account a provider row's "Authenticated · plan" line speaks for: the CLI's own login. */
@@ -173,20 +201,34 @@ const PLAN_BRANDS: Record<string, string> = {
  * after the product's own word ("some_new_plan" from Codex is "ChatGPT Some New Plan"). Text that
  * is already a name (it has a space or a capital) is kept as given.
  */
+const UNIFIED_PREFIX_RE = /^unified_/;
+const WS_RE = /\s/;
+const UPPER_RE = /[A-Z]/;
+const LOWER_RE = /[a-z]/;
+const PLAN_PREFIX_RE = /^(?:claude|level)_/;
+const PLAN_SEP_RE = /[_\-\s]+/;
+
 export function planName(family: string, plan: string | null | undefined): string | null {
   const raw = plan?.trim();
   if (!raw) return null;
-  const id = raw.toLowerCase().replace(/^unified_/, "");
+  const id = raw.toLowerCase().replace(UNIFIED_PREFIX_RE, "");
   const known = PLAN_NAMES[family]?.[id];
   if (known) return known;
-  if (/\s/.test(raw) || (/[A-Z]/.test(raw) && /[a-z]/.test(raw))) return raw;
-  const words = id
-    .replace(/^(claude|level)_/, "")
-    .split(/[_\-\s]+/)
-    .filter(Boolean)
-    .map((word) => word[0]!.toUpperCase() + word.slice(1));
+  if (WS_RE.test(raw) || (UPPER_RE.test(raw) && LOWER_RE.test(raw))) return raw;
+  const rawWords = id.replace(PLAN_PREFIX_RE, "").split(PLAN_SEP_RE);
+  const words: string[] = [];
   const brand = PLAN_BRANDS[family];
-  return [...(brand && words[0]?.toLowerCase() !== brand.toLowerCase() ? [brand] : []), ...words].join(" ");
+  let checkedBrand = false;
+  for (const word of rawWords) {
+    if (!word) continue;
+    if (!checkedBrand) {
+      checkedBrand = true;
+      if (brand && word !== brand.toLowerCase()) words.push(brand);
+    }
+    words.push(word[0]!.toUpperCase() + word.slice(1));
+  }
+  if (!checkedBrand && brand) words.push(brand);
+  return words.join(" ");
 }
 
 /** When acpmux last checked any harness (ms since the epoch), or null. */
@@ -198,11 +240,13 @@ export function newestCheck(state: HarnessesState | null | undefined): number | 
   return newest;
 }
 
+const RELATIVE_TIME_OPTS: Intl.RelativeTimeFormatOptions = { numeric: "always", style: "short" };
+
 /** How long ago `then` was, in the page's locale ("5 min. ago"); null under a minute. */
 export function agoText(then: number, now: number, locale: string): string | null {
   const minutes = Math.floor((now - then) / 60_000);
   if (minutes < 1) return null;
-  const format = intl.RelativeTimeFormat(locale, { numeric: "always", style: "short" });
+  const format = intl.RelativeTimeFormat(locale, RELATIVE_TIME_OPTS);
   if (minutes < 60) return format.format(-minutes, "minute");
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return format.format(-hours, "hour");

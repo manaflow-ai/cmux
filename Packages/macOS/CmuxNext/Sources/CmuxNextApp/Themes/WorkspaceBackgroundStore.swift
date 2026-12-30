@@ -1,6 +1,6 @@
 import CmuxNextDesign
 import CmuxNextSettings
-import Foundation
+import CmuxNextCompat; import Foundation
 import Observation
 import os
 
@@ -84,7 +84,7 @@ final class WorkspaceBackgroundStore {
             saveAfterLoad = true
             return
         }
-        let data = try? JSONEncoder().encode(backgrounds)
+        let data = try? JSONCoders.encode(backgrounds)
         let empty = backgrounds.isEmpty
         let previous = lastWrite, logger = logger
         lastWrite = Task.detached(priority: .utility) {

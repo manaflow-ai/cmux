@@ -102,7 +102,7 @@ open class CmuxFloatingDialogPanel: NSPanel, PointerPassThroughWindow, PopupCard
 
     /// The app's one active-look scope, from any of its windows (nil in tests with no app window).
     public static var appActiveLook: ActiveLookScope? {
-        NSApp.windows.lazy.compactMap(\.backdropActiveLook).first
+        NSApp?.windows.lazy.compactMap(\.backdropActiveLook).first
     }
 
     /// Shows `spec` in the card (replacing the one shown), sized to it at the top right of the main screen, and
@@ -187,7 +187,7 @@ open class CmuxFloatingDialogPanel: NSPanel, PointerPassThroughWindow, PopupCard
 
     open override func becomeKey() {
         super.becomeKey()
-        if NSApp.isActive { wasKeyWhileActive = true }
+        if NSApp?.isActive == true { wasKeyWhileActive = true }
     }
 
     open override func resignKey() {
@@ -253,7 +253,10 @@ open class CmuxFloatingDialogPanel: NSPanel, PointerPassThroughWindow, PopupCard
         }
         // Escape always takes the card away: its Cancel answers it, and a card with none (a failed run's Copy Details
         // and Try Again) closes as a popover does.
-        if event.type == .keyDown, event.keyCode == 53, let card = dialogView, card.spec.cancelButton == nil { return hide() }
+        if event.type == .keyDown, event.keyCode == 53,
+           event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+           (firstResponder as? NSTextView)?.hasMarkedText() != true,
+           let card = dialogView, card.spec.cancelButton == nil { return hide() }
         if isMovableByPerson, event.type == .leftMouseDown, startsDrag(at: event.locationInWindow) {
             placedByPerson = true
             return performDrag(with: event)

@@ -1,4 +1,4 @@
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 
 /// The diff tab's stores (coordinator decision PAGE-PREFS): the display

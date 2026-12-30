@@ -19,7 +19,8 @@
 // square with its play glyph (Leo, 2026-11-06: "how come this didn't give a preview and only has
 // file name?"). Its length is one line in the tile's bottom-right corner, or not drawn where a narrow
 // bubble leaves it no room clear of the play glyph (composer/videoLengthFit.ts).
-import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useT } from "../i18n";
 import { callChipHost, tryChipHost } from "../chips/host";
 import { lengthOf } from "../composer/videoPrompt";
@@ -181,7 +182,10 @@ const READS_KEPT = 64;
 
 function readVideo(path: string): Promise<VideoInfo | undefined> {
   let read = reads.get(path);
-  if (!read) {
+  if (read) {
+    reads.delete(path);
+    reads.set(path, read);
+  } else {
     // A refusal is not kept: a host not ready yet (a reload, a reconnect) is asked again by the next tile.
     read = callChipHost("video.info", { src: path }).then(
       (answer) => {
@@ -248,14 +252,57 @@ function Poster({ video, width, height }: { video: SentVideo; width: number; hei
   const image = video.poster!;
   const shown = useStableImage(image.src ? { src: image.src } : { id: image.id, read: promptImage }, video);
   const retry = useRef(shown.retry);
-  retry.current = shown.retry;
+  useLayoutEffect(() => {
+    retry.current = shown.retry;
+  });
   const tries = useRef(0);
   useEffect(() => {
     if (shown.status === "ready") tries.current = 0;
     if (shown.status !== "failed") return;
     const delays = posterRetry.delaysMs;
-    const timer = setTimeout(() => retry.current(), delays[Math.min(tries.current++, delays.length - 1)]);
-    return () => clearTimeout(timer);
+    const delay = delays[Math.min(tries.current++, delays.length - 1)]!;
+    const start = Date.now();
+    const dueAt = start + delay;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
+    let active = true;
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const stop = () => {
+      active = false;
+      clear();
+      unsubscribe?.();
+      unsubscribe = undefined;
+    };
+    const trigger = () => {
+      timer = undefined;
+      if (!active) return;
+      stop();
+      retry.current();
+    };
+    const arm = (at: number) => {
+      if (!active || timer !== undefined) return;
+      const left = dueAt - at;
+      if (left <= 0) {
+        trigger();
+        return;
+      }
+      // timeout: video poster retry backoff; hibernates while hidden.
+      timer = setTimeout(trigger, left);
+    };
+    if (!isPageHidden()) arm(start);
+    if (active) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (!active) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return stop;
   }, [shown.status, image.id]);
   // A poster never read (imageEntries.ts IMAGE_READ_MS) leaves the tile its plain slot with the play
   // glyph: the video still plays; only its picture is missing.

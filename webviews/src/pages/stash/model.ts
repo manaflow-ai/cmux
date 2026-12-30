@@ -1,6 +1,13 @@
 // The Stashed Tabs page's pure presentation: OneTab text parsing, search over the groups, and the
 // row texts. No IO; the store (store.ts) owns state and intents. Bun tests drive it directly.
-import type { StashGroup, StashImportGroup, StashImportTab, StashMember, StashRecord } from "./types";
+import type {
+  StashGroup,
+  StashImportGroup,
+  StashImportTab,
+  StashMember,
+  StashRecord,
+  StashWorkspaceTab,
+} from "./types";
 import { sameJson, sameJsonObjectsWithoutKey } from "../../sameJson";
 
 /** Most tabs one imported group takes (`stash.import`); a longer group is split. */
@@ -10,7 +17,6 @@ export const MAX_IMPORT_GROUPS = 1000;
 const MAX_URL_BYTES = 8192;
 const MAX_TITLE_BYTES = 1024;
 
-const LINE_SPLIT_RE = /\r\n|\r|\n/;
 const COMBINING_MARKS_RE = /\p{M}/gu;
 
 /** Whether `text` encodes to at most `max` UTF-8 bytes (matching TextEncoder including lone surrogates). */
@@ -87,21 +93,35 @@ export function parseOneTab(text: string): StashImportGroup[] {
   const groups: StashImportGroup[] = [];
   let current: StashImportTab[] = [];
   const close = () => {
-    for (let start = 0; start < current.length; start += MAX_IMPORT_TABS)
+    for (let start = 0; start < current.length && groups.length < MAX_IMPORT_GROUPS; start += MAX_IMPORT_TABS) {
       groups.push({ tabs: current.slice(start, start + MAX_IMPORT_TABS) });
+    }
     current = [];
   };
-  for (const raw of text.split(LINE_SPLIT_RE)) {
-    const line = raw.trim();
+  const len = text.length;
+  let pos = 0;
+  while (pos < len && groups.length < MAX_IMPORT_GROUPS) {
+    let end = pos;
+    while (end < len) {
+      const c = text.charCodeAt(end);
+      if (c === 10 || c === 13) break;
+      end += 1;
+    }
+    const line = text.slice(pos, end).trim();
+    if (end < len) {
+      pos = text.charCodeAt(end) === 13 && end + 1 < len && text.charCodeAt(end + 1) === 10 ? end + 2 : end + 1;
+    } else {
+      pos = len;
+    }
     if (!line) {
-      close();
+      if (current.length > 0) close();
       continue;
     }
     const parsed = tab(line);
     if (parsed) current.push(parsed);
   }
-  close();
-  return groups.slice(0, MAX_IMPORT_GROUPS);
+  if (current.length > 0 && groups.length < MAX_IMPORT_GROUPS) close();
+  return groups;
 }
 
 /** A `stash.list` record with its time as a number (`cmux.protocol/2` sends decimals as strings). */
@@ -130,7 +150,15 @@ export function isWorkspace(member: StashMember): boolean {
 /** A workspace's tab titles (else its pages' addresses); none for a page. */
 export function workspaceTabs(member: StashMember): string[] {
   if (!isWorkspace(member)) return [];
-  return (member.tabs ?? []).flatMap((tab) => (tab.title ? [tab.title] : tab.url ? [tab.url] : []));
+  const tabs = member.tabs;
+  if (!tabs || tabs.length === 0) return [];
+  const out: string[] = [];
+  for (let i = 0; i < tabs.length; i += 1) {
+    const entry = tabs[i]!;
+    const label = entry.title || entry.url;
+    if (label) out.push(label);
+  }
+  return out;
 }
 
 /** The row's title: the page title, else its address; a workspace's name, else `untitled`. */
@@ -184,16 +212,125 @@ export function memberHost(member: StashMember): string | undefined {
   }
 }
 
-function memberMatches(member: StashMember, needle: string): boolean {
-  if (member.title && fold(member.title).includes(needle)) return true;
-  if (member.url && fold(member.url).includes(needle)) return true;
-  if (member.name && fold(member.name).includes(needle)) return true;
+interface MemberFoldCache {
+  readonly title: string | undefined;
+  readonly url: string | undefined;
+  readonly name: string | undefined;
+  readonly foldedTitle: string;
+  readonly foldedUrl: string;
+  readonly foldedName: string;
+  readonly haystack: string;
+}
+
+interface TabFoldCache {
+  readonly title: string | undefined;
+  readonly url: string | undefined;
+  readonly foldedTitle: string;
+  readonly foldedUrl: string;
+  readonly haystack: string;
+}
+
+interface GroupSearchEntry {
+  group: StashGroup;
+  name: string | undefined;
+  foldedName: string;
+  membersRef: readonly StashMember[];
+  members: MemberFoldCache[];
+}
+
+interface GroupsSearchCache {
+  readonly length: number;
+  readonly first: StashGroup | undefined;
+  readonly last: StashGroup | undefined;
+  readonly entries: GroupSearchEntry[];
+}
+
+const groupsSearchCache = new WeakMap<readonly StashGroup[], GroupsSearchCache>();
+const tabFoldCache = new WeakMap<StashWorkspaceTab, TabFoldCache>();
+
+function buildMemberFold(member: StashMember): MemberFoldCache {
+  const foldedTitle = member.title ? fold(member.title) : "";
+  const foldedUrl = member.url ? fold(member.url) : "";
+  const foldedName = member.name ? fold(member.name) : "";
+  return {
+    title: member.title,
+    url: member.url,
+    name: member.name,
+    foldedTitle,
+    foldedUrl,
+    foldedName,
+    haystack: `${foldedTitle}\u0000${foldedUrl}\u0000${foldedName}`,
+  };
+}
+
+function buildGroupSearchEntry(group: StashGroup): GroupSearchEntry {
+  const members: MemberFoldCache[] = [];
+  for (let i = 0; i < group.members.length; i += 1) {
+    members.push(buildMemberFold(group.members[i]!));
+  }
+  return {
+    group,
+    name: group.name,
+    foldedName: group.name ? fold(group.name) : "",
+    membersRef: group.members,
+    members,
+  };
+}
+
+function getGroupsSearchCache(groups: readonly StashGroup[]): GroupsSearchCache {
+  const len = groups.length;
+  const first = len > 0 ? groups[0] : undefined;
+  const last = len > 0 ? groups[len - 1] : undefined;
+  const cached = groupsSearchCache.get(groups);
+  if (cached !== undefined && cached.length === len && cached.first === first && cached.last === last) {
+    return cached;
+  }
+  const entries: GroupSearchEntry[] = [];
+  for (let i = 0; i < len; i += 1) {
+    entries.push(buildGroupSearchEntry(groups[i]!));
+  }
+  const next: GroupsSearchCache = { length: len, first, last, entries };
+  groupsSearchCache.set(groups, next);
+  return next;
+}
+
+function foldedTab(entry: StashWorkspaceTab): TabFoldCache {
+  const cached = tabFoldCache.get(entry);
+  if (cached !== undefined && cached.title === entry.title && cached.url === entry.url) {
+    return cached;
+  }
+  const foldedTitle = entry.title ? fold(entry.title) : "";
+  const foldedUrl = entry.url ? fold(entry.url) : "";
+  const next: TabFoldCache = {
+    title: entry.title,
+    url: entry.url,
+    foldedTitle,
+    foldedUrl,
+    haystack: `${foldedTitle}\u0000${foldedUrl}`,
+  };
+  tabFoldCache.set(entry, next);
+  return next;
+}
+
+function memberEntryMatches(base: MemberFoldCache, member: StashMember, needle: string, hasNull: boolean): boolean {
+  if (!hasNull) {
+    if (base.haystack.includes(needle)) return true;
+    const tabs = member.tabs;
+    if (tabs) {
+      for (let i = 0; i < tabs.length; i += 1) {
+        if (foldedTab(tabs[i]!).haystack.includes(needle)) return true;
+      }
+    }
+    return false;
+  }
+  if (base.foldedTitle.includes(needle)) return true;
+  if (base.foldedUrl.includes(needle)) return true;
+  if (base.foldedName.includes(needle)) return true;
   const tabs = member.tabs;
   if (tabs) {
     for (let i = 0; i < tabs.length; i += 1) {
-      const t = tabs[i]!;
-      if (t.title && fold(t.title).includes(needle)) return true;
-      if (t.url && fold(t.url).includes(needle)) return true;
+      const t = foldedTab(tabs[i]!);
+      if (t.foldedTitle.includes(needle) || t.foldedUrl.includes(needle)) return true;
     }
   }
   return false;
@@ -204,20 +341,53 @@ function memberMatches(member: StashMember, needle: string): boolean {
  * query. */
 export function matchGroups(groups: readonly StashGroup[], query: string): StashGroup[] {
   const needle = fold(query.trim());
-  if (!needle) return [...groups];
+  if (!needle) return groups.slice();
+  const len = groups.length;
+  if (len === 0) return [];
+  const hasNull = needle.includes("\u0000");
+  const cache = getGroupsSearchCache(groups);
+  const entries = cache.entries;
   const out: StashGroup[] = [];
-  for (let i = 0; i < groups.length; i += 1) {
+  for (let i = 0; i < len; i += 1) {
     const group = groups[i]!;
-    if (group.name && fold(group.name).includes(needle)) {
-      out.push(group);
-      continue;
+    let entry = entries[i]!;
+    if (entry.group !== group) {
+      entry = buildGroupSearchEntry(group);
+      entries[i] = entry;
     }
-    const members: StashMember[] = [];
-    for (let j = 0; j < group.members.length; j += 1) {
-      const member = group.members[j]!;
-      if (memberMatches(member, needle)) members.push(member);
+    if (group.name) {
+      if (entry.name !== group.name) {
+        entry.name = group.name;
+        entry.foldedName = fold(group.name);
+      }
+      if (entry.foldedName.includes(needle)) {
+        out.push(group);
+        continue;
+      }
     }
-    if (members.length > 0) out.push({ ...group, members });
+    const groupMembers = group.members;
+    if (entry.membersRef !== groupMembers || entry.members.length !== groupMembers.length) {
+      entry.membersRef = groupMembers;
+      entry.members = [];
+      for (let j = 0; j < groupMembers.length; j += 1) {
+        entry.members.push(buildMemberFold(groupMembers[j]!));
+      }
+    }
+    const cachedMembers = entry.members;
+    let members: StashMember[] | undefined;
+    for (let j = 0; j < groupMembers.length; j += 1) {
+      const member = groupMembers[j]!;
+      let mf = cachedMembers[j]!;
+      if (mf.title !== member.title || mf.url !== member.url || mf.name !== member.name) {
+        mf = buildMemberFold(member);
+        cachedMembers[j] = mf;
+      }
+      if (memberEntryMatches(mf, member, needle, hasNull)) {
+        if (members) members.push(member);
+        else members = [member];
+      }
+    }
+    if (members !== undefined) out.push({ ...group, members });
   }
   return out;
 }
@@ -225,7 +395,7 @@ export function matchGroups(groups: readonly StashGroup[], query: string): Stash
 /** Members hidden while their delete waits on the app's Undo toast (`hidden` holds stash ids and
  * `stash/member` keys); groups left with no member drop out. */
 export function visibleGroups(groups: readonly StashGroup[], hidden: ReadonlySet<string>): StashGroup[] {
-  if (hidden.size === 0) return [...groups];
+  if (hidden.size === 0) return groups.slice();
   const out: StashGroup[] = [];
   for (let i = 0; i < groups.length; i += 1) {
     const group = groups[i]!;
@@ -246,7 +416,9 @@ export function memberKey(stash: string, member: string): string {
 
 /** Every member of every group. */
 export function memberCount(groups: readonly StashGroup[]): number {
-  return groups.reduce((sum, group) => sum + group.members.length, 0);
+  let sum = 0;
+  for (let i = 0; i < groups.length; i += 1) sum += groups[i]!.members.length;
+  return sum;
 }
 
 /**

@@ -13,7 +13,7 @@ fn open_last_turn_changes_is_command_j_g_on_the_focused_chat() {
         first: Shortcut { key: "j", modifiers: CMD },
         second: Shortcut { key: "g", modifiers: 0 },
     };
-    assert_eq!(action.default_chord, Some(chord));
+    assert_eq!(action.default_chord, Some(&chord));
     assert_ne!(action.surfaces & PALETTE, 0, "the row is in the palette");
     assert_ne!(action.surfaces & KEYBOARD, 0, "the chord is a keyboard shortcut");
     assert_eq!(action.requires, ["agentPaneFocused"]);
@@ -23,7 +23,7 @@ fn open_last_turn_changes_is_command_j_g_on_the_focused_chat() {
     }
     // No other default chord is Command-J G.
     let others: Vec<&str> = actions()
-        .filter(|a| a.id != action.id && a.default_chord == Some(chord))
+        .filter(|a| a.id != action.id && a.default_chord == Some(&chord))
         .map(|a| a.id)
         .collect();
     assert!(others.is_empty(), "Command-J G is also {others:?}");

@@ -18,9 +18,9 @@ struct WorkspacePullRequestLinks {
         self.urls = urls
     }
 
-    private static func links(in text: String) -> [URL] {
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return [] }
-        let range = NSRange(text.startIndex..., in: text)
-        return detector.matches(in: text, range: range).compactMap(\.url).filter { ["http", "https"].contains($0.scheme?.lowercased()) }
+    private nonisolated static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
+    private nonisolated static func links(in text: String) -> [URL] {
+        linkDetector?.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap(\.url).filter { ["http", "https"].contains($0.scheme?.lowercased()) } ?? []
     }
 }

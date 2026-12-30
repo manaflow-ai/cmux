@@ -50,7 +50,7 @@ final class ScreenBarController {
         // A rest on another screen's tab attaches its shown terminals ahead (plans/cmux-next/workspace-prewarm-DESIGN.md).
         view.onHoverTab = { [weak content] id in
             guard let content, !content.isParked else { return }
-            content.services.windows.controller(for: content.state.id)?.prewarm.noteScreen(id?.rawValue)
+            content.services.windows.controller(for: content.state.id)?.prewarm.noteScreen(id?.rawValue); content.services.cache.hibernation?.noteScreenHover(id?.rawValue, window: content.state.id)
         }
         apply(Self.snapshot(content, emojiIcons: emojiIcons))
         observation = Task { [weak self] in
@@ -243,7 +243,7 @@ final class ScreenPreviewSource: TabPreviewProvider {
     func previewImage(for tab: StripTabID, maxPixelSize: CGSize) async -> CGImage? {
         guard let screen = content.workspace.screens.first(where: { $0.id == tab.rawValue }),
               let pane = screen.defaultPane.flatMap(screen.pane) ?? screen.panes.first else { return nil }
-        let selected = content.state.selection.selection(in: pane.id)
+        let selected = content.state.selection.selection(in: pane.id).flatMap { id in pane.tabs.contains { $0.id == id } ? id : nil }
             ?? (pane.tabs.indices.contains(pane.defaultTabIndex) ? pane.tabs[pane.defaultTabIndex].id : pane.tabs.first?.id)
         guard let key = selected else { return nil }
         let cache = content.services.cache

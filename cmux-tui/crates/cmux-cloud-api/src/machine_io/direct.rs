@@ -184,12 +184,19 @@ pub(super) struct Grant {
 #[derive(Debug)]
 pub(super) enum Direct {
     /// The machine answered; this is the answer (a file error included).
-    Done(Answer),
+    Done(Box<Answer>),
     /// Freestyle refused the token (401 or 403): mint again, or take the proxy.
     Auth,
     /// Nothing ran that could have changed the machine, or what did is safe to run again
     /// through the proxy (a refused path, an unreachable or busy provider).
     Fallback,
+}
+
+impl Direct {
+    #[inline]
+    pub(super) fn done(answer: Answer) -> Self {
+        Self::Done(Box::new(answer))
+    }
 }
 
 /// Why one exec gave no answer.
@@ -202,12 +209,28 @@ enum Failure {
     Unavailable,
 }
 
-pub(super) fn quote(word: &str) -> String {
-    format!("'{}'", word.replace('\'', r"'\''"))
+fn push_quoted(out: &mut String, word: &str) {
+    out.push('\'');
+    if !word.as_bytes().contains(&b'\'') {
+        out.push_str(word);
+    } else {
+        for (i, part) in word.split('\'').enumerate() {
+            if i > 0 {
+                out.push_str(r"'\''");
+            }
+            out.push_str(part);
+        }
+    }
+    out.push('\'');
 }
 
-/// The shell line that runs the file program for `op` with `args`.
-pub(super) fn fs_command(op: &str, path: &str, args: &[String]) -> String {
+pub(super) fn quote(word: &str) -> String {
+    let mut out = String::with_capacity(word.len().saturating_add(2));
+    push_quoted(&mut out, word);
+    out
+}
+
+static FS_COMMAND_PREFIX: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     let program = FS_PROGRAM
         .replace("%DIRECTORY_PROGRAM%", &json!(directory::PROGRAM).to_string())
         .replace("%DN%", &directory::PAGE_ENTRIES.to_string())
@@ -220,14 +243,53 @@ pub(super) fn fs_command(op: &str, path: &str, args: &[String]) -> String {
         .replace("%NEEDS_ROOT%", &NEEDS_ROOT.to_string())
         .replace("%CORRUPT%", &CORRUPT.to_string())
         .replace("%CHANGED%", &CHANGED.to_string());
-    let mut words =
-        vec!["python3".to_owned(), "-c".to_owned(), quote(&program), op.to_owned(), quote(path)];
-    words.extend(args.iter().map(|a| quote(a)));
-    words.join(" ")
+    let mut prefix = String::with_capacity(program.len().saturating_add(32));
+    prefix.push_str("python3 -c ");
+    push_quoted(&mut prefix, &program);
+    prefix.push(' ');
+    prefix
+});
+
+static EXEC_COMMAND_PREFIX: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let mut prefix = String::with_capacity(OUTPUT_CAP_PROGRAM.len().saturating_add(32));
+    prefix.push_str("python3 -c ");
+    push_quoted(&mut prefix, OUTPUT_CAP_PROGRAM);
+    prefix.push(' ');
+    prefix.push_str(&OUTPUT_MAX_BYTES.to_string());
+    prefix.push(' ');
+    prefix
+});
+
+/// The shell line that runs the file program for `op` with `args`.
+pub(super) fn fs_command(op: &str, path: &str, args: &[String]) -> String {
+    let prefix = FS_COMMAND_PREFIX.as_str();
+    let extra: usize = args.iter().map(|a| a.len().saturating_add(3)).sum();
+    let mut out = String::with_capacity(
+        prefix
+            .len()
+            .saturating_add(op.len())
+            .saturating_add(path.len())
+            .saturating_add(extra)
+            .saturating_add(4),
+    );
+    out.push_str(prefix);
+    out.push_str(op);
+    out.push(' ');
+    push_quoted(&mut out, path);
+    for arg in args {
+        out.push(' ');
+        push_quoted(&mut out, arg);
+    }
+    out
 }
 
 pub(super) fn exec_command(command: &str) -> String {
-    format!("python3 -c {} {OUTPUT_MAX_BYTES} {}", quote(OUTPUT_CAP_PROGRAM), quote(command))
+    let prefix = EXEC_COMMAND_PREFIX.as_str();
+    let mut out =
+        String::with_capacity(prefix.len().saturating_add(command.len()).saturating_add(2));
+    out.push_str(prefix);
+    push_quoted(&mut out, command);
+    out
 }
 
 async fn exec(
@@ -299,7 +361,7 @@ pub(super) async fn fs(
         Err(Failure::Unavailable) if !changes_target(op) => return Err(Direct::Fallback),
         // A change that may have been made is reported, never made a second time.
         Err(Failure::Unavailable) => {
-            return Err(Direct::Done(Answer::error(
+            return Err(Direct::done(Answer::error(
                 502,
                 "vm_unavailable",
                 "the machine did not answer; the change may have been made",
@@ -307,7 +369,7 @@ pub(super) async fn fs(
         }
     };
     let refuse = |status, code: &str, message: String| {
-        Err(Direct::Done(Answer::error(status, code, &message)))
+        Err(Direct::done(Answer::error(status, code, &message)))
     };
     match answer.exit_code {
         0 => {}
@@ -349,8 +411,10 @@ pub(super) async fn fs(
         Ok(value) if answer.exit_code == 0 && value.is_object() => Ok(value),
         _ => {
             let tail = if answer.stderr.is_empty() { &answer.stdout } else { &answer.stderr };
-            let tail: String =
-                tail.chars().rev().take(500).collect::<Vec<_>>().into_iter().rev().collect();
+            let tail: String = match tail.char_indices().rev().nth(499) {
+                Some((idx, _)) => tail.get(idx..).unwrap_or(tail).to_owned(),
+                None => tail.to_owned(),
+            };
             let message = if tail.is_empty() {
                 format!("the file operation exited {}", answer.exit_code)
             } else {
@@ -369,7 +433,7 @@ pub(super) async fn run(client: &reqwest::Client, grant: &Grant, request: &Reque
         Op::Stat => fs(client, grant, "stat", path, &[], None).await,
         Op::Dir => {
             return match directory::read(client, grant, path, request.max_bytes).await {
-                Ok(answer) => Direct::Done(answer),
+                Ok(answer) => Direct::done(answer),
                 Err(direct) => direct,
             };
         }
@@ -377,7 +441,7 @@ pub(super) async fn run(client: &reqwest::Client, grant: &Grant, request: &Reque
         Op::Remove => fs(client, grant, "remove", path, &[], None).await,
         Op::Read => {
             return match read(client, grant, path, request.max_bytes).await {
-                Ok(answer) => Direct::Done(answer),
+                Ok(answer) => Direct::done(answer),
                 Err(direct) => direct,
             };
         }
@@ -388,7 +452,7 @@ pub(super) async fn run(client: &reqwest::Client, grant: &Grant, request: &Reque
         Op::Exec => return run_exec(client, grant, request).await,
     };
     match result {
-        Ok(value) => Direct::Done(Answer::ok(value)),
+        Ok(value) => Direct::done(Answer::ok(value)),
         Err(direct) => direct,
     }
 }
@@ -418,7 +482,7 @@ async fn read(
             let total = value.get("total").and_then(Value::as_u64).ok_or(Direct::Fallback)?;
             if let Some(limit) = max_bytes.filter(|limit| total > *limit) {
                 // Refused at the first chunk: nothing more is fetched or spooled.
-                return Err(Direct::Done(Answer::too_large(limit)));
+                return Err(Direct::done(Answer::too_large(limit)));
             }
             let seen = value.get("version").and_then(Value::as_str).ok_or(Direct::Fallback)?;
             if version.as_deref().is_some_and(|v| v != seen) {
@@ -473,7 +537,9 @@ async fn write(
         }
         sent = sent.saturating_add(chunk.len());
     }
-    let digest: String = Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect();
+    let raw_digest = Sha256::digest(data);
+    let mut digest = String::with_capacity(raw_digest.len().saturating_mul(2));
+    super::session::push_hex_lower(&mut digest, &raw_digest);
     let args: Vec<String> = [stage.clone(), digest].into_iter().chain(mode).collect();
     let committed = fs(client, grant, "commit", path, &args, None).await;
     if committed.is_err() {
@@ -526,13 +592,13 @@ async fn run_exec(client: &reqwest::Client, grant: &Grant, request: &Request) ->
         let _ = fs(client, grant, "remove", path, &[], None).await;
     }
     match ran {
-        Ok(answer) => Direct::Done(Answer::ok(
+        Ok(answer) => Direct::done(Answer::ok(
             json!({ "exitCode": answer.exit_code, "stdout": answer.stdout, "stderr": answer.stderr }),
         )),
         Err(Failure::Auth) => Direct::Auth,
         // Only a command that never left may run again through the proxy.
         Err(Failure::NotSent) => Direct::Fallback,
-        Err(Failure::Unavailable) => Direct::Done(Answer::error(
+        Err(Failure::Unavailable) => Direct::done(Answer::error(
             502,
             "vm_unavailable",
             "the machine did not answer the command; it may have run",

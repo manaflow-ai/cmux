@@ -566,6 +566,21 @@ def test_the_result_is_normalized():
     assert check.returncode == 0, check.stderr or check.stdout
 
 
+def test_multi_hunk_forward_scan_matches_project_location_and_rejects_bad_slot():
+    """Incremental forward scanning checks every conflict slot identically to project_location."""
+    base = project(["Alpha.swift", "Middle.swift", "Zeta.swift"])
+    ours = project(["Alpha.swift", "OursA.swift", "Middle.swift", "Zeta.swift", "OursB.swift"])
+    theirs = project(["Alpha.swift", "TheirsA.swift", "Middle.swift", "Zeta.swift", "TheirsB.swift"])
+    code, merged, stderr = run(base, ours, theirs)
+    assert code == 0, stderr
+    for name in ("Alpha.swift", "OursA.swift", "TheirsA.swift", "Middle.swift", "Zeta.swift", "OursB.swift", "TheirsB.swift"):
+        assert entries(merged, name) == REGIONS, name
+
+    # Verify cached load_mergers returns the same module object.
+    driver = load_driver("merge_pbxproj_cache_test")
+    assert driver.load_mergers() is driver.load_mergers()
+
+
 def main():
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     for test in tests:

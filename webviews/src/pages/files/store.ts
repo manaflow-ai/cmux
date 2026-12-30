@@ -2,6 +2,7 @@
 // recents, active file document (Monaco, Markdown, or Image), file creation, and hash-checked save.
 import type { PageClient } from "../shared/pageClient";
 import { OWNER_SENTENCE, userMessage } from "../shared/userMessage";
+import { onPageVisibilityChange } from "../../ui/visibleInterval";
 import {
   CLIPBOARD_WRITE,
   FilesOps,
@@ -18,6 +19,33 @@ import {
   type RootInfo,
   type RootResponse,
 } from "./types";
+
+type FolderSearchMeta = {
+  lower: string;
+  prefixLower: string;
+  hidden: boolean;
+  depth: number;
+};
+
+const FOLDER_SEARCH_META_CAP = 4096;
+const folderSearchMetaCache = new Map<string, FolderSearchMeta>();
+
+function folderSearchMeta(folder: string): FolderSearchMeta {
+  const cached = folderSearchMetaCache.get(folder);
+  if (cached) return cached;
+  const lower = folder ? folder.toLowerCase() : "";
+  const hidden = folder.length > 0 && (folder.charCodeAt(0) === 46 || folder.includes("/."));
+  const prefixLower = lower ? `${lower}/` : "";
+  let depth = 0;
+  if (folder.length > 0) {
+    depth = 1;
+    for (let pos = folder.indexOf("/"); pos >= 0; pos = folder.indexOf("/", pos + 1)) depth += 1;
+  }
+  const meta: FolderSearchMeta = { lower, prefixLower, hidden, depth };
+  if (folderSearchMetaCache.size >= FOLDER_SEARCH_META_CAP) folderSearchMetaCache.clear();
+  folderSearchMetaCache.set(folder, meta);
+  return meta;
+}
 
 const SENTENCES = {
   "cmux.files.no_folder": OWNER_SENTENCE,
@@ -92,8 +120,13 @@ export interface FilesSnapshot {
   canGoForward: boolean;
 }
 
-const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
-  a.size === b.size && [...a].every((value) => b.has(value));
+function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const value of a) {
+    if (!b.has(value)) return false;
+  }
+  return true;
+}
 
 export const joinPath = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
 export const parentPath = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
@@ -102,21 +135,54 @@ const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const MAX_RECENTS = 8;
 const MAX_DRAFTS = 20;
 const MAX_HISTORY = 50;
+export const MAX_CACHED_RECENT_FOLDERS = 64;
+const storedRecentsCache = new Map<string, { raw: string | null; list: readonly string[] }>();
+
+function cacheStoredRecents(folder: string, raw: string | null, list: readonly string[]): void {
+  storedRecentsCache.delete(folder);
+  storedRecentsCache.set(folder, { raw, list });
+  while (storedRecentsCache.size > MAX_CACHED_RECENT_FOLDERS) {
+    const oldest = storedRecentsCache.keys().next().value;
+    if (oldest === undefined) break;
+    storedRecentsCache.delete(oldest);
+  }
+}
 
 function readStoredRecents(folder: string): string[] {
   try {
     const raw = localStorage.getItem(`cmux.files.recents:${folder}`);
-    if (!raw) return [];
+    const cached = storedRecentsCache.get(folder);
+    if (cached && cached.raw === raw) {
+      storedRecentsCache.delete(folder);
+      storedRecentsCache.set(folder, cached);
+      return cached.list.slice();
+    }
+    if (!raw) {
+      cacheStoredRecents(folder, raw, []);
+      return [];
+    }
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string").slice(0, MAX_RECENTS) : [];
+    const list = Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === "string").slice(0, MAX_RECENTS)
+      : [];
+    cacheStoredRecents(folder, raw, list);
+    return list.slice();
   } catch {
     return [];
   }
 }
 
 function writeStoredRecents(folder: string, items: readonly string[]): void {
+  const capped = items.slice(0, MAX_RECENTS);
+  const serialized = JSON.stringify(capped);
+  const key = `cmux.files.recents:${folder}`;
   try {
-    localStorage.setItem(`cmux.files.recents:${folder}`, JSON.stringify(items.slice(0, MAX_RECENTS)));
+    if (localStorage.getItem(key) === serialized) {
+      cacheStoredRecents(folder, serialized, capped);
+      return;
+    }
+    localStorage.setItem(key, serialized);
+    cacheStoredRecents(folder, serialized, capped);
   } catch {
     // Storage unavailable in isolated origin; keep recents in memory.
   }
@@ -310,9 +376,23 @@ export class FilesStore {
         if ((event.buttons & 1) === 0) endDrag();
       };
       const onKey = (event: KeyboardEvent) => {
-        if (event.key === "Escape") endDrag();
+        if (
+          event.key !== "Escape" ||
+          event.defaultPrevented ||
+          event.isComposing ||
+          event.keyCode === 229 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.shiftKey
+        )
+          return;
+        endDrag();
       };
+      let stopVisibility: (() => void) | undefined;
       const cleanup = () => {
+        stopVisibility?.();
+        stopVisibility = undefined;
         window.removeEventListener("pointerup", endDrag, true);
         window.removeEventListener("pointercancel", endDrag, true);
         window.removeEventListener("pointerdown", endDrag, true);
@@ -321,6 +401,11 @@ export class FilesStore {
         window.removeEventListener("blur", endDrag);
       };
       this.stopDragWatch = cleanup;
+      if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+        stopVisibility = onPageVisibilityChange((hidden) => {
+          if (hidden) endDrag();
+        }, document);
+      }
       window.addEventListener("pointerup", endDrag, true);
       window.addEventListener("pointercancel", endDrag, true);
       window.addEventListener("pointerdown", endDrag, true);
@@ -353,13 +438,7 @@ export class FilesStore {
     this.activeFile = null;
     this.drafts.clear();
     this.pendingReadSaves = null;
-    if (pushHistory) {
-      const cur = this.history[this.historyIndex];
-      if (!cur || cur.folder !== folder || cur.file !== null) {
-        this.history = [...this.history.slice(0, this.historyIndex + 1), { folder, file: null }].slice(-MAX_HISTORY);
-        this.historyIndex = this.history.length - 1;
-      }
-    }
+    if (pushHistory) this.pushHistoryEntry(folder, null);
     this.prefetchedSearch = false;
     this.gitStatuses = {};
     this.gitVersion++;
@@ -385,20 +464,40 @@ export class FilesStore {
   }
 
   async refresh(): Promise<void> {
-    const unique = new Set<string>(["", ...this.expanded]);
+    const folders: string[] = [];
+    if (!this.expanded.has("")) folders.push("");
+    for (const folder of this.expanded) folders.push(folder);
+    folders.sort();
     void this.fetchGitStatus();
-    await Promise.all([...unique].sort().map((folder) => this.list(folder)));
+    const pending: Array<Promise<void>> = [];
+    for (let i = 0; i < folders.length; i += 1) pending.push(this.list(folders[i]!));
+    await Promise.all(pending);
   }
 
   /** Lazily loads top-level folders once when the user searches, prioritizing visible directories over dotfiles. */
   prefetchForSearch(): void {
     if (this.prefetchedSearch) return;
     this.prefetchedSearch = true;
-    const dirs = (this.folders.get("")?.entries ?? []).filter((e) => e.kind === "directory");
-    const visible = dirs.filter((e) => !e.name.startsWith("."));
-    const hidden = dirs.filter((e) => e.name.startsWith("."));
-    for (const dir of [...visible, ...hidden].slice(0, 24)) {
-      if (!this.folders.get(dir.name)?.entries) void this.list(dir.name);
+    const rootEntries = this.folders.get("")?.entries;
+    if (!rootEntries || rootEntries.length === 0) return;
+    const PREFETCH_LIMIT = 24;
+    let remaining = PREFETCH_LIMIT;
+    const hiddenDirs: string[] = [];
+    for (let i = 0; i < rootEntries.length; i += 1) {
+      const entry = rootEntries[i]!;
+      if (entry.kind !== "directory") continue;
+      if (entry.name.charCodeAt(0) === 46) {
+        if (hiddenDirs.length < PREFETCH_LIMIT) hiddenDirs.push(entry.name);
+        continue;
+      }
+      if (!this.folders.get(entry.name)?.entries) void this.list(entry.name);
+      remaining -= 1;
+      if (remaining === 0) return;
+    }
+    for (let i = 0; i < hiddenDirs.length && remaining > 0; i += 1) {
+      const name = hiddenDirs[i]!;
+      if (!this.folders.get(name)?.entries) void this.list(name);
+      remaining -= 1;
     }
   }
 
@@ -417,26 +516,33 @@ export class FilesStore {
     if (!q) return [];
     const wantsHidden = q.charCodeAt(0) === 46;
     const qHasSlash = q.includes("/");
-    const scored: Array<{
+    type ScoredHit = {
       entry: FileEntry;
       folder: string;
       path: string;
       rank: number;
       hidden: number;
       depth: number;
-    }> = [];
+    };
+    const compareScored = (a: ScoredHit, b: ScoredHit): number =>
+      a.hidden - b.hidden ||
+      a.rank - b.rank ||
+      a.depth - b.depth ||
+      a.entry.name.length - b.entry.name.length ||
+      a.path.localeCompare(b.path);
+    const LIMIT = 40;
+    // Bounded max-heap (root = worst of current top-40): rejects candidates strictly worse on the
+    // 4 scalar keys before allocating joinPath() or a wrapper object, and sorts only <= 40 winners.
+    const heap: ScoredHit[] = [];
     for (const [folder, state] of this.folders.entries()) {
       const entries = state.entries;
       if (!entries || entries.length === 0) continue;
-      const folderLower = folder ? folder.toLowerCase() : "";
-      const folderHidden = folder.length > 0 && (folder.charCodeAt(0) === 46 || folder.includes("/."));
+      const meta = folderSearchMeta(folder);
+      const folderLower = meta.lower;
+      const folderHidden = meta.hidden;
       const folderHasQ = folderLower.length > 0 && folderLower.includes(q);
-      const folderPrefixLower = folderLower ? `${folderLower}/` : "";
-      let depth = 0;
-      if (folder.length > 0) {
-        depth = 1;
-        for (let pos = folder.indexOf("/"); pos >= 0; pos = folder.indexOf("/", pos + 1)) depth += 1;
-      }
+      const folderPrefixLower = meta.prefixLower;
+      const depth = meta.depth;
       const lowerNames = this.lowerNamesFor(entries);
       for (let i = 0; i < entries.length; i += 1) {
         const entry = entries[i]!;
@@ -461,28 +567,48 @@ export class FilesStore {
           const prev = nameLower.charCodeAt(idx - 1);
           rank = prev === 45 || prev === 95 || prev === 46 || prev === 32 ? 2 : 3;
         }
-        scored.push({
-          entry,
-          folder,
-          path: joinPath(folder, entry.name),
-          rank,
-          hidden: isHidden ? 1 : 0,
-          depth,
-        });
+        const hidden = isHidden ? 1 : 0;
+        if (heap.length === LIMIT) {
+          const worst = heap[0]!;
+          const scalarCmp =
+            hidden - worst.hidden ||
+            rank - worst.rank ||
+            depth - worst.depth ||
+            entry.name.length - worst.entry.name.length;
+          if (scalarCmp > 0) continue;
+          const path = joinPath(folder, entry.name);
+          if (scalarCmp === 0 && path.localeCompare(worst.path) >= 0) continue;
+          heap[0] = { entry, folder, path, rank, hidden, depth };
+          let pos = 0;
+          while (true) {
+            const left = (pos << 1) + 1;
+            if (left >= LIMIT) break;
+            const right = left + 1;
+            const child = right < LIMIT && compareScored(heap[right]!, heap[left]!) > 0 ? right : left;
+            if (compareScored(heap[child]!, heap[pos]!) <= 0) break;
+            const tmp = heap[pos]!;
+            heap[pos] = heap[child]!;
+            heap[child] = tmp;
+            pos = child;
+          }
+        } else {
+          const item: ScoredHit = { entry, folder, path: joinPath(folder, entry.name), rank, hidden, depth };
+          let pos = heap.length;
+          heap.push(item);
+          while (pos > 0) {
+            const parent = (pos - 1) >> 1;
+            if (compareScored(heap[pos]!, heap[parent]!) <= 0) break;
+            heap[pos] = heap[parent]!;
+            heap[parent] = item;
+            pos = parent;
+          }
+        }
       }
     }
-    scored.sort(
-      (a, b) =>
-        a.hidden - b.hidden ||
-        a.rank - b.rank ||
-        a.depth - b.depth ||
-        a.entry.name.length - b.entry.name.length ||
-        a.path.localeCompare(b.path),
-    );
-    const limit = Math.min(40, scored.length);
+    if (heap.length > 1) heap.sort(compareScored);
     const out: SearchHit[] = [];
-    for (let i = 0; i < limit; i += 1) {
-      const item = scored[i]!;
+    for (let i = 0; i < heap.length; i += 1) {
+      const item = heap[i]!;
       const git = item.entry.git ?? this.gitBadgeFor(item.path);
       out.push({
         path: item.path,
@@ -512,16 +638,7 @@ export class FilesStore {
     this.stashActiveDraft();
     this.setSelection(clean);
     this.expandAncestors(clean);
-    if (pushHistory && this.root) {
-      const cur = this.history[this.historyIndex];
-      if (!cur || cur.folder !== this.root.folder || cur.file !== clean) {
-        this.history = [
-          ...this.history.slice(0, this.historyIndex + 1),
-          { folder: this.root.folder, file: clean },
-        ].slice(-MAX_HISTORY);
-        this.historyIndex = this.history.length - 1;
-      }
-    }
+    if (pushHistory && this.root) this.pushHistoryEntry(this.root.folder, clean);
     this.recordRecent(clean);
     this.emit();
     void this.readFile(clean, baseName(clean));
@@ -532,16 +649,7 @@ export class FilesStore {
     this.readSeq++;
     this.pendingReadSaves = null;
     this.activeFile = null;
-    if (pushHistory && this.root) {
-      const cur = this.history[this.historyIndex];
-      if (!cur || cur.folder !== this.root.folder || cur.file !== null) {
-        this.history = [
-          ...this.history.slice(0, this.historyIndex + 1),
-          { folder: this.root.folder, file: null },
-        ].slice(-MAX_HISTORY);
-        this.historyIndex = this.history.length - 1;
-      }
-    }
+    if (pushHistory && this.root) this.pushHistoryEntry(this.root.folder, null);
     this.emit();
   }
 
@@ -818,18 +926,47 @@ export class FilesStore {
     this.emit();
   }
 
+  private pushHistoryEntry(folder: string, file: string | null): void {
+    const cur = this.history[this.historyIndex];
+    if (cur && cur.folder === folder && cur.file === file) return;
+    const end = this.historyIndex + 1;
+    const start = Math.max(0, end + 1 - MAX_HISTORY);
+    const next: Array<{ folder: string; file: string | null }> = [];
+    for (let i = start; i < end; i += 1) next.push(this.history[i]!);
+    next.push({ folder, file });
+    this.history = next;
+    this.historyIndex = next.length - 1;
+  }
+
   private expandAncestors(filePath: string): void {
-    const parts = filePath.split("/").filter(Boolean);
     let cur = "";
-    for (let i = 0; i < parts.length - 1; i++) {
-      cur = cur ? `${cur}/${parts[i]}` : parts[i]!;
-      this.expanded.add(cur);
-      if (!this.folders.get(cur)?.entries) void this.list(cur);
+    let prevSeg: string | undefined;
+    let pos = 0;
+    const len = filePath.length;
+    while (pos < len) {
+      const slash = filePath.indexOf("/", pos);
+      const end = slash < 0 ? len : slash;
+      if (end > pos) {
+        const seg = filePath.slice(pos, end);
+        if (prevSeg !== undefined) {
+          cur = cur ? `${cur}/${prevSeg}` : prevSeg;
+          this.expanded.add(cur);
+          if (!this.folders.get(cur)?.entries) void this.list(cur);
+        }
+        prevSeg = seg;
+      }
+      if (slash < 0) break;
+      pos = slash + 1;
     }
   }
 
   private recordRecent(path: string): void {
-    this.recents = [path, ...this.recents.filter((item) => item !== path)].slice(0, MAX_RECENTS);
+    const next: string[] = [path];
+    for (let i = 0; i < this.recents.length && next.length < MAX_RECENTS; i += 1) {
+      const item = this.recents[i]!;
+      if (item !== path) next.push(item);
+    }
+    this.recents = next;
     if (this.root) writeStoredRecents(this.root.folder, this.recents);
   }
 
@@ -953,23 +1090,49 @@ export class FilesStore {
   }
 
   private forgetGone(folder: string, entries: FileEntry[]): void {
-    const present = new Set(entries.map((entry) => joinPath(folder, entry.name)));
-    const kept = new Set(
-      entries.filter((entry) => entry.kind === "directory").map((entry) => joinPath(folder, entry.name)),
-    );
-    const known = new Set([...this.expanded, ...this.folders.keys()]);
-    const gone = [...known].filter((path) => path !== folder && parentPath(path) === folder && !kept.has(path));
+    const present = new Set<string>();
+    const kept = new Set<string>();
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i]!;
+      const full = joinPath(folder, entry.name);
+      present.add(full);
+      if (entry.kind === "directory") kept.add(full);
+    }
+    const gone: string[] = [];
+    const checkGone = (path: string) => {
+      if (path !== folder && parentPath(path) === folder && !kept.has(path)) gone.push(path);
+    };
+    for (const path of this.expanded) checkGone(path);
+    for (const path of this.folders.keys()) {
+      if (!this.expanded.has(path)) checkGone(path);
+    }
     const selectedGone =
       this.selected !== undefined && parentPath(this.selected) === folder && !present.has(this.selected);
     if (gone.length === 0 && !selectedGone) return;
-    const inside = (path: string) => gone.some((top) => path === top || path.startsWith(`${top}/`));
-    this.folders = new Map(this.folders);
-    for (const path of [...known].filter(inside)) {
-      this.expanded.delete(path);
-      this.folders.delete(path);
-      this.requests.delete(path);
+    const isDescendant = (path: string, allowEqual: boolean): boolean => {
+      for (let i = 0; i < gone.length; i += 1) {
+        const top = gone[i]!;
+        if (allowEqual && path === top) return true;
+        if (path.length > top.length && path.charCodeAt(top.length) === 47 && path.startsWith(top)) return true;
+      }
+      return false;
+    };
+    const nextFolders = new Map(this.folders);
+    for (const path of this.expanded) {
+      if (isDescendant(path, true)) {
+        this.expanded.delete(path);
+        nextFolders.delete(path);
+        this.requests.delete(path);
+      }
     }
-    if (this.selected !== undefined && (selectedGone || gone.some((top) => this.selected!.startsWith(`${top}/`))))
+    for (const path of nextFolders.keys()) {
+      if (isDescendant(path, true)) {
+        nextFolders.delete(path);
+        this.requests.delete(path);
+      }
+    }
+    this.folders = nextFolders;
+    if (this.selected !== undefined && (selectedGone || isDescendant(this.selected, false)))
       this.setSelection(folder || undefined);
   }
 
@@ -1019,7 +1182,10 @@ export class FilesStore {
   private rows(): Row[] {
     const rows: Row[] = [];
     const walk = (folder: string, depth: number) => {
-      for (const entry of this.folders.get(folder)?.entries ?? []) {
+      const entries = this.folders.get(folder)?.entries;
+      if (!entries || entries.length === 0) return;
+      for (let i = 0; i < entries.length; i += 1) {
+        const entry = entries[i]!;
         const path = joinPath(folder, entry.name);
         const expanded = entry.kind === "directory" && this.expanded.has(path);
         const git = entry.git ?? this.gitBadgeFor(path);

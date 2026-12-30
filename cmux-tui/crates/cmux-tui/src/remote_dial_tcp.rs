@@ -1,6 +1,7 @@
 //! `cmux remote dial-tcp`: one loopback TCP stream on the remote machine,
 //! carried on stdin and stdout, so the tunnel can be an ssh `ProxyCommand`.
 
+use crate::block_on::BlockOnErased as _;
 use std::path::Path;
 
 use anyhow::anyhow;
@@ -34,7 +35,7 @@ pub(super) fn run_dial_tcp(args: &[String]) -> anyhow::Result<()> {
     let port = flags.forward_port.ok_or_else(|| anyhow!(messages.dial_tcp_port_required))?;
     let connected = start_connected(flags)?;
     let runtime = tokio_runtime()?;
-    let result = runtime.block_on(async {
+    let result = runtime.block_on_erased(async {
         let multiplexer = connected.runtime.multiplexer();
         let mut finished = connected.runtime.subscribe_finished();
         // Setup waits on the daemon too: a signal or a lost session must end a

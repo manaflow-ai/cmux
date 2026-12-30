@@ -85,7 +85,8 @@ pub fn retry_delay(attempt: u32, unit: f64) -> Duration {
     let doublings = attempt.saturating_sub(1).min(16);
     let full = RETRY_FIRST.saturating_mul(1u32 << doublings).min(RETRY_CAP);
     let unit = if unit.is_finite() { unit.clamp(0.0, 1.0) } else { 0.0 };
-    full / 2 + (full / 2).mul_f64(unit)
+    let half = full.mul_f64(0.5);
+    half.saturating_add(half.mul_f64(unit))
 }
 
 /// The wait before retry number `attempt` (1 = the first) after a "not now": 1 s, 2 s, 4 s ... up
@@ -93,6 +94,11 @@ pub fn retry_delay(attempt: u32, unit: f64) -> Duration {
 pub fn refusal_delay(attempt: u32) -> Duration {
     let doublings = attempt.saturating_sub(1).min(16);
     REFUSAL_RETRY_FIRST.saturating_mul(1u32 << doublings).min(REFUSAL_RETRY_CAP)
+}
+
+#[inline]
+fn add_duration(at: Instant, dur: Duration) -> Instant {
+    at.checked_add(dur).unwrap_or(at)
 }
 
 /// Whether an error answer to a prompt only says "not now" (a just-restarted acpmux, a busy or
@@ -105,28 +111,11 @@ pub fn is_transient_refusal(
     code: Option<&str>,
     reason: Option<&str>,
 ) -> bool {
-    const MARKERS: [&str; 13] = [
-        "busy",
-        "unproven",
-        "starting",
-        "not_ready",
-        "notready",
-        "restarting",
-        "unavailable",
-        "loading",
-        "timed_out",
-        "timeout",
-        "not_connected",
-        "draining",
-        "retry",
-    ];
     if origin == Some("native") {
         return true;
     }
-    [reason, code].into_iter().flatten().any(|word| {
-        let word = word.to_lowercase();
-        MARKERS.iter().any(|marker| word.contains(marker))
-    })
+    reason.is_some_and(crate::transient::contains_transient_marker)
+        || code.is_some_and(crate::transient::contains_transient_marker)
 }
 
 /// What the owner does after an error answer ([`PromptOutbox::refusal`]).
@@ -638,7 +627,8 @@ impl PromptOutbox {
         if let Some(entry) = self.entry_mut(id) {
             let took =
                 entry.write_started.map_or(Duration::ZERO, |at| now.saturating_duration_since(at));
-            let moved = if entry.failures == 0 { now } else { entry.waiting_since + took };
+            let moved =
+                if entry.failures == 0 { now } else { add_duration(entry.waiting_since, took) };
             entry.waiting_since = moved.min(now);
             entry.write_started = None;
         }
@@ -666,7 +656,7 @@ impl PromptOutbox {
             entry.waiting_since = now;
         }
         entry.failures = entry.failures.saturating_add(1);
-        entry.not_before = Some(now + retry_delay(entry.failures, unit));
+        entry.not_before = Some(add_duration(now, retry_delay(entry.failures, unit)));
     }
 
     /// The Mac answered the prompt (its turn ended, or `{duplicate:true}`): sent, even one the
@@ -703,7 +693,7 @@ impl PromptOutbox {
         }
         entry.refusals = entry.refusals.saturating_add(1);
         let retry_in = refusal_delay(entry.refusals);
-        let retry_at = now + retry_in;
+        let retry_at = add_duration(now, retry_in);
         entry.state = State::Queued;
         entry.write_started = None;
         entry.mac_retry_at = None;
@@ -742,7 +732,7 @@ impl PromptOutbox {
             ResendState::Retrying { retry_in } => {
                 entry.refusals = entry.refusals.saturating_add(1);
                 let wait = retry_in.unwrap_or_else(|| refusal_delay(entry.refusals));
-                entry.mac_retry_at = Some(now + wait);
+                entry.mac_retry_at = Some(add_duration(now, wait));
             }
             _ => {
                 entry.refusals = 0;
@@ -757,6 +747,11 @@ impl PromptOutbox {
     /// outbox's), for the chat to say; `None` when it is not waiting on one.
     pub fn retry_in(&self, id: &str, now: Instant) -> Option<Duration> {
         let entry = self.entries.iter().find(|e| e.id == id)?;
+        Self::entry_retry_in(entry, now)
+    }
+
+    #[inline]
+    fn entry_retry_in(entry: &Entry, now: Instant) -> Option<Duration> {
         let at = match entry.state {
             State::Queued if entry.refusals > 0 => entry.not_before,
             State::Written => entry.mac_retry_at,
@@ -845,7 +840,7 @@ impl PromptOutbox {
             not_before: None,
             write_started: None,
         };
-        self.entries.insert(index + 1, replacement);
+        self.entries.insert(index.saturating_add(1), replacement);
         Some(EditStep::Replaced { remove: id.to_owned(), cancel_uploads })
     }
 
@@ -892,7 +887,7 @@ impl PromptOutbox {
         let mut position = 0usize;
         self.take_where(|e| {
             let here = position;
-            position += 1;
+            position = position.saturating_add(1);
             here >= index && e.state == State::Queued
         })
     }
@@ -936,16 +931,20 @@ impl PromptOutbox {
 
     /// How the prompt `id` looks at `now`. One this outbox does not hold (answered, cancelled, or
     /// never here) looks sent.
+    #[inline]
+    fn entry_look(entry: &Entry, now: Instant) -> PromptLook {
+        let not_now = (entry.state == State::Queued && entry.refusals > 0)
+            || (entry.state == State::Written && entry.mac_retry_at.is_some());
+        let waiting = not_now
+            || (matches!(entry.state, State::Queued | State::Writing)
+                && entry.uploaded()
+                && now.saturating_duration_since(entry.waiting_since) >= RETRYING_AFTER);
+        if waiting { PromptLook::Retrying } else { PromptLook::Sent }
+    }
+
     pub fn look(&self, id: &str, now: Instant) -> PromptLook {
         if let Some(entry) = self.entries.iter().find(|e| e.id == id) {
-            // A "not now" from the Mac shows at once: it is the Mac's own word that it goes again.
-            let not_now = (entry.state == State::Queued && entry.refusals > 0)
-                || (entry.state == State::Written && entry.mac_retry_at.is_some());
-            let waiting = not_now
-                || (matches!(entry.state, State::Queued | State::Writing)
-                    && entry.uploaded()
-                    && now.saturating_duration_since(entry.waiting_since) >= RETRYING_AFTER);
-            return if waiting { PromptLook::Retrying } else { PromptLook::Sent };
+            return Self::entry_look(entry, now);
         }
         if self.failed.iter().any(|f| f == id) { PromptLook::Failed } else { PromptLook::Sent }
     }
@@ -970,7 +969,7 @@ impl PromptOutbox {
                 // As in `expire`: it and every one behind it wait for its upload, not the link.
                 break;
             }
-            earlier(entry.stalled_since() + self.hold);
+            earlier(add_duration(entry.stalled_since(), self.hold));
             if self.link_up
                 && first_queued
                 && let Some(retry) = entry.not_before
@@ -987,7 +986,7 @@ impl PromptOutbox {
         self.entries
             .iter()
             .filter(|e| matches!(e.state, State::Queued | State::Writing) && e.uploaded())
-            .map(|e| e.waiting_since + RETRYING_AFTER)
+            .map(|e| add_duration(e.waiting_since, RETRYING_AFTER))
             .filter(|at| *at > now)
             .min()
             .map(|at| at.saturating_duration_since(now))
@@ -999,14 +998,14 @@ impl PromptOutbox {
         self.entries
             .iter()
             .map(|e| {
-                let look = self.look(&e.id, now);
+                let look = Self::entry_look(e, now);
                 let stopping = e.state == State::Cancelling;
                 PendingSend {
                     id: e.id.clone(),
                     text: e.text.clone(),
                     attachments: e.slots.iter().map(|s| s.id.clone()).collect(),
                     look,
-                    retry_in: self.retry_in(&e.id, now),
+                    retry_in: Self::entry_retry_in(e, now),
                     shown: !e.slots.is_empty() || look == PromptLook::Retrying || stopping,
                     can_send_now: self.link_up
                         && e.state == State::Queued

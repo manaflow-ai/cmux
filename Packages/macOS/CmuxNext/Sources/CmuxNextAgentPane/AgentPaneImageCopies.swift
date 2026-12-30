@@ -50,6 +50,63 @@ nonisolated enum AgentPaneImageCopies {
     private nonisolated static let nameTrimSet = CharacterSet(charactersIn: ".- ").union(.whitespacesAndNewlines)
 
     static func baseName(_ name: String, fallback: String = "Image") -> String {
+        var nameCopy = name
+        let asciiFast: String? = nameCopy.withUTF8 { bytes -> String? in
+            guard let base = bytes.baseAddress else { return nil }
+            let n = bytes.count
+            for i in 0..<n where base[i] >= 0x80 { return nil }
+            // Strip trailing \.[A-Za-z0-9]{1,5}$ (matching ICU '$', including before a single trailing '\n').
+            var stripStart = n, stripEnd = n
+            let checkEnd = (n > 0 && base[n - 1] == 0x0A) ? (n - 1) : n
+            var extLen = 0
+            var k = checkEnd - 1
+            while k >= 0 && extLen < 5 {
+                let b = base[k]
+                let isAlnum = (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A)
+                if !isAlnum { break }
+                extLen += 1
+                k -= 1
+            }
+            if extLen >= 1 && k >= 0 && base[k] == 0x2E {
+                stripStart = k
+                stripEnd = checkEnd
+            }
+            var out: [UInt8] = []
+            out.reserveCapacity(n)
+            for i in 0..<n {
+                if i >= stripStart && i < stripEnd { continue }
+                let b = base[i]
+                if b < 0x20 || b == 0x7F || b == 0x2F || b == 0x3A || b == 0x5C {
+                    out.append(0x2D) // '-'
+                } else {
+                    out.append(b)
+                }
+            }
+            var s = 0, e = out.count
+            while s < e {
+                let b = out[s]
+                if b == 0x2E || b == 0x2D || b == 0x20 || (b >= 0x09 && b <= 0x0D) { s += 1 } else { break }
+            }
+            while e > s {
+                let b = out[e - 1]
+                if b == 0x2E || b == 0x2D || b == 0x20 || (b >= 0x09 && b <= 0x0D) { e -= 1 } else { break }
+            }
+            var hasAlnum = false
+            for i in s..<e {
+                let b = out[i]
+                if (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) {
+                    hasAlnum = true
+                    break
+                }
+            }
+            guard hasAlnum else { return nil }
+            let trimmedLen = min(e - s, maximumNameBytes)
+            return out.withUnsafeBufferPointer { buf -> String? in
+                guard let outBase = buf.baseAddress else { return nil }
+                return String(decoding: UnsafeBufferPointer(start: outBase + s, count: trimmedLen), as: UTF8.self)
+            }
+        }
+        if let asciiFast { return asciiFast }
         var base = extensionRegex?.stringByReplacingMatches(in: name, range: NSRange(name.startIndex..., in: name), withTemplate: "") ?? name
         var scalars = String.UnicodeScalarView()
         for scalar in base.unicodeScalars where scalar.properties.generalCategory != .format {
@@ -63,7 +120,7 @@ nonisolated enum AgentPaneImageCopies {
 
     /// The first 8 hex digits of `data`'s SHA-256.
     static func shortHash(_ data: Data) -> String {
-        SHA256.hash(data: data).prefix(4).map { String(format: "%02x", $0) }.joined()
+        HexEncoding.lowercase(SHA256.hash(data: data).prefix(4))
     }
 
     /// Writes `src`'s copy into `folder` (once per image) and returns its file. An SVG is written
@@ -215,7 +272,7 @@ extension AgentPaneImageCopies {
     /// reads plain XML only. The folder is named by 16 bytes of the path's hash, so no two paths share it.
     nonisolated static func handedOut(_ file: URL, in folder: URL) -> URL {
         guard !file.hasDirectoryPath, file.pathExtension.lowercased() == "svg" else { return file }
-        let hash = SHA256.hash(data: Data(file.path.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+        let hash = HexEncoding.lowercase(SHA256.hash(data: Data(file.path.utf8)).prefix(16))
         return folder.appendingPathComponent(hash, isDirectory: true).appendingPathComponent(file.lastPathComponent, isDirectory: false)
     }
 

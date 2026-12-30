@@ -4,6 +4,7 @@
 // script parses without Pierre. The page ships no highlight worker, so the lines are drawn plain
 // (added and removed tints, no syntax colours) rather than tokenized on the page's main thread;
 // the full diff viewer, one click away, has them.
+import { matchesMedia } from "../../ui/mediaQuery";
 import { useEffect, useMemo, useState } from "react";
 import { observeRootAttributes } from "../../ui/rootAttributeObserver";
 import { getSingularPatch, setLanguageOverride } from "@pierre/diffs";
@@ -19,7 +20,7 @@ import {
 function pageThemeType(): "light" | "dark" {
   const theme = document.documentElement.dataset.theme;
   if (theme === "light" || theme === "dark") return theme;
-  return typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  return matchesMedia("(prefers-color-scheme: light)") ? "light" : "dark";
 }
 
 /// Pierre paints its host in the page colour; here it is clear, so the row's surface shows.

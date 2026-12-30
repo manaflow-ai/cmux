@@ -115,11 +115,14 @@ public nonisolated struct AttachmentSourceApps: Sendable {
         (self.app, self.ownBundleId) = (app, ownBundleId)
     }
 
-    public static let live = AttachmentSourceApps(
-        app: { bundleId in
-            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) else { return nil }
-            let name = FileManager.default.displayName(atPath: url.path)
-            return name.hasSuffix(".app") ? String(name.dropLast(4)) : name
-        },
-        ownBundleId: { Bundle.main.bundleIdentifier })
+    public static let live: AttachmentSourceApps = {
+        let cache = LaunchServicesBundleURLCache()
+        return AttachmentSourceApps(
+            app: { bundleId in
+                guard let url = cache.url(for: bundleId) else { return nil }
+                let name = FileManager.default.displayName(atPath: url.path)
+                return name.hasSuffix(".app") ? String(name.dropLast(4)) : name
+            },
+            ownBundleId: { Bundle.main.bundleIdentifier })
+    }()
 }

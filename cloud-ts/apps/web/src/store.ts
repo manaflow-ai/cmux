@@ -90,6 +90,7 @@ export class Store {
   private dirty = new Set<string>();
   private scheduled = false;
   private localN = 0;
+  private pendingLists?: { threads: Set<string>; machines: Set<string> };
   private saveListsTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
@@ -113,15 +114,43 @@ export class Store {
     void this.refreshLists();
   }
 
-  async refreshLists() {
-    const r = await this.transport.lists();
+  async refreshLists(recheck = true): Promise<void> {
+    // lastSeq orders transcript events, not project moves. Track the rows changed
+    // during each read, including deletions of machines we haven't listed yet.
+    const changed = { threads: new Set<string>(), machines: new Set<string>() };
+    this.pendingLists = changed;
+    let r;
+    try {
+      r = await this.transport.lists();
+      if (this.pendingLists !== changed) return;
+    } finally {
+      if (this.pendingLists === changed) this.pendingLists = undefined;
+    }
     if (!r) return;
     if ("unauthorized" in r) return this.setLists({ unauthorized: true });
-    // The server's lists replace this browser's copy; threads not yet acknowledged stay.
-    const threads: Record<string, ThreadInfo> = {};
-    for (const [id, t] of Object.entries(this.lists.threads)) if (isLocal(id)) threads[id] = t;
-    for (const t of r.threads) threads[t.id] = this.lists.threads[t.id]?.lastSeq! > t.lastSeq ? this.lists.threads[t.id]! : t;
-    this.setLists({ threads, machines: Object.fromEntries(r.machines.map((m) => [m.id, m])), loaded: true, unauthorized: false });
+
+    const threads = Object.fromEntries(r.threads.map((t) => [t.id, t]));
+    const machines = Object.fromEntries(r.machines.map((m) => [m.id, m]));
+    let missed = false;
+    for (const [id, t] of Object.entries(this.lists.threads)) {
+      const listed = threads[id];
+      if (isLocal(id) || (listed && t.lastSeq > listed.lastSeq)) threads[id] = t;
+      else if (changed.threads.has(id) && (!listed || t.lastSeq === listed.lastSeq)) {
+        if (!listed) missed = true;
+        threads[id] = t;
+      }
+    }
+    for (const id of changed.machines) {
+      const current = this.lists.machines[id];
+      if (!current) delete machines[id];
+      else {
+        if (!machines[id]) missed = true;
+        machines[id] = current;
+      }
+    }
+    this.setLists({ threads, machines, loaded: true, unauthorized: false });
+    // Ask once after an omission in case a row really was deleted.
+    if (missed && recheck) await this.refreshLists(false);
   }
 
   // ---------- lists ----------
@@ -147,6 +176,7 @@ export class Store {
   }
 
   private setThread(t: ThreadInfo) {
+    this.pendingLists?.threads.add(t.id);
     const prev = this.lists.threads[t.id];
     this.setLists({ threads: { ...this.lists.threads, [t.id]: t } });
     if (t.status === "working" || t.status === "error") this.awaiting.delete(t.id);
@@ -166,6 +196,7 @@ export class Store {
       case "thread":
         return this.setThread(m.thread);
       case "machine": {
+        this.pendingLists?.machines.add(m.machine.id);
         const machines = { ...this.lists.machines };
         if (m.machine.state === "deleted") delete machines[m.machine.id];
         else machines[m.machine.id] = m.machine;
@@ -444,6 +475,7 @@ export class Store {
         delete threads[id];
         // A `thread` message may have arrived first; keep whichever is newer.
         threads[real.id] = threads[real.id] ?? real;
+        this.pendingLists?.threads.add(real.id);
         const t = this.transcripts.get(id);
         if (t && !this.transcripts.has(real.id)) this.transcripts.set(real.id, t);
         else if (t && (req.prompt || req.content?.length) && !this.transcripts.get(real.id)!.items.length) addPending(this.transcript(real.id), req.prompt ?? "", req.content);

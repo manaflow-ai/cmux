@@ -184,13 +184,13 @@ import Foundation
     static func reply(url: String, key: String, userGesture: Bool, in model: AgentPaneModel) async -> [String: Any] {
         guard !model.remoteChat, model.gitWritesHere?() == true else { return AgentPaneModel.unsupported("repo.clone") }
         guard model.sessionId == nil else {
-            return AgentPaneModel.gitFailure(.sessionChanged, message: AgentPaneModel.repositoryCloneFailedMessage)
+            return await AgentPaneModel.gitFailure(.sessionChanged, message: AgentPaneModel.repositoryCloneFailedMessage)
         }
         guard userGesture || model.transport.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
         let pick = model.beginPick()
         let result = await model.repositoryClone.checkout(url: url, key: key)
         guard pick == model.pickSequence, model.sessionId == nil, !model.remoteChat else {
-            return AgentPaneModel.gitFailure(.sessionChanged, message: AgentPaneModel.repositoryCloneFailedMessage)
+            return await AgentPaneModel.gitFailure(.sessionChanged, message: AgentPaneModel.repositoryCloneFailedMessage)
         }
         switch result {
         case .success(let checkout):

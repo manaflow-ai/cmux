@@ -9,7 +9,6 @@
 //! kernel gave it (`CS_OPS_BLOB` through the socket's audit token), with its
 //! `CS_OPS_STATUS` flags and cdhash below: a real Developer ID signature of
 //! `cmux` by team 7WLXT3NR37.
-#![cfg(target_os = "macos")]
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};

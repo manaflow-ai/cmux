@@ -33,6 +33,14 @@ export function CommentComposer({
         value={message}
         onChange={(event) => setMessage(event.currentTarget.value)}
         onKeyDown={(event) => {
+          if (
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            event.altKey ||
+            event.shiftKey
+          )
+            return;
           if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && message.trim() !== "") {
             event.preventDefault();
             onSave(message);

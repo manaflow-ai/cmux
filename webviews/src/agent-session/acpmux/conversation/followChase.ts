@@ -28,6 +28,7 @@
 // moves nothing and the view steps at once.
 import { MOTION_MS, MOTION_SEND_CURVE, MOTION_SEND_MS } from "../../../motion/scale.generated";
 import { motionMode } from "../../../ui/motion/motionMode";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { motionToken } from "../../../ui/motion/motionTokens";
 import { currentChatMetrics } from "../chatDisplay";
 import { bezierAt, parseBezier } from "../../../ui/cubicBezier";
@@ -236,27 +237,24 @@ function sendMsOf(node: HTMLElement, scale: number): number {
 /// clock and curve (`--agent-motion-send-rise`, `--agent-ease-send-rise`), so everything moves as one.
 /// Off (the default), the rise uses the send step's clock (0: all lands at once).
 export function sendRiseMs(node: HTMLElement): number {
-  const style = node.ownerDocument.defaultView?.getComputedStyle(node);
-  return cssTimeMs(style?.getPropertyValue("--agent-motion-send-rise") ?? "") ?? sendMsOf(node, 1);
+  return cssTimeMs(motionToken(node, "--agent-motion-send-rise")) ?? sendMsOf(node, 1);
 }
 
 /// The pop's own rise (`--agent-motion-send-rise`, set only by the send pop): 0 when the pop is off,
 /// even with a page send clock. Pop-only paths read this so pop off changes nothing (review of #55252,
 /// F1: SEND-SLIM's `data-send-entrance` clock).
 export function popRiseMs(node: HTMLElement): number {
-  const style = node.ownerDocument.defaultView?.getComputedStyle(node);
-  return cssTimeMs(style?.getPropertyValue("--agent-motion-send-rise") ?? "") ?? 0;
+  return cssTimeMs(motionToken(node, "--agent-motion-send-rise")) ?? 0;
 }
 
 function sendRiseMsOf(node: HTMLElement, scale: number): number {
-  const style = node.ownerDocument.defaultView?.getComputedStyle(node);
-  return cssTimeMs(style?.getPropertyValue("--agent-motion-send-rise") ?? "") ?? sendMsOf(node, scale);
+  return cssTimeMs(motionToken(node, "--agent-motion-send-rise")) ?? sendMsOf(node, scale);
 }
 
 /// The rise's curve (`--agent-ease-send-rise`), else the send motion's own.
 function sendRiseEase(node: HTMLElement): (progress: number) => number {
-  const raw = node.ownerDocument.defaultView?.getComputedStyle(node).getPropertyValue("--agent-ease-send-rise") ?? "";
-  const curve = raw.trim() ? parseBezier(raw.trim()) : undefined;
+  const raw = motionToken(node, "--agent-ease-send-rise");
+  const curve = raw ? parseBezier(raw) : undefined;
   return curve ? (progress) => bezierAt(curve, progress) : sendEase;
 }
 
@@ -453,6 +451,10 @@ export function createFollowChase(arm: FollowMotionArm): FollowChase {
   };
   const step = (now: number) => {
     frame = undefined;
+    if (!thread || isPageHidden(thread.ownerDocument)) {
+      stop();
+      return;
+    }
     // This frame came FRAMELESS_MS or more after being asked for: the page drew nothing (covered by
     // another workspace), so nobody saw the chase start. Land before paint instead of sliding from where
     // it was held: one block arriving while away drew 79 px off on the first frame back (#41252).
@@ -595,6 +597,10 @@ export function createFollowChase(arm: FollowMotionArm): FollowChase {
   const resume = () => {
     cancelRecheck();
     if (x === 0 || frame !== undefined || !thread) return;
+    if (isPageHidden(thread.ownerDocument)) {
+      stop();
+      return;
+    }
     const view = thread.ownerDocument.defaultView;
     const timeline = thread.ownerDocument.timeline?.currentTime;
     last = typeof timeline === "number" ? timeline : performance.now();
@@ -623,6 +629,10 @@ export function createFollowChase(arm: FollowMotionArm): FollowChase {
         return;
       }
       if (!following || !thread) return;
+      if (isPageHidden(thread.ownerDocument)) {
+        stop();
+        return;
+      }
       recheck = thread.ownerDocument.defaultView?.requestAnimationFrame(() => {
         recheck = undefined;
         if (following()) resume();
@@ -637,6 +647,10 @@ export function createFollowChase(arm: FollowMotionArm): FollowChase {
     },
     carry(node, px) {
       if (!(Math.abs(px) >= 0.01)) return;
+      if (isPageHidden(node.ownerDocument)) {
+        stop();
+        return;
+      }
       if (thread && thread !== node) stop();
       thread = node;
       x += px;
@@ -682,6 +696,10 @@ export function createFollowChase(arm: FollowMotionArm): FollowChase {
     shift(node, moved, below = Number.POSITIVE_INFINITY, held = false, arrived = false, sent = false) {
       // A shell that opts out (`data-follow-glide="off"`, the gallery's and harnesses') steps.
       if (!node || !(Math.abs(moved) > 0.5) || arm === "instant" || node.closest(FOLLOW_GLIDE_OFF)) return false;
+      if (isPageHidden(node.ownerDocument)) {
+        stop();
+        return false;
+      }
       const speed = speedOf(node);
       if (!(speed > 0)) {
         stop();

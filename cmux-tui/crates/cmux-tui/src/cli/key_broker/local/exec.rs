@@ -39,7 +39,7 @@ impl Masker {
             .map(|v| Zeroizing::new(v.as_bytes().to_vec()))
             .collect();
         // Longest first, so a value that contains another masks whole.
-        needles.sort_by_key(|n| std::cmp::Reverse(n.len()));
+        needles.sort_by_key_erased(|n| std::cmp::Reverse(n.len()));
         let keep = needles.first().map_or(0, |n| n.len() - 1);
         Self { needles, keep, pending: Zeroizing::new(Vec::new()) }
     }

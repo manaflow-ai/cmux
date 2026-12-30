@@ -11,18 +11,24 @@ pub(crate) struct AgentWrapperMessages {
     pub agent_start_failed: &'static str,
 }
 
-pub(super) const ENGLISH: AgentWrapperMessages = AgentWrapperMessages {
+#[rustfmt::skip]
+pub(super) fn english() -> AgentWrapperMessages {
+    cmux_embed::packed_struct!(AgentWrapperMessages {
     hooks_unavailable: "cmux: starting the agent without cmux status updates",
     agent_not_found: "cmux: the agent executable was not found",
     claude_install_hint: "cmux: Claude Code is not installed. To install it, run: curl -fsSL https://claude.ai/install.sh | bash",
     codex_install_hint: "cmux: Codex is not installed. To install it, run: curl -fsSL https://chatgpt.com/codex/install.sh | sh",
     agent_start_failed: "cmux: the agent could not be started",
-};
+})
+}
 
-pub(super) const JAPANESE: AgentWrapperMessages = AgentWrapperMessages {
+#[rustfmt::skip]
+pub(super) fn japanese() -> AgentWrapperMessages {
+    cmux_embed::packed_struct!(AgentWrapperMessages {
     hooks_unavailable: "cmux: cmux のステータス更新なしでエージェントを起動します",
     agent_not_found: "cmux: エージェントの実行ファイルが見つかりません",
     claude_install_hint: "cmux: Claude Code がインストールされていません。インストールするには次を実行してください: curl -fsSL https://claude.ai/install.sh | bash",
     codex_install_hint: "cmux: Codex がインストールされていません。インストールするには次を実行してください: curl -fsSL https://chatgpt.com/codex/install.sh | sh",
     agent_start_failed: "cmux: エージェントを起動できませんでした",
-};
+})
+}

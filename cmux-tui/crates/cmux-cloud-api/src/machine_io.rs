@@ -291,7 +291,7 @@ impl std::io::Seek for SpoolFile {
 }
 
 fn storage_error(error: std::io::Error) -> Direct {
-    Direct::Done(Answer::error(
+    Direct::done(Answer::error(
         0,
         "local_io",
         &format!("the downloaded response could not be stored: {error}"),
@@ -587,7 +587,7 @@ async fn perform_once(
         answer
     };
     match direct::run(client, &grant, request).await {
-        Direct::Done(answer) => return (Route::Direct, with_diag(answer, mint_diagnostics)),
+        Direct::Done(answer) => return (Route::Direct, with_diag(*answer, mint_diagnostics)),
         Direct::Fallback => {}
         Direct::Auth => {
             cache.clear();
@@ -600,7 +600,7 @@ async fn perform_once(
                     mint_diagnostics = diag;
                     match direct::run(client, &grant, request).await {
                         Direct::Done(answer) => {
-                            return (Route::Direct, with_diag(answer, mint_diagnostics));
+                            return (Route::Direct, with_diag(*answer, mint_diagnostics));
                         }
                         Direct::Fallback => {}
                         Direct::Auth => hold(&cache, &now, 503),

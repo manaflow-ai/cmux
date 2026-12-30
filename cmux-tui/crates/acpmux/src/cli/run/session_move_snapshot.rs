@@ -18,6 +18,7 @@
 use super::*;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use cmux_tui_util::sort::SliceSortErased as _;
 use futures::StreamExt as _;
 
 /// The most records a copy keeps, and so the most this asks for (`peer_snapshot::SESSION_EVENTS`).
@@ -80,7 +81,7 @@ pub(crate) fn bundle_from_snapshot(
         .filter_map(|r| serde_json::from_value(r.clone()).ok())
         .filter(|r: &crate::store::EventRecord| r.seq > 0)
         .collect();
-    records.sort_by_key(|r| r.seq);
+    records.sort_by_key_erased(|r| r.seq);
     records.dedup_by_key(|r| r.seq);
     let last_seq = records.last().map_or(0, |r| r.seq);
     let mut kept = json!({

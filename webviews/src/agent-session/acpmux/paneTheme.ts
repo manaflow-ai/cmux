@@ -1,5 +1,6 @@
 import { SCROLLER_FADE_ATTRIBUTE } from "../../scrollers";
 import { guardedStylesheet } from "../../surfaces/stylesheetGuard";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { applyAgentTheme } from "../shared/theme";
 import { configureSubagentTrayPlacement } from "./subagents/subagentTrayPlacement";
 import { configureSelectionReply } from "./conversation/selectionReplyModel";
@@ -19,7 +20,9 @@ import { configureRunElsewhere } from "./conversation/runElsewhereModel";
 export function applyPaneTheme(theme: Record<string, unknown>): void {
   applyAgentTheme(theme as never);
   // The agent chat's scrollbars fade at rest and widen near the pointer (scrollers.ts).
-  document.documentElement.setAttribute(SCROLLER_FADE_ATTRIBUTE, "");
+  if (!document.documentElement.hasAttribute(SCROLLER_FADE_ATTRIBUTE)) {
+    document.documentElement.setAttribute(SCROLLER_FADE_ATTRIBUTE, "");
+  }
   configureToolRunLook(theme.toolRunLook);
   configureSentLook(theme.sentLook);
   configureInboxNoticeLook(theme.inboxNoticeLook);
@@ -37,7 +40,51 @@ export function applyPaneTheme(theme: Record<string, unknown>): void {
 }
 
 const USER_THEME_ID = "acpmux-user-theme";
-let userThemeKeptLast: MutationObserver | undefined;
+
+type UserThemeWatcher = {
+  disconnect: () => void;
+};
+
+const userThemeWatchers = new WeakMap<Document, UserThemeWatcher>();
+
+function keepUserThemeLast(doc: Document): void {
+  const sheet = doc.getElementById(USER_THEME_ID);
+  if (sheet && sheet.parentNode === doc.head && doc.head.lastElementChild !== sheet) {
+    doc.head.append(sheet);
+  }
+}
+
+function ensureUserThemeWatcher(doc: Document): void {
+  if (userThemeWatchers.has(doc) || typeof MutationObserver === "undefined" || !doc.head) return;
+  let observer: MutationObserver | undefined;
+  const attach = () => {
+    if (observer || !doc.head) return;
+    // Fires only when the head's children change (a stylesheet added): moving the sheet back is one
+    // more mutation, after which it is last and nothing moves.
+    observer = new MutationObserver(() => keepUserThemeLast(doc));
+    observer.observe(doc.head, { childList: true });
+  };
+  const detach = () => {
+    if (!observer) return;
+    observer.disconnect();
+    observer = undefined;
+  };
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      detach();
+    } else {
+      keepUserThemeLast(doc);
+      attach();
+    }
+  }, doc);
+  if (!isPageHidden(doc)) attach();
+  userThemeWatchers.set(doc, {
+    disconnect() {
+      detach();
+      stopVisibility();
+    },
+  });
+}
 
 /**
  * Install the person's `agent-pane/theme.css` before the first render when already known: any CSS,
@@ -49,26 +96,20 @@ let userThemeKeptLast: MutationObserver | undefined;
  * good one stays; the style element's `data-refused` says why.
  */
 export function applyPaneThemeCSS(themeCSS: string): void {
-  let style = document.getElementById(USER_THEME_ID) as HTMLStyleElement | null;
+  const doc = document;
+  let style = doc.getElementById(USER_THEME_ID) as HTMLStyleElement | null;
   if (!style) {
-    style = document.createElement("style");
+    style = doc.createElement("style");
     style.id = USER_THEME_ID;
   }
   const sheet = style;
   delete sheet.dataset.refused;
-  sheet.textContent = guardedStylesheet(themeCSS, sheet.textContent ?? "", (why) => {
+  const current = sheet.textContent ?? "";
+  const nextText = guardedStylesheet(themeCSS, current, (why) => {
     sheet.dataset.refused = why;
     console.warn(`agent-pane/theme.css not applied: ${why}; it loads nothing by address (inline images as data: URLs)`);
   });
-  if (document.head.lastElementChild !== style) document.head.append(style);
-  if (!userThemeKeptLast && typeof MutationObserver !== "undefined") {
-    // Fires only when the head's children change (a stylesheet added): moving the sheet back is one
-    // more mutation, after which it is last and nothing moves.
-    userThemeKeptLast = new MutationObserver(() => {
-      const sheet = document.getElementById(USER_THEME_ID);
-      if (sheet && sheet.parentNode === document.head && document.head.lastElementChild !== sheet)
-        document.head.append(sheet);
-    });
-    userThemeKeptLast.observe(document.head, { childList: true });
-  }
+  if (nextText !== current) sheet.textContent = nextText;
+  if (doc.head.lastElementChild !== style) doc.head.append(style);
+  ensureUserThemeWatcher(doc);
 }

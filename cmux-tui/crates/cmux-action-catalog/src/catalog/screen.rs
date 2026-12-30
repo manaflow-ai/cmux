@@ -212,7 +212,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "paintpalette",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screen", "identity", 101).style("submenu").folder("appearance").label(t("Localizable", "argument.color", "Color"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screen", "identity", 101).style("submenu").folder("appearance").label(&t("Localizable", "argument.color", "Color"))], ..SurfacePlan::DEFAULT },
         arguments: &[args::COLOR],
         targets: &["screen"],
         cli_name: "screen set-color",
@@ -226,7 +226,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "circle.slash",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screen", "identity", 9).parent("screen.setColor").label(t("Localizable", "menu.object.removeColor", "Remove Color"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screen", "identity", 9).parent("screen.setColor").label(&t("Localizable", "menu.object.removeColor", "Remove Color"))], ..SurfacePlan::DEFAULT },
         targets: &["screen"],
         cli_name: "screen clear-color",
         ..Action::DEFAULT
@@ -239,7 +239,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "face.smiling",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screen", "identity", 102).folder("appearance").label(t("Localizable", "menu.icon.set", "Set Icon…"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screen", "identity", 102).folder("appearance").label(&t("Localizable", "menu.icon.set", "Set Icon…"))], ..SurfacePlan::DEFAULT },
         arguments: &[args::ICON.optional()],
         targets: &["screen"],
         cli_name: "screen set-icon",
@@ -253,7 +253,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "circle.dashed",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screen", "identity", 103).folder("appearance").label(t("Localizable", "menu.icon.remove", "Remove Icon"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screen", "identity", 103).folder("appearance").label(&t("Localizable", "menu.icon.remove", "Remove Icon"))], ..SurfacePlan::DEFAULT },
         targets: &["screen"],
         cli_name: "screen clear-icon",
         ..Action::DEFAULT
@@ -266,7 +266,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "pin",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screen", "identity", 104).label(t("Localizable", "menu.screen.togglePin", "Pin/Unpin Screen"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screen", "identity", 104).label(&t("Localizable", "menu.screen.togglePin", "Pin/Unpin Screen"))], ..SurfacePlan::DEFAULT },
         targets: &["screen"],
         cli_name: "screen toggle-pin",
         ..Action::DEFAULT
@@ -279,7 +279,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screen", "identity", 0).parent("screen.setColor").label(t("Localizable", "argument.value.grey", "Grey"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screen", "identity", 0).parent("screen.setColor").label(&t("Localizable", "argument.value.grey", "Grey"))], ..SurfacePlan::DEFAULT },
         targets: &["screen"],
         cli_name: "screen color-grey",
         ..Action::DEFAULT
@@ -292,7 +292,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screen", "identity", 1).parent("screen.setColor").label(t("Localizable", "argument.value.blue", "Blue"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screen", "identity", 1).parent("screen.setColor").label(&t("Localizable", "argument.value.blue", "Blue"))], ..SurfacePlan::DEFAULT },
         targets: &["screen"],
         cli_name: "screen color-blue",
         ..Action::DEFAULT
@@ -305,7 +305,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screen", "identity", 2).parent("screen.setColor").label(t("Localizable", "argument.value.red", "Red"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screen", "identity", 2).parent("screen.setColor").label(&t("Localizable", "argument.value.red", "Red"))], ..SurfacePlan::DEFAULT },
         targets: &["screen"],
         cli_name: "screen color-red",
         ..Action::DEFAULT
@@ -318,7 +318,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screen", "identity", 3).parent("screen.setColor").label(t("Localizable", "argument.value.yellow", "Yellow"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screen", "identity", 3).parent("screen.setColor").label(&t("Localizable", "argument.value.yellow", "Yellow"))], ..SurfacePlan::DEFAULT },
         targets: &["screen"],
         cli_name: "screen color-yellow",
         ..Action::DEFAULT
@@ -331,7 +331,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screen", "identity", 4).parent("screen.setColor").label(t("Localizable", "argument.value.green", "Green"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screen", "identity", 4).parent("screen.setColor").label(&t("Localizable", "argument.value.green", "Green"))], ..SurfacePlan::DEFAULT },
         targets: &["screen"],
         cli_name: "screen color-green",
         ..Action::DEFAULT
@@ -344,7 +344,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screen", "identity", 5).parent("screen.setColor").label(t("Localizable", "argument.value.pink", "Pink"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screen", "identity", 5).parent("screen.setColor").label(&t("Localizable", "argument.value.pink", "Pink"))], ..SurfacePlan::DEFAULT },
         targets: &["screen"],
         cli_name: "screen color-pink",
         ..Action::DEFAULT
@@ -357,7 +357,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screen", "identity", 6).parent("screen.setColor").label(t("Localizable", "argument.value.purple", "Purple"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screen", "identity", 6).parent("screen.setColor").label(&t("Localizable", "argument.value.purple", "Purple"))], ..SurfacePlan::DEFAULT },
         targets: &["screen"],
         cli_name: "screen color-purple",
         ..Action::DEFAULT
@@ -370,7 +370,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screen", "identity", 7).parent("screen.setColor").label(t("Localizable", "argument.value.cyan", "Cyan"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screen", "identity", 7).parent("screen.setColor").label(&t("Localizable", "argument.value.cyan", "Cyan"))], ..SurfacePlan::DEFAULT },
         targets: &["screen"],
         cli_name: "screen color-cyan",
         ..Action::DEFAULT
@@ -383,7 +383,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "circle.fill",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screen", "identity", 8).parent("screen.setColor").label(t("Localizable", "argument.value.orange", "Orange"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("screen", "identity", 8).parent("screen.setColor").label(&t("Localizable", "argument.value.orange", "Orange"))], ..SurfacePlan::DEFAULT },
         targets: &["screen"],
         cli_name: "screen color-orange",
         ..Action::DEFAULT
@@ -422,7 +422,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "arrow.right.square",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screen", "move", 302).folder("move").label(t("Localizable", "menu.object.moveToWorkspace", "Move to Workspace…"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screen", "move", 302).folder("move").label(&t("Localizable", "menu.object.moveToWorkspace", "Move to Workspace…"))], ..SurfacePlan::DEFAULT },
         arguments: &[args::WORKSPACE],
         targets: &["screen"],
         cli_name: "screen move-to-workspace",
@@ -436,7 +436,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "plus.rectangle.on.rectangle",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screen", "move", 303).folder("move").label(t("Localizable", "menu.object.moveToNewWorkspace", "Move to New Workspace"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screen", "move", 303).folder("move").label(&t("Localizable", "menu.object.moveToNewWorkspace", "Move to New Workspace"))], ..SurfacePlan::DEFAULT },
         targets: &["screen"],
         cli_name: "screen move-to-new-workspace",
         ..Action::DEFAULT
@@ -449,7 +449,7 @@ pub static ACTIONS: &[Action] = &[
         category: "screen",
         symbol: "macwindow.badge.plus",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screen", "move", 304).folder("move").label(t("Localizable", "menu.object.moveToNewWindow", "Move to New Window"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("screen", "move", 304).folder("move").label(&t("Localizable", "menu.object.moveToNewWindow", "Move to New Window"))], ..SurfacePlan::DEFAULT },
         targets: &["screen"],
         cli_name: "screen move-to-new-window",
         ..Action::DEFAULT

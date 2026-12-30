@@ -8,6 +8,8 @@
 //! directory listing and file sizes, and JSON decoding of a decrypted record into the shapes
 //! below. The app reads the facts, asks the op, and applies the answer.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 
 /// `CookieBackups.restorePrefix`.
@@ -34,23 +36,38 @@ pub fn key_service(bundle_id: Option<&str>) -> String {
     format!("{}.cookie-backup-key", bundle_name(bundle_id))
 }
 
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+
 /// `app:<32 hex>` for the 16 random bytes `bytes` (`save`).
 pub fn restore_id(bytes: &[u8; 16]) -> String {
-    let mut id = String::from(RESTORE_PREFIX);
-    for byte in bytes {
-        id.push_str(&format!("{byte:02x}"));
+    let mut out = String::with_capacity(RESTORE_PREFIX.len() + 32);
+    out.push_str(RESTORE_PREFIX);
+    let mut buf = [0u8; 32];
+    for (i, &byte) in bytes.iter().enumerate() {
+        let hi = usize::from(byte >> 4);
+        let lo = usize::from(byte & 0x0f);
+        if let Some(slot) = buf.get_mut(i * 2) {
+            *slot = HEX_LOWER.get(hi).copied().unwrap_or(b'0');
+        }
+        if let Some(slot) = buf.get_mut(i * 2 + 1) {
+            *slot = HEX_LOWER.get(lo).copied().unwrap_or(b'0');
+        }
     }
-    id
+    if let Ok(hex) = std::str::from_utf8(&buf) {
+        out.push_str(hex);
+    }
+    out
 }
 
 /// The file name (`<hex>.bin`) of a restore id, or the refusal text (`fileURL`). The hex is 32
 /// lowercase hex digits.
 pub fn backup_file_name(restore_id: &str) -> Result<String, String> {
     let hex = restore_id.strip_prefix(RESTORE_PREFIX).unwrap_or("");
-    if hex.chars().count() == 32
-        && hex.chars().all(|c| c.is_ascii_digit() || matches!(c, 'a'..='f'))
-    {
-        Ok(format!("{hex}.bin"))
+    if hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')) {
+        let mut out = String::with_capacity(36);
+        out.push_str(hex);
+        out.push_str(".bin");
+        Ok(out)
     } else {
         Err(format!("{restore_id} is not an app cookie restore id (app:<32 hex>)"))
     }
@@ -58,7 +75,10 @@ pub fn backup_file_name(restore_id: &str) -> Result<String, String> {
 
 /// The restore id of a backup file named `<stem>.bin`.
 pub fn restore_id_of_stem(stem: &str) -> String {
-    format!("{RESTORE_PREFIX}{stem}")
+    let mut out = String::with_capacity(RESTORE_PREFIX.len() + stem.len());
+    out.push_str(RESTORE_PREFIX);
+    out.push_str(stem);
+    out
 }
 
 /// Why a new backup of `plain_bytes` bytes would pass the bound, or None (`full`). `sizes` are
@@ -240,18 +260,88 @@ pub fn restore_plan(
     existing: &[(String, String, String)],
     now: f64,
 ) -> Vec<RestoreAction> {
-    cookies
-        .iter()
-        .map(|cookie| {
-            if cookie.expires > 0.0 && cookie.expires <= now {
+    let mut out = Vec::with_capacity(cookies.len());
+    if cookies.len() > 1 && existing.len() >= 8 {
+        let mut seen: HashSet<(&str, &str, &str)> = HashSet::with_capacity(existing.len());
+        for (name, domain, path) in existing {
+            seen.insert((name.as_str(), domain.as_str(), path.as_str()));
+        }
+        for cookie in cookies {
+            let action = if cookie.expires > 0.0 && cookie.expires <= now {
                 RestoreAction::Expired
-            } else if existing.iter().any(|(name, domain, path)| {
-                *name == cookie.name && *domain == cookie.domain && *path == cookie.path
-            }) {
+            } else if seen.contains(&(
+                cookie.name.as_str(),
+                cookie.domain.as_str(),
+                cookie.path.as_str(),
+            )) {
                 RestoreAction::Kept
             } else {
                 RestoreAction::Restore
-            }
-        })
-        .collect()
+            };
+            out.push(action);
+        }
+        return out;
+    }
+    for cookie in cookies {
+        let action = if cookie.expires > 0.0 && cookie.expires <= now {
+            RestoreAction::Expired
+        } else if existing.iter().any(|(name, domain, path)| {
+            *name == cookie.name && *domain == cookie.domain && *path == cookie.path
+        }) {
+            RestoreAction::Kept
+        } else {
+            RestoreAction::Restore
+        };
+        out.push(action);
+    }
+    out
+}
+
+#[cfg(test)]
+mod perf_parity_tests {
+    use super::*;
+
+    #[test]
+    fn restore_plan_hashset_path_matches_linear_scan() {
+        let backed: Vec<BackedUpCookie> = (0..16)
+            .map(|i| BackedUpCookie {
+                name: format!("c{i}"),
+                value: "v".into(),
+                domain: ".example.com".into(),
+                path: "/".into(),
+                expires: if i % 5 == 0 { 10.0 } else { 1000.0 },
+                http_only: true,
+                secure: true,
+                same_site: Some("lax".into()),
+            })
+            .collect();
+        let existing: Vec<(String, String, String)> =
+            (4..14).map(|i| (format!("c{i}"), ".example.com".into(), "/".into())).collect();
+        let plan = restore_plan(&backed, &existing, 100.0);
+        assert_eq!(plan.len(), 16);
+        for (i, action) in plan.iter().enumerate() {
+            let expected = if i % 5 == 0 {
+                RestoreAction::Expired
+            } else if (4..14).contains(&i) {
+                RestoreAction::Kept
+            } else {
+                RestoreAction::Restore
+            };
+            assert_eq!(*action, expected, "index {i}");
+        }
+    }
+
+    #[test]
+    fn restore_id_lut_matches_hex_format() {
+        let raw = [
+            0x00, 0x0f, 0x10, 0xa5, 0xff, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x01,
+            0x23, 0x45,
+        ];
+        assert_eq!(restore_id(&raw), "app:000f10a5ff123456789abcdef0012345");
+        assert_eq!(
+            backup_file_name("app:000f10a5ff123456789abcdef0012345").unwrap(),
+            "000f10a5ff123456789abcdef0012345.bin"
+        );
+        assert!(backup_file_name("app:000f10a5ff123456789abcdef001234G").is_err());
+    }
 }

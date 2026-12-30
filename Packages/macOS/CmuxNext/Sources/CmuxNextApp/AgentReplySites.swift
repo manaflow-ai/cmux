@@ -1,7 +1,4 @@
-import AppKit
-import CmuxNextAgentPane
-import CmuxNextBrowser
-import CmuxNextSettings
+import AppKit; import CmuxNextAgentPane; import CmuxNextBrowser; import CmuxNextSettings
 
 /// The App's side of an agent pane's reply links (D4, D6): the settings, and the favicon and
 /// title of a linked page from what cmux already holds. A favicon comes only from an open browser
@@ -24,35 +21,68 @@ struct AgentReplySites {
         links.registerPullRequests = { urls in AgentReplyPullRequests.shared.register(urls) }
     }
 
+    nonisolated struct TabSnapshot: Sendable { let url: URL; let icon: URL?; let title: String; let key: String }
+    private nonisolated struct SiteKey: Hashable {
+        let scheme: String?, host: String?, port: Int?
+        init(_ u: URL) { scheme = u.scheme.map(FirstPartyPageSchemes.asciiLower); host = u.host(percentEncoded: false).map(FirstPartyPageSchemes.asciiLower); port = u.port }
+    }
+
     func sites(for urls: [URL]) -> [URL: AgentPaneReplySite] {
-        var tabs: [(url: URL, icon: URL?, title: String, key: String)] = []
-        for workspace in services.daemon.store.workspaces where !services.windows.isIncognito(workspace: workspace) {
-            for tab in workspace.screens.flatMap(\.panes).flatMap(\.tabs) {
+        guard !urls.isEmpty else { return [:] }
+        var tabs: [TabSnapshot] = []
+        for ws in services.daemon.store.workspaces where !services.windows.isIncognito(workspace: ws) {
+            for screen in ws.screens { for pane in screen.panes { for tab in pane.tabs {
                 guard let address = tab.url, let url = URL(string: address) else { continue }
-                tabs.append((url, tab.faviconURL.flatMap(URL.init(string:)), tab.titleText, tab.id))
-            }
+                tabs.append(TabSnapshot(url: url, icon: tab.faviconURL.flatMap(URL.init(string:)), title: tab.titleText, key: tab.id))
+            }}}
         }
-        var out: [URL: AgentPaneReplySite] = [:]
-        for url in urls {
+        let profiles = services.browserProfiles, favicons = favicons
+        return Self.resolveSites(for: urls, tabs: tabs) { icon, key in
+            BrowserFaviconLoader.shared.cachedFavicon(at: icon, profile: profiles.engineProfile(forTab: key)).flatMap(favicons.png)
+        }
+    }
+
+    nonisolated static func resolveSites(for urls: [URL], tabs: [TabSnapshot], cachedIcon: (URL, String) -> Data?) -> [URL: AgentPaneReplySite] {
+        guard !urls.isEmpty, !tabs.isEmpty else { return [:] }
+        var bySite = [SiteKey: [Int]](minimumCapacity: tabs.count)
+        for i in tabs.indices { bySite[SiteKey(tabs[i].url), default: []].append(i) }
+        var out = [URL: AgentPaneReplySite](minimumCapacity: urls.count), seen = Set<URL>(minimumCapacity: urls.count)
+        for url in urls where seen.insert(url).inserted {
+            guard let bucket = bySite[SiteKey(url)] else { continue }
+            let query = url.query, path = url.path(percentEncoded: true)
             var site = AgentPaneReplySite()
-            for tab in tabs where Self.sameSite(tab.url, url) {
-                if site.title == nil, Self.samePage(tab.url, url), !tab.title.isEmpty { site.title = tab.title }
-                if site.iconPNG == nil, let icon = tab.icon {
-                    let profile = services.browserProfiles.engineProfile(forTab: tab.key)
-                    site.iconPNG = BrowserFaviconLoader.shared.cachedFavicon(at: icon, profile: profile).flatMap(favicons.png)
-                }
+            for i in bucket {
+                let tab = tabs[i]
+                if site.title == nil, !tab.title.isEmpty, tab.url.query == query, tab.url.path(percentEncoded: true) == path { site.title = tab.title }
+                if site.iconPNG == nil, let icon = tab.icon { site.iconPNG = cachedIcon(icon, tab.key) }
+                if site.title != nil && site.iconPNG != nil { break }
             }
             if site.iconPNG != nil || site.title != nil { out[url] = site }
         }
         return out
     }
 
-    static func sameSite(_ a: URL, _ b: URL) -> Bool {
-        a.scheme?.lowercased() == b.scheme?.lowercased() && a.host(percentEncoded: false)?.lowercased() == b.host(percentEncoded: false)?.lowercased()
-            && a.port == b.port
+    nonisolated static func sameSite(_ a: URL, _ b: URL) -> Bool {
+        a.port == b.port && asciiEqualCI(a.scheme, b.scheme) && asciiEqualCI(a.host(percentEncoded: false), b.host(percentEncoded: false))
     }
 
-    static func samePage(_ a: URL, _ b: URL) -> Bool {
-        sameSite(a, b) && a.path(percentEncoded: true) == b.path(percentEncoded: true) && a.query == b.query
+    nonisolated static func samePage(_ a: URL, _ b: URL) -> Bool {
+        sameSite(a, b) && a.query == b.query && a.path(percentEncoded: true) == b.path(percentEncoded: true)
+    }
+
+    private nonisolated static func asciiEqualCI(_ a: String?, _ b: String?) -> Bool {
+        guard var l = a, var r = b else { return a == nil && b == nil }
+        let fast: Bool? = l.withUTF8 { lb in r.withUTF8 { rb in
+            if lb.count != rb.count {
+                var o: UInt8 = 0; for x in lb { o |= x }; for y in rb { o |= y }
+                return (o & 0x80) == 0 ? false : nil
+            }
+            for i in 0..<lb.count {
+                let x = lb[i], y = rb[i]; if ((x | y) & 0x80) != 0 { return nil }
+                if ((x >= 0x41 && x <= 0x5A) ? (x | 0x20) : x) != ((y >= 0x41 && y <= 0x5A) ? (y | 0x20) : y) { return false }
+            }
+            return true
+        }}
+        return fast ?? (l.lowercased() == r.lowercased())
     }
 }

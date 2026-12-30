@@ -59,15 +59,35 @@ impl Mux {
         &self,
         mutation: impl FnOnce(&mut WorkspaceRegistry) -> anyhow::Result<(T, bool)>,
     ) -> anyhow::Result<(T, bool)> {
-        let (value, changed, revision) = {
-            let mut registry = self.workspace_registry.lock().unwrap();
-            let (value, changed) = mutation(&mut registry)?;
-            (value, changed, registry.personal_revision()?)
+        let mut mutation = Some(mutation);
+        let mut out = None;
+        let changed = self.personal_mutation_dyn(&mut |registry| {
+            let Some(mutation) = mutation.take() else {
+                anyhow::bail!("personal_mutation ran twice");
+            };
+            let (value, changed) = mutation(registry)?;
+            out = Some(value);
+            Ok(changed)
+        })?;
+        let value = out.ok_or_else(|| anyhow::anyhow!("personal_mutation did not run"))?;
+        Ok((value, changed))
+    }
+
+    #[inline(never)]
+    fn personal_mutation_dyn(
+        &self,
+        mutation: &mut dyn FnMut(&mut WorkspaceRegistry) -> anyhow::Result<bool>,
+    ) -> anyhow::Result<bool> {
+        let (changed, revision) = {
+            let mut registry =
+                self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
+            let changed = mutation(&mut registry)?;
+            (changed, registry.personal_revision()?)
         };
         if changed {
             self.publish_journal_event();
             self.emit(MuxEvent::PersonalChanged { personal_revision: revision });
         }
-        Ok((value, changed))
+        Ok(changed)
     }
 }

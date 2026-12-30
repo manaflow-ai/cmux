@@ -149,4 +149,93 @@ nonisolated struct JSONCodersTests {
             #expect(matched)
         }
     }
+
+    @Test func appendJSONStringEscapesControlQuotesAndLineSeparators() throws {
+        let samples = [
+            "plain-session-123",
+            #"quote"backslash\slash/"#,
+            "controls:\u{0000}\u{0007}\u{0008}\t\n\u{000C}\r\u{001F}",
+            "unicode: café 🚀 line\u{2028}para\u{2029}end",
+        ]
+        for sample in samples {
+            var bytes: [UInt8] = []
+            JSONCoders.appendJSONString(sample, to: &bytes, escapeLineSeparators: true)
+            let text = String(decoding: bytes, as: UTF8.self)
+            #expect(!text.contains("\u{2028}"))
+            #expect(!text.contains("\u{2029}"))
+            let decoded = try JSONCoders.decode(String.self, from: Data(bytes))
+            #expect(decoded == sample)
+            #expect(JSONCoders.jsonString(sample, escapeLineSeparators: true) == text)
+        }
+        let entries = ["msg": #"a"b\c"#, "sep": "x\u{2028}y"]
+        let encoded = JSONCoders.jsonObjectString(entries, escapeLineSeparators: true)
+        #expect(!encoded.contains("\u{2028}"))
+        #expect(try JSONCoders.decode([String: String].self, from: Data(encoded.utf8)) == entries)
+        let sorted = JSONCoders.jsonObjectString(["b": "2", "a": "1"], sortedKeys: true)
+        #expect(sorted == #"{"a":"1","b":"2"}"#)
+    }
+
+    @Test func jsonFoundationMatchesJSONSerializationAndRejectsInvalidGraphs() throws {
+        let nilString: String? = nil
+        let someString: String? = "present"
+        let graph: [String: Any] = [
+            "boolTrue": true,
+            "boolFalse": false,
+            "nsBool": NSNumber(value: true),
+            "nsBoolFalse": NSNumber(value: false),
+            "nsIntOne": NSNumber(value: 1),
+            "nsIntZero": NSNumber(value: 0),
+            "nsU64": NSNumber(value: UInt64(9_007_199_254_740_993)),
+            "nsI64": NSNumber(value: Int64(-9_007_199_254_740_993)),
+            "int": -42,
+            "u64": UInt64(9_007_199_254_740_993),
+            "double": 12.75,
+            "nilOpt": nilString as Any,
+            "someOpt": someString as Any,
+            "null": NSNull(),
+            "strings": ["a\"b", "x\u{2028}y"],
+            "nested": [["k": "v", "n": 0] as [String: Any]],
+        ]
+        let fastText = try #require(JSONCoders.jsonString(foundation: graph, sortedKeys: true, escapeLineSeparators: true, fragmentsAllowed: false))
+        #expect(!fastText.contains("\u{2028}"))
+        #expect(fastText.contains(#""nsBool":true"#))
+        #expect(fastText.contains(#""nsBoolFalse":false"#))
+        #expect(fastText.contains(#""nsIntOne":1"#))
+        #expect(fastText.contains(#""nsIntZero":0"#))
+        #expect(fastText.contains(#""nsU64":9007199254740993"#))
+        #expect(fastText.contains(#""nsI64":-9007199254740993"#))
+        let fastObj = try #require(try JSONSerialization.jsonObject(with: Data(fastText.utf8)) as? NSDictionary)
+        let refData = try JSONSerialization.data(withJSONObject: graph, options: [.sortedKeys])
+        let refObj = try #require(try JSONSerialization.jsonObject(with: refData) as? NSDictionary)
+        #expect(fastObj == refObj)
+
+        #expect(JSONCoders.jsonData(foundation: ["bad": Double.nan], fragmentsAllowed: false) == nil)
+        #expect(JSONCoders.jsonData(foundation: ["bad": Double.infinity], fragmentsAllowed: false) == nil)
+        #expect(JSONCoders.jsonData(foundation: ["bad": Date()], fragmentsAllowed: false) == nil)
+        #expect(JSONCoders.jsonData(foundation: "bare", fragmentsAllowed: false) == nil)
+        #expect(JSONCoders.jsonString(foundation: "bare", fragmentsAllowed: true) == #""bare""#)
+        #expect(JSONCoders.jsonString(foundation: nilString as Any, fragmentsAllowed: true) == "null")
+        #expect(JSONCoders.jsonData(foundation: nilString as Any, fragmentsAllowed: false) == nil)
+        #expect(JSONCoders.jsonData(foundation: NSDictionary(object: "v", forKey: NSNumber(value: 1)), fragmentsAllowed: false) == nil)
+
+        var deep: Any = ["leaf": 1]
+        for _ in 0..<70 { deep = ["n": deep] }
+        #expect(JSONCoders.jsonData(foundation: deep, fragmentsAllowed: false) == nil)
+
+        let raw = Data(#"{"width":390,"chromium_calls":[{"method":"Emulation.setDeviceMetricsOverride","params":{"width":390}}],"mode":"device"}"#.utf8)
+        #expect(JSONCoders.rawJSONContainerField("chromium_calls", in: raw) == #"[{"method":"Emulation.setDeviceMetricsOverride","params":{"width":390}}]"#)
+        #expect(JSONCoders.rawJSONContainerField("width", in: raw) == nil)
+        #expect(JSONCoders.rawJSONContainerField("missing", in: raw) == nil)
+
+        struct Dated: Codable, Equatable { let url: String; let when: Date }
+        let sample = Dated(url: "https://example.com/a/b", when: Date(timeIntervalSince1970: 1_735_000_000))
+        let pretty = String(decoding: try JSONCoders.encodePrettySortedWithoutEscapingSlashes(sample), as: UTF8.self)
+        #expect(pretty.contains("https://example.com/a/b") && pretty.contains("\n"))
+        let iso = String(decoding: try JSONCoders.encodeISO8601PrettySorted(sample), as: UTF8.self)
+        #expect(iso.contains("2024-12-24T"))
+        let sec = try JSONCoders.encodeSecondsSince1970Sorted(sample)
+        #expect(try JSONCoders.decodeSecondsSince1970(Dated.self, from: sec) == sample)
+        let ms = try JSONCoders.encodeMillisecondsSince1970Sorted(sample)
+        #expect(try JSONCoders.decodeMillisecondsSince1970(Dated.self, from: ms) == sample)
+    }
 }

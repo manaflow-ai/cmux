@@ -1,6 +1,6 @@
 import AppKit
 @testable import CmuxNextComputerUsePreview
-import CmuxNextDaemon
+import CmuxNextPageContract
 import CmuxNextDesign
 import CmuxNextTestSupport
 import CmuxTheme
@@ -11,8 +11,8 @@ import Testing
 /// HIDE IT"; its constraint: "you're foregrounding stuff", so the panel never takes focus.
 @MainActor @Suite(.serialized, .closesItsWindows)
 struct ComputerUseFloatingPreviewTests {
-    static func line(_ session: String, done: Bool? = false) -> CmuxNextDaemon.JSONValue {
-        var line: [String: CmuxNextDaemon.JSONValue] = ["session": .string(session), "surface": .object(["chat": .string("c1")])]
+    static func line(_ session: String, done: Bool? = false) -> CmuxNextPageContract.JSONValue {
+        var line: [String: CmuxNextPageContract.JSONValue] = ["session": .string(session), "surface": .object(["chat": .string("c1")])]
         if let done {
             line["card"] = .object([
                 "session": .string(session), "app": .string("Notes"), "done": .bool(done),

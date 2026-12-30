@@ -1,3 +1,14 @@
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
+
+const deferredFits = new WeakMap<HTMLElement, () => void>();
+
+function cancelDeferredFit(tip: HTMLElement): void {
+  const stop = deferredFits.get(tip);
+  if (!stop) return;
+  deferredFits.delete(tip);
+  stop();
+}
+
 // A tooltip as narrow as its text (Leo, 2026-11-07: "you just have this, like, one, one and a half
 // words on a second line, and it's like, okay, why is this even so wide in the first place?").
 // Its lines wrap balanced (`text-wrap: balance`, desktop.css), but a balanced box still keeps its max
@@ -37,14 +48,30 @@ function linesWidth(tip: HTMLElement): number {
   // Each line from its own start (right-aligned in a right-to-left page, the keycap then on its left);
   // lines beside the keycap (its first line, and any other it reaches down to) make room for it.
   // With none measured beside it, it floats beside the first line.
-  const first = Math.min(...lines.map((line) => line.top));
+  let first = Infinity;
+  for (let i = 0; i < lines.length; i += 1) {
+    const top = lines[i]!.top;
+    if (top < first) first = top;
+  }
   const overlaps = (line: { top: number; bottom: number }) =>
     !!keycap && line.top < keycap.bottom && Math.max(line.bottom, line.top + 1) > keycap.top;
-  const anyBeside = lines.some(overlaps);
-  const beside = (line: { top: number; bottom: number }) =>
-    !!keycap && (anyBeside ? overlaps(line) : line.top === first);
-  const widest = Math.max(...lines.map((line) => line.right - line.left + (beside(line) ? keycap!.width : 0)));
-  return widest > 0 ? widest : 0;
+  let anyBeside = false;
+  if (keycap) {
+    for (let i = 0; i < lines.length; i += 1) {
+      if (overlaps(lines[i]!)) {
+        anyBeside = true;
+        break;
+      }
+    }
+  }
+  let widest = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const extra = keycap && (anyBeside ? overlaps(line) : line.top === first) ? keycap.width : 0;
+    const width = line.right - line.left + extra;
+    if (width > widest) widest = width;
+  }
+  return widest;
 }
 
 /**
@@ -55,6 +82,19 @@ function linesWidth(tip: HTMLElement): number {
  * word at the window's edge). A width that would wrap one more line is never kept.
  */
 export function fitTooltipWidth(tip: HTMLElement, max?: number): void {
+  cancelDeferredFit(tip);
+  if (isPageHidden(tip.ownerDocument)) {
+    const doc = tip.ownerDocument;
+    if (doc && typeof doc.addEventListener === "function") {
+      const stop = onPageVisibilityChange((hidden) => {
+        if (hidden) return;
+        cancelDeferredFit(tip);
+        if (tip.isConnected && !tip.hidden) fitTooltipWidth(tip, max);
+      }, doc);
+      deferredFits.set(tip, stop);
+    }
+    return;
+  }
   const win = tip.ownerDocument.defaultView;
   tip.style.removeProperty("width");
   if (!win) return;

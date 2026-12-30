@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+public import CmuxNextPageContract
 
 /// Settings > Mobile's "Allow Everything Your iPhone Needs": the host lists' `phone_access` card
 /// (``json(_:)``) and its one op, `cmux.settings.phone_access.grant {kind}`, which

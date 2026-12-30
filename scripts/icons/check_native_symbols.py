@@ -15,6 +15,7 @@ count and a file not listed may not add one. A count that drops must be lowered 
 Run: python3 scripts/icons/check_native_symbols.py [--update-baseline]
 """
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -27,17 +28,75 @@ EXEMPT = ("Packages/macOS/CmuxNext/Sources/CmuxNextIcons/",)
 CALL = re.compile(r"\bImage\(systemName:|\bNSImage\(systemSymbolName:|\bsystemImage:|\bNSImage\.systemSymbol\(")
 
 
+def _read_bytes_raw(path: str) -> bytes:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        chunk = os.read(fd, 65536)
+        if len(chunk) < 65536:
+            return chunk
+        chunks = [chunk]
+        while True:
+            more = os.read(fd, 65536)
+            if not more:
+                break
+            chunks.append(more)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
+def _walk_swift_files() -> list[tuple[str, str]]:
+    """Yield (rel_posix, abs_path) for every non-exempt .swift file under Packages/macOS/*/Sources via os.scandir."""
+    repo_prefix_len = len(str(REPO)) + 1
+    exempt_dirs = tuple(e.rstrip("/") for e in EXEMPT)
+    results: list[tuple[str, str]] = []
+    try:
+        pkg_entries = list(os.scandir(ROOT))
+    except OSError:
+        return results
+    stack: list[str] = []
+    for entry in pkg_entries:
+        if entry.is_dir(follow_symlinks=False):
+            sources_dir = os.path.join(entry.path, "Sources")
+            if os.path.isdir(sources_dir):
+                stack.append(sources_dir)
+    while stack:
+        cur = stack.pop()
+        cur_rel = cur[repo_prefix_len:].replace(os.sep, "/")
+        if cur_rel in exempt_dirs or cur_rel.startswith(EXEMPT):
+            continue
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    if name.endswith(".swift") and entry.is_file(follow_symlinks=True):
+                        rel = entry.path[repo_prefix_len:].replace(os.sep, "/")
+                        if not rel.startswith(EXEMPT):
+                            results.append((rel, entry.path))
+                    elif entry.is_dir(follow_symlinks=False):
+                        stack.append(entry.path)
+        except OSError:
+            continue
+    results.sort(key=lambda pair: pair[0])
+    return results
+
+
 def counts():
     found = {}
-    paths = (p for sources in ROOT.glob("*/Sources") for p in sources.rglob("*.swift"))
-    for path in sorted(paths):
-        rel = path.relative_to(REPO).as_posix()
-        if rel.startswith(EXEMPT):
+    findall = CALL.findall
+    for rel, full_path in _walk_swift_files():
+        raw = _read_bytes_raw(full_path)
+        # Every CALL alternative contains the exact ASCII substring "system".
+        if b"system" not in raw:
             continue
+        text = raw.decode("utf-8", errors="replace")
         n = 0
-        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        for line in text.splitlines():
+            if "system" not in line:
+                continue
             code = line.split("//", 1)[0]
-            n += len(CALL.findall(code))
+            if "system" in code:
+                n += len(findall(code))
         if n:
             found[rel] = n
     return found

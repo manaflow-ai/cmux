@@ -14,7 +14,7 @@ public enum UiActionsScenes {
         #if DEBUG
         [UiShellScene(name: "action-menus", module: "CmuxNextActions", keeping: ActionsUiScene.show),
          UiShellScene(name: "menu-bar", module: "CmuxNextActions", variants: MenuBarUiScene.variants) { variant in
-             kept += MenuBarUiScene.show(variant: variant)
+             kept = MenuBarUiScene.show(variant: variant)
          }]
         #else
         []

@@ -17,6 +17,7 @@ import { Tooltip } from "../../ui/Tooltip";
 import { keyedIconProps } from "../../ui/DialogButton";
 import { watchPress } from "../../ui/pressRelease";
 import { useScrimClose } from "../../ui/scrimClose";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { Strings } from "../shared/i18n";
 import type { DiagramLightboxStore, OpenDiagram } from "./diagramLightboxStore";
 import {
@@ -31,6 +32,9 @@ import {
 } from "./diagramZoomModel";
 import { L } from "./strings";
 
+const GESTURE_EVENTS = ["gesturestart", "gesturechange", "gestureend"] as const;
+const NON_ID_RE = /[^a-zA-Z0-9_-]/g;
+
 export function DiagramLightboxHost({ store, strings }: { store: DiagramLightboxStore; strings: Strings }) {
   const open = useSyncExternalStore(store.subscribe, store.getSnapshot);
   if (!open) return null;
@@ -39,7 +43,7 @@ export function DiagramLightboxHost({ store, strings }: { store: DiagramLightbox
 
 function DiagramLightbox({ diagram, strings, onClose }: { diagram: OpenDiagram; strings: Strings; onClose(): void }) {
   const { t } = strings;
-  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const uid = useId().replace(NON_ID_RE, "");
   const [view, setView] = useState<DiagramView>(DIAGRAM_FIT);
   const viewRef = useRef(view);
   useEffect(() => {
@@ -60,7 +64,21 @@ function DiagramLightbox({ diagram, strings, onClose }: { diagram: OpenDiagram; 
   const close = useRef<HTMLButtonElement>(null);
   const drag = useRef<{ id: number; x: number; y: number } | undefined>(undefined);
   const stopPress = useRef<() => void>(undefined);
-  useEffect(() => () => stopPress.current?.(), []);
+  useEffect(() => {
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        stopPress.current?.();
+        stopPress.current = undefined;
+        drag.current = undefined;
+      }
+    });
+    return () => {
+      stopVisibility();
+      stopPress.current?.();
+      stopPress.current = undefined;
+      drag.current = undefined;
+    };
+  }, []);
   const scrim = useScrimClose(onClose, view.scale === DIAGRAM_MIN_SCALE);
 
   useEffect(() => {
@@ -89,6 +107,7 @@ function DiagramLightbox({ diagram, strings, onClose }: { diagram: OpenDiagram; 
   useEffect(() => {
     const element = stageElement;
     if (!element) return;
+    const doc = element.ownerDocument;
     let pinchFrom: DiagramView | undefined;
     const onGesture = (event: Event) => {
       event.preventDefault();
@@ -100,7 +119,6 @@ function DiagramLightbox({ diagram, strings, onClose }: { diagram: OpenDiagram; 
         setView(zoomDiagramAbout(from, from.scale * gesture.scale, point));
       } else if (event.type === "gestureend") pinchFrom = undefined;
     };
-    for (const type of ["gesturestart", "gesturechange", "gestureend"]) element.addEventListener(type, onGesture);
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
       if (event.ctrlKey || event.metaKey) {
@@ -113,10 +131,28 @@ function DiagramLightbox({ diagram, strings, onClose }: { diagram: OpenDiagram; 
             : { ...current, x: current.x - event.deltaX, y: current.y - event.deltaY },
         );
     };
-    element.addEventListener("wheel", onWheel, { passive: false });
-    return () => {
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      attached = true;
+      for (let i = 0; i < GESTURE_EVENTS.length; i += 1) element.addEventListener(GESTURE_EVENTS[i]!, onGesture);
+      element.addEventListener("wheel", onWheel, { passive: false });
+    };
+    const detach = () => {
+      if (!attached) return;
+      attached = false;
+      pinchFrom = undefined;
       element.removeEventListener("wheel", onWheel);
-      for (const type of ["gesturestart", "gesturechange", "gestureend"]) element.removeEventListener(type, onGesture);
+      for (let i = 0; i < GESTURE_EVENTS.length; i += 1) element.removeEventListener(GESTURE_EVENTS[i]!, onGesture);
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) detach();
+      else attach();
+    }, doc);
+    if (!isPageHidden(doc)) attach();
+    return () => {
+      stopVisibility();
+      detach();
     };
   }, [stageElement]);
 

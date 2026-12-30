@@ -8,6 +8,7 @@
 // prompt that holds its current match. The bubble keeps the whole text; Copy copies all of it.
 import { type ReactNode, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useT } from "../i18n";
 import { FindReveal, foldFind } from "./chatFind";
 import {
@@ -62,7 +63,10 @@ type SharedPromptObserver = {
   ctor: typeof ResizeObserver;
   observer: ResizeObserver;
   byTarget: Map<Element, Set<PromptWatchEntry>>;
+  pendingHidden: Set<PromptWatchEntry>;
   observingWatch: PromptWatchEntry | null;
+  ensureVisibility: (doc: Document) => void;
+  releaseVisibilityIfEmpty: () => void;
 };
 
 const sharedPromptObservers = new WeakMap<object, SharedPromptObserver>();
@@ -71,11 +75,69 @@ function getSharedPromptObserver(key: object, Observer: typeof ResizeObserver): 
   let shared = sharedPromptObservers.get(key);
   if (shared && shared.ctor === Observer) return shared;
   const byTarget = new Map<Element, Set<PromptWatchEntry>>();
+  const pendingHidden = new Set<PromptWatchEntry>();
+  let stopVisibility: (() => void) | null = null;
+  let watchedDoc: Document | null = null;
+
+  const flushWork = (work: Array<{ watch: PromptWatchEntry; width: number }>, inLayoutObserve: boolean) => {
+    if (work.length === 0) return;
+    // Phase 1: pure batched layout reads (zero interleaved DOM writes or React commits).
+    const commits: Array<() => void> = [];
+    for (let i = 0; i < work.length; i += 1) {
+      const item = work[i]!;
+      const commit = item.watch.read(item.width);
+      if (commit) commits.push(commit);
+    }
+    // Phase 2: at most one synchronous React commit if any prompt disagreed with its initial guess.
+    // The fold it decides commits inside the delivery (flushSync) only when it disagrees with the
+    // rendered guess, so the frame being drawn paints it with zero layout shift (Leo, 2026-11-15).
+    // A synchronous mock delivery during `observe()` is already inside `useLayoutEffect`, where
+    // React flushes state updates before paint without `flushSync` (calling `flushSync` there warns).
+    if (commits.length > 0) {
+      if (inLayoutObserve) {
+        for (let i = 0; i < commits.length; i += 1) commits[i]!();
+      } else {
+        flushSync(() => {
+          for (let i = 0; i < commits.length; i += 1) commits[i]!();
+        });
+      }
+    }
+  };
+
+  const ensureVisibility = (doc: Document) => {
+    if (stopVisibility && watchedDoc === doc) return;
+    stopVisibility?.();
+    watchedDoc = doc;
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || pendingHidden.size === 0) return;
+      const work: Array<{ watch: PromptWatchEntry; width: number }> = [];
+      for (const watch of pendingHidden) {
+        if (!watch.node.isConnected) continue;
+        const box = watch.node.parentElement ?? watch.node;
+        work.push({ watch, width: Math.round(box.clientWidth) });
+      }
+      pendingHidden.clear();
+      flushWork(work, false);
+    }, doc);
+  };
+
+  const releaseVisibilityIfEmpty = () => {
+    if (byTarget.size === 0 && stopVisibility) {
+      stopVisibility();
+      stopVisibility = null;
+      watchedDoc = null;
+      pendingHidden.clear();
+    }
+  };
+
   const state: SharedPromptObserver = {
     ctor: Observer,
     observer: null as unknown as ResizeObserver,
     byTarget,
+    pendingHidden,
     observingWatch: null,
+    ensureVisibility,
+    releaseVisibilityIfEmpty,
   };
   state.observer = new Observer((entries?: ResizeObserverEntry[]) => {
     const work: Array<{ watch: PromptWatchEntry; width: number }> = [];
@@ -118,27 +180,12 @@ function getSharedPromptObserver(key: object, Observer: typeof ResizeObserver): 
       }
     }
     if (work.length === 0) return;
-    // Phase 1: pure batched layout reads (zero interleaved DOM writes or React commits).
-    const commits: Array<() => void> = [];
-    for (let i = 0; i < work.length; i += 1) {
-      const item = work[i]!;
-      const commit = item.watch.read(item.width);
-      if (commit) commits.push(commit);
+    const doc = watchedDoc ?? work[0]?.watch.node.ownerDocument;
+    if (doc && isPageHidden(doc)) {
+      for (let i = 0; i < work.length; i += 1) pendingHidden.add(work[i]!.watch);
+      return;
     }
-    // Phase 2: at most one synchronous React commit if any prompt disagreed with its initial guess.
-    // The fold it decides commits inside the delivery (flushSync) only when it disagrees with the
-    // rendered guess, so the frame being drawn paints it with zero layout shift (Leo, 2026-11-15).
-    // A synchronous mock delivery during `observe()` is already inside `useLayoutEffect`, where
-    // React flushes state updates before paint without `flushSync` (calling `flushSync` there warns).
-    if (commits.length > 0) {
-      if (state.observingWatch) {
-        for (let i = 0; i < commits.length; i += 1) commits[i]!();
-      } else {
-        flushSync(() => {
-          for (let i = 0; i < commits.length; i += 1) commits[i]!();
-        });
-      }
-    }
+    flushWork(work, state.observingWatch !== null);
   });
   sharedPromptObservers.set(key, state);
   return state;
@@ -151,6 +198,7 @@ function watchPromptBubble(
   watch: PromptWatchEntry,
 ): () => void {
   const shared = getSharedPromptObserver(key, Observer);
+  shared.ensureVisibility(watch.node.ownerDocument);
   let set = shared.byTarget.get(target);
   const alreadyObserved = set !== undefined && set.size > 0;
   if (!set) {
@@ -168,8 +216,12 @@ function watchPromptBubble(
     shared.observingWatch = null;
   }
   return () => {
+    shared.pendingHidden.delete(watch);
     const current = shared.byTarget.get(target);
-    if (!current) return;
+    if (!current) {
+      shared.releaseVisibilityIfEmpty();
+      return;
+    }
     current.delete(watch);
     if (current.size === 0) {
       shared.byTarget.delete(target);
@@ -179,6 +231,7 @@ function watchPromptBubble(
         shared.observer.disconnect();
       }
     }
+    shared.releaseVisibilityIfEmpty();
   };
 }
 
@@ -239,13 +292,13 @@ export function PromptText({
   useLayoutEffect(() => {
     const node = body.current;
     if (!node) return;
-    // A measure kept from an earlier mount of the same text at the same bubble width (a row
-    // scrolled out and back): the fold is known without laying the text out again. Only a mount's
-    // first measure reads it. A later one means the bubble changed while drawn (a sent pick
-    // opened, say), so it lays the text out, and the kept answers of that row are dropped.
+    // Reuse the kept fold measure for this text/width on first mount (LRU-promoted on hit).
     const kept = (width: number) => {
       const entry = width > 0 ? longPrompts.get(rowId) : undefined;
-      return entry && entry.text === text && entry.join === join ? entry.widths.get(width) : undefined;
+      if (!entry) return undefined;
+      longPrompts.delete(rowId);
+      longPrompts.set(rowId, entry);
+      return entry.text === text && entry.join === join ? entry.widths.get(width) : undefined;
     };
     let renderedLong = long;
     const read = (width: number): (() => void) | undefined => {
@@ -332,13 +385,17 @@ export function PromptText({
   const reveal = useContext(FindReveal);
   const needle = reveal && reveal.rowId === rowId ? reveal.needle : "";
   const hit = Boolean(needle && foldFind(findText ?? text).includes(needle));
+  const revealStateRef = useRef({ collapsed, setOpen });
   useLayoutEffect(() => {
-    if (!hit || !collapsed) return;
-    setOpen(true);
-    reveal?.repaint();
+    revealStateRef.current = { collapsed, setOpen };
+  });
+  useLayoutEffect(() => {
     // A prompt found long only once laid out (a paste, a narrow wrap) opens then; Show less after
     // that stays shut.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new match opens, not a new callback
+    const state = revealStateRef.current;
+    if (!hit || !long || !state.collapsed) return;
+    state.setOpen(true);
+    reveal?.repaint();
   }, [hit, reveal, long]);
   return (
     <>

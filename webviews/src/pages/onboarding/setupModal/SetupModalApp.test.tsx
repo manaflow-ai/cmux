@@ -1096,3 +1096,48 @@ test("a partial Classic restore keeps the reason visible through dismissal witho
     await close();
   }
 });
+
+test("SetupModalApp keydown ignores WebKit IME 229, modified Escape/Enter, and select/contenteditable targets", async () => {
+  const { host, calls, close } = await mount(false, "workStyle");
+  try {
+    const keyEvent = (key: string, init: KeyboardEventInit & { keyCode?: number } = {}) => {
+      const event = new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+      if (init.keyCode !== undefined) Object.defineProperty(event, "keyCode", { value: init.keyCode });
+      return event;
+    };
+    await act(async () => {
+      window.dispatchEvent(keyEvent("Escape", { keyCode: 229 }));
+      window.dispatchEvent(keyEvent("Escape", { shiftKey: true }));
+      window.dispatchEvent(keyEvent("Escape", { metaKey: true }));
+      window.dispatchEvent(keyEvent("Escape", { ctrlKey: true }));
+      window.dispatchEvent(keyEvent("Escape", { altKey: true }));
+      window.dispatchEvent(keyEvent("Enter", { keyCode: 229 }));
+      window.dispatchEvent(keyEvent("Enter", { shiftKey: true }));
+    });
+    expect(calls).toEqual([]);
+
+    const select = document.createElement("select");
+    const editable = document.createElement("div");
+    editable.setAttribute("contenteditable", "");
+    editable.tabIndex = 0;
+    host.append(select, editable);
+
+    select.focus();
+    await act(async () => {
+      window.dispatchEvent(keyEvent("Enter"));
+    });
+    editable.focus();
+    await act(async () => {
+      window.dispatchEvent(keyEvent("Enter"));
+    });
+    expect(calls).toEqual([]);
+
+    editable.blur();
+    await act(async () => {
+      window.dispatchEvent(keyEvent("Escape"));
+    });
+    expect(calls).toEqual([["cmux.onboarding.setup.close", {}]]);
+  } finally {
+    await close();
+  }
+});

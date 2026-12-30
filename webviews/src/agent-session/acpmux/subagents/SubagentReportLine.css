@@ -52,7 +52,7 @@
   overflow: hidden;
   white-space: nowrap;
 }
-.cv-subagent-report__sentence > :not(.cv-agent-tag) {
+.cv-subagent-report__sentence > :where(span, svg):not(.cv-agent-tag) {
   flex: none;
 }
 /* The name takes the room the line has and is cut only at its edge, the chevron right after it
@@ -72,9 +72,9 @@
   user-select: text;
   -webkit-user-select: text;
 }
-.cv-subagent-report__body > * > .cv-md > :first-child {
+.cv-subagent-report__body > :where(div, section) > .cv-md > :where(p, div, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, table, hr, section, figure, details, dl):first-child {
   margin-top: 0;
 }
-.cv-subagent-report__body > * > .cv-md > :last-child {
+.cv-subagent-report__body > :where(div, section) > .cv-md > :where(p, div, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, table, hr, section, figure, details, dl):last-child {
   margin-bottom: 0;
 }

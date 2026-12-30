@@ -5,6 +5,8 @@
 // AnchoredCard, a title tooltip) says here when it opens, and the title tooltip yields to any other:
 // it hides when one opens and does not show while one is open. The newest hover wins.
 
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
+
 /** The event a hover surface sends on its document when it opens; `detail` is its element. */
 export const HOVER_SURFACE_OPEN = "cmux:hover-surface-open";
 
@@ -18,14 +20,32 @@ export function announceHoverSurface(surface: Element): void {
   doc.dispatchEvent(new Event(HOVER_SURFACE_OPEN, { detail: surface }));
 }
 
-/** Calls `onOpen` with each hover surface that opens on `doc`; returns the unsubscribe. */
+/** Calls `onOpen` with each hover surface that opens on `doc` (hibernating while hidden); returns the unsubscribe. */
 export function onHoverSurfaceOpen(doc: Document, onOpen: (surface: Element) => void): () => void {
   const listener = (event: Event) => {
     const surface = (event as CustomEvent<unknown>).detail;
     if (surface instanceof (doc.defaultView?.Element ?? Element)) onOpen(surface as Element);
   };
-  doc.addEventListener(HOVER_SURFACE_OPEN, listener);
-  return () => doc.removeEventListener(HOVER_SURFACE_OPEN, listener);
+  let attached = false;
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    doc.addEventListener(HOVER_SURFACE_OPEN, listener);
+  };
+  const detach = () => {
+    if (!attached) return;
+    attached = false;
+    doc.removeEventListener(HOVER_SURFACE_OPEN, listener);
+  };
+  if (!isPageHidden(doc)) attach();
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) detach();
+    else attach();
+  }, doc);
+  return () => {
+    stopVisibility();
+    detach();
+  };
 }
 
 /** A hover surface other than `except` that is open on `doc` now (not hidden or closing). */

@@ -45,6 +45,7 @@
 //! `HEAD` per blob, and a signed `PUT` of the blobs the bucket lacks, each checked against its id
 //! first.
 
+use std::borrow::Cow;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest as _, Sha256};
@@ -477,15 +478,18 @@ pub fn amz_date(now: SystemTime) -> String {
     let days = i64::try_from(secs / 86_400).unwrap_or(0);
     let rest = secs % 86_400;
     // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
-    let z = days + 719_468;
+    let z = days.saturating_add(719_468);
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
+    let yoe =
+        doe.saturating_sub(doe / 1460).saturating_add(doe / 36_524).saturating_sub(doe / 146_096)
+            / 365;
+    let doy = doe
+        .saturating_sub(yoe.saturating_mul(365).saturating_add(yoe / 4).saturating_sub(yoe / 100));
+    let mp = doy.saturating_mul(5).saturating_add(2) / 153;
+    let day = doy.saturating_sub(mp.saturating_mul(153).saturating_add(2) / 5).saturating_add(1);
+    let month = if mp < 10 { mp.saturating_add(3) } else { mp.saturating_sub(9) };
+    let year = yoe.saturating_add(era.saturating_mul(400)).saturating_add(i64::from(month <= 2));
     format!(
         "{year:04}{month:02}{day:02}T{:02}{:02}{:02}Z",
         rest / 3600,
@@ -495,7 +499,7 @@ pub fn amz_date(now: SystemTime) -> String {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    crate::hex_lower(bytes)
 }
 
 /// The SHA-256 of `bytes` in hex: what a signed `PUT` declares as its payload.
@@ -504,17 +508,19 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
-/// HMAC-SHA256 (RFC 2104).
-#[must_use]
-pub fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
+/// HMAC-SHA256 (RFC 2104) with key split into two slices (avoids temporary concatenation).
+fn hmac_sha256_key2(key_a: &[u8], key_b: &[u8], message: &[u8]) -> [u8; 32] {
     let mut block = [0u8; 64];
-    if key.len() > 64 {
-        let digest: [u8; 32] = Sha256::digest(key).into();
+    if key_a.len().saturating_add(key_b.len()) > 64 {
+        let mut h = Sha256::new();
+        h.update(key_a);
+        h.update(key_b);
+        let digest: [u8; 32] = h.finalize().into();
         for (slot, byte) in block.iter_mut().zip(digest) {
             *slot = byte;
         }
     } else {
-        for (slot, byte) in block.iter_mut().zip(key) {
+        for (slot, byte) in block.iter_mut().zip(key_a.iter().chain(key_b.iter())) {
             *slot = *byte;
         }
     }
@@ -527,17 +533,30 @@ pub fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
     outer.finalize().into()
 }
 
-/// A path as SigV4 signs it for S3: each segment URI-encoded once, slashes kept.
-fn canonical_path(path: &str) -> String {
-    let mut out = String::new();
+/// HMAC-SHA256 (RFC 2104).
+#[must_use]
+pub fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
+    hmac_sha256_key2(key, &[], message)
+}
+
+/// Writes `path` as SigV4 signs it for S3 (each segment URI-encoded once, slashes kept) into `out`.
+fn push_canonical_path(out: &mut String, path: &str) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    if path.is_empty() {
+        out.push('/');
+        return;
+    }
     for byte in path.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~' | b'/') {
             out.push(char::from(byte));
         } else {
-            out.push_str(&format!("%{byte:02X}"));
+            let hi = HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0');
+            let lo = HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0');
+            out.push('%');
+            out.push(char::from(hi));
+            out.push(char::from(lo));
         }
     }
-    if out.is_empty() { "/".to_owned() } else { out }
 }
 
 /// The `Authorization` header of a SigV4 request: `headers` are the signed ones (lower-case
@@ -551,39 +570,104 @@ pub fn authorization(
     query: &str,
     headers: &[(String, String)],
 ) -> String {
-    let mut sorted: Vec<(String, String)> = headers
-        .iter()
-        .map(|(name, value)| (name.to_ascii_lowercase(), value.trim().to_owned()))
-        .collect();
+    let mut sorted: Vec<(Cow<'_, str>, &str)> = Vec::with_capacity(headers.len());
+    let mut signed_len = headers.len().saturating_sub(1);
+    let mut headers_len = 0usize;
+    for (name, value) in headers {
+        let lower = if name.bytes().any(|b| b.is_ascii_uppercase()) {
+            Cow::Owned(name.to_ascii_lowercase())
+        } else {
+            Cow::Borrowed(name.as_str())
+        };
+        let trimmed = value.trim();
+        signed_len = signed_len.saturating_add(lower.len());
+        headers_len =
+            headers_len.saturating_add(lower.len()).saturating_add(trimmed.len()).saturating_add(2);
+        sorted.push((lower, trimmed));
+    }
     sorted.sort();
-    let value_of = |wanted: &str| {
-        sorted.iter().find(|(name, _)| name == wanted).map(|(_, value)| value.clone())
-    };
+    let value_of =
+        |wanted: &str| sorted.iter().find(|(name, _)| name.as_ref() == wanted).map(|(_, v)| *v);
     let date = value_of("x-amz-date").unwrap_or_default();
-    let payload = value_of("x-amz-content-sha256").unwrap_or_else(|| EMPTY_SHA256.to_owned());
+    let payload = value_of("x-amz-content-sha256").unwrap_or(EMPTY_SHA256);
     let day = date.get(..8).unwrap_or_default();
-    let signed: Vec<&str> = sorted.iter().map(|(name, _)| name.as_str()).collect();
-    let signed = signed.join(";");
-    let canonical_headers: String =
-        sorted.iter().map(|(name, value)| format!("{name}:{value}\n")).collect();
-    let canonical = format!(
-        "{method}\n{}\n{query}\n{canonical_headers}\n{signed}\n{payload}",
-        canonical_path(path)
+
+    let mut signed = String::with_capacity(signed_len);
+    for (i, (name, _)) in sorted.iter().enumerate() {
+        if i > 0 {
+            signed.push(';');
+        }
+        signed.push_str(name);
+    }
+
+    let mut canonical = String::with_capacity(
+        method
+            .len()
+            .saturating_add(path.len())
+            .saturating_add(query.len())
+            .saturating_add(headers_len)
+            .saturating_add(signed.len())
+            .saturating_add(payload.len())
+            .saturating_add(16),
     );
-    let scope = format!("{day}/{region}/s3/aws4_request");
-    let to_sign = format!(
-        "AWS4-HMAC-SHA256\n{date}\n{scope}\n{}",
-        hex(&Sha256::digest(canonical.as_bytes()))
-    );
-    let mut key = hmac_sha256(format!("AWS4{}", keys.secret_access_key).as_bytes(), day.as_bytes());
+    canonical.push_str(method);
+    canonical.push('\n');
+    push_canonical_path(&mut canonical, path);
+    canonical.push('\n');
+    canonical.push_str(query);
+    canonical.push('\n');
+    for (name, value) in &sorted {
+        canonical.push_str(name);
+        canonical.push(':');
+        canonical.push_str(value);
+        canonical.push('\n');
+    }
+    canonical.push('\n');
+    canonical.push_str(&signed);
+    canonical.push('\n');
+    canonical.push_str(payload);
+
+    let canonical_hash: [u8; 32] = Sha256::digest(canonical.as_bytes()).into();
+    let canonical_hex_buf = crate::hex_32_buf(&canonical_hash);
+    let canonical_hex = std::str::from_utf8(&canonical_hex_buf).unwrap_or_default();
+
+    let mut to_sign =
+        String::with_capacity(128usize.saturating_add(date.len()).saturating_add(region.len()));
+    to_sign.push_str("AWS4-HMAC-SHA256\n");
+    to_sign.push_str(date);
+    to_sign.push('\n');
+    to_sign.push_str(day);
+    to_sign.push('/');
+    to_sign.push_str(region);
+    to_sign.push_str("/s3/aws4_request\n");
+    to_sign.push_str(canonical_hex);
+
+    let mut key = hmac_sha256_key2(b"AWS4", keys.secret_access_key.as_bytes(), day.as_bytes());
     for part in [region, "s3", "aws4_request"] {
         key = hmac_sha256(&key, part.as_bytes());
     }
-    let signature = hex(&hmac_sha256(&key, to_sign.as_bytes()));
-    format!(
-        "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={signed}, Signature={signature}",
-        keys.access_key_id
-    )
+    let sig_bytes = hmac_sha256(&key, to_sign.as_bytes());
+    let sig_buf = crate::hex_32_buf(&sig_bytes);
+    let signature = std::str::from_utf8(&sig_buf).unwrap_or_default();
+
+    let mut auth = String::with_capacity(
+        160usize
+            .saturating_add(keys.access_key_id.len())
+            .saturating_add(day.len())
+            .saturating_add(region.len())
+            .saturating_add(signed.len()),
+    );
+    auth.push_str("AWS4-HMAC-SHA256 Credential=");
+    auth.push_str(&keys.access_key_id);
+    auth.push('/');
+    auth.push_str(day);
+    auth.push('/');
+    auth.push_str(region);
+    auth.push_str("/s3/aws4_request, SignedHeaders=");
+    auth.push_str(&signed);
+    auth.push_str(", Signature=");
+    auth.push_str(signature);
+    auth
 }
 
 /// What a store answered that the chain's [`crate::peers::Answer`] has no word for.

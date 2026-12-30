@@ -92,7 +92,7 @@ impl Schema {
 
     /// Appends a revision (`current() + 1`) and returns its number.
     pub fn push(&mut self, note: impl Into<String>, changes: Vec<MessageChange>) -> u32 {
-        let rev = self.current() + 1;
+        let rev = self.current().saturating_add(1);
         self.revisions.push(Revision {
             rev,
             note: note.into(),
@@ -119,7 +119,7 @@ impl Schema {
 
     /// Checks numbering and that every change compiles in both directions.
     pub fn validate(&self) -> Result<(), CompatError> {
-        for (expected, revision) in (self.base + 1..).zip(&self.revisions) {
+        for (expected, revision) in (self.base.saturating_add(1)..).zip(&self.revisions) {
             if revision.rev != expected {
                 return Err(CompatError::InvalidSchema(format!(
                     "revision {} out of order (expected {expected})",

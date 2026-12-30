@@ -3,7 +3,7 @@
 //! Waits are on a condition variable with generous deadlines, never a
 //! fixed sleep that the test's outcome depends on.
 
-mod common;
+use crate::common;
 
 use cmux_cookie_sync::ffi::{
     CMUX_COOKIE_SYNC_ABI_VERSION, cmux_cookie_sync_abi_version, cmux_cookie_sync_commit,

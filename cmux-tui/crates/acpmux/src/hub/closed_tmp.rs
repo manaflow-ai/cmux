@@ -96,8 +96,7 @@ impl Hub {
         for session in candidates.iter().filter(|s| with_folder.contains(&s.id)) {
             // A start under way holds it, and the session is read as closed again below; one that
             // holds it longer than this is left to the next pass.
-            let Ok(_spawning) = tokio::time::timeout(LOCK_WAIT, session.spawn_lock.lock()).await
-            else {
+            let Ok(_spawning) = crate::timeout(LOCK_WAIT, session.spawn_lock.lock()).await else {
                 continue;
             };
             let current = self

@@ -36,3 +36,20 @@ fn the_stopped_marker_names_the_program_without_control_characters() {
         "\u{2014} sleep was stopped when this tab closed \u{2014}"
     );
 }
+
+#[test]
+fn clean_capped_handles_exact_200_201_and_control_only_commands() {
+    let exact_200 = "a".repeat(200);
+    assert_eq!(
+        marker(Some(Ran::Command(&exact_200))),
+        ENGLISH.restored_command.replace("{program}", &exact_200)
+    );
+    let over_200 = "a".repeat(201);
+    let expected_trunc = format!("{}\u{2026}", "a".repeat(199));
+    assert_eq!(
+        marker(Some(Ran::Command(&over_200))),
+        ENGLISH.restored_command.replace("{program}", &expected_trunc)
+    );
+    // Control-only command falls back to plain restored marker.
+    assert_eq!(marker(Some(Ran::Command("\x1b\r\n\t"))), ENGLISH.restored);
+}

@@ -13,6 +13,7 @@
 //! A chat and [`LOGIN`] start an Ollama that is not running; a background model probe
 //! ([`PROBE_ENV`]) and a sign-in check never do.
 
+use crate::block_on::BlockOnErased as _;
 use anyhow::{Result, anyhow, bail};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -188,9 +189,19 @@ impl Survey {
         self.key || !self.models.is_empty()
     }
 
+    /// Nothing to run, though the server is signed in: ollama.com's list did not come, and
+    /// another sign-in would not bring it.
+    fn unreached(&self) -> bool {
+        self.running && self.signed_in == Some(true) && !self.ready()
+    }
+
     /// Why no chat can start, with what fixes it.
     fn refusal(&self) -> String {
-        if self.running {
+        if self.unreached() {
+            "ollama.com cannot be reached, so its models are not listed. Check your internet \
+             connection, or pull a model to run here with `ollama pull`."
+                .into()
+        } else if self.running {
             format!(
                 "Ollama has no model that can use tools. Run `{LOGIN}` to use its cloud models, or \
                  pull one with `ollama pull`."
@@ -437,7 +448,7 @@ pub(crate) async fn login() -> Result<()> {
 pub(crate) fn auth(env: &BTreeMap<String, String>) -> Option<(Auth, Option<String>)> {
     let ask = || {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
-        Some(runtime.block_on(survey(env, false)))
+        Some(runtime.block_on_erased(survey(env, false)))
     };
     let found = std::thread::scope(|scope| scope.spawn(ask).join().ok().flatten())?;
     Some(auth_of(&found))

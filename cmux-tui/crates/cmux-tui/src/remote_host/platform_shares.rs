@@ -975,7 +975,7 @@ mod live {
             path: &str,
             body: Option<Value>,
         ) -> Result<Value, Failure> {
-            self.runtime.block_on(async {
+            crate::block_on::run(&self.runtime, async {
                 let mut request = self
                     .http
                     .request(method, format!("{}{path}", self.base))
@@ -1020,7 +1020,7 @@ mod live {
 
         fn members(&self) -> Result<Vec<Member>, Failure> {
             use cmux_cloud_wire::{TeamMembersListOp, TeamMembersListParams};
-            self.runtime.block_on(async {
+            crate::block_on::run(&self.runtime, async {
                 let mut members = Vec::new();
                 let mut cursor = None;
                 for _ in 0..MAX_PAGES {
@@ -1068,7 +1068,7 @@ mod live {
 
     /// The id of this machine's acpmux session `key` names.
     pub(super) fn resolve_session(key: &str) -> anyhow::Result<String> {
-        runtime()?.block_on(async {
+        crate::block_on::run(&runtime()?, async {
             let client = acpmux::deliver::connect().await?;
             Ok(acpmux::deliver::resolve_session(&client, key).await?.0)
         })
@@ -1077,7 +1077,7 @@ mod live {
     /// This machine's acpmux sessions (none when acpmux is not running).
     pub(super) fn local_sessions() -> Vec<(String, String)> {
         let listed = runtime().and_then(|runtime| {
-            runtime.block_on(async {
+            crate::block_on::run(&runtime, async {
                 let client = acpmux::deliver::connect().await?;
                 acpmux::deliver::sessions(&client).await
             })

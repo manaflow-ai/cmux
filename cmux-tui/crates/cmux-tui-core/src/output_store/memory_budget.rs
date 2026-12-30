@@ -32,6 +32,7 @@
 //! no output log), and the terminal hosts' own copies (each capped at
 //! `HostLaunch::host_scrollback`).
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
@@ -166,7 +167,7 @@ fn shrink_or_restore(mux: &Mux, store: &OutputStore, budget: u64) -> u64 {
     let mut limited = store.memory_budget.limited.lock().unwrap_or_else(PoisonError::into_inner);
     if total > budget {
         // Least recently active first.
-        entries.sort_by_key(|entry| entry.last_output);
+        entries.sort_by_key_erased(|entry| entry.last_output);
         for entry in &entries {
             if total <= budget {
                 break;
@@ -210,7 +211,7 @@ fn shrink_or_restore(mux: &Mux, store: &OutputStore, budget: u64) -> u64 {
     }
     // Room again: the most recently active terminals get their limit back
     // while the room lasts (a limit only bounds growth).
-    entries.sort_by_key(|entry| std::cmp::Reverse(entry.last_output));
+    entries.sort_by_key_erased(|entry| std::cmp::Reverse(entry.last_output));
     let mut room = budget * RESTORE_BELOW_PERCENT / 100 - total;
     for entry in &entries {
         let Some((configured, applied)) = limited.get(&entry.log.terminal_id).copied() else {

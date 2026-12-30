@@ -15,6 +15,7 @@
 //! The tab itself is `cmux browser open FILE_URL --engine webkit`: the same request, the same
 //! placement beside the caller (beside.rs) and the same app path (frontend_browser.rs).
 
+use crate::block_on::BlockOnErased as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -523,7 +524,7 @@ fn download(url: &str, destination: &Path) -> Result<u64, String> {
         .enable_all()
         .build()
         .map_err(|error| error.to_string())?;
-    runtime.block_on(download_async(url, destination))
+    runtime.block_on_erased(download_async(url, destination))
 }
 
 async fn download_async(url: &str, destination: &Path) -> Result<u64, String> {

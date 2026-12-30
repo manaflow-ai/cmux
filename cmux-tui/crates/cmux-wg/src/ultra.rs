@@ -60,7 +60,7 @@
 //! the iPhone's Settings → Transport → Ultra mode: Off, Auto or Always). Auto,
 //! the default, sends no repair data until it sees loss ([`crate::ultra_auto`]).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -514,307 +514,14 @@ fn is_idle_keepalive(datagram: &[u8]) -> bool {
     datagram.len() == WG_KEEPALIVE_LEN && data_id(datagram).is_some_and(|(_, counter)| counter > 0)
 }
 
-/// The data datagrams of the group being sent.
-struct Group {
-    index: [u8; 4],
-    first: u64,
-    ciphertexts: Vec<Vec<u8>>,
-    priority: Option<Priority>,
-}
-
-/// The parity datagrams for one closed group.
-fn parity_datagrams(group: &Group, k: u8, m: u8) -> Vec<Vec<u8>> {
-    let members = group.ciphertexts.len();
-    let parities = UltraMode::parities_for(k, m, members);
-    (0..parities)
-        .map(|j| {
-            let subgroup = group.ciphertexts.iter().skip(j).step_by(parities);
-            let longest = subgroup.clone().map(Vec::len).max().unwrap_or(0);
-            let mut xor = vec![0u8; longest];
-            let mut lengths = 0u16;
-            for ciphertext in subgroup {
-                lengths ^= u16::try_from(ciphertext.len()).unwrap_or(u16::MAX);
-                for (slot, byte) in xor.iter_mut().zip(ciphertext) {
-                    *slot ^= byte;
-                }
-            }
-            let mut header = [0u8; PARITY_HEADER];
-            header[0] = TAG;
-            header[1] = VERSION;
-            header[2] = j as u8;
-            header[3] = (m << 4) | parities as u8;
-            header[4] = members as u8;
-            header[5] = k;
-            header[6..8].copy_from_slice(&lengths.to_be_bytes());
-            header[8..12].copy_from_slice(&group.index);
-            header[12..16].copy_from_slice(&(group.first as u32).to_le_bytes());
-            let mut out = Vec::with_capacity(PARITY_HEADER + longest);
-            out.extend_from_slice(&header);
-            out.extend_from_slice(&xor);
-            out
-        })
-        .collect()
-}
-
-/// The Reed-Solomon parity datagrams for one closed group: the XOR layout,
-/// version [`VERSION_RS`], bytes 6-7 the length code.
-///
-/// Each parity is as long as the group's longest datagram, so a group of one
-/// full datagram and small ones (a frame and keystrokes) would send several
-/// times its bytes in parity. `cap` (a mode taken up from the peer:
-/// [`MAX_AGREED_OVERHEAD`]; a metered network: `ultra_auto::METERED_OVERHEAD`)
-/// keeps the group's datagrams and parity within that many times its data
-/// bytes by sending fewer parities, at least one. XOR parity needs no cap:
-/// each member is in one subgroup, so it is at most 2x the bytes.
-///
-/// `most`: no more parities than that (none at 0: the bulk class's budget,
-/// [`UltraUnderlay::bulk_parities`]).
-fn rs_parity_datagrams(group: &Group, k: u8, m: u8, cap: Option<u32>, most: usize) -> Vec<Vec<u8>> {
-    let members = group.ciphertexts.len();
-    let mut parities = UltraMode::rs_parities_for(k, m, members).min(most);
-    if let Some(cap) = cap {
-        parities = parities.min(rs_parity_budget(&group.ciphertexts, cap));
-    }
-    (0..parities)
-        .filter_map(|j| {
-            let (code, body) = crate::ultra_rs::encode(j, &group.ciphertexts)?;
-            let mut header = [0u8; PARITY_HEADER];
-            header[0] = TAG;
-            header[1] = VERSION_RS;
-            header[2] = u8::try_from(j).ok()?;
-            header[3] = (m << 4) | u8::try_from(parities).ok()?;
-            header[4] = u8::try_from(members).ok()?;
-            header[5] = k;
-            header[6..8].copy_from_slice(&code);
-            header[8..12].copy_from_slice(&group.index);
-            header[12..16].copy_from_slice(&(group.first as u32).to_le_bytes());
-            let mut out = Vec::with_capacity(PARITY_HEADER + body.len());
-            out.extend_from_slice(&header);
-            out.extend_from_slice(&body);
-            Some(out)
-        })
-        .collect()
-}
-
-/// The most Reed-Solomon parities a group of `ciphertexts` sends under
-/// `cap`: repair bytes at most `cap - 1` times the group's data bytes (whole
-/// datagrams, header and all), and at least one parity.
-fn rs_parity_budget(ciphertexts: &[Vec<u8>], cap: u32) -> usize {
-    let data: usize = ciphertexts.iter().map(|ciphertext| WG_DATA_HEADER + ciphertext.len()).sum();
-    let parity = PARITY_HEADER + ciphertexts.iter().map(Vec::len).max().unwrap_or(0);
-    let repair = data * (cap.max(2) as usize - 1);
-    (repair / parity.max(1)).max(1)
-}
-
-/// Which code a parity carries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Code {
-    Xor,
-    ReedSolomon,
-}
-
-/// A parsed parity header. Bytes 3 (high nibble) and 5 carry the sender's
-/// M and K; they are not read, since a mode learned from unauthenticated
-/// parity would be an attacker's choice.
-struct Parity<'a> {
-    code: Code,
-    j: usize,
-    parities: usize,
-    members: usize,
-    lengths: u16,
-    index: [u8; 4],
-    first_low: u32,
-    xor: &'a [u8],
-}
-
-fn parse_parity(datagram: &[u8]) -> Option<Parity<'_>> {
-    let header: [u8; PARITY_HEADER] = datagram.get(..PARITY_HEADER)?.try_into().ok()?;
-    let code = match (header[0], header[1]) {
-        (TAG, VERSION) => Code::Xor,
-        (TAG, VERSION_RS) => Code::ReedSolomon,
-        _ => return None,
-    };
-    let parities = usize::from(header[3] & 0x0F);
-    let (j, members) = (usize::from(header[2]), usize::from(header[4]));
-    if parities == 0 || j >= parities || members == 0 || members > usize::from(MAX_GROUP) {
-        return None;
-    }
-    Some(Parity {
-        code,
-        j,
-        parities,
-        members,
-        lengths: u16::from_be_bytes([header[6], header[7]]),
-        index: [header[8], header[9], header[10], header[11]],
-        first_low: u32::from_le_bytes([header[12], header[13], header[14], header[15]]),
-        xor: datagram.get(PARITY_HEADER..)?,
-    })
-}
-
-/// The group a Reed-Solomon parity belongs to: its siblings share it.
-type GroupKey = ([u8; 4], u32, usize, usize);
-
-impl Parity<'_> {
-    fn group_key(&self) -> GroupKey {
-        (self.index, self.first_low, self.members, self.parities)
-    }
-}
-
-/// The rebuilt WireGuard data datagram for `ciphertext` at `counter`.
-fn data_datagram(index: [u8; 4], counter: u64, ciphertext: &[u8]) -> Vec<u8> {
-    let mut datagram = Vec::with_capacity(WG_DATA_HEADER + ciphertext.len());
-    datagram.extend_from_slice(&[4, 0, 0, 0]);
-    datagram.extend_from_slice(&index);
-    datagram.extend_from_slice(&counter.to_le_bytes());
-    datagram.extend_from_slice(ciphertext);
-    datagram
-}
-
-/// The full counter whose low 32 bits are `low`, nearest to `near`.
-fn widen(low: u32, near: u64) -> u64 {
-    let base = (near & !0xFFFF_FFFF) | u64::from(low);
-    [base.wrapping_sub(1 << 32), base, base.wrapping_add(1 << 32)]
-        .into_iter()
-        .min_by_key(|candidate| candidate.abs_diff(near))
-        .unwrap_or(base)
-}
-
-/// What a parity can do with the members received so far.
-#[derive(Debug, PartialEq, Eq)]
-enum Rebuild {
-    /// Exactly one member was missing: here it is.
-    Done(Vec<u8>),
-    /// Reed-Solomon: every missing member, rebuilt.
-    DoneAll(Vec<Vec<u8>>),
-    /// Nothing to do: every member arrived, or the parity is malformed.
-    Whole,
-    /// Two or more members are missing; a late one may still arrive.
-    Waiting,
-}
-
-impl Rebuild {
-    #[cfg(test)]
-    fn rebuilt(self) -> Option<Vec<u8>> {
-        match self {
-            Self::Done(datagram) => Some(datagram),
-            _ => None,
-        }
-    }
-}
-
-/// Received data ciphertexts, for rebuilding a lost one from parity.
-#[derive(Default)]
-struct Kept {
-    kept: HashMap<([u8; 4], u64), Vec<u8>>,
-    order: VecDeque<([u8; 4], u64)>,
-    newest: HashMap<[u8; 4], u64>,
-}
-
-impl Kept {
-    fn keep(&mut self, index: [u8; 4], counter: u64, ciphertext: &[u8]) {
-        if ciphertext.len() > MAX_KEPT {
-            return;
-        }
-        let newest = self.newest.entry(index).or_insert(counter);
-        *newest = (*newest).max(counter);
-        if self.kept.insert((index, counter), ciphertext.to_vec()).is_none() {
-            self.order.push_back((index, counter));
-        }
-        while self.order.len() > KEEP {
-            if let Some(old) = self.order.pop_front() {
-                self.kept.remove(&old);
-            }
-        }
-        if self.newest.len() > 8 {
-            // Sessions rotate every two minutes; forget all but the live one.
-            self.newest.retain(|kept, _| *kept == index);
-        }
-    }
-
-    /// The first counter of `parity`'s group, once a member of its session
-    /// arrived.
-    fn first(&self, parity: &Parity<'_>) -> Option<u64> {
-        let near = *self.newest.get(&parity.index)?;
-        Some(widen(parity.first_low, near))
-    }
-
-    /// The datagram rebuilt from `parity`, when exactly one member of its
-    /// subgroup is missing.
-    fn rebuild(&self, parity: &Parity<'_>) -> Rebuild {
-        let Some(first) = self.first(parity) else { return Rebuild::Waiting };
-        let mut missing = None;
-        let mut xor = parity.xor.to_vec();
-        let mut lengths = parity.lengths;
-        for member in (parity.j..parity.members).step_by(parity.parities) {
-            let counter = first.wrapping_add(member as u64);
-            match self.kept.get(&(parity.index, counter)) {
-                Some(ciphertext) => {
-                    lengths ^= u16::try_from(ciphertext.len()).unwrap_or(u16::MAX);
-                    for (slot, byte) in xor.iter_mut().zip(ciphertext) {
-                        *slot ^= byte;
-                    }
-                }
-                None if missing.is_none() => missing = Some(counter),
-                None => return Rebuild::Waiting,
-            }
-        }
-        let Some(counter) = missing else { return Rebuild::Whole };
-        let length = usize::from(lengths);
-        let Some(body) = xor.get(..length).filter(|_| length >= WG_DATA_HEADER) else {
-            return Rebuild::Whole;
-        };
-        Rebuild::Done(data_datagram(parity.index, counter, body))
-    }
-
-    /// The datagrams rebuilt from the Reed-Solomon `parities` of one group
-    /// (siblings: one [`GroupKey`]), once no more members are missing than
-    /// distinct parities arrived.
-    fn rebuild_rs(&self, parities: &[Parity<'_>]) -> Rebuild {
-        let Some(first_parity) = parities.first() else { return Rebuild::Whole };
-        let Some(first) = self.first(first_parity) else { return Rebuild::Waiting };
-        let mut received = Vec::new();
-        let mut missing = Vec::new();
-        for member in 0..first_parity.members {
-            match self.kept.get(&(first_parity.index, first.wrapping_add(member as u64))) {
-                Some(ciphertext) => received.push((member, ciphertext.as_slice())),
-                None => missing.push(member),
-            }
-        }
-        if missing.is_empty() {
-            return Rebuild::Whole;
-        }
-        let mut shards: Vec<crate::ultra_rs::Shard<'_>> = Vec::with_capacity(missing.len());
-        for parity in parities {
-            if shards.len() == missing.len() {
-                break;
-            }
-            if !shards.iter().any(|shard| shard.parity == parity.j) {
-                shards.push(crate::ultra_rs::Shard {
-                    parity: parity.j,
-                    code: parity.lengths.to_be_bytes(),
-                    body: parity.xor,
-                });
-            }
-        }
-        if shards.len() < missing.len() {
-            return Rebuild::Waiting;
-        }
-        let Some(ciphertexts) = crate::ultra_rs::decode(&shards, &received, &missing) else {
-            return Rebuild::Whole;
-        };
-        if ciphertexts.iter().any(|ciphertext| ciphertext.len() < WG_DATA_HEADER) {
-            return Rebuild::Whole;
-        }
-        let rebuilt = missing
-            .iter()
-            .zip(ciphertexts)
-            .map(|(member, ciphertext)| {
-                data_datagram(first_parity.index, first.wrapping_add(*member as u64), &ciphertext)
-            })
-            .collect();
-        Rebuild::DoneAll(rebuilt)
-    }
-}
+#[path = "ultra_codec.rs"]
+mod codec;
+#[cfg(test)]
+use codec::widen;
+use codec::{
+    Code, Group, GroupKey, Kept, Parity, Rebuild, parity_datagrams, parse_parity,
+    rs_parity_datagrams,
+};
 
 /// The driver's underlay: the carrier it was given, plus ultra mode's repair
 /// data on the way out and rebuilding on the way in. With the mode off and no
@@ -1188,8 +895,11 @@ impl UltraUnderlay {
         // it only small ones were, so a first group of those is rebuilt.
         self.decoding = true;
         if parity.code == Code::ReedSolomon {
+            if self.pending.is_empty() && self.received.group_is_whole(&parity) {
+                return;
+            }
             let key = parity.group_key();
-            self.retry_rs_group(key, Some((datagram.to_vec(), origin)));
+            self.retry_rs_group(key, Some((datagram, origin)));
             return;
         }
         match self.received.rebuild(&parity) {
@@ -1214,25 +924,44 @@ impl UltraUnderlay {
     /// Try to rebuild the Reed-Solomon group `key` from every parity of it
     /// that arrived (the waiting ones and `new`): its parities go once the
     /// group is whole or rebuilt, and wait otherwise.
-    fn retry_rs_group(&mut self, key: GroupKey, new: Option<(Vec<u8>, Origin)>) {
-        let is_sibling = |datagram: &[u8]| {
-            parse_parity(datagram)
-                .is_some_and(|parity| parity.code == Code::ReedSolomon && parity.group_key() == key)
-        };
-        let (mut siblings, others): (VecDeque<_>, VecDeque<_>) =
-            std::mem::take(&mut self.pending).into_iter().partition(|(d, _)| is_sibling(d));
-        self.pending = others;
-        siblings.extend(new);
+    fn retry_rs_group(&mut self, key: GroupKey, new: Option<(&[u8], Origin)>) {
+        let mut siblings: Vec<(Vec<u8>, Origin)> = Vec::new();
+        if !self.pending.is_empty() {
+            let mut remaining = VecDeque::with_capacity(self.pending.len());
+            for item in std::mem::take(&mut self.pending) {
+                if parse_parity(&item.0).is_some_and(|parity| {
+                    parity.code == Code::ReedSolomon && parity.group_key() == key
+                }) {
+                    siblings.push(item);
+                } else {
+                    remaining.push_back(item);
+                }
+            }
+            self.pending = remaining;
+        }
         let outcome = {
-            let parsed: Vec<Parity<'_>> =
-                siblings.iter().filter_map(|(datagram, _)| parse_parity(datagram)).collect();
+            let mut parsed: Vec<Parity<'_>> =
+                Vec::with_capacity(siblings.len() + usize::from(new.is_some()));
+            for (datagram, _) in &siblings {
+                if let Some(parity) = parse_parity(datagram) {
+                    parsed.push(parity);
+                }
+            }
+            if let Some((datagram, _)) = new
+                && let Some(parity) = parse_parity(datagram)
+            {
+                parsed.push(parity);
+            }
             self.received.rebuild_rs(&parsed)
         };
         match outcome {
             Rebuild::DoneAll(rebuilt) => {
                 // Every sibling came from a trusted origin; the newest's is
                 // where the tunnel would have received the lost ones.
-                let Some(&(_, origin)) = siblings.back() else { return };
+                let Some(origin) = new.map(|(_, o)| o).or_else(|| siblings.last().map(|&(_, o)| o))
+                else {
+                    return;
+                };
                 for datagram in rebuilt {
                     self.on_rebuilt(datagram, origin);
                 }
@@ -1241,6 +970,9 @@ impl UltraUnderlay {
             Rebuild::Waiting => {
                 for (datagram, origin) in siblings {
                     self.wait(datagram, origin);
+                }
+                if let Some((datagram, origin)) = new {
+                    self.wait(datagram.to_vec(), origin);
                 }
             }
         }
@@ -1380,8 +1112,7 @@ impl Underlay for UltraUnderlay {
                 // Parity from an origin WireGuard never authenticated is
                 // dropped unread and uncopied.
                 if self.trusts(received.origin) {
-                    let datagram = datagram.to_vec();
-                    self.on_parity(&datagram, received.origin);
+                    self.on_parity(datagram, received.origin);
                 }
                 if crate::testing::tapping() {
                     self.tapped_parity.push(received.len);

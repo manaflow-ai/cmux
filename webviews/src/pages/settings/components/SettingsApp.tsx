@@ -141,14 +141,13 @@ export function SettingsApp() {
     [shownQuery, searchState],
   );
 
-  const [activeIndex, setActiveIndex] = useState<number | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [trackedQuery, setTrackedQuery] = useState(shownQuery);
-  if (trackedQuery !== shownQuery) {
-    setTrackedQuery(shownQuery);
-    if (activeIndex !== null) setActiveIndex(null);
-    if (selectedId !== null) setSelectedId(null);
-  }
+  // Tag pointer/keyboard overrides by `shownQuery` so changing the query resets them without
+  // calling setState during render (which would force a second render of SettingsApp on every key).
+  const [activeOverride, setActiveOverride] = useState<{ query: string; index: number } | null>(null);
+  const [selectedOverride, setSelectedOverride] = useState<{ query: string; id: string } | null>(null);
+  const [scrollStep, setScrollStep] = useState(0);
+  const activeIndex = activeOverride?.query === shownQuery ? activeOverride.index : null;
+  const selectedId = selectedOverride?.query === shownQuery ? selectedOverride.id : null;
   const resolvedActive = activeIndex ?? sidebarModel.defaultActiveIndex;
   const clampedActive = sidebarModel.items.length > 0 ? Math.min(resolvedActive, sidebarModel.items.length - 1) : 0;
 
@@ -231,37 +230,36 @@ export function SettingsApp() {
   };
   const selectSection = useStableCallback(select);
 
-  const activateSearchItem = useCallback(
-    (item: SidebarSearchItem, index: number, keepQuery: boolean) => {
-      setActiveIndex(index);
-      setSelectedId(keepQuery ? item.id : null);
-      if (item.kind === "page") {
-        go(item.section, item.cardFocus, { keepQuery });
-      } else {
-        go(item.section, item.key, { keepQuery });
-      }
-    },
-    [go],
-  );
+  const activateSearchItem = useStableCallback((item: SidebarSearchItem, index: number, keepQuery: boolean) => {
+    setActiveOverride({ query: shownQuery, index });
+    setSelectedOverride(keepQuery ? { query: shownQuery, id: item.id } : null);
+    if (item.kind === "page") {
+      go(item.section, item.cardFocus, { keepQuery });
+    } else {
+      go(item.section, item.key, { keepQuery });
+    }
+  });
 
-  const handleSelectItem = useCallback(
-    (item: SidebarSearchItem, index: number) => {
-      activateSearchItem(item, index, true);
-    },
-    [activateSearchItem],
-  );
+  const handleSelectItem = useStableCallback((item: SidebarSearchItem, index: number) => {
+    activateSearchItem(item, index, true);
+  });
 
-  const handleStep = useCallback(
-    (delta: -1 | 1): boolean => {
-      if (!searching || sidebarModel.items.length === 0) return false;
-      setActiveIndex((prev) => {
-        const base = prev ?? sidebarModel.defaultActiveIndex;
-        return Math.max(0, Math.min(sidebarModel.items.length - 1, base + delta));
-      });
-      return true;
-    },
-    [searching, sidebarModel.items.length, sidebarModel.defaultActiveIndex],
-  );
+  const handleHoverItem = useStableCallback((index: number) => {
+    setActiveOverride((prev) =>
+      prev?.query === shownQuery && prev.index === index ? prev : { query: shownQuery, index },
+    );
+  });
+
+  const handleStep = useStableCallback((delta: -1 | 1): boolean => {
+    if (!searching || sidebarModel.items.length === 0) return false;
+    setActiveOverride((prev) => {
+      const base = prev?.query === shownQuery ? prev.index : sidebarModel.defaultActiveIndex;
+      const next = Math.max(0, Math.min(sidebarModel.items.length - 1, base + delta));
+      return { query: shownQuery, index: next };
+    });
+    setScrollStep((step) => step + 1);
+    return true;
+  });
 
   const submit = () => {
     const trimmed = query.trim();
@@ -286,15 +284,25 @@ export function SettingsApp() {
           whole page on the key that starts a search and on the one that ends it (searchContained.test). */}
       <aside className="sidebar" data-searching={query !== "" || shownQuery !== "" ? "" : undefined}>
         <SearchField query={query} onQuery={setQuery} onSubmit={submit} onStep={handleStep} onRest={keepSearch} />
-        <ScrollArea fade className="sidebar-scroll" viewportClassName="sidebar-scroll-viewport">
+        {/* The sidebar scrollbar only appears while scrolling (refined.css), so watching every
+            keystroke's search-result height change via BaseScrollArea.Content's ResizeObserver only
+            adds wasted computeThumbPosition + --scroll-area-overflow-* style recalcs on the typing
+            hot path. Viewport scroll and window resize still keep the thumb accurate. */}
+        <ScrollArea
+          fade
+          observeContentSize={false}
+          className="sidebar-scroll"
+          viewportClassName="sidebar-scroll-viewport"
+        >
           {searching && (
             <SidebarSearchResults
               query={shownQuery}
               model={sidebarModel}
               activeIndex={clampedActive}
+              scrollStep={scrollStep}
               selectedId={selectedId}
               onSelect={handleSelectItem}
-              onHover={setActiveIndex}
+              onHover={handleHoverItem}
             />
           )}
           {/* Hidden, not unmounted, while the results show: the key that ends a search would

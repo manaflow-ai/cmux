@@ -100,8 +100,9 @@ export class CloudClient {
     return this.call<{ events: StoredEvent[] }>("GET", `/v1/threads/${id}/events?since=${since}`).then((r) => r.events);
   }
   /** Sends a prompt; while a turn runs it is queued, or goes into the turn with `steer`. */
-  prompt(id: string, text: string, extra?: { content?: PromptPart[]; steer?: boolean }) {
-    return this.call<{ promptId: string }>("POST", `/v1/threads/${id}/prompt`, { text, ...extra });
+  prompt(id: string, text: string, extra?: { content?: PromptPart[]; steer?: boolean; submissionId?: string }) {
+    // Reuse submissionId only for retries of one send. replayFrom is its existing user event.
+    return this.call<{ promptId: string; replayFrom?: number }>("POST", `/v1/threads/${id}/prompt`, { text, ...extra });
   }
   cancel(id: string) {
     return this.call("POST", `/v1/threads/${id}/cancel`);

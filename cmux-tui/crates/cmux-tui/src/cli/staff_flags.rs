@@ -1,5 +1,6 @@
 //! `cmux flags ls|set|unset|reset`: server-verified 3-tier feature flags (`/v1/me/flags`).
 
+use crate::block_on::BlockOnErased as _;
 use cmux_cloud_api::me_flags::{MeFlagsResponse, fetch_me_flags, patch_me_flags, reset_me_flags};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
@@ -125,7 +126,7 @@ fn execute(cmd: &Command) -> Result<MeFlagsResponse, (String, String, i32)> {
         .build()
         .map_err(|e| ("internal".into(), e.to_string(), 1))?;
     let (tok, issued) = rt
-        .block_on(super::inference_gateway::backend_credential(&src, cmd.1.as_deref()))
+        .block_on_erased(super::inference_gateway::backend_credential(&src, cmd.1.as_deref()))
         .map_err(|w| ("auth.no_token".into(), format!("sign in required ({w})"), 1))?;
     let b = Zeroizing::new(tok);
     if b.starts_with(TOKEN_PREFIX) {
@@ -139,7 +140,7 @@ fn execute(cmd: &Command) -> Result<MeFlagsResponse, (String, String, i32)> {
         .map_err(arg_err)?;
     let o = super::hub::platform_for(named.as_deref(), issued.as_deref()).map_err(arg_err)?;
     let t = cmd.1.as_deref();
-    rt.block_on(async {
+    rt.block_on_erased(async {
         match &cmd.0 {
             // `help` never gets here: run_if_requested prints the usage first. It reads, like `ls`.
             Verb::List | Verb::Help => fetch_me_flags(&o, &b, t).await,

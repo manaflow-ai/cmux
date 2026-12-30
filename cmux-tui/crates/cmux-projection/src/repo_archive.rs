@@ -260,7 +260,7 @@ impl Store for HttpStore {
         if len == 0 {
             return Ok(());
         }
-        let last = start + len - 1;
+        let last = start.saturating_add(len).saturating_sub(1);
         let mut response = self
             .request(reqwest::Method::GET, key, s3::EMPTY_SHA256)
             .header("range", format!("bytes={start}-{last}"))
@@ -389,16 +389,22 @@ pub fn repo_path(url: &str) -> Option<String> {
 /// names escaped too.
 #[must_use]
 pub fn branch_segment(branch: &str) -> String {
-    let mut out = String::new();
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let allow_dot = branch.bytes().any(|b| b != b'.');
+    let mut out = String::with_capacity(branch.len());
     for byte in branch.bytes() {
         if byte.is_ascii_alphanumeric()
-            || (byte == b'.' && branch.bytes().any(|b| b != b'.'))
+            || (byte == b'.' && allow_dot)
             || byte == b'-'
             || byte == b'_'
         {
             out.push(char::from(byte));
         } else {
-            out.push_str(&format!("~{byte:02X}"));
+            let hi = HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0');
+            let lo = HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0');
+            out.push('~');
+            out.push(char::from(hi));
+            out.push(char::from(lo));
         }
     }
     out
@@ -445,7 +451,7 @@ impl<W: Write> Write for Hashing<W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let n = self.inner.write(bytes)?;
         self.hash.update(bytes.get(..n).unwrap_or(bytes));
-        self.size += n as u64;
+        self.size = self.size.saturating_add(n as u64);
         Ok(n)
     }
 
@@ -469,7 +475,7 @@ impl<R: Read> Read for HashingReader<R> {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    crate::hex_lower(bytes)
 }
 
 fn sha256_file(path: &Path) -> anyhow::Result<(u64, String)> {
@@ -772,7 +778,7 @@ struct At<'a> {
 impl Write for At<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.file.write_all_at(bytes, self.offset)?;
-        self.offset += bytes.len() as u64;
+        self.offset = self.offset.saturating_add(bytes.len() as u64);
         Ok(bytes.len())
     }
 
@@ -795,7 +801,7 @@ pub fn download(
     std::thread::scope(|scope| {
         let handles: Vec<_> = (0..streams)
             .map(|index| {
-                let start = index * part;
+                let start = index.saturating_mul(part);
                 let len = part.min(object.size.saturating_sub(start));
                 let file = &file;
                 scope.spawn(move || {

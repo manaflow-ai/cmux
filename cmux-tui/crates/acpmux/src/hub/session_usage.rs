@@ -18,6 +18,7 @@
 //! without `/proc/.../children` counts each root alone (its reaped children still count).
 
 use cmux_host_budget::SessionLoad;
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -194,7 +195,8 @@ fn advance(
             SessionLoad { active: roots.active, cpu_cores: avg.unwrap_or(0.0), rss_bytes: rss };
         sessions.push(SessionUsage { id: roots.id, load });
     }
-    sessions.sort_by(|a, b| b.load.cpu_cores.total_cmp(&a.load.cpu_cores).then(a.id.cmp(&b.id)));
+    sessions
+        .sort_by_erased(|a, b| b.load.cpu_cores.total_cmp(&a.load.cpu_cores).then(a.id.cmp(&b.id)));
     next.last = AgentsUsage {
         cpu_cores: sessions.iter().map(|s| s.load.cpu_cores).sum(),
         rss_bytes: sessions.iter().map(|s| s.load.rss_bytes).sum(),

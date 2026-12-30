@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import Foundation
 
 /// Turns design mode's page messages into composer cards for one tab, remembering which

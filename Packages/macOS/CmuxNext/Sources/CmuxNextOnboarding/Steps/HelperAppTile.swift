@@ -6,6 +6,21 @@ import CmuxNextDesign
 /// row's shape, and a drag that carries the app's file URL (what System
 /// Settings' lists accept). The panel lays its resting card under it.
 final class HelperAppTile: NSView, NSDraggingSource {
+    private struct ColorKey: Equatable {
+        let r: CGFloat
+        let g: CGFloat
+        let b: CGFloat
+        let a: CGFloat
+
+        init(_ color: NSColor) {
+            let srgb = color.usingColorSpace(.sRGB) ?? color
+            r = srgb.redComponent
+            g = srgb.greenComponent
+            b = srgb.blueComponent
+            a = srgb.alphaComponent
+        }
+    }
+
     let appURL: URL
     /// The app icon's side in points.
     static let iconSide: CGFloat = 24
@@ -33,16 +48,20 @@ final class HelperAppTile: NSView, NSDraggingSource {
     private(set) var dragging = false
     /// The press started a drag already: later drag events of the same press start no second one.
     private var pressDragged = false
+    private var appliedLayoutBounds: NSRect?
+    private var appliedTextColor: ColorKey?
+    var layoutApplyCount = 0
+    var themeApplyCount = 0
 
     init(appURL: URL, image: NSImage) {
         self.appURL = appURL
         icon = NSImageView(image: image)
-        name = OnboardingLabel.make(Self.displayName(appURL), font: Typography.system(size: TypeScale.body))
+        let title = Self.displayName(appURL)
+        name = OnboardingLabel.make(title, font: Typography.system(size: TypeScale.body))
         content = NSStackView(views: [icon, name])
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         icon.imageScaling = .scaleProportionallyUpOrDown
-        name.textColor = Palette.textPrimary
         let stack = content
         stack.spacing = Self.spacing
         stack.alignment = .centerY
@@ -55,8 +74,9 @@ final class HelperAppTile: NSView, NSDraggingSource {
             stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Self.inset),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
+        applyTheme()
         setAccessibilityRole(.button)
-        setAccessibilityLabel(Self.displayName(appURL))
+        setAccessibilityLabel(title)
     }
 
     /// The name Finder shows (localized, no extension).
@@ -72,8 +92,22 @@ final class HelperAppTile: NSView, NSDraggingSource {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    private func applyTheme() {
+        performWithTheme {
+            let primary = Palette.textPrimary
+            let key = ColorKey(primary)
+            guard appliedTextColor != key else { return }
+            appliedTextColor = key
+            themeApplyCount += 1
+            name.textColor = primary
+        }
+    }
+
     override func layout() {
         super.layout()
+        guard appliedLayoutBounds != bounds else { return }
+        appliedLayoutBounds = bounds
+        layoutApplyCount += 1
         hover.layout()
     }
 
@@ -82,18 +116,23 @@ final class HelperAppTile: NSView, NSDraggingSource {
         hover.updateTrackingAreas()
     }
 
-    override func mouseEntered(with event: NSEvent) { hover.state.hovering = true }
-    override func mouseExited(with event: NSEvent) { hover.state.hovering = false }
+    override func mouseEntered(with event: NSEvent) {
+        if !hover.state.hovering { hover.state.hovering = true }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if hover.state.hovering { hover.state.hovering = false }
+    }
 
     override func mouseDown(with event: NSEvent) {
-        hover.state.pressed = true
+        if !hover.state.pressed { hover.state.pressed = true }
         pressDragged = false
         // A drag that never reported its end (its session never started) gives the row back.
-        if !dragging { content.alphaValue = 1 }
+        if !dragging, content.alphaValue != 1 { content.alphaValue = 1 }
     }
 
     override func mouseDragged(with event: NSEvent) {
-        hover.state.pressed = false
+        if hover.state.pressed { hover.state.pressed = false }
         guard !pressDragged, !dragging else { return }
         pressDragged = true
         let item = NSDraggingItem(pasteboardWriter: appURL as NSURL)
@@ -114,9 +153,9 @@ final class HelperAppTile: NSView, NSDraggingSource {
     }
 
     override func mouseUp(with event: NSEvent) {
-        hover.state.pressed = false
+        if hover.state.pressed { hover.state.pressed = false }
         pressDragged = false
-        if !dragging { content.alphaValue = 1 }
+        if !dragging, content.alphaValue != 1 { content.alphaValue = 1 }
     }
 
     /// The drag started: its image carries the row's content, so the row shows empty under it.
@@ -135,12 +174,18 @@ final class HelperAppTile: NSView, NSDraggingSource {
         dragging = false
         pressDragged = false
         content.alphaValue = 1
-        hover.state.pressed = false
+        if hover.state.pressed { hover.state.pressed = false }
         if !operation.isEmpty { onDrop?() }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyTheme()
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        applyTheme()
         hover.refresh(animated: false)
     }
 }

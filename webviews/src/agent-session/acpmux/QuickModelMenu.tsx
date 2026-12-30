@@ -1,4 +1,5 @@
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { authBlocksSend, authLoginText, authText, canSessionLogin } from "./sessionAuth";
 import React, {
   Fragment,
@@ -202,15 +203,34 @@ export function QuickModelMenu({
       railWidth.current = null;
       const popupNode = node?.closest<HTMLElement>(".ui-popup");
       if (!popupNode || !holdsWidth) return;
+      const doc = popupNode.ownerDocument;
       let widest = 0;
+      let dirtyWhileHidden = false;
       popupNode.style.minWidth = "";
-      railWidth.current = observeElementResize(popupNode, () => {
+      const updateWidest = (): (() => void) | undefined => {
+        if (isPageHidden(doc)) {
+          dirtyWhileHidden = true;
+          return;
+        }
+        dirtyWhileHidden = false;
         const width = popupNode.getBoundingClientRect().width;
         if (width <= widest) return;
         widest = width;
-        // Capped by the pane's room (min-width beats max-width), so a narrowing pane or a first reading before the boundary applies stays inside.
-        popupNode.style.minWidth = `min(${width}px, var(--available-width, calc(100vw - 24px)))`;
-      });
+        const nextMinWidth = `min(${width}px, var(--available-width, calc(100vw - 24px)))`;
+        return () => {
+          // Capped by the pane's room (min-width beats max-width), so a narrowing pane or a first reading before the boundary applies stays inside.
+          popupNode.style.minWidth = nextMinWidth;
+        };
+      };
+      const stopResize = observeElementResize(popupNode, updateWidest);
+      const stopVisibility = onPageVisibilityChange((hidden) => {
+        if (hidden || !dirtyWhileHidden) return;
+        updateWidest()?.();
+      }, doc);
+      railWidth.current = () => {
+        stopVisibility();
+        stopResize();
+      };
     },
     [holdsWidth, railEdges],
   );
@@ -321,7 +341,8 @@ export function QuickModelMenu({
   // During search the rail keeps only harnesses with matches (all if none, so a harness is a click away).
   const railTabs = useMemo(() => {
     if (!families || !groups?.length) return families?.list ?? [];
-    const matched = new Set(groups.map((group) => group.id));
+    const matched = new Set<string>();
+    for (let i = 0; i < groups.length; i += 1) matched.add(groups[i]!.id);
     return families.list.filter((family) => matched.has(groupKey(family)));
   }, [families, groups]);
   // One tab per model family; its routes are Account choices, not tabs.
@@ -336,25 +357,23 @@ export function QuickModelMenu({
     [railTabs, order],
   );
   /// A drag dropped tab `key` at `to` among the movable tabs; that is the new order.
-  const dropTab = (key: string, to: number) =>
-    setModelPickerOrder(
-      droppedOrder(
-        order,
-        tabs.filter((tab) => !tab.starred).map((tab) => tab.key),
-        key,
-        to,
-      ),
-    );
+  const dropTab = (key: string, to: number) => {
+    const movable: string[] = [];
+    for (let i = 0; i < tabs.length; i += 1) {
+      const entry = tabs[i]!;
+      if (!entry.starred) movable.push(entry.key);
+    }
+    setModelPickerOrder(droppedOrder(order, movable, key, to));
+  };
   // The rail runs left to right for symbols or top strip, else top to bottom.
   const railAxis = placement === "symbols" || placement === "top" ? "x" : "y";
   const shownTab = tabs.find((entry) => entry.routes.some((route) => route.id === tab));
-  const otherRouteIds = new Set(
-    shownTab && !shownTab.routes[0]?.starred ? otherTabRoutes(shownTab, shown?.id).map((route) => route.id) : [],
-  );
-  const routes =
-    shownTab && !shownTab.routes[0]?.starred
-      ? shownTab.routes.filter((route) => route.id === shown?.id || otherRouteIds.has(route.id))
-      : [];
+  let routes: (typeof tabs)[number]["routes"] = [];
+  if (shownTab && !shownTab.routes[0]?.starred) {
+    const otherRouteIds = new Set<string>();
+    for (const route of otherTabRoutes(shownTab, shown?.id)) otherRouteIds.add(route.id);
+    routes = shownTab.routes.filter((route) => route.id === shown?.id || otherRouteIds.has(route.id));
+  }
   // Rows in one harness whose name and detail match also show their model id.
   const twins = useMemo(() => twinRows(groups ?? (found ? [{ id: "", name: "", rows: found }] : [])), [groups, found]);
   const providerLook = menu.providers ?? "row";
@@ -585,20 +604,16 @@ export function QuickModelMenu({
     builtinEmail ||
     (!accounts.list?.active && !accounts.picked && signInName(menu.signIn)) ||
     login;
-  const mergedAccountGroups = useMemo(
-    () =>
-      accounts.list
-        ? mergePickerAccounts({
-            list: accounts.list,
-            scope: effectiveAccountFamily ?? shown?.id,
-            accountEmails,
-            builtinEmail,
-            builtinSignedIn: builtinMeta?.signedIn ?? true,
-            includeBuiltin: builtinMeta?.signedIn !== false || !accounts.list.active,
-          })
-        : [],
-    [accounts.list, effectiveAccountFamily, shown?.id, accountEmails, builtinEmail, builtinMeta?.signedIn],
-  );
+  const mergedAccountGroups = accounts.list
+    ? mergePickerAccounts({
+        list: accounts.list,
+        scope: effectiveAccountFamily ?? shown?.id,
+        accountEmails,
+        builtinEmail,
+        builtinSignedIn: builtinMeta?.signedIn ?? true,
+        includeBuiltin: builtinMeta?.signedIn !== false || !accounts.list.active,
+      })
+    : [];
   const groupDisplayName = (group: MergedPickerAccountGroup): string => {
     const custom = group.members
       .map((member) =>
@@ -848,9 +863,9 @@ export function QuickModelMenu({
             const index = before + offset;
             const value = valueOf(choice);
             // The provider the row lands, at the trailing edge; a searched row with no harness heading also names its harness.
+            const providerDetail = choice.hint ?? choice.provider;
             const detail =
-              [groups ? undefined : choice.harness, choice.hint ?? choice.provider].filter(Boolean).join(" · ") ||
-              undefined;
+              [groups ? undefined : choice.harness, providerDetail].filter(Boolean).join(" · ") || undefined;
             const twin = twins.has(choice);
             // The running model (or the one whose provider runs) of a started chat: "used here".
             const ran =

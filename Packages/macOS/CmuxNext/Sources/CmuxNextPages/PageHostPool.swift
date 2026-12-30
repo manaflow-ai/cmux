@@ -1,6 +1,7 @@
 public import AppKit
 public import CmuxNextCompat
 public import CmuxNextDesign
+public import CmuxNextPageContract
 public import CmuxNextSettings
 public import CmuxNextWakeups
 

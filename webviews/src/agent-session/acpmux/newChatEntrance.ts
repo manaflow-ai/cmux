@@ -16,6 +16,7 @@
 
 import { declareMove } from "../../layout/motionContract";
 import { springEasing, motionMode } from "../../ui/motion/motionMode";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { holdForFirstFrame, type Frames, windowFrames } from "./conversation/entranceClock";
 
 export type NewChatEntrance = "rise" | "bloom" | "focus" | "off";
@@ -91,6 +92,9 @@ export function newChatEntranceParts(hero: Element, style: Exclude<NewChatEntran
   return parts;
 }
 
+/** Maximum chat keys retained in `played` (LRU) so long-lived sessions stay bounded. */
+export const MAX_PLAYED_ENTRANCES = 256;
+
 /** The chats (by key) whose entrance this document already played: a hero mounted again is at rest. */
 const played = new Set<string>();
 
@@ -101,8 +105,17 @@ const played = new Set<string>();
  */
 export function claimNewChatEntrance(key: string | undefined): boolean {
   if (key === undefined) return true;
-  if (played.has(key)) return false;
+  if (played.has(key)) {
+    played.delete(key);
+    played.add(key);
+    return false;
+  }
   played.add(key);
+  while (played.size > MAX_PLAYED_ENTRANCES) {
+    const oldest = played.values().next().value;
+    if (oldest === undefined) break;
+    played.delete(oldest);
+  }
   return true;
 }
 
@@ -110,6 +123,9 @@ export function claimNewChatEntrance(key: string | undefined): boolean {
 export function resetNewChatEntranceClaims(): void {
   played.clear();
 }
+
+/** Tests only: current `played` cache size. */
+export const playedNewChatEntranceCountForTests = (): number => played.size;
 
 export type NewChatEntrancePlay = { readonly animations: readonly Animation[]; stop(): void };
 
@@ -123,8 +139,9 @@ export function playNewChatEntrance(
   frames: Frames | undefined = windowFrames(),
 ): NewChatEntrancePlay | undefined {
   if (!hero || style === "off" || typeof hero.animate !== "function") return undefined;
-  if (motionMode(hero.ownerDocument, hero) !== "full") return undefined;
-  const easing = springEasing(NEW_CHAT_SPRING, NEW_CHAT_SPRING_FALLBACK, hero.ownerDocument);
+  const doc = hero.ownerDocument;
+  if (isPageHidden(doc) || motionMode(doc, hero) !== "full") return undefined;
+  const easing = springEasing(NEW_CHAT_SPRING, NEW_CHAT_SPRING_FALLBACK, doc);
   const parts = newChatEntranceParts(hero, style);
   const animations = parts.map((part) =>
     // motion-allow: the iOS new chat's spring (response 0.42 s) runs 360 ms, past the scale's large step; one entrance per new chat, matched across iOS and web (Leo 2026-11-22).
@@ -147,14 +164,40 @@ export function playNewChatEntrance(
   const undeclare = rise
     ? declareMove({ event: "enter", scope: "targets", targets: [parts[composerAt]!.element], by: "new chat entrance" })
     : undefined;
-  if (rise && undeclare) void rise.finished.then(undeclare, undeclare);
+  let undeclared = false;
+  const clearDeclaration = () => {
+    if (undeclared) return;
+    undeclared = true;
+    undeclare?.();
+  };
+  if (rise && undeclare && rise.finished && typeof rise.finished.then === "function") {
+    void rise.finished.then(clearDeclaration, clearDeclaration);
+  }
   const release = holdForFirstFrame(animations, frames);
+  let stopped = false;
+  let stopVisibility: (() => void) | undefined;
+  const clearVisibility = () => {
+    stopVisibility?.();
+    stopVisibility = undefined;
+  };
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    clearVisibility();
+    release();
+    for (const animation of animations) animation.cancel();
+    clearDeclaration();
+  };
+  if (animations.length > 0 && typeof doc?.addEventListener === "function") {
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) stop();
+    }, doc);
+    if (animations.every((animation) => animation.finished && typeof animation.finished.then === "function")) {
+      void Promise.allSettled(animations.map((animation) => animation.finished)).then(clearVisibility);
+    }
+  }
   return {
     animations,
-    stop() {
-      release();
-      for (const animation of animations) animation.cancel();
-      undeclare?.();
-    },
+    stop,
   };
 }

@@ -278,14 +278,20 @@ def collect(root: str) -> list[Text]:
     try:
         if (len(all_tables) >= 128 and workers >= 2
                 and getattr(sys.modules.get(__name__), "_collect_table_chunk", None) is _collect_table_chunk):
-            chunks = [all_tables[i:i + 128] for i in range(0, len(all_tables), 128)]
-            if sys.platform.startswith("linux") and threading.active_count() == 1:
+            chunk_size = max(64, (len(all_tables) + workers * 4 - 1) // (workers * 4))
+            chunks = [all_tables[i:i + chunk_size] for i in range(0, len(all_tables), chunk_size)]
+            used_fork = False
+            if sys.platform != "win32" and threading.active_count() == 1:
                 import multiprocessing
-                from concurrent.futures import ProcessPoolExecutor
-                with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
-                    for group in pool.map(_collect_table_chunk, chunks):
-                        texts.extend(group)
-            else:
+                try:
+                    ctx = multiprocessing.get_context("fork")
+                    with ctx.Pool(processes=workers) as pool:
+                        for group in pool.map(_collect_table_chunk, chunks):
+                            texts.extend(group)
+                    used_fork = True
+                except (OSError, ValueError):
+                    pass
+            if not used_fork:
                 with ThreadPoolExecutor(max_workers=min(workers, 8)) as pool:
                     for group in pool.map(_collect_table_chunk, chunks):
                         texts.extend(group)

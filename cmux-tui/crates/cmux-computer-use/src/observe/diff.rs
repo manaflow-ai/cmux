@@ -14,6 +14,7 @@
 //! added, since the last look did not show it.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::fmt::Write as _;
 
 use super::outline::{self, Line, Options, clip, line_text, quote};
 
@@ -76,9 +77,18 @@ fn same(a: &Line, b: &Line, opts: &Options) -> bool {
 }
 
 pub fn compute(old: &outline::Outline, new: &outline::Outline, opts: &Options) -> Changes {
-    let old_at: HashMap<u32, usize> =
-        old.lines.iter().enumerate().filter(|(_, l)| compared(l)).map(|(i, l)| (l.id, i)).collect();
-    let new_ids: HashSet<u32> = new.lines.iter().filter(|l| compared(l)).map(|l| l.id).collect();
+    let mut old_at: HashMap<u32, usize> = HashMap::with_capacity(old.lines.len());
+    for (i, l) in old.lines.iter().enumerate() {
+        if compared(l) {
+            old_at.insert(l.id, i);
+        }
+    }
+    let mut new_ids: HashSet<u32> = HashSet::with_capacity(new.lines.len());
+    for l in &new.lines {
+        if compared(l) {
+            new_ids.insert(l.id);
+        }
+    }
     let mut c = Changes::default();
     for (i, l) in new.lines.iter().enumerate().filter(|(_, l)| compared(l)) {
         match old_at.get(&l.id) {
@@ -162,13 +172,14 @@ pub fn around_change(old: &str, new: &str) -> (String, String) {
     // text after the change again (the old in the new: an insertion; the new
     // in the old: a deletion), so the change is what was typed or removed.
     let find = |from: &[char], to: &[char]| -> Option<usize> {
-        let probe: Vec<char> = from.get(p..).unwrap_or(&[]).iter().take(24).copied().collect();
+        let probe_end = p.saturating_add(24).min(from.len());
+        let probe = from.get(p..probe_end)?;
         if probe.len() < 8 || to.len() < probe.len() {
             return None;
         }
         (p..=to.len().saturating_sub(probe.len()))
             .take(4000)
-            .find(|&i| to.get(i..i.saturating_add(probe.len())) == Some(probe.as_slice()))
+            .find(|&i| to.get(i..i.saturating_add(probe.len())) == Some(probe))
     };
     if end_a - p > CHANGE_MAX || end_b - p > CHANGE_MAX {
         if let Some(i) = find(&a, &b) {
@@ -180,13 +191,18 @@ pub fn around_change(old: &str, new: &str) -> (String, String) {
     let cut = |v: &[char], end: usize| -> String {
         let start = p.saturating_sub(CONTEXT);
         let tail = (end + CONTEXT).min(v.len());
-        let mut s = String::new();
+        let mid_slice = v.get(p..end).unwrap_or(&[]);
+        let mut s = String::with_capacity((tail - start).min(CHANGE_MAX + CONTEXT * 2 + 4));
         if start > 0 {
             s.push('\u{2026}');
         }
         s.extend(v.get(start..p).unwrap_or(&[]));
-        let mid: String = v.get(p..end).unwrap_or(&[]).iter().collect();
-        s.push_str(&clip(&mid, CHANGE_MAX));
+        if mid_slice.len() <= CHANGE_MAX {
+            s.extend(mid_slice);
+        } else {
+            s.extend(mid_slice.iter().take(CHANGE_MAX.saturating_sub(1)));
+            s.push('\u{2026}');
+        }
         s.extend(v.get(end..tail).unwrap_or(&[]));
         if tail < v.len() {
             s.push('\u{2026}');
@@ -282,25 +298,32 @@ fn changed_line(new: &Line, old: &Line, opts: &Options) -> String {
 /// `4-9, 12, 15-16`.
 pub fn ranges(ids: &mut [u32]) -> String {
     ids.sort_unstable();
-    let part = |(first, last): (u32, u32)| {
-        if first == last { first.to_string() } else { format!("{first}-{last}") }
-    };
-    let mut parts: Vec<String> = Vec::new();
+    let mut out = String::with_capacity(ids.len().saturating_mul(4));
     let mut run: Option<(u32, u32)> = None;
+    let push_run = |out: &mut String, (first, last): (u32, u32)| {
+        if !out.is_empty() {
+            out.push_str(", ");
+        }
+        if first == last {
+            let _ = write!(out, "{first}");
+        } else {
+            let _ = write!(out, "{first}-{last}");
+        }
+    };
     for &id in ids.iter() {
         run = match run {
             Some((first, last)) if last.checked_add(1) == Some(id) => Some((first, id)),
             Some(done) => {
-                parts.push(part(done));
+                push_run(&mut out, done);
                 Some((id, id))
             }
             None => Some((id, id)),
         };
     }
     if let Some(done) = run {
-        parts.push(part(done));
+        push_run(&mut out, done);
     }
-    parts.join(", ")
+    out
 }
 
 /// The changes as lines, or None when there are none.

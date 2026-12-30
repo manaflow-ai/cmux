@@ -1,5 +1,6 @@
 import { type RefObject, useLayoutEffect } from "react";
-import { createSharedResizeObserver, observeElementsResize } from "../../ui/sharedResizeObserver";
+import { createSharedResizeObserver, observeElementResize, observeElementsResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 // The composer's controls row never cuts a label (Leo 2026-10-14: "Claude Opus …", "Medi…"). A
 // narrower pane swaps whole units, never letters: the model, effort (its own chip, Leo 2026-10-15:
@@ -391,25 +392,86 @@ export function useRowFit(bar: RefObject<HTMLElement | null>, row?: unknown): vo
     const element = bar.current;
     if (!element) return;
     // The forms follow the composer's width too, so they are written on every pass.
+    const doc = element.ownerDocument;
+    let active = true;
+    let pending = false;
     let frame = 0;
     let chipsDirty = false;
+    let lastWidth = isPageHidden(doc) ? 0 : element.clientWidth;
+    let sawPositiveWidth = lastWidth > 0;
     const fit = () => {
       frame = 0;
+      if (!active) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      const clientWidth = element.clientWidth;
+      if (clientWidth <= 0 && sawPositiveWidth) return;
       if (chipsDirty) {
         chipsDirty = false;
         watchChips();
       }
+      lastWidth = clientWidth;
+      if (clientWidth > 0) sawPositiveWidth = true;
       const { step, width } = rowStepWithWidth(element);
       show(element, step, width);
     };
     const schedule = () => {
+      if (!active) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+        }
+        return;
+      }
       if (typeof requestAnimationFrame !== "function") {
         fit();
         return;
       }
       if (!frame) frame = requestAnimationFrame(fit);
     };
-    fit();
+    // Phase 1 reads layout cleanly; Phase 2 writes attributes pre-paint when the row's own width
+    // changes (pane split/close/resize) so frame N paints already fitted without dirtying sibling
+    // observers; chip-only resizes at the same width coalesce via rAF.
+    const onResize = (): (() => void) | undefined => {
+      if (!active) return undefined;
+      if (isPageHidden(doc)) {
+        pending = true;
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+        }
+        return undefined;
+      }
+      const clientWidth = element.clientWidth;
+      if (clientWidth <= 0 && sawPositiveWidth) return undefined;
+      if (clientWidth !== lastWidth) {
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+        }
+        pending = false;
+        const nextWatched = chipsDirty ? readWatchedChips() : undefined;
+        const { step, width } = rowStepWithWidth(element);
+        return () => {
+          if (!active || !element.isConnected) return;
+          if (nextWatched) {
+            chipsDirty = false;
+            syncWatchedChips(nextWatched);
+          }
+          lastWidth = clientWidth;
+          if (clientWidth > 0) sawPositiveWidth = true;
+          show(element, step, width);
+        };
+      }
+      return schedule;
+    };
+    if (isPageHidden(doc)) pending = true;
+    else fit();
     // The row's own width (the pane), and a chip's (a new model or mode name, a chip that comes or goes).
     // The row's own items too, through `display: contents` wrappers (the quiet row's `.acpmux-chips`,
     // whose box a ResizeObserver never reports): a label that sets wider without the row resizing (a
@@ -418,14 +480,12 @@ export function useRowFit(bar: RefObject<HTMLElement | null>, row?: unknown): vo
     // resize them as well; the next pass computes the same step (fitStep's LABELS_BACK keeps it from
     // flipping), so it settles. An item that leaves the row stops being observed; `disconnect` below
     // ends the rest.
-    const resize = createSharedResizeObserver(schedule);
+    const resize = createSharedResizeObserver(onResize);
     resize.observe(element);
     const watched = new Set<Element>();
-    const watchChips = () => {
-      const now = new Set<Element>([
-        ...element.querySelectorAll(".acpmux-chips, .acpmux-composer-actions"),
-        ...items(element),
-      ]);
+    const readWatchedChips = () =>
+      new Set<Element>([...element.querySelectorAll(".acpmux-chips, .acpmux-composer-actions"), ...items(element)]);
+    const syncWatchedChips = (now: Set<Element>) => {
       for (const old of watched)
         if (!now.has(old)) {
           resize.unobserve(old);
@@ -437,6 +497,7 @@ export function useRowFit(bar: RefObject<HTMLElement | null>, row?: unknown): vo
           watched.add(item);
         }
     };
+    const watchChips = () => syncWatchedChips(readWatchedChips());
     watchChips();
     const mutation = new MutationObserver(() => {
       chipsDirty = true;
@@ -450,7 +511,24 @@ export function useRowFit(bar: RefObject<HTMLElement | null>, row?: unknown): vo
       attributes: true,
       attributeFilter: ["data-label", "data-fit-forms", "data-fit-title", "aria-pressed"],
     });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!active) return;
+      if (hidden) {
+        if (frame) {
+          pending = true;
+          cancelAnimationFrame(frame);
+          frame = 0;
+        }
+        return;
+      }
+      if (pending) {
+        pending = false;
+        fit();
+      }
+    }, doc);
     return () => {
+      active = false;
+      stopVisibility();
       if (frame) cancelAnimationFrame(frame);
       resize.disconnect();
       mutation.disconnect();
@@ -478,24 +556,106 @@ export function useRowWrap(
     const element = bar.current;
     const host = element ? hostOf(element) : null;
     if (!element || !host) return;
+    const doc = host.ownerDocument;
+    let active = true;
+    let pending = false;
     let frame = 0;
+    let lastHostWidth = isPageHidden(doc) ? 0 : host.clientWidth;
+    let sawPositiveHostWidth = lastHostWidth > 0;
     const fit = () => {
       frame = 0;
+      if (!active) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      const hostWidth = host.clientWidth;
+      if (hostWidth <= 0 && sawPositiveHostWidth) return;
+      lastHostWidth = hostWidth;
+      if (hostWidth > 0) sawPositiveHostWidth = true;
       const wraps = rowWraps(rowLeast(element), room(host), host.hasAttribute("data-row-wrap"));
       if (wraps !== host.hasAttribute("data-row-wrap")) host.toggleAttribute("data-row-wrap", wraps);
     };
     const schedule = () => {
+      if (!active) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+        }
+        return;
+      }
       if (typeof requestAnimationFrame !== "function") {
         fit();
         return;
       }
       if (!frame) frame = requestAnimationFrame(fit);
     };
-    fit();
-    const stopResize = observeElementsResize([host, element], schedule);
+    if (isPageHidden(doc)) pending = true;
+    else fit();
+    // When hosted inside `.nt-screen` (whose border-box is locked to the pane viewport and never
+    // changes height when `host` toggles `data-row-wrap`), observe the screen directly: Phase 1
+    // measures room/least width, Phase 2 toggles `data-row-wrap` pre-paint without dirtying siblings.
+    const boundary = host.closest<HTMLElement>(".nt-screen");
+    let stopResize: () => void;
+    if (boundary) {
+      const stopBoundary = observeElementResize(boundary, () => {
+        if (!active) return;
+        if (isPageHidden(doc)) {
+          pending = true;
+          if (frame) {
+            cancelAnimationFrame(frame);
+            frame = 0;
+          }
+          return;
+        }
+        const hostWidth = host.clientWidth;
+        if (hostWidth <= 0 && sawPositiveHostWidth) return;
+        if (hostWidth !== lastHostWidth) {
+          if (frame) {
+            cancelAnimationFrame(frame);
+            frame = 0;
+          }
+          pending = false;
+          const wraps = rowWraps(rowLeast(element), room(host), host.hasAttribute("data-row-wrap"));
+          return () => {
+            if (!active || !host.isConnected) return;
+            lastHostWidth = hostWidth;
+            if (hostWidth > 0) sawPositiveHostWidth = true;
+            if (wraps !== host.hasAttribute("data-row-wrap")) host.toggleAttribute("data-row-wrap", wraps);
+          };
+        }
+      });
+      const stopElement = observeElementResize(element, schedule);
+      stopResize = () => {
+        stopBoundary();
+        stopElement();
+      };
+    } else {
+      stopResize = observeElementsResize([host, element], schedule);
+    }
     const mutation = new MutationObserver(schedule);
     mutation.observe(element, { childList: true, subtree: true, characterData: true });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!active) return;
+      if (hidden) {
+        if (frame) {
+          pending = true;
+          cancelAnimationFrame(frame);
+          frame = 0;
+        }
+        return;
+      }
+      if (pending) {
+        pending = false;
+        fit();
+      }
+    }, doc);
     return () => {
+      active = false;
+      stopVisibility();
       if (frame) cancelAnimationFrame(frame);
       stopResize();
       mutation.disconnect();

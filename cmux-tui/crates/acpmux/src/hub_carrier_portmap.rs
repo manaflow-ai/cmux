@@ -88,7 +88,7 @@ async fn exchange<T>(
         socket.send_to(request, gateway).await.ok()?;
         let deadline = tokio::time::Instant::now() + wait;
         loop {
-            let received = tokio::time::timeout_at(deadline, socket.recv_from(&mut buffer)).await;
+            let received = crate::timeout_at(deadline, socket.recv_from(&mut buffer)).await;
             let Ok(Ok((len, from))) = received else { break };
             // Only the gateway's PCP/NAT-PMP port answers (RFC 6887 §8.3, RFC 6886 §3.1).
             if from != gateway {

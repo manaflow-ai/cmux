@@ -225,11 +225,8 @@ pub(crate) async fn per_call(
     progress: &(dyn Fn(Value) + Send + Sync),
 ) -> Value {
     let id = message.get("id").cloned().unwrap_or(Value::Null);
-    match tokio::time::timeout(
-        PER_CALL_BOUND,
-        run_once(scope, spec, env, cwd, init, message, progress),
-    )
-    .await
+    match crate::timeout(PER_CALL_BOUND, run_once(scope, spec, env, cwd, init, message, progress))
+        .await
     {
         Ok(Ok(mut answer)) => {
             answer["id"] = id;

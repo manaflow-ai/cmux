@@ -1,6 +1,7 @@
 //! Route machine creation and other VM commands to the selected app or VM API.
 
 use super::*;
+use crate::block_on::BlockOnErased as _;
 
 /// `cmux vm …` and its old spelling `cmux machine VERB …` for this module's verbs. `None` for
 /// any other command.
@@ -270,7 +271,7 @@ pub(super) fn run_in_process(
         Scope::Vm => "cmux vm",
     };
     let args = std::iter::once(name.to_owned()).chain(plan);
-    runtime.block_on(cmux_vm::run(
+    runtime.block_on_erased(cmux_vm::run(
         args,
         env,
         &mut cmux_vm::StdinPrompt,
@@ -481,7 +482,7 @@ fn mint_through_app(global: &GlobalArgs, plan: &[String]) -> i32 {
     let json_output = global.output == OutputMode::Json;
     // A key that cannot be kept (an unreadable answer, a failed store)
     // revokes itself, so it never outlives this command.
-    match runtime.block_on(cmux_vm::token::keep_minted(
+    match runtime.block_on_erased(cmux_vm::token::keep_minted(
         &body,
         text("teamId"),
         text("baseUrl"),

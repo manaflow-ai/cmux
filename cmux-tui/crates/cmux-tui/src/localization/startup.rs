@@ -23,7 +23,9 @@ impl StartupMessages {
     }
 }
 
-pub(super) const ENGLISH: StartupMessages = StartupMessages {
+#[rustfmt::skip]
+pub(super) fn english() -> StartupMessages {
+    cmux_embed::packed_struct!(StartupMessages {
     schema_too_new: "cannot open session \"{session}\" with cmux {version}: its saved state is incompatible with this build",
     invalid_session_name: "The session name must be one path component without separators or control characters",
     duplicate_attach: "attach may be supplied only once",
@@ -37,9 +39,12 @@ pub(super) const ENGLISH: StartupMessages = StartupMessages {
     server_not_verified: "cmux could not verify which session owns this socket; no shutdown command is shown",
     saved_state_requires_newer: "the saved state still requires a newer cmux; upgrade cmux to reopen this session",
     start_separate_session: "or start this build in a separate session:",
-};
+})
+}
 
-pub(super) const JAPANESE: StartupMessages = StartupMessages {
+#[rustfmt::skip]
+pub(super) fn japanese() -> StartupMessages {
+    cmux_embed::packed_struct!(StartupMessages {
     schema_too_new: "cmux {version} ではセッション \"{session}\" を開けません。保存状態はこのビルドと互換性がありません",
     invalid_session_name: "セッション名には、区切り文字や制御文字を含まない 1 つのパス要素を指定してください",
     duplicate_attach: "attach は 1 回だけ指定できます",
@@ -53,4 +58,5 @@ pub(super) const JAPANESE: StartupMessages = StartupMessages {
     server_not_verified: "このソケットを所有するセッションを確認できませんでした。シャットダウンコマンドは表示しません",
     saved_state_requires_newer: "保存状態には新しい cmux が必要です。このセッションを再度開くには cmux をアップグレードしてください",
     start_separate_session: "または、このビルドを別のセッションで開始:",
-};
+})
+}

@@ -16,8 +16,10 @@
 //
 // Libraries with their own scrollers (Monaco, @pierre/diffs, @pierre/trees) follow the same rule: hidden at rest and on hover, shown while scrolling.
 
+import { motionToken } from "./ui/motion/motionTokens";
 import { observeRootAttributes } from "./ui/rootAttributeObserver";
 import { observeElementsResize } from "./ui/sharedResizeObserver";
+import { isPageHidden } from "./ui/visibleInterval";
 export type ScrollerStyle = "overlay" | "legacy";
 
 /** On a scrolling element until `SCROLLING_HIDE_MS` after its last scroll. */
@@ -87,7 +89,7 @@ export type ScrollerNearMotion = "fade" | "thin" | "instant";
 
 /** A duration custom property's value in ms (`120ms`, `0.18s`); 0 if unset or invalid. */
 function durationMs(element: Element, property: string): number {
-  const value = element.ownerDocument.defaultView?.getComputedStyle(element).getPropertyValue(property).trim() ?? "";
+  const value = motionToken(element, property, element.ownerDocument);
   const match = /^(\d*\.?\d+)(ms|s)$/.exec(value);
   if (!match) return 0;
   return Number(match[1]) * (match[2] === "s" ? 1000 : 1);
@@ -128,16 +130,39 @@ export function followShownScrollerFade(
   let drawn = resting();
   let target = drawn;
   let frame = 0;
+  let lastInkText = "";
+  let lastNearText = "";
+  const writeInk = (inkValue: number) => {
+    const text = `${inkValue.toFixed(2)}%`;
+    if (text === lastInkText) return;
+    lastInkText = text;
+    element.style.setProperty(INK_PROPERTY, text);
+  };
+  const writeNear = (nearValue: number) => {
+    const text = nearValue.toFixed(3);
+    if (text === lastNearText) return;
+    lastNearText = text;
+    element.style.setProperty(NEAR_PROPERTY, text);
+  };
   const settle = () => {
     view.cancelAnimationFrame(frame);
+    frame = 0;
     drawn = target = resting();
-    element.style.removeProperty(INK_PROPERTY);
-    element.style.removeProperty(NEAR_PROPERTY);
+    if (lastInkText !== "") {
+      lastInkText = "";
+      element.style.removeProperty(INK_PROPERTY);
+    }
+    if (lastNearText !== "") {
+      lastNearText = "";
+      element.style.removeProperty(NEAR_PROPERTY);
+    }
   };
   const fade = () => {
     const to = resting();
     // Each scroll step re-marks the element; a fade already headed there runs on.
     if (to.ink === target.ink && to.near === target.near) return;
+    // Hidden pages skip multi-frame rAF fade loops and settle straight to resting stylesheet state.
+    if (isPageHidden(element.ownerDocument)) return settle();
     // `instant` switches at once; inline ink from a scroll fade would beat the stylesheet's near look.
     if (nearMotion === "instant" && (to.near === 1 || target.near === 1)) return settle();
     target = to;
@@ -146,15 +171,23 @@ export function followShownScrollerFade(
     const rising = to.ink !== from.ink ? to.ink > from.ink : to.near > from.near;
     const ms = rising ? durationMs(element, "--cmux-scroller-fade-in") : fadeOutMs(element);
     view.cancelAnimationFrame(frame);
+    frame = 0;
     if (ms <= 0) return settle();
+    const animatesInk = to.ink !== from.ink;
+    const animatesNear = to.near !== from.near;
     // The fade's first frame draws where it starts. Left to the stylesheet, the frame the mark came in (or
     // went) painted the end look, then the first step drew the start again: full ink, none, then rising.
     // Leo, 2026-12-08: "the scroll thumb flickers intermittently".
-    element.style.setProperty(INK_PROPERTY, `${from.ink.toFixed(2)}%`);
-    element.style.setProperty(NEAR_PROPERTY, from.near.toFixed(3));
+    // Pin both starting values inline once before rAF steps begin so stylesheet resting rules
+    // cannot bleed through on the non-animating channel during a fade (e.g. near-fade / near-thin),
+    // while `step()` only updates whichever channel actually animates.
+    writeInk(from.ink);
+    writeNear(from.near);
     // Use the frames' own clock: frame time can differ from performance.now (inspector-slowed animations), which left the fade stuck at its first step.
     let start: number | undefined;
     const step = (now: number) => {
+      frame = 0;
+      if (isPageHidden(element.ownerDocument)) return settle();
       start ??= now;
       const t = Math.min(1, Math.max(0, (now - start) / ms));
       if (t >= 1) return settle();
@@ -162,8 +195,8 @@ export function followShownScrollerFade(
       // instantly").
       const eased = rising ? 1 - (1 - t) * (1 - t) : t * t * (3 - 2 * t);
       drawn = { ink: from.ink + (to.ink - from.ink) * eased, near: from.near + (to.near - from.near) * eased };
-      element.style.setProperty(INK_PROPERTY, `${drawn.ink.toFixed(2)}%`);
-      element.style.setProperty(NEAR_PROPERTY, drawn.near.toFixed(3));
+      if (animatesInk) writeInk(drawn.ink);
+      if (animatesNear) writeNear(drawn.near);
       frame = view.requestAnimationFrame(step);
     };
     frame = view.requestAnimationFrame(step);
@@ -982,7 +1015,7 @@ export function installScrollerProximity(document: Document): void {
     mark(next);
   };
   const read = () => {
-    if (frame || held || !pointer) return;
+    if (frame || held || !pointer || isPageHidden(document)) return;
     // Nonzero from the request until the read: one read per frame however many events.
     frame = view.requestAnimationFrame(() => afterFrame(near));
   };
@@ -996,7 +1029,8 @@ export function installScrollerProximity(document: Document): void {
             laneCache.delete(el);
             ro?.unobserve(el);
             observed.delete(el);
-            invalidatedDescendant = true;
+            // Only defeat the stationary-pointer fast path if the moved descendant lies on `pointer.path`.
+            if (pointer && pointer.path.includes(el)) invalidatedDescendant = true;
           }
         }
       }
@@ -1375,22 +1409,33 @@ export function markSidewaysEdges(box: Element): void {
 export function installScrollEdges(element: HTMLElement): () => void {
   let lastAbove = element.hasAttribute(MORE_ABOVE_ATTRIBUTE);
   let lastBelow = element.hasAttribute(MORE_BELOW_ATTRIBUTE);
-  const update = () => {
+  const prepareUpdate = (fromObserver: boolean): (() => void) | undefined => {
+    // Preserve fade attributes across hidden-tab 0x0 collapse during ResizeObserver callbacks.
+    if (fromObserver && element.clientHeight <= 0 && element.scrollHeight <= 0 && (lastAbove || lastBelow)) {
+      return undefined;
+    }
     const edges = scrollEdges(element);
-    if (edges.above !== lastAbove) {
-      lastAbove = edges.above;
-      element.toggleAttribute(MORE_ABOVE_ATTRIBUTE, edges.above);
-    }
-    if (edges.below !== lastBelow) {
-      lastBelow = edges.below;
-      element.toggleAttribute(MORE_BELOW_ATTRIBUTE, edges.below);
-    }
+    if (edges.above === lastAbove && edges.below === lastBelow) return undefined;
+    return () => {
+      if (edges.above !== lastAbove) {
+        lastAbove = edges.above;
+        element.toggleAttribute(MORE_ABOVE_ATTRIBUTE, edges.above);
+      }
+      if (edges.below !== lastBelow) {
+        lastBelow = edges.below;
+        element.toggleAttribute(MORE_BELOW_ATTRIBUTE, edges.below);
+      }
+    };
   };
+  const update = () => {
+    prepareUpdate(false)?.();
+  };
+  const onResize = (): (() => void) | undefined => prepareUpdate(true);
   update();
   element.addEventListener("scroll", update, { passive: true });
   const targets: Element[] = [element];
   for (const child of element.children) targets.push(child);
-  const stopResize = observeElementsResize(targets, update);
+  const stopResize = observeElementsResize(targets, onResize);
   return () => {
     element.removeEventListener("scroll", update);
     stopResize();

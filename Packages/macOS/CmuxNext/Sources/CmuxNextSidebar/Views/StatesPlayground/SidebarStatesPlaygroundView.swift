@@ -78,7 +78,7 @@ final class SidebarStatesPlaygroundView: NSView {
         func add(_ appearance: SidebarStatesPlaygroundAppearance, _ columns: [SidebarStatesPlaygroundColumn],
                  states: [SidebarStatesPlaygroundState], title: String?) -> SidebarStatesPlaygroundSheetView {
             var cells: [SidebarStatesPlaygroundColumn: [SidebarStatesPlaygroundState: SidebarStatesPlaygroundCell]] = [:]
-            for column in columns { cells[column] = renderer.cells(column, appearance) }
+            for column in columns { cells[column] = renderer.cells(column, appearance, states: states) }
             let sheet = SidebarStatesPlaygroundSheetView(appearance: appearance, columns: columns, cells: cells, states: states, title: title)
             sheet.frame.origin = NSPoint(x: 0, y: y)
             document.addSubview(sheet)

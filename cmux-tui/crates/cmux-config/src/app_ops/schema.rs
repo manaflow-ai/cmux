@@ -296,10 +296,13 @@ pub fn typed(row: &Row, text: &str) -> Option<Value> {
 /// Swift `SettingDescriptor.inheritedValue(in:)`: a per-kind second-line order
 /// (`sidebar.workspaceRow.terminal.secondLineOrder`) goes by All Workspaces'.
 pub fn inherited(row: &Row, root: &Value) -> Option<Value> {
-    let is_kind_order = row.path.len() == 4
-        && row.path[..2] == WORKSPACE_ROW
-        && WORKSPACE_ROW_KINDS.contains(&row.path[2].as_str())
-        && row.path[3] == SECOND_LINE_ORDER;
+    let is_kind_order = matches!(
+        row.path.as_slice(),
+        [a, b, kind, last]
+            if [a.as_str(), b.as_str()] == WORKSPACE_ROW
+                && WORKSPACE_ROW_KINDS.contains(&kind.as_str())
+                && last == SECOND_LINE_ORDER
+    );
     if !is_kind_order {
         return None;
     }
@@ -401,7 +404,9 @@ impl Rgba {
         let mut value = u64::from_str_radix(digits, 16).ok()?;
         if digits.len() == 3 {
             let (r, g, b) = ((value >> 8) & 0xF, (value >> 4) & 0xF, value & 0xF);
-            value = ((r * 17) << 16) | ((g * 17) << 8) | (b * 17);
+            value = ((r.saturating_mul(17)) << 16)
+                | ((g.saturating_mul(17)) << 8)
+                | b.saturating_mul(17);
         }
         let alpha = if digits.len() == 8 { (value & 0xFF) as f64 / 255.0 } else { 1.0 };
         if digits.len() == 8 {
@@ -414,7 +419,7 @@ impl Rgba {
     /// Swift `SettingDescriptor.hex`: `#RRGGBB`, or `#RRGGBBAA` for a translucent color, as
     /// cmux-next.json stores it.
     pub fn hex(&self) -> String {
-        let byte = |value: f64| (value * 255.0).round() as i64;
+        let byte = |value: f64| crate::value::f64_to_i64_saturating((value * 255.0).round());
         let rgb = format!("#{:02X}{:02X}{:02X}", byte(self.red), byte(self.green), byte(self.blue));
         if self.alpha < 1.0 { format!("{rgb}{:02X}", byte(self.alpha)) } else { rgb }
     }
@@ -738,14 +743,20 @@ fn background_options(
 /// wider range, both ends, `including` and evenly spread steps (all on the grid).
 pub fn number_values(number: &NumberRange, including: Option<f64>) -> Vec<f64> {
     let (low, high) = (number.min, number.max);
-    let count = ((high - low) / number.step).floor() as i64 + 1;
+    let count =
+        crate::value::f64_to_i64_saturating(((high - low) / number.step).floor()).saturating_add(1);
     let on_grid = |index: i64| high.min(low + index as f64 * number.step);
     let mut values: Vec<f64> = if count <= MAXIMUM_NUMBER_OPTIONS as i64 {
         (0..count).map(on_grid).collect()
     } else {
         let slots = (MAXIMUM_NUMBER_OPTIONS - 3) as i64;
+        let last_index = count.saturating_sub(1);
         (0..=slots)
-            .map(|slot| on_grid((slot as f64 * (count - 1) as f64 / slots as f64).round() as i64))
+            .map(|slot| {
+                on_grid(crate::value::f64_to_i64_saturating(
+                    (slot as f64 * last_index as f64 / slots as f64).round(),
+                ))
+            })
             .collect()
     };
     values.push(high);

@@ -134,7 +134,7 @@ impl Hub {
         if self.hand_parked(stage_id, daemon, Handoff { body, answer }).is_err() {
             return None;
         }
-        match tokio::time::timeout(wait, answered).await {
+        match crate::timeout(wait, answered).await {
             Ok(Ok(Ok(moved))) => Some(Ok(json!({"moved": moved, "daemonId": daemon}))),
             Ok(Ok(Err(Unmoved::NotSent))) => None,
             Ok(Ok(Err(Unmoved::Refused(why)))) => Some(Err(super::transfer_pull::refused(&why))),

@@ -72,15 +72,10 @@ extension ScreenContentView {
     /// Hosts stacked in the canvas's order, back to front; other views keep theirs.
     func reconcileCanvasStacking() {
         guard let order = canvasState.canvas?.order else { return }
-        let index = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-        let ranks = subviews.enumerated().map { position, view in
-            ((view as? PaneHostView).flatMap { index[$0.pane] } ?? order.count) * 100_000 + position
-        }
-        guard ranks != ranks.sorted() else { return }
-        let table = StackingTable(ranks: Dictionary(uniqueKeysWithValues: zip(subviews.map(ObjectIdentifier.init), ranks)))
-        withExtendedLifetime(table) {
-            sortSubviews(compareStacking, context: Unmanaged.passUnretained(table).toOpaque())
-        }
+        var index: [PaneID: Int] = [:]
+        index.reserveCapacity(order.count)
+        for (position, pane) in order.enumerated() where index[pane] == nil { index[pane] = position }
+        reorderSubviewsIfNeeded { ($0 as? PaneHostView).flatMap { index[$0.pane] } ?? order.count }
     }
 
     // MARK: Trackpad

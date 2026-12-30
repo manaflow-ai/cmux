@@ -22,6 +22,12 @@ extension AgentTurnStateFeed {
         /// A page of the usage read (id 3): each listed chat's usage numbers that acpmux read, and
         /// the cursor of the next page (nil: the last).
         case usage([String: AgentChatDetail], next: String?)
+        /// `_acpmux/usage` (id 3, `session-usage-v1`): only chats carrying `usageStats`, and the digest.
+        case usageAlone([String: AgentChatDetail], digest: String?)
+        /// `_acpmux/usage` (id 3) answered `{digest, unchanged: true}` matching the cached digest.
+        case usageUnchanged(digest: String?)
+        /// `_acpmux/usage` (id 3) answered `{digest}` alone or errored: fall back to projected `_acpmux/sessions`.
+        case usageFallback
         /// One `_acpmux/peer_state_changed`: peer `peer`'s link is now `state` (connected,
         /// connecting, degraded, reconnecting or offline; a removed peer's last is offline).
         case peerState(peer: String, state: String)
@@ -31,7 +37,7 @@ extension AgentTurnStateFeed {
         /// longer knows): asking the same page again fails the same way, so the watch starts over.
         case pageFailed
         /// The `initialize` result (id 1): whether acpmux follows a list cursor and serves idle facts.
-        case initialized(follows: Bool, idleFacts: Bool = false)
+        case initialized(follows: Bool, idleFacts: Bool = false, usageAlone: Bool = false)
         /// A follow's reply (id 2, ``AgentWatchFollow``).
         case follow(AgentWatchFollow)
         /// `_acpmux/lagged` with no `sessionIds` (acpmux sends `{dropped}`, `server/fanout.rs`;
@@ -52,7 +58,8 @@ extension AgentTurnStateFeed {
             let id = (message["id"] as? NSNumber)?.intValue
             if id == 1, let result = message["result"] as? [String: Any] {
                 self = .initialized(follows: AgentListFollow.follows(result),
-                                    idleFacts: AgentWatchSessionFacts.hasIdleFactsCapability(result))
+                                    idleFacts: AgentWatchSessionFacts.hasIdleFactsCapability(result),
+                                    usageAlone: AgentTurnStateWire.hasUsageCapability(result))
             } else if id == 2, let result = message["result"] as? [String: Any], let follow = AgentWatchFollow(result: result) {
                 self = .follow(follow)
             } else if id == 2 || id == 4, let result = message["result"] as? [String: Any] {
@@ -60,9 +67,19 @@ extension AgentTurnStateFeed {
             } else if id == 2 || id == 4, let error = message["error"] {
                 let reason = ((error as? [String: Any])?["data"] as? [String: Any])?["reason"] as? String
                 self = reason == "list.paced" ? .pageRefused : .pageFailed
-            } else if (message["id"] as? NSNumber)?.intValue == 3, let result = message["result"] as? [String: Any] {
-                let next = (result["nextCursor"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-                self = .usage(AgentChatDetail.details(result).filter(\.value.hasUsage), next: next)
+            } else if id == 3, let result = message["result"] as? [String: Any] {
+                if result["sessions"] != nil {
+                    let next = (result["nextCursor"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                    self = .usage(AgentChatDetail.details(result).filter(\.value.hasUsage), next: next)
+                } else if result["unchanged"] as? Bool == true {
+                    self = .usageUnchanged(digest: result["digest"] as? String)
+                } else if let map = result["usage"] as? [String: Any] {
+                    self = .usageAlone(AgentTurnStateWire.usageFromAlone(map), digest: result["digest"] as? String)
+                } else {
+                    self = .usageFallback
+                }
+            } else if id == 3, message["error"] != nil {
+                self = .usageFallback
             } else if message["method"] as? String == "_acpmux/session_changed", let params = message["params"] as? [String: Any],
                       let change = AgentTurnStates.change(params) {
                 let purged = params["kind"] as? String == "purged"

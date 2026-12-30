@@ -45,8 +45,7 @@ extension ProviderDetector {
 
     /// A switch is on unless empty, `0` or `false` (Claude Code's reading).
     static func truthy(_ value: String?) -> Bool {
-        guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return false }
-        return value != "0" && value.lowercased() != "false"
+        CodeRouterUTF8Scanner().isTruthySwitch(value)
     }
 
     /// A settings value as text: a string, a number or a boolean.

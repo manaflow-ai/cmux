@@ -185,3 +185,87 @@ fn a_stale_manifest_names_each_entry_that_differs() {
         ["red: spec/wire/p.json: the entries moved"]
     );
 }
+
+#[test]
+fn space_key_ordering_matches_owned_string_form() {
+    let keys = [
+        SpaceKey { kind: "a", space: None },
+        SpaceKey { kind: "a", space: Some("b") },
+        SpaceKey { kind: "a-b", space: None },
+        SpaceKey { kind: "a_b", space: None },
+        SpaceKey { kind: "frame", space: None },
+        SpaceKey { kind: "frame", space: Some("flag") },
+        SpaceKey { kind: "frame", space: Some("lane") },
+        SpaceKey { kind: "frame2", space: None },
+        SpaceKey { kind: "method", space: None },
+    ];
+    for a in keys {
+        for b in keys {
+            assert_eq!(a.cmp(&b), a.to_string().cmp(&b.to_string()), "{a} vs {b}");
+        }
+    }
+}
+
+#[test]
+fn check_edge_cases_for_candidate_filtering_and_multi_code_moves() {
+    let mut old = base();
+    old.legacy.insert("frame:ping=3".into());
+    old.legacy.insert("frame:pong=4".into());
+
+    // Case 1: adding a name to `legacy` that is ALSO in a new capability is LegacyGrew,
+    // NOT UngatedName (because a new capability gates it).
+    let mut head = old.clone();
+    head.legacy.insert("notify:dual".into());
+    head.capabilities.insert("dual-v1".into(), ["notify:dual".to_owned()].into());
+    let found = rules(&check(Some(&old), &head));
+    assert_eq!(found, vec![(Rule::LegacyGrew, "notify:dual".into())]);
+
+    // Case 2: adding an already-legacy name to an existing capability is ContractChanged,
+    // NOT UngatedName (because base already knows the name).
+    let mut head2 = old.clone();
+    head2.capabilities.get_mut("usage-v1").unwrap().insert("method:status".into());
+    let found2 = rules(&check(Some(&old), &head2));
+    assert_eq!(found2, vec![(Rule::ContractChanged, "usage-v1".into())]);
+
+    // Case 3: duplicate label at both original number 3 and another number 7 must still
+    // report CodeChanged (3 -> 7), picking the smallest number != 3.
+    let mut head3 = old.clone();
+    head3
+        .capabilities
+        .insert("dup-v1".into(), ["frame:ping=7".to_owned(), "frame:ping=9".to_owned()].into());
+    let findings3 = check(Some(&old), &head3);
+    assert!(
+        findings3.iter().any(|f| f.rule == Rule::CodeChanged
+            && f.subject == "frame ping"
+            && f.detail.starts_with("3 -> 7:")),
+        "{findings3:#?}"
+    );
+}
+
+#[test]
+fn validate_deduplicates_invalid_names_across_legacy_and_capabilities() {
+    let mut m = base();
+    m.legacy.insert("badname".into());
+    m.capabilities.insert("c-v1".into(), ["badname".to_owned()].into());
+    let errs = m.validate();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(errs[0].starts_with("badname:"));
+}
+
+#[test]
+fn old_peer_knows_and_tap_mixed_legacy_and_capability_names() {
+    let mut head = base();
+    head.capabilities
+        .insert("extra-v1".into(), ["event:done".to_owned(), "frame:lane/hi=2".to_owned()].into());
+    let old = OldPeer::new(base());
+    for name in base().names() {
+        assert!(old.knows(name), "old should know {name}");
+    }
+    assert!(!old.knows("event:done"));
+    assert_eq!(head.codes()["frame:lane"][&2], BTreeSet::from(["hi".to_owned()]));
+
+    let tap = Tap::new();
+    tap.record(Dir::Sent, "method:initialize");
+    tap.record(Dir::Received, "event:done");
+    tap.assert_lockstep(&head, &old);
+}

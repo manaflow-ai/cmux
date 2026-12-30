@@ -195,17 +195,19 @@ fn catalog_request_matches_cli() {
     assert!(errors.is_empty(), "{errors:#?}");
 }
 
+const REMOVE_SITE_REQUEST: cmux_action_catalog::Request = cmux_action_catalog::Request {
+    lane: RequestLane::Session,
+    operation: "history.site.remove",
+    params: &[cmux_action_catalog::RequestParam {
+        name: "host",
+        source: ParamSource::Argument("host"),
+    }],
+};
+
 const REMOVE_SITE: Action = Action {
     id: "test.history.removeSite",
     cli_name: "history remove-site",
-    request: Some(cmux_action_catalog::Request {
-        lane: RequestLane::Session,
-        operation: "history.site.remove",
-        params: &[cmux_action_catalog::RequestParam {
-            name: "host",
-            source: ParamSource::Argument("host"),
-        }],
-    }),
+    request: Some(&REMOVE_SITE_REQUEST),
     ..Action::DEFAULT
 };
 
@@ -221,9 +223,9 @@ fn a_drifted_row_is_caught() {
     assert_eq!(drift(&REMOVE_SITE, &case), None);
 
     let renamed = Action {
-        request: Some(cmux_action_catalog::Request {
+        request: Some(&cmux_action_catalog::Request {
             operation: "history.site.delete",
-            ..REMOVE_SITE.request.unwrap()
+            ..REMOVE_SITE_REQUEST
         }),
         ..REMOVE_SITE
     };
@@ -233,9 +235,9 @@ fn a_drifted_row_is_caught() {
     assert!(drift(&REMOVE_SITE, &other_value).is_some(), "a param the CLI sends otherwise");
 
     let app = Action {
-        request: Some(cmux_action_catalog::Request {
+        request: Some(&cmux_action_catalog::Request {
             lane: RequestLane::App,
-            ..REMOVE_SITE.request.unwrap()
+            ..REMOVE_SITE_REQUEST
         }),
         ..REMOVE_SITE
     };
@@ -244,7 +246,7 @@ fn a_drifted_row_is_caught() {
     let errors_clear = Action {
         id: "test.errors.clear",
         cli_name: "errors clear",
-        request: Some(cmux_action_catalog::Request {
+        request: Some(&cmux_action_catalog::Request {
             lane: RequestLane::App,
             operation: "errors.clear",
             params: &[],

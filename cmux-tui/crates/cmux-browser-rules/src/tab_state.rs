@@ -348,17 +348,26 @@ impl MediaState {
     /// a position that moved on as expected (the page's heartbeat), so a playing tab does not
     /// change state every few seconds; else the report, whole (a pause, a resume or a speed
     /// change takes its own position and time).
-    pub fn settled(earlier: Option<&Self>, report: Option<&Self>) -> Option<Self> {
-        let (Some(earlier), Some(report)) = (earlier, report) else { return report.cloned() };
-        let on_course = match (earlier.position_at(report.position_date), report.position) {
+    #[inline]
+    fn is_heartbeat_of(&self, o: &Self) -> bool {
+        let on_course = match (o.position_at(self.position_date), self.position) {
             (None, None) => true,
-            (Some(expected), Some(reported)) => (reported - expected).abs() < 1.5,
+            (Some(exp), Some(rep)) => (rep - exp).abs() < 1.5,
             _ => false,
         };
-        let mut same = report.clone();
-        same.position = earlier.position;
-        same.position_date = earlier.position_date;
-        Some(if on_course && same == *earlier { earlier.clone() } else { report.clone() })
+        on_course
+            && (self.is_playing, self.is_muted, self.is_video, self.is_picture_in_picture)
+                == (o.is_playing, o.is_muted, o.is_video, o.is_picture_in_picture)
+            && (self.is_tab_muted, self.is_sound_only, self.is_other_sound)
+                == (o.is_tab_muted, o.is_sound_only, o.is_other_sound)
+            && (self.duration, self.rate) == (o.duration, o.rate)
+            && (&self.title, &self.artist, &self.album, &self.artwork_url, &self.actions)
+                == (&o.title, &o.artist, &o.album, &o.artwork_url, &o.actions)
+    }
+
+    pub fn settled(earlier: Option<&Self>, report: Option<&Self>) -> Option<Self> {
+        let (Some(earlier), Some(report)) = (earlier, report) else { return report.cloned() };
+        Some(if report.is_heartbeat_of(earlier) { earlier.clone() } else { report.clone() })
     }
 }
 
@@ -392,13 +401,16 @@ impl MediaFrames {
     pub fn apply(&mut self, media: Option<MediaState>, frame: &str) -> Option<MediaState> {
         match media {
             Some(media) => match self.entries.get_mut(frame) {
-                Some(old)
-                    if old.media.is_playing == media.is_playing
-                        && old.media.is_picture_in_picture == media.is_picture_in_picture =>
-                {
+                Some(old) => {
+                    if old.media.is_playing != media.is_playing
+                        || old.media.is_picture_in_picture != media.is_picture_in_picture
+                    {
+                        self.counter = self.counter.wrapping_add(1);
+                        old.order = self.counter;
+                    }
                     old.media = media;
                 }
-                _ => {
+                None => {
                     self.counter = self.counter.wrapping_add(1);
                     self.entries
                         .insert(frame.to_owned(), MediaEntry { media, order: self.counter });
@@ -414,8 +426,19 @@ impl MediaFrames {
     /// What the tab shows: the floating video, else the frame that started playing last, else
     /// the frame that reported last; `None` when no frame plays anything.
     pub fn current(&self) -> Option<MediaState> {
-        let mut shown = self.entries.values().max_by_key(|entry| Self::rank(entry))?.media.clone();
-        if !shown.is_sounding() && self.entries.values().any(|entry| entry.media.is_sounding()) {
+        let mut best = None;
+        let mut any_sounding = false;
+        for entry in self.entries.values() {
+            if entry.media.is_sounding() {
+                any_sounding = true;
+            }
+            let rank = Self::rank(entry);
+            if best.is_none_or(|(best_rank, _)| rank >= best_rank) {
+                best = Some((rank, entry));
+            }
+        }
+        let mut shown = best?.1.media.clone();
+        if !shown.is_sounding() && any_sounding {
             shown.is_other_sound = true;
         }
         Some(shown)
@@ -708,12 +731,96 @@ impl TabStateMachine {
 
     /// Applies one event. Returns true when the state changed.
     pub fn apply(&mut self, event: NavigationEvent) -> bool {
-        let before = self.state.clone();
-        self.reduce(event);
-        if before.is_loading() && !self.state.is_loading() {
-            self.state.has_ended_load = true;
+        use NavigationEvent as E;
+        fn set<T: PartialEq>(slot: &mut T, next: T) -> bool {
+            let changed = *slot != next;
+            *slot = next;
+            changed
         }
-        self.state != before
+        // Events that never end a load update `self.state` in place without cloning `TabState`.
+        let st = &mut self.state;
+        match event {
+            E::Progress { value } => {
+                let next = swift_max(st.progress, swift_min(swift_max(value, 0.0), 1.0));
+                st.is_loading() && set(&mut st.progress, next)
+            }
+            E::PageScrolled { y } => {
+                let Some(url) = st.url.as_deref() else { return false };
+                if let Some(report) = &mut st.scroll_report {
+                    if report.url == url {
+                        return set(&mut report.y, y);
+                    }
+                    report.url.clear();
+                    report.url.push_str(url);
+                    report.y = y;
+                    return true;
+                }
+                st.scroll_report = Some(ScrollReport { url: url.to_owned(), y });
+                true
+            }
+            E::TitleChanged { title } => {
+                let trimmed = title.as_deref().map(str::trim).filter(|t| !t.is_empty());
+                if st.title.as_deref() == trimmed {
+                    return false;
+                }
+                st.title = trimmed.map(str::to_owned);
+                true
+            }
+            E::MediaChanged { media, frame } => {
+                let shown = self.media_frames.apply(media, &frame);
+                match (st.media.as_ref(), shown) {
+                    (Some(earlier), Some(report)) if report.is_heartbeat_of(earlier) => false,
+                    (None, None) => false,
+                    (_, next) => set(&mut st.media, next),
+                }
+            }
+            E::FaviconChanged { url } => set(&mut st.favicon_url, url),
+            E::ZoomChanged { zoom } => set(&mut st.zoom, clamp_zoom(zoom)),
+            E::ContentFullscreenChanged { on } => set(&mut st.is_content_fullscreen, on),
+            E::SecurityChanged { security } => set(&mut st.security, security),
+            E::AudioMutedChanged { muted } => set(&mut st.is_audio_muted, muted),
+            E::UnresponsiveChanged { unresponsive } => {
+                st.process_exit.is_none() && set(&mut st.is_unresponsive, unresponsive)
+            }
+            E::HistoryChanged { can_go_back, can_go_forward } => {
+                set(&mut st.can_go_back, can_go_back) | set(&mut st.can_go_forward, can_go_forward)
+            }
+            E::HistoryListed { back, forward } => {
+                set(&mut st.back_urls, Some(back)) | set(&mut st.forward_urls, Some(forward))
+            }
+            E::AddressPending { url } => !st.is_loading() && set(&mut st.url, Some(url)),
+            E::Redirected { id, url } => {
+                let Some(url) = url.filter(|_| Some(id) == st.active_navigation) else {
+                    return false;
+                };
+                let changed = st.url.as_deref() != Some(url.as_str());
+                if changed {
+                    st.url = Some(url.clone());
+                }
+                self.started_url = Some(url);
+                changed
+            }
+            E::UrlChanged { url } => {
+                let Some(url) = url else { return false };
+                let changed = st.url.as_deref() != Some(url.as_str());
+                let previous = if changed { st.url.replace(url.clone()) } else { None };
+                if st.phase != (LoadPhase::Provisional {}) {
+                    self.committed_url = Some(url.clone());
+                }
+                if changed && !st.is_loading() && !same_origin(previous.as_deref(), Some(&url)) {
+                    st.security = security(Some(&url));
+                }
+                changed
+            }
+            other => {
+                let before = self.state.clone();
+                self.reduce(other);
+                if before.is_loading() && !self.state.is_loading() {
+                    self.state.has_ended_load = true;
+                }
+                self.state != before
+            }
+        }
     }
 
     fn reduce(&mut self, event: NavigationEvent) {
@@ -732,31 +839,14 @@ impl TabStateMachine {
                 }
                 self.started_url = state.url.clone();
             }
-            E::AddressPending { url } => {
-                // Not a navigation: no phase, progress or committed address moves (an unloaded
-                // tab is not loading).
-                if state.is_loading() {
-                    return;
-                }
-                state.url = Some(url);
-            }
-            E::Redirected { id, url } => {
-                let Some(url) = url else { return };
-                if Some(id) != state.active_navigation {
-                    return;
-                }
-                state.url = Some(url.clone());
-                self.started_url = Some(url);
-            }
             E::Committed { id, url } => {
                 if Some(id) != state.active_navigation {
                     return;
                 }
-                let previous_host = host(self.committed_url.as_deref()).map(str::to_owned);
                 if let Some(url) = url {
                     state.url = Some(url);
                 }
-                if host(state.url.as_deref()) != previous_host.as_deref() {
+                if host(state.url.as_deref()) != host(self.committed_url.as_deref()) {
                     state.favicon_url = None;
                 }
                 state.title = None;
@@ -803,45 +893,6 @@ impl TabStateMachine {
                 }
                 self.end_without_error(true, false);
             }
-            E::Progress { value } => {
-                if !state.is_loading() {
-                    return;
-                }
-                let clamped = swift_min(swift_max(value, 0.0), 1.0);
-                state.progress = swift_max(state.progress, clamped);
-            }
-            E::UrlChanged { url } => {
-                let Some(url) = url else { return };
-                let previous = state.url.replace(url.clone());
-                if state.phase != (LoadPhase::Provisional {}) {
-                    self.committed_url = Some(url.clone());
-                }
-                // A same-document change (pushState, a fragment) cannot change the origin and
-                // keeps the engine's refinement (mixed content, a certificate error, a dangerous
-                // site); only a new origin resets the indicator to the scheme level.
-                if !state.is_loading() && !same_origin(previous.as_deref(), Some(&url)) {
-                    state.security = security(Some(&url));
-                }
-            }
-            E::TitleChanged { title } => {
-                state.title = title
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|trimmed| !trimmed.is_empty())
-                    .map(str::to_owned);
-            }
-            E::HistoryChanged { can_go_back, can_go_forward } => {
-                state.can_go_back = can_go_back;
-                state.can_go_forward = can_go_forward;
-            }
-            E::HistoryListed { back, forward } => {
-                state.back_urls = Some(back);
-                state.forward_urls = Some(forward);
-            }
-            E::FaviconChanged { url } => state.favicon_url = url,
-            E::ZoomChanged { zoom } => state.zoom = clamp_zoom(zoom),
-            E::ContentFullscreenChanged { on } => state.is_content_fullscreen = on,
-            E::SecurityChanged { security } => state.security = security,
             E::ProcessExited { exit } => {
                 // Keeps the URL even when the load had not committed, so Reload opens what the
                 // user asked for.
@@ -859,21 +910,8 @@ impl TabStateMachine {
                     };
                 }
             }
-            E::UnresponsiveChanged { unresponsive } => {
-                if state.process_exit.is_some() {
-                    return;
-                }
-                state.is_unresponsive = unresponsive;
-            }
-            E::MediaChanged { media, frame } => {
-                let shown = self.media_frames.apply(media, &frame);
-                state.media = MediaState::settled(state.media.as_ref(), shown.as_ref());
-            }
-            E::AudioMutedChanged { muted } => state.is_audio_muted = muted,
-            E::PageScrolled { y } => {
-                let Some(url) = state.url.clone() else { return };
-                state.scroll_report = Some(ScrollReport { url, y });
-            }
+            // All non-lifecycle events are handled in place by `apply`.
+            _ => {}
         }
     }
 
@@ -897,23 +935,41 @@ impl TabStateMachine {
     }
 }
 
+#[inline]
+fn eq_opt_ignore_case(a: Option<&str>, b: Option<&str>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) if a.is_ascii() && b.is_ascii() => a.eq_ignore_ascii_case(b),
+        (Some(a), Some(b)) => a.to_lowercase() == b.to_lowercase(),
+        _ => false,
+    }
+}
+
 /// Same scheme, host (both case-insensitive) and port; false when either URL is missing.
 pub fn same_origin(a: Option<&str>, b: Option<&str>) -> bool {
     let (Some(a), Some(b)) = (a, b) else { return false };
     let (a, b) = (UrlParts::of(a), UrlParts::of(b));
-    let lower = |text: Option<&str>| text.map(str::to_lowercase);
-    lower(a.scheme) == lower(b.scheme) && lower(a.host) == lower(b.host) && a.port == b.port
+    a.port == b.port && eq_opt_ignore_case(a.scheme, b.scheme) && eq_opt_ignore_case(a.host, b.host)
 }
 
 /// Scheme-level security. Engines refine it with `SecurityChanged` when they know about mixed
 /// content or certificate problems.
 pub fn security(url: Option<&str>) -> SecurityState {
-    let scheme = url.and_then(|url| UrlParts::of(url).scheme).map(str::to_lowercase);
-    match scheme.as_deref() {
-        Some("https") => SecurityState::Secure {},
-        Some("http") => SecurityState::Insecure {},
-        Some("file" | "about" | "data" | "blob") => SecurityState::Local {},
-        _ => SecurityState::None {},
+    let Some(scheme) = url.and_then(|url| UrlParts::of(url).scheme) else {
+        return SecurityState::None {};
+    };
+    if scheme.eq_ignore_ascii_case("https") {
+        SecurityState::Secure {}
+    } else if scheme.eq_ignore_ascii_case("http") {
+        SecurityState::Insecure {}
+    } else if scheme.eq_ignore_ascii_case("file")
+        || scheme.eq_ignore_ascii_case("about")
+        || scheme.eq_ignore_ascii_case("data")
+        || scheme.eq_ignore_ascii_case("blob")
+    {
+        SecurityState::Local {}
+    } else {
+        SecurityState::None {}
     }
 }
 

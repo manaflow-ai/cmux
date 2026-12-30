@@ -17,6 +17,7 @@
 //! It is pure, so the CLI and the tests judge the same rows. It changes nothing: placement
 //! (`placement.rs`) and rebalance (`rebalance.rs`) act; this module only counts.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::{Map, Value, json};
 
 /// The report's shape version.
@@ -151,7 +152,7 @@ pub fn report(registry: Option<&Value>, sessions: &[Value], now_ms: u64, own: &s
         }));
     }
     // Worst first: furthest past the cap, then most live.
-    hosts.sort_by_key(|h| {
+    hosts.sort_by_key_erased(|h| {
         let over = h["over"].as_u64().unwrap_or(0);
         let live = h["live"].as_u64().unwrap_or(0);
         (std::cmp::Reverse(over), std::cmp::Reverse(live), h["host"].as_str().map(str::to_owned))

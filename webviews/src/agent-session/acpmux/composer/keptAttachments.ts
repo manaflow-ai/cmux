@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ComposerAttachment } from "../attachments";
 import { appendAttachments } from "./attachmentIntakeModel";
 import { holdWebSwap } from "../../../pages/shared/webSwap";
 import { holdSwapReveal } from "../../../pages/shared/swapHandoff";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { sameJson } from "../sameJson";
 
 /// Where the host keeps each chat's unsent chips (AgentPaneDraftAttachments.swift), so reopening
@@ -26,12 +28,18 @@ export const KEPT_ATTACHMENTS_SETTLE_MS = 300;
 /// A video's poster, frames and transcript stay too: the host reads them again when the chip comes
 /// back (composer/videoAttachments.ts), so a draft write never carries them.
 export function keptChips(attachments: readonly ComposerAttachment[]): ComposerAttachment[] {
-  return attachments.flatMap((chip) => {
-    if (chip.shellRun) return [];
-    if (!chip.video && !chip.transcript) return [chip];
+  const keptList: ComposerAttachment[] = [];
+  for (let i = 0; i < attachments.length; i += 1) {
+    const chip = attachments[i]!;
+    if (chip.shellRun) continue;
+    if (!chip.video && !chip.transcript) {
+      keptList.push(chip);
+      continue;
+    }
     const { video: _video, transcript: _transcript, ...kept } = chip;
-    return [kept];
-  });
+    keptList.push(kept);
+  }
+  return keptList;
 }
 
 /// Each store's per-chat handoffs still going (`keepElsewhere` and mid-read leaves), so the next
@@ -97,9 +105,7 @@ export function useKeptAttachments(
   /// The newest write: only its answer says what the host holds.
   const sequence = useRef(0);
   const carry = useRef(carrying);
-  carry.current = carrying;
   const suppressCarryRef = useRef(suppressCarry);
-  suppressCarryRef.current = suppressCarry;
   /// The chat whose chips are currently shown (undefined when sessionless / New Chat) and its store,
   /// so leaving a chat saves any unsaved chips and clears visible state synchronously unless carried.
   const ownerSession = useRef<string | undefined>(undefined);
@@ -119,7 +125,6 @@ export function useKeptAttachments(
   const removedWhileUnread = useRef(new Set<string>());
   /// What a web update's reload would bring back (pages/shared/webSwap.ts).
   const shown = useRef({ sessionId, attachments, readFor, store });
-  shown.current = { sessionId, attachments, readFor, store };
 
   /// Writes chat `sessionId`'s chips: the shown chat's (`shownChat`) also says what the host holds now.
   const write = (sessionId: string, chips: ComposerAttachment[], sent: ComposerAttachment[], shownChat: boolean) => {
@@ -143,21 +148,35 @@ export function useKeptAttachments(
       }
     };
     void store.write(sessionId, sent).then(
-      (reply) => settle(new Set(Array.isArray(reply?.held) ? reply.held.filter((id) => typeof id === "string") : [])),
+      (reply) => {
+        const held = new Set<string>();
+        if (Array.isArray(reply?.held)) {
+          for (let i = 0; i < reply.held.length; i += 1) {
+            const id = reply.held[i];
+            if (typeof id === "string") held.add(id);
+          }
+        }
+        settle(held);
+      },
       () => settle(new Set(), true),
     );
   };
   const send = (sessionId: string, chips: ComposerAttachment[]) => {
     if (!store) return;
     // Only chips still here keep their "already sent": one sent, then put back, goes again in full.
-    const had = written.current.sessionId === sessionId ? written.current.stored : new Set<string>();
-    const stored = new Set(chips.filter((chip) => had.has(chip.id)).map((chip) => chip.id));
+    const had = written.current.sessionId === sessionId ? written.current.stored : undefined;
+    const stored = new Set<string>();
+    const sent: ComposerAttachment[] = new Array(chips.length);
+    for (let i = 0; i < chips.length; i += 1) {
+      const chip = chips[i]!;
+      const alreadyStored = had !== undefined && had.has(chip.id);
+      if (alreadyStored) stored.add(chip.id);
+      sent[i] = chip.data && alreadyStored ? { ...chip, data: undefined } : chip;
+    }
     written.current = { sessionId, chips, stored };
-    const sent = chips.map((chip) => (chip.data && stored.has(chip.id) ? { ...chip, data: undefined } : chip));
     write(sessionId, chips, sent, true);
   };
   const writeNow = useRef(write);
-  writeNow.current = write;
   const flush = () => {
     const next = pending.current;
     if (!next) return;
@@ -166,15 +185,14 @@ export function useKeptAttachments(
     send(next.sessionId, next.chips);
   };
   const flushNow = useRef(flush);
-  flushNow.current = flush;
   const sendNow = useRef(send);
-  sendNow.current = send;
   /// Merges `chips` into `chat`'s saved draft only after reading `chat` succeeds; if either the
   /// read or write fails, keeps `chips` in `pendingHandoffs` without overwriting saved attachments.
   const handoffUnsaved = (targetStore: KeptAttachments, chat: string, chips: ComposerAttachment[]) => {
     if (!chips.length) return;
     const handoffs = storeHandoffs(targetStore);
-    const writtenIds = new Set(chips.map((chip) => chip.id));
+    const writtenIds = new Set<string>();
+    for (let i = 0; i < chips.length; i += 1) writtenIds.add(chips[i]!.id);
     inFlight.current += 1;
     const next = (handoffs.get(chat) ?? Promise.resolve())
       .then(() => targetStore.read(chat))
@@ -201,7 +219,15 @@ export function useKeptAttachments(
     });
   };
   const handoffNow = useRef(handoffUnsaved);
-  handoffNow.current = handoffUnsaved;
+  useLayoutEffect(() => {
+    carry.current = carrying;
+    suppressCarryRef.current = suppressCarry;
+    shown.current = { sessionId, attachments, readFor, store };
+    writeNow.current = write;
+    flushNow.current = flush;
+    sendNow.current = send;
+    handoffNow.current = handoffUnsaved;
+  });
   const retryReadNow = useRef(() => setReadRetry((n) => n + 1));
 
   useEffect(() => {
@@ -263,7 +289,9 @@ export function useKeptAttachments(
       .then((kept) => {
         if (!current) return;
         const read = Array.isArray(kept) ? kept : [];
-        written.current = { sessionId: nextSession, chips: read, stored: new Set(read.map((chip) => chip.id)) };
+        const stored = new Set<string>();
+        for (let i = 0; i < read.length; i += 1) stored.add(read[i]!.id);
+        written.current = { sessionId: nextSession, chips: read, stored };
         // This chat's last write was refused or a prior mid-read handoff failed: merge those chips
         // back with the read result so they are never lost, excluding any chips the user already
         // removed while the chat was unread. If this read also failed while a handoff or unread
@@ -272,12 +300,46 @@ export function useKeptAttachments(
         const removed = removedWhileUnread.current;
         const unkept = refused.current.get(nextSession);
         const deferred = pendingHandoffs.current.get(nextSession);
-        let back = unkept ? [...read, ...unkept.filter((chip) => !read.some((k) => k.id === chip.id))] : read;
-        if (deferred) {
-          back = [...back, ...deferred.filter((chip) => !back.some((k) => k.id === chip.id))];
-          if (!readFailed) pendingHandoffs.current.delete(nextSession);
+        let back = read;
+        let backIds: ReadonlySet<string> = stored;
+        if (unkept || deferred) {
+          const mergedIds = new Set(stored);
+          const merged = read.slice();
+          if (unkept) {
+            for (let i = 0; i < unkept.length; i += 1) {
+              const chip = unkept[i]!;
+              if (!mergedIds.has(chip.id)) {
+                mergedIds.add(chip.id);
+                merged.push(chip);
+              }
+            }
+          }
+          if (deferred) {
+            for (let i = 0; i < deferred.length; i += 1) {
+              const chip = deferred[i]!;
+              if (!mergedIds.has(chip.id)) {
+                mergedIds.add(chip.id);
+                merged.push(chip);
+              }
+            }
+            if (!readFailed) pendingHandoffs.current.delete(nextSession);
+          }
+          back = merged;
+          backIds = mergedIds;
         }
-        if (removed.size) back = back.filter((chip) => !removed.has(chip.id));
+        if (removed.size) {
+          const filtered: ComposerAttachment[] = [];
+          const filteredIds = new Set<string>();
+          for (let i = 0; i < back.length; i += 1) {
+            const chip = back[i]!;
+            if (!removed.has(chip.id)) {
+              filtered.push(chip);
+              filteredIds.add(chip.id);
+            }
+          }
+          back = filtered;
+          backIds = filteredIds;
+        }
         if (unkept || deferred || removed.size) {
           written.current.chips = undefined;
           written.current.refused = true;
@@ -285,8 +347,13 @@ export function useKeptAttachments(
         // Any chips still held belong to this chat: either carried intentionally, promoted from
         // `undefined -> firstSession`, or pasted/dropped into this chat while `store.read` was in flight.
         setAttachments((held) => {
-          const others = held.filter((chip) => !back.some((k) => k.id === chip.id));
-          return back.length || others.length !== held.length ? [...back, ...others] : held;
+          if (!back.length) return held;
+          const merged = back.slice();
+          for (let i = 0; i < held.length; i += 1) {
+            const chip = held[i]!;
+            if (!backIds.has(chip.id)) merged.push(chip);
+          }
+          return merged;
         });
         if (readFailed && (deferred || removed.size > 0)) {
           trackingUnreadRemovals.current = true;
@@ -328,7 +395,8 @@ export function useKeptAttachments(
       if (!trackingUnreadRemovals.current) return;
       // Track chips shown after a deferred-handoff read failure so a user removal before a retry
       // succeeds prunes the deferred copy and prevents retries from re-inserting it.
-      const currentIds = new Set(attachments.map((chip) => chip.id));
+      const currentIds = new Set<string>();
+      for (let i = 0; i < attachments.length; i += 1) currentIds.add(attachments[i]!.id);
       for (const id of unreadShown.current) {
         if (!currentIds.has(id)) {
           removedWhileUnread.current.add(id);
@@ -433,14 +501,11 @@ export function useKeptAttachments(
   // sends it now: the web page may be gone before React unmounts anything.
   useEffect(() => {
     const away = () => flushNow.current();
-    const hidden = () => {
-      if (document.visibilityState === "hidden") flushNow.current();
-    };
     window.addEventListener("pagehide", away);
-    document.addEventListener("visibilitychange", hidden);
+    const stopVisibility = subscribePageVisibilityWake(() => isPageHidden(document) && flushNow.current());
     return () => {
       window.removeEventListener("pagehide", away);
-      document.removeEventListener("visibilitychange", hidden);
+      stopVisibility();
       flushNow.current();
     };
   }, []);

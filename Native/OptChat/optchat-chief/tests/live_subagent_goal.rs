@@ -7,7 +7,7 @@
 //!
 //! `OPTCHAT_LIVE_ACPMUX_SOCKET=/path/acpmux.sock cargo test --test live_subagent_goal -- --ignored --nocapture`
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};

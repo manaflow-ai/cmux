@@ -1,5 +1,7 @@
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { experimentArm } from "../../experiments/experiment";
 import { Tooltip } from "../../ui/Tooltip";
 import { Clock as ClockText } from "../../ui/Typography";
@@ -47,6 +49,19 @@ export type GoalCommand = "pause" | "resume" | "delete" | "edit";
  *  rest of the text and the "Updated" line unfold under it, the card growing upward on one height
  *  transition that the next click turns around from wherever it is (no queue, no dropped click).
  *  Edit swaps the objective for a field of the same type, in the same place. */
+async function runGoalCommand(
+  command: (action: GoalCommand, objective?: string) => Promise<unknown>,
+  action: GoalCommand,
+  objective?: string,
+): Promise<{ ok: true } | { ok: false; error: unknown }> {
+  try {
+    await command(action, objective);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error };
+  }
+}
+
 function GoalStrip({
   goal,
   harness,
@@ -98,19 +113,31 @@ function GoalStrip({
         ? t("goal.headPaused")
         : t("goal.headStalled");
   const updated = goal.updatedAt !== undefined ? goalUpdatedText(now(), goal.updatedAt, lang) : undefined;
+  const mounted = useRef(true);
+  const pendingRef = useRef(false);
+  const runAttempt = useRef(0);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      runAttempt.current += 1;
+      pendingRef.current = false;
+    };
+  }, []);
   const run = async (action: GoalCommand, objective?: string) => {
-    if (pending) return false;
+    if (pendingRef.current || pending) return false;
+    pendingRef.current = true;
+    const id = ++runAttempt.current;
     setPending(true);
     setError(undefined);
-    try {
-      await command(action, objective);
-      return true;
-    } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
-      return false;
-    } finally {
-      setPending(false);
-    }
+    const result = await runGoalCommand(command, action, objective);
+    if (runAttempt.current === id) pendingRef.current = false;
+    if (!mounted.current || runAttempt.current !== id) return false;
+    setPending(false);
+    if (result.ok) return true;
+    const { error } = result;
+    setError(error instanceof Error ? error.message : String(error));
+    return false;
   };
   // perf-hot: 16ms goal-hat-toggle
   // The fold's one height transition, set in the frame the click commits. From whatever height it
@@ -121,15 +148,19 @@ function GoalStrip({
     const box = clip.current;
     const inner = content.current;
     if (!box || !inner) return;
+    const doc = box.ownerDocument;
+    if (isPageHidden(doc)) {
+      box.style.height = shown ? "auto" : "";
+      if (!shown) setClamped(true);
+      return;
+    }
     // Folded, the box is one line of the objective's type (its CSS height, which `""` restores).
-    const view = box.ownerDocument.defaultView;
+    const view = doc.defaultView;
     const line = Number.parseFloat(view?.getComputedStyle(text.current ?? box).lineHeight ?? "") || 0;
     const target = shown ? inner.scrollHeight : line;
     const from = box.getBoundingClientRect().height;
     // No motion (the gate, Reduce Motion, a page away, or a 0 ms token): the end state at once.
-    const still =
-      !motionAllowed(box) ||
-      (cssTimeMs(box.ownerDocument.defaultView?.getComputedStyle(box).transitionDuration ?? "0s") ?? 0) === 0;
+    const still = !motionAllowed(box) || (cssTimeMs(view?.getComputedStyle(box).transitionDuration ?? "0s") ?? 0) === 0;
     if (still || Math.abs(from - target) < 0.5) {
       box.style.height = shown ? "auto" : "";
       if (!shown) setClamped(true);
@@ -141,20 +172,30 @@ function GoalStrip({
       void box.offsetHeight;
     }
     box.style.height = `${target}px`;
+    let stopVisibility = () => {};
+    const finish = () => {
+      stopVisibility();
+      stopVisibility = () => {};
+      box.removeEventListener("transitionend", settle);
+      box.removeEventListener("transitioncancel", settle);
+      box.style.height = shown ? "auto" : "";
+      if (!shown) setClamped(true);
+    };
     // Ends this fold. A click mid-way cancels the transition it replaces, and that cancel reaches
     // the new fold's listener after the old one is gone: a cancel settles only when no transition
     // runs any more (the host turned motion off), never on a reversal (review of cmux#39151, F1).
     const settle = (event: TransitionEvent) => {
       if (event.target !== box || event.propertyName !== "height") return;
       if (event.type === "transitioncancel" && box.getAnimations().length > 0) return;
-      box.removeEventListener("transitionend", settle);
-      box.removeEventListener("transitioncancel", settle);
-      box.style.height = shown ? "auto" : "";
-      if (!shown) setClamped(true);
+      finish();
     };
     box.addEventListener("transitionend", settle);
     box.addEventListener("transitioncancel", settle);
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) finish();
+    }, doc);
     return () => {
+      stopVisibility();
       box.removeEventListener("transitionend", settle);
       box.removeEventListener("transitioncancel", settle);
     };
@@ -197,10 +238,46 @@ function GoalStrip({
   useLayoutEffect(() => {
     const node = text.current;
     if (!node) return;
-    const measure = () => setCut(clamped && !shown && node.scrollWidth > node.clientWidth + 0.5);
-    measure();
-    if (!clamped || shown) return;
-    return observeElementResize(node, measure);
+    if (!clamped || shown) {
+      setCut(false);
+      return;
+    }
+    const doc = node.ownerDocument;
+    const readCut = () => node.scrollWidth > node.clientWidth + 0.5;
+    let lastCut: boolean | undefined;
+    let dirtyWhileHidden = false;
+    if (isPageHidden(doc)) {
+      dirtyWhileHidden = true;
+    } else {
+      lastCut = readCut();
+      setCut(lastCut);
+    }
+    const stopResize = observeElementResize(node, () => {
+      if (isPageHidden(doc)) {
+        dirtyWhileHidden = true;
+        return;
+      }
+      if (node.clientWidth <= 0) return;
+      const next = readCut();
+      if (next === lastCut) return;
+      lastCut = next;
+      return () => {
+        flushSync(() => setCut(next));
+      };
+    });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !dirtyWhileHidden) return;
+      dirtyWhileHidden = false;
+      if (node.clientWidth <= 0) return;
+      const next = readCut();
+      if (next === lastCut) return;
+      lastCut = next;
+      setCut(next);
+    }, doc);
+    return () => {
+      stopVisibility();
+      stopResize();
+    };
   }, [goal.objective, clamped, shown]);
   const toggle = () => {
     if (editing) return;
@@ -228,12 +305,16 @@ function GoalStrip({
       disabled={pending}
       onChange={(event) => setDraft(event.target.value)}
       onKeyDown={(event) => {
-        if (event.key === "Escape") {
+        if (event.nativeEvent.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey) {
+          return;
+        }
+        if (event.key === "Escape" && !event.shiftKey) {
           event.preventDefault();
           event.stopPropagation();
           cancel();
-        } else if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+        } else if (event.key === "Enter" && !event.shiftKey) {
           event.preventDefault();
+          event.stopPropagation();
           void save();
         }
       }}
@@ -316,7 +397,18 @@ function GoalStrip({
           disabled={editing}
           onClick={toggle}
           onKeyDown={(event) => {
-            if (event.key !== "Escape" || !open) return;
+            if (
+              event.key !== "Escape" ||
+              !open ||
+              event.nativeEvent.isComposing ||
+              event.keyCode === 229 ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.altKey ||
+              event.shiftKey
+            ) {
+              return;
+            }
             event.stopPropagation();
             toggle();
           }}

@@ -116,7 +116,7 @@ impl AuthCache {
         let lookup = (caller, tenant, repo);
         let lookup_ref: &dyn AuthKeyRef = &lookup;
         if let Some(until) = map.get_mut(lookup_ref) {
-            *until = now + self.ttl;
+            *until = now.checked_add(self.ttl).unwrap_or(now);
             return;
         }
         if map.len() > 4096 {
@@ -124,7 +124,7 @@ impl AuthCache {
         }
         map.insert(
             AuthKey { caller: caller.to_owned(), tenant: tenant.to_owned(), repo: repo.to_owned() },
-            now + self.ttl,
+            now.checked_add(self.ttl).unwrap_or(now),
         );
     }
 

@@ -48,10 +48,25 @@ export function designSelectionRemovals(value: unknown): string[] {
 /// The picks in `before` that `after` no longer holds: removed by their ×, or sent. The browser takes
 /// their pins off its page, so the page's numbers always match the chips.
 export function releasedPicks(before: readonly ComposerAttachment[], after: readonly ComposerAttachment[]): string[] {
-  const kept = new Set(after.map((attachment) => attachment.id));
-  return before
-    .filter((attachment) => attachment.id.startsWith(DESIGN_PICK_PREFIX) && !kept.has(attachment.id))
-    .map((attachment) => attachment.id);
+  let firstDesign = -1;
+  for (let i = 0; i < before.length; i += 1) {
+    if (before[i]!.id.startsWith(DESIGN_PICK_PREFIX)) {
+      firstDesign = i;
+      break;
+    }
+  }
+  if (firstDesign < 0) return [];
+  const kept = new Set<string>();
+  for (let i = 0; i < after.length; i += 1) {
+    const id = after[i]!.id;
+    if (id.startsWith(DESIGN_PICK_PREFIX)) kept.add(id);
+  }
+  const released: string[] = [];
+  for (let i = firstDesign; i < before.length; i += 1) {
+    const id = before[i]!.id;
+    if (id.startsWith(DESIGN_PICK_PREFIX) && !kept.has(id)) released.push(id);
+  }
+  return released;
 }
 
 /// Tells the app each time picks leave `attachments` (`designSelection.released {ids}`).
@@ -69,23 +84,31 @@ export function useReleasedPicks(attachments: readonly ComposerAttachment[]): vo
 /// agent reads ("Annotation 2.png": a file name for the agent, not words for the person), each file
 /// for its number and its own name ("Annotation 2 - plan.png", as the block names it).
 export function annotationShots(annotations: readonly ResponseAnnotation[], session?: string): ComposerAttachment[] {
-  return numberedAnnotations(annotations, session).flatMap((annotation) => [
-    ...(annotation.image
-      ? [
-          {
-            id: `${annotation.id}-shot`,
-            kind: "image" as const,
-            name: `Annotation ${annotation.number}.png`,
-            mimeType: annotation.image.mimeType,
-            size: Math.floor((annotation.image.data.length * 3) / 4),
-            data: annotation.image.data,
-          },
-        ]
-      : []),
-    ...(annotation.attachments ?? []).map((file): ComposerAttachment => ({
-      ...file,
-      id: `${annotation.id}-file-${file.id}`,
-      name: annotationAttachmentName(annotation.number, file.name),
-    })),
-  ]);
+  const numbered = numberedAnnotations(annotations, session);
+  const out: ComposerAttachment[] = [];
+  for (let i = 0; i < numbered.length; i += 1) {
+    const annotation = numbered[i]!;
+    if (annotation.image) {
+      out.push({
+        id: `${annotation.id}-shot`,
+        kind: "image",
+        name: `Annotation ${annotation.number}.png`,
+        mimeType: annotation.image.mimeType,
+        size: Math.floor((annotation.image.data.length * 3) / 4),
+        data: annotation.image.data,
+      });
+    }
+    const files = annotation.attachments;
+    if (files) {
+      for (let f = 0; f < files.length; f += 1) {
+        const file = files[f]!;
+        out.push({
+          ...file,
+          id: `${annotation.id}-file-${file.id}`,
+          name: annotationAttachmentName(annotation.number, file.name),
+        });
+      }
+    }
+  }
+  return out;
 }

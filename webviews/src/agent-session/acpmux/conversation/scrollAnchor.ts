@@ -42,9 +42,15 @@ function movedIndex(
 ): number {
   if (rows[at]?.id === id) return at;
   if (rows[at + shift]?.id === id) return at + shift;
-  for (let delta = 1; delta <= 32; delta++) {
-    for (const index of [at - delta, at + delta, at + shift - delta, at + shift + delta])
-      if (rows[index]?.id === id) return index;
+  for (let delta = 1; delta <= 32; delta += 1) {
+    const a = at - delta;
+    if (rows[a]?.id === id) return a;
+    const b = at + delta;
+    if (rows[b]?.id === id) return b;
+    const c = at + shift - delta;
+    if (rows[c]?.id === id) return c;
+    const d = at + shift + delta;
+    if (rows[d]?.id === id) return d;
   }
   return indexById?.get(id) ?? -1;
 }
@@ -118,8 +124,11 @@ export function preserveScrollAnchorTop({
   const find = (id: string, at: number) => {
     let index = movedIndex(newRows, id, at, shift);
     if (index < 0) {
-      indexById ??= new Map(newRows.map((row, index) => [row.id, index]));
-      index = movedIndex(newRows, id, at, shift, indexById);
+      if (!indexById) {
+        indexById = new Map();
+        for (let i = 0; i < newRows.length; i += 1) indexById.set(newRows[i]!.id, i);
+      }
+      index = indexById.get(id) ?? -1;
     }
     return index;
   };
@@ -136,7 +145,7 @@ export function preserveScrollAnchorTop({
     const nextAt =
       nextId === undefined ? -1 : newRows[newIndex + 1]?.id === nextId ? newIndex + 1 : find(nextId, oldIndex + 1);
     if (nextAt < 0 || nextAt > newIndex) return top;
-    fallback ??= top;
+    if (fallback === undefined) fallback = top;
   }
   return fallback;
 }

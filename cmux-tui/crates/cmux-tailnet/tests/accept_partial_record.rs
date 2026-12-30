@@ -10,8 +10,6 @@
 //!
 //! Linux only: it finds libtailscale's end of the socketpair in `/proc/self/fd`.
 
-#![cfg(target_os = "linux")]
-
 #[path = "../../cmux-unix-socket/src/one_test.rs"]
 mod one_test;
 
@@ -23,7 +21,7 @@ use std::process::Command;
 
 use cmux_tailnet::{Node, NodeConfig};
 
-const NAME: &str = "accept_keeps_the_fd_of_a_record_read_in_parts";
+const NAME: &str = "accept_partial_record::accept_keeps_the_fd_of_a_record_read_in_parts";
 const RECORD: usize = 64;
 
 /// The sockets this process holds: (fd, `socket:[inode]`).

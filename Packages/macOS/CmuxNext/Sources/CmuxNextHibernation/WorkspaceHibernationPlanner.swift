@@ -1,5 +1,4 @@
 public import CmuxNextCompat
-public import CmuxNextSettings
 public import Foundation
 
 /// Which idle workspaces leave memory, and when to look again (plans/cmux-next/workspace-hibernation-DESIGN.md).
@@ -35,7 +34,7 @@ public nonisolated struct WorkspaceHibernationPlanner: Sendable {
         ///   - idleMinutes: the idle time at normal pressure (default 60).
         ///   - hiddenSpaceIdleMinutes: the idle time of a hidden space's workspace (default the setting's).
         public init(enabled: Bool = true, idleMinutes: Double = 60,
-                    hiddenSpaceIdleMinutes: Double = WorkspaceHibernationSettings.hiddenSpaceMinutesDefault) {
+                    hiddenSpaceIdleMinutes: Double = WorkspaceHibernationSettings.defaultValues.hiddenSpaceMinutes) {
             self.enabled = enabled
             self.idleMinutes = idleMinutes
             self.hiddenSpaceIdleMinutes = hiddenSpaceIdleMinutes

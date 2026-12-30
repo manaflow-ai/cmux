@@ -52,8 +52,13 @@ export CMUX_CI_STEP_CLASS=exclusive
 [[ "$(basename "$measure_dd")" == cmux-* ]] || fail "the measurement DerivedData must keep a cmux-* name"
 export CMUX_CI_STEP_CLASS=isolated
 [[ "$(resolve_tagged_derived_data one 0 "")" == "$HOME/Library/Developer/Xcode/DerivedData/cmux-one" ]] \
-  || fail "only a measurement step (class exclusive) builds in the checkout"
-unset CMUX_CI_STEP_CLASS
+  || fail "only a measurement step (class exclusive or CMUX_MEASURE_PHASE) builds in the checkout"
+# --build-first runs the build phase at light class with CMUX_MEASURE_PHASE=build; it must still reuse .build.
+CMUX_CI_STEP_CLASS=light CMUX_MEASURE_PHASE=build
+export CMUX_CI_STEP_CLASS CMUX_MEASURE_PHASE
+[[ "$(resolve_tagged_derived_data one 0 "")" == "$measure_dd" ]] \
+  || fail "a --build-first measurement build phase must share .build/DerivedData/cmux-measure"
+unset CMUX_CI_STEP_CLASS CMUX_MEASURE_PHASE
 grep -Fq 'rev-parse HEAD > "$(dirname "$(dirname "$DERIVED_DATA")")/.cmux-ci-built-ref"' "$ROOT/scripts/reload.sh" \
   || fail "reload.sh no longer marks a finished measurement build for the worker (.build/.cmux-ci-built-ref)"
 grep -Fq 'rm -f "$(dirname "$(dirname "$DERIVED_DATA")")/.cmux-ci-built-ref"' "$ROOT/scripts/reload.sh" \

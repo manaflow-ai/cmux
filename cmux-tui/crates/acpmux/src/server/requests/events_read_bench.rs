@@ -233,3 +233,224 @@ fn events_read_bench() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Live-shaped Antigravity + full-access `_acpmux/events` benchmark (gated on `ACPMUX_EVENTS_BENCH`):
+/// compares pre-parse skip, `PageReplies` `Arc<String>` cache + non-spoken `permission_auto`
+/// caching, and direct `handle_serialized` wire path against legacy `Value` paths.
+#[test]
+fn events_tail_and_cache_bench() {
+    if std::env::var_os("ACPMUX_EVENTS_BENCH").is_none() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("acpmux-tail-bench-{}", uuid::Uuid::now_v7()));
+    let sessions = dir.join("sessions");
+    let child = "1a34a1af-205a-4932-a8b1-a4259ef22832";
+    let parent = "910df3d4-cf12-4b41-a3de-b85e8173541e";
+    let big_cmd = "x".repeat(4000);
+    let mut seq = 0u64;
+    let mut next = || {
+        seq += 1;
+        seq
+    };
+    let mut records = Vec::new();
+    // Mirror live production segment proportions (~7 MB):
+    // ~750 ignored AGY child tools (~4.6 MB), ~260 in session/request_permission (~0.9 MB),
+    // ~260 mux permission_auto (~0.9 MB), ~200 parent transcript events (~0.5 MB).
+    for turn in 0..20usize {
+        records.push(EventRecord {
+            seq: next(),
+            at: 1_798_400_000_000 + turn as u64,
+            dir: "mux".into(),
+            kind: "user_message".into(),
+            msg: json!({"promptId": format!("p{turn}"), "text": format!("turn {turn}")}),
+            host_seq: None,
+        });
+        for i in 0..38usize {
+            records.push(EventRecord {
+                seq: next(),
+                at: 1_798_400_000_000 + i as u64,
+                dir: "in".into(),
+                kind: if i % 3 == 0 { "tool_call" } else { "tool_call_update" }.into(),
+                msg: json!({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "_meta": {"acpmux": {"subagent": "call_17085597035585809955"}},
+                        "sessionId": parent,
+                        "update": {
+                            "args": {"CommandLine": big_cmd},
+                            "sessionUpdate": if i % 3 == 0 { "tool_call" } else { "tool_call_update" },
+                            "toolCallId": format!("{child}:call_{turn}_{i}")
+                        }
+                    }
+                }),
+                host_seq: None,
+            });
+            if i % 3 == 0 {
+                records.push(EventRecord {
+                    seq: next(),
+                    at: 1_798_400_000_000 + i as u64,
+                    dir: "in".into(),
+                    kind: "session/request_permission".into(),
+                    msg: json!({
+                        "id": format!("{turn}-{i}"),
+                        "jsonrpc": "2.0",
+                        "method": "session/request_permission",
+                        "params": {
+                            "sessionId": parent,
+                            "toolCall": {"args": {"CommandLine": big_cmd}, "toolCallId": format!("{child}:call_{turn}_{i}")}
+                        }
+                    }),
+                    host_seq: None,
+                });
+                records.push(EventRecord {
+                    seq: next(),
+                    at: 1_798_400_000_000 + i as u64,
+                    dir: "mux".into(),
+                    kind: "permission_auto".into(),
+                    msg: json!({
+                        "fullAccess": "full-access",
+                        "optionId": "allow",
+                        "permissionId": format!("perm-{turn}-{i}"),
+                        "request": {
+                            "sessionId": parent,
+                            "toolCall": {"title": "run_command", "args": {"CommandLine": big_cmd}}
+                        }
+                    }),
+                    host_seq: None,
+                });
+            }
+        }
+        for c in 0..8usize {
+            records.push(EventRecord {
+                seq: next(),
+                at: 1_798_400_000_000 + c as u64,
+                dir: "in".into(),
+                kind: "agent_message_chunk".into(),
+                msg: json!({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": parent,
+                        "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": format!("reply chunk {turn}-{c} ")}}
+                    }
+                }),
+                host_seq: None,
+            });
+        }
+    }
+    let last = records.last().map_or(0, |r| r.seq);
+    {
+        let writer = LocalStore::new(sessions.clone(), 64 << 20).unwrap();
+        let meta: SessionMeta = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": ID, "name": ID, "harness": "antigravity",
+            "cwd": "/tmp", "status": "idle", "createdAt": 3, "updatedAt": 3,
+            "lastSeq": last, "eventCount": last,
+        }))
+        .unwrap();
+        writer.save(&meta).unwrap();
+        for r in &records {
+            writer.append(ID, r).unwrap();
+        }
+        Store::flush_session(&writer, ID).unwrap();
+    }
+    let log_bytes: usize =
+        records.iter().map(|r| serde_json::to_vec(r).map_or(0, |v| v.len() + 1)).sum();
+    let total_records = records.len();
+    drop(records);
+
+    let mut config = Config::default();
+    config.store.mode = StoreMode::Memory;
+    let store = LocalStore::new(sessions.clone(), 64 << 20).unwrap();
+    let hub = crate::hub::Hub::new(config, Box::new(store));
+
+    let ask = json!({
+        "sessionId": ID,
+        "beforeSeq": u64::MAX / 2,
+        "limit": 400,
+        "maxBytes": 256 * 1024,
+        "kinds": ["transcript"],
+    });
+    let filter =
+        crate::hub::EventFilter::parse(ask.get("kinds")).unwrap().omitting_superseded(true);
+
+    // 1. Legacy baseline simulation: scan_back over the exact same 1,460-record span without
+    //    AGY child-tool / `in` request pre-parse skip (every ignored line parsed into Value).
+    let reader = LocalStore::new(sessions.clone(), 64 << 20).unwrap();
+    let legacy_skip =
+        |dir: &[u8], kind: &[u8]| dir != b"in" && dir != b"mux" || kind == b"response";
+    let parsed_0 = crate::store::PARSED_LINES.with(|n| n.get());
+    let t = Instant::now();
+    let mut legacy_kept = 0usize;
+    Store::scan_back(&reader, ID, 0, u64::MAX, &legacy_skip, &mut |rec| {
+        if filter.matches(&rec) {
+            legacy_kept += 1;
+            if legacy_kept >= 400 {
+                return false;
+            }
+        }
+        true
+    })
+    .unwrap();
+    let legacy_cold_ms = t.elapsed().as_secs_f64() * 1000.0;
+    let legacy_parsed = crate::store::PARSED_LINES.with(|n| n.get()) - parsed_0;
+
+    // 2. Optimized cold miss via handle_serialized (pre-parse skip + fast record_bytes + direct serialize)
+    let parsed_0 = crate::store::PARSED_LINES.with(|n| n.get());
+    let t = Instant::now();
+    let first_json = super::handle_serialized(&hub, &ask, None, None).unwrap();
+    let first_wire = crate::server::list_reply::reply_line_in(&json!(1), first_json.clone());
+    let opt_cold_ms = t.elapsed().as_secs_f64() * 1000.0;
+    let opt_parsed = crate::store::PARSED_LINES.with(|n| n.get()) - parsed_0;
+
+    // 3. Repeat read (50x): optimized Arc<String> PageReplies hit + reply_line_in
+    let t = Instant::now();
+    let mut total_hit_bytes = 0usize;
+    for _ in 0..50 {
+        let hit = super::handle_serialized(&hub, &ask, None, None).unwrap();
+        let line = crate::server::list_reply::reply_line_in(&json!(1), hit);
+        total_hit_bytes += line.len();
+    }
+    let opt_hit_us = (t.elapsed().as_secs_f64() * 1e6) / 50.0;
+
+    // 4. Legacy cache-hit simulation (50x): Value::clone() + Message::ok(...).to_line()
+    let val: Value = serde_json::from_str(&first_json).unwrap();
+    let t = Instant::now();
+    let mut legacy_hit_bytes = 0usize;
+    for _ in 0..50 {
+        let cloned = val.clone();
+        let line = crate::rpc::Message::ok(json!(1), cloned).to_line();
+        legacy_hit_bytes += line.len();
+    }
+    let legacy_hit_us = (t.elapsed().as_secs_f64() * 1e6) / 50.0;
+
+    // 5. Sealed historical hit after tail growth (50x): O(1) prefix splice vs Value::clone+to_line
+    let hist_ask = json!({
+        "sessionId": ID,
+        "beforeSeq": last - 10,
+        "limit": 400,
+        "maxBytes": 256 * 1024,
+        "kinds": ["transcript"],
+    });
+    let _ = super::handle_serialized(&hub, &hist_ask, None, None).unwrap();
+    let session = hub.resolve(ID).unwrap();
+    hub.append(&session, "in", "agent_message_chunk", json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":parent,"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"tail"}}}}));
+    let t = Instant::now();
+    for _ in 0..50 {
+        let hit = super::handle_serialized(&hub, &hist_ask, None, None).unwrap();
+        let _line = crate::server::list_reply::reply_line_in(&json!(1), hit);
+    }
+    let sealed_hit_us = (t.elapsed().as_secs_f64() * 1e6) / 50.0;
+
+    println!(
+        "tail-bench log_mb={:.2} total_records={total_records} reply_kb={:.1} \
+         legacy_cold_ms={legacy_cold_ms:.2} legacy_parsed={legacy_parsed} \
+         opt_cold_ms={opt_cold_ms:.2} opt_parsed={opt_parsed} \
+         legacy_val_hit_us={legacy_hit_us:.1} opt_arc_hit_us={opt_hit_us:.1} sealed_splice_us={sealed_hit_us:.1} \
+         wire_eq={}",
+        log_bytes as f64 / 1e6,
+        first_wire.len() as f64 / 1024.0,
+        total_hit_bytes == legacy_hit_bytes,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

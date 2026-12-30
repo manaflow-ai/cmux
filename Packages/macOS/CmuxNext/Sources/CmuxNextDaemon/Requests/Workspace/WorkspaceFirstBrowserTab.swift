@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import Foundation
 
 /// The first tab of a new workspace, made by the same `create-workspace` request

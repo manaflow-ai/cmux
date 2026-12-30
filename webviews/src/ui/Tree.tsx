@@ -12,7 +12,9 @@
 // selection draws two rows and a scroll draws only the rows it brings in; a caller that keeps
 // unchanged lines' objects (`useTreeLineCache`) has a change to one line draw that row alone. Keys
 // find the selection, its parent and a typed name by indexes built once per `lines`, not by a scan.
+import { flushSync } from "react-dom";
 import { observeElementsResize } from "./sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import {
   memo,
   useCallback,
@@ -180,37 +182,72 @@ export function Tree({
   // Where the lines start in the viewport's content: the tree's own top padding, plus what sits
   // above the tree in a scrolling ancestor. It moves only when a box between them resizes.
   const [scrollMargin, setScrollMargin] = useState(0);
+  const lastMarginRef = useRef<number | null>(null);
   const findViewport = useCallback(() => {
     if (!viewport.current && element.current) viewport.current = scrollParentOf(element.current);
     return viewport.current;
   }, []);
-  const measureMargin = useCallback(() => {
+  const readMargin = useCallback((): number | undefined => {
     const scroller = findViewport();
     const tree = element.current;
-    if (!scroller || !tree) return;
+    if (!scroller || !tree) return undefined;
+    if (scroller.clientHeight <= 0 && scroller.clientWidth <= 0) return undefined;
     const padding = parseFloat(tree.ownerDocument.defaultView?.getComputedStyle(tree).paddingTop ?? "") || 0;
-    const next =
-      tree === scroller
-        ? padding
-        : tree.getBoundingClientRect().top -
+    return tree === scroller
+      ? padding
+      : tree.getBoundingClientRect().top -
           scroller.getBoundingClientRect().top +
           scroller.scrollTop -
           scroller.clientTop +
           tree.clientTop +
           padding;
-    setScrollMargin((previous) => (previous === next ? previous : next));
   }, [findViewport]);
   useLayoutEffect(() => {
-    measureMargin();
     const scroller = findViewport();
+    const doc = scroller?.ownerDocument ?? element.current?.ownerDocument;
+    let active = true;
+    let pending = isPageHidden(doc);
+    const applyMargin = (next: number) => {
+      if (!active) return;
+      lastMarginRef.current = next;
+      setScrollMargin((previous) => (previous === next ? previous : next));
+    };
+    if (!pending) {
+      const initial = readMargin();
+      if (initial !== undefined) applyMargin(initial);
+    }
     if (!scroller) return;
     const targets: Element[] = [];
     for (let node: HTMLElement | null = element.current; node; node = node.parentElement) {
       targets.push(node);
       if (node === scroller) break;
     }
-    return observeElementsResize(targets, measureMargin);
-  }, [findViewport, measureMargin]);
+    let observing = false;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        const next = readMargin();
+        if (next !== undefined && next !== lastMarginRef.current) applyMargin(next);
+      }
+    }, doc);
+    const stop = observeElementsResize(targets, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      const next = readMargin();
+      if (next === undefined || next === lastMarginRef.current) return;
+      const commit = () => applyMargin(next);
+      return observing ? () => flushSync(commit) : commit;
+    });
+    observing = true;
+    return () => {
+      active = false;
+      stopVisibility();
+      stop();
+    };
+  }, [findViewport, readMargin]);
 
   // One function per `lines`: TanStack measures every line again when it changes.
   const lineKey = useCallback((at: number) => lines[at]!.key, [lines]);
@@ -271,25 +308,35 @@ export function Tree({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    // Cmd, Ctrl and Option chords are the app's.
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    // Cmd, Ctrl and Option chords are the app's; ignore handled, IME, and editable child inputs.
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey
+    )
+      return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
     const handled = (() => {
       switch (event.key) {
         case "ArrowDown":
-          return (move(index + 1), true);
+          return event.shiftKey ? false : (move(index + 1), true);
         case "ArrowUp":
-          return (move(index < 0 ? 0 : index - 1), true);
+          return event.shiftKey ? false : (move(index < 0 ? 0 : index - 1), true);
         case "Home":
-          return (move(0), true);
+          return event.shiftKey ? false : (move(0), true);
         case "End":
-          return (move(items.length - 1), true);
+          return event.shiftKey ? false : (move(items.length - 1), true);
         case "ArrowRight":
-          if (!current?.expandable) return false;
+          if (event.shiftKey || !current?.expandable) return false;
           if (current.expanded) move(index + 1);
           else onExpand(current.key, true);
           return true;
         case "ArrowLeft": {
-          if (!current) return false;
+          if (event.shiftKey || !current) return false;
           const up = current.expanded ? undefined : items[model.parent[index]!];
           if (current.expanded) onExpand(current.key, false);
           else if (up) onSelect(up.key);
@@ -297,7 +344,7 @@ export function Tree({
         }
         case "Enter":
         case " ":
-          return current ? (onActivate(current), true) : false;
+          return !event.shiftKey && current ? (onActivate(current), true) : false;
       }
       if (event.key.length !== 1) return false;
       const now = event.timeStamp;
@@ -388,24 +435,40 @@ interface Placed {
 function sameStyle(a: CSSProperties | undefined, b: CSSProperties | undefined): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
-  const keys = Object.keys(a) as (keyof CSSProperties)[];
-  return keys.length === Object.keys(b).length && keys.every((key) => Object.is(a[key], b[key]));
+  let countA = 0;
+  for (const key in a) {
+    if (!Object.hasOwn(a, key)) continue;
+    countA += 1;
+    if (!Object.hasOwn(b, key) || !Object.is(a[key as keyof CSSProperties], b[key as keyof CSSProperties]))
+      return false;
+  }
+  let countB = 0;
+  for (const key in b) {
+    if (Object.hasOwn(b, key)) countB += 1;
+  }
+  return countA === countB;
 }
 
 /** Equal props, but for `index` (the tree sets a moved line's attribute itself) and `style`, equal
  *  by its values: the caller's `rowStyle` gives a new object each render. */
 function samePlaced<P extends Placed & { style?: CSSProperties }>(before: P, after: P): boolean {
-  const keys = Object.keys(after) as (keyof P)[];
-  return (
-    keys.length === Object.keys(before).length &&
-    keys.every((key) =>
-      key === "index"
-        ? true
-        : key === "style"
-          ? sameStyle(before.style, after.style)
-          : Object.is(before[key], after[key]),
-    )
-  );
+  let countAfter = 0;
+  for (const key in after) {
+    if (!Object.hasOwn(after, key)) continue;
+    countAfter += 1;
+    if (!Object.hasOwn(before, key)) return false;
+    if (key === "index") continue;
+    if (key === "style") {
+      if (!sameStyle(before.style, after.style)) return false;
+    } else if (!Object.is(before[key as keyof P], after[key as keyof P])) {
+      return false;
+    }
+  }
+  let countBefore = 0;
+  for (const key in before) {
+    if (Object.hasOwn(before, key)) countBefore += 1;
+  }
+  return countAfter === countBefore;
 }
 
 // Its own block, so a note's margins count in its measured height.

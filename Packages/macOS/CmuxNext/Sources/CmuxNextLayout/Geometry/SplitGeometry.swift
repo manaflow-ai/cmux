@@ -28,29 +28,45 @@ public nonisolated enum SplitGeometry {
     /// Computes pane and divider frames for `node` filling `rect`.
     /// Edges are rounded to `scale` so panes never straddle device pixels.
     public static func layout(_ node: SplitNode, in rect: CGRect, style: LayoutStyle, scale: CGFloat = 2) -> SplitLayoutResult {
+        if case let .leaf(pane) = node {
+            return SplitLayoutResult(panes: [pane: rect], dividers: [])
+        }
         var result = SplitLayoutResult()
-        // Child minimums of every split in one bottom-up pass: asking
-        // `minimumSize` at each split walked its whole subtree again, so a
-        // deep tree cost O(N * depth), a same-axis chain O(N^2).
-        // A split id can repeat in one tree (`split@<firstPane>` from a daemon
-        // without split ids, LayoutHandleMap): those splits use the recursive path.
-        var minimums: [SplitID: (a: CGSize, b: CGSize)] = [:]
-        var repeated: Set<SplitID> = []
-        _ = collectMinimums(node, style: style, into: &minimums, repeated: &repeated)
-        for id in repeated { minimums[id] = nil }
-        layout(node, in: rect, style: style, scale: scale, minimums: minimums, into: &result)
+        layout(node, in: rect, style: style, scale: scale, intoPanes: &result.panes, dividers: &result.dividers)
         return result
     }
 
-    private static func collectMinimums(_ node: SplitNode, style: LayoutStyle, into minimums: inout [SplitID: (a: CGSize, b: CGSize)],
-                                        repeated: inout Set<SplitID>) -> CGSize {
+    /// Computes pane and divider frames directly into caller-owned storage without allocating a
+    /// per-column `SplitLayoutResult` dictionary or hashing `SplitID` keys.
+    static func layout(_ node: SplitNode, in rect: CGRect, style: LayoutStyle, scale: CGFloat,
+                       intoPanes panes: inout [PaneID: CGRect], dividers: inout [DividerGeometry]) {
+        if case let .leaf(pane) = node {
+            panes[pane] = rect
+            return
+        }
+        // Child minimums of every split in one bottom-up pass indexed in pre-order: asking
+        // `minimumSize` at each split walked its whole subtree again, so a deep tree cost
+        // O(N * depth), a same-axis chain O(N^2). Flat pre-order indexing avoids Dictionary/Set
+        // hashing and also handles repeated split ids (`split@<firstPane>` from a daemon without
+        // split ids, LayoutHandleMap) in O(1).
+        var minimums: [(a: CGSize, b: CGSize)] = []
+        _ = collectMinimums(node, style: style, into: &minimums)
+        panes.reserveCapacity(panes.count + minimums.count + 1)
+        dividers.reserveCapacity(dividers.count + minimums.count)
+        var cursor = 0
+        layout(node, in: rect, style: style, scale: scale, minimums: minimums, cursor: &cursor, intoPanes: &panes, dividers: &dividers)
+    }
+
+    private static func collectMinimums(_ node: SplitNode, style: LayoutStyle, into minimums: inout [(a: CGSize, b: CGSize)]) -> CGSize {
         switch node {
         case .leaf:
             return style.minimumPaneSize
-        case let .split(id, axis, _, a, b):
-            let first = collectMinimums(a, style: style, into: &minimums, repeated: &repeated)
-            let second = collectMinimums(b, style: style, into: &minimums, repeated: &repeated)
-            if minimums.updateValue((first, second), forKey: id) != nil { repeated.insert(id) }
+        case let .split(_, axis, _, a, b):
+            let slot = minimums.count
+            minimums.append((.zero, .zero))
+            let first = collectMinimums(a, style: style, into: &minimums)
+            let second = collectMinimums(b, style: style, into: &minimums)
+            minimums[slot] = (first, second)
             return combine(first, second, axis: axis, divider: style.dividerThickness(for: axis))
         }
     }
@@ -65,15 +81,22 @@ public nonisolated enum SplitGeometry {
     }
 
     private static func layout(_ node: SplitNode, in rect: CGRect, style: LayoutStyle, scale: CGFloat,
-                               minimums: [SplitID: (a: CGSize, b: CGSize)], into result: inout SplitLayoutResult) {
+                               minimums: [(a: CGSize, b: CGSize)], cursor: inout Int,
+                               intoPanes panes: inout [PaneID: CGRect], dividers: inout [DividerGeometry]) {
         switch node {
         case let .leaf(pane):
-            result.panes[pane] = rect
+            panes[pane] = rect
         case let .split(id, axis, ratio, a, b):
             let t = style.dividerThickness(for: axis)
             let extent = axis == .horizontal ? rect.width : rect.height
             let available = max(0, extent - t)
-            let childMinimums = minimums[id] ?? (minimumSize(of: a, style: style), minimumSize(of: b, style: style))
+            let childMinimums: (a: CGSize, b: CGSize)
+            if cursor < minimums.count {
+                childMinimums = minimums[cursor]
+                cursor += 1
+            } else {
+                childMinimums = (minimumSize(of: a, style: style), minimumSize(of: b, style: style))
+            }
             let minimumA = childMinimums.a.extent(along: axis)
             let minimumB = childMinimums.b.extent(along: axis)
             let aExtent = firstExtent(ratio: ratio, available: available, minimumA: minimumA, minimumB: minimumB, scale: scale)
@@ -94,10 +117,10 @@ public nonisolated enum SplitGeometry {
                                   hitThickness: style.effectiveDividerHitThickness,
                                   crossStart: axis == .horizontal ? rect.minY : rect.minX,
                                   crossLength: axis == .horizontal ? rect.height : rect.width, scale: scale).hit
-            result.dividers.append(DividerGeometry(id: id, axis: axis, frame: divider, hitFrame: hit, container: rect,
-                                                   minimumA: minimumA, minimumB: minimumB))
-            layout(a, in: aRect, style: style, scale: scale, minimums: minimums, into: &result)
-            layout(b, in: bRect, style: style, scale: scale, minimums: minimums, into: &result)
+            dividers.append(DividerGeometry(id: id, axis: axis, frame: divider, hitFrame: hit, container: rect,
+                                            minimumA: minimumA, minimumB: minimumB))
+            layout(a, in: aRect, style: style, scale: scale, minimums: minimums, cursor: &cursor, intoPanes: &panes, dividers: &dividers)
+            layout(b, in: bRect, style: style, scale: scale, minimums: minimums, cursor: &cursor, intoPanes: &panes, dividers: &dividers)
         }
     }
 
@@ -162,10 +185,17 @@ public nonisolated enum SplitGeometry {
         if available >= minA + minB {
             aExtent = min(max(aExtent, minA), available - minB)
         }
-        let snap = snaps.map { (ratio: $0, at: CGFloat($0) * available) }
-            .filter { abs($0.at - aExtent) <= snapDistance && $0.at >= minA && available - $0.at >= minB }
-            .min { abs($0.at - aExtent) < abs($1.at - aExtent) }
-        let ratio = snap?.ratio ?? Double(aExtent / available)
+        var bestSnapRatio: Double?
+        var bestSnapDistance = CGFloat.infinity
+        for candidate in snaps {
+            let at = CGFloat(candidate) * available
+            let distance = abs(at - aExtent)
+            if distance <= snapDistance, at >= minA, available - at >= minB, distance < bestSnapDistance {
+                bestSnapDistance = distance
+                bestSnapRatio = candidate
+            }
+        }
+        let ratio = bestSnapRatio ?? Double(aExtent / available)
         return min(max(ratio, SplitRatio.range.lowerBound), SplitRatio.range.upperBound)
     }
 

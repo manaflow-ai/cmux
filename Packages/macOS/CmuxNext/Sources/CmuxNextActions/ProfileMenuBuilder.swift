@@ -132,7 +132,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
     private func authRow(signedIn: Bool) -> NSMenuItem? {
         let auth: ActionID = signedIn ? "palette.auth.signOut" : "palette.auth.signIn"
         guard let item = registry.makeMenuItem(for: auth) else { return nil }
-        item.image = registry.descriptor(for: auth).flatMap { Self.symbol($0.symbol, label: item.title) ?? registry.rowIcon($0.symbol) }
+        item.image = registry.descriptor(for: auth).flatMap { symbol($0.symbol, label: item.title) ?? registry.rowIcon($0.symbol) }
         if signedIn {
             item.attributedTitle = NSAttributedString(string: item.title, attributes: [
                 .foregroundColor: NSColor.systemRed, .font: NSFont.menuFont(ofSize: 0),
@@ -153,7 +153,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
     private func personRow(name: String, email: String?, avatar: NSImage?, accounts: ProfileMenuSpec.Row) -> NSMenuItem {
         let person = row(accounts) ?? {
             let item = NSMenuItem(title: name, action: nil, keyEquivalent: "")
-            item.image = Self.symbol(accounts.symbol, label: name)
+            item.image = symbol(accounts.symbol, label: name)
             return item
         }()
         person.title = name
@@ -175,7 +175,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         guard !switcher.isEmpty else { return nil }
         let title = ProfileMenuSpec.switchTeamTitle
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        item.image = Self.symbol(ProfileMenuSpec.switchTeamSymbol, label: title)
+        item.image = symbol(ProfileMenuSpec.switchTeamSymbol, label: title)
         item.identifier = NSUserInterfaceItemIdentifier("profileMenu.teamMenu")
         let sub = NSMenu(title: title)
         sub.autoenablesItems = true
@@ -203,7 +203,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
             item.title = team.title
             item.keyEquivalent = ""
             item.keyEquivalentModifierMask = []
-            item.image = Self.symbol(team.symbol ?? "person.2", label: team.title)
+            item.image = symbol(team.symbol ?? "person.2", label: team.title)
             item.state = team.value == active ? .on : .off
             item.identifier = NSUserInterfaceItemIdentifier("profileMenu.team")
             item.representedObject = ActionMenuPayload(id: action, target: nil, arguments: ["team": .string(team.value)])
@@ -234,7 +234,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         guard !rows.isEmpty else { return nil }
         let title = ProfileMenuSpec.appearanceTitle
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        item.image = Self.symbol(ProfileMenuSpec.appearanceSymbol, label: title)
+        item.image = symbol(ProfileMenuSpec.appearanceSymbol, label: title)
         item.identifier = NSUserInterfaceItemIdentifier("profileMenu.appearance")
         let sub = NSMenu(title: title)
         sub.autoenablesItems = true
@@ -250,7 +250,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         guard !rows.isEmpty else { return nil }
         let title = ProfileMenuSpec.helpTitle
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        item.image = Self.symbol(ProfileMenuSpec.helpSymbol, label: title)
+        item.image = symbol(ProfileMenuSpec.helpSymbol, label: title)
         item.identifier = NSUserInterfaceItemIdentifier("profileMenu.help")
         let sub = NSMenu(title: title)
         sub.autoenablesItems = true
@@ -262,7 +262,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
     private func row(_ row: ProfileMenuSpec.Row) -> NSMenuItem? {
         guard let item = boundMenuItem(row.action) else { return nil }
         if let title = row.title { item.title = title }
-        item.image = Self.symbol(row.symbol, label: item.title)
+        item.image = symbol(row.symbol, label: item.title)
         return item
     }
 
@@ -295,12 +295,9 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         return registry.makeMenuItem(for: id)
     }
 
-    private static func symbol(_ name: String, label: String) -> NSImage? {
+    private func symbol(_ name: String, label: String) -> NSImage? {
         // A template at the menu font's size, as every right-click row's symbol (`ActionRegistry.menuIcon`). The glass
         // menu draws it in the secondary ink, the Codex account menu's quiet icons.
-        let configuration = NSImage.SymbolConfiguration(pointSize: NSFont.menuFont(ofSize: 0).pointSize, weight: .regular, scale: .medium)
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: label)?.withSymbolConfiguration(configuration)
-        image?.isTemplate = true
-        return image
+        registry.menuIcons.symbol(named: name, accessibilityDescription: label)
     }
 }

@@ -12,7 +12,7 @@
 // held: Approve (primary) and Decline (quiet) in the line's action area, then "Waiting for you".
 // Return approves it while the card has the focus. Approved, it waits as any queued message does;
 // declined, it is one quiet line "Declined: <first line>" that opens on a click.
-import { useContext, useMemo, useState, type KeyboardEvent } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import type { AcpmuxRow, QueuedPromptImage } from "../model";
@@ -185,15 +185,46 @@ function PersonMessageCard({ row, act }: { row: AcpmuxRow; act?: QueuedMessageAc
   // says so quietly in the row's label (`note`), never a toast.
   const [answering, setAnswering] = useState(false);
   const [note, setNote] = useState<"stale" | "gone">();
+  const answeringRef = useRef(false);
+  const answerSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      answerSeqRef.current += 1;
+      answeringRef.current = false;
+    };
+  }, []);
+  const prevPromptId = useRef(promptId);
+  useEffect(() => {
+    if (prevPromptId.current === promptId) return;
+    prevPromptId.current = promptId;
+    answerSeqRef.current += 1;
+    answeringRef.current = false;
+    setAnswering(false);
+    setNote(undefined);
+  }, [promptId]);
   const answer = (approve: boolean) => {
     // Text and revision from different records: nothing is approved until the new text shows.
-    if (!act?.answerHeld || answering || updating) return;
+    if (!act?.answerHeld || answering || answeringRef.current || updating) return;
+    answeringRef.current = true;
+    const seq = ++answerSeqRef.current;
     setAnswering(true);
     setNote(undefined);
-    void act.answerHeld(promptId, approve, revision).then((result) => {
-      if (result === "stale" || result === "gone") setNote(result);
-      if (result !== "ok" && result !== "gone") setAnswering(false);
-    });
+    void act.answerHeld(promptId, approve, revision).then(
+      (result) => {
+        if (answerSeqRef.current === seq && result !== "ok" && result !== "gone") answeringRef.current = false;
+        if (!mountedRef.current || answerSeqRef.current !== seq) return;
+        if (result === "stale" || result === "gone") setNote(result);
+        if (result !== "ok" && result !== "gone") setAnswering(false);
+      },
+      () => {
+        if (answerSeqRef.current === seq) answeringRef.current = false;
+        if (!mountedRef.current || answerSeqRef.current !== seq) return;
+        setAnswering(false);
+      },
+    );
   };
   const answers = held && act?.answerHeld !== undefined;
   const look = heldLook();
@@ -240,7 +271,20 @@ function PersonMessageCard({ row, act }: { row: AcpmuxRow; act?: QueuedMessageAc
   );
   // Return on the focused card approves it; never from a button or a link inside it.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!answers || event.key !== "Enter" || event.target !== event.currentTarget) return;
+    if (
+      !answers ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey ||
+      event.key !== "Enter" ||
+      event.target !== event.currentTarget
+    ) {
+      return;
+    }
     event.preventDefault();
     answer(true);
   };

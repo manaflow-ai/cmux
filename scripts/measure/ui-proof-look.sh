@@ -33,6 +33,8 @@
 # (before/, after/, steps/, receipt.json, proof-record.md) and the logs. Nothing is posted: the caller reads
 # look/proof-record.md and posts it (gh pr comment N --body-file proof-record.md). The copies are removed at the end.
 set -uo pipefail
+# shellcheck source=scripts/measure/nightly-dmg-cache.sh
+source "$(cd "$(dirname "$0")" && pwd)/nightly-dmg-cache.sh"
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/ui-proof-look"
@@ -79,11 +81,11 @@ if [[ -z "$nightly" ]]; then
   nightly="$(curl -fsSL --proto '=https' --retry 3 --retry-all-errors -H "Cache-Control: no-cache" https://files-next.cmux.com/nightly-next/appcast-arm64.xml \
     | grep -oE 'url="https://[^"]+-macos-arm64-[0-9]+\.dmg"' | head -1 | cut -d'"' -f2)"
 fi
-curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$nightly" || { echo "UPL download failed"; exit 3; }
+measure_download_nightly_dmg "$nightly" "$work/nightly.dmg" "cmux-measure/1" "UPL" || { echo "UPL download failed"; exit 3; }
 mkdir -p "$work/mnt" "$work/app"
 hdiutil attach -nobrowse -readonly -mountpoint "$work/mnt" "$work/nightly.dmg" >/dev/null || exit 3
 ditto "$(find "$work/mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHTLY.app"
-hdiutil detach "$work/mnt" >/dev/null
+measure_detach_dmg "$work/mnt"
 app="$work/app/cmux NIGHTLY.app"
 commit="$(plutil -extract CMUXCommit raw -o - "$app/Contents/Info.plist")"
 echo "UPL nightly $nightly commit=$commit"

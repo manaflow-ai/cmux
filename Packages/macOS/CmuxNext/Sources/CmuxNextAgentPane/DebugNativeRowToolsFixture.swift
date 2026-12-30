@@ -15,13 +15,13 @@ public struct DebugNativeRowToolsFixture<Overlay: DebugNativeRowToolsOverlay> {
 
     /// `debug.native_row_tools_fixture {tools?, menu?, width?, window?, inspect?, dismiss?}` in the
     /// window the app resolved from `params` (the main window by default); nil answers "no window".
-    public func show(_ params: [String: JSONValue], in window: NSWindow?) -> JSONValue {
+    public func show(_ params: [String: JSONValue], in window: NSWindow?) async -> JSONValue {
         guard let window else { return .object(["error": .string("no window")]) }
-        return run(params, in: window)
+        return await run(params, in: window)
     }
 
     /// The RPC's entire mutation path takes only a window, never persistence services.
-    public func run(_ params: [String: JSONValue], in window: NSWindow) -> JSONValue {
+    public func run(_ params: [String: JSONValue], in window: NSWindow) async -> JSONValue {
         guard let content = window.contentView else { return .object(["error": .string("no content view")]) }
         let previous = content.subviews.compactMap { $0 as? Overlay }.first
         if params["dismiss"]?.boolValue == true {
@@ -30,7 +30,7 @@ public struct DebugNativeRowToolsFixture<Overlay: DebugNativeRowToolsOverlay> {
         }
         if params["inspect"]?.boolValue == true {
             guard let previous else { return .object(["error": .string("no fixture")]) }
-            return geometry(previous, in: window)
+            return await geometry(previous, in: window)
         }
         guard let tools = sample.decode(params["tools"] ?? sample.tools) else {
             previous?.removeFromSuperview()
@@ -55,8 +55,8 @@ public struct DebugNativeRowToolsFixture<Overlay: DebugNativeRowToolsOverlay> {
         return .object(["ok": .bool(true), "tools": .array(tools.map { .string($0.id) })])
     }
 
-    private func geometry(_ fixture: Overlay, in window: NSWindow) -> JSONValue {
-        guard let bounds = fixture.snapshotBounds() else {
+    private func geometry(_ fixture: Overlay, in window: NSWindow) async -> JSONValue {
+        guard let bounds = await fixture.snapshotBounds() else {
             return .object(["error": .string("fixture or menu extends outside the captured window")])
         }
         let rect = bounds.capture

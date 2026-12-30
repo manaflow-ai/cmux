@@ -71,17 +71,45 @@ export function meetFloor(theme: GhosttyTheme, token: ThemeEditToken, color: str
   return toHex(fit(rgb, [{ on: against, min: floor.min }]));
 }
 
+type Lab = readonly [number, number, number];
+const DEG_TO_RAD = Math.PI / 180;
+
+function hexToLab(value: string): Lab | null {
+  const rgb = parseHex(value);
+  if (!rgb) return null;
+  const lch = toOklch(rgb);
+  const rad = lch.h * DEG_TO_RAD;
+  return [lch.l, lch.c * Math.cos(rad), lch.c * Math.sin(rad)];
+}
+
+function labDistance(a: Lab | null, b: Lab | null): number {
+  if (!a || !b) return Infinity;
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
 /** OKLab distance: about 0.02 is a just-noticeable difference. */
 export function colorDistance(a: string, b: string): number {
-  const x = parseHex(a);
-  const y = parseHex(b);
-  if (!x || !y) return Infinity;
-  const p = toOklch(x);
-  const q = toOklch(y);
-  const ab = (c: OKLCH) => [c.c * Math.cos((c.h * Math.PI) / 180), c.c * Math.sin((c.h * Math.PI) / 180)];
-  const [pa, pb] = ab(p);
-  const [qa, qb] = ab(q);
-  return Math.hypot(p.l - q.l, pa! - qa!, pb! - qb!);
+  return labDistance(hexToLab(a), hexToLab(b));
+}
+
+function uniqueThemeColors(themes: Iterable<GhosttyTheme>, skipName?: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const push = (value: string | null | undefined) => {
+    if (!value) return;
+    const lower = value.toLowerCase();
+    if (!seen.has(lower)) {
+      seen.add(lower);
+      out.push(lower);
+    }
+  };
+  for (const t of themes) {
+    if (skipName !== undefined && t.name === skipName) continue;
+    push(t.background);
+    push(t.foreground);
+    for (let i = 0; i < t.palette.length; i += 1) push(t.palette[i]);
+  }
+  return out;
 }
 
 /**
@@ -95,28 +123,42 @@ export function snapColors(
   others: Iterable<GhosttyTheme>,
   limit = 10,
 ): string[] {
-  const own = [theme.background, theme.foreground, ...theme.palette.filter((value): value is string => !!value)];
-  const near = (list: string[]) => [...new Set(list.map((value) => value.toLowerCase()))];
-  const pool: string[] = [];
-  for (const other of others) {
-    if (other.name === theme.name) continue;
-    pool.push(other.background, other.foreground, ...other.palette.filter((value): value is string => !!value));
-  }
+  if (limit <= 0) return [];
+  const targetLower = color.toLowerCase();
   const current = tokenColor(theme, token).toLowerCase();
+  const targetLab = hexToLab(targetLower);
   const chosen: string[] = [];
-  const add = (candidate: string) => {
-    if (candidate === color.toLowerCase() || candidate === current) return;
-    if (chosen.some((kept) => colorDistance(kept, candidate) < 0.02)) return;
-    chosen.push(candidate);
+  const chosenLabs: (Lab | null)[] = [];
+
+  const rank = (candidates: string[]) => {
+    const scored: { hex: string; lab: Lab | null; dist: number }[] = [];
+    for (let i = 0; i < candidates.length; i += 1) {
+      const hex = candidates[i]!;
+      const lab = hexToLab(hex);
+      scored.push({ hex, lab, dist: labDistance(lab, targetLab) });
+    }
+    scored.sort((a, b) => a.dist - b.dist);
+    return scored;
   };
-  near(own)
-    .sort((a, b) => colorDistance(a, color) - colorDistance(b, color))
-    .slice(0, Math.ceil(limit / 2))
-    .forEach(add);
-  near(pool)
-    .sort((a, b) => colorDistance(a, color) - colorDistance(b, color))
-    .forEach((candidate) => chosen.length < limit && add(candidate));
-  return chosen.slice(0, limit);
+
+  const add = (candidate: { hex: string; lab: Lab | null }) => {
+    if (candidate.hex === targetLower || candidate.hex === current) return;
+    for (let i = 0; i < chosenLabs.length; i += 1) {
+      if (labDistance(chosenLabs[i]!, candidate.lab) < 0.02) return;
+    }
+    chosen.push(candidate.hex);
+    chosenLabs.push(candidate.lab);
+  };
+
+  const ownRanked = rank(uniqueThemeColors([theme]));
+  const ownCap = Math.min(ownRanked.length, Math.ceil(limit / 2));
+  for (let i = 0; i < ownCap && chosen.length < limit; i += 1) add(ownRanked[i]!);
+
+  if (chosen.length < limit) {
+    const poolRanked = rank(uniqueThemeColors(others, theme.name));
+    for (let i = 0; i < poolRanked.length && chosen.length < limit; i += 1) add(poolRanked[i]!);
+  }
+  return chosen;
 }
 
 /**
@@ -124,11 +166,16 @@ export function snapColors(
  * Only a snap the slider moves toward from `from` pulls, so a step away from a snap leaves it.
  */
 export function magnet(color: string, snaps: readonly string[], from?: string, radius = 0.025): string {
+  const colorLab = hexToLab(color);
+  if (!colorLab) return color;
+  const fromLab = from !== undefined ? hexToLab(from) : undefined;
   let best: string | null = null;
   let distance = radius;
-  for (const snap of snaps) {
-    const d = colorDistance(color, snap);
-    if (from !== undefined && d >= colorDistance(from, snap)) continue;
+  for (let i = 0; i < snaps.length; i += 1) {
+    const snap = snaps[i]!;
+    const snapLab = hexToLab(snap);
+    const d = labDistance(colorLab, snapLab);
+    if (from !== undefined && d >= labDistance(fromLab ?? null, snapLab)) continue;
     if (d < distance) {
       best = snap;
       distance = d;

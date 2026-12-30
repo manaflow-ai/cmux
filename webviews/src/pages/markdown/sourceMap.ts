@@ -54,22 +54,29 @@ export interface SourceMap {
 }
 
 const FRONT_MATTER = /^(---|\+\+\+)[ \t]*\r?\n([\s\S]*?\r?\n)?\1[ \t]*(?:\r?\n|$)/;
+const TRAILING_NEWLINE_RE = /\r?\n$/;
+const RAW_DEFINITION_RE = /^\[[^\]]+\]:\s/;
+const TOP_BLOCK_BOUNDARY_RE = /\n[ \t]*\r?\n(?=[^ \t\r\n])/g;
+const NON_LINEBREAK_RE = /[^\r\n]/g;
+const BLANK_LINE_RE = /\n[ \t]*\r?\n/;
+const TRAILING_WS_RE = /\s+$/;
 
 /** Full source length of the front matter (YAML `---` or TOML `+++`) at the start of `text`. */
 export function frontMatterLength(text: string): number {
-  const match = FRONT_MATTER.exec(text.startsWith("﻿") ? text.slice(1) : text);
+  const hasBom = text.charCodeAt(0) === 0xfeff;
+  const match = FRONT_MATTER.exec(hasBom ? text.slice(1) : text);
   if (!match) return 0;
-  return match[0].length + (text.startsWith("﻿") ? 1 : 0);
+  return match[0].length + (hasBom ? 1 : 0);
 }
 
 /** Splits a front matter block into its fence and editable body. */
 export function splitFrontMatter(source: string): { fence: string; body: string } {
-  const text = source.replace(/^﻿/, "");
+  const text = source.charCodeAt(0) === 0xfeff ? source.slice(1) : source;
   const fence = text.startsWith("+++") ? "+++" : "---";
   const firstBreak = text.indexOf("\n");
   const close = text.lastIndexOf(fence);
   const body = firstBreak >= 0 && close > firstBreak ? text.slice(firstBreak + 1, close) : "";
-  return { fence, body: body.replace(/\r?\n$/, "") };
+  return { fence, body: body.replace(TRAILING_NEWLINE_RE, "") };
 }
 
 function offsetOf(node: MdastNode, which: "start" | "end"): number | undefined {
@@ -78,8 +85,9 @@ function offsetOf(node: MdastNode, which: "start" | "end"): number | undefined {
 }
 
 function rawKindOf(source: string): RawKind {
-  if (/^\[[^\]]+\]:\s/.test(source.trim())) return "definition";
-  if (source.trim().startsWith("<")) return "html";
+  const trimmed = source.trim();
+  if (RAW_DEFINITION_RE.test(trimmed)) return "definition";
+  if (trimmed.charCodeAt(0) === 60) return "html";
   return "source";
 }
 
@@ -98,10 +106,10 @@ const DEEP_LIST_LINE = /^[ \t]{128,}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/m;
 function deepListRegion(text: string): { start: number; end: number } | null {
   const first = DEEP_LIST_LINE.exec(text);
   if (!first) return null;
-  const TOP = /\n[ \t]*\r?\n(?=[^ \t\r\n])/g;
+  TOP_BLOCK_BOUNDARY_RE.lastIndex = 0;
   let start = 0;
   let end = text.length;
-  for (let match = TOP.exec(text); match; match = TOP.exec(text)) {
+  for (let match = TOP_BLOCK_BOUNDARY_RE.exec(text); match; match = TOP_BLOCK_BOUNDARY_RE.exec(text)) {
     const at = match.index + match[0].length;
     if (at <= first.index) start = at;
     else {
@@ -109,12 +117,19 @@ function deepListRegion(text: string): { start: number; end: number } | null {
       break;
     }
   }
+  TOP_BLOCK_BOUNDARY_RE.lastIndex = 0;
   return { start, end };
 }
 
 /** `blocks` of a slice starting at `by`, moved to offsets in the full text. */
 function shiftBlocks(blocks: readonly SourceBlock[], by: number): SourceBlock[] {
-  return by === 0 ? [...blocks] : blocks.map((block) => ({ ...block, start: block.start + by, end: block.end + by }));
+  if (by === 0) return blocks.slice();
+  const out: SourceBlock[] = [];
+  for (let i = 0; i < blocks.length; i += 1) {
+    const block = blocks[i]!;
+    out.push({ start: block.start + by, end: block.end + by, nodes: block.nodes });
+  }
+  return out;
 }
 
 /**
@@ -184,11 +199,11 @@ export function parseSourceMap(
   const blocks: SourceBlock[] = [];
   const fmLength = frontMatter ? frontMatterLength(text) : 0;
   if (fmLength > 0) {
-    const source = text.slice(0, fmLength).replace(/\r?\n$/, "");
+    const source = text.slice(0, fmLength).replace(TRAILING_NEWLINE_RE, "");
     blocks.push({ start: 0, end: source.length, nodes: [raw("frontmatter", splitFrontMatter(source).body)] });
   }
   // Blank the front matter (same length and line breaks) so positions stay absolute.
-  const body = fmLength > 0 ? text.slice(0, fmLength).replace(/[^\r\n]/g, " ") + text.slice(fmLength) : text;
+  const body = fmLength > 0 ? text.slice(0, fmLength).replace(NON_LINEBREAK_RE, " ") + text.slice(fmLength) : text;
   const tree = remark.parse(body);
   const definitionsById = new Map<string, MdastNode>();
   for (let i = 0; i < tree.children.length; i += 1) {
@@ -377,9 +392,10 @@ const LCS_MAX_CELLS = 1 << 20;
  * baseline index or -1.
  */
 export function alignNodes(baseline: readonly ProseNode[], current: readonly ProseNode[]): number[] {
-  const match = Array.from({ length: current.length }, () => -1);
+  const match: number[] = [];
+  for (let k = 0; k < current.length; k += 1) match.push(-1);
   let prefix = 0;
-  while (prefix < baseline.length && prefix < current.length && sameBlock(baseline[prefix], current[prefix])) {
+  while (prefix < baseline.length && prefix < current.length && sameBlock(baseline[prefix]!, current[prefix]!)) {
     match[prefix] = prefix;
     prefix++;
   }
@@ -387,63 +403,74 @@ export function alignNodes(baseline: readonly ProseNode[], current: readonly Pro
   while (
     suffix < baseline.length - prefix &&
     suffix < current.length - prefix &&
-    sameBlock(baseline[baseline.length - 1 - suffix], current[current.length - 1 - suffix])
+    sameBlock(baseline[baseline.length - 1 - suffix]!, current[current.length - 1 - suffix]!)
   ) {
     match[current.length - 1 - suffix] = baseline.length - 1 - suffix;
     suffix++;
   }
-  const b = baseline.slice(prefix, baseline.length - suffix);
-  const c = current.slice(prefix, current.length - suffix);
-  if (b.length === 0 || c.length === 0) return match;
+  const bLen = baseline.length - prefix - suffix;
+  const cLen = current.length - prefix - suffix;
+  if (bLen === 0 || cLen === 0) return match;
   // Edits at both ends of a long file make the middle the whole file: the table is blocks x blocks,
   // 10 GB for 50,000 blocks. Past LCS_MAX_CELLS, match the middle by node identity in one pass (the
   // editor keeps the node object of every untouched block), then keep the longest increasing run
   // (n log n), which drops only moved blocks.
-  if (b.length * c.length > LCS_MAX_CELLS) {
+  if (bLen * cLen > LCS_MAX_CELLS) {
     const baseAt = new Map<ProseNode, number>();
-    b.forEach((node, i) => baseAt.set(node, i));
-    const pairs: { i: number; j: number }[] = [];
-    c.forEach((node, j) => {
-      const i = baseAt.get(node);
-      if (i !== undefined) pairs.push({ i, j });
-    });
+    for (let i = 0; i < bLen; i += 1) baseAt.set(baseline[prefix + i]!, i);
+    const pairI: number[] = [];
+    const pairJ: number[] = [];
+    for (let j = 0; j < cLen; j += 1) {
+      const i = baseAt.get(current[prefix + j]!);
+      if (i !== undefined) {
+        pairI.push(i);
+        pairJ.push(j);
+      }
+    }
     // Patience: tails[k] ends the best run of length k + 1; back links rebuild it.
     const tails: number[] = [];
-    const back = new Int32Array(pairs.length).fill(-1);
-    pairs.forEach(({ i }, p) => {
+    const back = new Int32Array(pairI.length).fill(-1);
+    for (let p = 0; p < pairI.length; p += 1) {
+      const i = pairI[p]!;
       let lo = 0;
       let hi = tails.length;
       while (lo < hi) {
         const mid = (lo + hi) >> 1;
-        if (pairs[tails[mid]].i < i) lo = mid + 1;
+        if (pairI[tails[mid]!]! < i) lo = mid + 1;
         else hi = mid;
       }
-      if (lo > 0) back[p] = tails[lo - 1];
+      if (lo > 0) back[p] = tails[lo - 1]!;
       tails[lo] = p;
-    });
-    for (let p = tails.length ? tails[tails.length - 1] : -1; p >= 0; p = back[p])
-      match[prefix + pairs[p].j] = prefix + pairs[p].i;
+    }
+    for (let p = tails.length > 0 ? tails[tails.length - 1]! : -1; p >= 0; p = back[p]!)
+      match[prefix + pairJ[p]!] = prefix + pairI[p]!;
     return match;
   }
   // LCS table over the middle, which is small (edits since the last save).
-  const rows = b.length + 1;
-  const cols = c.length + 1;
+  const rows = bLen + 1;
+  const cols = cLen + 1;
   const table = new Uint32Array(rows * cols);
-  for (let i = b.length - 1; i >= 0; i--) {
-    for (let j = c.length - 1; j >= 0; j--) {
-      table[i * cols + j] = sameBlock(b[i], c[j])
-        ? table[(i + 1) * cols + j + 1] + 1
-        : Math.max(table[(i + 1) * cols + j], table[i * cols + j + 1]);
+  for (let i = bLen - 1; i >= 0; i--) {
+    const bNode = baseline[prefix + i]!;
+    const row = i * cols;
+    const nextRow = (i + 1) * cols;
+    for (let j = cLen - 1; j >= 0; j--) {
+      table[row + j] = sameBlock(bNode, current[prefix + j]!)
+        ? table[nextRow + j + 1]! + 1
+        : Math.max(table[nextRow + j]!, table[row + j + 1]!);
     }
   }
   let i = 0;
   let j = 0;
-  while (i < b.length && j < c.length) {
-    if (sameBlock(b[i], c[j]) && table[i * cols + j] === table[(i + 1) * cols + j + 1] + 1) {
+  while (i < bLen && j < cLen) {
+    if (
+      sameBlock(baseline[prefix + i]!, current[prefix + j]!) &&
+      table[i * cols + j] === table[(i + 1) * cols + j + 1]! + 1
+    ) {
       match[prefix + j] = prefix + i;
       i++;
       j++;
-    } else if (table[(i + 1) * cols + j] >= table[i * cols + j + 1]) {
+    } else if (table[(i + 1) * cols + j]! >= table[i * cols + j + 1]!) {
       i++;
     } else {
       j++;
@@ -452,7 +479,7 @@ export function alignNodes(baseline: readonly ProseNode[], current: readonly Pro
   return match;
 }
 
-const hasBlankLine = (gap: string) => /\n[ \t]*\r?\n/.test(gap);
+const hasBlankLine = (gap: string) => BLANK_LINE_RE.test(gap);
 /** Separator beside a re-serialized block: the original gap if it has a blank line, else one. */
 const blockGap = (gap: string | undefined) => (gap !== undefined && hasBlankLine(gap) ? gap : "\n\n");
 
@@ -467,40 +494,42 @@ export function serializeWithSourceMap(
   serialize: SerializeNodes,
 ): SourceMap {
   const baseline: ProseNode[] = [];
-  const blockOf: number[] = [];
-  map.blocks.forEach((block, index) => {
-    for (const node of block.nodes) {
-      baseline.push(node);
-      blockOf.push(index);
-    }
-  });
+  const firstNode = new Int32Array(map.blocks.length);
+  for (let index = 0; index < map.blocks.length; index += 1) {
+    firstNode[index] = baseline.length;
+    const nodes = map.blocks[index]!.nodes;
+    for (let n = 0; n < nodes.length; n += 1) baseline.push(nodes[n]!);
+  }
   const match = alignNodes(baseline, current);
   // A block is intact when all its nodes appear, in order and adjacent, in the current document.
-  const firstNode: number[] = [];
-  let offset = 0;
-  for (const block of map.blocks) {
-    firstNode.push(offset);
-    offset += block.nodes.length;
-  }
   // Position of each baseline node in one pass; `indexOf` per block was quadratic (seconds per save
   // of a 1 MB file).
   const currentAt = new Int32Array(baseline.length).fill(-1);
-  match.forEach((base, at) => {
+  for (let at = 0; at < match.length; at += 1) {
+    const base = match[at]!;
     if (base >= 0) currentAt[base] = at;
-  });
+  }
   const intactAt = new Map<number, number>();
-  map.blocks.forEach((block, index) => {
-    const first = firstNode[index];
-    if (block.nodes.length === 0) return;
-    const at = currentAt[first];
-    if (at < 0) return;
-    for (let k = 1; k < block.nodes.length; k++) if (match[at + k] !== first + k) return;
-    intactAt.set(at, index);
-  });
+  for (let index = 0; index < map.blocks.length; index += 1) {
+    const block = map.blocks[index]!;
+    const len = block.nodes.length;
+    if (len === 0) continue;
+    const first = firstNode[index]!;
+    const at = currentAt[first]!;
+    if (at < 0) continue;
+    let intact = true;
+    for (let k = 1; k < len; k += 1) {
+      if (match[at + k] !== first + k) {
+        intact = false;
+        break;
+      }
+    }
+    if (intact) intactAt.set(at, index);
+  }
 
   const gapBefore = (index: number) =>
-    map.text.slice(index === 0 ? 0 : map.blocks[index - 1].end, map.blocks[index]?.start ?? map.text.length);
-  const tail = map.blocks.length ? map.text.slice(map.blocks[map.blocks.length - 1].end) : map.text;
+    map.text.slice(index === 0 ? 0 : map.blocks[index - 1]!.end, map.blocks[index]?.start ?? map.text.length);
+  const tail = map.blocks.length > 0 ? map.text.slice(map.blocks[map.blocks.length - 1]!.end) : map.text;
 
   type Piece = { kind: "block"; index: number } | { kind: "run"; text: string; after: number; nodes: ProseNode[] };
   const pieces: Piece[] = [];
@@ -510,12 +539,12 @@ export function serializeWithSourceMap(
     if (index !== undefined) {
       pieces.push({ kind: "block", index });
       lastBlock = index;
-      j += map.blocks[index].nodes.length;
+      j += map.blocks[index]!.nodes.length;
       continue;
     }
     const run: ProseNode[] = [];
-    while (j < current.length && !intactAt.has(j)) run.push(current[j++]);
-    const text = serialize(run).replace(/\s+$/, "");
+    while (j < current.length && !intactAt.has(j)) run.push(current[j++]!);
+    const text = serialize(run).replace(TRAILING_WS_RE, "");
     if (text) pieces.push({ kind: "run", text, after: lastBlock, nodes: run });
   }
 
@@ -524,14 +553,15 @@ export function serializeWithSourceMap(
   const blocks: SourceBlock[] = [];
   // Text before the first block (whitespace or BOM) and after the last (whitespace; other text is a
   // raw block) is kept as it was.
-  let out = map.blocks.length ? map.text.slice(0, map.blocks[0].start) : "";
-  pieces.forEach((piece, position) => {
-    const previous = pieces[position - 1];
+  let out = map.blocks.length > 0 ? map.text.slice(0, map.blocks[0]!.start) : "";
+  for (let position = 0; position < pieces.length; position += 1) {
+    const piece = pieces[position]!;
+    const previous = position > 0 ? pieces[position - 1] : undefined;
     if (piece.kind === "block") {
       const gap = gapBefore(piece.index);
       if (previous?.kind === "block" && previous.index === piece.index - 1) out += gap;
       else if (previous) out += blockGap(gap);
-      const block = map.blocks[piece.index];
+      const block = map.blocks[piece.index]!;
       const start = out.length;
       out += map.text.slice(block.start, block.end);
       blocks.push({ start, end: out.length, nodes: block.nodes });
@@ -541,7 +571,7 @@ export function serializeWithSourceMap(
       out += piece.text;
       blocks.push({ start, end: out.length, nodes: piece.nodes });
     }
-  });
+  }
   return { text: out + tail, blocks };
 }
 

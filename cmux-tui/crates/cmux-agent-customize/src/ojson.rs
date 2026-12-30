@@ -6,10 +6,13 @@
 //! [`Json::pretty`] writes what JavaScript's `JSON.stringify(value, null, 2)` writes, which is how
 //! Claude Code writes `~/.claude.json`: a file it wrote reads and writes back byte for byte.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::Number;
+
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+const SPACES: &str = "                                ";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Json {
@@ -111,17 +114,25 @@ impl Json {
     /// The object at `key`, made (appended) when absent or null. None when `self` or that member
     /// is some other kind of value: nothing is replaced.
     pub fn object_at(&mut self, key: &str) -> Option<&mut Json> {
-        if !matches!(self, Json::Object(_)) {
-            return None;
-        }
-        match self.get(key) {
-            None | Some(Json::Null) => {
-                self.set(key, Json::object());
+        let Json::Object(pairs) = self else { return None };
+        let pos = pairs.iter().rposition(|(k, _)| k == key);
+        match pos {
+            Some(idx) => {
+                let entry = pairs.get_mut(idx)?;
+                match entry.1 {
+                    Json::Null => {
+                        entry.1 = Json::object();
+                        Some(&mut entry.1)
+                    }
+                    Json::Object(_) => Some(&mut entry.1),
+                    _ => None,
+                }
             }
-            Some(Json::Object(_)) => {}
-            Some(_) => return None,
+            None => {
+                pairs.push((key.to_owned(), Json::object()));
+                pairs.last_mut().map(|(_, v)| v)
+            }
         }
-        self.get_mut(key)
     }
 
     /// Converts from serde_json (whose maps are sorted); for values cmux makes itself.
@@ -142,75 +153,140 @@ impl Json {
 
     /// `JSON.stringify(self, null, 2)`.
     pub fn pretty(&self) -> String {
-        let mut out = String::new();
+        let mut out = String::with_capacity(self.estimated_pretty_len());
         self.write(&mut out, 0);
         out
+    }
+
+    fn estimated_pretty_len(&self) -> usize {
+        match self {
+            Json::Null => 4,
+            Json::Bool(_) => 5,
+            Json::Number(_) => 8,
+            Json::String(s) => s.len().saturating_add(2),
+            Json::Array(items) => items.len().saturating_mul(16).saturating_add(4),
+            Json::Object(pairs) => pairs.len().saturating_mul(48).saturating_add(4),
+        }
     }
 
     fn write(&self, out: &mut String, depth: usize) {
         match self {
             Json::Null => out.push_str("null"),
             Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-            Json::Number(n) => out.push_str(&number_text(n)),
-            Json::String(s) => out.push_str(&quote(s)),
+            Json::Number(n) => write_number(out, n),
+            Json::String(s) => write_json_str(out, s),
             Json::Array(items) if items.is_empty() => out.push_str("[]"),
             Json::Object(pairs) if pairs.is_empty() => out.push_str("{}"),
             Json::Array(items) => {
                 out.push('[');
+                let next_depth = depth.saturating_add(1);
                 for (index, item) in items.iter().enumerate() {
                     out.push_str(if index == 0 { "\n" } else { ",\n" });
-                    indent(out, depth + 1);
-                    item.write(out, depth + 1);
+                    push_spaces(out, next_depth.saturating_mul(2));
+                    item.write(out, next_depth);
                 }
                 out.push('\n');
-                indent(out, depth);
+                push_spaces(out, depth.saturating_mul(2));
                 out.push(']');
             }
             Json::Object(pairs) => {
                 out.push('{');
+                let next_depth = depth.saturating_add(1);
                 for (index, (key, value)) in pairs.iter().enumerate() {
                     out.push_str(if index == 0 { "\n" } else { ",\n" });
-                    indent(out, depth + 1);
-                    out.push_str(&quote(key));
+                    push_spaces(out, next_depth.saturating_mul(2));
+                    write_json_str(out, key);
                     out.push_str(": ");
-                    value.write(out, depth + 1);
+                    value.write(out, next_depth);
                 }
                 out.push('\n');
-                indent(out, depth);
+                push_spaces(out, depth.saturating_mul(2));
                 out.push('}');
             }
         }
     }
 }
 
-fn indent(out: &mut String, depth: usize) {
-    for _ in 0..depth {
-        out.push_str("  ");
+pub(crate) fn push_spaces(out: &mut String, mut count: usize) {
+    while count >= SPACES.len() {
+        out.push_str(SPACES);
+        count = count.saturating_sub(SPACES.len());
+    }
+    if count > 0
+        && let Some(slice) = SPACES.get(..count)
+    {
+        out.push_str(slice);
     }
 }
 
-fn quote(text: &str) -> String {
-    // serde_json escapes as JSON.stringify does: `"`, `\`, and control characters (\b \f \n \r \t,
-    // others as \u00XX); everything else, non-ASCII included, as itself.
-    serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_owned())
+/// Appends `text` as a JSON string literal directly into `out`, matching `serde_json::to_string`.
+pub(crate) fn write_json_str(out: &mut String, text: &str) {
+    out.push('"');
+    let bytes = text.as_bytes();
+    let mut start = 0usize;
+    for (i, &b) in bytes.iter().enumerate() {
+        let esc = match b {
+            b'"' => Some("\\\""),
+            b'\\' => Some("\\\\"),
+            0x08 => Some("\\b"),
+            0x0c => Some("\\f"),
+            b'\n' => Some("\\n"),
+            b'\r' => Some("\\r"),
+            b'\t' => Some("\\t"),
+            0x00..=0x1f => None,
+            _ => continue,
+        };
+        if start < i
+            && let Some(clean) = text.get(start..i)
+        {
+            out.push_str(clean);
+        }
+        if let Some(esc) = esc {
+            out.push_str(esc);
+        } else {
+            out.push_str("\\u00");
+            let hi = HEX_LOWER.get(usize::from(b >> 4)).copied().unwrap_or(b'0') as char;
+            let lo = HEX_LOWER.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0') as char;
+            out.push(hi);
+            out.push(lo);
+        }
+        start = i.saturating_add(1);
+    }
+    if start < bytes.len()
+        && let Some(tail) = text.get(start..)
+    {
+        out.push_str(tail);
+    }
+    out.push('"');
 }
 
-/// A number as JavaScript prints it: integers plainly, an integral float without `.0`, and
+/// Writes a number as JavaScript prints it: integers plainly, an integral float without `.0`, and
 /// exponents with a sign (`1e+21`).
-fn number_text(number: &Number) -> String {
-    if number.is_i64() || number.is_u64() {
-        return number.to_string();
+fn write_number(out: &mut String, number: &Number) {
+    if let Some(i) = number.as_i64() {
+        let _ = write!(out, "{i}");
+        return;
     }
-    let Some(float) = number.as_f64() else { return number.to_string() };
+    if let Some(u) = number.as_u64() {
+        let _ = write!(out, "{u}");
+        return;
+    }
+    let Some(float) = number.as_f64() else {
+        let _ = write!(out, "{number}");
+        return;
+    };
     if float.fract() == 0.0 && float.abs() < 1e21 {
-        return format!("{float:.0}");
+        let _ = write!(out, "{float:.0}");
+        return;
     }
     let text = number.to_string();
     match text.split_once('e') {
         Some((mantissa, exponent)) if !exponent.starts_with('-') && !exponent.starts_with('+') => {
-            format!("{mantissa}e+{exponent}")
+            out.push_str(mantissa);
+            out.push_str("e+");
+            out.push_str(exponent);
         }
-        _ => text,
+        _ => out.push_str(&text),
     }
 }
 
@@ -264,11 +340,11 @@ impl<'de> Visitor<'de> for JsonVisitor {
     }
 
     fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<Json, D::Error> {
-        Json::deserialize(deserializer)
+        Deserialize::deserialize(deserializer)
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Json, A::Error> {
-        let mut items = Vec::new();
+        let mut items = Vec::with_capacity(seq.size_hint().unwrap_or(0));
         while let Some(item) = seq.next_element()? {
             items.push(item);
         }
@@ -276,7 +352,7 @@ impl<'de> Visitor<'de> for JsonVisitor {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Json, A::Error> {
-        let mut pairs = Vec::new();
+        let mut pairs = Vec::with_capacity(map.size_hint().unwrap_or(0));
         while let Some((key, value)) = map.next_entry::<String, Json>()? {
             pairs.push((key, value));
         }

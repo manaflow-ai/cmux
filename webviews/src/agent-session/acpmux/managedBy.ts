@@ -59,10 +59,14 @@ export function managedBy(sessionId: string | undefined, sessions: readonly Entr
   const name = parent?.displayTitle?.trim() || parent?.name?.trim();
   if (!name) return undefined;
   // The names its messages sign with (incomingMessage.ts reads the sender by its chat's name).
-  const signs = [parent?.name, parent?.shortName]
-    .map((value) => value?.trim())
-    .filter((value): value is string => !!value);
-  return { kind: "agent", name, sessionId: parentId, ...(signs.length ? { signs } : {}) };
+  const signs: string[] = [];
+  const pName = parent?.name?.trim();
+  if (pName) signs.push(pName);
+  const pShort = parent?.shortName?.trim();
+  if (pShort) signs.push(pShort);
+  const result: ManagedBy = { kind: "agent", name, sessionId: parentId };
+  if (signs.length) result.signs = signs;
+  return result;
 }
 
 /** How long the line stays after the manager's last message: ten minutes, about as long as a
@@ -82,7 +86,15 @@ function messageFromManager(message: IncomingMessage, manager: ManagedBy): boole
   if (message.sessionId) return message.sessionId === manager.sessionId;
   // A Chief's message names no session; it is never another agent chat's.
   if (message.chief) return false;
-  return message.relation === "parent" || [manager.name, ...(manager.signs ?? [])].includes(message.name.trim());
+  if (message.relation === "parent") return true;
+  const sender = message.name.trim();
+  if (sender === manager.name) return true;
+  if (manager.signs) {
+    for (let i = 0; i < manager.signs.length; i += 1) {
+      if (manager.signs[i] === sender) return true;
+    }
+  }
+  return false;
 }
 
 function sentByManager(row: PromptRow, manager: ManagedBy): boolean {
@@ -113,7 +125,14 @@ export function managerDrivingUntil(
   const row = rows[newest]!;
   if (!sentByManager(row, manager)) return undefined;
   // The dispatching brief alone is not driving: some prompt must come before it.
-  if (!rows.slice(0, newest).some(isPrompt)) return undefined;
+  let hasPriorPrompt = false;
+  for (let index = newest - 1; index >= 0; index--) {
+    if (isPrompt(rows[index]!)) {
+      hasPriorPrompt = true;
+      break;
+    }
+  }
+  if (!hasPriorPrompt) return undefined;
   return row.at + DRIVING_WINDOW_MS;
 }
 
@@ -121,12 +140,23 @@ const TAKEN_OVER_KEY = "cmux.acpmux.takenOver";
 /** At most this many chats are remembered as taken over; the oldest go first. */
 const TAKEN_OVER_MAX = 200;
 
-function takenOverList(storage: Pick<Storage, "getItem"> | undefined): string[] {
+type TakenOverEntry = { raw: string | null; list: readonly string[]; set: ReadonlySet<string> };
+const EMPTY_TAKEN_OVER: TakenOverEntry = { raw: null, list: [], set: new Set() };
+const takenOverCache = new WeakMap<object, TakenOverEntry>();
+
+function takenOverEntry(storage: Pick<Storage, "getItem"> | undefined): TakenOverEntry {
+  if (!storage) return EMPTY_TAKEN_OVER;
   try {
-    const value: unknown = JSON.parse(storage?.getItem(TAKEN_OVER_KEY) ?? "[]");
-    return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
+    const raw = storage.getItem(TAKEN_OVER_KEY);
+    const cached = takenOverCache.get(storage);
+    if (cached && cached.raw === raw) return cached;
+    const value: unknown = raw ? JSON.parse(raw) : [];
+    const list = Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
+    const entry: TakenOverEntry = { raw, list, set: new Set(list) };
+    takenOverCache.set(storage, entry);
+    return entry;
   } catch {
-    return [];
+    return EMPTY_TAKEN_OVER;
   }
 }
 
@@ -140,16 +170,25 @@ const localStore = (): Storage | undefined => {
 
 /** Whether the person took over the chat `sessionId` on this Mac. */
 export function isTakenOver(sessionId: string | undefined, storage = localStore()): boolean {
-  return Boolean(sessionId) && takenOverList(storage).includes(sessionId!);
+  return Boolean(sessionId) && takenOverEntry(storage).set.has(sessionId!);
 }
 
 /** Records that the person took over the chat `sessionId`. */
 export function takeOverManaged(sessionId: string, storage = localStore()): void {
   if (!storage) return;
-  const list = takenOverList(storage).filter((id) => id !== sessionId);
+  const current = takenOverEntry(storage).list;
+  if (current.length > 0 && current[current.length - 1] === sessionId) return;
+  const list: string[] = [];
+  for (let i = 0; i < current.length; i += 1) {
+    const id = current[i]!;
+    if (id !== sessionId) list.push(id);
+  }
   list.push(sessionId);
+  const kept = list.length > TAKEN_OVER_MAX ? list.slice(list.length - TAKEN_OVER_MAX) : list;
   try {
-    storage.setItem(TAKEN_OVER_KEY, JSON.stringify(list.slice(-TAKEN_OVER_MAX)));
+    const raw = JSON.stringify(kept);
+    if (storage.getItem(TAKEN_OVER_KEY) !== raw) storage.setItem(TAKEN_OVER_KEY, raw);
+    takenOverCache.set(storage, { raw, list: kept, set: new Set(kept) });
   } catch {
     // A full or blocked store only means the line shows again next time.
   }

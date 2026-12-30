@@ -1,6 +1,7 @@
 // The native tab-row popup's hooks and anchor (NativeRowPopups.tsx draws the menu), in a plain module so the
 // component file exports only components and keeps Fast Refresh.
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import {
   closeNativeRowPopup,
   nativeRowPopupSnapshot,
@@ -44,14 +45,41 @@ export function useNativeRowPopupClose(request: NativeRowPopupRequest | null | u
     if (!request) return;
     escaped.current = false;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") escaped.current = true;
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !event.isComposing &&
+        event.keyCode !== 229 &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey
+      )
+        escaped.current = true;
     };
     const onBlur = () => closeNativeRowPopup("outside");
-    window.addEventListener("keydown", onKey, true);
-    window.addEventListener("blur", onBlur);
-    return () => {
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      attached = true;
+      window.addEventListener("keydown", onKey, true);
+      window.addEventListener("blur", onBlur);
+    };
+    const detach = () => {
+      escaped.current = false;
+      if (!attached) return;
+      attached = false;
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("blur", onBlur);
+    };
+    if (!isPageHidden(document)) attach();
+    const unsubscribe = onPageVisibilityChange((hidden) => {
+      if (hidden) detach();
+      else attach();
+    }, document);
+    return () => {
+      unsubscribe();
+      detach();
     };
   }, [request]);
   return (picked = false) => closeNativeRowPopup(escaped.current ? "escape" : picked ? "pick" : "outside");

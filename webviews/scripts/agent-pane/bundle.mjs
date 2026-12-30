@@ -20,7 +20,7 @@ import { artifactRuntimePlugin } from "./artifactRuntimePlugin.mjs";
 // esbuild bundles and minifies as before. Components the compiler skips or bails out on are
 // listed on stderr, and as JSON with --report, so a bailout is visible in review.
 import { build } from "esbuild";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { reactCompilerMode } from "../../reactCompiler.mjs";
@@ -138,11 +138,22 @@ const result = await build({
         // Shiki's grammars and themes stored deflated, inflated on import (CMUX-570, app size).
         packedShikiPlugin,
       ],
-  metafile: Boolean(cssInputsFile || metafileOut || preloadFile || frameSitesFile || classic),
+  metafile: Boolean(cssInputsFile || metafileOut || preloadFile || frameSitesFile || classic || split),
   // External maps add no comment to the scripts: they are the same code, and only the chunks'
   // content hashes (their names) change, as esbuild hashes a chunk with its map.
   ...(frameSitesFile && !cssInputsOnly ? { sourcemap: "external" } : {}),
 });
+// The split JS pass also writes a stylesheet per CSS-importing chunk (`chunks/<Name>-<hash>.css`,
+// plus `.css.map` when external maps are on). Nothing loads those: the page's entire CSS, lazy
+// chunks' rules included, comes from `pane.css` built from `--css-inputs` (matching pages/bundle.mjs).
+// Drop them before `classicScript`/`writeFrameSites`/`--metafile` so the app never ships unreferenced CSS.
+if (!cssInputsOnly && result.metafile) {
+  const strayCss = Object.keys(result.metafile.outputs).filter(
+    (file) => file.endsWith(".css") || file.endsWith(".css.map"),
+  );
+  await Promise.all(strayCss.map((file) => rm(file, { force: true })));
+  for (const file of strayCss) delete result.metafile.outputs[file];
+}
 if (!cssInputsOnly) await refuseRawImportMetaEnv();
 if (classic && !cssInputsOnly) {
   const entryOut = Object.keys(result.metafile.outputs).find(

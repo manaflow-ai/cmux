@@ -43,7 +43,7 @@ impl HubCarrier {
                 mux.close().await;
                 None
             }
-            Ok((mux, said, _)) => match tokio::time::timeout(self.timings.handshake, said).await {
+            Ok((mux, said, _)) => match crate::timeout(self.timings.handshake, said).await {
                 Ok(Ok(Ok(()))) => Some(mux),
                 _ => {
                     mux.close().await;

@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Foundation
 import WebKit
 
@@ -16,8 +17,7 @@ final class WebKitDesignModeHandler: NSObject, WKScriptMessageHandler {
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame, JSONSerialization.isValidJSONObject(message.body),
-              let data = try? JSONSerialization.data(withJSONObject: message.body) else { return }
+        guard message.frameInfo.isMainFrame, let data = JSONCoders.jsonData(foundation: message.body, fragmentsAllowed: false) else { return }
         tab?.emit(.designMode(data))
     }
 }

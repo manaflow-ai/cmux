@@ -38,13 +38,17 @@ impl OwnerRecord {
             pgid: who.pgid,
             boot_id: who.boot_id,
             epoch: previous.map_or(1, |p| p.epoch.saturating_add(1)),
-            argv: redact(&argv),
+            argv: argv.into_iter().next().into_iter().collect(),
         }
     }
 
     /// This process, one epoch past `previous`; `None` where its identity cannot be read.
     pub fn for_current(previous: Option<&OwnerRecord>) -> Option<Self> {
-        Some(Self::new(identity::current()?, previous, std::env::args().collect()))
+        Some(Self::new(
+            identity::current()?,
+            previous,
+            std::env::args().next().into_iter().collect(),
+        ))
     }
 
     pub fn identity(&self) -> Identity {
@@ -58,12 +62,12 @@ impl OwnerRecord {
 
     /// Whether the process this record names still runs.
     pub fn liveness(&self) -> Liveness {
-        identity::check(&self.identity())
+        identity::check_parts(self.pid, self.start_time, &self.boot_id)
     }
 
     /// Whether this record names the calling process.
     pub fn is_current(&self) -> bool {
-        identity::current().is_some_and(|me| me == self.identity())
+        identity::is_current_parts(self.pid, self.start_time, self.pgid, &self.boot_id)
     }
 }
 
@@ -87,6 +91,13 @@ pub enum Loaded {
 
 impl Loaded {
     pub fn record(&self) -> Option<&OwnerRecord> {
+        match self {
+            Self::Record(r) => Some(r),
+            Self::Missing | Self::Unreadable(_) => None,
+        }
+    }
+
+    pub(crate) fn into_record(self) -> Option<OwnerRecord> {
         match self {
             Self::Record(r) => Some(r),
             Self::Missing | Self::Unreadable(_) => None,

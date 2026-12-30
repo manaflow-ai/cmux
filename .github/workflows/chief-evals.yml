@@ -74,10 +74,9 @@ jobs:
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build --locked --example chief_eval
           eval_tests=()
-          for file in tests/eval_*.rs; do
-            name="${file#tests/}"
-            eval_tests+=(--test "${name%.rs}")
-          done
+          while IFS= read -r name; do
+            eval_tests+=(--test "$name")
+          done < <(sed -nE 's/^name = "(eval_[^"]+)"$/\1/p' Cargo.toml)
           cargo test --locked --no-run "${eval_tests[@]}"
       - name: Runner unit tests (scoring and baseline diff)
         working-directory: Native/OptChat/optchat-chief

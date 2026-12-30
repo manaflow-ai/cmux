@@ -16,7 +16,7 @@ static JAPANESE: TerminalRespawnText = TerminalRespawnText {
 };
 
 fn text_for(catalog: &'static super::Catalog) -> &'static TerminalRespawnText {
-    if std::ptr::eq(catalog, &super::JAPANESE) { &JAPANESE } else { &ENGLISH }
+    if catalog.is_japanese() { &JAPANESE } else { &ENGLISH }
 }
 
 /// Give the daemon's terminal respawns the text of [`super::catalog`].

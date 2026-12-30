@@ -4,6 +4,7 @@ import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextNotifications
+import CmuxNextSidebar
 import Observation
 
 /// The notifications panel (`showNotifications`, ⌘I): the daemon's
@@ -28,6 +29,7 @@ final class NotificationsPanelController {
         card.list.open = { [weak self] row in self?.perform("notificationOpen", row) }
         card.list.dismiss = { [weak self] row in self?.perform("notificationDismiss", row) }
         card.list.rowMenu = { [weak self] row in self?.menu(for: row) ?? NSMenu() }
+        card.list.hover = { [weak self] row in self?.prewarm.setHovered(row); self?.syncPrewarm() }
         cardView = card
         return card
     }
@@ -36,6 +38,7 @@ final class NotificationsPanelController {
     /// Whether the open panel has its first ledger reply.
     private var loaded = false
     private var selection = NotificationsPanelSelection()
+    private let prewarm = NotificationsPanelPrewarmTracker<SidebarBridge>()
     private var watch: Task<Void, Never>?
     /// Bumped per reload, so a slow reply never replaces a newer one.
     private var generation = 0
@@ -44,9 +47,7 @@ final class NotificationsPanelController {
 
     var isShown: Bool { (panel?.isVisible ?? false) && !motion.isClosing }
 
-    func toggle() {
-        if isShown { close() } else { show() }
-    }
+    func toggle() { if isShown { close() } else { show() } }
 
     /// The row an invocation names; nil when it names none. A row the
     /// panel no longer lists is refused rather than read as "latest unread".
@@ -87,6 +88,7 @@ final class NotificationsPanelController {
         watch?.cancel()
         watch = nil
         rows = []
+        prewarm.reset { $0.noteHoverWorkspace(nil); $0.noteHoverTab(nil) }
         guard let panel, isShown else { return }
         panel.onResignKey = nil
         if restoringKey, panel.isKeyWindow, let parent = panel.parent, parent.isVisible { parent.makeKey() }
@@ -174,12 +176,18 @@ final class NotificationsPanelController {
     private func render() {
         let height = card.show(rows, loaded: loaded, now: Date())
         card.select(selection.id)
+        syncPrewarm()
         guard let panel, panel.isVisible else { return }
         let top = panel.frame.maxY
         let frame = NSRect(x: panel.frame.minX, y: top - height, width: NotificationsPanelView.width, height: height)
         guard frame != panel.frame else { return }
         panel.setFrame(frame, display: true)
         motion.resized(panel)
+    }
+
+    private func syncPrewarm() {
+        let located = prewarm.targetRow(selected: selection.index(in: rows).map { rows[$0] })?.surface.flatMap { context.services.notifications.locate(surface: $0, in: context.daemon.store) }
+        prewarm.sync(receiver: context.services.windows.active?.sidebar, workspace: located?.workspace.id, tab: located?.tab.id) { $0.noteHoverWorkspace($1.map(WorkspaceID.init)); $0.noteHoverTab($2) }
     }
 
     // MARK: Actions
@@ -195,9 +203,9 @@ final class NotificationsPanelController {
         // them (Settings > Menus); a read row has nothing to mark.
         let ids = ContextMenuCatalog.shared.referencedIDs(context.registry.contextMenuEntries(for: .notification)).filter { row.unread || $0 != "notificationToggleRead" }
         for id in ids {
-            let handler = MenuHandler { [weak self] in self?.perform(id, row) }
+            let handler = NotificationsMenuHandler { [weak self] in self?.perform(id, row) }
             let item = NSMenuItem(title: context.registry.descriptor(for: id)?.title ?? id.rawValue,
-                                  action: #selector(MenuHandler.fire), keyEquivalent: "")
+                                  action: #selector(NotificationsMenuHandler.fire), keyEquivalent: "")
             // The item's target is weak; its represented object keeps the handler.
             item.target = handler
             item.representedObject = handler
@@ -222,6 +230,7 @@ final class NotificationsPanelController {
         case 125, 126:
             selection.move(by: event.keyCode == 125 ? 1 : -1, in: rows)
             card.select(selection.id)
+            prewarm.preferSelection(); syncPrewarm()
         case 36, 76:
             guard let selected else { return false }
             perform("notificationOpen", selected)
@@ -235,14 +244,3 @@ final class NotificationsPanelController {
     }
 }
 
-/// Runs a closure when its menu item is chosen.
-private final class MenuHandler: NSObject {
-    private let run: () -> Void
-
-    init(_ run: @escaping () -> Void) {
-        self.run = run
-        super.init()
-    }
-
-    @objc func fire() { run() }
-}

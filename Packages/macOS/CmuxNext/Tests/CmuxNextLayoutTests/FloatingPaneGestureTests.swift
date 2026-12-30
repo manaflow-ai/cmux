@@ -213,4 +213,42 @@ import Testing
         #expect(fixture.frameIntents.isEmpty, "the focus on the front pane sent a frame: \(fixture.frameIntents)")
         #expect(!fixture.intents.contains(.raiseFloatingPane("g")), "the front pane needs no raise: \(fixture.intents)")
     }
+
+    /// Escape or app deactivation mid-drag cancels the floating pane drag: cursor rects are re-enabled,
+    /// the card snaps back, the pane content hears the end of the resize gesture, and a late mouseUp sends no frame.
+    @Test func escapeAndResignCancelFloatingPaneDragAndRestoreCursorRects() throws {
+        let initial = CGRect(x: 0.3, y: 0.2, width: 0.3, height: 0.4)
+        let fixture = Screen(floating: [LayoutFloatingPane(pane: "f", frame: initial)])
+        defer { fixture.window.closeAfterTest() }
+        let screen = fixture.screen
+        let card = try #require(screen.floatState.cards["f"])
+        let press = try fixture.rightEdge(of: "f"), dragged = CGPoint(x: press.x + 80, y: press.y)
+
+        card.mouseDown(with: try fixture.pointer(.leftMouseDown, at: press))
+        #expect(card.dragZone == .right)
+        #expect(!fixture.window.areCursorRectsEnabled, "drag disables window cursor rects")
+        card.mouseDragged(with: try fixture.pointer(.leftMouseDragged, at: dragged))
+        fixture.step()
+        #expect(fixture.follower.heard == [true])
+
+        // Escape cancels the drag, re-enables cursor rects, and ignores a subsequent stale mouseUp.
+        card.cancelOperation(nil)
+        fixture.settle()
+        #expect(card.dragZone == nil)
+        #expect(fixture.window.areCursorRectsEnabled, "Escape cancel must re-enable cursor rects")
+        #expect(fixture.follower.heard == [true, false], "Escape cancel must end the resize gesture for pane contents")
+        card.mouseUp(with: try fixture.pointer(.leftMouseUp, at: dragged))
+        fixture.settle()
+        #expect(fixture.frameIntents.isEmpty, "cancelled drag must send no setFloatingFrame intent")
+        #expect(fixture.model.screens.first?.floating.first?.frame == initial)
+
+        // Control-click on the card must not start a drag or disable cursor rects.
+        let ctrlClick = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: press, modifierFlags: [.control], timestamp: 0,
+            windowNumber: fixture.window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+        ))
+        card.mouseDown(with: ctrlClick)
+        #expect(card.dragZone == nil)
+        #expect(fixture.window.areCursorRectsEnabled)
+    }
 }

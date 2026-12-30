@@ -172,7 +172,14 @@ function TakeOver({ facts, onFork }: { facts: SubagentChipFacts; onFork?: Props[
               </MenuGroup>
             )}
             <MenuSeparator />
-            <MenuItem onSelect={() => onFork({ ...(model ? { model } : {}), ...(mode ? { mode } : {}) })}>
+            <MenuItem
+              onSelect={() => {
+                const fork: { model?: string; mode?: string } = {};
+                if (model) fork.model = model;
+                if (mode) fork.mode = mode;
+                onFork(fork);
+              }}
+            >
               <span className="acpmux-menu-label">{t("subagents.fork.start")}</span>
             </MenuItem>
           </MenuPopup>

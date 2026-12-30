@@ -48,8 +48,7 @@ impl Peer {
         let me = self.clone();
         tokio::spawn(async move {
             let reply =
-                tokio::time::timeout(HEALTH_BUDGET, me.request("_acpmux/host_health", json!({})))
-                    .await;
+                crate::timeout(HEALTH_BUDGET, me.request("_acpmux/host_health", json!({}))).await;
             let kept = match reply {
                 Ok(Ok(v)) if v.is_object() => {
                     // A plain ssh machine that is also a paired install gets the cmux link as

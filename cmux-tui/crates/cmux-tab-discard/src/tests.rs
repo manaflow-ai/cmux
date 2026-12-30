@@ -419,3 +419,41 @@ fn the_verdict_op_reads_one_answer_and_records_nothing() {
         json!({"doubted": true})
     );
 }
+
+#[test]
+fn exclusions_and_mode_visitor_cover_unicode_suffixes_and_numeric_edge_cases()
+-> Result<(), serde_json::Error> {
+    let setting = Setting {
+        exclusions: vec!["Bücher.Example.DE".into(), "example.com".into(), "*.sub.test".into()],
+        ..Setting::default()
+    };
+    assert!(setting.excludes(Some("bücher.example.de")));
+    assert!(setting.excludes(Some("shop.BÜCHER.example.de")));
+    assert!(!setting.excludes(Some("notexample.com")));
+    assert!(setting.excludes(Some("a.SUB.test")));
+    assert!(!setting.excludes(Some("sub.test")));
+    assert!(!setting.excludes(Some("")));
+
+    assert_eq!(serde_json::from_str::<Mode>(r#""off""#)?, Mode::Off);
+    assert_eq!(serde_json::from_str::<Mode>(r#""moderate""#)?, Mode::Moderate);
+    assert_eq!(serde_json::from_str::<Mode>(r#""aggressive""#)?, Mode::Aggressive);
+    assert_eq!(serde_json::from_str::<Mode>("15")?, Mode::Minutes(15.0));
+    assert_eq!(serde_json::from_str::<Mode>("2.5")?, Mode::Minutes(2.5));
+    assert!(serde_json::from_str::<Mode>("0").is_err());
+    assert!(serde_json::from_str::<Mode>("-5").is_err());
+    assert!(serde_json::from_str::<Mode>("true").is_err());
+    Ok(())
+}
+
+#[test]
+fn plan_duplicate_key_skips_next_check_and_nan_does_not_clobber_next_check() {
+    // Duplicate key where one copy is due and the other is not: due copy suppresses next_check.
+    let result = plan(&moderate(), Pressure::Normal, &[page("dup", 45.0), page("dup", 29.0)]);
+    assert_eq!(result.due, ["dup"]);
+    assert_eq!(result.next_check, None);
+
+    // NaN hidden_for clamps to 0.001 via `f64::max`, matching original wait clamping.
+    let nan_page = Candidate { hidden_for: f64::NAN, ..page("nan", 0.0) };
+    let with_nan = plan(&moderate(), Pressure::Normal, &[page("young", 29.0), nan_page]);
+    assert_eq!(with_nan.next_check, Some(0.001));
+}

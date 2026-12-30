@@ -250,7 +250,7 @@ async fn hold_standby(
     if send_control(&mut socket, &standby).await.is_err() {
         return StandbyEnd::Failed;
     }
-    match tokio::time::timeout(config.control_timeout, read_control(&mut socket)).await {
+    match crate::timeout(config.control_timeout, read_control(&mut socket)).await {
         Ok(Ok(RelayControl::Registered { .. })) => {}
         Ok(Ok(RelayControl::Error { code, retryable, .. }))
             if !retryable && !relay_authentication_error(&code) =>
@@ -265,7 +265,7 @@ async fn hold_standby(
         let now = Instant::now();
         let wake = [Some(now + STANDBY_PING), pong_by, lapse].into_iter().flatten().min();
         let wake = wake.unwrap_or(now + STANDBY_PING);
-        match tokio::time::timeout_at(wake, read_control(&mut socket)).await {
+        match crate::timeout_at(wake, read_control(&mut socket)).await {
             Ok(Ok(RelayControl::Ready { circuit, .. })) => {
                 let link = RelayCircuitLink::new_with_framing(
                     sanitized_route(&config.endpoint),

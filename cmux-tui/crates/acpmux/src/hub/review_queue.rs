@@ -30,6 +30,7 @@
 
 use super::*;
 use cmux_json::JsonSet as _;
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::{HashMap, HashSet};
 
 /// A pull request older than this leaves the queue (and the index).
@@ -368,7 +369,7 @@ pub(crate) fn score(impact: u32, age_ms: u64) -> f64 {
 /// Sorts `items` by score, highest first, older first on a tie, and keeps `limit`.
 pub(crate) fn sort_items(items: &mut Vec<Value>, limit: usize) {
     let num = |v: &Value, k: &str| v.get(k).and_then(Value::as_f64).unwrap_or(0.0);
-    items.sort_by(|a, b| {
+    items.sort_by_erased(|a, b| {
         num(b, "score").total_cmp(&num(a, "score")).then(num(a, "at").total_cmp(&num(b, "at")))
     });
     items.truncate(limit);

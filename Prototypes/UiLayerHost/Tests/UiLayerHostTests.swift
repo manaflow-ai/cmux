@@ -140,6 +140,51 @@ import UiShellShootKit
         #expect(UiShellScene(name: "t", module: "M") {}.variants.isEmpty)
     }
 
+    @Test func keepingSceneReplacesPreviousObjectsOnReopen() {
+        weak var first: NSObject?
+        var opens = 0
+        let scene = UiShellScene(name: "k", module: "M", keeping: {
+            opens += 1
+            let object = NSObject()
+            if opens == 1 { first = object }
+            return [object]
+        })
+        autoreleasepool { scene.open() }
+        #expect(first != nil)
+        autoreleasepool { scene.open() }
+        #expect(first == nil, "reopening a keeping scene must release the prior shot's objects")
+    }
+
+    @Test func freshRunAndListTearDownWindows() throws {
+        guard !NSScreen.screens.isEmpty else { return }
+        _ = NSApplication.shared
+        func makeWindow() -> NSWindow {
+            let window = NSWindow(contentRect: NSRect(x: -40_000, y: -40_000, width: 80, height: 60),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 80, height: 60))
+            return window
+        }
+        let listed = makeWindow()
+        _ = UiShellShooter.list(host: "test", scenes: [UiShellScene(name: "a", module: "M") { listed.orderFrontRegardless() }])
+        #expect(listed.contentView == nil, "list must detach probed window content")
+
+        let output = FileManager.default.temporaryDirectory.appending(path: "ui-shell-teardown-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: output) }
+        let options = UiShellShootOptions(output: output, scenes: ["a"], themes: UiShellShoot.repoThemes)
+
+        let fresh = makeWindow()
+        _ = try UiShellShooter.run(options) { [UiShellScene(name: "a", module: "M") { fresh.orderFrontRegardless() }] }
+        #expect(fresh.contentView == nil, "fresh-scene run must detach window content after snapshotting")
+
+        let reused = makeWindow()
+        _ = try UiShellShooter.run(options, scenes: [UiShellScene(name: "a", module: "M") { reused.orderFrontRegardless() }])
+        #expect(reused.contentView != nil, "reused-scene run must preserve window content across looks")
+        reused.orderOut(nil)
+        reused.contentView = nil
+        reused.close()
+    }
+
     @Test func listsEverySceneWithVariants() {
         guard !NSScreen.screens.isEmpty else { return }
         _ = NSApplication.shared

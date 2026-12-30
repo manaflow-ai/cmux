@@ -183,7 +183,7 @@ pub(super) async fn end_terminal_agent(
         // Blocked on the kernel's exit event, no timer of its own.
         crate::owner_exit::wait_process_exit(pid, ours)
     });
-    match tokio::time::timeout(EXIT_WAIT, exited).await {
+    match crate::timeout(EXIT_WAIT, exited).await {
         Ok(Ok(Ok(()))) => Ok(()),
         Ok(Ok(Err(error))) => Err(RpcError::internal(format!(
             "could not end the terminal's agent (pid {pid}): {error}"

@@ -1,3 +1,4 @@
+package import CmuxNextCompat
 package import AppKit
 package import WebKit
 

@@ -120,7 +120,7 @@ button.cv-subagent:focus-visible {
   outline: 2px solid var(--agent-accent);
   outline-offset: -2px;
 }
-button.cv-subagent > :last-child {
+button.cv-subagent > :where(span, svg):last-child {
   flex: none;
   color: var(--cv-text-muted);
 }
@@ -401,7 +401,7 @@ button.cv-subagent > :last-child {
   align-content: flex-start;
   height: var(--acpmux-tray-head-height, var(--ui-row-height, 28px));
 }
-.acpmux-running-tray__kinds > * {
+.acpmux-running-tray__kinds > :where(button, span, div) {
   height: var(--acpmux-tray-head-height, var(--ui-row-height, 28px));
 }
 .acpmux-running-tray__kind-unit {
@@ -1309,7 +1309,7 @@ button.cv-subagent > :last-child {
   opacity: 0.55;
 }
 /* What the line cuts last fades out under the controls instead of ending in an ellipsis. */
-.cv-subagent-done-row > .cv-subagent-done > .ui-reveal-text > :last-child {
+.cv-subagent-done-row > .cv-subagent-done > .ui-reveal-text > :where(span):last-child {
   text-overflow: clip;
 }
 .cv-subagent-retry,
@@ -1433,10 +1433,10 @@ button.cv-subagent > :last-child {
   --cv-line-height: var(--text-detail--line-height);
   color: var(--cv-text-muted);
 }
-.cv-subagent-done__markdown > .cv-md > :first-child {
+.cv-subagent-done__markdown > .cv-md > :where(p, div, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, table, hr, section, figure, details, dl):first-child {
   margin-top: 0;
 }
-.cv-subagent-done__markdown > .cv-md > :last-child {
+.cv-subagent-done__markdown > .cv-md > :where(p, div, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, table, hr, section, figure, details, dl):last-child {
   margin-bottom: 0;
 }
 /* The preview arm: its first two lines, the last fading out only when the cut hides more. */
@@ -1514,7 +1514,7 @@ button.cv-subagent > :last-child {
 }
 /* Inside the leaving copy nothing else animates: a line rising in or a tick holds where it was drawn
    (trayMotion.tsx copies those values), and spinners stop. */
-.acpmux-running-tray--ghost * {
+.acpmux-running-tray--ghost :where(div, span, button, svg, p, ul, li, a) {
   animation: none !important;
 }
 @keyframes acpmux-tray-settle-in {
@@ -2382,7 +2382,7 @@ button.cv-subagent > :last-child {
    row behind it (Leo, 2026-11-22: "the dragging isn't properly relative accurate to the cursor"),
    the resize cursor holds wherever the pointer goes, and no text selects under it. */
 .acpmux-running-tray[data-dragging],
-.acpmux-running-tray[data-dragging] * {
+.acpmux-running-tray[data-dragging] :where(div, span, button, svg, p, ul, li, a) {
   transition: none !important;
   cursor: ns-resize !important;
   user-select: none;
@@ -2771,15 +2771,15 @@ button.cv-subagent > :last-child {
 }
 /* The kinds' header: its first kind's mark in +'s box, the count one lead gap after it. With the
    subagents' faces first (HatFaces.tsx), the first face centres in +'s box. */
-.acpmux-running-tray__kinds > :first-child:not(.acpmux-running-tray__kind, .acpmux-running-tray__kind-unit:has(> .acpmux-running-tray__kind:first-child), .acpmux-running-tray__summary-line:has(> .acpmux-running-tray__kind-unit:first-child > .acpmux-running-tray__kind:first-child)) {
+.acpmux-running-tray__kinds > :where(button, span, div):first-child:not(.acpmux-running-tray__kind, .acpmux-running-tray__kind-unit:has(> .acpmux-running-tray__kind:first-child), .acpmux-running-tray__summary-line:has(> .acpmux-running-tray__kind-unit:first-child > .acpmux-running-tray__kind:first-child)) {
   margin-inline-start: calc((var(--acpmux-tray-lead-box) - var(--acpmux-tray-face)) / 2);
 }
 /* A kind stands alone or in its unit (with its separator, the `tally` arm's wrapping), or, in the
    `summary` and `groups` headers (HeadSummary.tsx), first on the summary line when no plan leads it
    (cmux#56151: its words started 7px short of the prompt's). */
-.acpmux-running-tray__kinds > .acpmux-running-tray__kind:first-child > :first-child,
-.acpmux-running-tray__kinds > .acpmux-running-tray__kind-unit:first-child > .acpmux-running-tray__kind:first-child > :first-child,
-.acpmux-running-tray__kinds > .acpmux-running-tray__summary-line:first-child > .acpmux-running-tray__kind-unit:first-child > .acpmux-running-tray__kind:first-child > :first-child {
+.acpmux-running-tray__kinds > .acpmux-running-tray__kind:first-child > :where(span, svg, div):first-child,
+.acpmux-running-tray__kinds > .acpmux-running-tray__kind-unit:first-child > .acpmux-running-tray__kind:first-child > :where(span, svg, div):first-child,
+.acpmux-running-tray__kinds > .acpmux-running-tray__summary-line:first-child > .acpmux-running-tray__kind-unit:first-child > .acpmux-running-tray__kind:first-child > :where(span, svg, div):first-child {
   margin-inline: var(--acpmux-tray-lead-room) calc(var(--acpmux-tray-lead-room) + var(--acpmux-tray-lead-gap) - var(--ds-space-1, 4px));
 }
 /* A harness mark centres in +'s box by its own room (--acpmux-tray-mark-room), not the scaled glyph's

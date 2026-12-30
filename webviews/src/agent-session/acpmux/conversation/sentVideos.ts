@@ -236,7 +236,7 @@ export function sentVideosOf(
         ? undefined
         : part.width && part.height
           ? { width: part.width, height: part.height }
-          : readSizes.get(path);
+          : readVideoSize(path);
     out.push({ ...(note ?? { name: part.name }), ...size, path });
   }
   return out;
@@ -368,6 +368,15 @@ export function withoutRepeatedVideos<T extends PromptContentPart>(
 /// frame. The most recent READ_SIZES_KEPT are kept.
 const readSizes = new Map<string, { width: number; height: number }>();
 const READ_SIZES_KEPT = 256;
+
+function readVideoSize(path: string): { width: number; height: number } | undefined {
+  const size = readSizes.get(path);
+  if (size) {
+    readSizes.delete(path);
+    readSizes.set(path, size);
+  }
+  return size;
+}
 
 /// Keeps the size the host read of the video at `path`.
 export function noteVideoSize(path: string, size: { width: number; height: number }): void {

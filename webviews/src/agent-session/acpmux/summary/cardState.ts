@@ -5,6 +5,7 @@
 // A chat with summary content shows the inline card when there is room; an empty chat stays quiet
 // until the user explicitly opens the summary button. Any hide choice is stored for this pane.
 import { createSharedResizeObserver, type SharedResizeObserverHandle } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useCallback, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { chatColumnOf, uiScale, useChatSizing, type ChatColumn } from "../chatWidth";
 import { useChatDisplay } from "../chatDisplay";
@@ -24,8 +25,20 @@ export const inlineChatFloor = (column: ChatColumn = chatColumnOf(), scale: numb
     : CHAT_MIN_WIDTH / scale;
 
 const PANEL_KEY = "cmux.acpmux.summaryPanel";
+const CHILD_LIST_OPTS: MutationObserverInit = { childList: true };
+const SERVER_HIDDEN = () => false;
 let panelHidden: boolean | undefined;
 const panelListeners = new Set<() => void>();
+let panelListenersSnapshot: (() => void)[] | null = null;
+
+function notifyPanelListeners(): void {
+  if (panelListeners.size === 0) return;
+  if (panelListenersSnapshot === null) {
+    panelListenersSnapshot = Array.from(panelListeners);
+  }
+  const snapshot = panelListenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 function readPanelHidden() {
   if (panelHidden !== undefined) return panelHidden;
@@ -40,36 +53,49 @@ function readPanelHidden() {
 function setPanelHidden(hidden: boolean) {
   panelHidden = hidden;
   try {
-    if (hidden) globalThis.localStorage?.setItem(PANEL_KEY, "hidden");
-    else globalThis.localStorage?.removeItem(PANEL_KEY);
+    const store = globalThis.localStorage;
+    if (store) {
+      if (hidden) {
+        if (store.getItem(PANEL_KEY) !== "hidden") store.setItem(PANEL_KEY, "hidden");
+      } else if (store.getItem(PANEL_KEY) !== null) store.removeItem(PANEL_KEY);
+    }
   } catch {
     // Storage may be absent (tests, private windows): keep the in-page choice.
   }
-  for (const listener of panelListeners) listener();
+  notifyPanelListeners();
 }
 
 /// Forgets every chat's choice: the gallery mounts each variant on a clean slate, as all its chats
 /// share one session id.
 export function resetSummaryCards() {
   try {
-    globalThis.localStorage?.removeItem(PANEL_KEY);
+    const store = globalThis.localStorage;
+    if (store && store.getItem(PANEL_KEY) !== null) store.removeItem(PANEL_KEY);
   } catch {
     // Nothing stored.
   }
   setPanelHidden(false);
 }
 
+// One shared storage listener across all mounted summary cards.
+const onPanelStorage = (event: StorageEvent) => {
+  if (event.key !== PANEL_KEY && event.key !== null) return;
+  panelHidden = undefined;
+  notifyPanelListeners();
+};
+
 const subscribePanel = (listener: () => void) => {
+  if (panelListeners.size === 0) {
+    globalThis.addEventListener?.("storage", onPanelStorage);
+  }
   panelListeners.add(listener);
-  const storage = (event: StorageEvent) => {
-    if (event.key !== PANEL_KEY && event.key !== null) return;
-    panelHidden = undefined;
-    listener();
-  };
-  globalThis.addEventListener?.("storage", storage);
+  panelListenersSnapshot = null;
   return () => {
     panelListeners.delete(listener);
-    globalThis.removeEventListener?.("storage", storage);
+    panelListenersSnapshot = null;
+    if (panelListeners.size === 0) {
+      globalThis.removeEventListener?.("storage", onPanelStorage);
+    }
   };
 };
 
@@ -96,8 +122,14 @@ export function useSummaryColumn(shell: HTMLElement | null, blocked: boolean): b
       return rail;
     };
     const observer = createSharedResizeObserver(() => schedule());
+    const doc = shell.ownerDocument;
+    let pending = false;
     const measure = () => {
       frame = 0;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       const rail = syncRail(observer);
       const reserved = rail?.offsetWidth ?? 0;
       const available = shell.clientWidth - reserved;
@@ -106,18 +138,35 @@ export function useSummaryColumn(shell: HTMLElement | null, blocked: boolean): b
       setRoom(available >= floor);
     };
     const schedule = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       if (typeof requestAnimationFrame !== "function") {
         measure();
         return;
       }
       if (!frame) frame = requestAnimationFrame(measure);
     };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+          pending = true;
+        }
+      } else if (pending) {
+        pending = false;
+        schedule();
+      }
+    }, doc);
     observer.observe(shell);
     measure();
     schedule();
     const children = new MutationObserver(schedule);
-    children.observe(shell, { childList: true });
+    children.observe(shell, CHILD_LIST_OPTS);
     return () => {
+      stopVisibility();
       if (frame) cancelAnimationFrame(frame);
       observer.disconnect();
       children.disconnect();
@@ -128,7 +177,7 @@ export function useSummaryColumn(shell: HTMLElement | null, blocked: boolean): b
 
 /** Summary state for a pane with room for an inline column or a narrow popover. */
 export function useSummaryCard(column: boolean, hasContent: boolean) {
-  const hidden = useSyncExternalStore(subscribePanel, readPanelHidden, () => false);
+  const hidden = useSyncExternalStore(subscribePanel, readPanelHidden, SERVER_HIDDEN);
   const [popover, setPopover] = useState(false);
   const [explicit, setExplicit] = useState(false);
   const [collapsed, setCollapsed] = useState(false);

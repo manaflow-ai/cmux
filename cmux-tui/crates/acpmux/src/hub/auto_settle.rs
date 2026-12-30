@@ -266,7 +266,7 @@ async fn read_pr(url: &str) -> Option<PrState> {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
-    let out = tokio::time::timeout(GH_TIMEOUT, gh.output()).await.ok()?.ok()?;
+    let out = crate::timeout(GH_TIMEOUT, gh.output()).await.ok()?.ok()?;
     if !out.status.success() {
         return None;
     }

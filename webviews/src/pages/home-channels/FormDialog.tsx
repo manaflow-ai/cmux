@@ -33,7 +33,16 @@ export function FormDialog({ title, lead, onClose, onSubmit, actions, busy, wide
     if (!busy) onSubmit?.();
   };
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !busy) {
+    if (
+      event.key === "Enter" &&
+      (event.metaKey || event.ctrlKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      !event.defaultPrevented &&
+      !event.nativeEvent.isComposing &&
+      event.keyCode !== 229 &&
+      !busy
+    ) {
       event.preventDefault();
       onSubmit?.();
     }

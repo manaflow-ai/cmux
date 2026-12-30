@@ -25,7 +25,7 @@ fn last_turn_error(t: &Transcript) -> Option<usize> {
         .items
         .iter()
         .rposition(|i| matches!(i, Item::User { queued: false, .. }))
-        .map_or(0, |u| u + 1);
+        .map_or(0, |u| u.saturating_add(1));
     (from..t.items.len()).rev().find(|&i| matches!(t.items.get(i), Some(Item::Error { .. })))
 }
 
@@ -46,26 +46,43 @@ pub(crate) fn sync(t: &mut Transcript, wait: Option<Value>) {
 }
 
 /// "40s", "3m 15s", "about 2 h": the GUI's `aboutTime`, rounded as the wait grows.
+fn f64_to_u64_clamped(v: f64) -> u64 {
+    if !v.is_finite() || v <= 0.0 {
+        return 0;
+    }
+    let bits = v.to_bits();
+    let exp = ((bits >> 52) & 0x7ff).saturating_sub(1023);
+    if exp >= 64 {
+        return u64::MAX;
+    }
+    let mant = (bits & 0x000f_ffff_ffff_ffff) | 0x0010_0000_0000_0000;
+    if exp >= 52 {
+        mant.wrapping_shl(u32::try_from(exp.saturating_sub(52)).unwrap_or(0))
+    } else {
+        mant >> (52u64.saturating_sub(exp))
+    }
+}
+
 pub(crate) fn about_time(seconds: f64) -> String {
     if seconds < 10.0 {
-        return format!("{}s", seconds.ceil().max(1.0) as u64);
+        return format!("{}s", f64_to_u64_clamped(seconds.ceil().max(1.0)));
     }
     if seconds < 60.0 {
-        return format!("{}s", ((seconds / 5.0).ceil() * 5.0) as u64);
+        return format!("{}s", f64_to_u64_clamped((seconds / 5.0).ceil() * 5.0));
     }
     if seconds < 600.0 {
-        let m = (seconds / 60.0).floor() as u64;
-        let s = (((seconds % 60.0) / 15.0).round() * 15.0) as u64;
+        let m = f64_to_u64_clamped((seconds / 60.0).floor());
+        let s = f64_to_u64_clamped(((seconds % 60.0) / 15.0).round() * 15.0);
         return match s {
             0 => format!("{m}m"),
-            60 => format!("{}m", m + 1),
+            60 => format!("{}m", m.saturating_add(1)),
             s => format!("{m}m {s}s"),
         };
     }
     if seconds < 5400.0 {
-        return format!("{}m", (seconds / 60.0).round() as u64);
+        return format!("{}m", f64_to_u64_clamped((seconds / 60.0).round()));
     }
-    format!("{}h", (seconds / 3600.0).round() as u64)
+    format!("{}h", f64_to_u64_clamped((seconds / 3600.0).round()))
 }
 
 /// The wait's line at `now` (epoch ms): "Waiting for capacity, about 40s", or "…, any moment

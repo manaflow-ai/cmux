@@ -21,7 +21,9 @@ pub(crate) struct AttentionMessages {
     pub needs_you: &'static str,
 }
 
-pub(super) const ENGLISH: AttentionMessages = AttentionMessages {
+#[rustfmt::skip]
+pub(super) fn english() -> AttentionMessages {
+    cmux_embed::packed_struct!(AttentionMessages {
     nothing: "Nothing needs you",
     list_title: "Needs you",
     filter_placeholder: "type to filter",
@@ -30,9 +32,12 @@ pub(super) const ENGLISH: AttentionMessages = AttentionMessages {
     done: "done",
     unread: "unread",
     needs_you: "Needs you",
-};
+})
+}
 
-pub(super) const JAPANESE: AttentionMessages = AttentionMessages {
+#[rustfmt::skip]
+pub(super) fn japanese() -> AttentionMessages {
+    cmux_embed::packed_struct!(AttentionMessages {
     nothing: "対応が必要なタブはありません",
     list_title: "対応が必要",
     filter_placeholder: "入力して絞り込む",
@@ -41,4 +46,5 @@ pub(super) const JAPANESE: AttentionMessages = AttentionMessages {
     done: "完了",
     unread: "未読",
     needs_you: "対応が必要",
-};
+})
+}

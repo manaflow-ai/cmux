@@ -2,7 +2,7 @@
 //! memory, default grant) spawns a subagent; the answer names a workspace with a real id, in a
 //! group, and the Chief's reply links the subagent. Same steps for every placement.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

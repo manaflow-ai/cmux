@@ -3,7 +3,7 @@
 // longer block scrolls inside, and lines drawn one block each, so a wrapped line hangs under its
 // first row.
 import { cornerAction } from "./cornerActions";
-import { memo, useMemo, useRef } from "react";
+import { memo, useMemo, useState } from "react";
 import { useT } from "../i18n";
 import { useBlockWrap, type BlockKind } from "./blockWrap";
 import { WrapLines } from "./icons";
@@ -43,8 +43,18 @@ const OUTPUT_LINE_CHUNK = 64;
 
 type FrozenLineChunk = { offset: number; lines: readonly string[] };
 
-const sameLines = (left: readonly string[], right: readonly string[]) =>
-  left.length === right.length && left.every((line, index) => line === right[index]);
+function sameLineSlice(
+  chunkLines: readonly string[],
+  allLines: readonly string[],
+  sliceStart: number,
+  length: number,
+): boolean {
+  if (chunkLines.length !== length) return false;
+  for (let index = 0; index < length; index += 1) {
+    if (chunkLines[index] !== allLines[sliceStart + index]) return false;
+  }
+  return true;
+}
 
 /// `first` and `setsize` are a windowed box's (lineWindow.ts): each line's place in the whole block,
 /// for a screen reader that meets only the lines mounted.
@@ -85,33 +95,28 @@ const LineChunk = memo(function LineChunk({
 /// `lineWindow` is set where the lines scroll in a fixed-height box (a cut preview, not one Find opened
 /// whole): only the lines it names, those in the box's view, are mounted (lineWindow.ts). It counts
 /// `text`'s lines as `text.split("\n")` does.
-export const Lines = memo(function Lines({
-  text,
-  windowed = false,
-  startLine = 0,
-  lineWindow,
-}: {
-  text: string;
-  windowed?: boolean;
-  /** Zero-based line number of `text` in the source string when `text` is a suffix. */
-  startLine?: number;
-  lineWindow?: LineWindow;
-}) {
-  const allLines = useMemo(() => text.split("\n"), [text]);
-  // A final newline leaves an empty split element, but it does not add a line to the tail window.
-  // Keep that element for rendering so the output still ends with its newline.
-  const offset = windowed ? Math.max(0, lineCount(text) - OUTPUT_LINE_WINDOW) : 0;
-  const previous = useRef<ReadonlyMap<number, FrozenLineChunk>>(new Map());
-  const from = lineWindow?.from ?? 0;
-  const to = lineWindow?.to ?? allLines.length;
-  const boxed = Boolean(lineWindow);
-  const chunks = useMemo(() => {
-    const prior = previous.current;
+function createLineChunkBuilder() {
+  let prior: ReadonlyMap<number, FrozenLineChunk> = new Map();
+  return (
+    allLines: readonly string[],
+    offset: number,
+    startLine: number,
+    boxed: boolean,
+    from: number,
+    to: number,
+  ): FrozenLineChunk[] => {
     const next: FrozenLineChunk[] = [];
+    const nextPrior = new Map<number, FrozenLineChunk>();
     const reuse = (absolute: number, end: number) => {
-      const chunkLines = allLines.slice(absolute - startLine, end - startLine);
+      const sliceStart = Math.max(0, Math.min(allLines.length, absolute - startLine));
+      const sliceEnd = Math.max(sliceStart, Math.min(allLines.length, end - startLine));
       const old = prior.get(absolute);
-      next.push(old && sameLines(old.lines, chunkLines) ? old : { offset: absolute, lines: chunkLines });
+      const chunk =
+        old && sameLineSlice(old.lines, allLines, sliceStart, sliceEnd - sliceStart)
+          ? old
+          : { offset: absolute, lines: allLines.slice(sliceStart, sliceEnd) };
+      next.push(chunk);
+      nextPrior.set(absolute, chunk);
     };
     if (boxed) {
       // In its box: the window's whole chunks, each kept by identity while it stays mounted.
@@ -132,29 +137,55 @@ export const Lines = memo(function Lines({
         absolute = end;
       }
     }
-    previous.current = new Map(next.map((chunk) => [chunk.offset, chunk]));
+    prior = nextPrior;
     return next;
-  }, [allLines, offset, startLine, boxed, from, to]);
+  };
+}
+
+export const Lines = memo(function Lines({
+  text,
+  windowed = false,
+  startLine = 0,
+  lineWindow,
+}: {
+  text: string;
+  windowed?: boolean;
+  /** Zero-based line number of `text` in the source string when `text` is a suffix. */
+  startLine?: number;
+  lineWindow?: LineWindow;
+}) {
+  const allLines = useMemo(() => text.split("\n"), [text]);
+  // A final newline leaves an empty split element, but it does not add a line to the tail window.
+  // Keep that element for rendering so the output still ends with its newline.
+  const offset = windowed ? Math.max(0, lineCount(text) - OUTPUT_LINE_WINDOW) : 0;
+  const [buildChunks] = useState(createLineChunkBuilder);
+  const from = lineWindow?.from ?? 0;
+  const to = lineWindow?.to ?? allLines.length;
+  const boxed = lineWindow !== undefined;
+  const setsize = lineWindow?.setsize;
+  const before = lineWindow?.before;
+  const after = lineWindow?.after;
+  const topRef = lineWindow?.top;
+  const bottomRef = lineWindow?.bottom;
+  const chunks = useMemo(
+    () => buildChunks(allLines, offset, startLine, boxed, from, to),
+    [buildChunks, allLines, offset, startLine, boxed, from, to],
+  );
   const drawn = chunks.map((chunk) => (
     <LineChunk
       key={chunk.offset}
       chunk={chunk}
       last={chunk.offset + chunk.lines.length === startLine + allLines.length}
-      first={lineWindow?.setsize ? chunk.offset - startLine : undefined}
-      setsize={lineWindow?.setsize}
+      first={setsize ? chunk.offset - startLine : undefined}
+      setsize={setsize}
     />
   ));
-  if (!lineWindow) return <>{drawn}</>;
+  if (!boxed) return <>{drawn}</>;
   return (
     <>
-      <span ref={lineWindow.top} className="cv-line-spacer" aria-hidden="true" style={{ height: lineWindow.before }} />
+      <span ref={topRef} className="cv-line-spacer" aria-hidden="true" style={{ height: before }} />
       {drawn}
-      <span
-        ref={lineWindow.bottom}
-        className="cv-line-spacer"
-        aria-hidden="true"
-        style={{ height: lineWindow.after }}
-      />
+      <span ref={bottomRef} className="cv-line-spacer" aria-hidden="true" style={{ height: after }} />
     </>
   );
 });

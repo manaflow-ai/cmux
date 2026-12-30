@@ -46,6 +46,7 @@ import argparse
 import concurrent.futures
 import filecmp
 import glob
+import io
 import json
 import os
 import statistics
@@ -109,6 +110,14 @@ def api(path, token, raw=False, budget=None):
     raise RateLimited(f"GET {url}: still rate limited or busy after 8 tries")
 
 
+def _find_bundle_archives(d):
+    try:
+        with os.scandir(d) as it:
+            return [e.path for e in it if e.name.startswith("web-bundles-") and e.name.endswith(".tar.gz")]
+    except OSError:
+        return []
+
+
 def fetch(repo, token, count, work):
     """Download the newest `count` feat-cmux-next bundle artifacts; return their run dirs, oldest
     first. One list call names them all (a run whose key was already published uploads none)."""
@@ -119,40 +128,84 @@ def fetch(repo, token, count, work):
     got = []
     for art in arts[:count]:
         d = os.path.join(work, "runs", f"{art['created_at']}-{art['workflow_run']['id']}")
-        if not glob.glob(os.path.join(d, "web-bundles-*.tar.gz")):
+        if not _find_bundle_archives(d):
             os.makedirs(d, exist_ok=True)
-            z = os.path.join(d, "a.zip")
-            with open(z, "wb") as f:
-                f.write(api(art["archive_download_url"], token, raw=True, budget=budget))
-            with zipfile.ZipFile(z) as zf:
+            raw_zip = api(art["archive_download_url"], token, raw=True, budget=budget)
+            with zipfile.ZipFile(io.BytesIO(raw_zip)) as zf:
                 zf.extractall(d)
-            os.remove(z)
         got.append(d)
     return sorted(got)
 
 
 def unpack(run_dirs, work):
-    trees, sizes = [], []
+    items = []
     for d in run_dirs:
-        archives = glob.glob(os.path.join(d, "web-bundles-*.tar.gz"))
+        archives = _find_bundle_archives(d)
         if len(archives) != 1:
             raise SystemExit(f"{d}: want one web-bundles-*.tar.gz, found {len(archives)}")
         tree = os.path.join(work, "trees", os.path.basename(d.rstrip("/")))
-        if not os.path.isdir(tree):
-            subprocess.run([sys.executable, os.path.join(ROOT, "scripts/cmux-next/web-bundle-archive.py"),
-                            "unpack", archives[0], tree], check=True)
-        trees.append(tree)
-        sizes.append(os.path.getsize(archives[0]))
+        items.append((archives[0], tree))
+
+    unpacker = os.path.join(ROOT, "scripts/cmux-next/web-bundle-archive.py")
+    to_unpack = [(arc, tree) for arc, tree in items if not os.path.isdir(tree)]
+    if len(to_unpack) > 1:
+        def _run_unpack(pair):
+            subprocess.run([sys.executable, unpacker, "unpack", pair[0], pair[1]], check=True)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(to_unpack), os.cpu_count() or 4)) as pool:
+            list(pool.map(_run_unpack, to_unpack))
+    else:
+        for arc, tree in to_unpack:
+            subprocess.run([sys.executable, unpacker, "unpack", arc, tree], check=True)
+
+    trees = [tree for _, tree in items]
+    sizes = [os.path.getsize(arc) for arc, _ in items]
     return trees, sizes
 
 
-def tree_files(root):
+def _tree_files_sized(root):
+    """Single-pass os.scandir returning {rel: (full_path, st_size)} without os.path.relpath."""
     out = {}
-    for d, _, names in os.walk(root):
-        for n in names:
-            full = os.path.join(d, n)
-            out[os.path.relpath(full, root)] = full
+    stack = [(root, "")]
+    while stack:
+        cur, rel_prefix = stack.pop()
+        with os.scandir(cur) as it:
+            for entry in it:
+                name = entry.name
+                rel = f"{rel_prefix}/{name}" if rel_prefix else name
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append((entry.path, rel))
+                else:
+                    out[rel] = (entry.path, entry.stat(follow_symlinks=False).st_size)
     return out
+
+
+def tree_files(root):
+    return {rel: full for rel, (full, _sz) in _tree_files_sized(root).items()}
+
+
+def _files_equal_raw(path_a, path_b, size):
+    """Raw-fd byte equality for two same-sized files (zero filecmp stat/ioctl/lseek overhead)."""
+    if size == 0:
+        return True
+    fd_a = os.open(path_a, os.O_RDONLY)
+    try:
+        fd_b = os.open(path_b, os.O_RDONLY)
+        try:
+            rem = size
+            while rem > 0:
+                chunk = min(rem, 65536)
+                ba = os.read(fd_a, chunk)
+                bb = os.read(fd_b, chunk)
+                if ba != bb:
+                    return False
+                if not ba:
+                    break
+                rem -= len(ba)
+            return True
+        finally:
+            os.close(fd_b)
+    finally:
+        os.close(fd_a)
 
 
 def zstd_size(new, old=None):
@@ -160,31 +213,59 @@ def zstd_size(new, old=None):
     cmd = ["zstd", "-q", "-c", "-19", "--long=27"]
     if old:
         cmd.append(f"--patch-from={old}")
+    total = 0
+    buf = bytearray(1 << 20)
+    mv = memoryview(buf)
     with subprocess.Popen(cmd + [new], stdout=subprocess.PIPE) as p:
-        n = sum(len(b) for b in iter(lambda: p.stdout.read(1 << 20), b""))
+        assert p.stdout is not None
+        while True:
+            n = p.stdout.readinto(mv)
+            if not n:
+                break
+            total += n
     if p.returncode:
         raise SystemExit(f"zstd failed on {new}")
-    return n
+    return total
 
 
-def patch_from_bytes(old_root, new_root, pool):
+def patch_from_bytes(old_root, new_root, pool, _old_sized=None, _new_sized=None):
     """What a client holding old_root downloads under per-file zstd patch-from: 0 for an
     unchanged path, a patch for a changed one, the whole file (zstd) for a new path."""
-    old, new = tree_files(old_root), tree_files(new_root)
+    old = _old_sized if _old_sized is not None else _tree_files_sized(old_root)
+    new = _new_sized if _new_sized is not None else _tree_files_sized(new_root)
     jobs = []
-    for rel, path in new.items():
-        prev = old.get(rel)
-        if prev and filecmp.cmp(prev, path, shallow=False):
-            continue
+    for rel, (path, sz) in new.items():
+        prev_entry = old.get(rel)
+        if prev_entry is not None:
+            prev, prev_sz = prev_entry
+            if prev_sz == sz and _files_equal_raw(prev, path, sz):
+                continue
+        else:
+            prev = None
         jobs.append(pool.submit(zstd_size, path, prev))
     return sum(j.result() for j in jobs)
 
 
 def add_patch_from(rows, trees, sizes, jobs):
     """Fill patch_bytes and patch_pct on the 1-behind rows (rows[i] is trees[i] -> trees[i+1])."""
+    tree_maps = [_tree_files_sized(t) for t in trees]
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        pair_futures = []
+        for i in range(len(trees) - 1):
+            old, new = tree_maps[i], tree_maps[i + 1]
+            futs = []
+            for rel, (path, sz) in new.items():
+                prev_entry = old.get(rel)
+                if prev_entry is not None:
+                    prev, prev_sz = prev_entry
+                    if prev_sz == sz and _files_equal_raw(prev, path, sz):
+                        continue
+                else:
+                    prev = None
+                futs.append(pool.submit(zstd_size, path, prev))
+            pair_futures.append(futs)
         for i, r in enumerate(rows[:len(trees) - 1]):
-            r["patch_bytes"] = patch_from_bytes(trees[i], trees[i + 1], pool)
+            r["patch_bytes"] = sum(f.result() for f in pair_futures[i])
             r["patch_pct"] = round(100.0 * r["patch_bytes"] / sizes[i + 1], 2)
 
 
@@ -229,7 +310,8 @@ def main():
     a = ap.parse_args()
     os.makedirs(a.work, exist_ok=True)
     if a.from_dir:
-        run_dirs = sorted(d for d in glob.glob(os.path.join(a.from_dir, "*")) if os.path.isdir(d))
+        with os.scandir(a.from_dir) as it:
+            run_dirs = sorted(e.path for e in it if not e.name.startswith(".") and e.is_dir())
     else:
         try:
             run_dirs = fetch(os.environ["GITHUB_REPOSITORY"], os.environ["GH_TOKEN"], a.count, a.work)

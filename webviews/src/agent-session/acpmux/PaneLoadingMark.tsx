@@ -9,6 +9,7 @@
 // 2026-12-01: "the whole loading spinner or whatever just seems to pop up way too much ... Just show what
 // should be there"). It may show once the copy is gone and the page still has nothing.
 import { useEffect, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { PaneMark } from "./PaneMark";
 import { SNAPSHOT_HOST_TAG } from "./chatSnapshot/shared";
 
@@ -24,21 +25,51 @@ export function PaneLoadingMark({ label }: { label: string }) {
   const [late, setLate] = useState(false);
   useEffect(() => {
     let observer: MutationObserver | undefined;
-    // timeout: a page that draws within the host's beat shows no spinner; cleared when it leaves.
-    const timer = setTimeout(() => {
-      if (!paneShowsCached()) return setLate(true);
-      // The copy shows: the spinner waits until it goes (one observer on the body's children, where the
-      // copy is), not on a timer.
-      observer = new MutationObserver(() => {
-        if (paneShowsCached()) return;
-        observer?.disconnect();
-        setLate(true);
-      });
-      observer.observe(document.body, { childList: true });
-    }, LATE_MS);
-    return () => {
-      clearTimeout(timer);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
+    const stop = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
       observer?.disconnect();
+      observer = undefined;
+    };
+    const arm = () => {
+      if (settled || timer !== undefined || observer !== undefined) return;
+      // timeout: a page that draws within the host's beat shows no spinner; cleared when it leaves.
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (settled) return;
+        if (!paneShowsCached()) {
+          settled = true;
+          setLate(true);
+          return;
+        }
+        // The copy shows: the spinner waits until it goes (one observer on the body's children, where the
+        // copy is), not on a timer.
+        observer = new MutationObserver(() => {
+          if (paneShowsCached()) return;
+          settled = true;
+          observer?.disconnect();
+          observer = undefined;
+          setLate(true);
+        });
+        observer.observe(document.body, { childList: true });
+      }, LATE_MS);
+    };
+    if (!isPageHidden(document)) arm();
+    const unwatch =
+      typeof document.addEventListener === "function"
+        ? onPageVisibilityChange((hidden) => {
+            if (hidden) stop();
+            else arm();
+          }, document)
+        : undefined;
+    return () => {
+      settled = true;
+      unwatch?.();
+      stop();
     };
   }, []);
   // The host's mark, at its size and in its place (PaneMark.tsx): the handoff never shrinks or moves it.

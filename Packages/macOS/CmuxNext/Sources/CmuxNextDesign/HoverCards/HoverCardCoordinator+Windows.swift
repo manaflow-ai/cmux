@@ -24,13 +24,15 @@ extension HoverCardCoordinator {
         return bad
     }
 
-    /// Whether `point` is between the targets of a source in the window on top there.
+    /// Whether `point` is between the targets of a source in the window on top there (queries WindowServer lazily).
     func bridges(at point: CGPoint) -> Bool {
         guard appIsActive(), hoverCardsEnabled() else { return false }
-        let top = topWindowNumber(at: point)
+        var top: Int?
         return sources.values.contains { entry in
-            guard let source = entry.source, source.hoverCardWindow?.windowNumber == top else { return false }
-            return source.hoverCardBridges(at: point)
+            guard let source = entry.source, let window = source.hoverCardWindow,
+                  source.hoverCardBridges(at: point) else { return false }
+            if top == nil { top = topWindowNumber(at: point) }
+            return window.windowNumber == top
         }
     }
 

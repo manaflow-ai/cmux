@@ -10,6 +10,7 @@
 // weird to collapse and get all that empty space at the bottom"). Away from the end a close keeps
 // the clicked line: foldRoomFor prevents a browser clamp, and trimmedFoldRoom releases that room as
 // the reader scrolls up, the rows fill it, or a send/Jump to latest returns to following.
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { foldMs } from "./fold";
 import { scrollListBy } from "./motionOwner";
 
@@ -291,6 +292,7 @@ export function verticalWheel(event: { deltaX: number; deltaY: number }): boolea
 /// Puts the held line back where it was clicked by moving `scroller`'s offset. False once the hold
 /// is over (its time is up, or the line left the transcript), and the view is the reader's again.
 export function keepFold(anchor: FoldAnchor, scroller: HTMLElement, now = performance.now()): boolean {
+  if (isPageHidden(scroller.ownerDocument)) return false;
   const line = heldLine(anchor);
   if (!line || now > deadline(anchor)) return false;
   const moved = line.getBoundingClientRect().top - anchor.top;
@@ -326,5 +328,10 @@ export function trimmedFoldRoom(
 
 /// Whether `anchor` still holds its line (its time is not up and the line is still drawn).
 export function foldHolding(anchor: FoldAnchor | undefined, now = performance.now()): boolean {
-  return anchor !== undefined && now <= deadline(anchor) && heldLine(anchor) !== undefined;
+  return (
+    anchor !== undefined &&
+    !isPageHidden(anchor.toggle.ownerDocument) &&
+    now <= deadline(anchor) &&
+    heldLine(anchor) !== undefined
+  );
 }

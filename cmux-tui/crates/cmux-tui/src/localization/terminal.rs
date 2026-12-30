@@ -32,7 +32,8 @@ pub(crate) struct TerminalMessages {
     pub operation_failed: &'static str,
 }
 
-pub(super) const ENGLISH: TerminalMessages = TerminalMessages {
+#[rustfmt::skip]
+pub(super) fn english() -> TerminalMessages { cmux_embed::packed_struct!(TerminalMessages {
     clear_history_help: "Clear PTY history while preserving its active prompt.",
     clear_history_failed: "Could not clear terminal history",
     // retry-prompt-ok: clearing history may already have applied; whether to clear again is the person's call.
@@ -63,9 +64,10 @@ pub(super) const ENGLISH: TerminalMessages = TerminalMessages {
     // retry-prompt-ok: the attach may have applied; input sent before a fresh attach could reach the wrong state.
     attach_outcome_unknown: "Surface attach outcome is unknown. Detach and reconnect before sending more input",
     operation_failed: "Terminal input failed",
-};
+}) }
 
-pub(super) const JAPANESE: TerminalMessages = TerminalMessages {
+#[rustfmt::skip]
+pub(super) fn japanese() -> TerminalMessages { cmux_embed::packed_struct!(TerminalMessages {
     clear_history_help: "アクティブなプロンプトを保持したまま PTY 履歴を消去します。",
     clear_history_failed: "ターミナル履歴を消去できませんでした",
     // retry-prompt-ok: see the English entry.
@@ -96,4 +98,4 @@ pub(super) const JAPANESE: TerminalMessages = TerminalMessages {
     // retry-prompt-ok: see the English entry.
     attach_outcome_unknown: "サーフェスの接続結果を確認できません。入力を再開する前に切断して再接続してください",
     operation_failed: "ターミナル入力に失敗しました",
-};
+}) }

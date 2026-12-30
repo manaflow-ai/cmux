@@ -108,9 +108,16 @@ nonisolated struct HomeSidebarGlass: Equatable {
 final class HomePanelRimView: NSView {
     private let gradient = CAGradientLayer()
     private let side = CAGradientLayer()
+    private struct RimPathKey: Equatable { let size: CGSize, pixel: CGFloat, radius: CGFloat }
+    private struct GradientKey: Equatable { let glass: HomeSidebarGlass, height: CGFloat }
     private let stroke = CAShapeLayer()
     private let sideStroke = CAShapeLayer()
     private var glass: HomeSidebarGlass?
+    private var rimPathKey: RimPathKey?
+    private var gradientKey: GradientKey?
+    var makeRimPath: @MainActor (CGRect, CGFloat) -> CGPath = { rect, r in
+        CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
+    }
 
     init() {
         super.init(frame: .zero)
@@ -138,6 +145,7 @@ final class HomePanelRimView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func apply(_ glass: HomeSidebarGlass) {
+        guard glass != self.glass else { return }
         self.glass = glass
         needsLayout = true
     }
@@ -149,14 +157,21 @@ final class HomePanelRimView: NSView {
         guard rect.width > 0, rect.height > 0 else { return }
         // CoreGraphics stops on a corner wider than half the rect: clamp it.
         let r = max(0, min(HomeSidebarView.panelCornerRadius - pixel / 2, rect.width / 2, rect.height / 2))
-        let path = CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
-        for (layer, mask) in [(gradient, stroke), (side, sideStroke)] {
-            layer.frame = bounds
-            mask.frame = bounds
-            mask.lineWidth = pixel
-            mask.path = path
+        let pathKey = RimPathKey(size: bounds.size, pixel: pixel, radius: r)
+        if rimPathKey != pathKey || stroke.path == nil {
+            let path = makeRimPath(rect, r)
+            for (layer, mask) in [(gradient, stroke), (side, sideStroke)] {
+                layer.frame = bounds
+                mask.frame = bounds
+                mask.lineWidth = pixel
+                mask.path = path
+            }
+            rimPathKey = pathKey
         }
         guard let glass else { return }
+        let nextGradient = GradientKey(glass: glass, height: bounds.height)
+        guard gradientKey != nextGradient else { return }
+        gradientKey = nextGradient
         let rim = HomeSidebarGlass.gradient(glass.rim, height: bounds.height)
         gradient.colors = rim.colors
         gradient.locations = rim.locations
@@ -182,7 +197,7 @@ final class HomePanelShadowView: NSView {
     private let far = CALayer()
     private let near = CALayer()
     private let cutout = CAShapeLayer()
-    private var lastShadowSize: CGSize?
+    private var lastShadowKey: (size: CGSize, radius: CGFloat)?
 
     init() {
         super.init(frame: .zero)
@@ -208,15 +223,15 @@ final class HomePanelShadowView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func apply(_ glass: HomeSidebarGlass) {
-        far.shadowOpacity = glass.shadowOpacities.far
-        near.shadowOpacity = glass.shadowOpacities.near
+        if far.shadowOpacity != glass.shadowOpacities.far { far.shadowOpacity = glass.shadowOpacities.far }
+        if near.shadowOpacity != glass.shadowOpacities.near { near.shadowOpacity = glass.shadowOpacities.near }
     }
 
     override func layout() {
         super.layout()
-        guard lastShadowSize != bounds.size || far.shadowPath == nil || near.shadowPath == nil else { return }
-        lastShadowSize = bounds.size
         let r = HomeSidebarView.panelCornerRadius
+        guard lastShadowKey?.size != bounds.size || lastShadowKey?.radius != r || far.shadowPath == nil || near.shadowPath == nil else { return }
+        lastShadowKey = (bounds.size, r)
         func path(_ spread: CGFloat) -> CGPath {
             let rect = bounds.insetBy(dx: -spread, dy: -spread)
             guard rect.width > 0, rect.height > 0 else { return CGMutablePath() }

@@ -139,57 +139,50 @@ final class LinkOpener {
     /// one has landed, from the column it made.
     @discardableResult
     func open(from source: PaneController?, background: Bool = false, mainPane: Bool = true, besideChat: Bool = false, kind: RightColumnPlacement.Kind? = nil,
-              opening: LinkOpenPlacement<LayoutPaneID>.Opening = .link, focusing focus: FocusState.Target = .content, split: SplitMake? = nil, _ make: @escaping Make) -> Bool {
+              opening: LinkOpenPlacement<LayoutPaneID>.Opening = .link, focusing focus: FocusState.Target = .content, split: SplitMake? = nil,
+              onFail: ((@escaping @MainActor () -> Void) -> Void)? = nil, _ make: @escaping Make) -> Bool {
         guard let source = source ?? services?.windows.active?.focusedPane else { return false }
         var opened = true
         let now = turns.serially(beside: source.layoutPaneID) { [weak self, weak source] done in
             guard let self, let source else { return done() }
-            opened = self.place(from: source, background: background, mainPane: mainPane, besideChat: besideChat, kind: kind, opening: opening, focusing: focus,
-                                split: split, make, done: done)
+            opened = self.place(from: source, background: background, mainPane: mainPane, besideChat: besideChat, kind: kind, opening: opening, focusing: focus, split: split, onFail: onFail, make, done: done)
         }
         return now ? opened : true
     }
 
-    /// ``open(from:background:mainPane:_:)`` in its turn: `done` runs once the open has landed or
-    /// failed, so the next open beside `source` reads the column it left.
+    /// ``open(from:background:mainPane:_:)`` in its turn: `done` runs once the open has landed or failed.
     private func place(from source: PaneController, background: Bool, mainPane: Bool, besideChat: Bool, kind: RightColumnPlacement.Kind?, opening: LinkOpenPlacement<LayoutPaneID>.Opening, focusing focus: FocusState.Target,
-                       split: SplitMake?, _ make: Make, done: @escaping @MainActor () -> Void) -> Bool {
+                       split: SplitMake?, onFail: ((@escaping @MainActor () -> Void) -> Void)?, _ make: Make, done: @escaping @MainActor () -> Void) -> Bool {
+        var settled = false; let finish: @MainActor () -> Void = { guard !settled else { return }; settled = true; done() }
         switch target(from: source, mainPane: mainPane, besideChat: besideChat, kind: kind, opening: opening) {
         case .pane(let id):
-            defer { done() }
+            defer { finish() }
             return make(id == source.layoutPaneID ? source : source.workspace?.panes[id] ?? source, nil)
         case .splitRight:
-            if let opened = split?(source, .right, { _ in done() }) { if !opened { done() }; return opened }
-            return moved(from: source, to: .split(.right), background: background, focusing: focus, make, done: done)
+            if let opened = split?(source, .right, { _ in finish() }) { if !opened { finish() }; return opened }
+            return moved(from: source, to: .split(.right), background: background, focusing: focus, onFail: onFail, make, done: finish)
         case .splitBelow(let id):
-            // Made unselected in the pane on the right, which keeps showing what it shows, then moved below it.
-            guard let right = source.workspace?.panes[id] else { defer { done() }; return make(source, nil) }
-            if let opened = split?(right, .down, { _ in done() }) { if !opened { done() }; return opened }
-            return moved(from: right, to: .split(.bottom), background: background, focusing: focus, make, done: done)
+            guard let right = source.workspace?.panes[id] else { defer { finish() }; return make(source, nil) }
+            if let opened = split?(right, .down, { _ in finish() }) { if !opened { finish() }; return opened }
+            return moved(from: right, to: .split(.bottom), background: background, focusing: focus, onFail: onFail, make, done: finish)
         case .newColumn:
-            return moved(from: source, to: .besideColumn, background: background, focusing: focus, make, done: done)
+            return moved(from: source, to: .besideColumn, background: background, focusing: focus, onFail: onFail, make, done: finish)
         case .besideDock:
-            // A lone pinned dock closed to tabs: the daemon makes a tab aimed at it in a new column
-            // right of it. Home's dock takes tabs, so the tab is made there and moves to the right,
-            // left out of the dock's strip on the way (``OutboundTab``): it first shows on the right. Split-first: one create.
-            if let opened = split?(source, .right, { _ in done() }) { if !opened { done() }; return opened }
-            guard source.isOpenPinnedDockPane else { defer { done() }; return make(source, nil) }
-            let outbound = OutboundTab.begin(in: source)
-            shownInPlace = false
+            if let opened = split?(source, .right, { _ in finish() }) { if !opened { finish() }; return opened }
+            guard source.isOpenPinnedDockPane else { defer { finish() }; return make(source, nil) }
+            let outbound = OutboundTab.begin(in: source); shownInPlace = false; onFail?({ outbound.finish(moved: false); finish() })
             let made = outbound.started(make(source) { [weak self, weak source] surface in
-                guard let self, let source else { done(); return outbound.finish(moved: false) }
-                self.moveBeside(surface, from: source, focus: !background, outbound: outbound, then: done)
+                guard let self, let source else { finish(); return outbound.finish(moved: false) }
+                self.moveBeside(surface, from: source, focus: !background, outbound: outbound, then: finish)
             })
-            return ended(made, outbound, done)
+            return ended(made, outbound, finish)
         case .dockChat:
-            let outbound = OutboundTab.begin(in: source)
-            shownInPlace = false
+            let outbound = OutboundTab.begin(in: source); shownInPlace = false; onFail?({ outbound.finish(moved: false); finish() })
             let made = outbound.started(make(source) { [weak source] surface in
-                guard let source else { done(); return outbound.finish(moved: false) }
-                outbound.made(surface)
-                MainPaneLayout.dockChat(of: source, keeping: surface, focus: !background, services: source.services, outbound: outbound) { _ in done() }
+                guard let source else { finish(); return outbound.finish(moved: false) }
+                outbound.made(surface); MainPaneLayout.dockChat(of: source, keeping: surface, focus: !background, services: source.services, outbound: outbound) { _ in finish() }
             })
-            return ended(made, outbound, done)
+            return ended(made, outbound, finish)
         }
     }
 
@@ -217,10 +210,9 @@ final class LinkOpener {
 
     /// `make`'s tab, made unselected in `pane` and kept out of its strip (``OutboundTab``), moved to
     /// `destination`; `done` once the move has landed or failed.
-    private func moved(from pane: PaneController, to destination: Destination, background: Bool, focusing focus: FocusState.Target = .content, _ make: Make,
-                       done: @escaping @MainActor () -> Void) -> Bool {
-        let outbound = OutboundTab.begin(in: pane)
-        shownInPlace = false
+    private func moved(from pane: PaneController, to destination: Destination, background: Bool, focusing focus: FocusState.Target = .content,
+                       onFail: ((@escaping @MainActor () -> Void) -> Void)? = nil, _ make: Make, done: @escaping @MainActor () -> Void) -> Bool {
+        let outbound = OutboundTab.begin(in: pane); shownInPlace = false; onFail?({ outbound.finish(moved: false); done() })
         let made = outbound.started(make(pane) { [weak self, weak pane] surface in
             guard let self, let pane else { done(); return outbound.finish(moved: false) }
             self.move(surface, from: pane, to: destination, focus: !background, target: focus, outbound: outbound, then: done)

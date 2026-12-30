@@ -5,6 +5,7 @@
 // searching or filtering they auto-flatten into one Settings card. Virtualization stays active in
 // both modes so 1,000+ bindings mount only the viewport plus overscan and kept rows.
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import {
   memo,
   useCallback,
@@ -52,8 +53,9 @@ const GROUP_FIRST_ESTIMATE = 76;
 const GROUP_HEAD_ESTIMATE = 96;
 /** Top padding of `.keys-scroll`, where the windowed rows start. */
 const SCROLL_PAD = 4;
-/** About one viewport of rows above and below the visible ones. */
-const OVERSCAN = 16;
+/** Half a viewport of rows above and below the visible ones (keeps scroll smooth without
+ * mounting ~32 offscreen rows on the first search keystroke). */
+const OVERSCAN = 6;
 
 type SizeKind = "group-first" | "group-head" | "when" | "plain";
 
@@ -79,7 +81,14 @@ const editOnMount = (node: HTMLInputElement | null) => {
 function plain(event: KeyboardEvent): boolean {
   // Let an IME keep composition Enter and candidate-navigation arrows. WebKit can report only
   // keyCode 229 for the composition commit, so checking isComposing alone is insufficient.
-  return !event.metaKey && !event.ctrlKey && !event.altKey && !event.nativeEvent.isComposing && event.keyCode !== 229;
+  return (
+    !event.defaultPrevented &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.nativeEvent.isComposing &&
+    event.keyCode !== 229
+  );
 }
 
 /** IME candidate navigation and commit must stay with the composing text field. */
@@ -185,12 +194,61 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
   const body = useCallback((node: HTMLDivElement | null) => {
     listBody.current = node;
     if (!node) return;
-    const read = () => setScrollMargin(SCROLL_PAD + node.offsetTop);
-    read();
+    const doc = node.ownerDocument;
+    let active = true;
+    let pending = isPageHidden(doc);
+    let lastMargin = -1;
+    const applyMargin = (next: number) => {
+      if (!active) return;
+      lastMargin = next;
+      setScrollMargin((previous) => (previous === next ? previous : next));
+    };
+    if (!pending) applyMargin(SCROLL_PAD + node.offsetTop);
     const head = node.previousElementSibling;
-    if (!head) return;
-    const stopResize = observeElementResize(head, read);
+    if (!head) {
+      if (!pending) {
+        return () => {
+          active = false;
+          listBody.current = null;
+        };
+      }
+      const stopVisibility = onPageVisibilityChange((hidden) => {
+        if (!hidden && pending) {
+          pending = false;
+          applyMargin(SCROLL_PAD + node.offsetTop);
+        }
+      }, doc);
+      return () => {
+        active = false;
+        stopVisibility();
+        listBody.current = null;
+      };
+    }
+    let observing = false;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        if (head.clientHeight <= 0 && head.clientWidth <= 0 && node.clientWidth <= 0) return;
+        const next = SCROLL_PAD + node.offsetTop;
+        if (next !== lastMargin) applyMargin(next);
+      }
+    }, doc);
+    const stopResize = observeElementResize(head, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      if (head.clientHeight <= 0 && head.clientWidth <= 0 && node.clientWidth <= 0) return;
+      const next = SCROLL_PAD + node.offsetTop;
+      if (next === lastMargin) return;
+      const commit = () => applyMargin(next);
+      return observing ? () => flushSync(commit) : commit;
+    });
+    observing = true;
     return () => {
+      active = false;
+      stopVisibility();
       stopResize();
       listBody.current = null;
     };
@@ -207,6 +265,34 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
       const kind = slotSizeKind(list.rows[index]!, groupMeta?.[index]);
       return sizes.current.get(kind) ?? estimateForKind(kind);
     },
+    // Avoid forced synchronous offsetHeight layouts during search keystrokes: use ResizeObserver's
+    // borderBoxSize once the browser finishes its own layout pass, and reuse cached per-kind heights
+    // during synchronous commits (measuring each SizeKind once on first encounter so environments
+    // without ResizeObserver borderBoxSize still learn real slot heights).
+    measureElement: (element, entry, instance) => {
+      const el = element as HTMLElement;
+      const kind = el.dataset.size as SizeKind | undefined;
+      const box = entry?.borderBoxSize?.[0];
+      if (box) {
+        const size = Math.round(box.blockSize);
+        if (kind && size > 0) sizes.current.set(kind, size);
+        return size;
+      }
+      const index = instance.indexFromElement(element);
+      const key = instance.options.getItemKey(index);
+      const cached = instance.itemSizeCache.get(key);
+      if (cached !== undefined) return cached;
+      if (kind) {
+        const known = sizes.current.get(kind);
+        if (known !== undefined) return known;
+        const measured = el.offsetHeight;
+        if (measured > 0) {
+          sizes.current.set(kind, measured);
+          return measured;
+        }
+      }
+      return instance.options.estimateSize(index);
+    },
     getItemKey: rowKey,
     indexAttribute: "data-vindex",
     overscan: OVERSCAN,
@@ -222,38 +308,87 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
     },
   });
   // A row's place (`data-vindex` on the slot, `data-index` and `aria-rowindex` on `.keys-row`) is
-  // written imperatively so removing a row never redraws unchanged siblings.
+  // written imperatively so removing a row never redraws unchanged siblings. Ref callbacks only
+  // write attributes and queue mounted slots; all offsetHeight / measureElement reads run together
+  // in one batched pass in useLayoutEffect so N newly mounted slots trigger 1 layout, not N.
   const places = useRef(list.index);
   places.current = list.index;
-  const measure = useCallback(
-    (node: HTMLElement | null) => {
-      if (node) placeSlot(node, places.current);
-      const kind = node?.dataset.size as SizeKind | undefined;
-      if (node && kind && node.offsetHeight > 0) sizes.current.set(kind, node.offsetHeight);
-      virtualizer.measureElement(node);
-    },
-    [virtualizer],
-  );
-  useLayoutEffect(() => {
-    for (const node of listBody.current?.querySelectorAll<HTMLElement>(":scope > .keys-slot") ?? [])
-      placeSlot(node, list.index);
-  }, [list]);
-  const prevFlat = useRef(isFlat);
-  useLayoutEffect(() => {
-    if (prevFlat.current !== isFlat) {
-      prevFlat.current = isFlat;
-      virtualizer.measure();
+  const pendingMeasure = useRef(new Set<HTMLElement>());
+  const unmountedSlots = useRef(false);
+  const measure = useCallback((node: HTMLElement | null) => {
+    if (node) {
+      placeSlot(node, places.current);
+      pendingMeasure.current.add(node);
+    } else {
+      unmountedSlots.current = true;
     }
-  }, [isFlat, virtualizer]);
+  }, []);
+  const prevList = useRef(list);
+  const prevFlat = useRef(isFlat);
   // A new selection scrolls its row into view; the selected row is always mounted.
   const revealed = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
-    if (snap.selection === revealed.current) return;
-    revealed.current = snap.selection;
-    if (selectedIndex < 0) return;
-    scroller.current
-      ?.querySelector<HTMLElement>(`.keys-row[data-index="${selectedIndex}"]`)
-      ?.scrollIntoView?.({ block: "nearest" });
+    const bodyEl = listBody.current;
+    // Phase 1 (writes only): update surviving slots' indices when the row list changed.
+    if (prevList.current !== list) {
+      prevList.current = list;
+      if (bodyEl) {
+        const children = bodyEl.children;
+        for (let i = 0; i < children.length; i += 1) {
+          const child = children[i] as HTMLElement;
+          if (child.classList.contains("keys-slot")) placeSlot(child, list.index);
+        }
+      }
+    }
+    // Phase 2 (pure JS cache maintenance): coalesce unmount cleanup and grouped<->flat resets.
+    if (unmountedSlots.current) {
+      unmountedSlots.current = false;
+      virtualizer.measureElement(null);
+    }
+    const flatChanged = prevFlat.current !== isFlat;
+    if (flatChanged) {
+      prevFlat.current = isFlat;
+      virtualizer.measure();
+    }
+    // Phase 3 (register with ResizeObserver; zero forced synchronous layout once each SizeKind is
+    // seeded): custom measureElement uses ResizeObserver borderBoxSize after layout and reuses
+    // cached per-kind heights synchronously. If a new SizeKind was just learned, refresh unmounted
+    // estimates once so virtual offsets stay exact for offscreen rows.
+    const knownKindsBefore = sizes.current.size;
+    const seedKindHeight = (slot: HTMLElement) => {
+      const kind = slot.dataset.size as SizeKind | undefined;
+      if (kind && !sizes.current.has(kind)) {
+        const height = slot.offsetHeight;
+        if (height > 0) sizes.current.set(kind, height);
+      }
+    };
+    if (flatChanged && bodyEl) {
+      const children = bodyEl.children;
+      for (let i = 0; i < children.length; i += 1) {
+        const slot = children[i] as HTMLElement;
+        if (!slot.classList.contains("keys-slot")) continue;
+        seedKindHeight(slot);
+        virtualizer.measureElement(slot);
+      }
+      pendingMeasure.current.clear();
+    } else if (pendingMeasure.current.size > 0) {
+      for (const slot of pendingMeasure.current) {
+        if (!slot.isConnected) continue;
+        seedKindHeight(slot);
+        virtualizer.measureElement(slot);
+      }
+      pendingMeasure.current.clear();
+    }
+    if (sizes.current.size > knownKindsBefore) virtualizer.measure();
+    // Phase 4 (selection reveal): skip scrollIntoView when row 0 is already at the top.
+    if (snap.selection !== revealed.current) {
+      revealed.current = snap.selection;
+      if (selectedIndex >= 0 && (selectedIndex > 0 || (scroller.current?.scrollTop ?? 0) > 0)) {
+        scroller.current
+          ?.querySelector<HTMLElement>(`.keys-row[data-index="${selectedIndex}"]`)
+          ?.scrollIntoView?.({ block: "nearest" });
+      }
+    }
   });
   const rowFocus = (event: FocusEvent) => {
     setFocusedRow((event.target as Element).closest<HTMLElement>(".keys-row")?.dataset.row);
@@ -298,7 +433,7 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
       if (tabKeys(event)) event.preventDefault();
       return;
     }
-    if (!plain(event) || composing(event) || snap.editing) return;
+    if (!plain(event) || composing(event) || event.shiftKey || snap.editing) return;
     // Return on a focused button belongs to that button.
     const onControl = (event.target as Element).closest?.("button, input") != null;
     if (event.key === "ArrowDown") store.select(moveSelection(list, snap.selection, 1));
@@ -310,7 +445,7 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
   };
 
   const searchKeys = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (!plain(event) || composing(event)) return;
+    if (!plain(event) || composing(event) || event.shiftKey) return;
     if (event.key === "Escape" && (snap.text || snap.keyFilter || snap.filter !== "all")) {
       store.resetQuery();
       event.preventDefault();
@@ -642,7 +777,8 @@ function placeSlot(slot: HTMLElement, places: ReadonlyMap<string, number>): void
   if (index === undefined) return;
   const value = String(index);
   if (slot.dataset.vindex !== value) slot.dataset.vindex = value;
-  const row = slot.querySelector<HTMLElement>(":scope > .keys-row");
+  const last = slot.lastElementChild as HTMLElement | null;
+  const row = last?.classList.contains("keys-row") ? last : slot.querySelector<HTMLElement>(":scope > .keys-row");
   if (row && row.dataset.index !== value) {
     row.dataset.index = value;
     row.setAttribute("aria-rowindex", String(index + 2));
@@ -724,15 +860,31 @@ function Recorder({
     recording.confirmed > 0 &&
     !recording.held &&
     (!recording.key || keyMatches(recording.key, { key: binding.key, exact: true }));
-  const saved = showsSaved
-    ? binding.conflicts.flatMap((id) => bindings.filter((other) => other.id === id && !other.removed))
-    : [];
   const prompt = recording.prompt;
-  const owners = prompt
-    ? [...new Set(prompt.conflicts.map((other) => formatCommandTitle(other.title)))].join(", ")
-    : "";
+  let owners = "";
+  if (prompt && prompt.conflicts.length > 0) {
+    const seenOwners = new Set<string>();
+    for (let i = 0; i < prompt.conflicts.length; i += 1) {
+      const title = formatCommandTitle(prompt.conflicts[i]!.title);
+      if (seenOwners.has(title)) continue;
+      seenOwners.add(title);
+      owners = owners ? `${owners}, ${title}` : title;
+    }
+  }
   const scoped = Boolean(prompt?.conflicts.length) && prompt!.conflicts.every((other) => other.takesAll === false);
-  const titles = prompt ? [] : [...new Set(saved.map((other) => formatCommandTitle(other.title)))];
+  const titles: string[] = [];
+  if (!prompt && showsSaved && binding.conflicts.length > 0) {
+    const conflictIds = new Set(binding.conflicts);
+    const seenTitles = new Set<string>();
+    for (let i = 0; i < bindings.length; i += 1) {
+      const other = bindings[i]!;
+      if (other.removed || !conflictIds.has(other.id)) continue;
+      const title = formatCommandTitle(other.title);
+      if (seenTitles.has(title)) continue;
+      seenTitles.add(title);
+      titles.push(title);
+    }
+  }
   const taken = Boolean(prompt || recording.refusal);
   const cleanTitle = formatCommandTitle(binding.title);
   const refusalOwner = recording.refusalOwner ? formatCommandTitle(recording.refusalOwner) : undefined;
@@ -1005,7 +1157,7 @@ const BindingRow = memo(function BindingRow({
             onBlur={() => store.cancelEdit()}
             onKeyDown={(event) => {
               event.stopPropagation();
-              if (!plain(event) || composing(event)) return;
+              if (!plain(event) || composing(event) || event.shiftKey) return;
               if (event.key === "Enter") {
                 event.preventDefault();
                 void store.commitWhen(binding, event.currentTarget.value);

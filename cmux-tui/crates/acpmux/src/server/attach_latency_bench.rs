@@ -16,6 +16,7 @@
 //! times, then asks the sidebar's first page (`_acpmux/sessions`, 50 rows) and `_acpmux/status`.
 //! The runtime has four workers, so a read that holds workers shows in the hello.
 
+use crate::block_on::BlockOnErased as _;
 use crate::config::{Config, StoreMode};
 use crate::rpc::{Message, method};
 use crate::store::{LocalStore, SessionMeta, Store};
@@ -273,7 +274,7 @@ fn attach_latency_bench() {
             .enable_all()
             .build()
             .unwrap();
-        let line = runtime.block_on(run(chats));
+        let line = runtime.block_on_erased(run(chats));
         println!("{line}");
     }
 }
@@ -404,7 +405,7 @@ fn attach_restore_bench() {
         std::env::var("ACPMUX_ATTACH_BENCH_OPENS").ok().and_then(|v| v.parse().ok()).unwrap_or(15);
     let runtime =
         tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().unwrap();
-    for line in runtime.block_on(restore_run(opens)) {
+    for line in runtime.block_on_erased(restore_run(opens)) {
         println!("{line}");
     }
 }

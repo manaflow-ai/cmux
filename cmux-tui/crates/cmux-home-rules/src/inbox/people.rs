@@ -45,7 +45,9 @@ pub fn without_dm(contacts: &[Contact], rows: &[Row]) -> usize {
 
 /// `HomeContact.merged`: the team by name, then connections, then agents, each id once.
 pub fn merged(team: &[Contact], connections: &[Contact], agents: &[Contact]) -> Vec<Contact> {
-    let mut members = Vec::with_capacity(team.len() + connections.len() + agents.len());
+    let mut members = Vec::with_capacity(
+        team.len().saturating_add(connections.len()).saturating_add(agents.len()),
+    );
     if team.iter().all(|c| c.name.is_ascii()) {
         members.extend_from_slice(team);
         members.sort_by(|a, b| standard_compare(&a.name, &b.name));
@@ -54,8 +56,9 @@ pub fn merged(team: &[Contact], connections: &[Contact], agents: &[Contact]) -> 
         keyed.sort_by(|(a, _), (b, _)| standard_compare_folded(a, b));
         members.extend(keyed.into_iter().map(|(_, c)| c.clone()));
     }
-    let mut ids: HashSet<&str> =
-        HashSet::with_capacity(team.len() + connections.len() + agents.len());
+    let mut ids: HashSet<&str> = HashSet::with_capacity(
+        team.len().saturating_add(connections.len()).saturating_add(agents.len()),
+    );
     ids.extend(team.iter().map(|c| c.id.as_str()));
     for contact in connections.iter().chain(agents) {
         if ids.insert(contact.id.as_str()) {
@@ -137,12 +140,13 @@ pub fn group_members(
             (ContactSource::Connection, false) => other_conns.push(contact),
         }
     }
-    let total = main_agents.len()
-        + other_agents.len()
-        + main_team.len()
-        + other_team.len()
-        + main_conns.len()
-        + other_conns.len();
+    let total = main_agents
+        .len()
+        .saturating_add(other_agents.len())
+        .saturating_add(main_team.len())
+        .saturating_add(other_team.len())
+        .saturating_add(main_conns.len())
+        .saturating_add(other_conns.len());
     let mut out = Vec::with_capacity(total);
     for bucket in [main_agents, other_agents, main_team, other_team, main_conns, other_conns] {
         out.extend(bucket.into_iter().cloned());

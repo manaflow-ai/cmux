@@ -4,12 +4,18 @@ use std::num::NonZeroU16;
 use cmux_tui_core::{Rect, SurfaceRenderFrame};
 use ghostty_vt::{Cell as VtCell, CellWidth, ColorSpec, CursorInfo, RenderRow, Rgb};
 use ratatui::Frame;
-use ratatui::buffer::{Buffer, CellDiffOption, CellWidth as RatatuiCellWidth};
+use ratatui::buffer::{Buffer, Cell, CellDiffOption, CellWidth as RatatuiCellWidth};
 use ratatui::layout::Rect as RatatuiRect;
 use ratatui::style::{Color, Modifier, Style};
 
 use crate::config::{ChromeTheme, Theme};
 use crate::localization::{Catalog, ForeignViewportMessages, catalog};
+
+const FORCED_WIDTH_ONE: NonZeroU16 = NonZeroU16::MIN;
+const FORCED_WIDTH_TWO: NonZeroU16 = match NonZeroU16::new(2) {
+    Some(value) => value,
+    None => NonZeroU16::MIN,
+};
 
 pub fn draw_render_frame(
     frame: &mut Frame,
@@ -40,6 +46,26 @@ pub fn draw_render_frame_cropped(
     selected: impl Fn(u16, u16) -> bool,
 ) -> Option<(u16, u16)> {
     draw_render_frame_with_catalog(
+        frame,
+        HorizontalViewport { rect, source_x },
+        render,
+        theme,
+        chrome,
+        catalog(),
+        selected,
+    )
+}
+
+pub(crate) fn draw_render_frame_cropped_optional_selection(
+    frame: &mut Frame,
+    rect: Rect,
+    source_x: u16,
+    render: &SurfaceRenderFrame,
+    theme: &Theme,
+    chrome: &ChromeTheme,
+    selected: Option<&impl Fn(u16, u16) -> bool>,
+) -> Option<(u16, u16)> {
+    draw_render_frame_with_catalog_opt(
         frame,
         HorizontalViewport { rect, source_x },
         render,
@@ -82,49 +108,194 @@ fn draw_render_frame_with_catalog(
     catalog: &Catalog,
     selected: impl Fn(u16, u16) -> bool,
 ) -> Option<(u16, u16)> {
+    draw_render_frame_with_catalog_opt(
+        frame,
+        viewport,
+        render,
+        theme,
+        chrome,
+        catalog,
+        Some(&selected),
+    )
+}
+
+#[inline]
+fn cell_attr_bits(cell: &VtCell) -> u8 {
+    u8::from(cell.bold)
+        | (u8::from(cell.faint) << 1)
+        | (u8::from(cell.italic) << 2)
+        | (u8::from(cell.underline) << 3)
+        | (u8::from(cell.strikethrough) << 4)
+        | (u8::from(cell.inverse) << 5)
+        | (u8::from(cell.blink) << 6)
+        | (u8::from(cell.invisible) << 7)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct StyleKey {
+    fg: ColorSpec,
+    bg: ColorSpec,
+    attrs: u8,
+    selected: bool,
+}
+
+#[derive(Clone, Copy)]
+struct ResolvedStyle {
+    fg: Color,
+    bg: Color,
+    modifier: Modifier,
+}
+
+struct StyleCache<'a> {
+    colors: &'a PaletteResolver<'a>,
+    theme: &'a Theme,
+    last_key: StyleKey,
+    last_style: ResolvedStyle,
+}
+
+impl<'a> StyleCache<'a> {
+    #[inline]
+    fn new(colors: &'a PaletteResolver<'a>, theme: &'a Theme) -> Self {
+        Self {
+            colors,
+            theme,
+            last_key: StyleKey {
+                fg: ColorSpec::Default,
+                bg: ColorSpec::Default,
+                attrs: 0,
+                selected: false,
+            },
+            last_style: ResolvedStyle {
+                fg: Color::Reset,
+                bg: Color::Reset,
+                modifier: Modifier::empty(),
+            },
+        }
+    }
+
+    #[inline]
+    fn resolve(&mut self, cell: &VtCell, selected: bool) -> ResolvedStyle {
+        let key = StyleKey { fg: cell.fg, bg: cell.bg, attrs: cell_attr_bits(cell), selected };
+        if key == self.last_key {
+            return self.last_style;
+        }
+        let resolved = resolve_cell_style(key, self.colors, self.theme);
+        self.last_key = key;
+        self.last_style = resolved;
+        resolved
+    }
+}
+
+#[inline]
+fn resolve_cell_style(key: StyleKey, colors: &PaletteResolver<'_>, theme: &Theme) -> ResolvedStyle {
+    let mut fg = colors.resolve_fg(key.fg);
+    let mut bg = colors.resolve_bg(key.bg);
+    let attrs = key.attrs;
+    let mut modifier = Modifier::empty();
+    if attrs != 0 {
+        if attrs & 1 != 0 {
+            modifier |= Modifier::BOLD;
+        }
+        if attrs & (1 << 1) != 0 {
+            modifier |= Modifier::DIM;
+        }
+        if attrs & (1 << 2) != 0 {
+            modifier |= Modifier::ITALIC;
+        }
+        if attrs & (1 << 3) != 0 {
+            modifier |= Modifier::UNDERLINED;
+        }
+        if attrs & (1 << 4) != 0 {
+            modifier |= Modifier::CROSSED_OUT;
+        }
+        if attrs & (1 << 5) != 0 {
+            modifier |= Modifier::REVERSED;
+        }
+        if attrs & (1 << 6) != 0 {
+            modifier |= Modifier::SLOW_BLINK;
+        }
+        if attrs & (1 << 7) != 0 {
+            modifier |= Modifier::HIDDEN;
+        }
+    }
+    if key.selected {
+        bg = theme.selection_bg;
+        if let Some(selection_fg) = theme.selection_fg {
+            fg = selection_fg;
+        }
+        modifier.remove(Modifier::REVERSED);
+    }
+    ResolvedStyle { fg, bg, modifier }
+}
+
+fn draw_render_frame_with_catalog_opt(
+    frame: &mut Frame,
+    viewport: HorizontalViewport,
+    render: &SurfaceRenderFrame,
+    theme: &Theme,
+    chrome: &ChromeTheme,
+    catalog: &Catalog,
+    selected: Option<&impl Fn(u16, u16) -> bool>,
+) -> Option<(u16, u16)> {
     let HorizontalViewport { rect, source_x } = viewport;
     if rect.width == 0 || rect.height == 0 {
         return None;
     }
     let screen = frame.area();
-    let max_cols = rect.width.min(screen.width.saturating_sub(rect.x)) as usize;
-    let max_rows = rect.height.min(screen.height.saturating_sub(rect.y)) as usize;
+    if rect.x < screen.x || rect.y < screen.y {
+        return None;
+    }
+    let max_cols = usize::from(rect.width.min(screen.width.saturating_sub(rect.x)));
+    let max_rows = usize::from(rect.height.min(screen.height.saturating_sub(rect.y)));
     let (snap_cols, snap_rows) = render.frame.size;
     let live = rendered_viewport_rect_cropped(rect, screen, render, source_x);
     let live_cols = usize::from(live.width);
     let live_rows = usize::from(live.height);
     let colors = PaletteResolver::from_frame(render);
-    let blank_style = colors.blank_style();
+    let mut style_cache = StyleCache::new(&colors, theme);
     let buf = frame.buffer_mut();
+    let screen_width = usize::from(screen.width);
+    let row_x_offset = usize::from(rect.x.saturating_sub(screen.x));
+    let source_start = usize::from(source_x);
 
-    for (row, cells) in render.frame.styled_rows().iter().enumerate() {
-        if row >= live_rows {
+    for (row, cells) in render.frame.styled_rows().iter().enumerate().take(live_rows) {
+        let Ok(row_u16) = u16::try_from(row) else { break };
+        let y = rect.y.saturating_add(row_u16);
+        let row_base = usize::from(y.saturating_sub(screen.y))
+            .saturating_mul(screen_width)
+            .saturating_add(row_x_offset);
+        let Some(row_targets) = buf.content.get_mut(row_base..row_base.saturating_add(live_cols))
+        else {
             break;
-        }
-        let y = rect.y + row as u16;
-        let source_x = usize::from(source_x);
-        let available = cells.len().saturating_sub(source_x).min(live_cols);
-        let source_end = source_x.saturating_add(available);
-        for col in 0..available {
-            let source_col = source_x + col;
-            let x = rect.x + col as u16;
-            let cell = &cells[source_col];
-            let partial = partial_wide_cell(cells, source_x, source_end, source_col);
-            let selected = selected_cell(cells, source_col, row, &selected);
-            let target = &mut buf[(x, y)];
-            apply_cell(target, cell, &colors, selected.then_some(theme));
-            if partial {
-                // A clipped half of a wide grapheme is rendered as a normal
-                // blank cell. Clear the forced width applied above so Ratatui
-                // does not skip the adjacent column during diffing.
-                target.set_symbol(" ").set_diff_option(CellDiffOption::None);
+        };
+        let available = cells.len().saturating_sub(source_start).min(live_cols);
+        let source_end = source_start.saturating_add(available);
+        let visible_cells = cells.get(source_start..source_end).unwrap_or_default();
+
+        for (col, (cell, target)) in visible_cells.iter().zip(row_targets.iter_mut()).enumerate() {
+            let source_col = source_start.saturating_add(col);
+            let is_selected = match selected {
+                None => false,
+                Some(sel) => match cell.width {
+                    CellWidth::Narrow => u16::try_from(source_col).is_ok_and(|sc| sel(sc, row_u16)),
+                    CellWidth::SpacerHead => false,
+                    CellWidth::Wide | CellWidth::SpacerTail => {
+                        selected_cell(cells, source_col, row_u16, sel)
+                    }
+                },
+            };
+            let style = style_cache.resolve(cell, is_selected);
+            if cell.width == CellWidth::Narrow {
+                apply_narrow_cell(target, &cell.text, style);
+            } else {
+                let partial = partial_wide_cell(cells, source_start, source_end, source_col);
+                apply_non_narrow_cell(target, cell, style, partial);
             }
         }
-        for col in available..live_cols {
-            let x = rect.x + col as u16;
-            let target = &mut buf[(x, y)];
-            target.reset();
-            target.set_symbol(" ").set_style(blank_style);
+        if let Some(trailing) = row_targets.get_mut(available..live_cols) {
+            for target in trailing {
+                *target = Cell::EMPTY;
+            }
         }
     }
 
@@ -137,8 +308,62 @@ fn draw_render_frame_with_catalog(
 
     render.frame.cursor.and_then(|cursor| {
         cropped_cursor_position(cursor, render.frame.styled_rows(), source_x, live_cols, live_rows)
-            .map(|(x, y)| (rect.x + x, rect.y + y))
+            .map(|(x, y)| (rect.x.saturating_add(x), rect.y.saturating_add(y)))
     })
+}
+
+#[inline]
+fn apply_narrow_cell(target: &mut Cell, text: &str, style: ResolvedStyle) {
+    let bytes = text.as_bytes();
+    if bytes.is_empty() || bytes == b" " {
+        *target = Cell::EMPTY;
+        target.fg = style.fg;
+        target.bg = style.bg;
+        target.modifier = style.modifier;
+        return;
+    }
+    if let &[byte] = bytes {
+        *target = Cell::EMPTY;
+        if (0x21..=0x7e).contains(&byte) {
+            target.set_symbol(text);
+        }
+        target.fg = style.fg;
+        target.bg = style.bg;
+        target.modifier = style.modifier;
+        return;
+    }
+    apply_general_cell(target, text, CellWidth::Narrow, style);
+}
+
+#[inline]
+fn apply_non_narrow_cell(target: &mut Cell, cell: &VtCell, style: ResolvedStyle, partial: bool) {
+    if partial {
+        // A clipped half of a wide grapheme is rendered as a normal blank cell.
+        *target = Cell::EMPTY;
+        target.fg = style.fg;
+        target.bg = style.bg;
+        target.modifier = style.modifier;
+        return;
+    }
+    apply_general_cell(target, &cell.text, cell.width, style);
+}
+
+fn apply_general_cell(target: &mut Cell, raw_text: &str, width: CellWidth, style: ResolvedStyle) {
+    *target = Cell::EMPTY;
+    let text = renderable_cell_text(raw_text);
+    if text.as_ref() != " " {
+        target.set_symbol(&text);
+    }
+    let (columns, forced) = match width {
+        CellWidth::Wide => (2, FORCED_WIDTH_TWO),
+        CellWidth::Narrow | CellWidth::SpacerTail | CellWidth::SpacerHead => (1, FORCED_WIDTH_ONE),
+    };
+    if text.cell_width() != columns {
+        target.set_diff_option(CellDiffOption::ForcedWidth(forced));
+    }
+    target.fg = style.fg;
+    target.bg = style.bg;
+    target.modifier = style.modifier;
 }
 
 /// Return whether a grid cell is selected, treating both columns of a wide
@@ -150,30 +375,34 @@ fn draw_render_frame_with_catalog(
 fn selected_cell(
     cells: &[VtCell],
     source_col: usize,
-    row: usize,
+    row: u16,
     selected: &impl Fn(u16, u16) -> bool,
 ) -> bool {
-    let selected_here =
-        cells[source_col].width != CellWidth::SpacerHead && selected(source_col as u16, row as u16);
-    let paired_col = match cells[source_col].width {
+    let Some(cell) = cells.get(source_col) else { return false };
+    let selected_here = cell.width != CellWidth::SpacerHead
+        && u16::try_from(source_col).is_ok_and(|col| selected(col, row));
+    if selected_here {
+        return true;
+    }
+    let paired_col = match cell.width {
         CellWidth::Wide
             if cells
                 .get(source_col.saturating_add(1))
                 .is_some_and(|next| next.width == CellWidth::SpacerTail) =>
         {
-            Some(source_col + 1)
+            Some(source_col.saturating_add(1))
         }
         CellWidth::SpacerTail
             if source_col > 0
                 && cells
-                    .get(source_col - 1)
+                    .get(source_col.saturating_sub(1))
                     .is_some_and(|previous| previous.width == CellWidth::Wide) =>
         {
-            Some(source_col - 1)
+            Some(source_col.saturating_sub(1))
         }
         CellWidth::Narrow | CellWidth::SpacerHead | CellWidth::Wide | CellWidth::SpacerTail => None,
     };
-    selected_here || paired_col.is_some_and(|col| selected(col as u16, row as u16))
+    paired_col.and_then(|col| u16::try_from(col).ok()).is_some_and(|col| selected(col, row))
 }
 
 /// Return a cursor position that is drawable in a horizontally cropped frame.
@@ -188,30 +417,35 @@ fn cropped_cursor_position(
     live_rows: usize,
 ) -> Option<(u16, u16)> {
     let mut x = cursor.x;
-    let row = rows.get(cursor.y as usize)?;
+    let row = rows.get(usize::from(cursor.y))?;
     if x > 0
-        && row.get(x as usize).is_some_and(|cell| cell.width == CellWidth::SpacerTail)
-        && row.get((x - 1) as usize).is_some_and(|cell| cell.width == CellWidth::Wide)
+        && row.get(usize::from(x)).is_some_and(|cell| cell.width == CellWidth::SpacerTail)
+        && row
+            .get(usize::from(x.saturating_sub(1)))
+            .is_some_and(|cell| cell.width == CellWidth::Wide)
     {
-        x -= 1;
+        x = x.saturating_sub(1);
     }
 
-    if x < source_x || usize::from(x - source_x) >= live_cols || (cursor.y as usize) >= live_rows {
+    if x < source_x
+        || usize::from(x.saturating_sub(source_x)) >= live_cols
+        || usize::from(cursor.y) >= live_rows
+    {
         return None;
     }
 
     // A wide lead is drawable only when its trailing spacer is also inside
     // the crop. This matches partial_wide_cell, which blanks split pairs.
-    if row.get(x as usize).is_some_and(|cell| cell.width == CellWidth::Wide)
-        && (usize::from(x - source_x).saturating_add(1) >= live_cols
+    if row.get(usize::from(x)).is_some_and(|cell| cell.width == CellWidth::Wide)
+        && (usize::from(x.saturating_sub(source_x)).saturating_add(1) >= live_cols
             || !row
-                .get(x.saturating_add(1) as usize)
+                .get(usize::from(x).saturating_add(1))
                 .is_some_and(|cell| cell.width == CellWidth::SpacerTail))
     {
         return None;
     }
 
-    Some((x - source_x, cursor.y))
+    Some((x.saturating_sub(source_x), cursor.y))
 }
 
 fn partial_wide_cell(
@@ -220,7 +454,8 @@ fn partial_wide_cell(
     source_end: usize,
     source_col: usize,
 ) -> bool {
-    match cells[source_col].width {
+    let Some(cell) = cells.get(source_col) else { return false };
+    match cell.width {
         CellWidth::Wide => cells
             .get(source_col.saturating_add(1))
             .filter(|_| source_col.saturating_add(1) < source_end)
@@ -249,40 +484,70 @@ fn draw_foreign_viewport(
     catalog: &Catalog,
 ) {
     let dead_style = Style::default().bg(chrome.foreign_viewport_bg).add_modifier(Modifier::DIM);
+    let mut dead_cell = Cell::EMPTY;
+    dead_cell.set_style(dead_style);
+    let screen = buf.area;
+    let screen_width = usize::from(screen.width);
+    let x_offset = usize::from(rect.x.saturating_sub(screen.x));
     for row in 0..live_rows {
-        for col in live_cols..max_cols {
-            let cell = &mut buf[(rect.x + col as u16, rect.y + row as u16)];
-            cell.reset();
-            cell.set_symbol(" ").set_style(dead_style);
+        let Ok(row_u16) = u16::try_from(row) else { break };
+        let y = rect.y.saturating_add(row_u16);
+        let row_base = usize::from(y.saturating_sub(screen.y))
+            .saturating_mul(screen_width)
+            .saturating_add(x_offset);
+        if let Some(slice) = buf
+            .content
+            .get_mut(row_base.saturating_add(live_cols)..row_base.saturating_add(max_cols))
+        {
+            for cell in slice {
+                *cell = dead_cell.clone();
+            }
         }
     }
     for row in live_rows..max_rows {
-        for col in 0..max_cols {
-            let cell = &mut buf[(rect.x + col as u16, rect.y + row as u16)];
-            cell.reset();
-            cell.set_symbol(" ").set_style(dead_style);
+        let Ok(row_u16) = u16::try_from(row) else { break };
+        let y = rect.y.saturating_add(row_u16);
+        let row_base = usize::from(y.saturating_sub(screen.y))
+            .saturating_mul(screen_width)
+            .saturating_add(x_offset);
+        if let Some(slice) = buf.content.get_mut(row_base..row_base.saturating_add(max_cols)) {
+            for cell in slice {
+                *cell = dead_cell.clone();
+            }
         }
     }
 
     let boundary_style = dead_style.fg(chrome.foreign_viewport_boundary_fg);
     let has_right_band = live_cols < max_cols;
     let has_bottom_band = live_rows < max_rows;
-    if has_right_band {
-        let x = rect.x + live_cols as u16;
+    if has_right_band && let Ok(live_cols_u16) = u16::try_from(live_cols) {
+        let x = rect.x.saturating_add(live_cols_u16);
         for row in 0..live_rows {
-            buf[(x, rect.y + row as u16)].set_symbol("│").set_style(boundary_style);
+            if let Ok(row_u16) = u16::try_from(row)
+                && let Some(cell) = buf.cell_mut((x, rect.y.saturating_add(row_u16)))
+            {
+                cell.set_symbol("│").set_style(boundary_style);
+            }
         }
     }
-    if has_bottom_band {
-        let y = rect.y + live_rows as u16;
+    if has_bottom_band && let Ok(live_rows_u16) = u16::try_from(live_rows) {
+        let y = rect.y.saturating_add(live_rows_u16);
         for col in 0..live_cols {
-            buf[(rect.x + col as u16, y)].set_symbol("─").set_style(boundary_style);
+            if let Ok(col_u16) = u16::try_from(col)
+                && let Some(cell) = buf.cell_mut((rect.x.saturating_add(col_u16), y))
+            {
+                cell.set_symbol("─").set_style(boundary_style);
+            }
         }
     }
-    if has_right_band && has_bottom_band {
-        buf[(rect.x + live_cols as u16, rect.y + live_rows as u16)]
-            .set_symbol("┘")
-            .set_style(boundary_style);
+    if has_right_band
+        && has_bottom_band
+        && let (Ok(live_cols_u16), Ok(live_rows_u16)) =
+            (u16::try_from(live_cols), u16::try_from(live_rows))
+        && let Some(cell) = buf
+            .cell_mut((rect.x.saturating_add(live_cols_u16), rect.y.saturating_add(live_rows_u16)))
+    {
+        cell.set_symbol("┘").set_style(boundary_style);
     }
 
     draw_foreign_size_hint(
@@ -333,17 +598,24 @@ fn draw_foreign_size_hint(
             // If the right band cannot hold the explanation, put it one row below
             // the bottom hairline and end it at the live viewport's bottom-right
             // corner when space allows.
-            let available = max_cols - 2;
+            let available = max_cols.saturating_sub(2);
             let width = hint_width.min(available);
             let x = live_cols.saturating_sub(width.saturating_add(1)).max(1);
-            Some((x, live_rows + 1, width))
+            Some((x, live_rows.saturating_add(1), width))
         } else {
             None
         };
 
     let Some((x, y, width)) = placement else { return };
+    let (Ok(x_u16), Ok(y_u16)) = (u16::try_from(x), u16::try_from(y)) else { return };
     let Some(hint) = messages.hint(snap_cols, snap_rows) else { return };
-    buf.set_stringn(rect.x + x as u16, rect.y + y as u16, hint.as_str(), width, style);
+    buf.set_stringn(
+        rect.x.saturating_add(x_u16),
+        rect.y.saturating_add(y_u16),
+        hint.as_str(),
+        width,
+        style,
+    );
 }
 
 struct PaletteResolver<'a> {
@@ -372,18 +644,23 @@ impl<'a> PaletteResolver<'a> {
         }
     }
 
+    #[inline]
     fn resolve(&self, spec: ColorSpec, default: Rgb) -> Color {
         match spec {
             ColorSpec::Default => rgb_color(default),
             ColorSpec::Rgb(rgb) => Color::Rgb(rgb.r, rgb.g, rgb.b),
             ColorSpec::Palette(idx) => {
-                resolve_palette_color(idx, self.overridden[idx as usize], self.colors[idx as usize])
+                let index = usize::from(idx);
+                let overridden = self.overridden.get(index).copied().unwrap_or(false);
+                let color = self.colors.get(index).copied().unwrap_or(default);
+                resolve_palette_color(idx, overridden, color)
             }
         }
     }
 
     /// The default foreground stays unset (`Color::Reset`) so the host
     /// terminal's own foreground applies.
+    #[inline]
     fn resolve_fg(&self, spec: ColorSpec) -> Color {
         match spec {
             ColorSpec::Default => Color::Reset,
@@ -393,6 +670,7 @@ impl<'a> PaletteResolver<'a> {
 
     /// The default background stays unpainted (`Color::Reset`) so the host
     /// terminal's own background shows through, notably over ssh.
+    #[inline]
     fn resolve_bg(&self, spec: ColorSpec) -> Color {
         match spec {
             ColorSpec::Default => Color::Reset,
@@ -400,21 +678,50 @@ impl<'a> PaletteResolver<'a> {
         }
     }
 
+    #[cfg(test)]
     fn blank_style(&self) -> Style {
         Style::default().fg(Color::Reset).bg(Color::Reset)
     }
 }
 
+#[cfg(test)]
+fn apply_cell(
+    target: &mut Cell,
+    cell: &VtCell,
+    colors: &PaletteResolver<'_>,
+    selected: Option<&Theme>,
+) {
+    let default_theme = Theme::default();
+    let theme = selected.unwrap_or(&default_theme);
+    let style = resolve_cell_style(
+        StyleKey {
+            fg: cell.fg,
+            bg: cell.bg,
+            attrs: cell_attr_bits(cell),
+            selected: selected.is_some(),
+        },
+        colors,
+        theme,
+    );
+    if cell.width == CellWidth::Narrow {
+        apply_narrow_cell(target, &cell.text, style);
+    } else {
+        apply_general_cell(target, &cell.text, cell.width, style);
+    }
+}
+
+#[inline]
 fn rgb_color(rgb: Rgb) -> Color {
     Color::Rgb(rgb.r, rgb.g, rgb.b)
 }
 
+#[inline]
 fn resolve_palette_color(idx: u8, overridden: bool, rgb: Rgb) -> Color {
     if overridden {
         return Color::Rgb(rgb.r, rgb.g, rgb.b);
     }
-    if idx < 16 {
-        return BASIC_PALETTE_COLORS[idx as usize];
+    if let Some(&basic) = BASIC_PALETTE_COLORS.get(usize::from(idx)) {
+        return basic;
     }
     Color::Indexed(idx)
 }
@@ -438,67 +745,22 @@ const BASIC_PALETTE_COLORS: [Color; 16] = [
     Color::White,
 ];
 
-fn apply_cell(
-    target: &mut ratatui::buffer::Cell,
-    cell: &VtCell,
-    colors: &PaletteResolver<'_>,
-    selected: Option<&Theme>,
-) {
-    target.reset();
-    let text = renderable_cell_text(&cell.text);
-    target.set_symbol(&text);
-    let columns = match cell.width {
-        CellWidth::Wide => 2,
-        CellWidth::Narrow | CellWidth::SpacerTail | CellWidth::SpacerHead => 1,
-    };
-    if text.cell_width() != columns {
-        target.set_diff_option(CellDiffOption::ForcedWidth(
-            NonZeroU16::new(columns).expect("Ghostty cells always occupy at least one column"),
-        ));
-    }
-
-    let mut style = Style::default();
-    style = style.fg(colors.resolve_fg(cell.fg));
-    style = style.bg(colors.resolve_bg(cell.bg));
-    let mut modifier = Modifier::empty();
-    if cell.bold {
-        modifier |= Modifier::BOLD;
-    }
-    if cell.faint {
-        modifier |= Modifier::DIM;
-    }
-    if cell.italic {
-        modifier |= Modifier::ITALIC;
-    }
-    if cell.underline {
-        modifier |= Modifier::UNDERLINED;
-    }
-    if cell.strikethrough {
-        modifier |= Modifier::CROSSED_OUT;
-    }
-    if cell.inverse {
-        modifier |= Modifier::REVERSED;
-    }
-    if cell.blink {
-        modifier |= Modifier::SLOW_BLINK;
-    }
-    if cell.invisible {
-        modifier |= Modifier::HIDDEN;
-    }
-    style = style.add_modifier(modifier);
-    if let Some(theme) = selected {
-        style = style.bg(theme.selection_bg);
-        if let Some(fg) = theme.selection_fg {
-            style = style.fg(fg);
-        }
-        style = style.remove_modifier(Modifier::REVERSED);
-    }
-    target.set_style(style);
-}
-
 fn renderable_cell_text(text: &str) -> Cow<'_, str> {
     if text.is_empty() {
         return Cow::Borrowed(" ");
+    }
+    let bytes = text.as_bytes();
+    if bytes.is_ascii() {
+        if bytes.iter().all(|&b| (0x20..0x7f).contains(&b)) {
+            return Cow::Borrowed(text);
+        }
+        let mut sanitized = String::with_capacity(bytes.len());
+        for &b in bytes {
+            if (0x20..0x7f).contains(&b) {
+                sanitized.push(char::from(b));
+            }
+        }
+        return if sanitized.is_empty() { Cow::Borrowed(" ") } else { Cow::Owned(sanitized) };
     }
     if !text.chars().any(char::is_control) {
         return Cow::Borrowed(text);

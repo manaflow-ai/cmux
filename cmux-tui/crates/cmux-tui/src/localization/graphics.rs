@@ -57,7 +57,9 @@ impl GraphicsMessages {
     }
 }
 
-pub(super) const ENGLISH: GraphicsMessages = GraphicsMessages {
+#[rustfmt::skip]
+pub(super) fn english() -> GraphicsMessages {
+    cmux_embed::packed_struct!(GraphicsMessages {
     output_failed: "Terminal graphics output failed; restoring the terminal",
     parser_recovery_failed: "Terminal graphics output could not reset the terminal parser; restoring the terminal",
     kitty_image_budget_worker_start_failed: "Failed to start Kitty image budget worker: {error}",
@@ -65,9 +67,12 @@ pub(super) const ENGLISH: GraphicsMessages = GraphicsMessages {
     kitty_image_budget_update_exhausted: "Kitty image budget update failed, stopped after exhausting retries: {summary}",
     cell_pixel_update_retries_exhausted: "Cell pixel update stopped after {attempts} retry attempts with {remaining} unconverged surface(s) at {width}x{height}; a later host acknowledgement can still recover",
     browser_surface_resize_failed: "Browser surface {surface} resize to {cols}x{rows} failed: {error}",
-};
+})
+}
 
-pub(super) const JAPANESE: GraphicsMessages = GraphicsMessages {
+#[rustfmt::skip]
+pub(super) fn japanese() -> GraphicsMessages {
+    cmux_embed::packed_struct!(GraphicsMessages {
     output_failed: "ターミナル画像の出力に失敗したため、ターミナルを復元します",
     parser_recovery_failed: "ターミナル画像の出力後にパーサーをリセットできなかったため、ターミナルを復元します",
     kitty_image_budget_worker_start_failed: "Kitty 画像予算ワーカーを開始できませんでした: {error}",
@@ -75,4 +80,5 @@ pub(super) const JAPANESE: GraphicsMessages = GraphicsMessages {
     kitty_image_budget_update_exhausted: "Kitty 画像予算の更新に失敗し、再試行回数の上限に達したため停止しました: {summary}",
     cell_pixel_update_retries_exhausted: "セルピクセル更新は {attempts} 回の再試行後に停止しました。{width}x{height} で未収束のサーフェスが {remaining} 個あります。後続のホスト確認応答で復旧できます",
     browser_surface_resize_failed: "ブラウザサーフェス {surface} の {cols}x{rows} へのサイズ変更に失敗しました: {error}",
-};
+})
+}

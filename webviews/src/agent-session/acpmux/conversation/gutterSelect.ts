@@ -7,6 +7,7 @@
 // Cleanup: window and scroll listeners and the frame request are removed on pointerup, on a move with the button up, on window blur, and on unmount. A selection the drag leaves keeps its two end rows mounted via one `selectionchange` listener and one childList MutationObserver on those rows' parents. Both go when the selection is cleared, leaves its row or loses an end row, on the next margin press, on chat change, or on unmount. One caret hit test per animation frame during a drag. Edge scrolling repeats only while the pointer stays above or below the view, and stops at the view's end.
 
 import { swallowsPress } from "../menuPressGuard";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// A row held mounted while a drag's selection starts in it: its id and its index at drag start (from `aria-posinset`, no row walk).
 export type HeldRow = { id: string; index: number };
@@ -289,6 +290,7 @@ export function installGutterSelect(
   };
   let drag: Drag | undefined;
   let frame = 0;
+  let stopDragVisibility: (() => void) | undefined;
   /// Rows held (`hold`) for the drag or its selection: the start row, and the end row once the button lifts.
   let held: { row: HTMLElement; focus?: HTMLElement } | undefined;
   const inThread = (caret: Caret | undefined): caret is Caret => caret != null && thread.contains(caret.node);
@@ -306,6 +308,10 @@ export function installGutterSelect(
     frame = 0;
     const current = drag;
     if (!current?.selecting) return;
+    if (isPageHidden(doc)) {
+      stop();
+      return;
+    }
     const step = edgeScrollStep(current.y, current.geometry.view);
     const before = scroller.scrollTop;
     if (step !== 0) {
@@ -322,7 +328,12 @@ export function installGutterSelect(
   };
   /// The view scrolled under a still pointer (wheel or edge scroll), so the caret under it moved.
   const onScroll = () => {
-    if (drag?.selecting && !frame) frame = win.requestAnimationFrame(tick);
+    if (!drag?.selecting) return;
+    if (isPageHidden(doc)) {
+      stop();
+      return;
+    }
+    if (!frame) frame = win.requestAnimationFrame(tick);
   };
   /// Frees the held rows: selection cleared, moved, or another press began.
   const release = () => {
@@ -367,14 +378,26 @@ export function installGutterSelect(
     const anchorRow = held?.row;
     if (current?.selecting && anchorRow?.isConnected && selection && !selection.isCollapsed) {
       const focusRow = rowOf(selection.focusNode);
-      const rows = [anchorRow, ...(focusRow && focusRow !== anchorRow ? [focusRow] : [])];
+      const distinctFocus = focusRow && focusRow !== anchorRow ? focusRow : undefined;
       held = { row: anchorRow, focus: focusRow };
-      hold(rows.map(heldRow).filter((row): row is HeldRow => row !== undefined));
+      const heldRows: HeldRow[] = [];
+      const heldAnchor = heldRow(anchorRow);
+      if (heldAnchor) heldRows.push(heldAnchor);
+      if (distinctFocus) {
+        const heldFocus = heldRow(distinctFocus);
+        if (heldFocus) heldRows.push(heldFocus);
+      }
+      hold(heldRows);
       doc.addEventListener("selectionchange", onSelectionChange);
-      for (const row of rows) if (row.parentNode) rowsGone.observe(row.parentNode, { childList: true });
+      if (anchorRow.parentNode) rowsGone.observe(anchorRow.parentNode, { childList: true });
+      if (distinctFocus?.parentNode && distinctFocus.parentNode !== anchorRow.parentNode) {
+        rowsGone.observe(distinctFocus.parentNode, { childList: true });
+      }
     } else release();
     if (frame) win.cancelAnimationFrame(frame);
     frame = 0;
+    stopDragVisibility?.();
+    stopDragVisibility = undefined;
     win.removeEventListener("pointermove", onMove, true);
     win.removeEventListener("pointerup", onUp, true);
     win.removeEventListener("pointercancel", stop, true);
@@ -493,6 +516,10 @@ export function installGutterSelect(
       row,
       selecting: false,
     };
+    stopDragVisibility?.();
+    stopDragVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) stop();
+    }, doc);
     win.addEventListener("pointermove", onMove, true);
     win.addEventListener("pointerup", onUp, true);
     win.addEventListener("pointercancel", stop, true);

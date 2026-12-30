@@ -45,6 +45,7 @@ import {
 } from "../../scrollers";
 import { watchPress } from "../../ui/pressRelease";
 import { observeElementsResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 /**
  * Column widths, in CSS pixels, for each table of the open file. A table is known by its index in
@@ -218,11 +219,7 @@ function localStore(): WidthStorage | null {
   }
 }
 
-/**
- * Widths kept in the page's own storage, per file path: the dev page and an older host with no
- * `setTableWidths`. In the app the page's storage does not outlive the tab (its WebKit data store
- * is not persistent), so the app keeps them with the file (`hostTableWidths`).
- */
+/** Page-storage fallback widths per file path (the app persists them on the file via `hostTableWidths`). */
 export function storedTableWidths(
   path: () => string | undefined,
   storage: WidthStorage | null = localStore(),
@@ -237,12 +234,14 @@ export function storedTableWidths(
       }
     },
     save(file, value) {
+      if (!storage) return;
+      const k = key(file);
       try {
-        if (value) storage?.setItem(key(file), JSON.stringify(value));
-        else storage?.removeItem(key(file));
-      } catch {
-        // A full or refused storage only loses the widths on the next reopen.
-      }
+        if (value) {
+          const raw = JSON.stringify(value);
+          if (storage.getItem(k) !== raw) storage.setItem(k, raw);
+        } else if (storage.getItem(k) !== null) storage.removeItem(k);
+      } catch {}
     },
   });
 }
@@ -352,7 +351,12 @@ export class ResizableTableView extends TableView {
     this.dom.addEventListener("scroll", this.layoutChanged, { passive: true });
     this.dom.addEventListener("wheel", this.shiftWheel, { passive: false });
     // The box and the table change size with the pane, the text width, an edit and a column drag.
-    this.stopResize = observeElementsResize([this.dom, this.table], this.layoutChanged);
+    this.stopResize = observeElementsResize([this.dom, this.table], this.onResize);
+    this.stopVisibility = onPageVisibilityChange((hidden) => {
+      if (this.destroyed || hidden || !this.pendingLayout) return;
+      this.pendingLayout = false;
+      this.prepareLayoutChanged(false)?.();
+    }, this.dom.ownerDocument);
     this.unsubscribe = widths?.subscribe(() => this.applySaved()) ?? (() => {});
     // Its thin thumb fades in and out under the scrollbar fade (scrollers.ts SIDEWAYS_INK).
     this.unfade = followShownScrollerFade(this.dom, SIDEWAYS_INK);
@@ -364,6 +368,9 @@ export class ResizableTableView extends TableView {
   private readonly unfade: () => void;
 
   private readonly stopResize: () => void;
+  private readonly stopVisibility: () => void;
+  private pendingLayout = false;
+  private destroyed = false;
   /** Where the pointer last was over the table's box (client coordinates); null once it left. */
   private pointer: { x: number; y: number } | null = null;
   /** Last applied handle styles so 120Hz hover over the same boundary skips redundant style writes. */
@@ -373,18 +380,54 @@ export class ResizableTableView extends TableView {
    * A scroll or a size change moved the boundaries under a still pointer: the line follows the
    * pointer (shown only if it is on a boundary now), never stays where the pointer no longer is.
    */
-  private readonly layoutChanged = (): void => {
+  private prepareLayoutChanged(fromObserver: boolean): (() => void) | undefined {
+    if (this.destroyed) return undefined;
     const box = this.dom;
+    if (isPageHidden(box.ownerDocument)) {
+      this.pendingLayout = true;
+      return undefined;
+    }
     const scrollLeft = box.scrollLeft;
     const clientWidth = box.clientWidth;
     const scrollWidth = box.scrollWidth;
+    // Ignore hidden-tab 0-width collapse during ResizeObserver callbacks so edge fades and
+    // sideways-scroll state stay intact across tab switches.
+    if (fromObserver && clientWidth <= 0 && box.getBoundingClientRect().width <= 0) return undefined;
     const edges = sidewaysEdges({ scrollLeft, clientWidth, scrollWidth });
-    if (box.hasAttribute(MORE_LEFT_ATTRIBUTE) !== edges.left) box.toggleAttribute(MORE_LEFT_ATTRIBUTE, edges.left);
-    if (box.hasAttribute(MORE_RIGHT_ATTRIBUTE) !== edges.right) box.toggleAttribute(MORE_RIGHT_ATTRIBUTE, edges.right);
     const sideways = clientWidth < scrollWidth - 0.5;
-    if (box.hasAttribute(SIDEWAYS_ATTRIBUTE) !== sideways) box.toggleAttribute(SIDEWAYS_ATTRIBUTE, sideways);
-    if (!this.dragging) this.refresh();
+    const shouldRefresh = !this.dragging;
+    let handlePlan:
+      | { column: number; left: number; width: number; line: number; top: number; height: number }
+      | null
+      | undefined;
+    if (shouldRefresh && this.pointer) {
+      const tableRect = this.table.getBoundingClientRect();
+      if (this.pointer.y >= tableRect.top && this.pointer.y < tableRect.bottom) {
+        const boxRect = box.getBoundingClientRect();
+        const hit = this.hit(this.pointer.x, boxRect, tableRect);
+        handlePlan = hit ? this.planHandlePlace(hit, boxRect, tableRect) : null;
+      } else {
+        handlePlan = null;
+      }
+    }
+    return () => {
+      if (this.destroyed) return;
+      if (box.hasAttribute(MORE_LEFT_ATTRIBUTE) !== edges.left) box.toggleAttribute(MORE_LEFT_ATTRIBUTE, edges.left);
+      if (box.hasAttribute(MORE_RIGHT_ATTRIBUTE) !== edges.right)
+        box.toggleAttribute(MORE_RIGHT_ATTRIBUTE, edges.right);
+      if (box.hasAttribute(SIDEWAYS_ATTRIBUTE) !== sideways) box.toggleAttribute(SIDEWAYS_ATTRIBUTE, sideways);
+      if (shouldRefresh) {
+        if (!this.pointer || !handlePlan) this.hide();
+        else this.applyHandlePlace(handlePlan);
+      }
+    };
+  }
+
+  private readonly layoutChanged = (): void => {
+    this.prepareLayoutChanged(false)?.();
   };
+
+  private readonly onResize = (): (() => void) | undefined => this.prepareLayoutChanged(true);
 
   private readonly leave = (): void => {
     this.pointer = null;
@@ -545,18 +588,32 @@ export class ResizableTableView extends TableView {
   }
 
   /** Shows the handle over exactly `zone`, its line on the boundary. */
-  private place(
+  private planHandlePlace(
     zone: { column: number; line: number; start: number; end: number },
     box: DOMRect,
     table: DOMRect,
-  ): void {
-    this.column = zone.column;
+  ): { column: number; left: number; width: number; line: number; top: number; height: number } {
     const origin = box.left + this.dom.clientLeft - this.dom.scrollLeft;
-    const left = zone.start - origin;
-    const width = zone.end - zone.start;
-    const line = zone.line - zone.start;
-    const top = table.top - box.top - this.dom.clientTop;
-    const height = table.height;
+    return {
+      column: zone.column,
+      left: zone.start - origin,
+      width: zone.end - zone.start,
+      line: zone.line - zone.start,
+      top: table.top - box.top - this.dom.clientTop,
+      height: table.height,
+    };
+  }
+
+  private applyHandlePlace(plan: {
+    column: number;
+    left: number;
+    width: number;
+    line: number;
+    top: number;
+    height: number;
+  }): void {
+    const { column, left, width, line, top, height } = plan;
+    this.column = column;
     const prev = this.lastHandle;
     if (
       prev &&
@@ -577,6 +634,14 @@ export class ResizableTableView extends TableView {
     this.handle.style.top = `${top}px`;
     this.handle.style.height = `${height}px`;
     if (this.handle.hidden) this.handle.hidden = false;
+  }
+
+  private place(
+    zone: { column: number; line: number; start: number; end: number },
+    box: DOMRect,
+    table: DOMRect,
+  ): void {
+    this.applyHandlePlace(this.planHandlePlace(zone, box, table));
   }
 
   /** Shows the handle on the right boundary of `column` (during a drag and after a fit). */
@@ -688,6 +753,8 @@ export class ResizableTableView extends TableView {
   }
 
   destroy(): void {
+    this.destroyed = true;
+    this.stopVisibility();
     this.stopDrag?.();
     this.stopDrag = undefined;
     this.unfade();

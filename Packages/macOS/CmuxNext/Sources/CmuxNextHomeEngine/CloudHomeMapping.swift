@@ -1,5 +1,6 @@
 import CmuxHomeCore
 import CmuxNextDaemon
+import CmuxNextCompat
 import CryptoKit
 import Foundation
 
@@ -41,14 +42,14 @@ public nonisolated struct CloudIdentity: Hashable, Sendable {
     /// The Worker's user id for a Stack user of a Stack project.
     public static func workerUserID(stackProjectID: String, stackUserID: String) -> String {
         let digest = SHA256.hash(data: Data("stack:\(stackProjectID):\(stackUserID)".utf8))
-        return "user_" + digest.map { String(format: "%02x", $0) }.joined().prefix(20)
+        return "user_" + HexEncoding.lowercase(digest.prefix(10))
     }
 
     /// The Worker's team id for a Stack team of a Stack project (the API's `stackTeamIdFor`), the
     /// id `x-cmux-team` and `user.teams.list` use for the team `ActiveTeam` names by its Stack id.
     public static func workerTeamID(stackProjectID: String, stackTeamID: String) -> String {
         let digest = SHA256.hash(data: Data("stack-team:\(stackProjectID):\(stackTeamID.lowercased())".utf8))
-        return "team_" + digest.map { String(format: "%02x", $0) }.joined().prefix(20)
+        return "team_" + HexEncoding.lowercase(digest.prefix(10))
     }
 
     func toHome(_ id: String) -> ParticipantID { id == participantID || id == cloudID ? localID : ParticipantID(id) }

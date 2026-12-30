@@ -1,5 +1,7 @@
 // Owns the viewer's document-level wiring: page data attributes, native viewer navigation, and
 // the dismiss rules of the options menu and file search.
+import { matchesMedia, prefersReducedMotion } from "../ui/mediaQuery";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { computedTranslateX, createFilesPanelMotion, type FilesPanelMotion } from "../files-panel-motion";
 import { applyDiffViewerStatusToDocument } from "../status";
@@ -16,19 +18,52 @@ export function usePageDataAttributes(state: AppState) {
   // which slides the panel on the compositor at once and flips
   // `data-files-hidden` two frames after the toggle.
   const filesPanelMotion = useRef<FilesPanelMotion | null>(null);
+  const pendingMotionFrames = useRef<Set<number> | null>(null);
+  useEffect(() => {
+    const cancelPendingFrames = () => {
+      const frames = pendingMotionFrames.current;
+      if (!frames) return;
+      for (const id of frames) {
+        if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(id);
+      }
+      frames.clear();
+    };
+    const unsubscribe = onPageVisibilityChange((hidden) => {
+      if (hidden) cancelPendingFrames();
+    }, document);
+    return () => {
+      unsubscribe();
+      cancelPendingFrames();
+    };
+  }, []);
   useLayoutEffect(() => {
-    filesPanelMotion.current ??= createFilesPanelMotion({
-      panel: () => document.getElementById("files-sidebar"),
-      curtain: () => document.getElementById("files-motion-curtain"),
-      timelineTime: () => {
-        const time = document.timeline?.currentTime;
-        return typeof time === "number" ? time : null;
-      },
-      body: document.body,
-      currentOffset: (panel) => computedTranslateX(panel as HTMLElement),
-      requestFrame: (callback) => requestAnimationFrame(() => callback()),
-      reducedMotion: () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false,
-    });
+    let frames = pendingMotionFrames.current;
+    if (!frames) {
+      frames = new Set();
+      pendingMotionFrames.current = frames;
+    }
+    if (!filesPanelMotion.current) {
+      filesPanelMotion.current = createFilesPanelMotion({
+        panel: () => document.getElementById("files-sidebar"),
+        curtain: () => document.getElementById("files-motion-curtain"),
+        timelineTime: () => {
+          const time = document.timeline?.currentTime;
+          return typeof time === "number" ? time : null;
+        },
+        body: document.body,
+        currentOffset: (panel) => computedTranslateX(panel as HTMLElement),
+        requestFrame: (callback) => {
+          let id = 0;
+          id = requestAnimationFrame(() => {
+            frames.delete(id);
+            callback();
+          });
+          frames.add(id);
+          return id;
+        },
+        reducedMotion: () => prefersReducedMotion(window),
+      });
+    }
     filesPanelMotion.current.set(state.filesVisible);
   }, [state.filesVisible]);
   useEffect(() => {
@@ -169,15 +204,31 @@ export function useOptionsDismiss(optionsOpen: boolean, dispatch: React.Dispatch
       dispatch({ type: "set-options-open", open: false });
     };
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        dispatch({ type: "set-options-open", open: false });
-      }
+      if (!isPlainEscape(event)) return;
+      event.preventDefault();
+      dispatch({ type: "set-options-open", open: false });
     };
-    document.addEventListener("click", closeOnOutsideClick);
-    document.addEventListener("keydown", closeOnEscape);
-    return () => {
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      attached = true;
+      document.addEventListener("click", closeOnOutsideClick);
+      document.addEventListener("keydown", closeOnEscape);
+    };
+    const detach = () => {
+      if (!attached) return;
+      attached = false;
       document.removeEventListener("click", closeOnOutsideClick);
       document.removeEventListener("keydown", closeOnEscape);
+    };
+    if (!isPageHidden(document)) attach();
+    const unsubscribe = onPageVisibilityChange((hidden) => {
+      if (hidden) detach();
+      else attach();
+    }, document);
+    return () => {
+      unsubscribe();
+      detach();
     };
   }, [dispatch, optionsOpen]);
 }
@@ -188,8 +239,27 @@ export function closeFileSearch(dispatch: React.Dispatch<AppAction>, targetDocum
   trigger?.focus();
 }
 
+function isPlainEscape(event: KeyboardEvent): boolean {
+  return (
+    event.key === "Escape" &&
+    !event.defaultPrevented &&
+    !event.isComposing &&
+    event.keyCode !== 229 &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.shiftKey
+  );
+}
+
 export function shouldDismissFileSearch(key: string, narrowViewport: boolean): boolean {
   return key === "Escape" && narrowViewport;
+}
+
+const NARROW_VIEWPORT_QUERY = "(max-width: 520px)";
+
+function isNarrowViewport(view: Window): boolean {
+  return matchesMedia(NARROW_VIEWPORT_QUERY, view);
 }
 
 export function useFileSearchDismiss(fileSearchOpen: boolean, dispatch: React.Dispatch<AppAction>) {
@@ -198,12 +268,31 @@ export function useFileSearchDismiss(fileSearchOpen: boolean, dispatch: React.Di
       return;
     }
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (shouldDismissFileSearch(event.key, window.matchMedia("(max-width: 520px)").matches)) {
+      if (!isPlainEscape(event)) return;
+      if (shouldDismissFileSearch(event.key, isNarrowViewport(window))) {
         event.preventDefault();
         closeFileSearch(dispatch);
       }
     };
-    document.addEventListener("keydown", closeOnEscape);
-    return () => document.removeEventListener("keydown", closeOnEscape);
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      attached = true;
+      document.addEventListener("keydown", closeOnEscape);
+    };
+    const detach = () => {
+      if (!attached) return;
+      attached = false;
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+    if (!isPageHidden(document)) attach();
+    const unsubscribe = onPageVisibilityChange((hidden) => {
+      if (hidden) detach();
+      else attach();
+    }, document);
+    return () => {
+      unsubscribe();
+      detach();
+    };
   }, [dispatch, fileSearchOpen]);
 }

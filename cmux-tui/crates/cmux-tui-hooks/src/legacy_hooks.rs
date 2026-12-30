@@ -16,7 +16,8 @@
 //! theirs, and install would never remove it, so it must not keep the hooks
 //! `partial` or start a rewrite on every launch.
 
-use super::{Format, Provider, legacy_bare_helper_prefix};
+use super::owned_scan::{contains_legacy_bare_helper, string_holds_legacy_bare_helper};
+use super::{Format, Provider};
 
 /// The providers whose configs an older installer wrote with the bare helper.
 const LEGACY_PROVIDERS: [&str; 3] = ["antigravity", "rovodev", "kimi"];
@@ -28,40 +29,61 @@ pub(super) fn has_legacy_format(provider: Provider) -> bool {
 /// Whether `part` (cmux's own part of `provider`'s config) holds a command of
 /// the old bare-helper shape.
 pub(super) fn part_holds_legacy_helper(provider: Provider, part: &str) -> bool {
-    has_legacy_format(provider) && part.contains(&legacy_bare_helper_prefix(provider.id))
+    has_legacy_format(provider) && contains_legacy_bare_helper(part, provider.id)
+}
+
+/// Zero-alloc recursive check equivalent to `value.to_string().contains("\"cmux-tui-hook <id> ")`.
+fn value_holds_legacy_helper(value: &serde_json::Value, provider_id: &str) -> bool {
+    match value {
+        serde_json::Value::String(s) => string_holds_legacy_bare_helper(s, provider_id),
+        serde_json::Value::Array(items) => {
+            items.iter().any(|item| value_holds_legacy_helper(item, provider_id))
+        }
+        serde_json::Value::Object(map) => map.iter().any(|(k, v)| {
+            string_holds_legacy_bare_helper(k, provider_id)
+                || value_holds_legacy_helper(v, provider_id)
+        }),
+        _ => false,
+    }
 }
 
 /// Whether `content` (a provider's whole config) holds, in cmux's own part, a
 /// command of the old bare-helper shape for `provider`.
 pub(super) fn holds_legacy_helper(provider: Provider, content: &str) -> bool {
-    has_legacy_format(provider)
-        && cmux_part(provider, content)
-            .is_some_and(|part| part_holds_legacy_helper(provider, &part))
-}
-
-/// cmux's own part of `provider`'s config: the lines of its marked block
-/// (Rovo Dev, Kimi), or its `cmux` group (Antigravity).
-fn cmux_part(provider: Provider, content: &str) -> Option<String> {
     let (start, end) = match provider.format {
         Format::AntigravityJson => {
-            let root: serde_json::Value = serde_json::from_str(content).ok()?;
-            return root.get("cmux").map(serde_json::Value::to_string);
+            // Fast path: without backslash escapes, any JSON string starting with the
+            // legacy helper must appear verbatim with its opening quote in `content`.
+            if !content.contains('\\') && !contains_legacy_bare_helper(content, provider.id) {
+                return false;
+            }
+            let Ok(root) = serde_json::from_str::<serde_json::Value>(content) else {
+                return false;
+            };
+            return root
+                .get("cmux")
+                .is_some_and(|cmux| value_holds_legacy_helper(cmux, provider.id));
         }
         Format::RovoYaml => ("# cmux hooks rovodev begin", "# cmux hooks rovodev end"),
         Format::KimiToml => (
             "# cmux-kimi-hooks-7c3a9f12-4e8b-4d2a-9f15-6b8c0d1e2a3f begin",
             "# cmux-kimi-hooks-7c3a9f12-4e8b-4d2a-9f15-6b8c0d1e2a3f end",
         ),
-        _ => return None,
+        _ => return false,
     };
-    let mut block = Vec::new();
+    if !contains_legacy_bare_helper(content, provider.id) {
+        return false;
+    }
+    let mut found = false;
     for line in content.lines().skip_while(|line| line.trim() != start) {
-        block.push(line);
+        if !found && contains_legacy_bare_helper(line, provider.id) {
+            found = true;
+        }
         if line.trim() == end {
-            return Some(block.join("\n"));
+            return found;
         }
     }
-    None
+    false
 }
 
 /// Rewrites provider `id`'s hooks, in the background, when cmux's part of its

@@ -28,6 +28,10 @@
 # the shots, the video and the copy's log. Exit 0 when every product step passed, 1 on a product failure, 3 when the
 # rig could not run it (no recorder, no session, no download). The copy and its sign-in are removed at the end.
 set -uo pipefail
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh"
+fi
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/cloud-mvp-nightly-readback"
@@ -121,7 +125,7 @@ cleanup() {
     "$side" remove "$name" >/dev/null 2>&1 || cleanup_status=1
   fi
   if [[ -n "${mnt:-}" ]]; then
-    hdiutil detach "$mnt" >/dev/null 2>&1 || cleanup_status=1
+    measure_detach_dmg "$mnt" || cleanup_status=1
   fi
   remove_work "$work" || cleanup_status=1
   return "$cleanup_status"
@@ -130,11 +134,15 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "CMR FAIL rig: download failed"; exit 3; }
+if declare -F measure_download_nightly_dmg >/dev/null 2>&1; then
+  measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" cmux-cloud-mvp-nightly/1 "CMR" || { echo "CMR FAIL rig: download failed"; exit 3; }
+else
+  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "CMR FAIL rig: download failed"; exit 3; }
+fi
 mnt="$work/mnt"; mkdir -p "$mnt" "$work/app"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHTLY.app"
-hdiutil detach "$mnt" >/dev/null; mnt=""
+measure_detach_dmg "$mnt"; mnt=""
 "$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux cloud mvp" --neutral-shell \
   --bundle-env CLOUD_ENVIRONMENTS_ENABLED=true \
   --bundle-env CMUX_FEATURE_FLAGS=cloud-environments-release=true \

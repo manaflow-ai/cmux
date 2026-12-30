@@ -1,4 +1,3 @@
-public import CmuxNextBrowserCore
 import CmuxNextCompat
 import CmuxNextComputerUse
 import CmuxNextWakeups
@@ -119,10 +118,23 @@ public nonisolated final class MacScreenHelper: Sendable {
     /// This build's helper as the browser's page capture helper (``BrowserCaptureHelper/Lookup``, which
     /// `BrowserSharedStores.application` takes): nil when the build carries none (pages then capture in cmux, as
     /// before). A directory read, off the main actor.
-    @concurrent public static func pageCaptureHelper() async -> BrowserCaptureHelper? {
+    /// Neutral descriptor for this build's page capture helper (wrapped into `BrowserCaptureHelper` at the App).
+    public nonisolated struct PageCaptureHelper: Sendable {
+        public let name: String
+        public let readsLocation: Bool
+        public let start: @Sendable (Int32) async -> Int32?
+
+        public init(name: String, readsLocation: Bool, start: @escaping @Sendable (Int32) async -> Int32?) {
+            self.name = name
+            self.readsLocation = readsLocation
+            self.start = start
+        }
+    }
+
+    @concurrent public static func pageCaptureHelper() async -> PageCaptureHelper? {
         guard let helper = bundled() else { return nil }
         let readsLocation = Bundle(url: helper.app)?.object(forInfoDictionaryKey: "NSLocationUsageDescription") is String
-        return BrowserCaptureHelper(name: helper.name, readsLocation: readsLocation) { await helper.startPageCapture(channel: $0) }
+        return PageCaptureHelper(name: helper.name, readsLocation: readsLocation) { await helper.startPageCapture(channel: $0) }
     }
 
     /// Starts the helper's capture worker for pages' screen shares (`__browser-capture`,

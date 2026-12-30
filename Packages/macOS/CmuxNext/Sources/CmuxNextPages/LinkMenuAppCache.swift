@@ -5,47 +5,74 @@ import CmuxNextCompat
 /// right-click does not ask LaunchServices again on the main thread. Each right-click on a link
 /// asked for every app that opens it, the default one, and an icon per app (up to 24), all
 /// synchronously while the menu built: 100 ms to seconds while LaunchServices is cold, and once
-/// more for every click of a burst. Now the first menu for a key asks (as before) and later
-/// menus show the kept answer at once, while one background refresh per key brings it up to
-/// date for the next menu (an app installed since appears one menu later).
+/// more for every click of a burst. Now the first menu for a key asks (as before), clicks within
+/// ``defaultTTL`` return the cached answer with zero LaunchServices work, and stale clicks show
+/// the kept answer at once while one background refresh per key updates it for the next menu.
 nonisolated final class LinkMenuAppCache: Sendable {
     static let shared = LinkMenuAppCache()
+    static let defaultTTL: Duration = .seconds(30)
 
     private struct Entry {
         var apps: [URL]
+        var refreshedAt: ContinuousClock.Instant
         var refreshing = false
     }
 
     private static let maxEntries = 128
     private static let maxIcons = 128
     private let entries = Mutex<[String: Entry]>([:])
+    private let ttl: Duration
+    private let now: @Sendable () -> ContinuousClock.Instant
 
-    /// The apps for `key`: the kept answer (and a refresh in the background), else `compute()` now.
+    init(
+        ttl: Duration = LinkMenuAppCache.defaultTTL,
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
+    ) {
+        self.ttl = ttl
+        self.now = now
+    }
+
+    /// The apps for `key`: the kept answer (and a background refresh once `ttl` elapses), else `compute()` now.
     func apps(for key: String, compute: @escaping @Sendable () -> [URL]) -> [URL] {
-        enum Lookup { case kept([URL], refresh: Bool), missing }
+        enum Lookup {
+            case fresh([URL])
+            case stale([URL], refresh: Bool)
+            case missing
+        }
+
+        let current = now()
         let lookup = entries.withLock { entries -> Lookup in
             guard var entry = entries[key] else { return .missing }
+            if entry.refreshedAt.duration(to: current) < ttl {
+                return .fresh(entry.apps)
+            }
             let refresh = !entry.refreshing
-            entry.refreshing = true
-            entries[key] = entry
-            return .kept(entry.apps, refresh: refresh)
+            if refresh {
+                entry.refreshing = true
+                entries[key] = entry
+            }
+            return .stale(entry.apps, refresh: refresh)
         }
         switch lookup {
         case .missing:
             let apps = compute()
+            let stamp = now()
             entries.withLock { map in
                 if map[key] == nil, map.count >= Self.maxEntries { map.removeAll(keepingCapacity: true) }
-                map[key] = Entry(apps: apps)
+                map[key] = Entry(apps: apps, refreshedAt: stamp)
             }
             return apps
-        case let .kept(apps, refresh):
+        case let .fresh(apps):
+            return apps
+        case let .stale(apps, refresh):
             if refresh {
                 // task-owner: one LaunchServices refresh per key at a time; it only updates this cache
                 Task.detached(priority: .utility) { [self] in
                     let fresh = compute()
+                    let stamp = now()
                     entries.withLock { map in
                         if map[key] == nil, map.count >= Self.maxEntries { map.removeAll(keepingCapacity: true) }
-                        map[key] = Entry(apps: fresh)
+                        map[key] = Entry(apps: fresh, refreshedAt: stamp)
                     }
                 }
             }
@@ -53,7 +80,7 @@ nonisolated final class LinkMenuAppCache: Sendable {
         }
     }
 
-    /// App icons by path, 16 pt. An app's icon is read once per process.
+    /// App icons by path (16 pt) and menu SF Symbols (template), cached once per process.
     @MainActor private static var icons: [String: NSImage] = [:]
 
     @MainActor static func icon(for app: URL) -> NSImage {
@@ -63,5 +90,15 @@ nonisolated final class LinkMenuAppCache: Sendable {
         if icons.count >= Self.maxIcons { icons.removeAll(keepingCapacity: true) }
         icons[app.path] = icon
         return icon
+    }
+
+    @MainActor static func symbol(named name: String) -> NSImage? {
+        let key = "\0symbol:" + name
+        if let cached = icons[key] { return cached }
+        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
+        image.isTemplate = true
+        if icons.count >= Self.maxIcons { icons.removeAll(keepingCapacity: true) }
+        icons[key] = image
+        return image
     }
 }

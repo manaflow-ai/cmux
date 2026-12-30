@@ -139,7 +139,16 @@ function useFilesSearch(
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "p") {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.altKey ||
+        event.shiftKey ||
+        event.metaKey === event.ctrlKey
+      )
+        return;
+      if (event.key.toLowerCase() === "p") {
         event.preventDefault();
         store.prefetchForSearch();
         if (activeNavSeq === undefined) {
@@ -223,7 +232,18 @@ function useFilesSearch(
 
   const handleSearchKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLInputElement>) => {
+      if (
+        event.defaultPrevented ||
+        event.nativeEvent.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey
+      )
+        return;
       if (event.key === "Escape") {
+        event.preventDefault();
         setSearchState({ rootEpoch, query: "", index: 0 });
         setQuickOpenScope(null);
         return;

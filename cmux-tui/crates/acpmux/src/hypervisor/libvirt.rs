@@ -4,6 +4,7 @@
 
 use super::{DOMAIN_PREFIX, HypervisorDriver, PauseMode, Slot, SlotName, SlotSpec, SlotState};
 use anyhow::{Context, Result, anyhow, bail};
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::path::PathBuf;
 
 /// What one program run returned.
@@ -311,7 +312,7 @@ impl<R: Runner> HypervisorDriver for LibvirtDriver<R> {
                 slots.push(Slot { name, state });
             }
         }
-        slots.sort_by(|a, b| a.name.cmp(&b.name));
+        slots.sort_by_erased(|a, b| a.name.cmp(&b.name));
         Ok(slots)
     }
 }

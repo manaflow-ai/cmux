@@ -16,18 +16,8 @@ public struct RemotePlatform: Hashable, Sendable {
 
     /// `uname -s -m` output, for example `Linux x86_64` or `Darwin arm64`.
     public init?(uname: String) {
-        let words = uname.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard words.count >= 2 else { return nil }
-        switch words[0] {
-        case "Linux": os = .linux
-        case "Darwin": os = .macOS
-        default: return nil
-        }
-        switch words[1] {
-        case "x86_64", "amd64": arch = .x86_64
-        case "aarch64", "arm64": arch = .arm64
-        default: return nil
-        }
+        guard let parsed = SSHProbeScanner.shared.parsePlatform(uname: uname) else { return nil }
+        self = parsed
     }
 
     /// The published binary name (`cmux-tui-<triple>`). Linux uses the
@@ -109,21 +99,6 @@ public struct SSHProbeReport: Hashable, Sendable {
     /// Reads ``script(remoteBinary:)`` output; nil when it did not run to
     /// its end marker.
     public static func parse(stdout: String) -> SSHProbeReport? {
-        let lines = stdout.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
-        guard let start = lines.lastIndex(where: { $0.hasPrefix(unameMarker) }),
-              let end = lines[start...].firstIndex(of: endMarker) else { return nil }
-        let platform = RemotePlatform(uname: String(lines[start].dropFirst(unameMarker.count)))
-        let body = lines[(start + 1)..<end].filter { !$0.isEmpty }
-        let binary: Binary
-        if body.contains(missingMarker) {
-            binary = .missing
-        } else if let failed = body.first(where: { $0.hasPrefix(failedMarker) }) {
-            binary = .unrunnable("exit " + failed.dropFirst(failedMarker.count).trimmingCharacters(in: .whitespaces))
-        } else if let json = body.first(where: { $0.hasPrefix("{") }), let probe = try? RemoteProbe.decode(json) {
-            binary = .installed(probe)
-        } else {
-            binary = .unrunnable(body.first ?? "no output")
-        }
-        return SSHProbeReport(platform: platform, binary: binary)
+        SSHProbeScanner.shared.parseProbeReport(stdout: stdout)
     }
 }

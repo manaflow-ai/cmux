@@ -30,6 +30,22 @@ impl Mux {
         op: String,
         run: impl FnOnce() -> anyhow::Result<Value>,
     ) -> anyhow::Result<Value> {
+        let mut run = Some(run);
+        self.inbox_op_once_dyn(key, op, &mut || {
+            let Some(run) = run.take() else {
+                anyhow::bail!("inbox_op_once ran twice");
+            };
+            run()
+        })
+    }
+
+    #[inline(never)]
+    fn inbox_op_once_dyn(
+        &self,
+        key: Option<String>,
+        op: String,
+        run: &mut dyn FnMut() -> anyhow::Result<Value>,
+    ) -> anyhow::Result<Value> {
         use crate::conversation_inbox_once::Seen;
         let Some(key) = key else { return run() };
         let mut once = self.conversations.inbox_ops.lock().unwrap_or_else(PoisonError::into_inner);
@@ -67,12 +83,32 @@ impl Mux {
         &self,
         operation: impl FnOnce(&mut ConversationStore) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
-        let mut store = self.conversations.store.lock().unwrap();
+        let mut operation = Some(operation);
+        let mut out = None;
+        self.with_conversations_dyn(&mut |store| {
+            let Some(operation) = operation.take() else {
+                anyhow::bail!("with_conversations ran twice");
+            };
+            out = Some(operation(store)?);
+            Ok(())
+        })?;
+        out.ok_or_else(|| anyhow::anyhow!("with_conversations did not run"))
+    }
+
+    #[inline(never)]
+    fn with_conversations_dyn(
+        &self,
+        operation: &mut dyn FnMut(&mut ConversationStore) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let mut store = self.conversations.store.lock().unwrap_or_else(PoisonError::into_inner);
         if store.is_none() {
             let directory = self.session_state_directory();
             *store = Some(ConversationStore::open(directory.as_deref())?);
         }
-        operation(store.as_mut().expect("conversation store opened above"))
+        let Some(store) = store.as_mut() else {
+            anyhow::bail!("conversation store not opened");
+        };
+        operation(store)
     }
 
     /// Commit one conversation write, then publish the event `publish`
@@ -95,9 +131,15 @@ impl Mux {
         write: impl FnOnce(&mut ConversationStore) -> anyhow::Result<T>,
         publish: impl FnOnce(&T) -> Vec<MuxEvent>,
     ) -> anyhow::Result<T> {
-        let _order = self.conversations.publish.lock().unwrap();
+        let _order = self.conversations.publish.lock().unwrap_or_else(PoisonError::into_inner);
         let value = self.with_conversations(write)?;
-        for event in publish(&value) {
+        self.publish_conversation_events(publish(&value));
+        Ok(value)
+    }
+
+    #[inline(never)]
+    fn publish_conversation_events(&self, events: Vec<MuxEvent>) {
+        for event in events {
             // A participant's posted message ends its typing (every client
             // drops it on the message; the owner's state follows, so the Home
             // rows never show a Chief working after it answered).
@@ -107,14 +149,16 @@ impl Mux {
                     change,
                     ..
                 } = change.as_ref()
-                && change["kind"] == "message"
-                && let Some(author) = change["message"]["author"].as_str()
+                && change.get("kind").and_then(Value::as_str) == Some("message")
+                && let Some(author) = change
+                    .get("message")
+                    .and_then(|message| message.get("author"))
+                    .and_then(Value::as_str)
             {
                 self.end_conversation_typing(conversation, author);
             }
             self.emit(event);
         }
-        Ok(value)
     }
 
     /// Publishes one live frame of `actor`'s running run (`chief-live-v1`):

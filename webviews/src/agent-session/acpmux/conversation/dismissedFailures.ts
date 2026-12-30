@@ -3,21 +3,54 @@
 // only unique within its chat) in the page's storage, so a closed card stays closed when the chat is
 // opened again; the newest DISMISSED_LIMIT ids are kept.
 import { useSyncExternalStore } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 const KEY = "cmux.agent.dismissedFailures";
 export const DISMISSED_LIMIT = 500;
 
-function load(): string[] {
+let cachedRaw: string | null | undefined;
+
+function readRaw(): string | null {
   try {
-    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(KEY) ?? "[]");
-    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : [];
+    return globalThis.localStorage?.getItem(KEY) ?? null;
   } catch {
-    return [];
+    return null;
   }
 }
 
-let ids = new Set(load());
+function parseIds(raw: string | null): Set<string> {
+  const out = new Set<string>();
+  if (!raw) return out;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      const start = Math.max(0, parsed.length - DISMISSED_LIMIT);
+      for (let i = start; i < parsed.length; i += 1) {
+        const id = parsed[i];
+        if (typeof id === "string") out.add(id);
+      }
+    }
+  } catch {
+    // Corrupt storage falls back to empty.
+  }
+  return out;
+}
+
+cachedRaw = readRaw();
+let ids = parseIds(cachedRaw);
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    const snap: (() => void)[] = [];
+    for (const listener of listeners) snap.push(listener);
+    listenersSnapshot = snap;
+  }
+  const snap = listenersSnapshot;
+  for (let i = 0; i < snap.length; i += 1) snap[i]!();
+}
 
 const keyOf = (chat: string, rowId: string) => `${chat}:${rowId}`;
 
@@ -28,30 +61,84 @@ export function isFailureDismissed(chat: string, rowId: string): boolean {
 export function dismissFailure(chat: string, rowId: string): void {
   const key = keyOf(chat, rowId);
   if (ids.has(key)) return;
-  const next = [...ids, key].slice(-DISMISSED_LIMIT);
-  ids = new Set(next);
+  ids.add(key);
+  while (ids.size > DISMISSED_LIMIT) {
+    const oldest = ids.values().next().value;
+    if (oldest === undefined) break;
+    ids.delete(oldest);
+  }
   try {
-    globalThis.localStorage?.setItem(KEY, JSON.stringify(next));
+    const store = globalThis.localStorage;
+    if (store) {
+      const list: string[] = [];
+      for (const item of ids) list.push(item);
+      const raw = JSON.stringify(list);
+      if (store.getItem(KEY) !== raw) store.setItem(KEY, raw);
+      cachedRaw = raw;
+    }
   } catch {
     // A blocked store keeps the card closed for this page only.
   }
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 // Another page (the same chat in another tab) closed a card: one listener for the page, which reads
 // the key once and tells every footer.
 const changed = (event: StorageEvent) => {
   if (event.key !== KEY && event.key !== null) return;
-  ids = new Set(load());
-  for (const listener of listeners) listener();
+  const raw = readRaw();
+  if (raw === cachedRaw) return;
+  cachedRaw = raw;
+  ids = parseIds(raw);
+  notifyListeners();
 };
 
+let storageAttached = false;
+let stopStorageVisibility: (() => void) | undefined;
+
+function attachStorage() {
+  if (storageAttached) return;
+  storageAttached = true;
+  globalThis.addEventListener?.("storage", changed);
+}
+
+function detachStorage() {
+  if (!storageAttached) return;
+  storageAttached = false;
+  globalThis.removeEventListener?.("storage", changed);
+}
+
+function startStorageWatch() {
+  if (stopStorageVisibility) return;
+  if (!isPageHidden()) attachStorage();
+  stopStorageVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      detachStorage();
+      return;
+    }
+    attachStorage();
+    const raw = readRaw();
+    if (raw !== cachedRaw) {
+      cachedRaw = raw;
+      ids = parseIds(raw);
+      notifyListeners();
+    }
+  });
+}
+
+function stopStorageWatch() {
+  stopStorageVisibility?.();
+  stopStorageVisibility = undefined;
+  detachStorage();
+}
+
 function subscribe(listener: () => void) {
-  if (listeners.size === 0) globalThis.addEventListener?.("storage", changed);
+  if (listeners.size === 0) startStorageWatch();
   listeners.add(listener);
+  listenersSnapshot = null;
   return () => {
-    listeners.delete(listener);
-    if (listeners.size === 0) globalThis.removeEventListener?.("storage", changed);
+    if (listeners.delete(listener)) listenersSnapshot = null;
+    if (listeners.size === 0) stopStorageWatch();
   };
 }
 

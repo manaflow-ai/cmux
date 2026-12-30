@@ -1,116 +1,101 @@
-//! cmux Remote (docs/cmux-remote.md): the daemon's one signed host for
-//! Computer Use and Screen Sharing, the process that holds macOS's
-//! Accessibility and Screen Recording grants.
-//!
-//! The daemon starts the host from a verified copy of the app's embedded
-//! `cmux Remote.app` outside the app bundle (macOS 26 checks Screen Recording
-//! for a process inside an app bundle as the outermost app), with macOS
-//! responsibility disclaimed, so the grants belong to cmux Remote and never
-//! to cmux, the daemon, shells or agents. The host serves its supervisor
-//! socket; the daemon is a client of it, which is what lets a new daemon
-//! adopt a running host after a handoff (docs/cloud-guest-upgrades.md):
-//!
-//! - start: a recorded host (`host.json`: pid, start time, secret, bundle
-//!   digest) that is alive and answers the hello is adopted; otherwise one is
-//!   started when Computer Use or Screen Sharing is on.
-//! - crash or exit: started again with [`Backoff`] while wanted.
-//! - another embedded build: an idle host is drained and replaced at once; a
-//!   busy one (a Screen Sharing session) keeps running until it reports idle.
-//! - daemon handoff: the host keeps serving; it exits by itself when no
-//!   daemon adopts it within its grace.
-//!
-//! The supervisor secret is 32 random bytes per host, given to the host on
-//! an inherited pipe (fd 3) and kept in the 0600 record for the next daemon.
-//! Same-user processes can read that record; the host's sensitive answers
-//! (the app socket's secret) go only to the verified app
-//! (`server/remote_host_command.rs`), and raising access needs the app or the
-//! person (the command's origin rule).
+//! The cmux Remote host supervisor, re-exported from
+//! `cmux_tui_hosts::remote_host` with `Mux` wiring here.
 
-/// Advertised by `identify` once `remote-host-status` and `remote-host-call` exist.
-pub(crate) const REMOTE_HOST_CAPABILITY: &str = "remote-host-v1";
+pub use cmux_tui_hosts::remote_host::*;
 
-/// Agents may turn sharing on or off under the account's standing permission (`agent.*`).
-pub(crate) mod agent_share;
-/// The daemon names the host folder for the agent-share audit rows once at start.
-pub use agent_share::set_host_dir as set_agent_share_audit_dir;
+#[cfg(unix)]
+struct MuxRemoteHostOwner(std::sync::Weak<crate::mux::Mux>);
 
-/// The cmux app's own macOS grants, as the verified app read them
-/// (`remote-host-config` `app_permissions`). In a build without cmux Remote
-/// (Release and NIGHTLY) the app captures the screen itself, so these are the
-/// grants that matter there. Kept in memory only, never in `config.json`: the
-/// app reports them again at each connect and when it becomes active.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
-pub(crate) struct AppPermissions {
-    #[serde(default)]
-    pub(crate) screen_recording: Option<bool>,
-    #[serde(default)]
-    pub(crate) accessibility: Option<bool>,
-}
+#[cfg(unix)]
+impl RemoteHostOwner for MuxRemoteHostOwner {
+    fn emit_screen_device_changed(&self, device_id: Option<String>) {
+        if let Some(mux) = self.0.upgrade() {
+            mux.emit(crate::MuxEvent::ScreenDeviceChanged(device_id));
+        }
+    }
 
-impl AppPermissions {
-    /// `remote-host-status`'s `app.permissions`.
-    pub(crate) fn status(&self) -> serde_json::Value {
-        serde_json::json!({
-            "screen_recording": self.screen_recording,
-            "accessibility": self.accessibility,
-        })
+    fn emit_computer_use_preview(&self, payload: std::sync::Arc<serde_json::Value>) {
+        if let Some(mux) = self.0.upgrade() {
+            mux.emit(crate::MuxEvent::ComputerUsePreview(payload));
+        }
+    }
+
+    fn is_alive(&self) -> bool {
+        self.0.upgrade().is_some()
     }
 }
 
 #[cfg(unix)]
-#[path = "remote_host/unix.rs"]
-mod imp;
-#[cfg(unix)]
-pub(crate) use imp::*;
-
-#[cfg(not(unix))]
-mod imp {
-    use serde_json::{Value, json};
-
-    /// cmux Remote runs on macOS; elsewhere the commands answer that.
-    #[derive(Default)]
-    pub(crate) struct RemoteHostSupervisor;
-
-    impl RemoteHostSupervisor {
-        pub(crate) fn status(&self) -> Value {
-            json!({"state": "off", "reason": "cmux Remote runs on macOS only"})
-        }
-        pub(crate) fn screen_device_id(&self) -> Option<String> {
-            None
-        }
-        pub(crate) fn capture(
-            &self,
-            _method: &str,
-            _params: Value,
-            _app: Value,
-            _peer: Option<cmux_link::app_caller::PeerToken>,
-        ) -> Result<Value, String> {
-            Err("cmux Remote capture runs on macOS only".into())
-        }
-        pub(crate) fn call(&self, _method: &str, _params: Value) -> Result<Value, String> {
-            Err("cmux Remote runs on macOS only".into())
-        }
-        pub(crate) fn set_config(&self, _update: &Value) -> Result<Value, String> {
-            Err("cmux Remote runs on macOS only".into())
-        }
-        pub(crate) fn observe_viewer(&self, _observer: Box<dyn Fn(bool) + Send + Sync>) {}
-        pub(crate) fn set_app_permissions(&self, _permissions: super::AppPermissions) -> Value {
-            self.status()
-        }
-        pub(crate) fn preview_place(&self, _params: &Value) -> Result<Option<Value>, String> {
-            Err("Computer Use's live preview runs on macOS only".into())
-        }
-    }
-
-    impl crate::mux::Mux {
-        pub fn configure_remote_host(self: &std::sync::Arc<Self>, daemon_socket: &std::path::Path) {
-            // Windows runs Computer Use in the daemon's own worker.
-            #[cfg(windows)]
+impl crate::mux::Mux {
+    /// Lets this daemon run cmux Remote (macOS): the host for the daemon on
+    /// `daemon_socket`, with durable state beside the daemon's own.
+    pub fn configure_remote_host(self: &std::sync::Arc<Self>, daemon_socket: &std::path::Path) {
+        // Linux runs Computer Use in the daemon's own worker, not cmux Remote. So does a Mac
+        // whose cmux build embeds no cmux Remote (Release and NIGHTLY): its worker runs in the
+        // Screen Sharing helper (computer_use_host/macos.rs). cmux Remote stays configured for
+        // its status and app permissions either way.
+        #[cfg(target_os = "linux")]
+        self.configure_computer_use(daemon_socket);
+        #[cfg(target_os = "macos")]
+        if !bundled() {
             self.configure_computer_use(daemon_socket);
-            #[cfg(not(windows))]
-            let _ = daemon_socket;
         }
+        let Some(state_root) = crate::platform::workspace_state_dir()
+            .and_then(|sessions| sessions.parent().map(std::path::Path::to_path_buf))
+        else {
+            return;
+        };
+        let mux = std::sync::Arc::downgrade(self);
+        // Only sessions whose owner lives reach the app (computer_use_reaper.rs); while one
+        // acts, its live preview reaches the app from the worker.
+        self.remote_host.on_activity(std::sync::Arc::new(move |payload| {
+            if let Some(mux) = mux.upgrade() {
+                mux.relay_computer_use_activity(
+                    crate::computer_use_reaper::Source::Remote,
+                    payload,
+                );
+            }
+        }));
+        let owner: std::sync::Arc<dyn RemoteHostOwner> =
+            std::sync::Arc::new(MuxRemoteHostOwner(std::sync::Arc::downgrade(self)));
+        self.remote_host.configure(paths_for(daemon_socket, &state_root), Some(owner));
+        // No cmux Remote on Linux: the machine's screen is its cmux-rd host's device.
+        #[cfg(target_os = "linux")]
+        self.remote_host.watch_linux_screen();
+        // An agent's share turns itself off with no viewer: the host's status says who views,
+        // and the host's own session may turn sharing off (the hub allows it that much).
+        let agents = std::sync::Arc::clone(&self.remote_agents);
+        self.remote_host.observe_viewer(Box::new(move |viewer| agents.viewer(viewer)));
+        let mux = std::sync::Arc::downgrade(self);
+        self.remote_agents.set_turn_off(Box::new(move || {
+            let mux = mux.upgrade().ok_or("the daemon is stopping")?;
+            mux.remote_host.call("screen.share", serde_json::json!({"on": false})).map(|_| ())
+        }));
+    }
+
+    /// An agent's turn ended: `session` (or, with `prefix`, every session
+    /// whose key starts with it) is no longer using Computer Use. Returns at
+    /// once; the worker is told on a thread of its own.
+    pub(crate) fn computer_use_turn_ended(&self, session: String, prefix: bool) {
+        self.remote_host.notify_turn_ended(&self.computer_use, session, prefix);
+    }
+
+    /// Opens the daemon's `preview/watch` connection to the worker unless
+    /// one is open. Returns at once.
+    pub(crate) fn ensure_computer_use_preview(self: &std::sync::Arc<Self>) {
+        let owner: std::sync::Arc<dyn RemoteHostOwner> =
+            std::sync::Arc::new(MuxRemoteHostOwner(std::sync::Arc::downgrade(self)));
+        self.remote_host.ensure_preview(&self.computer_use, owner);
     }
 }
+
 #[cfg(not(unix))]
-pub(crate) use imp::*;
+impl crate::mux::Mux {
+    pub fn configure_remote_host(self: &std::sync::Arc<Self>, daemon_socket: &std::path::Path) {
+        // Windows runs Computer Use in the daemon's own worker.
+        #[cfg(windows)]
+        self.configure_computer_use(daemon_socket);
+        #[cfg(not(windows))]
+        let _ = daemon_socket;
+    }
+}

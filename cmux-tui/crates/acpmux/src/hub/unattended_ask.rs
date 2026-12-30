@@ -117,7 +117,7 @@ impl Hub {
     ) -> Value {
         let mut waited = Duration::ZERO;
         loop {
-            match tokio::time::timeout(bound, &mut rx).await {
+            match crate::timeout(bound, &mut rx).await {
                 Ok(answer) => return answer.unwrap_or_else(|_| json!({"outcome": "cancelled"})),
                 Err(_) => waited += bound,
             }

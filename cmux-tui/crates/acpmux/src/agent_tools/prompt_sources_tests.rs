@@ -65,7 +65,7 @@ fn context_sources_respect_scope_and_disabled_servers() {
 fn context_sources_keep_compiled_skill_descriptions_without_bodies_or_credentials() {
     let parts = tools().context_parts(true);
     let skills: Vec<_> = parts.iter().filter(|p| p.source == "cmux-skill-listing").collect();
-    let compiled = SKILL_FILES.iter().filter(|(p, _)| p.ends_with("/SKILL.md")).count();
+    let compiled = skill_files::all_paths().filter(|p| p.ends_with("/SKILL.md")).count();
     // No `cmux-secrets` server here, so no `cmux-sudo` listing (`SKILL_SERVERS`).
     assert_eq!(skills.len(), compiled - 1);
     assert!(!skills.iter().any(|p| p.id.ends_with("skill-cmux-cmux-sudo")), "{skills:?}");
@@ -114,10 +114,9 @@ fn context_sources_keep_compiled_skill_descriptions_without_bodies_or_credential
         parts.iter().filter(|p| p.text.is_some()).count(),
         serialized.len(),
         skills.iter().map(|p| p.tokens).sum::<u64>(),
-        SKILL_FILES
-            .iter()
-            .filter(|(path, _)| path.ends_with("/SKILL.md"))
-            .map(|(_, text)| estimated_tokens(&text.inflate()))
+        skill_files::inflate_kept(|path| path.ends_with("/SKILL.md"))
+            .into_iter()
+            .map(|(_, text)| estimated_tokens(&text))
             .sum::<u64>()
     );
 }

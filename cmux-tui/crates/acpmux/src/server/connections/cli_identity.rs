@@ -117,7 +117,7 @@ async fn whoami(cli: &Cli, home: &Path) -> Option<String> {
         child.stdout.take()?.take(WHOAMI_LIMIT).read_to_end(&mut out).await.ok()?;
         child.wait().await.ok()?.success().then_some(out)
     };
-    let out = Zeroizing::new(tokio::time::timeout(WHOAMI_TIMEOUT, run).await.ok()??);
+    let out = Zeroizing::new(crate::timeout(WHOAMI_TIMEOUT, run).await.ok()??);
     whoami_email(&out)
 }
 

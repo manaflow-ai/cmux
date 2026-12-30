@@ -16,6 +16,8 @@
 pub mod detect;
 pub mod ffi;
 pub mod gate;
+mod json_scan;
+mod json_wire;
 pub mod listing;
 pub mod names;
 pub mod open;

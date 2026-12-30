@@ -1,4 +1,5 @@
 import CmuxNextHomeModel
+import CmuxNextCompat
 import CryptoKit
 public import Foundation
 
@@ -20,7 +21,7 @@ public nonisolated struct ChiefAvatarPicture: Sendable, Equatable {
 
     /// The bytes' SHA-256 in lowercase hex, the registry's name for the picture. Stays on CryptoKit:
     /// the home rules have no hash op.
-    public var sha256: String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+    public var sha256: String { HexEncoding.lowercase(SHA256.hash(data: data)) }
 
     /// The file extension for ``mediaType``: Rust's `chief_settings.pictureExtension`.
     var fileExtension: String {

@@ -102,10 +102,12 @@ nonisolated extension LiveWallpaperSceneImage {
         return texture
     }
 
+    private static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
     /// `image` drawn into premultiplied sRGB BGRA pixels of its size.
     init?(_ image: CGImage) {
         let (width, height) = (image.width, image.height)
-        guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        guard width > 0, height > 0, let space = Self.srgbSpace else { return nil }
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         let info = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
@@ -155,6 +157,9 @@ nonisolated struct LiveWallpaperBadge: Sendable {
     var identity: LiveWallpaperBadgeIdentity
     var colors: LiveWallpaperColors
 
+    private static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+    private static let linearSRGBSpace = CGColorSpace(name: CGColorSpace.linearSRGB)
+
     /// The badge's pixels: a card of 5 by 7, the hanging card's proportions in the first-party scenes.
     static let width = 480
     static let height = 672
@@ -171,7 +176,7 @@ nonisolated struct LiveWallpaperBadge: Sendable {
     /// Nil when CoreGraphics cannot make the bitmap or one of the theme's colors.
     func image() -> CGImage? {
         let (width, height) = (Self.width, Self.height)
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB), let linear = CGColorSpace(name: CGColorSpace.linearSRGB),
+        guard let space = Self.srgbSpace, let linear = Self.linearSRGBSpace,
               let accent = Self.color(colors.accent, in: linear), let paper = Self.color(colors.paper, in: linear),
               let ink = Self.color(colors.ink, in: linear),
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
@@ -234,10 +239,16 @@ nonisolated struct LiveWallpaperBadge: Sendable {
             NSAttributedString.Key(kCTForegroundColorAttributeName as String): color,
         ]
         let full = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
-        let ellipsis = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: attributes))
-        let line = CTLineCreateTruncatedLine(full, Double(maxWidth), .end, ellipsis) ?? full
         var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
-        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+        var line = full
+        var width = CGFloat(CTLineGetTypographicBounds(full, &ascent, &descent, &leading))
+        if width > maxWidth {
+            let ellipsis = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: attributes))
+            if let truncated = CTLineCreateTruncatedLine(full, Double(maxWidth), .end, ellipsis) {
+                line = truncated
+                width = CGFloat(CTLineGetTypographicBounds(truncated, &ascent, &descent, &leading))
+            }
+        }
         context.saveGState()
         // CoreText draws bottom-up: flip about the line's baseline.
         context.translateBy(x: center.x - width / 2, y: center.y + (ascent - descent) / 2)

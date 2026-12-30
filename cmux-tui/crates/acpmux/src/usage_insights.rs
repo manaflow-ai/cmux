@@ -27,6 +27,7 @@
 //! A first request is its own cause: session start, or helper start for a subagent. The avoidable
 //! cost of a rewrite is priced at write minus read, what a warm cache would have charged.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -406,7 +407,7 @@ pub fn report<'a>(
         (out.avoidable_tokens as f64 / out.cache_write_tokens as f64 * 10_000.0).round() / 10_000.0
     });
     let mut rows: Vec<CauseRow> = causes.into_values().collect();
-    rows.sort_by(|a, b| b.tokens.cmp(&a.tokens).then(a.cause.cmp(&b.cause)));
+    rows.sort_by_erased(|a, b| b.tokens.cmp(&a.tokens).then(a.cause.cmp(&b.cause)));
     for row in &mut rows {
         row.cost_usd = cents(row.cost_usd);
         row.avoidable_usd = cents(row.avoidable_usd);
@@ -421,7 +422,7 @@ pub fn report<'a>(
         )
     });
     out.causes = rows;
-    sessions.sort_by(|a, b| {
+    sessions.sort_by_erased(|a, b| {
         b.avoidable_tokens.cmp(&a.avoidable_tokens).then(a.session_id.cmp(&b.session_id))
     });
     sessions.truncate(TOP_SESSIONS);

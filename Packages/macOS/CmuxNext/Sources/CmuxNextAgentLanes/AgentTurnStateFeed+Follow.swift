@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import CmuxNextAgentActivity
 public import CmuxNextBridge
 import Foundation
@@ -201,27 +202,10 @@ nonisolated extension AgentWatchPage {
 }
 
 extension AgentTurnStateFeed {
-    /// `initialize`, then `_acpmux/watch` (id 2) with `watch`'s params, then, unless the watch
-    /// follows a cursor, the usage read (id 3, ``usageRequest(cursor:)``), one JSON object per line.
-    /// A follow reads no list at all: the usage numbers held stand, and each chat's turn end brings
-    /// its own.
-    static func watchRequest(_ watch: [String: Any]) -> Data {
-        let initialize: [String: Any] = [
-            "jsonrpc": "2.0", "id": 1, "method": "initialize",
-            "params": ["protocolVersion": 1, "clientInfo": ["name": "cmux-next-turn-states", "version": "1"], "clientCapabilities": [:]],
-        ]
-        var payload = (try? JSONSerialization.data(withJSONObject: initialize)) ?? Data()
-        payload.append(0x0A)
-        payload += watchOnlyRequest(watch)
-        return watch["afterSeq"] == nil ? payload + usageRequest(cursor: nil) : payload
-    }
+    /// `initialize` (id 1), then `_acpmux/watch` (id 2) projected to ``AgentTurnStateWire/watchFields``.
+    /// Usage (id 3) is sent once `initialize` reports whether `_acpmux/usage` (`session-usage-v1`) is served.
+    static func watchRequest(_ watch: [String: Any]) -> Data { AgentTurnStateWire.watchRequest(watch) }
 
-    /// `_acpmux/watch` alone (id 2) with `params`: the list read again, or followed, on an open
-    /// connection.
-    static func watchOnlyRequest(_ params: [String: Any]) -> Data {
-        let watch: [String: Any] = ["jsonrpc": "2.0", "id": 2, "method": "_acpmux/watch", "params": params]
-        var line = (try? JSONSerialization.data(withJSONObject: watch)) ?? Data()
-        line.append(0x0A)
-        return line
-    }
+    /// `_acpmux/watch` alone (id 2), always carrying `limit` and `fields`.
+    static func watchOnlyRequest(_ params: [String: Any]) -> Data { AgentTurnStateWire.watchOnlyRequest(params) }
 }

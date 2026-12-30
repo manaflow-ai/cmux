@@ -1,4 +1,6 @@
+import Darwin
 import Foundation
+import CmuxNextPageContract
 import CmuxNextPages
 
 extension AgentPaneTransport {
@@ -70,11 +72,11 @@ extension AgentPaneTransport {
     /// once; a later send completion cannot create a second promise for the same captured Return.
     func finishQuestionKeyReplies(frames: [String]) {
         guard !capturedQuestionKeyReplies.isEmpty else { return }
-        for text in frames {
-            guard let frame = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+        for text in frames where mayMatchPendingQuestionKey(text, keys: capturedQuestionKeyReplies.keys) {
+            guard case .object(let frame) = try? JSONValue.parse(Data(text.utf8)),
                   frame["method"] == nil, frame["result"] != nil || frame["error"] != nil,
-                  let requestID = frame["id"] as? String else { continue }
-            capturedQuestionKeyReplies.removeValue(forKey: requestID)
+                  let requestID = frame["id"]?.stringValue else { continue }
+            if capturedQuestionKeyReplies.removeValue(forKey: requestID) != nil, capturedQuestionKeyReplies.isEmpty { return }
         }
     }
 
@@ -90,5 +92,27 @@ extension AgentPaneTransport {
               let rawID = AcpmuxPaneMethods.rawID(requestID) else { return [] }
         return [announcement, AcpmuxPaneMethods.refusal(requestID: rawID, error: error,
                                                        method: "_acpmux/permission_respond")]
+    }
+}
+
+private nonisolated func utf8Contains(_ haystack: String, _ needle: String) -> Bool {
+    var h = haystack
+    var n = needle
+    return h.withUTF8 { hb in
+        n.withUTF8 { nb in
+            guard !nb.isEmpty, hb.count >= nb.count else { return nb.isEmpty }
+            return memmem(hb.baseAddress, hb.count, nb.baseAddress, nb.count) != nil
+        }
+    }
+}
+
+/// Fast UTF-8 byte pre-check that skips JSON parsing for streaming notification frames that cannot
+/// reference any pending question-key request ID (falling back on `\u` or escapable keys).
+private nonisolated func mayMatchPendingQuestionKey(
+    _ text: String,
+    keys: some Collection<String>
+) -> Bool {
+    utf8Contains(text, "\\u") || keys.contains {
+        $0.utf8.contains { $0 < 0x20 || $0 == 0x22 || $0 == 0x2F || $0 == 0x5C } || utf8Contains(text, $0)
     }
 }

@@ -145,8 +145,8 @@
 .cv-block-tail>div:first-child{flex:1;min-width:0}
 /* The wrapper keeps a block and its trailing pills on one baseline. Preserve the Markdown
    container's first/last-child margin resets across that extra box. */
-.cv-md>.cv-block-tail:first-child>div:first-child>:first-child{margin-top:0}
-.cv-md>.cv-block-tail:last-child>div:first-child>:last-child{margin-bottom:0}
+.cv-md>.cv-block-tail:first-child>div:first-child>:where(p, div, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, table, hr, section, figure, details, dl):first-child{margin-top:0}
+.cv-md>.cv-block-tail:last-child>div:first-child>:where(p, div, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, table, hr, section, figure, details, dl):last-child{margin-bottom:0}
 /* The summary card's Background tasks (SummaryTasks.tsx): every command is a compact card so its
    description and state stay visible; long lists use the View all row instead of hiding completed
    work behind an aggregate count. */

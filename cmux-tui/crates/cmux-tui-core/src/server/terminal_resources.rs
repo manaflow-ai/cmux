@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::process_resources::{ProcessSample, Sampler, monotonic_now_ns};
+use cmux_tui_util::sort::SliceSortErased as _;
 
 pub(super) fn terminal_resources(mux: &Mux, surfaces: Option<Vec<SurfaceId>>) -> Value {
     // Resolve the surfaces first, then read the OS outside any mux lock.
@@ -45,7 +46,7 @@ fn resolve_targets(mux: &Mux, surfaces: Option<Vec<SurfaceId>>) -> (Vec<Target>,
                 .filter_map(|(id, surface)| target(surface, *id))
                 .collect::<Vec<_>>()
         });
-        targets.sort_by_key(|target| target.surface);
+        targets.sort_by_key_erased(|target| target.surface);
         return (targets, Vec::new());
     };
     let mut seen = HashSet::new();

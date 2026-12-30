@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import CmuxNextAgentPane
 
@@ -13,8 +14,10 @@ struct AgentPaneTransportStatusTests {
                                 sessions: AcpmuxPaneSessions(), ids: AcpmuxRequestIds(), signal: {})
     }
 
-    private static func snapshot(path: String? = "/tmp/acpmux.sock", remote: Bool = false) -> AgentPaneTransport.Snapshot {
+    private static func snapshot(path: String? = "/tmp/acpmux.sock", remote: Bool = false,
+                                 statusPool: AcpmuxStatusPool? = nil) -> AgentPaneTransport.Snapshot {
         AgentPaneTransport.Snapshot(isFirst: false, localAppToken: nil, socketPath: path,
+                                     statusCall: statusPool.flatMap { AcpmuxStatusClient.hostStatusCaller(socketPath: path, pool: $0) },
                                      modeFields: nil, sessions: AcpmuxPaneSessions(),
                                      options: AcpmuxPermissionOptions(), remoteWire: remote)
     }
@@ -98,6 +101,116 @@ struct AgentPaneTransportStatusTests {
             Issue.record("status bypassed first-frame initialize rule")
             return
         }
+    }
+
+    @Test func relayedStatusReusesSharedPoolAndRecoversFromBrokenSocket() async throws {
+        let opens = OSAllocatedUnfairLock(initialState: 0)
+        let methods = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let pool = AcpmuxStatusPool(idleTimeout: .seconds(60)) { _ in
+            let index = opens.withLock { n -> Int in n += 1; return n }
+            // Socket #1 serves 2 status reads then EOFs on the 3rd; Socket #2 serves 1 then EOFs;
+            // Socket #3 fails immediately to prove error delivery + statusRead release.
+            let closeAfter: Int? = switch index {
+            case 1: 2
+            case 2: 1
+            default: 0
+            }
+            let transport = PooledStatusMockTransport(closeAfterCalls: closeAfter) { method in
+                methods.withLock { $0.append(method) }
+            }
+            return AcpmuxStatusPool.ManagedTransport(transport: transport, close: { Task { await transport.markClosed() } })
+        }
+
+        let ids = AcpmuxRequestIds()
+        let url = try #require(URL(string: "ws://127.0.0.1"))
+        let signalBox = OSAllocatedUnfairLock<CheckedContinuation<Void, Never>?>(initialState: nil)
+        let socket = AcpmuxPaneSocket(request: URLRequest(url: url), limits: AgentPaneTransport.Limits(),
+                                      options: AcpmuxPermissionOptions(), sessions: AcpmuxPaneSessions(),
+                                      ids: ids, signal: {
+            signalBox.withLock { cont in
+                let c = cont; cont = nil; return c
+            }?.resume()
+        })
+        let snap = Self.snapshot(path: "/tmp/relayed-status-pool.sock", statusPool: pool)
+
+        func nextReply(id: Int) async -> String {
+            let frame = #"{"jsonrpc":"2.0","id":\#(id),"method":"_acpmux/status","params":{}}"#
+            _ = await AgentPaneTransport.analyze([frame], snap, socket: socket, ids: ids)
+            for _ in 0..<200 {
+                let batch = socket.take(maximumFrames: 4, maximumBytes: 1 << 20)
+                if let reply = batch.frames.first { return reply }
+                await withCheckedContinuation { cont in
+                    if socket.queuedFrames > 0 {
+                        cont.resume()
+                    } else {
+                        signalBox.withLock { $0 = cont }
+                    }
+                }
+            }
+            return ""
+        }
+
+        let first = await nextReply(id: 11)
+        let second = await nextReply(id: 12)
+        #expect(first.contains(#""id":11"#) && first.contains(#""peers""#))
+        #expect(second.contains(#""id":12"#) && second.contains(#""peers""#))
+        #expect(opens.withLock { $0 } == 1, "repeated relayed status reads must reuse one socket")
+
+        // 3rd call hits EOF on socket #1 and must transparently reconnect to socket #2.
+        let third = await nextReply(id: 13)
+        #expect(third.contains(#""id":13"#) && third.contains(#""peers""#))
+        #expect(opens.withLock { $0 } == 2, "broken socket must transparently reconnect once")
+
+        // 4th call hits EOF on socket #2 and socket #3 also breaks -> error reply & slot released.
+        let fourth = await nextReply(id: 14)
+        #expect(fourth.contains(#""id":14"#) && fourth.contains("status unavailable"))
+        #expect(socket.statusRead.begin(), "statusRead slot must be released after failure")
+        socket.statusRead.end()
+
+        let recorded = methods.withLock { $0 }
+        #expect(recorded.filter { $0 == "initialize" }.count == 3)
+        #expect(recorded.filter { $0 == "_acpmux/status" }.count == 6)
+    }
+}
+
+private actor PooledStatusMockTransport: AcpmuxRPCTransport {
+    let closeAfterCalls: Int?
+    let onMethod: @Sendable (String) -> Void
+    private var callsServed = 0
+    private var closed = false
+    private var outgoing: [Data] = []
+
+    init(closeAfterCalls: Int?, onMethod: @escaping @Sendable (String) -> Void) {
+        self.closeAfterCalls = closeAfterCalls
+        self.onMethod = onMethod
+    }
+
+    func markClosed() { closed = true }
+    func start() async throws {}
+
+    func send(_ data: Data) async throws {
+        if closed { throw AcpmuxStatusClient.Failure.closed }
+        for raw in data.split(separator: 0x0A) where !raw.isEmpty {
+            guard let req = try JSONSerialization.jsonObject(with: Data(raw)) as? [String: Any],
+                  let id = (req["id"] as? NSNumber)?.intValue,
+                  let method = req["method"] as? String else { continue }
+            onMethod(method)
+            if method == "initialize" {
+                outgoing.append(try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": id, "result": ["protocolVersion": 1]]) + Data([0x0A]))
+                continue
+            }
+            if let limit = closeAfterCalls, callsServed >= limit {
+                closed = true
+                return
+            }
+            callsServed += 1
+            let result: [String: Any] = ["pid": 42, "peers": [["name": "peer-a", "connected": true]]]
+            outgoing.append(try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": id, "result": result]) + Data([0x0A]))
+        }
+    }
+
+    func receive() async throws -> Data? {
+        outgoing.isEmpty ? nil : outgoing.removeFirst()
     }
 }
 

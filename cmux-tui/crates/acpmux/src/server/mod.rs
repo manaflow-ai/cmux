@@ -1189,8 +1189,7 @@ impl Conn {
     /// a lag for it. One larger than a frame goes as its error, as in [`Self::send`].
     /// Whether it went whole into an open queue (not as its too-large error, nor into a queue
     /// whose reader is gone).
-    /// `method` is the request's, if known, for the size watch (`wire_size.rs`), which counts
-    /// the reply once it goes, never a list left for a newer one.
+    /// `method` names the request for the size watch (`wire_size.rs`).
     /// `claim` takes the request's in-flight entry as the reply is queued, under the outbound
     /// lock (`in_flight.rs`): a cancel that answered it first leaves the reply unsent
     /// (Some(false)), and one read after it finds nothing to answer, so the client never gets
@@ -1201,6 +1200,7 @@ impl Conn {
         method: Option<&str>,
         claim: Option<&in_flight::Claim>,
         result: Arc<String>,
+        lane: Option<outbound::Lane>,
     ) -> bool {
         let result = self.written_down_result(method, result);
         // A result past the cap alone is refused before its line is made: no copy of it.
@@ -1235,7 +1235,7 @@ impl Conn {
         }
         // A cheap list read goes ahead of the bulk lane (`outbound.rs`), so a notice may pass it: the
         // client keeps each row with the higher `listSeq` (`hub/row_log.rs`); order does not matter.
-        if !queue.push_in(line, outbound::method_lane(method)) {
+        if !queue.push_in(line, lane.unwrap_or_else(|| outbound::method_lane(method))) {
             return false;
         }
         // The perf watch's meter after the queue's lock: its tail-file append is no wait for the queue.

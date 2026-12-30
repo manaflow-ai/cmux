@@ -1,5 +1,5 @@
 public import CmuxNextSettings
-import CmuxNextCompat
+public import CmuxNextCompat
 import Foundation
 
 /// Settings > Updates' App Update card: where a download shows its progress and its Cancel now

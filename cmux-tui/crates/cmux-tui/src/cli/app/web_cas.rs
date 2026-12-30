@@ -10,6 +10,7 @@
 //! default-off `updates.webCas` (CmuxNextWebUpdates `WebUpdates+Cas.swift`), as its child: it
 //! ends when that app does (`Http::gone`).
 
+use crate::block_on::BlockOnErased as _;
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -220,7 +221,7 @@ impl Http {
             }
             Ok(body)
         };
-        self.runtime.block_on(async {
+        self.runtime.block_on_erased(async {
             tokio::select! {
                 read = read => read,
                 () = until(&*self.gone, self.every) => {

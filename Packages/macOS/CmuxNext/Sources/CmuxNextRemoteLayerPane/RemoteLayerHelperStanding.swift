@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import CmuxNextControl
 import CmuxRemoteLayerWire
 import CryptoKit
@@ -73,7 +74,7 @@ public nonisolated struct RemoteLayerHelperStanding: Sendable, Equatable {
 
     /// The name the terminal daemon knows the helper by: letters and digits only, the same for one helper each time.
     public static func daemonKey(_ id: String) -> String {
-        "h" + SHA256.hash(data: Data(id.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+        "h" + HexEncoding.lowercase(SHA256.hash(data: Data(id.utf8)).prefix(16))
     }
 }
 

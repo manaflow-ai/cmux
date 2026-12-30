@@ -191,6 +191,11 @@ pub const PEER_FEATURES: &[PeerFeature] = &[
     },
     PeerFeature { id: crate::hub::list_tee::HUB_ROWS_FEATURE, gates: &[] },
     PeerFeature { id: crate::author::QUEUE_GET_FEATURE, gates: &[m::MUX_QUEUE_GET] },
+    // Owner-forwarded peer account listing and usage (`server/accounts/peer.rs`).
+    PeerFeature {
+        id: crate::server::accounts::PEER_FEATURE,
+        gates: &[m::MUX_ACCOUNTS, m::MUX_ACCOUNT_USAGE],
+    },
     // A session move's wait handoff (`server/bg_rearm.rs`).
     PeerFeature { id: crate::server::bg_rearm::FEATURE, gates: &[m::MUX_BG_REARM] },
     // Listed to a local client only (`server/requests/initialize.rs`). A daemon that does not list
@@ -296,27 +301,65 @@ impl Peer {
     /// Whether the peer said at its last handshake that its prompt acceptances name the message
     /// they kept (`capabilities::SESSION_MESSAGES`).
     pub fn supports_session_messages(&self) -> bool {
-        self.session_messages.load(Ordering::SeqCst)
+        self.caps.session_messages.load(Ordering::SeqCst)
     }
 
     /// Whether the peer said at its last handshake that it serves agent byte channels
     /// (`server/channels.rs`, `agent-channels-v1`).
     pub fn agent_channels(&self) -> bool {
-        self.agent_channels.load(Ordering::SeqCst)
+        self.caps.agent_channels.load(Ordering::SeqCst)
+    }
+
+    /// Whether the peer said at its last handshake that it accepts owner-forwarded account
+    /// switching (`capabilities::PEER_ACCOUNT_SWITCH`).
+    pub fn supports_peer_account_switch(&self) -> bool {
+        self.caps.peer_account_switch.load(Ordering::SeqCst)
+    }
+
+    /// The link epoch that advertised `capabilities::PEER_ACCOUNT_SWITCH`: sent on that link
+    /// (`request_on`), an account switch never lands on a reconnected older daemon.
+    /// Reads the epoch first; `link_ended` clears the capability flag before advancing the epoch.
+    pub fn supports_peer_account_switch_on(&self) -> Option<u64> {
+        let epoch = self.link_epoch();
+        self.supports_peer_account_switch().then_some(epoch)
+    }
+
+    /// Integration-test stand-in for a peer from before `peer-account-switch-v1`: until the next
+    /// handshake, as though it had not listed it.
+    #[doc(hidden)]
+    pub fn forget_peer_account_switch_for_tests(&self) {
+        self.caps.peer_account_switch.store(false, Ordering::SeqCst);
     }
 
     /// Integration-test stand-in for a peer from before `agent-channels-v1`: until the next
     /// handshake, as though it had not listed it.
     #[doc(hidden)]
     pub fn forget_agent_channels_for_tests(&self) {
-        self.agent_channels.store(false, Ordering::SeqCst);
+        self.caps.agent_channels.store(false, Ordering::SeqCst);
     }
 
     /// Integration-test stand-in for a peer from before `session-messages-v1`: until the next
     /// handshake, as though it had not listed it.
     #[doc(hidden)]
     pub fn forget_session_messages_for_tests(&self) {
-        self.session_messages.store(false, Ordering::SeqCst);
+        self.caps.session_messages.store(false, Ordering::SeqCst);
+    }
+
+    /// Record `_meta.acpmux.capabilities` flags from the peer's `initialize` reply.
+    pub(super) fn note_handshake_capabilities(&self, init: &serde_json::Value) {
+        let has = |cap: &str| {
+            init.pointer("/_meta/acpmux/capabilities")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(cap)))
+        };
+        self.caps
+            .session_messages
+            .store(has(crate::capabilities::SESSION_MESSAGES), Ordering::SeqCst);
+        self.caps.agent_channels.store(has(crate::server::channels::CAPABILITY), Ordering::SeqCst);
+        self.caps
+            .peer_account_switch
+            .store(has(crate::capabilities::PEER_ACCOUNT_SWITCH), Ordering::SeqCst);
+        self.list_follow.store(has(crate::hub::row_log::CAPABILITY), Ordering::SeqCst);
     }
 
     /// Integration-test stand-in for a peer from before `feature` (an older build): until the
@@ -360,5 +403,19 @@ mod tests {
         assert_eq!(peer.session_resume_link(), None);
         // A peer that is not up is not ready, whatever it listed.
         assert!(!peer.ready());
+    }
+}
+
+/// Capability flags parsed from a peer's `initialize` `_meta.acpmux.capabilities`.
+#[derive(Default)]
+pub(super) struct PeerCapabilities {
+    pub(super) session_messages: std::sync::atomic::AtomicBool,
+    pub(super) agent_channels: std::sync::atomic::AtomicBool,
+    pub(super) peer_account_switch: std::sync::atomic::AtomicBool,
+}
+
+impl PeerCapabilities {
+    pub(super) fn reset(&self) {
+        self.peer_account_switch.store(false, Ordering::SeqCst);
     }
 }

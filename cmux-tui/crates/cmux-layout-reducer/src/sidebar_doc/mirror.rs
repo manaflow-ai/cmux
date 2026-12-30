@@ -175,37 +175,49 @@ impl Mirror {
     }
 
     pub fn apply_batch(&mut self, input: &[u8]) -> Value {
-        let batch: Value = match serde_json::from_slice(input) {
+        let mut batch: Value = match serde_json::from_slice(input) {
             Ok(batch) => batch,
             Err(e) => return error(e),
         };
-        let changes = batch.get("changes").and_then(Value::as_array).cloned().unwrap_or_default();
+        let mut changes = batch
+            .get_mut("changes")
+            .and_then(Value::as_array_mut)
+            .map(std::mem::take)
+            .unwrap_or_default();
         // The document revisions come from the `sidebar_doc` markers (a
         // session.events delta's own revisions are the session's): the
         // first marker's previous revision and the last marker's revision
         // (one commit can write two). A batch with no marker and no
         // document fields of its own is not a sidebar batch.
-        let markers: Vec<&Value> = changes
-            .iter()
-            .filter(|change| change["resource"] == "sidebar_doc")
-            .map(|change| &change["value"])
-            .collect();
         let decimal = |value: Option<&Value>| {
             value.and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
         };
         let own = |name: &str| batch.get(name).filter(|v| !v.is_null());
-        let key = markers
-            .iter()
-            .find_map(|marker| marker["idempotency_key"].as_str())
+        let mut has_marker = false;
+        let mut marker_key: Option<&str> = None;
+        let mut first_prev: Option<u64> = None;
+        let mut last_rev: Option<u64> = None;
+        for change in &changes {
+            if change.get("resource").and_then(Value::as_str) != Some("sidebar_doc") {
+                continue;
+            }
+            let Some(marker) = change.get("value") else { continue };
+            if !has_marker {
+                first_prev = decimal(marker.get("previous_revision"));
+                has_marker = true;
+            }
+            last_rev = decimal(marker.get("revision"));
+            if marker_key.is_none() {
+                marker_key = marker.get("idempotency_key").and_then(Value::as_str);
+            }
+        }
+        let key = marker_key
             .or_else(|| own("idempotency_key").and_then(Value::as_str))
             .map(str::to_string);
-        let (revision, previous) = if markers.is_empty() {
-            (decimal(own("revision")), decimal(own("previous_revision")))
+        let (revision, previous) = if has_marker {
+            (last_rev, first_prev)
         } else {
-            (
-                decimal(markers.last().map(|m| &m["revision"])),
-                decimal(markers.first().map(|m| &m["previous_revision"])),
-            )
+            (decimal(own("revision")), decimal(own("previous_revision")))
         };
         // What the batch is: refused, not a sidebar batch, early, stale,
         // gapped, or rows to apply.
@@ -227,12 +239,13 @@ impl Mirror {
         let mut rows = Vec::new();
         let mut bad_row = None;
         if verdict.is_none() {
-            for change in &changes {
-                let resource = change["resource"].as_str().unwrap_or_default();
-                let id = change["id"].as_str().unwrap_or_default().to_string();
-                let op = match (change["kind"].as_str().unwrap_or_default(), resource) {
+            for change in &mut changes {
+                let kind = change.get("kind").and_then(Value::as_str).unwrap_or_default();
+                let resource = change.get("resource").and_then(Value::as_str).unwrap_or_default();
+                let op = match (kind, resource) {
                     ("state_upsert", "sidebar_item") => {
-                        match serde_json::from_value::<Item>(change["value"].clone()) {
+                        let val = change.get_mut("value").map(Value::take).unwrap_or(Value::Null);
+                        match serde_json::from_value::<Item>(val) {
                             Ok(item) => Op::ItemPut { item },
                             Err(e) => {
                                 bad_row = Some(error(e));
@@ -241,7 +254,8 @@ impl Mirror {
                         }
                     }
                     ("state_upsert", "sidebar_section") => {
-                        match serde_json::from_value::<Section>(change["value"].clone()) {
+                        let val = change.get_mut("value").map(Value::take).unwrap_or(Value::Null);
+                        match serde_json::from_value::<Section>(val) {
                             Ok(section) => Op::SectionPut { section },
                             Err(e) => {
                                 bad_row = Some(error(e));
@@ -249,8 +263,12 @@ impl Mirror {
                             }
                         }
                     }
-                    ("state_delete", "sidebar_item") => Op::ItemDelete { id },
-                    ("state_delete", "sidebar_section") => Op::SectionDelete { id },
+                    ("state_delete", "sidebar_item") => Op::ItemDelete {
+                        id: change.get("id").and_then(Value::as_str).unwrap_or_default().to_owned(),
+                    },
+                    ("state_delete", "sidebar_section") => Op::SectionDelete {
+                        id: change.get("id").and_then(Value::as_str).unwrap_or_default().to_owned(),
+                    },
                     _ => continue,
                 };
                 rows.push(op);

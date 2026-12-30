@@ -26,16 +26,22 @@ pub(super) struct LinkState {
 
 impl LinkState {
     fn prepare(&mut self, links: &[LinkCell], buffer: &Buffer) {
+        if links.is_empty() && self.current.is_empty() {
+            self.forced.clear();
+            return;
+        }
         let mut next = BTreeMap::new();
         for link in links {
             let mut x = link.x;
-            let end = x.saturating_add(link.text.width() as u16);
+            let end = x.saturating_add(u16::try_from(link.text.width()).unwrap_or(u16::MAX));
             while x < end {
                 let Some(cell) = buffer.cell((x, link.y)) else {
                     break;
                 };
                 next.insert((link.y, x), (link.href.clone(), cell.clone()));
-                x = x.saturating_add(cell.symbol().width().max(1) as u16);
+                x = x.saturating_add(
+                    u16::try_from(cell.symbol().width().max(1)).unwrap_or(u16::MAX),
+                );
             }
         }
         self.forced.clear();
@@ -80,6 +86,7 @@ pub(super) struct AtomicBackend<W: Write> {
     bytes: FrameBytes,
     links: Rc<RefCell<LinkState>>,
     cursor_visible: bool,
+    frame: Vec<u8>,
 }
 
 impl<W: Write> AtomicBackend<W> {
@@ -91,6 +98,7 @@ impl<W: Write> AtomicBackend<W> {
             bytes,
             links,
             cursor_visible: false,
+            frame: Vec::new(),
         }
     }
 }
@@ -103,6 +111,9 @@ impl<W: Write> Backend for AtomicBackend<W> {
         I: Iterator<Item = (u16, u16, &'a Cell)>,
     {
         let mut links = self.links.borrow_mut();
+        if links.forced.is_empty() && links.current.is_empty() {
+            return self.encoded.draw(content);
+        }
         let mut cells = std::mem::take(&mut links.forced);
         cells.extend(content.map(|(x, y, c)| ((y, x), c.clone())));
         let cells: Vec<_> = cells.into_iter().collect();
@@ -153,16 +164,18 @@ impl<W: Write> Backend for AtomicBackend<W> {
     }
     fn flush(&mut self) -> io::Result<()> {
         let mut encoded = self.bytes.0.borrow_mut();
-        let mut frame = Vec::with_capacity(encoded.len() + 40);
+        self.frame.clear();
+        self.frame.reserve(encoded.len().saturating_add(40));
         // DEC synchronized output is ignored by older terminals; buffering
         // and hiding the cursor still prevent exposing intermediate positions.
-        frame.extend_from_slice(b"\x1b[?2026h\x1b[?25l");
-        frame.append(&mut encoded);
+        self.frame.extend_from_slice(b"\x1b[?2026h\x1b[?25l");
+        self.frame.extend_from_slice(&encoded);
+        encoded.clear();
         if self.cursor_visible {
-            frame.extend_from_slice(b"\x1b[?25h");
+            self.frame.extend_from_slice(b"\x1b[?25h");
         }
-        frame.extend_from_slice(b"\x1b[?2026l");
-        self.out.write_all(&frame)?;
+        self.frame.extend_from_slice(b"\x1b[?2026l");
+        self.out.write_all(&self.frame)?;
         self.out.flush()
     }
 }

@@ -66,10 +66,10 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const environment = family === "claude" ? search.environment : undefined;
   const machineName = family === "claude" && !machine ? search.machineName : undefined;
   const recoverySession = family === "claude" && machine ? search.recoverySession : undefined;
-  const request = JSON.stringify([focus, family, open, fromSend, machine, environment, recoverySession, machineName]);
+  const k = (v: string | null | undefined) => (v == null ? "-" : `${v.length}:${v}`);
+  const request = `${k(focus)},${k(family)},${k(open)},${fromSend ? 1 : 0},${k(machine)},${k(environment)},${k(recoverySession)},${k(machineName)}`;
   const add = cloud ? CLOUD_MODELS_ADD_FOCUS : MODELS_ADD_FOCUS;
   const addFocus = focus?.startsWith(add + ".") ? focus.slice(add.length + 1).split(".", 1)[0] : undefined;
-
   const available = models?.personal.available === true;
   const loading = !available && !modelsSettled;
   const store = useStore();
@@ -203,14 +203,24 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   }, [available, cloud, store]);
   useEffect(() => {
     const discovered: Record<string, string | null> = {};
-    for (const c of connections) {
+    let hasDiscovered = false;
+    for (let i = 0; i < connections.length; i += 1) {
+      const c = connections[i]!;
       discovered[c.id] = c.signedIn && c.email ? c.email : null;
+      hasDiscovered = true;
     }
-    for (const account of harnesses?.accounts ?? []) {
-      const email = account.signedIn && account.email ? account.email : null;
-      if (email || !(account.id in discovered)) discovered[account.id] = email;
+    const harnessAccounts = harnesses?.accounts;
+    if (harnessAccounts) {
+      for (let i = 0; i < harnessAccounts.length; i += 1) {
+        const account = harnessAccounts[i]!;
+        const email = account.signedIn && account.email ? account.email : null;
+        if (email || !(account.id in discovered)) {
+          discovered[account.id] = email;
+          hasDiscovered = true;
+        }
+      }
     }
-    if (Object.keys(discovered).length > 0) rememberAccountEmails(discovered);
+    if (hasDiscovered) rememberAccountEmails(discovered);
   }, [connections, harnesses?.accounts]);
   const now = Date.now();
   const cloudRunnerStatus = (connection: ModelConnection): "updating" | "offline" | "notReady" | undefined => {
@@ -258,7 +268,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     cloud ? `${c.id}:${c.credentialInstance ?? ""}:${c.keyRevision ?? ""}` : c.id;
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
   useLayoutEffect(() => {
-    if (reveal && !family) revealRow(section.current);
+    if (reveal && !family) return revealRow(section.current);
   }, [reveal, family, open]);
   if (available && handled !== request && !locked) {
     setHandled(request);
@@ -481,9 +491,11 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const picker = useModelHarnesses(!cloud);
   const stacks = !cloud ? buildProviderStacks(displayed, harnesses?.accounts, harnesses?.nativeUsage) : [];
   // A provider with an account here adds more from its stack's +, so Connect providers leaves it out.
-  const connectedProviders = new Set(
-    stacks.flatMap((stack) => (stack.catalogId && stack.items.some(signedIn) ? [stack.catalogId] : [])),
-  );
+  const connectedProviders = new Set<string>();
+  for (let i = 0; i < stacks.length; i += 1) {
+    const stack = stacks[i]!;
+    if (stack.catalogId && stack.items.some(signedIn)) connectedProviders.add(stack.catalogId);
+  }
   const agents = pickerAgents(picker.data, stacks);
   const setUpAgent = useAgentSetup(harnesses);
   const [agentFailed, setAgentFailed] = useState(false);

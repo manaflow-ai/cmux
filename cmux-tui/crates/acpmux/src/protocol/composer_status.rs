@@ -11,6 +11,8 @@
 //! kinds (`agentService`, `restoringSessions`, `sendsHeld`) are facts only the pane has; they
 //! are named here so one table names every kind and its words.
 
+use cmux_tui_util::sort::SliceSortErased as _;
+#[cfg(any(test, feature = "protocol-ir"))]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -24,9 +26,8 @@ use crate::session_liveness::StuckReason;
 pub const LINK_QUIET_MS: u64 = 10_000;
 
 /// How much an item matters; ordered, `problem` worst.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum StatusLevel {
     /// Worth a glance; it heals on its own.
@@ -43,7 +44,8 @@ impl StatusLevel {
 }
 
 /// What an item is about. One words-key prefix each ([`StatusKind::words_prefix`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum StatusKind {
     /// The link to the machine a peer session runs on (`_acpmux/peer_state_changed` `status`).
@@ -114,7 +116,8 @@ impl StatusKind {
 }
 
 /// The one thing a person does about an item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum StatusAction {
     /// Dial the machine again now (`_acpmux/peer_reconnect`).
@@ -133,7 +136,8 @@ impl StatusAction {
 }
 
 /// One entry of the dot's rundown.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct StatusItem {
     pub kind: StatusKind,
@@ -142,23 +146,23 @@ pub struct StatusItem {
     pub words: String,
     /// The machine or harness the words name as `{subject}`; absent when they name none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub subject: Option<String>,
     /// Since when it holds, ms since the epoch; absent when unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub since: Option<u64>,
     /// When it ends on its own (a rate limit's reset), ms since the epoch; absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub until: Option<u64>,
     /// The dot shows it no earlier than this, ms since the epoch; absent: at once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub show_at: Option<u64>,
     /// The one thing a person does about it; absent when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub action: Option<StatusAction>,
 }
 
@@ -178,7 +182,8 @@ impl StatusItem {
 }
 
 /// What a footer fact is about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum FactKind {
     /// The peer machine the session runs on (`text`); absent for this daemon's own.
@@ -223,23 +228,24 @@ impl FactKind {
 }
 
 /// One piece of the footer's quiet metadata.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct FooterFact {
     pub kind: FactKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub count: Option<u32>,
     /// The share of the context window used, 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub fraction: Option<f32>,
     /// The running turn's start, ms since the epoch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub since: Option<u64>,
     /// Worth a counter in the footer row itself now; else the hover card lists it only.
     pub live: bool,
@@ -248,7 +254,7 @@ pub struct FooterFact {
     /// chat on another machine earns its machine name in view"). The pane draws it only behind
     /// its own switch (`composer-machine-at-rest`, default off). Absent otherwise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[schemars(default)]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(default))]
     pub at_rest: bool,
 }
 
@@ -280,9 +286,10 @@ impl FooterFact {
 }
 
 /// A session's composer footer (`composerStatus`).
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(transform = super::require_all)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = super::require_all))]
 pub struct ComposerStatus {
     /// Worst level first, then the oldest `since` (an unknown one last).
     pub items: Vec<StatusItem>,
@@ -496,7 +503,8 @@ pub fn composer_status(facts: &SessionFacts<'_>) -> ComposerStatus {
         items.push(item);
     }
     // Stable: equal items keep the order above.
-    items.sort_by_key(|item| (std::cmp::Reverse(item.level), item.since.unwrap_or(u64::MAX)));
+    items
+        .sort_by_key_erased(|item| (std::cmp::Reverse(item.level), item.since.unwrap_or(u64::MAX)));
 
     let mut out = Vec::with_capacity(FactKind::ALL.len());
     // A peer's machine is the one fact that earns its name at rest.

@@ -1,3 +1,5 @@
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "../../../ui/Button";
 import type { Strings } from "../../shared/i18n";
@@ -443,16 +445,31 @@ export function SplashBezelBounceStage({
   layoutRef.current = layout;
 
   useEffect(() => {
-    const onResize = () => setViewport({ w: window.innerWidth, h: window.innerHeight });
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    let pending = isPageHidden(document);
+    const onResize = () => {
+      if (isPageHidden(document)) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      setViewport((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) onResize();
+    }, document);
+    window.addEventListener("resize", onResize, { passive: true });
+    return () => {
+      stopVisibility();
+      window.removeEventListener("resize", onResize);
+    };
   }, []);
 
   // Starts IMMEDIATELY at t = 0ms on the dark studio backdrop so the `cmux welcome` intro and
   // particle break-apart run while the hidden real 3-pane `webapp` window prepares in RAM.
   useEffect(() => {
-    const reducedMotion =
-      typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const reducedMotion = typeof window !== "undefined" && prefersReducedMotion(window);
     const curLayout = layoutRef.current;
     const r = curLayout.introBox;
     const win = curLayout.window;

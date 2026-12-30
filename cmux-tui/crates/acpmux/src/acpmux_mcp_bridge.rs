@@ -147,7 +147,7 @@ async fn send_to_session(me: App, to: &str, text: &str) -> Result<String> {
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         .output();
-    let out = tokio::time::timeout(SEND_TIMEOUT, run)
+    let out = crate::timeout(SEND_TIMEOUT, run)
         .await
         .map_err(|_| anyhow::anyhow!(send_timeout_message(to)))??;
     if !out.status.success() {

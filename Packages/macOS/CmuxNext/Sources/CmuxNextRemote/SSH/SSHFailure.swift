@@ -33,23 +33,12 @@ public enum SSHFailure: Error, Hashable, Sendable {
     }
 
     public static func classify(status: Int32, stderr: String) -> SSHFailure? {
-        guard status != 0 else { return nil }
-        let lines = stderr.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        func line(_ needles: [String]) -> String? {
-            lines.first { line in needles.contains { line.localizedCaseInsensitiveContains($0) } }
-        }
-        if line(hostKeyNeedles) != nil {
-            return .hostKeyUntrusted(line(["Host key verification failed", "IDENTIFICATION HAS CHANGED"]) ?? lines.last ?? "")
-        }
-        if let denied = line(authNeedles) { return .authFailed(denied) }
-        if let network = line(networkNeedles) { return .unreachable(network) }
-        return .remoteFailed(lines.last ?? "ssh exited \(status)")
+        RemoteFailureScanner.shared.classify(status: status, stderr: stderr)
     }
 
     /// A daemon's error, then the link's output when it adds to it.
     public static func failureText(_ error: String, output: String?) -> String {
-        guard let output = output?.trimmingCharacters(in: .whitespacesAndNewlines), !output.isEmpty, !error.contains(output) else { return error }
-        return error + "\n" + output
+        RemoteFailureScanner.shared.failureText(error, output: output)
     }
 
     /// The most lines a link's remote failure keeps.
@@ -60,9 +49,7 @@ public enum SSHFailure: Error, Hashable, Sendable {
     /// the machine's cmux-tui error that ssh relayed (a daemon that cannot
     /// open its state) stays next to the client's last line (cx-zdh8).
     public static func classifyLink(stderr: String) -> SSHFailure? {
-        guard let failure = classify(status: 255, stderr: stderr) else { return nil }
-        guard case .remoteFailed = failure else { return failure }
-        return remoteFailure(stderr.split(whereSeparator: \.isNewline).map(String.init)) ?? failure
+        RemoteFailureScanner.shared.classifyLink(stderr: stderr)
     }
 
     /// Why the machine's own cmux-tui ended a dial that ssh reached and signed in to
@@ -70,38 +57,16 @@ public enum SSHFailure: Error, Hashable, Sendable {
     /// dials said, never an earlier one's, and never ssh's own words (a refused connection from
     /// while the machine still booted). `reason` when the machine said nothing.
     public static func classifyRemoteCommand(stderr: String, reason: String) -> SSHFailure {
-        let lines = stderr.split(whereSeparator: \.isNewline).map(String.init)
         // The link names a failed dial at most every few seconds: the last may not be named yet, and others may lie between.
-        let named = lines.indices.filter { lines[$0].hasSuffix("; redialing") }
-        let last = lines[(named.dropLast().last.map { $0 + 1 } ?? 0)...]
-        let said = last.filter { line in !line.hasPrefix("remote connect: ") && !sshOwnPrefixes.contains { line.hasPrefix($0) } }
         // The machine's cmux-tui says why it ends last: a session in use before that was an earlier dial's.
-        let current = said.lastIndex(where: namesSessionInUse).map { $0 == said.indices.last ? said[$0...] : said[($0 + 1)...] } ?? said[...]
-        return remoteFailure(Array(current)) ?? .remoteFailed(reason)
-    }
-
-    private static func namesSessionInUse(_ line: String) -> Bool {
-        sessionInUseNeedles.contains { line.localizedCaseInsensitiveContains($0) }
-    }
-
-    /// The machine's own error in `output`: a session in use, else its last distinct lines; nil when it is empty.
-    private static func remoteFailure(_ output: [String]) -> SSHFailure? {
-        var seen = Set<String>()
-        let lines = output.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && seen.insert($0).inserted }
-        guard !lines.isEmpty else { return nil }
-        if let inUse = lines.first(where: namesSessionInUse) {
-            return .sessionInUse(inUse.hasPrefix("cmux-tui: ") ? String(inUse.dropFirst("cmux-tui: ".count)) : inUse)
-        }
-        return .remoteFailed(lines.suffix(linkCauseLines).joined(separator: "\n"))
+        RemoteFailureScanner.shared.classifyRemoteCommand(stderr: stderr, reason: reason)
     }
 
     /// A redial reason that says ssh reached and signed in to the machine and the remote command then
     /// failed (`the ssh link ended (ssh exit 1)`, cmux-remote `provider/ssh.rs`). 255 is ssh's own
     /// failure, 126 and 127 a missing cmux-tui.
     public static func remoteCommandFailed(_ reason: String) -> Bool {
-        guard let mark = reason.range(of: "the ssh link ended (ssh exit ", options: .backwards) else { return false }
-        guard let status = Int32(reason[mark.upperBound...].prefix { $0.isNumber }) else { return false }
-        return ![0, 126, 127, 255].contains(status)
+        RemoteFailureScanner.shared.remoteCommandFailed(reason)
     }
 
     /// cmux-tui's words for a session another daemon owns (`remote_cli.rs` `exit_cause`).

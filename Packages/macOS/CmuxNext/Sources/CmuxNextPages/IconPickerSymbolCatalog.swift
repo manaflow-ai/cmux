@@ -74,6 +74,33 @@ public nonisolated struct IconPickerSymbolCatalog: Equatable, Sendable {
     /// `name`'s entry in `table`, else the entry of its nearest dotted prefix
     /// (`heart.fill` -> `heart`), else nil.
     static func lookup<Value>(_ name: String, in table: [String: Value]) -> Value? {
+        guard !name.isEmpty else { return nil }
+        let utf8 = name.utf8
+        // Fast path for normal dotted names (no leading/trailing/consecutive dots): zero array split.
+        var hasWeirdDots = utf8[utf8.startIndex] == 0x2E
+        if !hasWeirdDots {
+            var prevDot = false
+            for b in utf8 {
+                if b == 0x2E {
+                    if prevDot { hasWeirdDots = true; break }
+                    prevDot = true
+                } else {
+                    prevDot = false
+                }
+            }
+            if prevDot { hasWeirdDots = true }
+        }
+        if !hasWeirdDots {
+            if let direct = table[name] { return direct }
+            var end = utf8.endIndex
+            while end > utf8.startIndex {
+                end = utf8.index(before: end)
+                if utf8[end] == 0x2E {
+                    if end > utf8.startIndex, let value = table[String(name[..<end])] { return value }
+                }
+            }
+            return nil
+        }
         var parts = name.split(separator: ".")
         while !parts.isEmpty {
             if let value = table[parts.joined(separator: ".")] { return value }

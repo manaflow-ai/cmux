@@ -2,7 +2,7 @@
 import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxTabsKit
-import SwiftUI
+import Foundation
 
 /// The Mac's pane actions on the phone (verify/parity-mac.md, Panes): the Panes page shows the
 /// workspace's panes with their tabs, and each action goes to the Mac (`WorkspacePaneBackend`).

@@ -137,10 +137,28 @@ nonisolated extension SidebarSection {
     /// This section with its pinned groups first, in their order (the document lists pinned groups first;
     /// pinning-DESIGN.md). Everything else keeps its order.
     var pinnedGroupsFirst: SidebarSection {
-        let isPinnedGroup = { (node: SidebarNode) -> Bool in if case .group(let group) = node { group.isPinned } else { false } }
-        guard nodes.contains(where: isPinnedGroup) else { return self }
+        var sawUnpinned = false
+        var needsReorder = false
+        for i in nodes.indices {
+            let isPinned = if case .group(let group) = nodes[i] { group.isPinned } else { false }
+            if isPinned {
+                if sawUnpinned { needsReorder = true; break }
+            } else {
+                sawUnpinned = true
+            }
+        }
+        guard needsReorder else { return self }
+        var reordered: [SidebarNode] = []
+        reordered.reserveCapacity(nodes.count)
+        for node in nodes {
+            if case .group(let group) = node, group.isPinned { reordered.append(node) }
+        }
+        for node in nodes {
+            if case .group(let group) = node, group.isPinned { continue }
+            reordered.append(node)
+        }
         var section = self
-        section.nodes = nodes.filter(isPinnedGroup) + nodes.filter { !isPinnedGroup($0) }
+        section.nodes = reordered
         return section
     }
 
@@ -178,21 +196,47 @@ nonisolated extension SidebarSection {
     /// workspace's slot is resolved against the rows it will sit among.
     public static func withoutPlaceholders(_ sections: [SidebarSection]) -> [SidebarSection] {
         SidebarPerfCounters.add(.slotRows, sections.reduce(0) { $0 + $1.nodes.count })
-        return sections.map { section in
-            var section = section
-            section.nodes = section.nodes.compactMap { node in
-                switch node {
-                case let .workspace(workspace):
-                    return workspace.rowState.isPending ? nil : node
-                case var .group(group):
-                    group.workspaces.removeAll(where: \.rowState.isPending)
-                    return .group(group)
+        func sectionHasPending(_ section: SidebarSection) -> Bool {
+            for n in section.nodes.indices {
+                switch section.nodes[n] {
+                case let .workspace(ws):
+                    if ws.rowState.isPending { return true }
+                case let .group(group):
+                    for w in group.workspaces.indices where group.workspaces[w].rowState.isPending { return true }
                 case .item:
-                    return node
+                    break
                 }
             }
-            return section
+            return false
         }
+        var firstPending: Int?
+        for s in sections.indices where sectionHasPending(sections[s]) {
+            firstPending = s
+            break
+        }
+        guard let firstPending else { return sections }
+        var result = sections
+        for s in firstPending..<result.count where sectionHasPending(result[s]) {
+            var kept: [SidebarNode] = []
+            kept.reserveCapacity(result[s].nodes.count)
+            for node in result[s].nodes {
+                switch node {
+                case let .workspace(workspace):
+                    if !workspace.rowState.isPending { kept.append(node) }
+                case var .group(group):
+                    if group.workspaces.contains(where: \.rowState.isPending) {
+                        group.workspaces.removeAll(where: \.rowState.isPending)
+                        kept.append(.group(group))
+                    } else {
+                        kept.append(node)
+                    }
+                case .item:
+                    kept.append(node)
+                }
+            }
+            result[s].nodes = kept
+        }
+        return result
     }
 
     private static func marking(_ sections: [SidebarSection], _ change: (inout SidebarWorkspace) -> Void) -> [SidebarSection] {

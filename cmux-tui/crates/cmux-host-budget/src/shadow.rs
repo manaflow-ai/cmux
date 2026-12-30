@@ -459,7 +459,8 @@ pub fn inputs_digest(inputs: &ShadowInputs) -> String {
 /// `205`, `205.0` and `205.0000001` all read `205` (`-0` reads `0`). Strings
 /// are JSON strings with non-ASCII kept as is.
 pub fn canonical_inputs(inputs: &ShadowInputs) -> String {
-    let mut out = String::with_capacity(256 + inputs.sessions.len().saturating_mul(64));
+    let mut out =
+        String::with_capacity(256usize.saturating_add(inputs.sessions.len().saturating_mul(64)));
     write_canonical_inputs(inputs, &mut out);
     out
 }

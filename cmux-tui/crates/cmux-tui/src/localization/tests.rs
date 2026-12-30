@@ -23,9 +23,9 @@ fn app_language_setting_wins_over_the_environment() {
 
 #[test]
 fn locale_tags_select_complete_catalogs() {
-    assert_eq!(catalog_for_locale("en_US.UTF-8"), &ENGLISH);
-    assert_eq!(catalog_for_locale("ja_JP.UTF-8"), &JAPANESE);
-    assert_eq!(catalog_for_locale("C"), &ENGLISH);
+    assert_eq!(catalog_for_locale("en_US.UTF-8"), &*ENGLISH);
+    assert_eq!(catalog_for_locale("ja_JP.UTF-8"), &*JAPANESE);
+    assert_eq!(catalog_for_locale("C"), &*ENGLISH);
     assert_eq!(ENGLISH.menu.maximize_pane, "Maximize pane");
     assert_eq!(JAPANESE.menu.maximize_pane, "ペインを最大化");
     assert_eq!(ENGLISH.action_label(Action::NewPaneSmart), "New pane");

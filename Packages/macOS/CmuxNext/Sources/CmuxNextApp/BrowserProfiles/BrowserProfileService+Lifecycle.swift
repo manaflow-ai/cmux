@@ -71,7 +71,7 @@ extension BrowserProfileService {
             for id in removed {
                 guard let profile = BrowserProfileRecord.engineProfile(for: id) else { continue }
                 await webKit.clearData(for: profile)
-                try? FileManager.default.removeItem(at: SiteSettingsRegistry.defaultFile(for: profile, bundleIdentifier: bundleID))
+                let siteFile = SiteSettingsRegistry.defaultFile(for: profile, bundleIdentifier: bundleID); await Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: siteFile) }.value
                 done.append(id)
             }
             self?.cleanupClaims.release(ready)
