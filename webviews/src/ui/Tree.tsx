@@ -171,10 +171,34 @@ export function Tree({
   const current = index >= 0 ? items[index] : undefined;
   const selectedLine = current ? model.lineIndex.get(current.key)! : -1;
 
+  useLayoutEffect(() => {
+    if (!autoFocus) return;
+    const node = element.current;
+    if (!node) return;
+    const doc = node.ownerDocument;
+    const focusTree = () => {
+      if (isPageHidden(doc)) return false;
+      node.focus({ preventScroll: true });
+      return true;
+    };
+    if (focusTree()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusTree();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
+    };
+  }, [autoFocus]);
+
   useEffect(() => {
     if (!autoFocus) return;
     const focus = () => element.current?.focus({ preventScroll: true });
-    focus();
     window.addEventListener("focus", focus);
     return () => window.removeEventListener("focus", focus);
   }, [autoFocus]);

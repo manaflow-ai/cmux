@@ -2,7 +2,7 @@
 // tree (ui/Tree), the chosen file's preview and its history. HTML previews draw in a scriptless,
 // sandboxed srcdoc, as the agent pane's passive artifacts do, so a saved document can never reach
 // the page, its bridge or the network. Choosing a revision shows its change against its parent.
-import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAutoRetry } from "../../agent-session/acpmux/autoRetry";
 import { galleryArtifactDocument } from "../../agent-session/acpmux/conversation/artifactSandbox";
 import { useStableHandlers } from "../../agent-session/acpmux/stableHandlers";
@@ -110,11 +110,16 @@ function FileTree({
 }) {
   const { paths, selected } = snapshot;
   const [expanded, setExpanded] = useState(() => foldersOf(paths));
+  const [trackedSelected, setTrackedSelected] = useState(selected);
   const [focused, setFocused] = useState(selected);
+  if (trackedSelected !== selected) {
+    setTrackedSelected(selected);
+    if (focused !== selected) setFocused(selected);
+  }
   // A refresh opens only folders it had not seen, so ones the person closed stay closed.
   const seenRef = useRef<Set<string> | null>(null);
   const lastPathsRef = useRef<readonly string[] | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (seenRef.current === null) {
       seenRef.current = foldersOf(paths);
       lastPathsRef.current = paths;
@@ -143,8 +148,7 @@ function FileTree({
       return next;
     });
   }, [paths]);
-  // The store may choose another file (a refresh removed this one): the tree follows it.
-  useEffect(() => setFocused(selected), [selected]);
+  // Focused row follows store selection synchronously during render above.
   const files = useMemo(() => new Set(paths), [paths]);
   // Children by folder, folders before files, each sorted by name: once per listing, not per expand.
   const children = useMemo(() => {
