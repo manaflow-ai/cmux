@@ -935,7 +935,7 @@
       "type" : "number"
     },
     "agents.chats.coldSegments" : {
-      "default" : false,
+      "default" : true,
       "description" : "Compresses the older parts of long chats. Run cmux chats warm to undo.",
       "title" : "Compress Long Chats",
       "type" : "boolean"
