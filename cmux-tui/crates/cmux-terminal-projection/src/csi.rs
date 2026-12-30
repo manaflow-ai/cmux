@@ -262,6 +262,22 @@ pub(crate) fn push_u64_dec(out: &mut Vec<u8>, mut v: u64) {
     out.extend_from_slice(buf.get(i..).unwrap_or_default());
 }
 
+/// Appends `ESC [ row ; col H` without heap allocation.
+#[inline]
+pub(crate) fn push_cup(out: &mut Vec<u8>, row: usize, col: usize) {
+    out.extend_from_slice(b"\x1b[");
+    push_u64_dec(out, u64::try_from(row).unwrap_or(u64::MAX));
+    out.push(b';');
+    push_u64_dec(out, u64::try_from(col).unwrap_or(u64::MAX));
+    out.push(b'H');
+}
+
+/// Saturating `u64 -> usize` conversion without truncating casts.
+#[inline]
+pub(crate) fn u64_to_usize(v: u64) -> usize {
+    usize::try_from(v).unwrap_or(usize::MAX)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

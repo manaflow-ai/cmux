@@ -77,6 +77,13 @@ pub struct ForkView {
     /// locks (`LocalStore`'s writers', then its cold lock). This view takes no session lock under
     /// it, and nothing under the inner store's locks takes it.
     dropping: crate::worker_lock::RwLock<()>,
+    /// Count of active non-fork reads that bypassed `dropping`. Dekker-paired (`SeqCst`) with
+    /// `cold_committing` so `commit_cold` never renames `events/` mid-read without making
+    /// non-fork reads contend on the global `dropping` RwLock.
+    active_reads: std::sync::atomic::AtomicUsize,
+    /// True only while `commit_cold` holds `dropping` exclusively to check `active_reads` and
+    /// commit a cold archive.
+    cold_committing: std::sync::atomic::AtomicBool,
 }
 
 thread_local! {
@@ -94,7 +101,7 @@ thread_local! {
 }
 
 /// A hold of [`ForkView`]'s `dropping`, or none when this thread holds it already.
-enum Held<'a> {
+pub(super) enum Held<'a> {
     Shared(#[allow(dead_code)] crate::worker_lock::ReadHold<'a, ()>),
     Exclusive(#[allow(dead_code)] std::sync::RwLockWriteGuard<'a, ()>),
     Nested,
@@ -105,6 +112,38 @@ impl Drop for Held<'_> {
         if !matches!(self, Held::Nested) {
             HELD.with(|h| h.set(false));
         }
+    }
+}
+
+/// Read access guard returned by [`ForkView::read_access`]: either a lock-free non-fork read
+/// tracked in `active_reads`, or a `dropping` shared/nested hold for an unmaterialized fork.
+pub(super) enum ReadGuard<'a> {
+    Direct(&'a std::sync::atomic::AtomicUsize),
+    Held(#[allow(dead_code)] Held<'a>),
+}
+
+impl Drop for ReadGuard<'_> {
+    fn drop(&mut self) {
+        if let ReadGuard::Direct(counter) = self {
+            counter.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}
+
+/// Marks `cold_committing` while `commit_cold` holds `dropping` exclusively; resets before
+/// `dropping` is released.
+pub(super) struct ColdCommitting<'a>(&'a std::sync::atomic::AtomicBool);
+
+impl<'a> ColdCommitting<'a> {
+    pub(super) fn enter(flag: &'a std::sync::atomic::AtomicBool) -> Self {
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        Self(flag)
+    }
+}
+
+impl Drop for ColdCommitting<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -148,7 +187,13 @@ fn is_history(kind: &str) -> bool {
 
 impl ForkView {
     pub fn new(inner: Box<dyn Store>) -> Self {
-        Self { inner, refs: Default::default(), dropping: Default::default() }
+        Self {
+            inner,
+            refs: Default::default(),
+            dropping: Default::default(),
+            active_reads: std::sync::atomic::AtomicUsize::new(0),
+            cold_committing: std::sync::atomic::AtomicBool::new(false),
+        }
     }
 
     /// The history `id` references, if any. A meta that cannot be read is an error, never taken
@@ -193,12 +238,16 @@ impl ForkView {
         // folder does not wait for a long read of any chat to end (a move's begin waited seconds
         // for a pack's read of a large log). No write of a reference runs under a shared hold,
         // so a chat that names none here would name none under the exclusive one either.
-        {
+        let hr = {
             let _reading = self.shared();
-            if self.reference(id)?.is_none() {
-                return Ok(());
+            match self.reference(id)? {
+                Some(hr) => hr,
+                None => return Ok(()),
             }
-        }
+        };
+        // Rehydrate cold/cloud archives outside `dropping` so a slow cloud fetch never holds
+        // the exclusive lock across all chats.
+        self.warm_fork_chain(id, &hr)?;
         self.exclusive_awaiting_forks(|| self.materialize_locked(id))
     }
 }
@@ -212,3 +261,7 @@ mod prefix;
 #[cfg(test)]
 #[path = "../fork_view_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../fork_view_stall_tests.rs"]
+mod stall_tests;

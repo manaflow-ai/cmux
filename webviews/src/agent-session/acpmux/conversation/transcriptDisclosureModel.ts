@@ -15,6 +15,21 @@ const DISCLOSURE_LIMIT = 600;
 export const DEFAULT_SESSION = "__transcript__";
 /// The prefix of a call's own key (`callDisclosureKey`).
 const CALL_PREFIX = "row:";
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+const returnTrue = () => true;
+const returnFalse = () => false;
+
+function addSplitNewlines(target: Set<string>, joined: string, stripPrefixLen = 0): void {
+  if (joined === "") return;
+  let start = 0;
+  for (;;) {
+    const nl = joined.indexOf("\n", start);
+    const part = nl < 0 ? (start === 0 ? joined : joined.slice(start)) : joined.slice(start, nl);
+    target.add(stripPrefixLen > 0 ? part.slice(stripPrefixLen) : part);
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+}
 
 type SessionChoices = Map<string, boolean>;
 type Choices = Map<string, SessionChoices>;
@@ -214,7 +229,7 @@ function forgetInside(
   sessionId: string,
   ids: ReadonlySet<string>,
   below: number,
-  keep: ReadonlySet<string> = new Set(),
+  keep: ReadonlySet<string> = EMPTY_STRING_SET,
   views = false,
   from = 0,
 ): void {
@@ -343,24 +358,43 @@ function closedOver(session: SessionChoices, key: string, closedBy: string): boo
     }
     return true;
   }
+  const hasOwn = session.get(key) !== undefined;
+  let firstLine: string | undefined;
+  let secondLine: string | undefined;
+  let pending: Set<string> | undefined;
   let start = 0;
   for (;;) {
     const nl = closedBy.indexOf("\n", start);
     const line = nl < 0 ? closedBy.slice(start) : closedBy.slice(start, nl);
     if (session.get(line) !== false) return false;
+    if (hasOwn) {
+      if (firstLine === undefined) {
+        firstLine = line;
+      } else if (line !== firstLine) {
+        if (secondLine === undefined) {
+          secondLine = line;
+        } else if (line !== secondLine) {
+          if (!pending) {
+            pending = new Set<string>();
+            pending.add(firstLine);
+            pending.add(secondLine);
+          }
+          pending.add(line);
+        }
+      }
+    }
     if (nl < 0) break;
     start = nl + 1;
   }
-  if (session.get(key) === undefined) return true;
-  const pending = new Set<string>();
-  start = 0;
-  for (;;) {
-    const nl = closedBy.indexOf("\n", start);
-    pending.add(nl < 0 ? closedBy.slice(start) : closedBy.slice(start, nl));
-    if (nl < 0) break;
-    start = nl + 1;
-  }
+  if (!hasOwn) return true;
   let after = false;
+  if (!pending) {
+    for (const stored of session.keys()) {
+      if (stored === key) after = true;
+      else if (!after && (stored === firstLine || stored === secondLine)) return false;
+    }
+    return true;
+  }
   for (const stored of session.keys()) {
     if (stored === key) after = true;
     else if (pending.has(stored) && !after) return false;
@@ -513,25 +547,45 @@ function applyChoice(
   // Closed, the fold forgets what the reader opened inside it: its calls and the lines among them
   // (an edits group in a run), never itself, the run around it or the lines that take its place.
   if (!next && thoughts !== "") {
-    const inside = new Set(thoughts.split("\n"));
-    forgetThoughtChoices((id) => inside.has(id));
+    if (thoughts.indexOf("\n") < 0) {
+      forgetThoughtChoices((id) => id === thoughts);
+    } else {
+      const inside = new Set<string>();
+      addSplitNewlines(inside, thoughts);
+      forgetThoughtChoices((id) => inside.has(id));
+    }
   }
-  if (!next && held !== "")
+  if (!next && held !== "") {
+    const members = new Set<string>();
+    addSplitNewlines(members, held, CALL_PREFIX.length);
+    const keep = new Set<string>();
+    keep.add(key);
+    addSplitNewlines(keep, down);
+    addSplitNewlines(keep, by);
     forgetInside(
       sessionId,
-      new Set(held.split("\n").map((member) => member.slice(CALL_PREFIX.length))),
+      members,
       level(key),
       // The group lines this one splits back into are its other form, never its children; an
       // edits group drawn inside a run is a child (it is not in `passesDown`), so it is forgotten.
-      new Set([key, ...(down ? down.split("\n") : []), ...(by ? by.split("\n") : [])]),
+      keep,
     );
+  }
   // A run's line the reader set takes the place of the group lines it hands down to: one they had
   // set takes the same choice, so a run line they closed never reopens as its group's line when the
   // run splits back into groups. A line they never set keeps its own default, and a group's line
   // passes nothing up, so closing one group never closes its sibling through the run's key.
   const rows = rowId === undefined ? undefined : [rowId];
-  if (down !== "")
-    for (const other of down.split("\n")) if (read(sessionId, other) !== undefined) save(sessionId, other, next, rows);
+  if (down !== "") {
+    let start = 0;
+    for (;;) {
+      const nl = down.indexOf("\n", start);
+      const other = nl < 0 ? (start === 0 ? down : down.slice(start)) : down.slice(start, nl);
+      if (read(sessionId, other) !== undefined) save(sessionId, other, next, rows);
+      if (nl < 0) break;
+      start = nl + 1;
+    }
+  }
   save(sessionId, key, next, rows);
 }
 
@@ -563,7 +617,7 @@ export function useTranscriptDisclosure(
     () => readOpen(sessionId, key, opens, from, held, by),
     [sessionId, key, opens, from, held, by],
   );
-  const open = useSyncExternalStore(subscribe, current, () => opens);
+  const open = useSyncExternalStore(subscribe, current, opens ? returnTrue : returnFalse);
   const setOpen = useCallback<DisclosureSetter>(
     (value) => {
       const next = typeof value === "function" ? value(current()) : value;
@@ -643,7 +697,13 @@ export function useRowDisclosure(key: string | undefined): [boolean, (open: bool
 export function resetTranscriptDisclosure(sessionId?: string): void {
   if (sessionId) {
     // With the views' own toggles (`session#view`).
-    for (const id of load().keys()) if (id === sessionId || id.startsWith(`${sessionId}#`)) load().delete(id);
+    const all = load();
+    const prefixLen = sessionId.length;
+    for (const id of all.keys()) {
+      if (id === sessionId || (id.length > prefixLen && id.charCodeAt(prefixLen) === 35 && id.startsWith(sessionId))) {
+        all.delete(id);
+      }
+    }
     keptThoughtsBySession.delete(sessionId);
   } else {
     choices = new Map();

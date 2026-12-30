@@ -69,7 +69,7 @@ public struct StackSymbolicator: Sendable {
     }
 
     /// Frames already resolved, by address (``frames(for:memo:)``), shared across stacks and
-    /// across calls. Bounded: past ``capacity`` it starts over. An image unloaded and another
+    /// across calls. Bounded: past ``capacity`` it evicts the oldest entry. An image unloaded and another
     /// loaded at its address would keep the old names; the hang recorder accepts that (the app
     /// loads its images at launch and keeps them).
     public final class Memo: Sendable {
@@ -81,6 +81,8 @@ public struct StackSymbolicator: Sendable {
 
         private struct State {
             var frames: [Key: HangFrame] = [:]
+            var inbox: [Key] = []
+            var outbox: [Key] = []
             var resolved = 0
         }
 
@@ -104,7 +106,18 @@ public struct StackSymbolicator: Sendable {
         func keep(_ frame: HangFrame, for key: Key) {
             state.withLock { state in
                 state.resolved += 1
-                if state.frames.count >= capacity { state.frames.removeAll(keepingCapacity: true) }
+                if state.frames[key] == nil {
+                    if state.frames.count >= capacity {
+                        if state.outbox.isEmpty {
+                            state.outbox = state.inbox.reversed()
+                            state.inbox.removeAll(keepingCapacity: true)
+                        }
+                        if let evicted = state.outbox.popLast() {
+                            state.frames.removeValue(forKey: evicted)
+                        }
+                    }
+                    state.inbox.append(key)
+                }
                 state.frames[key] = frame
             }
         }

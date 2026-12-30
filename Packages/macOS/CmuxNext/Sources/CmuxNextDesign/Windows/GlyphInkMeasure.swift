@@ -5,9 +5,24 @@ public import AppKit
 /// per image instance: the band measures again only when a density or icon change draws a new image.
 @MainActor
 public final class GlyphInkMeasure {
-    private var cache: [ObjectIdentifier: (image: NSImage, glyph: TopRowSpacing.Glyph)] = [:]
+    private struct Entry {
+        weak var image: NSImage?
+        let glyph: TopRowSpacing.Glyph
+    }
 
-    public init() {}
+    private let maxEntries: Int
+    private var cache: [ObjectIdentifier: Entry] = [:]
+    private var order: [ObjectIdentifier] = []
+    private(set) var measureCount = 0
+    var cachedCount: Int { cache.count }
+
+    public init() {
+        self.maxEntries = 16
+    }
+
+    init(maxEntries: Int) {
+        self.maxEntries = max(1, maxEntries)
+    }
 
     /// The glyph's image width and ink extent; the full image when it draws nothing measurable.
     /// - Parameter image: The button's image.
@@ -15,9 +30,16 @@ public final class GlyphInkMeasure {
     public func glyph(of image: NSImage) -> TopRowSpacing.Glyph {
         let key = ObjectIdentifier(image)
         if let hit = cache[key], hit.image === image { return hit.glyph }
+        measureCount += 1
         let glyph = Self.measure(image)
-        if cache.count > 16 { cache.removeAll() }
-        cache[key] = (image, glyph)
+        if cache[key] == nil {
+            if order.count >= maxEntries {
+                let evicted = order.removeFirst()
+                cache.removeValue(forKey: evicted)
+            }
+            order.append(key)
+        }
+        cache[key] = Entry(image: image, glyph: glyph)
         return glyph
     }
 

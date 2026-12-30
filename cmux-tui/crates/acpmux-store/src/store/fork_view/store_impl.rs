@@ -54,6 +54,7 @@ impl Store for ForkView {
     /// default stages through this view, which stages nothing for a store with no segments (the
     /// memory store), and the cut never happened.
     fn truncate_after(&self, id: &str, after: u64) -> Result<bool> {
+        self.warm_forks_of(id)?;
         self.exclusive_awaiting_forks(|| {
             for fork in self.forks_of(id)? {
                 self.materialize_locked(&fork)?;
@@ -80,8 +81,8 @@ impl Store for ForkView {
         marks: &mut LogMarks,
         out: &mut Vec<u8>,
     ) -> Result<LogChunk> {
-        let _held = self.shared();
-        let Some(r) = self.reference(id)? else {
+        let (_held, r) = self.read_access(id)?;
+        let Some(r) = r else {
             return self.inner.read_log(id, from, filter, stamp, marks, out);
         };
         let mut read = 0;
@@ -106,16 +107,16 @@ impl Store for ForkView {
     /// A fork by reference reads its own count plus its chat's: a change to either log's lines
     /// changes what the fork shows.
     fn log_stamp(&self, id: &str) -> Result<u64> {
-        let _held = self.shared();
+        let (_held, r) = self.read_access(id)?;
         let own = self.inner.log_stamp(id)?;
-        match self.reference(id)? {
+        match r {
             Some(r) => Ok(own.saturating_add(self.log_stamp(&r.session)?)),
             None => Ok(own),
         }
     }
     fn sync_log_through(&self, id: &str, seq: u64) -> Result<()> {
-        let _held = self.shared();
-        if let Some(r) = self.reference(id)?
+        let (_held, r) = self.read_access(id)?;
+        if let Some(r) = r
             && seq <= r.through_seq.saturating_add(1)
         {
             return self.sync_log_through(&r.session, seq);
@@ -123,8 +124,8 @@ impl Store for ForkView {
         self.inner.sync_log_through(id, seq)
     }
     fn events(&self, id: &str, after: u64, limit: usize) -> Result<Vec<EventRecord>> {
-        let _held = self.shared();
-        let Some(r) = self.reference(id)? else { return self.inner.events(id, after, limit) };
+        let (_held, r) = self.read_access(id)?;
+        let Some(r) = r else { return self.inner.events(id, after, limit) };
         let mut out = Vec::new();
         if after < r.through_seq && limit > 0 {
             self.scan(&r.session, after, &mut |rec| {
@@ -147,8 +148,8 @@ impl Store for ForkView {
         Ok(out)
     }
     fn scan(&self, id: &str, after: u64, visit: &mut dyn FnMut(EventRecord) -> bool) -> Result<()> {
-        let _held = self.shared();
-        let Some(r) = self.reference(id)? else { return self.inner.scan(id, after, visit) };
+        let (_held, r) = self.read_access(id)?;
+        let Some(r) = r else { return self.inner.scan(id, after, visit) };
         if !self.prefix(&r, after, visit)? {
             return Ok(());
         }
@@ -165,8 +166,8 @@ impl Store for ForkView {
     fn scan_raw(&self, id: &str, after: u64, visit: &mut dyn FnMut(&[u8]) -> bool) -> Result<()> {
         // A fork's own log is read as its lines; one read from its source is read as `scan`
         // reads it, each record serialized.
-        let _held = self.shared();
-        if self.reference(id)?.is_none() {
+        let (_held, r) = self.read_access(id)?;
+        if r.is_none() {
             return self.inner.scan_raw(id, after, visit);
         }
         let mut failed = None;
@@ -189,8 +190,8 @@ impl Store for ForkView {
         may_match: &dyn Fn(&[u8]) -> bool,
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
-        let _held = self.shared();
-        let Some(r) = self.reference(id)? else {
+        let (_held, r) = self.read_access(id)?;
+        let Some(r) = r else {
             return self.inner.scan_matching(id, after, may_match, visit);
         };
         // The history a fork reads from its source is read whole, as `scan` reads it.
@@ -205,8 +206,8 @@ impl Store for ForkView {
         after: u64,
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
-        let _held = self.shared();
-        let Some(r) = self.reference(id)? else { return self.inner.scan_strict(id, after, visit) };
+        let (_held, r) = self.read_access(id)?;
+        let Some(r) = r else { return self.inner.scan_strict(id, after, visit) };
         let mut going = true;
         if after < r.through_seq {
             self.scan_strict(&r.session, after, &mut |rec| {
@@ -257,37 +258,35 @@ impl Store for ForkView {
     }
     /// A fork's view joins two logs: it keeps no restore point, and its load reads it whole.
     fn restore_point(&self, id: &str) -> Option<Vec<u8>> {
-        let _held = self.shared();
-        match self.reference(id) {
-            Ok(None) => self.inner.restore_point(id),
+        match self.read_access(id) {
+            Ok((_held, None)) => self.inner.restore_point(id),
             _ => None,
         }
     }
     fn save_restore_point(&self, id: &str, bytes: &[u8]) -> Result<()> {
-        let _held = self.shared();
-        match self.reference(id)? {
+        let (_held, r) = self.read_access(id)?;
+        match r {
             None => self.inner.save_restore_point(id, bytes),
             Some(_) => Ok(()),
         }
     }
     /// A fork's view joins two logs: it keeps no inbox point, and its inbox restore reads it whole.
     fn inbox_point(&self, id: &str) -> Option<Vec<u8>> {
-        let _held = self.shared();
-        match self.reference(id) {
-            Ok(None) => self.inner.inbox_point(id),
+        match self.read_access(id) {
+            Ok((_held, None)) => self.inner.inbox_point(id),
             _ => None,
         }
     }
     fn save_inbox_point(&self, id: &str, bytes: &[u8]) -> Result<()> {
-        let _held = self.shared();
-        match self.reference(id)? {
+        let (_held, r) = self.read_access(id)?;
+        match r {
             None => self.inner.save_inbox_point(id, bytes),
             Some(_) => Ok(()),
         }
     }
     fn tail_after(&self, id: &str, after: u64) -> Result<(u64, u64)> {
-        let _held = self.shared();
-        let Some(r) = self.reference(id)? else { return self.inner.tail_after(id, after) };
+        let (_held, r) = self.read_access(id)?;
+        let Some(r) = r else { return self.inner.tail_after(id, after) };
         let (mut count, mut last) = (0u64, after);
         self.prefix(&r, after, &mut |rec| {
             count = count.saturating_add(1);
@@ -303,8 +302,8 @@ impl Store for ForkView {
         after: u64,
         cancelled: &mut dyn FnMut() -> bool,
     ) -> Result<Option<(u64, u64)>> {
-        let _held = self.shared();
-        let Some(r) = self.reference(id)? else {
+        let (_held, r) = self.read_access(id)?;
+        let Some(r) = r else {
             return self.inner.tail_after_cancelled(id, after, cancelled);
         };
         let (mut count, mut last, mut stopped) = (0u64, after, false);
@@ -329,8 +328,8 @@ impl Store for ForkView {
     /// the joined view back (`scan_back`).
     fn newest_window(&self, id: &str, before: u64, n: u64) -> Result<NewestWindow> {
         {
-            let _held = self.shared();
-            if self.reference(id)?.is_none() {
+            let (_held, r) = self.read_access(id)?;
+            if r.is_none() {
                 return self.inner.newest_window(id, before, n);
             }
         }
@@ -342,8 +341,8 @@ impl Store for ForkView {
         kinds: &[&str],
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
-        let _held = self.shared();
-        let Some(r) = self.reference(id)? else { return self.inner.scan_kinds(id, kinds, visit) };
+        let (_held, r) = self.read_access(id)?;
+        let Some(r) = r else { return self.inner.scan_kinds(id, kinds, visit) };
         let shown: Vec<&str> = kinds.iter().copied().filter(|k| is_history(k)).collect();
         let mut going = true;
         if !shown.is_empty() {
@@ -369,8 +368,8 @@ impl Store for ForkView {
         keep: &mut dyn FnMut(&super::KindHead<'_>) -> bool,
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
-        let _held = self.shared();
-        let Some(r) = self.reference(id)? else {
+        let (_held, r) = self.read_access(id)?;
+        let Some(r) = r else {
             return self.inner.scan_kinds_keyed(id, kinds, keep, visit);
         };
         let shown: Vec<&str> = kinds.iter().copied().filter(|k| is_history(k)).collect();
@@ -396,8 +395,8 @@ impl Store for ForkView {
         kinds: &[&str],
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
-        let _held = self.shared();
-        let Some(r) = self.reference(id)? else {
+        let (_held, r) = self.read_access(id)?;
+        let Some(r) = r else {
             return self.inner.scan_kinds_strict(id, kinds, visit);
         };
         let shown: Vec<&str> = kinds.iter().copied().filter(|k| is_history(k)).collect();
@@ -425,8 +424,8 @@ impl Store for ForkView {
         kinds: &[&str],
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
-        let _held = self.shared();
-        if self.reference(id)?.is_none() {
+        let (_held, r) = self.read_access(id)?;
+        if r.is_none() {
             return self.inner.scan_kinds_after(id, after, kinds, visit);
         }
         self.scan_kinds(id, kinds, &mut |rec| rec.seq <= after || visit(rec))
@@ -438,15 +437,15 @@ impl Store for ForkView {
         kinds: &[&str],
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
-        let _held = self.shared();
-        if self.reference(id)?.is_none() {
+        let (_held, r) = self.read_access(id)?;
+        if r.is_none() {
             return self.inner.scan_kinds_after_strict(id, after, kinds, visit);
         }
         self.scan_kinds_strict(id, kinds, &mut |rec| rec.seq <= after || visit(rec))
     }
     fn scan_heads(&self, id: &str, visit: &mut dyn FnMut(&RecordHead<'_>) -> bool) -> Result<()> {
-        let _held = self.shared();
-        let Some(r) = self.reference(id)? else { return self.inner.scan_heads(id, visit) };
+        let (_held, r) = self.read_access(id)?;
+        let Some(r) = r else { return self.inner.scan_heads(id, visit) };
         let mut going = true;
         self.scan_heads(&r.session, &mut |head| {
             if head.seq > r.through_seq {
@@ -463,8 +462,8 @@ impl Store for ForkView {
         self.inner.scan_heads(id, &mut |head| head.seq <= r.through_seq || visit(head))
     }
     fn search_records(&self, id: &str, visit: &mut dyn FnMut(EventRecord)) -> Result<()> {
-        let _held = self.shared();
-        let Some(r) = self.reference(id)? else { return self.inner.search_records(id, visit) };
+        let (_held, r) = self.read_access(id)?;
+        let Some(r) = r else { return self.inner.search_records(id, visit) };
         self.search_records(&r.session, &mut |rec| {
             if rec.seq <= r.through_seq {
                 visit(rec);
@@ -482,8 +481,8 @@ impl Store for ForkView {
         id: &str,
         visit: &mut dyn FnMut(crate::session_search::Entry),
     ) -> Result<()> {
-        let _held = self.shared();
-        if self.reference(id)?.is_none() {
+        let (_held, r) = self.read_access(id)?;
+        if r.is_none() {
             return self.inner.text_entries(id, visit);
         }
         let mut projector = crate::session_search::Projector::default();
@@ -504,6 +503,7 @@ impl Store for ForkView {
         self.inner.seal()
     }
     fn delete(&self, id: &str) -> Result<()> {
+        self.warm_forks_of(id)?;
         self.exclusive_awaiting_forks(|| {
             for fork in self.forks_of(id)? {
                 self.materialize_locked(&fork)?;
@@ -544,8 +544,8 @@ impl Store for ForkView {
         marks: &mut LogMarks,
         out: &mut Vec<u8>,
     ) -> Result<LogPart> {
-        let _held = self.shared();
-        match self.reference(id)? {
+        let (_held, r) = self.read_access(id)?;
+        match r {
             Some(r) if seq <= r.through_seq => {
                 self.read_log_part(&r.session, seq, offset, max, stamp, marks, out)
             }
@@ -605,8 +605,8 @@ impl Store for ForkView {
         hint: Option<LinePos>,
         visit: &mut dyn FnMut(&RecordHead<'_>, Option<LinePos>) -> bool,
     ) -> Result<()> {
-        let _held = self.shared();
-        if self.reference(id)?.is_none() {
+        let (_held, r) = self.read_access(id)?;
+        if r.is_none() {
             return self.inner.scan_heads_from(id, from, hint, visit);
         }
         self.scan_heads(id, &mut |head| head.seq < from || visit(head, None))
@@ -617,8 +617,8 @@ impl Store for ForkView {
         visit: &mut dyn FnMut(crate::session_search::Entry),
     ) -> Result<()> {
         // A commit to cold storage or a fork's materialization cannot cross the read.
-        let _held = self.shared();
-        if self.reference(id)?.is_none() {
+        let (_held, r) = self.read_access(id)?;
+        if r.is_none() {
             return self.inner.conversation_entries(id, visit);
         }
         crate::session_search::project_records(|feed| self.search_records(id, feed), visit)
@@ -642,8 +642,8 @@ impl Store for ForkView {
         raw_from: u64,
         visit: &mut dyn FnMut(&RecordHead<'_>, Option<LinePos>) -> bool,
     ) -> Result<()> {
-        let _held = self.shared();
-        if self.reference(id)?.is_none() {
+        let (_held, r) = self.read_access(id)?;
+        if r.is_none() {
             return self.inner.scan_adoption_heads(id, raw_from, visit);
         }
         self.scan_heads(id, &mut |head| visit(head, None))

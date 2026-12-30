@@ -1575,6 +1575,7 @@ jobs:
         working-directory: cmux-tui
         env:
           CARGO_BUILD_JOBS: ${{ matrix.os == 'linux' && '32' || '6' }}
+          CMUX_TUI_CORE_ISOLATED_JOBS: ${{ matrix.os == 'linux' && '4' || '2' }}
           MODE: ${{ inputs.mode }}
           TEST_FILTER: ${{ inputs.test_filter }}
           # macOS-only tests compile to nothing here. The focused script reports its
