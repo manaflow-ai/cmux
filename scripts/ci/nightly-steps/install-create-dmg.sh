@@ -38,6 +38,13 @@ if [ "${CMUX_DISABLE_RESIDENT_RELEASE_HELPERS:-0}" != 1 ] && [ -f "$resident_hel
     rm -rf "$npm_config_prefix/lib"
   fi
 fi
+prism_helper="$steps_dir/../create_dmg_prism_cache.py"
+if [ "$installed_from_cache" != 1 ] && [ -f "$prism_helper" ] && command -v python3 >/dev/null 2>&1; then
+  if python3 -I "$prism_helper" restore --version "$CREATE_DMG_VERSION" --node-abi "$node_abi" --lib-dir "$npm_config_prefix/lib" >/dev/null 2>&1       && [ -f "$npm_config_prefix/lib/node_modules/create-dmg/cli.js" ]; then
+    echo "create-dmg@${CREATE_DMG_VERSION} (Node ABI ${node_abi}): restored from Prism CAS"
+    installed_from_cache=1
+  fi
+fi
 if [ "$installed_from_cache" != 1 ] && [ -f "$cache_dir/.complete" ] && [ -f "$cache_dir/lib/node_modules/create-dmg/cli.js" ]; then
   if cp -R "$cache_dir/lib" "$npm_config_prefix/lib" 2>/dev/null \
       && [ -f "$npm_config_prefix/lib/node_modules/create-dmg/cli.js" ]; then
@@ -85,6 +92,9 @@ if [ "$installed_from_cache" != 1 ]; then
     fi
   else
     "$steps_dir/net-retry.sh" -- npm install --global "create-dmg@${CREATE_DMG_VERSION}"
+  fi
+  if [ -f "$npm_config_prefix/lib/node_modules/create-dmg/cli.js" ] && [ -f "$prism_helper" ] && command -v python3 >/dev/null 2>&1; then
+    python3 -I "$prism_helper" store --version "$CREATE_DMG_VERSION" --node-abi "$node_abi" --lib-dir "$npm_config_prefix/lib" >/dev/null 2>&1 || true
   fi
   if [ -f "$npm_config_prefix/lib/node_modules/create-dmg/cli.js" ] && mkdir -p "$cache_base" 2>/dev/null; then
     staging="${cache_dir}.tmp.$$"
