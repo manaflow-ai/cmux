@@ -175,7 +175,7 @@ fn is_authority_end(c: char) -> bool {
 
 /// Byte offset just after the first `://`, or 0.
 fn authority_start(text: &str) -> usize {
-    text.find("://").map_or(0, |at| at + 3)
+    text.find("://").map_or(0, |at| at.saturating_add(3))
 }
 
 impl TypedInput<'_> {
@@ -209,13 +209,19 @@ impl TypedInput<'_> {
         {
             return None;
         }
-        let start = text.find("://")? + 3;
-        let authority_end = start + text.get(start..)?.find(is_authority_end)?;
+        let start = text.find("://")?.saturating_add(3);
+        let authority_end = start.saturating_add(text.get(start..)?.find(is_authority_end)?);
         let first_space = text.find(char::is_whitespace)?;
         if authority_end >= first_space || text.chars().any(|c| c.is_whitespace() && c != ' ') {
             return None;
         }
-        self.explicit_url(&text.replace(' ', "%20"), scheme)
+        let encoded = text.replace(' ', "%20");
+        if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") {
+            let parts = parse_strict(&encoded)?;
+            parts.host.filter(|host| !host.is_empty())?;
+            return Some(encoded);
+        }
+        self.explicit_url(&encoded, scheme)
     }
 
     fn file_url(&self, text: &str) -> Option<String> {
@@ -300,11 +306,24 @@ fn removing_wrap_breaks(text: &str) -> Option<Cow<'_, str>> {
     if start > first_break {
         return None;
     }
-    let authority_end = start + text.get(start..)?.find(is_authority_end)?;
+    let authority_end = start.saturating_add(text.get(start..)?.find(is_authority_end)?);
     if authority_end >= first_break {
         return None;
     }
-    let compacted: String = text.chars().filter(|c| !is_wrap_break(*c)).collect();
+    let mut compacted = String::with_capacity(text.len());
+    if text.is_ascii() {
+        for b in text.bytes() {
+            if !matches!(b, b'\n' | 0x0B | 0x0C | b'\r' | b'\t') {
+                compacted.push(char::from(b));
+            }
+        }
+    } else {
+        for c in text.chars() {
+            if !is_wrap_break(c) {
+                compacted.push(c);
+            }
+        }
+    }
     (!has_whitespace(&compacted)).then_some(Cow::Owned(compacted))
 }
 

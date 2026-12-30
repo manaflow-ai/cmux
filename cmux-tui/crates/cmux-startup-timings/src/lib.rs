@@ -93,7 +93,7 @@ impl StartupTimings {
             &mut *PROCESS_MARKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
         );
         let Some((_, started)) = marks.first().copied() else { return Self::start() };
-        let mut timings = Self { started, mark: started, steps: Vec::new() };
+        let mut timings = Self { started, mark: started, steps: Vec::with_capacity(marks.len()) };
         for (step, at) in marks.into_iter().skip(1) {
             let took = at.saturating_duration_since(timings.mark);
             timings.steps.push(Step { name: Cow::Borrowed(step), took, rows: None });
@@ -200,7 +200,10 @@ impl StartupTimings {
                 let candidate = (step.took, idx);
                 let mut pos = filled;
                 while pos > 0 {
-                    let prev = top.get(pos - 1).copied().unwrap_or((Duration::ZERO, usize::MAX));
+                    let prev = top
+                        .get(pos.saturating_sub(1))
+                        .copied()
+                        .unwrap_or((Duration::ZERO, usize::MAX));
                     // Higher duration comes first; equal durations keep original order (lower idx).
                     if candidate.0 > prev.0 || (candidate.0 == prev.0 && candidate.1 < prev.1) {
                         if pos < k
@@ -208,7 +211,7 @@ impl StartupTimings {
                         {
                             *dst = prev;
                         }
-                        pos -= 1;
+                        pos = pos.saturating_sub(1);
                     } else {
                         break;
                     }
@@ -218,7 +221,7 @@ impl StartupTimings {
                         *dst = candidate;
                     }
                     if filled < k {
-                        filled += 1;
+                        filled = filled.saturating_add(1);
                     }
                 }
             }
@@ -241,7 +244,7 @@ impl StartupTimings {
             b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1))
         };
         if k < order.len() {
-            order.select_nth_unstable_by(k - 1, cmp);
+            order.select_nth_unstable_by(k.saturating_sub(1), cmp);
             order.truncate(k);
         }
         order.sort_unstable_by(cmp);
@@ -285,16 +288,48 @@ fn push_u128(out: &mut String, mut n: u128) {
     loop {
         pos = pos.saturating_sub(1);
         if let Some(slot) = buf.get_mut(pos) {
-            *slot = b'0' + (n % 10) as u8;
+            *slot = b'0'.saturating_add(u8::try_from(n % 10).unwrap_or(0));
         }
         n /= 10;
         if n == 0 {
             break;
         }
     }
-    for &b in buf.get(pos..).unwrap_or_default() {
-        out.push(b as char);
+    if let Ok(s) = std::str::from_utf8(buf.get(pos..).unwrap_or_default()) {
+        out.push_str(s);
     }
+}
+
+/// Formats `.<STARTUP_TIMINGS_FILE>.<pid>` on the stack to avoid a temporary `String` allocation
+/// when creating the atomic staging path.
+fn staged_timings_path(session_dir: &Path) -> std::path::PathBuf {
+    const PREFIX: &[u8] = b".startup-timings.jsonl.";
+    let mut buf = [0u8; 40];
+    let mut len = PREFIX.len();
+    if let Some(dst) = buf.get_mut(..len) {
+        dst.copy_from_slice(PREFIX);
+    }
+    let mut pid_buf = [0u8; 10];
+    let mut pid = std::process::id();
+    let mut pos = pid_buf.len();
+    loop {
+        pos = pos.saturating_sub(1);
+        if let Some(slot) = pid_buf.get_mut(pos) {
+            *slot = b'0'.saturating_add(u8::try_from(pid % 10).unwrap_or(0));
+        }
+        pid /= 10;
+        if pid == 0 {
+            break;
+        }
+    }
+    let digits = pid_buf.get(pos..).unwrap_or_default();
+    if let Some(dst) = buf.get_mut(len..len.saturating_add(digits.len())) {
+        dst.copy_from_slice(digits);
+        len = len.saturating_add(digits.len());
+    }
+    let name =
+        std::str::from_utf8(buf.get(..len).unwrap_or_default()).unwrap_or(STARTUP_TIMINGS_FILE);
+    session_dir.join(name)
 }
 
 /// Milliseconds since the Unix epoch now.
@@ -318,11 +353,11 @@ pub fn append_startup_timings(session_dir: &Path, line: &serde_json::Value) -> s
     for prev_line in previous.lines().rev().filter(|l| !l.trim().is_empty()).take(keep_prev) {
         if let Some(slot) = kept_rev.get_mut(kept_count) {
             *slot = prev_line;
-            kept_count += 1;
-            prev_bytes += prev_line.len() + 1;
+            kept_count = kept_count.saturating_add(1);
+            prev_bytes = prev_bytes.saturating_add(prev_line.len()).saturating_add(1);
         }
     }
-    let mut buf = Vec::with_capacity(prev_bytes + 256);
+    let mut buf = Vec::with_capacity(prev_bytes.saturating_add(256));
     for prev_line in kept_rev.into_iter().take(kept_count).rev() {
         buf.extend_from_slice(prev_line.as_bytes());
         buf.push(b'\n');
@@ -331,7 +366,7 @@ pub fn append_startup_timings(session_dir: &Path, line: &serde_json::Value) -> s
         let _ = serde_json::to_writer(&mut buf, line);
         buf.push(b'\n');
     }
-    let staged = session_dir.join(format!(".{STARTUP_TIMINGS_FILE}.{}", std::process::id()));
+    let staged = staged_timings_path(session_dir);
     {
         let mut file = fs::File::create(&staged)?;
         file.write_all(&buf)?;
@@ -354,7 +389,7 @@ fn is_json_ws(b: u8) -> bool {
 fn skip_ws(bytes: &[u8], mut i: usize) -> usize {
     while let Some(&b) = bytes.get(i) {
         if is_json_ws(b) {
-            i += 1;
+            i = i.saturating_add(1);
         } else {
             break;
         }
@@ -367,14 +402,14 @@ fn skip_json_string(bytes: &[u8], mut i: usize) -> Option<usize> {
     if bytes.get(i) != Some(&b'"') {
         return None;
     }
-    i += 1;
+    i = i.saturating_add(1);
     while let Some(&b) = bytes.get(i) {
         match b {
             b'\\' => {
-                i += 2;
+                i = i.saturating_add(2);
             }
-            b'"' => return Some(i + 1),
-            _ => i += 1,
+            b'"' => return Some(i.saturating_add(1)),
+            _ => i = i.saturating_add(1),
         }
     }
     None
@@ -390,17 +425,17 @@ fn skip_json_value(bytes: &[u8], mut i: usize) -> Option<usize> {
                 match b {
                     b'"' => i = skip_json_string(bytes, i)?,
                     b'{' | b'[' => {
-                        depth += 1;
-                        i += 1;
+                        depth = depth.checked_add(1)?;
+                        i = i.saturating_add(1);
                     }
                     b'}' | b']' => {
                         depth = depth.checked_sub(1)?;
-                        i += 1;
+                        i = i.saturating_add(1);
                         if depth == 0 {
                             return Some(i);
                         }
                     }
-                    _ => i += 1,
+                    _ => i = i.saturating_add(1),
                 }
             }
             None
@@ -410,7 +445,7 @@ fn skip_json_value(bytes: &[u8], mut i: usize) -> Option<usize> {
                 if matches!(b, b',' | b'}' | b']') || is_json_ws(b) {
                     return Some(i);
                 }
-                i += 1;
+                i = i.saturating_add(1);
             }
             Some(i)
         }
@@ -428,12 +463,12 @@ fn parse_u64_value(bytes: &[u8], i: usize) -> Option<(Option<u64>, usize)> {
     let mut overflow = false;
     while let Some(&b) = bytes.get(idx) {
         if b.is_ascii_digit() {
-            let digit = u64::from(b - b'0');
+            let digit = u64::from(b.saturating_sub(b'0'));
             match acc.checked_mul(10).and_then(|v| v.checked_add(digit)) {
                 Some(v) => acc = v,
                 None => overflow = true,
             }
-            idx += 1;
+            idx = idx.saturating_add(1);
         } else {
             break;
         }
@@ -458,7 +493,7 @@ fn prefilter_pid_at_ms(line: &str, want_pid: u64, want_at_ms: u64) -> PrefilterR
     if bytes.get(i) != Some(&b'{') {
         return PrefilterResult::NoMatch;
     }
-    i += 1;
+    i = i.saturating_add(1);
     let mut seen_pid: Option<u64> = None;
     let mut seen_at_ms: Option<u64> = None;
     loop {
@@ -466,31 +501,31 @@ fn prefilter_pid_at_ms(line: &str, want_pid: u64, want_at_ms: u64) -> PrefilterR
         match bytes.get(i) {
             Some(&b'}') => break,
             Some(&b',') => {
-                i = skip_ws(bytes, i + 1);
+                i = skip_ws(bytes, i.saturating_add(1));
             }
             _ => {}
         }
         if bytes.get(i) != Some(&b'"') {
             return PrefilterResult::MaybeMatch;
         }
-        let key_start = i + 1;
+        let key_start = i.saturating_add(1);
         let mut k = key_start;
         while let Some(&b) = bytes.get(k) {
             match b {
                 b'\\' => return PrefilterResult::MaybeMatch,
                 b'"' => break,
-                _ => k += 1,
+                _ => k = k.saturating_add(1),
             }
         }
         if bytes.get(k) != Some(&b'"') {
             return PrefilterResult::MaybeMatch;
         }
         let key = bytes.get(key_start..k).unwrap_or_default();
-        i = skip_ws(bytes, k + 1);
+        i = skip_ws(bytes, k.saturating_add(1));
         if bytes.get(i) != Some(&b':') {
             return PrefilterResult::MaybeMatch;
         }
-        i = skip_ws(bytes, i + 1);
+        i = skip_ws(bytes, i.saturating_add(1));
         if key == b"pid" {
             let Some((val, next)) = parse_u64_value(bytes, i) else {
                 return PrefilterResult::MaybeMatch;
@@ -531,7 +566,7 @@ pub fn add_after_ready(
     let previous = fs::read_to_string(&path).unwrap_or_default();
     let want_pid = u64::from(pid);
     let mut match_index: Option<usize> = None;
-    let mut updated_line: Option<String> = None;
+    let mut updated_value: Option<serde_json::Value> = None;
     let mut non_empty_lines: Vec<&str> = Vec::with_capacity(KEPT_STARTS);
     for line in previous.lines().filter(|line| !line.trim().is_empty()) {
         let idx = non_empty_lines.len();
@@ -554,21 +589,21 @@ pub fn add_after_ready(
         };
         fields.insert("after_ready".into(), laps.clone());
         match_index = Some(idx);
-        updated_line = Some(value.to_string());
+        updated_value = Some(value);
     }
-    let (Some(target_idx), Some(replacement)) = (match_index, updated_line) else {
+    let (Some(target_idx), Some(replacement)) = (match_index, updated_value) else {
         return Ok(false);
     };
-    let mut buf = Vec::with_capacity(previous.len() + replacement.len() + 16);
+    let mut buf = Vec::with_capacity(previous.len().saturating_add(256));
     for (idx, line) in non_empty_lines.into_iter().enumerate() {
         if idx == target_idx {
-            buf.extend_from_slice(replacement.as_bytes());
+            let _ = serde_json::to_writer(&mut buf, &replacement);
         } else {
             buf.extend_from_slice(line.as_bytes());
         }
         buf.push(b'\n');
     }
-    let staged = session_dir.join(format!(".{STARTUP_TIMINGS_FILE}.{}", std::process::id()));
+    let staged = staged_timings_path(session_dir);
     {
         let mut file = fs::File::create(&staged)?;
         file.write_all(&buf)?;

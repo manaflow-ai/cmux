@@ -546,13 +546,15 @@ fn install(
                             .map(|bytes| crate::fs_sandbox::base64_encode(&host.mask_bytes(&bytes)))
                     };
                     if op == "writeFile"
-                        && let Some(encoded) = args["base64"].as_str().and_then(masked)
+                        && let Some(encoded) =
+                            args.get("base64").and_then(Value::as_str).and_then(masked)
                     {
                         args.set("base64", Value::String(encoded));
                     }
                     let mut result = sandbox.call(&op, &args);
                     if op == "readFile"
-                        && let Some(encoded) = result["ok"].as_str().and_then(masked)
+                        && let Some(encoded) =
+                            result.get("ok").and_then(Value::as_str).and_then(masked)
                     {
                         result.set("ok", Value::String(encoded));
                     }
@@ -677,16 +679,20 @@ fn install(
             // session's fs sandbox, so its values never enter the VM.
             if name == "secrets"
                 && op == "load"
-                && let Some(path) = args["path"].as_str()
+                && let Some(path) = args.get("path").and_then(Value::as_str)
             {
                 let read = sandbox.call("readFile", &json!({"path": path}));
-                let Some(text) = read["ok"]
-                    .as_str()
+                let Some(text) = read
+                    .get("ok")
+                    .and_then(Value::as_str)
                     .and_then(crate::fs_sandbox::base64_decode)
                     .and_then(|bytes| String::from_utf8(bytes).ok())
                 else {
-                    let message =
-                        read["error"]["message"].as_str().unwrap_or("could not read the file");
+                    let message = read
+                        .get("error")
+                        .and_then(|e| e.get("message"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("could not read the file");
                     return answer(Err(("invalid", format!("secrets.load: {message}"))));
                 };
                 let Ok(object) = serde_json::from_str::<Value>(&text) else {

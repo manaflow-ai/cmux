@@ -76,12 +76,14 @@ impl Inner {
                 deadline,
             )
         };
-        let start = path[0];
+        let Some((&start, rest)) = path.split_first() else {
+            return Err(DriverError::invalid("drag path must not be empty"));
+        };
         mouse("mouseMoved", start, 0)?;
         mouse("mousePressed", start, bit)?;
         let mut data: Option<Value> = None;
         let mut last = start;
-        for &point in &path[1..] {
+        for &point in rest {
             last = point;
             if let Some(data) = &data {
                 self.set_mouse(&session.target_id, point, bit);
