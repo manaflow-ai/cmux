@@ -1,0 +1,87 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52721869551",
+  "recorded_at": "2026-12-30T09:50:01Z",
+  "reason": "cmux-tui 9b2729ed7012 changes the image's cmux-tui (pinned f2f7a3a58eda)",
+  "dry_run": false,
+  "cmux_tui": "9b2729ed7012db25a73efd79ba1af15e130dfd55",
+  "fixes": [
+    {
+      "sha": "9b2729ed7012db25a73efd79ba1af15e130dfd55",
+      "mergedAt": "2026-12-30T03:57:36Z",
+      "subject": "fix(remote-workspace): add remote diff branches/commit/push and event-driven fs.watch (#91536)"
+    },
+    {
+      "sha": "ae4444b82eddc0696af1362a5c8bb126772b3956",
+      "mergedAt": "2026-12-30T03:38:42Z",
+      "subject": "fix(acpmux): close open deliveries with non-rerunnable proofs and carry final duplicate outcomes on resends (#91598)"
+    },
+    {
+      "sha": "ca9c1d71922d3901bb9b69d63e56b22341a1551e",
+      "mergedAt": "2026-12-30T03:37:31Z",
+      "subject": "perf(cmux-tui-apps): 5.28x signals_cache entry_key, 3.44x zero-alloc state sizing, O(1) declared_event, bounded ASCII scan & 110->0 panic-ratchet to deny=yes (Wave 174) (#91696)"
+    },
+    {
+      "sha": "957e37f53b0ee26114496b068b117a7d2620fac5",
+      "mergedAt": "2026-12-30T03:20:58Z",
+      "subject": "perf(cmux-encode): 7.01x AVX2/NEON I420->BGRX, 3.81x BGRX->I420, 3.11x Annex-B scan, openh264 split, and 255->0 panic-ratchet (Wave 112) (#91693)"
+    },
+    {
+      "sha": "3315a810a25bf7d910b6d201fef2f6137a0ae243",
+      "mergedAt": "2026-12-30T03:17:41Z",
+      "subject": "perf(rust-build): disable empty doctest runs across 140 zero-doctest crates (wave 74) (#91609)"
+    },
+    {
+      "sha": "a7a8df7cb0b7f129f65de1710de7e43a60afc90c",
+      "mergedAt": "2026-12-30T03:16:05Z",
+      "subject": "perf(cmux-wg): 2.88x/2.81x 4-lane u64 RFC1071 checksum & single-alloc UDP packets, 2.02x zero-alloc ultra/config parsing, 1.49x pure_ack, and 273->0 panic-ratchet (Milestone Wave 100) (#91538)"
+    },
+    {
+      "sha": "85f8a1d15de7617557e5d0d593e2eff15e4fa948",
+      "mergedAt": "2026-12-29T19:13:40-08:00",
+      "subject": "fix(acpmux): expire stale Antigravity subagents during idle reap (#91573)"
+    },
+    {
+      "sha": "2f825a3d54ec81ae1de13218f10ae6c71ec86b40",
+      "mergedAt": "2026-12-30T03:13:06Z",
+      "subject": "fix(acpmux): prevent cold-archive rehydration storms on info, auth, time-breakdown, and queue reads (#91531)"
+    },
+    {
+      "sha": "b2563c44a36bd24337018269e170f0dd983452d9",
+      "mergedAt": "2026-12-30T03:12:37Z",
+      "subject": "perf(cmux-terminal-prediction): 1.62x SWAR prompt row, 1.52x inline OSC/DCS skim, 1.39x full-screen TUI ground loop, zero-alloc glyphs/layout, and 122->0 panic-ratchet (Wave 106) (#91652)"
+    },
+    {
+      "sha": "fa47192f57318734a6ad635b4bae158fd2e3759f",
+      "mergedAt": "2026-12-30T03:11:57Z",
+      "subject": "perf(cmux-agent-pane-policy): 26x 1MiB check_frame (zero-clone in-place strip), 8.7x SWAR json_keys, 10.5x refusal_frame, streaming canonical_digest (#91413)"
+    },
+    {
+      "sha": "e1276243b19246ebc65be690e3556782516ecf2b",
+      "mergedAt": "2026-12-29T19:11:34-08:00",
+      "subject": "build(rust): extract cmux-tui-customize-cli (27.7k LOC) from cmux-tui for parallel builds (Wave 49A) (#91168)"
+    },
+    {
+      "sha": "7661d4dcdb4089cd71cac30c028d314640f4e3b2",
+      "mergedAt": "2026-12-29T19:11:23-08:00",
+      "subject": "perf(rust): zero-DOM JSON scanners, single-pass parsers, and zero-alloc hot paths in cmux-browser-import, cmux-install-import, and cmux-window-rules (Wave 62A) (#91443)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-30T09:50:01Z",
+    "snapshot_id": "sh-83312b95ef6546ccabb018756422838c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52721869551): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "71f0acfce5ee5ac7afaa71fa49cb2da301c9f495",
+    "image": "cloud-native-auto-9b2729ed-52721869551-1",
+    "revision": "ci-52721869551-1",
+    "at": "2026-12-30T09:50:01Z"
+  },
+  "rolled_back": false
+}
