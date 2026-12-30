@@ -814,6 +814,10 @@ mod page_tests;
 mod profile_tests;
 
 #[cfg(all(test, acpmux_tests_hub))]
+#[path = "adoption_rollover_tests.rs"]
+mod rollover_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "adoption_subagents_tests.rs"]
 mod subagents_tests;
 
