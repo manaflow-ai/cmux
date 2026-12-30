@@ -113,7 +113,7 @@ impl ConsoleRing {
         let Ok(mut inner) = self.inner.lock() else { return };
         if inner.events.len() >= CONSOLE_MAX_EVENTS {
             inner.events.pop_front();
-            inner.dropped += 1;
+            inner.dropped = inner.dropped.saturating_add(1);
         }
         inner.events.push_back(event);
     }
@@ -384,7 +384,7 @@ impl PreviewRegistry {
             capability: proxies
                 .get(&target_port)
                 .map(|runtime| runtime.capability.clone())
-                .expect("preview runtime retained after open"),
+                .unwrap_or_default(),
         }))
     }
 
@@ -976,7 +976,13 @@ async fn forward_plain(
         .headers()
         .get(hyper::header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.trim_start().to_ascii_lowercase().starts_with("text/html"));
+        .is_some_and(|value| {
+            value
+                .trim_start()
+                .as_bytes()
+                .get(..9)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"text/html"))
+        });
     let inject = !skip_inject
         && !header_is_one(response.headers(), NO_INJECT_HEADER)
         && is_html
@@ -1064,39 +1070,35 @@ async fn forward_upgrade(
 // HTML injection
 // ---------------------------------------------------------------------------
 
-fn find_ascii_case_insensitive(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() || haystack.len() < needle.len() {
-        return None;
-    }
-    haystack
-        .windows(needle.len())
-        .position(|window| window.iter().zip(needle).all(|(a, b)| a.eq_ignore_ascii_case(b)))
-}
-
 /// Inject the target.js script tag: before `</head>`, else right after the
 /// `<body ...>` opening tag, else prepended (pinned contract).
 fn inject_into_html(html: &[u8], capability: &str) -> Vec<u8> {
-    let inject_tag =
-        format!("<script src=\"/__chatmux__/target.js?capability={capability}\"></script>");
-    let inject_tag = inject_tag.as_bytes();
-    let mut out = Vec::with_capacity(html.len() + inject_tag.len());
-    if let Some(head_end) = find_ascii_case_insensitive(html, b"</head>") {
-        out.extend_from_slice(&html[..head_end]);
-        out.extend_from_slice(inject_tag);
-        out.extend_from_slice(&html[head_end..]);
-        return out;
-    }
-    if let Some(body_start) = find_ascii_case_insensitive(html, b"<body")
-        && let Some(tag_close) =
-            html[body_start..].iter().position(|byte| *byte == b'>').map(|at| body_start + at + 1)
+    const PREFIX: &[u8] = b"<script src=\"/__chatmux__/target.js?capability=";
+    const SUFFIX: &[u8] = b"\"></script>";
+    let cap_bytes = capability.as_bytes();
+    let tag_len = PREFIX.len().saturating_add(cap_bytes.len()).saturating_add(SUFFIX.len());
+    let mut out = Vec::with_capacity(html.len().saturating_add(tag_len));
+    let split_at = if let Some(head_end) =
+        crate::perf_util::find_ascii_case_insensitive(html, b"</head>")
     {
-        out.extend_from_slice(&html[..tag_close]);
-        out.extend_from_slice(inject_tag);
-        out.extend_from_slice(&html[tag_close..]);
-        return out;
+        head_end
+    } else if let Some(body_start) = crate::perf_util::find_ascii_case_insensitive(html, b"<body")
+        && let Some(tail) = html.get(body_start..)
+        && let Some(at) = crate::perf_util::find_byte(tail, b'>')
+    {
+        body_start.saturating_add(at).saturating_add(1)
+    } else {
+        0
+    };
+    if let Some(before) = html.get(..split_at) {
+        out.extend_from_slice(before);
     }
-    out.extend_from_slice(inject_tag);
-    out.extend_from_slice(html);
+    out.extend_from_slice(PREFIX);
+    out.extend_from_slice(cap_bytes);
+    out.extend_from_slice(SUFFIX);
+    if let Some(after) = html.get(split_at..) {
+        out.extend_from_slice(after);
+    }
     out
 }
 

@@ -257,6 +257,8 @@ open class ThemedHostingView<Content: View>: NSHostingView<ThemedInkRoot<Content
     }
     /// The inks the content draws in now.
     public private(set) var inks: ThemedInks?
+    private var appliedInksInputs: (tokens: ThemeTokens, ground: [ThemeRGB], isMenuGlass: Bool)?
+    internal private(set) var inksFitCount = 0
     /// A click on a control acts on the first click, also while the window is not key (a popup opened without the keys).
     public var actsOnFirstClick: Bool
 
@@ -301,17 +303,23 @@ open class ThemedHostingView<Content: View>: NSHostingView<ThemedInkRoot<Content
     }
 
     /// Reads the ground from the view tree and gives the content its inks when they changed.
-    private func refreshInks() {
-        let next = performWithTheme {
+    internal func refreshInks() {
+        let next: ThemedInks? = performWithTheme {
             let tokens = ThemeContext.active ?? ThemeScope.app.tokens
             let ground = buttonGround(tokens)
+            let isMenuGlass = enclosingOverlaySurface?.tintLevel == GlassMenuMaterial.level
+            if let prev = appliedInksInputs, prev.tokens == tokens, prev.ground == ground, prev.isMenuGlass == isMenuGlass, inks != nil {
+                return nil
+            }
+            appliedInksInputs = (tokens, ground, isMenuGlass)
+            inksFitCount += 1
             func fit(_ ink: KeyPath<ThemeTokens, ThemeRGB>) -> ThemeRGB {
                 CmuxDialogButtonLook.readable(tokens[keyPath: ink].composited(over: ground[0]), over: ground)
             }
             return ThemedInks(primary: fit(\.textPrimary), secondary: fit(\.textSecondary), tertiary: fit(\.textTertiary),
-                              menuGlass: enclosingOverlaySurface?.tintLevel == GlassMenuMaterial.level ? tokens : nil)
+                              menuGlass: isMenuGlass ? tokens : nil)
         }
-        guard next != inks else { return }
+        guard let next, next != inks else { return }
         inks = next
         rootView = ThemedInkRoot(content: content, inks: next)
     }

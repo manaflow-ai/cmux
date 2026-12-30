@@ -1,3 +1,4 @@
+import CmuxNextWebUpdates
 public import Foundation
 
 /// Reads the items of a Sparkle appcast (RSS 2.0 with the `sparkle:` namespace) in Rust

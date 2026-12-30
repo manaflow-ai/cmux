@@ -9,6 +9,7 @@ clear_stale_link). A build that crashed or was signalled is never retried.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -22,6 +23,25 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from build_metrics import command_output  # noqa: E402
+
+_ORIG_COMMAND_OUTPUT = command_output
+_HAS_FILE_DIGEST = hasattr(hashlib, "file_digest")
+
+
+def _sha256_file(path: Path) -> str:
+    if _HAS_FILE_DIGEST:
+        with path.open("rb") as fh:
+            return hashlib.file_digest(fh, "sha256").hexdigest()
+    h = hashlib.sha256()
+    buf = bytearray(256 << 10)
+    view = memoryview(buf)
+    with path.open("rb") as fh:
+        while True:
+            n = fh.readinto(buf)
+            if not n:
+                break
+            h.update(view[:n])
+    return h.hexdigest()
 
 
 SCHEMA = "cmux-next-swiftpm-build/v1"
@@ -61,10 +81,23 @@ def source_identity(root: Path) -> dict:
     Cover the whole repository (workflow/recipe and pins included), and include
     ignored generated package resources. Exclude build/dependency stores.
     """
-    entries = subprocess.check_output(["git", "-C", str(root), "ls-files", "--stage", "-z"])
-    dirty = set(subprocess.check_output([
-        "git", "-C", str(root), "diff", "HEAD", "--name-only", "-z",
-    ]).split(b"\0"))
+    def _rev_info() -> tuple[str | None, str | None]:
+        if command_output is _ORIG_COMMAND_OUTPUT:
+            revs = command_output("git", "-C", str(root), "rev-parse", "HEAD", "HEAD^{tree}")
+            rev_lines = revs.splitlines() if revs else []
+            return (rev_lines[0] if len(rev_lines) >= 1 else None, rev_lines[1] if len(rev_lines) >= 2 else None)
+        return (
+            command_output("git", "-C", str(root), "rev-parse", "HEAD"),
+            command_output("git", "-C", str(root), "rev-parse", "HEAD^{tree}"),
+        )
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        f_entries = pool.submit(subprocess.check_output, ["git", "-C", str(root), "ls-files", "--stage", "-z"])
+        f_dirty = pool.submit(subprocess.check_output, ["git", "-C", str(root), "diff", "HEAD", "--name-only", "-z"])
+        f_revs = pool.submit(_rev_info)
+        entries = f_entries.result()
+        dirty = set(f_dirty.result().split(b"\0"))
+        revision, tree = f_revs.result()
     paths: dict[str, tuple[str, str | None]] = {}
     gitlinks: dict[str, str] = {}
     for entry in entries.split(b"\0"):
@@ -79,39 +112,76 @@ def source_identity(root: Path) -> dict:
             gitlinks[relative] = object_id
         else:
             paths[relative] = (mode, object_id if name not in dirty else None)
-    for base, directories, files in os.walk(root / "Packages"):
-        directories[:] = sorted(name for name in directories if name not in EXCLUDED)
-        for name in files:
-            path = Path(base) / name
-            if name not in EXCLUDED:
-                paths.setdefault(path.relative_to(root).as_posix(), ("working-file", None))
-    inputs = []
-    for relative, (mode, object_id) in sorted(paths.items()):
+    pkgs_dir = root / "Packages"
+    if pkgs_dir.is_dir():
+        stack = [(os.fspath(pkgs_dir), "Packages/")]
+        while stack:
+            cur_abs, prefix = stack.pop()
+            try:
+                with os.scandir(cur_abs) as it:
+                    for entry in it:
+                        name = entry.name
+                        if name in EXCLUDED:
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, prefix + name + "/"))
+                        else:
+                            paths.setdefault(prefix + name, ("working-file", None))
+            except OSError:
+                continue
+
+    def _hash_working(relative: str) -> str:
         path = root / relative
+        try:
+            st = os.lstat(path)
+        except OSError:
+            st = None
+        if st is not None and os.path.islink(path):
+            return hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest()
+        if st is not None and os.path.isfile(path):
+            return _sha256_file(path)
+        return hashlib.sha256(b"cmux-missing-working-file").hexdigest()
+
+    sorted_paths = sorted(paths.items())
+    working_rels = [relative for relative, (_, object_id) in sorted_paths if not object_id]
+    if len(working_rels) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(working_rels))) as pool:
+            working_digests = dict(zip(working_rels, pool.map(_hash_working, working_rels)))
+    else:
+        working_digests = {relative: _hash_working(relative) for relative in working_rels}
+
+    inputs = []
+    for relative, (mode, object_id) in sorted_paths:
         if object_id:
             inputs.append([relative, mode, "git-object", object_id])
-            continue
-        if path.is_symlink():
-            content = os.fsencode(os.readlink(path))
-        elif path.exists():
-            content = path.read_bytes()
         else:
-            content = b"cmux-missing-working-file"
-        inputs.append([relative, mode, "working-bytes", hashlib.sha256(content).hexdigest()])
+            inputs.append([relative, mode, "working-bytes", working_digests[relative]])
+
     # A dirty submodule's commit alone does not identify its working bytes.
-    dirty_gitlinks = []
-    for relative, object_id in sorted(gitlinks.items()):
+    def _inspect_gitlink(item: tuple[str, str]) -> tuple[str, str, bool]:
+        relative, object_id = item
         path = root / relative
         if (path / ".git").exists():
             status = subprocess.check_output(["git", "-C", str(path), "status", "--porcelain", "--untracked-files=normal"])
             actual = subprocess.check_output(["git", "-C", str(path), "rev-parse", "HEAD"], text=True).strip()
-            if status:
-                dirty_gitlinks.append(relative)
-            object_id = actual
+            return relative, actual, bool(status)
+        return relative, object_id, False
+
+    sorted_gitlinks = sorted(gitlinks.items())
+    if len(sorted_gitlinks) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(sorted_gitlinks))) as pool:
+            gitlink_rows = list(pool.map(_inspect_gitlink, sorted_gitlinks))
+    else:
+        gitlink_rows = [_inspect_gitlink(item) for item in sorted_gitlinks]
+
+    dirty_gitlinks = []
+    for relative, object_id, is_dirty in gitlink_rows:
+        if is_dirty:
+            dirty_gitlinks.append(relative)
         inputs.append([relative, "gitlink", object_id])
     return {
-        "revision": command_output("git", "-C", str(root), "rev-parse", "HEAD"),
-        "tree": command_output("git", "-C", str(root), "rev-parse", "HEAD^{tree}"),
+        "revision": revision,
+        "tree": tree,
         "working_inputs_sha256": digest(inputs),
         "input_count": len(inputs),
         "dirty_submodules": dirty_gitlinks,
@@ -241,16 +311,51 @@ def declared_owner(root: Path, lines: list[str]) -> bool:
                 owners.add(owner[1])
     if not owners:
         return False
-    for base, directories, files in os.walk(root / "Packages"):
-        directories[:] = [name for name in directories if name not in (".build", "node_modules", ".git")]
-        if "Package.swift" in files:
-            try:
-                text = (Path(base) / "Package.swift").read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            if any(f'name: "{owner}"' in text for owner in owners):
-                return True
+    pkgs_dir = root / "Packages"
+    if not pkgs_dir.is_dir():
+        return False
+    skip = frozenset((".build", "node_modules", ".git"))
+    stack = [os.fspath(pkgs_dir)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    if entry.is_dir(follow_symlinks=False):
+                        if entry.name not in skip:
+                            stack.append(entry.path)
+                    elif entry.name == "Package.swift":
+                        try:
+                            with open(entry.path, encoding="utf-8", errors="replace") as fh:
+                                text = fh.read()
+                        except OSError:
+                            continue
+                        if any(f'name: "{owner}"' in text for owner in owners):
+                            return True
+        except OSError:
+            continue
     return False
+
+
+def _unlink_cleared_suffixes(directory: Path) -> bool:
+    removed = False
+    stack = [os.fspath(directory)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(entry.path)
+                    elif entry.name.endswith(CLEARED_SUFFIXES) and entry.is_file(follow_symlinks=False):
+                        try:
+                            os.unlink(entry.path)
+                            removed = True
+                        except OSError as error:
+                            print(f"::warning::could not clear {entry.path}: {error}", file=sys.stderr)
+        except OSError:
+            continue
+    return removed
 
 
 def clear_whole_build(package: Path) -> list[str]:
@@ -259,18 +364,13 @@ def clear_whole_build(package: Path) -> list[str]:
     build = package / ".build"
     if not build.is_dir():
         return []
-    cleared = []
-    for directory in sorted(path for path in build.glob("*/*/*.build") if path.is_dir()):
-        removed = False
-        for path in sorted(directory.rglob("*")):
-            if path.name.endswith(CLEARED_SUFFIXES) and path.is_file() and not path.is_symlink():
-                try:
-                    path.unlink()
-                    removed = True
-                except OSError as error:
-                    print(f"::warning::could not clear {path}: {error}", file=sys.stderr)
-        if removed:
-            cleared.append(directory.relative_to(build).as_posix())
+    dirs = sorted(path for path in build.glob("*/*/*.build") if path.is_dir())
+    if len(dirs) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(dirs))) as pool:
+            flags = list(pool.map(_unlink_cleared_suffixes, dirs))
+    else:
+        flags = [_unlink_cleared_suffixes(d) for d in dirs]
+    cleared = [d.relative_to(build).as_posix() for d, removed in zip(dirs, flags) if removed]
     for name in ("build.db", "build.db-wal", "build.db-shm"):
         path = build / name
         if path.is_file():
@@ -290,19 +390,13 @@ def clear_stale_link(package: Path, lines: list[str]) -> list[str]:
     build = package / ".build"
     if not build.is_dir():
         return []
-    cleared = []
-    for directory in stale_link_modules(build, lines):
-        removed = False
-        for path in sorted(directory.rglob("*")):
-            if path.name.endswith(CLEARED_SUFFIXES) and path.is_file() and not path.is_symlink():
-                try:
-                    path.unlink()
-                    removed = True
-                except OSError as error:
-                    print(f"::warning::could not clear {path}: {error}", file=sys.stderr)
-        if removed:
-            cleared.append(directory.relative_to(build).as_posix())
-    return cleared
+    dirs = stale_link_modules(build, lines)
+    if len(dirs) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(dirs))) as pool:
+            flags = list(pool.map(_unlink_cleared_suffixes, dirs))
+    else:
+        flags = [_unlink_cleared_suffixes(d) for d in dirs]
+    return [d.relative_to(build).as_posix() for d, removed in zip(dirs, flags) if removed]
 
 
 def purge_build_outputs(package: Path) -> list[str]:
@@ -340,7 +434,7 @@ def run_command(command: list[str], log, events: dict) -> tuple[int, list[str], 
     in_undefined = False
     crashed = False
     stale_explicit_module = False
-    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     assert process.stdout is not None
     with process.stdout:
         for line in process.stdout:
@@ -407,14 +501,24 @@ def run_build(role: str, directory: Path, command: list[str]) -> int:
     capped = with_cpu_budget(command, budget)
     root_text = command_output("git", "rev-parse", "--show-toplevel")
     root = Path(root_text) if root_text else package
-    source = observe(lambda: source_identity(root), {"error": "source identity unavailable"})
-    toolchain = {
-        "swift": command_output("swift", "--version"),
-        "xcode": command_output("xcodebuild", "-version"),
-        "sdk_version": command_output("xcrun", "--sdk", "macosx", "--show-sdk-version"),
-        "sdk_build": command_output("xcrun", "--sdk", "macosx", "--show-sdk-build-version"),
-        "os": platform.system(), "arch": platform.machine(),
-    }
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        f_source = pool.submit(observe, lambda: source_identity(root), {"error": "source identity unavailable"})
+        f_swift = pool.submit(command_output, "swift", "--version")
+        f_xcode = pool.submit(command_output, "xcodebuild", "-version")
+        f_sdk_ver = pool.submit(command_output, "xcrun", "--sdk", "macosx", "--show-sdk-version")
+        f_sdk_bld = pool.submit(command_output, "xcrun", "--sdk", "macosx", "--show-sdk-build-version")
+        f_scratch = pool.submit(observe, lambda: scratch_state(package), {})
+        f_deps = pool.submit(observe, lambda: dependency_state(package), {})
+        source = f_source.result()
+        toolchain = {
+            "swift": f_swift.result(),
+            "xcode": f_xcode.result(),
+            "sdk_version": f_sdk_ver.result(),
+            "sdk_build": f_sdk_bld.result(),
+            "os": platform.system(), "arch": platform.machine(),
+        }
+        scratch_before = f_scratch.result()
+        deps_before = f_deps.result()
     build_environment = {name: os.environ[name] for name in BUILD_ENV if name in os.environ}
     record = {
         "schema": SCHEMA, "role": role, "command": command, "cpu_budget": budget,
@@ -424,8 +528,8 @@ def run_build(role: str, directory: Path, command: list[str]) -> int:
         "package": os.path.relpath(package, root),
         "runner": os.environ.get("RUNNER_NAME"),
         "run_id": os.environ.get("GITHUB_RUN_ID"), "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
-        "scratch_before": observe(lambda: scratch_state(package), {}),
-        "dependencies_before": observe(lambda: dependency_state(package), {}),
+        "scratch_before": scratch_before,
+        "dependencies_before": deps_before,
         "web_bundle_restore": {
             "outcome": os.environ.get("CMUX_METRICS_WEB_CACHE_OUTCOME") or None,
             "cache_hit": os.environ.get("CMUX_METRICS_WEB_CACHE_HIT") or None,
@@ -440,10 +544,22 @@ def run_build(role: str, directory: Path, command: list[str]) -> int:
     retry = {"detected": False, "cleared": [], "first_exit_code": None, "crashed": False}
     stale_module_retry = {"detected": False, "cleared": [], "first_exit_code": None, "crashed": False}
     attempts = 0
+    attempt_costs = []
     try:
         while True:
             attempts += 1
+            # Child CPU excludes the metadata probes above. Keep a failed
+            # attempt separate even when the stale-object retry succeeds.
+            started = time.monotonic()
+            before = observe(os.times, None)
             return_code, undefined, crashed, stale_explicit_module, log = run_command(capped, log, events)
+            after = observe(os.times, None)
+            attempt_costs.append({
+                "process_return_code": return_code,
+                "wall_seconds": round(time.monotonic() - started, 6),
+                "child_user_seconds": round(after.children_user - before.children_user, 6) if before and after else None,
+                "child_system_seconds": round(after.children_system - before.children_system, 6) if before and after else None,
+            })
             retry["crashed"] = retry["crashed"] or crashed
             stale_module_retry["crashed"] = stale_module_retry["crashed"] or crashed
             if attempts == 1 and return_code != 0 and stale_explicit_module and not crashed:
@@ -481,7 +597,7 @@ def run_build(role: str, directory: Path, command: list[str]) -> int:
     record.update({
         "status": "completed", "exit_code": exit_code, "process_return_code": return_code,
         "build_step_seconds": round(elapsed, 6), "compile_work": events,
-        "attempts": attempts, "stale_link_retry": retry,
+        "attempts": attempts, "attempt_costs": attempt_costs, "stale_link_retry": retry,
         "stale_explicit_module_retry": stale_module_retry,
         "scratch_after": observe(lambda: scratch_state(package), {}),
         "dependencies_after": observe(lambda: dependency_state(package), {}),

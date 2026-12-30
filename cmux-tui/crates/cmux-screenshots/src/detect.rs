@@ -117,10 +117,11 @@ fn contains_ascii_ci(haystack: &[u8], needle_lower: &[u8]) -> bool {
         return false;
     };
     let upper = first.to_ascii_uppercase();
-    for (i, &b) in haystack.iter().take(limit + 1).enumerate() {
+    for (i, &b) in haystack.iter().take(limit.saturating_add(1)).enumerate() {
+        let tail_start = i.saturating_add(1);
         if (b == first || b == upper)
             && haystack
-                .get(i + 1..i + 1 + rest.len())
+                .get(tail_start..tail_start.saturating_add(rest.len()))
                 .is_some_and(|tail| tail.eq_ignore_ascii_case(rest))
         {
             return true;
@@ -182,7 +183,8 @@ pub fn standardize(path: &str) -> String {
     if parts.is_empty() {
         return "/".to_owned();
     }
-    let total: usize = parts.iter().map(|p| p.len() + 1).sum();
+    let total: usize =
+        parts.iter().fold(0usize, |acc, p| acc.saturating_add(p.len()).saturating_add(1));
     let mut out = String::with_capacity(total);
     for part in parts {
         out.push('/');
@@ -198,7 +200,8 @@ pub fn join(base: &str, relative: &str) -> String {
         return base.to_owned();
     }
     let base = base.trim_end_matches('/');
-    let mut out = String::with_capacity(base.len() + 1 + relative.len());
+    let mut out =
+        String::with_capacity(base.len().saturating_add(1).saturating_add(relative.len()));
     out.push_str(base);
     out.push('/');
     out.push_str(relative);
@@ -214,12 +217,18 @@ fn percent_decode(text: &str) -> Option<String> {
     let mut i = 0;
     while let Some(&current) = bytes.get(i) {
         if current == b'%' {
-            let hex = text.get(i + 1..i + 3)?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            i += 3;
+            let b0 = bytes.get(i.saturating_add(1)).copied()?;
+            let b1 = bytes.get(i.saturating_add(2)).copied()?;
+            let hi = crate::json_scan::HEX_DECODE.get(usize::from(b0)).copied().unwrap_or(0xff);
+            let lo = crate::json_scan::HEX_DECODE.get(usize::from(b1)).copied().unwrap_or(0xff);
+            if (hi | lo) >= 16 {
+                return None;
+            }
+            out.push((hi << 4) | lo);
+            i = i.saturating_add(3);
         } else {
             out.push(current);
-            i += 1;
+            i = i.saturating_add(1);
         }
     }
     String::from_utf8(out).ok()

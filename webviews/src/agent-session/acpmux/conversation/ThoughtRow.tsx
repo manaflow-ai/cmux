@@ -447,10 +447,34 @@ export const ThoughtRow = memo(function ThoughtRow({
   useLayoutEffect(() => {
     const node = full.current;
     if (!node) return;
-    const drawn = Math.max(thoughtLayout.height(node), thoughtLayout.contentHeight(node));
-    // A thought the live viewport clipped folds once done, so nothing grows after it streams.
-    setLong(drawn > THOUGHT_LIVE_PX);
-    if (liveViewport) setTall(drawn > THOUGHT_LIVE_PX);
+    const doc = node.ownerDocument;
+    const measure = () => {
+      if (isPageHidden(doc) || !node.isConnected) return;
+      const drawn = Math.max(thoughtLayout.height(node), thoughtLayout.contentHeight(node));
+      // A thought the live viewport clipped folds once done, so nothing grows after it streams.
+      setLong(drawn > THOUGHT_LIVE_PX);
+      if (liveViewport) setTall(drawn > THOUGHT_LIVE_PX);
+    };
+    if (!isPageHidden(doc)) {
+      measure();
+      return;
+    }
+    let done = false;
+    let stop = () => {};
+    const replay = () => {
+      if (done || isPageHidden(doc)) return;
+      done = true;
+      stop();
+      measure();
+    };
+    stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) replay();
+    }, doc);
+    if (!isPageHidden(doc)) replay();
+    return () => {
+      done = true;
+      stop();
+    };
   }, [text, liveViewport]);
   // After the fold's own layout effect has read it.
   useLayoutEffect(() => {

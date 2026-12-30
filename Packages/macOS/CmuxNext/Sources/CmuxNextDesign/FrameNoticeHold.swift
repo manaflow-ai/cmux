@@ -29,9 +29,8 @@ public final class FrameNoticeReaders {
 
     /// An ancestor's clip changed without moving its readers.
     public func notifyGeometryChange() {
-        for case let view as NSView in entries.keyEnumerator().allObjects {
-            entries.object(forKey: view)?.onAncestorMove()
-        }
+        let enumerator = entries.keyEnumerator()
+        while let view = enumerator.nextObject() as? NSView { entries.object(forKey: view)?.onAncestorMove() }
     }
 
     func onAncestorMove(of view: NSView) -> (() -> Void)? { entries.object(forKey: view)?.onAncestorMove }
@@ -108,9 +107,9 @@ public final class FrameNoticeHold {
     public func noteFrame() { // perf-hot: 0.05ms drag-frame (one convert per page or lens in the held panes)
         for index in readers.indices {
             guard let view = readers[index].view else { continue }
-            let frame = view.frame
             let inWindow = view.window == nil ? .null : view.convert(view.bounds, to: nil)
             guard inWindow != readers[index].inWindow else { continue }
+            let frame = view.frame
             let ownFrameChanged = frame != readers[index].frame
             readers[index].frame = frame
             readers[index].inWindow = inWindow
@@ -120,11 +119,12 @@ public final class FrameNoticeHold {
 
     /// Gives every held view its notices back: each one whose frame changed posts once now.
     public func release() {
-        let views = held.compactMap(\.view)
-        held = []
-        readers = []
+        guard isHolding || registry != nil else { return }
+        var previous: [Held] = []
+        swap(&previous, &held)
+        readers.removeAll(keepingCapacity: true)
         registry = nil
-        for view in views { view.postsFrameChangedNotifications = true }
+        for entry in previous { entry.view?.postsFrameChangedNotifications = true }
     }
 
     private func collect(_ view: NSView) {

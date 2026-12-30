@@ -78,13 +78,10 @@ impl Supervisor {
         };
         let index = self.community().status(false, false).0.index;
         let kind_of = |reference: &str| -> (String, Option<String>) {
+            let wanted = reference.to_lowercase();
             index
                 .as_ref()
-                .and_then(|i| {
-                    i.items.iter().find(|item| {
-                        reference_lower(item).is_some_and(|r| r == reference.to_lowercase())
-                    })
-                })
+                .and_then(|i| i.items.iter().find(|item| reference_matches_lower(item, &wanted)))
                 .map_or(("extension".into(), None), |item| {
                     (
                         string(item, "kind").unwrap_or_else(|| "extension".into()),
@@ -166,7 +163,7 @@ impl Supervisor {
             Sort::Downloads => rows.sort_by_key(|r| std::cmp::Reverse(r.downloads)),
             Sort::Stars => rows.sort_by_key(|r| std::cmp::Reverse(r.stars)),
             Sort::Updated => rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at)),
-            Sort::Name => rows.sort_by_key(|r| r.name.to_lowercase()),
+            Sort::Name => rows.sort_by(|a, b| crate::apps::cmp_ignore_case(&a.name, &b.name)),
         }
         let total = rows.len();
         let listings: Vec<CommunityRow> = rows.into_iter().skip(offset).take(limit).collect();
@@ -193,7 +190,7 @@ impl Supervisor {
             .as_ref()
             .and_then(|index| {
                 index.items.iter().find(|item| {
-                    reference_lower(item).is_some_and(|r| r == wanted)
+                    reference_matches_lower(item, &wanted)
                         || string(item, "id").is_some_and(|id| id == p.reference)
                 })
             })
@@ -302,10 +299,6 @@ impl Supervisor {
     }
 }
 
-pub(super) fn reference_lower(item: &Value) -> Option<String> {
-    reference(item).map(|r| r.to_lowercase())
-}
-
 /// A case-insensitive substring of the name, tagline, description, author,
 /// ref or a category.
 pub(super) fn matches(row: &CommunityRow, query: &str) -> bool {
@@ -313,5 +306,5 @@ pub(super) fn matches(row: &CommunityRow, query: &str) -> bool {
         .into_iter()
         .chain(row.tagline.as_ref())
         .chain(row.categories.iter())
-        .any(|field| field.to_lowercase().contains(query))
+        .any(|field| crate::apps::contains_ignore_case_lower(field, query))
 }

@@ -13,6 +13,13 @@
 # scripts/cmux-next/acpmux-overhead-bench.py (no credential), an isolated acpmux daemon per (harness, N) with a
 # scratch HOME; every process it starts is ended by pid. Driver and output lines: scripts/measure/mcp-fanout.py.
 set -euo pipefail
+_cmux_measure_dmg_cache="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/measure/nightly-dmg-cache.sh"
+if [[ -f "$_cmux_measure_dmg_cache" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$_cmux_measure_dmg_cache"
+else
+  measure_download_nightly_dmg() { curl -fsSL --proto "=https" --retry 3 --retry-all-errors -A "${3:-cmux-measure/1}" -o "$2" "$1"; }
+fi
 app=nightly counts=1,5,15,30 harness=claude,codex sample=60 settle=15 after_idle=150 raw_at=5
 claude_version=2.1.303 codex_version=0.163.0 tool=mcp__cmux__cmux_exec parallel=8 idle_call=660
 for arg in "$@"; do
@@ -58,7 +65,7 @@ if [[ "$app" == nightly ]]; then
 fi
 if [[ "$app" == https://* ]]; then
   echo "MCP-FANOUT-DMG $app"
-  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-mcp-fanout/1 -o "$work/in.dmg" "$app"
+  measure_download_nightly_dmg "$app" "$work/in.dmg" "cmux-mcp-fanout/1" "MCP-FANOUT"
   mnt="$work/mnt" && mkdir -p "$mnt"
   hdiutil attach "$work/in.dmg" -nobrowse -readonly -mountpoint "$mnt" >/dev/null
   app="$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)"

@@ -8,15 +8,38 @@ import { callChipHost } from "../chips/host";
 /// letters, digits, `_`, `.` or `-`, neither starting with `-` nor only dots.
 const PULL_REQUEST =
   /^https:\/\/github\.com\/((?!-)[\w.-]{1,100})\/((?!-)[\w.-]{1,100})\/pull\/([1-9]\d{0,9})(?:\/[a-z]{1,20})?\/?$/;
+const GITHUB_PREFIX = "https://github.com/";
+const DIFF_URL_CACHE_LIMIT = 256;
+const diffUrlCache = new Map<string, string | null>();
+
+function isAllDots(segment: string): boolean {
+  if (segment.charCodeAt(0) !== 46) return false;
+  for (let i = 1; i < segment.length; i += 1) {
+    if (segment.charCodeAt(i) !== 46) return false;
+  }
+  return true;
+}
 
 /// `url`'s Files tab (`https://github.com/<owner>/<repo>/pull/<n>/files`), undefined for anything
 /// but a plain pull request link (an issue, a query, an anchor).
 export function pullRequestDiffUrl(url: string | undefined): string | undefined {
-  const match = url ? PULL_REQUEST.exec(url) : null;
-  if (!match) return undefined;
-  const [, owner, repo, number] = match;
-  if (/^\.+$/.test(owner!) || /^\.+$/.test(repo!)) return undefined;
-  return `https://github.com/${owner}/${repo}/pull/${number}/files`;
+  if (!url || url.length < 29 || !url.startsWith(GITHUB_PREFIX)) return undefined;
+  const cached = diffUrlCache.get(url);
+  if (cached !== undefined) return cached ?? undefined;
+  let result: string | null = null;
+  if (url.includes("/pull/", 19)) {
+    const match = PULL_REQUEST.exec(url);
+    if (match) {
+      const owner = match[1]!;
+      const repo = match[2]!;
+      if (!isAllDots(owner) && !isAllDots(repo)) {
+        result = url.endsWith("/files") ? url : `https://github.com/${owner}/${repo}/pull/${match[3]}/files`;
+      }
+    }
+  }
+  if (diffUrlCache.size >= DIFF_URL_CACHE_LIMIT) diffUrlCache.clear();
+  diffUrlCache.set(url, result);
+  return result ?? undefined;
 }
 
 /// Opens `diffUrl` (``pullRequestDiffUrl``) the way a link clicked in the chat opens: the chip host's
