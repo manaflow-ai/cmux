@@ -107,7 +107,7 @@ final class PaletteActionsMenuView: NSView {
         if title.stringValue != state.itemTitle { title.stringValue = state.itemTitle }
         let nextFilter = state.filter.isEmpty ? PaletteStrings.searchActionsPlaceholder : state.filter
         if filter.stringValue != nextFilter { filter.stringValue = nextFilter }
-        let nextTone: PaletteText.Tone = state.filter.isEmpty ? .tertiary : .primary
+        let nextTone: PaletteTone = state.filter.isEmpty ? .tertiary : .primary
         if filter.tone != nextTone { filter.tone = nextTone }
         filterText = state.filter
         rowViews.forEach { $0.removeFromSuperview() }
