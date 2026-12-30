@@ -128,6 +128,71 @@ struct CloudImagePasteRoutingTests {
         #expect(panel.surface.resolvedImageTransferTarget(mode: mode, in: workspace) == .remote(.workspaceRemote))
     }
 
+    /// The remote shell of an ended pane has exited, so nothing reads a path
+    /// that is pasted or dropped into it, and the upload would be wasted.
+    @Test("An ended remote pane refuses a direct paste or drop", arguments: [TerminalImageTransferMode.paste, .drop])
+    @MainActor
+    func endedRemotePaneRefusesDirectTransfer(mode: TerminalImageTransferMode) throws {
+        let previousAppDelegate = AppDelegate.shared
+        let appDelegate = AppDelegate()
+        let tabManager = TabManager()
+        let windowId = appDelegate.registerMainWindowContextForTesting(tabManager: tabManager)
+        defer {
+            appDelegate.unregisterMainWindowContextForTesting(windowId: windowId)
+            AppDelegate.shared = previousAppDelegate
+        }
+        let workspace = try #require(tabManager.selectedWorkspace)
+        let panelID = try #require(workspace.focusedPanelId)
+        let panel = try #require(workspace.terminalPanel(for: panelID))
+        defer { workspace.teardownAllPanels() }
+        try #require(panel.surface.owningWorkspace() === workspace)
+
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-ended-pane-\(UUID().uuidString).png")
+        try Data([0x89, 0x50, 0x4e, 0x47]).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        // The session has ended and its local process has exited.
+        workspace.endedPersistentRemotePTYAttachSurfaceIds.insert(panelID)
+        workspace.remoteDisconnectPlaceholderPanelIds.insert(panelID)
+        #expect(!panel.surface.hostedView.surfaceView.executePreparedImageTransfer(
+            .fileURLs([url]),
+            mode: mode,
+            onCancel: {}
+        ))
+    }
+
+    /// Without a relay the workspace takes the native SSH path, which returns
+    /// before the relay path clears the previous host's PTY state.
+    @Test("Moving a workspace to another SSH host forgets its ended panes")
+    @MainActor
+    func switchingHostForgetsEndedPanes() throws {
+        let workspace = Workspace()
+        let panelID = try #require(workspace.focusedPanelId)
+        let panel = try #require(workspace.terminalPanel(for: panelID))
+        defer { workspace.teardownAllPanels() }
+        workspace.remoteConfiguration = WorkspaceRemoteConfiguration(
+            destination: "test@host-a", port: nil, identityFile: nil, sshOptions: [],
+            localProxyPort: nil, relayPort: 41_000, relayID: "relay", relayToken: "token",
+            localSocketPath: nil, terminalStartupCommand: nil, preserveAfterTerminalExit: true
+        )
+        workspace.endedPersistentRemotePTYAttachSurfaceIds.insert(panelID)
+        workspace.remotePTYSessionIDsByPanelId[panelID] = "session-on-host-a"
+
+        #expect(workspace.configureRemoteConnection(
+            WorkspaceRemoteConfiguration(
+                destination: "test@host-b", port: nil, identityFile: nil, sshOptions: [],
+                localProxyPort: nil, relayPort: nil, relayID: nil, relayToken: nil,
+                localSocketPath: nil, terminalStartupCommand: nil, preserveAfterTerminalExit: true
+            ),
+            autoConnect: false
+        ))
+        #expect(workspace.usesSSHTui)
+        #expect(!workspace.isPreservedEndedRemoteTerminalSurface(panelID))
+        #expect(workspace.remotePTYSessionIDsByPanelId.isEmpty)
+        #expect(panel.surface.resolvedImageTransferTarget(in: workspace) == .local)
+    }
+
     /// A local workspace has no stored remote configuration: the drop decides
     /// local from memory and never reaches the remote upload machinery.
     @Test("A local workspace drop never touches the remote path", arguments: [TerminalImageTransferMode.paste, .drop])
