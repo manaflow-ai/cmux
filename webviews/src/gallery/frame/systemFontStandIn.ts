@@ -12,9 +12,18 @@
 // (chatFonts/), the nearest face to SF Pro's metrics the repo carries, and the face these tests
 // measured before. On a Mac nothing is declared: SF Pro draws, as in the app. Gallery only; the app
 // declares no face for the system font.
+//
+// `?fontStandIn=1` declares the stand-in on a Mac as well: the Linux-to-Mac parity run
+// (scripts/gallery-matrix/parity.py) compares the two hosts' pixels, which only agree when both
+// draw text in one face.
 import face from "../../agent-session/acpmux/chatFonts/Inter-latin-wght.woff2?url";
 
 const APPLE_NAMES = ["-apple-system", "BlinkMacSystemFont"];
+
+/** True when the page asks for the stand-in on every host (`?fontStandIn=1`). */
+function forced(): boolean {
+  return new URLSearchParams(location.search).get("fontStandIn") === "1";
+}
 
 /** True where the browser can draw SF Pro for `-apple-system` itself. */
 function hasSystemFont(): boolean {
@@ -26,7 +35,7 @@ function hasSystemFont(): boolean {
 /** Declares the stand-in face off a Mac, and loads it now (the frame's readiness waits on
  * document.fonts.ready), so a stage's first text is never drawn in the fallback and then moved. */
 export function installSystemFontStandIn(): void {
-  if (hasSystemFont() || document.getElementById("cmux-system-font-stand-in")) return;
+  if ((hasSystemFont() && !forced()) || document.getElementById("cmux-system-font-stand-in")) return;
   const style = document.createElement("style");
   style.id = "cmux-system-font-stand-in";
   style.textContent = APPLE_NAMES.map(
