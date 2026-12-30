@@ -67,7 +67,7 @@ const ROW_ICON = rowIconSize(12);
 const EMPTY_ATTACHED_REPOS: AttachedCloudRepo[] = [];
 const EMPTY_PENDING_REPOS: PendingCloudRepo[] = [];
 
-export function encodeBranchPath(branch: string): string {
+function encodeBranchPath(branch: string): string {
   if (branch.indexOf("/") < 0) return encodeURIComponent(branch);
   let out = "";
   let start = 0;
