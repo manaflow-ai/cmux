@@ -175,7 +175,10 @@ final class RemoteInputCaptureView: NSView, MouseButtonForwarding {
         let changed = inside != pointerInImage
         pointerInImage = inside
         if changed, inside { applyLocalCursor() }
-        if changed, !inside { NSCursor.arrow.set() }
+        if changed, !inside {
+            NSCursor.arrow.set()
+            controller.resetPointerDedupe()
+        }
         onPointerChange?()
     }
 
