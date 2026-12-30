@@ -70,8 +70,8 @@ rc1=$?
 set -e
 [ "$rc1" -ne 0 ] || { echo "FAIL t1a: expected failure, got 0"; echo "$out1"; exit 1; }
 [ "$(wc -l < "$calls1")" -eq 1 ] || { echo "FAIL t1a: expected 1 swift build call, got:"; cat "$calls1"; exit 1; }
-grep -q "typecheck skipped: A (dependency Core already failed to compile in App)" <<< "$out1" || { echo "FAIL t1a: missing skip A"; echo "$out1"; exit 1; }
-grep -q "typecheck skipped: B (dependency Core already failed to compile in App)" <<< "$out1" || { echo "FAIL t1a: missing skip B"; echo "$out1"; exit 1; }
+printf '%s\n' "$out1" | grep -q "typecheck skipped: A (dependency Core already failed to compile in App)" || { echo "FAIL t1a: missing skip A"; echo "$out1"; exit 1; }
+printf '%s\n' "$out1" | grep -q "typecheck skipped: B (dependency Core already failed to compile in App)" || { echo "FAIL t1a: missing skip B"; echo "$out1"; exit 1; }
 
 # 1b. Unrelated error in warm umbrella still falls back to A and B and passes.
 make_fake_swift "$t1/bin" '
@@ -86,7 +86,7 @@ exit 0
 calls1b="$t1/calls1b"
 out1b="$(cd "$t1" && PATH="$t1/bin:$PATH" FAKE_CALLS="$calls1b" CMUX_MAC_ROOT="$t1" bash "$script" "$base1" 2>&1)"
 [ "$(wc -l < "$calls1b")" -eq 3 ] || { echo "FAIL t1b: expected 3 calls (App, A, B), got:"; cat "$calls1b"; exit 1; }
-grep -q "Warm umbrella fallback" <<< "$out1b" || { echo "FAIL t1b: missing fallback warning"; echo "$out1b"; exit 1; }
+printf '%s\n' "$out1b" | grep -q "Warm umbrella fallback" || { echo "FAIL t1b: missing fallback warning"; echo "$out1b"; exit 1; }
 
 # 2. Sequential builds: A fails in shared dep Core -> B (depends on Core) is skipped, independent C still builds.
 t2="$tmp/t2"
@@ -126,7 +126,7 @@ set -e
 grep -q -- "--target A" "$calls2" || { echo "FAIL t2: missing A call"; exit 1; }
 ! grep -q -- "--target B" "$calls2" || { echo "FAIL t2: B should have been skipped"; exit 1; }
 grep -q -- "--target C" "$calls2" || { echo "FAIL t2: C should have built"; exit 1; }
-grep -q "typecheck skipped: B (dependency Core already failed to compile)" <<< "$out2" || { echo "FAIL t2: missing skip message for B"; echo "$out2"; exit 1; }
+printf '%s\n' "$out2" | grep -q "typecheck skipped: B (dependency Core already failed to compile)" || { echo "FAIL t2: missing skip message for B"; echo "$out2"; exit 1; }
 
 # 3. Stale giant umbrella guard: when >8 unrelated targets in GiantApp are dirty since .cmux-ci-built-ref
 #    (or Package.swift changed), do NOT collapse into GiantApp; when only leaf A & B changed, DO collapse.
