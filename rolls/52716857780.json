@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52716857780",
+  "recorded_at": "2026-12-30T09:28:29Z",
+  "reason": "cmux-tui f2f7a3a58eda changes the image's cmux-tui (pinned 04e0233975d4)",
+  "dry_run": false,
+  "cmux_tui": "f2f7a3a58eda2cc02fa98dff049cd7d512eb50a8",
+  "fixes": [
+    {
+      "sha": "f2f7a3a58eda2cc02fa98dff049cd7d512eb50a8",
+      "mergedAt": "2026-12-29T19:11:15-08:00",
+      "subject": "perf(rust): zero-DOM codecs, SWAR JSON slicing, and zero-clone hot paths across cmux-mobile-workspaces-list, cmux-app-feed, and cmux-app-closed-tabs (Wave 67A) (#91574)"
+    },
+    {
+      "sha": "dc84adbb2095345c1affe6f3b6eccb190955a81b",
+      "mergedAt": "2026-12-30T03:03:59Z",
+      "subject": "perf(cmux-tui-link-sync): zero-alloc credential folder check, sorted pushed_folders, zero-clone RPC exchange/extract & 43->0 panic-ratchet to deny=yes (Wave 172) (#91570)"
+    },
+    {
+      "sha": "a51d4cb1bab717b546e30845a872150ee8933a9a",
+      "mergedAt": "2026-12-30T02:57:36Z",
+      "subject": "perf(cmux-rd-core): 2.02x pacer dedup, 1.78x GFNI+AVX-512/AVX2 FEC, 1.73x zero-memmove reassembly, 1.29x CC/loss, and 296->0 panic-ratchet (Milestone Wave 110) (#91684)"
+    },
+    {
+      "sha": "82fadb9552001946b460612b63059e4acef4e4a8",
+      "mergedAt": "2026-12-29T18:55:24-08:00",
+      "subject": "fix(acpmux): honor repo placement hint from .cmux/setup.json in place_chat (#91537)"
+    },
+    {
+      "sha": "4a5b304f7b559002ad02c2609ef61aed0b2acffb",
+      "mergedAt": "2026-12-30T02:24:14Z",
+      "subject": "perf(cmux-follow-cam): 14.31x O(1) settled Camera::advance, 2.11x block12 FrameDiff, 1.58x 4.5x SWAR thumbnail, zero-cast crop_plane, and 136->0 panic-ratchet (Wave 105) (#91648)"
+    },
+    {
+      "sha": "a2baac6b63e1cdadf79064be690ce449057be015",
+      "mergedAt": "2026-12-29T18:23:08-08:00",
+      "subject": "perf(rust): LUT/fused snapshots in cmux-felt, 1-cache-line/no-unwind schedule in cmux-pane-pictures, and zero-DOM FFI fast paths in cmux-rd-screen-ffi (Wave 64A) (#91464)"
+    },
+    {
+      "sha": "6db845e358c5dd7c74d6e798ad942d80a8ae243b",
+      "mergedAt": "2026-12-30T02:22:54Z",
+      "subject": "perf(cmux-bytes): 4.32x SWAR classify, 1.55x 4-bank entropy, 1.36x tree-reduced FastCDC, 1.25x prefetch, 1.15x fill_order, 1.11x dict framing, and 145->0 panic-ratchet (Wave 107) (#91658)"
+    },
+    {
+      "sha": "787ca6dec9239abbbb20a1819e5b2ada4080b30b",
+      "mergedAt": "2026-12-30T02:21:44Z",
+      "subject": "perf(cmux-palette-ranker): 2.13x rank bench, 4.3x smaller Scored, contiguous window scoring, zero-alloc query prep, and 39->0 panic-ratchet (Wave 109) (#91666)"
+    },
+    {
+      "sha": "e0a691b30e19f5c495a182f907a856b3551c842d",
+      "mergedAt": "2026-12-30T02:15:47Z",
+      "subject": "perf(cmux-bundle): 4.15x ChunkId hasher, 2.04x sync/want, 1.63x 6-byte lea CDC, in-place seal decrypt, and 103->0 panic-ratchet (Wave 104) (#91638)"
+    },
+    {
+      "sha": "c4503d376c4b0e5d8cc935a1bbeca35d588e1b94",
+      "mergedAt": "2026-12-30T02:15:26Z",
+      "subject": "perf(cmux-cas): 7.14x LUT hex/IdHasher, 2.04x tree-reduced FastCDC, 2.03x zero-intermediate wire codec, 1.60x manifest/pack, pooled zstd store, and 64->0 panic-ratchet (Wave 108) (#91663)"
+    },
+    {
+      "sha": "703d7ff9ccc8d964a0885649e035febf5d297483",
+      "mergedAt": "2026-12-29T18:15:06-08:00",
+      "subject": "fix(acpmux): prevent events/attach runtime wedge and ForkView reader starvation (#91603)"
+    },
+    {
+      "sha": "f724062574ca5f8ef638622da1a38a0e430322ec",
+      "mergedAt": "2026-12-29T17:57:53-08:00",
+      "subject": "perf(cmux-tui-stores): SIMD spill counting, single-read chunks.pack (-45% syscalls), and 133→0 panic-ratchet (#91610)"
+    },
+    {
+      "sha": "50497f2e6aa67b09478cbb12e6caa6d23ffbe476",
+      "mergedAt": "2026-12-29T17:56:19-08:00",
+      "subject": "perf(cmux-browser-host): speed up Masker JSON/text/binary scans and zero-alloc DomainPattern::matches (#90905)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-30T09:28:29Z",
+    "snapshot_id": "sh-c5793e5473cb4bae8b1edbe688a0fc03",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52716857780): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "aa372bf78bb3aa783410e05f28b94bf41e5d22f5",
+    "image": "cloud-native-auto-f2f7a3a5-52716857780-1",
+    "revision": "ci-52716857780-1",
+    "at": "2026-12-30T09:28:29Z"
+  },
+  "rolled_back": false
+}
