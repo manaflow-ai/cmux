@@ -7,7 +7,7 @@ import Testing
     @Test func cachesChipsAndKeywordHintLayoutKeys() {
         _ = NSApplication.shared
         let chips = PaletteScopeChipsView(frame: NSRect(x: 0, y: 0, width: 240, height: 28))
-        chips.update(chips: [PaletteScopeChip(levelIndex: 1, title: "Tabs", symbol: "rectangle.stack")], style: .token)
+        chips.update(chips: [PaletteScopeChip(levelIndex: 1, scope: .scopes, title: "Scopes", symbol: "square.grid.2x2")], style: .token)
         chips.layout()
         let firstChipsKey = chips.appliedLayoutKey
         #expect(firstChipsKey != nil)
