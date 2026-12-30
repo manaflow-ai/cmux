@@ -9,6 +9,7 @@
 // reverses from where it is, as the transitions are interruptible. Motion off removes it at once;
 // Reduce Motion keeps a fade with no travel.
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
 /** The edge a surface enters from and leaves toward. */
 export type EnterEdge = "right" | "left" | "top" | "bottom";
@@ -110,21 +111,43 @@ export function usePresence(
       return;
     }
     if (phase !== "leaving") return;
-    const ms = node ? transitionMs(node) : 0;
-    if (!node || ms <= 0) {
+    const doc = node?.ownerDocument;
+    if (!node || isPageHidden(doc)) {
       setPhase("hidden");
       return;
     }
-    const done = () => setPhase((current) => (current === "leaving" ? "hidden" : current));
+    const ms = transitionMs(node);
+    if (ms <= 0) {
+      setPhase("hidden");
+      return;
+    }
+    let finished = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopVis = () => {};
+    const done = () => {
+      if (finished) return;
+      finished = true;
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      stopVis();
+      setPhase((current) => (current === "leaving" ? "hidden" : current));
+    };
     const ended = (event: TransitionEvent) => {
       if (event.target === node) done();
     };
+    stopVis = onPageVisibilityChange((hidden) => {
+      if (hidden) done();
+    }, doc);
     node.addEventListener("transitionend", ended);
     // A transition that never ends (the element's style changed under it) still unmounts.
-    const timer = setTimeout(done, ms + 50);
+    timer = setTimeout(done, ms + 50);
     return () => {
+      finished = true;
+      stopVis();
       node.removeEventListener("transitionend", ended);
-      clearTimeout(timer);
+      if (timer !== undefined) clearTimeout(timer);
     };
   }, [phase]);
 

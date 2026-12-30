@@ -62,7 +62,7 @@ export function PageMenu({ x, y, items, onClose, returnFocus }: PageMenuProps) {
   useLayoutEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     returnFocus?.setAttribute("data-popup-open", "");
     return () => returnFocus?.removeAttribute("data-popup-open");
   }, [returnFocus]);

@@ -4,7 +4,7 @@
 // while open, each on its own. `useOpenSide` resolves the side with the shared rule
 // (`resolveUiSide`) from the control's room at the moment it opens; the popup then keeps it
 // (`flip={false}`) and fits the room it got (`--available-height`).
-import { useCallback, useEffect, useState, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useState, type RefObject } from "react";
 import { resolveUiSide } from "./anchor";
 import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
@@ -64,7 +64,7 @@ export function useOpenSide(
     },
     [control, measureSide],
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!state.open || !state.deferred) return;
     const doc = control.current?.ownerDocument ?? document;
     const resolve = () => {

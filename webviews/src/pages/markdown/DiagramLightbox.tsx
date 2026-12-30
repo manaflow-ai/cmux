@@ -46,7 +46,7 @@ function DiagramLightbox({ diagram, strings, onClose }: { diagram: OpenDiagram; 
   const uid = useId().replace(NON_ID_RE, "");
   const [view, setView] = useState<DiagramView>(DIAGRAM_FIT);
   const viewRef = useRef(view);
-  useEffect(() => {
+  useLayoutEffect(() => {
     viewRef.current = view;
   }, [view]);
   const stage = useRef<HTMLDivElement | null>(null);

@@ -25,11 +25,9 @@ export function setLastingGrace(ms: number): void {
 /// `active`, cleared when it ends or the component unmounts; a grace of 0 or less is `active`.
 export function useLasting(active: boolean, graceMs: number = defaultGrace): boolean {
   const [lasting, setLasting] = useState(false);
+  if ((!active || graceMs <= 0) && lasting) setLasting(false);
   useEffect(() => {
-    if (!active || graceMs <= 0) {
-      setLasting(false);
-      return;
-    }
+    if (!active || graceMs <= 0) return;
     const start = Date.now();
     const dueAt = start + graceMs;
     let timer: ReturnType<typeof setTimeout> | undefined;

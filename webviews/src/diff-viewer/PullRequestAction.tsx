@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { translate, useT } from "../agent-session/acpmux/i18n";
 import type { ChangesSource } from "../agent-session/acpmux/changes/model";
 
@@ -12,14 +12,17 @@ export type PullRequestAction = {
 /** Runs the host-bound push/Create PR operation once, and ignores replies from an old page source. */
 export function usePullRequestAction(source: ChangesSource | undefined): PullRequestAction {
   const [state, setState] = useState<{ busy: boolean; error?: string }>({ busy: false });
+  const [prevSource, setPrevSource] = useState(source);
+  if (prevSource !== source) {
+    setPrevSource(source);
+    if (state.busy || state.error !== undefined) setState({ busy: false });
+  }
   const generation = useRef(0);
   const inFlight = useRef(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const current = ++generation.current;
     inFlight.current = false;
-    // Already at rest (each chat switch's new source): no new object, so no render.
-    setState((held) => (held.busy || held.error !== undefined ? { busy: false } : held));
     return () => {
       if (generation.current === current) generation.current += 1;
       inFlight.current = false;
