@@ -171,8 +171,6 @@ pub use app_trust::{FrontendKey, frontend_proof, install_frontend_key, read_fron
 mod client_hello;
 mod command_args;
 #[cfg(unix)]
-mod fs_watch;
-#[cfg(unix)]
 mod fs_wire;
 mod input_qos;
 mod line_connection;

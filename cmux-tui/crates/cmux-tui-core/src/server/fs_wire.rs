@@ -15,6 +15,11 @@
 //! remote entry routes a dial whose FIRST line asks for one to
 //! [`route_first_line`], which serves it raw and closes the dial.
 
+#[path = "fs_watch.rs"]
+mod fs_watch;
+
+pub(super) use fs_watch::client_left;
+
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
@@ -142,7 +147,7 @@ pub(super) fn try_handle(
         .flatten()
         .map(super::remote_relay::Principal::participant);
     let reply = if matches!(cmd, "fs.watch" | "fs.unwatch") {
-        super::fs_watch::handle(client, service, owner.is_some(), writer, message)
+        fs_watch::handle(client, service, owner.is_some(), writer, message)
     } else {
         answer_line(
             service,

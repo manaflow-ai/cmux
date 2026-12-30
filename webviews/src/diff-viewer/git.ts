@@ -45,7 +45,9 @@ export function diffGitSource(page: PageClient | null, ops: readonly string[] | 
     status: () => call(DIFF_GIT_OPS.status),
     commit: (params) => call(DIFF_GIT_OPS.commit, params),
     push: (params) => call(DIFF_GIT_OPS.push, params),
-    ...(canStage ? { stage: (paths, unstage) => call(unstage ? DIFF_GIT_OPS.unstage : DIFF_GIT_OPS.stage, { paths }) } : {}),
+    ...(canStage
+      ? { stage: (paths, unstage) => call(unstage ? DIFF_GIT_OPS.unstage : DIFF_GIT_OPS.stage, { paths }) }
+      : {}),
     ...(ops.includes(DIFF_GIT_OPS.pullRequest) ? { pullRequest: () => call(DIFF_GIT_OPS.pullRequest) } : {}),
   };
 }

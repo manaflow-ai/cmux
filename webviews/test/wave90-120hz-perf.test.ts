@@ -158,12 +158,7 @@ describe("Wave 90 — annotations/markerClearance & annotationAnchor direct loop
 describe("Wave 90 — diff-viewer/git hoisted required ops", () => {
   test("diffGitSource validates hoisted required ops and attaches optional pullRequest", () => {
     const fakePage = { call: async () => ({}) } as never;
-    const requiredOps = [
-      DIFF_GIT_OPS.status,
-      DIFF_GIT_OPS.diff,
-      DIFF_GIT_OPS.commit,
-      DIFF_GIT_OPS.push,
-    ];
+    const requiredOps = [DIFF_GIT_OPS.status, DIFF_GIT_OPS.diff, DIFF_GIT_OPS.commit, DIFF_GIT_OPS.push];
     expect(diffGitSource(null, requiredOps)).toBeUndefined();
     expect(diffGitSource(fakePage, requiredOps.slice(0, 3))).toBeUndefined();
     const withoutStage = diffGitSource(fakePage, requiredOps);

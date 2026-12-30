@@ -9,15 +9,15 @@
 use std::collections::HashMap;
 use std::ops::Deref;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
 #[cfg(test)]
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 use serde_json::{Value, json};
 
-use super::MessageWriter;
+use super::super::MessageWriter;
 use crate::fs_ops::stream;
 use crate::fs_ops::{FsError, FsService};
 
@@ -86,7 +86,10 @@ pub(super) fn handle_with(
     line: &str,
 ) -> Value {
     let Ok(Value::Object(request)) = serde_json::from_str::<Value>(line) else {
-        return stream::answer(&Value::Null, Err(FsError::ParamsInvalid("not a JSON object".into())));
+        return stream::answer(
+            &Value::Null,
+            Err(FsError::ParamsInvalid("not a JSON object".into())),
+        );
     };
     let id = request.get("id").cloned().unwrap_or(Value::Null);
     let cmd = request.get("cmd").and_then(Value::as_str).unwrap_or("");
@@ -119,7 +122,10 @@ fn start_watch(
     };
     let target = PathBuf::from(path);
     let Some(parent) = target.parent().map(PathBuf::from) else {
-        return stream::answer(id, Err(FsError::ParamsInvalid("path has no parent directory".into())));
+        return stream::answer(
+            id,
+            Err(FsError::ParamsInvalid("path has no parent directory".into())),
+        );
     };
     let Some(file_name) = target.file_name().map(std::ffi::OsStr::to_os_string) else {
         return stream::answer(id, Err(FsError::ParamsInvalid("path has no file name".into())));
@@ -132,7 +138,9 @@ fn start_watch(
         if map.get(&client).is_some_and(|watches| watches.len() >= MAX_WATCHES_PER_CLIENT) {
             return stream::answer(
                 id,
-                Err(FsError::ParamsInvalid("too many active file watches on this connection".into())),
+                Err(FsError::ParamsInvalid(
+                    "too many active file watches on this connection".into(),
+                )),
             );
         }
     }
@@ -197,10 +205,7 @@ fn start_watch(
         }
     };
     if let Err(error) = watcher.watch(&parent, RecursiveMode::NonRecursive) {
-        return stream::answer(
-            id,
-            Err(FsError::Failure(format!("fs.watch failed: {error}"))),
-        );
+        return stream::answer(id, Err(FsError::Failure(format!("fs.watch failed: {error}"))));
     }
 
     let Ok(mut map) = registry().lock() else {

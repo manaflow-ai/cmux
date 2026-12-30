@@ -513,7 +513,10 @@ fn page_value(
 }
 
 /// `branch` scope against an explicit `base` ref (e.g. from the remote diff branch picker).
-fn branch_base(repository: &Repository, fields: &Map<String, Value>) -> Result<Comparison, GitOpError> {
+fn branch_base(
+    repository: &Repository,
+    fields: &Map<String, Value>,
+) -> Result<Comparison, GitOpError> {
     let base = fields
         .get("base")
         .and_then(Value::as_str)
@@ -885,11 +888,11 @@ mod sha256_buf_writer_tests {
 
 #[cfg(test)]
 mod branch_base_tests {
+    use cmux_process::Command;
     use std::fs;
-    use std::process::Command;
 
-    use serde_json::{Map, json};
     use super::{Repository, read};
+    use serde_json::{Map, json};
 
     struct Scratch(std::path::PathBuf);
     impl Drop for Scratch {

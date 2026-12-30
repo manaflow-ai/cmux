@@ -15,7 +15,10 @@ impl Drop for Scratch {
     }
 }
 
-fn wait_for_event(outbound: &Arc<BoundedOutbound>, predicate: impl Fn(&Value) -> bool) -> Option<Value> {
+fn wait_for_event(
+    outbound: &Arc<BoundedOutbound>,
+    predicate: impl Fn(&Value) -> bool,
+) -> Option<Value> {
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         while let Some(line) = outbound.try_pop() {
