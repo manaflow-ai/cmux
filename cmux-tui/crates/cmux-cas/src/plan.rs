@@ -1,8 +1,8 @@
 //! `manifest - have`: the chunks a client must fetch to hold a tree.
 
 use crate::Id;
+use crate::id::IdHashSet;
 use crate::manifest::{Chunk, Manifest};
-use std::collections::HashSet;
 
 /// The distinct chunks of `next` for which `have` is false, in first-appearance order.
 pub fn want(next: &Manifest, have: impl Fn(&Id) -> bool) -> Vec<Chunk> {
@@ -11,7 +11,7 @@ pub fn want(next: &Manifest, have: impl Fn(&Id) -> bool) -> Vec<Chunk> {
 
 /// The chunks of `next` that a client holding exactly `held` (its previous trees) lacks.
 pub fn want_after(next: &Manifest, held: &[&Manifest]) -> Vec<Chunk> {
-    let have: HashSet<Id> = held
+    let have: IdHashSet = held
         .iter()
         .flat_map(|m| m.files.iter().flat_map(|f| f.chunks.iter().map(|c| c.id)))
         .collect();

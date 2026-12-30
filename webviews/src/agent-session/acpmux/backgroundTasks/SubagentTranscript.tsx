@@ -32,6 +32,7 @@ import { Markdown } from "../conversation/Markdown";
 import { Bot, Spinner } from "../conversation/icons";
 import { toolRunSummary } from "../conversation/toolRunSummary";
 import { useT } from "../i18n";
+import { useStableHandlers } from "../stableHandlers";
 import { Icon } from "../icons/Icon";
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { SUBAGENTS } from "../subagents/subagentFold";
@@ -76,9 +77,24 @@ function restore(view: HTMLElement, hold: Hold) {
   view.scrollTop += row.getBoundingClientRect().bottom - view.getBoundingClientRect().top - hold.edge;
 }
 
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+const EMPTY_SUBAGENTS: readonly NonNullable<AcpmuxRow["subagents"]>[number][] = [];
+const EMPTY_ITEMS: readonly AcpmuxActivity[] = [];
+
 /// The block that draws row `id`: the row's own, or the run it folded into.
 function unitHolding(units: readonly TranscriptBlock[], id: string): string | undefined {
-  return units.find((unit) => (unit.type === "row" ? unit.id === id : unit.rows.some((row) => row.id === id)))?.id;
+  for (let i = 0; i < units.length; i += 1) {
+    const unit = units[i]!;
+    if (unit.type === "row") {
+      if (unit.id === id) return unit.id;
+      continue;
+    }
+    const rows = unit.rows;
+    for (let j = 0; j < rows.length; j += 1) {
+      if (rows[j]!.id === id) return unit.id;
+    }
+  }
+  return undefined;
 }
 
 /// A row the transcript drew is gone. Streaming keeps every row where it was and appends below, so the
@@ -89,8 +105,33 @@ function rowsRemoved(prev: readonly AcpmuxRow[], next: readonly AcpmuxRow[]): bo
   let index = 0;
   while (index < prev.length && prev[index]!.id === next[index]!.id) index += 1;
   if (index === prev.length) return false;
-  const ids = new Set(next.map((row) => row.id));
-  return prev.some((row) => !ids.has(row.id));
+  const ids = new Set<string>();
+  for (let i = 0; i < next.length; i += 1) ids.add(next[i]!.id);
+  for (let i = index; i < prev.length; i += 1) {
+    if (!ids.has(prev[i]!.id)) return true;
+  }
+  return false;
+}
+
+function isRunBlockOpen(
+  block: Extract<TranscriptBlock, { type: "run" }>,
+  opened: ReadonlySet<string>,
+  shut: ReadonlySet<string>,
+  look: string,
+  lastRun: string | undefined,
+): boolean {
+  const rows = block.rows;
+  if (shut.size > 0) {
+    for (let i = 0; i < rows.length; i += 1) {
+      if (shut.has(rows[i]!.id)) return false;
+    }
+  }
+  if (opened.size > 0) {
+    for (let i = 0; i < rows.length; i += 1) {
+      if (opened.has(rows[i]!.id)) return true;
+    }
+  }
+  return look === "live" && block.running && block.id === lastRun;
 }
 
 /// A block the transcript drew starts somewhere else now, or a block before the newest changed what it
@@ -132,8 +173,8 @@ export function SubagentTranscript({
   const [look] = useState(() => experimentArm(transcriptRunsLook));
   // Which runs the reader opened or shut, by their rows' ids: a run is the same run however the
   // mounted window cuts it, and the task opened from the list opens the run that holds it.
-  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set(anchor ? [anchor] : []));
-  const [shut, setShut] = useState<ReadonlySet<string>>(() => new Set());
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => (anchor ? new Set([anchor]) : EMPTY_STRING_SET));
+  const [shut, setShut] = useState<ReadonlySet<string>>(EMPTY_STRING_SET);
   // The window counts what the transcript draws (transcriptBlocks): a reply, a lone call, or a whole
   // run of work folded under one line, so a long run never leaves the window too short to scroll
   // (two sentinels in view, paging back and forth by themselves). The task opened from the list
@@ -170,7 +211,7 @@ export function SubagentTranscript({
   // Rows removed: the window is taken again before the paint (the layout effect below), around the
   // reader's row when they were scrolled up.
   const [replaced, setReplaced] = useState(false);
-  const [seen, setSeen] = useState({ rows, units });
+  const [seen, setSeen] = useState(() => ({ rows, units }));
   if (rows !== seen.rows || units !== seen.units) {
     const before = seen;
     setSeen({ rows, units });
@@ -185,10 +226,34 @@ export function SubagentTranscript({
   const first = Math.min(range.start, Math.max(0, units.length - 1));
   const last = range.end === undefined || range.end >= units.length ? undefined : range.end;
   const layoutState = useRef({ unitsLength: units.length, anchor, last });
-  const blocks = units.slice(first, last);
+  const blocks = first === 0 && last === undefined ? units : units.slice(first, last);
   const tail = blocks.at(-1);
   const lastRun = tail?.type === "run" ? tail.id : undefined;
   const loadOlder = onLoadOlder;
+  const runHandlers = useStableHandlers({
+    onToggleRun: (run: Extract<TranscriptBlock, { type: "run" }>, isOpen: boolean) => {
+      const runRows = run.rows;
+      const without = (set: ReadonlySet<string>) => {
+        if (set.size === 0) return set;
+        let next: Set<string> | undefined;
+        for (let i = 0; i < runRows.length; i += 1) {
+          const id = runRows[i]!.id;
+          if (set.has(id)) {
+            if (!next) next = new Set(set);
+            next.delete(id);
+          }
+        }
+        return next ?? set;
+      };
+      const withIds = (set: ReadonlySet<string>) => {
+        const next = new Set(set);
+        for (let i = 0; i < runRows.length; i += 1) next.add(runRows[i]!.id);
+        return next;
+      };
+      setOpened((now) => (isOpen ? without(now) : withIds(now)));
+      setShut((now) => (isOpen ? withIds(now) : without(now)));
+    },
+  });
 
   // Before the first paint: at the bottom, or the opened task's row in view.
   useLayoutEffect(() => {
@@ -449,26 +514,8 @@ export function SubagentTranscript({
       {blocks.map((block) => {
         if (block.type === "row")
           return <TranscriptRow key={block.row.id} row={block.row} version={block.row.version} />;
-        const ids = block.rows.map((row) => row.id);
-        const isOpen =
-          !ids.some((id) => shut.has(id)) &&
-          (ids.some((id) => opened.has(id)) || (look === "live" && block.running && block.id === lastRun));
-        return (
-          <RunLine
-            key={block.id}
-            run={block}
-            open={isOpen}
-            onToggle={() => {
-              const without = (set: ReadonlySet<string>) => {
-                const next = new Set(set);
-                for (const id of ids) next.delete(id);
-                return next;
-              };
-              setOpened((now) => (isOpen ? without(now) : new Set([...now, ...ids])));
-              setShut((now) => (isOpen ? new Set([...now, ...ids]) : without(now)));
-            }}
-          />
-        );
+        const isOpen = isRunBlockOpen(block, opened, shut, look, lastRun);
+        return <RunLine key={block.id} run={block} open={isOpen} onToggle={runHandlers.onToggleRun} />;
       })}
       {last !== undefined && <div ref={bottom} className="acpmux-bg__sentinel" aria-hidden="true" />}
       {/* A spinner of its own only while nothing else shows the agent works: a running call carries its
@@ -502,7 +549,7 @@ const TranscriptRow = memo(
     if (row.kind === SUBAGENTS)
       return (
         <div data-row-id={row.id}>
-          {(row.subagents ?? []).map((agent) => (
+          {(row.subagents ?? EMPTY_SUBAGENTS).map((agent) => (
             <NestedAgent
               key={agent.id}
               id={agent.id}
@@ -514,7 +561,7 @@ const TranscriptRow = memo(
           ))}
         </div>
       );
-    const items = row.items ?? [];
+    const items = row.items ?? EMPTY_ITEMS;
     if (items.length === 0) return null;
     return (
       <div data-row-id={row.id}>
@@ -535,14 +582,14 @@ const TranscriptRow = memo(
 /// A run of work between two replies: one quiet line naming what it did, "Ran 11 commands, read a file,
 /// 2 failed" (the failures in the danger colour), that opens in place to its steps on the shared fold.
 /// Folded, it carries its first row's id, so the panel's scroll hold and the opened task find it.
-function RunLine({
+const RunLine = memo(function RunLine({
   run,
   open,
   onToggle,
 }: {
   run: Extract<TranscriptBlock, { type: "run" }>;
   open: boolean;
-  onToggle(): void;
+  onToggle: (run: Extract<TranscriptBlock, { type: "run" }>, open: boolean) => void;
 }) {
   const t = useT();
   const { present: foldPresent, ref: foldRef } = useFold(open, entranceAllowed);
@@ -554,7 +601,7 @@ function RunLine({
         type="button"
         className="acpmux-bg__line acpmux-bg__line--fold"
         aria-expanded={open}
-        onClick={onToggle}
+        onClick={() => onToggle(run, open)}
       >
         {run.running ? <Spinner size={12} loading /> : null}
         {/* The failures sit outside the summary that ellipsizes: a long summary never cuts them. */}
@@ -580,7 +627,7 @@ function RunLine({
       )}
     </div>
   );
-}
+});
 
 function NestedAgent({ id, name, running, opens }: { id: string; name: string; running: boolean; opens: boolean }) {
   const { open: openAgent, stop } = useContext(NestedAgents);

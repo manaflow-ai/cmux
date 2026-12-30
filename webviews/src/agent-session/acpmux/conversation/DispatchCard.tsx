@@ -14,6 +14,21 @@ import "./DispatchCard.css";
 import { lineLabel, briefAnchor } from "./dispatchCardModel";
 import { DisclosureChevron } from "./DisclosureChevron";
 
+function dispatchCopyText(call: DispatchCall, destination: string | undefined): string {
+  // l10n-allow: clipboard format is machine-readable context, not rendered pane copy.
+  let out = "";
+  const push = (line: string) => {
+    out = out ? `${out}\n${line}` : line;
+  };
+  if (call.title) push(`Title: ${call.title}`);
+  if (call.text) push(`Brief: ${call.text}`);
+  if (call.summary && call.summary !== call.text) push(`Report: ${call.summary}`);
+  if (call.from) push(`From: ${call.from}`);
+  if (destination) push(`To: ${destination}`);
+  if (call.stopCondition) push(`Stop condition: ${call.stopCondition}`);
+  return out;
+}
+
 export function DispatchCard({ item, call }: { item: AcpmuxActivity; call: DispatchCall }) {
   const t = useT();
   const detailsId = useId();
@@ -30,17 +45,7 @@ export function DispatchCard({ item, call }: { item: AcpmuxActivity; call: Dispa
   const line = lineLabel(t, call, title, destination);
   const briefId = call.reportBriefId ?? call.briefId;
   const anchor = briefId ? briefAnchor(briefId) : undefined;
-  // l10n-allow: clipboard format is machine-readable context, not rendered pane copy.
-  const copyText = [
-    call.title && `Title: ${call.title}`,
-    call.text && `Brief: ${call.text}`,
-    call.summary && call.summary !== call.text && `Report: ${call.summary}`,
-    call.from && `From: ${call.from}`,
-    destination && `To: ${destination}`,
-    call.stopCondition && `Stop condition: ${call.stopCondition}`,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const copyText = open ? dispatchCopyText(call, destination) : "";
   return (
     <div
       className={`cv-dispatch cv-dispatch--${call.kind}`}

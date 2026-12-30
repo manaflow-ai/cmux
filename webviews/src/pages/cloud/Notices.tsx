@@ -46,14 +46,17 @@ export function SpendCapBanner({
   );
 }
 
+const NO_ACTIONS: NoticeAction[] = [];
+
 export function MigrationBanner({ store, state, strings }: { store: CloudStore; state: CloudState; strings: Strings }) {
   const { t } = strings;
   const count = migrationBanner(state);
   if (count === undefined) return null;
+  const title = format(t(L.migrationTitle), { count });
   return (
-    <section className="cloud-migration" aria-label={format(t(L.migrationTitle), { count })}>
+    <section className="cloud-migration" aria-label={title}>
       <span className="cloud-migration-text">
-        <strong className="cloud-migration-title">{format(t(L.migrationTitle), { count })}</strong>
+        <strong className="cloud-migration-title">{title}</strong>
         <span>{t(L.migrationBody)}</span>
       </span>
       <span className="cloud-item-actions">
@@ -85,10 +88,11 @@ export function refusalText(refusal: PlanRefusal, t: (key: string) => string, la
       return t(L.sizeLocked);
     case "quota_exceeded":
       return format(t(L.quotaExceeded), { used: refusal.used ?? "?", limit: refusal.limit ?? "?" });
-    case "spend_cap":
-      return [spentLine(refusal.spentUsd, refusal.capUsd, t, language), askLine(refusal.periodEnd, t, language)]
-        .filter(Boolean)
-        .join(" ");
+    case "spend_cap": {
+      const spent = spentLine(refusal.spentUsd, refusal.capUsd, t, language);
+      const ask = askLine(refusal.periodEnd, t, language);
+      return spent && ask ? `${spent} ${ask}` : spent || ask;
+    }
     case "member_budget":
       return refusal.spentUsd !== undefined && refusal.capUsd !== undefined
         ? format(t(L.budgetSpent), { spent: usd(refusal.spentUsd, language), limit: usd(refusal.capUsd, language) })
@@ -158,7 +162,7 @@ export function PlanNotice({
       actions={
         refusal.plan && releaseFlagOn("pricingRelease")
           ? [seePlans(refusal.plan, t(L.seePlans), onCheckout, paymentOff)]
-          : []
+          : NO_ACTIONS
       }
       onDismiss={onDismiss}
       dismissLabel={t(L.dismissError)}

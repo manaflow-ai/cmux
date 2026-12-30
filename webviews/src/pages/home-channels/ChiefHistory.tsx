@@ -9,6 +9,9 @@ import { revisionChanges, type ChiefEditorService } from "./chiefEditing";
 import type { HomeChief, HomeChiefRevision } from "./types";
 import { intl } from "../../ui/intl";
 
+const STAMP_OPTS: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
+const EMPTY_REVISIONS: readonly HomeChiefRevision[] = [];
+
 export function ChiefHistory({
   service,
   strings,
@@ -44,11 +47,8 @@ export function ChiefHistory({
       live = false;
     };
   }, [service, chief.id]);
-  const stamp = useMemo(
-    () => intl.DateTimeFormat(strings.language, { dateStyle: "medium", timeStyle: "short" }),
-    [strings.language],
-  );
-  const list = revisions ?? [];
+  const stamp = useMemo(() => intl.DateTimeFormat(strings.language, STAMP_OPTS), [strings.language]);
+  const list = revisions ?? EMPTY_REVISIONS;
   const when = (at: string) => {
     const date = new Date(at);
     return Number.isNaN(date.getTime()) ? at : stamp.format(date);
@@ -74,11 +74,18 @@ export function ChiefHistory({
         <ol className="ce-history-list">
           {list.map((revision, index) => {
             const previous = list[index + 1]?.record;
-            const changes = revisionChanges(revision.record, previous);
             const who = revision.actor ? (chiefName(revision.actor) ?? revision.actor) : t("chief.history.you");
-            const what = previous
-              ? changes.map((field) => t(`chief.change.${field}`)).join(", ")
-              : t("chief.history.created");
+            let what: string;
+            if (!previous) {
+              what = t("chief.history.created");
+            } else {
+              const changes = revisionChanges(revision.record, previous);
+              what = "";
+              for (let i = 0; i < changes.length; i += 1) {
+                const label = t(`chief.change.${changes[i]!}`);
+                what = i === 0 ? label : `${what}, ${label}`;
+              }
+            }
             return (
               <li key={revision.rev} className="ce-history-row" data-rev={revision.rev}>
                 <span className="ce-history-text">

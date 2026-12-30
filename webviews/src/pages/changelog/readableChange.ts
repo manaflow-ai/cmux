@@ -224,23 +224,26 @@ function isInternalAreaOrScope(area: string, scopeStr: string | undefined): bool
   return false;
 }
 
-/** A machine-made line (a commit subject, or a summary line made from one) as summary_entry reads it. */
-export function readableChange(subject: string): ReadableChange {
-  let text = withoutWorkCodes(subject);
-  const internal = (title: string): ReadableChange => ({
+function makeInternalChange(title: string): ReadableChange {
+  return {
     title: capitalized(strip(title)),
     internal: true,
     group: "changed",
-  });
-  if (!text || MERGE_REVERT_BEAD_RE.test(text)) return internal(text);
+  };
+}
+
+/** A machine-made line (a commit subject, or a summary line made from one) as summary_entry reads it. */
+export function readableChange(subject: string): ReadableChange {
+  let text = withoutWorkCodes(subject);
+  if (!text || MERGE_REVERT_BEAD_RE.test(text)) return makeInternalChange(text);
   let group: ChangeGroup = "changed";
   for (;;) {
     const match = CONVENTIONAL.exec(text)?.groups;
     if (!match) break;
     const kind = match.type!.toLowerCase();
-    if (INTERNAL_TYPES.has(kind) || hasInternalScope(match.scope)) return internal(match.rest!);
+    if (INTERNAL_TYPES.has(kind) || hasInternalScope(match.scope)) return makeInternalChange(match.rest!);
     if (kind !== "feat" && kind !== "fix" && kind !== "perf") {
-      if (kind !== "cmux-next" && kind !== "cmuxnext") return internal(match.rest!);
+      if (kind !== "cmux-next" && kind !== "cmuxnext") return makeInternalChange(match.rest!);
       text = match.rest!;
       continue;
     }
@@ -250,7 +253,7 @@ export function readableChange(subject: string): ReadableChange {
   }
   for (let label = LABEL.exec(text)?.groups; label; label = LABEL.exec(text)?.groups) {
     // "acpmux test: …", "sidebar ci: …": a label that names test or CI work is internal too.
-    if (isInternalAreaOrScope(label.area!, label.scope)) return internal(label.rest!);
+    if (isInternalAreaOrScope(label.area!, label.scope)) return makeInternalChange(label.rest!);
     text = label.rest!;
   }
   text = strip(text.replace(AREA_PREFIX, "").replace(CMUX_AREA, ""));
@@ -263,7 +266,7 @@ export function readableChange(subject: string): ReadableChange {
     PR_NUMBER.test(text) ||
     SQUASH_REPAIR.test(text)
   )
-    return internal(text);
+    return makeInternalChange(text);
   if (group === "changed" && NEW_VERB_RE.test(text)) group = "new";
   else if (group === "changed" && FIX_VERB_RE.test(text)) group = "fixed";
   return { title: capitalized(text), internal: false, group };
@@ -321,25 +324,29 @@ export function openParens(text: string): number {
   return depth;
 }
 
+const TITLE_TAIL_LEAD_RE = /^[\s,;:—-]+/u;
+const TITLE_TAIL_PAREN_RE = /^\((.*)\)$/u;
+const PLURAL_S_RE = /s$/i;
+const PLURAL_Y_RE = /[^aeiou]y$/i;
+const LEADING_VERB_RE = /^([A-Za-z]+)\b/;
+
 /** What follows `title` in `full`, as a summary: "so a column scrolled in is never blank". */
 export function titleTail(full: string, title: string): string {
-  return full
-    .slice(title.length)
-    .replace(/^[\s,;:—-]+/u, "")
-    .replace(/^\((.*)\)$/u, "$1")
-    .trim();
+  return full.slice(title.length).replace(TITLE_TAIL_LEAD_RE, "").replace(TITLE_TAIL_PAREN_RE, "$1").trim();
 }
 
 /** The area a commit subject names, lowercased: "sidebar" from "cmux-next sidebar: …" or
     "fix(sidebar): …", undefined when it names none (the product's own label is not an area).
     The Updated card groups an update's changes by it (updateSummary.ts). */
 export function changeArea(subject: string): string | undefined {
-  let text = subject.split(/\s+/).filter(Boolean).join(" ");
+  let text = subject.trim().replace(MULTI_WS_RE, " ");
   let area: string | undefined;
   for (let match = CONVENTIONAL.exec(text)?.groups; match; match = CONVENTIONAL.exec(text)?.groups) {
     const kind = match.type!.toLowerCase();
     if (kind !== "cmux-next" && kind !== "cmuxnext") {
-      const scope = (match.scope ?? "").split(",")[0]?.trim().toLowerCase();
+      const rawScope = match.scope ?? "";
+      const comma = rawScope.indexOf(",");
+      const scope = (comma < 0 ? rawScope : rawScope.slice(0, comma)).trim().toLowerCase();
       area = scope && !PRODUCT_WORDS.has(scope) ? scope : undefined;
       text = match.rest!;
       break;
@@ -347,11 +354,19 @@ export function changeArea(subject: string): string | undefined {
     text = match.rest!;
   }
   for (let label = LABEL.exec(text)?.groups; label; label = LABEL.exec(text)?.groups) {
-    const words = label
-      .area!.toLowerCase()
-      .split(" ")
-      .filter((w) => !PRODUCT_WORDS.has(w));
-    if (words.length) area = words.join(" ");
+    const lowered = label.area!.toLowerCase();
+    let kept = "";
+    let start = 0;
+    for (;;) {
+      const sp = lowered.indexOf(" ", start);
+      const word = sp < 0 ? (start === 0 ? lowered : lowered.slice(start)) : lowered.slice(start, sp);
+      if (!PRODUCT_WORDS.has(word)) {
+        kept = kept ? `${kept} ${word}` : word;
+      }
+      if (sp < 0) break;
+      start = sp + 1;
+    }
+    if (kept) area = kept;
     text = label.rest!;
   }
   return area;
@@ -422,7 +437,7 @@ export interface PlainChange {
 /** `noun` as a plural a sentence can start with: "plan" → "Plans", "gallery" → "Galleries". */
 function pluralNoun(noun: string): string {
   const word = noun.trim();
-  const plural = /s$/i.test(word) ? word : /[^aeiou]y$/i.test(word) ? `${word.slice(0, -1)}ies` : `${word}s`;
+  const plural = PLURAL_S_RE.test(word) ? word : PLURAL_Y_RE.test(word) ? `${word.slice(0, -1)}ies` : `${word}s`;
   return capitalized(plural);
 }
 
@@ -464,7 +479,7 @@ export function plainChange(
   language: string,
   past = true,
 ): PlainChange | undefined {
-  if (!EN_LANG_RE.test(language)) return { title, ...(detail ? { detail } : {}) };
+  if (!EN_LANG_RE.test(language)) return detail ? { title, detail } : { title };
   const raw = strip(plainLine(title.includes("(") ? title.replace(PR_PAREN, "") : title));
   if (!raw) return undefined;
   const plain = rewritten(raw);
@@ -478,10 +493,8 @@ export function plainChange(
   const line = detail
     ? plainLine(detail.includes("(") ? detail.replace(PR_PAREN, "").replace(REFS, "") : detail).trim()
     : "";
-  return {
-    title: past ? pastTense(capitalized(text)) : capitalized(text),
-    ...(line && !isJargon(line) ? { detail: capitalized(line) } : {}),
-  };
+  const finalTitle = past ? pastTense(capitalized(text)) : capitalized(text);
+  return line && !isJargon(line) ? { title: finalTitle, detail: capitalized(line) } : { title: finalTitle };
 }
 
 /** An imperative title's leading verb in the past tense, as release notes say what changed ("Fix the
@@ -509,7 +522,8 @@ const PAST: Record<string, string> = {
 
 /** `text` with its leading imperative verb in the past tense (PAST), else as it is. */
 export function pastTense(text: string): string {
-  const match = /^([A-Za-z]+)\b/.exec(text);
-  const past = match ? PAST[match[1]!.toLowerCase()] : undefined;
+  const match = LEADING_VERB_RE.exec(text);
+  const key = match ? match[1]!.toLowerCase() : "";
+  const past = key && Object.hasOwn(PAST, key) ? PAST[key] : undefined;
   return past ? past + text.slice(match![1]!.length) : text;
 }

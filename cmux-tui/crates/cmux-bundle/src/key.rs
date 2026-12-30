@@ -1,11 +1,43 @@
 use crate::{Error, Result};
+use std::hash::{BuildHasherDefault, Hasher};
 
 /// A chunk's id: BLAKE3 keyed by the pair's id key, over the chunk's plaintext.
 pub type ChunkId = [u8; 32];
 
+/// Fast pass-through hasher for [`ChunkId`] keys in internal maps and sets.
+///
+/// Every `ChunkId` is already a 32-byte keyed BLAKE3 digest under the pair's secret `id` key, so
+/// its leading 8 bytes are uniformly distributed and unpredictable to untrusted parties without
+/// running SipHash-1-3 on every table probe.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct ChunkIdHasher(u64);
+
+impl Hasher for ChunkIdHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        if let Some((head, _)) = bytes.split_first_chunk::<8>() {
+            self.0 = u64::from_ne_bytes(*head);
+        } else {
+            let mut acc = self.0;
+            for &b in bytes {
+                acc = acc.rotate_left(8) ^ u64::from(b);
+            }
+            self.0 = acc;
+        }
+    }
+}
+
+pub(crate) type ChunkIdBuildHasher = BuildHasherDefault<ChunkIdHasher>;
+
 const ID_CONTEXT: &str = "cmux-bundle v1 2026-11-24 chunk id key";
 #[cfg(any(test, feature = "seal"))]
 const SEAL_CONTEXT: &str = "cmux-bundle v1 2026-11-24 chunk seal key";
+const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 
 /// A pair's two bundle keys, derived from a secret only the pair's two ends hold (for the phone
 /// link, the WireGuard pair's shared secret or the pairing secret). Neither key ever reaches a relay.
@@ -48,18 +80,17 @@ impl std::fmt::Debug for PairKey {
 }
 
 #[inline]
-const fn nibble_hex(n: u8) -> u8 {
-    if n < 10 { b'0' + n } else { b'a' + (n - 10) }
+fn nibble_hex(n: u8) -> u8 {
+    HEX_DIGITS.get(usize::from(n & 0x0f)).copied().unwrap_or(b'0')
 }
 
 /// An id as 64 lowercase ASCII hex bytes on the stack (zero heap allocations).
 pub(crate) fn hex_bytes(id: &ChunkId) -> [u8; 64] {
     let mut out = [0u8; 64];
-    for (&b, pair) in id.iter().zip(out.chunks_exact_mut(2)) {
-        if let [hi, lo] = pair {
-            *hi = nibble_hex(b >> 4);
-            *lo = nibble_hex(b & 0x0f);
-        }
+    let (pairs, _) = out.as_chunks_mut::<2>();
+    for (&b, [hi, lo]) in id.iter().zip(pairs) {
+        *hi = nibble_hex(b >> 4);
+        *lo = nibble_hex(b & 0x0f);
     }
     out
 }
@@ -77,16 +108,14 @@ pub fn unhex(s: &str) -> Result<ChunkId> {
         return Err(Error::Malformed("chunk id"));
     }
     let digit = |c: u8| match c {
-        b'0'..=b'9' => Ok(c - b'0'),
-        b'a'..=b'f' => Ok(c - b'a' + 10),
+        b'0'..=b'9' => Ok(c.wrapping_sub(b'0')),
+        b'a'..=b'f' => Ok(c.wrapping_sub(b'a').wrapping_add(10)),
         _ => Err(Error::Malformed("chunk id")),
     };
     let mut id = [0u8; 32];
-    for (slot, pair) in id.iter_mut().zip(b.chunks_exact(2)) {
-        let &[hi, lo] = pair else {
-            return Err(Error::Malformed("chunk id"));
-        };
-        *slot = digit(hi)? << 4 | digit(lo)?;
+    let (pairs, _) = b.as_chunks::<2>();
+    for (slot, &[hi, lo]) in id.iter_mut().zip(pairs) {
+        *slot = (digit(hi)? << 4) | digit(lo)?;
     }
     Ok(id)
 }

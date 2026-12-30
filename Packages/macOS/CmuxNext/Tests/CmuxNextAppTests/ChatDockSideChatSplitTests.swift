@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextApp
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextLayout
 import Foundation
 import Testing

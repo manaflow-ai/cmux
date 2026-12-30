@@ -105,13 +105,24 @@ export function AuthorChip({
 
 export type PresenceLook = "stack" | "names";
 
+const WS_RE = /\s/;
+
+function firstWord(name: string): string {
+  for (let i = 0; i < name.length; i += 1) {
+    const c = name.charCodeAt(i);
+    if (c === 32 || (c >= 9 && c <= 13) || (c >= 128 && WS_RE.test(name[i]!))) return name.slice(0, i);
+  }
+  return name;
+}
+
 /// Who else has the chat open, in the header: overlapping faces with "+N" (the pick), or faces
 /// with first names. Nothing when the reader is alone.
 export function PresenceStack({ viewing, look = "stack" }: { viewing: Participant[]; look?: PresenceLook }) {
   const t = useT();
   if (viewing.length === 0) return null;
-  const shown = viewing.slice(0, PRESENCE_STACK);
-  const names = viewing.map((person) => person.name).join(", ");
+  const shown = viewing.length > PRESENCE_STACK ? viewing.slice(0, PRESENCE_STACK) : viewing;
+  let names = viewing[0]!.name;
+  for (let i = 1; i < viewing.length; i += 1) names += `, ${viewing[i]!.name}`;
   return (
     // A row accessory (header/tabRow.ts): in the pane's tab row the faces take only the room the header's buttons
     // leave, hiding whole when there is none, so someone opening the chat never moves or folds a button.
@@ -121,7 +132,7 @@ export function PresenceStack({ viewing, look = "stack" }: { viewing: Participan
         // tooltip-allow: a face, with a name beside it only in the names look.
         <span key={person.id} className="cv-presence__person" aria-hidden="true" title={person.name}>
           <Face person={person} size={20} />
-          {look === "names" && <span className="cv-presence__name">{person.name.split(/\s+/)[0]}</span>}
+          {look === "names" && <span className="cv-presence__name">{firstWord(person.name)}</span>}
         </span>
       ))}
       {viewing.length > shown.length && (

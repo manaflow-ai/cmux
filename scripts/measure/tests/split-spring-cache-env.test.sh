@@ -35,7 +35,7 @@ grep -q '^split_spring_configure_build_caches()' "$work/helpers.sh" || { echo "F
     echo "FAIL: unexpected screen target dir" >&2; exit 1; }
   [[ "$CMUX_TUI_CLIENT_TARGET_DIR" == "$work/shared-cache/cmux-tui-client-target" ]] || {
     echo "FAIL: unexpected tui target dir: $CMUX_TUI_CLIENT_TARGET_DIR" >&2; exit 1; }
-  [[ "$CMUX_RELOAD_COMPILATION_CACHE" == "1" ]] || { echo "FAIL: missing CAS enable" >&2; exit 1; }
+  [[ -z "${CMUX_RELOAD_COMPILATION_CACHE:-}" ]] || { echo "FAIL: should leave CAS in reload.sh auto mode" >&2; exit 1; }
   [[ "$CARGO_PROFILE_RELEASE_LTO" == "thin" ]] || { echo "FAIL: missing thin LTO" >&2; exit 1; }
   [[ "$CARGO_PROFILE_RELEASE_CODEGEN_UNITS" == "16" ]] || { echo "FAIL: missing 16 CGUs" >&2; exit 1; }
   [[ "$CMUX_RELOAD_XCODEBUILD_SETTINGS" == *"DEBUG_INFORMATION_FORMAT=dwarf"* ]] || {

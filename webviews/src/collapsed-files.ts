@@ -26,9 +26,14 @@ export function sanitizeCollapsedFiles(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw)) {
     return undefined;
   }
-  const keys = raw.filter(
-    (entry): entry is string => typeof entry === "string" && entry.includes(keySeparator) && entry.length <= 4096,
-  );
-  const unique = Array.from(new Set(keys));
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const entry = raw[i];
+    if (typeof entry === "string" && entry.length <= 4096 && entry.includes(keySeparator) && !seen.has(entry)) {
+      seen.add(entry);
+      unique.push(entry);
+    }
+  }
   return unique.length > MAX_COLLAPSED_FILES ? unique.slice(unique.length - MAX_COLLAPSED_FILES) : unique;
 }

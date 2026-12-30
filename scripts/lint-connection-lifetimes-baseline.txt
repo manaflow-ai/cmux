@@ -486,4 +486,4 @@ R6 | Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Launch/AppCopyGuide.swift |
 R6 | Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Launch/SingleInstanceHandoff.swift | 53a563dcccef | let process = Process()
 R6 | Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/ReleasePushListener.swift | 8ea6bdedc0df | socket = session.webSocketTask(with: url)
 R6 | Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/UpdateDropBack.swift | 337b25472ee9 | let helper = Process()
-R6 | Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/WebUpdates/WebUpdateStore.swift | 53a563dcccef | let process = Process()
+R6 | Packages/macOS/CmuxNext/Sources/CmuxNextWebUpdates/Core/WebUpdateStore.swift | 53a563dcccef | let process = Process()

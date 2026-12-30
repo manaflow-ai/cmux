@@ -3,11 +3,11 @@
 #
 # Fleet steps run under a fresh per-step HOME, so reload.sh misses the host account's pre-warmed
 # host-helper cache (optchat-chief, cmux-mobile-host, screen-sharing-helper) and runs cold Cargo + dsymutil
-# + non-CAS xcodebuild compiles (~15-30 min wasted per build). Sourcing this file and calling
-# measure_configure_build_caches before reload.sh reuses persistent host-helper caches, shares the host
-# cmux-tui Cargo target dir, bounds per-helper Cargo target dirs under CI_SHARED_CACHE_DIR, enables Xcode
-# Compilation Cache (including for --config bench builds), and skips dsymutil on ephemeral bench builds
-# while respecting caller overrides.
+# builds (~6-20 min wasted per build). Sourcing this file and calling measure_configure_build_caches
+# before reload.sh reuses persistent host-helper caches, shares the host cmux-tui Cargo target dir,
+# bounds per-helper Cargo target dirs under CI_SHARED_CACHE_DIR, and skips dsymutil on ephemeral bench
+# builds while respecting caller overrides (leaving CMUX_RELOAD_COMPILATION_CACHE unset so reload.sh's
+# auto mode uses CAS on Release builds and keeps Swift batch mode on --config bench builds).
 #
 # Usage:
 #   source scripts/measure/build-cache-env.sh
@@ -62,11 +62,6 @@ measure_configure_build_caches() {
     fi
   fi
 
-  # Enable Xcode Compilation Cache (CAS + fleet-cas) even for --config bench reloads (reload.sh auto disables
-  # CAS when BENCH_HOOKS=1, forcing ~12m cold Swift compiles even though CAS keys hash OTHER_SWIFT_FLAGS).
-  if [[ -z "${CMUX_RELOAD_COMPILATION_CACHE:-}" ]]; then
-    export CMUX_RELOAD_COMPILATION_CACHE=1
-  fi
 
   # Measure builds are ephemeral bench apps and never ship dSYMs; skipping dsymutil saves ~1-2 min/build.
   if [[ " ${CMUX_RELOAD_XCODEBUILD_SETTINGS:-} " != *" DEBUG_INFORMATION_FORMAT="* ]]; then
