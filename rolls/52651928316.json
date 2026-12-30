@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52651928316",
+  "recorded_at": "2026-12-30T01:54:49Z",
+  "reason": "cmux-tui f5e8de3b5dcf changes the image's cmux-tui (pinned d47a883d8c5c)",
+  "dry_run": false,
+  "cmux_tui": "f5e8de3b5dcf788e0ad5305c40e44c81164f9407",
+  "fixes": [
+    {
+      "sha": "f5e8de3b5dcf788e0ad5305c40e44c81164f9407",
+      "mergedAt": "2026-12-29T21:24:56Z",
+      "subject": "perf(acpmux): single-parse replica frames, zero-DOM filter, LUT hex, and panic-ratchet zero across cloud-conversations & git (PR #2j) (#91456)"
+    },
+    {
+      "sha": "3c5fe40ddb45bc719cc76c9ff9f2a183a98eef82",
+      "mergedAt": "2026-12-29T21:22:01Z",
+      "subject": "perf(cmux-remote): zero-DOM mux input/open/reply parsing, fast replay drop, and zero-alloc provider checks (Wave 160) (#91452)"
+    },
+    {
+      "sha": "8e59ccf4c78010b95e0847ba5ff1640f75f11e39",
+      "mergedAt": "2026-12-29T13:15:19-08:00",
+      "subject": "perf(acpmux-tui): 11x ASCII chat_find, 3.45x links::find, streaming markdown wrap, zero-alloc picker/render/keymap paths (#91396)"
+    },
+    {
+      "sha": "b4b1874a213d1dd3bba7bf05a87cd24a65458744",
+      "mergedAt": "2026-12-29T13:02:35-08:00",
+      "subject": "perf(tui-hooks): zero-clone YAML/TOML hook rendering, panic-free reaper/process wait, and panic-ratchet burn-down to 0 (#91429)"
+    },
+    {
+      "sha": "d45310a3fbc8540e943ef14725c141a74be8905a",
+      "mergedAt": "2026-12-29T20:49:52Z",
+      "subject": "perf(chat-index): zero-alloc URI/timestamp/MD5 fast paths, in-place transcript cap, and panic-ratchet burn-down to 0 (#91424)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-30T01:54:49Z",
+    "snapshot_id": "sh-d9be507a8cd542c190b09d5830b63582",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52651928316): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "60fea09e9d18b8c9863328be5d587efbc2ac53db",
+    "image": "cloud-native-auto-f5e8de3b-52651928316-1",
+    "revision": "ci-52651928316-1",
+    "at": "2026-12-30T01:54:49Z"
+  },
+  "rolled_back": false
+}
