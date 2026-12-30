@@ -968,7 +968,11 @@ export function devboxParkDaemonCommand(): string {
     "for i in $(seq 1 30); do pgrep -f 'cmux-tui server [s]tart' >/dev/null || break; sleep 1; done",
     "! pgrep -f 'cmux-tui server [s]tart' >/dev/null",
     "systemctl is-active cmux-tui-daemon >/dev/null",
+    // The state-mount helper keeps remote state on the reserved filesystem;
+    // the wipe below takes that copy, and a clone must never inherit it.
+    '{ ! mountpoint -q "$CMUX_TUI_HOME/.local/state/cmux/remote" || umount "$CMUX_TUI_HOME/.local/state/cmux/remote"; }',
     devboxWipeDaemonStateKeepingTemplateCommand('"$CMUX_TUI_HOME/.local/state/cmux-tui"'),
+    'test ! -e "$CMUX_TUI_HOME/.local/state/cmux-tui/.cmux-remote"',
     'rm -rf "$CMUX_TUI_HOME/.local/state/cmux/remote" /etc/cmux/daemon-instance-id /etc/cmux/daemon-boot-id /etc/cmux/first-terminal.json',
     `rm -f ${TEMPLATE_RUN_DIR}/bound ${TEMPLATE_RUN_DIR}/clone-started ${TEMPLATE_RUN_DIR}/first-prompt-named`,
     `test "$(ls "$cmux_keep" | grep -c '\\.json$')" = 1`,
@@ -1581,6 +1585,37 @@ export function upgradeDevboxSourceRecords(
 /** The epoch an entry was baked at: the field, or the `cmux devbox epoch <x>` prefix every bake writes into `notes`. */
 export function manifestEntryEpoch(entry: Pick<DevboxManifestEntry, "epoch" | "notes">): string | undefined {
   return entry.epoch ?? /cmux devbox epoch (\S+)/.exec(entry.notes ?? "")?.[1];
+}
+
+/**
+ * Source digests that landed without their bake: the defaults still run the
+ * sources before them. Each entry excuses exactly one drift, the defaults
+ * baked from `baked` against this checkout's `current`, so any further source
+ * change or another ladder still fails; tests/vm-image-manifest.test.ts fails
+ * once an entry is not needed. Promotion stays strict (promote-devbox-image.ts
+ * calls devboxSourceDriftProblems directly).
+ */
+export const DEVBOX_AWAITING_REBAKE = [
+  {
+    layers: "desktop",
+    schema: 2,
+    baked: "61f195418641",
+    current: "6db9de5acffb2c1b7cd22ef90b3d9529485a37c87e1747805bfb8de7d39dd8e7",
+  },
+] as const;
+
+export type DevboxAwaitingRebake = (typeof DEVBOX_AWAITING_REBAKE)[number];
+
+/** Whether a devboxSourceDriftProblems message is the drift pending excuses. */
+export function isAwaitingRebake(problem: string, pending: DevboxAwaitingRebake): boolean {
+  return problem.includes(
+    `baked from devbox sources ${pending.baked}… (schema ${pending.schema}), this checkout's ${pending.layers} sources are ${pending.current.slice(0, 12)}…;`,
+  );
+}
+
+/** Whether DEVBOX_AWAITING_REBAKE excuses a devboxSourceDriftProblems message. */
+export function devboxDriftAwaitingRebake(problem: string): boolean {
+  return DEVBOX_AWAITING_REBAKE.some((pending) => isAwaitingRebake(problem, pending));
 }
 
 /**
