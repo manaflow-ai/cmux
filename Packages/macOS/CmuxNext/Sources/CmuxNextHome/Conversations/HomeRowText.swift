@@ -25,14 +25,23 @@ public final class HomeListTimeFormatterCache {
 
     static let maxEntries = 32
     private static let makeFormatter: @Sendable () -> DateFormatter = { DateFormatter() }
+    private let maxCapacity: Int
     private(set) var cache: [Key: DateFormatter] = [:]
+    private var order: [Key] = []
+    private(set) var createCount = 0
 
     static func fallback() -> HomeListTimeFormatterCache {
         let dict = Thread.current.threadDictionary, key = "cmux.HomeListTimeFormatterCache.fallback"
         return (dict[key] as? HomeListTimeFormatterCache) ?? { let c = HomeListTimeFormatterCache(); dict[key] = c; return c }()
     }
 
-    public init() {}
+    public init() {
+        self.maxCapacity = Self.maxEntries
+    }
+
+    init(maxEntries: Int) {
+        self.maxCapacity = max(1, maxEntries)
+    }
 
     public func formatter(calendar: Calendar, locale: Locale, style: Style) -> DateFormatter {
         let timeZone = calendar.timeZone
@@ -45,7 +54,11 @@ public final class HomeListTimeFormatterCache {
             style: style
         )
         if let cached = cache[key] { return cached }
-        if cache.count >= Self.maxEntries { cache.removeAll(keepingCapacity: true) }
+        createCount += 1
+        if order.count >= maxCapacity {
+            let evicted = order.removeFirst()
+            cache.removeValue(forKey: evicted)
+        }
         let formatter = Self.makeFormatter()
         formatter.calendar = calendar
         formatter.timeZone = timeZone
@@ -60,6 +73,7 @@ public final class HomeListTimeFormatterCache {
             formatter.dateStyle = .short
             formatter.timeStyle = .none
         }
+        order.append(key)
         cache[key] = formatter
         return formatter
     }
