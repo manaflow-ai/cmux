@@ -577,7 +577,7 @@ final class GroupHeaderRowView: SidebarRowView {
         // uses the header's custom actions) and shows no tooltip. Lawrence
         // 2026-10-20: no empty slots; the trailing items close up, so the
         // spinner sits by the chevron at rest and moves aside for the buttons.
-        let showsActions = (isHovered || isKeyboardFocused || isEditing) && !renaming
+        let showsActions = ((isHovered && (superview as? SidebarListView)?.scrollTick.hoverControlsSuppressed != true) || isKeyboardFocused || isEditing) && !renaming
         // A loading spinner takes the column back when the hover ends: the controls clear at once, so it never draws
         // beside them as they fade (Leo 2026-10-28: "just don't show the spinner" while hovering).
         let loading = activity.showsGlyph && !activityEnding && !renaming
@@ -704,20 +704,16 @@ final class GroupHeaderRowView: SidebarRowView {
         let fadeStart = leadingMarks.filter { !$0.isHidden && $0.frame.width > 0 && $0.frame.maxX <= name.frame.minX }
             .map(\.frame.maxX).max()
         nameMarquee.sync(to: name, fadeStart: fadeStart ?? lead)
-        // The members' line starts under this bar: one layer per group
-        // under the rows (SidebarListView+GroupLines, cx-qno.17).
-        needsDisplay = true
     }
 
     override func hoverChanged() {
         super.hoverChanged()
-        // The fill still shows at once on entry; the + and more fade both ways (u2397).
         fadesNextHover = true
-        // A clipped name scrolls, as a workspace title does; not for rows passing under a still pointer in a scroll.
         let list = superview as? SidebarListView
         let scrolling = list?.hoverFollowsScroll == true || list?.suppressHoverEffects == true
         nameMarquee.hoverChanged(isHovered && !renaming && !scrolling)
-        needsLayout = true
+        let hasShownAction = (!moreButton.isHidden && moreButton.alphaValue > 0) || (!addButton.isHidden && addButton.alphaValue > 0) || (!pinButton.isHidden && pinButton.alphaValue > 0)
+        if !scrolling || hasShownAction || isKeyboardFocused || isEditing { needsLayout = true }
     }
 }
 

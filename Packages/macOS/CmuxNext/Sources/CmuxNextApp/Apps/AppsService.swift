@@ -193,6 +193,8 @@ extension AppsService: InternalPageProvider {
         return page
     }
 
+    func canHibernateView(for key: String) -> Bool { true }
+
     func tabClosed(_ key: String) {
         webStorePages.removeValue(forKey: key)?.close()
         nativeStorePages.removeValue(forKey: key)

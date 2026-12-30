@@ -774,6 +774,24 @@ function useRelayProps(props: Props): Props {
 /// a typed key waits on.
 const CALL_TIME_PROPS = ["holdsSend", "readLocalQueueDraft"] as const;
 
+function idSet(items: readonly { id: string }[]): Set<string> {
+  const out = new Set<string>();
+  for (let i = 0; i < items.length; i += 1) out.add(items[i]!.id);
+  return out;
+}
+
+function countOriginalUploads(
+  attachments: readonly ComposerAttachment[],
+  originalUploads: ReadonlySet<string>,
+): number {
+  if (originalUploads.size === 0 || attachments.length === 0) return 0;
+  let count = 0;
+  for (let i = 0; i < attachments.length; i += 1) {
+    if (originalUploads.has(attachments[i]!.id)) count += 1;
+  }
+  return count;
+}
+
 export function Composer(props: Props) {
   const stable = useStableHandlers(useRelayProps(props), CALL_TIME_PROPS);
   usePropChurn("composer", stable, acpmuxPerf.enabled, (key) => acpmuxPerf.render(key));
@@ -1290,7 +1308,7 @@ function ComposerFrame({
   const holdForAttachments = useSendWhenAttached<SendGesture>(loading, sessionId, unsettled, bindHeldSend);
   /// A prompt too large for one acpmux message waits for its images' originals to upload, then sends them as links (promptBudget.ts); removing one lets it go without.
   const holdForOriginals = useSendWhenOriginals<SendGesture>(
-    attachments.filter((attachment) => originalUploads.has(attachment.id)).length,
+    countOriginalUploads(attachments, originalUploads),
     sessionId,
     bindHeldSend,
   );
@@ -2288,13 +2306,13 @@ function ComposerFrame({
         }
         if (accepted instanceof Promise) {
           // The draft as the command took it, minus the places of reads it cancels: their nodes leave the text later (inlineAttachments.tsx), which is no user edit.
-          const dropped = new Set(pending.map((item) => item.id));
+          const dropped = idSet(pending);
           const asTaken = (value: string) => withoutInlineTokens(value, (id) => dropped.has(id));
           const written = asTaken(field.current?.value() ?? "");
           holdForAttachments.cancel();
           // Accepted commands consume staged files before their async work starts, so a pending read cannot leak into the next prompt.
           for (const item of pending) cancel(item.id);
-          const went = new Set(attachments.map((attachment) => attachment.id));
+          const went = idSet(attachments);
           const consume = () => {
             box.current?.sent(went);
             setAttachments((current) => current.filter((attachment) => !went.has(attachment.id)));
@@ -2326,7 +2344,7 @@ function ComposerFrame({
         holdForAttachments.cancel();
         for (const item of pending) cancel(item.id);
         // By id: a chip patched after it went (its original's path arriving) is still the one sent.
-        const went = new Set(attachments.map((attachment) => attachment.id));
+        const went = idSet(attachments);
         box.current?.sent(went);
         setAttachments((current) => current.filter((attachment) => !went.has(attachment.id)));
         setAttachError(undefined);
@@ -2359,7 +2377,7 @@ function ComposerFrame({
       // The gesture bound for this send stays its own, held or not.
       if (gesture) kept = gesture;
       if (ahead) {
-        const went = new Set(ahead.map((chip) => chip.id));
+        const went = idSet(ahead);
         placed = placeInline(typedText.trim(), [...attachments, ...ahead], {
           dropped: (id) => !went.has(id) && pending.some((chip) => chip.id === id),
         });
@@ -2444,11 +2462,10 @@ function ComposerFrame({
     const written = field.current?.value() ?? "";
     const clear = (rest = "") => {
       if (tuck) tuckSent(composerBox.current, tuck);
-      const went = new Set(sent.map((attachment) => attachment.id));
+      const went = idSet(sent);
       box.current?.sent(went);
       setAttachments((current) => current.filter((attachment) => !went.has(attachment.id)));
-      if (sentAnnotations.length && sessionId)
-        clearAnnotations(sessionId, new Set(sentAnnotations.map((item) => item.id)));
+      if (sentAnnotations.length && sessionId) clearAnnotations(sessionId, idSet(sentAnnotations));
       setAttachError(undefined);
       plusDraft.current = undefined;
       if (field.current && rest) field.current.type(rest);

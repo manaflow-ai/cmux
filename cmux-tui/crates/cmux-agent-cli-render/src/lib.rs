@@ -88,8 +88,9 @@ pub struct Cell {
 impl Cell {
     /// Whether the cell draws no glyph: blank, a space or a no-break space. Its foreground then
     /// shows nowhere, so [`Cell::looks_same`] ignores it.
+    #[inline]
     pub fn is_blank(&self) -> bool {
-        matches!(self.text.as_str(), "" | " " | "\u{a0}")
+        matches!(self.text.as_bytes(), [] | [b' '] | [0xc2, 0xa0])
     }
 
     /// Whether two cells draw the same pixels: the same glyph, background and attributes, and
@@ -134,13 +135,14 @@ impl Grid {
     /// The share of cells that look the same in both grids, as (same, total). Grids of
     /// different sizes compare over this grid's cells, a missing cell counting as different.
     pub fn parity(&self, other: &Grid) -> (usize, usize) {
-        let mut same = 0;
-        let mut total = 0;
+        let mut same = 0usize;
+        let mut total = 0usize;
         for (y, row) in self.cells.iter().enumerate() {
+            let other_row = other.cells.get(y);
             for (x, cell) in row.iter().enumerate() {
-                total += 1;
-                if other.cells.get(y).and_then(|r| r.get(x)).is_some_and(|o| cell.looks_same(o)) {
-                    same += 1;
+                total = total.saturating_add(1);
+                if other_row.and_then(|r| r.get(x)).is_some_and(|o| cell.looks_same(o)) {
+                    same = same.saturating_add(1);
                 }
             }
         }
@@ -176,7 +178,10 @@ impl Grid {
                     let (fg, bg) = (resolve(cell.style.fg), resolve(cell.style.bg));
                     // The trailing half of a wide grapheme adds a column, not a glyph.
                     let spacer = after_wide && cell.text.is_empty();
-                    after_wide = !spacer && str_width(&cell.text) == 2;
+                    after_wide = !spacer
+                        && cell.text.len() > 1
+                        && !cell.text.is_ascii()
+                        && str_width(&cell.text) == 2;
                     let text = match (spacer, cell.text.is_empty()) {
                         (true, _) => "",
                         (false, true) => " ",
@@ -227,12 +232,20 @@ pub fn xterm_palette() -> [(u8, u8, u8); 256] {
         *slot = match i {
             0..=15 => ANSI.get(i).copied().unwrap_or_default(),
             16..=231 => {
-                let n = i - 16;
-                let level = |v: usize| if v == 0 { 0 } else { (55 + v * 40) as u8 };
+                let n = i.saturating_sub(16);
+                let level = |v: usize| {
+                    if v == 0 {
+                        0
+                    } else {
+                        u8::try_from(55usize.saturating_add(v.saturating_mul(40))).unwrap_or(255)
+                    }
+                };
                 (level(n / 36), level((n / 6) % 6), level(n % 6))
             }
             _ => {
-                let v = (8 + (i - 232) * 10) as u8;
+                let v =
+                    u8::try_from(8usize.saturating_add(i.saturating_sub(232).saturating_mul(10)))
+                        .unwrap_or(255);
                 (v, v, v)
             }
         };
@@ -330,7 +343,7 @@ impl Line {
     /// Pads with `style` spaces to `width` columns.
     pub fn pad_to(&mut self, width: usize, style: Style) -> &mut Line {
         if self.cells.len() < width {
-            self.cells.reserve(width - self.cells.len());
+            self.cells.reserve(width.saturating_sub(self.cells.len()));
             while self.cells.len() < width {
                 self.cells.push(Cell { text: " ".to_owned(), style });
             }
@@ -354,7 +367,7 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut out = Vec::new();
     for para in text.split('\n') {
         let mut line = String::new();
-        let mut line_w = 0;
+        let mut line_w = 0usize;
         // Words with the spaces that follow them.
         let mut rest = para;
         if rest.is_empty() {
@@ -365,28 +378,32 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
             let word_end = rest.find(' ').unwrap_or(rest.len());
             let space_end = rest
                 .get(word_end..)
-                .map(|tail| word_end + tail.len() - tail.trim_start_matches(' ').len())
+                .map(|tail| {
+                    word_end.saturating_add(
+                        tail.len().saturating_sub(tail.trim_start_matches(' ').len()),
+                    )
+                })
                 .unwrap_or(word_end);
             let word = rest.get(..word_end).unwrap_or_default();
             let spaces = rest.get(word_end..space_end).unwrap_or_default();
             rest = rest.get(space_end..).unwrap_or_default();
             let mut ww = str_width(word);
-            if line_w > 0 && line_w + ww > width {
+            if line_w > 0 && line_w.saturating_add(ww) > width {
                 out.push(std::mem::take(&mut line));
                 line_w = 0;
             }
             // A word longer than a line is cut at the width without cloning per word.
             let mut slice = word;
             while ww > width {
-                let mut head_w = 0;
-                let mut cut = 0;
+                let mut head_w = 0usize;
+                let mut cut = 0usize;
                 for (i, c) in slice.char_indices() {
                     let cw = char_width(c);
-                    if line_w + head_w + cw > width {
+                    if line_w.saturating_add(head_w).saturating_add(cw) > width {
                         cut = i;
                         break;
                     }
-                    head_w += cw;
+                    head_w = head_w.saturating_add(cw);
                 }
                 line.push_str(slice.get(..cut).unwrap_or_default());
                 out.push(std::mem::take(&mut line));
@@ -395,12 +412,12 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
                 ww = ww.saturating_sub(head_w);
             }
             line.push_str(slice);
-            line_w += ww;
+            line_w = line_w.saturating_add(ww);
             // The spaces after a word stay with it while they fit.
             let fit = spaces.len().min(width.saturating_sub(line_w));
             if fit > 0 {
                 line.push_str(spaces.get(..fit).unwrap_or_default());
-                line_w += fit;
+                line_w = line_w.saturating_add(fit);
             }
         }
         out.push(line);
