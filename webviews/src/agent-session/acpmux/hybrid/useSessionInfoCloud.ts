@@ -95,7 +95,10 @@ export function useSessionInfoCloud(
   const keepOn = keep ? keep.lit || keep.waiting === true : undefined;
   const countKey =
     keepCountShown && session && keep ? keepCountKey(cloudPlan.id, keep.used, keepOn === true) : undefined;
-  const [loadedKeepCount, setLoadedKeepCount] = useState<{ key: string; value: KeepCount } | undefined>();
+  const [loadedKeepCount, setLoadedKeepCount] = useState<{ key: string; value: KeepCount } | undefined>(() => {
+    const cached = countKey ? keepCountCache.get(countKey) : undefined;
+    return countKey && cached ? { key: countKey, value: cached } : undefined;
+  });
   const [trackedKeepKey, setTrackedKeepKey] = useState(countKey);
   if (trackedKeepKey !== countKey) {
     setTrackedKeepKey(countKey);
@@ -117,6 +120,7 @@ export function useSessionInfoCloud(
     if (cached) {
       keepCountCache.delete(countKey);
       keepCountCache.set(countKey, cached);
+      setLoadedKeepCount((prev) => (prev?.key === countKey && prev.value === cached ? prev : { key: countKey, value: cached }));
       return;
     }
     let current = true;
