@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "93af6692f7f686eafe3bfcb03c01e8570f8cf4dfa8a84ad93824ed07160b504d";
+inline constexpr std::string_view kProtocolIrSha256 = "256fe33e00ec3015f9ea30864017d2efe07d6634dc1d9e9054b269dece35b729";
 
 struct AgentRecord;
 enum class AgentReportSource;
@@ -2056,7 +2056,7 @@ struct RenderRun {
 };
 
 struct RenderRow {
-    std::uint32_t row{};
+    std::uint16_t row{};
     std::vector<RenderRun> runs{};
     friend bool operator==(const RenderRow&, const RenderRow&) = default;
 };

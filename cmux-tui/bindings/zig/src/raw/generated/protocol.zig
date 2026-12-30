@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "93af6692f7f686eafe3bfcb03c01e8570f8cf4dfa8a84ad93824ed07160b504d";
+pub const ir_sha256 = "256fe33e00ec3015f9ea30864017d2efe07d6634dc1d9e9054b269dece35b729";
 
 pub const AgentRecord = struct {
     session: wire.Nullable([]const u8),
@@ -965,7 +965,7 @@ pub const RenderGraphicsDelta = struct {
 };
 
 pub const RenderRow = struct {
-    row: u32,
+    row: u16,
     runs: []const RenderRun,
 };
 

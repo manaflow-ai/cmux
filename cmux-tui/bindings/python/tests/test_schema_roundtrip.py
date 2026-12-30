@@ -149,6 +149,30 @@ class SchemaRoundTripTests(unittest.TestCase):
                 event = decode_event(_sample(definition["payload"]))
                 self.assertEqual(event.event, event_name)
 
+    def test_render_rows_accept_uint16_boundaries(self) -> None:
+        for row in (0, 65535):
+            with self.subTest(row=row):
+                result = _sample(SCHEMA["commands"]["read-scrollback"]["result"])
+                result["rows"] = [{"row": row, "runs": []}]
+                decoded = decode_command_result("read-scrollback", result)
+                self.assertEqual(decoded.rows[0].row, row)
+                event = _sample(SCHEMA["events"]["render-state"]["payload"])
+                event["rows"] = [{"row": row, "runs": []}]
+                self.assertEqual(decode_event(event).rows[0].row, row)
+
+    def test_render_rows_reject_values_outside_uint16(self) -> None:
+        for row in (-1, 65536, 4294967295, True, 1.5, "1"):
+            with self.subTest(consumer="read-scrollback", row=row):
+                result = _sample(SCHEMA["commands"]["read-scrollback"]["result"])
+                result["rows"] = [{"row": row, "runs": []}]
+                with self.assertRaises((TypeError, ValueError)):
+                    decode_command_result("read-scrollback", result)
+            with self.subTest(consumer="render-state", row=row):
+                event = _sample(SCHEMA["events"]["render-state"]["payload"])
+                event["rows"] = [{"row": row, "runs": []}]
+                with self.assertRaises((TypeError, ValueError)):
+                    decode_event(event)
+
 
 if __name__ == "__main__":
     unittest.main()
