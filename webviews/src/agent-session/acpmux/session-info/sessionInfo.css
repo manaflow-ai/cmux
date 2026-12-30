@@ -224,6 +224,20 @@
   --glass-tint: color-mix(in srgb, var(--acpmux-composer-solid, var(--glass-surface)) var(--ds-glass-popover-art-tint), transparent);
   --glass-backdrop: var(--ds-glass-popover-blur);
 }
+/* WebKit scroll compositor: chatCut.ts clips .acpmux-scroll out behind Session Info, so on opaque
+   windows the panel sits over flat solid ground (no pixels change under a 24px blur); on
+   see-through/wallpaper windows, use the 20px chrome blur to reduce per-frame backdrop cost. */
+@supports (-webkit-backdrop-filter: none) {
+  :root:not([data-cmux-see-through]) .acpmux-session-info.ui-glass {
+    --glass-backdrop: none;
+  }
+  @media not (prefers-reduced-transparency: reduce) {
+    :root[data-cmux-see-through]:not([data-glass="lens"], [data-glass="spectrum"], [data-reduce-transparency], [data-glass="off"])
+      .acpmux-session-info.ui-glass {
+      --glass-backdrop: var(--ds-glass-chrome-blur);
+    }
+  }
+}
 .acpmux-session-info.ui-glass {
   /* glass-opaque-allow: the Reduce Transparency fill only, the composer's (glass.css applies it under that setting) */
   --glass-opaque: var(--acpmux-composer-solid, var(--glass-surface));

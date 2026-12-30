@@ -345,10 +345,15 @@
   --glass-tint: var(--acpmux-stack-tint);
   --glass-backdrop: var(--acpmux-stack-backdrop);
 }
-/* WebKit scroll compositor: on an opaque window with the shipped dock band, the transcript is
-   hidden beneath the composer and the surface behind it is the flat opaque page ground. Blurring
-   a flat solid fill on every scroll frame changes no pixels while forcing WebKit to re-run a 32px
-   Gaussian blur across the full composer box. See-through/wallpaper windows keep the full blur. */
+/* WebKit scroll compositor:
+   - On an opaque window with the shipped dock band, the transcript is hidden beneath the floating
+     dock and the surface behind it is the flat opaque page ground. Blurring a flat solid fill on
+     every scroll frame changes no pixels while forcing WebKit to re-run a 32px Gaussian blur
+     across the composer, running tray, goal strip, plan band, pending asks, and queue.
+   - On see-through/wallpaper windows in Plain glass, preserve frosted glass over the wallpaper
+     while stepping down the floating dock's blur from the 32px transient kernel to the design
+     scale's 20px chrome blur (2.56x smaller kernel area per scroll frame, visually indistinguishable
+     beneath the dock's 72-80% tint, with zero rest-to-scroll blur pop). */
 @supports (-webkit-backdrop-filter: none) {
   :root:not([data-cmux-see-through])
     .acpmux-main[data-dock="float"]
@@ -356,6 +361,31 @@
     .acpmux-composer
     > :is(.acpmux-composer-box, .acpmux-composer-strip) {
     --glass-backdrop: none;
+  }
+  :root:not([data-cmux-see-through])
+    .acpmux-main[data-dock="float"]
+    > .acpmux-dock:not([data-mask-required])
+    :is(
+      .acpmux-stack-material,
+      .acpmux-running-tray[data-card],
+      .acpmux-composer > .acpmux-composer-queue,
+      .acpmux-composer > .acpmux-queue-foldbar
+    ) {
+    --acpmux-tray-frost: none;
+    --glass-backdrop: none;
+  }
+  @media not (prefers-reduced-transparency: reduce) {
+    :root[data-cmux-see-through]:not([data-glass="lens"], [data-glass="spectrum"], [data-reduce-transparency], [data-glass="off"])
+      .acpmux-main[data-dock="float"]
+      > .acpmux-dock,
+    :root[data-cmux-see-through]:not([data-glass="lens"], [data-glass="spectrum"], [data-reduce-transparency], [data-glass="off"])
+      .acpmux-main[data-dock="float"]
+      > .acpmux-dock
+      > .acpmux-composer {
+      --acpmux-stack-backdrop: var(--ds-glass-chrome-blur);
+      --glass-material-backdrop: var(--ds-glass-chrome-blur);
+      --glass-backdrop: var(--ds-glass-chrome-blur);
+    }
   }
 }
 /* The strip has no glass class of its own (ComposerContext also draws the New Tab's plain strip):
