@@ -535,6 +535,21 @@ class ScrollWarmTracker {
   }
 }
 
+const EMPTY_COMMITTED_ROWS: readonly CommittedRow[] = [];
+
+type TurnEndState = { capture?: TurnEndCapture; end?: TurnEndFold };
+type RecentWrite = { top: number; at: number };
+
+function ensureTurnEnd(ref: { current: TurnEndState | null }): TurnEndState {
+  if (!ref.current) ref.current = {};
+  return ref.current;
+}
+
+function ensureRecentWrites(ref: { current: RecentWrite[] | null }): RecentWrite[] {
+  if (!ref.current) ref.current = [];
+  return ref.current;
+}
+
 export function TanStackTranscript(props: VirtualTranscriptProps & { references: TranscriptReferences }) {
   const {
     rows: paneRows,
@@ -617,8 +632,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   // anchored list plays it (useListFolds.tsx): the rows drawn before the commit are read, and the fold
   // plays from them to the rows this commit placed. Without it the ended turn's lines drop in one frame
   // and the rows under them jump up by their height (chat-flow-shift-budget compaction-steer: 40 px).
-  const turnEnd = useRef<{ capture?: TurnEndCapture; end?: TurnEndFold }>({});
-  const committedRowsRef = useRef<readonly CommittedRow[]>([]);
+  const turnEnd = useRef<TurnEndState | null>(null);
+  const committedRowsRef = useRef<readonly CommittedRow[]>(EMPTY_COMMITTED_ROWS);
   const preCommitAnchorRef = useRef<PreCommitAnchor | null>(null);
   const preCommitVirtualizerDeltaRef = useRef(0);
   const prevHoldOffsetRef = useRef(0);
@@ -888,14 +903,14 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   // Ring of recent programmatic scroll writes + rAF grace so heavy cold-open frames or back-to-back
   // layout writes never misread their own async browser scroll echo as a manual scroll-up.
-  const recentWritesRef = useRef<{ top: number; at: number }[]>([]);
+  const recentWritesRef = useRef<RecentWrite[] | null>(null);
   const writeGracePendingRef = useRef(false);
   const writeGraceRafRef = useRef(0);
   const lastScrollTopRef = useRef(0);
   const [scrollWarmTracker] = useState(() => new ScrollWarmTracker());
   const recordProgrammaticWrite = useCallback((landed: number) => {
     const now = performance.now();
-    const ring = recentWritesRef.current;
+    const ring = ensureRecentWrites(recentWritesRef);
     ring.push({ top: landed, at: now });
     if (ring.length > 8) ring.splice(0, ring.length - 8);
     if (typeof requestAnimationFrame === "function") {
@@ -1781,7 +1796,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       upwardScrollPxRef.current = 0;
       readerActedRef.current = true;
       openAtSettleUntilRef.current = 0;
-      recentWritesRef.current.length = 0;
+      if (recentWritesRef.current) recentWritesRef.current.length = 0;
       writeGracePendingRef.current = false;
       stopListGlide();
       clearClampRetry();
@@ -2047,11 +2062,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       preCommitAnchorRef.current = null;
     }
     if (before.sessionId !== next.sessionId) {
-      turnEnd.current.capture = undefined;
+      if (turnEnd.current) turnEnd.current.capture = undefined;
       return;
     }
-    if (endsTurn(before.rows, next.rows) && !pageAway())
-      turnEnd.current.capture = captureTurnEnd(thread.current, scroller.current, next.rows, next.sessionId);
+    if (endsTurn(before.rows, next.rows) && !pageAway()) {
+      const nextCapture = captureTurnEnd(thread.current, scroller.current, next.rows, next.sessionId);
+      if (nextCapture !== undefined || turnEnd.current) ensureTurnEnd(turnEnd).capture = nextCapture;
+    }
   }, []);
 
   // Older history ask state machine (shared with AnchoredList: after-paint, velocity lookahead,
@@ -2153,7 +2170,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     tailTracker.reset(sessionKey);
     pinnedAnchorRef.current = null;
     readingAnchorRef.current = null;
-    committedRowsRef.current = [];
+    committedRowsRef.current = EMPTY_COMMITTED_ROWS;
     preCommitAnchorRef.current = null;
     preCommitVirtualizerDeltaRef.current = 0;
     prevHoldOffsetRef.current = 0;
@@ -2164,7 +2181,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     clearLiveTailSettle();
     readerActedRef.current = false;
     appliedOpenAtRef.current = null;
-    recentWritesRef.current.length = 0;
+    if (recentWritesRef.current) recentWritesRef.current.length = 0;
     writeGracePendingRef.current = false;
     if (writeGraceRafRef.current !== 0) {
       cancelAnimationFrame(writeGraceRafRef.current);
@@ -3277,15 +3294,17 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const now = performance.now();
       const ring = recentWritesRef.current;
       let matchedIdx = -1;
-      for (let i = ring.length - 1; i >= 0; i -= 1) {
-        const entry = ring[i]!;
-        if (Math.abs(top - entry.top) <= 1.5 && (writeGracePendingRef.current || now - entry.at < OWN_WRITE_MS)) {
-          matchedIdx = i;
-          break;
+      if (ring) {
+        for (let i = ring.length - 1; i >= 0; i -= 1) {
+          const entry = ring[i]!;
+          if (Math.abs(top - entry.top) <= 1.5 && (writeGracePendingRef.current || now - entry.at < OWN_WRITE_MS)) {
+            matchedIdx = i;
+            break;
+          }
         }
       }
       const matchedOwnWrite = matchedIdx >= 0;
-      if (fromScrollEvent && matchedOwnWrite) ring.splice(0, matchedIdx + 1);
+      if (fromScrollEvent && matchedOwnWrite && ring) ring.splice(0, matchedIdx + 1);
       const viewH = clientH > 0 ? clientH : box.height;
       let scrollH = useTrackedGeometry
         ? Math.max(virtualApi.getTotalSize(), placedLayoutRef.current.totalHeight)
@@ -3319,7 +3338,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       let clampedOlder = false;
       let clampedNewer = false;
       if (readerMoved) {
-        ring.length = 0;
+        if (ring) ring.length = 0;
         writeGracePendingRef.current = false;
         readerActedRef.current = true;
         openAtSettleUntilRef.current = 0;
@@ -4520,19 +4539,22 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   // The turn that just ended folds from the rows drawn then to the rows this commit placed.
   useLayoutEffect(() => {
-    const capture = turnEnd.current.capture;
-    if (!capture) return;
-    turnEnd.current.capture = undefined;
+    const state = turnEnd.current;
+    const capture = state?.capture;
+    if (!capture || !state) return;
+    state.capture = undefined;
     const host = thread.current;
     if (!host) return;
-    settleTurnEnd(host, turnEnd.current.end);
-    turnEnd.current.end = playTurnEnd(host, capture, sessionId, scroller.current);
+    settleTurnEnd(host, state.end);
+    state.end = playTurnEnd(host, capture, sessionId, scroller.current);
   }, [rows, sessionId]);
   // Another chat shown, or the list unmounting: a playing fold ends at once.
   useLayoutEffect(
     () => () => {
-      settleTurnEnd(thread.current, turnEnd.current.end);
-      turnEnd.current.end = undefined;
+      const state = turnEnd.current;
+      if (!state) return;
+      settleTurnEnd(thread.current, state.end);
+      state.end = undefined;
     },
     [frameKey],
   );
