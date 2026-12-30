@@ -76,12 +76,43 @@ enum TestProcessDefaults {
         let standard: @convention(block) (AnyObject) -> UserDefaults = { _ in isolated }
         method_setImplementation(method, imp_implementationWithBlock(standard))
         isolatedDomainName = domainName
+        removeIsolatedSettingsFileDirectory()
         atexit {
             guard let domainName = TestProcessDefaults.isolatedDomainName else { return }
             UserDefaults.standard.removePersistentDomain(forName: domainName)
             CFPreferencesAppSynchronize(domainName as CFString)
+            TestProcessDefaults.removeIsolatedSettingsFileDirectory()
         }
 #endif
+    }
+
+    /// The cmux.json the process settings-file store reads in an app-host
+    /// test process: a file in a directory named after the private domain,
+    /// or `nil` in every other process.
+    ///
+    /// The process store applies its file to `UserDefaults.standard` and,
+    /// after every defaults change, applies it again and restores each key in
+    /// the shared backups record that the file does not set. Reading the
+    /// developer's cmux.json there started every test from that file's
+    /// settings and let the store undo values a test had just applied through
+    /// a store of its own. A private file gives each test process the empty
+    /// starting point that CI's fresh home gives it.
+    static func isolatedSettingsFilePath(
+        domainName: String? = isolatedDomainName,
+        temporaryDirectory: URL = FileManager.default.temporaryDirectory
+    ) -> String? {
+        guard let domainName else { return nil }
+        return temporaryDirectory
+            .appendingPathComponent(domainName, isDirectory: true)
+            .appendingPathComponent("cmux.json", isDirectory: false)
+            .path
+    }
+
+    /// Removes the private settings file's directory, including one a crashed
+    /// process with the same PID left behind.
+    private static func removeIsolatedSettingsFileDirectory() {
+        guard let path = isolatedSettingsFilePath() else { return }
+        try? FileManager.default.removeItem(at: URL(fileURLWithPath: path).deletingLastPathComponent())
     }
 
     /// Whether this process is an XCTest host: xcodebuild injects the test
