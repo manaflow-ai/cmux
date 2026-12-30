@@ -671,6 +671,40 @@ mod scope_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// The folder acpmux makes for a peer's chat that names neither a folder nor itself asks no
+    /// question: the start it was made for was refused as unknown, and each retry made another
+    /// folder. A name a caller could give, and the same name without acpmux's marker, still ask.
+    #[test]
+    fn a_peers_unnamed_chat_folder_is_acpmuxs_own() {
+        // The name `server/remote_guard/start_folders.rs` `peer_scratch` gives such a folder.
+        let session_chat_name = || format!("session-{}", uuid::Uuid::now_v7().simple());
+        let (root, paths) = scratch("session-chat");
+        let home = root.join("home");
+        for (name, level) in [
+            (session_chat_name(), "trusted"),
+            ("session-1".into(), "unknown"),
+            ("my-chat".into(), "unknown"),
+        ] {
+            let cwd = home.join("chats").join(name);
+            std::fs::create_dir_all(&cwd).unwrap();
+            std::fs::write(cwd.join(AGENT_HOME_MARKER), "").unwrap();
+            let reply = read(&paths, &cwd, &home);
+            assert_eq!(reply["level"], level, "{}: {reply}", cwd.display());
+            if level == "trusted" {
+                assert_eq!(reply["auto"], PEER_SCRATCH, "{reply}");
+            }
+        }
+        let unmarked = home.join("chats").join(session_chat_name());
+        std::fs::create_dir_all(&unmarked).unwrap();
+        assert_eq!(read(&paths, &unmarked, &home)["level"], "unknown");
+        // Below it is no folder acpmux made: only the chat's own folder is taken.
+        let made = home.join("chats").join(session_chat_name());
+        std::fs::create_dir_all(made.join("inner")).unwrap();
+        std::fs::write(made.join(AGENT_HOME_MARKER), "").unwrap();
+        assert_eq!(read(&paths, &made.join("inner"), &home)["level"], "unknown");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn a_worktree_of_a_trusted_repo_is_trusted_with_no_question() {
         let (root, paths) = scratch("worktree");
