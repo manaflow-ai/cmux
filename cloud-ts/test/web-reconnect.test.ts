@@ -53,7 +53,7 @@ function page(cache = new Map<string, string>()) {
     receive, wire, store, cache, view: () => store.view(thread.id),
     event: (e: StoredEvent) => receive({ op: "event", threadId: thread.id, e }),
     snapshot: (events: StoredEvent[], lastSeq = events.at(-1)?.seq ?? 0, status: ThreadInfo["status"] = "idle") =>
-      receive({ op: "snapshot", threadId: thread.id, thread: { ...thread, status, lastSeq }, events: compact(events) }),
+      receive({ op: "snapshot", promptReceipts: true, threadId: thread.id, thread: { ...thread, status, lastSeq }, events: compact(events) }),
     reconnect(inFlight?: StoredEvent) {
       const late = line.onmessage!.bind(line);
       line.onclose!(new CloseEvent("close"));
@@ -86,6 +86,7 @@ for (const acknowledged of [true, false]) {
     const again = page(p.cache);
     expect(again.wire).toEqual([{ op: "sub", threadId: thread.id, since: 5 }]);
     expect(again.view().items).toEqual(p.view().items);
+    again.snapshot([], 5);
     again.store.prompt(thread.id, "continue");
     again.snapshot([end]);
     expect(again.view().busy).toBe(true);
@@ -254,6 +255,7 @@ test("live Control stores one turn for duplicate sends and replays its receipt t
       again.send({ op: "sub", threadId: id, since });
       await until(() => replay.some((m) => m.op === "snapshot"));
       const snapshot = replay.find((m) => m.op === "snapshot")!;
+      expect(snapshot.promptReceipts).toBe(true);
       const events = snapshot.events.map((e) => e.ev);
       const users = events.filter((e) => e.t === "user");
       expect(users.map((e) => e.submissionId)).toEqual(["web-123", "web-456"]);
@@ -286,4 +288,72 @@ test("a refusal belongs to one submission on one thread", () => {
   p.receive({ op: "error", threadId: thread.id, submissionId, message: "declined" });
   expect(p.view().busy).toBe(false);
   expect(p.view().items.at(-1)).toMatchObject({ k: "error", message: "declined" });
+});
+
+test("offline queue membership and removal survive compaction without repeating queue contents", () => {
+  const p = page();
+  p.snapshot([user, record(2, { t: "turn_start", id: "p1" })], 2, "working");
+  p.store.prompt(thread.id, "remove this");
+  p.reconnect();
+  const queue = Array.from({ length: 100 }, (_, i) => record(i + 4, {
+    t: "queue", items: [{ id: "p2", text: "remove this" }, { id: "p3", text: "keep" }],
+  }));
+  queue.push(record(104, { t: "queue", items: [{ id: "p3", text: "keep" }] }));
+  expect(compact(queue)).toEqual([record(104, { t: "queue", items: [{ id: "p3", text: "keep" }], leftIds: ["p2"] })]);
+  p.snapshot([
+    record(3, { t: "user", text: "remove this", id: "p2", submissionId: p.sentId() }),
+    ...queue, record(105, { t: "queue", items: [] }),
+    record(106, { t: "turn_end", id: "p1", stop: "end_turn" }),
+    record(107, { t: "status", status: "idle" }),
+  ]);
+  expect(p.view()).toMatchObject({ busy: false, queue: [], items: [{ id: "p1" }] });
+  expect(page(p.cache).view().items).toEqual(p.view().items);
+  // Leaving the queue can also precede a real start. Only that start restores the row.
+  p.event(record(108, { t: "turn_start", id: "p2" }));
+  expect(p.view().items.at(-1)).toMatchObject({ id: "p2", text: "remove this" });
+});
+
+test("a steer on a cached working turn is part of that turn after reload", () => {
+  const p = page();
+  p.snapshot([user, record(2, { t: "turn_start", id: "p1" })], 2, "working");
+  p.store.close(thread.id);
+  const restored = page(p.cache);
+  expect(restored.view().fromCache).toBe(true);
+  restored.snapshot([], 2, "working");
+  restored.store.steer(thread.id, "adjust");
+  restored.snapshot([
+    record(3, { t: "user", id: "s", text: "adjust", steer: true, submissionId: restored.sentId() }),
+    record(4, { t: "turn_end", id: "other", stop: "end_turn" }),
+  ], 4, "working");
+  expect(restored.view().busy).toBe(true);
+  restored.snapshot([end, record(6, { t: "status", status: "idle" })]);
+  expect(restored.view().busy).toBe(false);
+  expect(restored.view().items).toMatchObject([{ id: "p1" }, { id: "s" }]);
+});
+
+test("legacy unnumbered turn pair releases only an unambiguous acknowledged prompt", () => {
+  for (const mode of ["own", "lost", "competing"]) {
+    const p = page();
+    p.snapshot([]);
+    p.store.prompt(thread.id, "continue");
+    const events = [record(1, { t: "user", text: "continue", id: "p1", submissionId: mode === "lost" ? "other" : p.sentId() })];
+    if (mode === "competing") events.push(record(2, { t: "user", text: "continue", id: "other" }));
+    p.snapshot([...events, record(3, { t: "status", status: "working" }), record(4, { t: "turn_start" }),
+      record(5, { t: "turn_end", stop: "end_turn" }), record(6, { t: "status", status: "idle" })]);
+    expect(p.view().busy).toBe(mode !== "own");
+  }
+});
+
+test("a Control without receipts gets one send and only server-authored rows", () => {
+  const p = page();
+  p.receive({ op: "snapshot", threadId: thread.id, thread, events: [] });
+  p.store.prompt(thread.id, "continue");
+  expect(p.wire.at(-1)).toEqual({ op: "prompt", text: "continue", threadId: thread.id });
+  expect(p.view().items).toHaveLength(0);
+  p.event(user);
+  p.event(record(2, { t: "turn_start" }));
+  p.event(record(3, { t: "turn_end", stop: "end_turn" }));
+  p.reconnect();
+  expect(p.view()).toMatchObject({ busy: false, items: [{ id: "p1", text: "continue" }] });
+  expect(p.wire.filter((m) => m.op === "prompt")).toHaveLength(1);
 });

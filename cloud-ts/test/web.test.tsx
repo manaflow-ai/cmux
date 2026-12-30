@@ -151,7 +151,7 @@ test("store: a new thread is on screen before the server answers, then takes the
   // The server has the thread, but no agent session yet: still held.
   expect(h.store.view("th_9").queue).toMatchObject([{ text: "and then this", held: true }]);
   seq = 0;
-  h.receive({ op: "snapshot", threadId: "th_9", thread: thread({ id: "th_9", status: "working" }), events: [ev({ t: "user", text: "hello", id: "p_1" }), ev({ t: "text", text: "echo: hello" })] });
+  h.receive({ op: "snapshot", promptReceipts: true, threadId: "th_9", thread: thread({ id: "th_9", status: "working" }), events: [ev({ t: "user", text: "hello", id: "p_1" }), ev({ t: "text", text: "echo: hello" })] });
   // The stored message replaced the pending one, and the held one went out by itself: the
   // turn is running, so the server queues it.
   expect(h.sent.at(-1)).toEqual({ op: "prompt", submissionId: expect.any(String), threadId: "th_9", text: "and then this" });
@@ -182,7 +182,7 @@ test("store: prompts go straight to the server's queue, steer and unqueue are it
   seq = 0;
   h.receive({ op: "thread", thread: thread({ status: "working" }) });
   h.store.open("th_1");
-  h.receive({ op: "snapshot", threadId: "th_1", thread: thread({ status: "working" }), events: [ev({ t: "user", text: "q" }), ev({ t: "status", status: "working" }), ev({ t: "text", text: "par" })] });
+  h.receive({ op: "snapshot", promptReceipts: true, threadId: "th_1", thread: thread({ status: "working" }), events: [ev({ t: "user", text: "q" }), ev({ t: "status", status: "working" }), ev({ t: "text", text: "par" })] });
   expect(h.store.prompt("th_1", "later")).toBe("sent");
   expect(h.sent.at(-1)).toEqual({ op: "prompt", submissionId: expect.any(String), threadId: "th_1", text: "later" });
   h.store.steer("th_1", "no, do this");
@@ -321,7 +321,7 @@ test("attachments travel as content blocks: an image, a text file and a binary f
   seq = 0;
   h.receive({ op: "thread", thread: thread() });
   h.store.open("th_1");
-  h.receive({ op: "snapshot", threadId: "th_1", thread: thread(), events: [] });
+  h.receive({ op: "snapshot", promptReceipts: true, threadId: "th_1", thread: thread(), events: [] });
   const content = [img, txt] as PromptPart[];
   h.store.prompt("th_1", "look", false, content);
   expect(h.sent.at(-1)).toEqual({ op: "prompt", submissionId: expect.any(String), threadId: "th_1", text: "look", content });
