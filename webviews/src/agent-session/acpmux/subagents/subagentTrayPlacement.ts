@@ -11,6 +11,11 @@ export function configureSubagentTrayPlacement(value: unknown): void {
   const next: SubagentTrayPlacement = value === "after-latest-message" ? value : "tray";
   if (next === current) return;
   current = next;
+  if (listeners.size === 0) return;
+  if (listeners.size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
   for (const listener of listeners) listener();
 }
 

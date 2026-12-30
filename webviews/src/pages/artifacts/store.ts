@@ -53,6 +53,7 @@ export interface ArtifactsSnapshot {
 }
 
 const INITIAL: ArtifactsSnapshot = { status: "idle", paths: [], truncated: false, fileLoading: false, history: [] };
+const EMPTY_TREE_PARAMS: Record<string, never> = {};
 
 export class ArtifactsStore {
   private snapshot: ArtifactsSnapshot = INITIAL;
@@ -98,7 +99,7 @@ export class ArtifactsStore {
       const failure = failureOf(error);
       // A refresh that fails keeps the tree it had on screen; the next one tries again. Signed out
       // (or nothing saved any more) drops it, so another account's tree never stays up.
-      const keep = !["cmux.artifacts.not_found", SIGNED_OUT].includes(failure.code);
+      const keep = failure.code !== "cmux.artifacts.not_found" && failure.code !== SIGNED_OUT;
       if (this.snapshot.status === "ready" && keep) return;
       this.fileRequest += 1;
       this.fileHead = undefined;
@@ -283,9 +284,13 @@ export class ArtifactsStore {
     let truncated = false;
     const read = async (folder: string): Promise<void> => {
       // Folders read at the root's commit, so a save landing meanwhile cannot mix two trees.
-      const tree = await client.call<ArtifactsTree>(ArtifactsOps.tree, folder ? { path: folder, ref: sha } : {});
+      const tree = await client.call<ArtifactsTree>(
+        ArtifactsOps.tree,
+        folder ? { path: folder, ref: sha } : EMPTY_TREE_PARAMS,
+      );
       if (sha === undefined) sha = tree.sha;
-      for (const entry of tree.entries) {
+      for (let i = 0; i < tree.entries.length; i += 1) {
+        const entry = tree.entries[i]!;
         if (entry.type === "blob") files.push(entry.path);
         else if (listed < MAX_FOLDERS) {
           listed += 1;
@@ -300,6 +305,11 @@ export class ArtifactsStore {
 
   private set(patch: Partial<ArtifactsSnapshot>): void {
     this.snapshot = { ...this.snapshot, ...patch };
+    if (this.listeners.size === 0) return;
+    if (this.listeners.size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
     for (const listener of this.listeners) listener();
   }
 }

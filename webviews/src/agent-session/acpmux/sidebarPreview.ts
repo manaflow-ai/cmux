@@ -34,6 +34,11 @@ const publish = (next: SidebarPreviewVariant): void => {
     if (next === DEFAULT_VARIANT) delete document.documentElement.dataset.acpmuxSidebarPreview;
     else document.documentElement.dataset.acpmuxSidebarPreview = next;
   }
+  if (listeners.size === 0) return;
+  if (listeners.size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
   for (const listener of listeners) listener();
 };
 

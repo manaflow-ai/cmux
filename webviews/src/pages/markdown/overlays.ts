@@ -68,6 +68,11 @@ export class LinkOverlays {
   }
 
   private emit(): void {
+    if (this.listeners.size === 0) return;
+    if (this.listeners.size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
     for (const listener of this.listeners) listener();
   }
 }

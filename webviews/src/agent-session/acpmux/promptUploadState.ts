@@ -13,8 +13,14 @@ const waiting = new Map<string, Set<(state: PromptUploadState) => void>>();
 export function receivePromptUploadState(value: unknown): void {
   if (!value || typeof value !== "object") return;
   const state = value as PromptUploadState;
-  if (typeof state.token !== "string" || !waiting.has(state.token)) return;
-  for (const receive of waiting.get(state.token)!) receive(state);
+  if (typeof state.token !== "string") return;
+  const set = waiting.get(state.token);
+  if (!set || set.size === 0) return;
+  if (set.size === 1) {
+    set.values().next().value!(state);
+    return;
+  }
+  for (const receive of set) receive(state);
 }
 
 /// Listen before starting the host pull: its terminal event can arrive before begin answers.
@@ -29,8 +35,11 @@ export function finishedPromptUpload(
   return new Promise((resolve, reject) => {
     let settled = false;
     const cleanup = () => {
-      waiting.get(token)?.delete(receive);
-      if (!waiting.get(token)?.size) waiting.delete(token);
+      const set = waiting.get(token);
+      if (set) {
+        set.delete(receive);
+        if (set.size === 0) waiting.delete(token);
+      }
       signal?.removeEventListener("abort", aborted);
     };
     const fail = (error: unknown) => {

@@ -60,6 +60,18 @@ function isAsciiWordSep(code: number): boolean {
   );
 }
 
+function titleCaseUnicode(id: string): string {
+  const parts = id.split(WORD_SEP_RE);
+  let out = "";
+  for (let i = 0; i < parts.length; i += 1) {
+    const word = parts[i]!;
+    if (!word) continue;
+    const titled = word[0]!.toUpperCase() + word.slice(1);
+    out = out ? `${out} ${titled}` : titled;
+  }
+  return out || id;
+}
+
 function titleCaseId(id: string): string {
   const len = id.length;
   let out = "";
@@ -67,10 +79,7 @@ function titleCaseId(id: string): string {
   while (i < len) {
     while (i < len) {
       const c = id.charCodeAt(i);
-      if (c >= 128) {
-        const words = id.split(WORD_SEP_RE).filter(Boolean);
-        return words.map((word) => word[0]!.toUpperCase() + word.slice(1)).join(" ") || id;
-      }
+      if (c >= 128) return titleCaseUnicode(id);
       if (!isAsciiWordSep(c)) break;
       i += 1;
     }
@@ -78,10 +87,7 @@ function titleCaseId(id: string): string {
     const start = i;
     while (i < len) {
       const c = id.charCodeAt(i);
-      if (c >= 128) {
-        const words = id.split(WORD_SEP_RE).filter(Boolean);
-        return words.map((word) => word[0]!.toUpperCase() + word.slice(1)).join(" ") || id;
-      }
+      if (c >= 128) return titleCaseUnicode(id);
       if (isAsciiWordSep(c)) break;
       i += 1;
     }

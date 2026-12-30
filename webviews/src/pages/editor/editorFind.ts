@@ -55,11 +55,13 @@ export interface EditorFindState {
   replacement: string;
 }
 
+const EMPTY_MATCHES: readonly FindRange[] = [];
+
 const CLOSED: EditorFindState = {
   open: false,
   query: "",
   matchCase: false,
-  matches: [],
+  matches: EMPTY_MATCHES,
   active: 0,
   focusRequest: 0,
   replaceOpen: false,
@@ -68,6 +70,17 @@ const CLOSED: EditorFindState = {
 
 const before = (a: FindRange, line: number, column: number) =>
   a.startLineNumber < line || (a.startLineNumber === line && a.startColumn < column);
+
+function firstAtOrAfter(matches: readonly FindRange[], line: number, column: number): number {
+  let lo = 0;
+  let hi = matches.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (before(matches[mid]!, line, column)) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < matches.length ? lo : 0;
+}
 
 export class EditorFind {
   private state: EditorFindState = CLOSED;
@@ -122,10 +135,16 @@ export class EditorFind {
     }
     // The next match is the first one after the text just written: a replacement that contains
     // the query would otherwise be found again in the same place, and Replace never moved on.
-    const lines = this.state.replacement.split("\n");
+    const text = this.state.replacement;
+    let newlines = 0;
+    let lastNl = -1;
+    for (let pos = text.indexOf("\n"); pos >= 0; pos = text.indexOf("\n", pos + 1)) {
+      newlines += 1;
+      lastNl = pos;
+    }
     const written = {
-      lineNumber: match.startLineNumber + lines.length - 1,
-      column: (lines.length === 1 ? match.startColumn : 1) + lines[lines.length - 1]!.length,
+      lineNumber: match.startLineNumber + newlines,
+      column: newlines === 0 ? match.startColumn + text.length : 1 + (text.length - lastNl - 1),
     };
     this.search(this.state, written);
   };
@@ -168,8 +187,8 @@ export class EditorFind {
   /** Escape or the close button: highlights go and the editor gets the keyboard back. */
   hide = () => {
     if (!this.state.open) return;
-    this.set({ ...this.state, open: false, replaceOpen: false, matches: [], active: 0 });
-    this.target?.show([], 0);
+    this.set({ ...this.state, open: false, replaceOpen: false, matches: EMPTY_MATCHES, active: 0 });
+    this.target?.show(EMPTY_MATCHES, 0);
     this.target?.focus();
   };
 
@@ -190,14 +209,13 @@ export class EditorFind {
 
   /** `from`: true starts at the caret; a position starts there; false keeps the active index. */
   private search(next: EditorFindState, from: boolean | { lineNumber: number; column: number }, reveal = true): void {
-    const matches = next.open && next.query && this.target ? this.target.findMatches(next.query, next.matchCase) : [];
+    const matches =
+      next.open && next.query && this.target ? this.target.findMatches(next.query, next.matchCase) : EMPTY_MATCHES;
     let active = 0;
     if (matches.length) {
       const start = from === true ? this.target?.caret() : from === false ? undefined : from;
       if (start) {
-        const { lineNumber, column } = start;
-        const at = matches.findIndex((match) => !before(match, lineNumber, column));
-        active = at < 0 ? 0 : at;
+        active = firstAtOrAfter(matches, start.lineNumber, start.column);
       } else {
         active = Math.min(next.active, matches.length - 1);
       }
@@ -208,6 +226,11 @@ export class EditorFind {
 
   private set(state: EditorFindState): void {
     this.state = state;
+    if (this.listeners.size === 0) return;
+    if (this.listeners.size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
     for (const listener of this.listeners) listener();
   }
 }

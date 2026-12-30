@@ -32,7 +32,12 @@ export class PullRequestActionView {
   };
   private update(view: View) {
     this.view = view;
-    this.listeners.forEach((listener) => listener());
+    if (this.listeners.size === 0) return;
+    if (this.listeners.size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    for (const listener of this.listeners) listener();
   }
   activate() {
     this.lifetime = new AbortController();

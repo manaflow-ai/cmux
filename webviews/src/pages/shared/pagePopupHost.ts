@@ -5,6 +5,7 @@ import { createPopupHost, type PopupEvent, type PopupHost } from "../../ui/popup
 import { findReplyHandler, type PageClient } from "./pageClient";
 
 const hosts = new WeakMap<PageClient, PopupHost>();
+const SWALLOW = () => undefined;
 
 /** The page's one host: a surface remounted (the diff empty state) reuses it and its subscription. */
 export function pagePopupHost(client: PageClient): PopupHost {
@@ -13,8 +14,15 @@ export function pagePopupHost(client: PageClient): PopupHost {
   const listeners = new Set<(event: PopupEvent) => void>();
   // One subscription for the page, open before any surface escapes, so no early pick is lost.
   void client
-    .subscribe<PopupEvent>("cmux.page.popup", (event) => listeners.forEach((listener) => listener(event)))
-    .catch(() => undefined);
+    .subscribe<PopupEvent>("cmux.page.popup", (event) => {
+      if (listeners.size === 0) return;
+      if (listeners.size === 1) {
+        listeners.values().next().value!(event);
+        return;
+      }
+      for (const listener of listeners) listener(event);
+    })
+    .catch(SWALLOW);
   const host = createPopupHost(
     (call, params) => client.call(`cmux.app.popup.${call}`, params),
     (listener) => {
