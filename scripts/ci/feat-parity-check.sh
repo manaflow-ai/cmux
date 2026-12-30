@@ -566,6 +566,14 @@ if [[ "$mode" == cef-shim-cpp ]]; then
   tests=("$root"/scripts/cmux-next/test-*-cpp.sh)
   shopt -u nullglob
   [[ "${#tests[@]}" -gt 0 ]] || { echo "error: no scripts/cmux-next/test-*-cpp.sh at this commit" >&2; exit 2; }
+  cef_prism_state="$(mktemp -t cef-shim-cpp-prism-state.XXXXXX)"
+  if [[ -f "$root/scripts/ci/cargo_test_verdict.py" ]] \
+      && python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-check \
+        --repo "$root" --mode cef-shim-cpp --state "$cef_prism_state"; then
+    step_rows+=("cef-shim-cpp"$'\t'"pass (prismd)"$'\t'"0")
+    rm -f "$cef_prism_state"
+    finish
+  fi
   for t in "${tests[@]}"; do
     step "$(basename "$t" .sh)" "$t"
   done
@@ -579,10 +587,22 @@ if [[ "$mode" == cef-shim-cpp ]]; then
       echo "cef-shim-cpp: no scripts/cmux-next/tests/$t.test.sh at this commit"
     fi
   done
+  if [[ "$first_rc" -eq 0 && -s "$cef_prism_state" && -f "$root/scripts/ci/cargo_test_verdict.py" ]]; then
+    python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-record --repo "$root" --state "$cef_prism_state" >/dev/null 2>&1 || true
+  fi
+  rm -f "$cef_prism_state"
   finish
 fi
 
 if [[ "$mode" == notices ]]; then
+  notices_prism_state="$(mktemp -t notices-prism-state.XXXXXX)"
+  if [[ -f "$root/scripts/ci/cargo_test_verdict.py" ]] \
+      && python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-check \
+        --repo "$root" --mode notices --state "$notices_prism_state"; then
+    step_rows+=("notices from the tree"$'\t'"pass (prismd)"$'\t'"0")
+    rm -f "$notices_prism_state"
+    finish
+  fi
   # The crate cache stays in .build (a warm slot keeps it between steps); the trees are written fresh.
   notices_dir="$root/.build/notices"
   rm -rf "$notices_dir/cargo-trees"
@@ -591,6 +611,10 @@ if [[ "$mode" == notices ]]; then
   step "notices from the tree" env CMUX_NOTICES_ALLOW_CARGO=1 CMUX_NOTICES_CACHE="$notices_dir/cache" \
     ./scripts/cmux-next/generate-third-party-notices.sh --tui-source tree \
     --cargo-trees "$notices_dir/cargo-trees" --write-cargo-trees
+  if [[ "$first_rc" -eq 0 && -s "$notices_prism_state" && -f "$root/scripts/ci/cargo_test_verdict.py" ]]; then
+    python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-record --repo "$root" --state "$notices_prism_state" >/dev/null 2>&1 || true
+  fi
+  rm -f "$notices_prism_state"
   finish
 fi
 
@@ -623,10 +647,35 @@ PY
     exit 78
   fi
   export CMUX_SWIFTPM_TARGET_LINUX=1
+  sp_prism_state=""
+  sp_prism_hit=0
+  sp_prism_filter="swift-portable-linux:CMUX_SWIFTPM_TARGET_LINUX=1"
+  if [[ -f "$root/scripts/ci/reuse_package_results.py" ]]; then
+    sp_prism_state="$(mktemp -t swift-portable-prism-state.XXXXXX)"
+    sp_prism_hits="$(mktemp -t swift-portable-prism-hits.XXXXXX)"
+    python3 -I "$root/scripts/ci/reuse_package_results.py" \
+      --suite-check --repo "$root" --package "$pkg" \
+      --state "$sp_prism_state" --hits-out "$sp_prism_hits" \
+      --filter "$sp_prism_filter" >/dev/null 2>&1 || true
+    if [[ -s "$sp_prism_hits" ]] && grep -qxF -- "$sp_prism_filter" "$sp_prism_hits"; then
+      sp_prism_hit=1
+    fi
+    rm -f "$sp_prism_hits"
+  fi
+  if [[ "$sp_prism_hit" -eq 1 ]]; then
+    step_rows+=("swift build+test $pkg"$'\t'"pass (prismd)"$'\t'"0")
+    rm -f "$sp_prism_state"
+    finish
+  fi
   step "swift build $pkg" swift build --package-path "$pkg" --build-tests
   if [[ "$first_rc" -eq 0 && -d "$pkg/Tests" ]]; then
     step "swift test $pkg" swift test --package-path "$pkg" --skip-build --parallel
   fi
+  if [[ "$first_rc" -eq 0 && -n "$sp_prism_state" && -s "$sp_prism_state" && -f "$root/scripts/ci/reuse_package_results.py" ]]; then
+    python3 -I "$root/scripts/ci/reuse_package_results.py" \
+      --suite-record "$sp_prism_filter" --repo "$root" --state "$sp_prism_state" >/dev/null 2>&1 || true
+  fi
+  [[ -z "$sp_prism_state" ]] || rm -f "$sp_prism_state"
   finish
 fi
 

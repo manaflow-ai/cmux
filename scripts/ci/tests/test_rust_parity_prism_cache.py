@@ -435,5 +435,47 @@ class RustParityPrismCacheTests(unittest.TestCase):
             self.assertFalse(ctv.prism_parity_check(repo, "rust-workspace", "", state, extra="workers/demo", env=env))
 
 
+    def test_cef_shim_cpp_and_notices_cross_commit_and_invalidation(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="ctv-w25-") as td:
+            root = Path(td)
+            repo, _base1, _head1 = self._init_repo(root / "repo")
+            (repo / "Packages" / "macOS" / "CmuxNext" / "CEFShim" / "src").mkdir(parents=True)
+            (repo / "Packages" / "macOS" / "CmuxNext" / "CEFShim" / "src" / "a.h").write_text("// v1\n", encoding="utf-8")
+            (repo / "schemas" / "local-file-scope").mkdir(parents=True)
+            (repo / "schemas" / "local-file-scope" / "vectors.json").write_text("[]\n", encoding="utf-8")
+            (repo / "scripts" / "cmux-next" / "notices").mkdir(parents=True, exist_ok=True)
+            (repo / "scripts" / "cmux-next" / "generate-third-party-notices.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+            (repo / "scripts" / "cmux-next" / "notices" / "hand-written.md").write_text("hw v1\n", encoding="utf-8")
+            (repo / "Native" / "DiffSidecar").mkdir(parents=True)
+            (repo / "Native" / "DiffSidecar" / "Cargo.lock").write_text("# lock v1\n", encoding="utf-8")
+            _commit(repo, "seed cef-shim-cpp and notices")
+
+            sock = root / "p.sock"
+            srv = _FakePrismd(sock)
+            self.addCleanup(srv.close)
+            env = {"PRISM_DAEMON_SOCKET": str(sock)}
+            state = root / "state.json"
+
+            # cef-shim-cpp: cold -> record -> cross-commit hit on unrelated docs/ -> invalidates on CEFShim/ or schemas/ edit!
+            self.assertFalse(ctv.prism_parity_check(repo, "cef-shim-cpp", "", state, env=env))
+            self.assertTrue(ctv.prism_parity_record(repo, state, env=env))
+            (repo / "docs" / "note.md").write_text("unrelated-cef\n", encoding="utf-8")
+            _commit(repo, "unrelated docs cef")
+            self.assertTrue(ctv.prism_parity_check(repo, "cef-shim-cpp", "", state, env=env))
+            (repo / "schemas" / "local-file-scope" / "vectors.json").write_text("[1]\n", encoding="utf-8")
+            _commit(repo, "edit schema vectors")
+            self.assertFalse(ctv.prism_parity_check(repo, "cef-shim-cpp", "", state, env=env))
+
+            # notices: cold -> record -> cross-commit hit on unrelated docs/ -> invalidates on ANY Cargo.lock or hand-written.md edit!
+            self.assertFalse(ctv.prism_parity_check(repo, "notices", "", state, env=env))
+            self.assertTrue(ctv.prism_parity_record(repo, state, env=env))
+            (repo / "docs" / "note.md").write_text("unrelated-notices\n", encoding="utf-8")
+            _commit(repo, "unrelated docs notices")
+            self.assertTrue(ctv.prism_parity_check(repo, "notices", "", state, env=env))
+            (repo / "Native" / "DiffSidecar" / "Cargo.lock").write_text("# lock v2\n", encoding="utf-8")
+            _commit(repo, "bump diffsidecar lock")
+            self.assertFalse(ctv.prism_parity_check(repo, "notices", "", state, env=env))
+
+
 if __name__ == "__main__":
     unittest.main()

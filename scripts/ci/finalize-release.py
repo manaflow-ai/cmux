@@ -9,32 +9,37 @@ publish-release-assets.py staged and reported.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
+import threading
 import urllib.error
 import urllib.request
 from urllib.parse import quote
 
 _STDLIB_URLOPEN = urllib.request.urlopen
 _ASSET_HTTP_POOL = None
+_ASSET_HTTP_POOL_LOCK = threading.Lock()
 
 
 def _asset_http_pool():
     global _ASSET_HTTP_POOL
     if _ASSET_HTTP_POOL is None:
-        try:
-            ci_dir = os.path.dirname(os.path.abspath(__file__))
-            if ci_dir not in sys.path:
-                sys.path.insert(0, ci_dir)
-            import deadline_http  # noqa: PLC0415
-            _ASSET_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
-        except ImportError:
-            return None
+        with _ASSET_HTTP_POOL_LOCK:
+            if _ASSET_HTTP_POOL is None:
+                try:
+                    ci_dir = os.path.dirname(os.path.abspath(__file__))
+                    if ci_dir not in sys.path:
+                        sys.path.insert(0, ci_dir)
+                    import deadline_http  # noqa: PLC0415
+                    _ASSET_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+                except ImportError:
+                    return None
     return _ASSET_HTTP_POOL
-import os
 
 _spec = importlib.util.spec_from_file_location(
     "publish_release_assets", Path(__file__).with_name("publish-release-assets.py"))
@@ -102,10 +107,14 @@ def patch(client, release_id: int, fields: dict) -> dict:
 
 
 def publish(client, args) -> None:
-    staged = release(client, args.release_id)
-    check_release(staged, args.release_id, args.tag)
-    refuse_other_releases(client, args.tag, args.release_id)
-    check_assets(client, "Staged", args.release_id, args.expect_asset, args.expect_count)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        staged_fut = pool.submit(release, client, args.release_id)
+        others_fut = pool.submit(refuse_other_releases, client, args.tag, args.release_id)
+        assets_fut = pool.submit(check_assets, client, "Staged", args.release_id, args.expect_asset, args.expect_count)
+        staged = staged_fut.result()
+        check_release(staged, args.release_id, args.tag)
+        others_fut.result()
+        assets_fut.result()
 
     fields: dict = {}
     if args.name is not None:
@@ -132,14 +141,17 @@ def publish(client, args) -> None:
     patch(client, args.release_id, final)
     print(f"Published release {args.release_id} for {args.tag}", flush=True)
 
-    published = tag_release(client, args.tag)
-    if int(published.get("id", 0)) != args.release_id or published.get("draft"):
-        raise RuntimeError(
-            f"Tag {args.tag} resolves to release {published.get('id')} (draft={published.get('draft')}), "
-            f"not the published staged release {args.release_id}")
-    if args.prerelease is not None and bool(published.get("prerelease")) != (args.prerelease == "true"):
-        raise RuntimeError(f"Release {args.release_id} prerelease flag is {published.get('prerelease')}")
-    assets = check_assets(client, "Published", args.release_id, args.expect_asset, args.expect_count)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        pub_fut = pool.submit(tag_release, client, args.tag)
+        assets_fut = pool.submit(check_assets, client, "Published", args.release_id, args.expect_asset, args.expect_count)
+        published = pub_fut.result()
+        if int(published.get("id", 0)) != args.release_id or published.get("draft"):
+            raise RuntimeError(
+                f"Tag {args.tag} resolves to release {published.get('id')} (draft={published.get('draft')}), "
+                f"not the published staged release {args.release_id}")
+        if args.prerelease is not None and bool(published.get("prerelease")) != (args.prerelease == "true"):
+            raise RuntimeError(f"Release {args.release_id} prerelease flag is {published.get('prerelease')}")
+        assets = assets_fut.result()
     print(f"Verified {args.tag}: release {args.release_id} with {len(assets)} assets", flush=True)
 
 
@@ -182,12 +194,17 @@ def open_asset_with_fallback(client, url: str):
 
 
 def download(client, args) -> None:
-    staged = release(client, args.release_id)
-    check_release(staged, args.release_id, args.tag)
-    refuse_other_releases(client, args.tag, args.release_id)
-    assets = check_assets(client, "Staged", args.release_id, args.asset, None)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        staged_fut = pool.submit(release, client, args.release_id)
+        others_fut = pool.submit(refuse_other_releases, client, args.tag, args.release_id)
+        assets_fut = pool.submit(check_assets, client, "Staged", args.release_id, args.asset, None)
+        staged = staged_fut.result()
+        check_release(staged, args.release_id, args.tag)
+        others_fut.result()
+        assets = assets_fut.result()
     args.dest.mkdir(parents=True, exist_ok=True)
-    for name in args.asset:
+
+    def _download_one(name: str) -> str:
         remote = assets[name]
         target = args.dest / name
         digest = hashlib.sha256()
@@ -202,7 +219,16 @@ def download(client, args) -> None:
             raise RuntimeError(f"Downloaded {name} has the wrong size")
         if remote.get("digest") and remote["digest"] != "sha256:" + digest.hexdigest():
             raise RuntimeError(f"Downloaded {name} does not match its release digest")
-        print(f"Downloaded {name} from release {args.release_id}", flush=True)
+        return f"Downloaded {name} from release {args.release_id}"
+
+    names = list(args.asset)
+    if len(names) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(names))) as pool:
+            lines = list(pool.map(_download_one, names))
+    else:
+        lines = [_download_one(name) for name in names]
+    for line in lines:
+        print(line, flush=True)
 
 
 def main() -> int:

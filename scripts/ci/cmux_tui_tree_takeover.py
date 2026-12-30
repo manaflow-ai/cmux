@@ -47,6 +47,7 @@ Needs GH_TOKEN with actions: write.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import os
 import re
 import sys
@@ -110,11 +111,19 @@ def active_waiter(api: Api, *, repo: str, commits: Iterable[str], exclude_run: i
     wanted = {commit for commit in commits if SHA.match(commit)}
     if not wanted:
         return None
-    for status in ACTIVE_STATUSES:
+
+    def _fetch_status(status: str) -> tuple[object, bool]:
         try:
             listing = api.get(f"repos/{repo}/actions/workflows/{ARTIFACTS_WORKFLOW}/runs"
                               f"?branch={BRANCH}&status={status}&per_page=100")
+            return listing, True
         except (RuntimeError, OSError, ValueError):
+            return None, False
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(ACTIVE_STATUSES)) as pool:
+        results = list(pool.map(_fetch_status, ACTIVE_STATUSES))
+    for listing, ok in results:
+        if not ok:
             return None
         for run in trusted_runs(listing.get("workflow_runs", []) if isinstance(listing, dict) else []):
             if run.get("head_sha") in wanted and int(run.get("id") or 0) != exclude_run:

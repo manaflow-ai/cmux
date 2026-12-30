@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
+import math
 from pathlib import Path
 import re
 import subprocess
@@ -86,25 +88,53 @@ def collect_prs(github: GitHub, base: str, head: str, branch: str) -> list[dict]
     """Use commit membership, not merge dates, so late/backported PRs cannot leak in."""
     if base == head:
         return []
-    commits = []
-    for page in range(1, 101):
-        comparison = github.rest(f"compare/{base}...{head}?per_page=100&page={page}")
-        if comparison["status"] == "diverged" and branch.startswith("rc/") and page == 1:
-            # A new RC line is a new rc/vX.Y.Z branch cut from main, so the
-            # previous line's published commit is not its ancestor. Summarize
-            # from where the two lines split.
-            merge_base = (comparison.get("merge_base_commit") or {}).get("sha")
-            if merge_base and merge_base != base:
-                return collect_prs(github, merge_base, head, branch)
-        if comparison["status"] not in ("ahead", "identical"):
-            raise RuntimeError("Published SHA is not an ancestor of the built SHA; verify the channel marker before retrying")
-        commits.extend(c["sha"] for c in comparison["commits"])
-        if len(commits) >= comparison["total_commits"]:
-            break
-        if not comparison["commits"]:
+    first = github.rest(f"compare/{base}...{head}?per_page=100&page=1")
+    if first["status"] == "diverged" and branch.startswith("rc/"):
+        # A new RC line is a new rc/vX.Y.Z branch cut from main, so the
+        # previous line's published commit is not its ancestor. Summarize
+        # from where the two lines split.
+        merge_base = (first.get("merge_base_commit") or {}).get("sha")
+        if merge_base and merge_base != base:
+            return collect_prs(github, merge_base, head, branch)
+    if first["status"] not in ("ahead", "identical"):
+        raise RuntimeError("Published SHA is not an ancestor of the built SHA; verify the channel marker before retrying")
+    commits = [c["sha"] for c in first["commits"]]
+    total_commits = first["total_commits"]
+    comparison = first
+    if len(commits) < total_commits:
+        if not first["commits"]:
             raise RuntimeError("GitHub compare pagination ended early; retry metadata generation")
-    else:
-        raise RuntimeError("More than 10000 commits since publication; repair the channel marker before retrying")
+        if len(first["commits"]) >= 100 and total_commits > 100:
+            last_page = min(100, math.ceil(total_commits / 100))
+            pages = list(range(2, last_page + 1))
+            if len(pages) > 1:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(pages))) as pool:
+                    rest = list(pool.map(lambda p: github.rest(f"compare/{base}...{head}?per_page=100&page={p}"), pages))
+            else:
+                rest = [github.rest(f"compare/{base}...{head}?per_page=100&page={pages[0]}")] if pages else []
+            for comparison in rest:
+                if comparison["status"] not in ("ahead", "identical"):
+                    raise RuntimeError("Published SHA is not an ancestor of the built SHA; verify the channel marker before retrying")
+                commits.extend(c["sha"] for c in comparison["commits"])
+                if len(commits) >= comparison["total_commits"]:
+                    break
+                if not comparison["commits"]:
+                    raise RuntimeError("GitHub compare pagination ended early; retry metadata generation")
+            else:
+                if len(commits) < comparison["total_commits"]:
+                    raise RuntimeError("More than 10000 commits since publication; repair the channel marker before retrying")
+        else:
+            for page in range(2, 101):
+                comparison = github.rest(f"compare/{base}...{head}?per_page=100&page={page}")
+                if comparison["status"] not in ("ahead", "identical"):
+                    raise RuntimeError("Published SHA is not an ancestor of the built SHA; verify the channel marker before retrying")
+                commits.extend(c["sha"] for c in comparison["commits"])
+                if len(commits) >= comparison["total_commits"]:
+                    break
+                if not comparison["commits"]:
+                    raise RuntimeError("GitHub compare pagination ended early; retry metadata generation")
+            else:
+                raise RuntimeError("More than 10000 commits since publication; repair the channel marker before retrying")
     owner, name = github.repo.split("/")
     repository = "repository(owner: " + json.dumps(owner) + ", name: " + json.dumps(name) + ")"
     members = set(commits)
@@ -142,17 +172,28 @@ def collect_prs(github: GitHub, base: str, head: str, branch: str) -> list[dict]
 
 def pr_details(github: GitHub, repository: str, numbers: list[int]) -> list[dict]:
     """Read the summary fields of the picked PRs, PR_DETAIL_BATCH per query."""
-    details = []
-    for start in range(0, len(numbers), PR_DETAIL_BATCH):
-        batch = numbers[start:start + PR_DETAIL_BATCH]
+    batches = [numbers[start:start + PR_DETAIL_BATCH] for start in range(0, len(numbers), PR_DETAIL_BATCH)]
+
+    def _fetch_batch(batch: list[int]) -> list[dict]:
         fields = " ".join(f"pr{number}: pullRequest(number: {number}) {{ {PR_FIELDS} }}" for number in batch)
         result = github.graphql("query { " + repository + " { " + fields + " } }")
+        out = []
         for number in batch:
             pr = result.get(f"pr{number}")
             if not pr:
                 raise RuntimeError(f"GitHub returned no details for merged PR #{number}; retry metadata generation")
             complete_labels(github, repository, pr)
-            details.append(pr)
+            out.append(pr)
+        return out
+
+    if len(batches) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(batches))) as pool:
+            chunks = list(pool.map(_fetch_batch, batches))
+    else:
+        chunks = [_fetch_batch(batch) for batch in batches]
+    details = []
+    for chunk in chunks:
+        details.extend(chunk)
     return details
 
 

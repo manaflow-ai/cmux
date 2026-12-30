@@ -1192,6 +1192,29 @@ _PRISM_PARITY_INPUTS: dict[str, tuple[str, ...]] = {
         "scripts/ci/cargo_test_verdict.py",
         "scripts/ci/feat-parity-check.sh",
     ),
+    "cef-shim-cpp": (
+        "Packages/macOS/CmuxNext/CEFShim",
+        "scripts/cmux-next",
+        "schemas",
+        "scripts/ci/cargo_test_verdict.py",
+        "scripts/ci/feat-parity-check.sh",
+    ),
+    "notices": (
+        "scripts/cmux-next/generate-third-party-notices.sh",
+        "scripts/cmux-next/notices",
+        "scripts/cmux-next/lib/origin-net.sh",
+        "scripts/cmux-next/lib/rbh-source.sh",
+        "cmux-tui/build-support/notices",
+        "Resources/ghostty/themes",
+        "cmux-tui/rust-toolchain.toml",
+        ".cargo/config.toml",
+        "ghostty-next",
+        "ghostty",
+        "THIRD_PARTY_LICENSES.md",
+        "REVIEW.md",
+        "scripts/ci/cargo_test_verdict.py",
+        "scripts/ci/feat-parity-check.sh",
+    ),
 }
 
 
@@ -1557,6 +1580,8 @@ def _prism_parity_key(
         "sdk-msrv",
         "rust-workspace",
         "web",
+        "cef-shim-cpp",
+        "notices",
     )
     extra_closure_paths: list[str] = []
     if mode == "host-identity":
@@ -1638,6 +1663,18 @@ def _prism_parity_key(
             if mode == "rust-workspace" and any(oid == "missing" for _, oid in closure_pairs):
                 return None
             doc["crate_closure"] = closure_pairs
+        if mode == "notices":
+            head_manifests = _prism_cargo_manifests_digest(repo, "HEAD")
+            if head_manifests is None:
+                return None
+            doc["head_cargo_manifests"] = head_manifests
+        elif mode == "cef-shim-cpp":
+            try:
+                cxx_proc = run_bounded(["clang++", "--version"], capture_output=True, text=True, timeout=5, check=False)
+                cxx_ver = cxx_proc.stdout.splitlines()[0].strip() if (cxx_proc.returncode == 0 and cxx_proc.stdout.strip()) else "unknown"
+            except (OSError, subprocess.SubprocessError):
+                cxx_ver = "unknown"
+            doc["cxx_version"] = cxx_ver
     return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 

@@ -143,5 +143,178 @@ class NodeProductCacheStreamingCopyTests(unittest.TestCase):
             self.assertEqual(dst.read_bytes(), data)
 
 
+class Wave147ReleaseFinalizationAndNotesParallelTests(unittest.TestCase):
+    def test_finalize_release_overlaps_checks_and_parallelizes_asset_downloads(self):
+        import argparse
+        import importlib.util
+        import io
+        import threading
+
+        spec = importlib.util.spec_from_file_location(
+            "finalize_release_w147", ROOT / "cmux" / "scripts" / "ci" / "finalize-release.py"
+        )
+        fin = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fin)
+
+        # 1. publish() overlaps 3 pre-publish checks and 2 post-publish checks.
+        pre_barrier = threading.Barrier(3, timeout=3.0)
+        post_barrier = threading.Barrier(2, timeout=3.0)
+        published_state = {"draft": True, "prerelease": False}
+
+        class FakeClient:
+            repo = "manaflow-ai/cmux"
+            api_url = "https://api.github.com"
+            token = "tok"
+
+            def releases(self):
+                pre_barrier.wait()
+                return [{"id": 77, "tag_name": "v1.0.0"}]
+
+            def assets(self, rid):
+                if published_state["draft"]:
+                    pre_barrier.wait()
+                else:
+                    post_barrier.wait()
+                return {"a.dmg": {"name": "a.dmg", "state": "uploaded", "size": 3, "digest": "sha256:x"}}
+
+            def request(self, method, url, *, body=None, **_kw):
+                if method == "GET" and url.endswith("/releases/77"):
+                    pre_barrier.wait()
+                    return {"id": 77, "tag_name": "v1.0.0", "draft": True, "prerelease": False}
+                if method == "PATCH":
+                    published_state["draft"] = False
+                    return {"id": 77, "tag_name": "v1.0.0", "draft": False, "prerelease": False}
+                if method == "GET" and "/releases/tags/" in url:
+                    post_barrier.wait()
+                    return {"id": 77, "tag_name": "v1.0.0", "draft": False, "prerelease": False}
+                raise AssertionError(f"unexpected {method} {url}")
+
+        args = argparse.Namespace(
+            tag="v1.0.0", release_id=77, expect_asset=["a.dmg"], expect_count=1,
+            name=None, target_commitish=None, body_file=None, generate_notes=False,
+            prerelease=None, make_latest=None,
+        )
+        with mock.patch("sys.stdout", io.StringIO()):
+            fin.publish(FakeClient(), args)
+
+        # 2. download() overlaps 3 pre-download checks and 2 concurrent asset transfers.
+        dl_pre = threading.Barrier(3, timeout=3.0)
+        dl_xfer = threading.Barrier(2, timeout=3.0)
+        payloads = {"a.dmg": b"alpha-bytes", "b.dmg": b"beta-bytes"}
+
+        class FakeDlClient:
+            repo = "manaflow-ai/cmux"
+            api_url = "https://api.github.com"
+            token = "tok"
+
+            def releases(self):
+                dl_pre.wait()
+                return [{"id": 77, "tag_name": "v1.0.0"}]
+
+            def assets(self, rid):
+                dl_pre.wait()
+                return {
+                    k: {"name": k, "state": "uploaded", "size": len(v),
+                        "digest": "sha256:" + hashlib.sha256(v).hexdigest(),
+                        "url": f"https://api.github.com/assets/{k}"}
+                    for k, v in payloads.items()
+                }
+
+            def request(self, method, url, **_kw):
+                dl_pre.wait()
+                return {"id": 77, "tag_name": "v1.0.0", "draft": True}
+
+        def fake_open(_client, url):
+            dl_xfer.wait()
+            name = url.rsplit("/", 1)[-1]
+            return io.BytesIO(payloads[name])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dl_args = argparse.Namespace(tag="v1.0.0", release_id=77, asset=["a.dmg", "b.dmg"], dest=Path(tmp))
+            with mock.patch.object(fin, "open_asset_with_fallback", side_effect=fake_open), \
+                    mock.patch("sys.stdout", io.StringIO()):
+                fin.download(FakeDlClient(), dl_args)
+            self.assertEqual((Path(tmp) / "a.dmg").read_bytes(), payloads["a.dmg"])
+            self.assertEqual((Path(tmp) / "b.dmg").read_bytes(), payloads["b.dmg"])
+
+    def test_nightly_release_notes_overlaps_compare_pages_and_pr_detail_batches(self):
+        import re
+        import threading
+        import nightly_release_notes as nrn
+
+        page_barrier = threading.Barrier(2, timeout=3.0)
+        batch_barrier = threading.Barrier(2, timeout=3.0)
+        shas = [f"{i:040x}" for i in range(1, 216)]
+
+        class FakeGitHub:
+            repo = "manaflow-ai/cmux"
+
+            def rest(self, endpoint):
+                if "&page=1" in endpoint:
+                    chunk = shas[:100]
+                elif "&page=2" in endpoint:
+                    page_barrier.wait()
+                    chunk = shas[100:200]
+                elif "&page=3" in endpoint:
+                    page_barrier.wait()
+                    chunk = shas[200:]
+                else:
+                    raise AssertionError(endpoint)
+                return {
+                    "status": "ahead",
+                    "total_commits": len(shas),
+                    "commits": [{"sha": s} for s in chunk],
+                    "base_commit": {"commit": {"committer": {"date": "2026-10-05T12:00:00Z"}}},
+                }
+
+            def graphql(self, query):
+                if "pullRequests(" in query:
+                    return {"pullRequests": {
+                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                        "nodes": [
+                            {"number": i, "mergedAt": "2026-10-06T12:00:00Z", "baseRefName": "main",
+                             "mergeCommit": {"oid": shas[i - 1]}, "updatedAt": "2026-10-06T12:00:00Z"}
+                            for i in range(1, 16)
+                        ],
+                    }}
+                batch_barrier.wait()
+                nums = [int(n) for n in re.findall(r"pr(\d+): pullRequest", query)]
+                return {
+                    f"pr{n}": {
+                        "number": n, "title": f"fix: #{n}", "url": f"https://example.invalid/{n}",
+                        "mergedAt": "2026-10-06T12:00:00Z", "baseRefName": "main",
+                        "mergeCommit": {"oid": shas[n - 1]},
+                        "labels": {"pageInfo": {"hasNextPage": False}, "nodes": []},
+                        "files": {"totalCount": 1, "nodes": [{"path": "Sources/A.swift"}]},
+                    }
+                    for n in nums
+                }
+
+        prs = nrn.collect_prs(FakeGitHub(), "a" * 40, "b" * 40, "main")
+        self.assertEqual([p["number"] for p in prs], list(range(1, 16)))
+
+    def test_cmux_tui_tree_takeover_active_waiter_queries_statuses_concurrently(self):
+        import threading
+        import cmux_tui_tree_takeover as takeover
+
+        status_barrier = threading.Barrier(2, timeout=3.0)
+        sha = "a" * 40
+
+        class FakeApi:
+            def get(self, path):
+                status_barrier.wait()
+                if "status=in_progress" in path:
+                    return {"workflow_runs": [{
+                        "id": 99, "head_branch": takeover.BRANCH, "event": "push", "head_sha": sha,
+                    }]}
+                return {"workflow_runs": []}
+
+            def post(self, path, body):
+                raise AssertionError("should not post")
+
+        found = takeover.active_waiter(FakeApi(), repo="manaflow-ai/cmux", commits=[sha])
+        self.assertEqual(found["id"], 99)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
