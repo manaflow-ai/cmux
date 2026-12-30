@@ -67,7 +67,7 @@ import argparse
 import fnmatch
 import functools
 import importlib.util
-import json, os
+import json
 import re
 import subprocess
 import sys
@@ -90,12 +90,24 @@ TREE_INPUTS = "scripts/cmux-next/cmux-tui-tree-inputs.txt"
 # Inputs of every package test: the manifest, the graph, the test runner and
 # the workflow. A change selects every tier.
 FULL_INPUTS = (
-    PACKAGE + "Package.swift", PACKAGE + "app-ffi-pin.json", PACKAGE + "Package.resolved", GRAPH,
-    ".github/workflows/cmux-next.yml", "scripts/ci/cmux_next_route.py", "scripts/ci/cmux_next_rust_inputs.py",
-    "scripts/ci/select_package_tests.py", "scripts/cmux-next/ci-target-graph.py",
-    "scripts/cmux-next/swift-test-with-hang-sampler.sh", "scripts/cmux-next/main-thread-heavy-suites.py",
-    "scripts/cmux-next/swift-test-shards.py", "scripts/cmux-next/compile-string-catalogs.sh",
-    "scripts/select-ci-xcode.sh", "scripts/ci/xcode-pins.txt", ".xcode-version",
+    PACKAGE + "Package.swift",
+    # The app FFI pin Package.swift reads at manifest time (scripts/ci/app_ffi_pin.py): a re-pin changes it alone.
+    PACKAGE + "app-ffi-pin.json",
+    PACKAGE + "Package.resolved",
+    GRAPH,
+    ".github/workflows/cmux-next.yml",
+    "scripts/ci/cmux_next_route.py",
+    "scripts/ci/cmux_next_rust_inputs.py",
+    "scripts/ci/select_package_tests.py",
+    "scripts/cmux-next/ci-target-graph.py",
+    "scripts/cmux-next/swift-test-with-hang-sampler.sh",
+    # Which suites run in which test process, for every target (#26809).
+    "scripts/cmux-next/main-thread-heavy-suites.py",
+    "scripts/cmux-next/swift-test-shards.py",
+    "scripts/cmux-next/compile-string-catalogs.sh",
+    "scripts/select-ci-xcode.sh",
+    "scripts/ci/xcode-pins.txt",
+    ".xcode-version",
 )
 
 # The binary pins NEXT vendors: GhosttyNextKit's checksum and CEF's manifest.
@@ -139,28 +151,60 @@ DAEMON_PATHS = tuple(path for path in _daemon_map_inputs(ROOT) if not path.endsw
 # The Mac fast tier's own registry and runner (fast-tier.py reads fast-tier.json and quarantine.json).
 NO_FAST_TIER_REASON = "(no Mac fast tier)"
 FAST_TIER_INPUTS = (
-    "scripts/cmux-next/fast-tier.py", "scripts/cmux-next/fast-tier.json",
-    "scripts/cmux-next/quarantine.json", "scripts/cmux-next/fast-tier-cache-key.sh",
+    "scripts/cmux-next/fast-tier.py",
+    "scripts/cmux-next/fast-tier.json",
+    "scripts/cmux-next/quarantine.json",
+    "scripts/cmux-next/fast-tier-cache-key.sh",
 )
 
 # Scripts the swift test job runs before the package tests.
 SWIFT_JOB_INPUTS = (
-    "scripts/cmux-next/bundle-server-helper.sh", "scripts/sign-cmux-bundle-helpers.sh",
-    "scripts/cmux-next/check-app-personalities.sh", "scripts/cmux-next/check-app-ffi-pin.sh",
-    "scripts/cmux-next/tests/bundle-server-helper.test.sh", "scripts/cmux-next/tests/sign-cmux-bundle-helpers.test.sh",
-    "tests/test_check_app_personalities.sh", ".github/actions/setup-cmux-tui-rust/",
-    ".github/actions/runner-cargo-home/", "scripts/ci/fleet-rust-cache.sh",
-    "cmux-tui/crates/cmux-app-ffi/", "cmux-tui/crates/cmux-focus-core/", "cmux-tui/crates/cmux-cloud-start-core/",
-    "cmux-tui/crates/cmux-tab-discard/", "cmux-tui/crates/cmux-browser-rules/", "cmux-tui/crates/cmux-app-closed-tabs/",
-    "cmux-tui/crates/cmux-app-workspace-creation/", "cmux-tui/crates/cmux-cloud-config/", "cmux-tui/crates/cmux-cloud-environment/",
-    "cmux-tui/crates/cmux-build-space/", "cmux-tui/crates/cmux-cloud-handlers/", "cmux-tui/crates/cmux-cloud-machine/",
-    "cmux-tui/crates/cmux-cloud-tasks/", "cmux-tui/crates/cmux-cookie-sync/", "cmux-tui/crates/cmux-daemon-conn-core/",
-    "cmux-tui/crates/cmux-daemon-launch-core/", "cmux-tui/crates/cmux-update-prewarm-core/", "cmux-tui/crates/cmux-health-core/",
-    "cmux-tui/crates/cmux-launch-draft/", "cmux-tui/crates/cmux-sign-clone-sweep/", "cmux-tui/crates/cmux-launch-image/",
-    "cmux-tui/crates/cmux-pane-pictures/", "cmux-tui/crates/cmux-design-core/", "cmux-tui/crates/cmux-chat-markdown/",
-    "cmux-tui/crates/cmux-acpmux-remote-wire/", "cmux-tui/crates/cmux-screenshots/", "cmux-tui/crates/cmux-screen-stream/",
-    "cmux-tui/crates/cmux-local-auth/", "cmux-tui/crates/cmux-imessage/", "cmux-tui/crates/cmux-layout-reducer/",
-    "cmux-tui/crates/cmux-layout-reducer-ffi/", "cmux-tui/crates/cmux-rd-core/", "cmux-tui/crates/cmux-rd-proto/",
+    "scripts/cmux-next/bundle-server-helper.sh",
+    "scripts/sign-cmux-bundle-helpers.sh",
+    "scripts/cmux-next/check-app-personalities.sh",
+    "scripts/cmux-next/check-app-ffi-pin.sh",
+    "scripts/cmux-next/tests/bundle-server-helper.test.sh",
+    "scripts/cmux-next/tests/sign-cmux-bundle-helpers.test.sh",
+    "tests/test_check_app_personalities.sh",
+    ".github/actions/setup-cmux-tui-rust/",
+    ".github/actions/runner-cargo-home/",
+    # The warm target dir the sidebar layout reducer's cargo test sources on a self-hosted Mac (#66891).
+    "scripts/ci/fleet-rust-cache.sh",
+    # check-app-ffi-pin.sh's sources (the pinned CCmuxAppFFI release) and the
+    # sidebar layout reducer's cargo test.
+    "cmux-tui/crates/cmux-app-ffi/",
+    "cmux-tui/crates/cmux-focus-core/",
+    "cmux-tui/crates/cmux-cloud-start-core/",
+    "cmux-tui/crates/cmux-tab-discard/",
+    "cmux-tui/crates/cmux-browser-rules/",
+    "cmux-tui/crates/cmux-app-closed-tabs/",
+    "cmux-tui/crates/cmux-app-workspace-creation/",
+    "cmux-tui/crates/cmux-cloud-config/",
+    "cmux-tui/crates/cmux-cloud-environment/",
+    "cmux-tui/crates/cmux-build-space/",
+    "cmux-tui/crates/cmux-cloud-handlers/",
+    "cmux-tui/crates/cmux-cloud-machine/",
+    "cmux-tui/crates/cmux-cloud-tasks/",
+    "cmux-tui/crates/cmux-cookie-sync/",
+    "cmux-tui/crates/cmux-daemon-conn-core/",
+    "cmux-tui/crates/cmux-daemon-launch-core/",
+    "cmux-tui/crates/cmux-update-prewarm-core/",
+    "cmux-tui/crates/cmux-health-core/",
+    "cmux-tui/crates/cmux-launch-draft/",
+    "cmux-tui/crates/cmux-sign-clone-sweep/",
+    "cmux-tui/crates/cmux-launch-image/",
+    "cmux-tui/crates/cmux-pane-pictures/",
+    "cmux-tui/crates/cmux-design-core/",
+    "cmux-tui/crates/cmux-chat-markdown/",
+    "cmux-tui/crates/cmux-acpmux-remote-wire/",
+    "cmux-tui/crates/cmux-screenshots/",
+    "cmux-tui/crates/cmux-screen-stream/",
+    "cmux-tui/crates/cmux-local-auth/",
+    "cmux-tui/crates/cmux-imessage/",
+    "cmux-tui/crates/cmux-layout-reducer/",
+    "cmux-tui/crates/cmux-layout-reducer-ffi/",
+    "cmux-tui/crates/cmux-rd-core/",
+    "cmux-tui/crates/cmux-rd-proto/",
     "cmux-tui/crates/cmux-rd-ffi/",
     # The SDK's C ABI (the app's daemon client). The SDK it wraps (cmux-tui/bindings/rust/)
     # reaches the app only through the pinned FFI release, whose repin routes the Swift jobs.
@@ -185,10 +229,20 @@ CANARY_SWIFT_PREFIXES = (
 )
 
 GENERATED_INPUTS = (
-    PACKAGE, "plans/cmux-next/", "scripts/cmux-next/regenerate-action-contracts.sh",
-    "scripts/cmux-next/check-action-surfaces.sh", "scripts/cmux-next/judge-action-exports.sh",
-    "schemas/settings/settings-schema.json", "docs/mdm/", "scripts/cmux-next/regenerate-settings-exports.sh",
-    "scripts/cmux-next/check-settings-exports.sh", "scripts/cmux-next/settings-exports.txt",
+    PACKAGE,
+    "plans/cmux-next/",
+    "scripts/cmux-next/regenerate-action-contracts.sh",
+    "scripts/cmux-next/check-action-surfaces.sh",
+    "scripts/cmux-next/judge-action-exports.sh",
+    # The settings exports (regenerate-settings-exports.sh; the generated
+    # files job exports them fresh and compares). The CmuxNextSettings sources
+    # and the export tests are under PACKAGE.
+    # (The defaults snapshot and defaults_guard.py are checked on Linux.)
+    "schemas/settings/settings-schema.json",
+    "docs/mdm/",
+    "scripts/cmux-next/regenerate-settings-exports.sh",
+    "scripts/cmux-next/check-settings-exports.sh",
+    "scripts/cmux-next/settings-exports.txt",
 )
 
 # Under PACKAGE, the generated files job's verdict reads only the generators' own inputs: the action exports
@@ -323,7 +377,10 @@ BUNDLE_INPUTS = (
     "schemas/type-scale/scene-type.json",
     # The Cloud page's declaration the confirm count reads (src/agent-session/acpmux/cloudErgonomics/confirms.ts).
     "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift",
-
+    # The peek pin the composer status imports (src/agent-session/acpmux/peekPin.ts).
+    "schemas/composer-status/peek-pin.json",
+    # The upstream-error copy the agent pane's failure card imports (src/agent-session/acpmux/failureCopy.ts).
+    "web/services/upstreamError.ts",
     # The theme sides the Settings theme page imports (src/pages/settings/themeSides.ts).
     "schemas/theme/theme-sides.json",
 )
@@ -390,22 +447,36 @@ CI_ONLY = (
 # source, and fails on a file they read that routes elsewhere or that cmux-next.yml's push or pull_request
 # paths miss.
 NATIVE_SCRIPT_INPUTS = (
-    "THIRD_PARTY_LICENSES.md", "scripts/ghosttykit-checksums.txt", "scripts/cmux-next/cmux-tui-tree-inputs.txt",
-    "scripts/cmux-next/cef-license/LICENSE.txt", "scripts/ci/apfs_clone.py", "scripts/ci/macho_minos.py",
-    "scripts/ci/macos-floor/swift-exports-14.bin", "scripts/ci/macos-floor/swift-exports-15.bin",
-    "scripts/ci/cmux_tui_tree_key.py", "scripts/ci/lib/signing-runtime-guard.sh", "scripts/ci/signing-keychain.sh",
+    "THIRD_PARTY_LICENSES.md",
+    "scripts/ghosttykit-checksums.txt",
+    "scripts/cmux-next/cmux-tui-tree-inputs.txt",
+    "scripts/cmux-next/cef-license/LICENSE.txt",
+    "scripts/ci/macho_minos.py", "scripts/ci/macos-floor/swift-exports-14.bin", "scripts/ci/macos-floor/swift-exports-15.bin", "scripts/ci/cmux_tui_tree_key.py",
+    "scripts/ci/lib/signing-runtime-guard.sh", "scripts/ci/signing-keychain.sh",
+    # scripts/live-code/seed.sh runs seed_derived_data.py, which reads these two: the app build reads them.
     "scripts/ci/seed_derived_data.py", "scripts/ci/owned_build_state.py", "scripts/ci/r2-cache.sh",
-    "scripts/ci/run-xcodebuild-with-diagnostics.sh", "scripts/ci/github-egress-direct.sh",
-    "scripts/ci/swiftpm-binary-module-guard.sh", "scripts/ci/nightly_version.py",
-    "scripts/ci/swift_incremental_diagnostics.py", "scripts/ci/job_deadline.sh",
+    # reload.sh builds through run-xcodebuild-with-diagnostics.sh, which sources github-egress-direct.sh for the
+    # package fetches xcodebuild resolves before it builds, and swiftpm-binary-module-guard.sh (fetch retries).
+    "scripts/ci/run-xcodebuild-with-diagnostics.sh", "scripts/ci/github-egress-direct.sh", "scripts/ci/swiftpm-binary-module-guard.sh",
+    "scripts/ci/nightly_version.py", "scripts/ci/swift_incremental_diagnostics.py",
+    # The job deadline pin-cmux-tui.sh sources for its rate-limit waits (#67214).
+    "scripts/ci/job_deadline.sh",
+    # The app's daemon capability list, which a build phase checks the bundled daemon against (also a
+    # daemon input), and the Rust cache helper the Chief build phase runs.
     "plans/cmux-next/daemon-capabilities.json", "scripts/ci/fleet-rust-cache.sh",
-    "scripts/ci/check-screen-share-identity.sh", "scripts/ci/timeout.sh", "scripts/ci/lan_cache_fetch.py",
-    "scripts/ci/seed-zig-package-archives.sh", "scripts/ci/zig-packages.lock", "scripts/ci/zig-packages-r2.sh",
-    "scripts/ci/github-release-download.sh", "scripts/ci/github_release_asset.py",
-    "scripts/ci/swiftpm_prefetch_binary_artifacts.py", "scripts/ci/screen_sharing_helper_release.py",
-    "scripts/ci/cmux-machine-channel.py",
-    # The Chief bundles this skill's text, so optchat-chief-input-key.py keys the Chief build on it.
-    "skills/cmux-native-pane/SKILL.md",
+    # The Screen Sharing helper identity check sign-cmux-bundle.sh runs, and the stall bound
+    # ensure-cef.sh wraps its CEF download in.
+    "scripts/ci/check-screen-share-identity.sh", "scripts/ci/timeout.sh",
+    # The LAN cache fetch download-prebuilt-ghosttykit.sh tries before GitHub (#57515).
+    "scripts/ci/lan_cache_fetch.py",
+    # zig-fetch-all.sh seeds the Ghostty build from these locked archives and download helpers.
+    "scripts/ci/seed-zig-package-archives.sh", "scripts/ci/zig-packages.lock",
+    "scripts/ci/zig-packages-r2.sh", "scripts/ci/github-release-download.sh",
+    "scripts/ci/github_release_asset.py",
+    # swiftpm-seed.sh runs this before resolving the app's binary artifacts.
+    "scripts/ci/swiftpm_prefetch_binary_artifacts.py",
+    # build-screen-sharing-helper.sh reads the helper's release (and its machine channel) to bundle it.
+    "scripts/ci/screen_sharing_helper_release.py", "scripts/ci/cmux-machine-channel.py",
 )
 # The CI files that route themselves (the router reads them; the replay checks them).
 CI_SELF = (".github/workflows/cmux-next.yml", "scripts/ci/cmux_next_route.py", "scripts/ci/cmux_next_rust_inputs.py",
@@ -418,9 +489,10 @@ ISOLATED_PRIORITY_SUITES = frozenset((
     "CmuxNextControlTests", "BranchStateResourcesTests", "CLISurfaceParityTests",
 ))
 
-# The priority shard (all a PR into feat-cmux-next runs) holds at most this many suites; past it the regex stalls
-# swift-testing's filter (cmux#27236: 378 suites, a 9.7 KB `.*(A|B|...)\.`, sat 1500 s in TestFilter.apply), and
-# swift_dependent_suites.shard keeps the first this many, the changed suites first, naming the rest.
+# The priority shard only reorders: the broad pass skips its suites and would run them anyway. Past
+# this many suites its regex stalls swift-testing's filter (cmux#27236's 378 suites, a 9.7 KB
+# `.*(A|B|...)\.`, sat 1500 s in Configuration.TestFilter.apply before any test ran, and the broad
+# pass's matching `--skip` stalled the same way), so a diff that wide gets no priority shard.
 MAX_PRIORITY_SUITES = 40
 
 
@@ -482,21 +554,16 @@ GENERATED_OUTPUTS = "scripts/cmux-next/generated_outputs.py"
 def source_literals(directory: Path) -> frozenset[str] | None:
     """The string literals of a target's Swift sources, comment lines left out; None when unreadable."""
     try:
-        if not directory.is_dir():
+        sources = sorted(directory.rglob("*.swift"))
+        if not sources:
             return None
-        found, any_swift, stack = set(), False, [os.fspath(directory)]
-        while stack:
-            with os.scandir(stack.pop()) as entries:
-                for e in entries:
-                    if e.is_dir(follow_symlinks=False):
-                        stack.append(e.path)
-                    elif e.name.endswith(".swift"):
-                        any_swift, raw = True, Path(e.path).read_bytes()
-                        if b'"' in raw:
-                            found.update(m for ln in raw.decode("utf-8").splitlines() if '"' in ln and not ln.lstrip().startswith(("//", "/*", "*")) for m in STRING_LITERAL.findall(ln))
-                        elif not raw.isascii():
-                            raw.decode("utf-8")
-        return frozenset(found) if any_swift else None
+        found: set[str] = set()
+        for source in sources:
+            for line in source.read_text(encoding="utf-8").splitlines():
+                if line.lstrip().startswith(("//", "/*", "*")):
+                    continue
+                found.update(STRING_LITERAL.findall(line))
+        return frozenset(found)
     except (OSError, UnicodeDecodeError):
         return None
 
@@ -678,30 +745,13 @@ class DaemonGraph:
         return index
 
 
-_HEX40 = re.compile(r"^[0-9a-fA-F]{40}$")
-
-
-def _git_head_sha(root: Path) -> str:
-    git_dir = root / ".git"
-    if git_dir.is_dir():
-        try:
-            raw = (git_dir / "HEAD").read_text(encoding="utf-8").strip()
-            if _HEX40.match(raw):
-                return raw
-            if raw.startswith("ref: ") and (ref_file := git_dir / raw[5:].strip()).is_file():
-                sha = ref_file.read_text(encoding="utf-8").strip()
-                if _HEX40.match(sha):
-                    return sha
-        except OSError:
-            pass
-    return subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-
-
 def daemon_graph(root: Path, changed: list[str]) -> DaemonGraph | None:
     """The daemon tier's inputs and placement of CHANGED at ROOT's HEAD; unreadable graphs return None."""
     try:
-        import affected_jobs, git_tree  # noqa: PLC0415
-        head = _git_head_sha(root)
+        import affected_jobs  # noqa: PLC0415 - cargo_test_verdict needs tomllib (Python 3.11)
+        import git_tree  # noqa: PLC0415
+        head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True,
+                              check=True).stdout.strip()
         key = ("daemon", str(root.resolve()), head)
         cached = _READ.get(key)
         if cached is not None and cached.placement.covers(changed):
@@ -716,12 +766,7 @@ def daemon_graph(root: Path, changed: list[str]) -> DaemonGraph | None:
 
 
 def load_graph(root: Path) -> dict:
-    p = root / GRAPH
-    st = p.stat()
-    key = ("graph", p, st.st_mtime_ns, st.st_size)
-    if key not in _READ:
-        _READ[key] = json.loads(p.read_text(encoding="utf-8"))
-    return _READ[key]
+    return json.loads((root / GRAPH).read_text(encoding="utf-8"))
 
 
 def tree_input_paths(root: Path) -> list[str]:
@@ -778,10 +823,7 @@ def app_ffi_excluded(root: Path) -> list[str]:
 def app_ffi_input(root: Path, path: str) -> bool:
     """PATH reaches the CCmuxAppFFI archive: under app_ffi_inputs and outside app_ffi_excluded."""
     import app_ffi_pin  # noqa: PLC0415 - scripts/ci, beside this file
-    inputs = app_ffi_inputs(root)
-    if not app_ffi_pin.is_input(path, inputs, ()):
-        return False
-    return True if not (set(path.split("/")) & set(app_ffi_pin.NOT_BUILT)) else app_ffi_pin.is_input(path, inputs, app_ffi_excluded(root))
+    return app_ffi_pin.is_input(path, app_ffi_inputs(root), app_ffi_excluded(root))
 
 
 def app_ffi_pathspecs(root: Path) -> list[str]:
@@ -843,38 +885,22 @@ def owning_target(graph: dict, path: str) -> str | None:
     return best
 
 
-def _test_swift_index(root: Path, graph: dict) -> tuple[dict[str, list[str]], dict[str, set[str]]]:
-    layout = tuple(sorted((n, t.get("path", "")) for n, t in graph["targets"].items() if t["kind"] == "test" and t.get("path")))
-    key = ("test-swift", root, layout)
-    if key not in _READ:
-        sources: dict[str, list[str]] = {}
-        stems: dict[str, set[str]] = {}
-        for name, rel in layout:
-            files = [os.path.join(dp, fn) for dp, _d, fns in os.walk(root / rel) for fn in fns if fn.endswith(".swift")] if (root / rel).is_dir() else []
-            files.sort()
-            sources[name] = files
-            for f in files:
-                stems.setdefault(os.path.basename(f)[:-6], set()).add(name)
-        _READ[key] = (sources, stems)
-    return _READ[key]
-
-
 def priority_suites(root: Path, graph: dict, changed: list[str]) -> set[str]:
     """Find test suites whose Swift source or test file changed in this diff."""
-    stems = [Path(path).stem for path in changed if path.startswith(PACKAGE) and path.endswith(".swift")]
-    remaining = {stem if stem.endswith("Tests") else stem + "Tests" for stem in stems} - ISOLATED_PRIORITY_SUITES
-    found: set[str] = set()
-    for target in graph["targets"].values():
-        if not remaining:
-            break
-        if target["kind"] != "test" or not target.get("path"):
+    test_dirs = [root / target["path"] for target in graph["targets"].values()
+                 if target["kind"] == "test" and target.get("path")]
+    names: set[str] = set()
+    for path in changed:
+        if not path.startswith(PACKAGE) or not path.endswith(".swift"):
             continue
-        directory = root / target["path"]
-        found |= {name for name in remaining if (directory / f"{name}.swift").is_file()}
-        if remaining - found and directory.is_dir():
-            found |= {p.stem for p in directory.rglob("*.swift") if p.stem in remaining}
-        remaining -= found
-    return found
+        stem = Path(path).stem
+        candidate = stem if stem.endswith("Tests") else stem + "Tests"
+        if candidate in ISOLATED_PRIORITY_SUITES:
+            continue
+        if any((directory / f"{candidate}.swift").is_file() or
+               any(directory.rglob(f"{candidate}.swift")) for directory in test_dirs):
+            names.add(candidate)
+    return names
 
 
 WORKFLOW = ".github/workflows/cmux-next.yml"
@@ -885,40 +911,37 @@ SUITE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 @dataclass(frozen=True)
 class FastTierScope:
+    """What the Mac fast tier reads besides its registry and every tier's inputs."""
+    # Test targets holding its CmuxNext suites; None when one cannot be placed (every test target counts).
     targets: frozenset[str] | None
+    # The package directories its swift entries build (`swift build --build-tests --package-path`).
     packages: frozenset[str]
 
 
-def _scan_declared_suites(sources: dict[str, list[str]], suites: set[str]) -> dict[str, set[str]]:
-    hits: dict[str, set[str]] = {s: set() for s in suites}
-    if not suites:
-        return hits
-    declared = re.compile(r"\b(?:class|struct|actor|enum)\s+(" + "|".join(re.escape(s) for s in sorted(suites)) + r")\b")
-    for name, files in sources.items():
-        pending = set(suites)
-        for source in files:
-            if not pending:
-                break
-            try:
-                text = Path(source).read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                for s in pending:
-                    hits[s].add(name)
-                break
-            for m in declared.finditer(text):
-                if (s := m.group(1)) in pending:
-                    hits[s].add(name)
-                    pending.discard(s)
-    return hits
-
-
 def suite_targets(root: Path, graph: dict, suite: str) -> set[str]:
-    """The CmuxNext test targets that declare `suite` (file stem, else type declaration; unreadable counts)."""
-    sources, stems = _test_swift_index(root, graph)
-    return set(stems[suite]) if suite in stems else _scan_declared_suites(sources, {suite})[suite]
+    """The CmuxNext test targets that declare `suite`: those with a file of that name, else those whose
+    sources declare a type so named (an unreadable source counts)."""
+    sources = {name: sorted((root / target["path"]).rglob("*.swift"))
+               for name, target in graph["targets"].items() if target["kind"] == "test" and target.get("path")}
+    found = {name for name, files in sources.items() if any(source.stem == suite for source in files)}
+    if found:
+        return found
+    declared = re.compile(rf"\b(?:class|struct|actor|enum)\s+{re.escape(suite)}\b")
+    for name, files in sources.items():
+        for source in files:
+            try:
+                if declared.search(source.read_text(encoding="utf-8")):
+                    found.add(name)
+                    break
+            except (OSError, UnicodeDecodeError):
+                found.add(name)
+                break
+    return found
 
 
 def fast_tier_job_actions(root: Path) -> frozenset[str] | None:
+    """The local actions (`uses: ./...`) the Mac fast tier job runs, from the workflow itself; None when
+    it cannot be read (every local action then counts). Read once a run, and only for a changed action."""
     if ("fast-actions", root) not in _READ:
         _READ["fast-actions", root] = _fast_tier_job_actions(root)
     return _READ["fast-actions", root]
@@ -927,27 +950,17 @@ def fast_tier_job_actions(root: Path) -> frozenset[str] | None:
 def _fast_tier_job_actions(root: Path) -> frozenset[str] | None:
     try:
         import yaml  # noqa: PLC0415 - only the workflow readers need it
-        jobs = yaml.load((root / WORKFLOW).read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))["jobs"]
-        return frozenset(step["uses"][2:].rstrip("/") + "/" for step in jobs[FAST_TIER_JOB]["steps"]
+        jobs = yaml.load((root / WORKFLOW).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+        steps = jobs[FAST_TIER_JOB]["steps"]
+        return frozenset(step["uses"][2:].rstrip("/") + "/" for step in steps
                          if isinstance(step, dict) and str(step.get("uses", "")).startswith("./"))
     except Exception:  # noqa: BLE001 - unreadable: every local action counts (route below)
         return None
 
 
-def _fast_tier_packages(root: Path) -> frozenset[str]:
-    if ("fast-pkgs", root) not in _READ:
-        try:
-            entries = json.loads((root / FAST_TIER_REGISTRY).read_text(encoding="utf-8"))["entries"]
-            _READ["fast-pkgs", root] = frozenset(
-                str(e.get("package") or "").strip("/") + "/"
-                for e in entries if isinstance(e, dict) and e.get("kind") == "swift" and str(e.get("package") or "").strip("/")
-            )
-        except (OSError, ValueError, KeyError, TypeError):
-            _READ["fast-pkgs", root] = frozenset()
-    return _READ["fast-pkgs", root]
-
-
 def fast_tier_scope(root: Path, graph: dict) -> FastTierScope:
+    """The Mac fast tier's suites and packages (fast-tier.json `swift` entries). A CmuxNext entry whose
+    suite no test target declares, or with no plain suite name, makes every test target count."""
     if ("fast", root) not in _READ:
         _READ["fast", root] = _fast_tier_scope(root, graph)
     return _READ["fast", root]
@@ -958,7 +971,9 @@ def _fast_tier_scope(root: Path, graph: dict) -> FastTierScope:
         entries = json.loads((root / FAST_TIER_REGISTRY).read_text(encoding="utf-8"))["entries"]
     except (OSError, ValueError, KeyError, TypeError):
         return FastTierScope(None, frozenset())
-    targets, packages, placed, suites_needed = set(), set(), True, []
+    targets: set[str] = set()
+    packages: set[str] = set()
+    placed = True
     for entry in entries:
         if not isinstance(entry, dict) or entry.get("kind") != "swift":
             continue
@@ -968,25 +983,13 @@ def _fast_tier_scope(root: Path, graph: dict) -> FastTierScope:
             continue
         packages.add(package + "/")
         if package + "/" != PACKAGE:
-            continue
+            continue  # another package: its whole directory is an input (packages)
         suite = str(entry.get("filter") or "")
-        if SUITE_NAME.fullmatch(suite):
-            suites_needed.append(suite)
+        found = suite_targets(root, graph, suite) if SUITE_NAME.fullmatch(suite) else set()
+        if found:
+            targets |= found
         else:
             placed = False
-    if suites_needed and placed:
-        sources, stems = _test_swift_index(root, graph)
-        by_decl = {s for s in suites_needed if s not in stems}
-        for s in suites_needed:
-            if s in stems:
-                targets |= stems[s]
-        if by_decl:
-            scanned = _scan_declared_suites(sources, by_decl)
-            for s in by_decl:
-                if scanned[s]:
-                    targets |= scanned[s]
-                else:
-                    placed = False
     return FastTierScope(frozenset(targets) if placed else None, frozenset(packages))
 
 
@@ -1076,7 +1079,7 @@ def linux_job(job, root: Path | None, seen: frozenset[str] = frozenset()) -> boo
         return False
     try:
         import yaml  # noqa: PLC0415
-        called = yaml.load((root / uses[2:]).read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))["jobs"]
+        called = yaml.load((root / uses[2:]).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
     except Exception:  # noqa: BLE001 - unreadable: it may run on a Mac
         return False
     return isinstance(called, dict) and bool(called) and all(
@@ -1160,8 +1163,8 @@ def workflow_change(base_text: str, head_text: str, root: Path | None = None) ->
     try:
         import yaml  # noqa: PLC0415
         _workflow_jobs()  # linux_job reads runs-on through it: no reader runs every tier, like a parse failure
-        base = yaml.load(base_text, Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))
-        head = yaml.load(head_text, Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))
+        base = yaml.load(base_text, Loader=yaml.BaseLoader)
+        head = yaml.load(head_text, Loader=yaml.BaseLoader)
     except Exception as error:  # noqa: BLE001 - any failure to compare runs every tier
         return WorkflowChange(f"the base and head workflows could not be compared ({error.__class__.__name__})")
     if not (isinstance(base, dict) and isinstance(head, dict)
@@ -1331,16 +1334,6 @@ def hot_layer(root: Path, path: str, read) -> str | None:
     return None
 
 
-def _reads_index(graph: dict, tests):
-    exact, patterns = {}, {}
-    for name in tests:
-        for r in graph["targets"][name].get("reads", []):
-            (patterns if ("*" in r or r.endswith("/")) else exact).setdefault(r, []).append(name)
-    pat_items = tuple((p, tuple(ns)) for p, ns in patterns.items())
-    return (lambda path: path in exact or any(matches(path, p) for p, _ in pat_items),
-            lambda path: [*exact.get(path, ()), *(n for p, ns in pat_items if matches(path, p) for n in ns)])
-
-
 def hot_only_layers(root: Path, event: str, changed: list[str] | None, labels: set[str],
                     base_workflow: str | None = None, repin: str | None = None) -> dict[str, list[str]] | None:
     """The hot layers ({"web"|"rust": paths}) of a pull request into feat-cmux-next whose change a running app takes
@@ -1350,14 +1343,14 @@ def hot_only_layers(root: Path, event: str, changed: list[str] | None, labels: s
         return None
     graph = load_graph(root)
     tests = [name for name, target in graph["targets"].items() if target["kind"] == "test"]
-    read, _readers = _reads_index(graph, tests)
+    read = lambda path: any(matches(path, r) for name in tests for r in graph["targets"][name].get("reads", []))  # noqa: E731
     layers: dict[str, list[str]] = {}
     rest = []
     for path in changed:
         layer = hot_layer(root, path, read)
         if layer:
             layers.setdefault(layer, []).append(path)
-        elif not ((path.startswith("webviews/test/") or (path.startswith("webviews/src/") and path.endswith((".test.ts", ".test.tsx")))) and not read(path) and path not in NATIVE_SCRIPT_INPUTS and path not in FULL_INPUTS and path not in VENDORED_PINS):
+        else:
             rest.append(path)
     if not layers:
         return None
@@ -1385,8 +1378,6 @@ def full_ci_app_compile(root: Path, event: str, changed: list[str], labels: set[
     other full-ci tiers stay. Every feat-cmux-next push still runs the Release compile (path_route: push), so the
     merge is fully covered, as fast_tier_cargo_route.py does for the cargo fast tier under full-ci."""
     reach = path_route(root, event, changed, labels - {"full-ci"}, base_workflow, repin)
-    # Preserve the ordinary route's bounded selection for the PR fleet lane.
-    result.priority_suites = reach.priority_suites.copy()
     if reach.full or reach.native or reach.mac_release or reach.cmuxnext_swift:
         return
     result.native = result.mac_release = False
@@ -1465,32 +1456,42 @@ def path_route(root: Path, event: str, changed: list[str] | None, labels: set[st
     graph = load_graph(root)
     tests = {name for name, target in graph["targets"].items() if target["kind"] == "test"}
     result.priority_suites = priority_suites(root, graph, changed)
-    read, readers_of = _reads_index(graph, tests)
-    tree_inputs = tree_input_paths(root)
+    if len(result.priority_suites) > MAX_PRIORITY_SUITES:
+        result.reasons.append(f"{len(result.priority_suites)} changed Swift suites: no priority shard"
+                              f" (over {MAX_PRIORITY_SUITES}, its filter stalls swift-testing)")
+        result.priority_suites = set()
+    read = lambda path: any(matches(path, r) for name in tests for r in graph["targets"][name].get("reads", []))  # noqa: E731
+    # The fast tiers: a web nit or a CI change lands in minutes. ci-web's bundle --check stands in for
+    # the app compile; actionlint, the CI tests and the routing replay check CI changes. A file a Mac
+    # tier reads keeps its tier, and a dev-build PR still compiles its dogfood app.
+    tree_inputs_early = tree_input_paths(root)
     linux_tests = linux_guard_tests(root)
-    unread = {path for path in changed if unread_doc(root, graph, path, tree_inputs)}
+    unread = {path for path in changed if unread_doc(root, graph, path, tree_inputs_early)}
     for path in sorted(unread):
         result.reasons.append(f"{path} is a doc no test or generator names {UNREAD_DOC_REASON}")
     if "dev-build" not in labels and not workflow_tiers and all(
         (web_fast(path) or ci_only(path) or linux_only_test(path, linux_tests))
-        and (path in unread or not consumed(path, tree_inputs, read)) for path in changed
+        and (path in unread or not consumed(path, tree_inputs_early, read)) for path in changed
     ):
         kinds = sorted({"CI" if ci_only(path) else "Linux-lane test" if linux_only_test(path, linux_tests)
                         else "non-app" if no_app_input(path) else "web" for path in changed})
         result.reasons.append(f"only {' and '.join(kinds)} files changed: Linux checks cover them (no Mac tier)")
         return result
     packages = package_inputs(root, graph)
+    tree_inputs = tree_input_paths(root)
     daemon = daemon_graph(root, changed)
     if daemon is None:
         result.reasons.append("the crate graph could not be read: the daemon tier routes by the tree key's inputs")
     daemon_closure = closure(graph, set(LIVE_DAEMON_SUBJECTS))
+    # Targets whose sources (or local packages) changed: the package build itself can change. A web
+    # bundle input is none of them: it changes only the resources the bundle targets copy (BUNDLE_INPUTS).
     changed_targets: set[str] = set()
-    fast_packages, fast = _fast_tier_packages(root), None
+    fast = fast_tier_scope(root, graph)
 
     for path in changed:
         if path in unread or (quiet_workflow and path == WORKFLOW):
             continue
-        if any(under(path, package) for package in fast_packages):
+        if any(under(path, package) for package in fast.packages):
             result.fast_package = True
         actions = fast_tier_job_actions(root) if path.startswith(".github/actions/") else frozenset()
         if path.startswith(".github/actions/") and (actions is None or any(under(path, a) for a in actions)):
@@ -1587,13 +1588,12 @@ def path_route(root: Path, event: str, changed: list[str] | None, labels: set[st
                 changed_targets |= users
                 result.native = result.scheme = True
                 result.reasons.append(f"{path} is in local package {name}, used by {', '.join(sorted(users))}")
-        for name in dict.fromkeys(readers_of(path)):
-            result.tests.add(name)
-            result.reasons.append(f"{path} is read by {name}")
-            if fast is None:
-                fast = fast_tier_scope(root, graph)
-            if fast.targets is None or name in fast.targets:
-                result.fast_reads = True
+        for name in tests:
+            if any(matches(path, read) for read in graph["targets"][name].get("reads", [])):
+                result.tests.add(name)
+                result.reasons.append(f"{path} is read by {name}")
+                if fast.targets is None or name in fast.targets:
+                    result.fast_reads = True
 
     if result.full:
         return result
@@ -1602,22 +1602,9 @@ def path_route(root: Path, event: str, changed: list[str] | None, labels: set[st
             setattr(result, tier, True)
         result.all_tests |= "swift" in job_tiers
     result.package_build = bool(changed_targets)
-    if changed_targets:
-        rev: dict[str, list[str]] = {}
-        for tname, tinfo in graph["targets"].items():
-            for dep in tinfo["targets"]:
-                rev.setdefault(dep, []).append(tname)
-        affected, pending = set(), list(changed_targets)
-        while pending:
-            if (cur := pending.pop()) not in affected:
-                affected.add(cur)
-                pending.extend(rev.get(cur, ()))
-        result.tests |= affected & tests
-    try:  # then the suites that use what changed, capped (its own module: R6; a sparse checkout lacking it: none)
-        shard = importlib.import_module("swift_dependent_suites").shard
-        result.priority_suites = shard(root, graph, changed, result, MAX_PRIORITY_SUITES, ISOLATED_PRIORITY_SUITES)
-    except ImportError:
-        pass
+    for name in tests:
+        if name in changed_targets or closure(graph, {name}) & changed_targets:
+            result.tests.add(name)
     if changed_targets & daemon_closure or changed_targets & set(DAEMON_DIRECT_TARGETS):
         result.daemon = True
         result.reasons.append(
@@ -1687,16 +1674,26 @@ def outputs(result: Route) -> dict[str, str]:
     macos = result.macos()
     fast_tier = result.fast_tier()
     return {
-        "native": flag(result.native), "swift_canary": flag(result.swift_canary),
-        "cmuxnext_swift": flag(result.cmuxnext_swift), "mac_release": flag(result.mac_release),
-        "cef_shim": flag(result.cef_shim), "macos": flag(macos), "fast_tier": flag(fast_tier),
-        "ffi_repin": flag(result.ffi_repin), "scheme": flag(result.scheme or result.webview or result.full),
-        "generated": flag(result.generated), "swift": flag(result.swift), "daemon": flag(result.daemon),
-        "full": flag(result.full), "vendored_pin": flag(result.vendored_pin),
-        "swift_filter": swift_filter(result), "swift_priority_filter": swift_priority_filter(result),
+        "native": flag(result.native),
+        "swift_canary": flag(result.swift_canary),
+        "cmuxnext_swift": flag(result.cmuxnext_swift),
+        "mac_release": flag(result.mac_release),
+        "cef_shim": flag(result.cef_shim),
+        "macos": flag(macos),
+        "fast_tier": flag(fast_tier),
+        "ffi_repin": flag(result.ffi_repin),
+        "scheme": flag(result.scheme or result.webview or result.full),
+        "generated": flag(result.generated),
+        "swift": flag(result.swift),
+        "daemon": flag(result.daemon),
+        "full": flag(result.full),
+        "vendored_pin": flag(result.vendored_pin),
+        "swift_filter": swift_filter(result),
+        "swift_priority_filter": swift_priority_filter(result),
         "swift_targets": "all" if result.full or result.all_tests else " ".join(sorted(result.tests)),
         "swift_canary_targets": " ".join(sorted(result.swift_canary_targets)),
-        "hot_only": flag(result.hot_only), "hot_layers": " ".join(sorted(result.hot_layers)),
+        "hot_only": flag(result.hot_only),
+        "hot_layers": " ".join(sorted(result.hot_layers)),
     }
 
 
@@ -1714,13 +1711,16 @@ def main(argv: list[str]) -> int:
                              "cmux-next.yml that skips its Mac part on a hot-only pull request")
     args = parser.parse_args(argv)
 
-    changed = ([line for line in args.changed_files.read_text(encoding="utf-8").splitlines() if line]
-               if args.changed_files else None)
+    changed = None
+    if args.changed_files:
+        changed = [line for line in args.changed_files.read_text(encoding="utf-8").splitlines() if line]
     labels = {label for label in args.labels.split(",") if label}
-    base_workflow = (base_workflow_text(args.root, args.base_rev)
-                     if args.base_rev and changed and WORKFLOW in changed else None)
-    repin = (pure_ffi_repin(args.root, changed, args.base_rev)
-             if args.event == "pull_request" and "full-ci" not in labels else None)
+    base_workflow = None
+    if args.base_rev and changed and WORKFLOW in changed:
+        base_workflow = base_workflow_text(args.root, args.base_rev)
+    repin = None
+    if args.event == "pull_request" and "full-ci" not in labels:
+        repin = pure_ffi_repin(args.root, changed, args.base_rev)
     result = route(args.root, args.event, changed, labels, base_workflow, repin)
     values = outputs(result)
     if args.hot_only:
@@ -1730,21 +1730,22 @@ def main(argv: list[str]) -> int:
     if args.github_output:
         with args.github_output.open("a", encoding="utf-8") as stream:
             stream.write("\n".join(lines) + "\n")
-    if args.summary:
+    if args.summary and args.hot_only:
         with args.summary.open("a", encoding="utf-8") as stream:
-            if args.hot_only:
-                stream.write(f"### hot-only route\n\nhot_only: {values['hot_only']} "
-                             f"(layers: {values['hot_layers'] or 'none'})\n\n")
-            else:
-                stream.write("### cmux-next tiers\n\n| tier | runs |\n| --- | --- |\n")
-                for key in ("generated", "native", "swift_canary", "cmuxnext_swift", "mac_release", "scheme", "swift", "daemon", "fast_tier", "full", "hot_only"):
-                    stream.write(f"| {key} | {values[key]} |\n")
-                stream.write(f"\nSwift test targets: {values['swift_targets'] or 'none'}\n\n")
-                stream.write(f"PR priority Swift suites: {', '.join(sorted(result.priority_suites)) or 'none'}\n\n")
-                stream.write(f"Swift canary targets: {values['swift_canary_targets'] or 'none'}\n\n")
+            stream.write(f"### hot-only route\n\nhot_only: {values['hot_only']} "
+                         f"(layers: {values['hot_layers'] or 'none'})\n\n")
             for reason in dict.fromkeys(result.reasons):
-                if not args.hot_only or HOT_ONLY_REASON in reason:
+                if HOT_ONLY_REASON in reason:
                     stream.write(f"- {reason}\n")
+    elif args.summary:
+        with args.summary.open("a", encoding="utf-8") as stream:
+            stream.write("### cmux-next tiers\n\n| tier | runs |\n| --- | --- |\n")
+            for key in ("generated", "native", "swift_canary", "cmuxnext_swift", "mac_release", "scheme", "swift", "daemon", "fast_tier", "full", "hot_only"):
+                stream.write(f"| {key} | {values[key]} |\n")
+            stream.write(f"\nSwift test targets: {values['swift_targets'] or 'none'}\n\n")
+            stream.write(f"Swift canary targets: {values['swift_canary_targets'] or 'none'}\n\n")
+            for reason in dict.fromkeys(result.reasons):
+                stream.write(f"- {reason}\n")
     return 0
 
 
