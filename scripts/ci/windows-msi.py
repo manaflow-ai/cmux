@@ -34,6 +34,7 @@ the signing path works before a real certificate exists. Secrets are never print
 """
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -178,27 +179,34 @@ def table(msi, name):
 
 
 def verify(msi, expected_sizes=None, ca=None):
-    files = {r["FileName"].split("|")[-1]: int(r["FileSize"]) for r in table(msi, "File")}
-    want = [name for _, name in FILES]
-    if sorted(files) != sorted(want):
-        raise Fail(f"{msi}: files {sorted(files)}, expected {sorted(want)}")
-    for name, size in (expected_sizes or {}).items():
-        if files[name] != size:
-            raise Fail(f"{msi}: {name} is {files[name]} bytes in the MSI, {size} staged")
-    env = table(msi, "Environment")
-    if [(r["Name"], r["Value"], r["Component_"]) for r in env] != [("=-PATH", "[~];[BinDir]", "cpath")]:
-        raise Fail(f"{msi}: Environment table is {env}")
-    seq = {r["Action"]: int(r["Sequence"]) for r in table(msi, "InstallExecuteSequence")}
-    if not (seq.get("RemoveEnvironmentStrings", 0) < seq.get("InstallFiles", 0) < seq.get("WriteEnvironmentStrings", 0)):
-        raise Fail(f"{msi}: environment actions are not scheduled around InstallFiles: {seq}")
-    up = {r["ActionProperty"]: r for r in table(msi, "Upgrade")}
-    if int(up["WIX_UPGRADE_DETECTED"]["Attributes"]) & MSI_VERSION_UPGRADE_INCLUSIVE == 0:
-        raise Fail(f"{msi}: an equal version would install beside the old one: {up}")
-    props = {r["Property"]: r["Value"] for r in table(msi, "Property")}
-    if props.get("MSIINSTALLPERUSER") != "1" or props.get("UpgradeCode", "").lower().strip("{}") != UPGRADE_CODE:
-        raise Fail(f"{msi}: not the per-user cmux product: {props}")
-    if ca:
-        run(["osslsigncode", "verify", "-in", msi, "-CAfile", ca])
+    table_names = ("File", "Environment", "InstallExecuteSequence", "Upgrade", "Property")
+    workers = len(table_names) + (1 if ca else 0)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        table_futs = {name: pool.submit(table, msi, name) for name in table_names}
+        ca_fut = pool.submit(run, ["osslsigncode", "verify", "-in", msi, "-CAfile", ca]) if ca else None
+        # Collect in deterministic validation order so any failure matches serial order.
+        file_rows = table_futs["File"].result()
+        files = {r["FileName"].split("|")[-1]: int(r["FileSize"]) for r in file_rows}
+        want = [name for _, name in FILES]
+        if sorted(files) != sorted(want):
+            raise Fail(f"{msi}: files {sorted(files)}, expected {sorted(want)}")
+        for name, size in (expected_sizes or {}).items():
+            if files[name] != size:
+                raise Fail(f"{msi}: {name} is {files[name]} bytes in the MSI, {size} staged")
+        env = table_futs["Environment"].result()
+        if [(r["Name"], r["Value"], r["Component_"]) for r in env] != [("=-PATH", "[~];[BinDir]", "cpath")]:
+            raise Fail(f"{msi}: Environment table is {env}")
+        seq = {r["Action"]: int(r["Sequence"]) for r in table_futs["InstallExecuteSequence"].result()}
+        if not (seq.get("RemoveEnvironmentStrings", 0) < seq.get("InstallFiles", 0) < seq.get("WriteEnvironmentStrings", 0)):
+            raise Fail(f"{msi}: environment actions are not scheduled around InstallFiles: {seq}")
+        up = {r["ActionProperty"]: r for r in table_futs["Upgrade"].result()}
+        if int(up["WIX_UPGRADE_DETECTED"]["Attributes"]) & MSI_VERSION_UPGRADE_INCLUSIVE == 0:
+            raise Fail(f"{msi}: an equal version would install beside the old one: {up}")
+        props = {r["Property"]: r["Value"] for r in table_futs["Property"].result()}
+        if props.get("MSIINSTALLPERUSER") != "1" or props.get("UpgradeCode", "").lower().strip("{}") != UPGRADE_CODE:
+            raise Fail(f"{msi}: not the per-user cmux product: {props}")
+        if ca_fut is not None:
+            ca_fut.result()
     return files
 
 
@@ -236,12 +244,17 @@ def sign(path, sig, timestamp):
     os.replace(out, path)
 
 
+_HAS_FILE_DIGEST = hasattr(hashlib, "file_digest")
+
+
 def sha256(path):
-    h = hashlib.sha256()
     with open(path, "rb") as f:
+        if _HAS_FILE_DIGEST:
+            return hashlib.file_digest(f, "sha256").hexdigest()
+        h = hashlib.sha256()
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
-    return h.hexdigest()
+        return h.hexdigest()
 
 
 def build(args):
@@ -253,18 +266,31 @@ def build(args):
         staged = os.path.join(work, "bin")
         os.mkdir(staged)
         sig = signer(args, work)
-        sizes = {}
+        staged_items = []
         for base, name in FILES:
             src = os.path.join(args.dist, f"{base}-{TARGET}.exe")
             if not os.path.isfile(src):
                 raise Fail(f"{src} is missing")
-            dst = os.path.join(staged, name)
-            shutil.copyfile(src, dst)
+            staged_items.append((src, os.path.join(staged, name), name))
+
+        def _stage_one(item):
+            src_path, dst_path, bin_name = item
+            shutil.copyfile(src_path, dst_path)
             if sig:
-                sign(dst, sig, args.timestamp_url)
+                sign(dst_path, sig, args.timestamp_url)
                 if sig[2]:
-                    run(["osslsigncode", "verify", "-in", dst, "-CAfile", sig[2]])
-            sizes[name] = os.path.getsize(dst)
+                    run(["osslsigncode", "verify", "-in", dst_path, "-CAfile", sig[2]])
+            return bin_name, os.path.getsize(dst_path)
+
+        sizes = {}
+        if len(staged_items) > 1:
+            with ThreadPoolExecutor(max_workers=min(8, len(staged_items))) as pool:
+                for bin_name, size in pool.map(_stage_one, staged_items):
+                    sizes[bin_name] = size
+        else:
+            for item in staged_items:
+                bin_name, size = _stage_one(item)
+                sizes[bin_name] = size
         src = os.path.join(work, "cmux.wxs")
         with open(src, "w") as f:
             f.write(wxs(version, staged))

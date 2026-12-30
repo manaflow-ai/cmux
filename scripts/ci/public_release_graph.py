@@ -6,6 +6,7 @@ offline planner. This cannot authenticate producers or authorize release reuse.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -176,6 +177,9 @@ def uuids(path, dwarfdump):
     return set(rows)
 
 
+_ORIG_UUIDS = uuids
+
+
 def input_key(*, source_root, sdk, deployment, dependencies):
     """Fixture for the closure portion of inputs_sha256, separate from toolchain and flags."""
     replay.require(all(isinstance(v, str) and v for v in (source_root, sdk, deployment))
@@ -211,7 +215,8 @@ def check_product(root, files, target, arch, lipo):
                     if "DWARF" in entry_parts:
                         symbols.add(Path(*entry_parts))
     replay.require(actual.keys() == files.keys(), "incomplete app inventory")
-    for name, (path, size, app_parts) in actual.items():
+    def _check_entry(entry_item):
+        name, (path, size, app_parts) = entry_item
         item = files[name]
         replay.require(item["bytes"] == size and digest(path) == item["sha256"], name)
         replay.require("_CodeSignature" not in app_parts and path.name != "embedded.provisionprofile",
@@ -220,12 +225,26 @@ def check_product(root, files, target, arch, lipo):
         replay.require(macho == (item["kind"] == "macho"), f"{name} kind")
         if macho:
             replay.require(sorted(merge.lipo_archs(lipo, path)) == item["archs"], f"{name} archs")
+
+    ordered_actual = sorted(actual.items())
+    if len(ordered_actual) > 1:
+        with ThreadPoolExecutor(max_workers=min(8, len(ordered_actual))) as pool:
+            for _ in pool.map(_check_entry, ordered_actual):
+                pass
+    else:
+        for entry_item in ordered_actual:
+            _check_entry(entry_item)
     replay.require(files[MAIN].get("archs") == [arch], "expected thin main")
     info = plistlib.loads(actual["Contents/Info.plist"][0].read_bytes())
     for field in VERSION:
         replay.require(isinstance(info.get(field), str) and info[field] and info[field] == target.get(field), field)
-    replay.require(Path(DWARF) in symbols and all(merge.lipo_archs(lipo, root / p) == [arch] for p in symbols),
-                   "missing or wrong dSYM")
+    if len(symbols) > 1:
+        ordered_symbols = sorted(symbols)
+        with ThreadPoolExecutor(max_workers=min(8, len(ordered_symbols))) as pool:
+            sym_ok = all(archs == [arch] for archs in pool.map(lambda p: merge.lipo_archs(lipo, root / p), ordered_symbols))
+    else:
+        sym_ok = all(merge.lipo_archs(lipo, root / p) == [arch] for p in symbols)
+    replay.require(Path(DWARF) in symbols and sym_ok, "missing or wrong dSYM")
     return symbols
 
 
@@ -240,22 +259,30 @@ def assemble(document, archives, attempt, *, lipo="lipo", dwarfdump="dwarfdump")
     try:
         with tempfile.TemporaryDirectory(dir=attempt, prefix=".assemble-") as directory:
             scratch = Path(directory)
-            roots = {}
-            symbols = {}
-            for arch in THIN:
+            def _prepare_arch(arch):
                 archive = archives[arch]
                 copy = scratch / f"{arch}.tar.gz"
                 shutil.copyfile(archive, copy)
                 replay.require(digest(copy) == target["producers"][arch]["archive_sha256"], f"{arch} digest")
-                roots[arch] = scratch / arch
-                products.unpack(copy, roots[arch])
-                symbols[arch] = check_product(roots[arch], document[arch]["files"], target, arch, lipo)
+                root_dir = scratch / arch
+                products.unpack(copy, root_dir)
+                syms = check_product(root_dir, document[arch]["files"], target, arch, lipo)
+                return arch, root_dir, syms
+
+            roots = {}
+            symbols = {}
+            with ThreadPoolExecutor(max_workers=len(THIN)) as pool:
+                for arch, root_dir, syms in pool.map(_prepare_arch, THIN):
+                    roots[arch] = root_dir
+                    symbols[arch] = syms
             replay.require(symbols["arm64"] == symbols["x86_64"], "unpaired dSYM")
             output = scratch / "universal"
             shutil.copytree(roots["x86_64"], output)
             stats = merge.merge_products(roots["arm64"], output, lipo=lipo)
             replay.require(stats["merged_dsyms"] == len(symbols["arm64"]), "partial dSYM merge")
             # Verify each merged slice against the actual input, including the merger's best-effort dSYMs.
+            plain_checks = []
+            slice_checks = []
             for arch in THIN:
                 merged = set(symbols[arch])
                 for name, item in document[arch]["files"].items():
@@ -263,14 +290,45 @@ def assemble(document, archives, attempt, *, lipo="lipo", dwarfdump="dwarfdump")
                     if item["kind"] == "macho" and item["archs"] == [arch] and not name.startswith(replay.RBH):
                         merged.add(rel)
                     else:
-                        replay.require(digest(output / rel) == item["sha256"], f"changed {name}")
-                for rel in merged:
-                    piece = merge.thin_slice(lipo, output / rel, arch, scratch, "slice")
+                        plain_checks.append((rel, name, item["sha256"]))
+                for idx, rel in enumerate(sorted(merged)):
+                    slice_checks.append((arch, rel, f"slice-{arch}-{idx}"))
+
+            def _check_plain(entry):
+                rel, name, expected_sha = entry
+                replay.require(digest(output / rel) == expected_sha, f"changed {name}")
+
+            def _check_slice(entry):
+                arch, rel, tag = entry
+                piece = merge.thin_slice(lipo, output / rel, arch, scratch, tag)
+                try:
                     replay.require(digest(piece) == digest(roots[arch] / rel), f"changed {arch} {rel}")
-                    piece.unlink()
-            ids = uuids(output / products.APP / MAIN, dwarfdump)
+                finally:
+                    piece.unlink(missing_ok=True)
+
+            total_checks = len(plain_checks) + len(slice_checks)
+            if total_checks > 1:
+                with ThreadPoolExecutor(max_workers=min(8, total_checks)) as pool:
+                    futs = [pool.submit(_check_plain, item) for item in plain_checks]
+                    futs.extend(pool.submit(_check_slice, item) for item in slice_checks)
+                    for fut in futs:
+                        fut.result()
+            else:
+                for item in plain_checks:
+                    _check_plain(item)
+                for item in slice_checks:
+                    _check_slice(item)
+            if uuids is _ORIG_UUIDS:
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    f_main = pool.submit(uuids, output / products.APP / MAIN, dwarfdump)
+                    f_dwarf = pool.submit(uuids, output / DWARF, dwarfdump)
+                    ids = f_main.result()
+                    dwarf_ids = f_dwarf.result()
+            else:
+                ids = uuids(output / products.APP / MAIN, dwarfdump)
+                dwarf_ids = uuids(output / DWARF, dwarfdump)
             replay.require(len(ids) == 2 and {arch for _, arch in ids} == set(THIN)
-                           and ids == uuids(output / DWARF, dwarfdump), "dSYM UUID mismatch")
+                           and ids == dwarf_ids, "dSYM UUID mismatch")
             staged = scratch / "universal.tar.gz"
             packed = products.pack(output, staged)
             replay.require(packed["archive"], packed.get("reason", "packing failed"))

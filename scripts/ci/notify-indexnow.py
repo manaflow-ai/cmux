@@ -11,6 +11,7 @@ A page is sent again only when its lastmod changes, not on every run.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
@@ -92,19 +93,37 @@ def submit_batches(config: dict, urls: list[str]) -> dict:
     key = config["key"]
     key_location = f"{ORIGIN}/{key}.txt"
     batch_count = (len(urls) + 9_999) // 10_000
+    batches = [urls[index * 10_000 : (index + 1) * 10_000] for index in range(batch_count)]
     submitted = 0
     statuses: list[int] = []
-    for index in range(batch_count):
-        batch = urls[index * 10_000 : (index + 1) * 10_000]
+
+    def _send(batch: list[str]) -> int:
         payload = {"host": "cmux.com", "key": key, "keyLocation": key_location, "urlList": batch}
-        try:
-            status, _ = request(endpoint, data=json.dumps(payload).encode("utf-8"))
-        except Exception as error:
-            raise RuntimeError(
-                f"IndexNow batch {index + 1}/{batch_count} failed after {submitted} URLs: {error}"
-            ) from error
-        submitted += len(batch)
-        statuses.append(status)
+        status, _ = request(endpoint, data=json.dumps(payload).encode("utf-8"))
+        return status
+
+    if batch_count > 1:
+        with ThreadPoolExecutor(max_workers=min(4, batch_count)) as pool:
+            futs = [pool.submit(_send, batch) for batch in batches]
+            for index, (batch, fut) in enumerate(zip(batches, futs)):
+                try:
+                    status = fut.result()
+                except Exception as error:
+                    raise RuntimeError(
+                        f"IndexNow batch {index + 1}/{batch_count} failed after {submitted} URLs: {error}"
+                    ) from error
+                submitted += len(batch)
+                statuses.append(status)
+    else:
+        for index, batch in enumerate(batches):
+            try:
+                status = _send(batch)
+            except Exception as error:
+                raise RuntimeError(
+                    f"IndexNow batch {index + 1}/{batch_count} failed after {submitted} URLs: {error}"
+                ) from error
+            submitted += len(batch)
+            statuses.append(status)
     return {"submitted": submitted, "batches": batch_count, "status": statuses[-1] if statuses else 0}
 
 
@@ -136,10 +155,13 @@ def run(config: dict, state_path: Path | None = None) -> dict:
     if not isinstance(lookback, int) or lookback <= 0:
         raise ValueError("lookbackHours must be a positive integer")
     key_location = f"{ORIGIN}/{key}.txt"
-    _, deployed_key = request(key_location)
-    if deployed_key.decode("utf-8").strip() != key:
-        raise ValueError("Deployed IndexNow key does not match the configured public key")
-    _, sitemap = request(f"{ORIGIN}/sitemap.xml")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_key = pool.submit(request, key_location)
+        f_sitemap = pool.submit(request, f"{ORIGIN}/sitemap.xml")
+        _, deployed_key = f_key.result()
+        if deployed_key.decode("utf-8").strip() != key:
+            raise ValueError("Deployed IndexNow key does not match the configured public key")
+        _, sitemap = f_sitemap.result()
     entries = select_entries(sitemap, lookback)
     already = load_state(state_path)
     urls = list(dict.fromkeys(url for url, modified in entries if (url, modified) not in already))
