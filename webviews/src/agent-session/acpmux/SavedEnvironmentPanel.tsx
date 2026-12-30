@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { KeyboardScope } from "../../ui/KeyboardScope";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSeparator } from "../../ui/Menu";
 import { Switch } from "../../ui/Switch";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { browseFailureMessage } from "./browseFailureModel";
 import { ChevronIcon } from "./ComposerPickers";
 import { BROWSE_BUSY, type BrowseRequest, type BrowseResult } from "./browseProject";
@@ -84,12 +85,34 @@ export function SavedEnvironmentPanel({
   const savingRef = useRef(false);
   useEffect(() => {
     mounted.current = true;
-    name.current?.focus();
     return () => {
       mounted.current = false;
       browseRequest.current += 1;
       saveAttempt.current += 1;
       savingRef.current = false;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const field = name.current;
+    if (!field) return;
+    const doc = field.ownerDocument;
+    const focusName = () => {
+      if (isPageHidden(doc)) return false;
+      field.focus();
+      return true;
+    };
+    if (focusName()) return;
+    let active = true;
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (!active || hidden) return;
+      stop();
+      stop = () => {};
+      focusName();
+    }, doc);
+    return () => {
+      active = false;
+      stop();
     };
   }, []);
   const ready = savedEnvironmentReady(draft) && !saving && !browsing;
