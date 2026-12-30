@@ -122,24 +122,33 @@ function participant(raw: Json): HomeParticipant {
   };
 }
 
+const WORK_PART_STATUSES = new Set(["running", "waiting", "done", "failed"]);
+
 function part(raw: Json): HomePart {
   switch (raw.type) {
     case "text": {
-      const runs = (raw.runs as Json[] | undefined) ?? [];
+      const runs = raw.runs as Json[] | undefined;
+      const mentions: { start: number; length: number; participant: string }[] = [];
+      if (runs) {
+        for (let i = 0; i < runs.length; i += 1) {
+          const run = runs[i]!;
+          if (typeof run.mention === "string") {
+            mentions.push({
+              start: num(run.start),
+              length: num(run.length),
+              participant: run.mention,
+            });
+          }
+        }
+      }
       return {
         type: "text",
         text: String(raw.text ?? ""),
-        mentions: runs
-          .filter((run) => typeof run.mention === "string")
-          .map((run) => ({
-            start: num(run.start),
-            length: num(run.length),
-            participant: String(run.mention),
-          })),
+        mentions,
       };
     }
     case "work": {
-      const status = ["running", "waiting", "done", "failed"].includes(String(raw.status)) ? raw.status : "running";
+      const status = WORK_PART_STATUSES.has(String(raw.status)) ? raw.status : "running";
       return {
         type: "work",
         title: String(raw.session ?? ""),
@@ -574,9 +583,21 @@ function plain(raw: Json | undefined): string | undefined {
 }
 
 export function conversation(raw: Json, me: string): HomeConversation {
-  const participants = ((raw.participants as Json[] | undefined) ?? []).map(participant);
-  const others = participants.filter((entry) => entry.id !== me);
-  const kind = others.length === 1 ? (others[0].chief ? "chief" : "direct") : "group";
+  const rawParticipants = raw.participants as Json[] | undefined;
+  const participants: HomeParticipant[] = [];
+  let otherCount = 0;
+  let onlyOther: HomeParticipant | undefined;
+  if (rawParticipants) {
+    for (let i = 0; i < rawParticipants.length; i += 1) {
+      const entry = participant(rawParticipants[i]!);
+      participants.push(entry);
+      if (entry.id !== me) {
+        otherCount += 1;
+        if (otherCount === 1) onlyOther = entry;
+      }
+    }
+  }
+  const kind = otherCount === 1 ? (onlyOther!.chief ? "chief" : "direct") : "group";
   const cursors = (raw.read_cursors ?? {}) as Record<string, number>;
   const last = raw.last_message as Json | undefined;
   let cursor = cursors[me] ?? 0;
@@ -886,7 +907,12 @@ export class DaemonHomeClient implements PageClient {
   private async groupKey(key: string, index: number): Promise<string> {
     if (index === 0) return key;
     const digest = await crypto.subtle.digest("SHA-256", utf8Encoder.encode(key));
-    const hash = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    const bytes = new Uint8Array(digest);
+    let hash = "";
+    for (let i = 0; i < bytes.length; i += 1) {
+      const b = bytes[i]!;
+      hash += b < 16 ? `0${b.toString(16)}` : b.toString(16);
+    }
     return `home-${hash}-${index}`;
   }
 
@@ -901,9 +927,17 @@ export class DaemonHomeClient implements PageClient {
       case HomeOps.inbox: {
         const list = await this.local.request<{ conversations: Json[] }>("conversation-list");
         const summaries = list.conversations ?? [];
-        const mine = summaries
-          .flatMap((entry) => (entry.participants as Json[]) ?? [])
-          .find((entry) => entry.id === LOCAL_USER);
+        let mine: Json | undefined;
+        for (let i = 0; i < summaries.length && !mine; i += 1) {
+          const plist = summaries[i]!.participants as Json[] | undefined;
+          if (!plist) continue;
+          for (let j = 0; j < plist.length; j += 1) {
+            if (plist[j]!.id === LOCAL_USER) {
+              mine = plist[j]!;
+              break;
+            }
+          }
+        }
         const me = mine ? participant(mine) : { id: LOCAL_USER, kind: "human" as const, name: "You", chief: false };
         this.me = me.id;
         // The owner's rows for the local conversations (an older daemon: the page projects them).
@@ -925,10 +959,19 @@ export class DaemonHomeClient implements PageClient {
           cloudError = cloudReason(error);
           console.warn(`[home-channels] Cloud inbox read failed: ${cloudError}`);
         }
+        const conversations: HomeConversation[] = [];
+        let maxRev = 0;
+        for (let i = 0; i < summaries.length; i += 1) {
+          const entry = summaries[i]!;
+          conversations.push(this.localRow(entry));
+          const rev = num(entry.rev);
+          if (rev > maxRev) maxRev = rev;
+        }
+        for (let i = 0; i < cloud.length; i += 1) conversations.push(cloud[i]!);
         return {
           me,
-          conversations: [...summaries.map((entry) => this.localRow(entry)), ...cloud],
-          rev: Math.max(0, ...summaries.map((entry) => num(entry.rev))),
+          conversations,
+          rev: maxRev,
           inboxState: await this.capable(INBOX_STATE_CAPABILITY),
           ...(cloudError ? { cloudError } : {}),
         };
@@ -1474,10 +1517,14 @@ export class DaemonHomeClient implements PageClient {
       Array.isArray(params.answers)
     )
       return { runs: [], hasMore: false };
-    const agents = (this.cloud.summary(id)?.participants ?? [])
-      .filter((participant) => participant.kind === "agent")
-      .map((participant) => participant.id)
-      .slice(0, 8);
+    const summaryParticipants = this.cloud.summary(id)?.participants;
+    const agents: string[] = [];
+    if (summaryParticipants) {
+      for (let i = 0; i < summaryParticipants.length && agents.length < 8; i += 1) {
+        const entry = summaryParticipants[i]!;
+        if (entry.kind === "agent") agents.push(entry.id);
+      }
+    }
     const limit = Math.min(bounded(params.limit, 20), 100);
     const beforeStartedAt =
       typeof params.beforeStartedAt === "number" && Number.isFinite(params.beforeStartedAt)
@@ -1665,11 +1712,18 @@ export class DaemonHomeClient implements PageClient {
         deliver((batch) =>
           (batch.presence ??= []).push({
             conversation: String(event.conversation),
-            participants: Array.isArray(event.participants)
-              ? (event.participants as Json[])
-                  .filter((p) => p && typeof p.participant === "string")
-                  .map((p) => ({ participant: String(p.participant), viewing: p.viewing === true }))
-              : [],
+            participants: (() => {
+              if (!Array.isArray(event.participants)) return [];
+              const rawList = event.participants as Json[];
+              const out: { participant: string; viewing: boolean }[] = [];
+              for (let i = 0; i < rawList.length; i += 1) {
+                const p = rawList[i];
+                if (p && typeof p.participant === "string") {
+                  out.push({ participant: p.participant, viewing: p.viewing === true });
+                }
+              }
+              return out;
+            })(),
           }),
         );
       } else if (event.event === "conversation-typing") {

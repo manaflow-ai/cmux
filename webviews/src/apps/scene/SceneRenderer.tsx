@@ -567,15 +567,21 @@ function contentOf(
  * help or disabled of its own that its children would inherit): a windowed LazyVStack lays its children out
  * as its own, so `LazyVStack(ForEach(...))` windows the rows. */
 function isInline(node: SceneNode | undefined): boolean {
-  return (
-    !!node &&
-    (node.type === "Group" || node.type === "ForEach") &&
-    !(Array.isArray(node.props.menu) && node.props.menu.length > 0) &&
-    node.props.onTap !== true &&
-    node.props.disabled !== true &&
-    !sceneText(node.props.help) &&
-    Object.values(sceneStyle(node.props)).every((value) => value === undefined)
-  );
+  if (
+    !node ||
+    (node.type !== "Group" && node.type !== "ForEach") ||
+    (Array.isArray(node.props.menu) && node.props.menu.length > 0) ||
+    node.props.onTap === true ||
+    node.props.disabled === true ||
+    sceneText(node.props.help)
+  ) {
+    return false;
+  }
+  const style = sceneStyle(node.props);
+  for (const key in style) {
+    if (style[key as keyof typeof style] !== undefined) return false;
+  }
+  return true;
 }
 
 /** A LazyVStack's children with its inline Groups and ForEaches opened, kept as one array until they
@@ -628,7 +634,15 @@ class StackItems {
     };
     walk(this.children, 0);
     const next = opened ? flat : this.children;
-    const same = next.length === this.items.length && next.every((id, at) => id === this.items[at]);
+    let same = next.length === this.items.length;
+    if (same) {
+      for (let at = 0; at < next.length; at += 1) {
+        if (next[at] !== this.items[at]) {
+          same = false;
+          break;
+        }
+      }
+    }
     if (!same) this.items = next;
     this.containers = containers;
     if (this.listener) this.watch();
@@ -831,7 +845,11 @@ function LazyStackChildren({
   }, [applyMargin, readMargin]);
   useLayoutEffect(measureMargin);
 
-  const indexOf = useMemo(() => new Map(items.map((id, index) => [id, index])), [items]);
+  const indexOf = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let index = 0; index < items.length; index += 1) map.set(items[index]!, index);
+    return map;
+  }, [items]);
   // A row a render just added enters (scene motion); one that only scrolled into the window does not. The rows
   // drawn before: null until the stack first draws rows, which may enter only if the stack itself came after the
   // scene's first frame (as a new stack's children do; a page scroller's stack draws its rows a pass late).

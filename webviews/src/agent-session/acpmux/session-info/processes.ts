@@ -87,10 +87,13 @@ function processOf(value: unknown, sessionId: string): SessionInfoProcess | unde
 /// The chat's processes from a `process/list` reply, in start order.
 export function processesOf(reply: unknown, sessionId: string): SessionInfoProcess[] {
   const list = (reply as { processes?: unknown } | undefined)?.processes;
-  return (Array.isArray(list) ? list : []).flatMap((value) => {
-    const process = processOf(value, sessionId);
-    return process ? [process] : [];
-  });
+  if (!Array.isArray(list) || list.length === 0) return [];
+  const out: SessionInfoProcess[] = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const process = processOf(list[i], sessionId);
+    if (process) out.push(process);
+  }
+  return out;
 }
 
 /// `processes` with the update's record replacing its old one or added last; the same array
@@ -588,10 +591,11 @@ export function useProcessRegistry(
     for (const call of unasked) book.calls.add(call);
     source.listProcessCalls(sessionId, unasked).then(
       (records) => {
-        const arrived = records.flatMap((value) => {
-          const process = processOf(value, sessionId);
-          return process ? [process] : [];
-        });
+        const arrived: SessionInfoProcess[] = [];
+        for (let i = 0; i < records.length; i += 1) {
+          const process = processOf(records[i], sessionId);
+          if (process) arrived.push(process);
+        }
         setState((known) => (known.sessionId === sessionId ? arriveProcesses(known, arrived) : known));
       },
       () => {
@@ -659,7 +663,10 @@ export function useProcessRegistry(
           setState((known) => {
             if (known.sessionId !== sessionId) return known;
             const merged = arriveProcesses(known, page);
-            const loadedFinished = merged.processes.filter((proc) => proc.state !== "running").length;
+            let loadedFinished = 0;
+            for (let i = 0; i < merged.processes.length; i += 1) {
+              if (merged.processes[i]!.state !== "running") loadedFinished += 1;
+            }
             const nextOmitted =
               typeof reply.totalFinished === "number"
                 ? Math.max(0, reply.totalFinished - loadedFinished)
@@ -870,13 +877,29 @@ export function commandLabel(command: BackgroundCommand): string {
   let from = 0;
   for (;;) {
     const { words, end } = leadingWords(text, from);
-    const names = words.map(({ word }) => word);
-    const staging =
-      end > 0 &&
-      names.length > 0 &&
-      ((names[0] === "cd" && names.length <= 2) ||
-        (names[0] === "export" && names.slice(1).every((word) => ASSIGNMENT.test(word))) ||
-        names.every((word) => ASSIGNMENT.test(word)));
+    let staging = false;
+    if (end > 0 && words.length > 0) {
+      const first = words[0]!.word;
+      if (first === "cd" && words.length <= 2) {
+        staging = true;
+      } else if (first === "export") {
+        staging = true;
+        for (let i = 1; i < words.length; i += 1) {
+          if (!ASSIGNMENT.test(words[i]!.word)) {
+            staging = false;
+            break;
+          }
+        }
+      } else {
+        staging = true;
+        for (let i = 0; i < words.length; i += 1) {
+          if (!ASSIGNMENT.test(words[i]!.word)) {
+            staging = false;
+            break;
+          }
+        }
+      }
+    }
     if (!staging || !text.slice(end).trim()) break;
     from = end;
   }
