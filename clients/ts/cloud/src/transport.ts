@@ -1,4 +1,11 @@
 import { cloudOpMeta, type CloudMutationName, type CloudOps, type CloudReadName, type MutationResult } from "./generated.ts"
+import {
+  CloudV3FeatureDisabledError,
+  createCloudV3HomeTransport,
+  isCloudV3ResilientTransportEnabled,
+  type CloudV3HomeTransport,
+  type CloudV3HomeTransportOptions
+} from "./v3/index.ts"
 
 /** Error shape of the cmux Cloud API (wire conventions, backend.md "APIs"). */
 export interface CloudOpError {
@@ -40,6 +47,26 @@ export interface CloudClientOptions {
    */
   readonly team?: () => string | undefined | Promise<string | undefined>
   readonly fetch?: typeof fetch
+  /**
+   * Default-OFF feature gate for the Cloud v3 "One Computer" resilient transport layer
+   * (tail-first replay, idempotent prompt outbox, monotonic read-cursor sync, and automatic
+   * `WSS -> HTTP/2 SSE + POST` corporate-proxy fallback). Also controllable via
+   * `CLOUD_V3_RESILIENT_TRANSPORT=1`. Defaults to `false`.
+   */
+  readonly resilientTransportEnabled?: boolean
+  /** Optional environment map for evaluating `CLOUD_V3_RESILIENT_TRANSPORT` in tests or workers. */
+  readonly env?: Readonly<Record<string, string | undefined>>
+}
+
+export type CloudClientHomeV3Options = Omit<
+  CloudV3HomeTransportOptions,
+  "baseUrl" | "token" | "fetch" | "resilientTransportEnabled" | "env"
+> & {
+  readonly baseUrl?: string
+  readonly token?: () => string | Promise<string>
+  readonly fetch?: typeof fetch
+  readonly resilientTransportEnabled?: boolean
+  readonly env?: Readonly<Record<string, string | undefined>>
 }
 
 /**
@@ -50,6 +77,10 @@ export interface CloudClientOptions {
 export const createCloudClient = (options: CloudClientOptions) => {
   const doFetch = options.fetch ?? fetch
   const base = options.baseUrl.replace(/\/$/, "")
+  const resilientTransportEnabled = isCloudV3ResilientTransportEnabled({
+    resilientTransportEnabled: options.resilientTransportEnabled,
+    env: options.env
+  })
   const post = async (path: string, body: unknown) => {
     const team = await options.team?.()
     const res = await doFetch(`${base}${path}`, {
@@ -95,6 +126,28 @@ export const createCloudClient = (options: CloudClientOptions) => {
       const ticket = res.ok ? (body as { ticket?: unknown } | undefined)?.ticket : undefined
       if (typeof ticket !== "string") throw new CloudHttpError(res.status, body)
       return new WebSocket(`${base.replace(/^http/, "ws")}/v1/wire/${scope}`, ["cmux.wire.v1", `ticket.${ticket}`, ...(team ? [`team.${team}`] : [])])
+    },
+    resilientTransportEnabled,
+    /**
+     * Creates a Cloud v3 Home resilient transport bound to this client's base URL, token, and fetch.
+     * Fails closed with `CloudV3FeatureDisabledError` unless opted in via
+     * `resilientTransportEnabled: true` or `CLOUD_V3_RESILIENT_TRANSPORT=1`.
+     */
+    createHomeV3Transport(homeOptions: CloudClientHomeV3Options): CloudV3HomeTransport {
+      const enabled = isCloudV3ResilientTransportEnabled({
+        resilientTransportEnabled: homeOptions.resilientTransportEnabled ?? options.resilientTransportEnabled,
+        env: homeOptions.env ?? options.env
+      })
+      if (!enabled) {
+        throw new CloudV3FeatureDisabledError()
+      }
+      return createCloudV3HomeTransport({
+        ...homeOptions,
+        baseUrl: homeOptions.baseUrl ?? base,
+        token: homeOptions.token ?? options.token,
+        fetch: homeOptions.fetch ?? doFetch,
+        resilientTransportEnabled: true
+      })
     },
     meta: cloudOpMeta
   }

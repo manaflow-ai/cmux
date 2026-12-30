@@ -57,7 +57,7 @@ impl UltraState {
     pub fn held_wire_bps(&self, path_ceiling: u64) -> Option<u64> {
         self.capacity_bps.map(|capacity| {
             // Integer division first is safe even for a malformed u64::MAX sample.
-            let usable = (u128::from(capacity) * 4 / 5) as u64;
+            let usable = u64::try_from(u128::from(capacity) * 4 / 5).unwrap_or(u64::MAX);
             usable.min(self.config.max_wire_bps).min(path_ceiling).max(1)
         })
     }

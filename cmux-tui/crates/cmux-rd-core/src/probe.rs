@@ -70,17 +70,22 @@ impl ProbeConfig {
 
     fn normalized(self) -> NormalizedConfig {
         let datagram_bytes = self.datagram_bytes.clamp(HEADER_LEN + 1, MAX_DATAGRAM_DEFAULT);
-        let max_train_bytes = MAX_PROBE_BYTES.max(datagram_bytes * 2);
-        let packet_count =
-            self.packet_count.clamp(2, MAX_PROBE_PACKETS).min(max_train_bytes / datagram_bytes);
+        let max_train_bytes = MAX_PROBE_BYTES.max(datagram_bytes.saturating_mul(2));
+        let packet_count = self
+            .packet_count
+            .clamp(2, MAX_PROBE_PACKETS)
+            .min(max_train_bytes.checked_div(datagram_bytes).unwrap_or(0));
         let packet_count = packet_count.max(2);
         let requested_spacing_us = self.spacing_us.clamp(1, MAX_PROBE_SPACING_US);
         let max_rate_bps = self.max_rate_bps.clamp(1, MAX_PROBE_RATE_BPS);
         let wire_bits_per_second =
             (datagram_bytes as u64).saturating_mul(8).saturating_mul(1_000_000);
-        let rate_spacing_us =
-            (wire_bits_per_second + max_rate_bps.saturating_sub(1)) / max_rate_bps;
-        let spacing_cap_us = (MAX_PROBE_EXPIRY_US / packet_count as u64).max(1);
+        let rate_spacing_us = wire_bits_per_second
+            .saturating_add(max_rate_bps.saturating_sub(1))
+            .checked_div(max_rate_bps)
+            .unwrap_or(0);
+        let spacing_cap_us =
+            MAX_PROBE_EXPIRY_US.checked_div(packet_count as u64).unwrap_or(1).max(1);
         let spacing_us =
             requested_spacing_us.max(rate_spacing_us).min(MAX_PROBE_SPACING_US).min(spacing_cap_us);
         let train_time_us = spacing_us.saturating_mul((packet_count.saturating_sub(1)) as u64);
@@ -268,19 +273,19 @@ impl ProbePlanner {
             kind: DatagramKind::Probe,
             stream: self.config.stream,
             frame: 0,
-            index: index as u16,
-            count: train.summary.packet_count as u16,
+            index: u16::try_from(index).unwrap_or(u16::MAX),
+            count: u16::try_from(train.summary.packet_count).unwrap_or(u16::MAX),
             fec_count: 0,
             transport_seq,
         }
         .encode_into(&mut bytes);
         bytes.resize(self.config.datagram_bytes, 0);
         train.sent.push(SentProbe { transport_seq, departed_us: None, bytes: bytes.len() });
-        train.next_index += 1;
+        train.next_index = train.next_index.saturating_add(1);
         train.next_due_us = now_us.saturating_add(self.config.spacing_us);
         train.summary.first_seq.get_or_insert(transport_seq);
-        train.summary.emitted_packets += 1;
-        train.summary.emitted_bytes += bytes.len();
+        train.summary.emitted_packets = train.summary.emitted_packets.saturating_add(1);
+        train.summary.emitted_bytes = train.summary.emitted_bytes.saturating_add(bytes.len());
         Some(ProbeDatagram {
             train_id: train.summary.id,
             index,
@@ -360,7 +365,7 @@ fn estimate(train: &ActiveTrain, config: &NormalizedConfig) -> Option<ProbeEstim
         return None;
     }
     let lost = sent_packets.saturating_sub(received_packets) as u64;
-    let loss_ppm = lost.saturating_mul(1_000_000) / sent_packets as u64;
+    let loss_ppm = lost.saturating_mul(1_000_000).checked_div(sent_packets as u64).unwrap_or(0);
     if loss_ppm >= MAX_PROBE_LOSS_PPM {
         return None;
     }
@@ -455,8 +460,11 @@ fn estimate(train: &ActiveTrain, config: &NormalizedConfig) -> Option<ProbeEstim
         return None;
     }
     let bits = (measured_bytes as u128).saturating_mul(8).saturating_mul(1_000_000);
-    let capacity_bps =
-        (bits / u128::from(span_us)).min(u128::from(config.max_capacity_bps)).try_into().ok()?;
+    let capacity_bps = bits
+        .checked_div(u128::from(span_us))?
+        .min(u128::from(config.max_capacity_bps))
+        .try_into()
+        .ok()?;
     if capacity_bps == 0 {
         return None;
     }
@@ -468,6 +476,6 @@ fn estimate(train: &ActiveTrain, config: &NormalizedConfig) -> Option<ProbeEstim
         received_packets,
         sent_packets,
         dispersion_us: span_us,
-        loss_ppm: loss_ppm as u32,
+        loss_ppm: u32::try_from(loss_ppm).unwrap_or(u32::MAX),
     })
 }

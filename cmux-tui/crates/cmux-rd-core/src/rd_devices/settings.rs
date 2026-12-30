@@ -704,7 +704,7 @@ fn detail_text(entry: &AuditEntry, viewer: &Name, host: &Name, subject: &Name) -
 
 /// "22m 27s", "1h 4m", "8s".
 pub fn duration_text(seconds: f64) -> String {
-    let total = seconds.round().max(0.0) as i64;
+    let total = crate::num::f64_to_i64_clamped(seconds.round().max(0.0));
     let (hours, minutes, rest) = (total / 3600, (total % 3600) / 60, total % 60);
     if hours > 0 {
         format!("{hours}h {minutes}m")

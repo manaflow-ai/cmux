@@ -101,11 +101,12 @@ impl Staging {
     pub(crate) fn stage(&self, remote: &mut Remote, target: &str) -> anyhow::Result<Staged> {
         for _ in 0..3 {
             let stat = remote.stat(target)?.with_context(|| format!("{target} went away"))?;
-            if stat["kind"] != "file" {
+            if stat.get("kind").and_then(Value::as_str) != Some("file") {
                 bail!("{target} is no longer a file");
             }
-            let revision = stat["revision"].as_str().unwrap_or_default().to_string();
-            let mode = stat["mode_display"].as_str().map_or(0o644, mode_bits);
+            let revision =
+                stat.get("revision").and_then(Value::as_str).unwrap_or_default().to_string();
+            let mode = stat.get("mode_display").and_then(Value::as_str).map_or(0o644, mode_bits);
             let permissions = local::permissions_of(mode);
             let number = self.1.get() + 1;
             self.1.set(number);

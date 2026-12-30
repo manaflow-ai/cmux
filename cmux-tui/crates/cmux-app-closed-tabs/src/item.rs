@@ -3,7 +3,6 @@
 //! (`workspace_id`, `pane_id`, `closed_at_ms`, `members`, `agent_session`,
 //! `browser_profile_id`), so step B can hand the mirrored item through unchanged.
 
-use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// What a closed item recreates.
@@ -285,31 +284,84 @@ impl<'a> Iterator for TabsIter<'a> {
 
 /// `StateDecimal.decode`: a decimal string (one that does not parse reads as absent, so 0), or
 /// an unsigned number; absent or null is 0. A negative or fractional number does not decode.
+/// Zero-DOM `serde::de::Visitor` avoids allocating an intermediate `serde_json::Value` per item.
 fn state_decimal<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
-    match serde_json::Value::deserialize(deserializer)? {
-        serde_json::Value::Null => Ok(0),
-        serde_json::Value::String(text) => Ok(parse_decimal(&text).unwrap_or(0)),
-        serde_json::Value::Number(number) => number
-            .as_u64()
-            .ok_or_else(|| D::Error::custom("closed_at_ms is not an unsigned integer")),
-        _ => Err(D::Error::custom("closed_at_ms is neither a string nor a number")),
+    struct StateDecimalVisitor;
+
+    impl<'de> serde::de::Visitor<'de> for StateDecimalVisitor {
+        type Value = u64;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a decimal string, unsigned integer, or null")
+        }
+
+        #[inline]
+        fn visit_unit<E: serde::de::Error>(self) -> Result<u64, E> {
+            Ok(0)
+        }
+
+        #[inline]
+        fn visit_none<E: serde::de::Error>(self) -> Result<u64, E> {
+            Ok(0)
+        }
+
+        #[inline]
+        fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<u64, E> {
+            Ok(v)
+        }
+
+        #[inline]
+        fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<u64, E> {
+            u64::try_from(v).map_err(|_| E::custom("closed_at_ms is not an unsigned integer"))
+        }
+
+        #[inline]
+        fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<u64, E> {
+            Err(E::custom("closed_at_ms is not an unsigned integer"))
+        }
+
+        #[inline]
+        fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<u64, E> {
+            Ok(parse_decimal(text).unwrap_or(0))
+        }
+
+        #[inline]
+        fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<u64, E> {
+            Err(E::custom("closed_at_ms is neither a string nor a number"))
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, _seq: A) -> Result<u64, A::Error> {
+            Err(serde::de::Error::custom("closed_at_ms is neither a string nor a number"))
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, _map: A) -> Result<u64, A::Error> {
+            Err(serde::de::Error::custom("closed_at_ms is neither a string nor a number"))
+        }
     }
+
+    deserializer.deserialize_any(StateDecimalVisitor)
 }
 
 /// `UInt64(text, radix: 10)`: an optional sign, then only ASCII digits, within range; a minus
 /// sign only before a zero value (`-0` is 0, `-1` does not parse).
+#[inline]
 pub fn parse_decimal(text: &str) -> Option<u64> {
-    let (negative, digits) = if let Some(digits) = text.strip_prefix('+') {
-        (false, digits)
-    } else if let Some(digits) = text.strip_prefix('-') {
-        (true, digits)
-    } else {
-        (false, text)
+    let bytes = text.as_bytes();
+    let (negative, digits) = match bytes.first() {
+        Some(b'+') => (false, bytes.get(1..)?),
+        Some(b'-') => (true, bytes.get(1..)?),
+        _ => (false, bytes),
     };
-    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+    if digits.is_empty() {
         return None;
     }
-    let value: u64 = digits.parse().ok()?;
+    let mut value = 0u64;
+    for &b in digits {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        value = value.checked_mul(10)?.checked_add(u64::from(b.saturating_sub(b'0')))?;
+    }
     (!negative || value == 0).then_some(value)
 }
 
@@ -325,4 +377,121 @@ fn null_vec<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Vec<T>, D::Error> {
     Ok(Option::<Vec<T>>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::feed::{self, FeedMachine};
+    use crate::new_tab;
+    use crate::undo::{self, RateLimit, Waiting};
+    use cmux_window_rules::closed::{Expected, UndoState};
+    use serde_json::json;
+
+    #[test]
+    fn wave67a_parity_state_decimal_and_zero_alloc_helpers() {
+        let max_u64 = u64::MAX;
+        let max_str = max_u64.to_string();
+        let item_max: ClosedItem = serde_json::from_value(json!({
+            "id": "c1", "kind": "tab", "closed_at_ms": max_str
+        }))
+        .unwrap();
+        let item_num: ClosedItem = serde_json::from_value(json!({
+            "id": "c2", "kind": "tab", "closed_at_ms": max_u64
+        }))
+        .unwrap();
+        let item_neg_zero: ClosedItem = serde_json::from_value(json!({
+            "id": "c3", "kind": "tab", "closed_at_ms": "-0"
+        }))
+        .unwrap();
+        assert_eq!(
+            (item_max.closed_at_ms, item_num.closed_at_ms, item_neg_zero.closed_at_ms),
+            (max_u64, max_u64, 0)
+        );
+        assert!(
+            serde_json::from_value::<ClosedItem>(json!({
+                "id": "c4", "kind": "tab", "closed_at_ms": true
+            }))
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<ClosedItem>(json!({
+                "id": "c5", "kind": "tab", "closed_at_ms": [1]
+            }))
+            .is_err()
+        );
+        assert_eq!(parse_decimal("+42"), Some(42));
+        assert_eq!(parse_decimal("-0"), Some(0));
+        assert_eq!(parse_decimal("-1"), None);
+        assert_eq!(parse_decimal("99999999999999999999999"), None);
+
+        let machines = vec![FeedMachine {
+            machine: "mac-a".into(),
+            connected: true,
+            loaded: true,
+            tab_list_revision: max_u64,
+            closed: vec!["c1".into(), "c2".into()],
+        }];
+        let sig = feed::signature(&machines);
+        assert_eq!(sig.first().map(String::as_str), Some(format!("mac-a:{max_u64}").as_str()));
+        assert!(!feed::changed(&sig, &machines));
+        assert!(feed::changed(&[format!("mac-a:0{max_u64}"), "c1".into(), "c2".into()], &machines));
+
+        assert_eq!(new_tab::percent_decode("hello%20world%2F%E2%9C%93"), "hello world/✓");
+        assert_eq!(new_tab::percent_decode("bad%ZZ%2"), "bad%ZZ%2");
+        assert_eq!(new_tab::percent_decode("invalid%FFutf8"), "invalid%FFutf8");
+        assert_eq!(
+            new_tab::title(
+                "https://example.com/a%20b?q=1",
+                Some("https://example.com/a%20b?q=1"),
+                None,
+            ),
+            "example.com/a b"
+        );
+        assert_eq!(new_tab::abbreviate_tilde("/Users/me/proj", "/Users/me"), "~/proj");
+
+        let mut limit = RateLimit::new(1000);
+        assert!(limit.allows("undo-close", 100));
+        assert!(!limit.allows("undo-close", 500));
+        assert!(limit.allows("undo-close", 1100));
+        assert!(!limit.allows("undo-close", 2099));
+        assert!(limit.allows("undo-close", 2100));
+
+        let state = UndoState {
+            expected: vec![
+                Expected {
+                    token: 1,
+                    tabs: vec![],
+                    panes: vec![],
+                    costly: false,
+                    items: vec![],
+                    recorded: 0,
+                },
+                Expected {
+                    token: 2,
+                    tabs: vec![],
+                    panes: vec!["p1".into()],
+                    costly: false,
+                    items: vec![],
+                    recorded: 1,
+                },
+                Expected {
+                    token: 3,
+                    tabs: vec![],
+                    panes: vec!["p2".into(), "p1".into()],
+                    costly: false,
+                    items: vec![],
+                    recorded: 2,
+                },
+            ],
+        };
+        assert_eq!(
+            undo::waiting(&state),
+            vec![
+                Waiting { pane: String::new(), tabs: 0, daemon_tabs: 0 },
+                Waiting { pane: "p1".into(), tabs: 0, daemon_tabs: 1 },
+                Waiting { pane: "p1,p2".into(), tabs: 0, daemon_tabs: 2 },
+            ]
+        );
+    }
 }

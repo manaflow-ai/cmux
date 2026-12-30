@@ -176,7 +176,7 @@ const AWAKE_MAX = 64;
 
 /** Pickers a client may change on a thread: model, effort, mode, and other harness settings by config id. */
 export type ThreadConfig = { model?: string; effort?: string; mode?: string; config?: Record<string, string> };
-export type PromptExtras = { content?: PromptPart[]; steer?: boolean; submissionId?: string; onReplay?: (seq: number) => void };
+export type PromptExtras = { content?: PromptPart[]; steer?: boolean; submissionId?: string; echoSubmissionId?: boolean; onReplay?: (seq: number) => void };
 
 /** `ownerId`: the person the machine was made for (null: a pool spare, an internal caller). `held`: the
  * chat a spare is kept for until then (`machineForChat`). `wakeAt`: when the wake under way was asked for, only while
@@ -2387,7 +2387,10 @@ export class Control {
     // this check and the durable append. A retry must never enter sendNamed again.
     const winner = replay();
     if (winner) return winner;
-    this.append(threadId, { t: "user", text, id: promptId, ...(content ? { content } : {}), ...(extra.steer ? { steer: true } : {}) }, submissionId);
+    // Web sends opt in to sharing their random correlation key on the thread. Keep
+    // other callers' idempotency keys (including the bridge's) out of the log.
+    const receipt = extra.echoSubmissionId && submissionId ? { submissionId } : {};
+    this.append(threadId, { t: "user", text, id: promptId, ...receipt, ...(content ? { content } : {}), ...(extra.steer ? { steer: true } : {}) }, submissionId);
     if (waiting.stopped) {
       // Stopped while the machine was still being reached: the message stays in the chat and starts nothing.
       const w = t.machineId ? this.wakes.get(t.machineId) : undefined;
@@ -2524,7 +2527,7 @@ export class Control {
     if (!set) this.subs.set(threadId, (set = new Set()));
     set.add(sub);
     // Snapshot and live tail in one message on the already-open socket: one round trip.
-    sub.send({ op: "snapshot", threadId, thread: t, events: compact(this.o.store.events(threadId, since)) });
+    sub.send({ op: "snapshot", promptReceipts: true, threadId, thread: t, events: compact(this.o.store.events(threadId, since)) });
   }
 
   unsubscribe(threadId: string, sub: Subscriber) {

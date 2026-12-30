@@ -61,6 +61,7 @@ pub mod move_place;
 pub(crate) mod move_targets;
 pub mod placement_hold;
 pub mod reach;
+pub mod repo_manifest;
 pub mod reservation_ledger;
 mod role_holders;
 pub use role_holders::fold_role_holders;

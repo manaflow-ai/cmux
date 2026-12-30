@@ -14,6 +14,9 @@ workspace = true
 default = []
 tokio = ["dep:tokio"]
 
+[lib]
+doctest = false
+
 [dependencies]
 acpmux-list-types = { path = "../acpmux-list-types" }
 serde.workspace = true

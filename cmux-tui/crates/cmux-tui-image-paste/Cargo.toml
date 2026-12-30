@@ -7,6 +7,9 @@ license.workspace = true
 publish.workspace = true
 description = "The image paste spool of the cmux-tui daemon (terminal-image-paste-v1): bounded temporary image files, their storage, ownership marks and crash recovery"
 
+[lib]
+doctest = false
+
 [lints]
 workspace = true
 

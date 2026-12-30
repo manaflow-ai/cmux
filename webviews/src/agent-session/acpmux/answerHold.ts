@@ -16,6 +16,10 @@ export const ANSWER_HOLD_MS = 10_000;
 /// first can take that long before its attempt reaches the chat.
 export const RETRY_HOLD_MS = 30_000;
 
+const NOOP = () => {};
+const EMPTY_HELD_MAP: ReadonlyMap<string, number> = new Map();
+const EMPTY_HELD_SET: ReadonlySet<string> = new Set();
+
 type Mark<T> = { value: T };
 
 /// One held value: `set(value)` holds it for `ms`, `set(undefined)` lets go at once. Past `ms`
@@ -37,7 +41,7 @@ export function useAnswerHold<T>(
     const dueAt = start + ms;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let done = false;
-    let unsubscribe = () => {};
+    let unsubscribe: () => void = NOOP;
     const clear = () => {
       if (timer !== undefined) {
         clearTimeout(timer);
@@ -101,7 +105,7 @@ export function useAnswerHoldSet(ms: number = ANSWER_HOLD_MS): {
   remove(id: string): void;
 } {
   // Each id with when it was added: a later add does not move an earlier id's deadline.
-  const [held, setHeld] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const [held, setHeld] = useState<ReadonlyMap<string, number>>(EMPTY_HELD_MAP);
   useEffect(() => {
     if (held.size === 0) return;
     // Coalesce all held entries onto one soonest timer instead of N timers, hibernated while hidden.
@@ -113,7 +117,7 @@ export function useAnswerHoldSet(ms: number = ANSWER_HOLD_MS): {
     const start = Date.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let done = false;
-    let unsubscribe = () => {};
+    let unsubscribe: () => void = NOOP;
     const clear = () => {
       if (timer !== undefined) {
         clearTimeout(timer);
@@ -139,7 +143,8 @@ export function useAnswerHoldSet(ms: number = ANSWER_HOLD_MS): {
             next.delete(id);
           }
         }
-        return next ?? current;
+        if (!next) return current;
+        return next.size === 0 ? EMPTY_HELD_MAP : next;
       });
     };
     const arm = (now: number, initial: boolean) => {
@@ -178,11 +183,12 @@ export function useAnswerHoldSet(ms: number = ANSWER_HOLD_MS): {
   const remove = useCallback((id: string) => {
     setHeld((current) => {
       if (!current.has(id)) return current;
+      if (current.size === 1) return EMPTY_HELD_MAP;
       const next = new Map(current);
       next.delete(id);
       return next;
     });
   }, []);
-  const ids = useMemo(() => new Set(held.keys()), [held]);
+  const ids = useMemo(() => (held.size === 0 ? EMPTY_HELD_SET : new Set(held.keys())), [held]);
   return { held: ids, add, remove };
 }

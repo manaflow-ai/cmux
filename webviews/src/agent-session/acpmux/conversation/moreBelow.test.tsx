@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { MORE_BELOW, useMoreBelow } from "./moreBelow";
+import { MORE_ABOVE, MORE_BELOW, useMoreBelow } from "./moreBelow";
 
 function setupDom() {
   const dom = new JSDOM("<!doctype html><div id='root'></div>", { pretendToBeVisual: true });
@@ -162,6 +162,14 @@ describe("useMoreBelow", () => {
       cards[0]!.scrollTop = 80;
       cards[0]!.dispatchEvent(new env.window.Event("scroll"));
       expect(events.filter((e) => e.startsWith("write:"))).toEqual([]);
+
+      // Scrolling away from the top marks MORE_ABOVE and scrolling back clears it.
+      await new Promise((resolve) => env.window.requestAnimationFrame(() => resolve(undefined)));
+      expect(cards[0]!.hasAttribute(MORE_ABOVE)).toBe(true);
+      cards[0]!.scrollTop = 0;
+      cards[0]!.dispatchEvent(new env.window.Event("scroll"));
+      await new Promise((resolve) => env.window.requestAnimationFrame(() => resolve(undefined)));
+      expect(cards[0]!.hasAttribute(MORE_ABOVE)).toBe(false);
 
       // Unmounting cleans up all observed targets.
       await act(async () => {
