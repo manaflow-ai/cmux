@@ -1152,6 +1152,98 @@ class GeneratedFilesGuardWave147Tests(unittest.TestCase):
             self.assertEqual(errors, [])
 
 
+class NightlyBuildStateWave149Tests(unittest.TestCase):
+    """Wave 149: nightly_build_state.py parallel toolchain_identity, input_key, structure_changed, tree_bytes."""
+
+    @staticmethod
+    def _load():
+        return _load_script("nightly_build_state_w149", "nightly_build_state.py")
+
+    def test_toolchain_identity_and_input_key_overlap_and_tree_bytes_parallel(self) -> None:
+        nbs = self._load()
+        barrier = threading.Barrier(2, timeout=5)
+
+        def fake_co(cmd, **kw):
+            barrier.wait()
+            return "Xcode 27.2\n" if cmd[0] == "xcodebuild" else "27B52\n"
+
+        with mock.patch.object(nbs.subprocess, "check_output", new=fake_co), \
+             mock.patch.dict(os.environ, {"DEVELOPER_DIR": "/Dev"}):
+            ident = nbs.toolchain_identity()
+        self.assertEqual(ident, "/Dev\nXcode 27.2\n27B52\n")
+
+        key_barrier = threading.Barrier(2, timeout=5)
+
+        def fake_step(_ws):
+            key_barrier.wait()
+            return "step-body"
+
+        def fake_git(_ws, *args):
+            key_barrier.wait()
+            return "100644 blob " + "a" * 40 + "\tPackage.resolved\n"
+
+        with mock.patch.object(nbs, "build_step", new=fake_step), \
+             mock.patch.object(nbs, "git", new=fake_git):
+            key = nbs.input_key(Path("/tmp/ws"), "tc", env={})
+        self.assertEqual(len(key), 64)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for i in range(4):
+                d = root / f"d{i}"
+                d.mkdir()
+                (d / "f").write_bytes(b"z" * 120)
+            self.assertEqual(nbs.tree_bytes(root), 480)
+            self.assertGreater(nbs.tree_bytes(root, limit=150), 150)
+
+    def test_structure_changed_batches_conditionals_and_parallelizes_unit_import_set(self) -> None:
+        nbs = self._load()
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            subprocess.run(["git", "-C", tmp, "init", "-q", "-b", "main"], check=True)
+            (repo / "Packages/P/Sources/ModA").mkdir(parents=True)
+            (repo / "Packages/P/Sources/ModA/A.swift").write_text("import Foundation\nlet a = 1\n", encoding="utf-8")
+            subprocess.run(["git", "-C", tmp, "add", "-A"], check=True)
+            subprocess.run(
+                ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base"],
+                check=True,
+            )
+            base = subprocess.run(
+                ["git", "-C", tmp, "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+            ).stdout.strip()
+            (repo / "Packages/P/Sources/ModA/A.swift").write_text(
+                "import Foundation\nimport AppKit\nlet a = 1\n", encoding="utf-8"
+            )
+            subprocess.run(["git", "-C", tmp, "add", "-A"], check=True)
+            subprocess.run(
+                ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "head"],
+                check=True,
+            )
+
+            barrier = threading.Barrier(2, timeout=5)
+            real_unit_set = nbs.unit_import_set
+
+            def spy_unit(ws, rev, unit):
+                barrier.wait()
+                return real_unit_set(ws, rev, unit)
+
+            with mock.patch.object(nbs, "unit_import_set", new=spy_unit):
+                got = nbs.structure_changed(repo, base)
+            self.assertIn("the import set of Packages/P/Sources/ModA", got)
+
+            # Conditional import detected via single cat-file --batch (0 git show calls).
+            (repo / "Packages/P/Sources/ModA/A.swift").write_text(
+                "#if os(macOS)\nimport AppKit\n#endif\nlet a = 1\n", encoding="utf-8"
+            )
+            subprocess.run(["git", "-C", tmp, "add", "-A"], check=True)
+            subprocess.run(
+                ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "cond"],
+                check=True,
+            )
+            got_cond = nbs.structure_changed(repo, base)
+            self.assertIn("conditional-compilation line around an import", got_cond)
+
+
 _GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
 _GIT_ENV_ON = False
 

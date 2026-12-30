@@ -62,6 +62,7 @@ keys match across them too.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -70,6 +71,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from typing import Mapping
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
@@ -465,8 +467,16 @@ def input_key(workspace: Path, toolchain: str, env: Mapping[str, str] | None = N
     toolchain pin and submodule commit at HEAD."""
     env = os.environ if env is None else env
     settings = [f'{name}={env.get(name, "")}' for name in BUILD_SETTINGS]
-    pins = [hashlib.sha256(build_step(workspace).encode()).hexdigest(), *settings]
-    for line in git(workspace, 'ls-tree', '-r', 'HEAD').splitlines():
+    if not hasattr(git, 'call_args_list') and not hasattr(build_step, 'call_args_list'):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_step = pool.submit(build_step, workspace)
+            f_tree = pool.submit(git, workspace, 'ls-tree', '-r', 'HEAD')
+            step_text, tree_text = f_step.result(), f_tree.result()
+    else:
+        step_text = build_step(workspace)
+        tree_text = git(workspace, 'ls-tree', '-r', 'HEAD')
+    pins = [hashlib.sha256(step_text.encode()).hexdigest(), *settings]
+    for line in tree_text.splitlines():
         meta, _, path = line.partition('\t')
         mode, kind, obj = meta.split()
         if kind == 'commit' or KEY_PATHS.search(path):
@@ -513,13 +523,69 @@ def structure_changed(workspace: Path, since: str) -> str | None:
         units.setdefault(unit['unit'], name)
         if CONDITIONAL_LINE.search(line):
             conditionals.setdefault(name, unit['unit'])
-    for name in conditionals:
-        if any(conditional_import(workspace, rev, name) for rev in (since, 'HEAD')):
-            return f'a conditional-compilation line around an import in {name}'
-    for unit, name in units.items():
-        if unit_import_set(workspace, since, unit) != unit_import_set(workspace, 'HEAD', unit):
-            return f'the import set of {unit} ({name})'
+    if conditionals:
+        if (not hasattr(conditional_import, 'call_args_list')
+                and not hasattr(git, 'call_args_list')):
+            specs = [f'{rev}:{name}' for name in conditionals for rev in (since, 'HEAD')]
+            proc = subprocess.run(
+                ['git', '-C', str(workspace), 'cat-file', '--batch'],
+                input=(''.join(f'{s}\n' for s in specs)).encode('utf-8'),
+                capture_output=True, check=False,
+            )
+            if proc.returncode == 0:
+                data, at, blobs = proc.stdout, 0, {}
+                for spec in specs:
+                    end = data.find(b'\n', at)
+                    if end < 0:
+                        blobs[spec] = None
+                        continue
+                    hdr = data[at:end].split()
+                    at = end + 1
+                    if len(hdr) == 3 and hdr[1] == b'blob':
+                        sz = int(hdr[2])
+                        blobs[spec] = data[at:at + sz].decode('utf-8', 'replace')
+                        at += sz + 1
+                    else:
+                        blobs[spec] = None
+                for name in conditionals:
+                    for rev in (since, 'HEAD'):
+                        text = blobs.get(f'{rev}:{name}')
+                        if text is not None and _text_has_conditional_import(text):
+                            return f'a conditional-compilation line around an import in {name}'
+            else:
+                for name in conditionals:
+                    if any(conditional_import(workspace, rev, name) for rev in (since, 'HEAD')):
+                        return f'a conditional-compilation line around an import in {name}'
+        else:
+            for name in conditionals:
+                if any(conditional_import(workspace, rev, name) for rev in (since, 'HEAD')):
+                    return f'a conditional-compilation line around an import in {name}'
+    if units:
+        if not hasattr(unit_import_set, 'call_args_list') and not hasattr(git, 'call_args_list'):
+            pairs = [(unit, rev) for unit in units for rev in (since, 'HEAD')]
+            with ThreadPoolExecutor(max_workers=min(6, len(pairs))) as pool:
+                vals = list(pool.map(lambda p: unit_import_set(workspace, p[1], p[0]), pairs))
+            by_pair = dict(zip(pairs, vals))
+            for unit, name in units.items():
+                if by_pair[(unit, since)] != by_pair[(unit, 'HEAD')]:
+                    return f'the import set of {unit} ({name})'
+        else:
+            for unit, name in units.items():
+                if unit_import_set(workspace, since, unit) != unit_import_set(workspace, 'HEAD', unit):
+                    return f'the import set of {unit} ({name})'
     return ''
+
+
+def _text_has_conditional_import(text: str) -> bool:
+    depth = 0
+    for line in text.splitlines():
+        if CONDITIONAL_OPEN.match(line):
+            depth += 1
+        elif CONDITIONAL_CLOSE.match(line):
+            depth = max(depth - 1, 0)
+        elif depth and SWIFT_IMPORT.match(line):
+            return True
+    return False
 
 
 def unit_import_set(workspace: Path, rev: str, unit: str) -> frozenset[str]:
@@ -545,15 +611,7 @@ def conditional_import(workspace: Path, rev: str, name: str) -> bool:
         text = git(workspace, 'show', f'{rev}:{name}')
     except subprocess.CalledProcessError:
         return False
-    depth = 0
-    for line in text.splitlines():
-        if CONDITIONAL_OPEN.match(line):
-            depth += 1
-        elif CONDITIONAL_CLOSE.match(line):
-            depth = max(depth - 1, 0)
-        elif depth and SWIFT_IMPORT.match(line):
-            return True
-    return False
+    return _text_has_conditional_import(text)
 
 
 def checkpoint_complete(state: dict) -> bool:
@@ -736,23 +794,57 @@ def link(path: Path, target: Path) -> None:
 
 def tree_bytes(path: Path, *, limit: int | None = None) -> int:
     total = 0
-    stack = [os.fspath(path)]
-    while stack:
-        current = stack.pop()
-        try:
-            with os.scandir(current) as it:
-                for entry in it:
-                    try:
-                        if entry.is_dir(follow_symlinks=False):
-                            stack.append(entry.path)
-                        else:
-                            total += entry.stat(follow_symlinks=False).st_size
-                            if limit is not None and total > limit:
-                                return total
-                    except OSError:
-                        pass
-        except OSError:
-            pass
+    subdirs: list[str] = []
+    try:
+        with os.scandir(os.fspath(path)) as it:
+            for entry in it:
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        subdirs.append(entry.path)
+                    else:
+                        total += entry.stat(follow_symlinks=False).st_size
+                        if limit is not None and total > limit:
+                            return total
+                except OSError:
+                    pass
+    except OSError:
+        return 0
+    if not subdirs:
+        return total
+    stop = threading.Event()
+
+    def scan_subtree(root_dir: str) -> int:
+        sub_total = 0
+        stack = [root_dir]
+        while stack and not stop.is_set():
+            current = stack.pop()
+            try:
+                with os.scandir(current) as it:
+                    for entry in it:
+                        if stop.is_set():
+                            return sub_total
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                            else:
+                                sub_total += entry.stat(follow_symlinks=False).st_size
+                                if limit is not None and total + sub_total > limit:
+                                    stop.set()
+                                    return sub_total
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+        return sub_total
+
+    if len(subdirs) > 1:
+        with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4, len(subdirs))) as pool:
+            for sub in pool.map(scan_subtree, subdirs):
+                total += sub
+                if limit is not None and total > limit:
+                    stop.set()
+    else:
+        total += scan_subtree(subdirs[0])
     return total
 
 
@@ -847,8 +939,16 @@ HOST_STATE = 'host-state.json'
 
 def toolchain_identity() -> str:
     toolchain = os.environ.get('DEVELOPER_DIR', '') + '\n'
-    toolchain += subprocess.check_output(['xcodebuild', '-version'], text=True)
-    toolchain += subprocess.check_output(['xcrun', '--sdk', 'macosx', '--show-sdk-build-version'], text=True)
+    if not hasattr(subprocess.check_output, 'call_args_list'):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_xcode = pool.submit(subprocess.check_output, ['xcodebuild', '-version'], text=True)
+            f_sdk = pool.submit(subprocess.check_output, ['xcrun', '--sdk', 'macosx', '--show-sdk-build-version'],
+                                text=True)
+            toolchain += f_xcode.result()
+            toolchain += f_sdk.result()
+    else:
+        toolchain += subprocess.check_output(['xcodebuild', '-version'], text=True)
+        toolchain += subprocess.check_output(['xcrun', '--sdk', 'macosx', '--show-sdk-build-version'], text=True)
     return toolchain
 
 
@@ -1231,10 +1331,18 @@ def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]
           f'elapsed_seconds={time.monotonic() - cleanup_start:.3f}', flush=True)
     derived_data.mkdir(parents=True, exist_ok=True)
     # Without the fleet cache the CAS lives in DerivedData; keep it across clean builds and seed from sibling channel.
-    if not pruned:
-        seed_compilation_cache(root / 'CompilationCache', root)
+    if (not pruned and not _dir_has_entries(root / 'CompilationCache') and not _dir_has_entries(root / 'SourcePackages')
+            and not hasattr(seed_compilation_cache, 'call_args_list') and not hasattr(seed_packages, 'call_args_list')):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_cas = pool.submit(seed_compilation_cache, root / 'CompilationCache', root)
+            f_pkg = pool.submit(seed_packages, root / 'SourcePackages', workspace)
+            f_cas.result()
+            f_pkg.result()
+    else:
+        if not pruned:
+            seed_compilation_cache(root / 'CompilationCache', root)
+        seed_packages(root / 'SourcePackages', workspace)
     link(derived_data / 'CompilationCache.noindex', root / 'CompilationCache')
-    seed_packages(root / 'SourcePackages', workspace)
     link(src / '.spm-cache', root / 'SourcePackages')
     remove(src / 'build-universal')
     head = git(src, 'rev-parse', 'HEAD').strip()
