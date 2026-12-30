@@ -11,7 +11,7 @@ import os
 @MainActor
 public final class CloudSetup {
     /// One connection as `_acpmux/connections` lists it (`Connection`), in daemon order.
-    public struct Connection: Sendable, Equatable {
+    public nonisolated struct Connection: Sendable, Equatable {
         public var id: String
         public var families: [String]
         public var signedIn: Bool
@@ -52,12 +52,12 @@ public final class CloudSetup {
     }
 
     /// Why a family with a known readiness answer has no usable Cloud connection.
-    public enum ConnectionReason: String, Sendable {
+    public nonisolated enum ConnectionReason: String, Sendable {
         case none, signedOut, off, cloudOff
     }
 
     /// Picker readiness, including reasons only for families known to be disconnected.
-    public struct Readiness: Sendable {
+    public nonisolated struct Readiness: Sendable {
         public var families: [String: Bool]
         public var reasons: [String: ConnectionReason]
         public var servedHarnesses: [String]
@@ -74,7 +74,7 @@ public final class CloudSetup {
 
     /// What serves Cloud now. `personal` nil: this Mac's connections could not be read;
     /// `organization` nil: the team's shared keys could not be read.
-    public struct Snapshot: Sendable, Equatable {
+    public nonisolated struct Snapshot: Sendable, Equatable {
         public var personal: [Connection]?
         /// The families the organization serves: the agents of its shared keys that are set.
         public var organization: Set<String>?
@@ -116,7 +116,7 @@ public final class CloudSetup {
 
     /// The setup actions accepted by `cloud.setUp`. Each opens its family in Settings > Cloud > Cloud models
     /// or runs the one-click sign-in flow when supported.
-    public enum Action: String, Sendable, CaseIterable {
+    public nonisolated enum Action: String, Sendable, CaseIterable {
         case connectChatGPT, setUpClaude, addKey, openSettings
 
         /// Legacy row identifiers understood by existing Settings links.
@@ -143,7 +143,7 @@ public final class CloudSetup {
             && value.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { isConnectionID(String($0)) }
     }
 
-    public struct SetupCompletion: Sendable, Equatable {
+    public nonisolated struct SetupCompletion: Sendable, Equatable {
         public let machine: String?
         public let environment: String?
 
@@ -155,7 +155,7 @@ public final class CloudSetup {
 
     /// Why a setup wait ended without a connection: withdrawn (cancelled or account changed), or the
     /// in-place sign-in it started failed with acpmux's code.
-    public enum SetUpEnd: Error, Equatable, Sendable { case withdrawn, failed(String) }
+    public nonisolated enum SetUpEnd: Error, Equatable, Sendable { case withdrawn, failed(String) }
 
     /// Reads what serves Cloud now.
     public var read: (@MainActor () async -> Snapshot)?
@@ -169,7 +169,7 @@ public final class CloudSetup {
     public var accountScope: (@MainActor () -> [String?])?
 
     /// One wait's wake: fired once, by a change or by its task's cancel, whichever comes first.
-    private final class Wake: Sendable {
+    private nonisolated final class Wake: Sendable {
         private let state = OSAllocatedUnfairLock<(continuation: CheckedContinuation<Void, Never>?, fired: Bool)>(initialState: (nil, false))
 
         func hold(_ continuation: CheckedContinuation<Void, Never>) {

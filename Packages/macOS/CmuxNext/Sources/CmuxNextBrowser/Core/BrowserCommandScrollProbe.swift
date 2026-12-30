@@ -1,4 +1,5 @@
 package import CoreGraphics
+public import CmuxNextBrowserCore
 
 /// The page-world script that asks a page whether it uses Command + scroll at a point, and its
 /// answer. Owned by `CEFEngine`'s ``PageCommandScrollArbiter`` conformance

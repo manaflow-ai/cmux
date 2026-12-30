@@ -1,3 +1,5 @@
+public import CmuxNextDesignTokens
+
 /// What a tab's hover card shows (Leo 2026-10-14): a Debug Settings tunable,
 /// `TabTunables.hoverPreviews`, until the persisted `tabs.hoverPreviews` setting
 /// lands after the settings freeze. Whether cards open at all, and after how

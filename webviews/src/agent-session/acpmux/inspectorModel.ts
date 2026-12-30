@@ -54,7 +54,7 @@ function unescapeJson(text: string): string {
 /// The element a report names, from the lines after its first: a webview pick's `Component:`, a
 /// native pick's `<kind>: <title>` (as `<kind> "<title>"`).
 function pickedName(header: string, rest: string): string | undefined {
-  const lines = unescapeJson(rest).split(LINE_SPLIT_RE);
+  const lines = unescapeJson(rest).split(LINE_SPLIT_RE, 5);
   if (header === UI_PICK_HEADER) {
     const end = Math.min(4, lines.length);
     for (let i = 1; i < end; i += 1) {
@@ -106,7 +106,8 @@ export function pointedElements(text: string | undefined): string[] {
 
 function withPointed(row: InspectorRow, text: string | undefined): InspectorRow {
   const pointed = pointedElements(text);
-  return pointed.length ? { ...row, pointed } : row;
+  if (pointed.length) row.pointed = pointed;
+  return row;
 }
 
 /** HH:MM:SS.mmm in local time. */

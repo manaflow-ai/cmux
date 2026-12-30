@@ -1,4 +1,5 @@
 package import Foundation
+import CmuxNextBrowserCore
 
 /// One DER element: tag, the whole encoding, and the content octets.
 package nonisolated struct DERElement: Hashable, Sendable {

@@ -1,4 +1,5 @@
 public import Foundation
+public import CmuxNextBrowserCore
 
 /// Where a page's code field is, as fractions of the page's viewport, so the native suggestion can
 /// sit under it at any zoom (``VerificationPageScripts/anchorScript``). Geometry only: it never
