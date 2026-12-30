@@ -130,7 +130,7 @@ impl ResolutionLadder {
                 self.clear_since_us = None;
             }
             None => {
-                self.rung = RUNGS.len() - 1;
+                self.rung = RUNGS.len().saturating_sub(1);
                 self.clear_since_us = None;
             }
             Some(_) => self.maybe_step_up(target_bps, now_us),
@@ -144,8 +144,8 @@ impl ResolutionLadder {
     /// changed: one rung smaller, or at the smallest rung, the same size with no ceiling.
     pub fn encoder_dropped(&mut self, target_bps: u64, now_us: u64) -> Option<Picture> {
         let before = self.picture();
-        if self.rung + 1 < RUNGS.len() {
-            self.rung += 1;
+        if self.rung.saturating_add(1) < RUNGS.len() {
+            self.rung = self.rung.saturating_add(1);
         } else {
             self.ceiling_lifted = true;
         }
@@ -188,7 +188,7 @@ impl ResolutionLadder {
         if fps >= f64::from(self.max_fps) {
             self.max_fps
         } else {
-            (fps as u32).clamp(MIN_FPS.min(self.max_fps), self.max_fps)
+            crate::num::f64_to_u32_clamped(fps).clamp(MIN_FPS.min(self.max_fps), self.max_fps)
         }
     }
 
@@ -214,7 +214,9 @@ fn scaled(side: u32, eighths: u32) -> u32 {
     if eighths >= 8 {
         return side;
     }
-    let s = (u64::from(side) * u64::from(eighths) / 8) as u32 & !1;
+    let s = u32::try_from(u64::from(side).saturating_mul(u64::from(eighths)) / 8)
+        .unwrap_or(u32::MAX)
+        & !1;
     s.max(MIN_SIDE.min(side))
 }
 

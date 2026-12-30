@@ -109,7 +109,7 @@ pub fn line_kinds(line: &AppLine) -> String {
 pub fn push_stderr_tail(tail: &mut Vec<u8>, data: &[u8]) {
     tail.extend_from_slice(data);
     if tail.len() > STDERR_TAIL_BYTES {
-        tail.drain(..tail.len() - STDERR_TAIL_BYTES);
+        tail.drain(..tail.len().saturating_sub(STDERR_TAIL_BYTES));
     }
 }
 
