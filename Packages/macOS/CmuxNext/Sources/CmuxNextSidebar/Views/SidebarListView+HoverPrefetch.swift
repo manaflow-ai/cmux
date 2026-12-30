@@ -10,8 +10,8 @@ extension SidebarListView {
     /// scrolled under a possibly still pointer (no point: the coordinator's
     /// pointer location, and the card re-hit-tests as a geometry change).
     func updateHover(_ windowPoint: NSPoint? = nil) {
-        if let window, let hoverOccluded,
-           hoverOccluded(windowPoint ?? window.convertPoint(fromScreen: hoverCards.currentPointer())) {
+        let resolvedWindowPoint = window.map { windowPoint ?? $0.convertPoint(fromScreen: hoverCards.currentPointer()) }
+        if let resolvedWindowPoint, let hoverOccluded, hoverOccluded(resolvedWindowPoint) {
             setHovered(nil)
             // Off the rows, as the pointer leaving the list: a shown row card closes on its grace.
             hoverCards.pointerMoved(to: nil)
@@ -24,8 +24,8 @@ extension SidebarListView {
                 hoverCards.geometryChanged(in: window)
             }
         }
-        guard drag == nil, let window else { return setHovered(nil) }
-        let point = convert(windowPoint ?? window.convertPoint(fromScreen: hoverCards.currentPointer()), from: nil)
+        guard drag == nil, let resolvedWindowPoint else { return setHovered(nil) }
+        let point = convert(resolvedWindowPoint, from: nil)
         guard visibleRect.contains(point) else { return setHovered(nil) }
         let key = hoverHit(at: point)?.key
         let blockWorkspace: WorkspaceID? = if case .block? = key { self.blockWorkspace(at: point) } else { nil }
@@ -34,31 +34,46 @@ extension SidebarListView {
 
     func setHovered(_ key: SidebarRowKey?, blockWorkspace: WorkspaceID? = nil) {
         let nextBlock: WorkspaceID? = if case .block? = key { blockWorkspace } else { nil }
-        guard key != hoveredKey || nextBlock != hoveredBlockWorkspace else { return }
+        let wasSuppressed = scrollTick.hoverControlsSuppressed
         let keyChanged = key != hoveredKey
+        if !keyChanged && nextBlock == hoveredBlockWorkspace {
+            if !hoverFollowsScroll && wasSuppressed {
+                scrollTick.hoverControlsSuppressed = false
+                if let key {
+                    if case .group = key { groupEditor.prepareSurface() }
+                    rowViews[key]?.revealScrollHoverControls()
+                }
+            }
+            return
+        }
+        scrollTick.hoverControlsSuppressed = hoverFollowsScroll
         if keyChanged, let hoveredKey, let view = rowViews[hoveredKey] { setHover(false, on: view) }
         hoveredKey = key
         hoveredBlockWorkspace = nextBlock
         if keyChanged, let key, let view = rowViews[key] { setHover(true, on: view) }
-        // A pointer over a group header may open its editor next: its page is made now, not at launch.
-        if keyChanged, case .group? = key { groupEditor.prepareSurface() }
+        // A pointer over a group header may open its editor next: defer warming while rows fly under a scroll.
+        if keyChanged, !hoverFollowsScroll, case .group? = key { groupEditor.prepareSurface() }
         scrollHoverGeneration &+= 1
         guard hoverFollowsScroll else {
             scrollHoverForward.cancel()
             return forwardHover(key)
         }
-        // A scroll moved this row under a still pointer: forward the row it rests on, once (`scrollHoverSettle`).
+        // A scroll moved this row under a still pointer: forward and reveal hover controls once it rests (`scrollHoverSettle`).
         let generation = scrollHoverGeneration
         scrollHoverForward.schedule(after: scrollHoverSettle) { @MainActor [weak self] in
             guard let self, self.scrollHoverGeneration == generation else { return }
+            self.scrollTick.hoverControlsSuppressed = false
+            if let rested = self.hoveredKey {
+                if case .group = rested { self.groupEditor.prepareSurface() }
+                self.rowViews[rested]?.revealScrollHoverControls()
+            }
             self.forwardHover(self.hoveredKey)
         }
     }
     private func setHover(_ hovered: Bool, on view: SidebarRowView) {
+        if hoverFollowsScroll { view.fadesNextFill = false; view.fadesNextHover = false }
         view.isHovered = hovered
-        guard hoverFollowsScroll else { return }
-        view.fadesNextFill = false
-        view.fadesNextHover = false
+        if hoverFollowsScroll { view.fadesNextFill = false; view.fadesNextHover = false }
     }
 
     func clearHovered(_ view: SidebarRowView) {

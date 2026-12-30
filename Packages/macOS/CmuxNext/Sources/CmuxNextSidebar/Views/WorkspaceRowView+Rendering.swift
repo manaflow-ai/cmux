@@ -20,6 +20,7 @@ extension WorkspaceRowView {
     /// (Lucas 2026-12-02: a working row's spinner drew over the end of the name).
     override var titleEditMaxX: CGFloat { SidebarStyle.columns(rowWidth: layoutBounds.width, depth: treeDepth).trailingEdge }
     override func setTitleHidden(_ hidden: Bool) {
+        guard renaming != hidden || title.isHidden != hidden else { return }
         (renaming, title.isHidden, needsLayout, needsDisplay) = (hidden, hidden, true, true)
         if hidden { title.stopMarquee() }
     }
@@ -43,31 +44,31 @@ extension WorkspaceRowView {
     /// The PR badge never takes more than this from the title.
     static let badgeMaxWidth: CGFloat = 72
 
+    override func revealScrollHoverControls() {
+        guard isHovered, !renaming else { return }
+        needsLayout = true; if !isPlaceholderRow { marqueeOnLayout = true }
+    }
+
     override func hoverChanged() {
-        super.hoverChanged()
-        // The x, the more button and the chevron show or hide only in
-        // `layout()`, so every hover change asks for one; AppKit coalesces it
-        // into the next pass. Skipping it during a scroll or a list apply left
-        // a row's controls up after hover cleared (no pointer event follows).
-        needsLayout = true
-        // During a scroll the pointer is stationary while rows pass under it.
-        // A synchronous layout and a marquee for every crossing turn
-        // realization into a main-thread hitch, so those wait for real hover.
-        let list = superview as? SidebarListView
-        let suppressEffects = list?.hoverFollowsScroll == true || list?.suppressHoverEffects == true
-        guard isHovered, !renaming, !isPlaceholderRow, !suppressEffects else {
-            marqueeOnLayout = false
-            title.stopMarquee()
-            return
-        }
-        // The x and the more button draw over the title's end behind a fade,
-        // so the title keeps its width; a clipped title scrolls. Under Reduce
-        // Motion no marquee runs: the workspace hover card shows the whole
-        // name (wrapped), so no second popover (a tooltip) shows with it.
-        // The marquee reads the laid-out title, so it starts in the row's next layout: the frame's own pass,
-        // before the commit that shows the hover. The hover turn itself lays nothing out (contract item 3 of
-        // hover-preload-DESIGN.md; a sweep across rows paid one synchronous layout per row it crossed).
+        let list = superview as? SidebarListView, scrolling = list?.hoverFollowsScroll == true
+        if scrolling, !needsDisplay, window != nil, layer != nil {
+            (fadesNextFill, fadesNextHover) = (false, false); paintHoverFillDuringScroll()
+        } else { super.hoverChanged() }
+        let suppressEffects = scrolling || list?.suppressHoverEffects == true
+        let hasShownControl = closeSlot.made?.alphaValue ?? 0 > 0 || moreSlot.made?.alphaValue ?? 0 > 0
+            || pinSlot.made?.alphaValue ?? 0 > 0 || (treeFold == .expanded && treeFoldSlot.made?.alphaValue ?? 0 > 0)
+        if !suppressEffects || revealsHoverControls || hasShownControl { needsLayout = true }
+        guard isHovered, !renaming, !isPlaceholderRow, !suppressEffects else { marqueeOnLayout = false; title.stopMarquee(); return }
         marqueeOnLayout = true
+    }
+
+    private func paintHoverFillDuringScroll() {
+        guard !isDropTarget, !isSelected, !isSecondarySelected, !isOnScreen, !renaming, !isPlaceholderRow else { return }
+        performWithTheme {
+            guard colorFill() == nil else { return }
+            let painted = (isHovered && DesignSettings.shared.showsHoverFills) ? Palette.hoverFill : nil
+            paintFill(painted); if !rowBadge.isHidden { rowBadge.ringColor = badgeBackdropColor(painted) }
+        }
     }
 
     /// An inline rename owns the title line to the trailing column's end (`titleEditMaxX`): every trailing mark and
@@ -111,29 +112,27 @@ extension WorkspaceRowView {
     override func updateLayer() {
         performWithTheme {
             // Every row's title, named or not ("workspace-1", "~"), reads in the same ink (Lucas 2026-11-12).
-            title.textColor = SidebarStyle.nameInk(.title, archived: isArchived)
-            icon.alphaValue = (isArchived ? SidebarStyle.archivedAlpha : 1) * SidebarStyle.glyphOpacity
-            // A detail line is the Codex sidebar's `text-tertiary` (#39956): quieter than the title by a full step.
-            // Archived (archiving-DESIGN.md): the title drops to the detail ink, no opacity of its own (Leo 2026-10-27).
-            [subtitle, timeLabel, metaLabel, tabCount].forEach { $0.setColor(SidebarStyle.TextInk.tertiary.color) }
-            mutedMark.setTint(Palette.textTertiary)
+            title.textColor = (superview as? SidebarListView)?.cachedRowTitleInk(archived: isArchived) ?? SidebarStyle.nameInk(.title, archived: isArchived)
+            let targetIconAlpha = (isArchived ? SidebarStyle.archivedAlpha : 1) * SidebarStyle.glyphOpacity
+            if icon.alphaValue != targetIconAlpha { icon.alphaValue = targetIconAlpha }
+            let tertiary = SidebarStyle.TextInk.tertiary.color
+            for label in [subtitle, timeLabel, metaLabel, tabCount] where !label.isHidden { label.setColor(tertiary) }
+            if !mutedMark.isHidden { mutedMark.setTint(Palette.textTertiary) }
             inkLeadingPin()
-            prBadge.setColor(Palette.textSecondary)
+            if !prBadge.isHidden { prBadge.setColor(Palette.textSecondary) }
             tintSessionTree()
-            let waits = if case .waiting = activityState { true } else { false }
-            agentMark.setTint(waits ? Palette.statusAttention : agentMarkFallbackColor.map(SidebarStyle.color) ?? Palette.textSecondary)
-            // Fills, no borders but the focus ring below: drop target, selection, multi-selection or on screen, hover.
+            if !agentMark.isHidden {
+                let waits = if case .waiting = activityState { true } else { false }
+                agentMark.setTint(waits ? Palette.statusAttention : agentMarkFallbackColor.map(SidebarStyle.color) ?? Palette.textSecondary)
+            }
             let fill = isDropTarget || isSelected ? Palette.selectionFill : isSecondarySelected || isOnScreen ? Palette.secondarySelectionFill
                 : (renaming || (isHovered && !isPlaceholderRow && DesignSettings.shared.showsHoverFills)) ? Palette.hoverFill : nil
-            let painted = colorFill() ?? fill // `workspaceColors.indicatorStyle` (#25653): fill or rail
-            paintFill(painted)
-            // The one border: the focus ring of the group this row stands for, as its header draws it.
-            layer?.borderColor = Palette.focusRing.cgColor
-            layer?.borderWidth = isKeyboardFocused ? Metrics.dividerThickness * 1.5 : 0
-            (rowBadge.ringColor, rowBadge.chipColor) = (badgeBackdropColor(painted), Palette.sidebarStep.cgColor)
+            let painted = colorFill() ?? fill; paintFill(painted)
+            if isKeyboardFocused { layer?.borderColor = Palette.focusRing.cgColor; layer?.borderWidth = Metrics.dividerThickness * 1.5 }
+            else if layer?.borderWidth != 0 { layer?.borderWidth = 0 }
+            if !rowBadge.isHidden { (rowBadge.ringColor, rowBadge.chipColor) = (badgeBackdropColor(painted), Palette.sidebarStep.cgColor) }
             updateNeedsYouGlow()
-            // The sidebar's own tonal step, once more: a bar a step apart.
-            placeholderBar.layer?.backgroundColor = Palette.sidebarStep.cgColor
+            if !placeholderBar.isHidden { placeholderBar.layer?.backgroundColor = Palette.sidebarStep.cgColor }
         }
     }
 
@@ -355,8 +354,8 @@ extension WorkspaceRowView {
         title.setTrailingOcclusion(coverStart.map { max(0, title.frame.maxX - ($0 - Metrics.space1)) } ?? 0, animated: fades)
         updateCalmTitleTip()
         startMarqueeAfterLayout()
-        subtitle.wantsLayer = true
-        subtitle.setTrailingFade(occlusion: coverStart.map { max(0, subtitle.frame.maxX - ($0 - Metrics.space1)) } ?? 0, fade: fade, animated: fades)
+        let subtitleOcclusion = coverStart.map { max(0, subtitle.frame.maxX - ($0 - Metrics.space1)) } ?? 0
+        if subtitleOcclusion > 0 || subtitle.layer?.mask != nil { subtitle.wantsLayer = true; subtitle.setTrailingFade(occlusion: subtitleOcclusion, fade: fade, animated: fades) }
         // The hovered controls replace every trailing mark, in every case (Leo 2026-11-22: "in all cases, the hovered
         // buttons should just replace the other ones"): while the ✕, the ⋮ or the pin shows, the dot, the spinner, the
         // status stack, the counts and the time hide in place (no layout shift). Only what a person
