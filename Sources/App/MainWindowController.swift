@@ -8,6 +8,8 @@ final class MainWindowController: ReleasingWindowController {
     var onFrameRestorationCheckpoint: ((NSWindow) -> Void)?
     /// Reports AppKit geometry callbacks for this window to its lifecycle owner.
     var onGeometryChanged: ((NSWindow) -> Void)?
+    /// Called when the user starts dragging or resizing the window by mouse.
+    var onUserPlacement: (() -> Void)?
     /// Lifecycle policy for treating a non-live-resize callback as deliberate placement.
     var shouldRetireZoomIntentForProgrammaticResize: ((CmuxMainWindow) -> Bool) = { _ in true }
 
@@ -206,6 +208,11 @@ final class MainWindowController: ReleasingWindowController {
             return
         }
         placedWindow.recordUserPlacement()
+        // Only a held button proves the user is behind this callback; macOS
+        // can move windows itself while displays wake.
+        if NSEvent.pressedMouseButtons != 0 {
+            onUserPlacement?()
+        }
     }
 
     private func clearFullscreenTilingOptOutIfNeeded(_ changedWindow: NSWindow?) {

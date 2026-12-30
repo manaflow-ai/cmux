@@ -12,15 +12,20 @@
 /// now (``blocksFrameCapture``), and whether windows may be put back on their
 /// remembered display under an unchanged signature (``allowsRestore(for:)``).
 ///
+/// A recovery does not wait for the user indefinitely. It ends on the first
+/// of: the user moving a window (``finish()``), a spent restore budget
+/// (``recordRestore()``), or ``recoveryWindow`` passing since the session
+/// came back (``expire(at:)``).
+///
 /// ```swift
 /// var recovery = InactiveDisplayRecovery()
 /// recovery.sessionBecameInactive(signature: "built-in|external")  // screen locked
-/// recovery.sessionBecameActive()                                  // screen unlocked
+/// recovery.sessionBecameActive(at: .now)                          // screen unlocked
 /// if recovery.allowsRestore(for: "built-in|external") {
 ///     // put back the windows that left their display, then:
 ///     recovery.recordRestore()
 /// }
-/// recovery.finish()                                               // first key or click
+/// recovery.finish()                                               // user drags a window
 /// ```
 public struct InactiveDisplayRecovery: Sendable, Equatable {
     /// Where the current episode stands.
@@ -40,7 +45,14 @@ public struct InactiveDisplayRecovery: Sendable, Equatable {
     }
 
     /// The phase of the current episode.
-    public private(set) var phase: Phase = .idle
+    public private(set) var phase: Phase = .idle {
+        didSet {
+            if !isRecovering { recoveryDeadline = nil }
+        }
+    }
+
+    /// When the open recovery ends on its own; `nil` outside a recovery.
+    private var recoveryDeadline: ContinuousClock.Instant?
 
     /// How many restoring passes one return to the session may spend.
     ///
@@ -48,23 +60,39 @@ public struct InactiveDisplayRecovery: Sendable, Equatable {
     /// manager that wants the window somewhere else.
     public let restoreLimit: Int
 
+    /// How long after the return to the session windows may still be put
+    /// back.
+    ///
+    /// Past it, a window that changes display was moved by the user, a
+    /// script or a window manager, even if no input reached the app.
+    public let recoveryWindow: Duration
+
     /// Creates a recovery tracker with no open episode.
     ///
-    /// - Parameter restoreLimit: Restoring passes allowed per return to the
-    ///   session. The default allows one retry, for a window macOS moves once
-    ///   more after the first pass.
-    public init(restoreLimit: Int = 2) {
+    /// - Parameters:
+    ///   - restoreLimit: Restoring passes allowed per return to the session.
+    ///     The default allows one retry, for a window macOS moves once more
+    ///     after the first pass.
+    ///   - recoveryWindow: How long a recovery stays open after the session
+    ///     comes back.
+    public init(restoreLimit: Int = 2, recoveryWindow: Duration = .seconds(10)) {
         self.restoreLimit = max(restoreLimit, 1)
+        self.recoveryWindow = recoveryWindow
     }
 
     /// Whether window frames must not be remembered right now.
+    ///
+    /// True from the moment the session goes inactive until the episode ends:
+    /// a frame seen in between may be where macOS put the window, not where
+    /// the user did.
     public var blocksFrameCapture: Bool {
-        false
+        phase != .idle
     }
 
     /// Whether the session is back and windows may still be put back.
     public var isRecovering: Bool {
-        false
+        if case .recovering = phase { return true }
+        return false
     }
 
     /// Opens an episode when the screen locks, the displays or the Mac go to
@@ -72,33 +100,86 @@ public struct InactiveDisplayRecovery: Sendable, Equatable {
     ///
     /// - Parameter signature: The display configuration the windows are
     ///   arranged for, or `nil` when it has no stable identity.
-    /// - Returns: `true` only for the call that opens the episode.
+    /// - Returns: `true` only for the call that opens the episode. Later
+    ///   calls keep the first signature, including a lock that follows an
+    ///   unlock before the recovery ended.
     @discardableResult
     public mutating func sessionBecameInactive(signature: String?) -> Bool {
-        false
+        switch phase {
+        case .idle:
+            phase = .inactive(signature: signature)
+            return true
+        case .inactive:
+            return false
+        case .recovering(let pinned, _):
+            phase = .inactive(signature: pinned)
+            return false
+        }
     }
 
     /// Opens the recovery once the session is active and unlocked again.
     ///
-    /// - Returns: Whether an episode is open.
+    /// Every call refills the restore budget and restarts the recovery
+    /// window: an unlock is often followed by the displays waking, and macOS
+    /// can move a window on either. A call after the window has passed does
+    /// not reopen the recovery.
+    ///
+    /// - Parameter now: The current time.
+    /// - Returns: Whether an episode is open, so a restoring pass is worth
+    ///   scheduling.
     @discardableResult
-    public mutating func sessionBecameActive() -> Bool {
-        false
+    public mutating func sessionBecameActive(at now: ContinuousClock.Instant) -> Bool {
+        expire(at: now)
+        switch phase {
+        case .idle:
+            return false
+        case .inactive(let pinned), .recovering(let pinned, _):
+            phase = .recovering(signature: pinned, restoresRemaining: restoreLimit)
+            recoveryDeadline = now.advanced(by: recoveryWindow)
+            return true
+        }
+    }
+
+    /// Ends a recovery whose window has passed.
+    ///
+    /// A locked or sleeping session never expires: only the time since the
+    /// session came back counts.
+    ///
+    /// - Parameter now: The current time.
+    /// - Returns: Whether this call ended the episode.
+    @discardableResult
+    public mutating func expire(at now: ContinuousClock.Instant) -> Bool {
+        guard isRecovering, let recoveryDeadline, now >= recoveryDeadline else { return false }
+        phase = .idle
+        return true
     }
 
     /// Whether windows may be put back on their remembered display while the
     /// display configuration is `signature`.
     ///
+    /// Under any other signature the displays themselves changed, which the
+    /// configuration-change restore owns. The episode stays open, so a slow
+    /// external display that returns later is still covered.
+    ///
     /// - Parameter signature: The current display configuration signature.
     /// - Returns: `true` only while recovering under the signature the
     ///   episode began with.
     public func allowsRestore(for signature: String) -> Bool {
-        false
+        guard case .recovering(let pinned, _) = phase else { return false }
+        return pinned == signature
     }
 
-    /// Records a pass that put at least one window back.
-    public mutating func recordRestore() {}
+    /// Records a pass that put at least one window back, and ends the episode
+    /// once the restore budget is spent.
+    public mutating func recordRestore() {
+        guard case .recovering(let pinned, let remaining) = phase else { return }
+        phase = remaining > 1
+            ? .recovering(signature: pinned, restoresRemaining: remaining - 1)
+            : .idle
+    }
 
-    /// Ends the episode, for example on the user's first key press or click.
-    public mutating func finish() {}
+    /// Ends the episode, for example when the user moves a window themselves.
+    public mutating func finish() {
+        phase = .idle
+    }
 }

@@ -30,6 +30,11 @@ extension AppDelegate {
               isMainTerminalWindow(window) else {
             return
         }
+        // After an unlock macOS can move a window to another display with no
+        // display notification at all; the open recovery puts it back.
+        if inactiveDisplayRecovery.isRecovering {
+            scheduleInactiveDisplayRecoveryWhenIdle()
+        }
 
         let displays = currentDisplayGeometries().available
         let fullscreenNeedsFit = window.styleMask.contains(.fullScreen)

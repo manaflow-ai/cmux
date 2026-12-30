@@ -18,6 +18,43 @@ extension [SessionDisplayGeometry] {
     ///   - home: The display the window belongs on, taken from this same set.
     /// - Returns: `true` when another display shows more of the window.
     public func window(at windowFrame: CGRect, hasLeft home: SessionDisplayGeometry) -> Bool {
-        false
+        let frame = windowFrame.standardized
+        // A degenerate frame says nothing about where the window is.
+        guard frame.origin.x.isFinite,
+              frame.origin.y.isFinite,
+              frame.width.isFinite,
+              frame.height.isFinite else {
+            return false
+        }
+        let homeArea = Self.visibleArea(of: frame, on: home)
+        return contains { display in
+            !Self.isSameDisplay(display, home)
+                && Self.visibleArea(of: frame, on: display) > homeArea
+        }
+    }
+
+    /// Displays of one live set are told apart by id when both have one, and
+    /// by frame otherwise: two displays never share a frame unless mirrored.
+    private static func isSameDisplay(
+        _ lhs: SessionDisplayGeometry,
+        _ rhs: SessionDisplayGeometry
+    ) -> Bool {
+        if let lhsID = lhs.displayID, let rhsID = rhs.displayID {
+            return lhsID == rhsID
+        }
+        return lhs.frame.equalTo(rhs.frame)
+    }
+
+    private static func visibleArea(
+        of windowFrame: CGRect,
+        on display: SessionDisplayGeometry
+    ) -> CGFloat {
+        let intersection = windowFrame.intersection(display.visibleFrame)
+        guard !intersection.isNull,
+              intersection.width.isFinite,
+              intersection.height.isFinite else {
+            return 0
+        }
+        return intersection.width * intersection.height
     }
 }

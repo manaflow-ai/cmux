@@ -13,6 +13,11 @@ import Foundation
 final class ScreenLockObserver {
     static let shared = ScreenLockObserver()
 
+    /// Posted on the distributed center when the lock screen goes up.
+    static let screenIsLockedNotification = Notification.Name("com.apple.screenIsLocked")
+    /// Posted on the distributed center when the lock screen is dismissed.
+    static let screenIsUnlockedNotification = Notification.Name("com.apple.screenIsUnlocked")
+
     private(set) var isLockedObserved = false
 
     /// Retained for the life of the process; the observer is a singleton
@@ -22,14 +27,14 @@ final class ScreenLockObserver {
     private init() {
         let center = DistributedNotificationCenter.default()
         observerTokens.append(center.addObserver(
-            forName: Notification.Name("com.apple.screenIsLocked"),
+            forName: Self.screenIsLockedNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.isLockedObserved = true }
         })
         observerTokens.append(center.addObserver(
-            forName: Notification.Name("com.apple.screenIsUnlocked"),
+            forName: Self.screenIsUnlockedNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in

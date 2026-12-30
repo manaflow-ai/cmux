@@ -87,5 +87,11 @@ extension AppDelegate {
         origin.y = max(visible.minY, min(origin.y, visible.maxY - height))
         let frame = NSRect(x: origin.x, y: origin.y, width: width, height: height).integral
         window.setFrame(frame, display: true, animate: false)
+        // An open lock/unlock recovery would put the window back on the
+        // display remembered at lock time. This placement is newer intent, so
+        // it becomes the remembered frame.
+        if inactiveDisplayRecovery.blocksFrameCapture {
+            captureWindowConfigFrame(window, reason: "displayPlacement")
+        }
     }
 }
