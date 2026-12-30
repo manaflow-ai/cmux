@@ -75,6 +75,7 @@ export function createSettingsQueryClient(): QueryClient {
 }
 
 const EMPTY_PROBLEMS: ReadonlyArray<{ path: string; message: string }> = Object.freeze([]);
+const EMPTY_DOMAINS_INPUT: Partial<Domains> = {};
 
 /** A transport read as the page's scope data. */
 export function scopeData({ rows, snapshot }: ScopeRead): ScopeData {
@@ -213,7 +214,7 @@ export function optimisticAll(data: ScopeData, writes: readonly Write[]): ScopeD
 }
 
 function publishedDomains(snapshot: SnapshotResult): Domains {
-  const domains = snapshot.domains ?? {};
+  const domains = snapshot.domains ?? EMPTY_DOMAINS_INPUT;
   return {
     themes: domains.themes ?? [],
     font_families: domains.font_families ?? [],

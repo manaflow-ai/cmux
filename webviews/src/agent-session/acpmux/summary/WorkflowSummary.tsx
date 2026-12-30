@@ -24,8 +24,11 @@ export type WorkflowActions = {
   onDraftWorkflow?: (resume: boolean) => boolean;
 };
 
+const EMPTY_WORKFLOWS: readonly WorkflowSummary[] = [];
+const EMPTY_ACTIONS: WorkflowActions = {};
+
 export const WorkflowSummaries = memo(function WorkflowSummaries({
-  workflows = [],
+  workflows = EMPTY_WORKFLOWS,
   actionsFor,
   daemonCapacity,
 }: {
@@ -34,7 +37,13 @@ export const WorkflowSummaries = memo(function WorkflowSummaries({
   daemonCapacity?: WorkflowCapacitySignal;
 }) {
   const t = useT();
-  const ticking = workflows.some((workflow) => workflow.state === "running");
+  let ticking = false;
+  for (let i = 0; i < workflows.length; i += 1) {
+    if (workflows[i]!.state === "running") {
+      ticking = true;
+      break;
+    }
+  }
   const now = useNow(ticking);
   const signals = useMemo(() => workflowSignals(workflows, now, daemonCapacity), [workflows, now, daemonCapacity]);
   return (
@@ -84,7 +93,7 @@ const localizedState = (
 
 export function WorkflowSummaryRow({
   workflow,
-  actions = {},
+  actions = EMPTY_ACTIONS,
   idle,
   now,
 }: {
@@ -104,16 +113,25 @@ export function WorkflowSummaryRow({
     },
     [],
   );
-  const selectedAgentPhaseId = workflow?.selectedAgentId
-    ? workflow.phases.find((entry) => entry.agentIds.includes(workflow.selectedAgentId!))?.id
-    : undefined;
+  let selectedAgentPhaseId: string | undefined;
+  if (workflow?.selectedAgentId) {
+    for (let i = 0; i < workflow.phases.length; i += 1) {
+      if (workflow.phases[i]!.agentIds.includes(workflow.selectedAgentId)) {
+        selectedAgentPhaseId = workflow.phases[i]!.id;
+        break;
+      }
+    }
+  }
   const preferredPhaseId = workflow?.phase ?? selectedAgentPhaseId ?? workflow?.phases[0]?.id;
   const [phaseId, setPhaseId] = useState(preferredPhaseId);
   useEffect(() => setPhaseId(preferredPhaseId), [preferredPhaseId]);
-  const phase = useMemo(
-    () => workflow?.phases.find((entry) => entry.id === phaseId) ?? workflow?.phases[0],
-    [phaseId, workflow],
-  );
+  const phase = useMemo(() => {
+    if (!workflow) return undefined;
+    for (let i = 0; i < workflow.phases.length; i += 1) {
+      if (workflow.phases[i]!.id === phaseId) return workflow.phases[i];
+    }
+    return workflow.phases[0];
+  }, [phaseId, workflow]);
   if (!workflow) return null;
   let completed = workflow.counts?.done;
   if (completed === undefined) {
@@ -128,9 +146,15 @@ export function WorkflowSummaryRow({
     (workflow.state === "running" && workflow.startedAt !== undefined && now !== undefined
       ? Math.max(0, now - workflow.startedAt)
       : undefined);
-  const selected = workflow.selectedAgentId
-    ? workflow.agents.find((agent) => agent.id === workflow.selectedAgentId)
-    : undefined;
+  let selected: WorkflowAgent | undefined;
+  if (workflow.selectedAgentId) {
+    for (let i = 0; i < workflow.agents.length; i += 1) {
+      if (workflow.agents[i]!.id === workflow.selectedAgentId) {
+        selected = workflow.agents[i];
+        break;
+      }
+    }
+  }
   const workflowStateLabel = localizedState(t, workflow.state);
   const state =
     workflow.state === "running" ? <Spinner size={12} loading /> : <Icon name="agent.session" size={12} row />;
