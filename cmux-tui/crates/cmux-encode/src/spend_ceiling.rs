@@ -114,15 +114,15 @@ impl SpendCeiling {
         if self.since_session <= SETTLE || self.ceiling != self.on_session {
             return false;
         }
-        self.frames += 1;
-        self.bytes += bytes as u64;
-        self.budget += budget.max(1) as u64;
-        self.slow += u32::from(slow);
+        self.frames = self.frames.saturating_add(1);
+        self.bytes = self.bytes.saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
+        self.budget = self.budget.saturating_add(u64::try_from(budget.max(1)).unwrap_or(u64::MAX));
+        self.slow = self.slow.saturating_add(u32::from(slow));
         if self.frames < WINDOW {
             return false;
         }
         let ratio = self.bytes as f64 / self.budget as f64;
-        let too_slow = self.slow * 4 > self.frames;
+        let too_slow = self.slow.saturating_mul(4) > self.frames;
         let before = self.ceiling;
         // At a ceiling whose step up fell under the band, only a larger overshoot raises it.
         let over =
@@ -130,7 +130,7 @@ impl SpendCeiling {
         self.ceiling = if too_slow || ratio > over {
             self.raised_from = self.ceiling;
             match self.ceiling {
-                Some(c) if c < START => Some(c + 1),
+                Some(c) if c < START => Some(c.saturating_add(1)),
                 _ => None,
             }
         } else if ratio < UNDER {
