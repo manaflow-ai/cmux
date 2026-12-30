@@ -20,6 +20,7 @@ usage: stage-outer-notarization-recovery.py <source-manifest> <state> <release-d
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import shutil
@@ -38,11 +39,13 @@ def read_state(path: Path) -> dict[str, str]:
 
 
 def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
     with path.open("rb") as source:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(source, "sha256").hexdigest()
+        digest = hashlib.sha256()
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
             digest.update(chunk)
-    return digest.hexdigest()
+        return digest.hexdigest()
 
 
 def main() -> int:
@@ -75,9 +78,6 @@ def main() -> int:
     dmg = args.dmg or Path(state.get("dmg_path", ""))
     if dmg.name != args.release_dmg.name or not dmg.is_file():
         raise SystemExit(f"outer state names no DMG with the release name: {dmg}")
-    digest = sha256(dmg)
-    if state.get("dmg_sha256", "").lower() != digest:
-        raise SystemExit("outer state SHA-256 does not match its DMG")
     first = Path(f"{dmg}.first.dmg")
     if stapled_app:
         if not state.get("stapled_submitted_at", "").isdigit():
@@ -85,8 +85,21 @@ def main() -> int:
         first_id = state.get("first_submission_id", "")
         if not first_id or not all(ch.isalnum() or ch in "._-" for ch in first_id):
             raise SystemExit("stapled-app state records no first submission id")
-        if not first.is_file() or sha256(first) != state.get("first_dmg_sha256", "").lower():
+        if not first.is_file():
             raise SystemExit(f"the accepted first DMG is missing or does not match its record: {first}")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            dmg_fut = pool.submit(sha256, dmg)
+            first_fut = pool.submit(sha256, first)
+            digest = dmg_fut.result()
+            first_digest = first_fut.result()
+        if state.get("dmg_sha256", "").lower() != digest:
+            raise SystemExit("outer state SHA-256 does not match its DMG")
+        if first_digest != state.get("first_dmg_sha256", "").lower():
+            raise SystemExit(f"the accepted first DMG is missing or does not match its record: {first}")
+    else:
+        digest = sha256(dmg)
+        if state.get("dmg_sha256", "").lower() != digest:
+            raise SystemExit("outer state SHA-256 does not match its DMG")
     if not (args.app / "Contents").is_dir():
         raise SystemExit(f"app not found: {args.app}")
 
@@ -120,15 +133,21 @@ def main() -> int:
             json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         shutil.copyfile(args.state, directory / canonical_state)
         shutil.copyfile(log, directory / canonical_log)
-    shutil.copyfile(dmg, args.recovery_dir / dmg.name)
+    archive = args.recovery_dir / original["app_archive_path"]
+    stage_tasks = [
+        lambda: shutil.copyfile(dmg, args.recovery_dir / dmg.name),
+        lambda: subprocess.run(
+            [str(Path(__file__).resolve().parent / "archive-recovery-app.sh"), str(args.app), str(archive)],
+            check=True,
+        ),
+    ]
     if stapled_app:
         # The accepted, stapled first DMG: it ships at the 6 h fallback.
-        shutil.copyfile(first, args.recovery_dir / f"{dmg.name}.first.dmg")
-    # The app as it is now: the archive in the source artifact is the app
-    # from before it was stapled.
-    archive = args.recovery_dir / original["app_archive_path"]
-    subprocess.run([str(Path(__file__).resolve().parent / "archive-recovery-app.sh"), str(args.app), str(archive)],
-                   check=True)
+        stage_tasks.append(lambda: shutil.copyfile(first, args.recovery_dir / f"{dmg.name}.first.dmg"))
+    with ThreadPoolExecutor(max_workers=len(stage_tasks)) as pool:
+        futs = [pool.submit(fn) for fn in stage_tasks]
+        for fut in futs:
+            fut.result()
     print(f"Staged outer submission {submission_id} ({'stapled app' if stapled_app else 'outer DMG'})")
     return 0
 

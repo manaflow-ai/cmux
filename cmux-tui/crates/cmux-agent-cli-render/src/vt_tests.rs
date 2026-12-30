@@ -63,12 +63,22 @@ fn a_scroll_up_is_line_feeds_on_the_last_row() {
 /// A curly underline goes as `4:3`; a plain one stays `4`.
 #[test]
 fn an_underline_keeps_its_line() {
-    let mut out = String::new();
+    let mut out = Vec::new();
     sgr(&mut out, Style { attrs: UNDERLINE | crate::UNDERLINE_CURLY | BOLD, ..Style::PLAIN });
-    assert_eq!(out, "\x1b[0;1;4:3m");
+    assert_eq!(out, b"\x1b[0;1;4:3m");
     out.clear();
     sgr(&mut out, Style { attrs: UNDERLINE, ..Style::PLAIN });
-    assert_eq!(out, "\x1b[0;4m");
+    assert_eq!(out, b"\x1b[0;4m");
+}
+
+#[test]
+fn push_u16_matches_decimal_formatting_across_full_range() {
+    let mut buf = Vec::new();
+    for v in (0u16..=1050).chain([9999, 10000, 32767, 65534, 65535]) {
+        buf.clear();
+        push_u16(&mut buf, v);
+        assert_eq!(buf.as_slice(), v.to_string().as_bytes(), "mismatch for {v}");
+    }
 }
 
 /// The 958-test agent set's full-screen frames parity failure (2026-12-03, 2 of 10 runs): a span

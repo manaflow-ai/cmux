@@ -345,9 +345,9 @@ fn push_u64_decimal(out: &mut Vec<u8>, mut value: u64) {
     let mut buf = [0u8; 20];
     let mut pos = buf.len();
     loop {
-        pos -= 1;
+        pos = pos.saturating_sub(1);
         if let Some(slot) = buf.get_mut(pos) {
-            *slot = b'0' + (value % 10) as u8;
+            *slot = b'0'.saturating_add(u8::try_from(value % 10).unwrap_or(0));
         }
         value /= 10;
         if value == 0 {
@@ -476,16 +476,13 @@ pub fn next_batch(
     max_records: usize,
     max_bytes: usize,
 ) -> Option<Batch> {
-    let mut body = Vec::with_capacity(4096);
-    body.extend_from_slice(HEAD_A);
-    body.extend_from_slice(install.as_bytes());
-    body.extend_from_slice(HEAD_B);
-    let empty_len = body.len() + TAIL.len();
+    let header_len = HEAD_A.len().saturating_add(install.len()).saturating_add(HEAD_B.len());
+    let empty_len = header_len.saturating_add(TAIL.len());
+    let mut body = Vec::new();
     let mut records = 0usize;
-    let mut moved = cursor.clone();
-    let mut changed = false;
+    let mut moved: Option<Cursor> = None;
     let mut rest = Vec::new();
-    let mut canonical = Vec::with_capacity(512);
+    let mut canonical = Vec::new();
     'files: for name in crate::spool::files(dir) {
         let start = cursor.get(&name).copied().unwrap_or(0);
         let Ok(mut file) = std::fs::File::open(dir.join(&name)) else { continue };
@@ -495,13 +492,16 @@ pub fn next_batch(
         }
         // At most one body's worth past the cursor: what does not fit waits for the next batch.
         let cap = u64::try_from(max_bytes).unwrap_or(u64::MAX).saturating_mul(2);
-        let to_read = usize::try_from((len - start).min(cap)).unwrap_or(0);
+        let to_read = usize::try_from(len.saturating_sub(start).min(cap)).unwrap_or(0);
         rest.clear();
         if rest.capacity() < to_read {
-            rest.reserve(to_read - rest.capacity());
+            rest.reserve(to_read.saturating_sub(rest.capacity()));
         }
         if file.take(cap).read_to_end(&mut rest).is_err() {
             continue;
+        }
+        if canonical.capacity() == 0 {
+            canonical.reserve(512);
         }
         let mut offset = start;
         let mut file_changed = false;
@@ -525,30 +525,46 @@ pub fn next_batch(
                 file_changed = true;
                 continue;
             }
+            let current_len = if body.is_empty() { header_len } else { body.len() };
             if records >= max_records
-                || body.len() + comma + canonical.len() + TAIL.len() > max_bytes
+                || current_len
+                    .saturating_add(comma)
+                    .saturating_add(canonical.len())
+                    .saturating_add(TAIL.len())
+                    > max_bytes
             {
                 hit_limit = true;
                 break;
+            }
+            if body.is_empty() {
+                body.reserve(
+                    4096.max(header_len.saturating_add(canonical.len()).saturating_add(TAIL.len())),
+                );
+                body.extend_from_slice(HEAD_A);
+                body.extend_from_slice(install.as_bytes());
+                body.extend_from_slice(HEAD_B);
             }
             if comma == 1 {
                 body.push(b',');
             }
             body.extend_from_slice(&canonical);
-            records += 1;
+            records = records.saturating_add(1);
             offset = offset.saturating_add(advance);
             file_changed = true;
         }
         if file_changed {
-            moved.insert(name, offset);
-            changed = true;
+            moved.get_or_insert_with(|| cursor.clone()).insert(name, offset);
         }
         if hit_limit {
             break 'files;
         }
     }
-    if !changed {
-        return None;
+    let moved = moved?;
+    if body.is_empty() {
+        body.reserve(empty_len);
+        body.extend_from_slice(HEAD_A);
+        body.extend_from_slice(install.as_bytes());
+        body.extend_from_slice(HEAD_B);
     }
     body.extend_from_slice(TAIL);
     Some(Batch { body, records, cursor: moved })
@@ -832,10 +848,11 @@ pub async fn upload_with<S: Sender>(
                     round.ended = Some(Sent::Retry { why: format!("cursor not written: {e}") });
                     return round;
                 }
-                round.batches += 1;
-                round.records += u64::try_from(batch.records).unwrap_or(u64::MAX);
-                round.accepted += accepted;
-                round.duplicates += duplicates;
+                round.batches = round.batches.saturating_add(1);
+                round.records =
+                    round.records.saturating_add(u64::try_from(batch.records).unwrap_or(u64::MAX));
+                round.accepted = round.accepted.saturating_add(accepted);
+                round.duplicates = round.duplicates.saturating_add(duplicates);
             }
             other => {
                 round.ended = Some(other);

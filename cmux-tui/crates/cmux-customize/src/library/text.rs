@@ -79,7 +79,7 @@ fn collect_colors_with_limit(text: &str, swatches: &mut Vec<String>, limit: usiz
             let already = dedup
                 && swatches.iter().any(|s| s.get(1..).is_some_and(|h| h.eq_ignore_ascii_case(hex)));
             if !already {
-                let mut color = String::with_capacity(run_len + 1);
+                let mut color = String::with_capacity(run_len.saturating_add(1));
                 color.push('#');
                 for b in hex.bytes() {
                     color.push(char::from(b.to_ascii_lowercase()));
@@ -143,7 +143,7 @@ pub(super) fn one_line(text: &str) -> String {
                 break;
             }
             out.push(' ');
-            count += 1;
+            count = count.saturating_add(1);
         }
         for ch in word.chars() {
             if count == 200 {
@@ -151,7 +151,7 @@ pub(super) fn one_line(text: &str) -> String {
                 break;
             }
             out.push(ch);
-            count += 1;
+            count = count.saturating_add(1);
         }
         if truncated {
             break;

@@ -53,7 +53,7 @@ extension SidebarListView {
     var holdsModelChangeNow: Bool {
         guard window != nil, settling == nil, landing == nil, external == nil, !displayed.rows.isEmpty else { return false }
         if let drag { return holdsChange(under: drag) }
-        return (pointerIsOverList(self) || pointerIsOnShownHoverCard) && !heldDrag.fills()
+        return (pointerIsOverList(self) || pointerIsOnShownHoverCard || (enclosingScrollView as? SidebarScrollView)?.isLiveScrolling == true) && !heldDrag.fills()
     }
 
     /// The window's pointer is inside the list's visible part, with the list on screen in the active app

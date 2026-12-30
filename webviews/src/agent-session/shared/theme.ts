@@ -155,6 +155,10 @@ export function applyAgentTheme(theme: AgentSessionTheme): void {
 
 /** The pane's code font variables: diffs (diffTheme.ts) and code blocks, file names and paths. */
 const CODE_FONT_VARIABLES = ["--cmux-diff-code-font-family", "--cv-code-font"] as const;
+const EMPTY_FALLBACKS: unknown[] = [];
+let cachedNavigator: Navigator | undefined;
+let cachedPlatform: string | undefined;
+let cachedOs = "unknown";
 
 /**
  * Code in the pane draws in the terminal's face, as on the diff, markdown and editor pages. The host
@@ -169,9 +173,12 @@ function applyTerminalCodeFont(root: HTMLElement): void {
   const family = host?.current?.terminal?.fontFamily;
   const fallbackFamilies = host?.current?.terminal?.fallbackFamilies;
   const face = typeof family === "string" ? family.trim() : "";
-  for (const variable of CODE_FONT_VARIABLES) {
-    if (face)
-      root.style.setProperty(variable, codeFontFamily(face, Array.isArray(fallbackFamilies) ? fallbackFamilies : []));
+  const resolved = face
+    ? codeFontFamily(face, Array.isArray(fallbackFamilies) ? fallbackFamilies : EMPTY_FALLBACKS)
+    : "";
+  for (let i = 0; i < CODE_FONT_VARIABLES.length; i += 1) {
+    const variable = CODE_FONT_VARIABLES[i]!;
+    if (resolved) root.style.setProperty(variable, resolved);
     else root.style.removeProperty(variable);
   }
 }
@@ -181,7 +188,8 @@ export function applyAgentDocumentMetadata(): void {
     return;
   }
   const root = document.documentElement;
-  root.dataset.agentOs = agentOs();
+  const os = agentOs();
+  if (root.dataset.agentOs !== os) root.dataset.agentOs = os;
 }
 
 function agentOs(): string {
@@ -191,19 +199,19 @@ function agentOs(): string {
   const maybeNavigator = navigator as Navigator & {
     userAgentData?: { platform?: string };
   };
-  const platform = (
-    maybeNavigator.userAgentData?.platform ??
-    maybeNavigator.platform ??
-    maybeNavigator.userAgent
-  ).toLowerCase();
+  const raw = maybeNavigator.userAgentData?.platform ?? maybeNavigator.platform ?? maybeNavigator.userAgent;
+  if (navigator === cachedNavigator && raw === cachedPlatform) return cachedOs;
+  const platform = raw.toLowerCase();
+  let os = "unknown";
   if (platform.includes("win")) {
-    return "win32";
+    os = "win32";
+  } else if (platform.includes("mac") || platform.includes("darwin")) {
+    os = "darwin";
+  } else if (platform.includes("linux")) {
+    os = "linux";
   }
-  if (platform.includes("mac") || platform.includes("darwin")) {
-    return "darwin";
-  }
-  if (platform.includes("linux")) {
-    return "linux";
-  }
-  return "unknown";
+  cachedNavigator = navigator;
+  cachedPlatform = raw;
+  cachedOs = os;
+  return os;
 }

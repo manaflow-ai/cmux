@@ -113,10 +113,15 @@ export function isEventStreamContentType(contentType: string | null | undefined)
  * without embedded userinfo (`user:pass@host`) and within `2048` characters so callers rendering
  * a "Sign in to Wi-Fi" link are never exposed to `javascript:` / `data:` or spoofing URLs.
  */
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/
+const WHITESPACE_PATTERN = /\s/
+
 export function sanitizePortalUrl(rawUrl: string | null | undefined, baseUrl: string): string | undefined {
   if (!rawUrl) return undefined
-  const trimmed = rawUrl.trim()
+  if (CONTROL_CHAR_PATTERN.test(rawUrl)) return undefined
+  const trimmed = rawUrl.replace(/^ +| +$/g, "")
   if (trimmed.length === 0 || trimmed.length > MAX_PORTAL_URL_LENGTH) return undefined
+  if (WHITESPACE_PATTERN.test(trimmed)) return undefined
   try {
     const parsed = new URL(trimmed, baseUrl)
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {

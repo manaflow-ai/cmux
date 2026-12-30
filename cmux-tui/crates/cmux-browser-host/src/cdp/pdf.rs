@@ -3,6 +3,7 @@
 
 use super::driver::Inner;
 use crate::protocol::{DriverError, timeout_of};
+use cmux_json::JsonSet;
 use serde_json::{Value, json};
 use std::time::Instant;
 
@@ -33,17 +34,25 @@ pub(super) fn inches(value: &Value, name: &str) -> Result<Option<f64>, DriverErr
         Value::Null => return Ok(None),
         Value::Number(n) => n.as_f64().ok_or_else(invalid)? / 96.0,
         Value::String(text) => {
-            let text = text.trim().to_ascii_lowercase();
-            let (number, per_inch) = if let Some(n) = text.strip_suffix("px") {
+            let trimmed = text.trim();
+            let strip_unit = |unit: &[u8; 2]| {
+                trimmed.len().checked_sub(2).and_then(|split| {
+                    let (head, tail) = trimmed.as_bytes().split_at_checked(split)?;
+                    tail.eq_ignore_ascii_case(unit)
+                        .then(|| std::str::from_utf8(head).ok())
+                        .flatten()
+                })
+            };
+            let (number, per_inch) = if let Some(n) = strip_unit(b"px") {
                 (n, 96.0)
-            } else if let Some(n) = text.strip_suffix("in") {
+            } else if let Some(n) = strip_unit(b"in") {
                 (n, 1.0)
-            } else if let Some(n) = text.strip_suffix("cm") {
+            } else if let Some(n) = strip_unit(b"cm") {
                 (n, 2.54)
-            } else if let Some(n) = text.strip_suffix("mm") {
+            } else if let Some(n) = strip_unit(b"mm") {
                 (n, 25.4)
             } else {
-                (text.as_str(), 96.0)
+                (trimmed, 96.0)
             };
             number.trim().parse::<f64>().map_err(|_| invalid())? / per_inch
         }
@@ -89,7 +98,7 @@ pub(super) fn print_args(params: &Value) -> Result<Value, DriverError> {
         ("left", "marginLeft"),
     ] {
         let value = margin.get(side).unwrap_or(&null);
-        args[key] = json!(inches(value, &format!("margin.{side}"))?.unwrap_or(0.0));
+        args.set(key, json!(inches(value, &format!("margin.{side}"))?.unwrap_or(0.0)));
     }
     Ok(args)
 }
@@ -103,8 +112,9 @@ impl Inner {
         // the tab at a time (`capture.rs`).
         let _turn = self.capture_turn(&session.target_id, deadline)?;
         let printed = self.send_until(&session, "Page.printToPDF", args, deadline)?;
-        let data = printed["data"]
-            .as_str()
+        let data = printed
+            .get("data")
+            .and_then(Value::as_str)
             .ok_or_else(|| DriverError::invalid("Page.printToPDF returned no data"))?;
         Ok(json!({"base64": data}))
     }
