@@ -25,6 +25,14 @@ function rowShowsInSummary(row: AcpmuxRow): boolean {
     // Claude's raw input arrives as JSON (`"run_in_background":true`).
     if (tool.command && SUMMARY_EXEC_RE.test(tool.command)) return true;
     if (tool.inputSummary && SUMMARY_EXEC_RE.test(tool.inputSummary)) return true;
+    if (
+      tool.command &&
+      tool.inputSummary &&
+      (tool.command.includes("gh") || tool.command.includes("run_in_background")) &&
+      SUMMARY_EXEC_RE.test(`${tool.command} ${tool.inputSummary}`)
+    ) {
+      return true;
+    }
   }
   return false;
 }

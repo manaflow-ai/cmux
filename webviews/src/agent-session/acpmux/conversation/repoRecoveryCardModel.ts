@@ -44,7 +44,7 @@ const FAST_GITHUB_HTTPS_RE =
 
 export function githubInstallUrl(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
-  if (!value.includes("/.")) {
+  if (!value.includes("/.") && !value.includes("%2e") && !value.includes("%2E")) {
     const fast = FAST_GITHUB_HTTPS_RE.exec(value);
     if (fast) {
       const portStr = fast[1];

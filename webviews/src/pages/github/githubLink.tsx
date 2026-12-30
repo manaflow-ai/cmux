@@ -12,7 +12,7 @@ const FAST_HTTPS_URL_RE =
 
 /** `href` when the page may open it: an absolute https link. */
 export function openableLink(href: string): string | undefined {
-  if (!href.includes("/.")) {
+  if (!href.includes("/.") && !href.includes("%2e") && !href.includes("%2E")) {
     const fast = FAST_HTTPS_URL_RE.exec(href);
     if (fast) {
       const portStr = fast[1];
