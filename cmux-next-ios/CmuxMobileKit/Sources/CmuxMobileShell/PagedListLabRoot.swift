@@ -265,24 +265,11 @@ public struct PagedListLabRoot: View {
             .accessibilityIdentifier("lab.op.\(id)")
     }
 
-    private var hudLine: some View {
-        // One line at any text size: a line that wraps would move the list's bottom edge.
-        Text(hud.line)
-            .font(theme.type.meta)
-            .monospacedDigit()
-            .lineLimit(1)
-            .minimumScaleFactor(0.4)
-            .foregroundStyle(theme.colors.label2.color)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 4)
-            .accessibilityIdentifier("lab.hud")
-            .accessibilityValue(hud.json(edge: edgeName, newer: newerEdgeName, changes: model.changesApplied, flushes: model.flushes))
-    }
+    /// Its own view: the HUD changes on every layout pass the probe samples, and a read of it here
+    /// would build the lab's body (and its list) again on each one, a cost the list's screens never pay.
+    private var hudLine: some View { PagedLabHUDLine(hud: hud, model: model) }
 
-    private var edgeName: String { Self.name(model.edge) }
-    private var newerEdgeName: String { Self.name(model.newerEdge) }
-
-    private static func name(_ edge: PagedListEdge) -> String {
+    static func name(_ edge: PagedListEdge) -> String {
         switch edge {
         case .more: "more"
         case .loading: "loading"
@@ -440,6 +427,27 @@ final class PagedLabSource: PagedListSource {
         edited[item.id] = item
         order.insert(item.id, at: 0)
         continuation?.yield([.newest([item])])
+    }
+}
+
+/// The lab's measurement line; the bench reads its accessibility value.
+private struct PagedLabHUDLine: View {
+    let hud: PagedLabHUD
+    let model: PagedListModel<PagedLabItem>
+
+    var body: some View {
+        // One line at any text size: a line that wraps would move the list's bottom edge.
+        Text(hud.line)
+            .font(theme.type.meta)
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.4)
+            .foregroundStyle(theme.colors.label2.color)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
+            .accessibilityIdentifier("lab.hud")
+            .accessibilityValue(hud.json(edge: PagedListLabRoot.name(model.edge), newer: PagedListLabRoot.name(model.newerEdge),
+                                         changes: model.changesApplied, flushes: model.flushes))
     }
 }
 
