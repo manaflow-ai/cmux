@@ -166,3 +166,41 @@ fn add_after_ready_handles_escaped_keys_duplicates_and_malformed_lines() {
     let v3: serde_json::Value = serde_json::from_str(lines[3]).unwrap();
     assert_eq!(v3["after_ready"], laps);
 }
+
+#[test]
+fn slowest_summary_and_after_ready_handle_empty_utf8_and_u64_boundaries() {
+    let empty = StartupTimings::start();
+    assert_eq!(empty.slowest(0), "");
+    assert_eq!(empty.slowest(5), "");
+    assert!(empty.summary().ends_with("slowest: "));
+
+    let mut timings = StartupTimings::start();
+    timings.record("café.起動", Duration::from_secs(1_000_000_000_000));
+    let slowest = timings.slowest(1);
+    assert_eq!(slowest, "café.起動 1000000000000000 ms");
+
+    let dir = std::env::temp_dir().join(format!(
+        "cmux-startup-bounds-{}-{}",
+        std::process::id(),
+        unix_now_ms()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let laps = serde_json::json!([{"step": "café", "ms": 1.0}]);
+    // Missing file returns Ok(false).
+    assert!(!add_after_ready(&dir, 1, 1, &laps).unwrap());
+
+    let content = format!(
+        "{}\n{}\n{{\"pid\": {}, \"at_ms\": {}, \"steps\": [{{\"step\": \"起動\", \"ms\": 0.5}}]}}\n",
+        r#"{"pid": 1, "at_ms": 1, "bad": "unterminated\"#,
+        r#"{"pid": 999999999999999999999999999, "at_ms": 1, "nested": {"a": [1, {"b": "x"}]}}"#,
+        u32::MAX,
+        u64::MAX,
+    );
+    fs::write(dir.join(STARTUP_TIMINGS_FILE), content).unwrap();
+    assert!(!add_after_ready(&dir, 1, 1, &laps).unwrap());
+    assert!(add_after_ready(&dir, u32::MAX, u64::MAX, &laps).unwrap());
+    let out = fs::read_to_string(dir.join(STARTUP_TIMINGS_FILE)).unwrap();
+    let _ = fs::remove_dir_all(&dir);
+    let last: serde_json::Value = serde_json::from_str(out.lines().last().unwrap()).unwrap();
+    assert_eq!(last["after_ready"], laps);
+}
