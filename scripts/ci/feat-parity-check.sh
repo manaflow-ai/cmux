@@ -656,6 +656,7 @@ PY
     python3 -I "$root/scripts/ci/reuse_package_results.py" \
       --suite-check --repo "$root" --package "$pkg" \
       --state "$sp_prism_state" --hits-out "$sp_prism_hits" \
+      --overlay-scope swift-portable \
       --filter "$sp_prism_filter" >/dev/null 2>&1 || true
     if [[ -s "$sp_prism_hits" ]] && grep -qxF -- "$sp_prism_filter" "$sp_prism_hits"; then
       sp_prism_hit=1

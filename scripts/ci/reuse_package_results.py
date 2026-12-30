@@ -32,7 +32,7 @@ import sys
 import time
 import zipfile
 from pathlib import Path
-from typing import Callable, Iterable, Mapping
+from typing import Callable, Collection, Iterable, Mapping
 from urllib.parse import urlencode
 import os  # noqa: E402
 try:
@@ -59,6 +59,119 @@ _PRISM_HAS_BATCH_SIZE = 256
 _PRISM_MAX_BODY_BYTES = 8192
 _PRISM_DEFAULT_SOCKET = "/run/cmux-prismd/prismd.sock"
 _PRISM_OVERLAY_ROOTS = ("scripts/ci", "tests")
+# Per-caller script closures under `_PRISM_OVERLAY_ROOTS` so unrelated `cmux-infra`
+# overlay churn (bumps to `CI_INFRA_SHA` touching unrelated scripts/tests) does not
+# invalidate Swift/iOS/UI prismd L1 Action Cache entries. Unknown or empty scopes fail
+# safe to hashing every overlaid file under `_PRISM_OVERLAY_ROOTS`.
+_PRISM_OVERLAY_COMMON_SWIFT = (
+    "scripts/ci/reuse_package_results.py",
+    "scripts/ci/ci_process_tree.py",
+    "scripts/ci/swift-test-debug-info.sh",
+    "scripts/ci/swiftpm-binary-module-guard.sh",
+    "scripts/ci/swiftpm_prefetch_binary_artifacts.py",
+    "scripts/ci/github-egress-direct.sh",
+    "scripts/ci/hashlib.sh",
+)
+_PRISM_OVERLAY_SCOPES: dict[str, frozenset[str]] = {
+    "ui-shell-shoot": frozenset(
+        _PRISM_OVERLAY_COMMON_SWIFT
+        + (
+            "scripts/ci/ui-shell-shoot.sh",
+            "scripts/ci/select-ci-xcode.sh",
+        )
+    ),
+    "package-test-lane": frozenset(
+        _PRISM_OVERLAY_COMMON_SWIFT
+        + (
+            "scripts/ci/package-test-lane.sh",
+            "scripts/ci/package_input_key.py",
+            "scripts/ci/select_package_tests.py",
+            "scripts/ci/run-swift-testing-suites.sh",
+            "scripts/ci/run_swift_test_bundle.py",
+            "scripts/ci/swift_static_suites.py",
+            "scripts/ci/swift_test_product.py",
+            "scripts/ci/swift_package_submodules.py",
+            "scripts/ci/swift_suite_names_precheck.py",
+            "scripts/ci/package-test-lane/swift_suite_outcomes.py",
+            "scripts/ci/package_interface_fingerprint.py",
+            "scripts/ci/require_swift_test_execution.py",
+            "scripts/ci/compile_test_plan.py",
+            "scripts/ci/hung_test_watchdog.py",
+            "scripts/ci/run_with_timeout.py",
+            "scripts/ci/ensure-web-bundles.sh",
+            "scripts/ci/select-ci-xcode.sh",
+            "scripts/ci/xcode-pins.txt",
+            "scripts/ci/app_ffi_linux.py",
+            "scripts/ci/ios_ffi_cache.py",
+            "scripts/ci/swift-linux-packages.txt",
+        )
+    ),
+    "swift-testing-suites": frozenset(
+        _PRISM_OVERLAY_COMMON_SWIFT
+        + (
+            "scripts/ci/run-swift-testing-suites.sh",
+            "scripts/ci/package_input_key.py",
+            "scripts/ci/select_package_tests.py",
+            "scripts/ci/run_swift_test_bundle.py",
+            "scripts/ci/swift_static_suites.py",
+            "scripts/ci/swift_test_product.py",
+            "scripts/ci/swift_package_submodules.py",
+            "scripts/ci/swift_suite_names_precheck.py",
+            "scripts/ci/require_swift_test_execution.py",
+            "scripts/ci/hung_test_watchdog.py",
+            "scripts/ci/run_with_timeout.py",
+            "scripts/ci/ensure-web-bundles.sh",
+            "scripts/ci/select-ci-xcode.sh",
+            "scripts/ci/xcode-pins.txt",
+        )
+    ),
+    "ios-sim": frozenset(
+        _PRISM_OVERLAY_COMMON_SWIFT
+        + (
+            "scripts/ci/cmux-next-ios-sim.sh",
+            "scripts/ci/ios-sim-repo-fixtures.txt",
+            "scripts/ci/ios_ffi_cache.py",
+            "scripts/ci/ios_sim_test_filter.py",
+            "scripts/ci/ios_sim_runtime.py",
+            "scripts/ci/ios_sim_enospc.py",
+            "scripts/ci/ios_kit_measured_alone.py",
+            "scripts/ci/ios-dd-prune-embedded.sh",
+            "scripts/ci/fleet-compilation-cache.sh",
+            "scripts/ci/lib/fleet-cache-fallback.sh",
+            "scripts/ci/sim_proc_bound.py",
+            "scripts/ci/select-ci-xcode.sh",
+            "scripts/ci/xcode-pins.txt",
+        )
+    ),
+    "mac-fallback": frozenset(
+        _PRISM_OVERLAY_COMMON_SWIFT
+        + (
+            "scripts/ci/swift-mac-fallback-rerun.sh",
+            "scripts/ci/package_input_key.py",
+            "scripts/ci/select_package_tests.py",
+            "scripts/ci/ios_ffi_cache.py",
+            "scripts/ci/select-ci-xcode.sh",
+            "scripts/ci/xcode-pins.txt",
+        )
+    ),
+    "swift-portable": frozenset(
+        _PRISM_OVERLAY_COMMON_SWIFT
+        + (
+            "scripts/ci/feat-parity-check.sh",
+            "scripts/ci/package_input_key.py",
+            "scripts/ci/select_package_tests.py",
+            "scripts/ci/swift-linux-packages.txt",
+        )
+    ),
+}
+
+
+def _prism_scope_relevant_paths(overlay_scope: str | None) -> frozenset[str] | None:
+    if not overlay_scope:
+        return None
+    return _PRISM_OVERLAY_SCOPES.get(overlay_scope.strip())
+
+
 _PRISM_WEBVIEWS_PACKAGES = frozenset({
     "Packages/macOS/CmuxNext",
     "Packages/macOS/CmuxNativeSidebarGallery",
@@ -168,9 +281,21 @@ def _prism_is_pycache_rel(rel: str) -> bool:
     return "__pycache__" in parts or parts[-1].endswith((".pyc", ".pyo"))
 
 
-def _prism_repo_overlay_digest(repo: Path) -> str | None:
-    """Return '' when clean, a sha256 digest when only ci-stable overlay roots (`scripts/ci`, `tests`)
-    are modified/untracked/deleted (regular files only, no symlinks), or None on any other dirty path/error."""
+def _prism_hash_file(full: Path) -> str | None:
+    try:
+        return hashlib.sha256(full.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _prism_repo_overlay_digest(
+    repo: Path,
+    *,
+    relevant_paths: Collection[str] | None = None,
+) -> str | None:
+    """Return '' when clean (or when only unrelated overlay files are dirty under `relevant_paths`),
+    a sha256 digest when only ci-stable overlay roots (`scripts/ci`, `tests`) are modified/untracked/deleted
+    (regular files only, no symlinks), or None on any other dirty path/symlink/error."""
     if not (repo / ".git").exists():
         return None
     try:
@@ -217,8 +342,10 @@ def _prism_repo_overlay_digest(repo: Path) -> str | None:
         repo_real = os.path.realpath(str(repo))
     except OSError:
         return None
+    relevant_set = None if relevant_paths is None else frozenset(relevant_paths)
     verified_parents: set[str] = set()
-    h = hashlib.sha256()
+    selected_entries: list[tuple[str, str, tuple[Path, str] | None]] = []
+    files_to_hash: list[Path] = []
     for rel in sorted(records):
         code = records[rel]
         parent_rel = os.path.dirname(rel)
@@ -232,20 +359,36 @@ def _prism_repo_overlay_digest(repo: Path) -> str | None:
                 return None
             verified_parents.add(parent_rel)
         full = repo / rel
+        in_scope = relevant_set is None or rel in relevant_set
         try:
             st = os.lstat(full)
         except FileNotFoundError:
-            h.update(rel.encode("utf-8") + b"\0" + code.encode("ascii") + b"\0deleted\n")
+            if in_scope:
+                selected_entries.append((rel, code, None))
             continue
         except OSError:
             return None
         if not stat.S_ISREG(st.st_mode):
             return None
-        try:
-            file_dig = hashlib.sha256(full.read_bytes()).hexdigest()
-        except OSError:
-            return None
+        if not in_scope:
+            continue
         mode_str = f"{stat.S_IMODE(st.st_mode):04o}"
+        selected_entries.append((rel, code, (full, mode_str)))
+        files_to_hash.append(full)
+    if not selected_entries:
+        return ""
+    digests = [_prism_hash_file(full) for full in files_to_hash]
+    h = hashlib.sha256()
+    dig_idx = 0
+    for rel, code, info in selected_entries:
+        if info is None:
+            h.update(rel.encode("utf-8") + b"\0" + code.encode("ascii") + b"\0deleted\n")
+            continue
+        _full, mode_str = info
+        file_dig = digests[dig_idx]
+        dig_idx += 1
+        if file_dig is None:
+            return None
         h.update(
             rel.encode("utf-8")
             + b"\0"
@@ -442,12 +585,13 @@ def prism_record_passes(
     repo: Path | None = None,
     env: Mapping[str, str] | None = None,
     overlay_digest: str | None = None,
+    overlay_scope: str = "",
 ) -> int:
     """Record verified Swift package passes in local prismd L1 AC (fail-closed on dirty trees/forks)."""
     if not sock_path or not keys or not _prism_write_allowed(env):
         return 0
     if repo is not None:
-        od = _prism_repo_overlay_digest(repo)
+        od = _prism_repo_overlay_digest(repo, relevant_paths=_prism_scope_relevant_paths(overlay_scope))
         if od is None:
             return 0
         if overlay_digest is not None and od != overlay_digest:
@@ -515,6 +659,53 @@ _LOCAL_CLOSURE_SCRIPTS = (
 )
 
 
+def _git_cat_file_batch_blobs(repo: Path, specs: list[str]) -> dict[str, bytes | None] | None:
+    """Fetch multiple git blobs in a single `git cat-file --batch` subprocess."""
+    if not specs:
+        return {}
+    try:
+        proc = run_bounded(
+            ["git", "-C", str(repo), "cat-file", "--batch"],
+            input=("\n".join(specs) + "\n").encode("utf-8"),
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    raw = proc.stdout
+    pos = 0
+    total = len(raw)
+    out: dict[str, bytes | None] = {}
+    for spec in specs:
+        nl = raw.find(b"\n", pos)
+        if nl == -1:
+            return None
+        header = raw[pos:nl]
+        pos = nl + 1
+        if header.endswith(b" missing") or header.endswith(b" ambiguous"):
+            out[spec] = None
+            continue
+        parts = header.split()
+        if len(parts) != 3:
+            return None
+        obj_type = parts[1]
+        try:
+            size = int(parts[2])
+        except ValueError:
+            return None
+        if size < 0 or pos + size > total:
+            return None
+        content = raw[pos : pos + size]
+        pos += size
+        if pos < total and raw[pos : pos + 1] == b"\n":
+            pos += 1
+        out[spec] = content if obj_type == b"blob" else None
+    return out
+
+
 def _local_swiftpm_closure_key(repo: Path, package_dir: str) -> str | None:
     """Compute a sound git-tree closure digest for any standalone SwiftPM package (e.g.
     `Prototypes/UiLayerHost` or `cmux-next-ios/CmuxMobileKit`) by recursively walking
@@ -526,66 +717,67 @@ def _local_swiftpm_closure_key(repo: Path, package_dir: str) -> str | None:
     if any(not s or s in (".", "..") for s in segs):
         return None
 
-    queue = [norm]
+    fixtures_rel = "scripts/ci/ios-sim-repo-fixtures.txt"
+    want_fixtures = norm == "cmux-next-ios/CmuxMobileKit"
+    fixtures_blob: bytes | None = None
+    frontier = [norm]
     visited_dirs: set[str] = set()
     extra_paths: set[str] = set()
-    while queue:
-        cur = queue.pop(0)
-        if cur in visited_dirs:
-            continue
-        try:
-            proc = run_bounded(
-                ["git", "-C", str(repo), "show", f"HEAD:{cur}/Package.swift"],
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError):
+    first_wave = True
+    while frontier:
+        batch_dirs: list[str] = []
+        seen_wave: set[str] = set()
+        for cur in frontier:
+            if cur not in visited_dirs and cur not in seen_wave:
+                seen_wave.add(cur)
+                batch_dirs.append(cur)
+        if not batch_dirs:
+            break
+        specs = [f"HEAD:{cur}/Package.swift" for cur in batch_dirs]
+        fx_spec = f"HEAD:{fixtures_rel}"
+        if first_wave and want_fixtures:
+            specs.append(fx_spec)
+        fetched = _git_cat_file_batch_blobs(repo, specs)
+        if fetched is None:
             return None
-        if proc.returncode != 0:
-            return None
-        visited_dirs.add(cur)
-        manifest = proc.stdout
-        for match in _SWIFTPM_PKG_PATH_RE.finditer(manifest):
-            dep = posixpath.normpath(posixpath.join(cur, match.group(1)))
-            if dep in ("", ".", "..") or dep.startswith("../") or dep.startswith("/"):
+        if first_wave and want_fixtures:
+            fixtures_blob = fetched.get(fx_spec)
+        first_wave = False
+        next_frontier: list[str] = []
+        for cur in batch_dirs:
+            blob = fetched.get(f"HEAD:{cur}/Package.swift")
+            if blob is None:
                 return None
-            if dep not in visited_dirs:
-                queue.append(dep)
-        for match in _SWIFTPM_REL_PATH_RE.finditer(manifest):
-            ext = posixpath.normpath(posixpath.join(cur, match.group(1)))
-            if ext in ("", ".", "..") or ext.startswith("../") or ext.startswith("/"):
-                return None
-            extra_paths.add(ext)
+            visited_dirs.add(cur)
+            manifest = blob.decode("utf-8", errors="replace")
+            for match in _SWIFTPM_PKG_PATH_RE.finditer(manifest):
+                dep = posixpath.normpath(posixpath.join(cur, match.group(1)))
+                if dep in ("", ".", "..") or dep.startswith("../") or dep.startswith("/"):
+                    return None
+                if dep not in visited_dirs:
+                    next_frontier.append(dep)
+            for match in _SWIFTPM_REL_PATH_RE.finditer(manifest):
+                ext = posixpath.normpath(posixpath.join(cur, match.group(1)))
+                if ext in ("", ".", "..") or ext.startswith("../") or ext.startswith("/"):
+                    return None
+                extra_paths.add(ext)
+        frontier = next_frontier
 
     if any(d in _PRISM_WEBVIEWS_PACKAGES for d in visited_dirs):
         extra_paths.add("webviews")
     if any(d in _PRISM_CMUX_TUI_PACKAGES for d in visited_dirs):
         extra_paths.add("cmux-tui")
-    if norm == "cmux-next-ios/CmuxMobileKit":
+    if want_fixtures and fixtures_blob is not None:
         # CmuxMobileKit tests read repository fixture files named in scripts/ci/ios-sim-repo-fixtures.txt.
-        fixtures_rel = "scripts/ci/ios-sim-repo-fixtures.txt"
-        try:
-            fx_proc = run_bounded(
-                ["git", "-C", str(repo), "show", f"HEAD:{fixtures_rel}"],
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError):
-            fx_proc = None
-        if fx_proc is not None and fx_proc.returncode == 0:
-            extra_paths.add(fixtures_rel)
-            for raw_line in fx_proc.stdout.splitlines():
-                line = raw_line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                fx = posixpath.normpath(line.strip("/"))
-                if fx in ("", ".", "..") or fx.startswith("../") or fx.startswith("/"):
-                    return None
-                extra_paths.add(fx)
+        extra_paths.add(fixtures_rel)
+        for raw_line in fixtures_blob.decode("utf-8", errors="replace").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            fx = posixpath.normpath(line.strip("/"))
+            if fx in ("", ".", "..") or fx.startswith("../") or fx.startswith("/"):
+                return None
+            extra_paths.add(fx)
 
     sorted_dirs = sorted(visited_dirs)
     sorted_extra = sorted(p for p in extra_paths if p not in visited_dirs)
@@ -674,15 +866,26 @@ def _suite_toolchain_identity(env: Mapping[str, str] | None = None) -> list[str]
     parts: list[str] = [sys_name, platform.machine()]
     if sys_name != "Darwin":
         parts.append(platform.release())
-    for cmd in cmds:
+    env_copy = dict(e)
+
+    def _run_probe(cmd: list[str]) -> str | None:
         try:
-            proc = run_bounded(cmd, env=dict(e), capture_output=True, text=True, timeout=5, check=False)
+            proc = run_bounded(cmd, env=env_copy, capture_output=True, text=True, timeout=5, check=False)
         except (OSError, subprocess.SubprocessError):
             return None
         val = proc.stdout.strip()
         if proc.returncode != 0 or not val:
             return None
-        parts.append(val)
+        return val
+
+    if len(cmds) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(cmds)) as pool:
+            vals = list(pool.map(_run_probe, cmds))
+    else:
+        vals = [_run_probe(cmds[0])]
+    if any(v is None for v in vals):
+        return None
+    parts.extend(v for v in vals if v is not None)
     return parts
 
 
@@ -794,6 +997,7 @@ def prism_suite_check(
     suite_debug_info: str = "",
     suite_index_store: str = "",
     suite_sanitize: str = "",
+    overlay_scope: str = "",
     no_prism_cache: bool = False,
     env: Mapping[str, str] | None = None,
     toolchain_probe: Callable[[Mapping[str, str] | None], list[str] | None] | None = None,
@@ -810,7 +1014,7 @@ def prism_suite_check(
     sock_path = _prism_resolve_socket(e)
     if not sock_path:
         return []
-    overlay_digest = _prism_repo_overlay_digest(repo)
+    overlay_digest = _prism_repo_overlay_digest(repo, relevant_paths=_prism_scope_relevant_paths(overlay_scope))
     if overlay_digest is None:
         return []
     extra_trees: dict[str, str] = {}
@@ -869,6 +1073,7 @@ def prism_suite_check(
                     "schema": _PRISM_SUITE_AC_SCHEMA,
                     "package_dir": package_dir,
                     "overlay_digest": overlay_digest,
+                    "overlay_scope": overlay_scope,
                     "digests": filter_digests,
                 },
                 sort_keys=True,
@@ -915,10 +1120,12 @@ def prism_suite_record(
         return 0
     package_dir = state.get("package_dir")
     expected_overlay = state.get("overlay_digest")
+    raw_scope = state.get("overlay_scope")
+    overlay_scope = raw_scope if isinstance(raw_scope, str) else ""
     digests = state.get("digests")
     if not isinstance(package_dir, str) or not isinstance(expected_overlay, str) or not isinstance(digests, dict):
         return 0
-    current_overlay = _prism_repo_overlay_digest(repo)
+    current_overlay = _prism_repo_overlay_digest(repo, relevant_paths=_prism_scope_relevant_paths(overlay_scope))
     if current_overlay is None or current_overlay != expected_overlay:
         return 0
     written = 0
@@ -1022,6 +1229,7 @@ def apply_with_prism(
     github_lookup: Callable[[], Passes] | None,
     *,
     repo: Path | None = None,
+    overlay_scope: str = "",
     no_prism_cache: bool = False,
     env: Mapping[str, str] | None = None,
 ) -> tuple[list[str], set[str]]:
@@ -1043,7 +1251,9 @@ def apply_with_prism(
     prism_sock = "" if no_prism_cache else _prism_resolve_socket(env)
     overlay_digest: str | None = None
     if prism_sock:
-        overlay_digest = "" if repo is None else _prism_repo_overlay_digest(repo)
+        overlay_digest = (
+            "" if repo is None else _prism_repo_overlay_digest(repo, relevant_paths=_prism_scope_relevant_paths(overlay_scope))
+        )
     prism_passes: Passes = set()
     if prism_sock and overlay_digest is not None:
         try:
@@ -1104,6 +1314,11 @@ def main(argv: Iterable[str]) -> int:
     parser.add_argument("--suite-debug-info", default="")
     parser.add_argument("--suite-index-store", default="")
     parser.add_argument("--suite-sanitize", default="")
+    parser.add_argument(
+        "--overlay-scope",
+        default="",
+        help="named scripts/ci overlay closure (e.g. ui-shell-shoot, package-test-lane) so unrelated overlay churn preserves prismd hits",
+    )
     args = parser.parse_args(list(argv))
 
     if args.suite_check:
@@ -1118,6 +1333,7 @@ def main(argv: Iterable[str]) -> int:
             suite_debug_info=args.suite_debug_info,
             suite_index_store=args.suite_index_store,
             suite_sanitize=args.suite_sanitize,
+            overlay_scope=args.overlay_scope,
             no_prism_cache=args.no_prism_cache,
         )
         if args.hits_out is not None:
@@ -1148,7 +1364,7 @@ def main(argv: Iterable[str]) -> int:
         if isinstance(keys, dict):
             sock = _prism_resolve_socket()
             if sock:
-                prism_record_passes(sock, keys, args.record_packages, repo=args.repo)
+                prism_record_passes(sock, keys, args.record_packages, repo=args.repo, overlay_scope=args.overlay_scope)
         return 0
 
     if args.keys is None or args.selected is None or args.reused is None:
@@ -1165,6 +1381,7 @@ def main(argv: Iterable[str]) -> int:
         args.keys,
         gh_lookup,
         repo=args.repo,
+        overlay_scope=args.overlay_scope,
         no_prism_cache=args.no_prism_cache,
     )
     args.reused.write_text("".join(f"{package}\n" for package in reused), encoding="utf-8")
