@@ -618,15 +618,36 @@ const isCmuxLink = (href: string) => href.includes("/deeplink/") && cmuxLinkTarg
 
 /// The links of a literal prompt, in order: its web addresses and its cmux app links.
 function promptLinks(text: string): { start: number; end: number; value: string; app: boolean }[] {
-  const web = textLinks(text)
-    .filter((link) => link.kind === "url")
-    .map((link) => ({ start: link.start, end: link.end, value: link.value, app: false }));
-  const app = deeplinks(text)
-    .filter((link) => !link.href.startsWith("https:"))
-    .map((link) => ({ start: link.start, end: link.end, value: link.href, app: true }));
-  if (!app.length) return web;
-  const free = web.filter((link) => !app.some((other) => link.start < other.end && other.start < link.end));
-  return [...free, ...app].sort((a, b) => a.start - b.start);
+  const rawWeb = textLinks(text);
+  const web: { start: number; end: number; value: string; app: boolean }[] = [];
+  for (let i = 0; i < rawWeb.length; i += 1) {
+    const link = rawWeb[i]!;
+    if (link.kind === "url") web.push({ start: link.start, end: link.end, value: link.value, app: false });
+  }
+  const rawApp = deeplinks(text);
+  let app: { start: number; end: number; value: string; app: boolean }[] | undefined;
+  for (let i = 0; i < rawApp.length; i += 1) {
+    const link = rawApp[i]!;
+    if (!link.href.startsWith("https:")) {
+      (app ??= []).push({ start: link.start, end: link.end, value: link.href, app: true });
+    }
+  }
+  if (!app) return web;
+  const out: { start: number; end: number; value: string; app: boolean }[] = [];
+  for (let i = 0; i < web.length; i += 1) {
+    const link = web[i]!;
+    let overlaps = false;
+    for (let j = 0; j < app.length; j += 1) {
+      const other = app[j]!;
+      if (link.start < other.end && other.start < link.end) {
+        overlaps = true;
+        break;
+      }
+    }
+    if (!overlaps) out.push(link);
+  }
+  for (let j = 0; j < app.length; j += 1) out.push(app[j]!);
+  return out.sort((a, b) => a.start - b.start);
 }
 
 /// A paste another agent wrote, apart from the message's body (promptCollapse.ts `agentPaste`): its characters on

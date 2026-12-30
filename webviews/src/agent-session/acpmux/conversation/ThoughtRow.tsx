@@ -366,11 +366,20 @@ function firstLineWidth(node: HTMLElement): number | null {
   range.selectNodeContents(node);
   // A DOM with no layout (a unit test's) has no boxes to read.
   if (typeof range.getClientRects !== "function") return null;
-  const rects = [...range.getClientRects()].filter((rect) => rect.width > 0);
-  const first = rects[0];
-  if (!first) return null;
-  const line = rects.filter((rect) => Math.abs(rect.top - first.top) < first.height / 2);
-  return Math.max(...line.map((rect) => rect.right)) - Math.min(...line.map((rect) => rect.left));
+  const list = range.getClientRects();
+  let first: DOMRect | undefined;
+  let minLeft = Infinity;
+  let maxRight = -Infinity;
+  for (let i = 0; i < list.length; i += 1) {
+    const rect = list[i]!;
+    if (rect.width <= 0) continue;
+    if (!first) first = rect;
+    if (Math.abs(rect.top - first.top) < first.height / 2) {
+      if (rect.left < minLeft) minLeft = rect.left;
+      if (rect.right > maxRight) maxRight = rect.right;
+    }
+  }
+  return first ? maxRight - minLeft : null;
 }
 
 /// A finished thought's time for its row's end: "12s" once dated and a second or more, unless the

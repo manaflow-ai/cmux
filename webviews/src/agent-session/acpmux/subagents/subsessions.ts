@@ -199,10 +199,20 @@ export function subsessionInfo(entry: AcpmuxSessionEntry): SubsessionInfo {
 }
 
 const nf = (v: string | undefined) => (v === undefined ? "-" : `${v.length}:${v}`);
+
+function joinNf(list: readonly string[]): string {
+  let out = `${list.length}:`;
+  for (let i = 0; i < list.length; i += 1) {
+    if (i > 0) out += ",";
+    out += nf(list[i]);
+  }
+  return out;
+}
+
 /// What SubsessionStore's name index reads of a listed chat, as one string: an unchanged string leaves the index alone.
 function nameFields(entry: AcpmuxSessionEntry): string {
   const host = cloudHost(entry);
-  const former = entry.formerNames ? `${entry.formerNames.length}:${entry.formerNames.map(nf).join(",")}` : "-";
+  const former = entry.formerNames ? joinNf(entry.formerNames) : "-";
   const title = host && !entry.name?.trim() ? entry.displayTitle : undefined;
   return `${nf(entry.name)},${nf(entry.displayName)},${former},${nf(iconKey(entry.icon))},${nf(entry.shortName)},${nf(entry.peer)},${nf(entry.harness)},${nf(entry.host)},${nf(entry.hostKind)},${nf(entry.startedBy)},${nf(entry.spawnedBy)},${entry.archived ? 1 : 0},${nf(entry.model)},${nf(entry.effort)},${nf(entry.cwd)},${nf(title)},${nf(host ?? "")},${listed(entry) ? 1 : 0}`;
 }
@@ -645,7 +655,11 @@ export class SubsessionStore {
     const rows = this.rows;
     if (!rows) return undefined;
     const replaced = replacedSince(last, sessions);
-    if (replaced) return { removed: [], upserts: replaced.map((at) => sessions[at]!) };
+    if (replaced) {
+      const upserts: AcpmuxSessionEntry[] = [];
+      for (let i = 0; i < replaced.length; i += 1) upserts.push(sessions[replaced[i]!]!);
+      return { removed: [], upserts };
+    }
     // A purge usually removes one entry while preserving every other object and its order. The
     // general path allocates an id set and scans both lists, so recognize that shape without the
     // temporary set. A duplicate id cannot reach this path because `rows` is undefined for such a
@@ -741,7 +755,8 @@ export class SubsessionStore {
     this.nameSigs = new Map();
     this.nameCount = -1;
     this.namedKey = "";
-    const gone = [...this.infos.keys()].filter((id) => !ids.has(id));
+    const gone: string[] = [];
+    for (const id of this.infos.keys()) if (!ids.has(id)) gone.push(id);
     this.apply(gone, sessions, true);
   }
 
@@ -826,29 +841,53 @@ export class SubsessionStore {
         if (cwd || host) places.set(entry.sessionId, { ...(cwd && { cwd }), ...(host && { host }) });
       }
       // Reordering the list with the same identities and metadata must not notify every sender card.
-      const sorted = <T>(map: Map<string, T>) => [...map].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
       const ids = new Set<string>();
-      for (let i = 0; i < sessions.length; i += 1) ids.add(sessions[i]!.sessionId);
+      const sortedIds: string[] = [];
+      for (let i = 0; i < sessions.length; i += 1) {
+        const sid = sessions[i]!.sessionId;
+        if (!ids.has(sid)) {
+          ids.add(sid);
+          sortedIds.push(sid);
+        }
+      }
+      sortedIds.sort();
       for (const chats of machines.values())
         chats.sort((a, b) => a.name.localeCompare(b.name) || (a.sessionId < b.sessionId ? -1 : 1));
-      const mapKey = <T>(m: Map<string, T>, fmt: (v: T) => string) =>
-        `${m.size}:${sorted(m)
-          .map(([k, v]) => `${nf(k)}=${fmt(v)}`)
-          .join(",")}`;
+      const mapKey = <T>(m: Map<string, T>, fmt: (v: T) => string) => {
+        const entries = [...m].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+        let out = `${m.size}:`;
+        for (let i = 0; i < entries.length; i += 1) {
+          if (i > 0) out += ",";
+          const [k, v] = entries[i]!;
+          out += `${nf(k)}=${fmt(v)}`;
+        }
+        return out;
+      };
+      const sortedSessions = sessions
+        .slice()
+        .sort((a, b) => (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0));
+      let sessionsKey = `${sessions.length}:`;
+      for (let i = 0; i < sortedSessions.length; i += 1) {
+        if (i > 0) sessionsKey += ";";
+        const s = sortedSessions[i]!;
+        sessionsKey += `${nf(s.sessionId)},${nf(s.name)},${nf(s.displayName)},${s.formerNames ? joinNf(s.formerNames) : "-"},${nf(iconKey(s.icon))},${nf(s.shortName)},${nf(s.peer)},${nf(s.harness)},${nf(s.host)},${nf(s.hostKind)},${nf(s.startedBy)},${nf(s.spawnedBy)}`;
+      }
       const namedKey = [
         mapKey(named, nf),
         mapKey(harnesses, nf),
         mapKey(places, (v) => `${nf(v.cwd)},${nf(v.host)}`),
         mapKey(runs, (v) => `${nf(v.model)},${nf(v.effort)}`),
-        mapKey(machines, (v) => `${v.length}:${v.map((c) => `${nf(c.sessionId)},${nf(c.name)}`).join(";")}`),
-        `${ids.size}:${[...ids].sort().map(nf).join(",")}`,
-        `${sessions.length}:${[...sessions]
-          .sort((a, b) => (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0))
-          .map(
-            (s) =>
-              `${nf(s.sessionId)},${nf(s.name)},${nf(s.displayName)},${s.formerNames ? `${s.formerNames.length}:${s.formerNames.map(nf).join(",")}` : "-"},${nf(iconKey(s.icon))},${nf(s.shortName)},${nf(s.peer)},${nf(s.harness)},${nf(s.host)},${nf(s.hostKind)},${nf(s.startedBy)},${nf(s.spawnedBy)}`,
-          )
-          .join(";")}`,
+        mapKey(machines, (v) => {
+          let out = `${v.length}:`;
+          for (let i = 0; i < v.length; i += 1) {
+            if (i > 0) out += ";";
+            const c = v[i]!;
+            out += `${nf(c.sessionId)},${nf(c.name)}`;
+          }
+          return out;
+        }),
+        joinNf(sortedIds),
+        sessionsKey,
       ].join("|");
       const renamed = namedKey !== this.namedKey;
       this.named = named;
@@ -1051,8 +1090,25 @@ function createSubsessionInfosReader(
 ): () => readonly (SubsessionInfo | undefined)[] {
   let previous: readonly (SubsessionInfo | undefined)[] = [];
   return () => {
-    const next = sessionIds.map((id) => (id ? store.get(id) : undefined));
-    if (next.length !== previous.length || next.some((info, index) => info !== previous[index])) previous = next;
+    const len = sessionIds.length;
+    if (previous.length === len) {
+      let changed = false;
+      for (let i = 0; i < len; i += 1) {
+        const id = sessionIds[i];
+        const info = id ? store.get(id) : undefined;
+        if (info !== previous[i]) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return previous;
+    }
+    const next: (SubsessionInfo | undefined)[] = [];
+    for (let i = 0; i < len; i += 1) {
+      const id = sessionIds[i];
+      next.push(id ? store.get(id) : undefined);
+    }
+    previous = next;
     return previous;
   };
 }
