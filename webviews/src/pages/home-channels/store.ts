@@ -1481,7 +1481,6 @@ export class HomeChannelsStore {
   private currentActivity(): ReadonlyMap<string, ReadonlySet<string>> {
     const next = new Map<string, ReadonlySet<string>>();
     const collect = (conversation: string) => {
-      if (next.has(conversation)) return;
       const typing = this.typingBy.get(conversation);
       const draft = this.drafts.draft(conversation);
       const running = this.runs.running(conversation);
@@ -1493,7 +1492,9 @@ export class HomeChannelsStore {
       if (people.size > 0) next.set(conversation, people);
     };
     this.typingBy.forEach((_set, conversation) => collect(conversation));
-    this.snapshot.conversations.forEach((_conv, conversation) => collect(conversation));
+    this.snapshot.conversations.forEach((_conv, conversation) => {
+      if (!this.typingBy.has(conversation)) collect(conversation);
+    });
     return next;
   }
 
