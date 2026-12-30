@@ -51,9 +51,10 @@ schema = [
     "dep:sha2",
     "dep:uuid",
 ]
-# Full settings owner, schema, managed layers, app ops, theme files, store, and watcher.
-full = [
-    "watch",
+# Full settings owner, schema, managed layers, app ops, theme files, and store without
+# the kernel file watcher (`watch` / `notify`). Callers like `cmux-app-ffi` that only
+# invoke `app_ops` opt into `app-ops` to skip `notify`, `fsevent-sys`, `inotify`, and `walkdir`.
+app-ops = [
     "keybindings",
     "managed-read",
     "schema",
@@ -62,6 +63,11 @@ full = [
     "dep:cmux-message-preview",
     "dep:unicode-segmentation",
     "dep:url",
+]
+# Full settings owner, schema, managed layers, app ops, theme files, store, and watcher.
+full = [
+    "watch",
+    "app-ops",
 ]
 
 [dependencies]

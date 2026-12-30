@@ -10,6 +10,9 @@ description = "Streams this computer's screen to a cmux viewer over WebRTC and t
 name = "cmux-screen-host"
 path = "src/main.rs"
 
+[lib]
+doctest = false
+
 [dependencies]
 cmux-screen-proto = { path = "../cmux-screen-proto" }
 libwebrtc = "0.3.52"

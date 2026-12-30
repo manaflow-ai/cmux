@@ -11,6 +11,7 @@ publish = true
 include = ["Cargo.toml", "Cargo.lock", "README.md", "src/lib.rs"]
 
 [lib]
+doctest = false
 name = "cmux_sidebar"
 
 [workspace]

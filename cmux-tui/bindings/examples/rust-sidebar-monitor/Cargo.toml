@@ -6,6 +6,9 @@ edition = "2024"
 rust-version = "1.88"
 publish = false
 
+[lib]
+doctest = false
+
 [dependencies]
 cmux-sdk = { version = "=1.0.0", path = "../../rust" }
 cmux-sidebar = { version = "1.0.0", path = "../../rust-sidebar" }

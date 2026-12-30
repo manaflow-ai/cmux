@@ -27,7 +27,7 @@ ignore.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-tokio.workspace = true
+tokio = { version = "1.52", default-features = false, features = ["macros", "rt", "sync", "time"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 url.workspace = true
 uuid = { workspace = true, features = ["v7"] }

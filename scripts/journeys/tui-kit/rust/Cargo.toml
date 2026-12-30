@@ -28,3 +28,6 @@ opt-level = 3
 debug = false
 
 [workspace]
+
+[lib]
+doctest = false

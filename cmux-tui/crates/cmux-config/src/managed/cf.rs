@@ -14,10 +14,10 @@ use core_foundation_sys::preferences::{
 use core_foundation_sys::propertylist::kCFPropertyListXMLFormat_v1_0;
 use serde_json::Value;
 
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 use super::{DOMAIN, published_keys};
 use super::{LEGACY_DOMAIN, LEGACY_KEYS, ManagedPreferences, ManagedReader, json_from_plist};
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 use crate::schema::Schema;
 
 #[derive(Debug, Clone)]
@@ -26,7 +26,7 @@ pub struct CfManagedReader {
     pub keys: Vec<String>,
 }
 
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 impl CfManagedReader {
     /// The `com.manaflow.cmux` domain with every published key.
     pub fn new(schema: &Schema) -> CfManagedReader {

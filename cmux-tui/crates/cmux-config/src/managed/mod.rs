@@ -8,38 +8,38 @@
 
 #[cfg(all(target_os = "macos", feature = "managed-read"))]
 mod cf;
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 pub mod chrome;
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 pub mod features;
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 pub mod manifest;
 #[cfg(feature = "schema")]
 mod policy;
 #[cfg(feature = "managed-read")]
 mod reader;
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 pub mod status;
 #[cfg(feature = "schema")]
 mod team;
 
-#[cfg(any(feature = "schema", feature = "managed-read", feature = "full"))]
+#[cfg(any(feature = "schema", feature = "managed-read", feature = "app-ops"))]
 use std::collections::BTreeMap;
 
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 use base64::Engine as _;
-#[cfg(any(feature = "schema", feature = "managed-read", feature = "full"))]
+#[cfg(any(feature = "schema", feature = "managed-read", feature = "app-ops"))]
 use serde_json::Value;
-#[cfg(any(feature = "schema", feature = "full"))]
+#[cfg(any(feature = "schema", feature = "app-ops"))]
 use serde_json::json;
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 use sha2::{Digest, Sha256};
 
 #[cfg(all(target_os = "macos", feature = "managed-read"))]
 pub use cf::CfManagedReader;
 #[cfg(feature = "schema")]
 pub use policy::{POLICY_KEYS, Policy, PolicyKey, PolicyType, SECRET_POLICY_KEYS};
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 pub use reader::default_reader;
 #[cfg(feature = "managed-read")]
 pub use reader::{
@@ -65,7 +65,7 @@ pub const FILE_OVERRIDE_KEY: &str = "CMUX_NEXT_MANAGED_PREFS_FILE";
 #[cfg(feature = "managed-read")]
 pub const LINUX_MANAGED_FILE: &str = "/etc/cmux/managed.json";
 
-#[cfg(any(feature = "schema", feature = "managed-read", feature = "full"))]
+#[cfg(any(feature = "schema", feature = "managed-read", feature = "app-ops"))]
 pub(crate) const PERSONAL_GITHUB_LOGIN: &str = "cloud.useMyGitHubLogin";
 
 /// Expose the forced profile policy on the corresponding Settings row, including its device lock.
@@ -80,7 +80,7 @@ pub(crate) fn forced_settings(mut layer: BTreeMap<String, Value>) -> BTreeMap<St
 }
 
 /// A credential-sharing opt-in can originate only in the user's file.
-#[cfg(any(feature = "schema", feature = "managed-read", feature = "full"))]
+#[cfg(any(feature = "schema", feature = "managed-read", feature = "app-ops"))]
 pub(crate) fn allows_non_personal_value(key: &str, value: &Value) -> bool {
     key != PERSONAL_GITHUB_LOGIN || value.as_bool() == Some(false)
 }
@@ -129,14 +129,14 @@ pub fn applied_to(key: &str, file: Option<Value>) -> Option<Value> {
 
 /// Who manages a settings key: the device's MDM profile, or the policy of
 /// the device's managing team (named).
-#[cfg(any(feature = "schema", feature = "full"))]
+#[cfg(any(feature = "schema", feature = "app-ops"))]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ManagedSource {
     Device,
     Team(String),
 }
 
-#[cfg(any(feature = "schema", feature = "full"))]
+#[cfg(any(feature = "schema", feature = "app-ops"))]
 impl ManagedSource {
     /// `mdm` or `team` (the status report's names).
     pub fn wire_name(&self) -> &'static str {
@@ -171,14 +171,14 @@ impl ManagedSource {
 }
 
 /// Forced and recommended managed values, keyed as written in the profile.
-#[cfg(any(feature = "schema", feature = "managed-read", feature = "full"))]
+#[cfg(any(feature = "schema", feature = "managed-read", feature = "app-ops"))]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ManagedPreferences {
     pub forced: BTreeMap<String, Value>,
     pub recommended: BTreeMap<String, Value>,
 }
 
-#[cfg(any(feature = "schema", feature = "managed-read", feature = "full"))]
+#[cfg(any(feature = "schema", feature = "managed-read", feature = "app-ops"))]
 impl ManagedPreferences {
     pub fn is_empty(&self) -> bool {
         self.forced.is_empty() && self.recommended.is_empty()
@@ -199,14 +199,14 @@ pub fn is_setting_key(key: &str) -> bool {
 
 /// What `team.device.enroll` takes for the MDM `EnrollmentToken`:
 /// base64url(SHA-256(token)) without padding.
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 pub fn enrollment_token_hash(token: &str) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes()))
 }
 
 /// Every key the published schema lists: the settings catalog plus the
 /// policy keys (the only keys the macOS reader honors).
-#[cfg(feature = "full")]
+#[cfg(feature = "app-ops")]
 pub fn published_keys(schema: &crate::schema::Schema) -> Vec<String> {
     schema
         .rows

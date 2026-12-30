@@ -2605,7 +2605,6 @@ dependencies = [
  "cmux-tui-util",
  "cmux-unix-socket",
  "cmux-vault-e2e",
- "flate2",
  "libc",
  "memchr",
  "ring",
@@ -3311,7 +3310,6 @@ dependencies = [
  "iroh",
  "libc",
  "noq",
- "rand_core 0.9.5",
  "rcgen",
  "ring",
  "rustls",
@@ -3715,7 +3713,6 @@ dependencies = [
 name = "cmux-tasks-core"
 version = "0.1.0"
 dependencies = [
- "proptest",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -4830,7 +4827,6 @@ name = "cmux-vm-client"
 version = "0.1.0"
 dependencies = [
  "bytes",
- "futures",
  "progenitor-client",
  "regress",
  "reqwest",

@@ -263,7 +263,6 @@ name = "cmux-vm-client"
 version = "0.1.0"
 dependencies = [
  "bytes",
- "futures",
  "progenitor-client",
  "regress",
  "reqwest",
