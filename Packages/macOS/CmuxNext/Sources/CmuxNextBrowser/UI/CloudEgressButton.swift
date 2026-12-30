@@ -90,6 +90,7 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
             self?.applyImage()
             self?.applySpacing()
         }
+        applyTint()
         density.start()
     }
 
@@ -225,6 +226,7 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
         super.viewDidMoveToWindow()
         applySpacing()
         hover?.refresh()
+        applyTint()
         if window != nil { needsDisplay = true }
     }
 
@@ -232,11 +234,11 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        applyTint()
         needsDisplay = true
     }
 
-    override func updateLayer() {
-        if layer?.animation(forKey: "backgroundColor") == nil { paintFill(animated: false) }
+    private func applyTint() {
         performWithTheme {
             let ink = OmnibarStyle.inBarIconInk(for: self)
             let nextTint = TintState(inkColor: ink.cgColor)
@@ -244,6 +246,10 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
             image.contentTintColor = ink
             appliedTintState = nextTint
         }
+    }
+
+    override func updateLayer() {
+        if layer?.animation(forKey: "backgroundColor") == nil { paintFill(animated: false) }
     }
 
     private func paintFill(animated: Bool) {
