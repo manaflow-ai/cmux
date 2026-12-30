@@ -114,7 +114,7 @@ struct CloudImagePasteRoutingTests {
         #expect(panel.surface.resolvedImageTransferTarget(mode: mode, in: workspace) == .remote(.workspaceRemote))
     }
 
-    @Test("A preserved-ended remote PTY uploads pasted images", arguments: [TerminalImageTransferMode.paste, .drop])
+    @Test("An ended remote pane keeps the upload target for the text composer", arguments: [TerminalImageTransferMode.paste, .drop])
     @MainActor
     func preservedEndedRemotePTYUsesRemoteFileUpload(mode: TerminalImageTransferMode) throws {
         let workspace = Workspace()
@@ -160,6 +160,11 @@ struct CloudImagePasteRoutingTests {
             mode: mode,
             onCancel: {}
         ))
+
+        // A late end report of the old attach process can mark a pane that has
+        // been reconnected meanwhile. Its new process is running.
+        workspace.remoteDisconnectPlaceholderPanelIds.remove(panelID)
+        #expect(panel.surface.acceptsDirectFileTransfer())
     }
 
     /// Without a relay the workspace takes the native SSH path, which returns

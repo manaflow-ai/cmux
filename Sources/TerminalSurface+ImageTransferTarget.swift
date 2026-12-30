@@ -37,6 +37,21 @@ extension TerminalSurface {
         return .local
     }
 
+    /// Whether a path pasted or dropped straight into the terminal has a
+    /// process to read it. An ended `cmux ssh` pane has none, so an upload would
+    /// only leave a file on the host. The text composer does not ask: its draft
+    /// can still be sent after a reconnect.
+    ///
+    /// The end report alone is not enough. It can arrive late and mark a pane
+    /// that has been reconnected; only the exit of the pane's current process
+    /// makes it a placeholder, and a reconnect clears that.
+    @MainActor
+    func acceptsDirectFileTransfer() -> Bool {
+        guard let workspace = owningWorkspace() else { return true }
+        return !(workspace.isPreservedEndedRemoteTerminalSurface(id) &&
+            workspace.remoteDisconnectPlaceholderPanelIds.contains(id))
+    }
+
     @MainActor
     func resolvedImageTransferTargetAsync(
         mode: TerminalImageTransferMode = .paste,

@@ -20,6 +20,13 @@ extension GhosttyNSView {
                 )
                 return false
             }
+            guard terminalSurface.acceptsDirectFileTransfer() else {
+                preparedContent.cleanupTransferredTemporaryFiles(
+                    using: GhosttyApp.terminalPasteboard
+                )
+                NSSound.beep()
+                return false
+            }
             let knownTarget = terminalSurface.resolvedImageTransferTarget(mode: mode)
             guard terminalSurface.imageTransferDetectionTTY(mode: mode) != nil else {
                 return executePreparedImageTransfer(

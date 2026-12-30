@@ -7468,6 +7468,7 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
             return suspendCloudRemoteConfiguration(configuration)
         }
         if configuration.routesThroughSSHTui {
+            discardPersistentRemotePTYState(ifReplacedBy: configuration)
             return configureSSHTuiConnection(configuration, autoConnect: autoConnect)
         }
         var configuration = configuration.scopedToOwnerWorkspace(id)
@@ -7525,13 +7526,7 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
         let remoteDisconnectPlaceholderPanelIdsToClear = shouldResetRemoteDisconnectOwnership
             ? remoteDisconnectPlaceholderPanelIds
             : []
-        if let previousConfiguration,
-           previousConfiguration != configuration,
-           !previousConfiguration.hasSamePersistentPTYIdentity(as: configuration) {
-            remotePTYSessionIDsByPanelId.removeAll()
-            endedPersistentRemotePTYAttachSurfaceIds.removeAll()
-            clearRemoteRelayIDAliases()
-        }
+        discardPersistentRemotePTYState(ifReplacedBy: configuration)
         // Clear under the previous configuration so a switch away from a relay
         // does not leave hidden relay-host lifecycle entries behind.
         clearRelayHostAgentStatus()
@@ -7903,6 +7898,18 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
             surfaceAliases: aliases.surfaceAliases
         )
     }
+
+    /// Stored PTY sessions and ended panes belong to one remote identity. Kept
+    /// across a switch, a pane of the old host would upload to the new one.
+    private func discardPersistentRemotePTYState(ifReplacedBy configuration: WorkspaceRemoteConfiguration) {
+        guard let current = remoteConfiguration,
+              current != configuration,
+              !current.hasSamePersistentPTYIdentity(as: configuration) else { return }
+        remotePTYSessionIDsByPanelId.removeAll()
+        endedPersistentRemotePTYAttachSurfaceIds.removeAll()
+        clearRemoteRelayIDAliases()
+    }
+
     private func clearRemoteRelayIDAliases() {
         guard !remoteRelayWorkspaceIDAliases.isEmpty || !remoteRelaySurfaceIDAliases.isEmpty else { return }
         remoteRelayWorkspaceIDAliases.removeAll()

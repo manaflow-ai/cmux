@@ -231,6 +231,12 @@ extension GhosttyApp {
                     completeClipboardRequest(with: "")
                     return
                 }
+                guard requestTerminalSurface.acceptsDirectFileTransfer() else {
+                    preparedContent.cleanupTransferredTemporaryFiles(using: terminalPasteboard)
+                    NSSound.beep()
+                    completeClipboardRequest(with: "")
+                    return
+                }
                 let target = await requestTerminalSurface
                     .resolvedImageTransferTargetAsync()
                 guard !operation.isCancelled,
