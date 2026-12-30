@@ -332,14 +332,16 @@ test("a steer on a cached working turn is part of that turn after reload", () =>
 });
 
 test("legacy unnumbered turn pair releases only an unambiguous acknowledged prompt", () => {
-  for (const mode of ["own", "lost", "competing"]) {
+  for (const mode of ["own", "lost", "competing", "afterStatus"]) {
     const p = page();
     p.snapshot([]);
     p.store.prompt(thread.id, "continue");
     const events = [record(1, { t: "user", text: "continue", id: "p1", submissionId: mode === "lost" ? "other" : p.sentId() })];
     if (mode === "competing") events.push(record(2, { t: "user", text: "continue", id: "other" }));
-    p.snapshot([...events, record(3, { t: "status", status: "working" }), record(4, { t: "turn_start" }),
-      record(5, { t: "turn_end", stop: "end_turn" }), record(6, { t: "status", status: "idle" })]);
+    events.push(record(3, { t: "status", status: "working" }));
+    if (mode === "afterStatus") events.push(record(4, { t: "user", text: "continue", id: "other" }));
+    p.snapshot([...events, record(5, { t: "turn_start" }),
+      record(6, { t: "turn_end", stop: "end_turn" }), record(7, { t: "status", status: "idle" })]);
     expect(p.view().busy).toBe(mode !== "own");
   }
 });
@@ -356,4 +358,13 @@ test("a Control without receipts gets one send and only server-authored rows", (
   p.reconnect();
   expect(p.view()).toMatchObject({ busy: false, items: [{ id: "p1", text: "continue" }] });
   expect(p.wire.filter((m) => m.op === "prompt")).toHaveLength(1);
+});
+
+test("an empty queue alone does not remove an accepted prompt", () => {
+  const p = page();
+  p.snapshot([]);
+  p.store.prompt(thread.id, "continue");
+  p.snapshot([record(1, { t: "user", text: "continue", id: "a", submissionId: p.sentId() }),
+    record(2, { t: "queue", items: [] }), record(3, { t: "turn_end", stop: "end_turn" })]);
+  expect(p.view()).toMatchObject({ busy: true, items: [{ id: "a" }] });
 });

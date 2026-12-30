@@ -49,6 +49,11 @@ export type Transcript = {
   /** Pending row key -> server prompt ID, until the agent starts it or owns it in its queue. */
   awaiting: Map<string, string | undefined>;
   activeTurn?: string;
+  promptReceipts?: true;
+  /** Older machines may omit both turn IDs. Only a sole receipt received
+   * while idle can own such a pair. null means another user also sent. */
+  candidate?: string | null;
+  anonymousStart?: string;
   /** The prompts waiting behind the running turn, from the latest `queue` event. */
   queue: QueuedPrompt[];
   /** The harness's slash commands, from the latest `commands` event. */
@@ -169,7 +174,10 @@ export function apply(t: Transcript, e: StoredEvent): boolean {
       const submission = str(ev.submissionId);
       const pendingKey = submission ? `send:${submission}` : `create:${raw}`;
       const at = items.findIndex((i) => i.k === "user" && i.pending && i.key === pendingKey);
-      if (submission && id && t.awaiting.has(pendingKey)) {
+      const own = submission && id && t.awaiting.has(pendingKey);
+      if (t.candidate !== undefined) t.candidate = null;
+      else if (!t.working) t.candidate = own ? id : null;
+      if (own) {
         // A steer accepted into the running turn has no separate start or end.
         if (ev.steer && t.working) t.awaiting.delete(pendingKey);
         else t.awaiting.set(pendingKey, id);
@@ -275,19 +283,22 @@ export function apply(t: Transcript, e: StoredEvent): boolean {
     case "queue": {
       const queue: QueuedPrompt[] = ((Array.isArray(ev.items) ? ev.items : []) as Record<string, unknown>[]).map((p) => ({ id: String(p.id ?? ""), text: String(p.text ?? "") }));
       const ids = new Set(queue.map((p) => p.id));
+      const left = new Set(Array.isArray(ev.leftIds) ? ev.leftIds : []);
       items.forEach((it, i) => {
         if (it.k !== "user" || !it.id) return;
-        const q = ids.has(it.id) ? "queued" : it.q === "queued" ? "left" : it.q;
+        const q = ids.has(it.id) ? "queued" : it.q === "queued" || left.has(it.id) ? "left" : it.q;
         if (q !== it.q) items[i] = { ...it, q };
       });
       // Once queued, the queue strip owns the prompt. Removing it produces
       // a new queue event, never a turn_end for the removed prompt.
-      for (const [key, id] of t.awaiting) if (id && ids.has(id)) t.awaiting.delete(key);
+      for (const [key, id] of t.awaiting) if (id && (ids.has(id) || left.has(id))) t.awaiting.delete(key);
       t.queue = queue;
       return true;
     }
     case "turn_start": {
       t.activeTurn = str(ev.id);
+      t.anonymousStart = !t.activeTurn && t.candidate ? t.candidate : undefined;
+      t.candidate = undefined;
       t.working = true;
       for (const [key, id] of t.awaiting) if (id && id === ev.id) t.awaiting.delete(key);
       // A prompt that waited in the queue is shown where its turn begins, not where it was sent.
@@ -308,16 +319,17 @@ export function apply(t: Transcript, e: StoredEvent): boolean {
       return true;
     case "status": {
       const working = ev.status === "working";
-      if (!working) t.activeTurn = undefined;
+      if (!working) t.activeTurn = t.anonymousStart = t.candidate = undefined;
       if (working === t.working) return false;
       t.working = working;
       return true;
     }
     case "turn_end": {
       if (ev.id && t.activeTurn && ev.id !== t.activeTurn) return false;
-      t.activeTurn = undefined;
-      // Replay may include a matching end without the start.
-      for (const [key, id] of t.awaiting) if (id && id === ev.id) t.awaiting.delete(key);
+      // A named end can stand alone. A bare end cannot take a later receipt.
+      const ended = str(ev.id) ?? t.anonymousStart;
+      t.activeTurn = t.anonymousStart = t.candidate = undefined;
+      for (const [key, id] of t.awaiting) if (id && id === ended) t.awaiting.delete(key);
       // Nothing can still be answered or be running once the turn is over.
       for (let i = items.length - 1; i >= 0; i--) {
         const it = items[i]!;

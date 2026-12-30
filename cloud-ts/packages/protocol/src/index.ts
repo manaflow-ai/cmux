@@ -110,7 +110,7 @@ export type ChatEvent =
   | { t: "config"; options: SessionOptions } // model, effort and mode now, with their choices
   | { t: "usage"; usage: Usage; raw?: unknown }
   | { t: "info"; title?: string; raw?: unknown } // session info, e.g. the harness's title
-  | { t: "queue"; items: QueuedPrompt[] } // prompts waiting behind the running turn, replacing the last
+  | { t: "queue"; items: QueuedPrompt[]; leftIds?: string[] } // prompts waiting behind the running turn, replacing the last
   | { t: "resumed"; how: "resume" | "load" | "new"; reason: string } // the agent was restarted; "new" lost its context
   | { t: "raw"; kind: string; data: unknown } // an ACP update or notification with no mapping
   // While "starting", `detail` names the stage the start is in (a StartStage); on "error", the reason.
@@ -273,7 +273,7 @@ export type ToControl =
   | Ext;
 
 export type FromControl =
-  | { op: "snapshot"; threadId: string; events: StoredEvent[]; thread: ThreadInfo }
+  | { op: "snapshot"; promptReceipts?: true; threadId: string; events: StoredEvent[]; thread: ThreadInfo }
   | { op: "event"; threadId: string; e: StoredEvent }
   | { op: "thread"; thread: ThreadInfo }
   | { op: "machine"; machine: MachineInfo }

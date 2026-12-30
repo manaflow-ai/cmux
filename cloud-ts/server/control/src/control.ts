@@ -2527,7 +2527,7 @@ export class Control {
     if (!set) this.subs.set(threadId, (set = new Set()));
     set.add(sub);
     // Snapshot and live tail in one message on the already-open socket: one round trip.
-    sub.send({ op: "snapshot", threadId, thread: t, events: compact(this.o.store.events(threadId, since)) });
+    sub.send({ op: "snapshot", promptReceipts: true, threadId, thread: t, events: compact(this.o.store.events(threadId, since)) });
   }
 
   unsubscribe(threadId: string, sub: Subscriber) {

@@ -205,7 +205,10 @@ export class Store {
         const meta = this.metaOf(m.threadId);
         const before = t.lastSeq;
         if (meta.loaded && m.thread.lastSeq < before && (m.events.at(-1)?.seq ?? 0) <= before) return;
+        t.promptReceipts = m.promptReceipts;
         applyAll(t, m.events);
+        // Older browser caches stored only the rows and sequence.
+        if (meta.fromCache && !meta.loaded && m.thread.status === "working") t.working = true;
         if (meta.loaded) markUnconfirmed(t);
         if (!meta.loaded && meta.subAt !== undefined) meta.loadMs = Math.round((now() - meta.subAt) * 10) / 10;
         meta.loaded = true;
@@ -321,10 +324,12 @@ export class Store {
     if (meta.open++ > 0 || isLocal(id)) return;
     let t = this.transcripts.get(id);
     if (!t) {
-      const cached = this.read<{ lastSeq: number; items: Item[]; commands?: SlashCommand[] }>(T_KEY(id));
+      const cached = this.read<{ lastSeq: number; items: Item[]; commands?: SlashCommand[]; working?: boolean; activeTurn?: string }>(T_KEY(id));
       if (cached?.items) {
         this.transcripts.set(id, (t = revive(cached.items, cached.lastSeq)));
         t.commands = cached.commands ?? [];
+        t.working = !!cached.working;
+        t.activeTurn = cached.activeTurn;
         meta.fromCache = true;
         this.touch(id);
       }
@@ -392,10 +397,15 @@ export class Store {
 
   private sendPrompt(id: string, text: string, steer = false, content?: PromptPart[]) {
     // One key per user action. Never resend a write on the strength of a socket close.
-    const submissionId = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
-    addPending(this.transcript(id), text, content, submissionId);
-    this.touch(id);
-    this.transport.send({ op: "prompt", threadId: id, text, submissionId, ...(content ? { content } : {}), ...(steer ? { steer: true } : {}) });
+    const t = this.transcript(id);
+    // Before a capable snapshot (including on old Control), render only the
+    // server's user row. There is no safe way to match optimistic text.
+    const submissionId = t.promptReceipts && Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+    if (submissionId) {
+      addPending(t, text, content, submissionId);
+      this.touch(id);
+    }
+    this.transport.send({ op: "prompt", threadId: id, text, ...(submissionId ? { submissionId } : {}), ...(content ? { content } : {}), ...(steer ? { steer: true } : {}) });
   }
 
   /**
@@ -530,7 +540,7 @@ export class Store {
   private persist(id: string) {
     const t = this.transcripts.get(id);
     if (!saving || !this.kv || !t || !t.lastSeq || isLocal(id)) return;
-    const s = JSON.stringify({ lastSeq: t.lastSeq, items: t.items.filter((i) => !(i.k === "user" && i.pending)), commands: t.commands });
+    const s = JSON.stringify({ lastSeq: t.lastSeq, working: t.working, activeTurn: t.activeTurn, items: t.items.filter((i) => !(i.k === "user" && i.pending)), commands: t.commands });
     const index = (this.read<string[]>(INDEX_KEY) ?? []).filter((x) => x !== id);
     if (s.length > MAX_CACHED_BYTES) {
       this.kv.removeItem(T_KEY(id));
