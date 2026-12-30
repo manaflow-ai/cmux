@@ -138,3 +138,93 @@ async fn n_silent_connections_all_end_at_the_idle_bound_and_a_live_one_does_not(
     assert!(!alive.is_finished(), "a client that keeps sending is not cut");
     alive.abort();
 }
+
+#[test]
+fn abrupt_disconnects_are_classified_separately_from_protocol_and_capacity_errors() {
+    use std::io;
+    use tokio_tungstenite::tungstenite::Error as WsError;
+    use tokio_tungstenite::tungstenite::error::{CapacityError, ProtocolError};
+
+    for abrupt in [
+        WsError::ConnectionClosed,
+        WsError::Protocol(ProtocolError::ResetWithoutClosingHandshake),
+        WsError::Io(io::Error::from(io::ErrorKind::ConnectionReset)),
+        WsError::Io(io::Error::from(io::ErrorKind::ConnectionAborted)),
+        WsError::Io(io::Error::from(io::ErrorKind::BrokenPipe)),
+        WsError::Io(io::Error::from(io::ErrorKind::UnexpectedEof)),
+    ] {
+        assert!(super::is_abrupt_disconnect(&abrupt), "expected abrupt: {abrupt:?}");
+    }
+
+    for real_fault in [
+        WsError::AlreadyClosed,
+        WsError::Protocol(ProtocolError::InvalidOpcode(0x0f)),
+        WsError::Protocol(ProtocolError::UnmaskedFrameFromClient),
+        WsError::Capacity(CapacityError::MessageTooLong { size: 99, max_size: 10 }),
+        WsError::Utf8("invalid utf-8".to_owned()),
+        WsError::Io(io::Error::other("unexpected socket failure")),
+    ] {
+        assert!(!super::is_abrupt_disconnect(&real_fault), "expected warn fault: {real_fault:?}");
+    }
+}
+
+#[test]
+fn log_read_end_downgrades_abrupt_disconnects_to_debug_and_keeps_faults_at_warn() {
+    use std::io;
+    use std::net::SocketAddr;
+    use std::sync::{Arc, Mutex};
+    use tokio_tungstenite::tungstenite::Error as WsError;
+    use tokio_tungstenite::tungstenite::error::{CapacityError, ProtocolError};
+
+    #[derive(Clone, Default)]
+    struct LogLines(Arc<Mutex<Vec<u8>>>);
+    impl io::Write for LogLines {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let capture = |filter: &str, f: &dyn Fn()| -> String {
+        let lines = LogLines::default();
+        let writer = lines.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::new(filter))
+            .with_ansi(false)
+            .without_time()
+            .with_target(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, f);
+        String::from_utf8_lossy(&lines.0.lock().unwrap()).into_owned()
+    };
+
+    let peer: SocketAddr = "127.0.0.1:41234".parse().unwrap();
+    let abrupt = WsError::Protocol(ProtocolError::ResetWithoutClosingHandshake);
+    let broken_pipe = WsError::Io(io::Error::from(io::ErrorKind::BrokenPipe));
+    let oversize = WsError::Capacity(CapacityError::MessageTooLong { size: 99, max_size: 10 });
+
+    let info_log = capture("info", &|| {
+        super::log_read_end(crate::conn_origin::Origin::Peer, peer, &abrupt);
+        super::log_read_end(crate::conn_origin::Origin::LocalApp, peer, &broken_pipe);
+        super::log_read_end(crate::conn_origin::Origin::Web, peer, &oversize);
+    });
+    let info_lines: Vec<&str> = info_log.lines().collect();
+    assert_eq!(info_lines.len(), 1, "only real faults should log at WARN:\n{info_log}");
+    assert!(
+        info_lines[0].contains("WARN") && info_lines[0].contains("Message too long"),
+        "{info_log}"
+    );
+
+    let debug_log = capture("debug", &|| {
+        super::log_read_end(crate::conn_origin::Origin::Peer, peer, &abrupt);
+    });
+    assert!(
+        debug_log.contains("DEBUG")
+            && debug_log.contains("Connection reset without closing handshake"),
+        "abrupt disconnect should still be visible at DEBUG:\n{debug_log}"
+    );
+}

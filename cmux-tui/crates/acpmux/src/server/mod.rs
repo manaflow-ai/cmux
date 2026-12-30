@@ -1967,7 +1967,7 @@ pub async fn serve_ws_gated(
                         .await;
                         // A read error ends the connection; say why, or the client sees only a reset.
                         if let Some(e) = ended {
-                            tracing::warn!("closing a {origin:?} connection from {peer}: {e}");
+                            ws_read_ahead::log_read_end(origin, peer, &e);
                         }
                     } => {},
                 }

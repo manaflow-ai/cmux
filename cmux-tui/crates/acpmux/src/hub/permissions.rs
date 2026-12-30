@@ -797,7 +797,7 @@ impl Hub {
                 // The mode that answered it, for the transcript's "Approved: … (Full access)".
                 if let Some((mode, _)) = &full_access {
                     record.set("fullAccess", json!(mode));
-                    tracing::info!(session = %session.id, %mode, "full access approved a request the harness raised");
+                    tracing::debug!(session = %session.id, %mode, "full access approved a request the harness raised");
                 }
                 if let Some(review) = &auto_review {
                     let mut r = review.record();

@@ -107,6 +107,39 @@ where
     }
 }
 
+/// Whether a WebSocket read error is a routine abrupt disconnect by the peer (closing TCP without
+/// a WebSocket close handshake, reset, broken pipe, or EOF) rather than a framing, protocol,
+/// capacity, UTF-8, or unexpected I/O error.
+pub(crate) fn is_abrupt_disconnect(error: &WsError) -> bool {
+    use tokio_tungstenite::tungstenite::error::ProtocolError;
+    match error {
+        WsError::ConnectionClosed => true,
+        WsError::Protocol(ProtocolError::ResetWithoutClosingHandshake) => true,
+        WsError::Io(io) => matches!(
+            io.kind(),
+            std::io::ErrorKind::ConnectionReset
+                | std::io::ErrorKind::ConnectionAborted
+                | std::io::ErrorKind::BrokenPipe
+                | std::io::ErrorKind::UnexpectedEof
+        ),
+        _ => false,
+    }
+}
+
+/// Logs the read error that ended a connection: routine abrupt disconnects stay at `debug`, while
+/// protocol, capacity, UTF-8, and unexpected I/O faults remain at `warn`.
+pub(crate) fn log_read_end(
+    origin: crate::conn_origin::Origin,
+    peer: std::net::SocketAddr,
+    error: &WsError,
+) {
+    if is_abrupt_disconnect(error) {
+        tracing::debug!("closing a {origin:?} connection from {peer}: {error}");
+    } else {
+        tracing::warn!("closing a {origin:?} connection from {peer}: {error}");
+    }
+}
+
 #[cfg(all(test, acpmux_tests_server))]
 #[path = "ws_read_ahead_tests.rs"]
 mod tests;
