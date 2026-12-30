@@ -67,7 +67,21 @@ public nonisolated struct AcpmuxPendingReads: Sendable {
 
     /// `rows` with this daemon's own sessions first, each group in its listed order.
     public static func localFirst(_ rows: [[String: Any]]) -> [[String: Any]] {
-        rows.filter(isLocal) + rows.filter { !isLocal($0) }
+        guard rows.count > 1 else { return rows }
+        var local: [[String: Any]] = []
+        var remote: [[String: Any]] = []
+        local.reserveCapacity(rows.count)
+        for row in rows {
+            if isLocal(row) {
+                local.append(row)
+            } else {
+                remote.append(row)
+            }
+        }
+        if remote.isEmpty { return local }
+        if local.isEmpty { return remote }
+        local.append(contentsOf: remote)
+        return local
     }
 
     /// Reads each row's `_acpmux/info` with `read` (its ``sessionKey(_:)``), local first, and calls
@@ -180,7 +194,10 @@ public nonisolated struct AcpmuxPendingReads: Sendable {
             if reads[session] === done { reads[session] = nil }
             let box = answer.map(ResultBox.init)
             // Every waiter is resolved (no short circuit); one that passed its deadline already took nil.
-            let delivered = done.waiters.map { $0.resolve(box) }.contains(true)
+            var delivered = false
+            for waiter in done.waiters {
+                if waiter.resolve(box) { delivered = true }
+            }
             done.waiters = []
             guard !delivered, let answer, let late = done.late else { return }
             done.late = nil

@@ -32,7 +32,8 @@ public nonisolated struct CanvasScreen: Hashable, Sendable {
     public init(frames: [PaneID: CGRect], order: [PaneID]? = nil, camera: CanvasCamera = CanvasCamera()) {
         self.frames = frames
         let known = (order ?? []).filter { frames[$0] != nil }
-        self.order = known + frames.keys.filter { !known.contains($0) }.sorted()
+        let knownSet = Set(known)
+        self.order = known + frames.keys.filter { !knownSet.contains($0) }.sorted()
         self.camera = camera
     }
 
@@ -76,18 +77,22 @@ public nonisolated struct CanvasScreen: Hashable, Sendable {
     @discardableResult
     public mutating func reconcile(panes: [PaneID], anchor: PaneID?) -> Bool {
         let live = Set(panes)
+        if frames.count == live.count && live.allSatisfy({ frames[$0] != nil }) { return false }
         let gone = frames.keys.filter { !live.contains($0) }
         let added = panes.filter { frames[$0] == nil }
         guard !gone.isEmpty || !added.isEmpty else { return false }
         for pane in gone { frames[pane] = nil }
-        order.removeAll { !live.contains($0) }
+        if !gone.isEmpty { order.removeAll { !live.contains($0) } }
         let placer = CanvasPlacer()
         var near = anchor.flatMap { frames[$0] }
+        var avoiding = Array(frames.values)
+        avoiding.reserveCapacity(avoiding.count + added.count)
         for pane in added {
             let size = near?.size ?? order.last.flatMap { frames[$0]?.size } ?? Self.defaultPaneSize
-            let frame = placer.frame(size: size, near: near, avoiding: Array(frames.values))
+            let frame = placer.frame(size: size, near: near, avoiding: avoiding)
             frames[pane] = frame
             order.append(pane)
+            avoiding.append(frame)
             near = frame
         }
         return true

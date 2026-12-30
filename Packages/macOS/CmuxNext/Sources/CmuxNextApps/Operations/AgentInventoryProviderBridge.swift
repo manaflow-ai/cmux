@@ -103,16 +103,38 @@ public final class AgentInventoryProviderBridge {
         notifying?.cancel(); notifying = nil; dirty = false
     }
 
+    /// Keeps only stamped routes whose machine id and connection object each appear once in `admitted`.
+    static func uniqueAdmittedRoutes(_ admitted: [AgentInventoryWatchRoute]) -> [AgentInventoryWatchRoute] {
+        guard !admitted.isEmpty else { return [] }
+        var machineCounts: [ResourceID: Int] = [:]
+        var connectionCounts: [ObjectIdentifier: Int] = [:]
+        machineCounts.reserveCapacity(admitted.count)
+        connectionCounts.reserveCapacity(admitted.count)
+        for route in admitted {
+            machineCounts[route.machine, default: 0] += 1
+            connectionCounts[ObjectIdentifier(route.connection), default: 0] += 1
+        }
+        return admitted.filter { route in
+            route.controlStamp != nil
+                && machineCounts[route.machine] == 1
+                && connectionCounts[ObjectIdentifier(route.connection)] == 1
+        }
+    }
+
     /// Re-evaluates actual registry admission rather than relying on observation delivery order.
     func reconcile() {
         let admitted = routes()
-        let unique = admitted.filter { route in
-            route.controlStamp != nil && admitted.filter { $0.machine == route.machine || $0.connection === route.connection }.count == 1
+        let wanted = registered && demand?.enabled == true && !disabled ? Self.uniqueAdmittedRoutes(admitted) : []
+        var kept: [AgentInventoryWatchSlot] = []
+        kept.reserveCapacity(slots.count)
+        for slot in slots {
+            if wanted.contains(slot.route) {
+                kept.append(slot)
+            } else {
+                retire(slot)
+            }
         }
-        let wanted = registered && demand?.enabled == true && !disabled ? unique : []
-        let removed = slots.filter { slot in !wanted.contains(slot.route) }
-        for slot in removed { retire(slot) }
-        slots.removeAll { slot in removed.contains(where: { $0 === slot }) }
+        slots = kept
         for route in wanted where !slots.contains(where: { $0.route == route }) {
             let slot = AgentInventoryWatchSlot(route: route)
             slots.append(slot)

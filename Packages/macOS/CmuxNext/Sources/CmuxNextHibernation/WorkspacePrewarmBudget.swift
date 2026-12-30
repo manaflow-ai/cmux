@@ -96,41 +96,75 @@ package nonisolated struct WorkspacePrewarmBudget: Equatable, Sendable {
 /// Pure bookkeeping: the window owns the views, this decides which go.
 package nonisolated struct WorkspacePrewarmLedger: Sendable {
     private(set) package var entries: [(id: String, at: ContinuousClock.Instant)] = []
+    private var known: Set<String> = []
 
     package init() {}
 
     package var ids: [String] { entries.map(\.id) }
 
-    package func contains(_ id: String) -> Bool { entries.contains { $0.id == id } }
+    package func contains(_ id: String) -> Bool { known.contains(id) }
 
     /// `id` was warmed at `now` (again: its grace starts over). Returns the ids to let go so at most `capacity` (1 or
     /// more) stay, oldest first, never `id`.
     package mutating func add(_ id: String, at now: ContinuousClock.Instant, capacity: Int) -> [String] {
-        entries.removeAll { $0.id == id }
+        if !known.insert(id).inserted {
+            entries.removeAll { $0.id == id }
+        }
         entries.append((id, now))
         let over = entries.count - max(capacity, 1)
         guard over > 0 else { return [] }
         let gone = entries.prefix(over).map(\.id)
+        for id in gone { known.remove(id) }
         entries.removeFirst(over)
         return gone
     }
 
     /// `id` showed or went: it is no longer a warm-up.
     package mutating func remove(_ id: String) {
+        guard known.remove(id) != nil else { return }
         entries.removeAll { $0.id == id }
     }
 
     /// Takes out every id `matches` picks, returning them.
     package mutating func remove(where matches: (String) -> Bool) -> [String] {
-        let gone = entries.filter { matches($0.id) }.map(\.id)
-        entries.removeAll { matches($0.id) }
+        guard !entries.isEmpty else { return [] }
+        var gone: [String] = []
+        var kept: [(id: String, at: ContinuousClock.Instant)] = []
+        kept.reserveCapacity(entries.count)
+        for entry in entries {
+            if matches(entry.id) {
+                gone.append(entry.id)
+                known.remove(entry.id)
+            } else {
+                kept.append(entry)
+            }
+        }
+        if !gone.isEmpty { entries = kept }
         return gone
     }
 
     /// The ids whose grace ended at `now`, taken out, and when the next grace ends (nil: none left).
     package mutating func expire(at now: ContinuousClock.Instant, grace: Duration) -> (gone: [String], next: ContinuousClock.Instant?) {
-        let gone = entries.filter { now - $0.at >= grace }.map(\.id)
-        entries.removeAll { now - $0.at >= grace }
-        return (gone, entries.map { $0.at + grace }.min())
+        guard !entries.isEmpty else { return ([], nil) }
+        var gone: [String] = []
+        var kept: [(id: String, at: ContinuousClock.Instant)] = []
+        kept.reserveCapacity(entries.count)
+        var nextDeadline: ContinuousClock.Instant?
+        for entry in entries {
+            if now - entry.at >= grace {
+                gone.append(entry.id)
+                known.remove(entry.id)
+            } else {
+                kept.append(entry)
+                let deadline = entry.at + grace
+                if let current = nextDeadline {
+                    if deadline < current { nextDeadline = deadline }
+                } else {
+                    nextDeadline = deadline
+                }
+            }
+        }
+        if !gone.isEmpty { entries = kept }
+        return (gone, nextDeadline)
     }
 }

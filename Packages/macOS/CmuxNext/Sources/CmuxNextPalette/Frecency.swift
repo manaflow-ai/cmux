@@ -117,13 +117,34 @@ nonisolated public struct FrecencyStore: Codable, Sendable, Equatable {
     /// Reset Ranking for a local history: forgets the row's uses and learned picks.
     public mutating func forget(_ key: String) {
         entries.removeValue(forKey: key)
-        let prefixes = Set(picks.filter { $0.key == key && $0.isLast }.map(\.prefix))
-        picks.removeAll { $0.key == key }
-        // The latest pick of a start whose last row was forgotten is its newest remaining row.
-        for prefix in prefixes {
-            let newest = picks.indices.filter { picks[$0].prefix == prefix }.max { picks[$0].lastUsed < picks[$1].lastUsed }
-            if let newest { picks[newest].isLast = true }
+        var droppedLastPrefixes: Set<String> = []
+        var kept: [Pick] = []
+        kept.reserveCapacity(picks.count)
+        for pick in picks {
+            if pick.key == key {
+                if pick.isLast { droppedLastPrefixes.insert(pick.prefix) }
+            } else {
+                kept.append(pick)
+            }
         }
+        // The latest pick of a start whose last row was forgotten is its newest remaining row.
+        if !droppedLastPrefixes.isEmpty {
+            var newestByPrefix: [String: (index: Int, lastUsed: Date)] = [:]
+            newestByPrefix.reserveCapacity(droppedLastPrefixes.count)
+            for (index, pick) in kept.enumerated() where droppedLastPrefixes.contains(pick.prefix) {
+                if let current = newestByPrefix[pick.prefix] {
+                    if pick.lastUsed > current.lastUsed {
+                        newestByPrefix[pick.prefix] = (index, pick.lastUsed)
+                    }
+                } else {
+                    newestByPrefix[pick.prefix] = (index, pick.lastUsed)
+                }
+            }
+            for best in newestByPrefix.values {
+                kept[best.index].isLast = true
+            }
+        }
+        picks = kept
     }
 
     /// Clear Search History: forgets every use and learned pick. Hidden rows stay hidden (a
@@ -134,7 +155,11 @@ nonisolated public struct FrecencyStore: Codable, Sendable, Equatable {
     }
 
     /// Every row with uses or learned picks.
-    public var rowKeys: Set<String> { Set(entries.keys).union(picks.map(\.key)) }
+    public var rowKeys: Set<String> {
+        var keys = Set(entries.keys)
+        for pick in picks { keys.insert(pick.key) }
+        return keys
+    }
 
     /// The `limit` rows with the strongest uses as of `now` (decayed score, at least 0.05), strongest first, and any
     /// row tied with the last of them: what the empty query's Recent section ranks from (the ranker's
@@ -260,25 +285,59 @@ nonisolated public struct FrecencyStore: Codable, Sendable, Equatable {
     /// pick; the least recent rows and starts beyond the bounds are dropped. An empty query
     /// learns nothing.
     public mutating func recordPick(_ key: String, query: String, at now: Date) {
-        for prefix in Self.pickPrefixes(query) {
-            var rows = picks.indices.filter { picks[$0].prefix == prefix }
-            for index in rows { picks[index].isLast = false }
-            if let index = rows.first(where: { picks[$0].key == key }) {
+        let prefixes = Self.pickPrefixes(query)
+        guard !prefixes.isEmpty else { return }
+        let prefixSet = Set(prefixes)
+        var matched: Set<String> = []
+        var counts: [String: Int] = [:]
+        var oldestNonLast: [String: (index: Int, lastUsed: Date)] = [:]
+        for index in picks.indices {
+            let prefix = picks[index].prefix
+            guard prefixSet.contains(prefix) else { continue }
+            counts[prefix, default: 0] += 1
+            if picks[index].key == key {
                 picks[index].score = pickScore(picks[index], at: now) + 1
                 picks[index].lastUsed = now
                 picks[index].isLast = true
+                matched.insert(prefix)
             } else {
-                picks.append(Pick(prefix: prefix, key: key, score: 1, lastUsed: now, isLast: true))
-                rows.append(picks.count - 1)
-            }
-            if rows.count > Self.picksPerPrefix, let oldest = rows.filter({ !picks[$0].isLast }).min(by: { picks[$0].lastUsed < picks[$1].lastUsed }) {
-                picks.remove(at: oldest)
+                picks[index].isLast = false
+                let used = picks[index].lastUsed
+                if let current = oldestNonLast[prefix] {
+                    if used < current.lastUsed { oldestNonLast[prefix] = (index, used) }
+                } else {
+                    oldestNonLast[prefix] = (index, used)
+                }
             }
         }
-        let starts = Dictionary(grouping: picks, by: \.prefix).mapValues { $0.map(\.lastUsed).max() ?? .distantPast }
+        for prefix in prefixes where !matched.contains(prefix) {
+            picks.append(Pick(prefix: prefix, key: key, score: 1, lastUsed: now, isLast: true))
+            counts[prefix, default: 0] += 1
+        }
+        var removedIndices: Set<Int> = []
+        for prefix in prefixes where (counts[prefix] ?? 0) > Self.picksPerPrefix {
+            if let oldest = oldestNonLast[prefix] { removedIndices.insert(oldest.index) }
+        }
+        var starts: [String: Date] = [:]
+        starts.reserveCapacity(min(picks.count, Self.pickPrefixCapacity + prefixes.count))
+        for (index, pick) in picks.enumerated() where !removedIndices.contains(index) {
+            if let existing = starts[pick.prefix] {
+                if pick.lastUsed > existing { starts[pick.prefix] = pick.lastUsed }
+            } else {
+                starts[pick.prefix] = pick.lastUsed
+            }
+        }
+        var droppedPrefixes: Set<String> = []
         if starts.count > Self.pickPrefixCapacity {
-            let dropped = Set(starts.sorted { $0.value < $1.value }.prefix(starts.count - Self.pickPrefixCapacity).map(\.key))
-            picks.removeAll { dropped.contains($0.prefix) }
+            droppedPrefixes = Set(starts.sorted { $0.value < $1.value }.prefix(starts.count - Self.pickPrefixCapacity).map(\.key))
+        }
+        if !removedIndices.isEmpty || !droppedPrefixes.isEmpty {
+            var kept: [Pick] = []
+            kept.reserveCapacity(picks.count - removedIndices.count)
+            for (index, pick) in picks.enumerated() where !removedIndices.contains(index) && !droppedPrefixes.contains(pick.prefix) {
+                kept.append(pick)
+            }
+            picks = kept
         }
     }
 
