@@ -10,7 +10,7 @@
 // object of three per-block arrays (`{ about, made, running }`); it is read as those blocks one
 // after another, each in the person's order, so nobody loses the order they made. An older pane
 // reading the array finds no blocks in it and shows the default order; it never breaks.
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import type { SessionInfoSectionId } from "./sessionInfoState";
 
 export type SessionInfoGroupId = "about" | "made" | "running";
@@ -67,6 +67,7 @@ export const PRIORITY_SECTIONS: readonly SessionInfoSectionId[] = DEFAULT_ORDER.
 /// The sections under the Show more line by default.
 export const MORE_SECTIONS: readonly SessionInfoSectionId[] = DEFAULT_ORDER.slice(DEFAULT_ORDER.indexOf(MORE_LINE) + 1);
 
+const EMPTY_SECTION_IDS: readonly SessionInfoSectionId[] = [];
 const MORE_SET: ReadonlySet<SessionInfoSectionId> = new Set(MORE_SECTIONS);
 const DEFAULT_ORDER_SET: ReadonlySet<unknown> = new Set(DEFAULT_ORDER);
 const SOURCES_INSERT_AT = DEFAULT_ORDER.indexOf("sources") + 1;
@@ -155,6 +156,17 @@ function fill(
   order: readonly SessionInfoSectionId[],
   defaults: readonly SessionInfoSectionId[],
 ): SessionInfoSectionId[] {
+  if (order.length === 0) return defaults.slice();
+  if (order.length === defaults.length) {
+    let same = true;
+    for (let i = 0; i < order.length; i += 1) {
+      if (order[i] !== defaults[i]) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return order.slice();
+  }
   const next = order.slice();
   const present = new Set<SessionInfoSectionId>(next);
   for (let at = 0; at < defaults.length; at += 1) {
@@ -298,9 +310,9 @@ export function sectionOrder(
   return out;
 }
 
-export function useSectionOrder(apps: readonly SessionInfoSectionId[] = []): SessionInfoSectionId[] {
+export function useSectionOrder(apps: readonly SessionInfoSectionId[] = EMPTY_SECTION_IDS): SessionInfoSectionId[] {
   const order = useSyncExternalStore(subscribe, read, read);
-  return sectionOrder(order, apps);
+  return useMemo(() => sectionOrder(order, apps), [order, apps]);
 }
 
 /// `shown` with `id` moved to index `to` of it.
@@ -334,17 +346,16 @@ export function mergeShown(full: readonly SessionInfoSectionId[], shown: readonl
 }
 
 /// Saves the order from the order of the shown sections: the hidden ones keep their slots.
-export function setSectionOrder(
-  shown: readonly SessionInfoSectionId[],
-  full: readonly SessionInfoSectionId[] = sectionOrder(undefined, shown.filter(isAppId)),
-) {
+export function setSectionOrder(shown: readonly SessionInfoSectionId[], full?: readonly SessionInfoSectionId[]) {
   // A pointer drag can outlive a catalog refresh or another pane's storage write. Read that
   // write now, including uninstalled app IDs, and fill in every app the latest rendered list
   // knows (or the drop itself shows). Never let a drag-start snapshot erase a newer saved slot.
   const apps: SessionInfoSectionId[] = [];
-  for (let i = 0; i < full.length; i += 1) {
-    const id = full[i]!;
-    if (isAppId(id)) apps.push(id);
+  if (full) {
+    for (let i = 0; i < full.length; i += 1) {
+      const id = full[i]!;
+      if (isAppId(id)) apps.push(id);
+    }
   }
   for (let i = 0; i < shown.length; i += 1) {
     const id = shown[i]!;
