@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { KEEP_CURSOR } from "@cloud-ts/client";
 import type { CreateThreadRequest, Ext, FromControl, MachineInfo, PromptPart, QueuedPrompt, SlashCommand, ThreadInfo, ToControl } from "@cloud-ts/protocol";
 import { addPending, apply, applyAll, emptyTranscript, type Item, markAnswered, markQuestion, markUnconfirmed, revive, type Transcript } from "./transcript.ts";
 
@@ -219,8 +220,9 @@ export class Store {
         const replay = meta.replayCards;
         if (replay) {
           // A sub from zero includes the complete compacted log. Replace the
-          // preview only once the log covers its cursor, never append to it.
-          if ((m.events.at(-1)?.seq ?? 0) < t.lastSeq) return;
+          // preview only when the log covers both its cursor and the server's
+          // advertised tail. Otherwise the next socket still needs the prefix.
+          if ((m.events.at(-1)?.seq ?? 0) < Math.max(t.lastSeq, m.thread.lastSeq)) return KEEP_CURSOR;
           this.transcripts.set(m.threadId, (t = emptyTranscript()));
           meta.replayCards = false;
         }
@@ -239,7 +241,7 @@ export class Store {
         return;
       }
       case "event": {
-        if (this.meta.get(m.threadId)?.replayCards) return;
+        if (this.meta.get(m.threadId)?.replayCards) return KEEP_CURSOR;
         const t = this.transcript(m.threadId);
         if (!apply(t, m.e)) return;
         this.touch(m.threadId);
