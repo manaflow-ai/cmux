@@ -95,8 +95,10 @@ nonisolated struct HomeSidebarGlass: Equatable {
     }
 
     /// The wash, top down, as the views lay it out; its colours come from ``init``.
+    @MainActor private static let washActions: [String: any CAAction] = ["bounds": NSNull(), "position": NSNull(), "colors": NSNull(), "locations": NSNull()]
+
     @MainActor static func configure(wash: CAGradientLayer) {
-        wash.actions = ["bounds": NSNull(), "position": NSNull(), "colors": NSNull(), "locations": NSNull()]
+        wash.actions = Self.washActions
         wash.startPoint = CGPoint(x: 0.5, y: 1)
         wash.endPoint = CGPoint(x: 0.5, y: 0)
     }
@@ -119,21 +121,23 @@ final class HomePanelRimView: NSView {
         CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
     }
 
+    private static let stillActions: [String: any CAAction] = ["bounds": NSNull(), "position": NSNull(), "colors": NSNull(), "locations": NSNull(),
+                                                                "startPoint": NSNull(), "endPoint": NSNull()]
+    private static let maskActions: [String: any CAAction] = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "lineWidth": NSNull()]
+
     init() {
         super.init(frame: .zero)
         wantsLayer = true
-        let still: [String: any CAAction] = ["bounds": NSNull(), "position": NSNull(), "colors": NSNull(), "locations": NSNull(),
-                                             "startPoint": NSNull(), "endPoint": NSNull()]
-        gradient.actions = still
+        gradient.actions = Self.stillActions
         gradient.startPoint = CGPoint(x: 0.5, y: 1)
         gradient.endPoint = CGPoint(x: 0.5, y: 0)
-        side.actions = still
+        side.actions = Self.stillActions
         side.type = .radial
         side.locations = [0, 0.8, 1]
         for (layer, mask) in [(gradient, stroke), (side, sideStroke)] {
             mask.fillColor = nil
             mask.strokeColor = NSColor.white.cgColor
-            mask.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "lineWidth": NSNull()]
+            mask.actions = Self.maskActions
             layer.mask = mask
             self.layer?.addSublayer(layer)
         }

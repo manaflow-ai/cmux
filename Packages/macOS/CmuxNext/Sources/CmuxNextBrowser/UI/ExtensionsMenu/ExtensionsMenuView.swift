@@ -325,11 +325,14 @@ private final class ExtensionsMenuEmptyView: NSView {
         let iconSide: CGFloat = 28
         let total = iconSide + 10 + titleHeight + 2 + detailHeight
         var y = (bounds.height - total) / 2
-        icon.frame = NSRect(x: (bounds.width - iconSide) / 2, y: y, width: iconSide, height: iconSide)
+        let iconFrame = NSRect(x: (bounds.width - iconSide) / 2, y: y, width: iconSide, height: iconSide)
+        if icon.frame != iconFrame { icon.frame = iconFrame }
         y += iconSide + 10
-        title.frame = NSRect(x: style.contentInset, y: y, width: width, height: titleHeight)
+        let titleFrame = NSRect(x: style.contentInset, y: y, width: width, height: titleHeight)
+        if title.frame != titleFrame { title.frame = titleFrame }
         y += titleHeight + 2
-        detail.frame = NSRect(x: style.contentInset, y: y, width: width, height: detailHeight)
+        let detailFrame = NSRect(x: style.contentInset, y: y, width: width, height: detailHeight)
+        if detail.frame != detailFrame { detail.frame = detailFrame }
     }
 }
 
