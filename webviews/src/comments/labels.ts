@@ -40,9 +40,13 @@ export function commentLabel(payload: LabelsPayload, key: DiffCommentLabelKey, f
   return payload?.labels?.[key] ?? fallback;
 }
 
+const LABEL_KEYS = Object.keys(DIFF_COMMENT_LABEL_FALLBACKS) as DiffCommentLabelKey[];
+const PLACEHOLDER_RE = /\{(\w+)\}/g;
+
 export function resolveCommentLabels(payload: LabelsPayload): DiffCommentLabels {
   const labels = {} as DiffCommentLabels;
-  for (const key of Object.keys(DIFF_COMMENT_LABEL_FALLBACKS) as DiffCommentLabelKey[]) {
+  for (let i = 0; i < LABEL_KEYS.length; i += 1) {
+    const key = LABEL_KEYS[i]!;
     labels[key] = commentLabel(payload, key, DIFF_COMMENT_LABEL_FALLBACKS[key]);
   }
   return labels;
@@ -50,5 +54,6 @@ export function resolveCommentLabels(payload: LabelsPayload): DiffCommentLabels 
 
 /** `label` with its `{name}` placeholders filled; an unknown one stays as written. */
 export function fillCommentLabel(label: string, values: Record<string, string>): string {
-  return label.replace(/\{(\w+)\}/g, (match, name: string) => values[name] ?? match);
+  if (!label.includes("{")) return label;
+  return label.replace(PLACEHOLDER_RE, (match, name: string) => values[name] ?? match);
 }

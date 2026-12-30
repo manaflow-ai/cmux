@@ -114,9 +114,23 @@ export function HarnessUpdatesSection({
   const all = updates.rows.length > 1;
   const detailed = useOptionHeld();
   const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
-  const failedCount = updates.rows.filter((row) => row.phase === "failed").length;
-  const hasActivePhase = updates.rows.some((row) => row.phase === "updating" || row.phase === "failed");
+  let failedCount = 0;
+  let hasActivePhase = false;
+  let allUpdating = updates.rows.length > 0;
+  for (let i = 0; i < updates.rows.length; i += 1) {
+    const phase = updates.rows[i]!.phase;
+    if (phase === "failed") {
+      failedCount += 1;
+      hasActivePhase = true;
+      allUpdating = false;
+    } else if (phase === "updating") {
+      hasActivePhase = true;
+    } else {
+      allUpdating = false;
+    }
+  }
   const expanded = all ? (detailed ? true : (userExpanded ?? hasActivePhase)) : true;
+  const previewRows = updates.rows.length > 3 ? updates.rows.slice(0, 3) : updates.rows;
   const summary =
     failedCount > 0
       ? t("harness.updatesFailedCount", { n: failedCount })
@@ -145,7 +159,7 @@ export function HarnessUpdatesSection({
             }}
           >
             <span className="acpmux-harness-updates-marks" aria-hidden="true">
-              {updates.rows.slice(0, 3).map((row) => (
+              {previewRows.map((row) => (
                 <AgentMark key={row.harness} agent={row.harness} size={14} />
               ))}
             </span>
@@ -161,7 +175,7 @@ export function HarnessUpdatesSection({
               type="button"
               className="acpmux-harness-updates-all"
               data-default=""
-              disabled={updates.rows.every((row) => row.phase === "updating")}
+              disabled={allUpdating}
               onClick={() => {
                 if (userExpanded === false) setUserExpanded(null);
                 updates.updateAll();

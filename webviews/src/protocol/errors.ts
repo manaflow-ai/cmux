@@ -37,12 +37,18 @@ export interface ValidationIssue {
   message: string;
 }
 
+const EMPTY_ERROR_OPTIONS: { retryable?: boolean; details?: Record<string, unknown> } = {};
+
 export class ProtocolError extends Error {
   readonly code: string;
   readonly retryable: boolean;
   readonly details: Record<string, unknown> | undefined;
 
-  constructor(code: string, message: string, options: { retryable?: boolean; details?: Record<string, unknown> } = {}) {
+  constructor(
+    code: string,
+    message: string,
+    options: { retryable?: boolean; details?: Record<string, unknown> } = EMPTY_ERROR_OPTIONS,
+  ) {
     super(message);
     this.name = "ProtocolError";
     this.code = code;
@@ -51,10 +57,13 @@ export class ProtocolError extends Error {
   }
 
   static fromIssues(code: string, what: string, issues: readonly ValidationIssue[]): ProtocolError {
-    const summary = issues
-      .slice(0, 5)
-      .map((issue) => `${issue.path || "/"}: ${issue.message}`)
-      .join("; ");
+    const limit = Math.min(5, issues.length);
+    let summary = "";
+    for (let i = 0; i < limit; i += 1) {
+      const issue = issues[i]!;
+      if (i > 0) summary += "; ";
+      summary += `${issue.path || "/"}: ${issue.message}`;
+    }
     return new ProtocolError(code, `${what}: ${summary}`, { details: { issues: issues.slice(0, 20) } });
   }
 }

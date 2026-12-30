@@ -22,7 +22,11 @@ const DECIDED_TEXT: Record<Exclude<GuestPrompt["state"], "sending" | "held">, St
   refused: "guest.prompt.refused",
 };
 
-const firstLine = (text: string) => text.trim().split("\n", 1)[0] ?? "";
+function firstLine(text: string): string {
+  const trimmed = text.trim();
+  const nl = trimmed.indexOf("\n");
+  return nl < 0 ? trimmed : trimmed.slice(0, nl);
+}
 
 export function GuestMessages({
   prompts,
@@ -37,9 +41,15 @@ export function GuestMessages({
   onRetry?: (clientId: string) => void;
 }) {
   const t = useT();
-  const open = prompts.filter(isOpen);
-  const decided = prompts.filter((prompt) => !isOpen(prompt)).slice(-DECIDED_SHOWN);
-  if (!open.length && !decided.length) return null;
+  if (prompts.length === 0) return null;
+  const open: GuestPrompt[] = [];
+  const allDecided: GuestPrompt[] = [];
+  for (let i = 0; i < prompts.length; i += 1) {
+    const prompt = prompts[i]!;
+    if (isOpen(prompt)) open.push(prompt);
+    else allDecided.push(prompt);
+  }
+  const decided = allDecided.length > DECIDED_SHOWN ? allDecided.slice(-DECIDED_SHOWN) : allDecided;
   return (
     <section className="guest-mine" aria-live="polite">
       {decided.map((prompt) => (

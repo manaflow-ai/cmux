@@ -46,10 +46,15 @@ export interface HistoryGroup {
   entries: HistoryEntry[];
 }
 
+const HISTORY_RELATIVE_OPTS: Intl.RelativeTimeFormatOptions = { numeric: "auto" };
+const HISTORY_FULL_DATE_OPTS: Intl.DateTimeFormatOptions = { dateStyle: "full" };
+const HISTORY_TIME_OPTS: Intl.DateTimeFormatOptions = { timeStyle: "short" };
+
 /** Start of the local day that contains `ms`. */
 export function localDayStart(ms: number): number {
   const date = new Date(ms);
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  date.setHours(0, 0, 0, 0);
+  return date.getTime();
 }
 
 /**
@@ -233,36 +238,39 @@ export const MenuLabel = {
 } as const;
 
 /** The row's context menu, by kind (Swift `HistoryPageMenu`). Labels are string keys. */
+function pushMenuItem(items: MenuItem[], action: MenuAction, destructive = false, separatorBefore = false): void {
+  items.push({ action, destructive, separatorBefore });
+}
+
 export function menuItems(entry: HistoryEntry): MenuItem[] {
   const items: MenuItem[] = [];
-  const add = (action: MenuAction, destructive = false, separatorBefore = false) =>
-    items.push({ action, destructive, separatorBefore });
   switch (entry.kind) {
     case "page":
-      add({ kind: "open", label: MenuLabel.open, newTab: false });
-      add({ kind: "open", label: MenuLabel.openInNewTab, newTab: true });
-      if (entry.url) add({ kind: "copy", label: MenuLabel.copyURL, text: entry.url });
-      add({ kind: "removeSite", label: MenuLabel.removeSite }, true, true);
+      pushMenuItem(items, { kind: "open", label: MenuLabel.open, newTab: false });
+      pushMenuItem(items, { kind: "open", label: MenuLabel.openInNewTab, newTab: true });
+      if (entry.url) pushMenuItem(items, { kind: "copy", label: MenuLabel.copyURL, text: entry.url });
+      pushMenuItem(items, { kind: "removeSite", label: MenuLabel.removeSite }, true, true);
       break;
     case "location":
-      add({ kind: "open", label: MenuLabel.goTo, newTab: false });
+      pushMenuItem(items, { kind: "open", label: MenuLabel.goTo, newTab: false });
       break;
     case "closed":
-      add({ kind: "open", label: MenuLabel.reopen, newTab: false });
-      if (entry.url) add({ kind: "copy", label: MenuLabel.copyURL, text: entry.url });
+      pushMenuItem(items, { kind: "open", label: MenuLabel.reopen, newTab: false });
+      if (entry.url) pushMenuItem(items, { kind: "copy", label: MenuLabel.copyURL, text: entry.url });
       break;
     case "agent":
-      add({ kind: "open", label: MenuLabel.resume, newTab: false });
-      if (entry.session_id) add({ kind: "copy", label: MenuLabel.copySessionID, text: entry.session_id });
+      pushMenuItem(items, { kind: "open", label: MenuLabel.resume, newTab: false });
+      if (entry.session_id)
+        pushMenuItem(items, { kind: "copy", label: MenuLabel.copySessionID, text: entry.session_id });
       break;
     case "command":
       if (entry.command) {
-        add({ kind: "open", label: MenuLabel.runAgain, newTab: false });
-        add({ kind: "copy", label: MenuLabel.copyCommand, text: entry.command });
+        pushMenuItem(items, { kind: "open", label: MenuLabel.runAgain, newTab: false });
+        pushMenuItem(items, { kind: "copy", label: MenuLabel.copyCommand, text: entry.command });
       }
       break;
   }
-  add({ kind: "remove", label: MenuLabel.remove }, true);
+  pushMenuItem(items, { kind: "remove", label: MenuLabel.remove }, true);
   return items;
 }
 
@@ -349,12 +357,12 @@ export function groupTitle(
   if (grouping === "machine") return group.name ?? t("group.thisMac");
   const days = Math.round((localDayStart(nowMs) - group.at_ms) / 86_400_000);
   if (days === 0 || days === 1) {
-    const text = intl.RelativeTimeFormat(language, { numeric: "auto" }).format(-days, "day");
+    const text = intl.RelativeTimeFormat(language, HISTORY_RELATIVE_OPTS).format(-days, "day");
     return text.charAt(0).toLocaleUpperCase(language) + text.slice(1);
   }
-  return intl.DateTimeFormat(language, { dateStyle: "full" }).format(group.at_ms);
+  return intl.DateTimeFormat(language, HISTORY_FULL_DATE_OPTS).format(group.at_ms);
 }
 
 export function rowTime(entry: HistoryEntry, language: string): string {
-  return intl.DateTimeFormat(language, { timeStyle: "short" }).format(entry.at_ms);
+  return intl.DateTimeFormat(language, HISTORY_TIME_OPTS).format(entry.at_ms);
 }

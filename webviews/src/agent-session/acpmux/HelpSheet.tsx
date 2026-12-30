@@ -9,6 +9,12 @@ import { Listbox } from "../../ui/Listbox";
 import { usePopupSettle } from "../../ui/popupSettle";
 import type { SlashCommand } from "./slashCommands";
 
+const SECTION_LABEL_BY_ID = new Map(HELP_SECTIONS.map((section) => [section.id, section.label] as const));
+const getHelpRowKey = (row: HelpRow) => row.id;
+const helpRowTextValue = (row: HelpRow) => row.title;
+const getHelpItemId = (_: HelpRow, index: number) => `acpmux-help-${index}`;
+const helpRowAttributes = (row: HelpRow) => ({ "data-help-kind": row.kind });
+
 /**
  * `/help` (composerHelp.ts): the composer's commands, skills and keys in one searchable list, drawn
  * where the `/` list draws (ComposerListLayer: above the box, its corners and glass) and in its row
@@ -86,9 +92,15 @@ export function HelpSheet({
   // wraps only the option row and keeps every row on `--ui-row-height`.
   const firstLabelById = useMemo(() => {
     const map = new Map<string, (typeof HELP_SECTIONS)[number]["label"]>();
-    for (const section of HELP_SECTIONS) {
-      const first = rows.find((row) => row.section === section.id);
-      if (first) map.set(first.id, section.label);
+    const seen = new Set<HelpRow["section"]>();
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i]!;
+      if (seen.has(row.section)) continue;
+      const label = SECTION_LABEL_BY_ID.get(row.section);
+      if (!label) continue;
+      seen.add(row.section);
+      map.set(row.id, label);
+      if (seen.size === SECTION_LABEL_BY_ID.size) break;
     }
     return map;
   }, [rows]);
@@ -143,18 +155,18 @@ export function HelpSheet({
       <Listbox
         listRef={list}
         items={rows as readonly HelpRow[]}
-        getKey={(row) => row.id}
-        textValue={(row) => row.title}
+        getKey={getHelpRowKey}
+        textValue={helpRowTextValue}
         label={t("help.title")}
         autoFocus={false}
         activeIndex={at}
         onActiveIndexChange={setActive}
         onOpen={(row: HelpRow) => pick(row)}
-        getItemId={(_, index) => `acpmux-help-${index}`}
+        getItemId={getHelpItemId}
         id="acpmux-help-list"
         className="acpmux-help-list"
         rowClassName="acpmux-slash-row acpmux-help-row"
-        itemAttributes={(row) => ({ "data-help-kind": row.kind })}
+        itemAttributes={helpRowAttributes}
         empty={<div className="acpmux-slash-empty">{t("help.none")}</div>}
         renderGroupHeader={renderGroupHeader}
         renderItem={(row) => (
