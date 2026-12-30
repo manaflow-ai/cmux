@@ -1012,6 +1012,45 @@ class BaseVerdictCacheTests(unittest.TestCase):
             self.assertIn("gc.auto=0", cmd)
             self.assertIn("maintenance.auto=false", cmd)
 
+    def test_base_tree_sparse_webviews_checks_out_only_webviews_and_widens_on_ensure_full(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="wv-bt-sp-") as td:
+            repo = Path(td) / "repo"
+            (repo / "webviews" / "generated").mkdir(parents=True)
+            (repo / "webviews" / "src").mkdir(parents=True)
+            (repo / "other_pkg").mkdir(parents=True)
+            (repo / "webviews" / "package.json").write_text('{"name":"w"}\n', encoding="utf-8")
+            (repo / "webviews" / "src" / "a.ts").write_text("export const x = 1;\n", encoding="utf-8")
+            (repo / "other_pkg" / "outside.txt").write_text("outside\n", encoding="utf-8")
+            shutil.copytree(_ensure_empty_git_tpl() / ".git", repo / ".git")
+            self._git(repo, "add", "-A")
+            self._git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "base")
+            base_sha = self._git(repo, "rev-parse", "HEAD")
+            (repo / "webviews" / "generated" / "strings.json").write_text('{"k":"v"}\n', encoding="utf-8")
+            (repo / "webviews" / "node_modules").mkdir()
+
+            with (
+                mock.patch.object(checks, "shares_deps", return_value=True),
+                mock.patch.object(checks, "generate_strings", side_effect=AssertionError("should reuse strings.json")),
+            ):
+                bt = checks.BaseTree(repo, base_sha)
+                bt.set_sparse_webviews(True)
+                try:
+                    base_wv = bt.webviews()
+                    self.assertIsNotNone(base_wv)
+                    assert base_wv is not None
+                    self.assertTrue((base_wv / "src" / "a.ts").is_file())
+                    self.assertTrue((base_wv / "generated" / "strings.json").is_file())
+                    # Sparse checkout omits directories outside webviews/.
+                    self.assertFalse((base_wv.parent / "other_pkg" / "outside.txt").exists())
+                    # Widening via ensure_full() materializes the rest of the tree in-place.
+                    full_wv = bt.ensure_full()
+                    self.assertEqual(full_wv, base_wv)
+                    self.assertTrue((base_wv.parent / "other_pkg" / "outside.txt").is_file())
+                finally:
+                    bt.close()
+            wt_list = self._git(repo, "worktree", "list", "--porcelain")
+            self.assertEqual(wt_list.count("worktree "), 1)
+
 def _run_pool_case(item: tuple[str, str]) -> tuple[str, str, int, list[tuple[str, str]], list[tuple[str, str]], list[tuple[str, str]]]:
     cls_name, method_name = item
     cls = globals()[cls_name]

@@ -1039,6 +1039,118 @@ class StaticChecksHeadPrismCacheTests(unittest.TestCase):
             mod.give_history(root, base_sha, into2, abort_event=ev)
             self.assertFalse((into2 / ".git").exists())
 
+    def test_non_overlay_guards_ignore_unrelated_ci_overlay_churn_while_overlay_guards_stay_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="sc-nonov-") as td:
+            root = Path(td) / "repo"
+            (root / "scripts/ci").mkdir(parents=True)
+            (root / "scripts/cmux-next").mkdir(parents=True)
+            (root / "Packages/macOS/CmuxNext").mkdir(parents=True)
+            (root / "tests").mkdir(parents=True)
+            git(root, "init", "-q", "--template=")
+            (root / "Packages/macOS/CmuxNext/a.swift").write_text("let a = 1\n", encoding="utf-8")
+            (root / "scripts/cmux-next/check-retry-prompts.py").write_text("print('ok')\n", encoding="utf-8")
+            (root / "scripts/ci/unrelated.py").write_text("v1\n", encoding="utf-8")
+            (root / "tests/test_unrelated.py").write_text("t1\n", encoding="utf-8")
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", "base")
+            base_sha = git(root, "rev-parse", "HEAD").strip()
+            (root / "Packages/macOS/CmuxNext/a.swift").write_text("let a = 2\n", encoding="utf-8")
+            git(root, "commit", "-q", "-am", "head")
+
+            changed = Path(td) / "changed.txt"
+            changed.write_text("Packages/macOS/CmuxNext/a.swift\n", encoding="utf-8")
+            counter = Path(td) / "runs.log"
+            guards = [(
+                "Retry prompts",
+                ["/bin/sh", "-c", f"printf 'ran\n' >> {shlex.quote(str(counter))}"],
+                ("Packages/macOS/CmuxNext/", "scripts/cmux-next/check-retry-prompts"),
+            )]
+
+            srv = _FakePrismdStaticChecksServer(os.path.join(td, "p.sock"))
+            self.addCleanup(srv.close)
+            base_env = {
+                "PRISM_DAEMON_SOCKET": srv.sock_path,
+                "CMUX_PRISMD_DISABLE": "",
+                "CMUX_PRISM_DAEMON": "",
+                "CMUX_STATIC_CHECKS_NO_PRISM_CACHE": "",
+                "CMUX_NEW_RED_ONLY_RECHECK_PATHS": "",
+                "CMUX_STATIC_CHECKS_BASE_CACHE": "1",
+                "CMUX_CI_SHARED_CACHE_DIR": "",
+            }
+            (root / "scripts/ci/unrelated.py").write_text("ci-stable-v1\n", encoding="utf-8")
+            with mock.patch.object(mod, "GUARDS", guards), \
+                    mock.patch.dict(os.environ, base_env, clear=False), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(mod.main(["--repo", str(root), "--base", base_sha, "--head", "HEAD", "--changed", str(changed)]), 0)
+            self.assertEqual(counter.read_text().splitlines(), ["ran"])
+
+            # Unrelated CI_INFRA_SHA overlay bump must NOT invalidate Retry prompts HEAD cache.
+            (root / "scripts/ci/unrelated.py").write_text("ci-stable-v2\n", encoding="utf-8")
+            (root / "tests/test_unrelated.py").write_text("t2\n", encoding="utf-8")
+            counter.write_text("")
+            out_hit = io.StringIO()
+            with mock.patch.object(mod, "GUARDS", guards), \
+                    mock.patch.dict(os.environ, base_env, clear=False), \
+                    contextlib.redirect_stdout(out_hit):
+                self.assertEqual(mod.main(["--repo", str(root), "--base", base_sha, "--head", "HEAD", "--changed", str(changed)]), 0)
+            self.assertEqual(counter.read_text().splitlines(), [])
+            self.assertIn("static checks: 1/1 merge guard(s) cached (prismd)", out_hit.getvalue())
+
+            # Fail-closed check: overlay-touching and unknown guards still bind the full overlay digest.
+            self.assertEqual(
+                mod._guard_overlay_token("Retry prompts", ["python3", "scripts/cmux-next/check-retry-prompts.py"], ("Packages/",), "ov-full"),
+                mod._self_script_digest(),
+            )
+            self.assertEqual(
+                mod._guard_overlay_token("No literal state roots (per-build isolation S7, cx-is1kf.8)", ["bash", "scripts/cmux-next/check-state-roots.sh"], ("scripts/",), "ov-full"),
+                "ov-full",
+            )
+            self.assertEqual(
+                mod._guard_overlay_token(mod.FLEET_RULE_GUARD, ["python3", "tests/test_ci_fleet_rule_lints.py"], ("",), "ov-full"),
+                "ov-full",
+            )
+            self.assertEqual(
+                mod._guard_overlay_token("Custom guard", ["/bin/sh", "-c", "true"], ("Packages/",), "ov-full"),
+                "ov-full",
+            )
+
+    def test_prefix_scoped_export_and_leaf_dirs_and_single_overlay_snapshot(self) -> None:
+        self.assertEqual(
+            mod._leaf_dirs({"/a", "/a/b", "/a/b/c", "/a/d"}),
+            ["/a/b/c", "/a/d"],
+        )
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="sc-pref-") as td:
+            root = Path(td) / "repo"
+            (root / "Packages/macOS/CmuxNext").mkdir(parents=True)
+            (root / "vendor/huge").mkdir(parents=True)
+            (root / "scripts/ci").mkdir(parents=True)
+            git(root, "init", "-q", "--template=")
+            (root / "Packages/macOS/CmuxNext/a.swift").write_text("base\n", encoding="utf-8")
+            (root / "vendor/huge/blob.txt").write_text("unused\n", encoding="utf-8")
+            (root / "scripts/ci/ov.py").write_text("committed\n", encoding="utf-8")
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", "base")
+            base_sha = git(root, "rev-parse", "HEAD").strip()
+            (root / "Packages/macOS/CmuxNext/a.swift").write_text("head\n", encoding="utf-8")
+            git(root, "commit", "-q", "-am", "head")
+            (root / "scripts/ci/ov.py").write_text("overlaid\n", encoding="utf-8")
+
+            snap = mod._overlay_snapshot(root)
+            self.assertIsNotNone(snap)
+            assert snap is not None
+            ov_dig, ov_rels = snap
+            self.assertEqual(ov_dig, mod._overlay_digest(root))
+            self.assertEqual(ov_rels, ["scripts/ci/ov.py"])
+
+            into = Path(td) / "out"
+            into.mkdir()
+            mod.export(root, base_sha, into, overlay_rels=ov_rels, only_pathspecs=("Packages/macOS/CmuxNext", "scripts/ci", "tests", "scripts"))
+            self.assertEqual((into / "Packages/macOS/CmuxNext/a.swift").read_text(), "base\n")
+            self.assertEqual((into / "scripts/ci/ov.py").read_text(), "overlaid\n")
+            self.assertFalse((into / "vendor/huge/blob.txt").exists())
+            mod._fast_rmtree(into)
+            self.assertEqual(list(into.iterdir()), [])
+
 
 if __name__ == "__main__":
     if not _run_parallel_main():

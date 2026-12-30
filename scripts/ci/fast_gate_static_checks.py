@@ -527,33 +527,45 @@ def _stream_archive(
 
 
 def _fast_rmtree(root: Path) -> None:
-    """Remove a large exported tree in parallel across top-level entries to avoid serial rmtree stalls."""
+    """Remove a large exported tree in parallel (2-level fan-out across large top-level dirs) to avoid serial stalls."""
     try:
         entries = list(root.iterdir())
     except OSError:
         return
-    if len(entries) >= 8:
-        def _rm_one(entry: Path) -> None:
-            if entry.is_dir() and not entry.is_symlink():
-                shutil.rmtree(entry, ignore_errors=True)
+    items: list[Path] = []
+    top_dirs: list[Path] = []
+    for entry in entries:
+        if entry.is_dir() and not entry.is_symlink():
+            try:
+                children = list(entry.iterdir())
+            except OSError:
+                children = []
+            if len(children) >= 4:
+                items.extend(children)
+                top_dirs.append(entry)
             else:
-                try:
-                    entry.unlink()
-                except OSError:
-                    pass
+                items.append(entry)
+        else:
+            items.append(entry)
 
-        workers = min(8, os.cpu_count() or 4, len(entries))
+    def _rm_one(entry: Path) -> None:
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry, ignore_errors=True)
+        else:
+            try:
+                entry.unlink()
+            except OSError:
+                pass
+
+    if len(items) >= 8:
+        workers = min(8, os.cpu_count() or 4, len(items))
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-            list(pool.map(_rm_one, entries))
+            list(pool.map(_rm_one, items))
     else:
-        for entry in entries:
-            if entry.is_dir() and not entry.is_symlink():
-                shutil.rmtree(entry, ignore_errors=True)
-            else:
-                try:
-                    entry.unlink()
-                except OSError:
-                    pass
+        for entry in items:
+            _rm_one(entry)
+    for d in top_dirs:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def _collapse_archive_pathspecs(need_archive: list[str], preserved_paths: list[str]) -> list[str]:
@@ -584,6 +596,19 @@ def _collapse_archive_pathspecs(need_archive: list[str], preserved_paths: list[s
     return sorted(specs)
 
 
+def _leaf_dirs(dirs: set[str]) -> list[str]:
+    """Drop ancestor directories already covered by a deeper child directory in `dirs`."""
+    if len(dirs) <= 1:
+        return list(dirs)
+    parents: set[str] = set()
+    for d in dirs:
+        p = os.path.dirname(d)
+        while p and p not in parents and p in dirs:
+            parents.add(p)
+            p = os.path.dirname(p)
+    return sorted(dirs - parents)
+
+
 def _try_fast_export(
     repo: Path,
     rev: str,
@@ -591,12 +616,16 @@ def _try_fast_export(
     abort_event: threading.Event | None = None,
     *,
     with_history: bool = False,
+    overlay_rels: list[str] | None = None,
+    only_pathspecs: tuple[str, ...] | None = None,
 ) -> tuple[bool, bool, bool]:
     """Materialize `rev` into `into` by hardlinking unchanged clean tracked files on the same FS
     and streaming `git archive` only for changed/dirty/sparse/non-regular entries.
 
     When `with_history=True`, overlaps `give_history(repo, rev, into)` (which writes only `into/.git/`)
     with parallel hardlinking and `git archive`.
+    When `overlay_rels` is provided, skips hardlinking/archiving paths that `lay_head_overlay` will overwrite.
+    When `only_pathspecs` is provided, restricts `git ls-tree` to those pathspecs.
 
     Returns (handled, aborted, history_done): handled=False means caller should fall back to full `git archive`.
     """
@@ -613,6 +642,10 @@ def _try_fast_export(
         return False, False, False
     if abort_event is not None and abort_event.is_set():
         return True, True, False
+    ls_tree_cmd = ["git", "-C", str(repo), "ls-tree", "-r", "-z", rev]
+    if only_pathspecs:
+        ls_tree_cmd.append("--")
+        ls_tree_cmd.extend(only_pathspecs)
     try:
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as git_pool:
             f_changed = git_pool.submit(
@@ -623,10 +656,7 @@ def _try_fast_export(
                 subprocess.check_output,
                 ["git", "-C", str(repo), "diff", "--name-only", "-z", "HEAD"],
             )
-            f_tree = git_pool.submit(
-                subprocess.check_output,
-                ["git", "-C", str(repo), "ls-tree", "-r", "-z", rev],
-            )
+            f_tree = git_pool.submit(subprocess.check_output, ls_tree_cmd)
             f_sparse = git_pool.submit(skip_worktree_paths, repo)
             changed_raw = f_changed.result()
             dirty_raw = f_dirty.result()
@@ -638,6 +668,7 @@ def _try_fast_export(
     skip = {p for p in changed_raw.decode("utf-8", "surrogateescape").split("\0") if p}
     skip.update(p for p in dirty_raw.decode("utf-8", "surrogateescape").split("\0") if p)
     skip.update(sparse_paths)
+    overlay_set = set(overlay_rels) if overlay_rels else set()
 
     repo_s = str(repo)
     into_s = str(into)
@@ -653,6 +684,9 @@ def _try_fast_export(
             continue
         mode = meta.split(b" ", 1)[0]
         rel = rel_b.decode("utf-8", "surrogateescape")
+        if rel in overlay_set:
+            # lay_head_overlay will copy the uncommitted overlay file directly; skip wasted link/archive+unlink.
+            continue
         if mode == b"160000":
             dirs.add(os.path.join(into_s, rel))
             submodule_paths.append(rel)
@@ -666,7 +700,9 @@ def _try_fast_export(
             dirs.add(parent)
         links.append((os.path.join(repo_s, rel), dst, rel))
 
-    if not links or (len(need_archive) > _FAST_EXPORT_MAX_ARCHIVE_PATHS and len(need_archive) > 3 * len(links)):
+    if not links and not (only_pathspecs and need_archive and len(need_archive) <= _FAST_EXPORT_MAX_ARCHIVE_PATHS):
+        return False, False, False
+    if links and len(need_archive) > _FAST_EXPORT_MAX_ARCHIVE_PATHS and len(need_archive) > 3 * len(links):
         return False, False, False
     pre_specs = _collapse_archive_pathspecs(
         need_archive, [rel for _, _, rel in links] + submodule_paths
@@ -674,8 +710,9 @@ def _try_fast_export(
     if len(pre_specs) > _FAST_EXPORT_MAX_ARCHIVE_PATHS:
         return False, False, False
 
-    for d in sorted(dirs):
-        if abort_event is not None and abort_event.is_set():
+    leaf_dirs = _leaf_dirs(dirs)
+    for idx, d in enumerate(leaf_dirs):
+        if abort_event is not None and (idx & 63) == 0 and abort_event.is_set():
             return True, True, False
         os.makedirs(d, exist_ok=True)
 
@@ -696,13 +733,14 @@ def _try_fast_export(
                 missed.append(rel)
         return missed, False
 
-    first_src, first_dst, first_rel = links[0]
-    try:
-        os.link(first_src, first_dst)
-    except OSError as err:
-        if err.errno in fatal_errnos:
-            return False, False, False
-        link_fallback.append(first_rel)
+    if links:
+        first_src, first_dst, first_rel = links[0]
+        try:
+            os.link(first_src, first_dst)
+        except OSError as err:
+            if err.errno in fatal_errnos:
+                return False, False, False
+            link_fallback.append(first_rel)
 
     history_pool: concurrent.futures.ThreadPoolExecutor | None = None
     history_fut: concurrent.futures.Future | None = None
@@ -753,12 +791,26 @@ def _try_fast_export(
             history_pool.shutdown(wait=True)
 
 
-def export(repo: Path, rev: str, into: Path) -> None:
+def export(
+    repo: Path,
+    rev: str,
+    into: Path,
+    *,
+    overlay_rels: list[str] | None = None,
+    only_pathspecs: tuple[str, ...] | None = None,
+) -> None:
     """REV's tree into INTO, hardlinking unchanged clean tracked files on the same filesystem
     (streaming only changed/dirty/sparse entries via git archive) and falling back to full
     `git archive | tar -x` across filesystems or on huge diffs."""
     abort_event = getattr(_EXPORT_TLS, "abort_event", None)
-    handled, aborted, history_done = _try_fast_export(repo, rev, into, abort_event, with_history=True)
+    if overlay_rels is None:
+        overlay_rels = getattr(_EXPORT_TLS, "overlay_rels", None)
+    if only_pathspecs is None:
+        only_pathspecs = getattr(_EXPORT_TLS, "only_pathspecs", None)
+    handled, aborted, history_done = _try_fast_export(
+        repo, rev, into, abort_event, with_history=True,
+        overlay_rels=overlay_rels, only_pathspecs=only_pathspecs,
+    )
     if aborted:
         return
     if not handled:
@@ -779,7 +831,7 @@ def export(repo: Path, rev: str, into: Path) -> None:
         give_history(repo, rev, into, abort_event)
     if abort_event is not None and abort_event.is_set():
         return
-    lay_head_overlay(repo, into)
+    lay_head_overlay(repo, into, precomputed_rels=overlay_rels)
 
 
 # The trees that carry the CI overlay: the fleet worker and the cmux-next checks job lay cmux-infra's ci-stable copy
@@ -787,7 +839,7 @@ def export(repo: Path, rev: str, into: Path) -> None:
 OVERLAY_ROOTS = ("scripts/ci", "tests")
 
 
-def lay_head_overlay(repo: Path, into: Path) -> int:
+def lay_head_overlay(repo: Path, into: Path, *, precomputed_rels: list[str] | None = None) -> int:
     """Copy the merge checkout's uncommitted files under OVERLAY_ROOTS (changed against HEAD, or untracked) onto the
     base export, so both sides run one copy of each guard and its tests. Why (2026-12-13): the merge ran ci-stable's
     scripts/ci and the base export ran the base's own committed copy, so a guard whose code or linted file differs
@@ -796,26 +848,29 @@ def lay_head_overlay(repo: Path, into: Path) -> int:
     placement, as did 3 more PRs on older bases (jobs 3389de50, 837592a3). guards_reached.sh and new_red_only.sh lay
     the overlay on their base the same way (cmux-infra#6665, #6452). The change itself is committed, so nothing of it
     moves. Returns the number of files laid."""
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as git_pool:
-        f_listed = git_pool.submit(
-            subprocess.run,
-            ["git", "-C", str(repo), "diff", "-z", "--name-only", "--diff-filter=d", "HEAD", "--", *OVERLAY_ROOTS],
-            capture_output=True, text=True,
-        )
-        f_untracked = git_pool.submit(
-            subprocess.run,
-            ["git", "-C", str(repo), "ls-files", "-z", "-o", "--exclude-standard", "--", *OVERLAY_ROOTS],
-            capture_output=True, text=True,
-        )
-        listed = f_listed.result()
-        untracked = f_untracked.result()
-    if listed.returncode != 0 or untracked.returncode != 0:
-        return 0
-    rels = [
-        rel
-        for rel in sorted(set(filter(None, (listed.stdout + untracked.stdout).split("\0"))))
-        if (repo / rel).is_file() and not (repo / rel).is_symlink()
-    ]
+    if precomputed_rels is not None:
+        rels = [rel for rel in precomputed_rels if (repo / rel).is_file() and not (repo / rel).is_symlink()]
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as git_pool:
+            f_listed = git_pool.submit(
+                subprocess.run,
+                ["git", "-C", str(repo), "diff", "-z", "--name-only", "--diff-filter=d", "HEAD", "--", *OVERLAY_ROOTS],
+                capture_output=True, text=True,
+            )
+            f_untracked = git_pool.submit(
+                subprocess.run,
+                ["git", "-C", str(repo), "ls-files", "-z", "-o", "--exclude-standard", "--", *OVERLAY_ROOTS],
+                capture_output=True, text=True,
+            )
+            listed = f_listed.result()
+            untracked = f_untracked.result()
+        if listed.returncode != 0 or untracked.returncode != 0:
+            return 0
+        rels = [
+            rel
+            for rel in sorted(set(filter(None, (listed.stdout + untracked.stdout).split("\0"))))
+            if (repo / rel).is_file() and not (repo / rel).is_symlink()
+        ]
     for parent in sorted({(into / rel).parent for rel in rels}):
         parent.mkdir(parents=True, exist_ok=True)
     def _copy_overlay(rel: str) -> None:
@@ -1373,9 +1428,10 @@ def _build_head_guard_cache_keys(
                 for rel, meta in entries:
                     if any(rel.startswith(pre) for pre in clean):
                         th.update(meta + b"\t" + rel.encode("utf-8", "surrogateescape") + b"\0")
+                ov_tok = _guard_overlay_token(name, argv, clean, overlay)
                 out[name] = hashlib.sha256(json.dumps(
                     {"schema": HEAD_CACHE_SCHEMA, "tier": "prefix-tree", "tree": th.hexdigest(),
-                     "overlay": overlay, "platform": plat, "name": name, "argv": argv},
+                     "overlay": ov_tok, "platform": plat, "name": name, "argv": argv},
                     sort_keys=True, separators=(",", ":"),
                 ).encode("utf-8")).hexdigest()
 
@@ -1394,6 +1450,7 @@ def _head_cache_context(
     guards: list[Guard],
     *,
     no_prism_cache: bool = False,
+    overlay_snapshot: tuple[str, list[str]] | None = None,
 ) -> dict | None:
     if no_prism_cache:
         return None
@@ -1412,7 +1469,7 @@ def _head_cache_context(
     head_tree = _prism_git(repo, "rev-parse", "--verify", f"{head_sha}^{{tree}}")
     if not head_tree:
         return None
-    ov = _overlay_digest(repo)
+    ov = overlay_snapshot[0] if overlay_snapshot is not None else _overlay_digest(repo)
     if not ov:
         return None
     plat = [platform.system(), platform.machine(), f"{sys.version_info[0]}.{sys.version_info[1]}"]
@@ -1548,21 +1605,46 @@ def _cache_put(key: str, doc: dict, sock_path: str | None, disk_dir: Path | None
                 pass
 
 
-def _overlay_digest(repo: Path) -> str:
-    """Digest of fast_gate_static_checks.py plus every uncommitted file lay_head_overlay() copies onto base."""
+def _self_script_digest() -> str:
+    """SHA-256 of fast_gate_static_checks.py itself (binds runner logic without unrelated overlay churn)."""
     h = hashlib.sha256()
     try:
         h.update(Path(__file__).read_bytes())
     except OSError:
         h.update(b"missing-self")
-    listed = subprocess.run(["git", "-C", str(repo), "diff", "-z", "--name-only", "--diff-filter=d", "HEAD", "--",
-                             *OVERLAY_ROOTS], capture_output=True, text=True)
-    deleted = subprocess.run(["git", "-C", str(repo), "diff", "-z", "--name-only", "--diff-filter=D", "HEAD", "--",
-                              *OVERLAY_ROOTS], capture_output=True, text=True)
-    untracked = subprocess.run(["git", "-C", str(repo), "ls-files", "-z", "-o", "--exclude-standard", "--",
-                                *OVERLAY_ROOTS], capture_output=True, text=True)
+    return h.hexdigest()
+
+
+def _overlay_snapshot(repo: Path) -> tuple[str, list[str]] | None:
+    """Digest of fast_gate_static_checks.py plus every uncommitted file lay_head_overlay() copies onto base,
+    and the sorted list of regular overlay files to copy. Runs the 3 git probes in parallel and returns None
+    on git errors or symlinks so callers fail closed."""
+    h = hashlib.sha256()
+    try:
+        h.update(Path(__file__).read_bytes())
+    except OSError:
+        h.update(b"missing-self")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as git_pool:
+        f_listed = git_pool.submit(
+            subprocess.run,
+            ["git", "-C", str(repo), "diff", "-z", "--name-only", "--diff-filter=d", "HEAD", "--", *OVERLAY_ROOTS],
+            capture_output=True, text=True,
+        )
+        f_deleted = git_pool.submit(
+            subprocess.run,
+            ["git", "-C", str(repo), "diff", "-z", "--name-only", "--diff-filter=D", "HEAD", "--", *OVERLAY_ROOTS],
+            capture_output=True, text=True,
+        )
+        f_untracked = git_pool.submit(
+            subprocess.run,
+            ["git", "-C", str(repo), "ls-files", "-z", "-o", "--exclude-standard", "--", *OVERLAY_ROOTS],
+            capture_output=True, text=True,
+        )
+        listed = f_listed.result()
+        deleted = f_deleted.result()
+        untracked = f_untracked.result()
     if listed.returncode != 0 or deleted.returncode != 0 or untracked.returncode != 0:
-        return ""
+        return None
     untracked_rels = [
         rel for rel in filter(None, untracked.stdout.split("\0"))
         if "__pycache__" not in rel.rstrip("/").split("/") and not rel.endswith((".pyc", ".pyo"))
@@ -1573,14 +1655,16 @@ def _overlay_digest(repo: Path) -> str:
     for rel in raw_rels:
         p = repo / rel
         if p.is_symlink():
-            return ""
+            return None
         if p.is_file():
             rels.append(rel)
+
     def _hash_rel(rel: str) -> str | None:
         try:
             return hashlib.sha256((repo / rel).read_bytes()).hexdigest()
         except OSError:
             return None
+
     if len(rels) >= 32:
         workers = min(8, os.cpu_count() or 4)
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
@@ -1589,14 +1673,26 @@ def _overlay_digest(repo: Path) -> str:
         digests = [_hash_rel(rel) for rel in rels]
     for rel, dig in zip(rels, digests):
         if dig is None:
-            return ""
+            return None
         h.update(rel.encode("utf-8") + b"\0" + dig.encode("ascii") + b"\n")
     for rel in del_rels:
         h.update(rel.encode("utf-8") + b"\0deleted\n")
-    return h.hexdigest()
+    return h.hexdigest(), rels
 
 
-def _base_cache_context(repo: Path, base_rev: str, *, no_prism_cache: bool = False) -> dict | None:
+def _overlay_digest(repo: Path) -> str:
+    """Digest of fast_gate_static_checks.py plus every uncommitted file lay_head_overlay() copies onto base."""
+    snap = _overlay_snapshot(repo)
+    return snap[0] if snap is not None else ""
+
+
+def _base_cache_context(
+    repo: Path,
+    base_rev: str,
+    *,
+    no_prism_cache: bool = False,
+    overlay_snapshot: tuple[str, list[str]] | None = None,
+) -> dict | None:
     if not _base_cache_enabled():
         return None
     sock_path = None if no_prism_cache else _resolve_prismd_socket()
@@ -1613,7 +1709,7 @@ def _base_cache_context(repo: Path, base_rev: str, *, no_prism_cache: bool = Fal
         ["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{base_sha}^1^{{commit}}"],
         capture_output=True,
     ).returncode == 0
-    ov = _overlay_digest(repo)
+    ov = overlay_snapshot[0] if overlay_snapshot is not None else _overlay_digest(repo)
     if not ov:
         return None
     plat = [platform.system(), platform.machine(), f"{sys.version_info[0]}.{sys.version_info[1]}"]
@@ -1637,11 +1733,54 @@ _TREE_KEY_EXCLUDED_GUARDS = frozenset({
     "Connection notices",
 })
 
+# Audited built-in guards whose scripts and inputs never read scripts/ci/ or tests/ (the ci-stable overlay roots).
+# Unrelated CI_INFRA_SHA bumps every few minutes therefore never invalidate their base or HEAD cache entries;
+# changes to fast_gate_static_checks.py itself still invalidate via _self_script_digest().
+# Unknown/custom guards stay fail-closed and bind the full overlay digest.
+_NON_OVERLAY_GUARDS = frozenset({
+    "Default cursor (no pointing hand in app UI)",
+    "Main-thread concurrency",
+    "String tables (21 languages)",
+    "Containers concentric with their buttons",
+    "Reduce Motion audit",
+    "Retry prompts",
+    "Layout grid",
+    "Instrument tokens",
+    "UI text says only what you can act on",
+    "No new SwiftUI (macOS UI is AppKit)",
+    "No new unbounded calls in acpmux",
+    "Main-thread concurrency (main-actor work)",
+    "XCStrings structure",
+    "Localization parity",
+    "Workspace Swift package groups",
+    "cmux-doctor ratchet (blocking rules)",
+})
 
-def _guard_cache_key(ctx: dict, name: str, argv: list[str]) -> str:
+
+def _guard_overlay_token(name: str, argv: list[str], prefixes: tuple[str, ...], overlay: str) -> str:
+    """Return _self_script_digest() for audited non-overlay guards so unrelated ci-stable overlay churn never
+    busts their cache; fail closed to the full overlay digest for every other guard."""
+    if name not in _NON_OVERLAY_GUARDS or not prefixes:
+        return overlay
+    for pre in prefixes:
+        if (
+            not pre
+            or pre == ADDED
+            or pre.startswith(("scripts/ci", "tests"))
+            or any(root.startswith(pre.rstrip("/") + "/") or pre.rstrip("/") == root for root in OVERLAY_ROOTS)
+        ):
+            return overlay
+    for tok in argv:
+        if "scripts/ci" in tok or "tests/" in tok:
+            return overlay
+    return _self_script_digest()
+
+
+def _guard_cache_key(ctx: dict, name: str, argv: list[str], prefixes: tuple[str, ...] = ()) -> str:
+    ov_tok = _guard_overlay_token(name, argv, prefixes, ctx["overlay"])
     return hashlib.sha256(json.dumps(
         {"schema": BASE_CACHE_SCHEMA, "kind": "guard", "base": ctx["base_sha"], "has_parent": ctx["has_parent"],
-         "overlay": ctx["overlay"], "platform": ctx["platform"], "name": name, "argv": argv},
+         "overlay": ov_tok, "platform": ctx["platform"], "name": name, "argv": argv},
         sort_keys=True, separators=(",", ":"),
     ).encode("utf-8")).hexdigest()
 
@@ -1700,9 +1839,10 @@ def _build_guard_tree_cache_keys(repo: Path, ctx: dict, guards: list[Guard]) -> 
         for rel, meta in entries:
             if any(rel.startswith(pre) for pre in clean):
                 th.update(meta + b"\t" + rel.encode("utf-8", "surrogateescape") + b"\0")
+        ov_tok = _guard_overlay_token(name, argv, clean, ctx["overlay"])
         out[name] = hashlib.sha256(json.dumps(
             {"schema": BASE_CACHE_SCHEMA, "kind": "guard-tree", "tree": th.hexdigest(),
-             "overlay": ctx["overlay"], "platform": ctx["platform"], "name": name, "argv": argv},
+             "overlay": ov_tok, "platform": ctx["platform"], "name": name, "argv": argv},
             sort_keys=True, separators=(",", ":"),
         ).encode("utf-8")).hexdigest()
     return out
@@ -1765,7 +1905,11 @@ def main(argv: list[str] | None = None) -> int:
     # step took 178 s, its slowest merge guard 57 s). A base result is read only for a guard
     # red on the merge, as before; one green on the merge is computed and dropped. Detector:
     # test_ci_fast_gate_static_checks.BaseBesideMerge
-    head_ctx = _head_cache_context(repo, args.head, guards, no_prism_cache=args.no_prism_cache)
+    overlay_snap = _overlay_snapshot(repo)
+    overlay_rels = overlay_snap[1] if overlay_snap is not None else None
+    head_ctx = _head_cache_context(
+        repo, args.head, guards, no_prism_cache=args.no_prism_cache, overlay_snapshot=overlay_snap,
+    )
     head_hits: dict[str, tuple[int, str, float]] = {}
     if head_ctx is not None:
         head_present = _prismd_ac_has(head_ctx["sock"], HEAD_CACHE_PRISM_SCOPE, list(head_ctx["keys"].values()))
@@ -1788,9 +1932,11 @@ def main(argv: list[str] | None = None) -> int:
         head_root = ""
         reds: list[str] = []
     else:
-        cache_ctx = _base_cache_context(repo, args.base, no_prism_cache=args.no_prism_cache)
+        cache_ctx = _base_cache_context(
+            repo, args.base, no_prism_cache=args.no_prism_cache, overlay_snapshot=overlay_snap,
+        )
         guard_keys = (
-            {name: _guard_cache_key(cache_ctx, name, cmd) for name, cmd, _ in guards}
+            {name: _guard_cache_key(cache_ctx, name, cmd, prefs) for name, cmd, prefs in guards}
             if cache_ctx is not None else {}
         )
         tree_guard_keys = (
@@ -1885,9 +2031,25 @@ def main(argv: list[str] | None = None) -> int:
                         missing_reds = [n for n in reds if n not in cached_base]
                         base_results = {n: cached_base[n] for n in reds if n in cached_base}
                         if missing_reds:
-                            export(repo, args.base, Path(tmp))
-                            cmd_by_name = {name: cmd for name, cmd, _ in guards}
-                            miss_futs = {n: pool.submit(run, cmd_by_name[n], Path(tmp)) for n in missing_reds}
+                            guard_by_name = {name: (cmd, prefs) for name, cmd, prefs in guards}
+                            miss_pathspecs: set[str] | None = set()
+                            for n in missing_reds:
+                                clean_p = _guard_tree_prefixes(n, guard_by_name[n][1])
+                                if clean_p is None:
+                                    miss_pathspecs = None
+                                    break
+                                for pre in clean_p:
+                                    miss_pathspecs.add(pre.rstrip("/") if pre.endswith("/") else (pre.rsplit("/", 1)[0] if "/" in pre else pre))
+                            if miss_pathspecs is not None:
+                                miss_pathspecs.update((*OVERLAY_ROOTS, "scripts"))
+                            _EXPORT_TLS.overlay_rels = overlay_rels
+                            _EXPORT_TLS.only_pathspecs = tuple(sorted(miss_pathspecs)) if miss_pathspecs is not None else None
+                            try:
+                                export(repo, args.base, Path(tmp))
+                            finally:
+                                _EXPORT_TLS.overlay_rels = None
+                                _EXPORT_TLS.only_pathspecs = None
+                            miss_futs = {n: pool.submit(run, guard_by_name[n][0], Path(tmp)) for n in missing_reds}
                             for n, fut in miss_futs.items():
                                 res = fut.result()
                                 base_results[n] = res
@@ -1905,10 +2067,12 @@ def main(argv: list[str] | None = None) -> int:
 
                         def _run_speculative_export() -> None:
                             _EXPORT_TLS.abort_event = abort_export
+                            _EXPORT_TLS.overlay_rels = overlay_rels
                             try:
                                 export(repo, args.base, Path(tmp))
                             finally:
                                 _EXPORT_TLS.abort_event = None
+                                _EXPORT_TLS.overlay_rels = None
 
                         exported = pool.submit(_run_speculative_export)
 

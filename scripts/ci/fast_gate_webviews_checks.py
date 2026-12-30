@@ -880,9 +880,8 @@ def sweep_dead_holders(prefix: str) -> int:
     return ci_scratch.sweep(prefix)
 
 
-def _seed_base_strings(repo: Path, base: str, base_webviews: Path) -> None:
-    """Reuse merge's generated/strings.json when neither gen-strings.mjs nor any *.xcstrings changed from BASE,
-    otherwise run generate_strings() in BASE_WEBVIEWS."""
+def _try_reuse_base_strings(repo: Path, base: str, base_webviews: Path) -> bool:
+    """Copy merge's generated/strings.json when neither gen-strings.mjs nor any *.xcstrings changed from BASE."""
     src = repo / "webviews" / "generated" / "strings.json"
     if src.is_file() and not src.is_symlink():
         try:
@@ -909,60 +908,213 @@ def _seed_base_strings(repo: Path, base: str, base_webviews: Path) -> None:
                 dst = base_webviews / "generated" / "strings.json"
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dst)
-                return
+                return True
         except (OSError, subprocess.SubprocessError):
             pass
+    return False
+
+
+def _seed_base_strings(repo: Path, base: str, base_webviews: Path) -> None:
+    """Reuse merge's generated/strings.json when neither gen-strings.mjs nor any *.xcstrings changed from BASE,
+    otherwise run generate_strings() in BASE_WEBVIEWS."""
+    if _try_reuse_base_strings(repo, base, base_webviews):
+        return
     generate_strings(base_webviews)
+
+
+def _parallel_rmtree(root: Path) -> None:
+    """Remove a worktree directory in parallel (2-level fan-out) to avoid single-threaded unlink stalls."""
+    if not root.exists():
+        return
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        shutil.rmtree(root, ignore_errors=True)
+        return
+    items: list[Path] = []
+    top_dirs: list[Path] = []
+    for entry in entries:
+        if entry.is_dir() and not entry.is_symlink():
+            try:
+                children = list(entry.iterdir())
+            except OSError:
+                children = []
+            if len(children) >= 4:
+                items.extend(children)
+                top_dirs.append(entry)
+            else:
+                items.append(entry)
+        else:
+            items.append(entry)
+
+    def _rm(p: Path) -> None:
+        if p.is_dir() and not p.is_symlink():
+            shutil.rmtree(p, ignore_errors=True)
+        else:
+            try:
+                p.unlink()
+            except OSError:
+                pass
+
+    if len(items) >= 8:
+        workers = min(8, os.cpu_count() or 4, len(items))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(_rm, items))
+    else:
+        for it in items:
+            _rm(it)
+    for d in top_dirs:
+        shutil.rmtree(d, ignore_errors=True)
+    shutil.rmtree(root, ignore_errors=True)
 
 
 class BaseTree:
     """A worktree of BASE, made on first use. Its webviews/node_modules is the merge's only when the two install
     the same thing (web_lint_prepush.shares_deps: package.json, bun.lock, file: dependencies); otherwise it installs
-    its own, so a pull request that bumps a dependency is never compared with a base checked on that bump."""
+    its own, so a pull request that bumps a dependency is never compared with a base checked on that bump.
+
+    When `set_sparse_webviews(True)` is set (pure webviews/ checks such as check:surface-bypass), checks out only
+    `webviews/` (~5.8x fewer files than the full 94k-file repo) and upgrades in-place via `ensure_full()` if a
+    non-pure check later needs files outside `webviews/`."""
 
     def __init__(self, repo: Path, base: str):
         self.repo, self.base, self.path = repo, base, None
+        self._sparse_webviews = False
+        self._is_sparse = False
+        self._strings_seeded = False
+        self._lock = threading.Lock()
 
-    def webviews(self) -> Path | None:
-        if self.path is None:
-            ci_scratch.sweep(HOLDER_PREFIX, self.repo)
-            holder = ci_scratch.make_holder(HOLDER_PREFIX, self.repo)
-            made = subprocess.run(
+    def set_sparse_webviews(self, enabled: bool) -> None:
+        with self._lock:
+            self._sparse_webviews = bool(enabled)
+
+    def _checkout_worktree(self, target: Path, sparse: bool) -> subprocess.CompletedProcess:
+        if not sparse:
+            return subprocess.run(
                 [
                     "git", "-C", str(self.repo),
                     "-c", "checkout.workers=0",
+                    "-c", "core.fsync=none",
                     "-c", "gc.auto=0",
                     "-c", "maintenance.auto=false",
                     "worktree", "add", "--quiet", "--detach",
-                    str(holder / "base"), self.base,
+                    str(target), self.base,
                 ],
                 capture_output=True,
                 text=True,
             )
-            if made.returncode != 0:
-                print(f"webviews checks: could not check out the base {self.base}: {made.stderr.strip()}", flush=True)
-                shutil.rmtree(holder, ignore_errors=True)
-                self.path = False
-                return None
-            modules = self.repo / "webviews" / "node_modules"
-            if modules.is_dir() and shares_deps(self.repo, self.base, "webviews"):
-                (holder / "base" / "webviews" / "node_modules").symlink_to(modules.resolve())
-            elif bun_install(holder / "base" / "webviews"):
-                print(f"webviews checks: bun install failed on the base {self.base}", flush=True)
-                subprocess.run(["git", "-C", str(self.repo), "worktree", "remove", "--force", str(holder / "base")],
-                               capture_output=True)
-                shutil.rmtree(holder, ignore_errors=True)
-                self.path = False
-                return None
-            _seed_base_strings(self.repo, self.base, holder / "base" / "webviews")
-            self.path = holder / "base"
-        return self.path / "webviews" if self.path else None
+        made = subprocess.run(
+            [
+                "git", "-C", str(self.repo),
+                "-c", "checkout.workers=0",
+                "-c", "core.fsync=none",
+                "-c", "gc.auto=0",
+                "-c", "maintenance.auto=false",
+                "worktree", "add", "--quiet", "--no-checkout", "--detach",
+                str(target), self.base,
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if made.returncode != 0:
+            return made
+        sp_init = subprocess.run(
+            ["git", "-C", str(target), "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+             "sparse-checkout", "init", "--cone"],
+            capture_output=True, text=True,
+        )
+        sp_set = (
+            subprocess.run(
+                ["git", "-C", str(target), "-c", "checkout.workers=0", "-c", "core.fsync=none",
+                 "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+                 "sparse-checkout", "set", "webviews"],
+                capture_output=True, text=True,
+            )
+            if sp_init.returncode == 0
+            else sp_init
+        )
+        co = subprocess.run(
+            ["git", "-C", str(target), "-c", "checkout.workers=0", "-c", "core.fsync=none",
+             "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+             "checkout", "--quiet", "HEAD"],
+            capture_output=True, text=True,
+        )
+        if sp_init.returncode == 0 and sp_set.returncode == 0 and co.returncode == 0:
+            self._is_sparse = True
+            return co
+        # Graceful fallback if sparse-checkout is unavailable or fails on this git version/repo.
+        self._is_sparse = False
+        return co
+
+    def ensure_full(self) -> Path | None:
+        with self._lock:
+            self._sparse_webviews = False
+            if self.path and self._is_sparse:
+                dis = subprocess.run(
+                    [
+                        "git", "-C", str(self.path),
+                        "-c", "checkout.workers=0",
+                        "-c", "core.fsync=none",
+                        "-c", "gc.auto=0",
+                        "-c", "maintenance.auto=false",
+                        "sparse-checkout", "disable",
+                    ],
+                    capture_output=True,
+                    text=True,
+                )
+                if dis.returncode != 0:
+                    print(f"webviews checks: could not widen sparse base {self.base}: {dis.stderr.strip()}", flush=True)
+                    return None
+                self._is_sparse = False
+                if not self._strings_seeded:
+                    _seed_base_strings(self.repo, self.base, self.path / "webviews")
+                    self._strings_seeded = True
+            return self.path / "webviews" if self.path else None
+
+    def webviews(self) -> Path | None:
+        with self._lock:
+            if self.path is None:
+                ci_scratch.sweep(HOLDER_PREFIX, self.repo)
+                holder = ci_scratch.make_holder(HOLDER_PREFIX, self.repo)
+                made = self._checkout_worktree(holder / "base", self._sparse_webviews)
+                if made.returncode != 0:
+                    print(f"webviews checks: could not check out the base {self.base}: {made.stderr.strip()}", flush=True)
+                    _parallel_rmtree(holder)
+                    subprocess.run(["git", "-C", str(self.repo), "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+                                    "worktree", "prune"], capture_output=True)
+                    self.path = False
+                    return None
+                modules = self.repo / "webviews" / "node_modules"
+                if modules.is_dir() and shares_deps(self.repo, self.base, "webviews"):
+                    (holder / "base" / "webviews" / "node_modules").symlink_to(modules.resolve())
+                elif bun_install(holder / "base" / "webviews"):
+                    print(f"webviews checks: bun install failed on the base {self.base}", flush=True)
+                    _parallel_rmtree(holder)
+                    subprocess.run(["git", "-C", str(self.repo), "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+                                    "worktree", "prune"], capture_output=True)
+                    self.path = False
+                    return None
+                if self._is_sparse:
+                    self._strings_seeded = _try_reuse_base_strings(self.repo, self.base, holder / "base" / "webviews")
+                else:
+                    _seed_base_strings(self.repo, self.base, holder / "base" / "webviews")
+                    self._strings_seeded = True
+                self.path = holder / "base"
+            return self.path / "webviews" if self.path else None
 
     def close(self) -> None:
-        if self.path:
-            subprocess.run(["git", "-C", str(self.repo), "worktree", "remove", "--force", str(self.path)],
-                           capture_output=True)
-            shutil.rmtree(self.path.parent, ignore_errors=True)
+        with self._lock:
+            if self.path:
+                holder = self.path.parent
+                self.path = None
+                self._is_sparse = False
+                self._strings_seeded = False
+                _parallel_rmtree(holder)
+                subprocess.run(
+                    ["git", "-C", str(self.repo), "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+                     "worktree", "prune"],
+                    capture_output=True,
+                )
 
 
 _PRISM_WEBVIEWS_AC_SCOPE = "ci-webviews"
@@ -1878,7 +2030,13 @@ def main(argv: list[str] | None = None) -> int:
         def _run_base_when_ready(check: str) -> tuple[int, str] | None:
             assert base_ready_future is not None
             base_wv = base_ready_future.result()
-            if base_wv is None or not _base_has_script(base_wv, check):
+            if base_wv is None:
+                return None
+            if check not in _PRISM_PURE_WEBVIEWS_CHECKS and base is not None and hasattr(base, "ensure_full"):
+                base_wv = base.ensure_full()
+                if base_wv is None:
+                    return None
+            if not _base_has_script(base_wv, check):
                 return None
             _SUBPROCESS_ENV_DROP.keys = (CHANGED_FILES_ENV,)
             try:
@@ -1902,6 +2060,8 @@ def main(argv: list[str] | None = None) -> int:
                     if _lookup_base_hit(check) is not None:
                         continue
                     if base_prep_pool is None:
+                        if check in _PRISM_PURE_WEBVIEWS_CHECKS and hasattr(base, "set_sparse_webviews"):
+                            base.set_sparse_webviews(True)
                         base_prep_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
                         base_ready_future = base_prep_pool.submit(_prepare_base_full_scan)
                     if base_pool is None:
@@ -1955,7 +2115,19 @@ def main(argv: list[str] | None = None) -> int:
         if base_ready_future is not None:
             base_webviews = base_ready_future.result()
         else:
-            base_webviews = base.webviews() if (base is not None and need_base_uncached) else None
+            if base is not None and need_base_uncached:
+                if all(c in _PRISM_PURE_WEBVIEWS_CHECKS for c in need_base_uncached) and hasattr(base, "set_sparse_webviews"):
+                    base.set_sparse_webviews(True)
+                base_webviews = base.webviews()
+            else:
+                base_webviews = None
+        if (
+            base_webviews is not None
+            and base is not None
+            and any(c not in _PRISM_PURE_WEBVIEWS_CHECKS for c in need_base_uncached)
+            and hasattr(base, "ensure_full")
+        ):
+            base_webviews = base.ensure_full()
         base_done: dict[str, tuple[int, str]] = {}
         if base_webviews is not None:
             remaining_base = [

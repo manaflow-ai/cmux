@@ -1235,17 +1235,88 @@ if [[ "$mode" == land-gates ]]; then
   # label, so pr-pipeline.yml's linux job, the only place next-checks-structure (land_gate) ran, never started, and 17
   # reds sat on feat-cmux-next until #75260. This runs the routed land_gate steps at every landing head instead.
   tip="$workspace"
+  lg_dir="$(mktemp -d)"
+  tree="$lg_dir/merge"
+  lg_ls_remote_pid=""
+  lg_ls_remote_remote=""
+  lg_fast_remove_tree() {
+    local target="$1"
+    if [[ -d "$target" ]]; then
+      if command -v python3 >/dev/null 2>&1; then
+        python3 -I - "$target" <<'PY' >/dev/null 2>&1 || rm -rf "$target" >/dev/null 2>&1 || true
+import concurrent.futures, os, shutil, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+def _rm(p: Path) -> None:
+    if p.is_dir() and not p.is_symlink():
+        shutil.rmtree(p, ignore_errors=True)
+    else:
+        try:
+            p.unlink()
+        except OSError:
+            pass
+if root.exists():
+    items = []
+    top_dirs = []
+    for entry in root.iterdir():
+        if entry.is_dir() and not entry.is_symlink():
+            try:
+                children = list(entry.iterdir())
+            except OSError:
+                children = []
+            if len(children) >= 4:
+                items.extend(children)
+                top_dirs.append(entry)
+            else:
+                items.append(entry)
+        else:
+            items.append(entry)
+    if len(items) >= 8:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4, len(items))) as pool:
+            list(pool.map(_rm, items))
+    else:
+        for it in items:
+            _rm(it)
+    for d in top_dirs:
+        shutil.rmtree(d, ignore_errors=True)
+    shutil.rmtree(root, ignore_errors=True)
+PY
+      else
+        rm -rf "$target" >/dev/null 2>&1 || true
+      fi
+    fi
+    git -C "$root" -c gc.auto=0 -c maintenance.auto=false worktree prune >/dev/null 2>&1 || true
+  }
+  lg_cleanup() {
+    if [[ -n "${lg_ls_remote_pid:-}" ]]; then
+      kill "$lg_ls_remote_pid" >/dev/null 2>&1 || true
+      wait "$lg_ls_remote_pid" >/dev/null 2>&1 || true
+      lg_ls_remote_pid=""
+    fi
+    lg_fast_remove_tree "$tree"
+    rm -rf "$lg_dir"
+  }
+  trap lg_cleanup EXIT
+  # Start the base-branch tip ls-remote in the background so its network RTT overlaps required_base.
+  lg_ls_remote_remote="$(git -C "$root" remote get-url origin 2>/dev/null || true)"
+  if [[ -z "$lg_ls_remote_remote" ]]; then
+    lg_ls_remote_remote="${CMUX_CI_STEP_GIT_BASE:-https://github.com}"
+    [[ "$lg_ls_remote_remote" == */cmux || "$lg_ls_remote_remote" == */cmux.git ]] || lg_ls_remote_remote="${lg_ls_remote_remote%/}/manaflow-ai/cmux.git"
+  fi
+  (
+    rc=0
+    git -C "$root" ls-remote "$lg_ls_remote_remote" "refs/heads/$requiredChecksBranch" > "$lg_dir/ls-remote.out" 2>"$lg_dir/ls-remote.err" || rc=$?
+    printf '%s
+' "$rc" > "$lg_dir/ls-remote.rc"
+  ) &
+  lg_ls_remote_pid=$!
   base="$(required_base "$workspace")" || exit 3
   echo "base: $base (merge base of $tip)"
   head="$(git -C "$root" rev-parse HEAD)"
-  lg_dir="$(mktemp -d)"
   git -C "$root" diff --no-renames --name-only "$base" HEAD > "$lg_dir/changed" || exit 3
   echo "changed files: $(wc -l < "$lg_dir/changed" | tr -d ' ')"
   # The merge the land makes: BASE's tip with HEAD merged in. Its step table routes (a head cut before a step was
   # added is still judged by it), and new_red_only.sh's HEAD^1 there is the base it compares with.
-  tree="$lg_dir/merge"
-  lg_cleanup() { git -C "$root" -c gc.auto=0 -c maintenance.auto=false worktree remove --force "$tree" >/dev/null 2>&1 || true; rm -rf "$lg_dir"; }
-  trap lg_cleanup EXIT
   # When the launcher provides ci-stable (RFD 0284), each fresh worktree lays its scripts and tests directly from
   # that checkout. Older launchers only overlaid scripts/ci on the initial checkout, so snapshot those files.
   stable_root="${CMUX_CI_STABLE_ROOT:-}"
@@ -1282,10 +1353,30 @@ if [[ "$mode" == land-gates ]]; then
         exit 3
       fi
     fi
-    git -C "$root" -c gc.auto=0 -c maintenance.auto=false worktree remove --force "$tree" >/dev/null 2>&1 || true
-    git -C "$root" -c checkout.workers=0 -c gc.auto=0 -c maintenance.auto=false worktree add --quiet --detach "$tree" "$1" || exit 3
-    git -C "$tree" -c checkout.workers=0 -c gc.auto=0 -c maintenance.auto=false -c user.name=cmux-ci -c user.email=cmux-ci@users.noreply.github.com merge --quiet --no-ff --no-edit "$head" ||
+    lg_fast_remove_tree "$tree"
+    # Fast in-memory 3-way merge via `git merge-tree --write-tree` (git >= 2.38): detects conflicts in ~10ms
+    # without checking out 94k files, and checks out the merged commit once instead of checkout(TIP) + merge(HEAD).
+    local mt_out="" mt_rc=0 merged_tree="" merge_commit=""
+    mt_out="$(git -C "$root" merge-tree --write-tree --no-messages "$1" "$head" 2>/dev/null)" || mt_rc=$?
+    if [[ "$mt_rc" -eq 1 ]]; then
       return 1
+    fi
+    merged_tree="$(printf '%s
+' "$mt_out" | head -n 1)"
+    if [[ "$mt_rc" -eq 0 && "$merged_tree" =~ ^[0-9a-f]{40}$ ]]; then
+      if git -C "$root" merge-base --is-ancestor "$head" "$1" 2>/dev/null; then
+        merge_commit="$1"
+      else
+        merge_commit="$(git -C "$root" -c gc.auto=0 -c maintenance.auto=false -c user.name=cmux-ci -c user.email=cmux-ci@users.noreply.github.com commit-tree "$merged_tree" -p "$1" -p "$head" -m "Merge $head into $1" 2>/dev/null || true)"
+      fi
+    fi
+    if [[ "$merge_commit" =~ ^[0-9a-f]{40}$ ]]; then
+      git -C "$root" -c checkout.workers=0 -c core.fsync=none -c gc.auto=0 -c maintenance.auto=false worktree add --quiet --detach "$tree" "$merge_commit" || exit 3
+    else
+      git -C "$root" -c checkout.workers=0 -c core.fsync=none -c gc.auto=0 -c maintenance.auto=false worktree add --quiet --detach "$tree" "$1" || exit 3
+      git -C "$tree" -c checkout.workers=0 -c core.fsync=none -c gc.auto=0 -c maintenance.auto=false -c user.name=cmux-ci -c user.email=cmux-ci@users.noreply.github.com merge --quiet --no-ff --no-edit "$head" ||
+        return 1
+    fi
     if [[ -n "$stable_root" ]]; then
       # Before the overlay replaces them: a changed tests/ or scripts/ci file ci-stable owns with other bytes (and no
       # staged copy of those bytes) would run as ci-stable's, never as the pull request's. Fail early, naming the step.
@@ -1337,7 +1428,20 @@ if [[ "$mode" == land-gates ]]; then
     # packfile taking 10-13 min on owned workers); advertise $tip via --negotiation-tip so only the
     # delta transfers, and use a progressive depth ladder (25 -> 200 -> 1000) on shallow checkouts.
     # A remote that does not answer is said, not read as an unmoved tip (cmux's origin-net.test.sh lints for it).
-    if ! refs="$(git -C "$root" ls-remote "$remote" "refs/heads/$requiredChecksBranch")"; then
+    local ls_rc=0
+    if [[ -n "${lg_ls_remote_pid:-}" && "$remote" == "${lg_ls_remote_remote:-}" ]]; then
+      wait "$lg_ls_remote_pid" >/dev/null 2>&1 || true
+      lg_ls_remote_pid=""
+      ls_rc="$(cat "$lg_dir/ls-remote.rc" 2>/dev/null || echo 1)"
+      refs="$(cat "$lg_dir/ls-remote.out" 2>/dev/null || true)"
+      if [[ "$ls_rc" -ne 0 && -s "$lg_dir/ls-remote.err" ]]; then
+        cat "$lg_dir/ls-remote.err" >&2
+      fi
+      rm -f "$lg_dir/ls-remote.out" "$lg_dir/ls-remote.err" "$lg_dir/ls-remote.rc"
+    else
+      refs="$(git -C "$root" ls-remote "$remote" "refs/heads/$requiredChecksBranch")" || ls_rc=$?
+    fi
+    if [[ "$ls_rc" -ne 0 ]]; then
       echo "land gates: the remote did not answer for $requiredChecksBranch; judged at the recorded base ${tip:0:12}" >&2
       return 0
     fi
