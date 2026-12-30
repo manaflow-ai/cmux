@@ -26,6 +26,13 @@ import Testing
         do { _ = try body(); return nil } catch let error as ControlError { return error.code } catch { return "other" }
     }
 
+    /// A probe's frame leaves the control snapshot fresh: a measurement's status polls build no topology.
+    @Test func noProbeMarksTheControlSnapshotStale() {
+        let methods = probes(Calls()).methods()
+        #expect(methods.map(\.name) == [PerfProbes.enableMethod] + PerfProbes.gatedMethods)
+        #expect(methods.allSatisfy { !$0.marksSnapshotStale })
+    }
+
     @Test func offByDefault() {
         let probes = probes(Calls())
         #expect(!probes.gate.isEnabled)
