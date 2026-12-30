@@ -119,6 +119,20 @@ class AreaTests(unittest.TestCase):
         result = RULES.classify("theme error", "")
         self.assertTrue(result.needs_triage or result.areas)
 
+    def test_area_words_match_their_full_forms(self):
+        # A stem such as `localiz` followed by `\b` matches no English word.
+        for title, area in (
+            ("Menu strings are not localized", "area: localization"),
+            ("Japanese translation is missing from the menu bar", "area: localization"),
+            ("Toolbar buttons are skipped by accessibility tools", "area: accessibility"),
+            ("The auto-update keeps failing", "area: updates"),
+            ("The notarization step rejects the app", "area: updates"),
+            ("New tabs ignore the working directory", "area: workspaces"),
+            ("The terminal rendering is garbled", "area: terminal"),
+        ):
+            with self.subTest(title=title):
+                self.assertIn(area, RULES.classify(title, "").areas)
+
 
 def form_body(answer: str, *, before: str = "Something is wrong.") -> str:
     """An issue body the way GitHub renders the bug form."""
