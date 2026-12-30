@@ -221,6 +221,7 @@ import { PlanBuildRows } from "./planBuild/planBuildRows";
 import { OfferChildren } from "./offer/offerChildren";
 import { resolveOfferStart, type OfferPicks } from "./offer/offerChoice";
 import { errorMessage, startCancelled, knownRefusalText, switchFailedText } from "./transportErrors";
+import { onStartDeadline, startDeadlineMs, trustAnswerable } from "./peerStartDeadline";
 import { failedSendText, heldSendNotice, retryHelps, sendCause, sendRetriesItself } from "./sendFailure";
 import {
   isLostConnection,
@@ -16502,7 +16503,7 @@ export class AcpmuxDirectClient {
                 if (this.closed || generation !== this.selectionGeneration) return cancel();
                 if (settled || running) return;
                 running = true;
-                void this.startSession(
+                const request = this.startSession(
                   harness,
                   cwd,
                   peer,
@@ -16512,11 +16513,30 @@ export class AcpmuxDirectClient {
                   () => finish(undefined, startCancelled()),
                   false,
                   cloudRegistryId,
-                ).then(
+                );
+                // A machine that never answers ends the start too (peerStartDeadline.ts). The fence
+                // drops whatever it says later: a chat it then starts is discarded (`newSession`).
+                onStartDeadline(request, startDeadlineMs(peer, Boolean(cloudRegistryId)), () => {
+                  if (settled) return;
+                  this.cancelTrustRefusals();
+                  finish(
+                    undefined,
+                    Object.assign(new Error(translate("error.timedOut")), {
+                      code: "native.timed_out",
+                      origin: "native",
+                    }),
+                  );
+                });
+                void request.then(
                   (id) => finish(id),
                   (error: unknown) => {
                     running = false;
-                    if (!isTrustRefusal(error)) finish(undefined, error);
+                    // Stay pending only for a question an answer can settle. A start on another
+                    // machine with no folder can be asked about a folder made for that one request:
+                    // its refusal is the answer, shown beside the unchanged field, never a wait.
+                    if (isTrustRefusal(error) && trustAnswerable(peer, cwd, trustRefusal(error)?.cwd)) return;
+                    if (isTrustRefusal(error)) this.cancelTrustRefusals();
+                    finish(undefined, error);
                   },
                 );
               };

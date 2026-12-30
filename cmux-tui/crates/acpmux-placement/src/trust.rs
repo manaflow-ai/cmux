@@ -381,8 +381,13 @@ fn get_at(paths: &Paths, cwd: &str, home: Option<&Path>) -> Result<Value, Failur
     let agent_home = paths.agent_home.as_deref().is_some_and(|root| made_by_cmux(root, &cwd));
     // A folder acpmux made for a proven peer's chat with no folder (the host's agent-home).
     // On a Cloud machine a paired device's is `~/chats/device-<32 hex>`, which only acpmux names.
+    // So is `~/chats/session-<32 hex>`, the folder of a peer's chat that names neither a folder
+    // nor itself. Before, that one was no folder of acpmux's: the start it was made for was
+    // refused as unknown (`trust.pending`), and each retry made another folder to ask about, so
+    // no answer could ever let the chat start.
     let device_chat = Path::new(&cwd).file_name().and_then(|n| n.to_str()).is_some_and(|name| {
-        crate::device_chat::is_device_chat_name(name)
+        (crate::device_chat::is_device_chat_name(name)
+            || crate::device_chat::is_session_chat_name(name))
             && home.is_some_and(|home| made_by_cmux(&home.join("chats"), &cwd))
     });
     let scratch =
@@ -676,8 +681,7 @@ mod scope_tests {
     /// folder. A name a caller could give, and the same name without acpmux's marker, still ask.
     #[test]
     fn a_peers_unnamed_chat_folder_is_acpmuxs_own() {
-        // The name `server/remote_guard/start_folders.rs` `peer_scratch` gives such a folder.
-        let session_chat_name = || format!("session-{}", uuid::Uuid::now_v7().simple());
+        use crate::device_chat::session_chat_name;
         let (root, paths) = scratch("session-chat");
         let home = root.join("home");
         for (name, level) in [

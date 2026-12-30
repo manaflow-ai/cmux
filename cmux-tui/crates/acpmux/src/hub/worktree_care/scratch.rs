@@ -101,7 +101,9 @@ pub(crate) fn revive_peer_scratch(cwd: &Path) -> std::io::Result<bool> {
     revive_peer_scratch_in(cwd, &std::env::temp_dir(), unsafe { libc::geteuid() })
 }
 
-pub(crate) use acpmux_placement::device_chat::{device_chat_name, is_device_chat_name};
+pub(crate) use acpmux_placement::device_chat::{
+    device_chat_name, is_device_chat_name, session_chat_name,
+};
 
 /// Makes the missing device chat folder `cwd` (`<home>/chats/device-<32 hex>`) again, empty, by
 /// the rules of `revive_peer_scratch_in`: `Ok(true)` when it made it, `Ok(false)` when `cwd` is
