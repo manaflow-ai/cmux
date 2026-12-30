@@ -15,6 +15,7 @@
 //! channel so the socket stays single-writer; `pending_bytes` approximates
 //! the server-directed backpressure the JS relay read from `ws.bufferedAmount`.
 
+use crate::perf_util::LockExt as _;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -466,7 +467,11 @@ pub async fn stay_online(
         }
         let ceiling = 500_u64.saturating_mul(1_u64 << attempt.min(10)).min(30_000);
         attempt = attempt.saturating_add(1);
-        let delay = (ceiling as f64 * jitter()).round().max(0.0) as u64;
+        let delay = crate::actions::f64_trunc_clamped_u64(
+            (ceiling as f64 * jitter()).round(),
+            0,
+            ceiling.saturating_mul(2),
+        );
         if !wait_for_reconnect(&cancellation, Duration::from_millis(delay)).await {
             return Ok(());
         }
@@ -650,7 +655,7 @@ async fn relay_session(
                         frame
                     }
                 };
-                let snapshot = auth.lock().expect("auth lock").clone();
+                let snapshot = auth.lock_or_recover().clone();
                 let context =
                     make_context(&out, &pending, &snapshot, &transport, &connection_token);
                 tokio::select! {
@@ -783,7 +788,7 @@ async fn relay_session(
                     break Err(error);
                 }
                 if is_critical {
-                    critical_burst += 1;
+                    critical_burst = critical_burst.saturating_add(1);
                 } else {
                     critical_burst = 0;
                 }
@@ -958,7 +963,7 @@ async fn relay_session(
                                 local_trust.as_str().to_owned()
                             };
                             let local_observe = effective_trust == Trust::Observe.as_str();
-                            let mut snapshot = auth.lock().expect("auth lock");
+                            let mut snapshot = auth.lock_or_recover();
                             snapshot.trust = effective_trust;
                             snapshot.roots = local_roots.clone();
                             snapshot.owner = config.owner_user_id.clone();
@@ -1022,7 +1027,7 @@ async fn relay_session(
                         if !state.managed {
                             save(config, config_path);
                         }
-                        auth.lock().expect("auth lock").trust = ack.as_str().to_owned();
+                        auth.lock_or_recover().trust = ack.as_str().to_owned();
                         workspace.set_local_observe(ack == Trust::Observe);
                         println!("Trust level set to {ack}.");
                     }
@@ -1032,7 +1037,7 @@ async fn relay_session(
                         if negotiated_version < EXEC_PROTOCOL_VERSION || state.managed {
                             continue;
                         }
-                        let snapshot = auth.lock().expect("auth lock").clone();
+                        let snapshot = auth.lock_or_recover().clone();
                         let action = ActionContext {
                             trust: snapshot.trust,
                             local_roots: snapshot.roots,
@@ -1141,7 +1146,7 @@ async fn relay_session(
                                 // Close must always release its attachment, even when the
                                 // bounded work queue is saturated. The manager close path is
                                 // synchronous and short, so this cannot create an unbounded wait.
-                                let snapshot = auth_direct.lock().expect("auth lock").clone();
+                                let snapshot = auth_direct.lock_or_recover().clone();
                                 let context = make_context(
                                     &out_tx,
                                     &pending,
@@ -1215,7 +1220,7 @@ async fn relay_session(
                     }
                     ServerFrame::Workspace { frame } => {
                         if negotiated_version >= crate::workspace::WORKSPACE_FRAME_VERSION as u64 {
-                            let snapshot = auth.lock().expect("auth lock").clone();
+                            let snapshot = auth.lock_or_recover().clone();
                             workspace.set_local_observe(snapshot.trust == "observe");
                             workspace.handle_frame(frame);
                         }

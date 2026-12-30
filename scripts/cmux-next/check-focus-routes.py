@@ -73,15 +73,30 @@ def direct_calls(rel: str, text: str) -> list[tuple[int, str]]:
     """Each line of REL with a direct focus call that carries no `focus-route:` reason."""
     swift = rel.endswith(".swift")
     if swift:
-        call, skip, strings, triggers = SWIFT_CALL, SWIFT_SKIP, SWIFT_STRING, _SWIFT_TRIGGERS
-    else:
-        call, skip, strings, triggers = WEB_CALL, WEB_SKIP, WEB_STRING, _WEB_TRIGGERS
+        if "FirstResponder" not in text and "makeKey" not in text and "activate" not in text:
+            return []
+        call, skip, strings = SWIFT_CALL, SWIFT_SKIP, SWIFT_STRING
+        lines = text.split("\n")
+        out = []
+        for index, line in enumerate(lines):
+            if "FirstResponder" not in line and "makeKey" not in line and "activate" not in line:
+                continue
+            code = strings.sub('""', line) if '"' in line else line
+            if not call.search(code) or skip.search(line):
+                continue
+            if MARKER.search(line) or (index > 0 and MARKER.search(lines[index - 1])):
+                continue
+            out.append((index + 1, line.strip()))
+        return out
+    if "focus" not in text and "Focus" not in text and "blur" not in text:
+        return []
+    call, skip, strings = WEB_CALL, WEB_SKIP, WEB_STRING
     lines = text.split("\n")
     out = []
     for index, line in enumerate(lines):
-        if not any(word in line for word in triggers):
+        if "focus" not in line and "Focus" not in line and "blur" not in line:
             continue
-        code = strings.sub('""', line)
+        code = strings.sub('""', line) if ('"' in line or "'" in line or "`" in line) else line
         if not call.search(code) or skip.search(line):
             continue
         if MARKER.search(line) or (index > 0 and MARKER.search(lines[index - 1])):
@@ -151,14 +166,18 @@ def scan(root: str) -> dict[str, list[tuple[int, str]]]:
                 for _, dpath, dprefix in subdirs:
                     stack.append((dpath, dprefix))
     workers = min(os.cpu_count() or 1, 16)
-    if (len(items) >= 128 and workers >= 2 and sys.platform.startswith("linux")
+    if (len(items) >= 128 and workers >= 2 and sys.platform != "win32"
             and threading.active_count() == 1
             and getattr(sys.modules.get(__name__), "_scan_focus_chunk", None) is _scan_focus_chunk):
         import multiprocessing
-        from concurrent.futures import ProcessPoolExecutor
-        chunks = [items[i:i + 64] for i in range(0, len(items), 64)]
-        with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
-            rows = [row for group in pool.map(_scan_focus_chunk, chunks) for row in group]
+        chunk_size = max(64, (len(items) + workers * 4 - 1) // (workers * 4))
+        chunks = [items[i:i + chunk_size] for i in range(0, len(items), chunk_size)]
+        try:
+            ctx = multiprocessing.get_context("fork")
+            with ctx.Pool(processes=workers) as pool:
+                rows = [row for group in pool.map(_scan_focus_chunk, chunks) for row in group]
+        except (OSError, ValueError):
+            rows = _scan_focus_chunk(items)
     else:
         rows = _scan_focus_chunk(items)
     return dict(rows)

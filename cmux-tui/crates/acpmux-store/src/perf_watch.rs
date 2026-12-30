@@ -40,8 +40,8 @@ impl LogPass {
     #[inline]
     pub fn line(pass: &mut Option<Self>, len: usize) {
         if let Some(pass) = pass {
-            pass.records += 1;
-            pass.bytes += len as u64;
+            pass.records = pass.records.saturating_add(1);
+            pass.bytes = pass.bytes.saturating_add(u64::try_from(len).unwrap_or(u64::MAX));
         }
     }
 }

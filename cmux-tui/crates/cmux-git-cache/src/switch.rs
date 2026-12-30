@@ -80,7 +80,8 @@ pub fn off_upstream(authorization: &[u8]) -> Option<String> {
     if !inner.contains(':') {
         return None;
     }
-    let mut out = String::with_capacity(6 + inner.len().div_ceil(3) * 4);
+    let mut out =
+        String::with_capacity(6usize.saturating_add(inner.len().div_ceil(3).saturating_mul(4)));
     out.push_str("Basic ");
     b64.encode_string(inner.as_bytes(), &mut out);
     Some(out)

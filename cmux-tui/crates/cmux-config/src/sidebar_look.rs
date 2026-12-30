@@ -22,7 +22,7 @@ use crate::domains::Domains;
 use crate::jsonc;
 use crate::keypath::{dotted, key_path};
 use crate::schema::{Schema, accepts};
-use crate::value::{value_at, with_value};
+use crate::value::{set_value_in_place, value_at};
 
 /// The setting that picks the look.
 pub const SETTING_KEY: &str = "sidebar.look";
@@ -144,13 +144,13 @@ impl SidebarLook {
 
     /// `root` with every value of the look whose key `root` leaves unset.
     pub fn filling(&self, root: &Value) -> Value {
-        self.values.iter().fold(root.clone(), |root, (path, value)| {
-            if value_at(&root, path).is_some() {
-                root
-            } else {
-                with_value(&root, value.clone(), path)
+        let mut out = root.clone();
+        for (path, value) in &self.values {
+            if value_at(&out, path).is_none() {
+                set_value_in_place(&mut out, value.clone(), path);
             }
-        })
+        }
+        out
     }
 }
 

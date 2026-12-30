@@ -5,7 +5,7 @@
 
 use std::ffi::CString;
 use std::fs;
-use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
+use std::os::fd::{AsFd as _, AsRawFd as _, BorrowedFd, FromRawFd as _, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -134,7 +134,7 @@ fn name(name: &str) -> Result<CString, i32> {
 
 fn split(path: &str) -> (&str, &str) {
     path.rfind('/').map_or(("", path), |cut| {
-        (path.get(..cut).unwrap_or_default(), path.get(cut + 1..).unwrap_or_default())
+        (path.get(..cut).unwrap_or_default(), path.get(cut.saturating_add(1)..).unwrap_or_default())
     })
 }
 
@@ -148,11 +148,26 @@ fn proc_path(fd: &OwnedFd) -> Result<PathBuf, i32> {
 #[cfg(not(target_os = "linux"))]
 fn proc_path(fd: &OwnedFd) -> Result<PathBuf, i32> {
     use std::os::unix::ffi::OsStrExt as _;
-    let mut buffer = vec![0u8; libc::PATH_MAX as usize + 1];
+    let mut buffer = vec![0u8; (libc::PATH_MAX as usize).saturating_add(1)];
     // SAFETY: an open descriptor and a buffer of at least PATH_MAX bytes, as F_GETPATH needs.
     check(unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETPATH, buffer.as_mut_ptr()) })?;
     let end = buffer.iter().position(|&byte| byte == 0).unwrap_or(buffer.len());
     Ok(PathBuf::from(std::ffi::OsStr::from_bytes(buffer.get(..end).unwrap_or_default())))
+}
+
+enum DirFd<'a> {
+    Root(BorrowedFd<'a>),
+    Owned(OwnedFd),
+}
+
+impl std::os::fd::AsRawFd for DirFd<'_> {
+    #[inline]
+    fn as_raw_fd(&self) -> libc::c_int {
+        match self {
+            Self::Root(fd) => fd.as_raw_fd(),
+            Self::Owned(fd) => fd.as_raw_fd(),
+        }
+    }
 }
 
 /// The upper folder.
@@ -189,10 +204,8 @@ impl Upper {
         &self.path
     }
 
-    /// The folder at relative `dir` (empty for the upper folder itself), never through a link.
-    pub fn dir(&self, dir: &str) -> Result<OwnedFd, i32> {
-        let mut at =
-            self.root.try_clone().map_err(|error| error.raw_os_error().unwrap_or(libc::EIO))?;
+    fn dir_ref(&self, dir: &str) -> Result<DirFd<'_>, i32> {
+        let mut at = DirFd::Root(self.root.as_fd());
         for part in dir.split('/').filter(|part| !part.is_empty()) {
             let part = name(part)?;
             // SAFETY: `at` is an open descriptor and `part` a valid C string; checked below.
@@ -207,18 +220,28 @@ impl Upper {
                 return Err(errno());
             }
             // SAFETY: `fd` was just opened and is owned by nothing else.
-            at = unsafe { OwnedFd::from_raw_fd(fd) };
+            at = DirFd::Owned(unsafe { OwnedFd::from_raw_fd(fd) });
         }
         Ok(at)
     }
 
-    /// The folder holding `path`, and `path`'s last name.
-    fn parent(&self, path: &str) -> Result<(OwnedFd, CString), i32> {
+    /// The folder at relative `dir` (empty for the upper folder itself), never through a link.
+    pub fn dir(&self, dir: &str) -> Result<OwnedFd, i32> {
+        match self.dir_ref(dir)? {
+            DirFd::Owned(fd) => Ok(fd),
+            DirFd::Root(_) => {
+                self.root.try_clone().map_err(|error| error.raw_os_error().unwrap_or(libc::EIO))
+            }
+        }
+    }
+
+    /// The folder holding `path`, and `path`'s last name (borrowing `self.root` without `dup`).
+    fn parent(&self, path: &str) -> Result<(DirFd<'_>, CString), i32> {
         let (dir, last) = split(path);
         if last.is_empty() {
             return Err(libc::EINVAL);
         }
-        Ok((self.dir(dir)?, name(last)?))
+        Ok((self.dir_ref(dir)?, name(last)?))
     }
 
     /// `lstat` of `path` (empty for the upper folder itself).
@@ -309,7 +332,7 @@ impl Upper {
     pub fn rename(&self, from: &str, to: &str, flags: u32) -> Result<(), i32> {
         let (from_dir, from_name) = self.parent(from)?;
         let (to_dir, to_name) = self.parent(to)?;
-        rename_at(&from_dir, &from_name, &to_dir, &to_name, flags)
+        rename_at(from_dir.as_raw_fd(), &from_name, to_dir.as_raw_fd(), &to_name, flags)
     }
 
     /// Moves a file from outside the upper folder (the scratch folder, same disk) to `to`.
@@ -325,7 +348,7 @@ impl Upper {
 
     pub fn readlink(&self, path: &str) -> Result<Vec<u8>, i32> {
         let (dir, last) = self.parent(path)?;
-        let mut buffer = vec![0u8; libc::PATH_MAX as usize + 1];
+        let mut buffer = vec![0u8; (libc::PATH_MAX as usize).saturating_add(1)];
         // SAFETY: valid descriptor and C string; the buffer is as long as the length passed.
         let read = unsafe {
             libc::readlinkat(
@@ -431,7 +454,7 @@ impl Upper {
     /// it (a file this daemon neither owns nor may override the owner of).
     fn open_at(
         &self,
-        dir: &OwnedFd,
+        dir: &(impl std::os::fd::AsRawFd + ?Sized),
         name: &CString,
         flags: i32,
         mode: u32,
@@ -566,9 +589,9 @@ unsafe fn read_entry(stream: *mut libc::DIR) -> *mut libc::dirent {
 /// `renameat2` wrapper, so `libc::renameat2` left the musl builds with an undefined symbol).
 #[cfg(target_os = "linux")]
 fn rename_at(
-    from_dir: &OwnedFd,
+    from_dir: libc::c_int,
     from_name: &CString,
-    to_dir: &OwnedFd,
+    to_dir: libc::c_int,
     to_name: &CString,
     flags: u32,
 ) -> Result<(), i32> {
@@ -576,9 +599,9 @@ fn rename_at(
     let done = unsafe {
         libc::syscall(
             libc::SYS_renameat2,
-            from_dir.as_raw_fd(),
+            from_dir,
             from_name.as_ptr(),
-            to_dir.as_raw_fd(),
+            to_dir,
             to_name.as_ptr(),
             flags,
         )
@@ -590,9 +613,9 @@ fn rename_at(
 /// `renameatx_np` on macOS, with Linux's flags turned into its own (`RENAME_EXCL`, `RENAME_SWAP`).
 #[cfg(not(target_os = "linux"))]
 fn rename_at(
-    from_dir: &OwnedFd,
+    from_dir: libc::c_int,
     from_name: &CString,
-    to_dir: &OwnedFd,
+    to_dir: libc::c_int,
     to_name: &CString,
     flags: u32,
 ) -> Result<(), i32> {
@@ -608,13 +631,7 @@ fn rename_at(
     }
     // SAFETY: valid descriptors and C strings.
     check(unsafe {
-        libc::renameatx_np(
-            from_dir.as_raw_fd(),
-            from_name.as_ptr(),
-            to_dir.as_raw_fd(),
-            to_name.as_ptr(),
-            own,
-        )
+        libc::renameatx_np(from_dir, from_name.as_ptr(), to_dir, to_name.as_ptr(), own)
     })
     .map(drop)
 }

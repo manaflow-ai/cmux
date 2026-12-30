@@ -85,3 +85,30 @@ pub(super) fn has_persistent_keep(dir: &Path) -> bool {
         }
     })
 }
+
+pub struct ServeGuard {
+    dir: PathBuf,
+    serving: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<PathBuf, usize>>>,
+}
+
+impl ServeGuard {
+    pub(crate) fn new(
+        dir: PathBuf,
+        serving: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<PathBuf, usize>>>,
+    ) -> Self {
+        Self { dir, serving }
+    }
+}
+
+impl Drop for ServeGuard {
+    fn drop(&mut self) {
+        let mut map = self.serving.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(count) = map.get_mut(&self.dir) {
+            if *count <= 1 {
+                map.remove(&self.dir);
+            } else {
+                *count = count.saturating_sub(1);
+            }
+        }
+    }
+}

@@ -26,7 +26,12 @@ impl ConversationStore {
         let needed = pieces.iter().fold(0_u64, |sum, (_, _, bytes)| sum.saturating_add(*bytes));
         self.warn_storage_budget(needed)?;
         let id = self.open_upload(client, actor, conversation, record, pieces, None)?;
-        let needs = self.attachments.uploads[&id].pieces.iter().map(|piece| piece.piece).collect();
+        let needs = self
+            .attachments
+            .uploads
+            .get(&id)
+            .map(|upload| upload.pieces.iter().map(|piece| piece.piece).collect())
+            .unwrap_or_default();
         Ok(BeginReply { upload: Some(id), needs, stored: None })
     }
 

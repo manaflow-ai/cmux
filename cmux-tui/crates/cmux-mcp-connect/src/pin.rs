@@ -64,16 +64,17 @@ impl Sha256Buf {
         }
         if let Some(slot) = self.buf.get_mut(self.len) {
             *slot = b;
-            self.len += 1;
+            self.len = self.len.saturating_add(1);
         }
     }
 
     #[inline]
     fn push_bytes(&mut self, bytes: &[u8]) {
         if bytes.len() <= self.buf.len().saturating_sub(self.len) {
-            if let Some(dst) = self.buf.get_mut(self.len..self.len + bytes.len()) {
+            let end = self.len.saturating_add(bytes.len());
+            if let Some(dst) = self.buf.get_mut(self.len..end) {
                 dst.copy_from_slice(bytes);
-                self.len += bytes.len();
+                self.len = end;
             }
             return;
         }
@@ -112,14 +113,15 @@ impl Write for Sha256Buf {
 fn write_json_str(s: &str, out: &mut Sha256Buf) {
     let bytes = s.as_bytes();
     if bytes.iter().all(|&b| b >= 0x20 && b != b'"' && b != b'\\') {
-        let total = bytes.len() + 2;
+        let total = bytes.len().saturating_add(2);
+        let end = out.len.saturating_add(total);
         if total <= out.buf.len().saturating_sub(out.len)
-            && let Some([first, mid @ .., last]) = out.buf.get_mut(out.len..out.len + total)
+            && let Some([first, mid @ .., last]) = out.buf.get_mut(out.len..end)
         {
             *first = b'"';
             mid.copy_from_slice(bytes);
             *last = b'"';
-            out.len += total;
+            out.len = end;
             return;
         }
         out.push_byte(b'"');

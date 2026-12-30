@@ -229,7 +229,7 @@ impl Part {
     /// A [`RESTATED`] part: the file's stat now, then `bytes` of it as it is now.
     #[must_use]
     pub fn restated(stat: Restat, bytes: &[u8]) -> Self {
-        let mut out = Vec::with_capacity(RESTAT_LEN + bytes.len());
+        let mut out = Vec::with_capacity(RESTAT_LEN.saturating_add(bytes.len()));
         out.extend_from_slice(&stat.encode());
         out.extend_from_slice(bytes);
         Self { status: RESTATED, bytes: out }
@@ -263,45 +263,144 @@ pub fn write_packed_answer(out: &mut impl Write, ask: u32, parts: &[Part]) -> io
     write_answer_as(out, ask, parts, true)
 }
 
+const ZSTD_POOL_CAP: usize = 8;
+const SMALL_PART_COALESCE: usize = 16 * 1024;
+
+static COMPRESSOR_POOL: std::sync::Mutex<Vec<(i32, zstd::bulk::Compressor<'static>)>> =
+    std::sync::Mutex::new(Vec::new());
+static DECOMPRESSOR_POOL: std::sync::Mutex<Vec<zstd::bulk::Decompressor<'static>>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn take_compressor(level: i32) -> io::Result<zstd::bulk::Compressor<'static>> {
+    if let Ok(mut pool) = COMPRESSOR_POOL.lock()
+        && let Some(pos) = pool.iter().position(|(lvl, _)| *lvl == level)
+    {
+        return Ok(pool.swap_remove(pos).1);
+    }
+    zstd::bulk::Compressor::new(level)
+}
+
+fn return_compressor(level: i32, comp: zstd::bulk::Compressor<'static>) {
+    if let Ok(mut pool) = COMPRESSOR_POOL.lock()
+        && pool.len() < ZSTD_POOL_CAP
+    {
+        pool.push((level, comp));
+    }
+}
+
+fn take_decompressor() -> io::Result<zstd::bulk::Decompressor<'static>> {
+    if let Ok(mut pool) = DECOMPRESSOR_POOL.lock()
+        && let Some(decomp) = pool.pop()
+    {
+        return Ok(decomp);
+    }
+    zstd::bulk::Decompressor::new()
+}
+
+fn return_decompressor(decomp: zstd::bulk::Decompressor<'static>) {
+    if let Ok(mut pool) = DECOMPRESSOR_POOL.lock()
+        && pool.len() < ZSTD_POOL_CAP
+    {
+        pool.push(decomp);
+    }
+}
+
 fn write_answer_as(out: &mut impl Write, ask: u32, parts: &[Part], packed: bool) -> io::Result<()> {
     let count = u32::try_from(parts.len()).map_err(io::Error::other)?;
-    let mut head = Vec::with_capacity(8);
-    head.extend_from_slice(&ask.to_le_bytes());
-    head.extend_from_slice(&count.to_le_bytes());
-    out.write_all(&head)?;
+    let ask_le = ask.to_le_bytes();
+    let count_le = count.to_le_bytes();
+    let head = [
+        ask_le[0],
+        ask_le[1],
+        ask_le[2],
+        ask_le[3],
+        count_le[0],
+        count_le[1],
+        count_le[2],
+        count_le[3],
+    ];
+    let level = if packed { crate::tune::zstd_level() } else { 0 };
+    let mut comp = if packed
+        && level != 0
+        && parts.iter().any(|p| p.status == OK && p.bytes.len() >= ZSTD_MIN)
+    {
+        take_compressor(level).ok()
+    } else {
+        None
+    };
+    let mut coalesced = Vec::new();
+    coalesced.extend_from_slice(&head);
     for part in parts {
-        let zstd = if packed { pack(part) } else { None };
+        let zstd = match comp.as_mut() {
+            Some(c) if part.status == OK && part.bytes.len() >= ZSTD_MIN => {
+                c.compress(&part.bytes).ok().filter(|frame| frame.len() < part.bytes.len())
+            }
+            _ => None,
+        };
         let (status, bytes) = match &zstd {
             Some(frame) => (OK_ZSTD, frame.as_slice()),
             None => (part.status, part.bytes.as_slice()),
         };
         let len = u32::try_from(bytes.len()).map_err(io::Error::other)?;
-        out.write_all(&[status])?;
-        out.write_all(&len.to_le_bytes())?;
-        out.write_all(bytes)?;
+        let len_le = len.to_le_bytes();
+        let hdr = [status, len_le[0], len_le[1], len_le[2], len_le[3]];
+        if bytes.len() <= SMALL_PART_COALESCE {
+            coalesced.extend_from_slice(&hdr);
+            coalesced.extend_from_slice(bytes);
+            if coalesced.len() >= 64 * 1024 {
+                out.write_all(&coalesced)?;
+                coalesced.clear();
+            }
+        } else {
+            if !coalesced.is_empty() {
+                out.write_all(&coalesced)?;
+                coalesced.clear();
+            }
+            out.write_all(&hdr)?;
+            out.write_all(bytes)?;
+        }
+    }
+    if !coalesced.is_empty() {
+        out.write_all(&coalesced)?;
+    }
+    if let Some(c) = comp {
+        return_compressor(level, c);
     }
     Ok(())
 }
 
-/// `part`'s bytes as one zstd frame, when it is a file's bytes and the frame is smaller.
-fn pack(part: &Part) -> Option<Vec<u8>> {
-    let level = crate::tune::zstd_level();
-    if part.status != OK || part.bytes.len() < ZSTD_MIN || level == 0 {
-        return None;
-    }
-    let frame = zstd::bulk::compress(&part.bytes, level).ok()?;
-    (frame.len() < part.bytes.len()).then_some(frame)
-}
-
 /// The bytes of zstd frame `frame`, refused past `limit` (a small frame must not inflate to
 /// gigabytes).
-fn unpack(frame: &[u8], limit: u64) -> io::Result<Vec<u8>> {
+fn unpack(
+    frame: &[u8],
+    limit: u64,
+    decomp: &mut Option<zstd::bulk::Decompressor<'static>>,
+) -> io::Result<Vec<u8>> {
+    // Fast path: zstd::bulk frames carry their exact uncompressed content size in the header.
+    let content_size = zstd::zstd_safe::get_frame_content_size(frame);
+    if let Ok(Some(exact)) = content_size {
+        if exact > limit {
+            return Err(bad("a packed part is too large"));
+        }
+        // Avoid preallocating an untrusted header size on an extreme-ratio/truncated frame.
+        let safe_prealloc = frame.len().saturating_mul(64).max(64 * 1024);
+        if let Ok(cap) = usize::try_from(exact)
+            && cap <= safe_prealloc
+        {
+            if decomp.is_none() {
+                *decomp = take_decompressor().ok();
+            }
+            if let Some(d) = decomp.as_mut() {
+                return d.decompress(frame, cap).map_err(|_| bad("a packed part is not zstd"));
+            }
+        }
+    }
     let mut bytes = Vec::new();
     zstd::stream::read::Decoder::new(frame)?
         .take(limit.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|_| bad("a packed part is not zstd"))?;
-    if bytes.len() as u64 > limit {
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limit {
         return Err(bad("a packed part is too large"));
     }
     Ok(bytes)
@@ -324,27 +423,46 @@ pub fn read_answer(input: &mut impl Read) -> io::Result<Option<(u32, Vec<Part>)>
     let mut total = 0u64;
     let mut unpacked = 0u64;
     let mut parts = Vec::with_capacity(count as usize);
+    let mut decomp: Option<zstd::bulk::Decompressor<'static>> = None;
+    let mut hdr = [0u8; 5];
     for _ in 0..count {
-        let mut status = [0u8; 1];
-        input.read_exact(&mut status)?;
-        let len = u32_of(input)?;
-        total += u64::from(len);
+        input.read_exact(&mut hdr)?;
+        let status = hdr[0];
+        let len = u32::from_le_bytes([hdr[1], hdr[2], hdr[3], hdr[4]]);
+        total = total.saturating_add(u64::from(len));
         if total > MAX_ANSWER {
+            if let Some(d) = decomp {
+                return_decompressor(d);
+            }
             return Err(bad("an answer is too large"));
         }
         let mut bytes = vec![0u8; len as usize];
         input.read_exact(&mut bytes)?;
-        let part = if status[0] == OK_ZSTD {
-            let limit = u64::from(MAX_READ).min(MAX_ANSWER - unpacked);
-            Part::ok(unpack(&bytes, limit)?)
+        let part = if status == OK_ZSTD {
+            let limit = u64::from(MAX_READ).min(MAX_ANSWER.saturating_sub(unpacked));
+            match unpack(&bytes, limit, &mut decomp) {
+                Ok(raw) => Part::ok(raw),
+                Err(err) => {
+                    if let Some(d) = decomp {
+                        return_decompressor(d);
+                    }
+                    return Err(err);
+                }
+            }
         } else {
-            Part { status: status[0], bytes }
+            Part { status, bytes }
         };
-        unpacked += part.bytes.len() as u64;
+        unpacked = unpacked.saturating_add(u64::try_from(part.bytes.len()).unwrap_or(u64::MAX));
         if unpacked > MAX_ANSWER {
+            if let Some(d) = decomp {
+                return_decompressor(d);
+            }
             return Err(bad("an answer is too large"));
         }
         parts.push(part);
+    }
+    if let Some(d) = decomp {
+        return_decompressor(d);
     }
     Ok(Some((ask, parts)))
 }

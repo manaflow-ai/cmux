@@ -5,6 +5,7 @@
 // inline Pause or Resume. Automatic cleanup (retention.ts) adds a quiet "Deletes in N days" to the status line
 // and the one-time notice inline under its row (Keep or Dismiss; no banner, no modal). Plain Up/Down select,
 // Return connects (not a classic machine); chords are ignored.
+import { isPageHidden } from "../../ui/visibleInterval";
 import { memo, useCallback, type KeyboardEvent } from "react";
 import { useDeadlineNow } from "../../ui/pageClock";
 import type { Strings } from "../shared/i18n";
@@ -36,7 +37,9 @@ export function deleteText(date: DeleteDate, t: (key: string) => string): string
   return format(t(L.deletesInDays), { count: date.days });
 }
 
-const revealOnSelect = (node: HTMLDivElement | null) => node?.scrollIntoView({ block: "nearest" });
+const revealOnSelect = (node: HTMLDivElement | null) => {
+  if (node && !isPageHidden(node.ownerDocument)) node.scrollIntoView({ block: "nearest" });
+};
 
 export interface MachineListProps {
   rows: MachineRow[];

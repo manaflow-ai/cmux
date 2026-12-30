@@ -453,7 +453,7 @@ fn patch_body(
     for ((name, value), hash) in fields.iter().zip(hashes) {
         match last.names.binary_search_by(|have| (**have).cmp(name)) {
             Ok(at) => {
-                kept += 1;
+                kept = kept.saturating_add(1);
                 if last.hashes.get(at) != Some(hash) {
                     set.push((name, value));
                 }

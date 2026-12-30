@@ -1,4 +1,4 @@
-import AppKit
+package import AppKit
 import CmuxNextDesignTokens
 
 /// What every native tooltip draws on its glass (``TooltipMetrics``): the text, regular 12 pt in the
@@ -7,7 +7,7 @@ import CmuxNextDesignTokens
 /// centred on the line and ending at the inline padding. ``TooltipPanel`` (a view's themed tooltip) and ``WebPopupHost`` (a
 /// page's tooltip shown past its window's edge) both draw it, so the two never differ.
 @MainActor
-final class TooltipContentView: NSView {
+package final class TooltipContentView: NSView {
     private struct ColorKey: Equatable {
         let r: CGFloat
         let g: CGFloat
@@ -54,7 +54,7 @@ final class TooltipContentView: NSView {
     var paintApplyCount = 0
     var layoutApplyCount = 0
 
-    override init(frame frameRect: NSRect) {
+    package override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         text.isSelectable = false
         text.drawsBackground = false
@@ -68,19 +68,19 @@ final class TooltipContentView: NSView {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") } // crash-allow: never decoded from a nib
+    package required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") } // crash-allow: never decoded from a nib
 
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    package override var isFlipped: Bool { true }
+    package override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     /// The person's Interface Size.
-    static var scale: CGFloat { Typography.userScale }
+    package static var scale: CGFloat { Typography.userScale }
 
     /// The tooltip's font: regular, the detail step of the type scale.
     static var font: NSFont { Typography.system(.default, size: TooltipMetrics.fontSize * scale, weight: .regular) }
 
     /// Shows `value`'s first line and, when it is not empty, `shortcut`'s keys on a keycap.
-    func set(text value: String, shortcut: String?) {
+    package func set(text value: String, shortcut: String?) {
         let font = Self.font
         let line = Self.firstLine(value)
         let keys = shortcut?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -108,7 +108,7 @@ final class TooltipContentView: NSView {
     }
 
     /// Colors the text (`ink`) and the shortcut's keys (`hint`).
-    func paint(ink: NSColor, hint: NSColor) {
+    package func paint(ink: NSColor, hint: NSColor) {
         let key = PaintKey(ink: ColorKey(ink), hint: ColorKey(hint), keycapID: keycap.map(ObjectIdentifier.init))
         guard appliedPaintKey != key else { return }
         appliedPaintKey = key
@@ -131,7 +131,7 @@ final class TooltipContentView: NSView {
 
     /// The surface's size for the current text: as narrow as its one line, at most `maxWidth` wide (David Beyer,
     /// 2026-11-20: tooltips "look strangely wide"); past it the text ends in an ellipsis.
-    func fittingSurfaceSize(maxWidth: CGFloat = TooltipMetrics.maxWidth * TooltipContentView.scale) -> NSSize {
+    package func fittingSurfaceSize(maxWidth: CGFloat = TooltipMetrics.maxWidth * TooltipContentView.scale) -> NSSize {
         let scale = Self.scale
         let padBlock = TooltipMetrics.paddingBlock * scale
         let padInline = TooltipMetrics.paddingInline * scale
@@ -146,7 +146,7 @@ final class TooltipContentView: NSView {
         return NSSize(width: ceil(padInline + glyphs + trailing), height: ceil(line + padBlock * 2))
     }
 
-    override func layout() {
+    package override func layout() {
         super.layout()
         let scale = Self.scale
         let layoutKey = LayoutKey(

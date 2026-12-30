@@ -517,6 +517,26 @@ class QuotaTests(unittest.TestCase):
         finally:
             pr_status.upsert = saved
 
+    def test_http_api_and_graphql_reuse_keep_alive_pool_by_default(self):
+        from unittest import mock  # noqa: PLC0415
+
+        seen = []
+
+        class _FakePool:
+            def request(self, req, timeout, *, follow_redirects=False, raise_errors=False):
+                seen.append((req.get_method(), req.full_url, follow_redirects, raise_errors))
+                if req.full_url.endswith("/graphql"):
+                    return 200, b'{"data":{"rateLimit":{"used":1}}}', {}
+                return 200, b'{"ok":true}', {}
+
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "tok", "GITHUB_API_URL": "https://api.github.com"}), \
+             mock.patch.object(pr_status, "_http_pool", return_value=_FakePool()):
+            self.assertEqual(pr_status.http_api("GET", "/repos/o/r/issues/1/comments"), {"ok": True})
+            self.assertEqual(pr_status.graphql("query{rateLimit{used}}", {}), {"rateLimit": {"used": 1}})
+        self.assertEqual(len(seen), 2)
+        self.assertTrue(seen[0][1].endswith("/repos/o/r/issues/1/comments"))
+        self.assertTrue(seen[1][1].endswith("/graphql"))
+
 
 if __name__ == "__main__":
     unittest.main()
