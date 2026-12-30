@@ -72,7 +72,10 @@ public nonisolated final class OndineMermaidRenderer: HomeDiagramRendering, Send
 
     /// - Parameter script: the Ondine script (`ondine.min.js`, which sets `globalThis.ondine`).
     public init(script: URL, readData: (@Sendable (URL) -> Data?)? = nil) {
-        self.init(script: script, maxRenders: 256, maxImages: 64, readData: readData)
+        self.script = script
+        self.maxRenders = 256
+        self.maxImages = 64
+        self.readData = readData ?? { try? Data(blockingContentsOf: $0) }
     }
 
     init(script: URL, maxRenders: Int, maxImages: Int, readData: (@Sendable (URL) -> Data?)? = nil) {
