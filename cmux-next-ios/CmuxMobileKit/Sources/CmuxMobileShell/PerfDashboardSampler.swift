@@ -306,7 +306,7 @@ final class PerfDashboardCore: Sendable {
         var inFlight = 0
         var failures = 0
         var retryAfter: UInt64 = 0
-        /// Set on the queue by `shutdown()`: no sample is made and no post starts after it.
+        /// Set by `shutdown()` before it returns: no sample is made and no post starts after it.
         var stopped = false
     }
 
@@ -364,9 +364,14 @@ final class PerfDashboardCore: Sendable {
     /// post). URLSession has raised "Task created in a session that has been invalidated" for that;
     /// on the iOS 27.2 simulator it does not (the task just fails, 2026-12-06), so this is a guard,
     /// not the fix of a crash that was reproduced.
+    ///
+    /// `stopped` is set here, before this returns, not later on the queue: a `sample()` that runs
+    /// after the call (a tick the timer had handed over, or one on another thread) starts no post.
+    /// When it was set on the queue, a sample that ran between the call and that block posted once
+    /// more whenever the last post's answer had already come back.
     func shutdown() {
+        state.withLock { $0.stopped = true }
         queue.async { [self] in
-            state.withLock { $0.stopped = true }
             session.invalidateAndCancel()
         }
     }
