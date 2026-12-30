@@ -146,7 +146,9 @@ impl Default for ReconnectPolicy {
     fn default() -> Self {
         Self {
             initial_delay: Duration::from_millis(150),
-            maximum_delay: Duration::from_secs(5),
+            // 2 s, not 5: a link back after a 150 s drop took 6.2 s against the 5 s target (the remote-ssh-reconnect probe), the
+            // last redial of the backoff having waited out its whole 5 s cap before the network was back.
+            maximum_delay: Duration::from_secs(2),
             attempt_timeout: Duration::from_secs(15),
             full_jitter: true,
             // A probe every 2 s answered within 4 s: a link that goes silent
