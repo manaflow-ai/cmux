@@ -189,7 +189,7 @@ fn load_for_cwd_rejects_symlinked_cmux_dir_or_setup_file() {
 
 #[test]
 fn parses_this_repository_setup_manifest() {
-    let repo_root = PathBuf::from(crate::manifest_dir()).join("../../..");
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let hint = load_for_cwd(&repo_root).expect("manaflow-ai/cmux .cmux/setup.json should parse");
     assert_eq!(hint.prefer, Some(PlacementPreference::Devbox));
     assert!(hint.local_git_fetch_restricted);
