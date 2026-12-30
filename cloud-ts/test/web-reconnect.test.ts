@@ -45,6 +45,9 @@ function page(cache = new Map<string, string>()) {
       if (m?.op !== "prompt") throw new Error("no send");
       return m.submissionId;
     },
+    closing() {
+      Object.assign(line, { readyState: WebSocket.CLOSING });
+    },
     close() {
       const retired = line;
       retired.onclose!(new CloseEvent("close"));
@@ -367,4 +370,53 @@ test("an empty queue alone does not remove an accepted prompt", () => {
   p.snapshot([record(1, { t: "user", text: "continue", id: "a", submissionId: p.sentId() }),
     record(2, { t: "queue", items: [] }), record(3, { t: "turn_end", stop: "end_turn" })]);
   expect(p.view()).toMatchObject({ busy: true, items: [{ id: "a" }] });
+});
+
+for (const [before, after] of [[true, false], [true, true], [false, true]] as const) {
+  test(`an offline send uses server rows until the replacement snapshot (receipts ${before} -> ${after})`, () => {
+    const p = page();
+    const snapshot = (supported: boolean) => p.receive({
+      op: "snapshot", threadId: thread.id, thread, events: [], ...(supported ? { promptReceipts: true } : {}),
+    });
+    snapshot(before);
+    const { redial } = p.close();
+    p.store.prompt(thread.id, "offline");
+    expect(p.wire.filter((m) => m.op === "prompt")).toHaveLength(0);
+    expect(p.view().items).toHaveLength(0);
+    redial();
+    p.store.prompt(thread.id, "before snapshot");
+    expect(p.view().items).toHaveLength(0);
+    snapshot(after);
+    const prompts = () => p.wire.filter((m) => m.op === "prompt");
+    expect(prompts()).toEqual(["offline", "before snapshot"].map((text) => ({ op: "prompt", threadId: thread.id, text })));
+    p.event(record(1, { t: "user", id: "a", text: "offline" }));
+    p.event(record(2, { t: "turn_end", id: "a", stop: "end_turn" }));
+    p.event(record(3, { t: "user", id: "b", text: "before snapshot" }));
+    p.event(record(4, { t: "turn_end", id: "b", stop: "end_turn" }));
+    expect(p.view()).toMatchObject({ busy: false, items: [{ id: "a" }, { id: "b" }] });
+    p.store.prompt(thread.id, "follow");
+    expect(!!p.sentId()).toBe(after);
+    p.event(record(5, { t: "user", id: "c", text: "follow", submissionId: p.sentId() }));
+    p.event(record(6, { t: "turn_end", id: "c", stop: "end_turn" }));
+    expect(p.view()).toMatchObject({ busy: false, items: [{ id: "a" }, { id: "b" }, { id: "c" }] });
+    p.reconnect();
+    expect(prompts()).toHaveLength(3);
+  });
+}
+
+test("a closing socket cannot lend its capability to a queued send or forget a prior attempt", () => {
+  const p = page();
+  p.snapshot([]);
+  p.store.prompt(thread.id, "attempted");
+  const first = p.sentId();
+  expect(first).toBeTruthy();
+  p.closing();
+  p.store.prompt(thread.id, "queued");
+  p.reconnect();
+  p.receive({ op: "snapshot", threadId: thread.id, thread, events: [] });
+  expect(p.wire.filter((m) => m.op === "prompt")).toEqual([
+    { op: "prompt", threadId: thread.id, text: "attempted", submissionId: first },
+    { op: "prompt", threadId: thread.id, text: "queued" },
+  ]);
+  expect(p.view().items).toMatchObject([{ text: "attempted", pending: true, unconfirmed: true }]);
 });
