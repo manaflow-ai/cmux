@@ -27,6 +27,8 @@ const CHUNK_BYTES = 512 * 1024;
 const LEGACY_FRAME_SAFE_BYTES = 24 * 1024 * 1024;
 export const UPLOAD_TIMED_OUT = "The upload timed out: the app did not answer.";
 const NOOP = () => {};
+const SWALLOW = () => undefined;
+const ONCE_EVENT: AddEventListenerOptions = { once: true };
 const NEVER_CANCELLED: UploadCancelled = () => false;
 const EMPTY_OBJECT: Record<string, unknown> = {};
 
@@ -52,7 +54,7 @@ export function callWithin(call: Call, ms: number | null = null, signal?: AbortS
         stop();
         reject(CANCELLED);
       };
-      signal?.addEventListener("abort", abort, { once: true });
+      signal?.addEventListener("abort", abort, ONCE_EVENT);
       if (signal?.aborted) {
         abort();
         return;
@@ -100,7 +102,7 @@ export function callWithin(call: Call, ms: number | null = null, signal?: AbortS
             // An upload the host started after the page gave up on it: the host drops its stage.
             const token = (value as { token?: unknown } | null)?.token;
             if (late && method === "chat.upload.begin" && typeof token === "string")
-              void call("chat.upload.cancel", { token }).catch(() => undefined);
+              void call("chat.upload.cancel", { token }).catch(SWALLOW);
             resolve(value);
           },
           (error: unknown) => {
@@ -243,7 +245,7 @@ export async function uploadToMachine(
           if (end < file.size) {
             const nextEnd = Math.min(file.size, end + chunkSize);
             nextEncoded = encodeSlice(end, nextEnd);
-            void nextEncoded.catch(() => undefined);
+            void nextEncoded.catch(SWALLOW);
           }
           const answer = object(await step("chat.upload.chunk", { token, offset, data }));
           if (answer.offset !== end) throw new Error(translate("upload.notCompleted"));
@@ -251,7 +253,7 @@ export async function uploadToMachine(
           progress?.(index, end / file.size);
         }
       } finally {
-        void nextEncoded?.catch(() => undefined);
+        void nextEncoded?.catch(SWALLOW);
       }
       if (cancelled(index)) throw CANCELLED;
       const [path, extra] = uploadedPaths(await finishCall("chat.upload.finish", { token }));
@@ -260,7 +262,7 @@ export async function uploadToMachine(
       paths[index] = path;
     } catch (error) {
       // Keep cancellation owned until the host has stopped reading and removed its stage.
-      await call("chat.upload.cancel", { token }).catch(() => undefined);
+      await call("chat.upload.cancel", { token }).catch(SWALLOW);
       if (error === CANCELLED) {
         paths[index] = "";
         continue;
@@ -291,10 +293,12 @@ async function legacyUpload(
     );
     const sent = uploadedPaths(await call("chat.upload", { files: payload }));
     if (sent.length !== sending.length) return undefined;
-    const paths = files.map(() => "");
-    sending.forEach(({ index }, at) => {
+    const paths: string[] = [];
+    for (let i = 0; i < files.length; i += 1) paths.push("");
+    for (let at = 0; at < sending.length; at += 1) {
+      const { index } = sending[at]!;
       if (!cancelled(index)) paths[index] = sent[at]!;
-    });
+    }
     return { paths };
   } catch (error) {
     if (notTaken(error)) return undefined;

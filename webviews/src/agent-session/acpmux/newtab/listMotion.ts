@@ -30,6 +30,9 @@ function seconds(value: string): number {
 }
 
 const ZERO_SHIFT = { x: 0, y: 0 } as const;
+const EMPTY_KEYS: readonly string[] = [];
+const MOTION_TOKEN_NAMES = ["--agent-motion-move", "--agent-ease-out"] as const;
+const REST_KEYFRAME: Keyframe = { transform: "none" };
 
 /// The translation a running slide draws `element` at now.
 function drawnShift(element: HTMLElement): { readonly x: number; readonly y: number } {
@@ -40,22 +43,30 @@ function drawnShift(element: HTMLElement): { readonly x: number; readonly y: num
 }
 
 /// Where each row's box is laid out, relative to `root`: drawn places less their running slides.
-function cancelRunning(running: { current: Animation[] }): void {
+function cancelRunning(running: { current: Animation[] | null }): void {
   // Clear the live set before cancelling: oncancel removes its own animation,
   // and mutating the array while iterating would skip every other animation.
   const animations = running.current;
-  running.current = [];
-  for (const animation of animations) animation.cancel();
+  if (!animations || animations.length === 0) return;
+  running.current = null;
+  for (let i = 0; i < animations.length; i += 1) animations[i]!.cancel();
 }
 
-function trackAnimation(running: { current: Animation[] }, animation: Animation): void {
+function trackAnimation(running: { current: Animation[] | null }, animation: Animation): void {
   const remove = () => {
-    const index = running.current.indexOf(animation);
-    if (index >= 0) running.current.splice(index, 1);
+    const list = running.current;
+    if (!list) return;
+    const index = list.indexOf(animation);
+    if (index >= 0) list.splice(index, 1);
   };
   animation.onfinish = remove;
   animation.oncancel = remove;
-  running.current.push(animation);
+  let list = running.current;
+  if (!list) {
+    list = [];
+    running.current = list;
+  }
+  list.push(animation);
 }
 
 /// More than one row arrives or more than one leaves.
@@ -99,10 +110,10 @@ function measure(
 /// was "slow and wack"; new-tab-live-resize): a change landing before the size settles takes its
 /// places at once, like a hidden page's.
 export function useListMotion(list: RefObject<HTMLElement | null>, rows: string, keys: readonly string[]): void {
-  const places = useRef<Places>(new Map());
-  const running = useRef<Animation[]>([]);
+  const places = useRef<Places | null>(null);
+  const running = useRef<Animation[] | null>(null);
   const shown = useRef<string>("");
-  const shownKeys = useRef<readonly string[]>([]);
+  const shownKeys = useRef<readonly string[]>(EMPTY_KEYS);
   const keysRef = useRef(keys);
   useLayoutEffect(() => {
     keysRef.current = keys;
@@ -221,9 +232,9 @@ export function useListMotion(list: RefObject<HTMLElement | null>, rows: string,
     const elements = root ? root.querySelectorAll<HTMLElement>(`:scope > ${rows}`) : null;
     if (!root || !elements || elements.length !== currentKeys.length) {
       cancelRunning(running);
-      places.current = new Map();
+      places.current = null;
       shown.current = "";
-      shownKeys.current = [];
+      shownKeys.current = EMPTY_KEYS;
       return;
     }
     // A hidden page (an earlier New Tab page parked behind a newer one, Leo 2026-10-19; a tab in
@@ -264,7 +275,7 @@ export function useListMotion(list: RefObject<HTMLElement | null>, rows: string,
     let moveRaw = "";
     let easingRaw = "";
     if (!reduced) {
-      [moveRaw, easingRaw] = motionTokens(root, ["--agent-motion-move", "--agent-ease-out"], root.ownerDocument);
+      [moveRaw, easingRaw] = motionTokens(root, MOTION_TOKEN_NAMES, root.ownerDocument);
       if (
         !moveRaw &&
         !easingRaw &&
@@ -283,6 +294,7 @@ export function useListMotion(list: RefObject<HTMLElement | null>, rows: string,
     const motionOff = root.ownerDocument.documentElement.dataset.agentMotion === "off";
     if (motionOff) return;
     // Writes.
+    if (!before || move <= 0) return;
     for (let index = 0; index < elements.length; index += 1) {
       const element = elements[index]!;
       const key = currentKeys[index]!;
@@ -293,10 +305,10 @@ export function useListMotion(list: RefObject<HTMLElement | null>, rows: string,
       const shift = drawn?.get(key) ?? ZERO_SHIFT;
       const x = was.x + shift.x - is.x;
       const y = was.y + shift.y - is.y;
-      if (move > 0 && (Math.abs(x) > 0.5 || Math.abs(y) > 0.5)) {
+      if (Math.abs(x) > 0.5 || Math.abs(y) > 0.5) {
         trackAnimation(
           running,
-          element.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: "none" }], {
+          element.animate([{ transform: `translate(${x}px, ${y}px)` }, REST_KEYFRAME], {
             duration: move,
             easing,
           }),

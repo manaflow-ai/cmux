@@ -32,6 +32,7 @@ const CLOSED = 3;
 
 /// Host codes after which the connection is gone; others refuse one frame only.
 const FATAL = new Set(["transport.closed", "transport.stale_connection"]);
+const SWALLOW = () => undefined;
 
 /// How long `transport.open` may go unanswered. A host that never replies otherwise leaves the pane
 /// connecting for good, with no error and no retry; past it the socket fails as a refused open does
@@ -93,8 +94,11 @@ export function receiveTransportEvent(event: TransportEvent): void {
 }
 
 function recoverClosedQuestionKeyRefusal(event: TransportEvent): void {
+  const frames = event.frames;
+  if (!frames || frames.length === 0) return;
   const requests = new Map<string, { request: QuestionKeyRequest; announcedAt: number }>();
-  for (const [index, raw] of (event.frames ?? []).entries()) {
+  for (let index = 0; index < frames.length; index += 1) {
+    const raw = frames[index]!;
     let message: Record<string, unknown>;
     try {
       message = JSON.parse(raw) as Record<string, unknown>;
@@ -205,7 +209,7 @@ export class BridgeSocket {
         if (this.readyState === CLOSED) {
           // The early socket's kept pushes have no reader.
           this.early?.takeInbox();
-          void this.post("transport.close", { connection }).catch(() => undefined);
+          void this.post("transport.close", { connection }).catch(SWALLOW);
           return;
         }
         this.connection = connection;
@@ -242,23 +246,27 @@ export class BridgeSocket {
     if (this.readyState === CLOSED) return;
     const connection = this.connection;
     this.finish({ code: 1000, reason: "", wasClean: true });
-    if (connection !== undefined) void this.post("transport.close", { connection }).catch(() => undefined);
+    if (connection !== undefined) void this.post("transport.close", { connection }).catch(SWALLOW);
   }
 
   /// A host push for this connection. Once its frames ran, the page acks the push's `seq`: the host
   /// sends the next push only after the ack (or its deadline), so a slow page makes the host hold and
   /// merge frames instead of queueing pushes, and while a key is pending the next push is small.
   receive(event: TransportEvent): void {
-    for (const data of event.frames ?? []) {
-      if (this.readyState !== OPEN) return;
-      if (this.early) {
-        this.early.incoming(data);
-        if (this.early.done) this.early = undefined;
-      } else this.onmessage?.({ data });
+    const frames = event.frames;
+    if (frames) {
+      for (let i = 0; i < frames.length; i += 1) {
+        if (this.readyState !== OPEN) return;
+        const data = frames[i]!;
+        if (this.early) {
+          this.early.incoming(data);
+          if (this.early.done) this.early = undefined;
+        } else this.onmessage?.({ data });
+      }
     }
     if (typeof event.seq === "number" && !event.closed && this.connection !== undefined && this.readyState === OPEN) {
       const ack = { connection: this.connection, seq: event.seq, inputPending: inputPending(), queued: 0 };
-      void this.post("transport.ack", ack).catch(() => undefined);
+      void this.post("transport.ack", ack).catch(SWALLOW);
     }
     if (event.closed) {
       this.closeError = event.closed.error;

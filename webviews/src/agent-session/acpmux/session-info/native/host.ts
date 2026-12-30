@@ -6,6 +6,8 @@ import { loadNativeSessionInfo } from "./nativeSessionInfoLoader";
 
 let drawn = false;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+const SWALLOW = () => undefined;
 let actions: NativeInfoActions | undefined;
 /// The panel's own actions (its width, a fold, Esc), which no row names.
 let own: ((id: string) => boolean) | undefined;
@@ -17,8 +19,22 @@ export function setNativeSessionInfoHost(on: unknown): void {
   drawn = next;
   // The panel's code is out of the page's first script (LazyNativeSessionInfo.tsx): fetch it now, before
   // the render that draws it.
-  if (next) void loadNativeSessionInfo().catch(() => undefined);
-  for (const listener of listeners) listener();
+  if (next) void loadNativeSessionInfo().catch(SWALLOW);
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = Array.from(listeners);
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
 }
 
 export function nativeSessionInfoDrawn(): boolean {
@@ -27,8 +43,9 @@ export function nativeSessionInfoDrawn(): boolean {
 
 function subscribeNativeSessionInfoHost(listener: () => void) {
   listeners.add(listener);
+  listenersSnapshot = null;
   return () => {
-    listeners.delete(listener);
+    if (listeners.delete(listener)) listenersSnapshot = null;
   };
 }
 

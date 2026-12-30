@@ -21,6 +21,7 @@ type CallNative = <T>(method: string, params?: Record<string, unknown>) => Promi
 const EMPTY_NEEDS_YOU_ITEMS: NeedsYouItem[] = [];
 const EMPTY_ASKS: NonNullable<AcpmuxSnapshot["asks"]> = [];
 const EMPTY_THERE: { turnId?: string; ask?: string } = {};
+const SWALLOW = () => undefined;
 
 /// What an answer sends: a held pair's Resume, a question's choice in its harness's shape, or a
 /// permission's option. Every answer goes through the page's own `chat.permission` action, the
@@ -123,12 +124,12 @@ export function useNeedsYou({
     if (place !== "right") params.where = place;
     if (there.turnId) params.turnId = there.turnId;
     if (there.ask) params.ask = there.ask;
-    return callNative<{ asked?: boolean } | undefined>("chat.asks.open", params).catch(() => undefined);
+    return callNative<{ asked?: boolean } | undefined>("chat.asks.open", params).catch(SWALLOW);
   };
   const goTo = (item: NeedsYouItem) => {
     // A tab an agent marked: the app shows it as Search Tabs does.
     if (item.kind === "tab") {
-      if (item.tabId) void callNative(ATTENTION_OPEN_OP, { tabId: item.tabId }).catch(() => undefined);
+      if (item.tabId) void callNative(ATTENTION_OPEN_OP, { tabId: item.tabId }).catch(SWALLOW);
       return;
     }
     const reveal = () => {
@@ -136,9 +137,15 @@ export function useNeedsYou({
       else if (item.promptId) {
         if (isPageHidden(document)) return;
         // The held card itself, focused, so Return approves it once the owner has read it.
-        const card = [...document.querySelectorAll<HTMLElement>(".cv-held[data-held]")].find(
-          (each) => each.getAttribute("data-queued-message") === item.promptId,
-        );
+        const cards = document.querySelectorAll<HTMLElement>(".cv-held[data-held]");
+        let card: HTMLElement | undefined;
+        for (let i = 0; i < cards.length; i += 1) {
+          const each = cards[i]!;
+          if (each.getAttribute("data-queued-message") === item.promptId) {
+            card = each;
+            break;
+          }
+        }
         card?.scrollIntoView({ block: "center" });
         focusRoute(card, "system", "a Needs You card revealed", { preventScroll: true });
       } else if (!isPageHidden(document)) {
@@ -149,7 +156,7 @@ export function useNeedsYou({
     };
     if (item.sessionId === sessionId) return reveal();
     // Another chat's ask: that chat's pane scrolls to the asking turn once it shows.
-    void openElsewhere(item, "right", item.turnId ? { turnId: item.turnId } : {});
+    void openElsewhere(item, "right", item.turnId ? { turnId: item.turnId } : EMPTY_THERE);
   };
   const actions: NeedsYouActions = {
     answer: async (item, choice) => {
@@ -209,15 +216,19 @@ export function useNeedsYou({
   const last = useRef<string | undefined>(undefined);
   // The pill speaks for this chat and the chats it started only (JumpPill.tsx `pillAsks`); the
   // header's list keeps every ask. Peer and missing sessions remain header-only.
-  const ours = useMemo(
-    () =>
-      (pillOn ? pillAsks(items, sessions, sessionId) : []).filter((item) => {
-        const target = findSession(sessions, item.sessionId);
-        if (target?.peer) return false;
-        return item.sessionId === sessionId || target !== undefined;
-      }),
-    [pillOn, items, sessions, sessionId],
-  );
+  const ours = useMemo(() => {
+    if (!pillOn) return EMPTY_NEEDS_YOU_ITEMS;
+    const asksForPill = pillAsks(items, sessions, sessionId);
+    if (asksForPill.length === 0) return EMPTY_NEEDS_YOU_ITEMS;
+    const filtered: NeedsYouItem[] = [];
+    for (let i = 0; i < asksForPill.length; i += 1) {
+      const item = asksForPill[i]!;
+      const target = findSession(sessions, item.sessionId);
+      if (target?.peer) continue;
+      if (item.sessionId === sessionId || target !== undefined) filtered.push(item);
+    }
+    return filtered.length > 0 ? filtered : EMPTY_NEEDS_YOU_ITEMS;
+  }, [pillOn, items, sessions, sessionId]);
   let elsewhere = 0;
   for (let i = 0; i < ours.length; i += 1) {
     if (ours[i]!.sessionId !== sessionId) elsewhere += 1;

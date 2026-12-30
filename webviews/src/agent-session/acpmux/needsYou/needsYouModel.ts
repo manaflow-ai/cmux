@@ -11,6 +11,12 @@ import type { NeedsYouAnswer, NeedsYouItem } from "./model";
 /// (`agentPane.needsYou.enabled`, off by default): no badge, no list, and no link opens one.
 export type NeedsYouMode = "pinned" | "compact" | "off";
 
+const MODE_CAPABILITIES = {
+  pinned: { answers: true, askAbout: true, goToSource: true, detail: true },
+  compact: { answers: false, askAbout: false, goToSource: true, detail: false },
+  off: { answers: false, askAbout: false, goToSource: false, detail: false },
+} as const;
+
 /// Shared visibility policy for native menu descriptors.
 export function needsYouModeCapabilities(mode: NeedsYouMode): {
   readonly answers: boolean;
@@ -18,12 +24,7 @@ export function needsYouModeCapabilities(mode: NeedsYouMode): {
   readonly goToSource: boolean;
   readonly detail: boolean;
 } {
-  return {
-    answers: mode === "pinned",
-    askAbout: mode === "pinned",
-    goToSource: mode !== "off",
-    detail: mode === "pinned",
-  };
+  return MODE_CAPABILITIES[mode];
 }
 
 export function needsYouMode(
@@ -131,10 +132,26 @@ export const answerButton = (row: Element, key: "y" | "n") =>
 export function keyedAnswer(event: KeyedEvent, panel: Element): HTMLButtonElement | null {
   const pressed = keyedLetter(event);
   if (!pressed) return null;
-  const rows = [...panel.querySelectorAll(".acpmux-needs-you-item")];
-  const row = pressed.row ?? rows.find((each) => each.querySelector("[data-answer-key]"));
+  let row = pressed.row;
+  if (!row) {
+    const items = panel.querySelectorAll(".acpmux-needs-you-item");
+    for (let i = 0; i < items.length; i += 1) {
+      const each = items[i]!;
+      if (each.querySelector("[data-answer-key]")) {
+        row = each;
+        break;
+      }
+    }
+  }
   return row ? answerButton(row, pressed.key) : null;
 }
 
 /// Whether an ask has a y or n answer.
-export const lettered = (item: NeedsYouItem) => item.answers.some((choice) => answerKey(item, choice) !== undefined);
+export function lettered(item: NeedsYouItem): boolean {
+  if (!item.permissionId || item.question || item.kind === "held") return false;
+  for (let i = 0; i < item.answers.length; i += 1) {
+    const tone = item.answers[i]!.tone;
+    if (tone === "allow" || tone === "deny") return true;
+  }
+  return false;
+}

@@ -13,6 +13,8 @@ const states = new Map<string, ScopeState>();
 const settledStates = new Set<string>();
 const pendingEdits = new Map<string, Set<string>>();
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+const EMPTY_PATHS: string[] = [];
 const LEADING_DOT_SLASH_RE = /^\.\//;
 const TRAILING_SLASH_RE = /\/+$/;
 const PLAN_FILE_RE = /(?:^|\/)\.claude\/plans\//;
@@ -44,7 +46,21 @@ export function resetPlanScopeDriftForTest(): void {
   notify();
 }
 const notify = () => {
-  for (const listener of listeners) listener();
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = Array.from(listeners);
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
 };
 
 function pathOf(value: unknown): string | undefined {
@@ -82,6 +98,7 @@ function areaOf(path: string): string {
 
 /** Extract likely file and directory paths from a plan while ignoring prose. */
 export function planScopeFromMarkdown(markdown: string): string[] {
+  if (!markdown) return [];
   const found = new Set<string>();
   PLAN_SCOPE_TOKEN_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -174,7 +191,7 @@ function addEditPath(paths: string[], candidate: unknown): void {
 }
 
 export function editPaths(update: unknown): string[] {
-  if (!update || typeof update !== "object") return [];
+  if (!update || typeof update !== "object") return EMPTY_PATHS;
   const value = update as Record<string, unknown>;
   const paths: string[] = [];
   const locations = value.locations;
@@ -221,7 +238,10 @@ export function currentPlanScopeDrift(sessionId?: string): PlanScopeDrift | unde
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 export function usePlanScopeDrift(sessionId?: string): PlanScopeDrift | undefined {

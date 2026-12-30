@@ -67,11 +67,18 @@ export const TREE_ARMS: Record<TreeArm, ArmMotion> = {
   f: { ...base, drawer: true, fade: "soft", capTravel: true },
 };
 
+const REDUCED_TREE_ARMS: Record<TreeArm, ArmMotion> = {
+  a: TREE_ARMS.a,
+  b: { ...TREE_ARMS.b, kind: "snap", tint: false },
+  c: { ...TREE_ARMS.c, kind: "snap", tint: false },
+  d: { ...TREE_ARMS.d, kind: "snap", tint: false },
+  e: { ...TREE_ARMS.e, kind: "snap", tint: false },
+  f: { ...TREE_ARMS.f, kind: "snap", tint: false },
+};
+
 /** Reduce Motion: no movement; new rows crossfade in (motion.md rule 7). Arm a stays instant. */
 export function effectiveArm(arm: TreeArm, reducedMotion: boolean): ArmMotion {
-  const motion = TREE_ARMS[arm];
-  if (!reducedMotion || motion.kind === "none") return motion;
-  return { ...motion, kind: "snap", tint: false };
+  return reducedMotion ? REDUCED_TREE_ARMS[arm] : TREE_ARMS[arm];
 }
 
 /** One folder's running disclosure. Times in ms on the document timeline. */
@@ -261,39 +268,62 @@ export function clipInset(visual: RowVisual, top: number, height: number): { top
  * Web Animation keyframes for one row from `times[0]` to the end (linear between samples), or null
  * when the row does not change. `chevron` gets its own keyframes (its turn).
  */
+const SNAP_FADE_KEYFRAMES: Keyframe[] = [{ opacity: 0 }, { opacity: 1 }];
+
 export function rowKeyframes(
   row: { path: string; top: number; height: number },
   folders: readonly FolderMotion[],
   arm: ArmMotion,
   times: readonly number[],
 ): { row: Keyframe[] | null; chevron: Keyframe[] | null } {
-  const visuals = times.map((time) => rowVisual(row, folders, arm, time));
-  const moves = visuals.some((visual) => Math.abs(visual.y) > 0.01);
-  const fades = visuals.some((visual) => visual.opacity < 0.999);
-  const insets = visuals.map((visual) => clipInset(visual, row.top, row.height));
-  const clips = insets.some(Boolean);
-  const turns = visuals.some((visual) => Math.abs(visual.rotate) > 0.01);
-  const span = times[times.length - 1]! - times[0]!;
-  const offset = (index: number) =>
-    span > 0 ? (times[index]! - times[0]!) / span : index / Math.max(1, times.length - 1);
-  const rowFrames =
-    moves || fades || clips
-      ? visuals.map((visual, index) => {
-          const frame: Keyframe = { offset: offset(index) };
-          if (moves) frame.transform = `translate3d(0, ${round(visual.y)}px, 0)`;
-          if (fades) frame.opacity = round(visual.opacity);
-          if (clips) {
-            const inset = insets[index];
-            frame.clipPath = inset
-              ? `inset(${inset.top}px -100vw ${inset.bottom}px -100vw)`
-              : "inset(0px -100vw 0px -100vw)";
-          }
-          return frame;
-        })
-      : null;
-  const chevronFrames = turns
-    ? visuals.map((visual, index) => ({ offset: offset(index), rotate: `${round(visual.rotate)}deg` }))
-    : null;
+  const len = times.length;
+  const visuals: RowVisual[] = [];
+  const insets: ({ top: number; bottom: number } | null)[] = [];
+  let moves = false;
+  let fades = false;
+  let clips = false;
+  let turns = false;
+  for (let i = 0; i < len; i += 1) {
+    const visual = rowVisual(row, folders, arm, times[i]!);
+    visuals.push(visual);
+    if (!moves && Math.abs(visual.y) > 0.01) moves = true;
+    if (!fades && visual.opacity < 0.999) fades = true;
+    const inset = clipInset(visual, row.top, row.height);
+    insets.push(inset);
+    if (!clips && inset !== null) clips = true;
+    if (!turns && Math.abs(visual.rotate) > 0.01) turns = true;
+  }
+  if (!moves && !fades && !clips && !turns) return { row: null, chevron: null };
+  const t0 = times[0]!;
+  const span = times[len - 1]! - t0;
+  const denom = Math.max(1, len - 1);
+  let rowFrames: Keyframe[] | null = null;
+  if (moves || fades || clips) {
+    rowFrames = [];
+    for (let index = 0; index < len; index += 1) {
+      const visual = visuals[index]!;
+      const frame: Keyframe = { offset: span > 0 ? (times[index]! - t0) / span : index / denom };
+      if (moves) frame.transform = `translate3d(0, ${round(visual.y)}px, 0)`;
+      if (fades) frame.opacity = round(visual.opacity);
+      if (clips) {
+        const inset = insets[index];
+        frame.clipPath = inset
+          ? `inset(${inset.top}px -100vw ${inset.bottom}px -100vw)`
+          : "inset(0px -100vw 0px -100vw)";
+      }
+      rowFrames.push(frame);
+    }
+  }
+  let chevronFrames: Keyframe[] | null = null;
+  if (turns) {
+    chevronFrames = [];
+    for (let index = 0; index < len; index += 1) {
+      chevronFrames.push({
+        offset: span > 0 ? (times[index]! - t0) / span : index / denom,
+        rotate: `${round(visuals[index]!.rotate)}deg`,
+      });
+    }
+  }
   return { row: rowFrames, chevron: chevronFrames };
 }
 
@@ -302,7 +332,7 @@ export function snapKeyframes(
   arm: ArmMotion,
   accent: string,
 ): { fade: { keyframes: Keyframe[]; duration: number }; tint?: { keyframes: Keyframe[]; duration: number } } {
-  const fade = { keyframes: [{ opacity: 0 }, { opacity: 1 }], duration: MOTION_FADES.crossfade };
+  const fade = { keyframes: SNAP_FADE_KEYFRAMES, duration: MOTION_FADES.crossfade };
   if (!arm.tint) return { fade };
   return {
     fade,

@@ -3,14 +3,30 @@ import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 type HarnessHealthListener = () => void;
 
 const listeners = new Set<HarnessHealthListener>();
+let listenersSnapshot: HarnessHealthListener[] | null = null;
 const channelName = "cmux-harness-health";
 const storageKey = "cmux-harness-health-pulse";
+const CHANGED_MESSAGE = { type: "changed" } as const;
 let crossContextReady = false;
 let channel: BroadcastChannel | undefined;
 let unsubscribeVisibility: (() => void) | undefined;
 
 function notifyLocalListeners() {
-  for (const listener of Array.from(listeners)) listener();
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = Array.from(listeners);
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
 }
 
 function ensureCrossContextListeners() {
@@ -49,12 +65,14 @@ function stopVisibilityWatch() {
 /// that leaves its "storage" listener on globalThis). The next subscribe or notify sets them up again.
 export function resetHarnessHealthForTests() {
   listeners.clear();
+  listenersSnapshot = null;
   stopVisibilityWatch();
   teardownCrossContextListeners();
 }
 
 export function subscribeHarnessHealth(listener: HarnessHealthListener): () => void {
   listeners.add(listener);
+  listenersSnapshot = null;
   if (unsubscribeVisibility === undefined) {
     ensureCrossContextListeners();
     unsubscribeVisibility = onPageVisibilityChange((hidden) => {
@@ -63,7 +81,7 @@ export function subscribeHarnessHealth(listener: HarnessHealthListener): () => v
     });
   }
   return () => {
-    listeners.delete(listener);
+    if (listeners.delete(listener)) listenersSnapshot = null;
     if (listeners.size === 0) {
       stopVisibilityWatch();
       teardownCrossContextListeners();
@@ -75,13 +93,13 @@ export function subscribeHarnessHealth(listener: HarnessHealthListener): () => v
 export function notifyHarnessHealthChanged() {
   notifyLocalListeners();
   if (channel) {
-    channel.postMessage({ type: "changed" });
+    channel.postMessage(CHANGED_MESSAGE);
   } else {
     const scope = globalThis as typeof globalThis & { BroadcastChannel?: typeof BroadcastChannel };
     if (typeof scope.BroadcastChannel === "function") {
       const transient = new scope.BroadcastChannel(channelName);
       try {
-        transient.postMessage({ type: "changed" });
+        transient.postMessage(CHANGED_MESSAGE);
       } finally {
         transient.close();
       }
