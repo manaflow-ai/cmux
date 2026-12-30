@@ -109,13 +109,42 @@ describe("Wave 103 zero-shift pre-paint resets and hidden-tab focus/scroll guard
     const liveMove = { ...base, state: "live", step: "done" } as never;
     const movingMove = { ...base, state: "moving", step: "upload" } as never;
 
-    await act(async () => {
-      root.render(<MoveProgress move={liveMove} linger={10} now={2000} onCancel={() => {}} onRetry={() => {}} />);
-    });
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 30));
-    });
-    expect(host.innerHTML).toBe("");
+    const pending: Array<() => void> = [];
+    const origSetTimeout = globalThis.setTimeout;
+    const origClearTimeout = globalThis.clearTimeout;
+    let nextId = 1;
+    const callbacks = new Map<number, () => void>();
+    (globalThis as unknown as { setTimeout: unknown }).setTimeout = ((fn: () => void, ms?: number) => {
+      if (typeof ms === "number" && ms > 0 && ms <= 20) {
+        const id = nextId++;
+        callbacks.set(id, fn);
+        pending.push(() => {
+          const cb = callbacks.get(id);
+          if (cb) {
+            callbacks.delete(id);
+            cb();
+          }
+        });
+        return id;
+      }
+      return origSetTimeout(fn, ms);
+    }) as typeof setTimeout;
+    (globalThis as unknown as { clearTimeout: unknown }).clearTimeout = ((id: number) => {
+      if (callbacks.delete(id)) return;
+      origClearTimeout(id);
+    }) as typeof clearTimeout;
+    try {
+      await act(async () => {
+        root.render(<MoveProgress move={liveMove} linger={10} now={2000} onCancel={() => {}} onRetry={() => {}} />);
+      });
+      await act(async () => {
+        for (const fire of pending.splice(0)) fire();
+      });
+      expect(host.innerHTML).toBe("");
+    } finally {
+      globalThis.setTimeout = origSetTimeout;
+      globalThis.clearTimeout = origClearTimeout;
+    }
 
     await act(async () => {
       root.render(<MoveProgress move={movingMove} linger={10} now={3100} onCancel={() => {}} onRetry={() => {}} />);

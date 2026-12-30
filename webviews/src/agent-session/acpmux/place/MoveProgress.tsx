@@ -115,9 +115,9 @@ export function MoveProgress({
   const running = move.state === "moving";
   const clock = useNow(running, fixedNow);
   const [gone, setGone] = useState(false);
-  const [trackedMove, setTrackedMove] = useState(() => ({ state: move.state, linger }));
-  if (trackedMove.state !== move.state || trackedMove.linger !== linger) {
-    setTrackedMove({ state: move.state, linger });
+  const [trackedMove, setTrackedMove] = useState(() => ({ state: move.state, startedMs: move.startedMs, linger }));
+  if (trackedMove.state !== move.state || trackedMove.startedMs !== move.startedMs || trackedMove.linger !== linger) {
+    setTrackedMove({ state: move.state, startedMs: move.startedMs, linger });
     if (gone) setGone(false);
   }
   useEffect(() => {

@@ -236,8 +236,8 @@ export function ArtifactPanel({
   useSplitOpenResize("side panel");
   const panel = useRef<HTMLElement>(null);
   // Closing hands focus back to what opened the panel (an Open button in the transcript): the panel
-  // unmounts with focus inside it, which would otherwise drop to the page.
-  useEffect(() => {
+  // unmounts with focus inside it, which would otherwise drop to the page. Capture before layout focus handoff.
+  useLayoutEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     return () => {
       const focused = document.activeElement;
