@@ -72,6 +72,34 @@ const DATE_BEFORE = new RegExp(
   `(?:\\d{4}-\\d{2}-\\d{2}|\\b${MONTH} ${DAY}(?:,? \\d{4})?|\\b${DAY} ${MONTH}(?: \\d{4})?)${DATE_GAP}$`,
 );
 const MAX_JOIN = 12;
+const ZONE_OFFSET_RE = /^(?:UTC|GMT)?([+-])(\d{1,2})(?::?(\d{2}))?$/;
+const TRAILING_UNIT_DOT_RE = /\.(?=\s|$)/g;
+const TIME_ONLY_OPTS: Intl.DateTimeFormatOptions = {
+  hour: "numeric",
+  minute: "2-digit",
+  timeZoneName: "short",
+};
+const DATE_SAME_YEAR_OPTS: Intl.DateTimeFormatOptions = {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  timeZoneName: "short",
+};
+const DATE_WITH_YEAR_OPTS: Intl.DateTimeFormatOptions = {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  timeZoneName: "short",
+};
+const SHORT_RELATIVE_OPTS: Intl.RelativeTimeFormatOptions = { numeric: "always", style: "short" };
+const SHORT_DURATION_OPTS: Record<"day" | "hour" | "minute", Intl.NumberFormatOptions> = {
+  day: { style: "unit", unit: "day", unitDisplay: "short" },
+  hour: { style: "unit", unit: "hour", unitDisplay: "short" },
+  minute: { style: "unit", unit: "minute", unitDisplay: "short" },
+};
 
 const EMPTY_CLOCK_LISTS: readonly { start: number; end: number; plain?: boolean }[] = [];
 
@@ -80,22 +108,29 @@ function clockLists(text: string): readonly { start: number; end: number; plain?
   // A list needs at least two clock times, so at least two colons.
   const firstColon = text.indexOf(":");
   if (firstColon < 0 || text.indexOf(":", firstColon + 1) < 0) return EMPTY_CLOCK_LISTS;
-  const lists: Array<{ start: number; end: number; plain?: boolean }> = [];
+  let lists: Array<{ start: number; end: number; plain?: boolean }> | undefined;
   let run: { start: number; end: number; count: number } | undefined;
   const close = () => {
     if (!run || run.count < 2) return;
-    const zone = text.slice(run.end, run.end + 4).match(CLOCK_ZONE);
-    if (zone) lists.push({ start: run.start, end: run.end + zone[0].length });
+    const zone = CLOCK_ZONE.exec(text.slice(run.end, run.end + 4));
+    if (zone) {
+      lists ??= [];
+      lists.push({ start: run.start, end: run.end + zone[0].length });
+    }
     // "23:55 and 01:28 PST": a zone it cannot place covers every time in the list; all stay plain.
-    else if (UNKNOWN_ZONE_AFTER.test(text.slice(run.end, run.end + 6)))
+    else if (UNKNOWN_ZONE_AFTER.test(text.slice(run.end, run.end + 6))) {
+      lists ??= [];
       lists.push({ start: run.start, end: run.end, plain: true });
+    }
   };
   // Clock-like pieces of an ISO timestamp ("T05:21", "-07:00") are not clock times themselves.
-  const isoStarts: number[] = [];
-  const isoEnds: number[] = [];
-  if (text.includes("-")) {
+  let isoStarts: number[] | undefined;
+  let isoEnds: number[] | undefined;
+  if (text.includes("-") && text.includes("T")) {
     ISO_SPAN.lastIndex = 0;
     for (let m = ISO_SPAN.exec(text); m !== null; m = ISO_SPAN.exec(text)) {
+      isoStarts ??= [];
+      isoEnds ??= [];
       isoStarts.push(m.index);
       isoEnds.push(m.index + m[0].length);
     }
@@ -104,9 +139,11 @@ function clockLists(text: string): readonly { start: number; end: number; plain?
   CLOCK_TOKEN.lastIndex = 0;
   for (let match = CLOCK_TOKEN.exec(text); match !== null; match = CLOCK_TOKEN.exec(text)) {
     const start = match.index;
-    while (isoAt < isoEnds.length && isoEnds[isoAt]! <= start) isoAt += 1;
+    if (isoEnds && isoStarts) {
+      while (isoAt < isoEnds.length && isoEnds[isoAt]! <= start) isoAt += 1;
+    }
     if (
-      (isoAt < isoStarts.length && start >= isoStarts[isoAt]!) ||
+      (isoStarts !== undefined && isoAt < isoStarts.length && start >= isoStarts[isoAt]!) ||
       DATE_BEFORE.test(text.slice(Math.max(0, start - 32), start))
     ) {
       close();
@@ -123,13 +160,20 @@ function clockLists(text: string): readonly { start: number; end: number; plain?
     }
   }
   close();
-  return lists;
+  return lists ?? EMPTY_CLOCK_LISTS;
 }
-const SHORT_UNITS: readonly (readonly [Intl.RelativeTimeFormatUnit, number])[] = [
+const SHORT_UNITS: readonly (readonly ["day" | "hour" | "minute", number])[] = [
   ["day", 86_400_000],
   ["hour", 3_600_000],
   ["minute", 60_000],
 ];
+
+function pickShortUnitIndex(ms: number): number {
+  if (ms >= 86_400_000) return 0;
+  if (ms >= 3_600_000) return 1;
+  if (ms >= 60_000) return 2;
+  return -1;
+}
 
 /** A marked time: its text, when it resolved to, and the message's own time it resolved from. */
 export type TimeToken = { source: string; at: number; messageAt?: number };
@@ -333,27 +377,34 @@ function looksLikeNotAClock(text: string, start: number, end: number): boolean {
 }
 
 function encodeMatch(source: string, messageAt?: number): string | undefined {
-  const times = [...source.matchAll(CLOCK_TIMES)];
   if (!Number.isFinite(messageAt)) return undefined;
+  const starts: number[] = [];
+  const texts: string[] = [];
+  CLOCK_TIMES.lastIndex = 0;
+  for (let match = CLOCK_TIMES.exec(source); match !== null; match = CLOCK_TIMES.exec(source)) {
+    starts.push(match.index);
+    texts.push(match[0]);
+  }
+  const count = texts.length;
   // Walk back from the last time: it is the one nearest the message, and each earlier one is
   // the latest at or before the time that follows it.
   const resolved: number[] = [];
   let reference = messageAt!;
-  for (let index = times.length - 1; index >= 0; index--) {
-    const clock = parseClock(times[index]![0]);
-    reference = index === times.length - 1 ? nearestClock(clock, 0, reference) : latestClock(clock, reference);
+  for (let index = count - 1; index >= 0; index--) {
+    const clock = parseClock(texts[index]!);
+    reference = index === count - 1 ? nearestClock(clock, 0, reference) : latestClock(clock, reference);
     resolved[index] = reference;
   }
   let out = "";
   let from = 0;
-  times.forEach((time, index) => {
-    const start = time.index!;
+  for (let index = 0; index < count; index += 1) {
+    const start = starts[index]!;
     // The last time keeps the zone it shares with the rest ("01:28 UTC").
-    const end = index === times.length - 1 ? source.length : start + time[0].length;
+    const end = index === count - 1 ? source.length : start + texts[index]!.length;
     out +=
       source.slice(from, start) + encodeToken({ source: source.slice(start, end), at: resolved[index]!, messageAt });
     from = end;
-  });
+  }
   return out;
 }
 
@@ -414,7 +465,7 @@ function parseZone(zone: string | undefined): Zone | undefined {
   const text = zone?.trim();
   if (!text) return "local";
   if (text === "Z" || text === "UTC" || text === "GMT") return 0;
-  const offset = text.match(/^(?:UTC|GMT)?([+-])(\d{1,2})(?::?(\d{2}))?$/);
+  const offset = ZONE_OFFSET_RE.exec(text);
   if (!offset) return undefined;
   const minutes = Number(offset[2]) * 60 + Number(offset[3] ?? 0);
   return offset[1] === "-" ? -minutes : minutes;
@@ -431,7 +482,7 @@ function resolveDated(groups: Record<string, string | undefined>, time: TimeOfDa
   if (!Number.isFinite(messageAt)) return undefined;
   const own = new Date(messageAt!).getFullYear();
   let best: number | undefined;
-  for (const candidate of [own - 1, own, own + 1]) {
+  for (let candidate = own - 1; candidate <= own + 1; candidate += 1) {
     const at = atDate(candidate, month, day, clock, time.zone);
     if (at !== undefined && (best === undefined || Math.abs(at - messageAt!) < Math.abs(best - messageAt!))) best = at;
   }
@@ -490,11 +541,14 @@ function onDay(clock: Clock, zone: Zone, reference: number, shift: number): numb
 /** The occurrence of `clock` nearest `reference`; exactly 12 hours either way reads as the earlier. */
 function nearestClock(clock: Clock, zone: Zone, reference: number): number {
   let best = onDay(clock, zone, reference, 0);
-  for (const shift of [-1, 1]) {
+  let bestDistance = Math.abs(best - reference);
+  for (let shift = -1; shift <= 1; shift += 2) {
     const candidate = onDay(clock, zone, reference, shift);
     const distance = Math.abs(candidate - reference);
-    const bestDistance = Math.abs(best - reference);
-    if (distance < bestDistance || (distance === bestDistance && candidate < best)) best = candidate;
+    if (distance < bestDistance || (distance === bestDistance && candidate < best)) {
+      best = candidate;
+      bestDistance = distance;
+    }
   }
   return best;
 }
@@ -557,13 +611,11 @@ function localTime(at: number, now: number, date: TimeHoverDate, locale?: string
   const da = new Date(at);
   const db = new Date(now);
   const withDate = date === "date" || (date === "other-day" && !sameLocalDayDates(da, db));
-  const sameYear = da.getFullYear() === db.getFullYear();
-  const fields: Intl.DateTimeFormatOptions = {
-    ...(withDate ? { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) } : {}),
-    hour: "numeric",
-    minute: "2-digit",
-    timeZoneName: "short",
-  };
+  const fields = !withDate
+    ? TIME_ONLY_OPTS
+    : da.getFullYear() === db.getFullYear()
+      ? DATE_SAME_YEAR_OPTS
+      : DATE_WITH_YEAR_OPTS;
   try {
     return intl.DateTimeFormat(locale, fields).format(at);
   } catch {
@@ -573,29 +625,32 @@ function localTime(at: number, now: number, date: TimeHoverDate, locale?: string
 
 /** A count in the largest short unit `ms` reaches: `-1` reads "15 min ago", `1` "in 15 min". */
 function shortRelative(ms: number, sign: 1 | -1, locale?: string): string {
-  const [unit, size] = SHORT_UNITS.find(([, unitSize]) => ms >= unitSize) ?? SHORT_UNITS.at(-1)!;
+  const unitIdx = pickShortUnitIndex(ms);
+  const [unit, size] = SHORT_UNITS[unitIdx < 0 ? 2 : unitIdx]!;
   const count = Math.max(1, Math.round(ms / size));
-  const format = (tag?: string) =>
-    intl
-      .RelativeTimeFormat(tag, { numeric: "always", style: "short" })
-      .format(sign * count, unit)
-      .replace(/\.(?=\s|$)/g, "");
   try {
-    return format(locale);
+    return intl
+      .RelativeTimeFormat(locale, SHORT_RELATIVE_OPTS)
+      .format(sign * count, unit)
+      .replace(TRAILING_UNIT_DOT_RE, "");
   } catch {
-    return format(undefined);
+    return intl
+      .RelativeTimeFormat(undefined, SHORT_RELATIVE_OPTS)
+      .format(sign * count, unit)
+      .replace(TRAILING_UNIT_DOT_RE, "");
   }
 }
 
 /** A length of time in the largest short unit it reaches ("15 min", "3 hr", "1 day"). */
 function shortDuration(ms: number, locale?: string): string {
-  const [unit, size] = SHORT_UNITS.find(([, unitSize]) => ms >= unitSize) ?? SHORT_UNITS.at(-1)!;
+  const unitIdx = pickShortUnitIndex(ms);
+  const [unit, size] = SHORT_UNITS[unitIdx < 0 ? 2 : unitIdx]!;
   const count = Math.max(1, Math.round(ms / size));
-  const format = (tag?: string) => intl.NumberFormat(tag, { style: "unit", unit, unitDisplay: "short" }).format(count);
+  const opts = SHORT_DURATION_OPTS[unit];
   try {
-    return format(locale);
+    return intl.NumberFormat(locale, opts).format(count);
   } catch {
-    return format(undefined);
+    return intl.NumberFormat(undefined, opts).format(count);
   }
 }
 
@@ -650,7 +705,7 @@ function nextAgeChange(at: number, now: number, messageAt: number | undefined, w
   if (ahead >= 60_000) {
     // "in N unit" changes when the rounded count drops, at the switch to a smaller unit, and
     // when the time arrives (then it reads as passed).
-    const index = SHORT_UNITS.findIndex(([, size]) => ahead >= size);
+    const index = pickShortUnitIndex(ahead);
     const size = SHORT_UNITS[index]![1];
     const count = Math.round(ahead / size);
     const threshold = count >= 2 ? (count - 0.5) * size : size;
@@ -665,7 +720,7 @@ function nextAgeChange(at: number, now: number, messageAt: number | undefined, w
   // Below one raw minute the tooltip uses relativeTime, whose rounded seconds can already say
   // "1 minute ago". Preserve that first update, and the switch to the short unit at 60 seconds.
   if (age < 60_000) return Math.min(nextRelativeTime(at, now), Math.ceil((at + 60_000) / 60_000) * 60_000);
-  const index = SHORT_UNITS.findIndex(([, size]) => age >= size);
+  const index = pickShortUnitIndex(age);
   const size = index < 0 ? 60_000 : SHORT_UNITS[index][1];
   const nextCount = index < 0 ? 60_000 : (Math.round(age / size) + 0.5) * size;
   const nextUnit = index > 0 ? SHORT_UNITS[index - 1][1] : Infinity;

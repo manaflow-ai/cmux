@@ -8,6 +8,9 @@ type HostRead = { output?: string; next?: number; exit?: { code?: number; signal
 
 /// Output kept to find the last line.
 const TAIL = 4096;
+const ALWAYS_ALIVE = () => true;
+const NOOP = () => undefined;
+const EMPTY_OPTS: { cwd?: string; onLine?(line: string): void; alive?(): boolean } = {};
 
 function trimSlice(text: string, start: number, end: number): string | undefined {
   let lo = start;
@@ -102,15 +105,15 @@ export class HostCommandFailed extends Error {
 export async function runHostCommand(
   native: Native,
   command: string,
-  { cwd, onLine, alive = () => true }: { cwd?: string; onLine?(line: string): void; alive?(): boolean } = {},
+  { cwd, onLine, alive = ALWAYS_ALIVE }: { cwd?: string; onLine?(line: string): void; alive?(): boolean } = EMPTY_OPTS,
 ): Promise<"done" | "stopped"> {
-  const started = (await native("shell.run", { command, ...(cwd ? { cwd } : {}) })) as { id: string };
+  const started = (await native("shell.run", cwd ? { command, cwd } : { command })) as { id: string };
   let after = 0;
   let tail = "";
   for (;;) {
     const read = (await native("shell.read", { id: started.id, after })) as HostRead;
     if (!alive()) {
-      if (!read.exit) void native("shell.stop", { id: started.id }).catch(() => undefined);
+      if (!read.exit) void native("shell.stop", { id: started.id }).catch(NOOP);
       return "stopped";
     }
     after = read.next ?? after;

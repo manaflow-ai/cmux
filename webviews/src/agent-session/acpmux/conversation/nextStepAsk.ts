@@ -156,7 +156,9 @@ export function nextStepAsk(text: string | undefined): NextStepAsk | undefined {
     joined = i === afterStart && at === 0 ? lines[i]! : `${joined}\n${lines[i]!}`;
   }
   const rest = joined.replace(TRAILING_WS_RE, "");
-  return { tag, question, ...(detail && { detail }), options, rest };
+  const ask: NextStepAsk = { tag, question, options, rest };
+  if (detail) ask.detail = detail;
+  return ask;
 }
 
 /// The decision id an answer carries at its end, as Leo's decision list writes its buttons

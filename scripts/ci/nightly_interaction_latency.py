@@ -248,29 +248,32 @@ def summary(state: dict) -> str:
 
 # --- GitHub reads (fetch-state): the newest trusted artifact of this workflow on nightly-next ---
 
+import deadline_http  # noqa: E402
+import gh_http  # noqa: E402
+
+_DOWNLOAD_POOL = deadline_http.ConnectionPool(max_per_host=4)
+
+
 def _request(url: str, token: str, accept="application/vnd.github+json"):
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "Accept": accept,
                                                "X-GitHub-Api-Version": "2022-11-28"})
-    return urllib.request.urlopen(req, timeout=60)
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
+    _, body, _ = gh_http.request(req, 60, raise_errors=True)
+    return io.BytesIO(body)
 
 
 def _download(url: str, token: str) -> bytes:
     """The artifact zip: GitHub answers 302 to a signed URL that must be fetched without our token."""
-    opener = urllib.request.build_opener(_NoRedirect)
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
-    try:
-        with opener.open(req, timeout=60) as r:
-            return r.read()
-    except urllib.error.HTTPError as e:
-        if e.code not in (301, 302, 303, 307, 308):
-            raise
-        with urllib.request.urlopen(e.headers["Location"], timeout=120) as r:
-            return r.read()
+    status, body, headers = gh_http.request(req, 60, follow_redirects=False, raise_errors=False)
+    if status in (301, 302, 303, 307, 308):
+        location = headers.get("location") or headers.get("Location")
+        if not location:
+            raise urllib.error.HTTPError(url, status, "redirect without Location", headers, io.BytesIO(body))
+        _, data, _ = _DOWNLOAD_POOL.request(location, 120, follow_redirects=True, raise_errors=True)
+        return data
+    if status >= 400:
+        raise urllib.error.HTTPError(url, status, f"HTTP {status}", headers, io.BytesIO(body))
+    return body
 
 
 def trusted(artifact: dict, repo_id: int | None) -> bool:
@@ -315,15 +318,19 @@ def rate_limit_wait(e: BaseException, now: float | None = None) -> float | None:
     return None
 
 
-def fetch_state_retrying(repo: str, out_dir: str, token: str, tries: int = 3, sleep=time.sleep, fetch=None):
-    """fetch_state, retried; None when every try failed. An unread state is not "no state": planning from nothing
-    would publish a state with every earlier number gone (run 45207965116: one 403 dropped 8 interactions' last
-    rows), so the job stops instead and the next nightly reads the last state that was published."""
+def fetch_state_retrying(repo: str, out_dir: str, token: str, tries: int = 3, sleep=time.sleep, fetch=None,
+                         errors: list | None = None):
+    """fetch_state, retried; None when every try failed (each try's error appended to ERRORS). An unread state is
+    not "no state": planning from nothing would publish a state with every earlier number gone (run 45207965116: one
+    403 dropped 8 interactions' last rows), so the job stops instead and the next nightly reads the last state that
+    was published."""
     fetch = fetch or fetch_state
     for attempt in range(tries):
         try:
             return fetch(repo, out_dir, token)
         except (OSError, ValueError, zipfile.BadZipFile) as e:
+            if errors is not None:
+                errors.append(e)
             print(f"nightly-interaction-latency: state not read, try {attempt + 1} of {tries} ({e})", flush=True)
             if attempt + 1 < tries:
                 wait = rate_limit_wait(e)
@@ -332,6 +339,35 @@ def fetch_state_retrying(repo: str, out_dir: str, token: str, tries: int = 3, sl
                 job_deadline.sleep(10 * (attempt + 1) if wait is None else wait, "state read (rate limit)", sleep=sleep)
     print("nightly-interaction-latency: state not read; publishing nothing, so the last state stays the newest")
     return None
+
+
+# The fleet's exit for a step that failed on the machine, not on the commit (cmux#80682: fleet_step_verdict.py and the
+# "infra fault: a fleet host lost the step" steps print `::error title=infra fault::` and exit 3).
+INFRA_FAULT_EXIT = 3
+
+
+def rate_limited(errors: list) -> bool:
+    """Whether a failed state read failed on GitHub's rate limit: a try GitHub called rate limited (Retry-After or a
+    spent X-RateLimit-Remaining, or a 429) and a last try that was still a 403 or 429. Run 48800660156 (2026-12-11):
+    the first 403 named the reset, the later two were bare 403s while the quota stayed spent."""
+    http = [e for e in errors if isinstance(e, urllib.error.HTTPError)]
+    if not http or http[-1] is not errors[-1] or http[-1].code not in (403, 429):
+        return False
+    return any(e.code == 429 or rate_limit_wait(e) is not None for e in http)
+
+
+def fetch_state_exit(repo: str, out_dir: str, token: str) -> int:
+    """fetch-state's exit: 0 read (or no earlier state), INFRA_FAULT_EXIT when GitHub's rate limit refused every
+    try (no verdict on the commit: cmux run 48800660156 exited 1 and NOW blamed commit 2f651a192d48), else 1."""
+    errors: list = []
+    if fetch_state_retrying(repo, out_dir, token, errors=errors) is not None:
+        return 0
+    if rate_limited(errors):
+        print(f"::error title=infra fault::nightly-interaction-latency: GitHub's API rate limit refused the state read "
+              f"{len(errors)} times (this repository's token quota is spent); this is no verdict on the commit. The "
+              "next nightly reads the last published state.", flush=True)
+        return INFRA_FAULT_EXIT
+    return 1
 
 
 def main(argv=None) -> int:
@@ -358,7 +394,7 @@ def main(argv=None) -> int:
     rep.add_argument("--runner")
     o = ap.parse_args(argv)
     if o.cmd == "fetch-state":
-        return 0 if fetch_state_retrying(o.repo, o.dir, os.environ.get("GH_TOKEN", "")) is not None else 1
+        return fetch_state_exit(o.repo, o.dir, os.environ.get("GH_TOKEN", ""))
     if o.cmd == "plan":
         state = load_state(o.state)
         base = state.get("head") or o.before

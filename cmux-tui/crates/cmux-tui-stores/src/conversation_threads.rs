@@ -91,9 +91,10 @@ impl ConversationStore {
         )?;
         let after_seq = i64::try_from(after_seq).unwrap_or(i64::MAX);
         let mut replies = statement
-            .query_map(params![conversation, root.id, after_seq, i64::from(limit) + 1], |row| {
-                row.get::<_, String>(0)
-            })?
+            .query_map(
+                params![conversation, root.id, after_seq, i64::from(limit).saturating_add(1)],
+                |row| row.get::<_, String>(0),
+            )?
             .map(|row| parse_message(&row?))
             .collect::<anyhow::Result<Vec<_>>>()?;
         let has_more = replies.len() > limit as usize;

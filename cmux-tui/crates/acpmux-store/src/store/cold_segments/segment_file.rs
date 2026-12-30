@@ -36,6 +36,57 @@ impl SegmentFile {
             Self::Cold(cold) => cold.file.metadata(),
         }
     }
+
+    /// Reads bytes starting at `offset` into `out` without issuing `lseek` on Unix local files.
+    pub fn read_at(&mut self, offset: u64, out: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Local(file) => read_file_at(file, offset, out),
+            Self::Cold(cold) => {
+                cold.pos = offset;
+                let mut filled = 0usize;
+                while let Some(rest) = out.get_mut(filled..).filter(|r| !r.is_empty()) {
+                    let n = cold.read(rest)?;
+                    if n == 0 {
+                        break;
+                    }
+                    filled = filled.saturating_add(n);
+                }
+                Ok(filled)
+            }
+        }
+    }
+}
+
+/// Reads from `file` at `offset` up to `out.len()` bytes (short only at EOF), using `pread64`
+/// on Unix to avoid an extra `lseek` syscall per random-access read.
+pub(crate) fn read_file_at(file: &mut File, offset: u64, out: &mut [u8]) -> std::io::Result<usize> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileExt;
+        let mut filled = 0usize;
+        while let Some(rest) = out.get_mut(filled..).filter(|r| !r.is_empty()) {
+            let at = offset.saturating_add(u64::try_from(filled).unwrap_or(u64::MAX));
+            let n = file.read_at(rest, at)?;
+            if n == 0 {
+                break;
+            }
+            filled = filled.saturating_add(n);
+        }
+        Ok(filled)
+    }
+    #[cfg(not(unix))]
+    {
+        file.seek(SeekFrom::Start(offset))?;
+        let mut filled = 0usize;
+        while let Some(rest) = out.get_mut(filled..).filter(|r| !r.is_empty()) {
+            let n = file.read(rest)?;
+            if n == 0 {
+                break;
+            }
+            filled = filled.saturating_add(n);
+        }
+        Ok(filled)
+    }
 }
 
 impl Read for SegmentFile {
@@ -145,18 +196,29 @@ impl ColdFile {
         let bytes = self.chunk(i)?;
         let mut off = 0usize;
         for nl in memchr::memchr_iter(b'\n', bytes) {
-            let end = nl + 1;
+            let end = nl.saturating_add(1);
             if bytes.get(off..end).and_then(record_seq).is_some_and(|seq| seq >= before) {
-                return Ok(start + off as u64);
+                return Ok(start.saturating_add(u64::try_from(off).unwrap_or(u64::MAX)));
             }
             off = end;
         }
         if off < bytes.len()
             && bytes.get(off..).and_then(record_seq).is_some_and(|seq| seq >= before)
         {
-            return Ok(start + off as u64);
+            return Ok(start.saturating_add(u64::try_from(off).unwrap_or(u64::MAX)));
         }
         Ok(fallback)
+    }
+
+    /// Raw byte offset of the last chunk whose first seq is strictly below `from`, or `0` when
+    /// any chunk lacks a first seq or `from` falls in the first chunk. Lets forward scans skip
+    /// earlier chunks without decoding them.
+    pub(crate) fn chunk_start_for_seq(&self, from: u64) -> u64 {
+        if from == 0 || self.index.chunks.iter().any(|c| c[4] == 0) {
+            return 0;
+        }
+        let next = self.index.chunks.partition_point(|c| c[4] < from);
+        next.checked_sub(1).and_then(|i| self.index.chunks.get(i)).map_or(0, |c| c[0])
     }
 
     /// Its index: what names its bytes (`kind_index::Stamp::cold`).
@@ -192,7 +254,7 @@ impl ColdFile {
                 self.decoder
                     .decode_into(&mut self.file, &chunk, &mut raw)
                     .map_err(|e| damaged(&e))?;
-                self.next = (self.next + 1) % 2;
+                self.next ^= 1;
                 if let Some(held) = self.held.get_mut(slot) {
                     *held = Some((i, raw));
                 }
@@ -215,7 +277,8 @@ pub(super) const LINE_MAX: u64 = 64 << 20;
 /// archive that failed its own read-back, so the segment never went cold, and the budget pass,
 /// which moves a chat's oldest segments first, stopped at it on every pass: a long-lived chat
 /// kept growing past its budget with nearly all of its segments plain.
-pub(super) const CHUNK_MAX: u64 = 4 * CHUNK_RAW as u64 + LINE_MAX + (1 << 20);
+pub(super) const CHUNK_MAX: u64 =
+    (CHUNK_RAW as u64).saturating_mul(4).saturating_add(LINE_MAX).saturating_add(1 << 20);
 
 /// Reusable zstd chunk decoder: keeps one `DCtx`, one compressed scratch buffer, and the
 /// archive's length across sequential reads (eliminating per-chunk `fstat`, `ZSTD_createDCtx`,
@@ -281,11 +344,23 @@ impl ChunkDecoder {
             ));
         }
         #[cfg(any(test, feature = "test-support"))]
-        DECODED.with(|n| n.set(n.get() + raw_len));
-        self.comp.resize(comp_len as usize, 0);
-        file.seek(SeekFrom::Start(comp_off))?;
-        file.read_exact(&mut self.comp)?;
-        let cap = (raw_len as usize).saturating_add(1);
+        DECODED.with(|n| n.set(n.get().saturating_add(raw_len)));
+        let comp_len_usize = usize::try_from(comp_len)
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "chunk too large"))?;
+        let raw_len_usize = usize::try_from(raw_len)
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "chunk too large"))?;
+        self.comp.resize(comp_len_usize, 0);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::FileExt;
+            file.read_exact_at(&mut self.comp, comp_off)?;
+        }
+        #[cfg(not(unix))]
+        {
+            file.seek(SeekFrom::Start(comp_off))?;
+            file.read_exact(&mut self.comp)?;
+        }
+        let cap = raw_len_usize.saturating_add(1);
         raw.resize(cap, 0);
         let decompressor = self
             .decompressor
@@ -317,7 +392,7 @@ impl Read for ColdFile {
         let n = buf.len().min(rest.len());
         let (Some(to), Some(rest)) = (buf.get_mut(..n), rest.get(..n)) else { return Ok(0) };
         to.copy_from_slice(rest);
-        self.pos += n as u64;
+        self.pos = self.pos.saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
         Ok(n)
     }
 }
@@ -326,8 +401,8 @@ impl Seek for ColdFile {
     fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
         let to = match pos {
             SeekFrom::Start(n) => i128::from(n),
-            SeekFrom::End(d) => i128::from(self.index.raw_len) + i128::from(d),
-            SeekFrom::Current(d) => i128::from(self.pos) + i128::from(d),
+            SeekFrom::End(d) => i128::from(self.index.raw_len).saturating_add(i128::from(d)),
+            SeekFrom::Current(d) => i128::from(self.pos).saturating_add(i128::from(d)),
         };
         if to < 0 {
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "seek before 0"));
@@ -350,7 +425,9 @@ impl ChunkEncoder {
         compressor.include_checksum(true)?;
         Ok(Self {
             compressor,
-            comp: Vec::with_capacity(zstd::zstd_safe::compress_bound(CHUNK_RAW + 64 * 1024)),
+            comp: Vec::with_capacity(zstd::zstd_safe::compress_bound(
+                CHUNK_RAW.saturating_add(64 * 1024),
+            )),
         })
     }
 

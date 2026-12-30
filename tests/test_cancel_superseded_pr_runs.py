@@ -212,6 +212,48 @@ class TokenPools(unittest.TestCase):
         self.assertEqual(headers["x-ratelimit-remaining"], "99")
         pool_req.assert_called_once()
 
+    def test_lists_remaining_statuses_and_cancels_remaining_candidates_in_parallel(self):
+        import io
+        import threading
+        from contextlib import redirect_stdout
+        from unittest import mock
+
+        list_barrier = threading.Barrier(len(c.LISTED) - 1, timeout=5.0)
+        cancel_barrier = threading.Barrier(2, timeout=5.0)
+        calls_lock = threading.Lock()
+        post_tokens: list[tuple[str, str]] = []
+
+        def fake_call(method, url, token):
+            if method == "GET" and "/actions/runs?" in url:
+                if f"status={c.LISTED[0]}" not in url:
+                    list_barrier.wait()
+                if "status=in_progress" in url:
+                    return 200, {"workflow_runs": [run(id=10), run(id=11), run(id=12)]}, {"x-ratelimit-remaining": "4000"}
+                return 200, {"workflow_runs": []}, {"x-ratelimit-remaining": "4000"}
+            if method == "GET" and "/branches/" in url:
+                return 200, {"name": BRANCH, "commit": {"sha": HEAD}, "protected": False}, {"x-ratelimit-remaining": "4000"}
+            if method == "POST" and url.endswith("/cancel"):
+                with calls_lock:
+                    post_tokens.append((token, url.rsplit("/", 2)[-2]))
+                if token == "ghs_pool1":
+                    return 403, {"message": "Resource not accessible by integration"}, {"x-ratelimit-remaining": "3990"}
+                if "/runs/10/" not in url:
+                    cancel_barrier.wait()
+                return 202, None, {"x-ratelimit-remaining": "3990"}
+            return 200, {"resources": {"core": {"limit": 1000, "used": 1, "remaining": 999, "reset": 0}}}, {}
+
+        env = {"GH_TOKENS": "ghs_pool1 ghs_pool2", "GH_TOKEN": "ghs_github", "GH_REPO": REPO,
+               "PR_HEAD_REF": BRANCH, "PR_HEAD_SHA": HEAD, "GITHUB_STEP_SUMMARY": ""}
+        out = io.StringIO()
+        with mock.patch.dict("os.environ", env), mock.patch.object(c, "call", fake_call), redirect_stdout(out):
+            c.main([])
+        self.assertIn("3 cancelled", out.getvalue())
+        # pool-1's 403 on run 10 is memoized so runs 11 and 12 skip straight to pool-2 without extra 403s.
+        pool1_posts = [rid for tok, rid in post_tokens if tok == "ghs_pool1"]
+        pool2_posts = sorted(rid for tok, rid in post_tokens if tok == "ghs_pool2")
+        self.assertEqual(pool1_posts, ["10"])
+        self.assertEqual(pool2_posts, ["10", "11", "12"])
+
     def test_the_workflow_hands_the_pool_tokens_and_github_token_last(self):
         doc = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
         env = doc["jobs"]["cancel"]["steps"][-1]["env"]

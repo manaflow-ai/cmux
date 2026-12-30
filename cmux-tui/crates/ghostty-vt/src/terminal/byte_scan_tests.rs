@@ -316,3 +316,91 @@ fn the_printable_run_ends_at_the_first_byte_outside_printable_ascii() {
     assert_eq!(printable_run_end(b"", 0), 0);
     assert_eq!(printable_run_end(b"abc", 3), 3);
 }
+
+/// Reference byte-at-a-time walk when line ends (LF, VT, FF) are NOT neutral.
+fn walk_with_line_ends(data: &[u8], from: usize) -> usize {
+    let mut at = from;
+    loop {
+        while at < data.len() && !matches!(data[at], 0x1b | b'\n' | 0x0b | 0x0c) && data[at] < 0x80
+        {
+            at += 1;
+        }
+        if at == data.len() {
+            return at;
+        }
+        let step = match data[at] {
+            0x1b => inert_csi_len(data, at),
+            byte if byte >= 0x80 => utf8_len(data, at),
+            _ => 0,
+        };
+        if step == 0 {
+            return at;
+        }
+        at += step;
+    }
+}
+
+/// The SIMD + simdutf8 `!line_ends_neutral` scan stops at the exact same index
+/// as the byte-at-a-time walk across line ends, CR/TAB, CSIs, and UTF-8 edges.
+#[test]
+fn neutral_run_end_without_line_ends_matches_byte_walk() {
+    const PIECES: &[&[u8]] = &[
+        b"plain ascii text 0123456789 ",
+        b"\r\t\x00\x07\x08",
+        b"\n",
+        b"\x0b",
+        b"\x0c",
+        b"\x1b[0m",
+        b"\x1b[38;5;196m",
+        b"\x1b[?25h",
+        b"\x1b",
+        b"\xc3\xa9",
+        b"\xe2\x94\x80",
+        b"\xf0\x9f\x9a\x80",
+        b"\xe0\x9f\xbf",
+        b"\xed\xa0\x80",
+        b"\xff",
+        b"\xe6\x97",
+    ];
+    let mut state: u64 = 9_173;
+    for _ in 0..2_000 {
+        let mut data = Vec::new();
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let count = 1 + usize::try_from(state >> 59).unwrap_or(0);
+        for _ in 0..count {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            data.extend_from_slice(
+                PIECES[usize::try_from(state >> 33).unwrap_or(0) % PIECES.len()],
+            );
+        }
+        for from in [0, 1, 15, 16, 17, data.len().saturating_sub(1), data.len()] {
+            if from <= data.len() {
+                assert_eq!(
+                    neutral_run_end(&data, from, false),
+                    walk_with_line_ends(&data, from),
+                    "{data:?} from {from}"
+                );
+            }
+        }
+    }
+}
+
+/// The zero-ESC pure-ASCII and ASCII-then-high 64-byte fast paths in
+/// `block::skip` match the byte walk at every offset.
+#[test]
+fn block_skip_zero_esc_fast_paths_match_walk() {
+    for suffix in [b"".as_slice(), b"\xc3\xa9tail", b"\xff", b"\x1b[0m", b"\x1b[?25h"] {
+        for prefix_len in 0..=140 {
+            let mut data = vec![b'a'; prefix_len];
+            data.extend_from_slice(suffix);
+            data.extend_from_slice(b"trailing ascii bytes");
+            for from in [0, 1, prefix_len.saturating_sub(1), prefix_len] {
+                assert_eq!(
+                    neutral_run_end(&data, from, true),
+                    walk(&data, from),
+                    "prefix_len={prefix_len} suffix={suffix:?} from={from}"
+                );
+            }
+        }
+    }
+}

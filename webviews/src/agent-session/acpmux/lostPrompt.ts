@@ -16,6 +16,7 @@ export const LOST_PROMPT_CONNECT_MS = Number.POSITIVE_INFINITY;
 /// `PromptResendNotice` from the host's outbox, never a deadline on a progressing send (Leo, 2026-11-24:
 /// "10s timeout for messages being sendsble is a shame. if it's making good progress, it shiukd be allowed to keep going?").
 export const LOST_PROMPT_SHOW_MS = 30_000;
+const NOOP = () => {};
 
 /// What the host's prompt outbox (Swift `AgentPanePromptRelay`, `_cmux/prompt_resend`) says of a resent
 /// prompt: `sent` on the wire, `accepted` by acpmux, `retrying` (acpmux busy or restarted; goes again in
@@ -36,31 +37,26 @@ export function promptResendNotice(params: unknown): PromptResendNotice | undefi
   if (!p || typeof p.sessionId !== "string" || typeof p.promptId !== "string") return undefined;
   const state = p.state;
   if (state !== "sent" && state !== "accepted" && state !== "retrying" && state !== "refused") return undefined;
-  const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
-  const retryInMs =
-    typeof p.retryInMs === "number" && Number.isFinite(p.retryInMs) ? Math.max(0, p.retryInMs) : undefined;
-  const code = text(p.code);
-  const reason = text(p.reason);
-  const message = text(p.message);
-  return {
+  const notice: PromptResendNotice = {
     sessionId: p.sessionId,
     promptId: p.promptId,
     state,
     attempt: typeof p.attempt === "number" ? p.attempt : 0,
-    ...(retryInMs !== undefined ? { retryInMs } : {}),
-    ...(code ? { code } : {}),
-    ...(reason ? { reason } : {}),
-    ...(message ? { message } : {}),
   };
+  if (typeof p.retryInMs === "number" && Number.isFinite(p.retryInMs)) notice.retryInMs = Math.max(0, p.retryInMs);
+  if (typeof p.code === "string" && p.code) notice.code = p.code;
+  if (typeof p.reason === "string" && p.reason) notice.reason = p.reason;
+  if (typeof p.message === "string" && p.message) notice.message = p.message;
+  return notice;
 }
 
 /// acpmux's refusal of a resent prompt as the error its "Not sent" row shows.
 export function resendRefusalError(notice: PromptResendNotice): Error & { code?: string; reason?: string } {
   // l10n-allow: the wire error's last-resort text; the notice carries its own
-  return Object.assign(new Error(notice.message ?? "acpmux refused this message."), {
-    ...(notice.code ? { code: notice.code } : {}),
-    ...(notice.reason ? { reason: notice.reason } : {}),
-  });
+  const error: Error & { code?: string; reason?: string } = new Error(notice.message ?? "acpmux refused this message.");
+  if (notice.code) error.code = notice.code;
+  if (notice.reason) error.reason = notice.reason;
+  return error;
 }
 
 /// What `AcpmuxDirectClient.send` adds to the error of a prompt lost with its connection.
@@ -93,7 +89,7 @@ export function clientWaiter<Client>() {
       return new Promise((resolve) => {
         let finished = false;
         let timer: ReturnType<typeof setTimeout> | undefined;
-        let unsubscribe = () => {};
+        let unsubscribe = NOOP;
         const done = (client: Client | undefined) => {
           if (finished) return;
           finished = true;

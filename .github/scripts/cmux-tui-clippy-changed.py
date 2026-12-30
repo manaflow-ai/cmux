@@ -1313,6 +1313,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"cmux-tui-clippy-changed: {', '.join(via_sources)} build(s) the changed sources from another "
                   f"member's directory")
             changed |= set(via_sources)
+        own_changed = set(changed)
         if via_manifest := sorted(reached - changed):
             print(f"cmux-tui-clippy-changed: the workspace manifest or Cargo.lock change reaches {', '.join(via_manifest)}")
         changed |= reached
@@ -1348,7 +1349,7 @@ def main(argv: list[str] | None = None) -> int:
                                  args.panic_ratchet, compare, libs)
         command = ["cargo", "clippy", "--locked", "--keep-going", *seeded_scope(packages, excluded, HACK in workspace.values()), *args_for_lint]
         scope = ", ".join(selected)
-        touched_members = changed
+        touched_members = own_changed
     if args.size_out:
         names = sorted(set(workspace.values())) if scope.startswith("the whole") else list(selected)
         args.size_out.write_text(f"{len(workspace) if scope.startswith('the whole') else len(selected)}\n")
@@ -2017,6 +2018,42 @@ def write_verdict(repo: Path, out: Path, result: ClippyRun, workspace: dict[str,
           + (f"red in {', '.join(sorted(red))}" if red else "green" if complete else "no verdict (unattributed red)"))
 
 
+def _is_ancestor_deepening(repo: Path, sha: str, base: str) -> bool:
+    """Whether SHA is an ancestor of BASE; on a shallow checkout (e.g. Blacksmith overflow),
+    deepen commit history only (--filter=tree:0, zero blobs/trees) before giving up."""
+    if not sha:
+        return False
+    check = ["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, base]
+    if subprocess.run(check, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+        return True
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        return False
+    shallow = subprocess.run(["git", "-C", str(repo), "rev-parse", "--is-shallow-repository"],
+                             capture_output=True, text=True)
+    if shallow.returncode != 0 or shallow.stdout.strip() != "true":
+        return False
+    remote = os.environ.get("CMUX_CLIPPY_VERDICT_REMOTE", "").strip()
+    if not remote:
+        if subprocess.run(["git", "-C", str(repo), "remote", "get-url", "origin"],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+            return False
+        remote = "origin"
+    for _ in range(2):
+        try:
+            res = subprocess.run(
+                ["git", "-C", str(repo), "fetch", "--no-tags", "--no-recurse-submodules",
+                 "--quiet", "--filter=tree:0", "--deepen=200", remote, base],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20,
+            )
+        except (OSError, subprocess.SubprocessError):
+            break
+        if res.returncode != 0:
+            break
+        if subprocess.run(check, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+            return True
+    return False
+
+
 def trusted_base_reds(repo: Path, base: str, workspace: dict[str, str]) -> tuple[dict[str, dict], str]:
     """The members the base fails to compile, from the recorded verdict at $CMUX_CLIPPY_BASE_VERDICT (write_verdict(),
     for the base or an earlier feat-cmux-next commit), and that verdict's commit. A member counts only when every
@@ -2035,8 +2072,7 @@ def trusted_base_reds(repo: Path, base: str, workspace: dict[str, str]) -> tuple
     # A verdict from after the base (the newest one, read while a PR's base is older) says nothing of the base: the
     # red it records may have landed after it, and its file ids match the base's whenever the red's own files are
     # older than both. clippy-base-seed.sh reads the newest at or before the base; this keeps any other one out.
-    if not sha or subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, base],
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+    if not sha or not _is_ancestor_deepening(repo, sha, base):
         print(f"cmux-tui-clippy-changed: the verdict at {sha[:12] or '?'} is not at or before the base "
               f"{base[:12]}; trusting none of it", flush=True)
         return {}, ""

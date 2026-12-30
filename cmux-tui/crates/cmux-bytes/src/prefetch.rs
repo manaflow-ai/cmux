@@ -13,8 +13,57 @@
 //! likely 200 MB asset ahead of a thousand likely source files; per byte holds the source first.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
 
 use crate::lanes::{Lane, Scheduler};
+
+/// Fast non-cryptographic hasher for short-lived internal path tables in [`rank`] and [`hit_stats`].
+#[derive(Default)]
+struct FastStrHasher(u64);
+
+impl Hasher for FastStrHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        const K: u64 = 0x517c_c1b7_2722_0a95;
+        let mut h = self.0;
+        let (chunks, rem) = bytes.as_chunks::<8>();
+        for chunk in chunks {
+            h = (h.rotate_left(5) ^ u64::from_ne_bytes(*chunk)).wrapping_mul(K);
+        }
+        let (u32s, tail) = rem.as_chunks::<4>();
+        for chunk in u32s {
+            h = (h.rotate_left(5) ^ u64::from(u32::from_ne_bytes(*chunk))).wrapping_mul(K);
+        }
+        for &b in tail {
+            h = (h.rotate_left(5) ^ u64::from(b)).wrapping_mul(K);
+        }
+        self.0 = h;
+    }
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+type FastBuildHasher = BuildHasherDefault<FastStrHasher>;
+
+/// Converts a non-negative `f64` to `u64` by truncation, saturating at `0` / `u64::MAX`.
+#[inline]
+fn f64_to_u64_clamped(v: f64) -> u64 {
+    const MANT_MASK: u64 = 0x000f_ffff_ffff_ffff;
+    const MANT_LEAD: u64 = 1u64 << 52;
+    if v.is_nan() || v < 1.0 {
+        return 0;
+    }
+    let bits = v.to_bits();
+    let exp = ((bits >> 52) & 0x7ff).wrapping_sub(1023);
+    if exp >= 64 {
+        return u64::MAX;
+    }
+    let mant = (bits & MANT_MASK) | MANT_LEAD;
+    if exp >= 52 { mant << exp.wrapping_sub(52) } else { mant >> 52u64.wrapping_sub(exp) }
+}
 
 /// Bytes a held file costs beyond its content: a frame header, a manifest row and an inode's
 /// worth. Without it, a thousand one-byte files with a 1% chance each would outrank a likely
@@ -33,7 +82,7 @@ pub struct Candidate {
 impl Candidate {
     /// Likelihood per byte held, the ranking key.
     pub fn value_per_byte(&self) -> f64 {
-        f64::from(self.likelihood) / (self.size + PER_FILE_COST) as f64
+        f64::from(self.likelihood) / self.size.saturating_add(PER_FILE_COST) as f64
     }
 
     /// Bytes a chat is expected to read from this file, the tie-break.
@@ -49,7 +98,8 @@ pub fn rank(
     already_held: &HashSet<String>,
     min_likelihood: f32,
 ) -> Vec<Candidate> {
-    let mut best: HashMap<&str, &Candidate> = HashMap::with_capacity(cands.len().min(65_536));
+    let mut best: HashMap<&str, &Candidate, FastBuildHasher> =
+        HashMap::with_capacity_and_hasher(cands.len().min(65_536), FastBuildHasher::default());
     for c in cands {
         if c.likelihood.partial_cmp(&min_likelihood).is_none_or(|o| o.is_lt())
             || already_held.contains(&c.path)
@@ -79,12 +129,12 @@ pub fn plan(
     window_s: f64,
     budget_bytes: u64,
 ) -> Vec<Candidate> {
-    let link = (idle_bytes_per_s.max(0.0) * window_s.max(0.0)).min(u64::MAX as f64) as u64;
+    let link = f64_to_u64_clamped(idle_bytes_per_s.max(0.0) * window_s.max(0.0));
     let mut left = link.min(budget_bytes);
     let mut out = Vec::new();
     for c in ranked {
         if c.size <= left {
-            left -= c.size;
+            left = left.saturating_sub(c.size);
             out.push(c.clone());
         }
     }
@@ -120,25 +170,30 @@ pub fn hit_stats(
 ) -> HitStats {
     let (mut hits, mut hit_bytes, mut bytes) = (0u64, 0u64, 0u64);
     for (p, size) in first_turn_reads {
-        bytes += size;
+        bytes = bytes.saturating_add(*size);
         if held.contains_key(p) {
-            hits += 1;
-            hit_bytes += size;
+            hits = hits.saturating_add(1);
+            hit_bytes = hit_bytes.saturating_add(*size);
         }
-    }
-    let mut read: HashSet<&str> = HashSet::with_capacity(all_reads.len() + first_turn_reads.len());
-    for (p, _) in all_reads.iter().chain(first_turn_reads) {
-        read.insert(p.as_str());
     }
     let mut held_never_read_bytes = 0u64;
     let mut held_bytes = 0u64;
-    for (p, &s) in held {
-        held_bytes += s;
-        if !read.contains(p.as_str()) {
-            held_never_read_bytes += s;
+    if !held.is_empty() {
+        let mut read: HashSet<&str, FastBuildHasher> = HashSet::with_capacity_and_hasher(
+            all_reads.len().saturating_add(first_turn_reads.len()),
+            FastBuildHasher::default(),
+        );
+        for (p, _) in all_reads.iter().chain(first_turn_reads) {
+            read.insert(p.as_str());
+        }
+        for (p, &s) in held {
+            held_bytes = held_bytes.saturating_add(s);
+            if !read.contains(p.as_str()) {
+                held_never_read_bytes = held_never_read_bytes.saturating_add(s);
+            }
         }
     }
-    let n = first_turn_reads.len() as u64;
+    let n = u64::try_from(first_turn_reads.len()).unwrap_or(u64::MAX);
     HitStats {
         first_turn_hit_rate: if n == 0 { 1.0 } else { hits as f64 / n as f64 },
         first_turn_hit_bytes_rate: if bytes == 0 { 1.0 } else { hit_bytes as f64 / bytes as f64 },

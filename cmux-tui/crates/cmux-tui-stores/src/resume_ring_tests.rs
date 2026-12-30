@@ -213,3 +213,16 @@ fn steady_state_4mib_ring_never_exceeds_budget_capacity() {
     assert_eq!(tail[0], 96);
     assert_eq!(tail[RESUME_RING_BYTES - 1], 160);
 }
+
+#[test]
+fn generation_stack_formatter_matches_std_format_at_boundaries() {
+    let values = [0u64, 1, 9, 10, 15, 16, 255, 0xdead_beef_cafe_babe, u64::MAX - 1, u64::MAX];
+    for &nonce in &values {
+        for &epoch in &values {
+            let stamp = StreamStamp { nonce, epoch, ..Default::default() };
+            let formatted = stamp.generation();
+            assert_eq!(formatted, format!("{nonce:x}.{epoch}"));
+            assert_eq!(StreamStamp::parse_generation(&formatted), Some((nonce, epoch)));
+        }
+    }
+}

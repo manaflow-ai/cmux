@@ -26,12 +26,31 @@ fn decayed_frecency(entry: &crate::FrecencyEntry, now: f64, half_life: f64) -> f
     entry.score * 2f64.powf(-elapsed / half_life)
 }
 
+/// Converts a non-negative `f64` clamped to `0..=MAXIMUM_BOOST` to `i64` without truncating casts.
+#[inline]
+fn boost_to_i64(v: f64) -> i64 {
+    if v.is_nan() || v < 1.0 {
+        return 0;
+    }
+    if v >= 60.0 {
+        return MAXIMUM_BOOST;
+    }
+    const MANT_MASK: u64 = 0x000f_ffff_ffff_ffff;
+    const MANT_LEAD: u64 = 1u64 << 52;
+    let bits = v.to_bits();
+    let exp = ((bits >> 52) & 0x7ff).wrapping_sub(1023);
+    let mant = (bits & MANT_MASK) | MANT_LEAD;
+    let val =
+        if exp >= 52 { mant << exp.wrapping_sub(52) } else { mant >> 52u64.wrapping_sub(exp) };
+    i64::try_from(val).unwrap_or(MAXIMUM_BOOST).min(MAXIMUM_BOOST)
+}
+
 pub(super) fn frecency_boost(store: Option<&Frecency>, key: Option<&str>, now: f64) -> i64 {
     let score = frecency_score(store, key, now);
     if score <= 0.01 {
         return 0;
     }
-    MAXIMUM_BOOST.min((18.0 * (1.0 + score).log2()).round() as i64)
+    boost_to_i64((18.0 * (1.0 + score).log2()).round())
 }
 
 pub(super) fn top_frecency_keys(store: Option<&Frecency>, limit: usize, now: f64) -> Vec<String> {

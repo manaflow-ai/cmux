@@ -35,7 +35,10 @@ export function UIPickChip({
   const t = useT();
   const { label: form, collapse } = useContext(UIPickDesignContext);
   const { title, caption } = uiPickRows(t, name, text, form);
-  const read = [...title, ...caption].map((part) => part.text).join(LABEL_SEPARATOR);
+  const readParts: string[] = [];
+  for (let i = 0; i < title.length; i += 1) readParts.push(title[i]!.text);
+  for (let i = 0; i < caption.length; i += 1) readParts.push(caption[i]!.text);
+  const read = readParts.join(LABEL_SEPARATOR);
   return (
     <ContentChip
       host={host}
@@ -46,9 +49,9 @@ export function UIPickChip({
       title={title}
       label={caption}
       accessibleName={read}
-      {...(remove ? { remove } : {})}
-      {...(open === undefined ? {} : { open })}
-      {...(onOpenChange ? { onOpenChange } : {})}
+      remove={remove}
+      open={open}
+      onOpenChange={onOpenChange}
       text={text}
     />
   );

@@ -34,8 +34,11 @@ export function marksPaste(text: string): boolean {
 /// `pastes` remembered with `text` added, oldest dropped past REMEMBERED_PASTES. The same text
 /// pasted twice is remembered twice: each copy in the draft goes as pasted.
 export function remember(pastes: readonly string[], text: string): string[] {
-  if (!marksPaste(text)) return [...pastes];
-  return [...pastes, text].slice(-REMEMBERED_PASTES);
+  if (!marksPaste(text)) return pastes.slice();
+  const start = pastes.length >= REMEMBERED_PASTES ? pastes.length - REMEMBERED_PASTES + 1 : 0;
+  const out = pastes.slice(start);
+  out.push(text);
+  return out;
 }
 
 /// The prompt with each remembered paste still in `text` as pasted put in its place as a placed
@@ -55,7 +58,8 @@ export function markPastes(
     if (needle && !needle.includes(INLINE_ATTACHMENT_MARK)) counts.set(needle, (counts.get(needle) ?? 0) + 1);
   }
   if (counts.size === 0) return prompt;
-  const ordered = counts.size > 1 ? [...counts].sort((a, b) => b[0].length - a[0].length) : [...counts];
+  const ordered = Array.from(counts);
+  if (ordered.length > 1) ordered.sort((a, b) => b[0].length - a[0].length);
   // The text as runs: plain text still to search, and the tokens of chips placed so far.
   let runs: { text: string; placed: boolean }[] = [{ text: prompt.text, placed: false }];
   const added: ComposerAttachment[] = [];
@@ -77,7 +81,8 @@ export function markPastes(
       }
       let pos = 0;
       while (at >= 0 && left > 0) {
-        const chip: ComposerAttachment = { ...pastedTextAttachment(needle), inline: true };
+        const chip: ComposerAttachment = pastedTextAttachment(needle);
+        chip.inline = true;
         added.push(chip);
         if (at > pos) nextRuns.push({ text: runText.slice(pos, at), placed: false });
         nextRuns.push({ text: inlineToken(chip.id), placed: true });
@@ -92,7 +97,7 @@ export function markPastes(
   if (!added.length) return prompt;
   let text = "";
   for (let i = 0; i < runs.length; i += 1) text += runs[i]!.text;
-  return { text, attachments: [...prompt.attachments, ...added] };
+  return { text, attachments: prompt.attachments.length === 0 ? added : prompt.attachments.concat(added) };
 }
 
 /// A prompt coming back to the composer (refused, taken back, a steer withdrawn, edited from the

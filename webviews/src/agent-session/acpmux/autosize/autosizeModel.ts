@@ -188,24 +188,25 @@ function rowOf(value: unknown): AutoSizeRow | undefined {
   if (value.to !== undefined && value.to !== null && !to) return undefined;
   const hold = value.hold === undefined || value.hold === null ? undefined : holdOf(value.hold);
   const offer = value.offer === undefined || value.offer === null ? undefined : offerOf(value.offer);
-  return {
+  const row: { -readonly [K in keyof AutoSizeRow]: AutoSizeRow[K] } = {
     key,
     machine,
     record,
     kind: kind as AutoSizeKind,
-    ...(hold ? { hold } : {}),
     cause: cause as AutoSizeCause,
     cause_text,
     from,
-    ...(to ? { to } : {}),
     hourly_usd,
     rate_change_usd,
     line,
-    ...(offer ? { offer } : {}),
     at_ms,
     last_at_ms,
     count,
   };
+  if (hold) row.hold = hold;
+  if (to) row.to = to;
+  if (offer) row.offer = offer;
+  return row;
 }
 
 /// `place.autosize` (Rust `autosize_row::Row` JSON, oldest first): every well-formed row, a malformed one dropped;

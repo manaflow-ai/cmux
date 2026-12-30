@@ -320,8 +320,9 @@ impl WatchRegistry {
                         setup_slots,
                         teardown_slots,
                     ));
-                    slot.opening.as_mut().expect("opening was just reserved").abort =
-                        Some(task.abort_handle());
+                    if let Some(opening) = slot.opening.as_mut() {
+                        opening.abort = Some(task.abort_handle());
+                    }
                     Reservation::Accepted { previous }
                 }
             }
@@ -471,7 +472,7 @@ fn commit_open(
             let run_setup_slots = setup_slots;
             let run_cancellation = cancellation.clone();
             let run_live = Arc::clone(&live);
-            let run_prepared = prepared.take().expect("prepared watch present");
+            let Some(run_prepared) = prepared.take() else { return };
             let task = tokio::spawn(async move {
                 // Install the active slot before allowing the runner to poll.
                 // This closes the fast-exit race where cleanup could otherwise
@@ -847,13 +848,18 @@ async fn drain_burst(
     burst: &mut Vec<Result<notify::Event, notify::Error>>,
     cancellation: &CancellationToken,
 ) {
-    let flush_at = tokio::time::Instant::now() + DEBOUNCE_MAX_LATENCY;
+    let Some(flush_at) = tokio::time::Instant::now().checked_add(DEBOUNCE_MAX_LATENCY) else {
+        return;
+    };
     loop {
         let now = tokio::time::Instant::now();
-        if now >= flush_at {
+        let Some(remaining) = flush_at.checked_duration_since(now) else {
+            return;
+        };
+        if remaining.is_zero() {
             return;
         }
-        let quiet = DEBOUNCE_QUIET.min(flush_at - now);
+        let quiet = DEBOUNCE_QUIET.min(remaining);
         tokio::select! {
             biased;
             _ = cancellation.cancelled() => return,
@@ -894,7 +900,7 @@ fn build_ignore_matcher(root: &Path) -> ignore::gitignore::Gitignore {
     let mut seen = 0_usize;
     for entry in walker.build() {
         let Ok(entry) = entry else { continue };
-        seen += 1;
+        seen = seen.saturating_add(1);
         if seen > 50_000 {
             break;
         }
@@ -924,7 +930,7 @@ fn record(
 ) {
     match change_index.get(&change.path) {
         Some(&index) => {
-            let existing = &mut changes[index];
+            let Some(existing) = changes.get_mut(index) else { return };
             // Merge within one burst: created-then-modified stays created;
             // anything ending deleted is deleted; a rename target wins.
             existing.kind = match (existing.kind, change.kind) {
@@ -984,8 +990,10 @@ fn collect_changes(
                 push(path, wire::FsWatchChangeKind::Deleted, None);
             }
         }
-        EventKind::Modify(ModifyKind::Name(RenameMode::Both)) if event.paths.len() == 2 => {
-            push(&event.paths[1], wire::FsWatchChangeKind::Renamed, Some(&event.paths[0]));
+        EventKind::Modify(ModifyKind::Name(RenameMode::Both)) => {
+            if let [from, to] = event.paths.as_slice() {
+                push(to, wire::FsWatchChangeKind::Renamed, Some(from));
+            }
         }
         EventKind::Modify(ModifyKind::Name(RenameMode::From)) => {
             for path in &event.paths {
