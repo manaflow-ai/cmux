@@ -79,16 +79,24 @@ def clean_base_merges(repo: Path, old: str, new: str) -> list[str]:
     """The branch's own merges in old..new (first parent, none already on a base branch) whose second parent
     is on a base branch and whose tree is exactly what merging the parents gives (no conflict resolution, no
     other change). A base merge brings in the base's own merge commits; those are not the branch's."""
-    bases = [ref for ref in (f"refs/remotes/origin/{name}" for name in BASE_BRANCHES)
-             if git(repo, "rev-parse", "-q", "--verify", ref)]
+    base_refs = [f"refs/remotes/origin/{name}" for name in BASE_BRANCHES]
+    bases = [ref for ref in git(repo, "for-each-ref", "--format=%(refname)", *base_refs).splitlines() if ref]
+    if not bases:
+        return []
     found = []
-    for merge in git(repo, "rev-list", "--first-parent", "--merges", f"{old}..{new}", "--not", *bases).split():
-        parents = git(repo, "rev-list", "--parents", "-n", "1", merge).split()[1:]
+    for row in git(repo, "log", "--first-parent", "--merges", "--format=%H%x09%T%x09%P",
+                   f"{old}..{new}", "--not", *bases).splitlines():
+        fields = row.split("\t")
+        if len(fields) != 3:
+            continue
+        merge, tree, parents_text = fields
+        parents = parents_text.split()
         if len(parents) != 2:
             continue
-        on_base = any(is_ancestor(repo, parents[1], ref) for ref in bases)
+        if not any(is_ancestor(repo, parents[1], ref) for ref in bases):
+            continue
         merged = git(repo, "merge-tree", "--write-tree", *parents).splitlines()
-        if on_base and merged and merged[0] == git(repo, "rev-parse", f"{merge}^{{tree}}"):
+        if merged and merged[0] == tree:
             found.append(merge)
             break  # one is enough to warn
     return found
