@@ -716,10 +716,12 @@ mod outbox_attempt;
 mod outbox_deliver;
 
 pub(super) use outbox_attempt::attempt_once;
+#[cfg(test)]
 pub(crate) use outbox_attempt::taken_without_turn;
 use outbox_attempt::*;
 use outbox_deliver::deliver;
 pub(crate) use outbox_deliver::redeliver_open;
+#[cfg(all(test, acpmux_tests_server))]
 use outbox_deliver::*;
 
 #[cfg(all(test, acpmux_tests_server))]
