@@ -260,3 +260,24 @@ async fn the_first_id_of_a_chat_that_continued_on_a_copy_still_opens_that_chat()
     assert_eq!(id(hub.adopted_session(&stores, "claude", FRESH)), None);
     let _ = std::fs::remove_dir_all(home);
 }
+
+/// The chat an earlier id opens is a Claude chat still on a conversation: one that has none
+/// now starts a fresh one, so the id is free to open as a chat of its own.
+#[tokio::test]
+async fn an_id_a_chat_left_opens_it_only_while_it_runs_on_a_conversation() {
+    let home = home("left");
+    let hub = hub(&home);
+    let session = chat(&hub, "left", ASKED);
+    roll(&hub, &session, &home, ASKED, MADE);
+    let stores = store_families(&hub.config.try_read().unwrap());
+    let open = |id: &str| {
+        super::adopted_or_continued_in(&hub.sessions.lock().unwrap(), &stores, "claude", id)
+            .map(|s| s.id.clone())
+    };
+    assert_eq!(open(ASKED), Some("left".into()));
+
+    hub.surgery_switch(&session, None, MADE, "claude");
+    assert_eq!(open(ASKED), None);
+    assert_eq!(open(MADE), None);
+    let _ = std::fs::remove_dir_all(home);
+}

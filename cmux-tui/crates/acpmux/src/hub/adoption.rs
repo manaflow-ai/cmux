@@ -265,19 +265,26 @@ impl Hub {
 
     /// The session that already adopted `agent_session_id` in store `family`, so
     /// adopting twice opens the same session instead of two resuming one.
-    /// Any profile that reads the store counts (`adopted_in`).
+    /// Any profile that reads the store counts, and so does a chat that continued on a copy
+    /// of the conversation since (`adopted_or_continued_in`).
     fn adopted_session(
         &self,
         stores: &StoreFamilies,
         family: &str,
         agent_session_id: &str,
     ) -> Option<Arc<Session>> {
-        adopted_in(&self.sessions.lock().unwrap(), stores, family, agent_session_id)
+        adopted_or_continued_in(&self.sessions.lock().unwrap(), stores, family, agent_session_id)
     }
 
     /// An agent that could not load the adopted session started a fresh one
     /// instead; with no acpmux history to rehydrate, that would be a new
     /// conversation posing as the adopted one, so the session is removed.
+    ///
+    /// A chat on another id resumed the asked conversation in one case only: its transcript
+    /// was past the size bound, so acpmux continued it on a copy as the agent started
+    /// (`transcript_rollover.rs` `rollover_at_start`) and the chat recorded that copy as the
+    /// asked conversation's continuation. An id the chat did not record that way is refused as
+    /// before, and the copy its start made, used by nothing, goes with the chat.
     pub(super) async fn check_resumed(
         &self,
         session: &Arc<Session>,
@@ -287,15 +294,22 @@ impl Hub {
         super::titles::keep_adopted_title(
             &mut session.meta.lock().unwrap_or_else(|e| e.into_inner()),
         );
-        if session.read_meta(|m| m.agent_session_id.clone()).as_deref()
-            == Some(adopt.agent_session_id.as_str())
-        {
+        let asked = adopt.agent_session_id.as_str();
+        let now = session.read_meta(|m| m.agent_session_id.clone());
+        if now.as_deref() == Some(asked) {
+            return Ok(());
+        }
+        let rollovers = self.rollovers(session);
+        if now.as_deref().is_some_and(|now| {
+            super::surgery::transcript_rollover::continues(&rollovers, asked, now)
+        }) {
             return Ok(());
         }
         // Another Codex still writing the thread (classic cmux's terminal, a bare `codex` the
         // live check cannot tie to it) refuses the load: say so, not "could not resume" (cx-l7g6k).
         let held = self.load_error(session).is_some_and(|e| e.contains("active writer"));
         let _ = self.kill(session, true).await;
+        self.remove_unused_continuations(session, &rollovers);
         if held {
             return Err(RpcError::invalid_params(format!(
                 "{agent} session {} is still open in another app, such as classic cmux: \
@@ -579,6 +593,35 @@ pub(super) fn adopted_in(
                 && session_store(stores, &m).is_some_and(|f| f == family)
         })
         .cloned()
+}
+
+/// The session an adopt of `agent_session_id` opens instead of making one: the session on
+/// that id now ([`adopted_in`]), else the Claude chat that ran on it and moved on. A chat
+/// whose transcript continued on a copy (`transcript_rollover.rs`) runs on the copy's id and
+/// stays one conversation, its first id kept in `previous_agent_session_ids`: opening that id
+/// again opens the chat, never a second one that resumes the same transcript beside it.
+pub(super) fn adopted_or_continued_in(
+    sessions: &HashMap<String, Arc<Session>>,
+    stores: &StoreFamilies,
+    family: &str,
+    agent_session_id: &str,
+) -> Option<Arc<Session>> {
+    adopted_in(sessions, stores, family, agent_session_id).or_else(|| {
+        sessions
+            .values()
+            .filter(|_| family == "claude")
+            .filter(|s| {
+                s.read_meta(|m| {
+                    // A chat with no conversation now starts a fresh one: it holds none.
+                    m.agent_session_id.is_some()
+                        && m.claude_session_ids().any(|id| id == agent_session_id)
+                        && session_store(stores, m).is_some_and(|f| f == family)
+                })
+            })
+            // One chat records an id; were there two, the same one opens every time.
+            .min_by(|a, b| a.id.cmp(&b.id))
+            .cloned()
+    })
 }
 
 /// True when both paths name one directory (`/tmp` and `/private/tmp`,
