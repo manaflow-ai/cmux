@@ -488,9 +488,18 @@ fn sha256_file(path: &Path) -> io::Result<String> {
         if read == 0 {
             break;
         }
-        hasher.update(&buffer[..read]);
+        if let Some(chunk) = buffer.get(..read) {
+            hasher.update(chunk);
+        }
     }
-    Ok(hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(digest.len().saturating_mul(2));
+    for byte in digest {
+        out.push(HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0') as char);
+        out.push(HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0') as char);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

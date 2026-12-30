@@ -199,7 +199,7 @@ pub(super) fn read(
     let (from, mut tally) = session.resume_point(prev, &stamp);
     let offset = session.fold_from(from, |line| {
         if MESSAGE_FINDER.find(line).is_some() {
-            tally.messages += 1;
+            tally.messages = tally.messages.saturating_add(1);
             if tally.first_prompt.is_none()
                 && let Ok(record) = serde_json::from_slice::<PiMessageLine>(line)
                 && let Some(msg) = record.message

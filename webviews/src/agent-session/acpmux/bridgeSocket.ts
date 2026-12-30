@@ -124,19 +124,18 @@ function recoverClosedQuestionKeyRefusal(event: TransportEvent): void {
     const data = rpc.data as
       | { code?: unknown; details?: unknown; reason?: unknown; detail?: unknown; cwd?: unknown }
       | undefined;
+    const fields: Record<string, unknown> = { code: data?.code ?? rpc.code };
+    if (data?.details !== undefined) fields.details = data.details;
+    if (typeof data?.reason === "string") fields.reason = data.reason;
+    if (typeof data?.detail === "string") fields.detail = data.detail;
+    if (typeof data?.cwd === "string") fields.cwd = data.cwd;
     const refusal = Object.assign(
       new AcpmuxRpcError({
         code: rpc.code,
         message: typeof rpc.message === "string" ? rpc.message : undefined,
         data: rpc.data,
       }),
-      {
-        code: data?.code ?? rpc.code,
-        ...(data?.details === undefined ? {} : { details: data.details }),
-        ...(typeof data?.reason === "string" ? { reason: data.reason } : {}),
-        ...(typeof data?.detail === "string" ? { detail: data.detail } : {}),
-        ...(typeof data?.cwd === "string" ? { cwd: data.cwd } : {}),
-      },
+      fields,
     );
     deliverQuestionKeyRequest(pending.request, Promise.reject(refusal));
   }

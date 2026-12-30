@@ -12,6 +12,7 @@
 // transcript calls it on the next switch and on unmount). Motion off or a zero motion token: nothing.
 // Reduce Motion: the same elements fade, with no travel.
 import { prefersReducedMotion } from "../../ui/mediaQuery";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { MOTION_MS, MOTION_SPRING } from "../../motion/scale.generated";
 import { springEasing } from "../../ui/motion/motionMode";
 import { motionToken } from "../../ui/motion/motionTokens";
@@ -34,7 +35,7 @@ type Part = { element: Element; delay: number; duration: number; from: Keyframe;
 function motionMode(doc: Document): "full" | "reduced" | "none" {
   const root = doc.documentElement;
   const view = doc.defaultView;
-  if (!view || !entranceAllowed(doc)) return "none";
+  if (!view || isPageHidden(doc) || !entranceAllowed(doc)) return "none";
   if (root.dataset.cmuxMotion === "off") return "none";
   const token = motionToken(root, "--agent-motion-in", doc);
   if (token && !(Number.parseFloat(token) > 0)) return "none";
@@ -166,7 +167,8 @@ export function playChatSwitch(
     for (let i = 0; i < prevAnimations.length; i += 1) {
       const animation = prevAnimations[i]!;
       if (animation.playState === "running" || animation.playState === "paused") {
-        (moving ??= new Set()).add((animation.effect as KeyframeEffect | null)?.target);
+        if (moving === undefined) moving = new Set();
+        moving.add((animation.effect as KeyframeEffect | null)?.target);
       }
     }
   }
@@ -190,10 +192,29 @@ export function playChatSwitch(
       }),
     );
   }
+  let stopped = false;
+  let stopVisibility: (() => void) | undefined;
+  const clearVisibility = () => {
+    stopVisibility?.();
+    stopVisibility = undefined;
+  };
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    clearVisibility();
+    for (const animation of animations) animation.cancel();
+  };
+  const doc = scroller.ownerDocument;
+  if (animations.length > 0 && typeof doc?.addEventListener === "function") {
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) stop();
+    }, doc);
+    if (animations.every((animation) => animation.finished && typeof animation.finished.then === "function")) {
+      void Promise.allSettled(animations.map((animation) => animation.finished)).then(clearVisibility);
+    }
+  }
   return {
     animations,
-    stop() {
-      for (const animation of animations) animation.cancel();
-    },
+    stop,
   };
 }

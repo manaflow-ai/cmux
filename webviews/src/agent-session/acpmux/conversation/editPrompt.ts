@@ -90,7 +90,8 @@ export function trackEditableTurns(
         through = row.seq;
       }
     } else if (editable && through !== undefined && isEditablePrompt(row)) {
-      (open ??= []).push({ index, id: row.id, seq: through });
+      if (open === undefined) open = [];
+      open.push({ index, id: row.id, seq: through });
     }
   }
   let same = false;

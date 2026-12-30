@@ -1,4 +1,4 @@
-import { useLayoutEffect, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, useSyncExternalStore } from "react";
 import type { MentionTrigger } from "./emojiTokens";
 
 /// The composer's prompt text and caret, outside React state (Leo: "we need typing in the gui to be
@@ -44,14 +44,11 @@ const isWhitespace = (text: string, index: number): boolean => {
   return code <= 32 ? code === 32 || (code >= 9 && code <= 13) : code >= 160 && WHITESPACE_CHAR_RE.test(text[index]!);
 };
 
-function notifyListeners(set: Set<() => void>): void {
-  const size = set.size;
-  if (size === 0) return;
-  if (size === 1) {
-    set.values().next().value!();
-    return;
+function notifyListeners(set: Set<() => void>, snapshot: readonly (() => void)[]): void {
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (set.has(listener)) listener();
   }
-  for (const listener of Array.from(set)) listener();
 }
 
 export class PromptText {
@@ -60,7 +57,9 @@ export class PromptText {
   #mention: MentionTrigger | undefined;
   #dismissed = new Set<PromptDismissal>();
   #listeners = new Set<() => void>();
+  #listenersSnapshot: (() => void)[] | null = null;
   #textListeners = new Set<() => void>();
+  #textListenersSnapshot: (() => void)[] | null = null;
   #facts: PromptFacts | undefined;
   #factsFor:
     | { text: string; caret: number; mention: MentionTrigger | undefined; dismissed: number; probe: RecallProbe }
@@ -97,7 +96,7 @@ export class PromptText {
       this.#dismissed.clear();
       this.#dismissedVersion += 1;
     }
-    if (changed) notifyListeners(this.#textListeners);
+    if (changed) this.#notifyText();
     if (changed || moved || cleared) this.#notify();
   }
 
@@ -127,16 +126,18 @@ export class PromptText {
   /// React's subscription: text, caret or a dismissal changed.
   subscribe = (listener: () => void) => {
     this.#listeners.add(listener);
+    this.#listenersSnapshot = null;
     return () => {
-      this.#listeners.delete(listener);
+      if (this.#listeners.delete(listener)) this.#listenersSnapshot = null;
     };
   };
 
   /// Called synchronously on each text change (not caret moves).
   subscribeText(listener: () => void) {
     this.#textListeners.add(listener);
+    this.#textListenersSnapshot = null;
     return () => {
-      this.#textListeners.delete(listener);
+      if (this.#textListeners.delete(listener)) this.#textListenersSnapshot = null;
     };
   }
 
@@ -223,7 +224,33 @@ export class PromptText {
   }
 
   #notify() {
-    notifyListeners(this.#listeners);
+    const size = this.#listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      this.#listeners.values().next().value!();
+      return;
+    }
+    let snapshot = this.#listenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...this.#listeners];
+      this.#listenersSnapshot = snapshot;
+    }
+    notifyListeners(this.#listeners, snapshot);
+  }
+
+  #notifyText() {
+    const size = this.#textListeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      this.#textListeners.values().next().value!();
+      return;
+    }
+    let snapshot = this.#textListenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...this.#textListeners];
+      this.#textListenersSnapshot = snapshot;
+    }
+    notifyListeners(this.#textListeners, snapshot);
   }
 
   /// The frame draws the current prompt, including text that changed without changing its controls.
@@ -237,7 +264,8 @@ export class PromptText {
 
 /// The frame's view of the prompt: renders only when a fact changes.
 export function usePromptFacts(prompt: PromptText, probe: RecallProbe): PromptFacts {
-  const facts = useSyncExternalStore(prompt.subscribe, () => prompt.facts(probe));
+  const getSnapshot = useCallback(() => prompt.facts(probe), [prompt, probe]);
+  const facts = useSyncExternalStore(prompt.subscribe, getSnapshot);
   useLayoutEffect(() => prompt.shown(facts), [prompt, facts]);
   return facts;
 }

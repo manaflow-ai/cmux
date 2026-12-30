@@ -47,8 +47,22 @@ package final class TabDragGhostPanel {
     private let sourceTab: TabID?
     /// The last frame `render` drew, drawn again after a theme change (a still pointer sends no frame).
     private var lastMotion: TabDragGhostMotion?
+    package struct LocalRenderState: Equatable {
+        package let tabFrame: CGRect
+        package let cardFrame: CGRect
+        package let glassAlpha: CGFloat
+        package let thumbFrame: CGRect
+        package let thumbOpacity: Float
+        package let tabShadowOpacity: Float
+        package let scale: CGFloat
+        package let pivot: CGPoint
+        package let tabCornerRadius: CGFloat
+    }
+
     /// Cached geometry of `tabLayer.shadowPath` so 120Hz translation frames do not reallocate a CGPath.
     private var tabShadowKey: (size: CGSize, corner: CGFloat)?
+    /// Last panel-local layer state applied by `render(_:)`, so 120Hz pure translation frames skip CA commits.
+    package private(set) var lastRenderLocalState: LocalRenderState?
     private var appliedRenderKey: RenderKey?
     var renderApplyCount = 0
     var thumbnailApplyCount = 0
@@ -173,33 +187,46 @@ package final class TabDragGhostPanel {
         if panel.frame.origin != origin { panel.setFrameOrigin(origin) }
         if panel.alphaValue != motion.presentedOpacity { panel.alphaValue = motion.presentedOpacity }
 
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         let tabLocal = tab.offsetBy(dx: -origin.x, dy: -origin.y)
         let current = layout.card.offsetBy(dx: -origin.x, dy: -origin.y)
-        if glass.frame != current { glass.frame = current }
         let glassAlpha = onGlass ? 1 : c
-        if glass.alphaValue != glassAlpha { glass.alphaValue = glassAlpha }
         let thumbHeight = max(0, current.height - tab.height - inset * 3)
         let thumbFrame = CGRect(x: current.minX + inset, y: current.minY + inset,
                                 width: max(0, current.width - inset * 2), height: thumbHeight)
-        if thumbLayer.frame != thumbFrame { thumbLayer.frame = thumbFrame }
         let thumbOpacity = Float(c)
+        let tabShadowOpacity: Float = onGlass ? 0 : Float(PopupStyle.elevation2.alpha * (1 - c))
+        let s = layout.scale
+        let pivot = s != 1 ? CGPoint(x: layout.pivot.x - origin.x, y: layout.pivot.y - origin.y) : .zero
+        let state = LocalRenderState(tabFrame: tabLocal, cardFrame: current, glassAlpha: glassAlpha,
+                                     thumbFrame: thumbFrame, thumbOpacity: thumbOpacity,
+                                     tabShadowOpacity: tabShadowOpacity, scale: s, pivot: pivot,
+                                     tabCornerRadius: Metrics.tabCornerRadius)
+        guard lastRenderLocalState != state else { return }
+        lastRenderLocalState = state
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if glass.frame != current { glass.frame = current }
+        if glass.alphaValue != glassAlpha { glass.alphaValue = glassAlpha }
+        if thumbLayer.frame != thumbFrame { thumbLayer.frame = thumbFrame }
         if thumbLayer.opacity != thumbOpacity { thumbLayer.opacity = thumbOpacity }
         if tabLayer.frame != tabLocal { tabLayer.frame = tabLocal }
         updateTabShadowPath(for: tabLocal.size)
-        let shadowOpacity = onGlass ? 0 : Float(PopupStyle.elevation2.alpha * (1 - c))
-        if tabLayer.shadowOpacity != shadowOpacity { tabLayer.shadowOpacity = shadowOpacity }
-        let s = layout.scale
-        if s != 1 {
-            // The root layer's anchor is (0, 0) (AppKit), so the pivot is explicit.
-            let pivot = CGPoint(x: layout.pivot.x - origin.x, y: layout.pivot.y - origin.y)
-            var transform = CATransform3DMakeTranslation(pivot.x, pivot.y, 0)
-            transform = CATransform3DScale(transform, s, s, 1)
-            transform = CATransform3DTranslate(transform, -pivot.x, -pivot.y, 0)
-            root.layer?.sublayerTransform = transform
-        } else {
-            root.layer?.sublayerTransform = CATransform3DIdentity
+        if tabLayer.shadowOpacity != tabShadowOpacity { tabLayer.shadowOpacity = tabShadowOpacity }
+        if let rootLayer = root.layer {
+            let nextTransform: CATransform3D
+            if s != 1 {
+                // The root layer's anchor is (0, 0) (AppKit), so the pivot is explicit.
+                var transform = CATransform3DMakeTranslation(pivot.x, pivot.y, 0)
+                transform = CATransform3DScale(transform, s, s, 1)
+                transform = CATransform3DTranslate(transform, -pivot.x, -pivot.y, 0)
+                nextTransform = transform
+            } else {
+                nextTransform = CATransform3DIdentity
+            }
+            if !CATransform3DEqualToTransform(rootLayer.sublayerTransform, nextTransform) {
+                rootLayer.sublayerTransform = nextTransform
+            }
         }
         CATransaction.commit()
     }

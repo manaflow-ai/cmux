@@ -84,7 +84,7 @@ export function senderMissingText(ref: string): string {
 export function paneNotices(sinks: PaneNoticeSinks): PaneNotices {
   const transcript = (text: string) => void sinks.transcript()?.notice(text);
   const drawn = (text: string, group: string, kind?: "error") =>
-    sinks.toasts.show({ message: text, group, ...(kind ? { kind } : {}) });
+    sinks.toasts.show(kind ? { message: text, group, kind } : { message: text, group });
   const transient = (text: string, group = "feedback", kind?: "error") => {
     if (!text) return;
     const native = sinks.native;

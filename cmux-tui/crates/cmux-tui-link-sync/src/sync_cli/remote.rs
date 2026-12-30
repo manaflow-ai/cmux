@@ -795,7 +795,10 @@ impl Remote {
         }
         let mut out = Hashing(sha2::Sha256::new());
         let size = self.read_into(path, &mut out)?;
-        Ok(size.map(|_| out.0.finalize().iter().map(|byte| format!("{byte:02x}")).collect()))
+        Ok(size.map(|_| {
+            let digest: [u8; 32] = out.0.finalize().into();
+            super::base::hex_lower(&digest)
+        }))
     }
 
     /// Streams the file at `path` into `out` through bounded range reads.

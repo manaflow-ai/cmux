@@ -27,9 +27,16 @@ final class HomeChiefNameControl: NSView {
     let nameBox: ThemedFieldBox
     let displayButton: PillButton
     var onClickOutside: () -> Void = {}
+    struct EditorLayerState: Equatable {
+        let cornerRadius: CGFloat
+        let backgroundColor: CGColor
+        let borderColor: CGColor
+        let borderWidth: CGFloat
+    }
     private let editorPill = NSView()
     private var outsideClickMonitor: Any?
     private(set) var isEditing = false
+    private(set) var appliedEditorLayerState: EditorLayerState?
 
     init(field: ThemedTextField, target: AnyObject? = nil, action: Selector) {
         nameBox = ThemedFieldBox(field: field, height: Self.pillHeight, drawsChrome: false)
@@ -101,11 +108,17 @@ final class HomeChiefNameControl: NSView {
     }
 
     private func applyEditorTheme() {
-        editorPill.layer?.cornerRadius = Metrics.buttonCornerRadius
+        let radius = Metrics.buttonCornerRadius
         performWithTheme {
-            editorPill.layer?.backgroundColor = ChromeHover.raisedHoverFill.cgColor
-            editorPill.layer?.borderColor = Palette.textSecondary.withAlphaComponent(0.32).cgColor
-            editorPill.layer?.borderWidth = 1
+            let bg = ChromeHover.raisedHoverFill.cgColor
+            let bc = Palette.textSecondary.withAlphaComponent(0.32).cgColor
+            let state = EditorLayerState(cornerRadius: radius, backgroundColor: bg, borderColor: bc, borderWidth: 1)
+            guard appliedEditorLayerState != state else { return }
+            appliedEditorLayerState = state
+            if editorPill.layer?.cornerRadius != radius { editorPill.layer?.cornerRadius = radius }
+            if editorPill.layer?.backgroundColor != bg { editorPill.layer?.backgroundColor = bg }
+            if editorPill.layer?.borderColor != bc { editorPill.layer?.borderColor = bc }
+            if editorPill.layer?.borderWidth != 1 { editorPill.layer?.borderWidth = 1 }
         }
     }
 
@@ -131,9 +144,16 @@ final class HomeChiefNameControl: NSView {
     /// The clickable name; its pill and pencil show on hover.
     @MainActor
     final class PillButton: HomeChiefCardButton {
+        struct LayerState: Equatable {
+            let cornerRadius: CGFloat
+            let backgroundColor: CGColor?
+            let tintColor: CGColor
+            let pencilAlpha: CGFloat
+        }
         let pillView = NSView()
         private let label = ThemedLabel(labelWithString: "")
         private let pencil = NSImageView()
+        private(set) var appliedLayerState: LayerState?
 
         init(target: AnyObject? = nil, action: Selector) {
             super.init(cornerRadius: Metrics.buttonCornerRadius)
@@ -175,8 +195,10 @@ final class HomeChiefNameControl: NSView {
         }
 
         func setTitle(_ name: String) {
-            label.stringValue = name
-            setAccessibilityLabel(name.isEmpty ? HomeEngineStrings.renameChief : "\(name), \(HomeEngineStrings.renameChief)")
+            let a11y = name.isEmpty ? HomeEngineStrings.renameChief : "\(name), \(HomeEngineStrings.renameChief)"
+            if label.stringValue == name, accessibilityLabel() == a11y { return }
+            if label.stringValue != name { label.stringValue = name }
+            setAccessibilityLabel(a11y)
             invalidateIntrinsicContentSize()
         }
 
@@ -187,14 +209,19 @@ final class HomeChiefNameControl: NSView {
         override var focusRingMaskBounds: NSRect { pillView.frame }
 
         override func drawFocusRingMask() {
-            let radius = Metrics.buttonCornerRadius
-            NSBezierPath(roundedRect: pillView.frame, xRadius: radius, yRadius: radius).fill()
+            let rect = pillView.frame
+            guard rect.width > 0, rect.height > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
+            let radius = max(0, min(Metrics.buttonCornerRadius, min(rect.width, rect.height) / 2))
+            if radius > 0 {
+                ctx.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+                ctx.fillPath()
+            } else {
+                ctx.fill(rect)
+            }
         }
 
         override func applyTheme() {
             let radius = Metrics.buttonCornerRadius
-            layer?.backgroundColor = nil
-            pillView.layer?.cornerRadius = radius
             performWithTheme {
                 // The bold name alone at rest; the pill and pencil show on hover, deeper on press.
                 let fill: NSColor? = if isPressed {
@@ -204,9 +231,17 @@ final class HomeChiefNameControl: NSView {
                 } else {
                     nil
                 }
-                pillView.layer?.backgroundColor = fill?.cgColor
-                pencil.contentTintColor = Palette.textSecondary
-                pencil.alphaValue = isHovering || isPressed ? 1 : 0
+                let bg = fill?.cgColor
+                let tint = Palette.textSecondary
+                let alpha: CGFloat = isHovering || isPressed ? 1 : 0
+                let state = LayerState(cornerRadius: radius, backgroundColor: bg, tintColor: tint.cgColor, pencilAlpha: alpha)
+                guard appliedLayerState != state else { return }
+                appliedLayerState = state
+                if layer?.backgroundColor != nil { layer?.backgroundColor = nil }
+                if pillView.layer?.cornerRadius != radius { pillView.layer?.cornerRadius = radius }
+                if pillView.layer?.backgroundColor != bg { pillView.layer?.backgroundColor = bg }
+                if pencil.contentTintColor != tint { pencil.contentTintColor = tint }
+                if pencil.alphaValue != alpha { pencil.alphaValue = alpha }
             }
         }
     }

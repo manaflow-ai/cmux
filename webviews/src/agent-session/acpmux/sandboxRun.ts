@@ -165,6 +165,16 @@ export type SandboxHost =
 const READ_MS = 15_000;
 /// The host's one-send-per-tab refusals.
 const HOST_HOLDS_SEND = new Set(["sandbox_busy", "sandbox_spent"]);
+const EMPTY_STATE_PARAMS: { wait?: boolean } = {};
+const WAIT_STATE_PARAMS: { wait?: boolean } = { wait: true };
+const EMPTY_RECORD: Record<string, unknown> = {};
+
+function hasNoOwnKeys(value: object): boolean {
+  for (const key in value) {
+    if (Object.hasOwn(value, key)) return false;
+  }
+  return true;
+}
 
 /// One pane's Sandboxed send (hq#3367). The host holds the truth per tab and allows one paid send
 /// (AgentPaneSandboxRuns); the page reads it at each handshake and after its own send. Its own
@@ -193,6 +203,7 @@ export class SandboxTab {
   /// paid send.
   private held?: string;
   private listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private version = 0;
   /// The newest read: an older read's answer is dropped.
   private reads = 0;
@@ -205,7 +216,11 @@ export class SandboxTab {
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      this.listeners.delete(listener);
+      this.listenersSnapshot = null;
+    };
   };
   snapshot = () => this.version;
 
@@ -286,11 +301,11 @@ export class SandboxTab {
   async read(): Promise<void> {
     if (this.receipt) return;
     const id = ++this.reads;
-    const answer = await this.state({}, READ_MS);
+    const answer = await this.state(EMPTY_STATE_PARAMS, READ_MS);
     if (id !== this.reads || this.receipt) return;
     this.take(answer);
     if (answer.kind !== "running") return;
-    const done = await this.state({ wait: true }, SANDBOX_PAGE_BOUND_MS);
+    const done = await this.state(WAIT_STATE_PARAMS, SANDBOX_PAGE_BOUND_MS);
     if (id !== this.reads || this.receipt) return;
     this.take(done);
   }
@@ -337,7 +352,7 @@ export class SandboxTab {
         }),
       ])) as { task?: unknown; key?: unknown; running?: unknown; reply?: unknown } | null;
       // `{}` (or null) is the host's "no send"; anything else that isn't a send is malformed.
-      if (!value || (typeof value === "object" && Object.keys(value).length === 0)) return { kind: "none" };
+      if (!value || (typeof value === "object" && hasNoOwnKeys(value))) return { kind: "none" };
       // No attempt key: can't match this page's send, so malformed.
       if (typeof value.task !== "string" || typeof value.key !== "string" || !value.key) return { kind: "unknown" };
       const key = value.key;
@@ -354,13 +369,22 @@ export class SandboxTab {
 
   private emit() {
     this.version += 1;
-    for (const listener of this.listeners) listener();
+    if (this.listeners.size === 0) return;
+    if (this.listenersSnapshot === null) {
+      this.listenersSnapshot = Array.from(this.listeners);
+    }
+    const snapshot = this.listenersSnapshot;
+    for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
   }
 }
 
 /// A host reply envelope (`{ok, value: {receipt}}` or `{ok: false, error: {code}}`) as a send.
 function fromReply(task: string, reply: unknown): SandboxRun {
-  const envelope = (reply ?? {}) as { ok?: unknown; value?: { receipt?: unknown }; error?: { code?: unknown } };
+  const envelope = (reply ?? EMPTY_RECORD) as {
+    ok?: unknown;
+    value?: { receipt?: unknown };
+    error?: { code?: unknown };
+  };
   const receipt = envelope.ok === true ? pageReceipt(envelope.value?.receipt) : undefined;
   if (receipt) return { task, state: "done", receipt };
   const code = envelope.error?.code;
@@ -398,45 +422,59 @@ export function sandboxFailureKey(code: string): StringKey | undefined {
   }
 }
 
+function receiptString(from: Record<string, unknown>, key: string): string | undefined {
+  const field = from[key];
+  return typeof field === "string" ? field : undefined;
+}
+
+function receiptNumber(object: unknown, key: string): number | undefined {
+  const field = object && typeof object === "object" ? (object as Record<string, unknown>)[key] : undefined;
+  return typeof field === "number" && Number.isFinite(field) ? field : undefined;
+}
+
 /// The receipt fields the chat shows, each type-checked; a non-receipt is undefined.
 function pageReceipt(value: unknown): SandboxReceipt | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const from = value as Record<string, unknown>;
-  const text = (key: string) => (typeof from[key] === "string" ? (from[key] as string) : undefined);
-  const number = (object: unknown, key: string) => {
-    const field = object && typeof object === "object" ? (object as Record<string, unknown>)[key] : undefined;
-    return typeof field === "number" && Number.isFinite(field) ? field : undefined;
-  };
   const receipt: SandboxReceipt = {};
-  const status = text("status");
+  const status = receiptString(from, "status");
   if (status !== undefined) receipt.status = status;
-  const exitCode = number(from, "exitCode");
+  const exitCode = receiptNumber(from, "exitCode");
   if (exitCode !== undefined) receipt.exitCode = exitCode;
   if (typeof from.timedOut === "boolean") receipt.timedOut = from.timedOut;
-  const reply = text("reply");
+  const reply = receiptString(from, "reply");
   if (reply !== undefined) receipt.reply = reply;
-  const cleanup = text("cleanup");
+  const cleanup = receiptString(from, "cleanup");
   if (cleanup !== undefined) receipt.cleanup = cleanup;
-  const totalMs = number(from.timings, "totalMs");
-  const bootMs = number(from.timings, "bootMs");
+  const totalMs = receiptNumber(from.timings, "totalMs");
+  const bootMs = receiptNumber(from.timings, "bootMs");
   if (totalMs !== undefined || bootMs !== undefined) {
-    receipt.timings = { ...(totalMs !== undefined ? { totalMs } : {}), ...(bootMs !== undefined ? { bootMs } : {}) };
+    const timings: NonNullable<SandboxReceipt["timings"]> = {};
+    if (totalMs !== undefined) timings.totalMs = totalMs;
+    if (bootMs !== undefined) timings.bootMs = bootMs;
+    receipt.timings = timings;
   }
-  const vmSeconds = number(from.cost, "vmSeconds");
-  const estimateUsd = number(from.cost, "estimateUsd");
+  const vmSeconds = receiptNumber(from.cost, "vmSeconds");
+  const estimateUsd = receiptNumber(from.cost, "estimateUsd");
   if (vmSeconds !== undefined || estimateUsd !== undefined) {
-    receipt.cost = {
-      ...(vmSeconds !== undefined ? { vmSeconds } : {}),
-      ...(estimateUsd !== undefined ? { estimateUsd } : {}),
-    };
+    const cost: NonNullable<SandboxReceipt["cost"]> = {};
+    if (vmSeconds !== undefined) cost.vmSeconds = vmSeconds;
+    if (estimateUsd !== undefined) cost.estimateUsd = estimateUsd;
+    receipt.cost = cost;
   }
   if (Array.isArray(from.artifacts)) {
-    receipt.artifacts = from.artifacts.flatMap((artifact) => {
-      if (!artifact || typeof artifact !== "object") return [];
+    const artifacts: NonNullable<SandboxReceipt["artifacts"]> = [];
+    for (let i = 0; i < from.artifacts.length; i += 1) {
+      const artifact = from.artifacts[i];
+      if (!artifact || typeof artifact !== "object") continue;
+      const item: { name?: string; sizeBytes?: number } = {};
       const name = (artifact as { name?: unknown }).name;
-      const sizeBytes = number(artifact, "sizeBytes");
-      return [{ ...(typeof name === "string" ? { name } : {}), ...(sizeBytes !== undefined ? { sizeBytes } : {}) }];
-    });
+      if (typeof name === "string") item.name = name;
+      const sizeBytes = receiptNumber(artifact, "sizeBytes");
+      if (sizeBytes !== undefined) item.sizeBytes = sizeBytes;
+      artifacts.push(item);
+    }
+    receipt.artifacts = artifacts;
   }
   return receipt;
 }

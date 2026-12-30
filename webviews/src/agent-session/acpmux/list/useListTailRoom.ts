@@ -4,23 +4,68 @@
 // thread's `translate` moves, on top of the final layout: no height the engine reads changes.
 
 import { useEffect } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { foldMotion, foldMs } from "../conversation/fold";
 
 /// The engine as this file reads it.
 type RoomView = { watchRoom(listener: (dropped: number) => void): () => void };
 
 /// Plays the thread from `dropped` px over its place to its place. Nothing with no fold motion on the
-/// page (Reduce Motion, motion off, a DOM with no Web Animations).
+/// page (Reduce Motion, motion off, a hidden page, or a DOM with no Web Animations).
 export function playRoomGiven(thread: HTMLElement | null, dropped: number): Animation | undefined {
-  if (!thread || Math.abs(dropped) < 0.5 || !(foldMs(thread) > 0) || typeof thread.animate !== "function")
-    return undefined;
-  return thread.animate([{ translate: `0 ${-dropped}px` }, { translate: "0 0" }], {
-    duration: foldMs(thread),
+  const doc = thread?.ownerDocument;
+  if (!thread || isPageHidden(doc) || Math.abs(dropped) < 0.5 || typeof thread.animate !== "function") return undefined;
+  const duration = foldMs(thread);
+  if (!(duration > 0)) return undefined;
+  const animation = thread.animate([{ translate: `0 ${-dropped}px` }, { translate: "0 0" }], {
+    duration,
     easing: foldMotion.easing(thread),
     composite: "add",
   });
+  if (typeof doc?.addEventListener === "function") {
+    let stopVisibility: (() => void) | undefined;
+    const clearVisibility = () => {
+      stopVisibility?.();
+      stopVisibility = undefined;
+      animation.removeEventListener?.("finish", clearVisibility);
+      animation.removeEventListener?.("cancel", clearVisibility);
+    };
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden) return;
+      clearVisibility();
+      animation.cancel();
+    }, doc);
+    animation.addEventListener?.("finish", clearVisibility);
+    animation.addEventListener?.("cancel", clearVisibility);
+    if (animation.finished && typeof animation.finished.then === "function") {
+      void animation.finished.then(clearVisibility, clearVisibility);
+    }
+  }
+  return animation;
 }
 
 export function useListTailRoom(engine: RoomView, thread: React.RefObject<HTMLElement | null>) {
-  useEffect(() => engine.watchRoom((dropped) => void playRoomGiven(thread.current, dropped)), [engine, thread]);
+  useEffect(() => {
+    const active = new Set<Animation>();
+    const unwatch = engine.watchRoom((dropped) => {
+      const animation = playRoomGiven(thread.current, dropped);
+      if (!animation) return;
+      active.add(animation);
+      const drop = () => {
+        active.delete(animation);
+        animation.removeEventListener?.("finish", drop);
+        animation.removeEventListener?.("cancel", drop);
+      };
+      animation.addEventListener?.("finish", drop);
+      animation.addEventListener?.("cancel", drop);
+      if (animation.finished && typeof animation.finished.then === "function") {
+        void animation.finished.then(drop, drop);
+      }
+    });
+    return () => {
+      unwatch();
+      for (const animation of active) animation.cancel();
+      active.clear();
+    };
+  }, [engine, thread]);
 }

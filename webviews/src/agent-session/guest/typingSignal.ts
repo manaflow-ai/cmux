@@ -109,7 +109,8 @@ export class TypingSignal {
   }
 
   private ensureVisibility(): void {
-    this.stopVisibility ??= onPageVisibilityChange((hidden) => {
+    if (this.stopVisibility) return;
+    this.stopVisibility = onPageVisibilityChange((hidden) => {
       if (hidden) {
         this.clearIdle();
         if (this.gap !== undefined) {

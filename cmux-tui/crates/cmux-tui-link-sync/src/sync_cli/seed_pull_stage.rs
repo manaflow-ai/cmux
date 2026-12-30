@@ -401,7 +401,8 @@ impl Staging {
             hasher.update(chunk);
             out.write_all(chunk)?;
         }
-        let sha256 = hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+        let digest: [u8; 32] = hasher.finalize().into();
+        let sha256 = crate::sync_cli::base::hex_lower(&digest);
         Ok((path, sha256))
     }
 

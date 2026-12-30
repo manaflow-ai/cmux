@@ -17,31 +17,37 @@ const STORAGE_KEY = "cmux.acpmux.cloudLastPick";
 
 type HookState = { pick: CloudLastPick | undefined; version: number };
 
-const listeners = new Set<(pick: CloudLastPick | undefined, version: number) => void>();
+type PickListener = (pick: CloudLastPick | undefined, version: number) => void;
+const listeners = new Set<PickListener>();
+let listenersSnapshot: PickListener[] | null = null;
 let pageVersion = 0;
 let lastPagePick: CloudLastPick | undefined;
 
 function emit(pick: CloudLastPick | undefined): void {
   pageVersion += 1;
   lastPagePick = pick;
-  for (const listener of listeners) listener(pick, pageVersion);
+  if (listeners.size === 0) return;
+  listenersSnapshot ??= Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!(pick, pageVersion);
 }
 
 function createPageStore() {
   let state: HookState = { pick: cloudLastPick(), version: pageVersion };
   return {
-    subscribe(notify: () => void) {
+    subscribe: (notify: () => void) => {
       const onEvent = (pick: CloudLastPick | undefined, version: number) => {
         if (version <= state.version) return;
         state = { pick, version };
         notify();
       };
       listeners.add(onEvent);
+      listenersSnapshot = null;
       if (pageVersion > state.version) {
         onEvent(lastPagePick, pageVersion);
       }
       return () => {
-        listeners.delete(onEvent);
+        if (listeners.delete(onEvent)) listenersSnapshot = null;
       };
     },
     getSnapshot: () => state.pick,
@@ -67,6 +73,7 @@ function buildStored(pick: CloudLastPick | undefined, picked: boolean): Stored {
   return out;
 }
 
+const EMPTY_STORED: Stored = {};
 let cachedRead: { raw: string | null; stored: Stored } | undefined;
 
 function read(): Stored {
@@ -78,7 +85,7 @@ function read(): Stored {
     cachedRead = { raw, stored };
     return stored;
   } catch {
-    return {};
+    return EMPTY_STORED;
   }
 }
 
@@ -87,7 +94,8 @@ function write(stored: Stored): void {
     const storage = globalThis.localStorage;
     if (storage) {
       const raw = JSON.stringify(stored);
-      if (storage.getItem(STORAGE_KEY) !== raw) storage.setItem(STORAGE_KEY, raw);
+      const shouldWrite = cachedRead ? cachedRead.raw !== raw : storage.getItem(STORAGE_KEY) !== raw;
+      if (shouldWrite) storage.setItem(STORAGE_KEY, raw);
       cachedRead = { raw, stored: buildStored(parse(stored.pick), stored.picked === true) };
     }
   } catch {
@@ -161,7 +169,9 @@ export function clearCloudLastPick(): void {
 
 /** `cloudLastPick()` for this page: snapshotted on open (and refreshed on spare adoption), updated
  *  by picks made on this page or the app's seed, never overwritten mid-compose by another tab. */
+const serverSnapshot = (): CloudLastPick | undefined => undefined;
+
 export function useCloudLastPick(): CloudLastPick | undefined {
   const [store] = useState(createPageStore);
-  return useSyncExternalStore(store.subscribe, store.getSnapshot, () => undefined);
+  return useSyncExternalStore(store.subscribe, store.getSnapshot, serverSnapshot);
 }

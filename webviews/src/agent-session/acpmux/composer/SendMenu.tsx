@@ -18,7 +18,7 @@ import {
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { watchPress } from "../../../ui/pressRelease";
 import { KeyHint } from "../../../ui/KeyHint";
-import { contextDescription } from "../../../ui/popupDescriptors";
+import { contextDescription, type ContextDescriptorInput } from "../../../ui/popupDescriptors";
 import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { experimentArm } from "../../../experiments/experiment";
 import { COMPOSER_LABELS } from "../composerModel";
@@ -67,60 +67,60 @@ export function SendMenu({
   useEffect(() => stopTimer, []);
   const toggleLabel = t(COMPOSER_LABELS.queueFollowUpsOnReturn);
   const showToggle = followUpToggle !== undefined;
-  const items: ContextMenuItem[] = [
-    ...choices.map((choice) => {
-      const label = t(SEND_LABELS[choice]);
-      const glyphs = SEND_KEYS[choice]?.glyphs;
-      return {
-        id: choice,
-        ariaLabel: label,
-        ...(look === "icons" ? { icon: <Icon name={SEND_ICONS[choice]} size={14} /> } : {}),
-        label: (
-          <>
-            <span className="ui-menu-label">{label}</span>
-            {glyphs &&
-              (look === "caps" ? (
-                <KeyHint keys={glyphs.join("")} className="ui-menu-shortcut acpmux-send-menu-caps" aria-hidden="true" />
-              ) : (
-                <span className="ui-menu-shortcut" aria-hidden="true">
-                  <KeyHint keys={glyphs.join("")} />
-                </span>
-              ))}
-          </>
-        ),
-        onSelect: () => onChoose(choice),
-      };
-    }),
-    ...(showToggle
-      ? [
-          {
-            id: "queueFollowUpsOnReturn",
-            label: toggleLabel,
-            checked: followUpToggle.checked,
-            separatorBefore: choices.length > 0,
-            onSelect: followUpToggle.onToggle,
-          },
-        ]
-      : []),
-  ];
-  const model = contextDescription([
-    ...choices.map((choice) => ({
+  const items: ContextMenuItem[] = [];
+  const modelItems: ContextDescriptorInput[] = [];
+  const showIcons = look === "icons";
+  for (let i = 0; i < choices.length; i += 1) {
+    const choice = choices[i]!;
+    const label = t(SEND_LABELS[choice]);
+    const glyphs = SEND_KEYS[choice]?.glyphs;
+    const shortcut = glyphs ? glyphs.join("") : undefined;
+    const item: ContextMenuItem = {
       id: choice,
-      label: t(SEND_LABELS[choice]),
-      shortcut: SEND_KEYS[choice]?.glyphs.join(""),
-      ...(look === "icons" ? { icon: SEND_ICONS[choice] } : {}),
-    })),
-    ...(showToggle
-      ? [
-          {
-            id: "queueFollowUpsOnReturn",
-            label: toggleLabel,
-            checked: followUpToggle.checked,
-            separatorBefore: choices.length > 0,
-          },
-        ]
-      : []),
-  ]);
+      ariaLabel: label,
+      label: (
+        <>
+          <span className="ui-menu-label">{label}</span>
+          {shortcut !== undefined &&
+            (look === "caps" ? (
+              <KeyHint keys={shortcut} className="ui-menu-shortcut acpmux-send-menu-caps" aria-hidden="true" />
+            ) : (
+              <span className="ui-menu-shortcut" aria-hidden="true">
+                <KeyHint keys={shortcut} />
+              </span>
+            ))}
+        </>
+      ),
+      onSelect: () => onChoose(choice),
+    };
+    const modelItem: ContextDescriptorInput = {
+      id: choice,
+      label,
+      shortcut,
+    };
+    if (showIcons) {
+      item.icon = <Icon name={SEND_ICONS[choice]} size={14} />;
+      modelItem.icon = SEND_ICONS[choice];
+    }
+    items.push(item);
+    modelItems.push(modelItem);
+  }
+  if (showToggle) {
+    items.push({
+      id: "queueFollowUpsOnReturn",
+      label: toggleLabel,
+      checked: followUpToggle.checked,
+      separatorBefore: choices.length > 0,
+      onSelect: followUpToggle.onToggle,
+    });
+    modelItems.push({
+      id: "queueFollowUpsOnReturn",
+      label: toggleLabel,
+      checked: followUpToggle.checked,
+      separatorBefore: choices.length > 0,
+    });
+  }
+  const model = contextDescription(modelItems);
   const onPointerDown = (event: PointerEvent<Element>) => {
     pressed.current = false;
     stopTimer();

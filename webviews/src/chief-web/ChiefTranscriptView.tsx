@@ -2,7 +2,7 @@
 // in, beside the ticket and the socket): the read-only virtual transcript and its row registry, the
 // heaviest part of the page. The header, the composer and the sign-in states draw without it, as
 // the guest page's do (agent-session/guest/GuestTranscript.tsx).
-import { createContext, useContext, useSyncExternalStore, type ComponentProps } from "react";
+import { createContext, useCallback, useContext, useSyncExternalStore, type ComponentProps } from "react";
 import { VirtualTranscript } from "../agent-session/acpmux/VirtualTranscript";
 import { readOnlyRegistry } from "../agent-session/acpmux/rows/registry";
 import { GuestActionsBoundary } from "../agent-session/acpmux/conversation/GuestActionsBoundary";
@@ -47,10 +47,12 @@ const LiveTranscriptContext = createContext<ChiefTranscript | undefined>(undefin
 const Assistant = readOnlyRegistry.assistant!;
 function LiveAssistant(props: ComponentProps<typeof Assistant>) {
   const transcript = useContext(LiveTranscriptContext)!;
-  const row = useSyncExternalStore(
-    (listener) => transcript.subscribeRow(props.row.id, listener),
-    () => transcript.row(props.row.id) ?? props.row,
+  const rowId = props.row.id;
+  const subscribeRow = useCallback(
+    (listener: () => void) => transcript.subscribeRow(rowId, listener),
+    [transcript, rowId],
   );
+  const row = useSyncExternalStore(subscribeRow, () => transcript.row(rowId) ?? props.row);
   return <Assistant {...props} row={row} />;
 }
 const chiefRegistry = { ...readOnlyRegistry, assistant: LiveAssistant };

@@ -12,15 +12,21 @@ import { Marked } from "marked";
 import { copyTextResult } from "./conversation/clipboard";
 import { safeHref } from "./replyHref";
 
-const HTML_ESCAPES = new Map<string, string>([
-  ["&", "&amp;"],
-  ["<", "&lt;"],
-  [">", "&gt;"],
-  ['"', "&quot;"],
-]);
 const ESCAPE_HTML_RE = /[&<>"]/g;
 const MAILTO_RE = /^mailto:[^\s]+$/i;
-const escapeHtml = (text: string) => text.replace(ESCAPE_HTML_RE, (c) => HTML_ESCAPES.get(c)!);
+function escapeHtmlChar(c: string): string {
+  switch (c) {
+    case "&":
+      return "&amp;";
+    case "<":
+      return "&lt;";
+    case ">":
+      return "&gt;";
+    default:
+      return "&quot;";
+  }
+}
+const escapeHtml = (text: string) => text.replace(ESCAPE_HTML_RE, escapeHtmlChar);
 
 /// A link target the copy may carry into another app: a web link (`safeHref`) or a mail address.
 /// Anything else (`javascript:`, `file:`, `data:`, a relative path) copies as the link's words.
@@ -189,7 +195,8 @@ export function htmlMarkdown(html: string, { escape = false } = {}): string {
         out.push("---");
       } else if (BLOCK.test(tag) || tag === "LI" || element.querySelector(HOLDS_BLOCK)) {
         flush();
-        out.push(...blocks(element, depth));
+        const nested = blocks(element, depth);
+        for (let i = 0; i < nested.length; i += 1) out.push(nested[i]!);
       } else run += inline(element);
     }
     flush();
@@ -257,7 +264,7 @@ async function copyEntry(entry: Record<string, string>): Promise<boolean> {
   try {
     const blobs: Record<string, Blob> = {};
     for (const type in entry) {
-      if (Object.prototype.hasOwnProperty.call(entry, type)) {
+      if (Object.hasOwn(entry, type)) {
         blobs[type] = new Blob([entry[type]!], { type });
       }
     }
@@ -274,7 +281,9 @@ function copyEvent(entry: Record<string, string>): boolean {
   let wrote = false;
   const write = (event: ClipboardEvent) => {
     if (!event.clipboardData) return;
-    for (const [type, text] of Object.entries(entry)) event.clipboardData.setData(type, text);
+    for (const type in entry) {
+      if (Object.hasOwn(entry, type)) event.clipboardData.setData(type, entry[type]!);
+    }
     event.preventDefault();
     event.stopImmediatePropagation();
     wrote = true;

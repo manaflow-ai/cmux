@@ -1,6 +1,6 @@
 import AppKit
 @testable import CmuxNextApp
-import CmuxNextControl
+import CmuxNextAppHealth
 @testable import CmuxNextDaemon
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport

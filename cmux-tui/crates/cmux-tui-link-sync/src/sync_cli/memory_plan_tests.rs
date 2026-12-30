@@ -358,3 +358,38 @@ fn the_cli_prints_the_manifest_as_json() {
     let bad: Vec<String> = ["--nope".to_string()].to_vec();
     assert!(run(&bad).unwrap_err().to_string().starts_with("usage"));
 }
+
+#[test]
+fn prefiltered_secret_in_transcript_cwds_slug_and_sha256_match_edge_cases() {
+    assert_eq!(secret_in("clean markdown note with no secrets"), None);
+    assert_eq!(secret_in("a = b_c without aws key"), None);
+    assert_eq!(
+        secret_in("export K=sk-ant-api03-1234567890abcdef1234567890"),
+        Some("anthropic key")
+    );
+    assert_eq!(secret_in("ghp_1234567890abcdefghij1234567890"), Some("github token"));
+    assert_eq!(secret_in("  AWS_SECRET_ACCESS_KEY = supersecret"), Some("aws credentials"));
+    assert_eq!(
+        secret_in("machine api.example.com login alice password supersecret"),
+        Some("netrc")
+    );
+    assert_eq!(secret_in("{\"client_secret\": \"xyz\"}"), Some("credential json"));
+
+    let jsonl = concat!(
+        "{\"type\":\"assistant\",\"text\":\"hello\"}\n",
+        "{\"type\":\"user\",\"cwd\":\"/Users/dev/app\"}\n",
+        "{\"type\":\"user\",\"cwd\":123}\n",
+        "{not valid json \"cwd\":\"/bad\"}\n",
+        "{\"cwd\":\"/Users/dev/other\"}\n",
+    );
+    let mut cwds = std::collections::BTreeSet::new();
+    extract_transcript_cwds(jsonl.as_bytes(), &mut cwds);
+    assert_eq!(
+        cwds.into_iter().collect::<Vec<_>>(),
+        vec!["/Users/dev/app".to_owned(), "/Users/dev/other".to_owned()]
+    );
+
+    assert_eq!(claude_slug("/Users/dev/my_app"), "-Users-dev-my-app");
+    assert_eq!(claude_slug("/Users/caf\u{00e9}/app"), "-Users-caf--app");
+    assert_eq!(sha256_hex(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+}

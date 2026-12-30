@@ -36,9 +36,13 @@ import { rangeFill } from "../format";
 import { rangeDrag } from "../../../ui/rangeRelease";
 
 const EXACT: ReadonlyArray<keyof typeof PAIRS> = ["sidebarRowHeight", "tabHeight", "itemCornerRadius", "iconSize"];
+const PRESET_BY_ID = new Map(PRESETS.map((item) => [item.id, item]));
+const DEFAULT_PRESET = PRESET_BY_ID.get(DEFAULT_DENSITY)!;
+const PREVIEW_HEADER = "cmux-next app";
+const PREVIEW_ITEMS = ["density rethink", "source control", "Home"] as const;
 
 function displayName(density: Density): string {
-  const preset = PRESETS.find((item) => item.id === density.id);
+  const preset = PRESET_BY_ID.get(density.id);
   return preset ? t(preset.nameKey) : density.name;
 }
 
@@ -55,7 +59,7 @@ export function DensityPreview({ density, rows = 1 }: { density: Density; rows?:
     "--density-caption": `calc(${r.caption}px * var(--page-density-text, 1))`,
     "--density-inset": `calc(${r.inset}px * var(--page-density, 1))`,
   } as CSSProperties;
-  const names = ["cmux-next app", "density rethink", "source control", "Home"];
+  const previewCount = Math.min(rows, PREVIEW_ITEMS.length);
   return (
     <div
       className="density-preview"
@@ -75,14 +79,16 @@ export function DensityPreview({ density, rows = 1 }: { density: Density; rows?:
       </div>
       <div className="density-list">
         <div className="density-item density-group">
-          <span className="density-text">{names[0]}</span>
+          <span className="density-text">{PREVIEW_HEADER}</span>
         </div>
-        {names.slice(1, 1 + rows).map((name, index) => (
-          <div key={name} className="density-item" data-selected={index === 0 ? "" : undefined}>
-            <span className="density-icon" />
-            <span className="density-text">{name}</span>
-          </div>
-        ))}
+        {PREVIEW_ITEMS.map((name, index) =>
+          index < previewCount ? (
+            <div key={name} className="density-item" data-selected={index === 0 ? "" : undefined}>
+              <span className="density-icon" />
+              <span className="density-text">{name}</span>
+            </div>
+          ) : null,
+        )}
       </div>
       <div className="density-caption">{t("settingsWindow.density.previewCaption", r.sidebarRowHeight, r.body)}</div>
     </div>
@@ -139,15 +145,23 @@ export function DensityCard({ focus = null }: { focus?: string | null }) {
   );
   const customs = useMemo(() => customDensities(customDensitiesValue), [customDensitiesValue]);
   const builtIn = (densityValue ?? DEFAULT_DENSITY) as string;
-  const current = (
-    typeof customID === "string" && customs.some((item) => item.id === customID) ? customID : builtIn
-  ) as string;
-  const all: Density[] = [...PRESETS, ...customs];
+  let currentCustom: Density | undefined;
+  if (typeof customID === "string") {
+    for (let i = 0; i < customs.length; i += 1) {
+      if (customs[i]!.id === customID) {
+        currentCustom = customs[i]!;
+        break;
+      }
+    }
+  }
+  const current = currentCustom ? currentCustom.id : builtIn;
+  const all: readonly Density[] = useMemo(() => (customs.length === 0 ? PRESETS : [...PRESETS, ...customs]), [customs]);
   const [draft, setDraft] = useState<Density | null>(null);
   const [importing, setImporting] = useState(false);
   const [importText, setImportText] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
-  const editing = draft ?? customs.find((item) => item.id === current) ?? null;
+  const editing = draft ?? currentCustom ?? null;
+  const resolvedEditing = editing ? resolve(editing) : null;
   // Text Size wins over each density's own text size in the app, so the tiles draw it too.
   const shown = (density: Density): Density =>
     typeof textSize === "number" ? { ...density, fontSize: textSize } : density;
@@ -155,14 +169,14 @@ export function DensityCard({ focus = null }: { focus?: string | null }) {
 
   const choose = (density: Density) => {
     setDraft(null);
-    if (PRESETS.some((preset) => preset.id === density.id)) void store.set(DENSITY_KEY, density.id);
+    if (PRESET_BY_ID.has(density.id)) void store.set(DENSITY_KEY, density.id);
     else void store.set(CUSTOM_DENSITY_KEY, density.id);
   };
   const saveList = async (list: Density[], select: string | null) => {
     await store.set(CUSTOM_DENSITIES_KEY, list.map(toJSON));
     if (select) await store.set(CUSTOM_DENSITY_KEY, select);
   };
-  const base = all.find((item) => item.id === current) ?? PRESETS.find((preset) => preset.id === DEFAULT_DENSITY)!;
+  const base = currentCustom ?? PRESET_BY_ID.get(current) ?? DEFAULT_PRESET;
   const onDuplicate = () => {
     const made = duplicate(base, t("settingsWindow.density.copyName", displayName(base)), customs);
     setDraft(made);
@@ -183,7 +197,7 @@ export function DensityCard({ focus = null }: { focus?: string | null }) {
       if (current === density.id)
         await store.set(
           DENSITY_KEY,
-          density.basedOn && PRESETS.some((p) => p.id === density.basedOn) ? density.basedOn : DEFAULT_DENSITY,
+          density.basedOn && PRESET_BY_ID.has(density.basedOn) ? density.basedOn : DEFAULT_DENSITY,
         );
       await store.set(CUSTOM_DENSITIES_KEY, list.map(toJSON));
     })();
@@ -217,7 +231,7 @@ export function DensityCard({ focus = null }: { focus?: string | null }) {
       >
         {all.map((density) => {
           const on = density.id === current;
-          const custom = !PRESETS.some((preset) => preset.id === density.id);
+          const custom = !PRESET_BY_ID.has(density.id);
           return (
             <button
               // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- ui-allow: the ARIA radio pattern on a tile button; an <input type="radio"> would change the tile's keys and look.
@@ -328,7 +342,7 @@ export function DensityCard({ focus = null }: { focus?: string | null }) {
                   key={name}
                   name={name}
                   label={t(`settingsWindow.density.token.${name}`)}
-                  value={resolve(editing)[name]}
+                  value={resolvedEditing![name]}
                   range={{
                     min: name === "sidebarRowHeight" ? densityRowFill(editing) : 0,
                     max: Math.max(48, PAIRS[name][1] * 2),

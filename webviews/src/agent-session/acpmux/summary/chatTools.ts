@@ -24,26 +24,29 @@ export type ToolApplied = "now" | "afterTurn" | "nextStart";
 /// The menu's order: cmux's own first, then MCP servers, plugins and skills.
 export const TOOL_KINDS: readonly ChatToolKind[] = ["cmux", "mcp", "plugin", "skill"];
 
-const isKind = (value: unknown): value is ChatToolKind => TOOL_KINDS.includes(value as ChatToolKind);
+const isKind = (value: unknown): value is ChatToolKind =>
+  value === "cmux" || value === "mcp" || value === "plugin" || value === "skill";
 
 /// acpmux's `tools`, keeping only well-formed rows of a kind the page knows.
 export function chatTools(value: unknown): ChatTool[] | undefined {
   if (!Array.isArray(value)) return undefined;
-  return value.flatMap((row): ChatTool[] => {
-    if (!row || typeof row !== "object") return [];
+  const len = value.length;
+  const out: ChatTool[] = [];
+  for (let i = 0; i < len; i += 1) {
+    const row = value[i];
+    if (!row || typeof row !== "object") continue;
     const { id, name, kind, source, enabled, canToggle } = row as Record<string, unknown>;
-    if (typeof id !== "string" || !id || !isKind(kind)) return [];
-    return [
-      {
-        id,
-        name: typeof name === "string" && name ? name : id,
-        kind,
-        source: typeof source === "string" ? source : "",
-        enabled: enabled !== false,
-        canToggle: canToggle === true,
-      },
-    ];
-  });
+    if (typeof id !== "string" || id.length === 0 || !isKind(kind)) continue;
+    out.push({
+      id,
+      name: typeof name === "string" && name.length > 0 ? name : id,
+      kind,
+      source: typeof source === "string" ? source : "",
+      enabled: enabled !== false,
+      canToggle: canToggle === true,
+    });
+  }
+  return out;
 }
 
 /// acpmux's `applied`.

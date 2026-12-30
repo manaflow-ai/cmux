@@ -1,4 +1,5 @@
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { authBlocksSend, authLoginText, authText, canSessionLogin } from "./sessionAuth";
 import React, {
   Fragment,
@@ -202,9 +203,16 @@ export function QuickModelMenu({
       railWidth.current = null;
       const popupNode = node?.closest<HTMLElement>(".ui-popup");
       if (!popupNode || !holdsWidth) return;
+      const doc = popupNode.ownerDocument;
       let widest = 0;
+      let dirtyWhileHidden = false;
       popupNode.style.minWidth = "";
-      railWidth.current = observeElementResize(popupNode, () => {
+      const updateWidest = (): (() => void) | undefined => {
+        if (isPageHidden(doc)) {
+          dirtyWhileHidden = true;
+          return;
+        }
+        dirtyWhileHidden = false;
         const width = popupNode.getBoundingClientRect().width;
         if (width <= widest) return;
         widest = width;
@@ -213,7 +221,16 @@ export function QuickModelMenu({
           // Capped by the pane's room (min-width beats max-width), so a narrowing pane or a first reading before the boundary applies stays inside.
           popupNode.style.minWidth = nextMinWidth;
         };
-      });
+      };
+      const stopResize = observeElementResize(popupNode, updateWidest);
+      const stopVisibility = onPageVisibilityChange((hidden) => {
+        if (hidden || !dirtyWhileHidden) return;
+        updateWidest()?.();
+      }, doc);
+      railWidth.current = () => {
+        stopVisibility();
+        stopResize();
+      };
     },
     [holdsWidth, railEdges],
   );

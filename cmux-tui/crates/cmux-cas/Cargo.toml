@@ -61,7 +61,7 @@ path = "tests/it/main.rs"
 base64 = { workspace = true, optional = true }
 blake3 = { version = "1", optional = true }
 cmux-process = { workspace = true, optional = true }
-cmux-signed-envelope = { path = "../cmux-signed-envelope", optional = true }
+cmux-signed-envelope = { path = "../cmux-signed-envelope", default-features = false, optional = true }
 flate2 = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }

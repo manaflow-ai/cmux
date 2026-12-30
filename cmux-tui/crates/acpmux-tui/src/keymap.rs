@@ -23,43 +23,70 @@ impl Stroke {
         Self { code, mods }
     }
     fn parse(s: &str) -> Result<Self> {
-        let s = s.to_ascii_lowercase();
-        let mut parts: Vec<_> = s.split('+').collect();
-        let name = parts.pop().unwrap_or("");
+        let (mod_part, name) = match s.rsplit_once('+') {
+            Some((m, n)) => (Some(m), n),
+            None => (None, s),
+        };
         let mut mods = KeyModifiers::NONE;
-        for p in parts {
-            mods |= match p {
-                "ctrl" | "control" => KeyModifiers::CONTROL,
-                "alt" | "option" | "opt" => KeyModifiers::ALT,
-                "cmd" | "super" | "meta" => KeyModifiers::SUPER,
-                "shift" => KeyModifiers::SHIFT,
-                _ => anyhow::bail!("unknown key modifier {p:?}"),
-            };
-        }
-        let code = match name {
-            "space" => KeyCode::Char(' '),
-            "enter" | "return" => KeyCode::Enter,
-            "esc" | "escape" => KeyCode::Esc,
-            "tab" if mods.contains(KeyModifiers::SHIFT) => KeyCode::BackTab,
-            "tab" => KeyCode::Tab,
-            "up" => KeyCode::Up,
-            "down" => KeyCode::Down,
-            "left" => KeyCode::Left,
-            "right" => KeyCode::Right,
-            "pageup" | "pgup" => KeyCode::PageUp,
-            "pagedown" | "pgdown" => KeyCode::PageDown,
-            "home" => KeyCode::Home,
-            "end" => KeyCode::End,
-            "backspace" => KeyCode::Backspace,
-            "delete" => KeyCode::Delete,
-            s => {
-                if let Some(number) = s.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()) {
-                    KeyCode::F(number)
-                } else if let Some(ch) = s.chars().next().filter(|_| s.chars().count() == 1) {
-                    KeyCode::Char(ch)
+        if let Some(mod_part) = mod_part {
+            for p in mod_part.split('+') {
+                if p.eq_ignore_ascii_case("ctrl") || p.eq_ignore_ascii_case("control") {
+                    mods |= KeyModifiers::CONTROL;
+                } else if p.eq_ignore_ascii_case("alt")
+                    || p.eq_ignore_ascii_case("option")
+                    || p.eq_ignore_ascii_case("opt")
+                {
+                    mods |= KeyModifiers::ALT;
+                } else if p.eq_ignore_ascii_case("cmd")
+                    || p.eq_ignore_ascii_case("super")
+                    || p.eq_ignore_ascii_case("meta")
+                {
+                    mods |= KeyModifiers::SUPER;
+                } else if p.eq_ignore_ascii_case("shift") {
+                    mods |= KeyModifiers::SHIFT;
                 } else {
-                    anyhow::bail!("unknown key {name:?}");
+                    anyhow::bail!("unknown key modifier {:?}", p.to_ascii_lowercase());
                 }
+            }
+        }
+        let code = if name.eq_ignore_ascii_case("space") {
+            KeyCode::Char(' ')
+        } else if name.eq_ignore_ascii_case("enter") || name.eq_ignore_ascii_case("return") {
+            KeyCode::Enter
+        } else if name.eq_ignore_ascii_case("esc") || name.eq_ignore_ascii_case("escape") {
+            KeyCode::Esc
+        } else if name.eq_ignore_ascii_case("tab") {
+            if mods.contains(KeyModifiers::SHIFT) { KeyCode::BackTab } else { KeyCode::Tab }
+        } else if name.eq_ignore_ascii_case("up") {
+            KeyCode::Up
+        } else if name.eq_ignore_ascii_case("down") {
+            KeyCode::Down
+        } else if name.eq_ignore_ascii_case("left") {
+            KeyCode::Left
+        } else if name.eq_ignore_ascii_case("right") {
+            KeyCode::Right
+        } else if name.eq_ignore_ascii_case("pageup") || name.eq_ignore_ascii_case("pgup") {
+            KeyCode::PageUp
+        } else if name.eq_ignore_ascii_case("pagedown") || name.eq_ignore_ascii_case("pgdown") {
+            KeyCode::PageDown
+        } else if name.eq_ignore_ascii_case("home") {
+            KeyCode::Home
+        } else if name.eq_ignore_ascii_case("end") {
+            KeyCode::End
+        } else if name.eq_ignore_ascii_case("backspace") {
+            KeyCode::Backspace
+        } else if name.eq_ignore_ascii_case("delete") {
+            KeyCode::Delete
+        } else if let Some(number) =
+            name.strip_prefix(['f', 'F']).and_then(|n| n.parse::<u8>().ok())
+        {
+            KeyCode::F(number)
+        } else {
+            let mut chars = name.chars();
+            if let (Some(ch), None) = (chars.next(), chars.next()) {
+                KeyCode::Char(ch.to_ascii_lowercase())
+            } else {
+                anyhow::bail!("unknown key {:?}", name.to_ascii_lowercase());
             }
         };
         Ok(Self { code, mods })
@@ -211,7 +238,7 @@ impl Keymap {
             }
         }
         for (i, a) in out.bindings.iter().enumerate() {
-            for b in out.bindings.get(i + 1..).unwrap_or_default() {
+            for b in out.bindings.get(i.saturating_add(1)..).unwrap_or_default() {
                 if a.keys.starts_with(&b.keys) || b.keys.starts_with(&a.keys) {
                     anyhow::bail!(
                         "conflicting shortcuts: {} ({}) and {} ({})",
@@ -226,18 +253,21 @@ impl Keymap {
         Ok(out)
     }
     pub fn hints(&self, command: &str) -> String {
-        self.bindings
-            .iter()
-            .filter(|b| {
-                b.command == command
-                    || actions::find(&b.command)
-                        .zip(actions::find(command))
-                        .map(|(a, b)| a.action == b.action)
-                        .unwrap_or(false)
-            })
-            .map(|b| b.label.as_str())
-            .collect::<Vec<_>>()
-            .join(" / ")
+        let target_action = actions::find(command).map(|d| d.action);
+        let mut out = String::new();
+        for b in &self.bindings {
+            let matches = b.command == command
+                || target_action.is_some_and(|want| {
+                    actions::find(&b.command).is_some_and(|d| d.action == want)
+                });
+            if matches {
+                if !out.is_empty() {
+                    out.push_str(" / ");
+                }
+                out.push_str(&b.label);
+            }
+        }
+        out
     }
     /// Exact instant the pending chord prefix expires, or `None` when no chord is pending.
     pub fn expiry_deadline(&self) -> Option<Instant> {
@@ -273,15 +303,20 @@ impl Keymap {
             self.clear();
             return Match::Run(cmd);
         }
-        let next: Vec<_> = self
-            .bindings
-            .iter()
-            .filter(|b| b.keys.starts_with(&self.pending))
-            .map(|b| format!("{}: {}", b.label, b.command))
-            .collect();
-        if !next.is_empty() {
+        let mut pending_label = String::new();
+        for b in &self.bindings {
+            if b.keys.starts_with(&self.pending) {
+                if !pending_label.is_empty() {
+                    pending_label.push_str(" · ");
+                }
+                pending_label.push_str(&b.label);
+                pending_label.push_str(": ");
+                pending_label.push_str(&b.command);
+            }
+        }
+        if !pending_label.is_empty() {
             self.at = Some(Instant::now());
-            return Match::Pending(next.join(" · "));
+            return Match::Pending(pending_label);
         }
         self.clear();
         if was_pending { Match::Cancelled } else { Match::Pass }

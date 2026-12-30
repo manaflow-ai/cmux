@@ -133,22 +133,42 @@ export function loginFor(
   return knownLoginFor(rows, catalog, key) ?? acpLoginFor(catalog, key);
 }
 
+const PLAIN_HARNESS_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+function rowLoginFor(rows: readonly unknown[], id: string): string | undefined {
+  for (let i = 0; i < rows.length; i += 1) {
+    const candidate = rows[i] as { id?: unknown; login?: unknown } | null;
+    if (candidate?.id === id) {
+      return typeof candidate.login === "string" && candidate.login.trim() ? candidate.login.trim() : undefined;
+    }
+  }
+  return undefined;
+}
+
 function knownLoginFor(rows: readonly unknown[], catalog: Parameters<typeof loginFor>[1], key: string) {
-  const ids = [key, ...catalog.filter((entry) => entry.id === key || entry.family === key).map((entry) => entry.id)];
-  for (const id of ids) {
-    const row = rows.find((candidate) => (candidate as { id?: unknown } | null)?.id === id) as
-      | { login?: unknown }
-      | undefined;
-    if (typeof row?.login === "string" && row.login.trim()) return row.login.trim();
+  const directRowLogin = rowLoginFor(rows, key);
+  if (directRowLogin) return directRowLogin;
+  let directEntry: Parameters<typeof loginFor>[1][number] | undefined;
+  let fallbackCatalogLogin: string | undefined;
+  for (let i = 0; i < catalog.length; i += 1) {
+    const entry = catalog[i]!;
+    if (entry.id === key && !directEntry) directEntry = entry;
+    if (entry.id !== key && entry.family !== key) continue;
+    if (entry.id !== key) {
+      const famRowLogin = rowLoginFor(rows, entry.id);
+      if (famRowLogin) return famRowLogin;
+    }
+    if (!fallbackCatalogLogin) {
+      const login = entry.auth?.login?.trim();
+      if (login) fallbackCatalogLogin = login;
+    }
   }
-  for (const id of ids) {
-    const login = catalog.find((entry) => entry.id === id)?.auth?.login?.trim();
-    if (login) return login;
-  }
+  const directCatalogLogin = directEntry?.auth?.login?.trim();
+  if (directCatalogLogin) return directCatalogLogin;
+  if (fallbackCatalogLogin) return fallbackCatalogLogin;
   // The picker can open before the first health snapshot arrives.
   if (key === "copilot" || key === "github-copilot-cli") return `cmux harness login ${key}`;
-  const entry = catalog.find((candidate) => candidate.id === key);
-  if (entry?.family && entry.family !== key) return undefined;
+  if (directEntry?.family && directEntry.family !== key) return undefined;
   return terminalLogins.get(key);
 }
 
@@ -156,13 +176,19 @@ function knownLoginFor(rows: readonly unknown[], catalog: Parameters<typeof logi
 /// harness's own ACP sign-in method. Not for a profile of another agent's family (`claude-sr2`, an
 /// OpenCode provider alias): as above, it needs its own login route.
 function acpLoginFor(catalog: Parameters<typeof loginFor>[1], key: string): string | undefined {
-  const entry = catalog.find((candidate) => candidate.id === key);
+  let entry: Parameters<typeof loginFor>[1][number] | undefined;
+  for (let i = 0; i < catalog.length; i += 1) {
+    if (catalog[i]!.id === key) {
+      entry = catalog[i];
+      break;
+    }
+  }
   // acpmux names a kind only off ACP, its default (`claude-stdio`, `terminal`, a router).
   const acp = entry?.kind === undefined || entry.kind === "acp";
   if (!entry || !acp || entry.notInstalled || entry.endpoint) return undefined;
   if (entry.family && entry.family !== key) return undefined;
   // A plain id only: it goes into a shell command line.
-  return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(key) ? `cmux harness login ${key}` : undefined;
+  return PLAIN_HARNESS_ID_RE.test(key) ? `cmux harness login ${key}` : undefined;
 }
 
 // Only known catalog ids may start a command before the daemon answers.

@@ -51,6 +51,13 @@
 # Exit 0: Claude Code in Terminal.app and the cmux composer both measured under one duress; 1: not; 3: could not
 # run (no GUI session, no download, no grants on this Mac).
 set -uo pipefail
+_cmux_measure_dmg_cache="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/measure/nightly-dmg-cache.sh"
+if [[ -f "$_cmux_measure_dmg_cache" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$_cmux_measure_dmg_cache"
+else
+  measure_download_nightly_dmg() { curl -fsSL --proto "=https" --retry 3 --retry-all-errors -A "${3:-cmux-measure/1}" -o "$2" "$1"; }
+fi
 if [[ "${1:-}" == --granted ]]; then
   # The driver itself, under the grants (screen-stream-eval.sh granted-step= calls this): its arguments, one a line.
   cd "$(dirname "$0")/../.." || exit 3
@@ -137,7 +144,7 @@ if [[ "$dmg" == nightly ]]; then
     | grep -oE 'url="https://[^"]+-macos-arm64-[0-9]+\.dmg"' | head -1 | cut -d'"' -f2)"
 fi
 [[ "$dmg" == https://* ]] || { echo "KEYLAT no nightly DMG in the feed"; exit 3; }
-curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A claude-code-key-latency/1 -o "$work/dl/cmux.dmg" "$dmg" \
+measure_download_nightly_dmg "$dmg" "$work/dl/cmux.dmg" "claude-code-key-latency/1" "KEYLAT" \
   || { echo "KEYLAT cmux download failed"; exit 3; }
 facts "KEYLAT version cmux-dmg $(basename "$dmg")"
 

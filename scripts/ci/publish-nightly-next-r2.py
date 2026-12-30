@@ -262,9 +262,14 @@ def write_upload(path: Path) -> tuple[str, float, float]:
     return key, started, time.monotonic()
 
 
-def verify_upload(path: Path, key: str, started: float, written_at: float) -> str:
-    size, sha256 = path.stat().st_size, file_sha256(path)
-    hashed_at = time.monotonic()
+def verify_upload(path: Path, key: str, started: float, written_at: float, *,
+                  precomputed: tuple[int, str] | None = None) -> str:
+    if precomputed is not None:
+        size, sha256 = precomputed
+        hashed_at = written_at
+    else:
+        size, sha256 = path.stat().st_size, file_sha256(path)
+        hashed_at = time.monotonic()
     url = public_base() + path.name
     attempts = verification_attempts()
     delay = verification_retry_delay()
@@ -346,13 +351,14 @@ def upload_download_batch(dmg: Path, signature_file: Path, deltas: list[Path], f
     missing = [str(path) for path in (dmg, signature_file) if not path.is_file()]
     if missing:
         raise SystemExit(f"missing: {', '.join(missing)}")
-    # Keep a read-back worker in addition to one per delta. The required DMG
-    # write still gets the upload link first: no delta is submitted until the
-    # write and signature proof finish. This lets the DMG's full-byte read-back
-    # overlap every delta upload without making the last delta wait for a slot.
-    workers = max(2, len(deltas) + 1)
+    # Keep a read-back worker in addition to one per delta, plus a slot to overlap
+    # the local DMG SHA-256 with the DMG upload so verification starts with 0s local hash wait.
+    # The required DMG write still gets the upload link first: no delta is submitted until the
+    # write and signature proof finish.
+    workers = max(3, len(deltas) + 1)
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         signature = pool.submit(upload_one, signature_file)
+        dmg_hash = pool.submit(lambda: (dmg.stat().st_size, file_sha256(dmg)))
         dmg_write = pool.submit(write_upload, dmg)
         try:
             written = dmg_write.result()
@@ -360,7 +366,7 @@ def upload_download_batch(dmg: Path, signature_file: Path, deltas: list[Path], f
             print(f"{dmg.name}: {error}", file=sys.stderr)
             report_upload(signature, signature_file)
             return 1
-        dmg_proof = pool.submit(verify_upload, dmg, *written)
+        dmg_proof = pool.submit(verify_upload, dmg, *written, precomputed=dmg_hash.result())
         if not report_upload(signature, signature_file):
             report_upload(dmg_proof, dmg)
             return 1
@@ -819,17 +825,27 @@ def signed_notes_source(build: int) -> str | None:
     with tempfile.TemporaryDirectory(prefix="nightly-next-notes-") as scratch:
         notes = Path(scratch) / f"{build}.json"
         signature = Path(scratch) / f"{build}.json.sig"
-        for path, suffix in ((notes, f"notes/{build}.json"), (signature, f"notes/{build}.json.sig")):
+        targets = ((notes, f"notes/{build}.json"), (signature, f"notes/{build}.json.sig"))
+
+        def _fetch_note(suffix: str) -> bytes | None:
             request = urllib.request.Request(f"{base}/{suffix}", headers={"User-Agent": "cmux-nightly-next-r2/1"})
             try:
                 _, body, _ = _HTTP_POOL.request(request, 30.0, raise_errors=True)
-                path.write_bytes(body)
+                return body
             except urllib.error.HTTPError as error:
                 if error.code == 404:
                     return None
                 raise RuntimeError(f"could not read signed notes for live build {build}: HTTP {error.code}") from error
             except (urllib.error.URLError, OSError) as error:
                 raise RuntimeError(f"could not read signed notes for live build {build}: {error}") from error
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(targets)) as pool:
+            futs = [(path, pool.submit(_fetch_note, suffix)) for path, suffix in targets]
+            fetched = [(path, fut.result()) for path, fut in futs]
+        for path, body in fetched:
+            if body is None:
+                return None
+            path.write_bytes(body)
         verifier = Path(os.environ.get("PUBLISH_TOOLING", "")) / "cmux-next/release-notes.py"
         if not verifier.is_file():
             verifier = HERE.parent / "cmux-next/release-notes.py"
@@ -883,9 +899,14 @@ def compiled_artifact_source(build: int) -> str | None:
         return None
     run_id, attempt = int(encoded[:-2]), int(encoded[-2:])
     prefix = f"repos/{repository}/actions/runs/{run_id}"
-    run = provenance_json(f"{prefix}/attempts/{attempt}", token)
-    job_list = provenance_json(f"{prefix}/attempts/{attempt}/jobs?per_page=100", token)
-    artifact_list = provenance_json(f"{prefix}/artifacts?per_page=100", token)
+    endpoints = (
+        f"{prefix}/attempts/{attempt}",
+        f"{prefix}/attempts/{attempt}/jobs?per_page=100",
+        f"{prefix}/artifacts?per_page=100",
+    )
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(endpoints)) as pool:
+        futs = [pool.submit(provenance_json, endpoint, token) for endpoint in endpoints]
+        run, job_list, artifact_list = (fut.result() for fut in futs)
     if job_list.get("total_count", 101) > 100 or artifact_list.get("total_count", 101) > 100:
         raise RuntimeError("compiled-source lookup exceeds its bounded metadata page")
     identity = run.get("repository", {})

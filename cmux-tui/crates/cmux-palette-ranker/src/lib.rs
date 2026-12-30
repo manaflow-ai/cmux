@@ -389,7 +389,7 @@ fn keep_rows(
         .filter_map(|mut section| {
             section.rows.retain(&keeps);
             section.rows.truncate(left);
-            left -= section.rows.len();
+            left = left.saturating_sub(section.rows.len());
             (!section.rows.is_empty()).then_some(section)
         })
         .collect()

@@ -122,7 +122,9 @@ export function holeMask(width: number, height: number, radius: number): string 
 
 function primitive(doc: Document, name: string, attributes: Record<string, string>): SVGElement {
   const element = doc.createElementNS(SVG_NS, name) as SVGElement;
-  for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
+  for (const key in attributes) {
+    if (Object.hasOwn(attributes, key)) element.setAttribute(key, attributes[key]!);
+  }
   return element;
 }
 
@@ -416,20 +418,43 @@ const holesOn = new WeakMap<HTMLElement, Map<number, { owner: string; filter: st
 
 /** Writes `target`'s filter list and owners from its holes, or clears both when it has none. */
 function writeHoles(target: HTMLElement): void {
-  const holes = [...(holesOn.get(target)?.values() ?? [])];
-  for (const owner of target.getAttribute(UNDER_ATTRIBUTE)?.split(" ") ?? [])
-    if (owner) target.style.removeProperty(ownerFilterProperty(owner));
-  if (holes.length === 0) {
+  const existingOwners = target.getAttribute(UNDER_ATTRIBUTE);
+  if (existingOwners) {
+    let start = 0;
+    const len = existingOwners.length;
+    while (start < len) {
+      const space = existingOwners.indexOf(" ", start);
+      const end = space === -1 ? len : space;
+      if (end > start) target.style.removeProperty(ownerFilterProperty(existingOwners.slice(start, end)));
+      start = end + 1;
+    }
+  }
+  const holeMap = holesOn.get(target);
+  if (!holeMap || holeMap.size === 0) {
     holesOn.delete(target);
     target.removeAttribute(UNDER_ATTRIBUTE);
     target.style.removeProperty(UNDER_FILTER_PROPERTY);
     return;
   }
-  target.setAttribute(UNDER_ATTRIBUTE, [...new Set(holes.map((hole) => hole.owner))].join(" ").trim());
-  target.style.setProperty(UNDER_FILTER_PROPERTY, holes.map((hole) => `url(#${hole.filter})`).join(" "));
-  const owned = new Map<string, string[]>();
-  for (const { owner, filter } of holes) if (owner) owned.set(owner, [...(owned.get(owner) ?? []), `url(#${filter})`]);
-  for (const [owner, filters] of owned) target.style.setProperty(ownerFilterProperty(owner), filters.join(" "));
+  let allFilters = "";
+  let ownersAttr = "";
+  const owned = new Map<string, string>();
+  for (const { owner, filter } of holeMap.values()) {
+    const url = `url(#${filter})`;
+    allFilters = allFilters ? `${allFilters} ${url}` : url;
+    if (owner) {
+      const prev = owned.get(owner);
+      if (prev === undefined) {
+        owned.set(owner, url);
+        ownersAttr = ownersAttr ? `${ownersAttr} ${owner}` : owner;
+      } else {
+        owned.set(owner, `${prev} ${url}`);
+      }
+    }
+  }
+  target.setAttribute(UNDER_ATTRIBUTE, ownersAttr);
+  target.style.setProperty(UNDER_FILTER_PROPERTY, allFilters);
+  for (const [owner, filters] of owned) target.style.setProperty(ownerFilterProperty(owner), filters);
 }
 
 /** The elements a surface may cover: by default its siblings. */

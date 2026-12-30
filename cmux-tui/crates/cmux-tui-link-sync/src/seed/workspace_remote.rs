@@ -400,11 +400,10 @@ pub struct Record {
 }
 
 fn record_path(state: &Path, local: &Path) -> PathBuf {
-    let name: String = Sha256::digest(local.as_os_str().as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    state.join("link-workspace-remote").join(format!("{name}.json"))
+    let digest: [u8; 32] = Sha256::digest(local.as_os_str().as_bytes()).into();
+    let name = super::hex_json_name(&digest);
+    let file = std::str::from_utf8(&name).unwrap_or_default();
+    state.join("link-workspace-remote").join(file)
 }
 
 /// The record of `local` under the state folder `state`; None when there is none.

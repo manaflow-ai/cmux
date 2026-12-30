@@ -505,7 +505,15 @@ fn carried_mode(mode: u32) -> u32 {
 }
 
 pub(super) fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+    let digest = Sha256::digest(bytes);
+    let nibble =
+        |n: u8| if n < 10 { b'0'.wrapping_add(n) } else { b'a'.wrapping_add(n.wrapping_sub(10)) };
+    let mut out = Vec::with_capacity(64);
+    for &byte in &digest {
+        out.push(nibble(byte >> 4));
+        out.push(nibble(byte & 0x0f));
+    }
+    String::from_utf8(out).unwrap_or_default()
 }
 
 /// Who and where one run acts.

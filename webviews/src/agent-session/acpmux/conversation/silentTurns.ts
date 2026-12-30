@@ -152,14 +152,15 @@ function stepsOf(items: readonly AcpmuxActivity[]): string[] {
 }
 
 function silentTurn(id: string, startedAt: number, work: Work, background?: AcpmuxBackgroundTurn): SilentTurn {
-  return {
+  const turn: SilentTurn = {
     id,
-    ...(background && { background }),
     startedAt,
     endedAt: Math.max(startedAt, work.endedAt),
-    ...(work.reply && { reply: work.reply }),
     steps: stepsOf(work.items),
   };
+  if (background) turn.background = background;
+  if (work.reply) turn.reply = work.reply;
+  return turn;
 }
 
 /// A row that changes no turn's reading while the chat's last turn runs: no prompt (every turn

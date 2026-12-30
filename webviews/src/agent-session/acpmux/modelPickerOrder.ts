@@ -29,6 +29,18 @@ function readList(value: unknown): readonly string[] {
   return out.length === 0 ? EMPTY : out;
 }
 
+function matchesFiltered(raw: readonly unknown[], target: readonly string[]): boolean {
+  let idx = 0;
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    if (typeof item === "string" && item !== "") {
+      if (idx >= target.length || target[idx] !== item) return false;
+      idx += 1;
+    }
+  }
+  return idx === target.length;
+}
+
 let cachedStored: { raw: string | null; list: readonly string[] } | undefined;
 
 function readRaw(): string | null {
@@ -66,6 +78,25 @@ let local = stored();
 /// The last answer, by content: `useSyncExternalStore` needs the same array while nothing changed.
 let shown: readonly string[] = EMPTY;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
+}
 let storageAttached = false;
 let stopVisibility: (() => void) | undefined;
 let hiddenRaw: string | null | undefined;
@@ -81,8 +112,15 @@ function same(a: readonly string[], b: readonly string[]): boolean {
 /** The tab keys in the person's order, first to last: the host's value once it came, else this launch's. */
 export function modelPickerOrder(): readonly string[] {
   const kept = pickedDisplayValue(MODEL_PICKER_ORDER_KEY);
-  const next = kept === undefined ? local : readList(kept);
-  if (!same(next, shown)) shown = next;
+  if (kept === undefined) {
+    if (!same(local, shown)) shown = local;
+    return shown;
+  }
+  if (!Array.isArray(kept)) {
+    if (shown.length !== 0) shown = EMPTY;
+    return shown;
+  }
+  if (!matchesFiltered(kept, shown)) shown = readList(kept);
   return shown;
 }
 
@@ -110,7 +148,7 @@ export function setModelPickerOrder(order: readonly string[]) {
   }
   // The default order is empty: the file keeps only a person's order.
   changeChatDisplay(MODEL_PICKER_ORDER_KEY, next.length === 0 ? null : [...next]);
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 // One shared storage listener across all mounted subscribers so cross-tab changes parse JSON once.
@@ -119,7 +157,7 @@ function onStorage(event: StorageEvent) {
   local = stored();
   // Another page's order is the newest: it stands over the host's last value until the host's push.
   if (event.key === STORAGE_KEY) notePickedElsewhere(MODEL_PICKER_ORDER_KEY, local.length ? [...local] : null);
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 function attachStorage() {
@@ -154,7 +192,7 @@ function subscribe(listener: () => void) {
           cachedStored = undefined;
           local = stored();
           notePickedElsewhere(MODEL_PICKER_ORDER_KEY, local.length ? [...local] : null);
-          for (const fn of listeners) fn();
+          notifyListeners();
         } else {
           hiddenRaw = undefined;
         }
@@ -162,10 +200,11 @@ function subscribe(listener: () => void) {
     }, doc);
   }
   listeners.add(listener);
+  listenersSnapshot = null;
   // The host's value came or changed.
   const unfollow = subscribeChatDisplay(listener);
   return () => {
-    listeners.delete(listener);
+    if (listeners.delete(listener)) listenersSnapshot = null;
     if (listeners.size === 0) {
       detachStorage();
       stopVisibility?.();

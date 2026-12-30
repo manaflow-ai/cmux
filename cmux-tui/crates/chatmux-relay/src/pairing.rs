@@ -45,9 +45,12 @@ pub struct PairedOutcome {
 /// registry (`packages/protocol/src/ids.ts`); rejection sampling keeps the
 /// 36-symbol alphabet uniform (216 = 36 * 6).
 pub fn mint_pair_id() -> Result<String, RelayError> {
-    let alphabet = b"0123456789abcdefghijklmnopqrstuvwxyz";
-    let mut tail = String::with_capacity(24);
-    while tail.len() < 24 {
+    const ALPHABET: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    const PREFIX: &str = "pair_";
+    const TARGET_LEN: usize = PREFIX.len() + 24;
+    let mut out = String::with_capacity(TARGET_LEN);
+    out.push_str(PREFIX);
+    while out.len() < TARGET_LEN {
         let mut bytes = [0_u8; 48];
         getrandom::fill(&mut bytes)
             .map_err(|error| RelayError::fatal(format!("pairing id randomness failed: {error}")))?;
@@ -55,13 +58,15 @@ pub fn mint_pair_id() -> Result<String, RelayError> {
             if byte >= 216 {
                 continue;
             }
-            tail.push(char::from(alphabet[usize::from(byte % 36)]));
-            if tail.len() == 24 {
-                break;
+            if let Some(&ch) = ALPHABET.get(usize::from(byte % 36)) {
+                out.push(char::from(ch));
+                if out.len() == TARGET_LEN {
+                    break;
+                }
             }
         }
     }
-    Ok(format!("pair_{tail}"))
+    Ok(out)
 }
 
 fn random_secret() -> Result<String, RelayError> {
@@ -82,9 +87,10 @@ fn mint_relay_public_key() -> Result<String, RelayError> {
         .map_err(|error| RelayError::fatal(format!("relay key randomness failed: {error}")))?;
     let secret = x25519_dalek::StaticSecret::from(seed);
     let public = x25519_dalek::PublicKey::from(&secret);
-    let mut der = Vec::with_capacity(44);
-    der.extend_from_slice(&SPKI_X25519_PREFIX);
-    der.extend_from_slice(public.as_bytes());
+    let mut der = [0_u8; 44];
+    let (head, tail) = der.split_at_mut(12);
+    head.copy_from_slice(&SPKI_X25519_PREFIX);
+    tail.copy_from_slice(public.as_bytes());
     Ok(URL_SAFE_NO_PAD.encode(der))
 }
 
@@ -136,7 +142,7 @@ pub async fn start_pairing(
     // A 429 refused the start (nothing was made), so the same start is sent
     // again after the server's wait, within PAIRING_RATE_WAIT; the person
     // only sees one line saying it waits.
-    let deadline = tokio::time::Instant::now() + PAIRING_RATE_WAIT;
+    let deadline = tokio::time::Instant::now().checked_add(PAIRING_RATE_WAIT);
     let mut told = false;
     let response = loop {
         let response = client
@@ -149,7 +155,9 @@ pub async fn start_pairing(
             break response;
         }
         let wait = rate_wait(response.headers().get(reqwest::header::RETRY_AFTER));
-        if tokio::time::Instant::now() + wait > deadline {
+        if let Some(deadline) = deadline
+            && tokio::time::Instant::now().checked_add(wait).is_none_or(|t| t > deadline)
+        {
             return Err(RelayError::fatal(
                 // retry-prompt-ok: a rate limit the person must wait out, already waited for 2 minutes here.
                 "The server is rate-limiting pairing attempts from this network for longer than \
@@ -194,7 +202,13 @@ pub async fn start_pairing(
 }
 
 fn group_code(code: &str) -> String {
-    if code.len() >= 6 { format!("{} {}", &code[..3], &code[3..]) } else { code.to_owned() }
+    if code.len() >= 6
+        && let (Some(a), Some(b)) = (code.get(..3), code.get(3..))
+    {
+        format!("{a} {b}")
+    } else {
+        code.to_owned()
+    }
 }
 
 fn confirm_frame(approved: bool, short_code: &str) -> String {

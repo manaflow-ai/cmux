@@ -13,32 +13,36 @@ const MINUTE = 60_000;
 /** Hours in an average month (365 days / 12), for a paused machine's rate by the month. */
 const MONTH_HOURS = 730;
 
+const PRICE_OPTS: Intl.NumberFormatOptions = {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+};
+const DAY_UNIT_OPTS: Intl.NumberFormatOptions = { style: "unit", unit: "day", unitDisplay: "narrow" };
+const HOUR_UNIT_OPTS: Intl.NumberFormatOptions = { style: "unit", unit: "hour", unitDisplay: "narrow" };
+const MINUTE_UNIT_OPTS: Intl.NumberFormatOptions = { style: "unit", unit: "minute", unitDisplay: "narrow" };
+
 /** US dollars to the cent ("$0.26"). */
 function price(usd: number, language: string): string {
-  return intl
-    .NumberFormat(language, {
-      style: "currency",
-      currency: "USD",
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })
-    .format(usd);
+  return intl.NumberFormat(language, PRICE_OPTS).format(usd);
 }
 
 /** Time running in at most two units ("2h 14m", "3d 4h"); under a minute reads as one. */
 function duration(ms: number, language: string): string {
-  const minutes = Math.floor(Math.max(MINUTE, ms) / MINUTE);
-  const units: [Intl.NumberFormatOptions["unit"], number][] = [
-    ["day", Math.floor(minutes / 1440)],
-    ["hour", Math.floor(minutes / 60) % 24],
-    ["minute", minutes % 60],
-  ];
-  const first = units.findIndex(([, value]) => value > 0);
-  return units
-    .slice(first, first + 2)
-    .filter(([, value]) => value > 0)
-    .map(([unit, value]) => intl.NumberFormat(language, { style: "unit", unit, unitDisplay: "narrow" }).format(value))
-    .join(" ");
+  const totalMinutes = Math.floor(Math.max(MINUTE, ms) / MINUTE);
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor(totalMinutes / 60) % 24;
+  const mins = totalMinutes % 60;
+  if (days > 0) {
+    const dayStr = intl.NumberFormat(language, DAY_UNIT_OPTS).format(days);
+    return hours > 0 ? `${dayStr} ${intl.NumberFormat(language, HOUR_UNIT_OPTS).format(hours)}` : dayStr;
+  }
+  if (hours > 0) {
+    const hourStr = intl.NumberFormat(language, HOUR_UNIT_OPTS).format(hours);
+    return mins > 0 ? `${hourStr} ${intl.NumberFormat(language, MINUTE_UNIT_OPTS).format(mins)}` : hourStr;
+  }
+  return intl.NumberFormat(language, MINUTE_UNIT_OPTS).format(mins);
 }
 
 /** Milliseconds running at `now`, or undefined when the machine is not running or the server sent no start. */
@@ -79,11 +83,11 @@ export function costLine(
   const rate = typeof machine.hourly_rate_usd === "number" ? machine.hourly_rate_usd : undefined;
   const ms = runningMs(machine, now);
   if (ms === undefined) {
-    const idle = [
-      rate === undefined ? undefined : format(t(L.costRateWhenRunning), { price: price(rate, language) }),
-      pausedPart(machine, t, language),
-    ].filter((part) => part !== undefined);
-    return idle.length > 0 ? idle.join(" · ") : undefined;
+    const rateText =
+      rate === undefined ? undefined : format(t(L.costRateWhenRunning), { price: price(rate, language) });
+    const pausedText = pausedPart(machine, t, language);
+    if (rateText && pausedText) return `${rateText} · ${pausedText}`;
+    return rateText ?? pausedText;
   }
   const parts: string[] = [];
   if (rate !== undefined) parts.push(format(t(L.costRate), { price: price(rate, language) }));

@@ -27,8 +27,17 @@ function sameItem(a: unknown, b: unknown): boolean {
   if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) || Array.isArray(b)) return false;
   const before = a as Record<string, unknown>;
   const after = b as Record<string, unknown>;
-  const keys = Object.keys(after);
-  return keys.length === Object.keys(before).length && keys.every((key) => Object.is(before[key], after[key]));
+  let afterCount = 0;
+  for (const key in after) {
+    if (!Object.hasOwn(after, key)) continue;
+    afterCount += 1;
+    if (!Object.hasOwn(before, key) || !Object.is(before[key], after[key])) return false;
+  }
+  let beforeCount = 0;
+  for (const key in before) {
+    if (Object.hasOwn(before, key)) beforeCount += 1;
+  }
+  return afterCount === beforeCount;
 }
 
 /// One identity compare per row; O(1) for identical references, tail-only streaming changes,

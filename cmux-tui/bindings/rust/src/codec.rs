@@ -98,10 +98,14 @@ fn refusal(message: &Value) -> Option<CmuxError> {
     })
 }
 
+/// Cap on retained reusable buffer capacity so a one-off huge frame does not pin memory.
+const REUSABLE_BUF_CAP: usize = 64 * 1024;
+
 pub(crate) struct JsonLineConnection {
     writer: UnixStream,
     reader: BufReader<UnixStream>,
     partial_frame: Vec<u8>,
+    write_buf: Vec<u8>,
     read_timeout: Duration,
     write_timeout: Duration,
     max_frame_bytes: usize,
@@ -154,6 +158,7 @@ impl JsonLineConnection {
             writer,
             reader: BufReader::new(stream),
             partial_frame: Vec::new(),
+            write_buf: Vec::new(),
             read_timeout: timeout,
             write_timeout: timeout,
             max_frame_bytes,
@@ -171,12 +176,21 @@ impl JsonLineConnection {
     }
 
     pub(crate) fn send_with_limit(&mut self, value: &Value, limit: usize) -> Result<()> {
-        let encoded =
-            serde_json::to_vec(value).map_err(|error| CmuxError::Decode(error.to_string()))?;
-        if encoded.len() > limit {
-            return Err(CmuxError::FrameTooLarge { size: encoded.len(), limit });
+        self.write_buf.clear();
+        serde_json::to_writer(&mut self.write_buf, value)
+            .map_err(|error| CmuxError::Decode(error.to_string()))?;
+        let payload_len = self.write_buf.len();
+        if payload_len > limit {
+            if self.write_buf.capacity() > REUSABLE_BUF_CAP {
+                self.write_buf = Vec::new();
+            }
+            return Err(CmuxError::FrameTooLarge { size: payload_len, limit });
         }
-        let written = self.writer.write_all(&encoded).and_then(|()| self.writer.write_all(b"\n"));
+        self.write_buf.push(b'\n');
+        let written = self.writer.write_all(&self.write_buf);
+        if self.write_buf.capacity() > REUSABLE_BUF_CAP {
+            self.write_buf = Vec::new();
+        }
         written.map_err(|error| {
             // The server may have closed after a line that says why it refused the connection.
             if matches!(
@@ -191,9 +205,14 @@ impl JsonLineConnection {
     }
 
     pub(crate) fn recv(&mut self) -> Result<Value> {
-        let frame = self.read_frame()?;
-        let message =
-            serde_json::from_slice(&frame).map_err(|error| CmuxError::Decode(error.to_string()))?;
+        self.read_frame_into_partial()?;
+        let parsed = serde_json::from_slice(&self.partial_frame)
+            .map_err(|error| CmuxError::Decode(error.to_string()));
+        self.partial_frame.clear();
+        if self.partial_frame.capacity() > REUSABLE_BUF_CAP {
+            self.partial_frame = Vec::new();
+        }
+        let message = parsed?;
         match refusal(&message) {
             Some(refused) => Err(refused),
             None => Ok(message),
@@ -268,10 +287,9 @@ impl JsonLineConnection {
         let _ = self.writer.shutdown(Shutdown::Both);
     }
 
-    fn read_frame(&mut self) -> Result<Vec<u8>> {
-        let mut frame = std::mem::take(&mut self.partial_frame);
-        if frame.capacity() == 0 {
-            frame.reserve(self.max_frame_bytes.min(8 * 1024));
+    fn read_frame_into_partial(&mut self) -> Result<()> {
+        if self.partial_frame.capacity() == 0 {
+            self.partial_frame.reserve(self.max_frame_bytes.min(8 * 1024));
         }
         loop {
             let available = match self.reader.fill_buf() {
@@ -285,7 +303,6 @@ impl JsonLineConnection {
                         std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                     ) =>
                 {
-                    self.partial_frame = frame;
                     return Err(CmuxError::Timeout("session did not respond".to_string()));
                 }
                 Err(error) => {
@@ -294,20 +311,21 @@ impl JsonLineConnection {
             };
             let newline = available.iter().position(|byte| *byte == b'\n');
             let chunk_len = newline.unwrap_or(available.len());
-            if frame.len().saturating_add(chunk_len) > self.max_frame_bytes {
+            if self.partial_frame.len().saturating_add(chunk_len) > self.max_frame_bytes {
+                let size = self.partial_frame.len().saturating_add(chunk_len);
+                self.partial_frame.clear();
                 self.close();
-                return Err(CmuxError::FrameTooLarge {
-                    size: frame.len().saturating_add(chunk_len),
-                    limit: self.max_frame_bytes,
-                });
+                return Err(CmuxError::FrameTooLarge { size, limit: self.max_frame_bytes });
             }
-            frame.extend_from_slice(&available[..chunk_len]);
-            self.reader.consume(chunk_len + usize::from(newline.is_some()));
+            if let Some(chunk) = available.get(..chunk_len) {
+                self.partial_frame.extend_from_slice(chunk);
+            }
+            self.reader.consume(chunk_len.saturating_add(usize::from(newline.is_some())));
             if newline.is_some() {
-                if frame.last() == Some(&b'\r') {
-                    frame.pop();
+                if self.partial_frame.last() == Some(&b'\r') {
+                    self.partial_frame.pop();
                 }
-                return Ok(frame);
+                return Ok(());
             }
         }
     }
@@ -379,7 +397,7 @@ fn connect_unix_with_poll_checks(
             socket_path.display()
         )));
     }
-    address.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    address.sun_family = libc::sa_family_t::try_from(libc::AF_UNIX).unwrap_or(0);
     for (destination, source) in address.sun_path.iter_mut().zip(path) {
         *destination = *source as libc::c_char;
     }
@@ -438,7 +456,9 @@ fn connect_unix_with_poll_checks(
         libc::connect(
             descriptor.as_raw_fd(),
             (&raw const address).cast::<libc::sockaddr>(),
-            address_length as libc::socklen_t,
+            libc::socklen_t::try_from(address_length).map_err(|_| {
+                CmuxError::InvalidArgument("session socket address is too long".to_string())
+            })?,
         )
     };
     if connected < 0 {
@@ -541,7 +561,7 @@ fn set_no_sigpipe(descriptor: libc::c_int) -> std::io::Result<()> {
             libc::SOL_SOCKET,
             libc::SO_NOSIGPIPE,
             (&raw const enabled).cast(),
-            size_of::<libc::c_int>() as libc::socklen_t,
+            libc::socklen_t::try_from(size_of::<libc::c_int>()).unwrap_or(4),
         )
     } < 0
     {
@@ -573,12 +593,15 @@ fn wait_for_connect_with_poll_checks(
             return Err(connect_timeout_error(socket_path));
         }
         let remaining = deadline.saturating_duration_since(now).min(poll_interval);
-        let timeout_ms = remaining
-            .as_nanos()
-            .saturating_add(999_999)
-            .checked_div(1_000_000)
-            .unwrap_or(u128::MAX)
-            .clamp(1, libc::c_int::MAX as u128) as libc::c_int;
+        let timeout_ms = libc::c_int::try_from(
+            remaining
+                .as_nanos()
+                .saturating_add(999_999)
+                .checked_div(1_000_000)
+                .unwrap_or(u128::MAX)
+                .max(1),
+        )
+        .unwrap_or(libc::c_int::MAX);
         let mut poll_descriptor =
             libc::pollfd { fd: descriptor, events: libc::POLLOUT, revents: 0 };
         let ready = unsafe { libc::poll(&raw mut poll_descriptor, 1, timeout_ms) };
@@ -602,7 +625,8 @@ fn wait_for_connect_with_poll_checks(
             ));
         }
         let mut socket_error = 0;
-        let mut socket_error_length = size_of::<libc::c_int>() as libc::socklen_t;
+        let mut socket_error_length =
+            libc::socklen_t::try_from(size_of::<libc::c_int>()).unwrap_or(4);
         if unsafe {
             libc::getsockopt(
                 descriptor,

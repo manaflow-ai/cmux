@@ -512,3 +512,53 @@ fn state_and_effects_round_trip_through_json() {
         serde_json::from_value(json!({ "event": "http", "status": 200, "body": "{}" })).unwrap();
     assert!(matches!(event, Event::Http { status: 200, .. }));
 }
+
+#[test]
+fn environment_in_prefix_parses_personal_and_team_challenges() {
+    assert_eq!(
+        environment_in_prefix("cmux-auth-v1\nprod-1\ninst_1\n", "inst_1", None).as_deref(),
+        Some("prod-1")
+    );
+    assert_eq!(
+        environment_in_prefix(
+            "cmux-auth-team-v1\nstaging\ninst_1\nteam_1\n",
+            "inst_1",
+            Some("team_1")
+        )
+        .as_deref(),
+        Some("staging")
+    );
+    assert_eq!(environment_in_prefix("cmux-auth-v1\n\ninst_1\n", "inst_1", None), None);
+    assert_eq!(environment_in_prefix("cmux-auth-v1\n1prod\ninst_1\n", "inst_1", None), None);
+    assert_eq!(environment_in_prefix("cmux-auth-v1\nprod\ninst_other\n", "inst_1", None), None);
+    let thirty_three = "a".repeat(33);
+    assert_eq!(
+        environment_in_prefix(&format!("cmux-auth-v1\n{thirty_three}\ninst_1\n"), "inst_1", None),
+        None
+    );
+}
+
+#[test]
+fn display_name_handles_crlf_boundary_and_bmp_multibyte() {
+    // \r\n is a single grapheme cluster of 2 UTF-16 units: must stay whole or be dropped.
+    let crlf_over = format!("{}\r\n", "a".repeat(79));
+    assert_eq!(display_name(&crlf_over, "Mac"), "a".repeat(79));
+    let crlf_fit = format!("{}\r\n", "a".repeat(78));
+    assert_eq!(display_name(&crlf_fit, "Mac"), crlf_fit);
+    // 2-byte UTF-8 BMP chars each occupy 1 UTF-16 unit.
+    let bmp = "é".repeat(81);
+    assert_eq!(display_name(&bmp, "Mac"), "é".repeat(80));
+}
+
+#[test]
+fn claims_accepts_url_safe_and_standard_padded_payloads_and_sorted_json_orders_keys() {
+    let payload_bytes = br#"{"z":1,"a":[{"d":2,"b":3}]}"#;
+    let padded = format!("h.{}.s", STANDARD.encode(payload_bytes));
+    assert_eq!(claims(&padded).and_then(|c| c.get("z").and_then(Value::as_i64)), Some(1));
+    assert_eq!(claims("only.two"), None);
+    assert_eq!(claims("a.b.c.d"), None);
+    assert_eq!(
+        sorted_json(&json!({"z": 1, "a": [{"d": 2, "b": 3}]})),
+        r#"{"a":[{"b":3,"d":2}],"z":1}"#
+    );
+}

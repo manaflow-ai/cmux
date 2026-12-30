@@ -62,8 +62,11 @@ impl Url {
         let split = match authority.strip_prefix('[') {
             Some(v6) => {
                 let close = v6.find(']').ok_or_else(|| format!("{text}: bad host"))?;
-                let port = v6[close + 1..].strip_prefix(':');
-                (&authority[..close + 2], port)
+                let after = close.checked_add(1).ok_or_else(|| format!("{text}: bad host"))?;
+                let host_end = close.checked_add(2).ok_or_else(|| format!("{text}: bad host"))?;
+                let port = v6.get(after..).and_then(|rest| rest.strip_prefix(':'));
+                let host = authority.get(..host_end).ok_or_else(|| format!("{text}: bad host"))?;
+                (host, port)
             }
             None => match authority.split_once(':') {
                 Some((h, p)) => (h, Some(p)),
@@ -248,6 +251,19 @@ pub struct Response {
     pub body: Vec<u8>,
 }
 
+fn write_host_header(out: &mut String, url: &Url) {
+    use std::fmt::Write as _;
+    if (url.tls && url.port == 443) || (!url.tls && url.port == 80) {
+        out.push_str(&url.host);
+    } else {
+        let _ = write!(out, "{}:{}", url.host, url.port);
+    }
+}
+
+fn contains_ascii_case_insensitive(haystack: &str, needle: &[u8]) -> bool {
+    haystack.as_bytes().windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle))
+}
+
 /// One HTTP/1.1 request with `Connection: close`.
 pub fn request(
     method: &str,
@@ -255,20 +271,21 @@ pub fn request(
     headers: &[(String, String)],
     body: Option<&[u8]>,
 ) -> Res<Response> {
+    use std::fmt::Write as _;
     let mut conn = Conn::open(url)?;
-    let mut head = format!(
-        "{method} {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {USER_AGENT}\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n",
-        url.target,
-        host_header(url)
+    let mut head = String::with_capacity(256);
+    let _ = write!(head, "{method} {} HTTP/1.1\r\nHost: ", url.target);
+    write_host_header(&mut head, url);
+    let _ = write!(
+        head,
+        "\r\nUser-Agent: {USER_AGENT}\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n"
     );
     for (k, v) in headers {
-        head.push_str(&format!("{k}: {v}\r\n"));
+        let _ = write!(head, "{k}: {v}\r\n");
     }
     if let Some(body) = body {
-        head.push_str(&format!(
-            "Content-Type: application/json\r\nContent-Length: {}\r\n",
-            body.len()
-        ));
+        let _ =
+            write!(head, "Content-Type: application/json\r\nContent-Length: {}\r\n", body.len());
     }
     head.push_str("\r\n");
     conn.io.write_all(head.as_bytes())?;
@@ -285,19 +302,11 @@ pub fn request(
     parse_response(&raw)
 }
 
-fn host_header(url: &Url) -> String {
-    if (url.tls && url.port == 443) || (!url.tls && url.port == 80) {
-        url.host.clone()
-    } else {
-        format!("{}:{}", url.host, url.port)
-    }
-}
-
 /// A complete response: status, then a body by `Content-Length`, chunked, or to the end.
-#[allow(clippy::indexing_slicing, reason = "end is where the 4-byte header end was found in raw")]
 pub fn parse_response(raw: &[u8]) -> Res<Response> {
     let end = raw.windows(4).position(|w| w == b"\r\n\r\n").ok_or("no HTTP header")?;
-    let head = std::str::from_utf8(&raw[..end]).map_err(|_| "header is not text")?;
+    let head_bytes = raw.get(..end).ok_or("no HTTP header")?;
+    let head = std::str::from_utf8(head_bytes).map_err(|_| "header is not text")?;
     let mut lines = head.split("\r\n");
     let status_line = lines.next().unwrap_or_default();
     let status: u16 = status_line
@@ -308,13 +317,15 @@ pub fn parse_response(raw: &[u8]) -> Res<Response> {
     let (mut length, mut chunked) = (None, false);
     for line in lines {
         let Some((k, v)) = line.split_once(':') else { continue };
-        match k.trim().to_ascii_lowercase().as_str() {
-            "content-length" => length = v.trim().parse::<usize>().ok(),
-            "transfer-encoding" => chunked = v.to_ascii_lowercase().contains("chunked"),
-            _ => {}
+        let key = k.trim();
+        if key.eq_ignore_ascii_case("content-length") {
+            length = v.trim().parse::<usize>().ok();
+        } else if key.eq_ignore_ascii_case("transfer-encoding") {
+            chunked = contains_ascii_case_insensitive(v, b"chunked");
         }
     }
-    let rest = &raw[end + 4..];
+    let body_start = end.checked_add(4).ok_or("no HTTP header")?;
+    let rest = raw.get(body_start..).ok_or("no HTTP header")?;
     let body = if chunked {
         dechunk(rest)?
     } else if let Some(n) = length {
@@ -325,23 +336,25 @@ pub fn parse_response(raw: &[u8]) -> Res<Response> {
     Ok(Response { status, body })
 }
 
-#[allow(clippy::indexing_slicing, reason = "eol is where the 2-byte line end was found in rest")]
 fn dechunk(mut rest: &[u8]) -> Res<Vec<u8>> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(rest.len().min(MAX_BODY));
     loop {
         let eol = rest.windows(2).position(|w| w == b"\r\n").ok_or("bad chunk")?;
-        let size_text = std::str::from_utf8(&rest[..eol]).map_err(|_| "bad chunk")?;
+        let size_bytes = rest.get(..eol).ok_or("bad chunk")?;
+        let size_text = std::str::from_utf8(size_bytes).map_err(|_| "bad chunk")?;
         let size = usize::from_str_radix(size_text.split(';').next().unwrap_or("").trim(), 16)
             .map_err(|_| "bad chunk size")?;
-        rest = &rest[eol + 2..];
+        let next_start = eol.checked_add(2).ok_or("bad chunk")?;
+        rest = rest.get(next_start..).ok_or("bad chunk")?;
         if size == 0 {
             return Ok(out);
         }
-        out.extend_from_slice(rest.get(..size).ok_or("chunk cut short")?);
-        rest = rest.get(size + 2..).ok_or("chunk cut short")?;
-        if out.len() > MAX_BODY {
+        if out.len().saturating_add(size) > MAX_BODY {
             return Err("response too large".into());
         }
+        out.extend_from_slice(rest.get(..size).ok_or("chunk cut short")?);
+        let after_chunk = size.checked_add(2).ok_or("chunk cut short")?;
+        rest = rest.get(after_chunk..).ok_or("chunk cut short")?;
     }
 }
 
@@ -357,6 +370,7 @@ pub enum Message {
 pub struct WebSocket {
     conn: Conn,
     buf: Vec<u8>,
+    buf_pos: usize,
     partial: Vec<u8>,
     closed: bool,
 }
@@ -375,13 +389,16 @@ impl WebSocket {
         ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce)
             .map_err(|_| "no randomness")?;
         let key = b64::encode(&nonce);
-        let mut head = format!(
-            "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {USER_AGENT}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n",
-            url.target,
-            host_header(url)
+        use std::fmt::Write as _;
+        let mut head = String::with_capacity(256);
+        let _ = write!(head, "GET {} HTTP/1.1\r\nHost: ", url.target);
+        write_host_header(&mut head, url);
+        let _ = write!(
+            head,
+            "\r\nUser-Agent: {USER_AGENT}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
         );
         for (k, v) in headers {
-            head.push_str(&format!("{k}: {v}\r\n"));
+            let _ = write!(head, "{k}: {v}\r\n");
         }
         head.push_str("\r\n");
         conn.io.write_all(head.as_bytes())?;
@@ -420,8 +437,9 @@ impl WebSocket {
         if !accepted {
             return Err("the WebSocket answer has the wrong accept key".into());
         }
-        buf.drain(..end + 4);
-        Ok(Self { conn, buf, partial: Vec::new(), closed: false })
+        let start = end.saturating_add(4);
+        buf.drain(..start.min(buf.len()));
+        Ok(Self { conn, buf, buf_pos: 0, partial: Vec::new(), closed: false })
     }
 
     pub fn send_text(&mut self, text: &str) -> Res<()> {
@@ -493,18 +511,20 @@ impl WebSocket {
                 let _ = self.tcp.set_nonblocking(false);
             }
         }
-        let deadline = Instant::now() + timeout;
+        let deadline = Instant::now().checked_add(timeout);
         loop {
             if let Some(message) = self.take_message()? {
                 return Ok(Some(message));
             }
             if !self.conn.has_buffered_read() {
-                let left = deadline.saturating_duration_since(Instant::now());
+                let left =
+                    deadline.map_or(timeout, |end| end.saturating_duration_since(Instant::now()));
                 if left.is_zero() {
                     return Ok(None);
                 }
                 let timeout_ms =
-                    left.as_nanos().div_ceil(1_000_000).clamp(1, i32::MAX as u128) as i32;
+                    i32::try_from(left.as_nanos().div_ceil(1_000_000).clamp(1, i32::MAX as u128))
+                        .unwrap_or(i32::MAX);
                 let sock_events =
                     libc::POLLIN | if self.conn.wants_write() { libc::POLLOUT } else { 0 };
                 let mut pfds = [
@@ -549,19 +569,39 @@ impl WebSocket {
         }
     }
 
-    #[allow(
-        clippy::indexing_slicing,
-        reason = "the close payload is at least 2 bytes where it is read"
-    )]
+    fn compact_buf(&mut self) {
+        if self.buf_pos >= self.buf.len() {
+            self.buf.clear();
+            self.buf_pos = 0;
+        } else if self.buf_pos >= 4096 {
+            self.buf.drain(..self.buf_pos);
+            self.buf_pos = 0;
+        }
+    }
+
     fn take_message(&mut self) -> Res<Option<Message>> {
-        while let Some((fin, opcode, payload, used)) = decode_frame(&self.buf)? {
-            self.buf.drain(..used);
+        loop {
+            let unread = self.buf.get(self.buf_pos..).unwrap_or_default();
+            let Some((fin, opcode, payload, used)) = decode_frame(unread)? else {
+                self.compact_buf();
+                return Ok(None);
+            };
+            self.buf_pos = self.buf_pos.saturating_add(used);
+            self.compact_buf();
             match opcode {
                 0x0..=0x2 => {
-                    self.partial.extend_from_slice(&payload);
-                    if self.partial.len() > MAX_MESSAGE {
+                    if fin && self.partial.is_empty() {
+                        if payload.len() > MAX_MESSAGE {
+                            return Err("WebSocket message too large".into());
+                        }
+                        let text = String::from_utf8(payload)
+                            .map_err(|_| "WebSocket text is not UTF-8")?;
+                        return Ok(Some(Message::Text(text)));
+                    }
+                    if self.partial.len().saturating_add(payload.len()) > MAX_MESSAGE {
                         return Err("WebSocket message too large".into());
                     }
+                    self.partial.extend_from_slice(&payload);
                     if fin {
                         let text = String::from_utf8(std::mem::take(&mut self.partial))
                             .map_err(|_| "WebSocket text is not UTF-8")?;
@@ -569,7 +609,10 @@ impl WebSocket {
                     }
                 }
                 0x8 => {
-                    let code = payload.get(..2).map_or(1005, |b| u16::from_be_bytes([b[0], b[1]]));
+                    let code = match payload.get(..2) {
+                        Some(&[b0, b1]) => u16::from_be_bytes([b0, b1]),
+                        _ => 1005,
+                    };
                     let reason =
                         String::from_utf8_lossy(payload.get(2..).unwrap_or_default()).into_owned();
                     self.close();
@@ -579,31 +622,51 @@ impl WebSocket {
                 _ => {}
             }
         }
-        Ok(None)
     }
 }
 
 /// `Sec-WebSocket-Accept` for `key`.
 pub fn accept_key(key: &str) -> String {
-    let digest = ring::digest::digest(
-        &ring::digest::SHA1_FOR_LEGACY_USE_ONLY,
-        format!("{key}{WS_GUID}").as_bytes(),
-    );
-    b64::encode(digest.as_ref())
+    let mut ctx = ring::digest::Context::new(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY);
+    ctx.update(key.as_bytes());
+    ctx.update(WS_GUID.as_bytes());
+    b64::encode(ctx.finish().as_ref())
+}
+
+/// XORs `src` with the repeating 4-byte `mask` into `dst` using 8-byte word steps.
+fn extend_masked(dst: &mut Vec<u8>, src: &[u8], mask: [u8; 4]) {
+    dst.reserve(src.len());
+    let mask8 = u64::from_ne_bytes([
+        mask[0], mask[1], mask[2], mask[3], mask[0], mask[1], mask[2], mask[3],
+    ]);
+    let mut chunks = src.chunks_exact(8);
+    for chunk in chunks.by_ref() {
+        let Ok(arr) = <[u8; 8]>::try_from(chunk) else { continue };
+        let xored = (u64::from_ne_bytes(arr) ^ mask8).to_ne_bytes();
+        dst.extend_from_slice(&xored);
+    }
+    for (i, &b) in chunks.remainder().iter().enumerate() {
+        let m = mask.get(i & 3).copied().unwrap_or(0);
+        dst.push(b ^ m);
+    }
 }
 
 /// A masked client frame.
-#[allow(clippy::indexing_slicing, reason = "the mask index is i % 4 of a 4-byte mask")]
 pub fn encode_frame(opcode: u8, payload: &[u8]) -> Res<Vec<u8>> {
     let mut mask = [0u8; 4];
     ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut mask)
         .map_err(|_| "no randomness")?;
-    let mut frame = vec![0x80 | opcode];
+    let mut frame = Vec::with_capacity(payload.len().saturating_add(14));
+    frame.push(0x80 | opcode);
     match payload.len() {
-        n if n < 126 => frame.push(0x80 | n as u8),
+        n if n < 126 => {
+            let len_byte = u8::try_from(n).unwrap_or(0);
+            frame.push(0x80 | len_byte);
+        }
         n if n <= 0xffff => {
             frame.push(0x80 | 126);
-            frame.extend_from_slice(&(n as u16).to_be_bytes());
+            let len16 = u16::try_from(n).unwrap_or(0);
+            frame.extend_from_slice(&len16.to_be_bytes());
         }
         n => {
             frame.push(0x80 | 127);
@@ -611,7 +674,7 @@ pub fn encode_frame(opcode: u8, payload: &[u8]) -> Res<Vec<u8>> {
         }
     }
     frame.extend_from_slice(&mask);
-    frame.extend(payload.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
+    extend_masked(&mut frame, payload, mask);
     Ok(frame)
 }
 
@@ -619,43 +682,51 @@ pub fn encode_frame(opcode: u8, payload: &[u8]) -> Res<Vec<u8>> {
 pub type Frame = (bool, u8, Vec<u8>, usize);
 
 /// One complete frame at the start of `buf`.
-#[allow(
-    clippy::indexing_slicing,
-    reason = "each header byte read is behind a length check, and the mask is 4 bytes"
-)]
 pub fn decode_frame(buf: &[u8]) -> Res<Option<Frame>> {
-    if buf.len() < 2 {
+    let Some(&[b0, b1]) = buf.get(..2) else {
         return Ok(None);
-    }
-    let fin = buf[0] & 0x80 != 0;
-    let opcode = buf[0] & 0x0f;
-    let masked = buf[1] & 0x80 != 0;
-    let (len, mut at) = match buf[1] & 0x7f {
-        126 if buf.len() >= 4 => (usize::from(u16::from_be_bytes([buf[2], buf[3]])), 4),
-        127 if buf.len() >= 10 => {
-            let mut b = [0u8; 8];
-            b.copy_from_slice(&buf[2..10]);
-            (usize::try_from(u64::from_be_bytes(b)).map_err(|_| "frame too large")?, 10)
-        }
-        126 | 127 => return Ok(None),
-        n => (usize::from(n), 2),
+    };
+    let fin = b0 & 0x80 != 0;
+    let opcode = b0 & 0x0f;
+    let masked = b1 & 0x80 != 0;
+    let (len, mut at) = match b1 & 0x7f {
+        126 => match buf.get(2..4) {
+            Some(&[l0, l1]) => (usize::from(u16::from_be_bytes([l0, l1])), 4usize),
+            _ => return Ok(None),
+        },
+        127 => match buf.get(2..10) {
+            Some(bytes) => {
+                let Ok(arr) = <[u8; 8]>::try_from(bytes) else { return Ok(None) };
+                (usize::try_from(u64::from_be_bytes(arr)).map_err(|_| "frame too large")?, 10usize)
+            }
+            None => return Ok(None),
+        },
+        n => (usize::from(n), 2usize),
     };
     if len > MAX_MESSAGE {
         return Err("WebSocket frame too large".into());
     }
     let mask = if masked {
-        let Some(m) = buf.get(at..at + 4) else { return Ok(None) };
-        at += 4;
-        Some([m[0], m[1], m[2], m[3]])
+        let Some(mask_end) = at.checked_add(4) else { return Ok(None) };
+        let Some(&[m0, m1, m2, m3]) = buf.get(at..mask_end) else { return Ok(None) };
+        at = mask_end;
+        Some([m0, m1, m2, m3])
     } else {
         None
     };
-    let Some(data) = buf.get(at..at + len) else { return Ok(None) };
+    let Some(frame_end) = at.checked_add(len) else {
+        return Err("WebSocket frame too large".into());
+    };
+    let Some(data) = buf.get(at..frame_end) else { return Ok(None) };
     let payload = match mask {
-        Some(m) => data.iter().enumerate().map(|(i, b)| b ^ m[i % 4]).collect(),
+        Some(m) => {
+            let mut unmasked = Vec::with_capacity(data.len());
+            extend_masked(&mut unmasked, data, m);
+            unmasked
+        }
         None => data.to_vec(),
     };
-    Ok(Some((fin, opcode, payload, at + len)))
+    Ok(Some((fin, opcode, payload, frame_end)))
 }
 
 #[cfg(test)]

@@ -85,10 +85,16 @@ export function HighlightedCode({
       <DiffsHost
         ref={host}
         className="cv-codeblock__body selectable"
-        style={{
-          ...(!painted ? ({ position: "absolute", inset: "0 0 auto", visibility: "hidden" } as const) : {}),
-          minHeight: countCodeLines(code) * currentChatMetrics().codeLineHeight,
-        }}
+        style={
+          painted
+            ? { minHeight: countCodeLines(code) * currentChatMetrics().codeLineHeight }
+            : {
+                position: "absolute",
+                inset: "0 0 auto",
+                visibility: "hidden",
+                minHeight: countCodeLines(code) * currentChatMetrics().codeLineHeight,
+              }
+        }
       />
     </div>
   );

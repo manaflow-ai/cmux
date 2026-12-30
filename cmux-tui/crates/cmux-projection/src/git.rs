@@ -317,7 +317,7 @@ fn listing_with_sizes(
         fill(&gone)?;
     }
     let found = object_sizes(git_dir, &unknown)?;
-    let mut listing = Vec::with_capacity(bytes.len() + rows.len() * 8);
+    let mut listing = Vec::with_capacity(bytes.len().saturating_add(rows.len().saturating_mul(8)));
     for (mode, kind, oid, path) in rows {
         if kind == "blob" {
             let size = sizes
@@ -521,8 +521,9 @@ impl Projection {
                 }
             }
         }
-        let mut list = Vec::with_capacity(items.len() + wanted.len() + 1);
-        let mut sources = HashMap::with_capacity(items.len() + 1);
+        let mut list =
+            Vec::with_capacity(items.len().saturating_add(wanted.len()).saturating_add(1));
+        let mut sources = HashMap::with_capacity(items.len().saturating_add(1));
         let mut mtimes = HashMap::with_capacity(items.len());
         for item in items {
             let mtime_ns = if item.mode == GITLINK {
@@ -661,7 +662,7 @@ pub fn index_bytes_sparse(
         all.sort_by(|a, b| a.0.path.as_bytes().cmp(b.0.path.as_bytes()));
     }
     let version: u32 = if skipped.is_empty() { 2 } else { 3 };
-    let mut out = Vec::with_capacity(all.len() * 100 + 32);
+    let mut out = Vec::with_capacity(all.len().saturating_mul(100).saturating_add(32));
     out.extend_from_slice(b"DIRC");
     out.extend_from_slice(&version.to_be_bytes());
     out.extend_from_slice(&u32::try_from(all.len())?.to_be_bytes());
@@ -679,19 +680,13 @@ pub fn index_bytes_sparse(
         let start = out.len();
         // ctime, mtime (seconds, nanoseconds), dev, ino, mode, uid, gid, size: 32 bits each, the
         // low bits of a wider number, as git stores them.
-        let fields = [
-            seconds as u32,
-            nanos as u32,
-            seconds as u32,
-            nanos as u32,
-            0,
-            ino as u32,
-            entry.mode,
-            uid,
-            gid,
-            size as u32,
-        ];
-        for field in fields {
+        let (s, n, i, z) = (
+            crate::low32_u64(seconds.cast_unsigned()),
+            crate::low32_u64(nanos.cast_unsigned()),
+            crate::low32_u64(ino),
+            crate::low32_u64(size),
+        );
+        for field in [s, n, s, n, 0, i, entry.mode, uid, gid, z] {
             out.extend_from_slice(&field.to_be_bytes());
         }
         out.extend_from_slice(&hex(&entry.oid, format)?);
@@ -705,9 +700,9 @@ pub fn index_bytes_sparse(
             out.extend_from_slice(&flags.to_be_bytes());
         }
         out.extend_from_slice(name);
-        let len = out.len() - start;
-        let padded = (len + 8) & !7;
-        out.resize(start + padded, 0);
+        let len = out.len().saturating_sub(start);
+        let padded = len.saturating_add(8) & !7;
+        out.resize(start.saturating_add(padded), 0);
     }
     let digest = format.digest(&out);
     out.extend_from_slice(&digest);
@@ -716,7 +711,7 @@ pub fn index_bytes_sparse(
 
 fn hex(oid: &str, format: ObjectFormat) -> anyhow::Result<Vec<u8>> {
     let len = format.id_bytes();
-    anyhow::ensure!(oid.len() == len * 2, "not a {format:?} object id: {oid}");
+    anyhow::ensure!(oid.len() == len.saturating_mul(2), "not a {format:?} object id: {oid}");
     let mut bytes = vec![0u8; len];
     for (byte, pair) in bytes.iter_mut().zip(oid.as_bytes().chunks_exact(2)) {
         let pair = std::str::from_utf8(pair)?;
@@ -1286,7 +1281,7 @@ impl Packs {
         let mtime = std::fs::metadata(&self.dir).and_then(|meta| meta.modified()).ok();
         if mtime != self.mtime {
             self.mtime = mtime;
-            self.generation += 1;
+            self.generation = self.generation.saturating_add(1);
         }
     }
 }
@@ -1338,7 +1333,7 @@ impl Held {
                 return Ok((pooled.cat, pooled.generation));
             }
             if pool.live < MAX_CATS {
-                pool.live += 1;
+                pool.live = pool.live.saturating_add(1);
                 self.peak.fetch_max(pool.live, Ordering::Relaxed);
                 drop(pool);
                 let generation = self.generation();
@@ -1423,14 +1418,14 @@ impl Held {
         }
         let mut recent = self.recent.lock().unwrap_or_else(PoisonError::into_inner);
         recent.push_front(piece);
-        let mut total = 0;
+        let mut total = 0usize;
         let mut keep = 0;
         for piece in recent.iter() {
-            if keep >= RECENT_FILES || total + piece.bytes.len() > RECENT_BYTES {
+            if keep >= RECENT_FILES || total.saturating_add(piece.bytes.len()) > RECENT_BYTES {
                 break;
             }
-            total += piece.bytes.len();
-            keep += 1;
+            total = total.saturating_add(piece.bytes.len());
+            keep = keep.saturating_add(1);
         }
         recent.truncate(keep);
     }
@@ -1655,7 +1650,7 @@ impl GitBlobs {
             self.held.keep_stream(stream);
             return Ok(Vec::new());
         }
-        let len = len.min(stream.size - offset);
+        let len = len.min(stream.size.saturating_sub(offset));
         let read =
             stream.cat.skip(offset.saturating_sub(stream.at)).and_then(|()| stream.cat.take(len));
         let bytes = match read {
@@ -1666,7 +1661,7 @@ impl GitBlobs {
                 return Err(error);
             }
         };
-        stream.at = offset + len;
+        stream.at = offset.saturating_add(len);
         let bytes = Arc::new(bytes);
         self.held.hold(Piece {
             entry: stream.entry,

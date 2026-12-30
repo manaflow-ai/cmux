@@ -13,6 +13,7 @@ import { popupAction } from "../../ui/popupDescriptors";
 import { usePopupHost, usePortalContainer } from "../../ui/UiProvider";
 import { useEscapingPopup } from "../../ui/popupHost";
 import { usePopupSettle } from "../../ui/popupSettle";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 export interface PageMenuItem {
   id: string;
@@ -49,6 +50,7 @@ export function pageMenuKey(event: KeyboardEvent): { x: number; y: number; retur
   if (!((event.key === "ContextMenu" && !event.shiftKey) || (event.key === "F10" && event.shiftKey))) return null;
   const target = event.target;
   if (!(target instanceof HTMLElement)) return null;
+  if (isPageHidden(target.ownerDocument)) return null;
   event.preventDefault();
   const rect = target.getBoundingClientRect();
   const rtl = getComputedStyle(target).direction === "rtl";
@@ -56,14 +58,29 @@ export function pageMenuKey(event: KeyboardEvent): { x: number; y: number; retur
 }
 
 export function PageMenu({ x, y, items, onClose, returnFocus }: PageMenuProps) {
+  const onCloseRef = useRef(onClose);
+  useLayoutEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
   useEffect(() => {
     returnFocus?.setAttribute("data-popup-open", "");
     return () => returnFocus?.removeAttribute("data-popup-open");
+  }, [returnFocus]);
+  const doc = returnFocus?.ownerDocument ?? (typeof document === "undefined" ? undefined : document);
+  const hiddenNow = isPageHidden(doc);
+  useEffect(() => {
+    const targetDoc = returnFocus?.ownerDocument ?? document;
+    const stop = onPageVisibilityChange((hidden) => {
+      if (hidden) onCloseRef.current();
+    }, targetDoc);
+    if (isPageHidden(targetDoc)) onCloseRef.current();
+    return stop;
   }, [returnFocus]);
   const popupHost = usePopupHost();
   // A host that refuses the native rows (an older app, a mock client) gets the actionable page menu.
   // Callers mount one PageMenu per opening, so the refusal lasts only for this menu.
   const [refused, setRefused] = useState(false);
+  if (hiddenNow) return null;
   if (popupHost?.native && !refused) {
     return (
       <NativePageMenu
@@ -177,6 +194,8 @@ function LegacyPageMenu({ x, y, items, onClose, returnFocus }: PageMenuProps) {
   const [drawn, setDrawn] = useState(() => nativeMenu() === null);
   const asked = useRef(false);
   useEffect(() => {
+    const doc = opener.current?.ownerDocument ?? document;
+    if (isPageHidden(doc)) return;
     const native = nativeMenu();
     if (!native || asked.current) return;
     asked.current = true;
@@ -192,16 +211,18 @@ function LegacyPageMenu({ x, y, items, onClose, returnFocus }: PageMenuProps) {
         // Older hosts can answer an unknown operation with a successful empty acknowledgement.
         // That means the menu never opened; let Base UI draw an actionable one instead.
         if (!hasNativeMenuPick(reply)) {
-          setDrawn(true);
+          if (!isPageHidden(doc)) setDrawn(true);
           return;
         }
         const chosen = items.find((item) => item.id === pickedId(reply) && !item.disabled);
         onClose();
         if (chosen) chosen.run();
-        else if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
+        else if (opener.current?.isConnected && !isPageHidden(opener.current.ownerDocument)) {
+          opener.current.focus({ preventScroll: true });
+        }
       },
       () => {
-        if (mounted.current) setDrawn(true);
+        if (mounted.current && !isPageHidden(doc)) setDrawn(true);
       },
     );
   }, [items, x, y, onClose]);

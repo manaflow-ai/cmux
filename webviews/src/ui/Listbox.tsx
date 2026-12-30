@@ -13,6 +13,7 @@
 // changed (data its closure reads) re-renders that row.
 import { flushSync } from "react-dom";
 import { observeElementResize } from "./sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import {
   memo,
   useCallback,
@@ -220,6 +221,8 @@ export function Listbox<T>({
   } | null>(null);
   const scrollFrame = useRef(0);
   const lastViewRef = useRef({ top: 0, height: 0 });
+  const hiddenViewDirty = useRef(false);
+  const hiddenRowDirty = useRef(false);
   const applyView = useCallback((top: number, height: number) => {
     lastViewRef.current = { top, height };
     setView((previous) => {
@@ -235,11 +238,21 @@ export function Listbox<T>({
   const readView = useCallback(() => {
     const node = scroller.current;
     if (!node) return;
+    if (isPageHidden(node.ownerDocument)) {
+      hiddenViewDirty.current = true;
+      return;
+    }
+    hiddenViewDirty.current = false;
     applyView(node.scrollTop, node.clientHeight);
   }, [applyView]);
   const scheduleReadView = useCallback(() => {
+    const node = scroller.current;
+    if (node && isPageHidden(node.ownerDocument)) {
+      hiddenViewDirty.current = true;
+      return;
+    }
     if (scrollFrame.current) return;
-    const win = scroller.current?.ownerDocument.defaultView;
+    const win = node?.ownerDocument.defaultView;
     if (win?.requestAnimationFrame) {
       scrollFrame.current = win.requestAnimationFrame(() => {
         scrollFrame.current = 0;
@@ -249,6 +262,9 @@ export function Listbox<T>({
       readView();
     }
   }, [readView]);
+  // A mounted row that changes height on its own (an interface scale or text size change, a line
+  // added to it) reads the heights again: one observer for the list, each row observed once.
+  const [resized, setResized] = useState(0);
   useLayoutEffect(() => {
     if (!ownWindow) return;
     readView();
@@ -256,6 +272,10 @@ export function Listbox<T>({
     if (!node) return;
     let observing = false;
     const stopResize = observeElementResize(node, () => {
+      if (isPageHidden(node.ownerDocument)) {
+        hiddenViewDirty.current = true;
+        return;
+      }
       const height = node.clientHeight;
       if (height <= 0) return;
       const top = node.scrollTop;
@@ -264,7 +284,23 @@ export function Listbox<T>({
       return observing ? () => flushSync(commit) : commit;
     });
     observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (scrollFrame.current) {
+          node.ownerDocument.defaultView?.cancelAnimationFrame?.(scrollFrame.current);
+          scrollFrame.current = 0;
+          hiddenViewDirty.current = true;
+        }
+        return;
+      }
+      if (hiddenViewDirty.current) readView();
+      if (hiddenRowDirty.current) {
+        hiddenRowDirty.current = false;
+        setResized((count) => count + 1);
+      }
+    }, node.ownerDocument);
     return () => {
+      stopVisibility();
       stopResize();
       if (scrollFrame.current) {
         node.ownerDocument.defaultView?.cancelAnimationFrame?.(scrollFrame.current);
@@ -272,9 +308,6 @@ export function Listbox<T>({
       }
     };
   }, [ownWindow, readView, applyView]);
-  // A mounted row that changes height on its own (an interface scale or text size change, a line
-  // added to it) reads the heights again: one observer for the list, each row observed once.
-  const [resized, setResized] = useState(0);
   const rowObserver = useRef<
     | { onRowResize: (entry: ResizeObserverEntry | undefined) => void | (() => void); rows: Map<Element, () => void> }
     | undefined
@@ -285,12 +318,20 @@ export function Listbox<T>({
     const watch = {
       onRowResize: (entry: ResizeObserverEntry | undefined): (() => void) | undefined => {
         const listNode = scroller.current;
+        if (isPageHidden(listNode?.ownerDocument)) {
+          hiddenRowDirty.current = true;
+          return;
+        }
         if (listNode && listNode.clientHeight <= 0) return;
         if (entry?.contentRect && entry.contentRect.height <= 0 && entry.contentRect.width <= 0) return;
         if (scheduled) return;
         scheduled = true;
         return () => {
           scheduled = false;
+          if (isPageHidden(scroller.current?.ownerDocument)) {
+            hiddenRowDirty.current = true;
+            return;
+          }
           flushSync(() => setResized((count) => count + 1));
         };
       },
@@ -327,6 +368,10 @@ export function Listbox<T>({
           watch.rows.set(prev, observeElementResize(prev, watch.onRowResize));
         }
       }
+    }
+    if (isPageHidden(scroller.current?.ownerDocument)) {
+      hiddenRowDirty.current = true;
+      return;
     }
     let measured = 0;
     let changed = 0;

@@ -36,9 +36,10 @@ struct Link {
 
 fn path_of(machine: &str) -> Option<PathBuf> {
     let state = cmux_tui_platform::platform::workspace_state_dir()?;
-    let name: String =
-        Sha256::digest(machine.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect();
-    Some(state.join("link-seed").join("links").join(format!("{name}.json")))
+    let digest: [u8; 32] = Sha256::digest(machine.as_bytes()).into();
+    let name = crate::seed::hex_json_name(&digest);
+    let file = std::str::from_utf8(&name).ok()?;
+    Some(state.join("link-seed").join("links").join(file))
 }
 
 /// The measured upload rate to `machine`, bytes per second, when there is one.

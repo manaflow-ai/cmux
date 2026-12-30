@@ -1,5 +1,5 @@
 public import CmuxNextCompat
-public import CmuxNextBrowserCore; public import CmuxNextWakeups
+public import CmuxNextBrowserCore
 public import Foundation
 
 /// Reopen Closed Tab brings back a browser tab's back/forward history

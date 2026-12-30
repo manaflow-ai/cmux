@@ -115,7 +115,13 @@ export function WorkflowSummaryRow({
     [phaseId, workflow],
   );
   if (!workflow) return null;
-  const completed = workflow.counts?.done ?? workflow.agents.filter((agent) => agent.state === "completed").length;
+  let completed = workflow.counts?.done;
+  if (completed === undefined) {
+    completed = 0;
+    for (let i = 0; i < workflow.agents.length; i += 1) {
+      if (workflow.agents[i]!.state === "completed") completed += 1;
+    }
+  }
   const total = workflow.counts?.started ?? workflow.agents.length;
   const elapsedMs =
     workflow.elapsedMs ??
@@ -205,76 +211,83 @@ export function WorkflowSummaryRow({
             <div className="acpmux-workflow__agents">
               <h4>{phase?.name ?? t("summary.subagents.active", { n: workflow.agents.length })}</h4>
               <ul className="acpmux-workflow__agent-list" aria-label={phase?.name || t("workflow.unassigned")}>
-                {(phase ? workflow.agents.filter((agent) => phase.agentIds.includes(agent.id)) : workflow.agents).map(
-                  (agent) => (
-                    <li
-                      className="acpmux-workflow__agent"
-                      key={agent.id}
-                      data-state={agent.state}
-                      data-selected={agent.id === selected?.id || undefined}
-                      aria-current={agent.id === selected?.id ? "true" : undefined}
-                    >
-                      <span className="acpmux-workflow__agent-icon">
-                        {agent.state === "running" ? (
-                          <Spinner size={12} loading />
-                        ) : (
-                          <Icon name="agent.session" size={12} row />
-                        )}
-                      </span>
-                      <span className="acpmux-summary-text">
-                        <span>{agent.name}</span>
-                        {agent.doing && <span className="acpmux-workflow__doing">{agent.doing}</span>}
-                        {idle?.has(agent.id) && (
-                          <output>
-                            {t("workflow.idle", { action: agent.doing ?? workflow.action ?? t("inspector.unknown") })}
-                          </output>
-                        )}
-                      </span>
-                      <StateMark
-                        className="acpmux-summary-meta"
-                        state={agent.state}
-                        label={localizedState(t, agent.state)}
-                      />
-                      {workflowDetailRequest(workflow, agent) && (
-                        <button
-                          type="button"
-                          disabled={!actions.onPullAgent && !actions.onOpenAgent}
-                          title={
-                            !actions.onPullAgent && !actions.onOpenAgent ? t("workflow.detailUnavailable") : undefined
-                          }
-                          aria-label={`${t("transcript.label")}: ${agent.name}`}
-                          onClick={() => {
-                            if (actions.onOpenAgent) return actions.onOpenAgent(agent);
-                            if (!actions.onPullAgent) return;
-                            const request = workflowDetailRequest(workflow, agent)!;
-                            const ticket = ++detailTicket.current;
-                            void actions.onPullAgent!(request).then(
-                              (value) => {
-                                if (ticket === detailTicket.current)
-                                  setDetail(typeof value === "string" ? value : JSON.stringify(value));
-                              },
-                              () => {
-                                if (ticket === detailTicket.current) setDetail(t("inspector.unknown"));
-                              },
-                            );
-                          }}
-                        >
-                          <Icon name="disclosure.collapsed" size={12} />
-                        </button>
+                {(() => {
+                  if (!phase) return workflow.agents;
+                  const ids = phase.agentIds.length > 4 ? new Set(phase.agentIds) : undefined;
+                  const matched: (typeof workflow.agents)[number][] = [];
+                  for (let i = 0; i < workflow.agents.length; i += 1) {
+                    const agent = workflow.agents[i]!;
+                    if (ids ? ids.has(agent.id) : phase.agentIds.includes(agent.id)) matched.push(agent);
+                  }
+                  return matched;
+                })().map((agent) => (
+                  <li
+                    className="acpmux-workflow__agent"
+                    key={agent.id}
+                    data-state={agent.state}
+                    data-selected={agent.id === selected?.id || undefined}
+                    aria-current={agent.id === selected?.id ? "true" : undefined}
+                  >
+                    <span className="acpmux-workflow__agent-icon">
+                      {agent.state === "running" ? (
+                        <Spinner size={12} loading />
+                      ) : (
+                        <Icon name="agent.session" size={12} row />
                       )}
-                      {agent.transcriptRowId && actions.onOpenTranscript && (
-                        <button
-                          type="button"
-                          className="acpmux-workflow__transcript"
-                          aria-label={`${t("transcript.label")}: ${agent.name}`}
-                          onClick={() => actions.onOpenTranscript?.(agent.transcriptRowId!)}
-                        >
-                          <Icon name="disclosure.collapsed" size={12} />
-                        </button>
+                    </span>
+                    <span className="acpmux-summary-text">
+                      <span>{agent.name}</span>
+                      {agent.doing && <span className="acpmux-workflow__doing">{agent.doing}</span>}
+                      {idle?.has(agent.id) && (
+                        <output>
+                          {t("workflow.idle", { action: agent.doing ?? workflow.action ?? t("inspector.unknown") })}
+                        </output>
                       )}
-                    </li>
-                  ),
-                )}
+                    </span>
+                    <StateMark
+                      className="acpmux-summary-meta"
+                      state={agent.state}
+                      label={localizedState(t, agent.state)}
+                    />
+                    {workflowDetailRequest(workflow, agent) && (
+                      <button
+                        type="button"
+                        disabled={!actions.onPullAgent && !actions.onOpenAgent}
+                        title={
+                          !actions.onPullAgent && !actions.onOpenAgent ? t("workflow.detailUnavailable") : undefined
+                        }
+                        aria-label={`${t("transcript.label")}: ${agent.name}`}
+                        onClick={() => {
+                          if (actions.onOpenAgent) return actions.onOpenAgent(agent);
+                          if (!actions.onPullAgent) return;
+                          const request = workflowDetailRequest(workflow, agent)!;
+                          const ticket = ++detailTicket.current;
+                          void actions.onPullAgent!(request).then(
+                            (value) => {
+                              if (ticket === detailTicket.current)
+                                setDetail(typeof value === "string" ? value : JSON.stringify(value));
+                            },
+                            () => {
+                              if (ticket === detailTicket.current) setDetail(t("inspector.unknown"));
+                            },
+                          );
+                        }}
+                      >
+                        <Icon name="disclosure.collapsed" size={12} />
+                      </button>
+                    )}
+                    {agent.transcriptRowId && actions.onOpenTranscript && (
+                      <button
+                        type="button"
+                        className="acpmux-workflow__transcript"
+                        aria-label={`${t("transcript.label")}: ${agent.name}`}
+                        onClick={() => actions.onOpenTranscript?.(agent.transcriptRowId!)}
+                      >
+                        <Icon name="disclosure.collapsed" size={12} />
+                      </button>
+                    )}
+                  </li>
+                ))}
               </ul>
               {selected && <span className="acpmux-workflow__selected">{selected.name}</span>}
             </div>

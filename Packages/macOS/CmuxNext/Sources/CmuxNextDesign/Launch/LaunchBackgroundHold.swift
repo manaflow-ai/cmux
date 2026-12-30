@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import AppKit
 public import CmuxNextWakeups
 

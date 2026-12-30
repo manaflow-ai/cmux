@@ -838,7 +838,8 @@ fn digest_file(path: &Path) -> anyhow::Result<String> {
 fn digest_reader(reader: &mut dyn std::io::Read) -> anyhow::Result<String> {
     let mut hash = Sha256::new();
     std::io::copy(reader, &mut hash)?;
-    Ok(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
+    let digest: [u8; 32] = hash.finalize().into();
+    Ok(super::base::hex_lower(&digest))
 }
 
 #[path = "git_read.rs"]

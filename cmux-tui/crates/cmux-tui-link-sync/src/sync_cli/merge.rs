@@ -43,7 +43,12 @@ pub(super) enum Merged {
 
 /// Whether `relative` is a conflict's merge file.
 pub(super) fn is_conflict_file(relative: &str) -> bool {
-    relative.to_ascii_lowercase().ends_with(CONFLICT_SUFFIX)
+    let rb = relative.as_bytes();
+    let sb = CONFLICT_SUFFIX.as_bytes();
+    rb.len()
+        .checked_sub(sb.len())
+        .and_then(|start| rb.get(start..))
+        .is_some_and(|tail| tail.eq_ignore_ascii_case(sb))
 }
 
 /// The merged permissions: the one side that changed them, or both alike.
@@ -57,16 +62,21 @@ fn permissions(base: u32, here: u32, machine: u32) -> Option<u32> {
     }
 }
 
-fn read_capped(reader: impl std::io::Read) -> anyhow::Result<Option<Vec<u8>>> {
+fn read_capped(file: std::fs::File) -> anyhow::Result<Option<Vec<u8>>> {
     use std::io::Read as _;
-    let mut bytes = Vec::new();
-    reader.take(TEXT_MAX + 1).read_to_end(&mut bytes)?;
+    let len = file.metadata().ok().map(|meta| meta.len());
+    if len.is_some_and(|size| size > TEXT_MAX) {
+        return Ok(None);
+    }
+    let cap = len.and_then(|size| usize::try_from(size).ok()).unwrap_or(0);
+    let mut bytes = Vec::with_capacity(cap);
+    file.take(TEXT_MAX.saturating_add(1)).read_to_end(&mut bytes)?;
     Ok((bytes.len() as u64 <= TEXT_MAX).then_some(bytes))
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::Digest as _;
-    sha2::Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+    super::base::hex_lower(&sha2::Sha256::digest(bytes))
 }
 
 /// Merges `relative` by line: `base` as the last sync left it, this Mac's
@@ -153,4 +163,42 @@ pub(super) fn write_conflict(root: &Dir, relative: &str, bytes: &[u8]) -> anyhow
         }
     }
     anyhow::bail!("every conflict file name for {relative} is taken; nothing was replaced")
+}
+
+#[cfg(test)]
+mod fast_path_tests {
+    use super::super::base;
+    use super::super::local::{LocalFile, Source};
+    use super::super::pull::mode_bits;
+    use super::super::push_helpers;
+    use super::{is_conflict_file, sha256_hex};
+
+    #[test]
+    fn zero_alloc_conflict_suffix_hex_mode_bits_and_hash_sized_match() {
+        assert!(!is_conflict_file("src/lib.rs"));
+        assert!(!is_conflict_file("short"));
+        assert!(is_conflict_file("notes.cmux-sync-conflict"));
+        assert!(is_conflict_file("a/b/NOTES.CMUX-SYNC-CONFLICT"));
+
+        assert_eq!(base::hex_lower(&[]), "");
+        assert_eq!(base::hex_lower(&[0x00, 0x09, 0x0a, 0xab, 0xff]), "00090aabff");
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(mode_bits("rwxr-xr-x"), 0o755);
+        assert_eq!(mode_bits("rw-r--r--"), 0o644);
+
+        let payload = b"hello wave 150";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f.txt");
+        std::fs::write(&path, payload).unwrap();
+        let disk = LocalFile { permissions: 0o644, id: None, source: Source::File(path) };
+        let mem =
+            LocalFile { permissions: 0o644, id: None, source: Source::Bytes(payload.to_vec()) };
+        assert_eq!(
+            push_helpers::hash_sized(&disk).unwrap(),
+            push_helpers::hash_sized(&mem).unwrap()
+        );
+    }
 }

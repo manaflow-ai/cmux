@@ -6,8 +6,13 @@ mod support;
 #[cfg(unix)]
 #[path = "../activity.rs"]
 mod activity;
+#[path = "../attach_mode_bench.rs"]
+mod attach_mode_bench;
 #[path = "../color_ownership.rs"]
 mod color_ownership;
+#[cfg(unix)]
+#[path = "../daemon_socket_rtt.rs"]
+mod daemon_socket_rtt;
 #[cfg(unix)]
 #[path = "../diff_comments.rs"]
 mod diff_comments;
@@ -36,6 +41,8 @@ mod native_hosted_browser_provider;
 #[cfg(unix)]
 #[path = "../phone_link.rs"]
 mod phone_link;
+#[path = "../pty.rs"]
+mod pty;
 #[path = "../render_scroll.rs"]
 mod render_scroll;
 #[path = "../reorganize_keeps_content.rs"]

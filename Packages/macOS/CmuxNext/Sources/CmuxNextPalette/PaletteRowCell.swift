@@ -50,9 +50,11 @@ final class PaletteTableRowView: NSTableRowView {
 
     override func layout() {
         super.layout()
-        fill.frame = bounds.insetBy(dx: PaletteLayout.listInset, dy: 0)
+        let nextFrame = bounds.insetBy(dx: PaletteLayout.listInset, dy: 0)
+        if fill.frame != nextFrame { fill.frame = nextFrame }
         // Read again here, so a density change while the palette is open reshapes a reused row.
-        fill.cornerRadius = PaletteLayout.rowCornerRadius
+        let radius = PaletteLayout.rowCornerRadius
+        if fill.cornerRadius != radius { fill.cornerRadius = radius }
     }
 
     override func drawBackground(in dirtyRect: NSRect) {
@@ -268,56 +270,55 @@ final class PaletteRowCell: NSTableCellView {
         }
     }
 
+    private func place(_ view: NSView, _ rect: NSRect) { if view.frame != rect { view.frame = rect } }
+
     override func layout() {
         super.layout()
-        let midY = bounds.midY
-        let box = PaletteLayout.iconBox
-        let gap = PaletteLayout.iconGap
+        let midY = bounds.midY, box = PaletteLayout.iconBox, gap = PaletteLayout.iconGap
         let slot = pixelAligned(NSRect(x: PaletteLayout.gutter, y: midY - box / 2, width: box, height: box))
-        tile.frame = slot
-        tile.layer?.cornerRadius = PaletteLayout.tileCornerRadius
-        tile.layer?.borderWidth = 0.5
+        place(tile, slot)
+        let tileRadius = PaletteLayout.tileCornerRadius
+        if tile.layer?.cornerRadius != tileRadius { tile.layer?.cornerRadius = tileRadius }
+        if tile.layer?.borderWidth != 0.5 { tile.layer?.borderWidth = 0.5 }
         if showsFavicon {
             let side = imageFillsTile ? slot.width : PaletteLayout.faviconSize
-            icon.frame = pixelAligned(NSRect(x: slot.midX - side / 2, y: slot.midY - side / 2, width: side, height: side))
-            icon.layer?.cornerRadius = imageFillsTile ? PaletteLayout.tileCornerRadius : PaletteLayout.faviconCornerRadius
-            icon.layer?.masksToBounds = true
+            place(icon, pixelAligned(NSRect(x: slot.midX - side / 2, y: slot.midY - side / 2, width: side, height: side)))
+            let iconRadius = imageFillsTile ? tileRadius : PaletteLayout.faviconCornerRadius
+            if icon.layer?.cornerRadius != iconRadius { icon.layer?.cornerRadius = iconRadius }
+            if icon.layer?.masksToBounds != true { icon.layer?.masksToBounds = true }
         } else {
-            icon.frame = slot
-            icon.layer?.cornerRadius = 0
-            icon.layer?.masksToBounds = false
+            place(icon, slot)
+            if icon.layer?.cornerRadius != 0 { icon.layer?.cornerRadius = 0 }
+            if icon.layer?.masksToBounds != false { icon.layer?.masksToBounds = false }
         }
-        swatch.frame = slot
+        place(swatch, slot)
         // Keys and kind labels end on the panel's one right edge, the field's hint's too.
         var right = bounds.maxX - PaletteLayout.trailingInset
         if !keycaps.isHidden {
-            let size = keycaps.intrinsicContentSize
-            right -= size.width
-            keycaps.frame = pixelAligned(NSRect(x: right, y: midY - size.height / 2, width: size.width, height: size.height))
+            let size = keycaps.intrinsicContentSize; right -= size.width
+            place(keycaps, pixelAligned(NSRect(x: right, y: midY - size.height / 2, width: size.width, height: size.height)))
             right -= gap
         }
         if !toggleBadge.isHidden {
-            let size = toggleBadge.intrinsicContentSize
-            right -= size.width
-            toggleBadge.frame = pixelAligned(NSRect(x: right, y: midY - size.height / 2, width: size.width, height: size.height))
+            let size = toggleBadge.intrinsicContentSize; right -= size.width
+            place(toggleBadge, pixelAligned(NSRect(x: right, y: midY - size.height / 2, width: size.width, height: size.height)))
             right -= gap
         }
         if !accessory.isHidden {
             let width = min(PaletteText.fittingWidth(accessory), bounds.width / 4)
             // The cell draws its text inset from the frame; the frame goes past the edge by that inset.
             let inset = PaletteText.textInset(accessory)
-            accessory.frame = centered(x: right + inset - width, width: width, field: accessory)
+            place(accessory, centered(x: right + inset - width, width: width, field: accessory))
             right -= width - inset * 2 + gap
         }
         // The text's ink starts 12 after the tile (x 50 at Default): the frame starts its cell's inset before that.
-        let left = slot.maxX + gap
-        let titleInset = PaletteText.textInset(title)
+        let left = slot.maxX + gap, titleInset = PaletteText.textInset(title)
         let titleWidth = min(PaletteText.fittingWidth(title), max(0, right - left + titleInset * 2))
-        title.frame = centered(x: left - titleInset, width: titleWidth, field: title)
+        place(title, centered(x: left - titleInset, width: titleWidth, field: title))
         if !subtitle.isHidden {
             let subtitleInset = PaletteText.textInset(subtitle)
             let x = title.frame.maxX - titleInset + gap - subtitleInset
-            subtitle.frame = centered(x: x, width: max(0, right + subtitleInset - x), field: subtitle)
+            place(subtitle, centered(x: x, width: max(0, right + subtitleInset - x), field: subtitle))
         }
     }
 

@@ -61,7 +61,27 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
     private var hover: PointerHover?
     private var isHovering: Bool { hover?.isHovering ?? false }
     var isPointerHovering: Bool { isHovering }
+    struct TintState: Equatable {
+        let iconTint: CGColor?
+        let textTint: CGColor
+    }
+    struct FillState: Equatable {
+        let borderWidth: CGFloat
+        let borderColor: CGColor
+        let fillColor: CGColor?
+        let pressed: Bool
+    }
+    struct LayoutKey: Equatable {
+        let boundsSize: NSSize
+        let cornerRadius: CGFloat
+        let iconSide: CGFloat
+        let textHidden: Bool
+        let textSize: NSSize
+    }
     private var isPressed = false { didSet { if isPressed != oldValue { refreshFill() } } }
+    private(set) var appliedTintState: TintState?
+    private(set) var appliedFillState: FillState?
+    private(set) var cachedLayoutKey: LayoutKey?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -103,8 +123,12 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
             let tint = indicator.tone == .danger ? PageInfoStyle.danger : OmnibarStyle.textPrimary
             let newTabSearch = isInNewTabRow && !indicator.isTriggerable && indicator.label == nil
             let iconTint = indicator.tone == .danger ? tint : (newTabSearch ? OmnibarStyle.newTabMutedInk : OmnibarStyle.inBarIconInk(for: self))
-            icon.contentTintColor = displayedFavicon == nil ? iconTint : nil
-            text.textColor = tint
+            let resolvedIconTint = displayedFavicon == nil ? iconTint : nil
+            let state = TintState(iconTint: resolvedIconTint?.cgColor, textTint: tint.cgColor)
+            guard appliedTintState != state else { return }
+            appliedTintState = state
+            if icon.contentTintColor != resolvedIconTint { icon.contentTintColor = resolvedIconTint }
+            if text.textColor != tint { text.textColor = tint }
         }
     }
 
@@ -141,15 +165,24 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         applyIcon()
         let font = OmnibarStyle.font
         if text.font != font { text.font = font }
-        let nextText = labelText ?? ""
+        let currentLabel = labelText
+        let nextText = currentLabel ?? ""
         if text.stringValue != nextText { text.stringValue = nextText }
-        text.isHidden = labelText == nil || collapsesLabel
-        themedToolTip = indicator.isTriggerable ? [PageInfoStrings.viewSiteInformation, collapsesLabel ? labelText : nil]
-            .compactMap(\.self).joined(separator: ", ") : nil
-        setAccessibilityLabel([PageInfoStrings.viewSiteInformation, labelText].compactMap(\.self).joined(separator: ", "))
+        let hideText = currentLabel == nil || collapsesLabel
+        if text.isHidden != hideText { text.isHidden = hideText }
+        let baseInfo = PageInfoStrings.viewSiteInformation
+        let nextTip: String? = if indicator.isTriggerable {
+            if collapsesLabel, let currentLabel { "\(baseInfo), \(currentLabel)" } else { baseInfo }
+        } else {
+            nil
+        }
+        if themedToolTip != nextTip { themedToolTip = nextTip }
+        let a11yLabel = currentLabel.map { "\(baseInfo), \($0)" } ?? baseInfo
+        if accessibilityLabel() != a11yLabel { setAccessibilityLabel(a11yLabel) }
         setAccessibilityEnabled(indicator.isTriggerable)
         hover?.refresh()
         if !indicator.isTriggerable { isPressed = false }
+        cachedLayoutKey = nil
         invalidateIntrinsicContentSize()
         needsLayout = true
     }
@@ -163,6 +196,7 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         cachedTextMetrics = nil
+        cachedLayoutKey = nil
         invalidateIntrinsicContentSize()
         needsLayout = true
     }
@@ -170,17 +204,24 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
     override func layout() {
         super.layout()
         // The bar's height can change live (density, `browser.omnibar.height`): the corner follows it.
-        layer?.cornerRadius = Metrics.buttonCornerRadius(proportionalTo: min(bounds.width, bounds.height))
+        let radius = Metrics.buttonCornerRadius(proportionalTo: min(bounds.width, bounds.height))
+        let iconSide = OmnibarStyle.iconSide
+        let textHidden = text.isHidden
+        let textSize = textHidden ? .zero : currentTextMetrics().naturalSize
+        let key = LayoutKey(boundsSize: bounds.size, cornerRadius: radius, iconSide: iconSide, textHidden: textHidden, textSize: textSize)
+        guard cachedLayoutKey != key else { return }
+        cachedLayoutKey = key
+        if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
         let side = bounds.height
-        let iconSize = NSSize(width: OmnibarStyle.iconSide, height: OmnibarStyle.iconSide)
-        icon.frame = NSRect(x: (side - iconSize.width) / 2, y: (bounds.height - iconSize.height) / 2, width: iconSize.width, height: iconSize.height)
-        guard !text.isHidden else { return }
+        let iconFrame = NSRect(x: (side - iconSide) / 2, y: (bounds.height - iconSide) / 2, width: iconSide, height: iconSide)
+        if icon.frame != iconFrame { icon.frame = iconFrame }
+        guard !textHidden else { return }
         // The label's frame holds its text and its 2 pt padding on each side
         // (`naturalSize`); `intrinsicContentSize` is the text alone, and a
         // frame that narrow cut the last glyph ("File" lost its "e" edge).
         // The text itself still starts `side` points in.
-        let size = currentTextMetrics().naturalSize
-        text.frame = NSRect(x: side - 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+        let textFrame = NSRect(x: side - 2, y: (bounds.height - textSize.height) / 2, width: textSize.width, height: textSize.height)
+        if text.frame != textFrame { text.frame = textFrame }
     }
 
     // MARK: Mouse and keyboard
@@ -298,12 +339,17 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
 
     /// The hover fill eases in and clears at once; a press shows at once (`ChromeHover.fade`).
     private func refreshFill(animated: Bool = false) {
-        layer?.borderWidth = Metrics.lineWidth(showsFocus ? 1.5 : 0)
         guard let layer else { return }
+        let borderWidth = Metrics.lineWidth(showsFocus ? 1.5 : 0)
         performWithTheme {
             let fill: NSColor? = isPressed ? PageInfoStyle.pressed : (isHovering ? OmnibarStyle.chipHoverFill : nil)
+            let borderColor = PageInfoStyle.focusRing.cgColor
+            let state = FillState(borderWidth: borderWidth, borderColor: borderColor, fillColor: fill?.cgColor, pressed: isPressed)
+            guard appliedFillState != state else { return }
+            appliedFillState = state
+            if layer.borderWidth != borderWidth { layer.borderWidth = borderWidth }
             ChromeHover.paint(layer, fill, animated: animated && window != nil, pressed: isPressed)
-            layer.borderColor = PageInfoStyle.focusRing.cgColor
+            if layer.borderColor != borderColor { layer.borderColor = borderColor }
         }
     }
 

@@ -880,6 +880,41 @@ def sweep_dead_holders(prefix: str) -> int:
     return ci_scratch.sweep(prefix)
 
 
+def _seed_base_strings(repo: Path, base: str, base_webviews: Path) -> None:
+    """Reuse merge's generated/strings.json when neither gen-strings.mjs nor any *.xcstrings changed from BASE,
+    otherwise run generate_strings() in BASE_WEBVIEWS."""
+    src = repo / "webviews" / "generated" / "strings.json"
+    if src.is_file() and not src.is_symlink():
+        try:
+            diff = subprocess.run(
+                [
+                    "git", "-C", str(repo), "diff", "--quiet", base, "HEAD", "--",
+                    "webviews/scripts/pages/gen-strings.mjs", "*.xcstrings",
+                ],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+            dirty = subprocess.run(
+                [
+                    "git", "-C", str(repo), "status", "--porcelain", "--",
+                    "webviews/scripts/pages/gen-strings.mjs", "*.xcstrings",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            if diff.returncode == 0 and dirty.returncode == 0 and not dirty.stdout.strip():
+                dst = base_webviews / "generated" / "strings.json"
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+                return
+        except (OSError, subprocess.SubprocessError):
+            pass
+    generate_strings(base_webviews)
+
+
 class BaseTree:
     """A worktree of BASE, made on first use. Its webviews/node_modules is the merge's only when the two install
     the same thing (web_lint_prepush.shares_deps: package.json, bun.lock, file: dependencies); otherwise it installs
@@ -892,8 +927,18 @@ class BaseTree:
         if self.path is None:
             ci_scratch.sweep(HOLDER_PREFIX, self.repo)
             holder = ci_scratch.make_holder(HOLDER_PREFIX, self.repo)
-            made = subprocess.run(["git", "-C", str(self.repo), "worktree", "add", "--quiet", "--detach",
-                                   str(holder / "base"), self.base], capture_output=True, text=True)
+            made = subprocess.run(
+                [
+                    "git", "-C", str(self.repo),
+                    "-c", "checkout.workers=0",
+                    "-c", "gc.auto=0",
+                    "-c", "maintenance.auto=false",
+                    "worktree", "add", "--quiet", "--detach",
+                    str(holder / "base"), self.base,
+                ],
+                capture_output=True,
+                text=True,
+            )
             if made.returncode != 0:
                 print(f"webviews checks: could not check out the base {self.base}: {made.stderr.strip()}", flush=True)
                 shutil.rmtree(holder, ignore_errors=True)
@@ -909,7 +954,7 @@ class BaseTree:
                 shutil.rmtree(holder, ignore_errors=True)
                 self.path = False
                 return None
-            generate_strings(holder / "base" / "webviews")
+            _seed_base_strings(self.repo, self.base, holder / "base" / "webviews")
             self.path = holder / "base"
         return self.path / "webviews" if self.path else None
 
@@ -928,6 +973,15 @@ _PRISM_IO_TIMEOUT_S = 2.0
 _PRISM_MAX_OUTPUT_BYTES = 56000
 _PRISM_MAX_BODY_BYTES = 60000
 _PRISM_HAS_BATCH_SIZE = 256
+
+_BASE_CACHE_PRISM_SCOPE = "ci-webviews-base"
+_BASE_CACHE_SCHEMA = "cmux-webviews-base/v1"
+_BASE_CACHE_TTL_S = 86400
+_BASE_CACHE_DISK_SUBDIR = "webviews-base-cache"
+_BASE_CACHE_DISK_MAX_BYTES = 1024 * 1024
+_BASE_CACHE_DISK_MAX_ENTRIES = 512
+_BASE_CACHE_ROOT_SENTINEL = "__CMUX_WEBVIEWS_BASE_ROOT__"
+_SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 
 # Pure webviews/ checks that read ONLY files under webviews/ (plus optional CMUX_WEB_LINT_CHANGED_FILES).
 # Keying these on HEAD:webviews lets commits/PRs touching Swift/Rust/CI/backend/docs hit prismd cross-commit.
@@ -1039,10 +1093,15 @@ def _prism_resolve_socket(env: dict[str, str] | None = None) -> str:
     return ""
 
 
-def _prism_ac_has_batch(sock_path: str, digests: list[str]) -> set[str] | None:
+def _prism_ac_has_batch(
+    sock_path: str,
+    digests: list[str],
+    *,
+    scope: str = _PRISM_WEBVIEWS_AC_SCOPE,
+) -> set[str] | None:
     if not sock_path or not digests:
         return set()
-    prefix = f"{_PRISM_WEBVIEWS_AC_SCOPE}/"
+    prefix = f"{scope}/"
     present: set[str] = set()
     for i in range(0, len(digests), _PRISM_HAS_BATCH_SIZE):
         chunk = digests[i : i + _PRISM_HAS_BATCH_SIZE]
@@ -1075,22 +1134,21 @@ def _prism_ac_has_batch(sock_path: str, digests: list[str]) -> set[str] | None:
     return present
 
 
-def _prism_ac_get(sock_path: str, digest_hex: str) -> dict | None:
+def _prism_ac_get_raw(
+    sock_path: str,
+    digest_hex: str,
+    *,
+    scope: str = _PRISM_WEBVIEWS_AC_SCOPE,
+) -> dict | None:
     conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
     try:
-        conn.request("GET", f"/v1/ac/{_PRISM_WEBVIEWS_AC_SCOPE}/{digest_hex}")
+        conn.request("GET", f"/v1/ac/{scope}/{digest_hex}")
         resp = conn.getresponse()
         raw = resp.read(_PRISM_MAX_BODY_BYTES + 16384)
         if resp.status != 200:
             return None
         data = json.loads(raw.decode("utf-8"))
-        if not isinstance(data, dict):
-            return None
-        if data.get("schema") != _PRISM_WEBVIEWS_AC_SCHEMA or data.get("ok") is not True:
-            return None
-        if not isinstance(data.get("output"), str):
-            return None
-        return data
+        return data if isinstance(data, dict) else None
     except Exception:  # noqa: BLE001 - fail-open local cache
         return None
     finally:
@@ -1100,7 +1158,25 @@ def _prism_ac_get(sock_path: str, digest_hex: str) -> dict | None:
             pass
 
 
-def _prism_ac_put(sock_path: str, digest_hex: str, payload: dict) -> bool:
+def _prism_ac_get(sock_path: str, digest_hex: str) -> dict | None:
+    data = _prism_ac_get_raw(sock_path, digest_hex, scope=_PRISM_WEBVIEWS_AC_SCOPE)
+    if not isinstance(data, dict):
+        return None
+    if data.get("schema") != _PRISM_WEBVIEWS_AC_SCHEMA or data.get("ok") is not True:
+        return None
+    if not isinstance(data.get("output"), str):
+        return None
+    return data
+
+
+def _prism_ac_put(
+    sock_path: str,
+    digest_hex: str,
+    payload: dict,
+    *,
+    scope: str = _PRISM_WEBVIEWS_AC_SCOPE,
+    ttl_s: int = _PRISM_WEBVIEWS_AC_TTL_S,
+) -> bool:
     try:
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     except (TypeError, ValueError):
@@ -1111,12 +1187,12 @@ def _prism_ac_put(sock_path: str, digest_hex: str, payload: dict) -> bool:
     try:
         conn.request(
             "PUT",
-            f"/v1/ac/{_PRISM_WEBVIEWS_AC_SCOPE}/{digest_hex}",
+            f"/v1/ac/{scope}/{digest_hex}",
             body=body,
             headers={
                 "Content-Type": "application/json",
                 "Content-Length": str(len(body)),
-                "X-Prism-TTL-Seconds": str(_PRISM_WEBVIEWS_AC_TTL_S),
+                "X-Prism-TTL-Seconds": str(ttl_s),
             },
         )
         resp = conn.getresponse()
@@ -1129,6 +1205,238 @@ def _prism_ac_put(sock_path: str, digest_hex: str, payload: dict) -> bool:
             conn.close()
         except Exception:  # noqa: BLE001
             pass
+
+
+def _base_cache_enabled(env: dict[str, str] | None = None) -> bool:
+    e = os.environ if env is None else env
+    raw = e.get("CMUX_WEBVIEWS_BASE_CACHE", "1").strip().lower()
+    return raw not in ("0", "false", "off", "no")
+
+
+def _base_cache_disk_dir(env: dict[str, str] | None = None, *, create: bool = False) -> Path | None:
+    e = os.environ if env is None else env
+    explicit = e.get("CMUX_WEBVIEWS_BASE_CACHE_DIR", "").strip()
+    if explicit:
+        cache_dir = Path(explicit)
+    else:
+        shared = e.get("CMUX_CI_SHARED_CACHE_DIR", "").strip()
+        if not shared:
+            return None
+        shared_path = Path(shared)
+        if shared_path.is_symlink() or not shared_path.is_dir():
+            return None
+        cache_dir = shared_path / _BASE_CACHE_DISK_SUBDIR
+    if cache_dir.is_symlink():
+        return None
+    if create:
+        try:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return None
+    if not cache_dir.is_dir() or cache_dir.is_symlink():
+        return None
+    if not os.access(str(cache_dir), os.R_OK | (os.W_OK if create else 0)):
+        return None
+    return cache_dir
+
+
+def _validate_base_cache_doc(doc: object) -> dict | None:
+    if not isinstance(doc, dict):
+        return None
+    if doc.get("schema") != _BASE_CACHE_SCHEMA:
+        return None
+    missing = doc.get("missing_script")
+    if not isinstance(missing, bool):
+        return None
+    if missing:
+        return {"schema": _BASE_CACHE_SCHEMA, "missing_script": True, "code": 0, "output": ""}
+    code = doc.get("code")
+    out = doc.get("output")
+    if not isinstance(code, int) or isinstance(code, bool) or not isinstance(out, str):
+        return None
+    if code < 0 or code == 124 or code >= 128:
+        return None
+    return {"schema": _BASE_CACHE_SCHEMA, "missing_script": False, "code": code, "output": out}
+
+
+def _base_cache_disk_get(cache_dir: Path | None, key: str) -> dict | None:
+    if cache_dir is None:
+        return None
+    entry = cache_dir / f"{key}.json"
+    try:
+        if entry.is_symlink() or not entry.is_file():
+            return None
+        st = entry.stat()
+        if st.st_size > _BASE_CACHE_DISK_MAX_BYTES:
+            return None
+        raw = entry.read_bytes()
+        return _validate_base_cache_doc(json.loads(raw.decode("utf-8")))
+    except (OSError, ValueError):
+        return None
+
+
+def _base_cache_disk_put(cache_dir: Path | None, key: str, doc: dict) -> bool:
+    if cache_dir is None:
+        return False
+    try:
+        body = json.dumps(doc, separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError):
+        return False
+    if len(body) > _BASE_CACHE_DISK_MAX_BYTES:
+        return False
+    final = cache_dir / f"{key}.json"
+    tmp = cache_dir / f".{key}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        tmp.write_bytes(body)
+        os.replace(tmp, final)
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False
+    try:
+        entries = []
+        with os.scandir(cache_dir) as it:
+            for e in it:
+                if e.name.endswith(".json") and e.is_file(follow_symlinks=False):
+                    try:
+                        entries.append((e.stat(follow_symlinks=False).st_mtime, e.path))
+                    except OSError:
+                        pass
+        if len(entries) > _BASE_CACHE_DISK_MAX_ENTRIES:
+            entries.sort()
+            for _, victim in entries[: len(entries) - _BASE_CACHE_DISK_MAX_ENTRIES]:
+                try:
+                    os.unlink(victim)
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return True
+
+
+def _build_base_cache_context(
+    repo: Path,
+    base_rev: str,
+    checks: list[str],
+    *,
+    no_prism_cache: bool = False,
+) -> dict | None:
+    """Build sound content-addressed base-replay cache keys (L1 prismd + L2 shared host disk).
+
+    Fail-closed: returns None if disabled, no tier is available, or base_rev does not resolve to a commit.
+    """
+    if not base_rev or not _base_cache_enabled():
+        return None
+    sock = "" if no_prism_cache else _prism_resolve_socket()
+    disk = _base_cache_disk_dir(create=True)
+    if not sock and disk is None:
+        return None
+    base_sha = _prism_git(repo, "rev-parse", "--verify", f"{base_rev}^{{commit}}")
+    if not base_sha or not _SHA40_RE.match(base_sha):
+        return None
+    base_tree = _prism_git(repo, "rev-parse", "--verify", f"{base_sha}^{{tree}}")
+    if not base_tree:
+        return None
+    try:
+        script_sha = hashlib.sha256(Path(__file__).resolve().read_bytes()).hexdigest()
+    except OSError:
+        return None
+    bun_ver = _bun_version()
+    plat = [sys.platform, platform.machine(), f"{sys.version_info[0]}.{sys.version_info[1]}"]
+    meta = {
+        "schema": _BASE_CACHE_SCHEMA,
+        "script_sha256": script_sha,
+        "bun": bun_ver,
+        "platform": plat,
+    }
+    has_pure = any(c in _PRISM_PURE_WEBVIEWS_CHECKS for c in checks)
+    base_webviews_trees = _prism_ls_tree_entries(repo, base_sha, ("webviews",)) if has_pure else None
+    commit_keys: dict[str, str] = {}
+    scoped_keys: dict[str, str] = {}
+    for check in checks:
+        commit_keys[check] = hashlib.sha256(
+            json.dumps({**meta, "tier": "base-commit", "check": check, "base_tree": base_tree},
+                       sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        if check in _PRISM_PURE_WEBVIEWS_CHECKS and base_webviews_trees:
+            scoped_keys[check] = hashlib.sha256(
+                json.dumps({**meta, "tier": "base-webviews-scoped", "check": check,
+                            "webviews_trees": base_webviews_trees},
+                           sort_keys=True, separators=(",", ":")).encode("utf-8")
+            ).hexdigest()
+    prism_present: set[str] | None = None
+    if sock:
+        probe = list(dict.fromkeys([*commit_keys.values(), *scoped_keys.values()]))
+        prism_present = _prism_ac_has_batch(sock, probe, scope=_BASE_CACHE_PRISM_SCOPE)
+    return {
+        "base_sha": base_sha,
+        "sock": sock,
+        "disk": disk,
+        "commit_keys": commit_keys,
+        "scoped_keys": scoped_keys,
+        "prism_present": prism_present,
+    }
+
+
+def _base_cache_lookup(ctx: dict | None, check: str) -> dict | None:
+    if ctx is None:
+        return None
+    sock = ctx["sock"]
+    disk = ctx["disk"]
+    present = ctx["prism_present"]
+    candidates = [ctx["commit_keys"].get(check), ctx["scoped_keys"].get(check)]
+    for key in candidates:
+        if not key:
+            continue
+        if sock and (present is None or key in present):
+            doc = _validate_base_cache_doc(_prism_ac_get_raw(sock, key, scope=_BASE_CACHE_PRISM_SCOPE))
+            if doc is not None:
+                return doc
+        doc = _base_cache_disk_get(disk, key)
+        if doc is not None:
+            if sock:
+                _prism_ac_put(sock, key, doc, scope=_BASE_CACHE_PRISM_SCOPE, ttl_s=_BASE_CACHE_TTL_S)
+            return doc
+    return None
+
+
+def _base_cache_store(
+    ctx: dict | None,
+    check: str,
+    *,
+    code: int,
+    output: str,
+    base_root: str,
+    missing_script: bool = False,
+) -> None:
+    if ctx is None:
+        return
+    if not missing_script and (code < 0 or code == 124 or code >= 128):
+        return
+    norm_out = ""
+    if not missing_script:
+        norm_out = output
+        if base_root:
+            root_clean = base_root.rstrip("/")
+            norm_out = norm_out.replace(root_clean + "/", _BASE_CACHE_ROOT_SENTINEL + "/").replace(
+                root_clean, _BASE_CACHE_ROOT_SENTINEL
+            )
+    doc = {
+        "schema": _BASE_CACHE_SCHEMA,
+        "missing_script": bool(missing_script),
+        "code": 0 if missing_script else int(code),
+        "output": norm_out,
+    }
+    sock = ctx["sock"]
+    disk = ctx["disk"]
+    for key in (ctx["commit_keys"].get(check), ctx["scoped_keys"].get(check)):
+        if not key:
+            continue
+        if sock and len(norm_out.encode("utf-8", errors="replace")) <= _PRISM_MAX_OUTPUT_BYTES:
+            _prism_ac_put(sock, key, doc, scope=_BASE_CACHE_PRISM_SCOPE, ttl_s=_BASE_CACHE_TTL_S)
+        _base_cache_disk_put(disk, key, doc)
 
 
 def _prism_git(repo: Path, *args: str) -> str | None:
@@ -1524,8 +1832,29 @@ def main(argv: list[str] | None = None) -> int:
         base_prep_pool: concurrent.futures.ThreadPoolExecutor | None = None
         base_ready_future: concurrent.futures.Future | None = None
         early_base_futures: dict[str, concurrent.futures.Future] = {}
+        base_cache_ctx: dict | None = None
+        base_cache_init = False
+        base_cache_hits: dict[str, dict] = {}
         uncached_checks = [c for c in checks if c not in prism_cached_results]
         futures = {check: pool.submit(run_check, webviews, check, True) for check in submit_order(uncached_checks)}
+
+        def _ensure_base_cache() -> dict | None:
+            nonlocal base_cache_ctx, base_cache_init
+            if not base_cache_init:
+                base_cache_init = True
+                if base is not None:
+                    base_cache_ctx = _build_base_cache_context(
+                        repo, args.base, checks, no_prism_cache=args.no_prism_cache
+                    )
+            return base_cache_ctx
+
+        def _lookup_base_hit(check: str) -> dict | None:
+            if check in base_cache_hits:
+                return base_cache_hits[check]
+            hit = _base_cache_lookup(_ensure_base_cache(), check)
+            if hit is not None:
+                base_cache_hits[check] = hit
+            return hit
 
         def _base_has_script(base_wv: Path, check: str) -> bool:
             script = NEW_CHECK_SCRIPTS.get(check)
@@ -1555,8 +1884,9 @@ def main(argv: list[str] | None = None) -> int:
 
         # A killed check runs again after the rest are done (crash_retried()), so its second run has the memory
         # the others held; killed again, it is an infra red named as one, never compared as findings.
-        # Non-killed failing checks start base worktree setup + base comparison as soon as they fail (overlapping
-        # with long checks like check:bundle-matrix), using thread-local env drops so merge checks stay scoped.
+        # Non-killed failing checks first check the fail-closed base-replay verdict cache (skipping BaseTree
+        # checkout completely on hit), else start base worktree setup + base comparison as soon as they fail
+        # (overlapping with long checks like check:bundle-matrix), using thread-local env drops so merge checks stay scoped.
         done: dict[str, tuple[int, str]] = dict(prism_cached_results)
         if jobs > 1 and base is not None:
             future_to_check = {fut: check for check, fut in futures.items()}
@@ -1565,6 +1895,8 @@ def main(argv: list[str] | None = None) -> int:
                 orig_code, orig_output = fut.result()
                 done[check] = (orig_code, orig_output)
                 if orig_code != 0 and not _is_stopped_check(check, orig_code, orig_output):
+                    if _lookup_base_hit(check) is not None:
+                        continue
                     if base_prep_pool is None:
                         base_prep_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
                         base_ready_future = base_prep_pool.submit(_prepare_base_full_scan)
@@ -1608,16 +1940,22 @@ def main(argv: list[str] | None = None) -> int:
                         ck,
                         {"schema": _PRISM_WEBVIEWS_AC_SCHEMA, "ok": True, "output": out_text},
                     )
+        # Resolve any remaining failing checks from the base-replay verdict cache before materializing BaseTree.
+        if base is not None and need_base:
+            for check in need_base:
+                if check not in early_base_futures:
+                    _lookup_base_hit(check)
+        need_base_uncached = [check for check in need_base if check not in base_cache_hits]
         # Run any remaining failing check's base comparison side by side too (same pool width and submit_order),
         # then report and judge in CHECKS order so output, annotations and verdicts match serial execution byte-for-byte.
         if base_ready_future is not None:
             base_webviews = base_ready_future.result()
         else:
-            base_webviews = base.webviews() if (base is not None and need_base) else None
+            base_webviews = base.webviews() if (base is not None and need_base_uncached) else None
         base_done: dict[str, tuple[int, str]] = {}
         if base_webviews is not None:
             remaining_base = [
-                check for check in need_base
+                check for check in need_base_uncached
                 if check not in early_base_futures and _base_has_script(base_webviews, check)
             ]
             if remaining_base:
@@ -1631,7 +1969,7 @@ def main(argv: list[str] | None = None) -> int:
                     else:
                         for c in submit_order(remaining_base):
                             base_done[c] = run_check(base_webviews, c)
-            for c in need_base:
+            for c in need_base_uncached:
                 if c in early_base_futures:
                     res = early_base_futures[c].result()
                     if res is not None:
@@ -1656,7 +1994,8 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             if code == 0:
                 continue
-            if base_webviews is None:  # a push, or no base to compare with: the red is charged here
+            cached_base_doc = base_cache_hits.get(check)
+            if cached_base_doc is None and base_webviews is None:  # a push, or no base to compare with: the red is charged here
                 failed.append(check)
                 shown[check] = [line for _, line in findings(output, str(repo))]
                 continue
@@ -1664,24 +2003,44 @@ def main(argv: list[str] | None = None) -> int:
             # package script. Until that PR lands, the merge parent cannot run this check; do not
             # charge the transition PR for the base's missing command. Later PRs see the script on
             # the base and are compared normally.
-            script = NEW_CHECK_SCRIPTS.get(check)
-            if script and not (base_webviews / script).is_file():
-                _mark_excused(f"{check}:new-script-transition")
-                safe_print(f"webviews checks: {check} is new; base has no command, so this transition is not charged", flush=True)
-                continue
-            if check == "check:refresh-exports" and not (base_webviews / "scripts/check-refresh-exports.mjs").is_file():
-                _mark_excused("check:refresh-exports:new-script-transition")
-                safe_print("webviews checks: check:refresh-exports is new; base has no command, so this transition is not charged", flush=True)
-                continue
-            base_code, base_output = base_done[check]
-            base_code, base_output, base_killed = crash_retried(base_webviews, check, base_code, base_output)
-            if base_killed:
-                note = lint_module().crash_note(f"webviews {check} (on the base {args.base[:12]})")
-                safe_print(f"::error title=webviews {check} (infra)::{note}", flush=True)
-                infra.append(check)
-                failed.append(check)
-                continue
-            new, old = (compare(output, base_output, str(repo), str(base_webviews.parent)) if base_code != 0
+            if cached_base_doc is not None:
+                if cached_base_doc["missing_script"]:
+                    if check == "check:refresh-exports":
+                        _mark_excused("check:refresh-exports:new-script-transition")
+                        safe_print("webviews checks: check:refresh-exports is new; base has no command, so this transition is not charged", flush=True)
+                    else:
+                        _mark_excused(f"{check}:new-script-transition")
+                        safe_print(f"webviews checks: {check} is new; base has no command, so this transition is not charged", flush=True)
+                    continue
+                base_code = cached_base_doc["code"]
+                base_output = cached_base_doc["output"]
+                base_root_for_cmp = _BASE_CACHE_ROOT_SENTINEL
+            else:
+                assert base_webviews is not None
+                script = NEW_CHECK_SCRIPTS.get(check)
+                if script and not (base_webviews / script).is_file():
+                    _base_cache_store(base_cache_ctx, check, code=0, output="", base_root="", missing_script=True)
+                    _mark_excused(f"{check}:new-script-transition")
+                    safe_print(f"webviews checks: {check} is new; base has no command, so this transition is not charged", flush=True)
+                    continue
+                if check == "check:refresh-exports" and not (base_webviews / "scripts/check-refresh-exports.mjs").is_file():
+                    _base_cache_store(base_cache_ctx, check, code=0, output="", base_root="", missing_script=True)
+                    _mark_excused("check:refresh-exports:new-script-transition")
+                    safe_print("webviews checks: check:refresh-exports is new; base has no command, so this transition is not charged", flush=True)
+                    continue
+                base_code, base_output = base_done[check]
+                base_code, base_output, base_killed = crash_retried(base_webviews, check, base_code, base_output)
+                if base_killed:
+                    note = lint_module().crash_note(f"webviews {check} (on the base {args.base[:12]})")
+                    safe_print(f"::error title=webviews {check} (infra)::{note}", flush=True)
+                    infra.append(check)
+                    failed.append(check)
+                    continue
+                base_root_for_cmp = str(base_webviews.parent)
+                _base_cache_store(
+                    base_cache_ctx, check, code=base_code, output=base_output, base_root=base_root_for_cmp
+                )
+            new, old = (compare(output, base_output, str(repo), base_root_for_cmp) if base_code != 0
                         else ([shown for _, shown in findings(output, str(repo))], []))
             if not new and not old:
                 new = [f"{check} failed (exit {code}) and printed no finding to compare with the base"]
@@ -1737,6 +2096,12 @@ def main(argv: list[str] | None = None) -> int:
         args.advisory_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     if prism_cached_results:
         safe_print(f"webviews checks: {len(prism_cached_results)}/{len(checks)} cached (prismd)", flush=True)
+    cached_base_used = sum(1 for c in need_base if c in base_cache_hits)
+    if cached_base_used:
+        safe_print(
+            f"webviews checks: {cached_base_used}/{len(need_base)} base comparison(s) cached (base-cache)",
+            flush=True,
+        )
     safe_print(f"webviews checks: {', '.join(failed) + ' failed' if failed else 'all passed'}", flush=True)
     if failed and not any(c not in advisory for c in failed):
         _mark_excused("advisory-only:" + ",".join(failed))

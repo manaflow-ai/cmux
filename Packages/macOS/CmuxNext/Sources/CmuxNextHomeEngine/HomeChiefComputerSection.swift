@@ -2,6 +2,7 @@ public import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextHomeModel
+public import CmuxNextHostedChief
 import CmuxNextWakeups
 
 /// A live video of the computer (the Cloud desktop's stream), shown in place of the polled stills once it has a frame.
@@ -59,7 +60,6 @@ public final class HomeChiefComputerSection: NSStackView {
             self.live = live
             self.clock = clock
         }
-
         /// The Chief's computer through its owner route.
         public init(paid: @escaping @MainActor @Sendable () -> Bool, chief: @escaping @MainActor @Sendable () -> String,
                     route: HomeChiefComputerRoute) {

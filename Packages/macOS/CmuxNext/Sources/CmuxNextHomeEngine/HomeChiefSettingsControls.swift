@@ -19,9 +19,22 @@ final class HomeChiefAvatarButton: NSButton {
     private let cameraScrim = NSView()
     private let cameraGlyph = NSImageView()
     private var hover: PointerHover?
+    struct ShowKey: Equatable {
+        let pictureID: ObjectIdentifier?
+        let text: String?
+        let isLightAppearance: Bool
+    }
+    struct LayerState: Equatable {
+        let backgroundColor: CGColor?
+        let borderWidth: CGFloat
+        let borderColor: CGColor?
+        let tintColor: CGColor
+    }
     private var isHovering = false {
         didSet { if isHovering != oldValue { updateHoverScrim() } }
     }
+    private(set) var appliedShowKey: ShowKey?
+    private(set) var appliedLayerState: LayerState?
 
     init(size: CGFloat) {
         self.size = size
@@ -51,6 +64,7 @@ final class HomeChiefAvatarButton: NSButton {
 
     override var isEnabled: Bool {
         didSet {
+            guard isEnabled != oldValue else { return }
             hover?.refresh()
             updateHoverScrim()
         }
@@ -83,7 +97,8 @@ final class HomeChiefAvatarButton: NSButton {
     }
 
     private func updateHoverScrim() {
-        cameraScrim.isHidden = !(isEnabled && isHovering)
+        let hidden = !(isEnabled && isHovering)
+        if cameraScrim.isHidden != hidden { cameraScrim.isHidden = hidden }
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -121,20 +136,30 @@ final class HomeChiefAvatarButton: NSButton {
     /// The picture fills the disc; letters draw as the header's monogram (``HomeChiefAvatar/monogramImage(_:side:light:)``,
     /// one face in the header and here), and an emoji (or any other face that is not letters or digits)
     /// fills the disc itself, with no fill behind it.
+    private var isLightAppearance: Bool {
+        effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) != .darkAqua
+    }
+
     func show(picture: NSImage?, text: String?) {
+        let showKey = ShowKey(pictureID: picture.map(ObjectIdentifier.init), text: text, isLightAppearance: isLightAppearance)
+        guard appliedShowKey != showKey else { return }
+        appliedShowKey = showKey
         monogram = picture == nil ? text.flatMap { face in face.isEmpty || !face.allSatisfy { $0.isLetter || $0.isNumber } ? nil : face } : nil
-        image = picture ?? monogramImage()
-        imagePosition = image == nil ? .noImage : .imageOnly
-        title = image == nil ? (text ?? "") : ""
-        font = showsEmoji ? Typography.system(size: size * Self.emojiScale, weight: TypeScale.regular)
+        let nextImage = picture ?? monogramImage()
+        if image !== nextImage { image = nextImage }
+        let nextPosition: NSControl.ImagePosition = image == nil ? .noImage : .imageOnly
+        if imagePosition != nextPosition { imagePosition = nextPosition }
+        let nextTitle = image == nil ? (text ?? "") : ""
+        if title != nextTitle { title = nextTitle }
+        let nextFont = showsEmoji ? Typography.system(size: size * Self.emojiScale, weight: TypeScale.regular)
             : Self.monogramFont(for: size)
+        if font != nextFont { font = nextFont }
         applyTheme()
     }
 
     /// The monogram at the disc's size in this view's appearance; nil without one.
     private func monogramImage() -> NSImage? {
-        let light = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) != .darkAqua
-        return monogram.flatMap { HomeChiefAvatar.monogramImage($0, side: size, light: light) }
+        monogram.flatMap { HomeChiefAvatar.monogramImage($0, side: size, light: isLightAppearance) }
     }
 
     /// Text that is not a monogram (an emoji, a flag, a symbol) and so draws picture-sized.
@@ -149,7 +174,13 @@ final class HomeChiefAvatarButton: NSButton {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        if monogram != nil { image = monogramImage() }
+        let light = isLightAppearance
+        if monogram != nil, appliedShowKey?.isLightAppearance != light {
+            image = monogramImage()
+            if let prev = appliedShowKey {
+                appliedShowKey = ShowKey(pictureID: prev.pictureID, text: prev.text, isLightAppearance: light)
+            }
+        }
         applyTheme()
     }
 
@@ -157,10 +188,17 @@ final class HomeChiefAvatarButton: NSButton {
         let scale = window?.backingScaleFactor ?? 2
         let bare = showsEmoji || monogram != nil  // the face draws its own disc
         performWithTheme {
-            layer?.backgroundColor = image == nil && !showsEmoji ? Palette.hoverFill.cgColor : nil
-            layer?.borderWidth = bare ? 0 : Metrics.lineWidth(1 / scale)
-            layer?.borderColor = bare ? nil : Palette.paneBorder.cgColor
-            contentTintColor = Palette.textPrimary
+            let bg = image == nil && !showsEmoji ? Palette.hoverFill.cgColor : nil
+            let bw: CGFloat = bare ? 0 : Metrics.lineWidth(1 / scale)
+            let bc = bare ? nil : Palette.paneBorder.cgColor
+            let tint = Palette.textPrimary
+            let state = LayerState(backgroundColor: bg, borderWidth: bw, borderColor: bc, tintColor: tint.cgColor)
+            guard appliedLayerState != state else { return }
+            appliedLayerState = state
+            if layer?.backgroundColor != bg { layer?.backgroundColor = bg }
+            if layer?.borderWidth != bw { layer?.borderWidth = bw }
+            if layer?.borderColor != bc { layer?.borderColor = bc }
+            if contentTintColor != tint { contentTintColor = tint }
         }
     }
 }

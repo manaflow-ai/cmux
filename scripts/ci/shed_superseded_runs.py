@@ -47,12 +47,14 @@ from __future__ import annotations
 
 import argparse
 import base64
+import concurrent.futures
 import datetime as dt
 import json
 import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -62,13 +64,16 @@ from typing import Any, Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=8)
 
 API = "https://api.github.com"
 LIST_CAP = 1000  # GitHub answers a filtered run listing with at most this many results.
 MIN_WINDOW = dt.timedelta(seconds=2)
 MAX_DEPTH = 16
 
-PROTECTED_BRANCH = re.compile(r"^(main|master|feat-cmux-next|release.*|nightly.*|gh-pages)$")
+PROTECTED_BRANCH = re.compile(r"^(main|master|feat-cmux-next|release.*|nightly.*|rc/.*|rc-dry/.*|gh-pages)$")
 PROTECTED_WORKFLOW = re.compile(
     r"web[-_ ]?validation|nightly|\bdev\b|dev[- ]build|promot|release|testflight|app ?store|deploy|publish|sign", re.I)
 # Base branches whose queued push runs a newer push sheds too (Leo, 2026-11-19: "if we can cut ci by 50% and we
@@ -120,7 +125,7 @@ LANE_EVENTS = ("push", "pull_request", "workflow_run")
 # predating the move, ahead of every newer job on that label. Shedding one stops only jobs that never started; the
 # PR's next head (a push or land's base update) runs the new route. Leo, 2026-11-25: "do not catch-22 yourselves".
 RETIRED_PR_ROUTES = {".github/workflows/cmux-next.yml": "2026-11-25T00:59:59Z"}
-SHED_VERDICTS = ("superseded", "superseded-base", "branch-gone", "retired-route")
+SHED_VERDICTS = ("superseded", "superseded-base", "superseded-base-stuck", "branch-gone", "retired-route")
 
 
 class WindowTooDense(RuntimeError):
@@ -153,6 +158,32 @@ def base_started(jobs: list[dict[str, Any]] | None) -> bool:
                for job in jobs or [])
 
 
+# A started base push run that then waits on a runner holds its concurrency group. Base refs never cancel a started
+# run (cmux#75047, lint_base_cancel.py), so the newest push waits behind it, and GitHub drops a job queued for a
+# runner only after 24 h. Past this many minutes, with every unfinished job still queued unclaimed (each created at
+# least that long ago) and a newer push run of the same workflow listed, the run is shed (superseded-base-stuck):
+# only its never-started jobs stop, its finished jobs keep their results, and the newest push takes the group.
+# SHED_BASE_STUCK_MINUTES=0 turns it off.
+BASE_STUCK_MINUTES = float(os.environ.get("SHED_BASE_STUCK_MINUTES") or 120)
+
+
+def _time(value: Any) -> dt.datetime | None:
+    try:
+        return dt.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def base_stuck(jobs: list[dict[str, Any]] | None, now: dt.datetime | None) -> bool:
+    """True when nothing of the run runs and every job still waiting was created BASE_STUCK_MINUTES or more ago."""
+    if not jobs or now is None or BASE_STUCK_MINUTES <= 0 or not unstarted(jobs):
+        return False
+    waiting = [_time(job.get("created_at")) for job in jobs if job.get("status") != "completed"]
+    if not waiting or any(t is None for t in waiting):
+        return False
+    return (now - max(waiting)).total_seconds() >= BASE_STUCK_MINUTES * 60
+
+
 def run_order(run: dict[str, Any]) -> tuple[str, int]:
     return (run.get("created_at") or "", int(run.get("id") or 0))
 
@@ -172,7 +203,8 @@ def newest_base_runs(runs: list[dict[str, Any]]) -> dict[tuple[str, str], tuple[
 
 def verdict(run: dict[str, Any], repo: str, tips: dict[str, str],
             jobs: dict[int, list[dict[str, Any]]] | None = None,
-            newest: dict[tuple[str, str], tuple[str, int]] | None = None) -> str:
+            newest: dict[tuple[str, str], tuple[str, int]] | None = None,
+            now: dt.datetime | None = None) -> str:
     """Why RUN is kept ("keep:...") or cancelled (one of SHED_VERDICTS). Pure: no I/O.
 
     tips maps branch name -> tip sha from `git ls-remote --heads`. jobs maps run id -> its latest attempt's jobs,
@@ -212,9 +244,11 @@ def verdict(run: dict[str, Any], repo: str, tips: dict[str, str],
     if tip != run.get("head_sha"):
         if not base:
             return "superseded"
-        if base_started((jobs or {}).get(run.get("id"))):
-            return "keep:base-started"
-        if (newest or {}).get((branch, run.get("path") or ""), ("", 0)) > run_order(run):
+        newer = (newest or {}).get((branch, run.get("path") or ""), ("", 0)) > run_order(run)
+        listed = (jobs or {}).get(run.get("id"))
+        if base_started(listed):
+            return "superseded-base-stuck" if newer and base_stuck(listed, now) else "keep:base-started"
+        if newer:
             return "superseded-base"
         return "keep:newest-of-workflow"
     retired = RETIRED_PR_ROUTES.get(run.get("path") or "")
@@ -236,7 +270,7 @@ def needs_jobs(runs: list[dict[str, Any]], repo: str, tips: dict[str, str], cap:
 
 
 def plan(runs: list[dict[str, Any]], repo: str, tips: dict[str, str], max_cancels: int,
-         jobs: dict[int, list[dict[str, Any]]] | None = None
+         jobs: dict[int, list[dict[str, Any]]] | None = None, now: dt.datetime | None = None
          ) -> tuple[list[tuple[dict[str, Any], str]], dict[str, int]]:
     """Cancels for this sweep, oldest first and at most max_cancels, plus a count per verdict."""
     unique = {run["id"]: run for run in runs}
@@ -244,7 +278,7 @@ def plan(runs: list[dict[str, Any]], repo: str, tips: dict[str, str], max_cancel
     picks: list[tuple[dict[str, Any], str]] = []
     newest = newest_base_runs(list(unique.values()))
     for run in sorted(unique.values(), key=lambda r: (r.get("created_at") or "", r["id"])):
-        why = verdict(run, repo, tips, jobs, newest)
+        why = verdict(run, repo, tips, jobs, newest, now)
         counts[why] = counts.get(why, 0) + 1
         if why in SHED_VERDICTS:
             picks.append((run, why))
@@ -288,6 +322,7 @@ class GitHub:
         self.repo = repo
         self.token = token
         self.calls = 0
+        self._lock = threading.Lock()
         self.headers = {
             "Accept": "application/vnd.github+json",
             "Authorization": f"Bearer {token}",
@@ -298,10 +333,11 @@ class GitHub:
 
     def request(self, method: str, path: str) -> Any:
         for attempt in range(4):
-            self.calls += 1
+            with self._lock:
+                self.calls += 1
             req = urllib.request.Request(API + path, headers=self.headers, method=method)
             try:
-                status, raw, headers = deadline_http.request(req, 30)
+                status, raw, headers = _HTTP_POOL.request(req, 30)
             except (urllib.error.URLError, TimeoutError) as error:
                 if attempt < 3:
                     time.sleep(5)
@@ -325,7 +361,8 @@ class GitHub:
 
     def queued_total(self, lo: dt.datetime, hi: dt.datetime, status: str = "queued") -> int:
         payload = self._page(lo, hi, 1, status)
-        self._totals[f"{status}|{lo}|{hi}"] = payload  # page 1 is reused by queued_runs: bisection costs no read
+        with self._lock:
+            self._totals[f"{status}|{lo}|{hi}"] = payload  # page 1 is reused by queued_runs: bisection costs no read
         return int(payload.get("total_count") or 0)
 
     def queued_runs(self, since: dt.datetime, until: dt.datetime,
@@ -340,7 +377,10 @@ class GitHub:
             print(f"::warning::{error}; skipping this sweep", file=sys.stderr)
             return [], 1
         for lo, hi in pieces:
-            first = self._totals.pop(f"{status}|{lo}|{hi}", None) or self._page(lo, hi, 1, status)
+            with self._lock:
+                first = self._totals.pop(f"{status}|{lo}|{hi}", None)
+            if first is None:
+                first = self._page(lo, hi, 1, status)
             batch = first.get("workflow_runs") or []
             runs += batch
             pages = min(LIST_CAP // 100, (int(first.get("total_count") or 0) + 99) // 100)
@@ -375,7 +415,7 @@ class GitHub:
                "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {auth}", "GIT_TERMINAL_PROMPT": "0"}
         last = ""
         for _ in range(3):
-            proc = subprocess.run(["git", "ls-remote", "--heads", f"https://github.com/{self.repo}.git"],
+            proc = run_bounded(["git", "ls-remote", "--heads", f"https://github.com/{self.repo}.git"],
                                   capture_output=True, text=True, env=env, timeout=120)
             tips = parse_ls_remote(proc.stdout) if proc.returncode == 0 else {}
             if tips:
@@ -409,19 +449,30 @@ def main(argv: list[str] | None = None) -> int:
     now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
     tips = gh.branch_tips()
     since = now - dt.timedelta(hours=args.hours)
-    runs, failed_pages = gh.queued_runs(since, now)
     # A started run whose remaining jobs all wait for a runner (a light gate job finished, nothing running) holds
-    # most of a superseded commit's queued jobs: its jobs are read, and it is shed only when nothing of it runs.
-    active, failed_active = gh.queued_runs(since, now, "in_progress")
+    # most of a superseded commit's queued jobs: read queued and in_progress listings concurrently.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        queued_fut = pool.submit(gh.queued_runs, since, now)
+        active_fut = pool.submit(gh.queued_runs, since, now, "in_progress")
+        runs, failed_pages = queued_fut.result()
+        active, failed_active = active_fut.result()
     jobs: dict[int, list[dict[str, Any]]] = {}
     # needs_jobs reads the queued runs too: a queued newer run of a workflow is what supersedes a base run.
-    for run in needs_jobs(runs + active, repo, tips, args.max_job_reads):
-        listed = gh.run_jobs(run["id"])
+    to_inspect = needs_jobs(runs + active, repo, tips, args.max_job_reads)
+    if len(to_inspect) == 1:
+        listed = gh.run_jobs(to_inspect[0]["id"])
         if listed is not None:
-            jobs[run["id"]] = listed
+            jobs[to_inspect[0]["id"]] = listed
+    elif to_inspect:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(to_inspect))) as pool:
+            futs = [(run["id"], pool.submit(gh.run_jobs, run["id"])) for run in to_inspect]
+            for run_id, fut in futs:
+                listed = fut.result()
+                if listed is not None:
+                    jobs[run_id] = listed
     runs += active
     failed_pages += failed_active
-    picks, counts = plan(runs, repo, tips, args.max, jobs)
+    picks, counts = plan(runs, repo, tips, args.max, jobs, now)
     eligible = sum(n for why, n in counts.items() if why in SHED_VERDICTS)
     if failed_pages:
         # A failed page leaves the listing incomplete.  Keep the evidence in the summary, but do not
@@ -447,7 +498,8 @@ def main(argv: list[str] | None = None) -> int:
             # drills ran mid-move on runners, and this sweep cancelled it as superseded (as hq stale-runs did run
             # 45896711769 at 22:28Z): the drills uploaded nothing.
             fresh = gh.run_jobs(run["id"])
-            if fresh is None or not unstarted(fresh) or (why == "superseded-base" and base_started(fresh)):
+            if (fresh is None or not unstarted(fresh) or (why == "superseded-base" and base_started(fresh))
+                    or (why == "superseded-base-stuck" and not base_stuck(fresh, dt.datetime.now(dt.timezone.utc)))):
                 summary_line(f"| {run['id']} | | | | | | {why} | kept: a job started since the first read |")
                 continue
         if not args.dry_run:

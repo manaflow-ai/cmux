@@ -20,7 +20,27 @@ let loaded: NewTabModules | undefined;
 let pending: Promise<NewTabModules> | undefined;
 let cancelDeferredPreload: (() => void) | undefined;
 let deferredPreloadDoc: Document | undefined;
+const IDLE_CALLBACK_OPTS = { timeout: 2000 } as const;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
+}
 
 function clearDeferredPreload(): void {
   cancelDeferredPreload?.();
@@ -32,17 +52,19 @@ function clearDeferredPreload(): void {
 export function loadNewTab(): Promise<NewTabModules> {
   clearDeferredPreload();
   if (loaded) return Promise.resolve(loaded);
-  pending ??= importNewTab().then(
-    (modules) => {
-      loaded = modules;
-      for (const listener of listeners) listener();
-      return loaded;
-    },
-    (error: unknown) => {
-      pending = undefined;
-      throw error;
-    },
-  );
+  if (!pending) {
+    pending = importNewTab().then(
+      (modules) => {
+        loaded = modules;
+        notifyListeners();
+        return loaded;
+      },
+      (error: unknown) => {
+        pending = undefined;
+        throw error;
+      },
+    );
+  }
   return pending;
 }
 
@@ -89,7 +111,7 @@ export function preloadNewTabWhenIdle(): void {
   const arm = () => {
     if (loaded || pending || idleHandle !== undefined || timer !== undefined || isPageHidden()) return;
     if (typeof window.requestIdleCallback === "function") {
-      idleHandle = window.requestIdleCallback(start, { timeout: 2000 });
+      idleHandle = window.requestIdleCallback(start, IDLE_CALLBACK_OPTS);
     } else {
       timer = setTimeout(start, 200);
     }
@@ -107,7 +129,10 @@ export function preloadNewTabWhenIdle(): void {
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 const current = () => loaded;
@@ -153,15 +178,17 @@ export function useNewTabModules(): NewTabModules | undefined {
         if (!live) return;
         nextFailures = failures + 1;
         retryAt = Date.now() + (NEW_TAB_RETRY_MS[failures] ?? NEW_TAB_RETRY_MAX_MS);
-        stopVisibility ??= onPageVisibilityChange((hidden) => {
-          if (!live || retryAt === undefined) return;
-          if (hidden) {
-            if (timer !== undefined) clearTimeout(timer);
-            timer = undefined;
-          } else {
-            armRetry();
-          }
-        });
+        if (!stopVisibility) {
+          stopVisibility = onPageVisibilityChange((hidden) => {
+            if (!live || retryAt === undefined) return;
+            if (hidden) {
+              if (timer !== undefined) clearTimeout(timer);
+              timer = undefined;
+            } else {
+              armRetry();
+            }
+          });
+        }
         armRetry();
       });
     };

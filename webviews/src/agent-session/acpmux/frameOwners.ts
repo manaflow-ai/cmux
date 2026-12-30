@@ -201,16 +201,18 @@ export function browserOwnersEnv(): OwnersEnv {
       typeof Element !== "undefined" ? (Element.prototype as unknown as OwnersEnv["animateHost"]) : undefined,
     animations: () => (typeof document.getAnimations === "function" ? document.getAnimations() : []) as AnimationLike[],
     loadSites() {
-      siteTable ??= (async () => {
-        try {
-          // Beside pane.js (the document's folder); a dev server and the gallery have none.
-          const url = new URL("chunks/frame-sites.js", document.baseURI).href;
-          const module = (await import(/* @vite-ignore */ url)) as { default?: SiteTable };
-          return module.default?.files ? module.default : null;
-        } catch {
-          return null;
-        }
-      })();
+      if (siteTable === undefined) {
+        siteTable = (async () => {
+          try {
+            // Beside pane.js (the document's folder); a dev server and the gallery have none.
+            const url = new URL("chunks/frame-sites.js", document.baseURI).href;
+            const module = (await import(/* @vite-ignore */ url)) as { default?: SiteTable };
+            return module.default?.files ? module.default : null;
+          } catch {
+            return null;
+          }
+        })();
+      }
       return siteTable;
     },
   };

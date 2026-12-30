@@ -313,10 +313,7 @@ path = "tests/inventory_refresh_journey.rs"
 [[test]]
 name = "it_env"
 path = "tests/it_env.rs"
-# Windows only: the Windows CI job builds and runs just these for x86_64-pc-windows-gnu.
-[[test]]
-name = "windows_daemon_start"
-path = "tests/windows_daemon_start.rs"
+# Windows only: the Windows CI job builds and runs this directly for x86_64-pc-windows-gnu.
 [[test]]
 name = "windows_terminal_hosts"
 path = "tests/windows_terminal_hosts.rs"

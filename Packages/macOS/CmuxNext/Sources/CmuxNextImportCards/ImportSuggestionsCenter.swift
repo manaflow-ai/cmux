@@ -2,10 +2,9 @@ public import AppKit
 public import CmuxNextActions
 public import CmuxNextBrowserImport
 import CmuxNextCompat
-import CmuxNextDesign
+import CmuxNextDesignTokens
 public import CmuxNextImportSuggestions
 public import CmuxNextPageContract
-import CmuxNextWakeups
 import Observation
 
 /// The import suggestion cards for the whole app: it scans this Mac off the
@@ -312,7 +311,7 @@ public final class ImportSuggestionsCenter {
         guard let card = deck.cards().first(where: { $0.id == id }), card.kind.startReadsAnotherApp else { return nil }
         let confirm = CmuxDialogButton(id: "confirm", title: ImportSuggestionStrings.confirmButton(action), role: .default)
         return CmuxDialogSpec(usesTransientMaterial: true, title: ImportSuggestionStrings.confirmTitle(card.title), lines: [card.facts, card.benefit].filter { !$0.isEmpty },
-                              buttons: [.cancel(), confirm], identifier: "cmux.dialog.importCard")
+                              buttons: [CmuxDialogButton(id: "cancel", title: (host?.modalHost ?? .noop).cancelTitle, role: .cancel), confirm], identifier: "cmux.dialog.importCard")
     }
 
     /// Shows `question` above the app, then runs the press as the person's own when they confirm.
@@ -321,7 +320,7 @@ public final class ImportSuggestionsCenter {
         guard !asking else { return }
         asking = true
         let window = NSApp.keyWindow ?? NSApp.mainWindow
-        CmuxDialogCenter.shared.present(question, in: window.map { .window($0) } ?? .app) { [weak self] answer in
+        (host?.modalHost ?? .noop).presentDialog(question, window) { [weak self] answer in
             guard let self else { return }
             asking = false
             guard answer.button == "confirm" else { return }

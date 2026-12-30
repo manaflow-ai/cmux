@@ -15,6 +15,7 @@ dependencies = [
  "acpmux-list-types",
  "acpmux-rpc",
  "acpmux-sandbox",
+ "acpmux-store",
  "aho-corasick",
  "anyhow",
  "arc-swap",
@@ -305,6 +306,45 @@ dependencies = [
  "acpmux-build-id",
  "anyhow",
  "mimalloc",
+]
+
+[[package]]
+name = "acpmux-store"
+version = "2.0.0"
+dependencies = [
+ "acpmux-claude-stdio",
+ "acpmux-core",
+ "acpmux-rpc",
+ "anyhow",
+ "base64 0.22.1",
+ "blake3",
+ "cmux-agent-pane-policy",
+ "cmux-chat-index",
+ "cmux-journal",
+ "cmux-json",
+ "cmux-process",
+ "cmux-session-cloud",
+ "cmux-session-pack",
+ "cmux-tui-platform",
+ "cmux-tui-util",
+ "dirs",
+ "libc",
+ "memchr",
+ "proc-macro2",
+ "proptest",
+ "ring",
+ "rustc-hash 2.1.5",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "syn 2.0.119",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+ "windows-sys 0.61.2",
+ "zstd",
 ]
 
 [[package]]

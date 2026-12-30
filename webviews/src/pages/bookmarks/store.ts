@@ -135,6 +135,7 @@ function sameFields(a: Bookmark, b: Bookmark): boolean {
 export class BookmarksStore {
   private snapshot: BookmarksSnapshot;
   private readonly listeners = new Set<() => void>();
+  private listenerSnapshot: readonly (() => void)[] | null = null;
   private stateGeneration = 0;
   private generation = 0;
   private searchGeneration = 0;
@@ -186,9 +187,10 @@ export class BookmarksStore {
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
+    this.listenerSnapshot = null;
     if (this.listeners.size === 1) void this.start();
     return () => {
-      this.listeners.delete(listener);
+      if (this.listeners.delete(listener)) this.listenerSnapshot = null;
       if (this.listeners.size === 0) this.stop();
     };
   };
@@ -333,13 +335,31 @@ export class BookmarksStore {
     const { folder, selection, focus, anchor } = this.snapshot;
     // A shown folder that went away (deleted elsewhere) falls back to the bar.
     const shown = isRoot(folder) || tree.nodes.has(folder) ? folder : "bar";
+    let nextSelection = selection;
+    if (selection.length > 0) {
+      let dropped = false;
+      for (let i = 0; i < selection.length; i += 1) {
+        if (!tree.nodes.has(selection[i]!)) {
+          dropped = true;
+          break;
+        }
+      }
+      if (dropped) {
+        const kept: string[] = [];
+        for (let i = 0; i < selection.length; i += 1) {
+          const id = selection[i]!;
+          if (tree.nodes.has(id)) kept.push(id);
+        }
+        nextSelection = kept;
+      }
+    }
     this.set({
       connection: "connected",
       loading: false,
       revision: listing.bookmarks_revision,
       tree,
       folder: shown,
-      selection: selection.filter((id) => tree.nodes.has(id)),
+      selection: nextSelection,
       focus: focus !== undefined && tree.nodes.has(focus) ? focus : undefined,
       anchor: anchor !== undefined && tree.nodes.has(anchor) ? anchor : undefined,
     });
@@ -639,29 +659,37 @@ export class BookmarksStore {
   // Icons: asked for the rows on screen only, cached by id, favicon and folder icon.
 
   async requestIcons(nodes: readonly Bookmark[]): Promise<void> {
-    if (!this.client) return;
-    const wanted = nodes.filter((node) => {
+    if (!this.client || nodes.length === 0) return;
+    const currentIcons = this.snapshot.icons;
+    const wanted: Bookmark[] = [];
+    const keys: string[] = [];
+    const ids: string[] = [];
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i]!;
       const key = iconKey(node);
-      return !(key in this.snapshot.icons) && !this.asking.has(key);
-    });
+      if (Object.hasOwn(currentIcons, key) || this.asking.has(key)) continue;
+      wanted.push(node);
+      keys.push(key);
+      ids.push(node.id);
+    }
     if (wanted.length === 0) return;
-    const keys = wanted.map(iconKey);
-    for (const key of keys) this.asking.add(key);
+    for (let i = 0; i < keys.length; i += 1) this.asking.add(keys[i]!);
     try {
-      const reply = await this.client.call<IconsResult>(HostOps.icons, { ids: wanted.map((node) => node.id) });
-      const masks = new Set(reply.masks ?? []);
+      const reply = await this.client.call<IconsResult>(HostOps.icons, { ids });
+      const masks = reply.masks && reply.masks.length > 0 ? new Set(reply.masks) : undefined;
       const icons = { ...this.snapshot.icons };
       // An id without an icon is cached as null so the row keeps its placeholder and is not asked
       // again until the host says an icon landed.
-      wanted.forEach((node, index) => {
+      for (let i = 0; i < wanted.length; i += 1) {
+        const node = wanted[i]!;
         const src = reply.icons[node.id];
-        icons[keys[index] ?? ""] = src ? { src, mask: masks.has(node.id) } : null;
-      });
+        icons[keys[i]!] = src ? { src, mask: masks ? masks.has(node.id) : false } : null;
+      }
       this.set({ icons });
     } catch {
       // A missing icon keeps the placeholder; the next scroll asks again.
     } finally {
-      for (const key of keys) this.asking.delete(key);
+      for (let i = 0; i < keys.length; i += 1) this.asking.delete(keys[i]!);
     }
   }
 
@@ -784,7 +812,12 @@ export class BookmarksStore {
       }
     }
     this.snapshot = next;
-    for (const listener of this.listeners) listener();
+    let snap = this.listenerSnapshot;
+    if (snap === null) {
+      snap = Array.from(this.listeners);
+      this.listenerSnapshot = snap;
+    }
+    for (let i = 0; i < snap.length; i += 1) snap[i]!();
   }
 }
 

@@ -230,6 +230,7 @@ pub(crate) fn projection_carry(folder: &Path) -> Option<CarryFiles> {
 }
 
 /// What a projected file's bytes are named by in Bring Back's base until a pull reads them.
+#[cfg(test)]
 pub(crate) fn stand_in(size: u64, mtime_ns: i64) -> String {
     format!("{STAND_IN}s{size}-n{mtime_ns}")
 }
@@ -242,8 +243,44 @@ pub(crate) fn is_stand_in(sha256: &str) -> bool {
 }
 
 /// Whether this Mac's file `meta` is still the one the [`stand_in`] `sha256` names.
+pub(crate) fn stand_in_matches_values(sha256: &str, size: u64, mtime_ns: i64) -> bool {
+    let Some(rest) = sha256.strip_prefix(STAND_IN).and_then(|s| s.strip_prefix('s')) else {
+        return false;
+    };
+    let Some((size_s, mtime_s)) = rest.split_once("-n") else {
+        return false;
+    };
+    let mut buf = [0u8; 24];
+    fn fmt_u64(mut v: u64, dst: &mut [u8; 24]) -> &[u8] {
+        let mut pos = dst.len();
+        loop {
+            pos -= 1;
+            if let Some(slot) = dst.get_mut(pos) {
+                *slot = b'0' + (v % 10) as u8;
+            }
+            v /= 10;
+            if v == 0 {
+                break;
+            }
+        }
+        dst.get(pos..).unwrap_or_default()
+    }
+    if size_s.as_bytes() != fmt_u64(size, &mut buf) {
+        return false;
+    }
+    let mtime_bytes = if mtime_ns < 0 {
+        let Some(unsigned) = mtime_s.strip_prefix('-') else {
+            return false;
+        };
+        unsigned.as_bytes()
+    } else {
+        mtime_s.as_bytes()
+    };
+    mtime_bytes == fmt_u64(mtime_ns.unsigned_abs(), &mut buf)
+}
+
 pub(crate) fn stand_in_matches(sha256: &str, meta: &std::fs::Metadata) -> bool {
-    meta.is_file() && sha256 == stand_in(meta.len(), mtime_ns(meta))
+    meta.is_file() && stand_in_matches_values(sha256, meta.len(), mtime_ns(meta))
 }
 
 pub(crate) fn mtime_ns(meta: &std::fs::Metadata) -> i64 {

@@ -31,7 +31,10 @@ const FAILURES_TO_STOP = 30;
 type Later = (callback: () => void, ms: number) => unknown;
 
 export class FrameTally {
-  private counts = new Map<number, number>();
+  private readonly counts = new Uint32Array(BUCKETS + 1);
+  private minBucket = BUCKETS + 1;
+  private maxBucket = -1;
+  private nonEmpty = 0;
   private send: TallySend | undefined;
   private pending = false;
   private failures = 0;
@@ -53,23 +56,36 @@ export class FrameTally {
   /** One display frame `gap` ms after the one before, drawn while the chat worked. */
   note(gap: number): void {
     if (!(gap > 0) || gap >= AWAY_GAP_MS || this.failures >= FAILURES_TO_STOP) return;
-    const index = Math.min(BUCKETS, Math.floor(gap / BUCKET_MS + 1e-9));
-    this.counts.set(index, (this.counts.get(index) ?? 0) + 1);
-    this.schedule();
+    const raw = Math.floor(gap / BUCKET_MS + 1e-9);
+    const index = raw >= BUCKETS ? BUCKETS : raw;
+    const prev = this.counts[index]!;
+    this.counts[index] = prev + 1;
+    if (prev === 0) {
+      this.nonEmpty += 1;
+      if (index < this.minBucket) this.minBucket = index;
+      if (index > this.maxBucket) this.maxBucket = index;
+    }
+    if (!this.pending) this.schedule();
   }
 
   /** The buckets held now, as `[index, count]` pairs (for tests and the flush). */
   held(): [number, number][] {
-    return [...this.counts.entries()].sort((a, b) => a[0] - b[0]);
+    if (this.nonEmpty === 0) return [];
+    const out: [number, number][] = [];
+    for (let i = this.minBucket, end = this.maxBucket; i <= end; i += 1) {
+      const count = this.counts[i]!;
+      if (count > 0) out.push([i, count]);
+    }
+    return out;
   }
 
   /** Sends what is held now and empties it. */
   flush(): void {
     this.pending = false;
     const send = this.send;
-    if (!send || this.counts.size === 0) return;
+    if (!send || this.nonEmpty === 0) return;
     const gaps = this.held();
-    this.counts = new Map();
+    this.clearCounts();
     let sent: Promise<unknown>;
     try {
       sent = Promise.resolve(send({ op: "tally", bucketMs: BUCKET_MS, gaps }));
@@ -84,14 +100,22 @@ export class FrameTally {
         this.failures += 1;
         if (this.failures >= FAILURES_TO_STOP) {
           this.send = undefined;
-          this.counts = new Map();
+          this.clearCounts();
         }
       },
     );
   }
 
+  private clearCounts(): void {
+    if (this.nonEmpty === 0) return;
+    this.counts.fill(0, this.minBucket, this.maxBucket + 1);
+    this.minBucket = BUCKETS + 1;
+    this.maxBucket = -1;
+    this.nonEmpty = 0;
+  }
+
   private schedule(): void {
-    if (this.pending || !this.send || this.counts.size === 0) return;
+    if (this.pending || !this.send || this.nonEmpty === 0) return;
     this.pending = true;
     this.later(() => this.flush(), FLUSH_MS);
   }

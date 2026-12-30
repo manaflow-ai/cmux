@@ -32,6 +32,15 @@ public final class IncognitoBadgeView: NSView, TitlebarPressDeciding {
         let scale: CGFloat
     }
 
+    struct LayoutKey: Equatable {
+        let boundsSize: NSSize
+        let compact: Bool
+        let iconSide: CGFloat
+        let cornerRadius: CGFloat
+    }
+
+    private static let clearColor = NSColor.clear.cgColor
+
     /// The chip: glyph and word, laid out by the stack (its fitting size is the badge's).
     private let chip: NSStackView
     private let chipIcon = NSImageView()
@@ -43,6 +52,8 @@ public final class IncognitoBadgeView: NSView, TitlebarPressDeciding {
     private var cachedCompactIcon: (side: CGFloat, image: NSImage)?
     private var appliedColorKey: AppliedColorKey?
     private var appliedCompactBackground: Bool?
+    private(set) var cachedChipFittingWidth: CGFloat?
+    private(set) var cachedLayoutKey: LayoutKey?
     var resolveCompactIcon: @MainActor (CGFloat) -> NSImage = { NSImage.icon(.browserIncognito, size: $0) }
     var onApplyColors: (@MainActor () -> Void)?
 
@@ -66,8 +77,15 @@ public final class IncognitoBadgeView: NSView, TitlebarPressDeciding {
         return text.minX - iconFrame.maxX
     }
 
+    private var resolvedFittingWidth: CGFloat {
+        if let cached = cachedChipFittingWidth { return cached }
+        let width = fittingSize.width
+        if width > 0 { cachedChipFittingWidth = width }
+        return width
+    }
+
     /// Whether it draws as the row's icon: narrower than the chip.
-    public var isCompact: Bool { bounds.width + 0.5 < fittingSize.width }
+    public var isCompact: Bool { bounds.width + 0.5 < resolvedFittingWidth }
 
     /// - Parameters:
     ///   - title: The chip's word ("Incognito").
@@ -126,25 +144,28 @@ public final class IncognitoBadgeView: NSView, TitlebarPressDeciding {
     override public func layout() {
         super.layout()
         let compact = isCompact
+        let side = Metrics.smallIconSize
+        let radius = compact ? 0 : Metrics.chipCornerRadius(height: bounds.height)
+        let key = LayoutKey(boundsSize: bounds.size, compact: compact, iconSide: side, cornerRadius: radius)
+        if cachedLayoutKey == key, appliedCompactBackground == compact { return }
+        cachedLayoutKey = key
         // Alpha, not isHidden (as the word's alpha before): the chip keeps its layout and fitting size, so it
         // returns with the room exactly as it was laid out.
         let nextAlpha: CGFloat = compact ? 0 : 1
         if chip.alphaValue != nextAlpha { chip.alphaValue = nextAlpha }
         if compactIcon.isHidden != !compact { compactIcon.isHidden = !compact }
         if compact {
-            let side = Metrics.smallIconSize
             let icon = resolvedCompactIcon(side: side)
             if compactIcon.image !== icon { compactIcon.image = icon }
             let iconFrame = NSRect(x: ((bounds.width - side) / 2).rounded(), y: ((bounds.height - side) / 2).rounded(),
                                    width: side, height: side)
             if compactIcon.frame != iconFrame { compactIcon.frame = iconFrame }
         }
-        let radius = compact ? 0 : Metrics.chipCornerRadius(height: bounds.height)
         if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
         // Only the fill follows the state here; the colors resolve at init and on an appearance change, as the
         // chip's always did (a layout-time resolve gave the word a different ink).
         if appliedCompactBackground != compact {
-            layer?.backgroundColor = compact ? NSColor.clear.cgColor : chipFill
+            layer?.backgroundColor = compact ? Self.clearColor : chipFill
             appliedCompactBackground = compact
         }
     }
@@ -165,6 +186,12 @@ public final class IncognitoBadgeView: NSView, TitlebarPressDeciding {
         applyColors()
     }
 
+    override public func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        cachedChipFittingWidth = nil
+        cachedLayoutKey = nil
+    }
+
     /// Theme tokens only: secondary ink; the chip on the hover gray, the icon on nothing.
     public func applyColors() {
         let compact = isCompact
@@ -181,7 +208,7 @@ public final class IncognitoBadgeView: NSView, TitlebarPressDeciding {
             }
             if let key, appliedColorKey == key {
                 if appliedCompactBackground != compact {
-                    layer?.backgroundColor = compact ? NSColor.clear.cgColor : chipFill
+                    layer?.backgroundColor = compact ? Self.clearColor : chipFill
                     appliedCompactBackground = compact
                 }
                 return
@@ -190,7 +217,7 @@ public final class IncognitoBadgeView: NSView, TitlebarPressDeciding {
             compactIcon.contentTintColor = ink
             label.textColor = ink
             chipFill = fill.cgColor
-            layer?.backgroundColor = compact ? NSColor.clear.cgColor : chipFill
+            layer?.backgroundColor = compact ? Self.clearColor : chipFill
             appliedColorKey = key
             appliedCompactBackground = compact
             onApplyColors?()

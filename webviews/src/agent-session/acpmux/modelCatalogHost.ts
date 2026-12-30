@@ -5,6 +5,7 @@ import { NativeError } from "./nativeError";
 import type { AcpmuxSnapshot } from "./model";
 import { lazyChunk } from "../../lazyChunk";
 import { weakJsonKey } from "../../ui/runtimeCache";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import {
   EMPTY_MODEL_CATALOG,
   buildPickerCatalog,
@@ -106,12 +107,54 @@ const ACPMUX_WAIT_MS = 15_000;
 const ACPMUX_REFRESH_WAIT_MS = 45_000;
 
 function withinTime<T>(promise: Promise<T>, ms: number): Promise<T> {
+  const start = Date.now();
+  let done = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let unsubscribe = () => {};
   const late = new Promise<never>((_, reject) => {
-    // l10n-allow: a rejection the catalog loader handles, never drawn
-    timer = setTimeout(() => reject(new Error(`no model catalog from acpmux in ${ms / 1000} s`)), ms);
+    const finish = () => {
+      if (done) return;
+      done = true;
+      timer = undefined;
+      unsubscribe();
+      // l10n-allow: a rejection the catalog loader handles, never drawn
+      reject(new Error(`no model catalog from acpmux in ${ms / 1000} s`));
+    };
+    const arm = (now = Date.now(), initial = false) => {
+      if (done || timer !== undefined || isPageHidden()) return;
+      const remaining = Math.max(0, ms - Math.max(0, now - start));
+      if (remaining === 0 && !initial) {
+        finish();
+        return;
+      }
+      // timeout: bound model catalog fetch wait while visible (hibernates while hidden).
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (!done && !isPageHidden()) finish();
+      }, remaining);
+    };
+    arm(start, true);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (hidden) {
+          if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+          return;
+        }
+        arm();
+      });
+    }
   });
-  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+  return Promise.race([promise, late]).finally(() => {
+    done = true;
+    unsubscribe();
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  });
 }
 
 /** Asks the host for its catalog; one request at a time. `refresh` makes the host fetch first. A

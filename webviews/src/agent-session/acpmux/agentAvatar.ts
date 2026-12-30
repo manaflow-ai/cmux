@@ -23,6 +23,7 @@ const inFlight = new Map<string, number>();
 const changes = new Map<string, number>();
 let changeSeq = 0;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 /// How many cards draw each session now: a change re-asks for a drawn session even after a failed read.
 const drawn = new Map<string, number>();
 
@@ -55,13 +56,17 @@ function rememberAvatar(sessionId: string, value: string | null): void {
 
 /// Tells every card and chip that an answer changed.
 function notify(): void {
-  for (const listener of listeners) listener();
+  if (listeners.size === 0) return;
+  listenersSnapshot ??= Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 }
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
+  listenersSnapshot = null;
   return () => {
-    listeners.delete(listener);
+    if (listeners.delete(listener)) listenersSnapshot = null;
   };
 }
 
@@ -95,8 +100,10 @@ export function loadAgentAvatar(sessionId: string): Promise<string | null> {
       (reply) => {
         if ((changes.get(sessionId) ?? 0) !== asked) return avatars.get(sessionId) ?? null;
         const value = src(reply);
+        const had = avatars.has(sessionId);
+        const prev = avatars.get(sessionId);
         rememberAvatar(sessionId, value);
-        notify();
+        if (!had || prev !== value) notify();
         return value;
       },
       () => {

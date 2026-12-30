@@ -1,3 +1,4 @@
+import CmuxNextHostedChief
 import CmuxNextDaemon
 import Foundation
 import SQLite3

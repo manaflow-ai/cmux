@@ -14,7 +14,6 @@ cmux-tui/crates/cmux-cloud-environment/src/lib.rs	1	keep	resolver: classic_bundl
 cmux-tui/crates/cmux-daemon-launch-core/src/ensure.rs	1	keep	resolver: tag daemon state (kept names, S3), the rule of DaemonLauncher.tagStateDirectory
 cmux-tui/crates/acpmux/src/chats/sources.rs	3	move	unreviewed at S7 (cx-is1kf.8)
 cmux-tui/crates/acpmux/src/cli/hosts.rs	3	keep	~/.acpmux on a remote SSH host
-cmux-tui/crates/acpmux/src/config.rs	1	keep	resolver: acpmux default home
 cmux-tui/crates/acpmux/src/config/folder_profiles.rs	1	move	unreviewed at S7 (cx-is1kf.8)
 cmux-tui/crates/acpmux/src/config/profiles.rs	1	move	unreviewed at S7 (cx-is1kf.8)
 cmux-tui/crates/acpmux/src/hub/turns/prompt_blocks.rs	1	move	unreviewed at S7 (cx-is1kf.8)

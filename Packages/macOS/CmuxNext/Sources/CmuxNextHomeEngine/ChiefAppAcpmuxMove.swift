@@ -1,3 +1,4 @@
+import CmuxNextHostedChief
 import CmuxNextAgentPane
 import Darwin
 import Foundation

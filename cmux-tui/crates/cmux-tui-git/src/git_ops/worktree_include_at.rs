@@ -111,8 +111,10 @@ mod imp {
                     // worktree already has only loses what the repository denies others.
                     let mode =
                         if made { there | 0o700 } else { mode_of(&folder)? & (there | 0o7700) };
+                    #[allow(clippy::useless_conversion)]
+                    let raw_mode = libc::mode_t::try_from(mode & 0o7777).unwrap_or(0);
                     // SAFETY: a live descriptor.
-                    checked(unsafe { libc::fchmod(folder.as_raw_fd(), mode as libc::mode_t) })?;
+                    checked(unsafe { libc::fchmod(folder.as_raw_fd(), raw_mode) })?;
                 }
             }
             Ok(Folder(folder))

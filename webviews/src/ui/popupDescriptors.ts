@@ -6,12 +6,15 @@ export type PopupRowKind = NativePopupRowKind;
 export type PopupRow = NativePopupRow;
 export type PopupDescription = NativePopupDescription;
 type ResolvedAction = NativePopupAction & { value?: string };
+const EMPTY_RESERVED: readonly string[] = [];
+const QUERY_KEYS = ["query"] as const;
+const EMPTY_CONTEXT_OPTIONS: { width?: number; title?: string } = {};
 
 /** Domain values are unbounded; native row identities are short, nonempty protocol keys. */
 function optionIds(
   values: readonly string[],
   namespace: string,
-  reserved: readonly string[] = [],
+  reserved: readonly string[] = EMPTY_RESERVED,
 ): Map<string, string> {
   const result = new Map<string, string>();
   if (values.length === 0) return result;
@@ -67,7 +70,7 @@ export function popupSearchId(model: PopupDescription): string {
   if (model.rail) visit(model.rail);
   visit(model.rows);
   if (model.footer) visit(model.footer);
-  return optionIds(["query"], "search", reserved).get("query")!;
+  return optionIds(QUERY_KEYS, "search", reserved).get("query")!;
 }
 
 /** Resolve a current pick through enabled ancestors, using the native host's action rules. */
@@ -133,7 +136,9 @@ export function submenuRow(input: PopupActionInput & { children: PopupRow[] }): 
   return { kind: "submenu", ...input };
 }
 export function textRow(id: string, label: string, description?: string): PopupRow {
-  return { id, kind: "text", label, ...(description ? { description } : {}) };
+  const row: PopupRow = { id, kind: "text", label };
+  if (description) row.description = description;
+  return row;
 }
 export function separatorId(itemId: string): string {
   return optionIds([itemId], "separator").get(itemId)!;
@@ -149,11 +154,10 @@ export function selectDescription(input: SelectDescriptorInput): PopupDescriptio
     input.options.map((option) => option.value),
     "option",
   );
-  return {
+  const desc: PopupDescription = {
     side: "bottom",
     align: "start",
     width: input.width ?? 220,
-    ...(input.label ? { title: input.label } : {}),
     highlighted: ids.get(input.value),
     rows: input.options.map((option) =>
       choiceRow({
@@ -167,6 +171,8 @@ export function selectDescription(input: SelectDescriptorInput): PopupDescriptio
       }),
     ),
   };
+  if (input.label) desc.title = input.label;
+  return desc;
 }
 export interface ComboboxDescriptorInput {
   suggestions: readonly string[];
@@ -197,14 +203,15 @@ export function comboboxDescription(input: ComboboxDescriptorInput): PopupDescri
     else unpinnedRows.push(row);
   }
   for (let i = 0; i < pinnedRows.length; i += 1) unpinnedRows.push(pinnedRows[i]!);
-  return {
+  const desc: PopupDescription = {
     side: "bottom",
     align: "start",
     width: input.width ?? 280,
-    ...(input.label ? { title: input.label } : {}),
     search: { id: "query", value: input.query ?? "", placeholder: input.placeholder ?? input.label ?? "Search" },
     rows: unpinnedRows,
   };
+  if (input.label) desc.title = input.label;
+  return desc;
 }
 export interface ContextDescriptorInput {
   id: string;
@@ -218,7 +225,7 @@ export interface ContextDescriptorInput {
 }
 export function contextDescription(
   items: readonly ContextDescriptorInput[],
-  options: { width?: number; title?: string } = {},
+  options: { width?: number; title?: string } = EMPTY_CONTEXT_OPTIONS,
 ): PopupDescription {
   const rows: PopupRow[] = [];
   const separatorIds: string[] = [];
@@ -234,13 +241,14 @@ export function contextDescription(
     const { separatorBefore: _separatorBefore, ...row } = item;
     rows.push(actionRow(row));
   }
-  return {
+  const desc: PopupDescription = {
     side: "bottom",
     align: "start",
     width: options.width ?? 220,
-    ...(options.title ? { title: options.title } : {}),
     rows,
   };
+  if (options.title) desc.title = options.title;
+  return desc;
 }
 
 export interface PopoverDescriptorInput {
@@ -253,11 +261,12 @@ export interface PopoverDescriptorInput {
 
 /** Builds a generic popover descriptor for arbitrary declarative content. */
 export function popoverDescription(input: PopoverDescriptorInput): PopupDescription {
-  return {
+  const desc: PopupDescription = {
     side: input.side ?? "bottom",
     align: input.align ?? "start",
     width: input.width ?? 320,
     rows: input.rows,
-    ...(input.title ? { title: input.title } : {}),
   };
+  if (input.title) desc.title = input.title;
+  return desc;
 }

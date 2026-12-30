@@ -67,7 +67,14 @@ public final class PlusButtonLook {
         let addGlyphExtent: CGFloat
         let space3: CGFloat
     }
+    struct PaintState: Equatable {
+        let fillColor: CGColor?
+        let strokeColor: CGColor
+        let lineWidth: CGFloat
+    }
+
     private(set) var cachedLayoutKey: LayoutKey?
+    private(set) var appliedPaintState: PaintState?
 
     /// The hover look: ``defaultHoverStyle`` unless the host's row sets its own.
     public var hoverStyle: ChromeHoverStyle = PlusButtonLook.defaultHoverStyle {
@@ -165,22 +172,36 @@ public final class PlusButtonLook {
     /// Repaints the current state in the host's theme (an appearance change, a token change).
     public func refresh(animated: Bool = false) {
         let token = animated ? ChromeHover.fade(showing: state.lit || state.down, pressed: state.down) : nil
-        // An instant change also ends a fill still easing in.
-        if (token.map(motion.duration) ?? 0) == 0 { fillLayer.removeAnimation(forKey: "backgroundColor") }
-        let paint = { [self] in
-            fillLayer.backgroundColor = Self.fill(state, hoverStyle: hoverStyle, segment: segment)?.cgColor
+        let duration = token.map(motion.duration) ?? 0
+        let resolve = { [self] () -> PaintState in
+            let fillCG = Self.fill(state, hoverStyle: hoverStyle, segment: segment)?.cgColor
             // A held + keeps its hover ink; only the fill changes (design/pressed-state.md, Lawrence 2026-11-15). An open
             // menu is an "on" state and lights the ink.
             // On a popover's glass the secondary and primary inks are fit to the glass over any page.
             let onGlass = state.menuOpen ? nil
                 : host?.glassInk(state.hovering || state.pressed ? \.textPrimary : \.textSecondary,
                                  minimum: CmuxDialogButtonLook.minimumContrast)
-            glyphLayer.strokeColor = (inkOverride ?? onGlass ?? Self.ink(state)).cgColor
-            glyphLayer.lineWidth = Metrics.addGlyphLineWidth
+            let strokeCG = (inkOverride ?? onGlass ?? Self.ink(state)).cgColor
+            return PaintState(fillColor: fillCG, strokeColor: strokeCG, lineWidth: Metrics.addGlyphLineWidth)
         }
+        let nextState = host.map { $0.performWithTheme(resolve) } ?? resolve()
+        let animRunning = fillLayer.animation(forKey: "backgroundColor") != nil
+        if !animated,
+           !animRunning,
+           appliedPaintState == nextState,
+           fillLayer.backgroundColor == nextState.fillColor,
+           glyphLayer.strokeColor == nextState.strokeColor,
+           glyphLayer.lineWidth == nextState.lineWidth {
+            return
+        }
+        // An instant change also ends a fill still easing in.
+        if duration == 0, animRunning { fillLayer.removeAnimation(forKey: "backgroundColor") }
         motion.transaction(token) {
-            if let host { host.performWithTheme(paint) } else { paint() }
+            if fillLayer.backgroundColor != nextState.fillColor { fillLayer.backgroundColor = nextState.fillColor }
+            if glyphLayer.strokeColor != nextState.strokeColor { glyphLayer.strokeColor = nextState.strokeColor }
+            if glyphLayer.lineWidth != nextState.lineWidth { glyphLayer.lineWidth = nextState.lineWidth }
         }
+        appliedPaintState = nextState
     }
 
     // MARK: The look, as values (tests and the Spaces strip read these)

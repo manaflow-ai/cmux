@@ -28,8 +28,11 @@ export async function takeCapture(
   } | null;
   if (!shot || chat() !== startedIn) return undefined;
   const source = attachmentSource(shot.source);
-  if (mode === "video" && typeof shot.path === "string" && shot.path.startsWith("/"))
-    return { kind: "recording", attachment: { ...linkAttachment(shot.path, false), ...(source ? { source } : {}) } };
+  if (mode === "video" && typeof shot.path === "string" && shot.path.startsWith("/")) {
+    const attachment = linkAttachment(shot.path, false);
+    if (source) attachment.source = source;
+    return { kind: "recording", attachment };
+  }
   if (typeof shot.data !== "string" || !shot.data) return undefined;
   const bytes = Uint8Array.from(atob(shot.data), (char) => char.charCodeAt(0));
   const name = typeof shot.name === "string" && shot.name ? shot.name : "Screenshot.png";

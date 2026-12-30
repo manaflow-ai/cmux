@@ -137,7 +137,11 @@ export function isChatSnapshot(value: unknown): value is ChatSnapshot {
 /// An element's attributes as a record.
 export function attributesOf(element: Element): SnapshotAttributes {
   const out: SnapshotAttributes = {};
-  for (const attribute of Array.from(element.attributes)) out[attribute.name] = attribute.value;
+  const attrs = element.attributes;
+  for (let i = 0; i < attrs.length; i += 1) {
+    const attribute = attrs[i]!;
+    out[attribute.name] = attribute.value;
+  }
   return out;
 }
 
@@ -206,12 +210,14 @@ export function fitsDocument(snapshot: ChatSnapshot, doc: Document): boolean {
 export function misfit(snapshot: ChatSnapshot, doc: Document): string | undefined {
   const view = doc.defaultView;
   if (!view) return "no-window";
-  const size = `${Math.round(view.innerWidth)}x${Math.round(view.innerHeight)}`;
-  const drawn = `${Math.round(snapshot.width)}x${Math.round(snapshot.height)}`;
-  const widthFits = Math.abs(Math.round(view.innerWidth) - Math.round(snapshot.width)) <= SNAPSHOT_WIDTH_SLACK;
+  const viewWidth = Math.round(view.innerWidth);
+  const snapWidth = Math.round(snapshot.width);
+  const widthFits = Math.abs(viewWidth - snapWidth) <= SNAPSHOT_WIDTH_SLACK;
   const heightFits = Math.abs(view.innerHeight - snapshot.height) <= SNAPSHOT_HEIGHT_SLACK;
   // l10n-allow: a diagnostic code for the page's debug record (layoutWatch.ts), never shown in the pane.
-  if (!widthFits || !heightFits) return `size ${size}, drawn at ${drawn}`;
+  if (!widthFits || !heightFits) {
+    return `size ${viewWidth}x${Math.round(view.innerHeight)}, drawn at ${snapWidth}x${Math.round(snapshot.height)}`;
+  }
   if (
     (view as unknown as Record<string, unknown>)[SNAPSHOT_THEME_GLOBAL] !== snapshot.theme &&
     !sameAppearance(snapshot, doc)

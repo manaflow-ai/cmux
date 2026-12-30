@@ -84,7 +84,7 @@ function nodeFor(spec: string): string {
   // l10n-allow: a shell command Install runs, never shown as text
   return [
     `node_range=$(npm view ${spec} engines.node 2>/dev/null | tail -n 1)`,
-    `node_fits() { [ -z "$node_range" ] || node -e "try { process.exit(require(process.argv[1]).satisfies(process.version, process.argv[2], { includePrerelease: true }) ? 0 : 1) } catch { process.exit(1) }\" "$(npm root -g)/npm/node_modules/semver" "$node_range"; }`,
+    `node_fits() { [ -z "$node_range" ] || node -e "try { process.exit(require(process.argv[1]).satisfies(process.version, process.argv[2], { includePrerelease: true }) ? 0 : 1) } catch { process.exit(1) }" "$(npm root -g)/npm/node_modules/semver" "$node_range"; }`,
     `if ! node_fits; then [ -n "$node_bin" ] || cmux_node; node_fits || { echo "cmux-install: Node $(node --version) does not meet $node_range, which ${spec} needs" >&2; exit 1; }; fi`,
   ].join("\n");
 }
@@ -270,15 +270,12 @@ const CHIEF_AGENT = "claude";
 function chiefRow(chief: HarnessRow, agent: HarnessRow): HarnessRow {
   const needs = { harness: agent.harness, name: agent.name };
   const { detail: _detail, login: _login, install: _install, docsUrl: _docs, ...base } = chief;
-  return {
-    ...base,
-    status: agent.status,
-    needs,
-    ...(agent.detail ? { detail: agent.detail } : {}),
-    ...(agent.login ? { login: agent.login } : {}),
-    ...(agent.install ? { install: agent.install } : {}),
-    ...(agent.docsUrl ? { docsUrl: agent.docsUrl } : {}),
-  };
+  const row: HarnessRow = { ...base, status: agent.status, needs };
+  if (agent.detail) row.detail = agent.detail;
+  if (agent.login) row.login = agent.login;
+  if (agent.install) row.install = agent.install;
+  if (agent.docsUrl) row.docsUrl = agent.docsUrl;
+  return row;
 }
 
 /// A row's state from acpmux's one verdict (harness_health/verdict.rs), as the picker and Settings read it.
@@ -338,16 +335,12 @@ export function harnessRows(
               checked.auth !== "signedIn" || entry.unavailable
               ? "unavailable"
               : "ready";
-    const row: HarnessRow = {
-      harness,
-      name: entry.name,
-      mark: entry.brand ?? harness,
-      status,
-      ...(status === "unavailable" && entry.unavailable ? { detail: entry.unavailable } : {}),
-      ...(login ? { login } : {}),
-      ...(entry.docsUrl ? { docsUrl: entry.docsUrl } : {}),
-      ...(INSTALL_COMMANDS[harness] ? { install: INSTALL_COMMANDS[harness] } : {}),
-    };
+    const row: HarnessRow = { harness, name: entry.name, mark: entry.brand ?? harness, status };
+    if (status === "unavailable" && entry.unavailable) row.detail = entry.unavailable;
+    if (login) row.login = login;
+    if (entry.docsUrl) row.docsUrl = entry.docsUrl;
+    const install = INSTALL_COMMANDS[harness];
+    if (install) row.install = install;
     if (agent === undefined && harness === CHIEF_AGENT) agent = row;
     if (installed.has(harness)) installedRows.push(row);
     else otherRows.push(row);

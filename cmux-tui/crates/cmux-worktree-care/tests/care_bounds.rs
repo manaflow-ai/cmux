@@ -1,18 +1,11 @@
 //! Focused regression and measurement harnesses for finished-worktree checks.
 
-#![cfg(unix)]
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Instant;
 
 use cmux_worktree_care::inventory::{self, FinishedMemo};
-
-// The shim and HOME are process-global. Keep the integration tests from
-// racing each other's temporary repositories when the harness runs in
-// parallel (the default for `cargo test`).
-static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 fn scratch(name: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!(
@@ -175,7 +168,7 @@ fn child_result(path: &Path) -> u128 {
 
 fn run_scan_child(mode: &str, common_dir: &Path, memo: &Path, result: &Path) {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "finished_scan_child", "--nocapture"])
+        .args(["--exact", "care_bounds::finished_scan_child", "--nocapture"])
         .env("CARE_BOUNDS_MODE", mode)
         .env("CARE_BOUNDS_COMMON", common_dir)
         .env("CARE_BOUNDS_MEMO", memo)
@@ -199,7 +192,7 @@ fn trace_count(trace: &Path, command: &str) -> usize {
 
 #[test]
 fn restart_uses_persisted_finished_answer_without_merge_tree() {
-    let _environment = ENV_LOCK.lock().unwrap();
+    let _environment = crate::ENV_LOCK.write().unwrap_or_else(|e| e.into_inner());
     let (root, main) = repository("restart");
     let worktree = root.join("wt");
     git(&main, &["worktree", "add", "-b", "feature", worktree.to_str().unwrap()]);
@@ -227,7 +220,7 @@ fn restart_uses_persisted_finished_answer_without_merge_tree() {
 
 #[test]
 fn oversized_history_skips_merge_tree_before_running_it() {
-    let _environment = ENV_LOCK.lock().unwrap();
+    let _environment = crate::ENV_LOCK.write().unwrap_or_else(|e| e.into_inner());
     let (root, main) = repository("cutoff");
     let worktree = root.join("wt");
     git(&main, &["worktree", "add", "-b", "large", worktree.to_str().unwrap()]);
@@ -316,7 +309,7 @@ fn squash_answer_with_merge_tree_mapping(name: &str, prot: &str) -> Option<Strin
 #[test]
 #[cfg(target_os = "linux")]
 fn a_git_that_reserves_unused_address_space_still_gets_an_answer() {
-    let _environment = ENV_LOCK.lock().unwrap();
+    let _environment = crate::ENV_LOCK.write().unwrap_or_else(|e| e.into_inner());
     let answer = squash_answer_with_merge_tree_mapping("reserve", "mmap.PROT_READ");
     assert!(answer.as_deref().is_some_and(|f| f.contains("origin/main")), "{answer:?}");
 }
@@ -326,7 +319,7 @@ fn a_git_that_reserves_unused_address_space_still_gets_an_answer() {
 #[test]
 #[cfg(target_os = "linux")]
 fn a_merge_tree_that_writes_past_the_memory_cap_has_no_answer() {
-    let _environment = ENV_LOCK.lock().unwrap();
+    let _environment = crate::ENV_LOCK.write().unwrap_or_else(|e| e.into_inner());
     let answer = squash_answer_with_merge_tree_mapping("write", "mmap.PROT_READ | mmap.PROT_WRITE");
     assert_eq!(answer, None);
 }
@@ -336,6 +329,7 @@ fn a_merge_tree_that_writes_past_the_memory_cap_has_no_answer() {
 /// than only after dropping and rebuilding an Arc in one process.
 #[test]
 fn finished_scan_child() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let Some(mode) = std::env::var_os("CARE_BOUNDS_MODE") else { return };
     let common_dir = PathBuf::from(std::env::var_os("CARE_BOUNDS_COMMON").unwrap());
     let memo_path = PathBuf::from(std::env::var_os("CARE_BOUNDS_MEMO").unwrap());
@@ -359,7 +353,7 @@ fn finished_scan_child() {
 #[ignore = "measurement harness; run explicitly on the hosted testbox"]
 #[cfg(target_os = "linux")]
 fn finished_scan_perf_harness() {
-    let _environment = ENV_LOCK.lock().unwrap();
+    let _environment = crate::ENV_LOCK.write().unwrap_or_else(|e| e.into_inner());
     assert!(Path::new("/usr/bin/time").is_file(), "GNU time is unavailable");
     const WORKTREES: usize = 16;
     let (root, main) = many_squashed_worktrees("perf", WORKTREES);

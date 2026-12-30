@@ -248,7 +248,7 @@ export function sessionIndex(sessions: readonly AcpmuxSessionEntry[]): SessionIn
       if (sessions[at] !== last.sessions[at]) changed.push(at);
     if (changed.length <= PATCHED) index = last.derive(sessions, changed);
   }
-  index ??= SessionIndex.build(sessions);
+  if (index === undefined) index = SessionIndex.build(sessions);
   indexes.set(sessions, index);
   if (sessions.length > PATCHED) lastIndexed = index;
   return index;

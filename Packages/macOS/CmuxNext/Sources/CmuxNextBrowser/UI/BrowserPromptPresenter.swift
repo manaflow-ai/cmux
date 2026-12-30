@@ -14,6 +14,7 @@ public final class BrowserPromptPresenter {
     private let dialogs = BrowserPromptDialogs()
     private var bar: PromptBarView?
     private var loop: ObservationLoop?
+    private(set) var layoutPassCount = 0
 
     /// Presents `tab`'s prompts over `container`, the view that holds the page (`tab.contentView`).
     public init(tab: any BrowserTab, container: NSView) {
@@ -35,7 +36,7 @@ public final class BrowserPromptPresenter {
         bar?.removeFromSuperview()
     }
 
-    private func render() {
+    func render() {
         let first = tab.pendingPrompts.first
         guard let container else { return }
         dialogs.render(first, in: container, shownBar: bar) { makeBar(in: container) }
@@ -61,8 +62,14 @@ public final class BrowserPromptPresenter {
     /// A Chromium page draws in a child window above this view: the bar's rect is cut out of it so the bar shows.
     private func syncOcclusion() {
         guard let occluded = tab as? any BrowserOcclusionHosting, let container else { return }
-        container.layoutSubtreeIfNeeded()
-        let wanted = bar.flatMap { $0.isHidden || $0.superview == nil ? nil : [container.convert($0.frame, to: tab.contentView)] } ?? []
+        let wanted: [CGRect]
+        if let bar, !bar.isHidden, bar.superview != nil {
+            container.layoutSubtreeIfNeeded()
+            layoutPassCount += 1
+            wanted = [container.convert(bar.frame, to: tab.contentView)]
+        } else {
+            wanted = []
+        }
         if occluded.occlusionRects != wanted { occluded.occlusionRects = wanted }
     }
 }

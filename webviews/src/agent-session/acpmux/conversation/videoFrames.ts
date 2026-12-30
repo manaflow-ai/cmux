@@ -84,14 +84,19 @@ function parse(tool: Tool): VideoFrames | undefined {
     const atMs = facts.times[index];
     return atMs === undefined ? { src } : { src, atMs };
   });
-  return {
-    ...(path ? { path, name: baseName(path) } : facts.name ? { name: facts.name } : {}),
-    ...(facts.durationMs !== undefined ? { durationMs: facts.durationMs } : {}),
-    ...(facts.width && facts.height ? { width: facts.width, height: facts.height } : {}),
-    frames,
-    count: all.length,
-    text,
-  };
+  const out: VideoFrames = { frames, count: all.length, text };
+  if (path) {
+    out.path = path;
+    out.name = baseName(path);
+  } else if (facts.name) {
+    out.name = facts.name;
+  }
+  if (facts.durationMs !== undefined) out.durationMs = facts.durationMs;
+  if (facts.width && facts.height) {
+    out.width = facts.width;
+    out.height = facts.height;
+  }
+  return out;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

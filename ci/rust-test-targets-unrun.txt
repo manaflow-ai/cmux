@@ -149,7 +149,6 @@ cmux-hop-relay:it
 cmux-live-sync:it
 cmux-mobile-core:read_first_r1  # a bench, #[ignore]d
 cmux-mobile-workspaces-list:it
-cmux-mock-codex:it_bridge
 cmux-panic-log:named_frames
 cmux-pool-pod:live_host
 cmux-process:windows_tree
@@ -164,16 +163,12 @@ cmux-sdk:local_socket_windows  # Windows only; its automatic step runs on Linux
 cmux-server:it
 cmux-server:pause_gate
 cmux-session-cloud:it
-cmux-session-pack:grow_duress
 cmux-supervise-core:supervisor_faults
-cmux-sync:converge
 cmux-terminal-projection:feed_throughput  # a bench, #[ignore]d
 cmux-tui-cdp:chrome_smoke
-cmux-tui-core:attach_mode_bench
 cmux-tui-core:browser_event_lanes
 cmux-tui-core:browser_runtime
 cmux-tui-core:chief_tools_socket_env
-cmux-tui-core:daemon_socket_rtt
 cmux-tui-core:flow_trace_bind
 cmux-tui-core:git_fingerprint
 cmux-tui-core:git_lane
@@ -183,7 +178,6 @@ cmux-tui-core:git_status
 cmux-tui-core:it
 cmux-tui-core:kitty_file_media
 cmux-tui-core:launch_credential
-cmux-tui-core:pty
 cmux-tui:acp_subsession_mcp
 cmux-tui:acpmux_bin_cmux_layout
 cmux-tui:agent_message_launch_credential
@@ -191,11 +185,6 @@ cmux-tui:chief_work_daemons
 cmux-tui:native_workflow
 cmux-tui:spill_first_path
 cmux-tui:spill_to_cloud
-cmux-tui:windows_daemon_start
 cmux-tui:windows_terminal_hosts
 cmux-weft:it
 cmux-wg:it
-cmux-worktree-care:care_lifecycle
-cmux-worktree-care:care_rescan
-ghostty-vt:frame_build_bench  # a bench, #[ignore]d
-ghostty-vt:resize_reflow_bench  # a bench, #[ignore]d

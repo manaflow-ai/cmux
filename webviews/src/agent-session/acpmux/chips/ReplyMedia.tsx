@@ -528,26 +528,29 @@ export function VideoThumbnail({
   useEffect(() => {
     if (started || !hovered || !previewAllowed) return;
     const element = video.current;
+    const doc = element?.ownerDocument ?? document;
     const cancel = () => {
       if (startedRef.current) return;
       dismiss();
       if (element?.muted) element.pause();
     };
-    document.addEventListener("scroll", cancel, { capture: true, passive: true });
-    const stopVisibility = subscribePageVisibilityWake(cancel);
-    window.addEventListener("pagehide", cancel);
+    if (isPageHidden(doc)) cancel();
+    const view = doc.defaultView;
+    doc.addEventListener("scroll", cancel, { capture: true, passive: true });
+    const stopVisibility = subscribePageVisibilityWake(cancel, doc);
+    view?.addEventListener("pagehide", cancel);
     return () => {
       if (!startedRef.current) cancel();
-      document.removeEventListener("scroll", cancel, true);
+      doc.removeEventListener("scroll", cancel, true);
       stopVisibility();
-      window.removeEventListener("pagehide", cancel);
+      view?.removeEventListener("pagehide", cancel);
     };
   }, [dismiss, hovered, previewAllowed, started]);
 
   useEffect(() => {
     const element = video.current;
     if (!element || started) return;
-    if (previewing) void element.play()?.catch(() => {});
+    if (previewing && !isPageHidden(element.ownerDocument)) void element.play()?.catch(() => {});
     else if (element.muted) element.pause();
   }, [previewing, started]);
 
@@ -646,13 +649,13 @@ export function VideoThumbnail({
               return;
             }
             parked.current = null;
-            if (previewAllowed) setHover(true, MEDIA_PREVIEW_DWELL);
+            if (previewAllowed && !isPageHidden(event.currentTarget.ownerDocument)) setHover(true, MEDIA_PREVIEW_DWELL);
           }}
           onMouseMove={(event) => {
             const still = parked.current;
             if (!still || !movedFrom(still, event)) return;
             parked.current = null;
-            if (previewAllowed) setHover(true, MEDIA_PREVIEW_DWELL);
+            if (previewAllowed && !isPageHidden(event.currentTarget.ownerDocument)) setHover(true, MEDIA_PREVIEW_DWELL);
           }}
           onMouseLeave={() => {
             parked.current = null;

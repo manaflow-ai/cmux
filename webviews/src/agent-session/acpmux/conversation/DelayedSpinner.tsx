@@ -21,5 +21,5 @@ export function DelayedSpinner({ size = 16, look, delayMs = SPINNER_DELAY_MS }: 
         aria-hidden
       />
     );
-  return <Spinner size={size} loading {...(look ? { look } : {})} />;
+  return <Spinner size={size} loading look={look} />;
 }

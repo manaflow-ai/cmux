@@ -172,7 +172,7 @@ mod imp {
 
     /// When a read of `stream` with its read timeout must give up.
     fn read_deadline(stream: &UnixStream) -> io::Result<Option<Instant>> {
-        Ok(stream.read_timeout()?.map(|timeout| Instant::now() + timeout))
+        Ok(stream.read_timeout()?.and_then(|timeout| Instant::now().checked_add(timeout)))
     }
 
     /// Waits until a read of `stream` will not block, for at most its read
@@ -353,7 +353,7 @@ mod imp {
                 libc::SOL_SOCKET,
                 libc::SO_SNDBUF,
                 (&raw const bytes).cast(),
-                size_of::<libc::c_int>() as libc::socklen_t,
+                libc::socklen_t::try_from(size_of::<libc::c_int>()).unwrap_or(0),
             );
         }
     }

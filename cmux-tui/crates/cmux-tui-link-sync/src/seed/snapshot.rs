@@ -92,10 +92,9 @@ pub struct Nested {
 /// The store of `folder`'s snapshots: `<state>/link-snapshot/<sha256 of folder>/store.git`.
 pub fn store_for(folder: &Path) -> Option<PathBuf> {
     let state = cmux_tui_platform::platform::workspace_state_dir()?;
-    let key: String = Sha256::digest(folder.as_os_str().as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let digest: [u8; 32] = Sha256::digest(folder.as_os_str().as_bytes()).into();
+    let hex = super::hex_lower_32(&digest);
+    let key = std::str::from_utf8(&hex).ok()?;
     Some(state.join("link-snapshot").join(key).join("store.git"))
 }
 
@@ -298,31 +297,41 @@ impl Made {
         let mut skipped = Vec::new();
         let mut nested_paths = Vec::new();
         let mut heavy = std::collections::BTreeSet::new();
-        for raw in listed.split(|byte| *byte == 0).filter(|path| !path.is_empty()) {
-            let path = String::from_utf8_lossy(raw).into_owned();
-            if let Some(folder) = path.strip_suffix('/') {
+        for raw in listed.split(|&byte| byte == 0).filter(|path| !path.is_empty()) {
+            if let Some(trimmed) = raw.strip_suffix(b"/") {
                 nested_paths
-                    .push((folder.to_string(), raw.strip_suffix(b"/").unwrap_or(raw).to_vec()));
+                    .push((String::from_utf8_lossy(trimmed).into_owned(), trimmed.to_vec()));
                 continue;
             }
-            if let Some((folder, why)) =
-                std::str::from_utf8(raw).ok().and_then(|name| sync_cli::heavy_folder(work, name))
-            {
+            let utf8 = std::str::from_utf8(raw).ok();
+            if let Some((folder, why)) = utf8.and_then(|name| sync_cli::heavy_folder(work, name)) {
                 if heavy.insert(folder.clone()) {
-                    skipped.push(Skipped {
-                        raw: folder.clone().into_bytes(),
-                        path: format!("{prefix}{folder}"),
-                        why: why.to_string(),
-                    });
+                    let path = if prefix.is_empty() {
+                        folder.clone()
+                    } else {
+                        let mut full = String::with_capacity(prefix.len() + folder.len());
+                        full.push_str(prefix);
+                        full.push_str(&folder);
+                        full
+                    };
+                    skipped.push(Skipped { raw: folder.into_bytes(), path, why: why.to_string() });
                 }
                 continue;
             }
-            if let Some(why) = skips::secret_text(work, &path) {
-                skipped.push(Skipped {
-                    path: format!("{prefix}{path}"),
-                    why: why.to_string(),
-                    raw: raw.to_vec(),
-                });
+            let path_cow = match utf8 {
+                Some(name) => std::borrow::Cow::Borrowed(name),
+                None => String::from_utf8_lossy(raw),
+            };
+            if let Some(why) = skips::secret_text(work, &path_cow) {
+                let path = if prefix.is_empty() {
+                    path_cow.into_owned()
+                } else {
+                    let mut full = String::with_capacity(prefix.len() + path_cow.len());
+                    full.push_str(prefix);
+                    full.push_str(&path_cow);
+                    full
+                };
+                skipped.push(Skipped { path, why: why.to_string(), raw: raw.to_vec() });
             }
         }
         let own = skipped.clone();
@@ -351,11 +360,11 @@ impl Made {
         let mut paths = b".\0".to_vec();
         for raw in own
             .iter()
-            .map(|item| item.raw.clone())
-            .chain(nested_paths.iter().map(|(_, raw)| raw.clone()))
+            .map(|item| item.raw.as_slice())
+            .chain(nested_paths.iter().map(|(_, raw)| raw.as_slice()))
         {
             paths.extend_from_slice(b":(exclude,literal)");
-            paths.extend_from_slice(raw.strip_suffix(b"/").unwrap_or(&raw));
+            paths.extend_from_slice(raw.strip_suffix(b"/").unwrap_or(raw));
             paths.push(0);
         }
         write(&list, paths)?;
@@ -387,7 +396,9 @@ impl Made {
         if !empty_folders.is_empty() {
             message.push('\n');
             for folder in &empty_folders {
-                message.push_str(&format!("empty: {folder}\n"));
+                message.push_str("empty: ");
+                message.push_str(folder);
+                message.push('\n');
             }
         }
         let mut commit = git::bare(&self.store);
@@ -444,16 +455,19 @@ impl Made {
         ]))
         .map_err(|error| format!("listing folders: {error}"))?;
         let mut found = Vec::new();
-        for raw in listed.split(|byte| *byte == 0).filter(|path| path.ends_with(b"/")) {
+        let mut shown = String::new();
+        for raw in listed.split(|&byte| byte == 0).filter(|path| path.ends_with(b"/")) {
             let trimmed = raw.strip_suffix(b"/").unwrap_or(raw);
-            let relative = String::from_utf8_lossy(raw).trim_end_matches('/').to_string();
-            let path = work.join(std::ffi::OsStr::from_bytes(trimmed));
+            let mut path = work.join(std::ffi::OsStr::from_bytes(trimmed));
             if path.join(".git").exists()
                 || skipped.iter().any(|item| item.raw.strip_suffix(b"/") == Some(trimmed))
             {
                 continue;
             }
-            empty_under(&path, &format!("{prefix}{relative}"), &mut found);
+            shown.clear();
+            shown.push_str(prefix);
+            shown.push_str(String::from_utf8_lossy(trimmed).trim_end_matches('/'));
+            empty_under(&mut path, &mut shown, &mut found);
         }
         Ok(found)
     }
@@ -461,18 +475,26 @@ impl Made {
 
 /// Every folder at or under `path` that holds nothing at all, by `shown` name; no symlink is
 /// followed.
-fn empty_under(path: &Path, shown: &str, found: &mut Vec<String>) {
-    let Ok(entries) = std::fs::read_dir(path) else { return };
+fn empty_under(path: &mut PathBuf, shown: &mut String, found: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(&*path) else { return };
     let mut any = false;
     for entry in entries.flatten() {
         any = true;
-        if entry.file_type().is_ok_and(|kind| kind.is_dir()) && entry.file_name() != ".git" {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             let name = entry.file_name();
-            empty_under(&entry.path(), &format!("{shown}/{}", name.to_string_lossy()), found);
+            if name != ".git" {
+                let prev = shown.len();
+                shown.push('/');
+                shown.push_str(&name.to_string_lossy());
+                path.push(&name);
+                empty_under(path, shown, found);
+                path.pop();
+                shown.truncate(prev);
+            }
         }
     }
     if !any {
-        found.push(shown.to_string());
+        found.push(shown.clone());
     }
 }
 
@@ -487,19 +509,33 @@ struct Repository {
 /// The git working copy whose top folder is `work`; None for a folder that is not one (a
 /// folder inside a working copy is not its top, so it is snapshotted as a plain folder).
 fn repository(work: &Path) -> Option<Repository> {
-    let top = git::text(git::at(work).args(["rev-parse", "--show-toplevel"])).ok()?;
-    if std::fs::canonicalize(&top).ok()? != std::fs::canonicalize(work).ok()? {
+    let answer = git::text(git::at(work).args([
+        "rev-parse",
+        "--show-toplevel",
+        "--path-format=absolute",
+        "--git-path",
+        "objects",
+        "--git-path",
+        "index",
+        "--git-path",
+        "info/exclude",
+    ]))
+    .ok()?;
+    let mut lines = answer.lines();
+    let top = lines.next().filter(|line| !line.is_empty())?;
+    let objects = lines.next().filter(|line| !line.is_empty()).map(PathBuf::from)?;
+    let index = lines.next().filter(|line| !line.is_empty()).map(PathBuf::from)?;
+    let exclude = lines.next().filter(|line| !line.is_empty()).map(PathBuf::from)?;
+    if lines.next().is_some() {
         return None;
     }
-    let path = |name: &str| {
-        git::text(git::at(work).args(["rev-parse", "--path-format=absolute", "--git-path", name]))
-            .ok()
-            .map(PathBuf::from)
-    };
+    if std::fs::canonicalize(top).ok()? != std::fs::canonicalize(work).ok()? {
+        return None;
+    }
     Some(Repository {
-        objects: path("objects")?,
-        index: path("index")?,
-        exclude: path("info/exclude")?,
+        objects,
+        index,
+        exclude,
         head: git::optional(git::at(work).args(["rev-parse", "--verify", "-q", "HEAD^{commit}"])),
     })
 }

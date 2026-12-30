@@ -17,9 +17,9 @@ use std::sync::{Mutex, PoisonError, mpsc};
 
 use crate::terminal_host_sys::unix::lease as sys;
 use anyhow::Context;
+use cmux_file_lock::{FileLock, Kind, LockError};
 use std::fs::{self, File, OpenOptions};
 use std::io as std_io;
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -95,7 +95,6 @@ impl PtyFenceWait {
         terminal_id: &str,
         incarnation: &str,
     ) -> anyhow::Result<bool> {
-        use cmux_file_lock::{FileLock, Kind};
         let path = lock_path(record_path, terminal_id, incarnation);
         let file = match open_lock_file(&path, false) {
             Ok(file) => file,
@@ -154,7 +153,9 @@ pub fn lock_path(record_path: &Path, terminal_id: &str, incarnation: &str) -> Pa
 /// the lock; the file stays until the exit is acknowledged.
 #[derive(Debug)]
 pub struct PtyOwnershipLock {
-    _file: File,
+    // Unlocks before closing on drop so a concurrently forked child that
+    // inherited the open file description cannot keep the fence held.
+    _lock: FileLock,
 }
 
 fn open_lock_file(path: &Path, create: bool) -> std_io::Result<File> {
@@ -165,23 +166,6 @@ fn open_lock_file(path: &Path, create: bool) -> std_io::Result<File> {
         .mode(0o600)
         .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
         .open(path)
-}
-
-/// Take the lock without blocking. Ok(false) when another holder has it.
-fn try_lock(file: &File) -> std_io::Result<bool> {
-    loop {
-        // SAFETY: flock only changes the advisory lock of this valid,
-        // owned descriptor.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-            return Ok(true);
-        }
-        let error = std_io::Error::last_os_error();
-        match error.raw_os_error() {
-            Some(libc::EINTR) => continue,
-            Some(code) if code == libc::EWOULDBLOCK || code == libc::EAGAIN => return Ok(false),
-            _ => return Err(error),
-        }
-    }
 }
 
 /// Whether `file` is still the inode named by `path`.
@@ -213,14 +197,18 @@ impl PtyOwnershipLock {
             {
                 anyhow::bail!("PTY ownership lock {} is unsafe", path.display());
             }
-            if !try_lock(&file)? {
-                anyhow::bail!(
-                    "another terminal host still owns the PTY of terminal {terminal_id} \
-                     incarnation {incarnation}"
-                );
-            }
-            if still_named(&file, &path) {
-                return Ok(Self { _file: file });
+            let lock = match FileLock::try_take(file, Kind::Exclusive) {
+                Ok(lock) => lock,
+                Err(LockError::Busy(_)) => {
+                    anyhow::bail!(
+                        "another terminal host still owns the PTY of terminal {terminal_id} \
+                         incarnation {incarnation}"
+                    );
+                }
+                Err(LockError::Io(error)) => return Err(error.into()),
+            };
+            if still_named(lock.file(), &path) {
+                return Ok(Self { _lock: lock });
             }
         }
         anyhow::bail!("PTY ownership lock {} kept changing", path.display())
@@ -241,7 +229,6 @@ fn remove_released_path(path: &Path) {
 
 /// [`remove_released_path`] on the fence file opened as `file`.
 fn remove_released_file(file: File, path: &Path) {
-    use cmux_file_lock::{FileLock, Kind};
     // Held only to remove the file; the drop unlocks before it closes, so a
     // replacement host that opened this inode first takes it and retries on
     // a new file, also while a child the server forked meanwhile has this

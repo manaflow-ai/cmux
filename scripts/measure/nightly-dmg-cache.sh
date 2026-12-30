@@ -1,19 +1,28 @@
 #!/usr/bin/env bash
-# Shared immutable Nightly DMG cache helper for macOS measure scripts.
+# Shared immutable Nightly DMG cache and resilient detach helper for macOS measure scripts.
 #
 # Caches versioned *-macos-arm64-<digits>.dmg downloads under
-# $CI_SHARED_CACHE_DIR/nightly-dmg-cache (bounded to the 2 newest DMGs, written atomically)
+# $CI_SHARED_CACHE_DIR/nightly-dmg-cache (or /Users/Shared/cmux-build-fleet/cache/nightly-dmg-cache
+# when CI_SHARED_CACHE_DIR is unset on a fleet Mac; bounded to the 2 newest DMGs, written atomically)
 # and materializes DEST via hard-link / APFS clone / copy so each caller can freely remove
 # DEST without disturbing the shared cache.
 #
 # Usage:
 #   source scripts/measure/nightly-dmg-cache.sh
 #   measure_download_nightly_dmg URL DEST USER_AGENT [LOG_PREFIX]
+#   measure_detach_dmg MOUNTPOINT
 
 measure_download_nightly_dmg() {
   local url="$1" dest="$2" user_agent="${3:-cmux-measure/1}" log_prefix="${4:-}"
-  if [[ -n "${CI_SHARED_CACHE_DIR:-}" && "$url" =~ ^https://.*/([A-Za-z0-9._-]+-macos-arm64-[0-9]+\.dmg)$ ]]; then
-    local dmg_cache="$CI_SHARED_CACHE_DIR/nightly-dmg-cache" dmg_name="${BASH_REMATCH[1]}"
+  local cache_root="${CI_SHARED_CACHE_DIR:-}"
+  if [[ -z "$cache_root" ]]; then
+    local fleet_cache="${CMUX_MEASURE_FLEET_CACHE_DIR:-/Users/Shared/cmux-build-fleet/cache}"
+    if [[ -d "$fleet_cache" && -w "$fleet_cache" ]]; then
+      cache_root="$fleet_cache"
+    fi
+  fi
+  if [[ -n "$cache_root" && "$url" =~ ^https://.*/([A-Za-z0-9._-]+-macos-arm64-[0-9]+\.dmg)$ ]]; then
+    local dmg_cache="$cache_root/nightly-dmg-cache" dmg_name="${BASH_REMATCH[1]}"
     if mkdir -p "$dmg_cache" 2>/dev/null && [[ -w "$dmg_cache" ]]; then
       local cached_dmg="$dmg_cache/$dmg_name"
       if [[ -s "$cached_dmg" ]]; then
@@ -38,4 +47,20 @@ measure_download_nightly_dmg() {
     fi
   fi
   curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A "$user_agent" -o "$dest" "$url"
+}
+
+# Detach a mounted DMG with bounded backoff and a final -force fallback so transient
+# macOS Spotlight/MDS or fseventsd Resource busy (exit 16) errors right after ditto do not fail the step.
+measure_detach_dmg() {
+  local target="${1:-}"
+  [[ -n "$target" ]] || return 0
+  local delays="${CMUX_MEASURE_DETACH_DELAYS:-0.5 1 2 4}"
+  local delay
+  for delay in $delays; do
+    if hdiutil detach "$target" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep "$delay"
+  done
+  hdiutil detach -force "$target" >/dev/null 2>&1
 }

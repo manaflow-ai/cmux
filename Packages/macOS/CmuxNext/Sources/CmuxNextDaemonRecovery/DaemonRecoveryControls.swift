@@ -77,13 +77,44 @@ enum DaemonRestart {
 /// 2026-11-22: "i dont know what kind of decision a "try again" would be other than "ok i guess
 /// ill click this."" The window becoming key (the person came to look) tries at once instead.
 final class DaemonRecoveryControls: NSStackView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedRefreshKey: Equatable {
+        let isHidden: Bool
+        let restartHidden: Bool
+        let restartEnabled: Bool
+        let statusText: String
+    }
+
     private let recovery: any DaemonRecoveryControlling
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private let restartButton = ThemedBezelButton(title: "", target: nil, action: nil)
     private var observation: Task<Void, Never>?
     private weak var followedWindow: NSWindow?
+    private var appliedColorKey: ColorKey?
+    private var appliedRefreshKey: AppliedRefreshKey?
+    var onApplyColors: (@MainActor () -> Void)?
+    var onRefreshControls: (@MainActor () -> Void)?
     /// The window shows a failure: the controls show only then.
-    var isOffered = false { didSet { refresh() } }
+    var isOffered = false {
+        didSet {
+            guard isOffered != oldValue else { return }
+            refresh()
+        }
+    }
 
     init(recovery: any DaemonRecoveryControlling) {
         self.recovery = recovery
@@ -103,6 +134,7 @@ final class DaemonRecoveryControls: NSStackView {
         row.spacing = Metrics.space2
         addArrangedSubview(statusLabel)
         addArrangedSubview(row)
+        applyColors()
         refresh()
         // task-owner: ends after this view is gone (weak self), at the recovery's next change
         observation = Task { [weak self, recovery] in
@@ -129,6 +161,7 @@ final class DaemonRecoveryControls: NSStackView {
     /// app's one occlusion observer.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        applyColors()
         if let followedWindow { FrameScheduler.unfollowSight(of: followedWindow, owner: self) }
         followedWindow = window
         guard let window else { return }
@@ -141,19 +174,43 @@ final class DaemonRecoveryControls: NSStackView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        performWithTheme { statusLabel.textColor = Palette.textSecondary }
+        applyColors()
+    }
+
+    private func applyColors() {
+        performWithTheme {
+            let secondary = Palette.textSecondary
+            let key = ColorKey(secondary)
+            guard appliedColorKey != key else { return }
+            appliedColorKey = key
+            statusLabel.textColor = secondary
+            onApplyColors?()
+        }
     }
 
     /// The restart's failure, for Copy Details.
     var restartFailure: String? { recovery.restartFailure }
 
-    private func refresh() {
+    func refresh() {
         let restarting = recovery.isRestarting
-        isHidden = !isOffered || !recovery.canRetry
-        restartButton.isHidden = !(recovery.offersRestart || restarting)
-        restartButton.isEnabled = !restarting
-        statusLabel.stringValue = DaemonRestart.status(recovery) ?? ""
-        statusLabel.isHidden = statusLabel.stringValue.isEmpty
+        let nextHidden = !isOffered || !recovery.canRetry
+        let nextRestartHidden = !(recovery.offersRestart || restarting)
+        let nextRestartEnabled = !restarting
+        let nextStatus = DaemonRestart.status(recovery) ?? ""
+        let key = AppliedRefreshKey(
+            isHidden: nextHidden,
+            restartHidden: nextRestartHidden,
+            restartEnabled: nextRestartEnabled,
+            statusText: nextStatus
+        )
+        guard appliedRefreshKey != key else { return }
+        appliedRefreshKey = key
+        isHidden = nextHidden
+        restartButton.isHidden = nextRestartHidden
+        restartButton.isEnabled = nextRestartEnabled
+        statusLabel.stringValue = nextStatus
+        statusLabel.isHidden = nextStatus.isEmpty
+        onRefreshControls?()
     }
 
     @objc private func restart() {

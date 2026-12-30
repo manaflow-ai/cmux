@@ -14,23 +14,22 @@ use std::path::Path;
 use sha2::{Digest as _, Sha256};
 
 use super::super::{Linked, base, git_back, local};
-use super::stand_in;
 
 /// Files and symlinks collected during Pass 1 for streaming into Bring Back's base after mount.
-pub(super) struct BaseStage {
+pub(in crate::sync_cli) struct BaseStage {
     files: File,
     links: File,
     nested_git_heads: Vec<String>,
 }
 
-pub(super) struct BaseStageWriter {
+pub(in crate::sync_cli) struct BaseStageWriter {
     files: BufWriter<File>,
     links: BufWriter<File>,
     nested_git_heads: Vec<String>,
 }
 
 impl BaseStageWriter {
-    pub(super) fn new() -> io::Result<Self> {
+    pub(in crate::sync_cli) fn new() -> io::Result<Self> {
         Ok(Self {
             files: BufWriter::with_capacity(128 * 1024, tempfile::tempfile()?),
             links: BufWriter::with_capacity(32 * 1024, tempfile::tempfile()?),
@@ -38,7 +37,7 @@ impl BaseStageWriter {
         })
     }
 
-    pub(super) fn push_file(
+    pub(in crate::sync_cli) fn push_file(
         &mut self,
         path: &str,
         mode: u32,
@@ -80,7 +79,7 @@ impl BaseStageWriter {
         Ok(())
     }
 
-    pub(super) fn finish(mut self) -> io::Result<BaseStage> {
+    pub(in crate::sync_cli) fn finish(mut self) -> io::Result<BaseStage> {
         self.files.flush()?;
         self.links.flush()?;
         let mut files = self.files.into_inner().map_err(|err| err.into_error())?;
@@ -137,34 +136,43 @@ impl BaseStage {
         base::save_streaming(folder, at, |out| self.write_json(out, git.as_ref(), &repos))
     }
 
-    pub(super) fn write_json(
+    pub(in crate::sync_cli) fn write_json(
         &mut self,
         out: &mut dyn Write,
         git: Option<&git_back::GitBase>,
         repos: &BTreeMap<String, git_back::GitBase>,
     ) -> anyhow::Result<String> {
+        // Buffer outside HashWriter so Sha256::update receives 256 KiB slabs instead of one tiny
+        // call per JSON token.
         let mut writer =
-            HashWriter { inner: BufWriter::with_capacity(256 * 1024, out), hasher: Sha256::new() };
+            BufWriter::with_capacity(256 * 1024, HashWriter { inner: out, hasher: Sha256::new() });
         writer.write_all(b"{\"version\":1,\"files\":{")?;
         self.files.seek(SeekFrom::Start(0))?;
         let mut reader = BufReader::with_capacity(128 * 1024, &mut self.files);
         let mut first = true;
         let mut path_buf = Vec::new();
+        let mut row = Vec::with_capacity(256);
         while let Some((mode, size, mtime_ns)) = read_file_record(&mut reader, &mut path_buf)? {
             let path = std::str::from_utf8(&path_buf)?;
+            row.clear();
             if !first {
-                writer.write_all(b",")?;
+                row.push(b',');
             }
             first = false;
-            serde_json::to_writer(&mut writer, path)?;
-            let mtime_ms = u64::try_from(mtime_ns / 1_000_000).ok();
-            let sha256 = stand_in(size, mtime_ns);
-            let revision = cmux_tui_git::fs_ops::revision(size, mtime_ms);
-            write!(writer, ":{{\"sha256\":")?;
-            serde_json::to_writer(&mut writer, &sha256)?;
-            write!(writer, ",\"permissions\":{mode},\"revision\":")?;
-            serde_json::to_writer(&mut writer, &revision)?;
-            writer.write_all(b"}")?;
+            push_json_str(&mut row, path)?;
+            row.extend_from_slice(b":{\"sha256\":\"projected:s");
+            push_u64_ascii(&mut row, size);
+            row.extend_from_slice(b"-n");
+            push_i64_ascii(&mut row, mtime_ns);
+            row.extend_from_slice(b"\",\"permissions\":");
+            push_u64_ascii(&mut row, u64::from(mode));
+            row.extend_from_slice(b",\"revision\":\"s");
+            push_u64_ascii(&mut row, size);
+            row.extend_from_slice(b"-m");
+            let mtime_ms = u64::try_from(mtime_ns / 1_000_000).unwrap_or(0);
+            push_u64_ascii(&mut row, mtime_ms);
+            row.extend_from_slice(b"\"}");
+            writer.write_all(&row)?;
         }
         writer.write_all(b"}")?;
         if let Some(git) = git {
@@ -181,7 +189,7 @@ impl BaseStage {
             } else {
                 writer.write_all(b",")?;
             }
-            serde_json::to_writer(&mut writer, &path)?;
+            write_json_str(&mut writer, &path)?;
             writer.write_all(b":")?;
             serde_json::to_writer(&mut writer, &linked)?;
         }
@@ -194,9 +202,9 @@ impl BaseStage {
             serde_json::to_writer(&mut writer, repos)?;
         }
         writer.write_all(b"}")?;
-        writer.flush()?;
-        let digest = writer.hasher.finalize();
-        Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+        let hash_writer = writer.into_inner().map_err(|err| err.into_error())?;
+        let digest: [u8; 32] = hash_writer.hasher.finalize().into();
+        Ok(base::hex_lower(&digest))
     }
 }
 
@@ -308,4 +316,58 @@ fn copy_stage_file(file: &File, dest: &Path) -> io::Result<()> {
         }
     }
     out.flush()
+}
+
+/// Appends a JSON string directly when it needs no escaping (`>= 0x20`, no `"` or `\`),
+/// falling back to `serde_json::to_writer` otherwise.
+#[inline]
+fn push_json_str(out: &mut Vec<u8>, text: &str) -> io::Result<()> {
+    if text.bytes().all(|b| b >= 0x20 && b != b'"' && b != b'\\') {
+        out.push(b'"');
+        out.extend_from_slice(text.as_bytes());
+        out.push(b'"');
+        Ok(())
+    } else {
+        serde_json::to_writer(out, text).map_err(io::Error::other)
+    }
+}
+
+/// Writes a JSON string directly when it needs no escaping (`>= 0x20`, no `"` or `\`),
+/// falling back to `serde_json::to_writer` otherwise.
+#[inline]
+fn write_json_str(out: &mut impl Write, text: &str) -> io::Result<()> {
+    if text.bytes().all(|b| b >= 0x20 && b != b'"' && b != b'\\') {
+        out.write_all(b"\"")?;
+        out.write_all(text.as_bytes())?;
+        out.write_all(b"\"")
+    } else {
+        serde_json::to_writer(out, text).map_err(io::Error::other)
+    }
+}
+
+#[inline]
+fn push_u64_ascii(out: &mut Vec<u8>, mut value: u64) {
+    let mut digits = [0u8; 20];
+    let mut pos = digits.len();
+    loop {
+        pos -= 1;
+        if let Some(slot) = digits.get_mut(pos) {
+            *slot = b'0' + (value % 10) as u8;
+        }
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    if let Some(slice) = digits.get(pos..) {
+        out.extend_from_slice(slice);
+    }
+}
+
+#[inline]
+fn push_i64_ascii(out: &mut Vec<u8>, value: i64) {
+    if value < 0 {
+        out.push(b'-');
+    }
+    push_u64_ascii(out, value.unsigned_abs());
 }

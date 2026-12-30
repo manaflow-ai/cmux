@@ -230,3 +230,63 @@ fn a_hint_whose_folders_would_fit_is_forgotten() {
     assert!(manifest.resolve("big/file-00.txt").is_some());
     assert!(manifest.resolve(left_note::NAME).is_none());
 }
+
+#[test]
+fn select_left_from_tape_handles_sibling_prefixes_nested_picks_and_ties() {
+    use super::select_left_from_tape;
+    use std::io::Write as _;
+
+    fn write_rec(f: &mut std::fs::File, path: &str, bytes: u64, leaves: u64) {
+        f.write_all(&(path.len() as u32).to_le_bytes()).unwrap();
+        f.write_all(&bytes.to_le_bytes()).unwrap();
+        f.write_all(&leaves.to_le_bytes()).unwrap();
+        f.write_all(path.as_bytes()).unwrap();
+    }
+
+    let mut tape = tempfile::tempfile().unwrap();
+    write_rec(&mut tape, ".git/objects", 900_000, 900);
+    // Duplicate path: later record wins.
+    write_rec(&mut tape, "pkg/sub", 5_000, 5);
+    write_rec(&mut tape, "pkg/sub", 20_000, 20);
+    write_rec(&mut tape, "pkg/sub/leaf", 10_000, 10);
+    write_rec(&mut tape, "pkg", 50_000, 50);
+    // Siblings with ASCII bytes `< '/'` (`-`, `.`) and `> '/'` (`0`) must not be pruned with `pkg/`.
+    write_rec(&mut tape, "pkg-extra", 20_000, 20);
+    write_rec(&mut tape, "pkg.bak", 20_000, 20);
+    write_rec(&mut tape, "pkg0", 15_000, 15);
+    // Equal-length names with identical subtree_bytes produce identical saved bytes for tie-break.
+    write_rec(&mut tape, "aaaa", 30_000, 30);
+    write_rec(&mut tape, "bbbb", 30_000, 30);
+
+    // Already under budget returns empty without picking any folder.
+    let under = select_left_from_tape(Path::new("/tmp"), &mut tape, 50_000, 60_000).unwrap();
+    assert!(under.folders.is_empty());
+    assert_eq!(under.after, 50_000);
+
+    // Single-pick tie between `aaaa` and `bbbb` (same saved bytes): lexicographically smaller `aaaa` wins.
+    let single = select_left_from_tape(Path::new("/tmp"), &mut tape, 100_000, 75_000).unwrap();
+    assert_eq!(single.folders, vec![("aaaa".to_owned(), 30)]);
+    assert!(single.after <= 75_000);
+
+    // Multi-pick needs `pkg` (49_952), then `aaaa` (29_951, tie-break over `bbbb`), then `pkg0` (14_951).
+    let multi = select_left_from_tape(Path::new("/tmp"), &mut tape, 100_000, 10_000).unwrap();
+    assert!(multi.after <= 10_000);
+    assert!(multi.folders.iter().any(|(p, _)| p == "pkg"));
+    assert!(multi.folders.iter().all(|(p, _)| !p.starts_with("pkg/")));
+    assert!(multi.folders.iter().any(|(p, _)| p == "aaaa"));
+    assert!(multi.folders.iter().any(|(p, _)| p == "pkg0"));
+
+    // Picking `parent` prunes `parent/child` so an infeasible budget fails cleanly, while a
+    // feasible budget with sibling `other` picks `parent` + `other` and excludes `parent/child`.
+    let mut nested = tempfile::tempfile().unwrap();
+    write_rec(&mut nested, "parent/child", 40_000, 40);
+    write_rec(&mut nested, "parent", 60_000, 60);
+    assert!(select_left_from_tape(Path::new("/tmp"), &mut nested, 100_000, 10_000).is_err());
+
+    write_rec(&mut nested, "other", 40_000, 40);
+    let r = select_left_from_tape(Path::new("/tmp"), &mut nested, 100_000, 10_000).unwrap();
+    assert_eq!(r.folders, vec![("parent".to_owned(), 60), ("other".to_owned(), 40)]);
+    assert!(r.saved.contains_key("parent"));
+    assert!(r.saved.contains_key("other"));
+    assert!(!r.saved.contains_key("parent/child"));
+}

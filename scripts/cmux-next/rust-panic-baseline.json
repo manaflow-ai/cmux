@@ -32,11 +32,11 @@
    "unreachable": 2,
    "todo": 0,
    "unimplemented": 0,
-   "indexing_slicing": 860,
+   "indexing_slicing": 845,
    "string_slice": 95,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 2748,
-   "cast_possible_truncation": 365
+   "arithmetic_side_effects": 2524,
+   "cast_possible_truncation": 356
   },
   "acpmux-book": {
    "unwrap_used": 0,
@@ -154,6 +154,19 @@
    "panic_in_result_fn": 0,
    "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
+  },
+  "acpmux-store": {
+   "unwrap_used": 0,
+   "expect_used": 0,
+   "panic": 0,
+   "unreachable": 0,
+   "todo": 0,
+   "unimplemented": 0,
+   "indexing_slicing": 15,
+   "string_slice": 0,
+   "panic_in_result_fn": 0,
+   "arithmetic_side_effects": 224,
+   "cast_possible_truncation": 9
   },
   "acpmux-team-space": {
    "unwrap_used": 0,
@@ -2521,13 +2534,13 @@
   },
   "cmux-tui-hosts": {
    "unwrap_used": 0,
-   "expect_used": 1,
-   "panic": 1,
+   "expect_used": 0,
+   "panic": 0,
    "unreachable": 0,
    "todo": 0,
    "unimplemented": 0,
-   "indexing_slicing": 10,
-   "string_slice": 15,
+   "indexing_slicing": 0,
+   "string_slice": 0,
    "panic_in_result_fn": 0,
    "arithmetic_side_effects": 100,
    "cast_possible_truncation": 7
@@ -2638,13 +2651,13 @@
   },
   "cmux-tui-stores": {
    "unwrap_used": 0,
-   "expect_used": 1,
+   "expect_used": 0,
    "panic": 0,
    "unreachable": 0,
    "todo": 0,
    "unimplemented": 0,
-   "indexing_slicing": 35,
-   "string_slice": 9,
+   "indexing_slicing": 0,
+   "string_slice": 0,
    "panic_in_result_fn": 0,
    "arithmetic_side_effects": 99,
    "cast_possible_truncation": 10

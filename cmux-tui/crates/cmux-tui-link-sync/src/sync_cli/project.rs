@@ -41,7 +41,7 @@ use crate::seed::carry;
 use cmux_tui_git::projection::PROJECTION_EXTEND_CAPABILITY;
 
 #[path = "project_base.rs"]
-mod base;
+pub(super) mod base;
 #[path = "project_build.rs"]
 mod build;
 #[path = "project_cache.rs"]

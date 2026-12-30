@@ -30,11 +30,13 @@ the tests a filtered workflow runs are checked by tests/test_ci_workflow_paths_c
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime
 import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -277,16 +279,12 @@ API_CALL_LOG_ENV_BY_COMMIT = API_CALL_LOG_ENV_NO_JS.replace(
 DOCS_FALLBACK_SPLIT = "fromJSON(vars.CI_LINUX_SPLIT || '{}')['docs-only-fallback/gate'] || "
 
 
-# The public CI overlay and the app workflow roll out independently. Keep the
-# two exact forms readable during that transition, but only generate the new one.
+# The forms --check accepts while cmux's workflows catch up; --sync writes only the first.
 def fallback_check_variants(rendered: str) -> tuple[str, ...]:
-    overlay = f"  ci-infra-overlay:\n    if: {gate_condition()}\n"
-    legacy = rendered.replace(overlay, "  ci-infra-overlay:\n", 1)
     # Older app branches predate the per-job runner split key too.
     return tuple(
         form
-        for generation in (rendered, legacy)
-        for candidate in (generation, generation.replace("            scripts/ci/ci_process_tree.py\n", "", 1))
+        for candidate in (rendered, rendered.replace("            scripts/ci/ci_process_tree.py\n", "", 1))
         for routed in (candidate, candidate.replace(DOCS_FALLBACK_SPLIT, "", 1))
         for form in (routed, routed.replace(API_CALL_LOG_ENV, API_CALL_LOG_ENV_NO_JS),
                      routed.replace(API_CALL_LOG_ENV, API_CALL_LOG_ENV_BY_COMMIT))
@@ -302,29 +300,9 @@ def render_fallback(root: Path) -> str:
     order = [*DEFAULT_TYPES, *LABEL_ACTIONS, "ready_for_review", "edited", "closed"]
     types.sort(key=lambda t: order.index(t) if t in order else len(order))
     calls = json.dumps(configs, separators=(",", ":"), sort_keys=True)
-    # Keep --sync on the checkout's generation of the fallback. Once the
-    # reusable workflow is retired, never regenerate an overlay job.
-    if (root / ".github/workflows/ci-infra-overlay.yml").is_file():
-        producer = f"""  ci-infra-overlay:
-    if: {gate_condition()}
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: docs-only-fallback
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{{{ secrets.CI_INFRA_DEPLOY_KEY }}}}
-
-"""
-        needs = "    needs: ci-infra-overlay\n"
-        action_path = ""
-        lay = """        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-"""
-    else:
-        producer = needs = ""
-        action_path = "            .github/actions/ci-infra-lay\n"
-        lay = "        uses: ./.github/actions/ci-infra-lay\n        with:\n"
+    # The gate lays ci-stable itself (RFD 0284); the ci-infra-overlay job is retired (cmux#82568).
+    action_path = "            .github/actions/ci-infra-lay\n"
+    lay = "        uses: ./.github/actions/ci-infra-lay\n        with:\n"
     out = f"""# Written by scripts/ci/docs_only_paths.py --sync from its WORKFLOWS; edit that file, not this one.
 name: docs-only fallback
 
@@ -353,7 +331,7 @@ concurrency:
   cancel-in-progress: true
 
 {API_CALL_LOG_ENV}jobs:
-{producer}  gate:
+  gate:
     name: docs-only fallback gate
     # Into feat-cmux-next a label event for any other label skips with no runner
     # (tests/test_ci_label_events_skip_full_ci.py).
@@ -366,7 +344,7 @@ concurrency:
       pull-requests: read
     outputs:
       missing: ${{{{ steps.plan.outputs.missing }}}}
-{needs}    steps:
+    steps:
       - name: Checkout the planner
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -508,7 +486,13 @@ def zero_job_report(runs: list[dict] | None, since: float | None, missing: list[
     return lines
 
 
+_HTTP_POOL = None
+_ORIG_DEADLINE_REQUEST = None
+_HTTP_POOL_LOCK = threading.Lock()
+
+
 def _api(path: str) -> object:
+    global _HTTP_POOL, _ORIG_DEADLINE_REQUEST
     request = urllib.request.Request(f"https://api.github.com{path}", headers={
         "Accept": "application/vnd.github+json",
         "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
@@ -516,8 +500,16 @@ def _api(path: str) -> object:
     })
     import deadline_http  # noqa: PLC0415 - the gate's sparse checkout has it; --sync never calls this
 
+    if _HTTP_POOL is None:
+        with _HTTP_POOL_LOCK:
+            if _HTTP_POOL is None:
+                _ORIG_DEADLINE_REQUEST = deadline_http.request
+                _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=8)
     try:
-        _status, body, _headers = deadline_http.request(request, 30, raise_errors=True)
+        if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+            _status, body, _headers = _HTTP_POOL.request(request, 30, raise_errors=True)
+        else:
+            _status, body, _headers = deadline_http.request(request, 30, raise_errors=True)
     except urllib.error.HTTPError as error:
         from github_refusal import describe  # noqa: PLC0415 - only a refusal needs it
         raise RuntimeError(f"GET {path}: {describe(error)}") from error
@@ -549,29 +541,62 @@ def read_runs(repo: str, sha: str, own: str, since: float) -> list[dict]:
     event) or of this event (created since SINCE) that has not started a job (queued): a completed failure with zero
     jobs never started, a queued one with zero has not yet. An in_progress run has a job running and a green one ran, so neither is read:
     a push reads a few jobs lists, not one per run. A job read that fails leaves jobs None (unread), which never calls."""
+    def _runs_page(page: int) -> dict:
+        return _api(f"/repos/{repo}/actions/runs?head_sha={sha}&event=pull_request&per_page=100&page={page}")
+
+    first = _runs_page(1)
+    raw_runs = list(first["workflow_runs"])
+    if len(raw_runs) >= 100:
+        total_count = first.get("total_count")
+        if isinstance(total_count, int) and total_count > 100:
+            last_page = min(5, (total_count + 99) // 100)
+            rest_pages = list(range(2, last_page + 1))
+            if len(rest_pages) > 1:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(rest_pages))) as pool:
+                    rest = list(pool.map(_runs_page, rest_pages))
+            else:
+                rest = [_runs_page(p) for p in rest_pages]
+            for batch in rest:
+                page_runs = batch["workflow_runs"]
+                raw_runs.extend(page_runs)
+                if len(page_runs) < 100:
+                    break
+        else:
+            for page in range(2, 6):
+                page_runs = _runs_page(page)["workflow_runs"]
+                raw_runs.extend(page_runs)
+                if len(page_runs) < 100:
+                    break
+
     found: list[dict] = []
-    for page in range(1, 6):
-        batch = _api(f"/repos/{repo}/actions/runs?head_sha={sha}&event=pull_request&per_page=100&page={page}")
-        for run in batch["workflow_runs"]:
-            if str(run["id"]) == own:
-                continue
-            entry = {"id": run["id"], "path": str(run["path"]).split("@")[0], "created": _epoch(run["created_at"]),
-                     "status": run.get("status"), "conclusion": run.get("conclusion")}
-            this_event = entry["created"] >= since - SAME_EVENT_SLACK_SECONDS
-            if run.get("status") == "in_progress":
-                entry["jobs"] = 1  # a job is running
-            elif (this_event and run.get("status") != "completed") or (
-                    run.get("status") == "completed" and run.get("conclusion") in NEVER_STARTED):
-                # Any event's failed run is read: an earlier event's zero-job failure left unread would count as
-                # started and keep this event's zero-job run of the same workflow from being called (a reopen).
-                try:
-                    entry["jobs"] = int(_api(f"/repos/{repo}/actions/runs/{run['id']}/jobs?per_page=1")["total_count"])
-                except Exception as error:  # noqa: BLE001 - unread: named, never called
-                    print(f"could not read run {run['id']}'s jobs ({error})", file=sys.stderr)
-                    entry["jobs"] = None
-            found.append(entry)
-        if len(batch["workflow_runs"]) < 100:
-            break
+    need_jobs: list[dict] = []
+    for run in raw_runs:
+        if str(run["id"]) == own:
+            continue
+        entry = {"id": run["id"], "path": str(run["path"]).split("@")[0], "created": _epoch(run["created_at"]),
+                 "status": run.get("status"), "conclusion": run.get("conclusion")}
+        this_event = entry["created"] >= since - SAME_EVENT_SLACK_SECONDS
+        if run.get("status") == "in_progress":
+            entry["jobs"] = 1  # a job is running
+        elif (this_event and run.get("status") != "completed") or (
+                run.get("status") == "completed" and run.get("conclusion") in NEVER_STARTED):
+            # Any event's failed run is read: an earlier event's zero-job failure left unread would count as
+            # started and keep this event's zero-job run of the same workflow from being called (a reopen).
+            need_jobs.append(entry)
+        found.append(entry)
+
+    def _read_job_count(entry: dict) -> None:
+        try:
+            entry["jobs"] = int(_api(f"/repos/{repo}/actions/runs/{entry['id']}/jobs?per_page=1")["total_count"])
+        except Exception as error:  # noqa: BLE001 - unread: named, never called
+            print(f"could not read run {entry['id']}'s jobs ({error})", file=sys.stderr)
+            entry["jobs"] = None
+
+    if len(need_jobs) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(need_jobs))) as pool:
+            list(pool.map(_read_job_count, need_jobs))
+    elif need_jobs:
+        _read_job_count(need_jobs[0])
     return found
 
 
@@ -595,29 +620,60 @@ def fallback_main() -> int:
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
                 out.write(f"missing={json.dumps(missing, separators=(',', ':'))}\n")
             return 0
+    if 0 < total <= FILES_API_LIMIT:
+        # git first: the checkout's merge commit lists every changed path for no REST call; pulls/N/files costs one call
+        # per 100 files on the repository's GITHUB_TOKEN hour, which every workflow shares and which ran dry 24 minutes
+        # after each reset on 2026-12-13 (tests/test_ci_docs_only_gate_rest_spend.py).
+        files = merge_commit_files(total)
     try:
-        if 0 < total <= FILES_API_LIMIT:
+        if files is None and 0 < total <= FILES_API_LIMIT:
             names: list[str] = []
             renamed_from: list[str] = []  # judged too: a rename out of code is not docs-only
-            for page in range(1, FILES_API_LIMIT // 100 + 1):
-                batch = _api(f"/repos/{repo}/pulls/{pr['number']}/files?per_page=100&page={page}")
-                names += [str(item["filename"]) for item in batch]
-                renamed_from += [str(item["previous_filename"]) for item in batch if item.get("previous_filename")]
-                if len(batch) < 100:
-                    break
+
+            def _files_page(page: int) -> list[dict]:
+                return _api(f"/repos/{repo}/pulls/{pr['number']}/files?per_page=100&page={page}")
+
+            def _append_files(batch: list[dict]) -> None:
+                names.extend(str(item["filename"]) for item in batch)
+                renamed_from.extend(str(item["previous_filename"]) for item in batch if item.get("previous_filename"))
+
+            max_pages = FILES_API_LIMIT // 100
+            first_batch = _files_page(1)
+            _append_files(first_batch)
+            if len(first_batch) >= 100:
+                last_page = min(max_pages, (total + 99) // 100)
+                rest_pages = list(range(2, last_page + 1))
+                if len(rest_pages) > 1:
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(rest_pages))) as pool:
+                        rest_batches = list(pool.map(_files_page, rest_pages))
+                else:
+                    rest_batches = [_files_page(p) for p in rest_pages]
+                full = True
+                for batch in rest_batches:
+                    _append_files(batch)
+                    if len(batch) < 100:
+                        full = False
+                        break
+                if full and last_page < max_pages:
+                    for page in range(last_page + 1, max_pages + 1):
+                        batch = _files_page(page)
+                        _append_files(batch)
+                        if len(batch) < 100:
+                            break
             if len(set(names)) >= total:
                 files = names + renamed_from
     except Exception as error:  # noqa: BLE001 - fail open
-        print(f"could not list the changed files ({error}): reading them from the merge commit", file=sys.stderr)
+        print(f"could not list the changed files ({error})", file=sys.stderr)
     if files is None and 0 < total <= FILES_API_LIMIT:
-        files = merge_commit_files(total)
-        if files is None:
-            print("could not read the merge commit's files either: calling every due workflow", file=sys.stderr)
+        print("could not list the changed files from the merge commit or the API: calling every due workflow", file=sys.stderr)
     own = os.environ["GITHUB_RUN_ID"]
     deadline = time.monotonic() + ZERO_JOB_WAIT_SECONDS
+    own_created: float | None = None  # never changes: read once, not once per pass
     while True:
         try:
-            since = _epoch(_api(f"/repos/{repo}/actions/runs/{own}")["created_at"])
+            if own_created is None:
+                own_created = _epoch(_api(f"/repos/{repo}/actions/runs/{own}")["created_at"])
+            since = own_created
             runs = read_runs(repo, pr["head"]["sha"], own, since)
         except Exception as error:  # noqa: BLE001 - fail open
             print(f"could not read the head's runs ({error}): calling every due workflow", file=sys.stderr)

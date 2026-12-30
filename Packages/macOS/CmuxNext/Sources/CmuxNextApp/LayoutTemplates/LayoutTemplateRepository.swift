@@ -1,5 +1,5 @@
 import CmuxNextCompat
-import CmuxNextDaemon
+import CmuxNextDaemon; import CmuxNextDaemonService
 import Foundation
 
 /// The layout templates of this Mac, in one JSON file of this build's support folder

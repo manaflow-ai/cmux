@@ -36,14 +36,21 @@ type Listener = () => void;
 let current: NativeRowPopupRequest | null = null;
 let seq = 0;
 const listeners = new Set<Listener>();
+let listenersSnapshot: Listener[] | null = null;
 
 function emit() {
-  for (const listener of listeners) listener();
+  if (listeners.size === 0) return;
+  listenersSnapshot ??= Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 }
 
 export function subscribeNativeRowPopup(listener: Listener): () => void {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 export function nativeRowPopupSnapshot(): NativeRowPopupRequest | null {
@@ -58,8 +65,13 @@ const MAX_FOLDED = 16;
 
 /// The host's `folded` ids: strings only, at most a row's worth.
 export function parseNativeRowPopupFolded(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter((id): id is string => typeof id === "string" && id.length > 0).slice(0, MAX_FOLDED);
+  if (!Array.isArray(value) || value.length === 0) return [];
+  const out: string[] = [];
+  for (let i = 0; i < value.length && out.length < MAX_FOLDED; i += 1) {
+    const id = value[i];
+    if (typeof id === "string" && id.length > 0) out.push(id);
+  }
+  return out;
 }
 
 export function parseNativeRowPopupRect(value: unknown): NativeRowPopupRect | undefined {
@@ -88,8 +100,17 @@ export function receiveNativeRowPopup(
     return true;
   }
   const rect = parseNativeRowPopupRect(event.popup);
-  const binding = bindings().find(({ tool }) => tool.id === event.id);
-  if (!rect || !binding?.tool.enabled || !binding.tool.menu?.length) return true;
+  if (!rect) return true;
+  const list = bindings();
+  let binding: RowToolBinding | undefined;
+  for (let i = 0; i < list.length; i += 1) {
+    const candidate = list[i]!;
+    if (candidate.tool.id === event.id) {
+      binding = candidate;
+      break;
+    }
+  }
+  if (!binding?.tool.enabled || !binding.tool.menu?.length) return true;
   if (current && current.id !== event.id) notifyClosed(current, "replaced");
   const folded = parseNativeRowPopupFolded(event.folded);
   current = { id: event.id, rect, seq: ++seq, menu: binding.tool.menu, folded, bindings, callNative };

@@ -36,7 +36,9 @@ export function cloudV2CatalogOf(answer: unknown): CloudV2Catalog | undefined {
   const cloud = (answer as { _meta?: Record<string, unknown> } | undefined)?._meta?.["cmux.cloud"];
   const raw = (cloud as { catalog?: unknown } | undefined)?.catalog as Partial<CloudV2Catalog> | undefined;
   if (!raw || typeof raw !== "object" || !Array.isArray(raw.snapshots)) return undefined;
-  return { snapshots: raw.snapshots, ...(typeof raw.error === "string" && raw.error ? { error: raw.error } : {}) };
+  return typeof raw.error === "string" && raw.error
+    ? { snapshots: raw.snapshots, error: raw.error }
+    : { snapshots: raw.snapshots };
 }
 
 /// The Cloud options' host (`call`) with Cloud v2 in front. `host` is the app's own.

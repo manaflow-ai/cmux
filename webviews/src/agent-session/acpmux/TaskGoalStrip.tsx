@@ -1,4 +1,5 @@
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { experimentArm } from "../../experiments/experiment";
@@ -147,15 +148,19 @@ function GoalStrip({
     const box = clip.current;
     const inner = content.current;
     if (!box || !inner) return;
+    const doc = box.ownerDocument;
+    if (isPageHidden(doc)) {
+      box.style.height = shown ? "auto" : "";
+      if (!shown) setClamped(true);
+      return;
+    }
     // Folded, the box is one line of the objective's type (its CSS height, which `""` restores).
-    const view = box.ownerDocument.defaultView;
+    const view = doc.defaultView;
     const line = Number.parseFloat(view?.getComputedStyle(text.current ?? box).lineHeight ?? "") || 0;
     const target = shown ? inner.scrollHeight : line;
     const from = box.getBoundingClientRect().height;
     // No motion (the gate, Reduce Motion, a page away, or a 0 ms token): the end state at once.
-    const still =
-      !motionAllowed(box) ||
-      (cssTimeMs(box.ownerDocument.defaultView?.getComputedStyle(box).transitionDuration ?? "0s") ?? 0) === 0;
+    const still = !motionAllowed(box) || (cssTimeMs(view?.getComputedStyle(box).transitionDuration ?? "0s") ?? 0) === 0;
     if (still || Math.abs(from - target) < 0.5) {
       box.style.height = shown ? "auto" : "";
       if (!shown) setClamped(true);
@@ -167,20 +172,30 @@ function GoalStrip({
       void box.offsetHeight;
     }
     box.style.height = `${target}px`;
+    let stopVisibility = () => {};
+    const finish = () => {
+      stopVisibility();
+      stopVisibility = () => {};
+      box.removeEventListener("transitionend", settle);
+      box.removeEventListener("transitioncancel", settle);
+      box.style.height = shown ? "auto" : "";
+      if (!shown) setClamped(true);
+    };
     // Ends this fold. A click mid-way cancels the transition it replaces, and that cancel reaches
     // the new fold's listener after the old one is gone: a cancel settles only when no transition
     // runs any more (the host turned motion off), never on a reversal (review of cmux#39151, F1).
     const settle = (event: TransitionEvent) => {
       if (event.target !== box || event.propertyName !== "height") return;
       if (event.type === "transitioncancel" && box.getAnimations().length > 0) return;
-      box.removeEventListener("transitionend", settle);
-      box.removeEventListener("transitioncancel", settle);
-      box.style.height = shown ? "auto" : "";
-      if (!shown) setClamped(true);
+      finish();
     };
     box.addEventListener("transitionend", settle);
     box.addEventListener("transitioncancel", settle);
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) finish();
+    }, doc);
     return () => {
+      stopVisibility();
       box.removeEventListener("transitionend", settle);
       box.removeEventListener("transitioncancel", settle);
     };
@@ -223,11 +238,25 @@ function GoalStrip({
   useLayoutEffect(() => {
     const node = text.current;
     if (!node) return;
-    const readCut = () => clamped && !shown && node.scrollWidth > node.clientWidth + 0.5;
-    let lastCut = readCut();
-    setCut(lastCut);
-    if (!clamped || shown) return;
-    return observeElementResize(node, () => {
+    if (!clamped || shown) {
+      setCut(false);
+      return;
+    }
+    const doc = node.ownerDocument;
+    const readCut = () => node.scrollWidth > node.clientWidth + 0.5;
+    let lastCut: boolean | undefined;
+    let dirtyWhileHidden = false;
+    if (isPageHidden(doc)) {
+      dirtyWhileHidden = true;
+    } else {
+      lastCut = readCut();
+      setCut(lastCut);
+    }
+    const stopResize = observeElementResize(node, () => {
+      if (isPageHidden(doc)) {
+        dirtyWhileHidden = true;
+        return;
+      }
       if (node.clientWidth <= 0) return;
       const next = readCut();
       if (next === lastCut) return;
@@ -236,6 +265,19 @@ function GoalStrip({
         flushSync(() => setCut(next));
       };
     });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !dirtyWhileHidden) return;
+      dirtyWhileHidden = false;
+      if (node.clientWidth <= 0) return;
+      const next = readCut();
+      if (next === lastCut) return;
+      lastCut = next;
+      setCut(next);
+    }, doc);
+    return () => {
+      stopVisibility();
+      stopResize();
+    };
   }, [goal.objective, clamped, shown]);
   const toggle = () => {
     if (editing) return;

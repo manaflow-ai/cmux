@@ -1,6 +1,5 @@
 import AppKit
 public import CmuxNextCompat
-public import CmuxNextWakeups
 public import Foundation
 public import Observation
 

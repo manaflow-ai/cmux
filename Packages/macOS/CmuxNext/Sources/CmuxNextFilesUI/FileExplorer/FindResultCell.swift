@@ -3,8 +3,15 @@ import CmuxNextDesign
 
 /// One Find result: the matching line, and the file and line number under it.
 package final class FindResultCell: NSTableCellView {
+    struct DisplayedMatch: Equatable {
+        let relativePath: String
+        let line: Int
+        let preview: String
+    }
+
     private let preview = NSTextField(labelWithString: "")
     private let location = NSTextField(labelWithString: "")
+    private(set) var appliedMatch: DisplayedMatch?
 
     package init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -41,8 +48,12 @@ package final class FindResultCell: NSTableCellView {
     }
 
     package func show(_ match: RipgrepMatch) {
-        preview.stringValue = match.preview
-        location.stringValue = "\(match.relativePath):\(match.line)"
-        setAccessibilityLabel("\(match.relativePath):\(match.line) \(match.preview)")
+        let key = DisplayedMatch(relativePath: match.relativePath, line: match.line, preview: match.preview)
+        guard appliedMatch != key else { return }
+        appliedMatch = key
+        if preview.stringValue != match.preview { preview.stringValue = match.preview }
+        let loc = "\(match.relativePath):\(match.line)"
+        if location.stringValue != loc { location.stringValue = loc }
+        setAccessibilityLabel("\(loc) \(match.preview)")
     }
 }

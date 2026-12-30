@@ -16,6 +16,8 @@
 #   channel=NAME   the web channel the copy follows (default every-merge, the app's default)
 # Prints the receipt (WEB_CAS_READBACK {json}); exit 0 only on a cas hit. The copy is removed at the end.
 set -uo pipefail
+# shellcheck source=scripts/measure/nightly-dmg-cache.sh
+source "$(cd "$(dirname "$0")" && pwd)/nightly-dmg-cache.sh"
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/web-cas-readback"
@@ -44,32 +46,20 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/web-cas-readback.XXXXXX")"
 mkdir -p "$work/side"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)"; export CMUX_SIDE_ROOT
 side="$root/scripts/cmux-next/side-instance.sh"
 name="webcas"
-detach_dmg() {
-  local target="$1" attempt=1 delay=0.5
-  while (( attempt <= 4 )); do
-    if hdiutil detach "$target" >/dev/null 2>&1; then
-      return 0
-    fi
-    sleep "$delay"
-    delay=$(( attempt ))
-    attempt=$(( attempt + 1 ))
-  done
-  hdiutil detach -force "$target" >/dev/null 2>&1
-}
 cleanup() {
   "$side" remove "$name" >/dev/null 2>&1 || true
-  [[ -n "${mnt:-}" ]] && detach_dmg "$mnt" || true
+  [[ -n "${mnt:-}" ]] && measure_detach_dmg "$mnt" || true
   rm -rf "$work"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "WCR download failed"; exit 3; }
+measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" "cmux-measure/1" "WCR" || { echo "WCR download failed"; exit 3; }
 mnt="$work/mnt"; mkdir -p "$mnt" "$work/app"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHTLY.app"
-detach_dmg "$mnt"; mnt=""
+measure_detach_dmg "$mnt"; mnt=""
 "$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux web cas" >&2 || exit 3
 config="$CMUX_SIDE_ROOT/$name/config"
 python3 scripts/measure/web-cas-readback.py prepare --config "$config" --channel "$channel" || exit 3

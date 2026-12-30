@@ -30,8 +30,9 @@ type ViewPorts = {
 };
 
 const byView = new Map<string | null, ViewPorts>();
+type ViewSubscribers = { set: Set<() => void>; snapshot: (() => void)[] | null };
 /// Readers a view, apart from its ports so a drop or reset keeps them listening.
-const listeners = new Map<string | null, Set<() => void>>();
+const listeners = new Map<string | null, ViewSubscribers>();
 
 function portsOf(view: string | null): ViewPorts {
   let state = byView.get(view);
@@ -52,8 +53,11 @@ function portsOf(view: string | null): ViewPorts {
 }
 
 function wake(view: string | null): void {
-  const set = listeners.get(view);
-  if (set) for (const listener of set) listener();
+  const entry = listeners.get(view);
+  if (!entry || entry.set.size === 0) return;
+  entry.snapshot ??= Array.from(entry.set);
+  const snapshot = entry.snapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 }
 
 function validPort(value: unknown): value is number {
@@ -258,17 +262,18 @@ export function resetCloudPreviewPorts(): void {
 }
 
 export function subscribeCloudPreviewPorts(listener: () => void, view: string | null = null): () => void {
-  let set = listeners.get(view);
-  if (!set) {
-    set = new Set();
-    listeners.set(view, set);
+  let entry = listeners.get(view);
+  if (!entry) {
+    entry = { set: new Set(), snapshot: null };
+    listeners.set(view, entry);
   }
-  set.add(listener);
+  entry.set.add(listener);
+  entry.snapshot = null;
   return () => {
     const current = listeners.get(view);
     if (!current) return;
-    current.delete(listener);
-    if (current.size === 0) listeners.delete(view);
+    if (current.set.delete(listener)) current.snapshot = null;
+    if (current.set.size === 0) listeners.delete(view);
   };
 }
 

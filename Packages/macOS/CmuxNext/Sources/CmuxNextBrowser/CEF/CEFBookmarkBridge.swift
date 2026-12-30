@@ -1,4 +1,5 @@
-import CmuxNextCompat
+public import CmuxNextBrowserCore
+public import CmuxNextCompat
 import Foundation; public import CmuxNextWakeups
 
 /// The chrome.bookmarks bridge (plans/cmux-next/bookmarks.md section 4; fork

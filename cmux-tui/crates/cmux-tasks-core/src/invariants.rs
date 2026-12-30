@@ -131,17 +131,18 @@ fn acyclic(state: &State, out: &mut Vec<String>) {
     for (from, tos) in &edges {
         indegree.entry(from).or_insert(0);
         for to in tos {
-            *indegree.entry(to).or_insert(0) += 1;
+            let entry = indegree.entry(to).or_insert(0usize);
+            *entry = entry.saturating_add(1);
         }
     }
     let mut ready: Vec<&str> = indegree.iter().filter(|(_, d)| **d == 0).map(|(n, _)| *n).collect();
-    let mut visited = 0;
+    let mut visited = 0usize;
     while let Some(node) = ready.pop() {
-        visited += 1;
+        visited = visited.saturating_add(1);
         for to in edges.get(node).into_iter().flatten() {
             // Every edge target was counted above.
             let Some(d) = indegree.get_mut(to) else { continue };
-            *d -= 1;
+            *d = d.saturating_sub(1);
             if *d == 0 {
                 ready.push(to);
             }

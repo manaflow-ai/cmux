@@ -99,8 +99,10 @@ fn path_of(local: &Path, remote_root: &str) -> anyhow::Result<PathBuf> {
     key.update(local.as_os_str().as_encoded_bytes());
     key.update([0]);
     key.update(remote_root.as_bytes());
-    let name: String = key.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
-    Ok(state.join("link-seed").join(format!("{name}.json")))
+    let digest: [u8; 32] = key.finalize().into();
+    let name = crate::seed::hex_json_name(&digest);
+    let file = std::str::from_utf8(&name).unwrap_or_default();
+    Ok(state.join("link-seed").join(file))
 }
 
 /// The record of `local` pushed to `remote_root`; None when there is none.

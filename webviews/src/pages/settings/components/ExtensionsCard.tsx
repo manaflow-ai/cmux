@@ -22,6 +22,12 @@ const same = sameJson;
 /** Editable text, whose right-click keeps WebKit's Cut, Copy and Paste (as SettingRow). */
 const TEXT_FIELDS = 'input:not([type="checkbox"]):not([type="radio"]), textarea';
 
+function markerAttr(name: string): Record<string, string> {
+  const attr: Record<string, string> = {};
+  attr[name] = "";
+  return attr;
+}
+
 export function ExtensionsCard() {
   const store = useStore();
   const [apps, setApps] = useState<ExtensionSettings[] | null>(null);
@@ -33,9 +39,10 @@ export function ExtensionsCard() {
     // Only the newest read draws: a slow earlier answer can't put an older schema back.
     let reads = 0;
     const read = () => {
-      const read = ++reads;
+      reads += 1;
+      const ticket = reads;
       void store.extensionSettings().then((result) => {
-        if (!live || read !== reads) return;
+        if (!live || ticket !== reads) return;
         setApps(result.apps);
         setUnavailable(result.unavailable);
         setError(result.unavailable ? null : result.error);
@@ -69,7 +76,7 @@ export function ExtensionsCard() {
         : ["data-extensions-empty", t("settingsPage.extensions.empty")];
     return (
       <section className="group" data-card="extensions">
-        <div className="row" {...{ [marker]: "" }}>
+        <div className="row" {...markerAttr(marker)}>
           <span className="row-help" role={error ? "alert" : undefined}>
             {message}
           </span>

@@ -859,7 +859,7 @@ impl Hub {
             self.append(session, "mux", "permission_request", asked);
             self.watch_permission_stall(session, &permission_id);
             self.background_attention(session);
-            self.set_waiting(session, super::WaitReason::of_request(&request));
+            self.set_waiting(session, super::wait_reason_of_request(&request));
             // A tool prompt in a chat an agent or a script started is refused once nobody
             // attended it for the bound (`unattended_ask.rs`).
             let unattended = (!needs_person
@@ -942,7 +942,7 @@ impl Hub {
     ) -> Option<WaitReason> {
         let mut reason = None;
         for pending in state.pending.values() {
-            match WaitReason::of_request(&pending.request) {
+            match super::wait_reason_of_request(&pending.request) {
                 WaitReason::Question => return Some(WaitReason::Question),
                 other => reason = Some(other),
             }

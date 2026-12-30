@@ -22,6 +22,13 @@ export const ATTENTION_IDLE_MS = 2 * 60_000;
 
 /// The inputs that say a hand is on the page; a pointer move only where the pointer moved (`pointer`).
 const INPUTS = ["pointermove", "pointerdown", "wheel", "keydown", "touchstart"] as const;
+const CAPTURE_PASSIVE: AddEventListenerOptions = { capture: true, passive: true };
+const CAPTURE_ONLY: EventListenerOptions = { capture: true };
+const DEFAULT_TIMERS = {
+  // timeout: reader attention idle timer; hibernates while hidden.
+  set: (fn: () => void, ms: number) => setTimeout(fn, ms),
+  clear: (id: unknown) => clearTimeout(id as ReturnType<typeof setTimeout>),
+};
 
 /// Whether a reader whose last input was at `lastInputAt` is still here at `now`.
 export function presentAt(lastInputAt: number, now: number, idleMs = ATTENTION_IDLE_MS): boolean {
@@ -49,11 +56,7 @@ export function createAttention(
   target: AttentionTarget,
   idleMs = ATTENTION_IDLE_MS,
   now: () => number = Date.now,
-  timers: { set: (fn: () => void, ms: number) => unknown; clear: (id: unknown) => void } = {
-    // timeout: reader attention idle timer; hibernates while hidden.
-    set: (fn, ms) => setTimeout(fn, ms),
-    clear: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
-  },
+  timers: { set: (fn: () => void, ms: number) => unknown; clear: (id: unknown) => void } = DEFAULT_TIMERS,
 ): Attention {
   const doc = target.document;
   let lastInputAt = now();
@@ -62,8 +65,12 @@ export function createAttention(
   let attached = false;
   let stopVisibility: (() => void) | undefined;
   const listeners = new Set<() => void>();
+  let listenersSnapshot: (() => void)[] | null = null;
   const changed = () => {
-    for (const listener of listeners) listener();
+    if (listeners.size === 0) return;
+    listenersSnapshot ??= Array.from(listeners);
+    const snapshot = listenersSnapshot;
+    for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
   };
   const clearTimer = () => {
     if (timer !== undefined) {
@@ -117,18 +124,25 @@ export function createAttention(
     here = false;
     changed();
   };
-  const listen = (name: (typeof INPUTS)[number]) => (name.startsWith("pointer") ? pointer : input);
+  const listen = (name: (typeof INPUTS)[number]) =>
+    name === "pointermove" || name === "pointerdown" ? pointer : input;
   const attachListeners = () => {
     if (attached) return;
     attached = true;
-    for (const name of INPUTS) target.addEventListener(name, listen(name), { capture: true, passive: true });
+    for (let i = 0; i < INPUTS.length; i += 1) {
+      const name = INPUTS[i]!;
+      target.addEventListener(name, listen(name), CAPTURE_PASSIVE);
+    }
     target.addEventListener("focus", input);
     target.addEventListener("blur", blur);
   };
   const detachListeners = () => {
     if (!attached) return;
     attached = false;
-    for (const name of INPUTS) target.removeEventListener(name, listen(name), { capture: true });
+    for (let i = 0; i < INPUTS.length; i += 1) {
+      const name = INPUTS[i]!;
+      target.removeEventListener(name, listen(name), CAPTURE_ONLY);
+    }
     target.removeEventListener("focus", input);
     target.removeEventListener("blur", blur);
   };
@@ -178,14 +192,18 @@ export function createAttention(
     subscribe(listener) {
       if (listeners.size === 0) start();
       listeners.add(listener);
+      listenersSnapshot = null;
       return () => {
-        if (!listeners.delete(listener) || listeners.size > 0) return;
+        if (!listeners.delete(listener)) return;
+        listenersSnapshot = null;
+        if (listeners.size > 0) return;
         stop();
       };
     },
     dispose() {
       if (listeners.size > 0) stop();
       listeners.clear();
+      listenersSnapshot = null;
     },
   };
 }

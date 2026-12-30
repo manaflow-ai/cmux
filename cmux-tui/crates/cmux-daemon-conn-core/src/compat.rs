@@ -37,8 +37,22 @@ pub struct Compatibility {
 /// `0.1.0 (3412812eae76)`: the version and a 12-character commit.
 pub fn version_label(version: &str, build_commit: Option<&str>) -> String {
     let Some(commit) = build_commit.filter(|c| !c.is_empty()) else { return version.to_string() };
-    let short: String = commit.chars().take(12).collect();
-    if version.is_empty() { short } else { format!("{version} ({short})") }
+    let short = if commit.is_ascii() {
+        commit.get(..commit.len().min(12)).unwrap_or(commit)
+    } else {
+        let end = commit.char_indices().nth(12).map_or(commit.len(), |(idx, _)| idx);
+        commit.get(..end).unwrap_or(commit)
+    };
+    if version.is_empty() {
+        short.to_owned()
+    } else {
+        let mut out = String::with_capacity(version.len() + short.len() + 3);
+        out.push_str(version);
+        out.push_str(" (");
+        out.push_str(short);
+        out.push(')');
+        out
+    }
 }
 
 /// The compatibility of a connected daemon. `not_needed` names optional

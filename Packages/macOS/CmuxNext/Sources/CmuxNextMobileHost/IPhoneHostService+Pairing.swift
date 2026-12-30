@@ -1,6 +1,6 @@
 import AppKit
 import CmuxNextDaemon
-import CmuxNextDesign
+import CmuxNextDesignTokens
 import CmuxNextMobile
 import Foundation
 import os
@@ -157,14 +157,14 @@ extension IPhoneHostService {
     func showPairDialog() {
         if let open = pairDialog, prompts.request(id: open.request.phoneDeviceID) != open.request {
             pairDialog = nil
-            CmuxDialogCenter.shared.dismiss(open.id)
+            dialogHost.dismiss(open.id)
         }
         guard pairDialog == nil, !prompts.isQuiet(at: Date()),
               let request = prompts.prompted.first else { return }
         // In the app only, never a floating window: a sheet on the frontmost cmux window. With
         // none on screen it waits (the banner, the Dock and Settings > Mobile still tell the
         // person) and shows when a cmux window next becomes main or the app comes forward.
-        guard let scope = Self.pairScope(window: pairWindow?()) else {
+        guard let window = Self.pairScope(window: pairWindow?()) else {
             watchForPairWindow()
             return
         }
@@ -181,7 +181,7 @@ extension IPhoneHostService {
                       CmuxDialogButton(id: Self.allowButton, title: IPhoneHostStrings.pairAllow, role: .default)],
             identifier: Self.pairDialogIdentifier)
         var dialogID = 0
-        dialogID = CmuxDialogCenter.shared.present(spec, in: scope) { [weak self] answer in
+        dialogID = dialogHost.presentOnWindow(spec, window) { [weak self] answer in
             // A prompt this service closed (answered in Settings, replaced, signed out) decides nothing.
             guard let self, pairDialog?.id == dialogID else { return }
             pairDialog = nil
@@ -190,13 +190,13 @@ extension IPhoneHostService {
             decide(request, allow: answer.button == Self.allowButton)
         }
         // A dialog that ended at once (no place to show it) is not open.
-        if CmuxDialogCenter.shared.record(dialogID) != nil { pairDialog = (dialogID, request) }
+        if dialogHost.isOpen(dialogID) { pairDialog = (dialogID, request) }
     }
 
     /// Where the prompt shows: a sheet on `window` when it is on screen; nil (wait) otherwise.
-    static func pairScope(window: NSWindow?) -> CmuxDialogScope? {
+    static func pairScope(window: NSWindow?) -> NSWindow? {
         guard let window, window.isVisible, !window.isMiniaturized else { return nil }
-        return .window(window)
+        return window
     }
 
     /// A waiting prompt shows when a cmux window becomes main or the app comes forward
@@ -233,7 +233,7 @@ extension IPhoneHostService {
         if let registered = request.registeredAt { body.append(IPhoneHostStrings.deviceRegistered(registered)) }
         pairNotices?.post(IPhoneHostStrings.noticeTitle(Self.displayName(request)), body.joined(separator: " · "))
         // The system ends a bounce once cmux comes to the front; a later request bounces again.
-        if let app = NSApp, !app.isActive, !WindowDrawPolicy.isAutomationLaunch(ProcessInfo.processInfo.environment) {
+        if let app = NSApp, !app.isActive, !dialogHost.isAutomationLaunch(ProcessInfo.processInfo.environment) {
             if let attentionRequest { app.cancelUserAttentionRequest(attentionRequest) }
             attentionRequest = app.requestUserAttention(.criticalRequest)
         }

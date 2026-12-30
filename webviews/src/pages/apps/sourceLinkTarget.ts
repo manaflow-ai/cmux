@@ -42,7 +42,20 @@ export function sourceLink(source: AppGitSource): { text: string; href: string }
   const path = source.path?.replace(EDGE_SLASH_RE, "") ?? "";
   const shown = base.slice("https://".length) + (path ? `/${path}` : "");
   const tree = TREE_PATH[host];
-  const hrefPath = path ? `/${path.split("/").map(encodeURIComponent).join("/")}` : "";
-  const href = tree ? `${base}${tree}${commit}${hrefPath}` : base;
+  let href = base;
+  if (tree) {
+    let hrefPath = "";
+    if (path) {
+      let pos = 0;
+      while (pos <= path.length) {
+        const slash = path.indexOf("/", pos);
+        const end = slash === -1 ? path.length : slash;
+        hrefPath += `/${encodeURIComponent(path.slice(pos, end))}`;
+        if (slash === -1) break;
+        pos = slash + 1;
+      }
+    }
+    href = `${base}${tree}${commit}${hrefPath}`;
+  }
   return { text: `${shown} @ ${commit.slice(0, 7)}`, href };
 }

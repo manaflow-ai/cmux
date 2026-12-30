@@ -120,9 +120,9 @@ impl Extend<u8> for MouseModeSignature {
     fn extend<T: IntoIterator<Item = u8>>(&mut self, iter: T) {
         for byte in iter {
             let index = usize::from(self.stored_len);
-            if index < self.bytes.len() {
-                self.bytes[index] = byte;
-                self.stored_len += 1;
+            if let Some(slot) = self.bytes.get_mut(index) {
+                *slot = byte;
+                self.stored_len = self.stored_len.saturating_add(1);
             } else {
                 self.overflow_hash ^= u64::from(byte);
                 self.overflow_hash = self.overflow_hash.wrapping_mul(0x100_0000_01b3);
@@ -413,7 +413,7 @@ impl MouseEncoder {
             )
         };
         if result == sys::GHOSTTY_OUT_OF_SPACE {
-            let mut big = vec![0u8; written.max(buf.len() * 2)];
+            let mut big = vec![0u8; written.max(buf.len().saturating_mul(2))];
             let mut big_written = 0;
             check(unsafe {
                 sys::ghostty_mouse_encoder_encode(
@@ -424,11 +424,11 @@ impl MouseEncoder {
                     &mut big_written,
                 )
             })?;
-            out.extend(big[..big_written].iter().copied());
+            out.extend(big.get(..big_written).unwrap_or_default().iter().copied());
             return Ok(());
         }
         check(result)?;
-        out.extend(buf[..written].iter().copied());
+        out.extend(buf.get(..written).unwrap_or_default().iter().copied());
         Ok(())
     }
 }

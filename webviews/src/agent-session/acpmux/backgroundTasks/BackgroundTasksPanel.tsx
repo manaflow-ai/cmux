@@ -1,4 +1,5 @@
 // The Background tasks panel (Leo, 2026-10-29: "i like these tasks i like the order that things split
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 // on the right i want that in cmux next"), Claude Desktop's panel of the same name in our colours,
 // glass and type. It docks in the chat's right column, under the side panel when one is open
 // (App.tsx, backgroundTasks.css), so it splits below what is already on the right.
@@ -622,27 +623,50 @@ function VirtualizedFinishedRows({
   // Keep the mounted window synced with scroll at 120Hz via rAF coalescing and passive listener.
   useEffect(() => {
     const scroller = listRef.current;
+    const doc = scroller?.ownerDocument ?? hostRef.current?.ownerDocument ?? document;
+    const view = doc.defaultView ?? window;
+    let raf = 0;
+    let dirtyWhileHidden = false;
     const update = () => {
+      if (isPageHidden(doc)) {
+        dirtyWhileHidden = true;
+        return;
+      }
+      dirtyWhileHidden = false;
       const { scrollTop, viewport, offsetTop } = readMetrics();
       const activeFocus = target !== undefined && releasedFocusRef.current === target ? undefined : focusIndex;
       const next = finishedWindowRange(entries.length, scrollTop, viewport, offsetTop, activeFocus);
       setWindowRange((prev) => (prev.start === next.start && prev.end === next.end ? prev : next));
     };
     update();
-    if (!scroller) return;
-    let raf = 0;
     const onScroll = () => {
       if (target !== undefined) releasedFocusRef.current = target;
+      if (isPageHidden(doc)) {
+        dirtyWhileHidden = true;
+        return;
+      }
       if (raf !== 0) return;
-      raf = window.requestAnimationFrame(() => {
+      raf = view.requestAnimationFrame(() => {
         raf = 0;
         update();
       });
     };
-    scroller.addEventListener("scroll", onScroll, { passive: true });
+    scroller?.addEventListener("scroll", onScroll, { passive: true });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (raf !== 0) {
+          view.cancelAnimationFrame(raf);
+          raf = 0;
+          dirtyWhileHidden = true;
+        }
+        return;
+      }
+      if (dirtyWhileHidden) update();
+    }, doc);
     return () => {
-      scroller.removeEventListener("scroll", onScroll);
-      if (raf !== 0) window.cancelAnimationFrame(raf);
+      stopVisibility();
+      scroller?.removeEventListener("scroll", onScroll);
+      if (raf !== 0) view.cancelAnimationFrame(raf);
     };
   }, [listRef, entries.length, focusIndex, target, readMetrics]);
 

@@ -37,20 +37,25 @@ export function agentSideRows(
   queue: AcpmuxSnapshot["queue"],
 ): AgentSideRow[] {
   const rows: AgentSideRow[] = [];
-  if (surgeShows(surge))
-    rows.push({
+  if (surgeShows(surge)) {
+    const heldRow: AgentSideRow = {
       id: "held",
       kind: "held",
       title: t("surge.title"),
-      ...(surge.needYou > 0 ? { detail: t("surge.needYou", { n: surge.needYou }) } : {}),
       trailing: t("surge.held", { n: surge.held }),
-    });
-  for (const entry of systemQueue(queue)) {
+    };
+    if (surge.needYou > 0) heldRow.detail = t("surge.needYou", { n: surge.needYou });
+    rows.push(heldRow);
+  }
+  const queued = systemQueue(queue);
+  for (let i = 0; i < queued.length; i += 1) {
+    const entry = queued[i]!;
     const text = shownText(entry, t);
+    const nl = text.indexOf("\n");
     rows.push({
       id: `queued:${entry.id}`,
       kind: "queued",
-      title: text.split("\n", 1)[0] ?? "",
+      title: nl === -1 ? text : text.slice(0, nl),
       detail: t("composer.queueSystem"),
       help: text,
     });

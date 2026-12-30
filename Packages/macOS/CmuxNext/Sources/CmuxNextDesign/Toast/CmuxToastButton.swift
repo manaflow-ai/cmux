@@ -61,7 +61,27 @@ public final class CmuxToastButton: ClickableButton {
         .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold))
     private static let closeSymbol = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)?
         .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold))
+    struct IntrinsicWidthKey: Equatable {
+        let title: String
+        let font: NSFont?
+        let chevronWidth: CGFloat
+        let style: Style
+    }
+    struct StyleLayerState: Equatable {
+        let writesBackground: Bool
+        let cornerRadius: CGFloat?
+        let backgroundColor: CGColor?
+        let tintColor: CGColor
+    }
+    struct LayoutKey: Equatable {
+        let boundsSize: NSSize
+        let radius: CGFloat
+        let restsOnFill: Bool
+    }
     private var renderedTitleKey: TitleKey?
+    private(set) var cachedIntrinsicWidth: (key: IntrinsicWidthKey, width: CGFloat)?
+    private(set) var appliedLayerStyle: StyleLayerState?
+    private(set) var cachedLayoutKey: LayoutKey?
     var makeAttributedTitle: @MainActor (String, NSFont, NSColor) -> NSAttributedString = { title, font, color in
         NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: color])
     }
@@ -115,12 +135,18 @@ public final class CmuxToastButton: ClickableButton {
 
     public override var intrinsicContentSize: NSSize {
         guard style != .close else { return NSSize(width: Self.height, height: Self.height) }
-        let text = attributedTitle.size()
         let chevron = image.map { ceil($0.size.width) + Self.chevronGap } ?? 0
+        let key = IntrinsicWidthKey(title: plainTitle, font: renderedTitleKey?.font ?? font, chevronWidth: chevron, style: style)
+        if let cached = cachedIntrinsicWidth, cached.key == key {
+            return NSSize(width: cached.width, height: Self.height)
+        }
+        let text = attributedTitle.size()
         // Never narrower than the cell needs to draw the whole title: the cell's own insets clipped a title sized
         // to its text alone to "Restart cmux-tui…" (Leo, 2026-11-03).
         let drawn = cell.map { ceil($0.cellSize.width) } ?? 0
-        return NSSize(width: max(ceil(text.width) + chevron + Self.titlePadding * (style == .filled || style == .ink ? 3 : 2), drawn), height: Self.height)
+        let width = max(ceil(text.width) + chevron + Self.titlePadding * (style == .filled || style == .ink ? 3 : 2), drawn)
+        cachedIntrinsicWidth = (key, width)
+        return NSSize(width: width, height: Self.height)
     }
 
     /// The frame is the alignment rect: the toast's row centres the frames, so Details and close sit on one
@@ -131,48 +157,61 @@ public final class CmuxToastButton: ClickableButton {
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     private func applyStyle() {
+        let radius = fittedRadius
         performWithTheme {
+            let tint: NSColor
+            var writesBackground = false
+            var bgRadius: CGFloat?
+            var bgColor: CGColor?
             switch style {
             case .action:
                 // Open, it is a quiet link (secondary text, lit to primary under the pointer).
-                let color = Palette.toastText(!isOn || hover.state.hovering || hover.state.pressed ? .primary : .secondary)
-                setStyledTitle(Typography.cardTitle, color: color)
-                contentTintColor = color
+                tint = Palette.toastText(!isOn || hover.state.hovering || hover.state.pressed ? .primary : .secondary)
+                setStyledTitle(Typography.cardTitle, color: tint)
             case .quiet:
-                let color = Palette.toastText(hover.state.hovering || hover.state.pressed ? .primary : .secondary)
-                setStyledTitle(Typography.cardMessage, color: color)
-                contentTintColor = color
+                tint = Palette.toastText(hover.state.hovering || hover.state.pressed ? .primary : .secondary)
+                setStyledTitle(Typography.cardMessage, color: tint)
                 // The hover fill lives in this layer's background (ChromeHover behindContent): the resting fill
                 // goes there only while the pointer is off, and nothing here clears the hover's own fill.
                 if restsOnFill, !hover.state.hovering, !hover.state.pressed {
-                    wantsLayer = true
-                    layer?.cornerRadius = fittedRadius
-                    layer?.backgroundColor = Palette.toastText(.primary).withAlphaComponent(0.08).cgColor
+                    writesBackground = true
+                    bgRadius = radius
+                    bgColor = Palette.toastText(.primary).withAlphaComponent(0.08).cgColor
                 }
             case .close:
-                contentTintColor = Palette.toastText(hover.state.hovering || hover.state.pressed ? .primary : .secondary)
+                tint = Palette.toastText(hover.state.hovering || hover.state.pressed ? .primary : .secondary)
             case .filled:
                 // The accent fill, a little deeper under the pointer and pressed; the title on it in the
                 // theme's on-accent ink.
-                wantsLayer = true
-                layer?.cornerRadius = fittedRadius
+                writesBackground = true
+                bgRadius = radius
                 let fill = Palette.accentFill
                 let lit = hover.state.pressed ? fill.blended(withFraction: 0.2, of: .black) : hover.state.hovering ? fill.blended(withFraction: 0.1, of: .black) : fill
-                layer?.backgroundColor = (lit ?? fill).cgColor
-                setStyledTitle(Typography.cardTitle, color: Palette.onAccent)
-                contentTintColor = Palette.onAccent
+                bgColor = (lit ?? fill).cgColor
+                tint = Palette.onAccent
+                setStyledTitle(Typography.cardTitle, color: tint)
             case .ink:
                 // The toast's primary text color as the fill, a little lighter under the pointer and pressed (the
                 // fill is the only thing a held button changes); the title in the inverse ink.
-                wantsLayer = true
-                layer?.cornerRadius = fittedRadius
+                writesBackground = true
+                bgRadius = radius
                 let fill = Palette.toastText(.primary)
                 let lit = hover.state.pressed ? fill.withAlphaComponent(0.72) : hover.state.hovering ? fill.withAlphaComponent(0.86) : fill
-                layer?.backgroundColor = lit.cgColor
-                let title = Palette.toastInkTitle()
-                setStyledTitle(Typography.bodyEmphasized, color: title)
-                contentTintColor = title
+                bgColor = lit.cgColor
+                tint = Palette.toastInkTitle()
+                setStyledTitle(Typography.bodyEmphasized, color: tint)
             }
+            let state = StyleLayerState(writesBackground: writesBackground, cornerRadius: bgRadius, backgroundColor: bgColor, tintColor: tint.cgColor)
+            let layerMatches = !writesBackground
+                || (wantsLayer && layer?.backgroundColor == bgColor && (bgRadius == nil || layer?.cornerRadius == bgRadius))
+            guard appliedLayerStyle != state || !layerMatches else { return }
+            appliedLayerStyle = state
+            if writesBackground {
+                if !wantsLayer { wantsLayer = true }
+                if let bgRadius, layer?.cornerRadius != bgRadius { layer?.cornerRadius = bgRadius }
+                if layer?.backgroundColor != bgColor { layer?.backgroundColor = bgColor }
+            }
+            if contentTintColor != tint { contentTintColor = tint }
         }
     }
 
@@ -184,8 +223,10 @@ public final class CmuxToastButton: ClickableButton {
                      blue: $0.blueComponent, alpha: $0.alphaComponent)
         }
         if let key, renderedTitleKey == key, attributedTitle.length == plainTitle.utf16.count { return }
+        let sizeChanged = renderedTitleKey?.title != plainTitle || renderedTitleKey?.font != font
         attributedTitle = makeAttributedTitle(plainTitle, font, color)
         renderedTitleKey = key
+        if sizeChanged { cachedIntrinsicWidth = nil }
     }
 
     /// Shows `title` (Details while off, Hide Details while on): VoiceOver reads it and the button
@@ -204,14 +245,19 @@ public final class CmuxToastButton: ClickableButton {
     private func changeHover(_ change: (inout ChromeHover.State) -> Void) {
         var state = hover.state
         change(&state)
+        guard state != hover.state else { return }
         hover.state = state
         applyStyle()
     }
 
     public override func layout() {
         super.layout()
-        hover.cornerRadius = fittedRadius
-        if restsOnFill { layer?.cornerRadius = fittedRadius }
+        let radius = fittedRadius
+        let key = LayoutKey(boundsSize: bounds.size, radius: radius, restsOnFill: restsOnFill)
+        guard cachedLayoutKey != key else { return }
+        cachedLayoutKey = key
+        if hover.cornerRadius != radius { hover.cornerRadius = radius }
+        if restsOnFill, layer?.cornerRadius != radius { layer?.cornerRadius = radius }
         hover.layout()
     }
 

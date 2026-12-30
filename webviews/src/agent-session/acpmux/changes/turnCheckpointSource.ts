@@ -2,8 +2,9 @@
 // prompt and the one it took when the turn ended on the turn's `turn_result` (checkpointId,
 // endCheckpointId), and the session host diffs the pair (`git.checkpoint.diff`). The answer has
 // the shape `TurnCheckpointWire` names (turnCheckpoint.ts).
-import { endsTurn, turnRows } from "../diff";
+import { endsTurn } from "../diff";
 import type { AcpmuxRow } from "../model";
+import { opensTurn } from "../turnStart";
 import type { TurnCheckpointWire } from "./turnCheckpoint";
 
 /// A turn's checkpoints as acpmux recorded them: `from` is null when acpmux could not take the
@@ -20,7 +21,10 @@ export function readSummaryCheckpoint(message: unknown): SummaryCheckpoint | und
   const from = text(raw.checkpointId) ?? null;
   const to = text(raw.endCheckpointId);
   const reason = text(raw.checkpointError);
-  return { from, ...(to ? { to } : {}), ...(reason ? { reason } : {}) };
+  const checkpoint: SummaryCheckpoint = { from };
+  if (to !== undefined) checkpoint.to = to;
+  if (reason !== undefined) checkpoint.reason = reason;
+  return checkpoint;
 }
 
 /// Diffs checkpoint `from` against `to` on the session host.
@@ -54,15 +58,36 @@ export async function readTurnFromRows(
   };
 }
 
+function endedTurnAt(rows: readonly AcpmuxRow[], index: number): SummaryCheckpoint | "unsupported" | undefined {
+  let start = index;
+  while (start > 0 && !opensTurn(rows[start]!)) start -= 1;
+  let end = index + 1;
+  const len = rows.length;
+  while (end < len && !opensTurn(rows[end]!)) end += 1;
+  let firstSummary: AcpmuxRow | undefined;
+  let endingSummary: AcpmuxRow | undefined;
+  for (let i = start; i < end; i += 1) {
+    const row = rows[i]!;
+    if (row.kind !== "turnSummary") continue;
+    if (firstSummary === undefined) firstSummary = row;
+    if (!row.continued) {
+      endingSummary = row;
+      break;
+    }
+  }
+  if (!endingSummary) return undefined;
+  const endCheckpoint = endingSummary.checkpoint;
+  if (!endCheckpoint) return "unsupported";
+  return { from: (firstSummary!.checkpoint ?? endCheckpoint).from, to: endCheckpoint.to };
+}
+
 /// The checkpoints of the ended turn holding `rowId`, as `readTurnFromRows` pairs them: undefined
 /// before the turn ends, "unsupported" from an acpmux that records none.
 function endedTurn(rows: readonly AcpmuxRow[], rowId: string): SummaryCheckpoint | "unsupported" | undefined {
-  const summaries = turnRows([...rows], rowId).filter((row) => row.kind === "turnSummary");
-  const summary = summaries.find(endsTurn);
-  if (!summary) return undefined;
-  const end = summary.checkpoint;
-  if (!end) return "unsupported";
-  return { from: (summaries[0]!.checkpoint ?? end).from, to: end.to };
+  for (let i = 0; i < rows.length; i += 1) {
+    if (rows[i]!.id === rowId) return endedTurnAt(rows, i);
+  }
+  return undefined;
 }
 
 /// The checkpoint pair of the ended turn holding `rowId`, the one `readTurnFromRows` diffs;
@@ -79,7 +104,11 @@ export function turnCheckpointPair(
 /// The pair of the chat's latest ended turn (the header's Changes offers it as Last turn).
 export function latestTurnCheckpointPair(rows: readonly AcpmuxRow[]): { from: string; to: string } | undefined {
   for (let index = rows.length - 1; index >= 0; index -= 1) {
-    if (endsTurn(rows[index]!)) return turnCheckpointPair(rows, rows[index]!.id);
+    if (endsTurn(rows[index]!)) {
+      const ended = endedTurnAt(rows, index);
+      if (!ended || ended === "unsupported" || !ended.from || !ended.to) return undefined;
+      return { from: ended.from, to: ended.to };
+    }
   }
   return undefined;
 }

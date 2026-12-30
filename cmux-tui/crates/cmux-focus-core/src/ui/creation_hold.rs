@@ -173,7 +173,7 @@ impl CreationHold {
     }
 
     pub fn open(&mut self, open: Open, live: &Live) -> Opened {
-        self.next_id += 1;
+        self.next_id = self.next_id.saturating_add(1);
         let id = self.next_id;
         self.newest_creation = id;
         self.newest_opened_at_ns = Some(open.at_ns.unwrap_or(live.now_ns));
@@ -549,29 +549,29 @@ impl CreationHold {
     }
 
     pub fn reduce_tab_keys(&mut self, drops_lone_close: bool, live: &Live) -> (i64, i64) {
-        let mut open: BTreeMap<Option<String>, Vec<usize>> = BTreeMap::new();
-        let (mut gone, mut pairs, mut lost) = (BTreeSet::new(), 0, 0);
+        let mut open: BTreeMap<Option<&str>, Vec<usize>> = BTreeMap::new();
+        let (mut gone, mut pairs, mut lost) = (BTreeSet::new(), 0i64, 0i64);
         for (index, key) in self.events.iter().enumerate() {
             match live.kinds.get(&key.event) {
-                Some(TabKey::Makes) => open.entry(key.pane.clone()).or_default().push(index),
+                Some(TabKey::Makes) => open.entry(key.pane.as_deref()).or_default().push(index),
                 Some(TabKey::Closes) => {
-                    if let Some(made) = open.get_mut(&key.pane).and_then(Vec::pop) {
+                    if let Some(made) = open.get_mut(&key.pane.as_deref()).and_then(Vec::pop) {
                         gone.insert(made);
                         gone.insert(index);
-                        pairs += 1;
+                        pairs = pairs.saturating_add(1);
                     } else if drops_lone_close {
                         gone.insert(index);
-                        lost += 1;
+                        lost = lost.saturating_add(1);
                     }
                 }
                 None => open.clear(),
             }
         }
         if !gone.is_empty() {
-            let mut index = 0;
+            let mut index = 0usize;
             self.events.retain(|_| {
                 let keep = !gone.contains(&index);
-                index += 1;
+                index = index.saturating_add(1);
                 keep
             });
         }
@@ -597,8 +597,8 @@ impl CreationHold {
         if let Some(id) = self.lane_tabs.iter().find(|(_, t)| **t == lane.tab).map(|(id, _)| *id) {
             return id;
         }
-        self.adopted += 1;
-        let id = -self.adopted;
+        self.adopted = self.adopted.saturating_add(1);
+        let id = self.adopted.saturating_neg();
         self.lane_tabs.insert(id, lane.tab.clone());
         set(&mut self.lane_machines, id, lane.machine.clone());
         set(&mut self.new_terminals.surfaces, id, lane.made_surface);
@@ -621,7 +621,7 @@ impl CreationHold {
 
     pub fn waited_past_reply_bound(&self, bound_ns: Option<i64>, live: &Live) -> bool {
         self.awaits_creation_reply()
-            && live.now_ns - self.newest_opened_at_ns.unwrap_or(self.began_ns)
+            && live.now_ns.saturating_sub(self.newest_opened_at_ns.unwrap_or(self.began_ns))
                 >= bound_ns.unwrap_or(self.reply_wait_limit_ns)
     }
 
@@ -714,10 +714,10 @@ impl CreationHold {
         live: &Live,
     ) -> Vec<HeldKey> {
         let mut keys: Vec<HeldKey> = Vec::new();
-        let mut untyped = 0;
+        let mut untyped = 0i64;
         for held in self.events.iter().filter(|h| kept.is_none() || h.creation != kept) {
             if self.is_stranded(held.creation, live) {
-                untyped += 1;
+                untyped = untyped.saturating_add(1);
                 continue;
             }
             let lane = self.held_lane(held.creation, live);
@@ -745,7 +745,7 @@ impl CreationHold {
                 }),
             }
         }
-        self.untyped_terminal_keys += untyped;
+        self.untyped_terminal_keys = self.untyped_terminal_keys.saturating_add(untyped);
         self.events.retain(|h| !(kept.is_none() || h.creation != kept));
         keys
     }
@@ -776,15 +776,16 @@ impl CreationHold {
 
     /// The window is gone: the runs held for a terminal, and how many keys went with it.
     pub fn take_for_closed_window(&mut self, live: &Live) -> (Vec<(Vec<u64>, HeldLane)>, i64) {
-        let mut lost = -self.untyped_terminal_keys;
+        let before_untyped = self.untyped_terminal_keys;
+        let mut lost = 0i64;
         let mut runs = Vec::new();
         for key in self.take_focused(None, None, &BTreeSet::new(), live) {
             match key {
                 HeldKey::Type { events, lane, .. } => runs.push((events, lane)),
-                HeldKey::Command { .. } | HeldKey::Run { .. } => lost += 1,
+                HeldKey::Command { .. } | HeldKey::Run { .. } => lost = lost.saturating_add(1),
             }
         }
-        lost += self.untyped_terminal_keys;
+        lost = lost.saturating_add(self.untyped_terminal_keys.saturating_sub(before_untyped));
         (runs, lost)
     }
 
@@ -804,7 +805,9 @@ impl CreationHold {
         if self.has_pending_creation() {
             return !self.waited_past_reply_bound(reply_limit_ns, live);
         }
-        if expiring && live.now_ns - self.replied_at_ns.unwrap_or(self.began_ns) >= limit_ns {
+        if expiring
+            && live.now_ns.saturating_sub(self.replied_at_ns.unwrap_or(self.began_ns)) >= limit_ns
+        {
             return false;
         }
         if self.holds_creation() {

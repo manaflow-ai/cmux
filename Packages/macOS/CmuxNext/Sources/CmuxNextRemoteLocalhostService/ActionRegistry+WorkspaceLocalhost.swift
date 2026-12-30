@@ -1,5 +1,5 @@
+import CmuxNextCompat
 public import CmuxNextDaemon
-import CmuxNextWakeups
 
 /// Set Workspace Localhost (cx-d0d.41, plans/cmux-next/remote-localhost.md 9):
 /// whose localhost a workspace's browser tabs reach is the person's own

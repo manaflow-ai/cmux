@@ -22,6 +22,7 @@ final class WebPopupRows: NSView {
     private(set) var mounted: [Int: (item: WebPopupHost.Item, view: NSView)] = [:]
     private(set) var itemCount = 0
     private var indexByID: [String: Int] = [:]
+    private var hasDuplicateIDs = false
     private var highlighted: String?
     private let style = PopupStyle.standard
     private static let separatorHeight: CGFloat = 9
@@ -51,9 +52,14 @@ final class WebPopupRows: NSView {
         if itemsChanged {
             rebuild(items)
         }
-        let highlightChanged = self.highlighted != highlighted
+        let previousHighlighted = self.highlighted
+        let highlightChanged = previousHighlighted != highlighted
         self.highlighted = highlighted
-        if highlightChanged || itemsChanged { paintHighlight() }
+        if itemsChanged {
+            paintHighlight()
+        } else if highlightChanged {
+            updateHighlight(from: previousHighlighted, to: highlighted)
+        }
         let targetSize = NSSize(width: superview?.bounds.width ?? frame.width, height: contentHeight)
         let sizeChanged = frame.size != targetSize
         if sizeChanged { setFrameSize(targetSize) }
@@ -70,13 +76,25 @@ final class WebPopupRows: NSView {
         itemsRevision &+= 1
         appliedBandRange = nil
         listWork.walked(items.count)
-        itemCount = items.filter { !$0.separator }.count
-        indexByID = Dictionary(items.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var nonSeparatorCount = 0
+        hasDuplicateIDs = false
+        indexByID.removeAll(keepingCapacity: true)
+        indexByID.reserveCapacity(items.count)
+        tops.removeAll(keepingCapacity: true)
+        tops.reserveCapacity(items.count + 1)
         var y: CGFloat = 0
-        tops = items.map { item in
-            defer { y += item.separator ? Self.separatorHeight : style.rowHeight }
-            return y
-        } + [y]
+        for (index, item) in items.enumerated() {
+            if !item.separator { nonSeparatorCount += 1 }
+            if indexByID[item.id] == nil {
+                indexByID[item.id] = index
+            } else {
+                hasDuplicateIDs = true
+            }
+            tops.append(y)
+            y += item.separator ? Self.separatorHeight : style.rowHeight
+        }
+        tops.append(y)
+        itemCount = nonSeparatorCount
         for (index, entry) in mounted where !items.indices.contains(index) || items[index] != entry.item {
             entry.view.removeFromSuperview()
             mounted[index] = nil
@@ -111,10 +129,26 @@ final class WebPopupRows: NSView {
         }
     }
 
+    /// O(1) highlight transition between two IDs when the item list itself did not change.
+    private func updateHighlight(from previous: String?, to next: String?) {
+        guard !hasDuplicateIDs else { paintHighlight(); return }
+        if let previous, let index = indexByID[previous],
+           let row = mounted[index]?.view as? PopupRowView, row.isHighlighted {
+            row.isHighlighted = false
+            listWork.configured()
+        }
+        if let next, let index = indexByID[next],
+           let row = mounted[index]?.view as? PopupRowView, !row.isHighlighted {
+            row.isHighlighted = true
+            listWork.configured()
+        }
+    }
+
     private func hovered(_ id: String) {
         guard id != highlighted else { return }
+        let previous = highlighted
         highlighted = id
-        paintHighlight()
+        updateHighlight(from: previous, to: id)
         onHover(id)
     }
 
@@ -202,9 +236,10 @@ final class WebPopupRows: NSView {
 /// A hairline between groups of a page menu's rows.
 private final class WebPopupSeparator: NSView {
     override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         performWithTheme {
-            Palette.separator.setFill()
-            NSRect(x: 6, y: bounds.midY.rounded(.down), width: max(0, bounds.width - 12), height: 1).fill()
+            ctx.setFillColor(Palette.separator.cgColor)
+            ctx.fill(CGRect(x: 6, y: bounds.midY.rounded(.down), width: max(0, bounds.width - 12), height: 1))
         }
     }
 }

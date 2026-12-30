@@ -290,6 +290,7 @@ async fn idle_claude_inline_btw_uses_the_one_shot_fallback() {
 /// `-btw-`), as a full disk or a store error would.
 struct RefusingBtwStore(Box<dyn acpmux::store::Store>);
 
+impl acpmux::store::StoreOps for RefusingBtwStore {}
 impl acpmux::store::Store for RefusingBtwStore {
     fn list(&self) -> anyhow::Result<Vec<acpmux::store::SessionMeta>> {
         self.0.list()

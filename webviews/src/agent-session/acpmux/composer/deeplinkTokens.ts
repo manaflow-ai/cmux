@@ -18,6 +18,8 @@ export const WEB_DEEPLINK_CLASS = "acpmux-web-deeplink";
 
 export const deeplinksKey = new PluginKey<DecorationSet>("acpmuxDeeplinks");
 const key = deeplinksKey;
+const EMPTY_ATTRS = {};
+const WEB_DEEPLINK_ATTRS = { class: WEB_DEEPLINK_CLASS };
 
 /// The decorations of the deeplinks in the textblock at `pos`, the old ones there taken out first.
 function redecorate(set: DecorationSet, doc: ProseNode, block: ProseNode, pos: number) {
@@ -32,22 +34,30 @@ function redecorate(set: DecorationSet, doc: ProseNode, block: ProseNode, pos: n
   // Not in inline code, where the send reads it as literal text too (toolMentionsIn).
   const code = doc.type.schema.marks.inlineCode;
   // Read in the textblock itself, never from the document's root: a paste of many paragraphs stays linear.
-  const tools = toolWords(text).filter((tool) => !code || !block.rangeHasMark(tool.start, tool.end, code));
-  if (!found.length && !tools.length) return next;
-  return next.add(doc, [
-    ...tools.map((tool) => Decoration.inline(start + tool.start, start + tool.end, {}, { deeplink: tool.href })),
-    ...found.map((link) =>
+  const rawTools = toolWords(text);
+  let decorations: Decoration[] | undefined;
+  for (let i = 0; i < rawTools.length; i += 1) {
+    const tool = rawTools[i]!;
+    if (code && block.rangeHasMark(tool.start, tool.end, code)) continue;
+    if (!decorations) decorations = [];
+    decorations.push(Decoration.inline(start + tool.start, start + tool.end, EMPTY_ATTRS, { deeplink: tool.href }));
+  }
+  for (let i = 0; i < found.length; i += 1) {
+    const link = found[i]!;
+    if (!decorations) decorations = [];
+    decorations.push(
       Decoration.inline(
         start + link.start,
         start + link.end,
         // A web deeplink is also markdown's autolink: the class lets markdownField.css take the link's
         // underline off, so one nothing names reads as plain text like an app link (which no autolink takes).
-        link.href.startsWith("https:") ? { class: WEB_DEEPLINK_CLASS } : {},
+        link.href.startsWith("https:") ? WEB_DEEPLINK_ATTRS : EMPTY_ATTRS,
         // Read by the titles plugin (deeplinkTitles.ts), which draws a known link as what it names.
         { deeplink: link.href },
       ),
-    ),
-  ]);
+    );
+  }
+  return decorations ? next.add(doc, decorations) : next;
 }
 
 /// Runs `visit` on each textblock (not code) that `from...to` touches.
@@ -79,14 +89,18 @@ export function deeplinkTokensPlugin(): Plugin {
         if (!tr.docChanged) return value;
         const { doc } = state;
         let set = value.map(tr.mapping, doc);
-        tr.mapping.maps.forEach((map, index) => {
-          const later = tr.mapping.slice(index + 1);
+        const maps = tr.mapping.maps;
+        for (let index = 0; index < maps.length; index += 1) {
+          const map = maps[index]!;
+          const later = index + 1 < maps.length ? tr.mapping.slice(index + 1) : undefined;
           map.forEach((_oldFrom, _oldTo, newFrom, newTo) => {
-            eachTextblock(doc, later.map(newFrom, -1), later.map(newTo, 1), (block, pos) => {
+            const from = later ? later.map(newFrom, -1) : newFrom;
+            const to = later ? later.map(newTo, 1) : newTo;
+            eachTextblock(doc, from, to, (block, pos) => {
               set = redecorate(set, doc, block, pos);
             });
           });
-        });
+        }
         return set;
       },
     },

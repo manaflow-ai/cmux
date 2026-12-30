@@ -1,7 +1,7 @@
 use super::*;
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    base::hex_lower(bytes)
 }
 
 /// A machine file copied into the staging folder, by its name there.
@@ -144,7 +144,9 @@ pub(crate) struct Hashing {
 impl Write for Hashing {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         let written = self.file.write(bytes)?;
-        self.hasher.update(&bytes[..written]);
+        if let Some(chunk) = bytes.get(..written) {
+            self.hasher.update(chunk);
+        }
         Ok(written)
     }
 
@@ -164,6 +166,13 @@ impl Drop for Staging {
 
 /// `rwxr-xr-x` back to its bits.
 pub(crate) fn mode_bits(display: &str) -> u32 {
+    if display.is_ascii() {
+        return display
+            .as_bytes()
+            .iter()
+            .take(9)
+            .fold(0, |mode, &b| (mode << 1) | u32::from(b != b'-'));
+    }
     display.chars().take(9).fold(0, |mode, c| (mode << 1) | u32::from(c != '-'))
 }
 
