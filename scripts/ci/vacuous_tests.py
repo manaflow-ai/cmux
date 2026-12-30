@@ -52,9 +52,12 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import multiprocessing
+import os
 import re
 import subprocess
 import sys
+import threading
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -726,8 +729,12 @@ def skip_reason(lang: str, t: dict) -> tuple[str, str] | None:
     return None
 
 
+def _is_mock_hit(h: str) -> bool:
+    return bool(MOCK.search(h) or (MOCK_COUNT.search(h) and DOUBLE.search(h)))
+
+
 def mocks_only(hits: list[str]) -> bool:
-    return bool(hits) and all(MOCK.search(h) or (MOCK_COUNT.search(h) and DOUBLE.search(h)) for h in hits)
+    return bool(hits) and all(_is_mock_hit(h) for h in hits)
 
 
 def _line_around(text: str, i: int) -> str:
@@ -736,34 +743,209 @@ def _line_around(text: str, i: int) -> str:
     return text[a:b if b >= 0 else len(text)]
 
 
+def _analyze_py_fn(
+    node: ast.AST, candidate_test: bool, skip_dec: str | None, keep_summary: bool,
+) -> tuple[bool, bool, set[str], dict | None]:
+    """Single-pass AST walk for one Python function: (is_test, has_direct_assert, calls_all, summary)."""
+    has_ret_annot = candidate_test and (
+        node.returns is not None
+        and not (isinstance(node.returns, ast.Constant) and node.returns.value is None)
+    )
+    is_test = candidate_test and not has_ret_annot
+    need_classify = is_test and keep_summary and not skip_dec
+    has_direct_assert = False
+    direct_non_mock = False
+    direct_mock = False
+    has_calls = False
+    calls_all: set[str] = set()
+    other_call_nodes: list[tuple[str, ast.Call]] = []
+
+    for sub in ast.walk(node):
+        if sub is node:
+            continue
+        if is_test and isinstance(sub, ast.Return) and sub.value is not None:
+            is_test = False
+            need_classify = False
+            if other_call_nodes:
+                other_call_nodes.clear()
+        elif isinstance(sub, (ast.Assert, ast.Raise)):
+            has_direct_assert = True
+            if need_classify and not direct_non_mock:
+                if _is_mock_hit(ast.unparse(sub)):
+                    direct_mock = True
+                else:
+                    direct_non_mock = True
+                    if other_call_nodes:
+                        other_call_nodes.clear()
+        elif isinstance(sub, ast.Call):
+            has_calls = True
+            name = _py_call_name(sub)
+            if name:
+                calls_all.add(name)
+            is_direct = (
+                (bool(HELPER_NAME.search(name)) and not NOT_HELPER.search(name))
+                or "raises" in name.lower()
+                or name == "fail"
+                or (
+                    bool(sub.keywords)
+                    and any(
+                        k.arg == "check" and isinstance(k.value, ast.Constant) and k.value.value is True
+                        for k in sub.keywords
+                    )
+                )
+            )
+            if is_direct:
+                has_direct_assert = True
+                if need_classify and not direct_non_mock:
+                    if _is_mock_hit(ast.unparse(sub)):
+                        direct_mock = True
+                    else:
+                        direct_non_mock = True
+                        if other_call_nodes:
+                            other_call_nodes.clear()
+            elif need_classify and not direct_non_mock and name:
+                other_call_nodes.append((name, sub))
+
+    if not is_test or not keep_summary:
+        return is_test, has_direct_assert, calls_all, None
+    if skip_dec:
+        return True, has_direct_assert, calls_all, {
+            "direct_non_mock": False,
+            "direct_mock": False,
+            "has_calls": has_calls,
+            "non_mock_calls": (),
+            "mock_calls": (),
+            "uncond_skip": False,
+        }
+    non_mock_calls: set[str] = set()
+    mock_calls: set[str] = set()
+    if not direct_non_mock and other_call_nodes:
+        for cname, cnode in other_call_nodes:
+            if cname in non_mock_calls:
+                continue
+            if _is_mock_hit(ast.unparse(cnode)):
+                mock_calls.add(cname)
+            else:
+                non_mock_calls.add(cname)
+    return True, has_direct_assert, calls_all, {
+        "direct_non_mock": direct_non_mock,
+        "direct_mock": direct_mock,
+        "has_calls": has_calls,
+        "non_mock_calls": tuple(non_mock_calls),
+        "mock_calls": tuple(mock_calls),
+        "uncond_skip": py_unconditional_skip(node),
+    }
+
+
+def _scan_py_source(src: str, keep_tests: bool) -> tuple[list[tuple[str, bool, set[str]]], list[dict]]:
+    try:
+        tree = ast.parse(src)
+    except SyntaxError:
+        return [], []
+    tests: list[dict] = []
+    def_rows: list[tuple[str, bool, set[str]]] = []
+    test_rows: list[tuple[str, bool, set[str]]] = []
+
+    def visit(body: list[ast.stmt], cls_skip: str | None, in_class: bool) -> None:
+        for node in body:
+            if isinstance(node, ast.ClassDef):
+                visit(node.body, _py_skip_decorator(node.decorator_list) or cls_skip, True)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                candidate_test = node.name.startswith("test_") or (in_class and node.name.startswith("test"))
+                skip_dec = (_py_skip_decorator(node.decorator_list) or cls_skip) if candidate_test else None
+                is_test, has_assert, calls_all, summary = _analyze_py_fn(
+                    node, candidate_test, skip_dec, keep_tests,
+                )
+                if is_test:
+                    test_rows.append((node.name, has_assert, calls_all))
+                    if keep_tests:
+                        tests.append({
+                            "name": node.name,
+                            "line": node.lineno,
+                            "skip": skip_dec,
+                            "summary": summary,
+                        })
+                else:
+                    def_rows.append((node.name, has_assert, calls_all))
+
+    visit(tree.body, None, False)
+    # Match original ordering: defs followed by tests.
+    return def_rows + test_rows, tests
+
+
+def _scan_one_file(args: tuple[str, str, bool]) -> tuple[str, str, list[tuple[str, bool, set[str]]], list[dict]] | None:
+    root_str, rel, keep_tests = args
+    lang = language_of(rel)
+    if not lang:
+        return None
+    try:
+        with open(os.path.join(root_str, rel), encoding="utf-8", errors="replace") as fh:
+            src = fh.read()
+    except OSError:
+        return None
+    if lang == "python":
+        rows, tests = _scan_py_source(src, keep_tests)
+        return rel, lang, rows, (tests if keep_tests else [])
+    if lang == "rust" and "test" not in src:
+        tests, defs = [], extract_rust(src)[1]
+    else:
+        tests, defs = {"rust": extract_rust, "swift": extract_swift, "ts": extract_ts}[lang](src)
+    rows = []
+    for name, body in defs:
+        calls = calls_in(body, lang)
+        asserts = bool(ASSERT_RX[lang].search(body)) or helper_named(calls)
+        rows.append((name, asserts, calls))
+    return rel, lang, rows, (tests if keep_tests else [])
+
+
+def _scan_file_chunk(items: list[tuple[str, str, bool]]) -> list[tuple[str, str, list[tuple[str, bool, set[str]]], list[dict]]]:
+    out = []
+    for item in items:
+        res = _scan_one_file(item)
+        if res is not None:
+            out.append(res)
+    return out
+
+
 def scan(root: Path, roots: list[str], only: set[str] | None = None,
          files: list[str] | None = None) -> dict:
     paths = files if files is not None else walk_files(root, roots)
+    root_str = str(root)
+    work = [(root_str, rel, only is None or rel in only) for rel in paths if language_of(rel)]
+    results: list[tuple[str, str, list[tuple[str, bool, set[str]]], list[dict]]] | None = None
+    workers = min(4, os.cpu_count() or 1)
+    if (
+        len(work) >= 32
+        and workers >= 2
+        and hasattr(os, "fork")
+        and threading.active_count() == 1
+        and not multiprocessing.current_process().daemon
+        and getattr(sys.modules.get(__name__), "_scan_file_chunk", None) is _scan_file_chunk
+    ):
+        chunks = [work[w::workers] for w in range(workers)]
+        try:
+            ctx = multiprocessing.get_context("fork")
+            pool = ctx.Pool(processes=workers)
+            try:
+                batches = pool.map(_scan_file_chunk, chunks)
+                pool.close()
+                pool.join()  # bounded: all map tasks completed and pool is closed
+            except BaseException:
+                pool.terminate()
+                pool.join()  # bounded: pool workers were terminated
+                raise
+            results = [item for batch in batches for item in batch]
+        except (OSError, ValueError):
+            results = None
+    if results is None:
+        results = _scan_file_chunk(work)
+
     parsed: dict[str, tuple[str, list[dict]]] = {}
     index = Index()
-    for rel in paths:
-        lang = language_of(rel)
-        if not lang:
-            continue
-        try:
-            src = (root / rel).read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        if lang == "python":
-            tests, defs = extract_python(src)
-            # Tests go in too: a test may call another test method as its check.
-            for name, node in defs + [(t["name"], t["node"]) for t in tests]:
-                found, _ = py_asserts(node, set())
-                index.add(lang, rel, name, bool(found), py_calls(node))
-        else:
-            if lang == "rust" and "test" not in src:
-                tests, defs = [], extract_rust(src)[1]
-            else:
-                tests, defs = {"rust": extract_rust, "swift": extract_swift, "ts": extract_ts}[lang](src)
-            for name, body in defs:
-                asserts = bool(ASSERT_RX[lang].search(body)) or helper_named(calls_in(body, lang))
-                index.add(lang, rel, name, asserts, calls_in(body, lang))
-        if tests and (only is None or rel in only):
+    for rel, lang, rows, tests in results:
+        for name, asserts, calls in rows:
+            index.add(lang, rel, name, asserts, calls)
+        if tests:
             parsed[rel] = (lang, tests)
     index.finish()
 
@@ -797,6 +979,21 @@ def classify(lang: str, t: dict, helpers: set[str]) -> tuple[str, str, str] | No
     if lang == "python":
         if t["skip"]:
             return "skipped", "high", f"@{t['skip']}"
+        summary = t.get("summary")
+        if summary is not None:
+            if summary["uncond_skip"]:
+                return "skipped", "high", "skipTest at the top level"
+            if summary["direct_non_mock"]:
+                return None
+            has_helper_non_mock = any(n in helpers for n in summary["non_mock_calls"])
+            if has_helper_non_mock:
+                return None
+            has_any_assert = summary["direct_mock"] or any(n in helpers for n in summary["mock_calls"])
+            if not has_any_assert:
+                has_calls = summary["has_calls"]
+                return "no_assertion", ("medium" if has_calls else "high"), \
+                    "calls code but asserts nothing" if has_calls else "calls nothing"
+            return "mocks_only", "low", "every assertion is on mock calls"
         node = t["node"]
         if py_unconditional_skip(node):
             return "skipped", "high", "skipTest at the top level"
