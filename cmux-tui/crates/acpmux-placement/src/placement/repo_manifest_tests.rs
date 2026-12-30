@@ -194,3 +194,140 @@ fn parses_this_repository_setup_manifest() {
     assert_eq!(hint.prefer, Some(PlacementPreference::Devbox));
     assert!(hint.local_git_fetch_restricted);
 }
+
+#[test]
+fn parse_hint_supports_default_machine_and_fallback_machines() {
+    let hint = parse_hint(
+        r#"{
+            "schema": "cmux.setup/v1",
+            "version": 1,
+            "steps": [],
+            "placement": {
+                "prefer": "devbox",
+                "defaultMachine": "  devbox1  ",
+                "fallbackMachines": ["devbox2", "DEVBOX1", "devbox3", "devbox2", "", 42, "devbox4"]
+            }
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(hint.prefer, Some(PlacementPreference::Devbox));
+    assert_eq!(hint.default_machine.as_deref(), Some("devbox1"));
+    assert_eq!(hint.fallback_machines, vec!["devbox2", "devbox3", "devbox4"]);
+    assert!(hint.prefers_remote());
+
+    let machine_only =
+        parse_hint(r#"{"placement":{"defaultMachine":"devbox1","fallbackMachines":["devbox2"]}}"#)
+            .unwrap();
+    assert_eq!(machine_only.prefer, None);
+    assert_eq!(machine_only.default_machine.as_deref(), Some("devbox1"));
+    assert_eq!(machine_only.fallback_machines, vec!["devbox2"]);
+    assert!(machine_only.prefers_remote());
+
+    let fallback_only =
+        parse_hint(r#"{"placement":{"fallbackMachines":["devbox2","devbox3"]}}"#).unwrap();
+    assert_eq!(fallback_only.default_machine, None);
+    assert_eq!(fallback_only.fallback_machines, vec!["devbox2", "devbox3"]);
+    assert!(fallback_only.prefers_remote());
+
+    let local_override =
+        parse_hint(r#"{"placement":{"prefer":"local","fallbackMachines":["devbox2"]}}"#).unwrap();
+    assert!(!local_override.prefers_remote());
+
+    assert_eq!(
+        parse_hint(r#"{"placement":{"defaultMachine":"  ","fallbackMachines":["\n",""]}}"#),
+        None
+    );
+}
+
+#[test]
+fn parse_hint_caps_fallback_machines_count() {
+    let items: Vec<String> =
+        (0..(MAX_FALLBACK_MACHINES + 10)).map(|i| format!("\"devbox{i}\"")).collect();
+    let doc = format!(r#"{{"placement":{{"fallbackMachines":[{}]}}}}"#, items.join(","));
+    let hint = parse_hint(&doc).unwrap();
+    assert_eq!(hint.fallback_machines.len(), MAX_FALLBACK_MACHINES);
+    assert_eq!(hint.fallback_machines[0], "devbox0");
+    assert_eq!(
+        hint.fallback_machines[MAX_FALLBACK_MACHINES - 1],
+        format!("devbox{}", MAX_FALLBACK_MACHINES - 1)
+    );
+}
+
+#[test]
+fn local_build_guard_honors_env_override_and_host_capabilities_manifest() {
+    let home = tempfile::tempdir().unwrap();
+    let config_dir = home.path().join(".config").join(cmux_config::NEXT_DIR);
+    fs::create_dir_all(&config_dir).unwrap();
+    let manifest_path = config_dir.join(HOST_CAPABILITIES_FILE_NAME);
+
+    fs::write(
+        &manifest_path,
+        r#"{
+            "schema_version": 1,
+            "host": "DEVBOX0.example.test",
+            "local_builds_blocked": true,
+            "local_builds_blocked_reason": "devbox0: interactive personal workstation"
+        }"#,
+    )
+    .unwrap();
+    let from_manifest = load_local_build_guard_from("devbox0", Some(home.path()), |_| None);
+    assert!(from_manifest.blocked);
+    assert_eq!(from_manifest.source, Some("host_capabilities"));
+    assert_eq!(from_manifest.reason.as_deref(), Some("devbox0: interactive personal workstation"));
+
+    let wrong_host = load_local_build_guard_from("devbox9", Some(home.path()), |_| None);
+    assert!(!wrong_host.blocked);
+
+    let disabled = load_local_build_guard_from("devbox0", Some(home.path()), |k| {
+        (k == HOST_CAPABILITIES_FILE_ENV).then(|| "off".to_owned())
+    });
+    assert!(!disabled.blocked);
+
+    fs::write(&manifest_path, r#"{"host":"devbox0","local_builds_blocked":false}"#).unwrap();
+    let env_wins = load_local_build_guard_from("devbox0", Some(home.path()), |k| match k {
+        LOCAL_BUILD_GUARD_ENV => Some("1".to_owned()),
+        HOST_CAPABILITIES_FILE_ENV => Some("off".to_owned()),
+        _ => None,
+    });
+    assert!(env_wins.blocked);
+    assert_eq!(env_wins.source, Some("env"));
+    assert_eq!(env_wins.reason.as_deref(), Some("CMUX_LOCAL_BUILD_GUARD_ACTIVE=1"));
+
+    let custom = home.path().join("custom-caps.json");
+    fs::write(&custom, r#"{"host":"devbox0","local_build_guard_active":true}"#).unwrap();
+    let via_tilde = load_local_build_guard_from("devbox0", Some(home.path()), |k| {
+        (k == HOST_CAPABILITIES_FILE_ENV).then(|| "~/custom-caps.json".to_owned())
+    });
+    assert!(via_tilde.blocked);
+    assert_eq!(via_tilde.source, Some("host_capabilities"));
+}
+
+#[test]
+fn local_build_guard_fails_open_on_malformed_oversized_or_symlink_manifest() {
+    let home = tempfile::tempdir().unwrap();
+    let config_dir = home.path().join(".config").join(cmux_config::NEXT_DIR);
+    fs::create_dir_all(&config_dir).unwrap();
+    let manifest_path = config_dir.join(HOST_CAPABILITIES_FILE_NAME);
+
+    fs::write(&manifest_path, "{broken").unwrap();
+    assert!(!load_local_build_guard_from("devbox0", Some(home.path()), |_| None).blocked);
+
+    let pad = " ".repeat((MAX_HOST_CAPABILITIES_BYTES + 128) as usize);
+    fs::write(
+        &manifest_path,
+        format!(r#"{{"host":"devbox0","local_builds_blocked":true,"pad":"{pad}"}}"#),
+    )
+    .unwrap();
+    assert!(!load_local_build_guard_from("devbox0", Some(home.path()), |_| None).blocked);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("caps.json");
+        fs::write(&target, r#"{"host":"devbox0","local_builds_blocked":true}"#).unwrap();
+        fs::remove_file(&manifest_path).unwrap();
+        symlink(&target, &manifest_path).unwrap();
+        assert!(!load_local_build_guard_from("devbox0", Some(home.path()), |_| None).blocked);
+    }
+}
