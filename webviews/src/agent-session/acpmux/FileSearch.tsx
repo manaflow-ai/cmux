@@ -158,7 +158,7 @@ export function FileSearch({
   const selected = Math.min(active, Math.max(results.length - 1, 0));
   useEffect(() => {
     if (results.length === 0) return;
-    scrollActiveMenuRow(root.current, `${listId}-${selected}`);
+    return scrollActiveMenuRow(root.current, `${listId}-${selected}`);
   }, [results.length, listId, selected]);
   const pick = (match: FileMatch | undefined) => {
     if (match) onPick(match.path);

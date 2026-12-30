@@ -15,6 +15,9 @@ workspace = true
 # the bench's write side.
 mock = ["dep:cmux-scope", "tokio/io-util", "tokio/macros", "tokio/net"]
 
+[lib]
+doctest = false
+
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true

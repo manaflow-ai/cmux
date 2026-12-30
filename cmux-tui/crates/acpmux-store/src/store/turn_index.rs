@@ -17,7 +17,11 @@
 //! recreate a deleted chat's folder.
 
 use super::kind_index::{Stamp, fnv};
-use super::log_line::{parse_record, record_dir, record_kind, record_seq};
+use super::log_line::{Needle, parse_line_head, parse_record, record_seq};
+use std::borrow::Cow;
+use std::sync::LazyLock;
+
+static USER_MESSAGE_NEEDLE: LazyLock<Needle> = LazyLock::new(|| Needle::new(b"\"user_message\""));
 use super::*;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 
@@ -140,14 +144,15 @@ fn entry_check(seq: u64, offset: u64) -> u64 {
 }
 
 fn read_u64_le(bytes: &[u8], at: usize) -> Option<u64> {
-    let slice = bytes.get(at..at + 8)?;
+    let slice = bytes.get(at..at.saturating_add(8))?;
     let arr: [u8; 8] = slice.try_into().ok()?;
     Some(u64::from_le_bytes(arr))
 }
 
 fn encode_index(stamp: &Stamp, covered: u64, entries: &[TurnEntry]) -> Vec<u8> {
     let count = u64::try_from(entries.len()).unwrap_or(u64::MAX);
-    let mut out = Vec::with_capacity(HEADER_LEN + entries.len().saturating_mul(ENTRY_LEN));
+    let mut out =
+        Vec::with_capacity(HEADER_LEN.saturating_add(entries.len().saturating_mul(ENTRY_LEN)));
     out.extend_from_slice(&MAGIC);
     out.extend_from_slice(&stamp.id.0.to_le_bytes());
     out.extend_from_slice(&stamp.id.1.to_le_bytes());
@@ -192,11 +197,11 @@ fn decode_index(bytes: &[u8], stamp: &Stamp) -> Option<(u64, Vec<TurnEntry>)> {
     }
     let mut entries = Vec::with_capacity(count_usize);
     let mut prev: Option<TurnEntry> = None;
-    for i in 0..count_usize {
-        let base = HEADER_LEN + i * ENTRY_LEN;
-        let seq = read_u64_le(bytes, base)?;
-        let offset = read_u64_le(bytes, base + 8)?;
-        let check = read_u64_le(bytes, base + 16)?;
+    let body = bytes.get(HEADER_LEN..)?;
+    for chunk in body.chunks_exact(ENTRY_LEN) {
+        let seq = read_u64_le(chunk, 0)?;
+        let offset = read_u64_le(chunk, 8)?;
+        let check = read_u64_le(chunk, 16)?;
         if check != entry_check(seq, offset) || offset >= covered {
             return None;
         }
@@ -212,6 +217,56 @@ fn decode_index(bytes: &[u8], stamp: &Stamp) -> Option<(u64, Vec<TurnEntry>)> {
     Some((covered, entries))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TurnPromptLine<'a> {
+    seq: u64,
+    #[serde(rename = "at")]
+    _at: u64,
+    #[serde(borrow)]
+    dir: Cow<'a, str>,
+    #[serde(borrow)]
+    kind: Cow<'a, str>,
+    msg: TurnPromptMsg,
+    #[serde(default, rename = "hostSeq")]
+    _host_seq: Option<u64>,
+}
+
+/// Map-only `msg` extractor so array-shaped `msg` (e.g. `msg: [true]`) falls back to
+/// `EventRecord` instead of matching positional struct fields.
+struct TurnPromptMsg {
+    steer: Option<bool>,
+}
+
+impl<'de> serde::Deserialize<'de> for TurnPromptMsg {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        struct PromptMsgVisitor;
+        impl<'de> serde::de::Visitor<'de> for PromptMsgVisitor {
+            type Value = TurnPromptMsg;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a user_message msg object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                let mut steer = None;
+                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                    if key.as_ref() == "steer" {
+                        steer = map.next_value::<Option<bool>>()?;
+                    } else {
+                        let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                    }
+                }
+                Ok(TurnPromptMsg { steer })
+            }
+        }
+        deserializer.deserialize_map(PromptMsgVisitor)
+    }
+}
+
 /// Returns `Some(seq)` when raw NDJSON `line` is a turn-opening prompt (`dir == "mux"`,
 /// `kind == "user_message"`, and `msg.steer != true`), skipping >99% of non-prompt lines without
 /// JSON parsing.
@@ -221,16 +276,27 @@ pub(super) fn turn_opener_seq(line: &[u8]) -> Option<u64> {
     if trimmed.is_empty() {
         return None;
     }
-    match (record_dir(trimmed), record_kind(trimmed)) {
-        (Some(dir), Some(kind)) => {
+    match parse_line_head(trimmed) {
+        Some((_, dir, kind)) => {
             if dir != b"mux" || kind != b"user_message" {
                 return None;
             }
         }
         // Non-standard field ordering: only parse if it could plausibly be a user_message.
-        _ => {
-            memchr::memmem::find(trimmed, b"\"user_message\"")?;
+        None => {
+            if !USER_MESSAGE_NEEDLE.in_line(trimmed) {
+                return None;
+            }
         }
+    }
+    if let Ok(parsed) = serde_json::from_slice::<TurnPromptLine<'_>>(trimmed) {
+        if parsed.dir != "mux" || parsed.kind != "user_message" {
+            return None;
+        }
+        if parsed.msg.steer == Some(true) {
+            return None;
+        }
+        return Some(parsed.seq);
     }
     let rec = parse_record(trimmed).ok()?;
     if rec.dir != "mux" || rec.kind != "user_message" {
@@ -255,27 +321,53 @@ fn scan_turn_entries<F: Read + Seek + ?Sized>(
         return Ok(from);
     }
     file.seek(SeekFrom::Start(from))?;
-    let mut reader = BufReader::with_capacity(256 * 1024, file.take(limit - from));
+    let mut reader = BufReader::with_capacity(256 * 1024, file.take(limit.saturating_sub(from)));
     let mut line = Vec::new();
     let mut pos = from;
     loop {
-        line.clear();
-        let n = reader.read_until(b'\n', &mut line)?;
-        if n == 0 {
+        let buf = reader.fill_buf()?;
+        if buf.is_empty() {
             break;
         }
-        // Only cover complete newline-terminated lines so a concurrent append mid-line is never
-        // sealed into `covered`.
-        if line.last() != Some(&b'\n') {
-            break;
-        }
-        if let Some(seq) = turn_opener_seq(&line) {
-            let push = entries.last().is_none_or(|p| seq > p.seq && pos > p.offset);
-            if push {
-                entries.push(TurnEntry { seq, offset: pos });
+        let mut consumed = 0usize;
+        if line.is_empty() {
+            while let Some(rest) = buf.get(consumed..).filter(|r| !r.is_empty()) {
+                let Some(nl) = memchr::memchr(b'\n', rest) else {
+                    line.extend_from_slice(rest);
+                    consumed = buf.len();
+                    break;
+                };
+                let line_len = nl.saturating_add(1);
+                let slice = rest.get(..line_len).unwrap_or_default();
+                if let Some(seq) = turn_opener_seq(slice) {
+                    let push = entries.last().is_none_or(|p| seq > p.seq && pos > p.offset);
+                    if push {
+                        entries.push(TurnEntry { seq, offset: pos });
+                    }
+                }
+                pos = pos.saturating_add(u64::try_from(line_len).unwrap_or(u64::MAX));
+                consumed = consumed.saturating_add(line_len);
             }
+            reader.consume(consumed);
+            continue;
         }
-        pos = pos.saturating_add(n as u64);
+        if let Some(nl) = memchr::memchr(b'\n', buf) {
+            let take = nl.saturating_add(1);
+            line.extend_from_slice(buf.get(..take).unwrap_or_default());
+            reader.consume(take);
+            if let Some(seq) = turn_opener_seq(&line) {
+                let push = entries.last().is_none_or(|p| seq > p.seq && pos > p.offset);
+                if push {
+                    entries.push(TurnEntry { seq, offset: pos });
+                }
+            }
+            pos = pos.saturating_add(u64::try_from(line.len()).unwrap_or(u64::MAX));
+            line.clear();
+        } else {
+            line.extend_from_slice(buf);
+            let n = buf.len();
+            reader.consume(n);
+        }
     }
     Ok(pos)
 }
@@ -545,13 +637,15 @@ impl LocalStore {
             .and_then(|stamp| self.forward_seek_hint(id, segment, &stamp, target));
         match hint {
             Some(SeekHint::Exact(off)) => Ok(off),
-            Some(SeekHint::Range(lo, hi)) => log_line::start_of_seq_between(file, target, lo, hi),
-            None => log_line::start_of_seq(file, target),
+            Some(SeekHint::Range(lo, hi)) => {
+                log_line::start_of_seq_between_at(file, target, lo, hi)
+            }
+            None => log_line::start_of_seq_at(file, target),
         }
     }
 
     /// Backward seek end offset in `file` for `before`, narrowed by the turn index when warm/present.
-    pub(super) fn seek_back<F: Read + Seek + ?Sized>(
+    pub(super) fn seek_back<F: log_line::LogReadAt + ?Sized>(
         &self,
         id: &str,
         segment: u32,
@@ -564,8 +658,10 @@ impl LocalStore {
             .flatten();
         match hint {
             Some(SeekHint::Exact(off)) => Ok(off),
-            Some(SeekHint::Range(lo, hi)) => log_line::offset_of_seq_between(file, before, lo, hi),
-            None => log_line::offset_of_seq(file, before),
+            Some(SeekHint::Range(lo, hi)) => {
+                log_line::offset_of_seq_between_at(file, before, lo, hi)
+            }
+            None => log_line::offset_of_seq_at(file, before),
         }
     }
 
@@ -690,7 +786,7 @@ impl LocalStore {
         }
         if offset > 0 {
             // Confirm `offset` sits on a true line boundary (preceded by `\n`), not mid-line.
-            first_file.seek(SeekFrom::Start(offset - 1))?;
+            first_file.seek(SeekFrom::Start(offset.saturating_sub(1)))?;
             let mut prev_byte = [0u8; 1];
             if first_file.read_exact(&mut prev_byte).is_err() || prev_byte[0] != b'\n' {
                 return self.scan_lines(id, after, false, may_match, &mut |rec| {
@@ -797,7 +893,7 @@ impl LocalStore {
         if !drain_reader(&mut reader)? {
             return Ok(());
         }
-        for (_, path) in segments.get(pos + 1..).unwrap_or_default() {
+        for (_, path) in segments.get(pos.saturating_add(1)..).unwrap_or_default() {
             let file = super::cold_segments::open_segment(path)?;
             let mut next_reader = BufReader::with_capacity(256 * 1024, file);
             if !drain_reader(&mut next_reader)? {

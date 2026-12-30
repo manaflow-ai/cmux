@@ -89,3 +89,51 @@ fn a_zero_size_is_one_pixel() {
     let c = render(Mood::Sky, 1, 0, 0);
     assert_eq!((c.width, c.height), (1, 1));
 }
+
+#[test]
+fn to_srgb8_lut_matches_exact_powf_byte_for_byte() {
+    for mood in Mood::ALL {
+        let canvas = render(mood, 17, 96, 60);
+        let fast = canvas.to_srgb8(17);
+        let mut exact = Vec::with_capacity(fast.len());
+        let dither_seed = 17u64 ^ 0x9E37;
+        for y in 0..canvas.height {
+            for x in 0..canvas.width {
+                let p = canvas.at(x, y);
+                let (xi, yi) = (x as i32, y as i32);
+                let n = noise::hash2(xi, yi, 17);
+                let d0 = noise::hash2(xi, yi, dither_seed) + n - 1.0;
+                let d1 = noise::hash2(xi ^ 7919, yi, dither_seed) + n - 1.0;
+                let d2 = noise::hash2(xi ^ (2 * 7919), yi, dither_seed) + n - 1.0;
+                exact
+                    .push((canvas::linear_to_srgb(p.r) * 255.0 + 0.5 + d0 * 0.5).clamp(0.0, 255.0)
+                        as u8);
+                exact
+                    .push((canvas::linear_to_srgb(p.g) * 255.0 + 0.5 + d1 * 0.5).clamp(0.0, 255.0)
+                        as u8);
+                exact
+                    .push((canvas::linear_to_srgb(p.b) * 255.0 + 0.5 + d2 * 0.5).clamp(0.0, 255.0)
+                        as u8);
+            }
+        }
+        assert_eq!(fast, exact, "to_srgb8 LUT mismatch on {mood:?}");
+    }
+}
+
+#[test]
+fn fbm6_early_exit_matches_reference_smoothstep() {
+    let seed = 0x1234_5678_9ABC_DEF0u64;
+    let fbm6 = noise::Fbm6Seeds::new(seed);
+    for iy in 0..40 {
+        for ix in 0..40 {
+            let x = ix as f32 * 0.13 - 2.0;
+            let y = iy as f32 * 0.17 - 1.5;
+            let ref_n = noise::fbm(x, y, seed, 6);
+            let fast_n = fbm6.eval_gt(x, y, 0.50);
+            let ref_s = canvas::smoothstep(0.50, 0.78, ref_n);
+            let fast_s = canvas::smoothstep(0.50, 0.78, fast_n);
+            assert_eq!(fast_s.to_bits(), ref_s.to_bits(), "mismatch at ({x}, {y})");
+            assert_eq!(fbm6.eval(x, y).to_bits(), ref_n.to_bits(), "eval mismatch at ({x}, {y})");
+        }
+    }
+}

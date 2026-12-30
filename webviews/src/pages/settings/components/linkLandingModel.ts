@@ -48,6 +48,7 @@ export function useLinkLanding(
     let spotlightHost: HTMLElement | null = null;
     let dismissed = false;
     let stopHold = () => {};
+    let stopDeferredInitial = () => {};
 
     const removeDismissListeners = () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
@@ -98,7 +99,7 @@ export function useLinkLanding(
       if (!(root instanceof Element)) return;
       const doc = root.ownerDocument;
       const block: ScrollLogicalPosition = scroll || !element.hasAttribute("data-row-key") ? "start" : "center";
-      let sawVisibleSize = root.clientWidth > 0 || root.clientHeight > 0;
+      let sawVisibleSize = !isPageHidden(doc) && (root.clientWidth > 0 || root.clientHeight > 0);
       let pendingScroll = false;
       const stopResize = observeElementResize(root, () => {
         if (!element.isConnected) return;
@@ -141,10 +142,35 @@ export function useLinkLanding(
       // A card scrolls itself to the top once its rows draw (its `reveal` prop) and a newly focused
       // SettingRow (.row[data-row-key]) centers itself via revealRow. Non-SettingRow targets (such
       // as BackgroundShelf) and repeat clicks on an already-focused row scroll here.
-      if (scroll) {
-        element.scrollIntoView?.({ block: "start" });
-      } else if (element.hasAttribute("data-row-key") && (!element.classList.contains("row") || sameTargetRepeat)) {
-        element.scrollIntoView?.({ block: "center" });
+      const initialBlock: ScrollLogicalPosition | undefined = scroll
+        ? "start"
+        : element.hasAttribute("data-row-key") && (!element.classList.contains("row") || sameTargetRepeat)
+          ? "center"
+          : undefined;
+      if (initialBlock) {
+        const elementDoc = element.ownerDocument;
+        if (isPageHidden(elementDoc)) {
+          let done = false;
+          let stop = () => {};
+          const revealNow = () => {
+            if (done || isPageHidden(elementDoc)) return;
+            done = true;
+            stop();
+            stopDeferredInitial = () => {};
+            if (element.isConnected) element.scrollIntoView?.({ block: initialBlock });
+          };
+          stop = onPageVisibilityChange((hidden) => {
+            if (!hidden) revealNow();
+          }, elementDoc);
+          stopDeferredInitial = () => {
+            done = true;
+            stop();
+            stopDeferredInitial = () => {};
+          };
+          if (!isPageHidden(elementDoc)) revealNow();
+        } else {
+          element.scrollIntoView?.({ block: initialBlock });
+        }
       }
       hold(element);
       element.setAttribute("data-link-target", "");
@@ -157,6 +183,7 @@ export function useLinkLanding(
     };
 
     const cleanup = () => {
+      stopDeferredInitial();
       stopHold();
       clearTimeout(cleared);
       clearTimeout(fadeOut);

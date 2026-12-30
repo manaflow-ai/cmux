@@ -32,6 +32,9 @@ export type OutputsInput = {
   onExpandedChange?: (expanded: boolean) => void;
 };
 
+const EMPTY_PRODUCED: readonly ProducedLink[] = [];
+const EMPTY_DOCUMENTS: readonly OutputArtifact[] = [];
+
 function repoShortName(repo: string): string | undefined {
   const slash = repo.indexOf("/");
   if (slash < 0) return undefined;
@@ -47,9 +50,9 @@ export function outputsSection(
   const {
     files,
     links,
-    produced = [],
+    produced = EMPTY_PRODUCED,
     artifacts,
-    documents = [],
+    documents = EMPTY_DOCUMENTS,
     onOpenFile,
     onOpenArtifacts,
     onOpenDocument,
@@ -94,7 +97,7 @@ export function outputsSection(
       rows.push({
         id: `document:${document.key}`,
         symbol: document.artifact.kind === "markdown" ? "doc.text" : "chevron.left.forwardslash.chevron.right",
-        title: document.title ?? (untitled ??= t("render.untitled")),
+        title: document.title ?? (untitled !== undefined ? untitled : (untitled = t("render.untitled"))),
         trailing: artifactTrailing,
         action: actions.add(`outputs.openDocument:${document.key}`, () => onOpenDocument(document.artifact)),
       });

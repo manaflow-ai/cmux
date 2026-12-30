@@ -13,8 +13,7 @@ import { Spinner } from "../conversation/icons";
 
 /// How long a read runs before its tile shows an indicator: a quick paste never flashes one.
 const LATE_MS = 400;
-const LATE_ATTR = { "data-late": "" } as const;
-const EMPTY_ATTR = {} as const;
+// Direct `data-late={late ? "" : undefined}` avoids per-render spread wrappers.
 
 /// What a loading tile shows inside its glass: an upload's progress ring (`upload`, its
 /// attachmentIntake.tsx UploadProgress), else the arm's late indicator; both stay hidden until the
@@ -75,19 +74,19 @@ export function PasteLoadingMark({
     }
     return stop;
   }, []);
-  const lateAttr = late ? LATE_ATTR : EMPTY_ATTR;
+  const lateAttr = late ? "" : undefined;
   if (upload)
     return (
-      <span className="acpmux-paste-late" {...lateAttr}>
+      <span className="acpmux-paste-late" data-late={lateAttr}>
         {upload}
       </span>
     );
   if (look === "glass-dim") return null;
   if (look === "glass-bar")
-    return <span className="acpmux-paste-late acpmux-paste-bar" aria-hidden="true" {...lateAttr} />;
+    return <span className="acpmux-paste-late acpmux-paste-bar" aria-hidden="true" data-late={lateAttr} />;
   return (
-    <span className="acpmux-paste-late" {...lateAttr}>
-      {late && <Spinner loading size={size} {...(className ? { className } : {})} />}
+    <span className="acpmux-paste-late" data-late={lateAttr}>
+      {late && <Spinner loading size={size} className={className || undefined} />}
     </span>
   );
 }

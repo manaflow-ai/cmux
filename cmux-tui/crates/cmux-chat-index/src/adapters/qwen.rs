@@ -532,10 +532,10 @@ pub(super) fn read(
             }
             match record.kind.as_deref() {
                 Some("user") => {
-                    tally.messages += 1;
+                    tally.messages = tally.messages.saturating_add(1);
                     tally.first_prompt = record.display_text.or(record.parts_prompt);
                 }
-                Some("assistant") => tally.messages += 1,
+                Some("assistant") => tally.messages = tally.messages.saturating_add(1),
                 _ => {}
             }
             return;
@@ -545,7 +545,7 @@ pub(super) fn read(
             return;
         }
         if matches!(record.kind.as_deref(), Some("user" | "assistant")) {
-            tally.messages += 1;
+            tally.messages = tally.messages.saturating_add(1);
         }
     })?;
     let session_id = first

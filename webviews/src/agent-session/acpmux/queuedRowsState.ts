@@ -17,27 +17,48 @@ const TEXT_NODE = 3;
 
 /// Rows folded away are not drawn, so not listed.
 export function queuedRowsState(root: ParentNode = document): QueuedRowState[] {
-  return [...root.querySelectorAll<HTMLElement>(".acpmux-queued[data-prompt-id]")].map((row) => {
+  const rowNodes = root.querySelectorAll<HTMLElement>(".acpmux-queued[data-prompt-id]");
+  const out: QueuedRowState[] = [];
+  for (let i = 0; i < rowNodes.length; i += 1) {
+    const row = rowNodes[i]!;
     const field = row.querySelector<HTMLTextAreaElement>(".acpmux-queued-edit");
-    // The prompt's own words, without the Steering label drawn in front of them.
-    const clamp = row.querySelector(".acpmux-queued-clamp");
-    const words = [...(clamp?.childNodes ?? [])].filter((node) => node.nodeType === TEXT_NODE);
-    const bubbleText =
-      row.querySelector(".cv-user__bubble")?.textContent ??
-      row.querySelector(".cv-annotation-chip__label")?.textContent ??
-      "";
-    return {
-      promptId: row.dataset.promptId ?? "",
-      text: (field ? field.value : clamp ? words.map((node) => node.textContent ?? "").join("") : bubbleText).slice(
-        0,
-        400,
-      ),
-      editing: field !== null,
-      images: [...row.querySelectorAll<HTMLElement>(".acpmux-queued-image-slot")].map((slot) => ({
+    let text: string;
+    if (field) {
+      text = field.value;
+    } else {
+      // The prompt's own words, without the Steering label drawn in front of them.
+      const clamp = row.querySelector(".acpmux-queued-clamp");
+      if (clamp) {
+        let joined = "";
+        const nodes = clamp.childNodes;
+        for (let c = 0; c < nodes.length; c += 1) {
+          const node = nodes[c]!;
+          if (node.nodeType === TEXT_NODE && node.textContent) joined += node.textContent;
+        }
+        text = joined;
+      } else {
+        text =
+          row.querySelector(".cv-user__bubble")?.textContent ??
+          row.querySelector(".cv-annotation-chip__label")?.textContent ??
+          "";
+      }
+    }
+    const slotNodes = row.querySelectorAll<HTMLElement>(".acpmux-queued-image-slot");
+    const images: QueuedRowState["images"] = [];
+    for (let s = 0; s < slotNodes.length; s += 1) {
+      const slot = slotNodes[s]!;
+      images.push({
         id: slot.dataset.imageId ?? "",
         label: slot.querySelector(".acpmux-queued-image")?.getAttribute("title") ?? "",
         thumbnail: (slot.dataset.thumbnail ?? "") as QueuedThumbnail | "",
-      })),
-    };
-  });
+      });
+    }
+    out.push({
+      promptId: row.dataset.promptId ?? "",
+      text: text.slice(0, 400),
+      editing: field !== null,
+      images,
+    });
+  }
+  return out;
 }

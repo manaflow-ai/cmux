@@ -21,8 +21,9 @@ use serde_json::{Map, Value, json};
 
 use super::OpError;
 use crate::keypath::key_path;
+use crate::keypath::{has_dotted_prefix, overlaps_dotted};
 use crate::schema::{Kind, Schema};
-use crate::value::{value_at, with_value};
+use crate::value::{set_value_in_place, value_at};
 
 const DENSITY_ROWS: [&str; 2] = ["appearance.density", "appearance.customDensity"];
 
@@ -162,11 +163,9 @@ fn applied(request: &Value) -> Result<Value, OpError> {
             .cloned()
             .ok_or_else(|| OpError::Invalid("expected a `value`".to_owned()))?;
         let id = path.join(".");
-        let is_managed = managed.iter().any(|key| {
-            *key == id || id.starts_with(&format!("{key}.")) || key.starts_with(&format!("{id}."))
-        });
+        let is_managed = managed.iter().any(|key| overlaps_dotted(key, &id));
         if !is_managed {
-            out = with_value(&out, value, &path);
+            set_value_in_place(&mut out, value, &path);
         }
     }
     Ok(json!({ "root": out }))
@@ -174,9 +173,9 @@ fn applied(request: &Value) -> Result<Value, OpError> {
 
 fn density_blocked(request: &Value) -> Result<Value, OpError> {
     let managed = managed_keys(request);
-    let blocked = managed.iter().any(|key| {
-        DENSITY_ROWS.iter().any(|row| *row == key || row.starts_with(&format!("{key}.")))
-    });
+    let blocked = managed
+        .iter()
+        .any(|key| DENSITY_ROWS.iter().any(|row| *row == key || has_dotted_prefix(row, key)));
     Ok(json!({ "blocked": blocked }))
 }
 
