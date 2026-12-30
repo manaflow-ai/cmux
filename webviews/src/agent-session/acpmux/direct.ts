@@ -1086,7 +1086,7 @@ export const BRIDGE_MAX_SEQS = 5_000;
 const READ_AHEAD_RECENT = 12;
 const READ_AHEAD_LANES = 2;
 const READ_AHEAD_DELAY_MS = 600;
-const READ_AHEAD_REFRESH_MS = 5_000;
+const READ_AHEAD_REFRESH_MS = 10_000;
 /// Max switch wait on an in-flight read-ahead (hover): about one local round trip.
 const READ_AHEAD_WAIT_MS = 150;
 /// Max last-snapshot hold on connect.
@@ -5462,8 +5462,13 @@ export class AcpmuxDirectClient {
   private stopVisibility?: () => void;
   /// Reader away/back by hand (attention.ts): away leaves turn ends unread; back places "New since you looked".
   private attentionChanged = (): void => {
+    if (this.closed || !pageShown()) return;
+    if (readerHere() && this.readAheadOwed && !this.snapshotHold && !this.attachOut) {
+      this.readAheadOwed = false;
+      this.scheduleReadAhead(READ_AHEAD_DELAY_MS);
+    }
     const sessionId = this.selectedSessionId;
-    if (this.closed || !sessionId || !pageShown()) return;
+    if (!sessionId) return;
     this.syncView();
     // Return to the shown chat: no "New since you looked" (`noteUnreadSide`).
     if (readerHere()) this.markSeen(sessionId, true);
@@ -16741,13 +16746,13 @@ export class AcpmuxDirectClient {
   /// "And other general perf"). It runs on show. A hover or host prefetch (`queueReadAhead` with `first`) still reads at once.
   private scheduleReadAhead(delayMs: number): void {
     if (this.closed || this.readAheadTimer !== undefined) return;
-    if (!pageShown()) {
+    if (!readerHere()) {
       this.readAheadOwed = true;
       return;
     }
     this.readAheadTimer = setTimeout(() => {
       this.readAheadTimer = undefined;
-      if (!pageShown()) {
+      if (!readerHere()) {
         this.readAheadOwed = true;
         return;
       }
@@ -16894,6 +16899,7 @@ export class AcpmuxDirectClient {
       limit: KEPT_EVENTS,
       maxBytes: OPEN_PAGE_BYTES,
       kinds: this.readAheadKinds(),
+      ...(this.localOrigin ? { turnOpener: true } : {}),
     });
     // The chat was opened meanwhile: its attach holds the newer read.
     if (this.closed || this.socket !== connection || sessionId === this.selectedSessionId) return;
@@ -16905,7 +16911,11 @@ export class AcpmuxDirectClient {
     }
     this.readAheadNothing.delete(sessionId);
     const oldest = Math.min(...page.map((event) => event.seq));
-    const turnOpener = await this.fetchTurnOpener(sessionId, page, result?.hasMore === true);
+    const served = result?.hasMore === true ? servedTurnOpener(result as { turnOpener?: unknown }, page, page, sessionId) : null;
+    const turnOpener =
+      served === undefined
+        ? await this.fetchTurnOpener(sessionId, page, result?.hasMore === true)
+        : (served ?? undefined);
     // The opener read may finish after an open or machine/generation change; it must not publish
     // that stale preparation over the new chat or the new machine's journal.
     if (this.closed || this.socket !== connection || sessionId === this.selectedSessionId) return;

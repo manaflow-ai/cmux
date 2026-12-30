@@ -315,3 +315,163 @@ test("onlyOtherChatsTicked compares keys without allocations and detects added k
   expect(onlyOtherChatsTicked(base, statusChanged, "shown")).toBe(false);
   expect(onlyOtherChatsTicked(base, addedNonTickKey, "shown")).toBe(false);
 });
+
+
+
+test("background read-ahead pauses while window is blurred (away) and requests turnOpener inline on local daemon", async () => {
+  resetKeptTailsForTests();
+  pendingTimers.clear();
+  const START = Date.UTC(2026, 11, 1, 9, 0, 0);
+  setSystemTime(new Date(START));
+
+  const openerEvent = {
+    seq: 1,
+    dir: "mux",
+    kind: "user_message",
+    at: START - 5_000,
+    msg: { text: "start turn", promptId: "p-open" },
+  };
+  const replyEvent = {
+    seq: 5,
+    dir: "in",
+    kind: "agent_message_chunk",
+    at: START - 1_000,
+    msg: { content: { type: "text", text: "mid turn chunk" } },
+  };
+  const rows: Record<string, any>[] = [
+    {
+      sessionId: "active-chat",
+      cwd: "/proj",
+      harness: "claude",
+      family: "claude",
+      status: "idle",
+      createdAt: START - 10_000,
+      updatedAt: START,
+      lastSeq: 2,
+      transcriptSeq: 2,
+    },
+    {
+      sessionId: "other-chat",
+      cwd: "/proj",
+      harness: "claude",
+      family: "claude",
+      status: "idle",
+      createdAt: START - 10_000,
+      updatedAt: START - 100,
+      lastSeq: 5,
+      transcriptSeq: 5,
+    },
+  ];
+  const eventsRequests: Array<Record<string, unknown>> = [];
+
+  class LocalOpenerDaemon {
+    readyState = 0;
+    onopen: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    onclose: (() => void) | null = null;
+    onmessage: ((message: { data: string }) => void) | null = null;
+    constructor() {
+      queueMicrotask(() => {
+        this.readyState = 1;
+        this.onopen?.();
+      });
+    }
+    send(raw: string) {
+      const msg = JSON.parse(raw) as { id?: number; method: string; params?: Record<string, any> };
+      if (msg.id === undefined) return;
+      const params = msg.params ?? {};
+      let result: unknown = {};
+      if (msg.method === "initialize") {
+        result = { protocolVersion: 1, _meta: { acpmux: { origin: "local", extensions: [], operations: [] } } };
+      } else if (msg.method === "_acpmux/watch") {
+        result = { sessions: rows };
+      } else if (msg.method === "_acpmux/attach") {
+        const row = rows.find((r) => r.sessionId === params.sessionId);
+        result = { session: row, lastSeq: row?.lastSeq ?? 0, events: [], hasMore: false };
+      } else if (msg.method === "_acpmux/events") {
+        eventsRequests.push(params);
+        result = {
+          events: [replyEvent],
+          hasMore: true,
+          lastSeq: 5,
+          pageThrough: 5,
+          turnOpener: openerEvent,
+        };
+      }
+      queueMicrotask(() => {
+        if (this.readyState === 1) this.onmessage?.({ data: JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) });
+      });
+    }
+    close() {
+      this.readyState = 3;
+      this.onclose?.();
+    }
+  }
+
+  const origWindow = globalThis.window;
+  const winListeners = new Map<string, Set<(ev?: any) => void>>();
+  (globalThis as any).window = {
+    ...(origWindow as any),
+    addEventListener(type: string, fn: (ev?: any) => void) {
+      let set = winListeners.get(type);
+      if (!set) {
+        set = new Set();
+        winListeners.set(type, set);
+      }
+      set.add(fn);
+    },
+    removeEventListener(type: string, fn: (ev?: any) => void) {
+      winListeners.get(type)?.delete(fn);
+    },
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+  };
+  const fireWin = (type: string) => {
+    for (const fn of winListeners.get(type) ?? []) fn({});
+  };
+
+  let client: AcpmuxDirectClient | undefined;
+  try {
+    client = await AcpmuxDirectClient.connect(
+      {
+        protocolVersion: 1,
+        transport: "acpmux-websocket",
+        endpoint: "ws://127.0.0.1:47811/ws",
+        token: "t",
+        sessionId: "active-chat",
+      },
+      () => {},
+      undefined,
+      () => new LocalOpenerDaemon() as unknown as WebSocket,
+    );
+    // Blur before the 600 ms read-ahead timer fires: background read-ahead defers while away.
+    fireWin("blur");
+    for (const fn of [...pendingTimers]) {
+      pendingTimers.delete(fn);
+      fn();
+    }
+    await new Promise((r) => queueMicrotask(() => r(undefined)));
+    await new Promise((r) => queueMicrotask(() => r(undefined)));
+    expect(eventsRequests.filter((p) => p.sessionId === "other-chat").length).toBe(0);
+
+    // Focus returns: owed read-ahead fires ONCE with inline turnOpener: true (no second fetchTurnOpener RPC).
+    fireWin("focus");
+    for (let i = 0; i < 4; i += 1) {
+      for (const fn of [...pendingTimers]) {
+        pendingTimers.delete(fn);
+        fn();
+      }
+      await new Promise((r) => queueMicrotask(() => r(undefined)));
+    }
+    const readsAfterFocus = eventsRequests.filter((p) => p.sessionId === "other-chat");
+    expect(readsAfterFocus.length).toBe(1);
+    expect(readsAfterFocus[0]!.turnOpener).toBe(true);
+    expect(readAheadTail("other-chat")?.turnOpener?.seq).toBe(1);
+  } finally {
+    client?.close();
+    (globalThis as any).window = origWindow;
+    setSystemTime();
+    pendingTimers.clear();
+    resetKeptTailsForTests();
+  }
+});
