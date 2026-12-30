@@ -328,7 +328,13 @@ private nonisolated struct UTF8JSONParser {
         if asciiOnly {
             return String(decoding: slice, as: UTF8.self)
         }
-        guard let str = String(validating: slice, as: UTF8.self) else {
+        if #available(macOS 15.0, *) {
+            guard let str = String(validating: slice, as: UTF8.self) else {
+                throw corrupt()
+            }
+            return str
+        }
+        guard let str = String(bytes: slice, encoding: .utf8) else {
             throw corrupt()
         }
         return str
