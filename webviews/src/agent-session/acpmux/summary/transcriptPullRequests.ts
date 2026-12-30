@@ -205,7 +205,15 @@ function toolFindings(tool: Tool): Finding[] {
     return NO_FINDINGS;
   // Strip body/title payloads before URL and shorthand scans; those are data, not activity.
   const scanPlain = pullRequestSourceCommand(command);
-  const calls = scanPlain.split("\n").filter((part) => isPullRequestCommand(part) && !HELP_FLAG_RE.test(part));
+  const calls: string[] = [];
+  for (let start = 0; start <= scanPlain.length;) {
+    const nl = scanPlain.indexOf("\n", start);
+    const end = nl === -1 ? scanPlain.length : nl;
+    const part = scanPlain.slice(start, end);
+    if (isPullRequestCommand(part) && !HELP_FLAG_RE.test(part)) calls.push(part);
+    if (nl === -1) break;
+    start = nl + 1;
+  }
   const found: Finding[] = [];
   let createCount = 0;
   for (let i = 0; i < calls.length; i += 1) {
@@ -253,22 +261,32 @@ function toolFindings(tool: Tool): Finding[] {
     for (const match of call.matchAll(ISSUE_CALL)) {
       const action = match[1]!;
       const target = callTarget(match[2] ?? "");
-      const targets = target
-        ? [target]
-        : action === "create"
-          ? [...(tool.output ?? "").matchAll(ISSUE_URL)].map((match) => ({
-              ref: { kind: "full" as const, repo: match[1]! },
-              number: Number(match[2]),
-            }))
-          : [];
-      for (const target of targets)
+      const mutating = ISSUE_MUTATING.has(action);
+      const how = mutating ? "touched" : "mentioned";
+      if (target) {
         found.push({
-          how: ISSUE_MUTATING.has(action) ? "touched" : "mentioned",
+          how,
           ...target,
-          ...(ISSUE_MUTATING.has(action) ? { changed: true } : {}),
+          ...(mutating ? { changed: true } : {}),
           kind: "issue",
           title: outputTitle(tool),
         });
+      } else if (action === "create") {
+        const output = tool.output;
+        if (output) {
+          const title = outputTitle(tool);
+          for (const urlMatch of output.matchAll(ISSUE_URL)) {
+            found.push({
+              how,
+              ref: { kind: "full" as const, repo: urlMatch[1]! },
+              number: Number(urlMatch[2]),
+              ...(mutating ? { changed: true } : {}),
+              kind: "issue",
+              title,
+            });
+          }
+        }
+      }
     }
     for (const match of call.matchAll(BROKER_CALL)) {
       const target = callTarget(match[2] ?? "");
@@ -759,7 +777,12 @@ function extendPrState(
       }
     }
   }
-  const known: ReadonlyMap<string, string> = addedKnown ? new Map([...prev.known, ...addedKnown]) : prev.known;
+  let known: ReadonlyMap<string, string> = prev.known;
+  if (addedKnown) {
+    const merged = new Map(prev.known);
+    addedKnown.forEach((repo, name) => merged.set(name, repo));
+    known = merged;
+  }
   const baseLen = prev.list.length;
   let nextList: SummaryPullRequest[] | undefined;
   let mutated: Set<number> | undefined;

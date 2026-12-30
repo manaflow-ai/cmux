@@ -313,14 +313,11 @@ export function Hero({
           {item.pr ? <ChangePullRequest pr={item.pr} title={item.title} /> : item.title}
         </h3>
       )}
-      {item.summary
-        .split(/\n{2,}/)
-        .filter(Boolean)
-        .map((p, i) => (
-          <p key={i} className="cl-lede">
-            {p}
-          </p>
-        ))}
+      {splitParagraphs(item.summary).map((p, i) => (
+        <p key={i} className="cl-lede">
+          {p}
+        </p>
+      ))}
       {item.media && <Media media={item.media} strings={ctx.strings} />}
       <ItemActions item={item} ctx={ctx} />
     </>
@@ -340,10 +337,32 @@ export function Groups({ view, ctx }: { view: ReleaseView; ctx: PartsContext }) 
 }
 
 const GROUP_PAGE = 5;
+const PARAGRAPH_SPLIT_RE = /\n{2,}/;
+
+function firstParagraph(summary: string): string {
+  const cut = summary.indexOf("\n\n");
+  return cut === -1 ? summary : summary.slice(0, cut);
+}
+
+function splitParagraphs(summary: string): string[] {
+  if (!summary) return [];
+  const raw = summary.split(PARAGRAPH_SPLIT_RE);
+  let emptyCount = 0;
+  for (let i = 0; i < raw.length; i += 1) {
+    if (!raw[i]) emptyCount += 1;
+  }
+  if (emptyCount === 0) return raw;
+  const out: string[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const part = raw[i]!;
+    if (part) out.push(part);
+  }
+  return out;
+}
 
 function Group({ category, items, ctx }: { category: WhatsNewCategory; items: ReleaseItem[]; ctx: PartsContext }) {
   const [all, setAll] = useState(false);
-  const shown = all ? items : items.slice(0, GROUP_PAGE);
+  const shown = all || items.length <= GROUP_PAGE ? items : items.slice(0, GROUP_PAGE);
   return (
     <section className="cl-group" aria-label={categoryLabel(ctx.strings, category)}>
       <h3>{categoryLabel(ctx.strings, category)}</h3>
@@ -359,7 +378,7 @@ function Group({ category, items, ctx }: { category: WhatsNewCategory; items: Re
                 ) : (
                   <span className="cl-row-title">{item.title}</span>
                 )}
-                {item.summary && <span className="cl-row-summary"> {item.summary.split(/\n{2,}/)[0]}</span>}
+                {item.summary && <span className="cl-row-summary"> {firstParagraph(item.summary)}</span>}
               </span>
               <RowActions item={item} ctx={ctx} />
             </li>
@@ -379,7 +398,7 @@ function Group({ category, items, ctx }: { category: WhatsNewCategory; items: Re
     its picture beside them when the pane has room (under them when it does not). Its actions end
     the last line (#21185: a box of their own would leave an empty line under every row). */
 function WideRow({ item, ctx }: { item: ReleaseItem; ctx: PartsContext }) {
-  const paragraphs = item.summary.split(/\n{2,}/).filter(Boolean);
+  const paragraphs = splitParagraphs(item.summary);
   const actions = <RowActions item={item} ctx={ctx} />;
   return (
     <li className={item.media ? "cl-wide-row cl-has-media" : "cl-wide-row"}>
