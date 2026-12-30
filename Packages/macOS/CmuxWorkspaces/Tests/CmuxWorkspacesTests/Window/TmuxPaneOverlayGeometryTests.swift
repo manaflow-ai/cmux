@@ -49,29 +49,41 @@ struct TmuxPaneOverlayGeometryTests {
         #expect(rect == CGRect(x: 45, y: 93 + 28, width: 120, height: 240 - 28))
     }
 
-    @Test("window-content overlay rect preserves the container x-offset")
-    func windowOverlayRectKeepsX() {
+    @Test("window-content overlay rect preserves both container x and y offsets")
+    func windowOverlayRectKeepsContainerOrigin() {
         let paneId = UUID()
         let snap = snapshot(
-            container: PixelRect(x: 5, y: 7, width: 300, height: 400),
-            panes: [(paneId, PixelRect(x: 50, y: 100, width: 120, height: 240))]
+            container: PixelRect(x: 200, y: 28, width: 800, height: 772),
+            panes: [(paneId, PixelRect(x: 600, y: 28, width: 400, height: 772))]
         )
         let geometry = TmuxPaneOverlayGeometry(topChromeHeight: 28)
         let rect = geometry.windowOverlayRect(layoutSnapshot: snap, paneId: PaneID(id: paneId))
-        // x is NOT offset; y offset by -7; top inset 28.
-        #expect(rect == CGRect(x: 50, y: 93 + 28, width: 120, height: 240 - 28))
+        // Preserves full window-content coordinates (container y=28 + tab chrome 28 = 56).
+        #expect(rect == CGRect(x: 600, y: 56, width: 400, height: 744))
+
+        // An exact hosted view rect in window-content coordinates matches and is preferred.
+        let exact = CGRect(x: 600, y: 56, width: 400, height: 744)
+        #expect(geometry.preferredWindowOverlayRect(exactRect: exact, paneRect: rect) == exact)
+
+        // Minimal mode (container y=0) trims only the pane tab bar (28pt).
+        let minimalSnap = snapshot(
+            container: PixelRect(x: 200, y: 0, width: 800, height: 800),
+            panes: [(paneId, PixelRect(x: 600, y: 0, width: 400, height: 800))]
+        )
+        let minimalRect = geometry.windowOverlayRect(layoutSnapshot: minimalSnap, paneId: PaneID(id: paneId))
+        #expect(minimalRect == CGRect(x: 600, y: 28, width: 400, height: 772))
     }
 
-    @Test("zoomed container ignores stale split geometry and trims tab chrome")
+    @Test("zoomed container ignores stale split geometry and preserves container y")
     func zoomedContainerUsesFullFrame() {
         let paneId = UUID()
         let snap = snapshot(
-            container: PixelRect(x: 50, y: 90, width: 640, height: 400),
-            panes: [(paneId, PixelRect(x: 50, y: 90, width: 300, height: 200))]
+            container: PixelRect(x: 50, y: 28, width: 640, height: 400),
+            panes: [(paneId, PixelRect(x: 50, y: 28, width: 300, height: 200))]
         )
         let geometry = TmuxPaneOverlayGeometry(topChromeHeight: 28)
         #expect(geometry.zoomedWindowOverlayRect(layoutSnapshot: snap) ==
-            CGRect(x: 50, y: 28, width: 640, height: 372))
+            CGRect(x: 50, y: 56, width: 640, height: 372))
         #expect(geometry.zoomedWindowOverlayRect(layoutSnapshot: nil) == nil)
     }
 
