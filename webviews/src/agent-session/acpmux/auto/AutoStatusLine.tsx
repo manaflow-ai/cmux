@@ -35,13 +35,13 @@ export function AutoStatusLine({
   const t = useT();
   const said: StatusLineText | undefined = statusLine(status, nowMs, t);
   if (!said) return null;
-  const line = offered ? { ...said, actions: said.actions.filter((action) => offered.includes(action.id)) } : said;
+  const actions = offered ? said.actions.filter((action) => offered.includes(action.id)) : said.actions;
   const chip = look === "chip";
   return (
-    <Tooltip label={line.text} disabled={!chip}>
+    <Tooltip label={said.text} disabled={!chip}>
       <output className="acpmux-computer-status" data-look={look} data-phase={status.phase}>
-        <span className="acpmux-computer-status-text">{chip ? statusChipText(line) : line.text}</span>
-        {line.actions.map((action) => (
+        <span className="acpmux-computer-status-text">{chip ? statusChipText(said) : said.text}</span>
+        {actions.map((action) => (
           <Button
             bare
             key={action.id}

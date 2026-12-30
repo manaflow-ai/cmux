@@ -4,23 +4,51 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 from dataclasses import asdict, dataclass, replace
 import http.client
 import json
+import math
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
 import uuid
 
+_STDLIB_BUILD_OPENER = urllib.request.build_opener
+_PUBLIC_POOL = None
+_PUBLIC_POOL_LOCK = threading.Lock()
+
+
+def _public_pool():
+    global _PUBLIC_POOL
+    if _PUBLIC_POOL is None:
+        with _PUBLIC_POOL_LOCK:
+            if _PUBLIC_POOL is None:
+                try:
+                    ci_dir = os.path.dirname(os.path.abspath(__file__))
+                    if ci_dir not in sys.path:
+                        sys.path.insert(0, ci_dir)
+                    import deadline_http  # noqa: PLC0415
+
+                    _PUBLIC_POOL = deadline_http.ConnectionPool(max_per_host=4)
+                except ImportError:
+                    return None
+    return _PUBLIC_POOL
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 import r2_cas  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 
+# Small JSON handoffs, like r2_cas.lock. One GET per update attempt, never nested retries.
+UPDATE_TIMEOUT = 15
+UPDATE_DELAYS = (0, 1, 2, 4)
 GUARD = Path(__file__).with_name("nightly-next-guard.py")
 PUBLIC_API = "https://api.github.com"
 PUBLIC_REPO = "manaflow-ai/cmux"
@@ -66,8 +94,26 @@ def github_json(path, *, paginate=False):
     if paginate:
         # One bounded call per page, never `gh api --paginate` (one unbounded call the gh quota wrapper
         # refuses: tests/test_gh_pages.py). A page shorter than per_page=100 is the last one.
-        pages = []
-        for page in range(1, PUBLIC_MAX_JOB_PAGES + 1):
+        first = github_json(f"{path}&page=1")
+        pages = [first]
+        if not isinstance(first, dict) or len(first.get("jobs") or []) < 100:
+            return pages
+        total = first.get("total_count")
+        if isinstance(total, int) and total > 100:
+            needed = math.ceil(total / 100)
+            if needed > PUBLIC_MAX_JOB_PAGES:
+                raise AdmissionError("GitHub owner jobs exceeded the page limit")
+            rem_pages = list(range(2, needed + 1))
+            if len(rem_pages) > 1:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=len(rem_pages)) as pool:
+                    rest = list(pool.map(lambda p: github_json(f"{path}&page={p}"), rem_pages))
+            else:
+                rest = [github_json(f"{path}&page={rem_pages[0]}")]
+            pages.extend(rest)
+            if len(pages[-1].get("jobs") or []) >= 100 and needed == PUBLIC_MAX_JOB_PAGES:
+                raise AdmissionError("GitHub owner jobs exceeded the page limit")
+            return pages
+        for page in range(2, PUBLIC_MAX_JOB_PAGES + 1):
             payload = github_json(f"{path}&page={page}")
             pages.append(payload)
             if not isinstance(payload, dict) or len(payload.get("jobs") or []) < 100:
@@ -75,7 +121,7 @@ def github_json(path, *, paginate=False):
         raise AdmissionError("GitHub owner jobs exceeded the page limit")
     args = ["gh", "api", path]
     try:
-        result = subprocess.run(
+        result = run_bounded(
             args, check=True, capture_output=True, timeout=15,
             env={**os.environ, "GH_BUDGET_WAIT_MAX_SECONDS": "0"},
         )
@@ -109,6 +155,17 @@ def public_owner_response(path, *, token=None):
         headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(f"{PUBLIC_API}/{path}", headers=headers)
     try:
+        if urllib.request.build_opener is _STDLIB_BUILD_OPENER:
+            pool = _public_pool()
+            if pool is not None:
+                status, body, resp_headers = pool.request(request, 5, follow_redirects=False)
+                if status in (401, 403) and token:
+                    return public_owner_response(path, token="")
+                if status < 200 or status >= 300:
+                    raise AdmissionError(f"Public GitHub owner status returned HTTP {status}")
+                if len(body) > PUBLIC_MAX_RESPONSE_BYTES:
+                    raise AdmissionError("Public GitHub owner response exceeds its size limit")
+                return json.loads(body), (resp_headers.get("Link", "") if resp_headers is not None else "")
         with urllib.request.build_opener(NoRedirect()).open(request, timeout=5) as response:
             body = response.read(PUBLIC_MAX_RESPONSE_BYTES + 1)
             if len(body) > PUBLIC_MAX_RESPONSE_BYTES:
@@ -223,14 +280,23 @@ def exact_status(repos_path, api_url, owner, *, read_api=github_json):
     raise AdmissionError("GitHub returned an unrecognized reservation-owner status")
 
 
+def storage_failure(error):
+    # Neither the request URL nor the exception message belongs in a signing job log.
+    if isinstance(error, urllib.error.HTTPError):
+        return f"HTTP {error.code}"
+    if isinstance(error, urllib.error.URLError):
+        error = error.reason
+    return "timeout" if isinstance(error, TimeoutError) else "transport error"
+
+
 class Reservation:
     def __init__(self, source, key, *, store=r2_cas):
         self.source = source
         self.key = key
         self.store = store
 
-    def read(self):
-        etag, body, _age = self.store.read(self.key)
+    def read(self, **options):
+        etag, body, _age = self.store.read(self.key, **options)
         if etag is None and body == b"":
             return None, None
         try:
@@ -256,7 +322,7 @@ class Reservation:
         except (KeyError, TypeError, ValueError) as error:
             raise AdmissionError("R2 returned an invalid signer reservation") from error
 
-    def write(self, etag, owner):
+    def write(self, etag, owner, **options):
         body = json.dumps({
             "version": 1,
             "source": self.source,
@@ -266,7 +332,7 @@ class Reservation:
         }).encode()
         return self.store.put(
             self.key, body, etag=etag, cache_control="no-store",
-            content_type="application/json",
+            content_type="application/json", **options,
         )
 
     def acquire(
@@ -318,10 +384,14 @@ class Reservation:
             delay = min(delay * 2, 30)
 
     def update(self, owner, *, adopt, sleep=time.sleep):
-        for delay in (0, 1, 2, 4):
+        operation = "adopt" if adopt else "release"
+        for attempt, delay in enumerate(UPDATE_DELAYS, 1):
             sleep(delay)
+            phase = "GET"
+            ambiguous_write = False
+            started = time.monotonic()
             try:
-                etag, current = self.read()
+                etag, current = self.read(timeout=UPDATE_TIMEOUT, attempts=1)
                 if adopt:
                     if current == owner:
                         return
@@ -329,12 +399,37 @@ class Reservation:
                         raise AdmissionError("The signer cannot adopt this source reservation")
                 elif current != owner:
                     return
-                if self.write(etag, owner if adopt else None):
+                phase = "PUT"
+                if self.write(etag, owner if adopt else None, timeout=UPDATE_TIMEOUT):
                     return
+                reason = "conditional conflict (409/412)"
+            except Exception as error:
+                if not r2_cas.transient(error):
+                    if isinstance(error, urllib.error.HTTPError):
+                        raise AdmissionError(f"{operation} {phase} failed ({storage_failure(error)})") from error
+                    raise
+                ambiguous_write = phase == "PUT"
+                reason = storage_failure(error)
+            elapsed = time.monotonic() - started
+            print(f"Signer reservation: {operation} attempt {attempt}/{len(UPDATE_DELAYS)} "
+                  f"failed at {phase} ({reason}), attempt took {elapsed:.2f}s", file=sys.stderr)
+
+        # Even the last conditional PUT may have committed before its reply was lost.
+        # Only observe the exact source again. Never write against a replacement owner.
+        if ambiguous_write:
+            try:
+                _, current = self.read(timeout=UPDATE_TIMEOUT, attempts=1)
             except Exception as error:
                 if not r2_cas.transient(error):
                     raise
-        raise AdmissionError("Could not update the source reservation after CAS retries")
+                raise AdmissionError(f"Final reservation GET failed ({storage_failure(error)})") from error
+            if adopt and current == owner:
+                print("Signer reservation: adoption confirmed by final GET", file=sys.stderr)
+                return
+            if not adopt and current != owner:
+                print("Signer reservation: final GET confirmed this owner no longer holds the lease", file=sys.stderr)
+                return
+        raise AdmissionError(f"Could not {operation} the source reservation after CAS retries ({phase}: {reason})")
 
 
 def env_id(name):

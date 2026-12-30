@@ -6,13 +6,15 @@ import { sessionOffer } from "./sessionOffer.experiment";
 /// `agent.suggestedTasks` forcing them on.
 let toggle = false;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 
 /// Subscribes a pane client to `offersShown()` changes so every mounted view redraws when the host
 /// pushes or toggles `suggestedTasks`.
 export function subscribeSuggestedTasks(listener: () => void): () => void {
   listeners.add(listener);
+  listenersSnapshot = null;
   return () => {
-    listeners.delete(listener);
+    if (listeners.delete(listener)) listenersSnapshot = null;
   };
 }
 
@@ -22,7 +24,17 @@ export function setSuggestedTasks(on: boolean): boolean {
   toggle = on;
   const changed = offersShown() !== before;
   if (changed) {
-    for (const listener of [...listeners]) listener();
+    const size = listeners.size;
+    if (size === 1) {
+      for (const listener of listeners) {
+        listener();
+        break;
+      }
+    } else if (size > 1) {
+      if (listenersSnapshot === null) listenersSnapshot = Array.from(listeners);
+      const snapshot = listenersSnapshot;
+      for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+    }
   }
   return changed;
 }

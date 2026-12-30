@@ -74,6 +74,27 @@ export type ConsentView =
       canAgree: boolean;
     };
 
+function stripProviderSuffixes(name: string, providers: readonly string[], providersLen: number): string {
+  let out = name;
+  let len = out.length;
+  if (len < 3 || out.charCodeAt(len - 1) !== 41) return out;
+  for (let i = 0; i < providersLen; i += 1) {
+    const by = providers[i]!;
+    const suffixLen = by.length + 3;
+    if (
+      len >= suffixLen &&
+      out.charCodeAt(len - suffixLen) === 32 &&
+      out.charCodeAt(len - suffixLen + 1) === 40 &&
+      out.endsWith(by, len - 1)
+    ) {
+      out = out.slice(0, len - suffixLen);
+      len = out.length;
+      if (len < 3 || out.charCodeAt(len - 1) !== 41) break;
+    }
+  }
+  return out;
+}
+
 /** What the sheet shows for the backend's answer. */
 export function consentView(tiers: InferenceTiers | undefined): ConsentView {
   const r = tiers?.retention;
@@ -81,13 +102,23 @@ export function consentView(tiers: InferenceTiers | undefined): ConsentView {
   if (r.active) return { show: false, reason: "agreed" };
   const teamOff = r.team_required && !r.team_enabled;
   const team = !teamOff ? "none" : r.can_manage_team ? "admin_enables" : "ask_admin";
+  const providers = r.providers;
+  const providersLen = providers.length;
+  const rawModels = r.models;
+  const modelsLen = rawModels.length;
+  // The sheet names the provider once: a model the backend names with it ("GLM 5.3 Flash (Particle)") drops it here.
+  const models: string[] = [];
+  if (providersLen === 0) {
+    for (let i = 0; i < modelsLen; i += 1) models.push(rawModels[i]!.name);
+  } else {
+    for (let i = 0; i < modelsLen; i += 1) {
+      models.push(stripProviderSuffixes(rawModels[i]!.name, providers, providersLen));
+    }
+  }
   return {
     show: true,
-    provider: r.providers.join(", "),
-    // The sheet names the provider once: a model the backend names with it ("GLM 5.3 Flash (Particle)") drops it here.
-    models: r.models.map((m) =>
-      r.providers.reduce((name, by) => (name.endsWith(` (${by})`) ? name.slice(0, -by.length - 3) : name), m.name),
-    ),
+    provider: providersLen === 1 ? providers[0]! : providersLen === 0 ? "" : providers.join(", "),
+    models,
     multiplier: typeof r.retained_multiplier === "number" && r.retained_multiplier > 1 ? r.retained_multiplier : null,
     free: r.free === true,
     prompts: r.estimated_prompts?.retained ?? null,

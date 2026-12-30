@@ -14,7 +14,9 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -27,8 +29,7 @@ spec.loader.exec_module(key_mod)
 
 
 def load(path: Path) -> dict:
-    with path.open() as f:
-        return yaml.safe_load(f)
+    return workflow_jobs.document(path)
 
 
 def by_name(steps: list[dict], name: str) -> dict:
@@ -56,7 +57,7 @@ class IosFastVerdictSeed(unittest.TestCase):
         self.assertFalse(job["concurrency"]["cancel-in-progress"])
         # The pool the verdict overflows to: #68244 retired the blacksmith-6vcpu-macos-26 label, and the seed reads the
         # macos_26 pool from vars.RUNNER_POOLS (#64547) like every hosted macOS 26 job.
-        self.assertIn("fromJSON(vars.RUNNER_POOLS).macos_26", job["runs-on"])
+        self.assertIn("fromJSON(vars.RUNNER_POOLS).macos_26", workflow_jobs.single_runs_on(job))
         save = by_name(self.seed_steps, "Save the seed")
         self.assertIn("refs/heads/feat-cmux-next", save["if"])
         self.assertEqual(save["with"]["backend"], "r2")
@@ -186,6 +187,75 @@ sleep() { exit 81; }
         self.assertTrue(key_mod.due(key, now, 120, "b" * 12))  # older than the interval
         self.assertTrue(key_mod.due(key, now, 240, "c" * 12))  # another package graph
         self.assertTrue(key_mod.due("", now, 240))  # no seed yet
+
+    def test_ios_fast_verdict_batch_head_blobs_scoped_digest_and_parallel_reuse(self):
+        import threading  # noqa: PLC0415
+        from unittest import mock  # noqa: PLC0415
+
+        vspec = importlib.util.spec_from_file_location("ios_fast_verdict_test", ROOT / "scripts/ci/ios_fast_verdict.py")
+        ifv = importlib.util.module_from_spec(vspec)
+        vspec.loader.exec_module(ifv)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git = lambda *a: subprocess.run(
+                ["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), *a],
+                check=True, capture_output=True, text=True,
+            )
+            git("init", "-q")
+            git("config", "user.name", "T")
+            git("config", "user.email", "t@example.com")
+            (repo / "cmux-tui" / "src").mkdir(parents=True)
+            (repo / "cmux-tui" / "src" / "plain.rs").write_text("fn plain() {}\n", encoding="utf-8")
+            (repo / "cmux-tui" / "src" / "ffi.rs").write_text('#[no_mangle]\nextern "C" fn f() {}\n', encoding="utf-8")
+            (repo / "docs").mkdir()
+            (repo / "docs" / "notes.md").write_text("unrelated\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "init")
+            # Remove files from working tree to simulate sparse checkout
+            (repo / "cmux-tui" / "src" / "plain.rs").unlink()
+            (repo / "cmux-tui" / "src" / "ffi.rs").unlink()
+
+            blobs = ifv.head_blobs(
+                ["cmux-tui/src/plain.rs", "cmux-tui/src/ffi.rs", "cmux-tui/src/missing.rs"],
+                repo,
+            )
+            self.assertEqual(blobs["cmux-tui/src/plain.rs"], "fn plain() {}\n")
+            self.assertIn("no_mangle", blobs["cmux-tui/src/ffi.rs"])
+            self.assertIsNone(blobs["cmux-tui/src/missing.rs"])
+
+            step = type("Step", (), {"inputs": ("cmux-tui/**",), "ignore": ()})()
+            self.assertFalse(ifv.affects(["cmux-tui/src/plain.rs"], step=step, root=repo))
+            self.assertTrue(ifv.affects(["cmux-tui/src/plain.rs", "cmux-tui/src/ffi.rs"], step=step, root=repo))
+
+            # Scoped ls-tree prefixes match unscoped digest bit-for-bit
+            self.assertEqual(
+                ifv._ls_tree_prefixes(("cmux-tui/**", "cmux-tui/src/a.rs", "scripts/ci/ios_fast_verdict.py")),
+                ["cmux-tui", "scripts/ci/ios_fast_verdict.py"],
+            )
+            self.assertIsNone(ifv._ls_tree_prefixes(("*.rs", "cmux-tui/**")))
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(repo)
+                res = {"run": True, "tests": [], "build": True, "app": False, "proof": False, "why": []}
+                scoped = ifv.inputs_digest(res, step=step)
+                with mock.patch.object(ifv, "_ls_tree_prefixes", return_value=None):
+                    full = ifv.inputs_digest(res, step=step)
+                self.assertEqual(scoped, full)
+            finally:
+                os.chdir(old_cwd)
+
+            # reuse() runs inputs_digest and head_sha concurrently
+            barrier = threading.Barrier(2, timeout=5)
+            with mock.patch.object(ifv, "inputs_digest", side_effect=lambda r: (barrier.wait(), "deadbeef1234")[1]), \
+                 mock.patch.object(ifv, "head_sha", side_effect=lambda: (barrier.wait(), "a" * 40)[1]), \
+                 mock.patch.object(ifv, "passed_at", return_value=True):
+                reused = ifv.reuse(
+                    {"run": True, "tests": [], "build": True, "app": False, "proof": True, "why": ["x"]},
+                    env={"REPO": "o/r", "GH_TOKEN": "tok"},
+                )
+            self.assertTrue(reused["reused"])
+            self.assertFalse(reused["run"])
 
 
 if __name__ == "__main__":

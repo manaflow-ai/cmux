@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/cmux-next-web-bundle-publish.yml"
 POINTER = ROOT / "scripts/cmux-next/web-ota-pointer.py"
-UPDATER = ROOT / "Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/WebUpdates/WebUpdater.swift"
+UPDATER = ROOT / "Packages/macOS/CmuxNext/Sources/CmuxNextWebUpdates/Core/WebUpdater.swift"
 WEB_SCHEMA = ROOT / "schemas/settings/source/updates.json"
 KEY = ROOT / "scripts/cmux-next/web-bundle-key.py"
 POINTER_STEP = "      - name: Sign and upload the pointer\n"

@@ -6,6 +6,7 @@ import { nextSubagentLimitAsk, type SubagentLimitAsk } from "./native/limit";
 
 /// How long a refused change says so.
 const REFUSAL_MS = 4_000;
+const NOOP = () => {};
 
 export type SubagentLimitController = {
   /// The effective value to display, including the latest optimistic request.
@@ -69,7 +70,7 @@ export function useSubagentLimitController({
     const dueAt = start + REFUSAL_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let done = false;
-    let unsubscribe = () => {};
+    let unsubscribe = NOOP;
     const clear = () => {
       if (timer !== undefined) {
         clearTimeout(timer);
@@ -153,14 +154,8 @@ export function useSubagentLimitController({
         () => answered(false),
       );
   };
-  return {
+  const controller: SubagentLimitController = {
     max,
-    ...(pendingMax !== undefined ? { pendingMax } : {}),
-    ...(refused !== undefined && refused.chat === chatId
-      ? { state: "failed" as const }
-      : inFlightCount > 0
-        ? { state: "pending" as const }
-        : {}),
     set,
     step: (by) => {
       const from = latestMax.current;
@@ -171,4 +166,8 @@ export function useSubagentLimitController({
     },
     reset: () => set(null),
   };
+  if (pendingMax !== undefined) controller.pendingMax = pendingMax;
+  if (refused !== undefined && refused.chat === chatId) controller.state = "failed";
+  else if (inFlightCount > 0) controller.state = "pending";
+  return controller;
 }

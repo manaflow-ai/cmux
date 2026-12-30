@@ -37,15 +37,19 @@ export function StartFailure({
   onDismiss(): void;
 }) {
   const t = useT();
-  const view = failure.harness
-    ? startFailureView(t, {
-        harness: failure.harness,
-        name,
-        error: failure.error,
-        ...(failure.code ? { code: failure.code } : {}),
-        ...(failure.cause ? { cause: failure.cause } : {}),
-      })
-    : { sentence: failure.error };
+  let view: { sentence: string; detail?: string; notInstalled?: boolean };
+  if (failure.harness) {
+    const input: { harness: string; name: string; error: string; code?: string; cause?: string } = {
+      harness: failure.harness,
+      name,
+      error: failure.error,
+    };
+    if (failure.code) input.code = failure.code;
+    if (failure.cause) input.cause = failure.cause;
+    view = startFailureView(t, input);
+  } else {
+    view = { sentence: failure.error };
+  }
   const install = view.notInstalled && failure.local && onInstall;
   // One line, as every notice over the box is (BrowseFailure): the box below never moves for it.
   return (

@@ -25,7 +25,15 @@ swap_nightly() {
   local out="$1" nightly="$2" tool cache url="" dmg hex mnt found commit version side sha arg
   shift 2
   tool="${SWAP_NIGHTLY_TOOL:-$PWD/scripts/cmux-next/swap-binary.sh}" # a stand-in in tests/swap-nightly.test.sh
-  cache="${CMUX_SWAP_BINARY_ROOT:-$HOME/Library/Caches/cmux-next/swap-binary}/nightly"
+  if [[ -n "${CMUX_SWAP_BINARY_ROOT:-}" ]]; then
+    cache="$CMUX_SWAP_BINARY_ROOT/nightly"
+  elif [[ -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
+    cache="${CI_SHARED_CACHE_DIR%/}/cmux-next/swap-binary/nightly"
+  elif [[ -n "${CMUX_CI_CACHE_DIR:-}" ]]; then
+    cache="${CMUX_CI_CACHE_DIR%/}/cmux-next/swap-binary/nightly"
+  else
+    cache="$HOME/Library/Caches/cmux-next/swap-binary/nightly"
+  fi
   mkdir -p "$cache"
   case "$nightly" in
     sha256:*)

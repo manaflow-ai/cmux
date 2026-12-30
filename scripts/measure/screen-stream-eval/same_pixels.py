@@ -10,6 +10,7 @@ proof that both images have the same size, and the crop both were cut to (the wh
 none). ocr.swift's result is rewritten in place with a `crops` receipt and `comparison_ready`;
 sizes that differ, an unreadable image or a missing CER leave it not ready, with the reason.
 """
+from __future__ import annotations
 
 import json
 import math

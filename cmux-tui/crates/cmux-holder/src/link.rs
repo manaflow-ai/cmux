@@ -696,7 +696,8 @@ fn read_loop(
                             // shell behind credit nobody would give, and the
                             // terminal can end and be forgotten.
                             if frame.flags & wire::FLAG_PROLOGUE == 0 {
-                                let _ = link.ack(chan, offset + input.rest().len() as u64);
+                                let _ = link
+                                    .ack(chan, offset.saturating_add(input.rest().len() as u64));
                             }
                             continue;
                         };
@@ -705,10 +706,10 @@ fn read_loop(
                         } else {
                             let bytes = input.rest();
                             sink.data(offset, bytes);
-                            let through = offset + bytes.len() as u64;
+                            let through = offset.saturating_add(bytes.len() as u64);
                             if !sink.acks_itself() {
                                 let last = acked.entry(chan).or_insert(offset);
-                                if through >= *last + wire::ACK_EVERY {
+                                if through >= last.saturating_add(wire::ACK_EVERY) {
                                     *last = through;
                                     let _ = link.ack(chan, through);
                                 }

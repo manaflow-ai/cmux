@@ -294,15 +294,17 @@ pub fn is_emoji(text: &str) -> bool {
     if text.is_empty() || text.len() > MAX_EMOJI_BYTES {
         return false;
     }
-    let mut pictographs = 0;
-    let mut joiners = 0;
+    let mut pictographs = 0usize;
+    let mut joiners = 0usize;
     for (i, c) in text.chars().enumerate() {
         let u = c as u32;
         match u {
-            0x200D => joiners += 1,
+            0x200D => joiners = joiners.saturating_add(1),
             0xFE0F | 0x20E3 | 0x1F3FB..=0x1F3FF | 0xE0020..=0xE007F => {}
-            0x1F1E6..=0x1F1FF => pictographs += 1,
-            0x30..=0x39 | 0x23 | 0x2A if i == 0 && text.contains('\u{20E3}') => pictographs += 1,
+            0x1F1E6..=0x1F1FF => pictographs = pictographs.saturating_add(1),
+            0x30..=0x39 | 0x23 | 0x2A if i == 0 && text.contains('\u{20E3}') => {
+                pictographs = pictographs.saturating_add(1);
+            }
             0x1F000..=0x1FAFF
             | 0x2600..=0x27BF
             | 0x2300..=0x23FF
@@ -319,13 +321,14 @@ pub fn is_emoji(text: &str) -> bool {
             | 0x2122
             | 0x2139
             | 0x24C2
-            | 0x25AA..=0x25FE => pictographs += 1,
+            | 0x25AA..=0x25FE => pictographs = pictographs.saturating_add(1),
             _ => return false,
         }
     }
     // One grapheme: a single pictograph, a flag pair, or a ZWJ sequence.
     pictographs >= 1
-        && (pictographs <= 1 + joiners || (pictographs == 2 && joiners == 0 && is_flag(text)))
+        && (pictographs <= joiners.saturating_add(1)
+            || (pictographs == 2 && joiners == 0 && is_flag(text)))
 }
 
 fn is_flag(text: &str) -> bool {

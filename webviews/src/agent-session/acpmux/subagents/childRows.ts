@@ -140,15 +140,16 @@ export class ChildRowView {
             existing.trimmed = trimmed ? true : undefined;
             existing.streaming = false;
           } else {
-            rows.set(rowId, {
+            const nextRow: AcpmuxRow = {
               id: rowId,
               version: (existing?.version ?? 0) + 1,
               at: existing?.at ?? event.at,
               kind: "assistant",
               text: cleaned,
-              ...(trimmed && { trimmed: true }),
               streaming: false,
-            });
+            };
+            if (trimmed) nextRow.trimmed = true;
+            rows.set(rowId, nextRow);
             ownedRows.add(rowId);
           }
           reply = rowId;
@@ -172,19 +173,18 @@ export class ChildRowView {
               last.text += text;
               if (event.at !== undefined) last.endedAt = event.at;
             } else {
-              items[items.length - 1] = {
-                ...last,
-                text: last.text + text,
-                ...(event.at !== undefined && { endedAt: event.at }),
-              };
+              const updatedThought: AcpmuxActivity = { ...last, text: last.text + text };
+              if (event.at !== undefined) updatedThought.endedAt = event.at;
+              items[items.length - 1] = updatedThought;
               ownedThoughtTail.add(rowId);
             }
           } else {
-            items.push({
-              kind: "thought",
-              text,
-              ...(event.at !== undefined && { startedAt: event.at, endedAt: event.at }),
-            });
+            const newThought: AcpmuxActivity = { kind: "thought", text };
+            if (event.at !== undefined) {
+              newThought.startedAt = event.at;
+              newThought.endedAt = event.at;
+            }
+            items.push(newThought);
             ownedThoughtTail.add(rowId);
           }
           if (existing && ownedRows.has(rowId)) {
@@ -288,16 +288,15 @@ export class ChildRowView {
               ownedItems.add(rowId);
               ownedThoughtTail.delete(rowId);
             }
+            const background: NonNullable<NonNullable<AcpmuxActivity["tool"]>["background"]> = { state: task.state };
+            if (task.reason) background.reason = task.reason;
+            if (task.exitCode !== undefined) background.exitCode = task.exitCode;
+            if (ended) background.endedAt = event.at;
             items[index] = {
               ...item,
               tool: {
                 ...tool,
-                background: {
-                  state: task.state,
-                  ...(task.reason ? { reason: task.reason } : {}),
-                  ...(task.exitCode !== undefined ? { exitCode: task.exitCode } : {}),
-                  ...(ended ? { endedAt: event.at } : {}),
-                },
+                background,
               },
             };
             if (ownedRows.has(rowId)) {

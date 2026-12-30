@@ -19,15 +19,42 @@ export type ImageFacts = {
 /// "image.png" for pasted data, macOS's "Pasted Graphic", "Untitled", the composer's "file", and
 /// the "image-2" a Retry or Edit gives a sent image acpmux kept no name for.
 const PLACEHOLDER_NAME = /^(?:image|pasted ?(?:image|graphic)|untitled|file|blob)(?:[ _-]?\d+)?(?:\.[a-z0-9]{2,5})?$/i;
+const PLACEHOLDER_CACHE_LIMIT = 256;
+const placeholderCache = new Map<string, boolean>();
+
+function fastTrim(value: string | undefined): string {
+  if (!value) return "";
+  const len = value.length;
+  const first = value.charCodeAt(0);
+  const last = value.charCodeAt(len - 1);
+  if (first > 32 && first < 127 && last > 32 && last < 127) return value;
+  return value.trim();
+}
+
+function isPlaceholderTrimmed(trimmed: string): boolean {
+  const len = trimmed.length;
+  if (len === 0) return true;
+  if (trimmed === "image.png") return true;
+  if (len < 4) return false;
+  const c0 = trimmed.charCodeAt(0) | 32;
+  if (c0 !== 105 && c0 !== 112 && c0 !== 117 && c0 !== 102 && c0 !== 98) return false;
+  const cached = placeholderCache.get(trimmed);
+  if (cached !== undefined) return cached;
+  const result = PLACEHOLDER_NAME.test(trimmed);
+  if (placeholderCache.size >= PLACEHOLDER_CACHE_LIMIT) placeholderCache.clear();
+  placeholderCache.set(trimmed, result);
+  return result;
+}
 
 export function isPlaceholderImageName(name: string | undefined): boolean {
-  const trimmed = name?.trim();
-  return !trimmed || PLACEHOLDER_NAME.test(trimmed);
+  return isPlaceholderTrimmed(fastTrim(name));
 }
 
 export function imageLabel(t: Translate, { name, source, width, height }: ImageFacts): string {
-  if (!isPlaceholderImageName(name)) return name!.trim();
-  const label = source?.trim() ? t("image.screenshotFrom", { source: source.trim() }) : t("image.screenshot");
+  const trimmedName = fastTrim(name);
+  if (trimmedName.length > 0 && !isPlaceholderTrimmed(trimmedName)) return trimmedName;
+  const trimmedSource = fastTrim(source);
+  const label = trimmedSource ? t("image.screenshotFrom", { source: trimmedSource }) : t("image.screenshot");
   return width && height ? t("image.withSize", { label, width, height }) : label;
 }
 
@@ -37,12 +64,23 @@ export function imageLabel(t: Translate, { name, source, width, height }: ImageF
 /// "<source> screenshot 3") counting only those, so two pasted images never read alike; a real
 /// file name shows as itself and takes no number.
 export function numberedImageLabels(t: Translate, images: readonly Pick<ImageFacts, "name" | "source">[]): string[] {
+  const len = images.length;
+  const out: string[] = [];
   let number = 0;
-  return images.map(({ name, source }) => {
-    if (!isPlaceholderImageName(name)) return name!.trim();
+  for (let i = 0; i < len; i += 1) {
+    const item = images[i]!;
+    const trimmedName = fastTrim(item.name);
+    if (trimmedName.length > 0 && !isPlaceholderTrimmed(trimmedName)) {
+      out.push(trimmedName);
+      continue;
+    }
     number += 1;
-    return source?.trim()
-      ? t("image.screenshotFromNumbered", { source: source.trim(), number })
-      : t("image.screenshotNumbered", { number });
-  });
+    const trimmedSource = fastTrim(item.source);
+    out.push(
+      trimmedSource
+        ? t("image.screenshotFromNumbered", { source: trimmedSource, number })
+        : t("image.screenshotNumbered", { number }),
+    );
+  }
+  return out;
 }

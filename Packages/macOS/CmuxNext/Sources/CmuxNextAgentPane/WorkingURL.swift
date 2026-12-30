@@ -29,12 +29,21 @@ package struct WorkingURL {
 nonisolated package final class FolderPresence: Sendable {
     private struct State {
         var answers: [String: Bool] = [:]
+        var order: [String] = []
+        var orderHead = 0
         var reading: Set<String> = []
     }
 
     private let state = Mutex(State())
+    private let maxEntries: Int
 
-    package init() {}
+    package init(maxEntries: Int = 256) {
+        self.maxEntries = max(1, maxEntries)
+    }
+
+    var cachedCount: Int { state.withLock { $0.answers.count } }
+
+    func cachedAnswer(for path: String) -> Bool? { state.withLock { $0.answers[path] } }
 
     /// The last answer ``WorkingURL/isDirectory(_:fileManager:)`` gave here for `path`, and a fresh read started
     /// off the main thread for the next ask. An absolute path never read yet counts as a folder: the folders
@@ -55,10 +64,23 @@ nonisolated package final class FolderPresence: Sendable {
         return answer
     }
 
-    nonisolated private func note(_ path: String, _ answer: Bool) {
+    nonisolated func note(_ path: String, _ answer: Bool) {
         state.withLock { state in
-            if state.answers.count >= 256, state.answers[path] == nil { state.answers.removeAll() }
+            if state.answers[path] != nil {
+                state.answers[path] = answer
+                return
+            }
+            while state.answers.count >= maxEntries, state.orderHead < state.order.count {
+                let evicted = state.order[state.orderHead]
+                state.orderHead += 1
+                state.answers.removeValue(forKey: evicted)
+            }
+            if state.orderHead >= 64, state.orderHead * 2 >= state.order.count {
+                state.order.removeFirst(state.orderHead)
+                state.orderHead = 0
+            }
             state.answers[path] = answer
+            state.order.append(path)
         }
     }
 

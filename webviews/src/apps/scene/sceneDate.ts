@@ -49,14 +49,38 @@ const UNITS: Array<[Intl.RelativeTimeFormatUnit, number]> = [
   ["second", 1],
 ];
 
+const TIME_OPTS: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
+const DATE_OPTS: Intl.DateTimeFormatOptions = { dateStyle: "long" };
+const SHORT_UNIT_OPTS: Record<string, Intl.NumberFormatOptions> = {
+  day: { style: "unit", unit: "day", unitDisplay: "short", signDisplay: "auto" },
+  hour: { style: "unit", unit: "hour", unitDisplay: "short", signDisplay: "auto" },
+  minute: { style: "unit", unit: "minute", unitDisplay: "short", signDisplay: "auto" },
+  second: { style: "unit", unit: "second", unitDisplay: "short", signDisplay: "auto" },
+};
+const SIGNED_LONG_UNIT_OPTS: Record<string, Intl.NumberFormatOptions> = {
+  day: { style: "unit", unit: "day", unitDisplay: "long", signDisplay: "always" },
+  hour: { style: "unit", unit: "hour", unitDisplay: "long", signDisplay: "always" },
+  minute: { style: "unit", unit: "minute", unitDisplay: "long", signDisplay: "always" },
+  second: { style: "unit", unit: "second", unitDisplay: "long", signDisplay: "always" },
+};
+
 function unit(value: number, name: string, display: "short" | "long", locale?: string, sign = false): string {
+  const opts =
+    display === "short" && !sign
+      ? SHORT_UNIT_OPTS[name]
+      : display === "long" && sign
+        ? SIGNED_LONG_UNIT_OPTS[name]
+        : undefined;
   return intl
-    .NumberFormat(locale, {
-      style: "unit",
-      unit: name,
-      unitDisplay: display,
-      signDisplay: sign ? "always" : "auto",
-    })
+    .NumberFormat(
+      locale,
+      opts ?? {
+        style: "unit",
+        unit: name,
+        unitDisplay: display,
+        signDisplay: sign ? "always" : "auto",
+      },
+    )
     .format(value);
 }
 
@@ -79,9 +103,13 @@ export function formatSceneDate(
   const timeZone = zone(options.timeZone);
   switch (style) {
     case "time":
-      return intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", timeZone }).format(date);
+      return intl
+        .DateTimeFormat(locale, timeZone === undefined ? TIME_OPTS : { hour: "numeric", minute: "2-digit", timeZone })
+        .format(date);
     case "date":
-      return intl.DateTimeFormat(locale, { dateStyle: "long", timeZone }).format(date);
+      return intl
+        .DateTimeFormat(locale, timeZone === undefined ? DATE_OPTS : { dateStyle: "long", timeZone })
+        .format(date);
     case "timer": {
       const total = Math.floor(Math.abs(date - now) / SECOND);
       const hours = Math.floor(total / 3_600);
