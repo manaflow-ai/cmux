@@ -26,7 +26,9 @@ A record that matches several files keeps all of them alive: the audit errs towa
 from __future__ import annotations
 
 import argparse
+import atexit
 import collections
+from concurrent.futures import ThreadPoolExecutor
 import fnmatch
 import gzip
 import hashlib
@@ -47,6 +49,7 @@ import deadline_http  # noqa: E402
 import fleet_config  # noqa: E402
 
 _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+atexit.register(_HTTP_POOL.close)
 CONTROLLER = (os.environ.get("PAID_HOSTS_CONTROLLER") or fleet_config.controller()).rstrip("/")  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 REPO = "manaflow-ai/cmux"
 WORKFLOW_DIR = ".github/workflows"
@@ -422,8 +425,18 @@ def main(argv: list[str] | None = None) -> int:
     refs = args.ref or ["origin/feat-cmux-next", "origin/main"]
     until = args.until or int(time.time())
     since = args.since or int(until - args.days * 86400)
-    workflows = [parse(path, ref, branch_of(ref), text) for ref in refs for path, text in git_workflows(ref)]
-    titles = read_titles(args.records, since, until) if args.records else fetch_titles(since, until)
+    def _load_ref(ref: str) -> list[Workflow]:
+        branch = branch_of(ref)
+        return [parse(path, ref, branch, text) for path, text in git_workflows(ref)]
+
+    with ThreadPoolExecutor(max_workers=len(refs) + 1) as pool:
+        titles_fut = pool.submit(
+            read_titles if args.records else fetch_titles,
+            *((args.records, since, until) if args.records else (since, until)),
+        )
+        ref_futs = [pool.submit(_load_ref, ref) for ref in refs]
+        workflows = [wf for fut in ref_futs for wf in fut.result()]
+        titles = titles_fut.result()
     runs = runs_by_file(workflows, titles)
     found = audit(workflows, runs, args.default_branch)
     counts = collections.Counter(wf.ref for wf in workflows)

@@ -27,6 +27,7 @@ base_red_excuse.py only reads GitHub Actions runs.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import os
 import subprocess
@@ -57,8 +58,13 @@ def git(*args: str) -> str:
 
 
 def resolve(head: str, base: str) -> tuple[str, str]:
+    if base:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            head_fut = pool.submit(git, "rev-parse", head or "HEAD")
+            base_fut = pool.submit(git, "rev-parse", base)
+            return base_fut.result(), head_fut.result()
     head_sha = git("rev-parse", head or "HEAD")
-    base_sha = git("rev-parse", base) if base else git("merge-base", head_sha, BASE_BRANCH)
+    base_sha = git("merge-base", head_sha, BASE_BRANCH)
     return base_sha, head_sha
 
 
@@ -70,13 +76,19 @@ def step_argv(cmux_ci: str, sha: str, run_args: list[str]) -> list[str]:
 def run_both(argvs: dict[str, list[str]], out: Path, popen=subprocess.Popen) -> dict[str, tuple[int, float]]:
     """Start every step at once and wait for all of them. Returns {name: (exit code, seconds)}; logs land in out."""
     started, procs, files = time.monotonic(), {}, {}
-    for name, argv in argvs.items():
-        files[name] = open(out / f"{name}.log", "wb")
-        procs[name] = popen(argv, stdout=files[name], stderr=subprocess.STDOUT)
-    done = {}
     try:
-        for name, proc in procs.items():
-            done[name] = (proc.wait(), time.monotonic() - started)
+        for name, argv in argvs.items():
+            files[name] = open(out / f"{name}.log", "wb")
+            procs[name] = popen(argv, stdout=files[name], stderr=subprocess.STDOUT)
+        if len(procs) > 1:
+            def _wait_one(item: tuple[str, subprocess.Popen]) -> tuple[str, tuple[int, float]]:
+                name, proc = item
+                return name, (proc.wait(), time.monotonic() - started)
+
+            with ThreadPoolExecutor(max_workers=len(procs)) as pool:
+                done = dict(pool.map(_wait_one, procs.items()))
+        else:
+            done = {name: (proc.wait(), time.monotonic() - started) for name, proc in procs.items()}
     finally:
         for f in files.values():
             f.close()
@@ -84,8 +96,11 @@ def run_both(argvs: dict[str, list[str]], out: Path, popen=subprocess.Popen) -> 
 
 
 def judge(reds, head_log: str, base_log: str, head_code: int, base_code: int, base: str) -> tuple[int, list[str]]:
-    head_failed = reds.read(head_log).failed
-    base_failed = reds.read(base_log).failed
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        head_fut = pool.submit(reds.read, head_log)
+        base_fut = pool.submit(reds.read, base_log)
+        head_failed = head_fut.result().failed
+        base_failed = base_fut.result().failed
     only_base = sorted(base_failed - head_failed)
     tail = [f"fail only at {base} (fixed or not run at the head): {len(only_base)}"
             + (f": {'; '.join(only_base)[:400]}" if only_base else "")]
