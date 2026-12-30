@@ -287,6 +287,42 @@ test("a machine with no folder worth a row is still listed, with its home", () =
   expect(cloudV2PickFolder(undefined)).toBeUndefined();
 });
 
+test("a hidden chat whose start the host refused for its folder is final: one ask, never again for this page", async () => {
+  // 2026-12-07: a pane no workspace held asked the bridge on every machine list read, 5 hidden `session/new`s each
+  // (300/600/1200/2400 ms apart), all refused `transport.path_invalid` (path.no_start_folder): about 10 a minute for
+  // two days, which the nightly health gate then read as a broken build.
+  let tries = 0;
+  const waits: number[] = [];
+  const refused = Object.assign(new Error("Refused by the cmux host (path.no_start_folder)"), {
+    code: "transport.path_invalid",
+    reason: "path.no_start_folder",
+  });
+  const host = async () => ({ signedIn: true, loaded: true, machines: [{ id: "v1", name: "old", stage: "ready" }] });
+  let clock = 1_000;
+  const call = cloudV2MachinesCall(
+    {
+      on: () => true,
+      told: async () => {
+        tries += 1;
+        throw refused;
+      },
+      ask: async () => ({}),
+      confirmDelete: () => true,
+    },
+    host,
+    () => clock,
+    async (ms) => void waits.push(ms),
+  );
+  expect(cloudMachinesFromReply(await call("cloudMachine.list", {}))).toEqual([{ id: "v1", name: "old", stage: "ready" }]);
+  expect(tries).toBe(1);
+  expect(waits).toEqual([]);
+  // Later reads, fresh ones and ones past every hold, are the app's own list and start nothing.
+  clock += 10 * 60_000;
+  await call("cloudMachine.list", { fresh: true });
+  await call("cloudMachine.list", {});
+  expect(tries).toBe(1);
+});
+
 test("a read that could not ask (the page's connection is not up yet) asks again, and never holds the next reads back", async () => {
   // v15: a fresh New Tab's first read came before its connection; the list then stayed the current Cloud's for a
   // minute (every size pickable, "None yet" under Folder on a Cloud machine).
