@@ -1,4 +1,6 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 import Foundation
 
 /// Rich link metadata for a URL in a message, as Messages shows it: a card
@@ -152,6 +154,7 @@ public struct ConversationLinkSplit: Sendable, Hashable {
         return ConversationRichText.normalized(shifted, utf16Count: bodyText.utf16.count)
     }
 
+    #if canImport(Darwin)
     nonisolated(unsafe) private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
     private static func urlRange(in text: String, matching url: URL) -> Range<String.Index>? {
@@ -165,6 +168,13 @@ public struct ConversationLinkSplit: Sendable, Hashable {
         }
         return found
     }
+    #else
+    // Linux Foundation has no NSDataDetector: the links in the text are found by ``ConversationLinkPattern``.
+    private static func urlRange(in text: String, matching url: URL) -> Range<String.Index>? {
+        ConversationLinkPattern.links(in: text).first { normalized($0.url) == normalized(url) }
+            .flatMap { Range($0.range, in: text) }
+    }
+    #endif
 
     private static func normalized(_ url: URL) -> String {
         var string = url.absoluteString.lowercased()
@@ -384,11 +394,13 @@ public enum ConversationLinkTint {
 /// addresses and dates, each underlined and tappable.
 // lint:allow namespace-type -- vendored CmuxConversation snapshot
 public enum ConversationDataDetection {
+    #if canImport(Darwin)
     public static let types: NSTextCheckingTypes =
         NSTextCheckingResult.CheckingType.link.rawValue
         | NSTextCheckingResult.CheckingType.phoneNumber.rawValue
         | NSTextCheckingResult.CheckingType.address.rawValue
         | NSTextCheckingResult.CheckingType.date.rawValue
+    #endif
 
     /// The opacity of a detected item's underline over its text color, as
     /// DataDetectorsUI lightens it (`lightUnderlineColorFromTextColor:`):
@@ -398,6 +410,8 @@ public enum ConversationDataDetection {
     public static func underlineAlpha(saturation: Double, brightness: Double) -> Double {
         saturation < 0.02 && brightness > 0.98 ? 0.46 : 0.26
     }
+
+    #if canImport(Darwin)
 
     // NSDataDetector is documented thread-safe for matching; it is created once.
     nonisolated(unsafe) private static let detector = try? NSDataDetector(types: types)
@@ -447,4 +461,30 @@ public enum ConversationDataDetection {
             return nil
         }
     }
+    #else
+    /// Linux Foundation has no NSDataDetector: links only (``ConversationLinkPattern``), no phone
+    /// numbers, addresses or dates.
+    public static func items(in text: String) -> [ConversationDetectedItem] {
+        ConversationLinkPattern.links(in: text).map { ConversationDetectedItem(range: $0.range, url: $0.url) }
+    }
+    #endif
 }
+
+#if !canImport(Darwin)
+/// The web links in a text, for Linux builds, where Foundation has no NSDataDetector.
+enum ConversationLinkPattern {
+    nonisolated(unsafe) private static let pattern = try? NSRegularExpression(
+        pattern: #"(?i)\b(?:https?://|www\.)[^\s<>"]+[^\s<>"*_~`.,;:!?)\]]"#
+    )
+
+    static func links(in text: String) -> [(range: NSRange, url: URL)] {
+        let ns = text as NSString
+        guard let pattern, ns.length > 0 else { return [] }
+        return pattern.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { match in
+            let found = ns.substring(with: match.range)
+            let absolute = found.lowercased().hasPrefix("www.") ? "http://" + found : found
+            return URL(string: absolute).map { (match.range, $0) }
+        }
+    }
+}
+#endif

@@ -1,5 +1,7 @@
 import CmuxConversationGeometry
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 import Testing
 
 /// The transcript's scroll indicator shows the reader's place in the conversation as reached

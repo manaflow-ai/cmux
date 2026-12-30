@@ -1,4 +1,6 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 
 /// A status-bar tap's scroll to the top, from the tap until it is over.
 ///

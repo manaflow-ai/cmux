@@ -1,5 +1,7 @@
 import CmuxConversationGeometry
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 import Testing
 
 /// Expected values were read from MobileSMS (iOS 26.5, iPhone 17 Pro Max,

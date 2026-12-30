@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// A video attachment's details, as Messages shows a video in the bubble: its poster (the first
 /// frame) with a play glyph and its length. The same facts the conversation owner keeps on a video's

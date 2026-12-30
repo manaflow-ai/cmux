@@ -1,5 +1,7 @@
 import CmuxConversationGeometry
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 import Testing
 
 /// New Message's list runs under the title, To: and the message bar (Aziz, 2026-12-04: the top

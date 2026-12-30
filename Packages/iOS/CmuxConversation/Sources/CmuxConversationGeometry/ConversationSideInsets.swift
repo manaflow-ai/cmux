@@ -1,4 +1,6 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 
 /// One horizontal inset per physical side, each read from its own edge: a
 /// layout never reuses the left value for the right (or the leading margin

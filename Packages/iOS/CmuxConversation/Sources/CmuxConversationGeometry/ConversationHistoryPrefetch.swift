@@ -1,4 +1,6 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 
 /// When the transcript reads older history ahead of the reader, and when that page lands.
 ///
