@@ -10,9 +10,13 @@ extension WindowController {
     @discardableResult
     func showTopPage(_ route: TopPageRoute) -> Bool {
         guard let view = topPages.view(for: route, in: self) else { return false }
-        if root.content === view { return true }
+        if root.content === view {
+            topPages.noteShown(route)
+            return true
+        }
         parkContentForPage()
         root.show(view)
+        topPages.noteShown(route)
         // Pages draw in the room theme (the window's own scope).
         themeScope.show(nil)
         root.titlebar.title = topPages.title(for: route)
@@ -60,6 +64,7 @@ extension WindowController {
     @discardableResult
     func leaveTopPage() -> Bool {
         guard state.page != nil else { return false }
+        topPages.noteAllHidden()
         state.page = nil
         services.windows.recordSaver.stateDidChange(state)
         showWorkspace(requested: state.workspaceID)

@@ -89,6 +89,7 @@ extension TabContentCache {
             evictHiddenTerminal(key); lastFrames.stow(key, targetSize: targetSize, underMemoryPressure: pressured)
             if browsers[key] != nil { hibernation?.hibernateForWorkspace(key, byPerson: byPerson) }
             hibernation?.agentPages?.pages.releaseForWorkspace(key)
+            hibernation?.internalPages?.releaseForWorkspace(key)
         }
     }
 

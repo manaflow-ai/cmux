@@ -25,6 +25,10 @@ final class InternalPageTabStore {
     @ObservationIgnored private var watches: [ObjectIdentifier: Task<Void, Never>] = [:]
     /// Go Back (true) or Go Forward (false) from a page view's mouse buttons and swipes.
     @ObservationIgnored var navigate: ((Bool) -> Void)?
+    /// Called after a view is built for provider key `key` (`InternalPageHibernation`).
+    @ObservationIgnored var onViewBuilt: ((String) -> Void)?
+    /// Called when provider key `key` closes (`InternalPageHibernation`).
+    @ObservationIgnored var onTabClosed: ((String) -> Void)?
     /// Sends `new-conversation-tab` for a page tab (`page-tabs-v1`) on its
     /// route (`page-tab-route-v1`) in a pane: the created tab and the event
     /// sequence its reply follows. Sends it on the pane's daemon; tests hold it.
@@ -156,6 +160,7 @@ final class InternalPageTabStore {
         let view = InternalPageView(key: key, page: page, content: content, topBar: provider.makeTopBar(for: key))
         view.navigate = navigate
         views[key] = view
+        onViewBuilt?(key)
         return view
     }
 
@@ -214,6 +219,7 @@ final class InternalPageTabStore {
         let view = InternalPageView(key: key, page: page, content: content, topBar: provider.makeTopBar(for: key))
         view.navigate = navigate
         views[key] = view
+        onViewBuilt?(key)
         let closed = store.closedTab(shownBy: tab.id)?.rawValue, kept = local ? closedPictures.take(closed ?? tab.id) : nil
         if closed != nil || kept != nil { view.pagePlacement.standIn(over: kept?.image, top: kept?.top ?? 0) } // a closed tab comes back (Reopen Closed Tab): it shows now over the picture kept as it closed, or its pane's ground, never the tab before it
         return view
@@ -270,6 +276,7 @@ final class InternalPageTabStore {
         track(provisional.id, key: key, in: store, window: window)
         let view = InternalPageView(key: key, page: page, content: provider.makeView(for: key, in: window), topBar: provider.makeTopBar(for: key))
         views[key] = view
+        onViewBuilt?(key)
         store.onPageTabCreated = { [weak self] provisional, tab in
             self?.storeTabCreated(provisional, as: tab.id, surface: tab.surface)
         }
@@ -403,10 +410,53 @@ final class InternalPageTabStore {
         for paneKey in gone { closePane(paneKey) }
     }
 
+    // MARK: Idle hibernation
+
+    /// Every provider key that currently holds a live `InternalPageView`.
+    var residentViewKeys: [String] { Array(views.keys) }
+
+    /// The live view for provider key `key`, if resident.
+    func residentView(forProviderKey key: String) -> InternalPageView? { views[key] }
+
+    /// Resolves an app-only key or daemon tab id to its resident provider key, if any.
+    func providerKey(forTabKey key: String) -> String? {
+        if views[key] != nil { return key }
+        return storeKeys[key].flatMap { views[$0] != nil ? $0 : nil }
+    }
+
+    /// Every tab id (store tab id(s), else the app-only key itself) mapped to provider key `key`.
+    func tabKeys(forProviderKey key: String) -> [String] {
+        let mapped = storeKeys.compactMap { $0.value == key ? $0.key : nil }
+        return mapped.isEmpty ? [key] : mapped
+    }
+
+    /// True when provider key `key` holds a hidden view whose provider opted into hibernation.
+    func canHibernate(providerKey key: String) -> Bool {
+        guard let view = views[key], let page = LocalPageTab.page(of: key), let provider = providers[page] else { return false }
+        guard !(view.window != nil && !view.isHiddenOrHasHiddenAncestor) else { return false }
+        return provider.canHibernateView(for: key)
+    }
+
+    /// Releases the hidden view for provider key `key` while keeping its tab strip entry, store
+    /// mapping, window association, route, and hover picture intact so the next show rebuilds it.
+    @discardableResult
+    func hibernateView(forProviderKey key: String, displace: (String) -> Void = { _ in }) -> Bool {
+        guard canHibernate(providerKey: key), let view = views[key], let page = LocalPageTab.page(of: key),
+              let provider = providers[page] else { return false }
+        for tabKey in tabKeys(forProviderKey: key) { displace(tabKey) }
+        guard views[key] === view, !(view.window != nil && !view.isHiddenOrHasHiddenAncestor) else { return false }
+        views[key] = nil
+        view.removeFromSuperviewDetachingSubviews()
+        provider.releaseViewForHibernation(key)
+        (view.content as? PageWebView)?.close()
+        return true
+    }
+
     private func forget(_ key: String) {
         views.removeValue(forKey: key)?.removeFromSuperviewDetachingSubviews() // never a page leaving its hierarchy in a dealloc
         windows[key] = nil
         pictures.forget(key)
+        onTabClosed?(key)
         if let page = LocalPageTab.page(of: key) { providers[page]?.tabClosed(key) }
     }
 

@@ -6,6 +6,7 @@ public import WebKit
 extension PageWebView {
     /// The tab closed: cancels subscriptions and stops the bridge.
     public func close() {
+        guard !isClosed else { return }
         isClosed = true
         overlayStartTimer.cancel()
         endHeldCrashRetry(resetBackoff: true)

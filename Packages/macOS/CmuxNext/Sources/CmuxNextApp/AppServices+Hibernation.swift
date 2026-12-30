@@ -17,6 +17,7 @@ extension AppServices {
         hibernation.measureMemory = { [weak self] in await self?.resources.sample(self?.hibernationMemoryTarget ?? .pages([])).browserTabMemory() ?? [:] }
         hibernation.workspaceTabs = { [weak self] workspace, window in self?.windows.controller(for: window)?.shownTabsIfSelected(workspace) ?? [] }; hibernation.screenTabs = { [weak self] screen, window in self?.windows.controller(for: window)?.shownTabsIfScreenSelected(screen) ?? [] }
         hibernation.agentPages = AgentPageHibernation(services: self)
+        hibernation.internalPages = InternalPageHibernation(services: self)
         // Sweep unowned hidden agent pages before GC/recycle checks; recycle on unless CMUX_NEXT_CHAT_RENDERER_RECYCLE=0 (#61534).
         cache.cef.beforePageRendererChecks { [weak self] in self?.madeAgentTabs?.sweepOrphans() }
         if CEFChatRendererRecycle.isEnabledHere { hibernation.agentPages?.startRendererRecycle(services: self) }
@@ -41,15 +42,20 @@ extension AppServices {
         if level == .critical { windows.controllers.forEach { $0.releaseParked() } }
         windows.controllers.forEach { $0.prewarm.pressureDidChange(level) } // a warning or worse: every warm-up ahead goes
         windows.controllers.forEach { level == .normal ? $0.reservedContent.fill() : $0.reservedContent.drop() } // the next Cmd-N's (views, store, page); its refill asks `memoryPressure`
-        if level != .normal { agentTabs.releaseReservedWorkspace(on: daemon.store, .pressure); madeAgentTabs?.scheduleOrphanSweep() }
+        windows.controllers.forEach { $0.topPages.pressureDidChange(level) }
+        if level != .normal {
+            (pages.provider(.settings) as? SettingsWindowService)?.kept.dropKept()
+            agentTabs.releaseReservedWorkspace(on: daemon.store, .pressure)
+            madeAgentTabs?.scheduleOrphanSweep()
+        }
         workspaceHibernation.pressureDidChange(level)
     }
 }
 
 // Workspace hibernation (plans/cmux-next/workspace-hibernation-DESIGN.md): what the Host forwards to.
 extension AppServices {
-    /// Whether tab `key` holds memory in this app: a terminal surface, a live page, a chat page.
-    func holdsTabMemory(_ key: String) -> Bool { cache.holdsMemory(key) || madeAgentTabs?.existingView(key) != nil }
+    /// Whether tab `key` holds memory in this app: a terminal surface, a live page, a chat page, or an internal page.
+    func holdsTabMemory(_ key: String) -> Bool { cache.holdsMemory(key) || madeAgentTabs?.existingView(key) != nil || pages.existingView(key) != nil }
 
     /// A window opened or closed (`WindowManager.controllers`): none left means background mode (cx-ghagp), and a
     /// close can hide a space, so workspace hibernation re-plans (#30854).

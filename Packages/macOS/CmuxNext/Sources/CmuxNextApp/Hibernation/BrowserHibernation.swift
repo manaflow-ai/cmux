@@ -105,6 +105,10 @@ final class BrowserHibernation {
     var agentPages: AgentPageHibernation? {
         didSet { agentPages?.update(setting: setting, pressure: pressure) }
     }
+    /// Hidden internal page tabs, on the same setting and pressure.
+    var internalPages: InternalPageHibernation? {
+        didSet { internalPages?.update(setting: setting, pressure: pressure) }
+    }
     var restoredCount = 0
     /// Each pane's tab order and shown tab, from its `PaneController`.
     private var neighbors = NeighborTabs()
@@ -179,6 +183,7 @@ final class BrowserHibernation {
 
     func stop() {
         agentPages?.pages.stop()
+        internalPages?.stop()
         settingsObservation?.cancel()
         pressureObservation?.cancel()
         pressureObservation = nil
@@ -203,6 +208,7 @@ final class BrowserHibernation {
         guard setting != self.setting else { return }
         self.setting = setting
         agentPages?.update(setting: setting, pressure: pressure)
+        internalPages?.update(setting: setting, pressure: pressure)
         refreshNeighbors(replans: false)
         replan()
     }
@@ -213,6 +219,7 @@ final class BrowserHibernation {
         logger.notice("memory pressure \(level.rawValue, privacy: .public)")
         onPressureChange?(level)
         agentPages?.update(setting: setting, pressure: pressure)
+        internalPages?.update(setting: setting, pressure: pressure)
         refreshNeighbors(replans: false)
         replan()
         refreshMemoryIfNeeded()

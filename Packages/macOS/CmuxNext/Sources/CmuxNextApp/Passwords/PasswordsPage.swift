@@ -24,6 +24,7 @@ nonisolated extension InternalPageID {
 @MainActor
 final class PasswordsPageService: InternalPageProvider {
     private weak var services: AppServices?
+    private var pages: [String: PageWebView] = [:]
     /// The store every Passwords tab and the browser profile delete sheet read.
     let store: any PasswordStore
 
@@ -66,7 +67,14 @@ final class PasswordsPageService: InternalPageProvider {
             services?.settings.map { BrowserPasswordsSetting.current($0).allowExport } ?? false
         }
         native?.anchor = { [weak page] in page }
+        pages.updateValue(page, forKey: key)?.close()
         return page
+    }
+
+    func canHibernateView(for key: String) -> Bool { true }
+
+    func tabClosed(_ key: String) {
+        pages.removeValue(forKey: key)?.close()
     }
 
     /// The browser profiles in sidebar order (the default profile first when it leads).
