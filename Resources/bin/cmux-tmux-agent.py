@@ -134,7 +134,10 @@ def launch(agent, args):
                 injected += ['-c', 'hooks.state={' + ','.join(trust) + '}']
                 args = hoist_codex_globals(args)
             else:
-                hooks = {event: [{'hooks': [{'type': 'command', 'command': hook_command(context, state), 'timeout': 5}]}] for event, (_, state) in EVENTS.items()}
+                # Claude Code runs StopFailure instead of Stop when a turn ends on
+                # an API error. Codex has no such event, so it stays out of EVENTS.
+                events = dict(EVENTS, StopFailure=('stop_failure', 'blocked'))
+                hooks = {event: [{'hooks': [{'type': 'command', 'command': hook_command(context, state), 'timeout': 5}]}] for event, (_, state) in events.items()}
                 # Claude merges settings hooks with the user's existing settings.
                 injected = ['--settings', json.dumps({'hooks': hooks})]
             report(context, 'idle')
