@@ -2,12 +2,12 @@
 //! descriptors the process already holds (fd 3) keep working; opening files,
 //! sockets and processes is refused.
 
-use std::ffi::{CStr, CString, c_char, c_int};
+use std::ffi::{CStr, c_char, c_int};
 
 use super::Report;
 
-const PROFILE: &str =
-    "(version 1)\n(deny default)\n(allow sysctl-read)\n(allow process-info* (target self))\n";
+const PROFILE: &CStr =
+    c"(version 1)\n(deny default)\n(allow sysctl-read)\n(allow process-info* (target self))\n";
 
 unsafe extern "C" {
     fn sandbox_init(profile: *const c_char, flags: u64, errorbuf: *mut *mut c_char) -> c_int;
@@ -15,11 +15,10 @@ unsafe extern "C" {
 }
 
 pub(super) fn apply() -> Result<Report, String> {
-    let profile = CString::new(PROFILE).expect("profile has no NUL");
     let mut error: *mut c_char = std::ptr::null_mut();
-    // SAFETY: `profile` is a valid C string for the call; flags 0 means
+    // SAFETY: `PROFILE` is a static valid C string; flags 0 means
     // "profile text"; `error` receives a string we free below.
-    let rc = unsafe { sandbox_init(profile.as_ptr(), 0, &mut error) };
+    let rc = unsafe { sandbox_init(PROFILE.as_ptr(), 0, &mut error) };
     if rc != 0 {
         let message = if error.is_null() {
             "sandbox_init failed".to_string()

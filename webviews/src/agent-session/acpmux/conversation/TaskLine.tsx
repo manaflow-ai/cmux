@@ -53,10 +53,8 @@ function TaskLine({ task }: { task: StartedTask }) {
         <AgentTag
           name={title}
           ariaLabel={t("subagents.open", { name: title })}
-          {...(open && {
-            onClick: () => open(task.sessionId),
-            attributes: openSessionAttributes(task.sessionId),
-          })}
+          onClick={open ? () => open(task.sessionId) : undefined}
+          attributes={open ? openSessionAttributes(task.sessionId) : undefined}
         />
       }
       after={

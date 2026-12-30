@@ -15,6 +15,7 @@ these let the status go missing with nothing red:
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -24,18 +25,13 @@ from pathlib import Path
 
 import yaml
 
-_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-
-def _safe_load_yaml(stream):
-    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
-
-
 import sys as _step_sys  # noqa: E402
 from pathlib import Path as _StepPath  # noqa: E402
 _step_sys.path.insert(0, str(_StepPath(__file__).resolve().parent))  # tests/cmux_next_step_text.py
 from cmux_next_step_text import inline_steps  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 WORKFLOWS = ROOT / ".github" / "workflows"
 CMUX_NEXT = WORKFLOWS / "cmux-next.yml"
 PIN = ROOT / "scripts" / "cmux-next" / "pin-cmux-tui.sh"
@@ -49,8 +45,25 @@ OWN_RESULT = re.compile(r"\$\{\{\s*job\.status\s*\}\}")
 LOST = "The self-hosted runner lost communication with the server. Verify the machine is running."
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _clone_yaml(value):
+    t = type(value)
+    if t is dict:
+        return {k: _clone_yaml(v) for k, v in value.items()}
+    if t is list:
+        return [_clone_yaml(v) for v in value]
+    return value
+
+
+@functools.lru_cache(maxsize=2)
+def _jobs_cached() -> dict:
+    return yaml.load(inline_steps(CMUX_NEXT.read_text(encoding="utf-8")), Loader=_YAML_LOADER)["jobs"]
+
+
 def jobs() -> dict:
-    return _safe_load_yaml(inline_steps(CMUX_NEXT.read_text()))["jobs"]
+    return _clone_yaml(_jobs_cached())
 
 
 class FakeApi:
@@ -96,7 +109,10 @@ class StatusFromOutside(unittest.TestCase):
     def test_no_status_is_posted_from_inside_the_job_it_reports(self):
         found = []
         for path in sorted(WORKFLOWS.glob("*.yml")):
-            for job_id, job in (_safe_load_yaml(path.read_text()).get("jobs") or {}).items():
+            raw = path.read_text(encoding="utf-8")
+            if "\\" not in raw and ("/statuses/" not in raw or "job.status" not in raw):
+                continue
+            for job_id, job in ((yaml.load(raw, Loader=_YAML_LOADER) or {}).get("jobs") or {}).items():
                 for step in job.get("steps") or []:
                     text = (step.get("run") or "") + json.dumps(step.get("env") or {})
                     if STATUS_POST.search(text) and OWN_RESULT.search(text):
@@ -126,7 +142,7 @@ class StatusFromOutside(unittest.TestCase):
                 self.assertIn(f"--tier {tier}", post["run"])
                 self.assertIn("toJSON(needs)", post["env"]["NEEDS"])
                 # Not on the Mac pool whose loss it reports.
-                self.assertNotIn("macos", reporter["runs-on"])
+                self.assertNotIn("macos", workflow_jobs.single_runs_on(reporter))
                 for job in tested:
                     for step in all_jobs[job].get("steps") or []:
                         self.assertNotRegex(step.get("run") or "", STATUS_POST, f"{job} posts a status itself")
@@ -182,6 +198,26 @@ class Verdicts(unittest.TestCase):
         api = Broken()
         run(api, needs={"daemon-test": result("failure")})
         self.assertEqual(self.posted(api)["state"], "failure")
+
+    def test_jobs_all_fetches_remaining_pages_concurrently(self):
+        import threading
+
+        barrier = threading.Barrier(2, timeout=5.0)
+
+        class PagedApi:
+            def get(self, path: str):
+                page = int(path.rsplit("page=", 1)[1])
+                if page > 1:
+                    barrier.wait()
+                count = 100 if page < 3 else 15
+                start = (page - 1) * 100
+                return {
+                    "total_count": 215,
+                    "jobs": [{"id": start + i, "name": f"j-{start + i}"} for i in range(count)],
+                }
+
+        listed = status.Jobs(PagedApi(), "o/r", "123", "1").all()
+        self.assertEqual([j["id"] for j in listed], list(range(215)))
 
     def test_a_pass_is_success(self):
         api = FakeApi()
@@ -617,7 +653,7 @@ class DeferredTreeHasAFiller(unittest.TestCase):
         limited = pin.split("    rate-limited)\n", 1)[1].split(";;", 1)[0]
         self.assertIn("refill=1", limited)
         self.assertIn('echo "tree_refill=1"', pin)
-        artifacts = _safe_load_yaml((WORKFLOWS / "cmux-tui-artifacts.yml").read_text())["jobs"]
+        artifacts = yaml.load((WORKFLOWS / "cmux-tui-artifacts.yml").read_text(encoding="utf-8"), Loader=_YAML_LOADER)["jobs"]
         steps = artifacts["notify-unpublished-tree"]["steps"]
         names = [step.get("name") for step in steps]
         report = steps[names.index("Report the unpublished tree to the cmux-next runs that wait for it")]

@@ -11,6 +11,13 @@
 #     --artifact artifacts/idle-energy-compare.tgz --timeout 3600
 # Registered as the `idle-compare` bench (scripts/bench/benches/idle_compare.py; --import reads the log).
 set -uo pipefail
+_cmux_measure_dmg_cache="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/measure/nightly-dmg-cache.sh"
+if [[ -f "$_cmux_measure_dmg_cache" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$_cmux_measure_dmg_cache"
+else
+  measure_download_nightly_dmg() { curl -fsSL --proto "=https" --retry 3 --retry-all-errors -A "${3:-cmux-measure/1}" -o "$2" "$1"; }
+fi
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 rounds=3 seconds=60 settle=60 calibrate=60 apps=next,claude,terminal
@@ -49,7 +56,7 @@ echo "IDLE-COMPARE host $(hostname -s) macOS $(sw_vers -productVersion) $(uname 
 # command substitution, so it detaches its own mount on every path.
 fetch_app() {
   local name="$1" url="$2" ua="$3" mount="$work/mnt-$1" app status=0
-  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A "$ua" -o "$work/$name.dmg" "$url" || { echo "IDLE-COMPARE $name download failed: $url" >&2; return 3; }
+  measure_download_nightly_dmg "$url" "$work/$name.dmg" "$ua" "IDLE-COMPARE" || { echo "IDLE-COMPARE $name download failed: $url" >&2; return 3; }
   mkdir -p "$mount" "$work/$name"
   hdiutil attach -nobrowse -readonly -noverify -mountpoint "$mount" "$work/$name.dmg" >/dev/null || { echo "IDLE-COMPARE $name mount failed" >&2; return 3; }
   app="$(ls -d "$mount"/*.app 2>/dev/null | head -n 1)"

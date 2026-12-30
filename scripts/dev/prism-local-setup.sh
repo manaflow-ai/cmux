@@ -59,6 +59,7 @@ Commands (default: install):
   bench                     Run fast non-destructive local Prism telemetry & latency check
   gc                        Trigger immediate bounded POST /v1/gc over prismd AF_UNIX socket
   ac-run                    Run a local check with prismd L1 Action Cache (--scope S [--input-path P]... [--repo R] -- CMD...)
+  hydrate                   Hydrate warm build artifacts via prism-artifact CAS + prismd L1 AC (status|hydrate|publish|ac-run)
   install-hooks             Install opt-in non-blocking post-merge & post-checkout Prism warm hooks into .git/hooks
   uninstall-hooks           Remove managed Prism warm blocks from .git/hooks (preserves other hook content)
   install-warm-agent        Install bounded periodic prism-warm LaunchAgent (safe with custom core.hooksPath)
@@ -112,6 +113,11 @@ if [[ $# -gt 0 && "$1" == "ac-run" ]]; then
   source "$REPO_ROOT_DEFAULT/scripts/lib/prism-local-env.sh"
   cmux_prism_ac_run "$@"
   exit $?
+fi
+
+if [[ $# -gt 0 && "$1" == "hydrate" ]]; then
+  shift
+  exec bash "$SCRIPT_DIR/prism-hydrate-artifacts.sh" "$@"
 fi
 
 if [[ $# -gt 0 ]]; then

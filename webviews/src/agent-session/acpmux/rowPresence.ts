@@ -32,6 +32,8 @@ type Presence = {
 
 const SEPARATOR = "\u0001";
 const EMPTY_SET: ReadonlySet<string> = new Set();
+const EMPTY_LABEL = () => "";
+const NOOP = () => {};
 
 function reducedMotion(): boolean {
   if (isAgentMotionOff()) return true;
@@ -53,7 +55,7 @@ function leaveMs(): number {
 }
 
 function mergeLeavingRowsFallback(previous: readonly string[], next: readonly string[], kept: Set<string>): string[] {
-  const merged = [...next];
+  const merged = next.slice();
   for (let index = 0; index < previous.length; index += 1) {
     const value = previous[index]!;
     if (kept.has(value)) continue;
@@ -73,7 +75,7 @@ function mergeLeavingRowsFallback(previous: readonly string[], next: readonly st
 /// `next` with every row of `previous` it lost put back where it stood: after the nearest row that
 /// preceded it and is still listed, else first.
 export function mergeLeavingRows(previous: readonly string[], next: readonly string[]): string[] {
-  if (previous.length === 0) return [...next];
+  if (previous.length === 0) return next.slice();
   const kept = new Set(next);
   if (kept.size !== next.length) return mergeLeavingRowsFallback(previous, next, kept);
   const seenPrev = new Set<string>();
@@ -101,7 +103,7 @@ export function mergeLeavingRows(previous: readonly string[], next: readonly str
       bucket.push(value);
     }
   }
-  if (!leading && !after) return [...next];
+  if (!leading && !after) return next.slice();
   const merged: string[] = [];
   if (leading) for (const value of leading) merged.push(value);
   for (const value of next) {
@@ -119,7 +121,7 @@ export function useRowPresence(
   rows: readonly string[],
   open: boolean,
   context: string,
-  label: (value: string) => string = () => "",
+  label: (value: string) => string = EMPTY_LABEL,
 ): { rows: readonly string[]; motion(value: string): RowMotion | undefined } {
   const labels = new Map<string, string>();
   let key = "";
@@ -134,7 +136,7 @@ export function useRowPresence(
     key,
     open,
     context,
-    rows: [...rows],
+    rows: rows.slice(),
     labels,
     entering: EMPTY_SET,
     leaving: EMPTY_SET,
@@ -149,7 +151,7 @@ export function useRowPresence(
         key,
         open,
         context,
-        rows: [...rows],
+        rows: rows.slice(),
         labels,
         entering: EMPTY_SET,
         leaving: EMPTY_SET,
@@ -193,7 +195,7 @@ export function useRowPresence(
       if (timer !== undefined) clearTimeout(timer);
       timer = undefined;
     };
-    let unsubscribe: () => void = () => {};
+    let unsubscribe: () => void = NOOP;
     const cleanup = () => {
       if (stopped) return;
       stopped = true;
@@ -206,7 +208,10 @@ export function useRowPresence(
         previous.key === key
           ? {
               ...previous,
-              rows: previous.rows.filter((value) => !previous.leaving.has(value)),
+              rows:
+                previous.leaving.size === 0
+                  ? previous.rows
+                  : previous.rows.filter((value) => !previous.leaving.has(value)),
               entering: EMPTY_SET,
               leaving: EMPTY_SET,
               swapped: EMPTY_SET,

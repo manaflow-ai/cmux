@@ -28,13 +28,35 @@ Nightly and promote runs never skip (they never take Blacksmith).
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import dataclasses
 import json
 import math
 import os
 import re
 import sys
+import threading
 import urllib.request
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+_HTTP_POOL_LOCK = threading.Lock()
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        with _HTTP_POOL_LOCK:
+            if _HTTP_POOL is None:
+                try:
+                    ci_dir = os.path.dirname(os.path.abspath(__file__))
+                    if ci_dir not in sys.path:
+                        sys.path.insert(0, ci_dir)
+                    import deadline_http  # noqa: PLC0415
+                    _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+                except ImportError:
+                    return None
+    return _HTTP_POOL
 from typing import Any, Mapping, Sequence
 
 BLACKSMITH = ("blacksmith-12vcpu-macos-26", "blacksmith-6vcpu-macos-26", "blacksmith-6vcpu-macos-15")
@@ -375,7 +397,12 @@ class LiveState:
 
     def _get(self, path: str) -> Any:
         request = urllib.request.Request(f"https://api.github.com{path}", headers=self.headers)
-        with urllib.request.urlopen(request, timeout=15) as response:
+        opener = urllib.request.urlopen
+        pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+        if pool is not None:
+            _, raw, _ = pool.request(request, 15, raise_errors=True)
+            return json.loads(raw)
+        with opener(request, timeout=15) as response:
             return json.load(response)
 
     def runners(self) -> list[Mapping[str, Any]]:
@@ -392,8 +419,24 @@ class LiveState:
         owner = self.repository.split("/", 1)[0]
         # The routing runners can sit behind several pages, so read all pages
         # that can contain the current fleet while keeping the API usage bounded.
-        runners: list[Mapping[str, Any]] = []
-        for page in range(1, MAX_RUNNER_PAGES + 1):
+        first = self._get(f"/orgs/{owner}/actions/runners?per_page=100&page=1")
+        batch = first.get("runners") or []
+        runners: list[Mapping[str, Any]] = list(batch)
+        if len(batch) < 100 or MAX_RUNNER_PAGES <= 1:
+            return runners
+        total_raw = first.get("total_count")
+        if isinstance(total_raw, int) and total_raw > 100:
+            last_page = min(MAX_RUNNER_PAGES, math.ceil(total_raw / 100))
+            pages = list(range(2, last_page + 1))
+            if pages:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(pages))) as pool:
+                    for payload in pool.map(
+                        lambda page: self._get(f"/orgs/{owner}/actions/runners?per_page=100&page={page}"),
+                        pages,
+                    ):
+                        runners.extend(payload.get("runners") or [])
+            return runners
+        for page in range(2, MAX_RUNNER_PAGES + 1):
             batch = self._get(f"/orgs/{owner}/actions/runners?per_page=100&page={page}").get("runners") or []
             runners.extend(batch)
             if len(batch) < 100:
@@ -478,17 +521,30 @@ def observe(*, token: str, repository: str, jobs: int, env: Mapping[str, str], f
     snapshot: Mapping[str, Any] | None = None
     if jobs > 0 and token and repository:
         api = LiveState(token, repository)
-        if read_runners:
+
+        def _read_runners() -> list[Mapping[str, Any]] | None:
             try:
-                runners = api.runners()
+                return api.runners()
             except Exception as error:  # noqa: BLE001 - owned pools are then skipped
                 print(f"::warning title=live runner state::{error}; owned pools skipped", file=sys.stderr)
+                return None
+
+        def _read_snapshot() -> Mapping[str, Any] | None:
+            try:
+                return api.snapshot()
+            except Exception as error:  # noqa: BLE001 - queues then read as unknown (empty)
+                print(f"::warning title=pool snapshot::{error}", file=sys.stderr)
+                return None
+
+        if read_runners:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                runners_fut = pool.submit(_read_runners)
+                snapshot_fut = pool.submit(_read_snapshot)
+                runners = runners_fut.result()
+                snapshot = snapshot_fut.result()
         else:
             print("::notice title=live runner state::no routing token; owned pools skipped", file=sys.stderr)
-        try:
-            snapshot = api.snapshot()
-        except Exception as error:  # noqa: BLE001 - queues then read as unknown (empty)
-            print(f"::warning title=pool snapshot::{error}", file=sys.stderr)
+            snapshot = _read_snapshot()
     return state_from(jobs=jobs, env=env, fork=fork, runners=runners, snapshot=snapshot,
                       fallback=fallback, owned_enabled=enabled)
 

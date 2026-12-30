@@ -51,7 +51,11 @@ const READ_ONLY_NOTE: Record<ReadOnlyReason, string> = {
 };
 
 function fileName(path: string): string {
-  return path.split("/").filter(Boolean).pop() ?? path;
+  let end = path.length;
+  while (end > 0 && path.charCodeAt(end - 1) === 47) end -= 1;
+  if (end === 0) return path;
+  const slash = path.lastIndexOf("/", end - 1);
+  return slash < 0 ? path.slice(0, end) : path.slice(slash + 1, end);
 }
 
 export function EditorPage({ store, status, find, strings, editorRef, vimLine, emptyState }: EditorPageProps) {

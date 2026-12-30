@@ -27,7 +27,11 @@ let listenersSnapshot: (() => void)[] | null = null;
 
 function notifyListeners(): void {
   if (listeners.size === 0) return;
-  listenersSnapshot ??= Array.from(listeners);
+  if (listeners.size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  if (listenersSnapshot === null) listenersSnapshot = Array.from(listeners);
   const snapshot = listenersSnapshot;
   for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 }
@@ -153,19 +157,21 @@ export function dockSections(tools: readonly HeaderQuickTool[], order: readonly 
   const open = openTools(tools, order);
   const shown = new Set<QuickActionId>();
   for (let i = 0; i < open.length; i += 1) shown.add(open[i]!.id);
-  const byId = new Map<QuickActionId, HeaderQuickTool>();
-  for (let i = 0; i < tools.length; i += 1) {
-    const tool = tools[i]!;
-    if (!byId.has(tool.id)) byId.set(tool.id, tool);
-  }
   const recentTools: HeaderQuickTool[] = [];
-  for (let i = 0; i < order.length; i += 1) {
-    const id = order[i]!;
-    if (shown.has(id)) continue;
-    const tool = byId.get(id);
-    if (tool) {
-      recentTools.push(tool);
-      shown.add(id);
+  if (order.length > 0) {
+    const byId = new Map<QuickActionId, HeaderQuickTool>();
+    for (let i = 0; i < tools.length; i += 1) {
+      const tool = tools[i]!;
+      if (!byId.has(tool.id)) byId.set(tool.id, tool);
+    }
+    for (let i = 0; i < order.length; i += 1) {
+      const id = order[i]!;
+      if (shown.has(id)) continue;
+      const tool = byId.get(id);
+      if (tool) {
+        recentTools.push(tool);
+        shown.add(id);
+      }
     }
   }
   const more: HeaderQuickTool[] = [];

@@ -76,36 +76,45 @@ export function TextPreview({ lines, trailingNewline }: { lines: readonly string
     const node = scroller.current;
     if (!node) return;
     const doc = node.ownerDocument;
+    let active = true;
     let pending = false;
     let lastHeight = 0;
     if (isPageHidden(doc)) {
       pending = true;
     } else {
-      lastHeight = node.clientHeight;
-      if (lastHeight > 0) setViewportHeight((previous) => (previous === lastHeight ? previous : lastHeight));
+      const initial = Math.round(node.clientHeight);
+      if (initial > 0) {
+        lastHeight = initial;
+        setViewportHeight((previous) => (previous === initial ? previous : initial));
+      }
     }
+    let observing = false;
     const stopResize = observeElementResize(node, (entry) => {
       if (isPageHidden(doc)) {
         pending = true;
         return;
       }
+      pending = false;
       const raw = entry?.contentRect?.height;
       const next = Math.round(raw && raw > 0 ? raw : node.clientHeight);
       if (next <= 0 || next === lastHeight) return;
       lastHeight = next;
-      return () => {
-        flushSync(() => setViewportHeight((previous) => (previous === next ? previous : next)));
+      const apply = () => {
+        if (active) setViewportHeight((previous) => (previous === next ? previous : next));
       };
+      return observing ? () => flushSync(apply) : apply;
     });
+    observing = true;
     const stopVisibility = onPageVisibilityChange((hidden) => {
-      if (hidden || !pending) return;
+      if (hidden || !pending || !active) return;
       pending = false;
-      const next = node.clientHeight;
+      const next = Math.round(node.clientHeight);
       if (next <= 0 || next === lastHeight) return;
       lastHeight = next;
-      setViewportHeight((previous) => (previous === next ? previous : next));
+      flushSync(() => setViewportHeight((previous) => (previous === next ? previous : next)));
     }, doc);
     return () => {
+      active = false;
       stopVisibility();
       stopResize();
     };

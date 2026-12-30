@@ -29,6 +29,10 @@ function cloudIdentityKey(cloud: CloudChatIdentity): string {
   return out;
 }
 
+const NOOP = () => {};
+const RETURN_UNDEF = () => undefined;
+const LATE_RESULT = { kind: "late" as const };
+
 export const RESUME_SLOW_MS = 60_000;
 
 /// One read of the loop (the account's machine list, then the chat's recheck) shares this one
@@ -49,13 +53,14 @@ export async function beforeDeadline<T>(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onAbort: (() => void) | undefined;
   const late = new Promise<{ kind: "late" }>((resolve) => {
-    timer = setTimeout(() => resolve({ kind: "late" }), Math.max(0, deadline - performance.now()));
-    onAbort = () => resolve({ kind: "late" });
-    if (signal?.aborted) onAbort();
-    else signal?.addEventListener("abort", onAbort, { once: true });
+    const finishLate = () => resolve(LATE_RESULT);
+    timer = setTimeout(finishLate, Math.max(0, deadline - performance.now()));
+    onAbort = finishLate;
+    if (signal?.aborted) finishLate();
+    else signal?.addEventListener("abort", finishLate, { once: true });
   });
   // A refusal that comes after the deadline belongs to no one.
-  work.catch(() => {});
+  work.catch(NOOP);
   try {
     return await Promise.race([work.then((value) => ({ kind: "done" as const, value })), late]);
   } finally {
@@ -118,7 +123,7 @@ export function useCloudChatRecovery({
     const dueAt = start + RESUME_SLOW_MS;
     let done = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let unsubscribe = () => {};
+    let unsubscribe: () => void = NOOP;
     const finish = () => {
       if (done) return;
       done = true;
@@ -159,13 +164,13 @@ export function useCloudChatRecovery({
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let nextRetryAt: number | undefined;
-    let unsubscribe = () => {};
+    let unsubscribe: () => void = NOOP;
     const left = new AbortController();
     if (!resuming) setState(undefined);
     const stopPolling = () => {
       nextRetryAt = undefined;
       unsubscribe();
-      unsubscribe = () => {};
+      unsubscribe = NOOP;
       if (timer !== undefined) {
         clearTimeout(timer);
         timer = undefined;
@@ -220,7 +225,7 @@ export function useCloudChatRecovery({
       // to connect each second; the handshake then gives the identity and the reads above take over.
       if (!identity) {
         if (!resuming) return;
-        await beforeDeadline(recheck(), performance.now() + readMs, left.signal).catch(() => undefined);
+        await beforeDeadline(recheck(), performance.now() + readMs, left.signal).catch(RETURN_UNDEF);
         retry();
         return;
       }

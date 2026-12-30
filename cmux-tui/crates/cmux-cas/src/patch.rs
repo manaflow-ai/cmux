@@ -80,7 +80,7 @@ pub fn list_path(manifest: &Id) -> String {
 
 fn window_log(base: usize, file: usize) -> Option<u32> {
     let need = base.checked_add(file)?.max(1 << 10);
-    let log = usize::BITS - (need - 1).leading_zeros();
+    let log = usize::BITS.saturating_sub(need.saturating_sub(1).leading_zeros());
     (log <= MAX_WINDOW_LOG).then_some(log)
 }
 
@@ -147,11 +147,11 @@ fn stem_parts(path: &str) -> Option<(&str, &str, &str)> {
         if sep != b'-' && sep != b'.' {
             continue;
         }
-        let after = bytes.get(i + 1..)?;
+        let after = bytes.get(i.saturating_add(1)..)?;
         let part_len = after.iter().position(|&b| b == b'-' || b == b'.').unwrap_or(after.len());
         if part_len == 8 && after.get(..8).is_some_and(is_hashy_8) {
             let head = name.get(..i)?;
-            let rest = name.get(i + 1 + 8..).unwrap_or("");
+            let rest = name.get(i.saturating_add(9)..).unwrap_or("");
             return Some((dir, head, rest));
         }
     }
@@ -161,7 +161,13 @@ fn stem_parts(path: &str) -> Option<(&str, &str, &str)> {
 pub fn stem(path: &str) -> Option<String> {
     let (dir, head, rest) = stem_parts(path)?;
     let slash_len = usize::from(!dir.is_empty());
-    let mut out = String::with_capacity(dir.len() + slash_len + head.len() + 2 + rest.len());
+    let mut out = String::with_capacity(
+        dir.len()
+            .saturating_add(slash_len)
+            .saturating_add(head.len())
+            .saturating_add(2)
+            .saturating_add(rest.len()),
+    );
     if !dir.is_empty() {
         out.push_str(dir);
         out.push('/');
@@ -184,7 +190,8 @@ pub fn pair<'a>(path: &str, len: usize, bases: &'a [BTreeMap<String, Vec<u8>>]) 
         if dir.is_empty() {
             head.to_owned()
         } else {
-            let mut p = String::with_capacity(dir.len() + 1 + head.len());
+            let mut p =
+                String::with_capacity(dir.len().saturating_add(1).saturating_add(head.len()));
             p.push_str(dir);
             p.push('/');
             p.push_str(head);
