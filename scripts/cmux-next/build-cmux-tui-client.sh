@@ -154,7 +154,8 @@ ghostty_commit="$(git -C "$repo_root/$vt_source" rev-parse HEAD 2>/dev/null || t
 # A fleet step's checkout is fresh: Cargo's target goes in the host's shared cache, so the
 # next step on this host compiles incrementally.
 default_target="$repo_root/cmux-tui/target/client-app"
-[[ -z "${CI_SHARED_CACHE_DIR:-}" ]] || default_target="$CI_SHARED_CACHE_DIR/cmux-tui-client-target"
+_shared_cache="${CI_SHARED_CACHE_DIR:-${CMUX_CI_CACHE_DIR:-}}"
+[[ -z "$_shared_cache" ]] || default_target="${_shared_cache%/}/cmux-tui-client-target"
 target_dir="${CMUX_TUI_CLIENT_TARGET_DIR:-$default_target}"
 # A fresh checkout (a fleet step) has no cmux-tui/target yet when Cargo builds elsewhere.
 mkdir -p "$target_dir" "$repo_root/cmux-tui/target"

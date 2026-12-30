@@ -62,7 +62,7 @@ NO_GLOBAL_CLI_LINKS="${CMUX_RELOAD_NO_GLOBAL_CLI_LINKS:-0}"
 # A fleet CI step (the worker sets CI_SHARED_CACHE_DIR) shares /tmp with other GUI accounts on the Mac: the global CLI
 # links and last-* pointers there are one account's, so the next account's step died on "Permission denied" (scale
 # fixture). Such a step publishes none unless CMUX_RELOAD_NO_GLOBAL_CLI_LINKS=0 says so.
-if [[ -z "${CMUX_RELOAD_NO_GLOBAL_CLI_LINKS:-}" && -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
+if [[ -z "${CMUX_RELOAD_NO_GLOBAL_CLI_LINKS:-}" && -n "${CI_SHARED_CACHE_DIR:-${CMUX_CI_CACHE_DIR:-}}" ]]; then
   NO_GLOBAL_CLI_LINKS=1
 fi
 # Matches CmuxStateDirectory (non-TCC ~/.local/state/cmux) where the app/CLI now
@@ -3347,7 +3347,7 @@ fi
 # APFS clone-deduplicates remaining idle dev bundles against NIGHTLY and each
 # other. Never runs in CI or --build-only mode; set CMUX_DEV_BUILD_AUTO_CLEANUP=0
 # to disable.
-if [[ "$BUILD_ONLY" -ne 1 && -z "${CI:-}" && -z "${CI_SHARED_CACHE_DIR:-}" && "${CMUX_DEV_BUILD_AUTO_CLEANUP:-1}" != "0" ]]; then
+if [[ "$BUILD_ONLY" -ne 1 && -z "${CI:-}" && -z "${CI_SHARED_CACHE_DIR:-${CMUX_CI_CACHE_DIR:-}}" && "${CMUX_DEV_BUILD_AUTO_CLEANUP:-1}" != "0" ]]; then
   if [[ -f "$SCRIPT_DIR/dev-build-dedup.py" ]]; then
     _hk_args=(
       housekeep --apply --detach
