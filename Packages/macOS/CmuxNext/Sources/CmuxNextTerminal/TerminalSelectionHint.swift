@@ -78,29 +78,24 @@ final class TerminalSelectionHint {
 
     // MARK: Keys
 
-    /// The keys the rule reads, as its bits (cmux-motion `terminal_selection::KEY_*`), in bit order.
-    private static let keyBits: [NSEvent.ModifierFlags] = [.command, .shift, .option, .control, .function]
+    private static let allKeyBits: NSEvent.ModifierFlags = [.command, .shift, .option, .control, .function]
 
     static func keys(_ flags: NSEvent.ModifierFlags) -> UInt32 {
-        keyBits.enumerated().reduce(0) { bits, key in flags.contains(key.element) ? bits | (1 << UInt32(key.offset)) : bits }
+        (flags.contains(.command) ? 1 : 0) | (flags.contains(.shift) ? 2 : 0) | (flags.contains(.option) ? 4 : 0)
+            | (flags.contains(.control) ? 8 : 0) | (flags.contains(.function) ? 16 : 0)
     }
-
-    /// The left and right device-dependent bits of each key that has them (IOKit's NX_DEVICE*KEYMASK),
-    /// which `GhosttyInput.mods` reads as the right-side keys.
-    private static let sideBits: [(NSEvent.ModifierFlags, UInt)] = [
-        (.shift, UInt(NX_DEVICELSHIFTKEYMASK | NX_DEVICERSHIFTKEYMASK)),
-        (.control, UInt(NX_DEVICELCTLKEYMASK | NX_DEVICERCTLKEYMASK)),
-        (.option, UInt(NX_DEVICELALTKEYMASK | NX_DEVICERALTKEYMASK)),
-        (.command, UInt(NX_DEVICELCMDKEYMASK | NX_DEVICERCMDKEYMASK)),
-    ]
 
     /// `keys` as flags, with `flags`' other bits (Caps Lock, the numeric pad) kept. A key that goes
     /// loses its side bits too, so a right Option let go does not reach Ghostty as Alt-Right.
     static func flags(_ keys: UInt32, keeping flags: NSEvent.ModifierFlags) -> NSEvent.ModifierFlags {
-        let result = keyBits.enumerated().reduce(flags.subtracting(NSEvent.ModifierFlags(keyBits))) { result, key in
-            keys & (1 << UInt32(key.offset)) != 0 ? result.union(key.element) : result
-        }
-        let gone = sideBits.reduce(UInt(0)) { mask, side in result.contains(side.0) ? mask : mask | side.1 }
+        var result = flags.subtracting(allKeyBits)
+        if keys & 1 != 0 { result.insert(.command) }; if keys & 2 != 0 { result.insert(.shift) }
+        if keys & 4 != 0 { result.insert(.option) }; if keys & 8 != 0 { result.insert(.control) }
+        if keys & 16 != 0 { result.insert(.function) }
+        let gone: UInt = (result.contains(.shift) ? 0 : UInt(NX_DEVICELSHIFTKEYMASK | NX_DEVICERSHIFTKEYMASK))
+            | (result.contains(.control) ? 0 : UInt(NX_DEVICELCTLKEYMASK | NX_DEVICERCTLKEYMASK))
+            | (result.contains(.option) ? 0 : UInt(NX_DEVICELALTKEYMASK | NX_DEVICERALTKEYMASK))
+            | (result.contains(.command) ? 0 : UInt(NX_DEVICELCMDKEYMASK | NX_DEVICERCMDKEYMASK))
         return NSEvent.ModifierFlags(rawValue: result.rawValue & ~gone)
     }
 }

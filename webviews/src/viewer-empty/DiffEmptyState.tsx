@@ -31,6 +31,10 @@ import { lostCopy } from "./diffLostCopy";
 /** The sources the empty state offers, in order; ids of the source menu (toolbar-model.ts). */
 const EMPTY_SOURCE_KINDS: readonly EmptySourceKind[] = ["branch", "uncommitted", "staged", "unstaged"];
 
+async function runClientCall<T>(client: PageClient, op: string, params: Record<string, unknown>): Promise<T> {
+  return client.call<T>(op, params);
+}
+
 const SOURCE_HELP: Record<EmptySourceKind, string> = {
   branch: E.sourceBranchHelp,
   uncommitted: E.sourceUncommittedHelp,
@@ -93,21 +97,23 @@ export function DiffEmptyState({ client, strings, label, onOpened, lost, now }: 
     };
   }, []);
 
-  const load = async () => {
-    try {
-      const value = await client.call<unknown>(DIFF_RECENTS_OP, {});
-      if (!mountedRef.current) return;
-      setRecents(parseRecents(value));
-      const reported = (value as { home?: unknown } | null)?.home;
-      setHome(typeof reported === "string" ? reported : null);
-    } catch {
-      if (mountedRef.current) setRecents([]);
-    }
+  const load = () => {
+    void runClientCall<unknown>(client, DIFF_RECENTS_OP, {}).then(
+      (value) => {
+        if (!mountedRef.current) return;
+        setRecents(parseRecents(value));
+        const reported = (value as { home?: unknown } | null)?.home;
+        setHome(typeof reported === "string" ? reported : null);
+      },
+      () => {
+        if (mountedRef.current) setRecents([]);
+      },
+    );
   };
   const mountRef = (element: HTMLDivElement | null) => {
     if (!element || loaded.current) return;
     loaded.current = true;
-    void load();
+    load();
   };
 
   const remembered = (path: string): EmptySourceKind => recents?.find((item) => item.path === path)?.source ?? "branch";
@@ -115,43 +121,48 @@ export function DiffEmptyState({ client, strings, label, onOpened, lost, now }: 
     setError(null);
     setStep({ kind: "source", path, source });
   };
-  const chooseFolder = async () => {
+  const chooseFolder = () => {
     if (choosingRef.current) return;
     choosingRef.current = true;
     setError(null);
     const start = recents?.[0] ? parentPath(recents[0].path) : undefined;
-    let value: unknown;
-    try {
-      value = await client.call<unknown>(DIFF_CHOOSE_FOLDER_OP, start ? { start } : {});
-    } catch (failure) {
-      console.warn("cmux diff chooseFolder failed", failure);
-      return;
-    } finally {
-      choosingRef.current = false;
-    }
-    if (!mountedRef.current) return;
-    const path = parseChosenPath(value);
-    if (path) pick(path);
+    const params = start ? { start } : {};
+    void runClientCall<unknown>(client, DIFF_CHOOSE_FOLDER_OP, params).then(
+      (value) => {
+        choosingRef.current = false;
+        if (!mountedRef.current) return;
+        const path = parseChosenPath(value);
+        if (path) pick(path);
+      },
+      (failure: unknown) => {
+        choosingRef.current = false;
+        console.warn("cmux diff chooseFolder failed", failure);
+      },
+    );
   };
-  const open = async (path: string, source: DiffSource) => {
+  const open = (path: string, source: DiffSource) => {
     if (openingRef.current) return;
     openingRef.current = true;
     setBusy(true);
     setError(null);
-    try {
-      const config = await client.call<unknown>(DIFF_OPEN_OP, { path, source });
-      if (mountedRef.current) onOpened(config);
-    } catch (failure) {
-      if (!mountedRef.current) return;
-      setError(
-        isPageError(failure) && failure.code === DIFF_NOT_A_REPO
-          ? strings.format(E.errorNotRepo, baseName(path))
-          : strings.format(E.errorOpen, baseName(path)),
-      );
-    } finally {
-      openingRef.current = false;
-      if (mountedRef.current) setBusy(false);
-    }
+    void runClientCall<unknown>(client, DIFF_OPEN_OP, { path, source })
+      .then(
+        (config) => {
+          if (mountedRef.current) onOpened(config);
+        },
+        (failure: unknown) => {
+          if (!mountedRef.current) return;
+          setError(
+            isPageError(failure) && failure.code === DIFF_NOT_A_REPO
+              ? strings.format(E.errorNotRepo, baseName(path))
+              : strings.format(E.errorOpen, baseName(path)),
+          );
+        },
+      )
+      .finally(() => {
+        openingRef.current = false;
+        if (mountedRef.current) setBusy(false);
+      });
   };
   const onDrop = (item: DroppedItem) => {
     if (item.path) pick(item.path);
@@ -172,11 +183,7 @@ export function DiffEmptyState({ client, strings, label, onOpened, lost, now }: 
         {step.kind === "list" ? (
           <>
             <div className="ve-actions">
-              <button
-                type="button"
-                className="ve-button ve-button-primary ve-button-large"
-                onClick={() => void chooseFolder()}
-              >
+              <button type="button" className="ve-button ve-button-primary ve-button-large" onClick={chooseFolder}>
                 {t(E.diffChoose)}
               </button>
             </div>
@@ -200,8 +207,8 @@ export function DiffEmptyState({ client, strings, label, onOpened, lost, now }: 
             strings={strings}
             label={label}
             onSelect={(source) => setStep({ ...step, source })}
-            onOpen={(source) => void open(step.path, source)}
-            onChange={() => void chooseFolder()}
+            onOpen={(source) => open(step.path, source)}
+            onChange={chooseFolder}
             onBack={() => {
               setError(null);
               setStep({ kind: "list" });

@@ -312,7 +312,10 @@ const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
 pub fn sign_in_url(auth_web_origin: &str, callback_scheme: &str, state: Option<&str>) -> String {
     let origin = auth_web_origin.trim_end_matches('/');
     let mut callback = String::with_capacity(
-        callback_scheme.len() + "://auth-callback".len() + state.map_or(0, |s| s.len() + 17),
+        callback_scheme
+            .len()
+            .saturating_add("://auth-callback".len())
+            .saturating_add(state.map_or(0, |s| s.len().saturating_add(17))),
     );
     callback.push_str(callback_scheme);
     callback.push_str("://auth-callback");
@@ -321,13 +324,21 @@ pub fn sign_in_url(auth_web_origin: &str, callback_scheme: &str, state: Option<&
         push_encoded_component(&mut callback, state);
     }
     let mut after = String::with_capacity(
-        origin.len() + "/handler/after-sign-in?native_app_return_to=".len() + callback.len() + 16,
+        origin
+            .len()
+            .saturating_add("/handler/after-sign-in?native_app_return_to=".len())
+            .saturating_add(callback.len())
+            .saturating_add(16),
     );
     after.push_str(origin);
     after.push_str("/handler/after-sign-in?native_app_return_to=");
     push_encoded_component(&mut after, &callback);
     let mut out = String::with_capacity(
-        origin.len() + "/handler/native-sign-in?after_auth_return_to=".len() + after.len() + 32,
+        origin
+            .len()
+            .saturating_add("/handler/native-sign-in?after_auth_return_to=".len())
+            .saturating_add(after.len())
+            .saturating_add(32),
     );
     out.push_str(origin);
     out.push_str("/handler/native-sign-in?after_auth_return_to=");

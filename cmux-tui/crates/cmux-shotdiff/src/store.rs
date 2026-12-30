@@ -315,14 +315,22 @@ pub fn batch(
         }
     }
     entries.sort_by(|a, b| a.name.cmp(&b.name));
-    let mut counts = BTreeMap::new();
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut pass = true;
     for e in &entries {
-        let key = serde_json::to_value(e.status)
-            .ok()
-            .and_then(|v| v.as_str().map(str::to_string))
-            .unwrap_or_default();
-        *counts.entry(key).or_insert(0) += 1;
+        let key = match e.status {
+            Status::Identical => "identical",
+            Status::Pass => "pass",
+            Status::Fail => "fail",
+            Status::New => "new",
+            Status::Missing => "missing",
+            Status::Error => "error",
+        };
+        if let Some(count) = counts.get_mut(key) {
+            *count = count.saturating_add(1);
+        } else {
+            counts.insert(key.to_owned(), 1);
+        }
         pass &= match e.status {
             Status::Identical | Status::Pass => true,
             Status::New => opts.allow_new,

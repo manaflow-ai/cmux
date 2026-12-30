@@ -748,11 +748,12 @@ pub fn fsname_for(from: Option<&str>) -> String {
     }) else {
         return FSNAME.to_owned();
     };
+    const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
     #[inline]
     fn hex_upper(nibble: u8) -> u8 {
-        if nibble < 10 { b'0' + nibble } else { b'A' + (nibble - 10) }
+        HEX_UPPER.get(usize::from(nibble & 0x0f)).copied().unwrap_or(b'0')
     }
-    let mut name = String::with_capacity(FSNAME.len() + 1 + from.len());
+    let mut name = String::with_capacity(FSNAME.len().saturating_add(1).saturating_add(from.len()));
     name.push_str(FSNAME);
     name.push(':');
     let mut run_start = 0usize;
@@ -767,7 +768,7 @@ pub fn fsname_for(from: Option<&str>) -> String {
             if let Ok(text) = std::str::from_utf8(&enc) {
                 name.push_str(text);
             }
-            run_start = idx + 1;
+            run_start = idx.saturating_add(1);
         }
     }
     if let Some(tail) = from.get(run_start..) {

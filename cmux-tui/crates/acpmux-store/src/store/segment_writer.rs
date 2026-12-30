@@ -135,7 +135,9 @@ pub(super) struct ClosesUnderWay {
 
 impl ClosesUnderWay {
     fn start(&self, id: &str) {
-        *self.under_way.lock_or_recover().entry(id.to_owned()).or_default() += 1;
+        let mut map = self.under_way.lock_or_recover();
+        let entry = map.entry(id.to_owned()).or_default();
+        *entry = entry.saturating_add(1);
     }
 
     fn end(&self, id: &str) {
@@ -279,8 +281,10 @@ impl LocalStore {
             // Counted over the whole log, not this segment: the segments before this one each
             // hold about `segment_bytes`, so a store whose segments are smaller than a mark, or
             // no multiple of one, still passes every mark.
-            let before = u64::from(seg.index).saturating_mul(self.segment_bytes) + before;
-            *grown = before / GROWN_EVERY != (before + line.len() as u64) / GROWN_EVERY;
+            let before =
+                u64::from(seg.index).saturating_mul(self.segment_bytes).saturating_add(before);
+            let after = before.saturating_add(u64::try_from(line.len()).unwrap_or(u64::MAX));
+            *grown = before / GROWN_EVERY != after / GROWN_EVERY;
             return Ok(());
         }
     }
@@ -300,7 +304,7 @@ impl LocalStore {
             if let Some(w) = writers.open.get(id)
                 && w.seg.written.load(Ordering::Acquire) < self.segment_bytes
             {
-                let clock = writers.clock.fetch_add(1, Ordering::Relaxed) + 1;
+                let clock = writers.clock.fetch_add(1, Ordering::Relaxed).saturating_add(1);
                 w.used.store(clock, Ordering::Relaxed);
                 return Ok((Arc::clone(&w.seg), None));
             }
@@ -325,7 +329,7 @@ impl LocalStore {
             let writer = self.open_writer(id)?;
             writers.open.insert(id.to_owned(), writer);
         }
-        let clock = writers.clock.fetch_add(1, Ordering::Relaxed) + 1;
+        let clock = writers.clock.fetch_add(1, Ordering::Relaxed).saturating_add(1);
         let full = writers
             .open
             .get(id)
@@ -334,7 +338,7 @@ impl LocalStore {
         if full && let Some(old) = writers.open.remove(id) {
             // The full segment closes before the next one opens (rare: once per segment).
             rotated = Some(Arc::clone(&old.seg));
-            let index = old.seg.index + 1;
+            let index = old.seg.index.saturating_add(1);
             closing.add(id, old);
             let path = self.dir(id).join("events").join(format!("{index:06}.ndjson"));
             let file = open_private_append(&path)?;

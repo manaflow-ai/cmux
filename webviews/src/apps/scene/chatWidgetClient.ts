@@ -16,13 +16,14 @@ function readAnswer(value: unknown): RouteAnswer | undefined {
   if (!widget || typeof widget !== "object") return undefined;
   if (typeof widget.app !== "string" || !widget.app || typeof widget.title !== "string") return undefined;
   if (!widget.context || typeof widget.context !== "object") return undefined;
-  return {
+  const parsed: RouteAnswer = {
     app: widget.app,
     interface: String(widget.interface ?? ""),
     title: widget.title,
-    ...(typeof widget.symbol === "string" && { symbol: widget.symbol }),
     context: widget.context,
   };
+  if (typeof widget.symbol === "string") parsed.symbol = widget.symbol;
+  return parsed;
 }
 
 /**
@@ -135,20 +136,20 @@ export class ChatWidgetMount {
         app: answer.app,
         section: answer.interface,
         title: answer.title,
-        ...(answer.symbol && { symbol: answer.symbol }),
       };
+      if (answer.symbol) panel.symbol = answer.symbol;
       this.snapshot = {
         panel,
         store: this.store,
         dispatch: (node, event, payload) => {
           if (!this.active || !this.mountId) return;
           void client
-            .call("cmux.apps.panels.dispatch", {
-              mount_id: this.mountId,
-              node,
-              event,
-              ...(payload !== undefined && { payload }),
-            })
+            .call(
+              "cmux.apps.panels.dispatch",
+              payload !== undefined
+                ? { mount_id: this.mountId, node, event, payload }
+                : { mount_id: this.mountId, node, event },
+            )
             .catch(() => undefined);
         },
         reload: () => {

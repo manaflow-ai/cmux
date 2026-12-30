@@ -175,6 +175,47 @@ class ZstdBundleDeltaTests(unittest.TestCase):
         with self.assertRaisesRegex(nightly.reuse.Miss, "unsafe member"):
             nightly.unpack(reconstructed, self.dir / "evil-out")
 
+    def test_pack_products_delta_and_create_delta_overlap_tars_and_hashes(self) -> None:
+        import threading  # noqa: PLC0415
+        from unittest import mock  # noqa: PLC0415
+
+        rng = random.Random(99)
+        engine = rng.randbytes(64 * 1024)
+        old_dir = self.dir / "old"
+        new_dir = self.dir / "new"
+        make_realistic_products(old_dir, binary_payload=b"\xcf\xfa\xed\xfe" + b"a" * 4096, version="1", engine_blob=engine)
+        make_realistic_products(new_dir, binary_payload=b"\xcf\xfa\xed\xfe" + b"b" * 4096, version="2", engine_blob=engine)
+
+        tar_barrier = threading.Barrier(2, timeout=5)
+        orig_write_tar = delta_mod.write_deterministic_tar
+
+        def _barrier_tar(products: Path, out_tar: Path) -> str:
+            tar_barrier.wait()
+            return orig_write_tar(products, out_tar)
+
+        out_delta = self.dir / "parallel.delta"
+        with mock.patch.object(delta_mod, "write_deterministic_tar", side_effect=_barrier_tar):
+            res = delta_mod.pack_products_delta(old_dir, new_dir, out_delta)
+        self.assertTrue(out_delta.is_file())
+        self.assertGreater(res.delta_bytes, 0)
+
+        old_tar = self.dir / "o.tar"
+        new_tar = self.dir / "n.tar"
+        orig_write_tar(old_dir, old_tar)
+        orig_write_tar(new_dir, new_tar)
+        hash_barrier = threading.Barrier(2, timeout=5)
+        orig_sha = delta_mod.sha256_file
+
+        def _barrier_sha(path: Path) -> str:
+            if path in (old_tar, new_tar):
+                hash_barrier.wait()
+            return orig_sha(path)
+
+        with mock.patch.object(delta_mod, "sha256_file", side_effect=_barrier_sha):
+            res2 = delta_mod.create_delta(old_tar, new_tar, self.dir / "parallel2.delta")
+        self.assertEqual(res2.old_sha256, res.old_sha256)
+        self.assertEqual(res2.new_sha256, res.new_sha256)
+
 
 
 

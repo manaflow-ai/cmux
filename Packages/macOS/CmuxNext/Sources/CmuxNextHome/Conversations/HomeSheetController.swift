@@ -102,7 +102,8 @@ public class HomeSheetController: NSViewController {
     func submit() {}
 
     func refreshPrimary() {
-        primaryButton.isEnabled = canSubmit && !isRunning
+        let enabled = canSubmit && !isRunning
+        if primaryButton.isEnabled != enabled { primaryButton.isEnabled = enabled }
     }
 
     /// Runs `action`: an opened conversation or a sent invite closes the
@@ -133,8 +134,10 @@ public class HomeSheetController: NSViewController {
 
     /// The status line; nil hides it. VoiceOver hears it.
     func show(_ text: String?) {
-        statusLabel.stringValue = text ?? ""
-        statusLabel.isHidden = text == nil
+        let nextText = text ?? ""
+        if statusLabel.stringValue != nextText { statusLabel.stringValue = nextText }
+        let nextHidden = text == nil
+        if statusLabel.isHidden != nextHidden { statusLabel.isHidden = nextHidden }
         if let text {
             NSAccessibility.post(element: statusLabel, notification: .announcementRequested, userInfo: [.announcement: text])
         }

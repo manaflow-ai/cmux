@@ -103,6 +103,59 @@ fn cached_home_trimmed() -> &'static str {
         .as_str()
 }
 
+/// Fast zero-alloc ASCII case-insensitive substring check.
+/// `lower_needle` must already be lowercase ASCII.
+#[inline]
+pub(crate) fn contains_ascii_icase(haystack: &str, lower_needle: &str) -> bool {
+    let hb = haystack.as_bytes();
+    let nb = lower_needle.as_bytes();
+    let Some((&first_lo, rest_needle)) = nb.split_first() else {
+        return true;
+    };
+    if hb.len() < nb.len() {
+        return false;
+    }
+    let first_hi = first_lo.to_ascii_uppercase();
+    let limit = hb.len() - nb.len();
+    let mut i = 0;
+    if first_lo == first_hi {
+        while i <= limit {
+            if let Some(&b) = hb.get(i)
+                && b == first_lo
+                && hb.get(i + 1..i + nb.len()).is_some_and(|s| s.eq_ignore_ascii_case(rest_needle))
+            {
+                return true;
+            }
+            i += 1;
+        }
+    } else {
+        while i <= limit {
+            if let Some(&b) = hb.get(i)
+                && (b == first_lo || b == first_hi)
+                && hb.get(i + 1..i + nb.len()).is_some_and(|s| s.eq_ignore_ascii_case(rest_needle))
+            {
+                return true;
+            }
+            i += 1;
+        }
+    }
+    false
+}
+
+/// Case-insensitive substring check matching `haystack.to_lowercase().contains(lower_needle)`,
+/// using a zero-alloc ASCII fast path when both strings are ASCII.
+#[inline]
+pub(crate) fn contains_ignore_case(haystack: &str, lower_needle: &str) -> bool {
+    if lower_needle.is_empty() {
+        return true;
+    }
+    if lower_needle.is_ascii() && haystack.is_ascii() {
+        contains_ascii_icase(haystack, lower_needle)
+    } else {
+        haystack.to_lowercase().contains(lower_needle)
+    }
+}
+
 pub fn truncate(s: &str, max: usize) -> String {
     if str_width(s) <= max {
         return s.to_owned();

@@ -99,7 +99,9 @@ export function imageOnlyItems(text: string): ThumbItem[] | undefined {
         const target = match[4];
         const src = target !== undefined ? (match[2] ? target : bareImageSource(target)) : bareImageSource(match[5]!);
         if (!src) return undefined;
-        items.push({ src, alt: match[3] || label || "", ...(label ? { label } : {}) });
+        const item: ThumbItem = { src, alt: match[3] || label || "" };
+        if (label) item.label = label;
+        items.push(item);
         at = IMAGE_TOKEN.lastIndex;
       }
     }

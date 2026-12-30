@@ -32,8 +32,16 @@ final class BrowserNoticeView: NSView, CmuxToastStyleFollowing, PageOverlayPrese
             rebuild()
         }
     }
+    struct ToastKey: Equatable {
+        let text: String
+        let actionTitle: String?
+        let style: CmuxToastStyle
+    }
+
     /// The toast the notice draws, rebuilt when its text, action or the picked style changes.
     private(set) var toastView: CmuxToastView?
+    /// State key of `toastView`, used to skip redundant teardowns when action/style updates produce an identical toast.
+    private(set) var appliedToastKey: ToastKey?
     private let styles: CmuxToastStyleStore
     private let timer: DemandTimer
     /// The pointer is on the notice, as last reported: its time still runs, and when it is up the pointer is found
@@ -116,6 +124,9 @@ final class BrowserNoticeView: NSView, CmuxToastStyleFollowing, PageOverlayPrese
     }
 
     private func rebuild() {
+        let key = ToastKey(text: text, actionTitle: action?.title, style: styles.style)
+        if toastView != nil, appliedToastKey == key { return }
+        appliedToastKey = key
         // The old toast goes with whatever hover it had: no exit will come from it, so the hold ends here.
         if toastView != nil, isHeld { pointerChanged(false) }
         toastView?.removeFromSuperview()

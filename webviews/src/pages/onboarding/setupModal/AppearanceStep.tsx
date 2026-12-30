@@ -29,6 +29,10 @@ const MATERIALS: { id: MakeItYoursMaterial; name: string }[] = [
   { id: "frosted", name: "Frosted" },
 ];
 
+const PICKER_DENSITY_SET: ReadonlySet<string> = new Set(PICKER_DENSITIES);
+const WINDOW_SIDEBAR_GUI = ["agent.chat", "terminal", "browser", "terminal"] as const;
+const WINDOW_SIDEBAR_TERM = ["terminal", "terminal", "browser", "terminal"] as const;
+
 function focusRadio(event: MouseEvent<HTMLInputElement>) {
   // macOS WebKit otherwise leaves focus on the page when a radio is clicked.
   focusRoute(event.currentTarget, "person", "select setup appearance", { preventScroll: true });
@@ -60,7 +64,7 @@ function WindowPreview({
             <i />
             <i />
           </div>
-          {[chat ? "agent.chat" : "terminal", "terminal", "browser", "terminal"].map((icon, index) => (
+          {(chat ? WINDOW_SIDEBAR_GUI : WINDOW_SIDEBAR_TERM).map((icon, index) => (
             <div className="sm-window-line" key={index}>
               <Icon name={icon} size={12} />
               <i />
@@ -124,10 +128,23 @@ function Segments<Value extends string>({
   );
 }
 
-function featuredBackgrounds(backgrounds: MakeItYoursBackground[]) {
-  const paintings = backgrounds.filter((bg) => bg.id !== "daily" && !bg.id.startsWith("shader:"));
-  const live = backgrounds.filter((bg) => bg.id.startsWith("shader:"));
-  return [...paintings.slice(0, 5), ...live.slice(0, 3), ...paintings.slice(5)].slice(0, 11);
+function featuredBackgrounds(backgrounds: MakeItYoursBackground[]): MakeItYoursBackground[] {
+  const paintings: MakeItYoursBackground[] = [];
+  const live: MakeItYoursBackground[] = [];
+  for (let i = 0; i < backgrounds.length; i += 1) {
+    const bg = backgrounds[i]!;
+    if (bg.id.startsWith("shader:")) {
+      if (live.length < 3) live.push(bg);
+    } else if (bg.id !== "daily" && paintings.length < 11) {
+      paintings.push(bg);
+    }
+  }
+  const out: MakeItYoursBackground[] = [];
+  const firstPaintings = Math.min(5, paintings.length);
+  for (let i = 0; i < firstPaintings; i += 1) out.push(paintings[i]!);
+  for (let i = 0; i < live.length && out.length < 11; i += 1) out.push(live[i]!);
+  for (let i = firstPaintings; i < paintings.length && out.length < 11; i += 1) out.push(paintings[i]!);
+  return out;
 }
 
 export function MakeItYoursStepPane({
@@ -145,7 +162,7 @@ export function MakeItYoursStepPane({
   const density = m.density || "cozy";
   const [openingDensity] = useState(density);
   const densities = m.densities.filter(
-    (d) => d.id === openingDensity || d.id === density || PICKER_DENSITIES.some((id) => id === d.id),
+    (d) => d.id === openingDensity || d.id === density || PICKER_DENSITY_SET.has(d.id),
   );
   const backgrounds = featuredBackgrounds(m.backgrounds);
   const active = m.backgrounds.find((bg) => bg.id === m.background);
@@ -155,6 +172,18 @@ export function MakeItYoursStepPane({
       ? "None"
       : "Current background";
   const showBackgrounds = backgrounds.length > 0 || m.background !== null;
+  const materialOptions =
+    m.background !== null && m.materials.length > 0
+      ? (() => {
+          const allowed = new Set(m.materials);
+          const out: { id: MakeItYoursMaterial; name: string }[] = [];
+          for (let i = 0; i < MATERIALS.length; i += 1) {
+            const option = MATERIALS[i]!;
+            if (allowed.has(option.id)) out.push(option);
+          }
+          return out;
+        })()
+      : null;
   return (
     <div className="sm-content-stage sm-appearance-stage">
       <PreviewHeading title={strings.t("onboarding.setup.appearance.title")}>
@@ -213,26 +242,35 @@ export function MakeItYoursStepPane({
           </div>
           {showBackgrounds && (
             <div className="sm-bg-grid" role="radiogroup" aria-label="Background">
-              {[null, ...backgrounds].map((bg) => {
-                const live = bg?.id.startsWith("shader:");
-                const name = bg ? bg.name || bg.id : "None";
+              <label key="none" className="sm-bg-tile">
+                <input
+                  type="radio"
+                  name="Background"
+                  aria-label="None"
+                  value="none"
+                  checked={m.background === null}
+                  onClick={focusRadio}
+                  onChange={() => edit({ field: "background", value: null })}
+                />
+                <span className="sm-bg-none" aria-hidden="true" />
+              </label>
+              {backgrounds.map((bg) => {
+                const live = bg.id.startsWith("shader:");
+                const name = bg.name || bg.id;
                 const label = live ? name + " (Live)" : name;
-                const id = bg?.id ?? null;
-                const selected = m.background === id;
+                const selected = m.background === bg.id;
                 return (
-                  <label key={id ?? "none"} className="sm-bg-tile">
+                  <label key={bg.id} className="sm-bg-tile">
                     <input
                       type="radio"
                       name="Background"
                       aria-label={label}
-                      value={id ?? "none"}
+                      value={bg.id}
                       checked={selected}
                       onClick={focusRadio}
-                      onChange={() => edit({ field: "background", value: id })}
+                      onChange={() => edit({ field: "background", value: bg.id })}
                     />
-                    {!bg ? (
-                      <span className="sm-bg-none" aria-hidden="true" />
-                    ) : bg.preview ? (
+                    {bg.preview ? (
                       <img src={bg.preview.src} alt="" draggable={false} />
                     ) : (
                       <span className="sm-bg-fallback">{name}</span>
@@ -242,7 +280,7 @@ export function MakeItYoursStepPane({
                         <Icon name="media.play" size={12} />
                       </span>
                     )}
-                    {selected && bg && (
+                    {selected && (
                       <span className="sm-bg-check">
                         <Icon name="status.check" size={14} />
                       </span>
@@ -252,10 +290,10 @@ export function MakeItYoursStepPane({
               })}
             </div>
           )}
-          {m.background !== null && m.materials.length > 0 && (
+          {materialOptions && (
             <Segments
               label="Surface blur"
-              options={MATERIALS.filter(({ id }) => m.materials.includes(id))}
+              options={materialOptions}
               value={m.material ?? "none"}
               inherited={m.material === null}
               select={(value) => edit({ field: "material", value })}

@@ -23,6 +23,13 @@
 # Exit 0: every drop measured; 1: some not; 3: could not run (no GUI session, no CuaDriver or its grants, no download,
 # no helper).
 set -uo pipefail
+_cmux_measure_dmg_cache="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/measure/nightly-dmg-cache.sh"
+if [[ -f "$_cmux_measure_dmg_cache" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$_cmux_measure_dmg_cache"
+else
+  measure_download_nightly_dmg() { curl -fsSL --proto "=https" --retry 3 --retry-all-errors -A "${3:-cmux-measure/1}" -o "$2" "$1"; }
+fi
 cd "$(dirname "$0")/../.." || exit 3
 here="$PWD"
 out="$here/.build/composer-drop-latency"
@@ -101,7 +108,7 @@ if [[ "$dmg" == nightly ]]; then
     | grep -oE 'url="https://[^"]+-macos-arm64-[0-9]+\.dmg"' | head -1 | cut -d'"' -f2)"
 fi
 if [[ "$dmg" == https://* ]]; then
-  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A composer-drop-latency/1 -o "$work/dl/cmux.dmg" "$dmg" \
+  measure_download_nightly_dmg "$dmg" "$work/dl/cmux.dmg" "composer-drop-latency/1" "DROPLAT" \
     || { echo "DROPLAT cmux download failed: $dmg"; exit 3; }
 elif [[ -f "$dmg" ]]; then
   cp "$dmg" "$work/dl/cmux.dmg"

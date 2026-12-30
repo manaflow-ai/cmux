@@ -102,5 +102,8 @@ export function useMachineShare(
         : phase.kind === "failed"
           ? t(phase.outcome.key, { reason: phase.outcome.reason ?? t("switch.unknownError") })
           : undefined;
-  return { button, ...(line && { line }), ...(asking && { retry: () => void recheck() }) };
+  const result: { button?: ReactNode; line?: string; retry?: () => void } = { button };
+  if (line) result.line = line;
+  if (asking) result.retry = () => void recheck();
+  return result;
 }

@@ -95,13 +95,14 @@ export function teamAuditParams(
   format: "json" | "csv" = "json",
   where?: Record<string, string>,
 ): Record<string, unknown> {
-  return {
+  const params: Record<string, unknown> = {
     since: utcDay(now - (RANGE_DAYS[range] - 1) * DAY_MS),
     until: utcDay(now),
     groupBy: group,
     format,
-    ...(where && hasOwnKeys(where) ? { where } : {}),
   };
+  if (where && hasOwnKeys(where)) params.where = where;
+  return params;
 }
 
 const record = (value: unknown) =>
@@ -219,17 +220,15 @@ export function readTeamAudit(value: unknown): TeamAuditAnswer {
       rows.push(readRow(row, key, text(row.label)));
     }
   }
-  return {
-    kind: "ready",
-    reply: {
-      scope: audit.scope === "team" ? "team" : "self",
-      range: { since: range ? (text(range.since) ?? "") : "", until: range ? (text(range.until) ?? "") : "" },
-      groupBy,
-      totals: readTotals(audit.totals),
-      rows,
-      ...(privacy ? { privacy } : {}),
-    },
+  const reply: TeamAuditReply = {
+    scope: audit.scope === "team" ? "team" : "self",
+    range: { since: range ? (text(range.since) ?? "") : "", until: range ? (text(range.until) ?? "") : "" },
+    groupBy,
+    totals: readTotals(audit.totals),
+    rows,
   };
+  if (privacy) reply.privacy = privacy;
+  return { kind: "ready", reply };
 }
 
 /// A CSV download's answer: the file's path, or why none was written.

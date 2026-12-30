@@ -260,7 +260,7 @@ impl Store for HttpStore {
         if len == 0 {
             return Ok(());
         }
-        let last = start + len - 1;
+        let last = start.saturating_add(len).saturating_sub(1);
         let mut response = self
             .request(reqwest::Method::GET, key, s3::EMPTY_SHA256)
             .header("range", format!("bytes={start}-{last}"))
@@ -451,7 +451,7 @@ impl<W: Write> Write for Hashing<W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let n = self.inner.write(bytes)?;
         self.hash.update(bytes.get(..n).unwrap_or(bytes));
-        self.size += n as u64;
+        self.size = self.size.saturating_add(n as u64);
         Ok(n)
     }
 
@@ -778,7 +778,7 @@ struct At<'a> {
 impl Write for At<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.file.write_all_at(bytes, self.offset)?;
-        self.offset += bytes.len() as u64;
+        self.offset = self.offset.saturating_add(bytes.len() as u64);
         Ok(bytes.len())
     }
 
@@ -801,7 +801,7 @@ pub fn download(
     std::thread::scope(|scope| {
         let handles: Vec<_> = (0..streams)
             .map(|index| {
-                let start = index * part;
+                let start = index.saturating_mul(part);
                 let len = part.min(object.size.saturating_sub(start));
                 let file = &file;
                 scope.spawn(move || {

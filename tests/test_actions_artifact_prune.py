@@ -335,6 +335,42 @@ class Workflow(unittest.TestCase):
                             "(github.event_name == 'workflow_dispatch' && inputs.task == '" + task + "')) }}")
                 self.assertEqual(job["if"], expected)
 
+    def test_prune_and_manifest_sweep_parallel_probes(self):
+        import threading  # noqa: PLC0415
+        import cmux_tui_manifest_sweep as sweep_mod  # noqa: PLC0415
+
+        # 1. actions_artifact_prune reads all RELEASE_WORKFLOWS concurrently
+        wf_barrier = threading.Barrier(len(prune.RELEASE_WORKFLOWS), timeout=5)
+        api = FakeAPI([art(1, "npm-packages", 10, run=99)], release_runs=(99,))
+        orig_runs_since = api.runs_since
+        api.runs_since = lambda wf, since: (wf_barrier.wait(), orig_runs_since(wf, since))[1]
+        summary = prune.prune(api, NOW, delete=False, max_deletes=10)
+        self.assertEqual(summary["kept_release"], 1)
+
+        # 2. cmux_tui_manifest_sweep probes tree-commits and manifests concurrently in 2 waves
+        revs = ["a" * 40, "b" * 40, "c" * 40]
+        tree_barrier = threading.Barrier(3, timeout=5)
+        manifest_barrier = threading.Barrier(2, timeout=5)
+
+        def _fake_status(url: str) -> int:
+            if "/tree-commits/" in url:
+                tree_barrier.wait()
+                return 200 if (revs[0] in url or revs[2] in url) else 404
+            manifest_barrier.wait()
+            return 404 if revs[2] in url else 200
+
+        reran = []
+        rerun_commits, problems = sweep_mod.sweep(
+            revs,
+            adopts=lambda r: True,
+            status=_fake_status,
+            find_run=lambda r: {"id": 77, "status": "completed", "run_attempt": 1},
+            rerun=lambda rid: (reran.append(rid), True)[1],
+        )
+        self.assertEqual(problems, [])
+        self.assertEqual(rerun_commits, [revs[2]])
+        self.assertEqual(reran, [77])
+
 
 if __name__ == "__main__":
     unittest.main()

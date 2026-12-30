@@ -16,8 +16,16 @@ const DOT_STATE = { running: STATE_LABEL.running, done: STATE_LABEL.completed, f
 /// color alone (cx-sya4n); the counts carry it for VoiceOver.
 export function SubagentStack({ subagents }: { subagents: readonly SummarySubagent[] }) {
   const t = useT();
-  const count = (state: SummarySubagent["state"]) => subagents.filter((agent) => agent.state === state).length;
-  const counts = orderedCountParts({ failed: count("failed"), running: count("running"), done: count("done") }, t);
+  let failed = 0;
+  let running = 0;
+  let done = 0;
+  for (let i = 0; i < subagents.length; i += 1) {
+    const state = subagents[i]!.state;
+    if (state === "failed") failed += 1;
+    else if (state === "running") running += 1;
+    else if (state === "done") done += 1;
+  }
+  const counts = orderedCountParts({ failed, running, done }, t);
   return (
     <li className="acpmux-summary-row acpmux-summary-subagents">
       <span className="acpmux-summary-stack" aria-hidden="true">

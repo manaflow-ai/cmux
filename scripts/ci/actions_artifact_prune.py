@@ -38,14 +38,33 @@ artifacts and one DELETE per dropped artifact (about 6 a run).
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime as dt
 import json
 import os
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        try:
+            ci_dir = os.path.dirname(os.path.abspath(__file__))
+            if ci_dir not in sys.path:
+                sys.path.insert(0, ci_dir)
+            import deadline_http  # noqa: PLC0415
+            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=8)
+        except ImportError:
+            return None
+    return _HTTP_POOL
 
 API = "https://api.github.com"
 TARGETS = ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl", "x86_64-apple-darwin", "aarch64-apple-darwin")
@@ -67,6 +86,9 @@ def rules() -> dict[str, int]:
     for family in ("cmux-relay", "chatmux-relay", "cmux-agent-screen-detection"):
         names.update({f"{family}-{t}": BUILD_DAYS for t in TARGETS})
     names.update({"npm-packages": BUILD_DAYS, "pypi-wheels": BUILD_DAYS})
+    # Every name a finished run drops of its own (run_drop_names) has a rule too: a drop stopped on the API limit
+    # leaves the rest to this scheduled pass, which reclaims only names it has a rule for (cmux#45526).
+    names.update({name: BUILD_DAYS for name in run_drop_names()})
     return names
 
 
@@ -86,24 +108,33 @@ class GitHub:
         self.repo, self.token = repo, token
         self.calls = 0
         self.remaining: int | None = None
+        self._lock = threading.Lock()
 
     def request(self, method: str, path: str, query: dict | None = None):
         url = f"{API}/repos/{self.repo}{path}" + (f"?{urllib.parse.urlencode(query)}" if query else "")
         request = urllib.request.Request(url, method=method, headers={
             "Authorization": f"Bearer {self.token}", "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28"})
-        self.calls += 1
+        with self._lock:
+            self.calls += 1
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                body = response.read()
-                remaining = response.headers.get("X-RateLimit-Remaining")
+            opener = urllib.request.urlopen
+            pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+            if pool is not None:
+                _, body, headers = pool.request(request, 60, raise_errors=True)
+                remaining = headers.get("X-RateLimit-Remaining")
+            else:
+                with opener(request, timeout=60) as response:
+                    body = response.read()
+                    remaining = response.headers.get("X-RateLimit-Remaining")
         except urllib.error.HTTPError as error:
             if error.code == 429 or (error.code == 403 and (
                     error.headers.get("Retry-After") or error.headers.get("X-RateLimit-Remaining") == "0")):
                 raise SlowDown(f"{method} {path}: HTTP {error.code}") from error
             raise
         if remaining is not None and remaining.isdigit():
-            self.remaining = int(remaining)
+            with self._lock:
+                self.remaining = int(remaining)
         return json.loads(body) if body else None
 
     def artifact_pages(self, name: str):
@@ -118,7 +149,22 @@ class GitHub:
 
     def run_artifacts(self, run_id: int) -> list[dict]:
         """Every artifact of one run (a run has a few dozen; pages of 100)."""
-        found, page = [], 1
+        first = self.request("GET", f"/actions/runs/{run_id}/artifacts", {"per_page": 100, "page": 1})
+        found = list(first.get("artifacts", []))
+        if len(found) < 100:
+            return found
+        total = int(first.get("total_count") or 0)
+        if total > 100:
+            pages = range(2, -(-total // 100) + 1)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(pages))) as pool:
+                rest = list(pool.map(
+                    lambda p: self.request("GET", f"/actions/runs/{run_id}/artifacts", {"per_page": 100, "page": p}),
+                    pages,
+                ))
+            for data in rest:
+                found.extend(data.get("artifacts", []))
+            return found
+        page = 2
         while True:
             data = self.request("GET", f"/actions/runs/{run_id}/artifacts", {"per_page": 100, "page": page})
             batch = data.get("artifacts", [])
@@ -128,16 +174,35 @@ class GitHub:
             page += 1
 
     def runs_since(self, workflow: str, since: dt.datetime) -> list[int]:
-        ids, page = [], 1
+        created_q = f">={since.strftime('%Y-%m-%d')}"
+        try:
+            first = self.request("GET", f"/actions/workflows/{workflow}/runs",
+                                 {"created": created_q, "per_page": 100, "page": 1})
+        except urllib.error.HTTPError as error:
+            # A workflow not on the default branch has no runs to keep, except the one that must exist.
+            if error.code == 404 and workflow != REQUIRED_WORKFLOW:
+                return []
+            raise
+        batch = first.get("workflow_runs", [])
+        ids = [run["id"] for run in batch]
+        if len(batch) < 100:
+            return ids
+        total = int(first.get("total_count") or 0)
+        if total > 100:
+            pages = range(2, -(-total // 100) + 1)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(pages))) as pool:
+                rest = list(pool.map(
+                    lambda p: self.request("GET", f"/actions/workflows/{workflow}/runs",
+                                           {"created": created_q, "per_page": 100, "page": p}),
+                    pages,
+                ))
+            for data in rest:
+                ids.extend(run["id"] for run in data.get("workflow_runs", []))
+            return ids
+        page = 2
         while True:
-            try:
-                data = self.request("GET", f"/actions/workflows/{workflow}/runs",
-                                    {"created": f">={since.strftime('%Y-%m-%d')}", "per_page": 100, "page": page})
-            except urllib.error.HTTPError as error:
-                # A workflow not on the default branch has no runs to keep, except the one that must exist.
-                if error.code == 404 and workflow != REQUIRED_WORKFLOW:
-                    return ids
-                raise
+            data = self.request("GET", f"/actions/workflows/{workflow}/runs",
+                                {"created": created_q, "per_page": 100, "page": page})
             batch = data.get("workflow_runs", [])
             ids += [run["id"] for run in batch]
             if len(batch) < 100:
@@ -166,7 +231,9 @@ def prune(api, now: dt.datetime, *, delete: bool, max_deletes: int) -> dict:
     since = now - dt.timedelta(days=RELEASE_DAYS)
     # Read every protected run id before the first delete: a failure here must stop the run, not
     # leave release artifacts unprotected.
-    protected = {run for workflow in RELEASE_WORKFLOWS for run in api.runs_since(workflow, since)}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(RELEASE_WORKFLOWS)) as pool:
+        per_wf = list(pool.map(lambda wf: api.runs_since(wf, since), RELEASE_WORKFLOWS))
+    protected = {run for runs in per_wf for run in runs}
     summary = {"protected_runs": len(protected), "candidates": 0, "candidate_bytes": 0,
                "deleted": 0, "deleted_bytes": 0, "kept_release": 0, "capped": False, "by_name": {}}
     for name, days in rules().items():
@@ -250,6 +317,15 @@ def drop_run(api, run_id: int, *, delete: bool) -> dict:
     return summary
 
 
+def stopped_line(summary: dict) -> str:
+    """What a run drop stopped on the API limit says it did: nothing, or how many it deleted first (cmux#45526)."""
+    if not summary["capped"]:
+        return ""
+    if not summary["deleted"]:
+        return "; stopped on the API limit; nothing was deleted"
+    return f"; stopped on the API limit after deleting {summary['deleted']} artifacts"
+
+
 def low_quota(api) -> bool:
     remaining = getattr(api, "remaining", None)
     return remaining is not None and remaining < QUOTA_FLOOR
@@ -289,7 +365,7 @@ def main(argv: list[str] | None = None) -> int:
         gib = summary["deleted_bytes" if args.delete else "candidate_bytes"] / 1024 ** 3
         print(f"run {args.run_id}: {'deleted' if args.delete else 'would delete'} "
               f"{summary['deleted'] if args.delete else summary['candidates']} of {summary['candidates']} "
-              f"build artifacts, {gib:.2f} GiB" + ("; stopped on the API limit" if summary["capped"] else ""))
+              f"build artifacts, {gib:.2f} GiB" + stopped_line(summary))
         print(f"API calls: {api.calls}")
         return 0
     summary = prune(api, dt.datetime.now(dt.timezone.utc), delete=args.delete, max_deletes=args.max_deletes)

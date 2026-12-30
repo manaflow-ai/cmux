@@ -492,7 +492,10 @@ function RegistryRow({ agent, run }: { agent: AgentRegistryAgent; run: (gesture:
           {agent.version && <span className="text-muted"> {agent.version}</span>}
         </div>
         <div className="truncate text-[12px] text-muted">
-          {[agent.description, t(LAUNCH_KEYS[agent.launch] ?? LAUNCH_KEYS.none!)].filter(Boolean).join(" · ")}
+          {(() => {
+            const launch = t(LAUNCH_KEYS[agent.launch] ?? LAUNCH_KEYS.none!);
+            return agent.description ? (launch ? `${agent.description} · ${launch}` : agent.description) : launch;
+          })()}
         </div>
       </div>
       <Button
@@ -514,20 +517,35 @@ function RegistryRow({ agent, run }: { agent: AgentRegistryAgent; run: (gesture:
   );
 }
 
+const WHITESPACE_CHAR_RE = /\s/;
+
+function parseEnvKeys(raw: string): string[] {
+  const out: string[] = [];
+  let start = 0;
+  for (let i = 0; i <= raw.length; i += 1) {
+    if (i < raw.length && raw.charCodeAt(i) !== 44) continue;
+    const trimmed = raw.slice(start, i).trim();
+    if (trimmed) out.push(trimmed);
+    start = i + 1;
+  }
+  return out;
+}
+
 /** Splits a typed argument line like a shell does for plain words and quotes. */
 export function argumentWords(line: string): string[] {
   const words: string[] = [];
   let current = "";
   let quote: string | null = null;
   let started = false;
-  for (const char of line) {
+  for (let i = 0; i < line.length; i += 1) {
+    const char = line[i]!;
     if (quote) {
       if (char === quote) quote = null;
       else current += char;
     } else if (char === '"' || char === "'") {
       quote = char;
       started = true;
-    } else if (/\s/.test(char)) {
+    } else if (WHITESPACE_CHAR_RE.test(char)) {
       if (started || current) words.push(current);
       current = "";
       started = false;
@@ -559,10 +577,7 @@ function CustomForm({ run, done }: { run: (gesture: AgentsRun) => Promise<boolea
           displayName: name.trim() || undefined,
           args: argumentWords(args),
           protocol,
-          envKeys: secrets
-            .split(",")
-            .map((key) => key.trim())
-            .filter(Boolean),
+          envKeys: parseEnvKeys(secrets),
         });
         setBusy(false);
         if (ok) done();

@@ -86,7 +86,8 @@ fn depth(path: &str, root: &str) -> usize {
     if path == root {
         return 0;
     }
-    path.get(root.len() + 1..).map_or(0, |rest| rest.split('/').filter(|p| !p.is_empty()).count())
+    path.get(root.len().saturating_add(1)..)
+        .map_or(0, |rest| rest.split('/').filter(|p| !p.is_empty()).count())
 }
 
 /// `folder` joined with `name` (`URL.appendingPathComponent(_:).path`).
@@ -96,7 +97,7 @@ pub fn child_path(folder: &str, name: &str) -> String {
     if name.is_empty() {
         return folder.to_owned();
     }
-    let mut out = String::with_capacity(folder.len() + 1 + name.len());
+    let mut out = String::with_capacity(folder.len().saturating_add(1).saturating_add(name.len()));
     out.push_str(folder);
     out.push('/');
     out.push_str(name);
