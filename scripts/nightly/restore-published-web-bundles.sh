@@ -51,6 +51,8 @@ if [ -n "${CMUX_WEB_BUNDLE_CACHE_DIR:-}" ]; then
   local_cache_root="$CMUX_WEB_BUNDLE_CACHE_DIR"
 elif [ -n "${CI_SHARED_CACHE_DIR:-}" ]; then
   local_cache_root="${CI_SHARED_CACHE_DIR%/}/published-web-bundles"
+elif [ -n "${CMUX_CI_CACHE_DIR:-}" ]; then
+  local_cache_root="${CMUX_CI_CACHE_DIR%/}/published-web-bundles"
 else
   local_cache_root="$HOME/.cache/cmux-web-bundles"
 fi
