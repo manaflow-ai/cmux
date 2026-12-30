@@ -251,6 +251,29 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--root", default=str(Path(__file__).resolve().parents[2]))
     root = Path(ap.parse_args().root)
+    prism_sock = ""
+    prism_digest = None
+    prism_meta = None
+    prism_cache = None
+    try:
+        import cmux_tui_tree_inputs_prism_cache as prism_cache  # noqa: PLC0415
+
+        prism_sock = prism_cache.resolve_prism_socket()
+        if prism_sock:
+            prism_digest, prism_meta = prism_cache.compute_ac_key(
+                root=root,
+                script_paths=[Path(__file__).resolve()],
+            )
+            if prism_digest and prism_meta is not None:
+                cached = prism_cache.ac_get_verdict(prism_sock, prism_digest, prism_meta)
+                if cached is not None:
+                    print(f"cmux-tui tree key covers all {cached['target_count']} embedded files")
+                    return 0
+    except Exception:
+        prism_sock = ""
+        prism_digest = None
+        prism_meta = None
+
     dirs, blobs = inputs(root)
     targets, problems = embeds(root)
     missing = sorted(t for t in targets
@@ -265,6 +288,11 @@ def main() -> int:
             print(f"{kind} {t}", file=sys.stderr)
     if problems or missing:
         return 1
+    if prism_cache is not None and prism_sock and prism_digest and prism_meta is not None:
+        try:
+            prism_cache.ac_put_verdict(prism_sock, prism_digest, prism_meta, target_count=len(targets))
+        except Exception:
+            pass
     print(f"cmux-tui tree key covers all {len(targets)} embedded files")
     return 0
 

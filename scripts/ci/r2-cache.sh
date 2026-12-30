@@ -553,7 +553,19 @@ restore() {
     fi
     restore_fetch_deadline=$((SECONDS + fetch_budget))
   fi
+  local r2_prism="$script_dir/r2_cache_prism_cache.py"
+  if [[ "${CI_CACHE_R2_MERGE:-0}" != "1" ]] && [[ -f "$r2_prism" ]] && command -v python3 >/dev/null 2>&1; then
+    if python3 -I "$r2_prism" restore --namespace "$platform" --key "$key" --dest "$dir" --parent-pid "$started_under" >/dev/null 2>&1; then
+      echo "r2-cache: restored $key (prism-cas)"
+      set_output cache-hit true
+      set_output cache-matched-key "$key"
+      return 0
+    fi
+  fi
   if restore_key "$key"; then
+    if [[ "${CI_CACHE_R2_MERGE:-0}" != "1" ]] && [[ -f "$r2_prism" ]] && command -v python3 >/dev/null 2>&1; then
+      python3 -I "$r2_prism" store --namespace "$platform" --key "$key" --src "$dir" >/dev/null 2>&1 || true
+    fi
     echo "r2-cache: restored $key"
     set_output cache-hit true
     set_output cache-matched-key "$key"
@@ -899,10 +911,14 @@ save() {
   # newest key. Pointers go last: a reader never sees one without its object.
   # Publish all prefixes concurrently (each in its own temp subdir) and overlap
   # local host_put write-through with the pointer HTTPS round-trips.
+  local r2_prism="$script_dir/r2_cache_prism_cache.py"
   local host_put_pid=""
   if [[ "${uploaded_here:-0}" == 1 && -s "$work/archive" ]]; then
     host_put "$namespace/objects/$key.$extension" "$work/archive" &
     host_put_pid=$!
+    if [[ -f "$r2_prism" ]] && command -v python3 >/dev/null 2>&1; then
+      python3 -I "$r2_prism" store --namespace "$platform" --key "$key" --src "$dir" >/dev/null 2>&1 || true
+    fi
   fi
   local prefix="" part rest="$key" missed=""
   local -a prefixes=() ptr_pids=()

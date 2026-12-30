@@ -84,24 +84,55 @@ export function reactWithCompiler(mode = reactCompilerMode()) {
   ];
 }
 
+const HEAVY_FILE_BYTES = 64 * 1024;
+const BUN_GC_FILE_INTERVAL = 32;
+const BUN_GC_BYTE_INTERVAL = 768 * 1024;
+
 // Self-contained CJS worker script (kept inline so tests copying only reactCompiler.mjs stay standalone).
 // Loads @babel/core and babel-plugin-react-compiler once per worker and compiles files in parallel across
 // CPU cores across both production builds and dev-server transforms instead of serializing on the main thread.
+// Periodic Bun.gc(true) and mid-pipeline/post-file shrink on heavy files keep per-worker JavaScriptCore
+// heaps bounded on high-RAM hosts (no-op under Node).
 const WORKER_SCRIPT = String.raw`"use strict";
 const { parentPort, workerData } = require("node:worker_threads");
 const babel = require(workerData.babelPath);
 const compilerMod = require(workerData.compilerPath);
 const compilerPlugin = compilerMod.default ?? compilerMod;
-const pluginItem = babel.createConfigItem([compilerPlugin, { target: workerData.target }], {
-  type: "plugin",
-});
+const bunGc = typeof globalThis.Bun?.gc === "function" ? () => globalThis.Bun.gc(true) : null;
+const bunShrink = typeof globalThis.Bun?.shrink === "function" ? () => globalThis.Bun.shrink() : null;
+let filesSinceGc = 0;
+let bytesSinceGc = 0;
+let activeHeavy = false;
+const pluginItem = babel.createConfigItem(
+  [
+    compilerPlugin,
+    {
+      target: workerData.target,
+      logger: {
+        logEvent() {},
+        debugLogIRs(event) {
+          if (
+            bunGc &&
+            activeHeavy &&
+            (event.name === "InferMutationAliasingEffects" || event.name === "InferReactivePlaces")
+          ) {
+            bunGc();
+            if (bunShrink) bunShrink();
+          }
+        },
+      },
+    },
+  ],
+  { type: "plugin" },
+);
 const parserPluginsFor = (id) => {
   if (/\.tsx(?:$|\?)/.test(id)) return ["typescript", "jsx"];
   if (/\.ts(?:$|\?)/.test(id)) return ["typescript"];
   if (/\.jsx(?:$|\?)/.test(id)) return ["jsx"];
   return [];
 };
-parentPort.on("message", ({ seq, code, id, sourceMaps }) => {
+parentPort.on("message", ({ seq, code, id, sourceMaps, heavy }) => {
+  activeHeavy = Boolean(heavy);
   try {
     const result = babel.transformSync(code, {
       filename: id,
@@ -131,6 +162,25 @@ parentPort.on("message", ({ seq, code, id, sourceMaps }) => {
         reasonCode: err?.reasonCode,
       },
     });
+  } finally {
+    const wasHeavy = activeHeavy;
+    activeHeavy = false;
+    if (bunGc) {
+      if (wasHeavy) {
+        filesSinceGc = 0;
+        bytesSinceGc = 0;
+        bunGc();
+        if (bunShrink) bunShrink();
+      } else {
+        filesSinceGc += 1;
+        bytesSinceGc += code.length;
+        if (filesSinceGc >= ${BUN_GC_FILE_INTERVAL} || bytesSinceGc >= ${BUN_GC_BYTE_INTERVAL}) {
+          filesSinceGc = 0;
+          bytesSinceGc = 0;
+          bunGc();
+        }
+      }
+    }
   }
 });
 `;
@@ -175,12 +225,23 @@ export function createBabelWorkerPool(target, options = {}) {
   const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_BABEL_WORKER_IDLE_MS;
   const onWorkerExit = options.onWorkerExit;
 
-  /** @type {Array<{ worker: Worker, busy: boolean, task: null | { resolve: Function, reject: Function }, idleTimer: ReturnType<typeof setTimeout> | null }>} */
+  /** @type {Array<{ worker: Worker, busy: boolean, heavy: boolean, task: null | { resolve: Function, reject: Function }, idleTimer: ReturnType<typeof setTimeout> | null }>} */
   const slots = [];
-  /** @type {Array<{ code: string, id: string, sourceMaps: boolean, resolve: Function, reject: Function }>} */
-  const queue = [];
+  /** @type {Array<{ code: string, id: string, sourceMaps: boolean, heavy: boolean, resolve: Function, reject: Function }>} */
+  const normalQueue = [];
+  /** @type {Array<{ code: string, id: string, sourceMaps: boolean, heavy: boolean, resolve: Function, reject: Function }>} */
+  const heavyQueue = [];
+  let heavyBusy = false;
   let seq = 0;
   let closed = false;
+
+  const takeNext = () => {
+    if (!heavyBusy && heavyQueue.length > 0) return heavyQueue.shift();
+    if (normalQueue.length > 0) return normalQueue.shift();
+    return null;
+  };
+
+  const hasRunnable = () => (!heavyBusy && heavyQueue.length > 0) || normalQueue.length > 0;
 
   const clearIdleTimer = (slot) => {
     if (slot.idleTimer !== null) {
@@ -207,22 +268,32 @@ export function createBabelWorkerPool(target, options = {}) {
     clearIdleTimer(slot);
     if (closed) {
       slot.busy = false;
+      slot.heavy = false;
       slot.task = null;
       slot.worker.unref();
       return;
     }
-    const next = queue.shift();
+    const next = takeNext();
     if (!next) {
       slot.busy = false;
+      slot.heavy = false;
       slot.task = null;
       slot.worker.unref();
       scheduleIdleTimer(slot);
       return;
     }
     slot.busy = true;
+    slot.heavy = next.heavy;
+    if (next.heavy) heavyBusy = true;
     slot.task = { resolve: next.resolve, reject: next.reject };
     slot.worker.ref();
-    slot.worker.postMessage({ seq: ++seq, code: next.code, id: next.id, sourceMaps: next.sourceMaps });
+    slot.worker.postMessage({
+      seq: ++seq,
+      code: next.code,
+      id: next.id,
+      sourceMaps: next.sourceMaps,
+      heavy: next.heavy,
+    });
   };
 
   const spawnSlot = () => {
@@ -230,21 +301,28 @@ export function createBabelWorkerPool(target, options = {}) {
       eval: true,
       workerData: { babelPath, compilerPath, target },
     });
-    const slot = { worker, busy: false, task: null, idleTimer: null };
+    const slot = { worker, busy: false, heavy: false, task: null, idleTimer: null };
     worker.on("message", (msg) => {
       const task = slot.task;
+      if (slot.heavy) heavyBusy = false;
       slot.task = null;
+      slot.heavy = false;
       if (task) {
         if (msg.error) task.reject(msg.error);
         else task.resolve(msg.result);
       }
-      if (!closed) dispatch(slot);
+      if (!closed) {
+        dispatch(slot);
+        drain();
+      }
     });
     worker.on("error", (err) => {
       clearIdleTimer(slot);
       const task = slot.task;
+      if (slot.heavy) heavyBusy = false;
       slot.task = null;
       slot.busy = false;
+      slot.heavy = false;
       const index = slots.indexOf(slot);
       if (index !== -1) slots.splice(index, 1);
       if (task) task.reject(err);
@@ -253,8 +331,10 @@ export function createBabelWorkerPool(target, options = {}) {
     worker.on("exit", (code) => {
       clearIdleTimer(slot);
       const task = slot.task;
+      if (slot.heavy) heavyBusy = false;
       slot.task = null;
       slot.busy = false;
+      slot.heavy = false;
       const index = slots.indexOf(slot);
       if (index !== -1) slots.splice(index, 1);
       if (task) {
@@ -270,7 +350,7 @@ export function createBabelWorkerPool(target, options = {}) {
 
   const drain = () => {
     if (closed) return;
-    while (queue.length > 0) {
+    while (hasRunnable()) {
       const idle = slots.find((slot) => !slot.busy);
       if (idle) {
         dispatch(idle);
@@ -286,7 +366,8 @@ export function createBabelWorkerPool(target, options = {}) {
     transform(code, id, sourceMaps) {
       if (closed) return Promise.reject(makePoolClosedError());
       return new Promise((resolve, reject) => {
-        queue.push({ code, id, sourceMaps, resolve, reject });
+        const heavy = code.length >= HEAVY_FILE_BYTES;
+        (heavy ? heavyQueue : normalQueue).push({ code, id, sourceMaps, heavy, resolve, reject });
         drain();
       });
     },
@@ -296,8 +377,12 @@ export function createBabelWorkerPool(target, options = {}) {
     close() {
       if (closed) return;
       closed = true;
+      heavyBusy = false;
       const err = makePoolClosedError();
-      for (const entry of queue.splice(0)) {
+      for (const entry of normalQueue.splice(0)) {
+        entry.reject(err);
+      }
+      for (const entry of heavyQueue.splice(0)) {
         entry.reject(err);
       }
       for (const slot of slots.splice(0)) {
@@ -305,6 +390,7 @@ export function createBabelWorkerPool(target, options = {}) {
         const task = slot.task;
         slot.task = null;
         slot.busy = false;
+        slot.heavy = false;
         if (task) task.reject(err);
         slot.worker.terminate().catch(() => {});
       }

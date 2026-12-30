@@ -128,13 +128,32 @@ const moduleFiles = (segments: Array<string>, reader: SourceReader): Array<strin
   const p = rel.join("/")
   const roots = segments[0] === "crate" ? [CORE] : [`${CORE}/server`, CORE]
   const files = roots.flatMap((r) => [`${r}/${p}.rs`, `${r}/${p}/mod.rs`])
-  // A child declared `#[path = "x.rs"] mod name;` in its parent's file lives at that path.
+  if (!["crate", "self", "super"].includes(segments[0]!)) {
+    const crateSrc = `${CRATES}/${segments[0]!.replace(/_/g, "-")}/src`
+    if (segments.length === 1) {
+      files.push(`${crateSrc}/lib.rs`)
+    } else {
+      const sub = segments.slice(1).join("/")
+      files.push(`${crateSrc}/${sub}.rs`, `${crateSrc}/${sub}/mod.rs`)
+    }
+  }
+  // A child declared `#[path = "x.rs"] mod name;` or re-exported from another workspace crate
+  // (`pub(crate) use cmux_tui_hosts::state_models::projects_store;`) in its parent's file lives at that path.
   if (rel.length > 1) {
     const name = rel[rel.length - 1]!
     for (const parent of moduleFiles([...segments.slice(0, -1)], reader)) {
       const text = stripComments(reader.read(parent) ?? "")
       const decl = text.match(new RegExp(`#\\[path\\s*=\\s*"([^"]+)"\\]\\s*(?:pub(?:\\([^)]*\\))?\\s+)?mod\\s+${name}\\s*;`))
       if (decl) files.push(`${parent.slice(0, parent.lastIndexOf("/"))}/${decl[1]!}`)
+      const reexport = text.match(new RegExp(`\\buse\\s+([\\w:]+)::${name}\\s*;`))
+      if (reexport) {
+        const parts = reexport[1]!.split("::")
+        if (!["crate", "self", "super"].includes(parts[0]!)) {
+          const src = `${CRATES}/${parts[0]!.replace(/_/g, "-")}/src`
+          const sub = [...parts.slice(1), name].join("/")
+          files.push(`${src}/${sub}.rs`, `${src}/${sub}/mod.rs`)
+        }
+      }
     }
   }
   if (segments[0] === "crate") {
@@ -166,6 +185,8 @@ const resolveToken = (token: string, index: Map<string, Array<{ file: string; va
       const alias =
         text.match(new RegExp(`\\buse\\s+([\\w:]+)::(\\w+)\\s+as\\s+${name}\\s*;`)) ??
         text.match(new RegExp(`\\buse\\s+([\\w:]+)::(${name})\\s*;`)) ??
+        text.match(new RegExp(`\\buse\\s+([\\w:]+)::\\{[^}]*\\b(\\w+)\\s+as\\s+${name}\\b[^}]*\\}\\s*;`)) ??
+        text.match(new RegExp(`\\buse\\s+([\\w:]+)::\\{[^}]*\\b(${name})\\b[^}]*\\}\\s*;`)) ??
         text.match(new RegExp(`\\bconst\\s+${name}\\s*:\\s*&\\s*(?:'static\\s+)?str\\s*=\\s*([\\w:]+)::(\\w+)\\s*;`))
       if (!alias || depth >= 4) continue
       // A relative path (`use open_url::X`) names a child of this module first.

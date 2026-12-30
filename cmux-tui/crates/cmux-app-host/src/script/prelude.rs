@@ -17,7 +17,9 @@ pub const APP_ID: &str = "cmux/script";
 
 /// The classic script the host evaluates as the session's `main`.
 pub fn main_source() -> String {
-    let mut source = String::with_capacity(ACORN.len() + REPL_HOST.len() + PRELUDE.len() + 8);
+    let mut source = String::with_capacity(
+        ACORN.len().saturating_add(REPL_HOST.len()).saturating_add(PRELUDE.len()).saturating_add(8),
+    );
     for part in [ACORN.get(), REPL_HOST.get(), PRELUDE.get()] {
         source.push_str(part);
         source.push_str(";\n");

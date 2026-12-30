@@ -8,7 +8,7 @@
 //! caller must discard it.
 
 use cmux_redact::secret_scan;
-use memchr::memchr;
+use memchr::{memchr, memrchr};
 use std::io::{self, BufRead, BufWriter, Write};
 use std::process::ExitCode;
 
@@ -101,7 +101,7 @@ pub fn redact_stream<R: BufRead, W: Write>(mut input: R, output: W) -> io::Resul
         if !line_buf.is_empty() {
             match memchr(b'\n', available) {
                 Some(nl) => {
-                    let take = nl + 1;
+                    let take = nl.saturating_add(1);
                     if let Some(part) = available.get(..take) {
                         line_buf.extend_from_slice(part);
                     }
@@ -118,45 +118,93 @@ pub fn redact_stream<R: BufRead, W: Write>(mut input: R, output: W) -> io::Resul
                 }
             }
         }
-        // Fast zero-copy path: scan all complete lines residing in `available` and batch-write
-        // contiguous clean runs without intermediate copies.
-        let mut pos = 0usize;
+        // Fast zero-copy path: validate UTF-8 once over all complete lines in `available`,
+        // then test line-aligned ~16 KiB blocks with `block_definitely_clean` (4-way ILP DFA)
+        // to skip clean blocks without per-line splitting or per-line `find()` calls.
         let mut clean_start = 0usize;
-        let mut consumed = 0usize;
-        while let Some(rest) = available.get(pos..)
-            && let Some(nl) = memchr(b'\n', rest)
+        let consumed = memrchr(b'\n', available).map_or(0, |last_nl| last_nl.saturating_add(1));
+        if consumed > 0
+            && let Some(complete) = available.get(..consumed)
         {
-            let line_end = pos + nl + 1;
-            let line = available.get(pos..line_end).unwrap_or_default();
-            if !line.iter().all(u8::is_ascii_whitespace) {
-                match std::str::from_utf8(line) {
-                    Ok(text) => {
-                        if !text.trim().is_empty() {
-                            let found = secret_scan::find(text);
-                            if !found.is_empty() {
+            if let Ok(complete_str) = std::str::from_utf8(complete) {
+                const BLOCK_TARGET: usize = 16 * 1024;
+                let mut block_start = 0usize;
+                while block_start < consumed {
+                    let probe = block_start.saturating_add(BLOCK_TARGET);
+                    let block_end = if probe >= consumed {
+                        consumed
+                    } else {
+                        complete
+                            .get(probe..)
+                            .and_then(|tail| memchr(b'\n', tail))
+                            .map_or(consumed, |off| probe.saturating_add(off).saturating_add(1))
+                    };
+                    let block = complete.get(block_start..block_end).unwrap_or_default();
+                    if !secret_scan::block_definitely_clean(block) {
+                        let mut pos = block_start;
+                        while pos < block_end
+                            && let Some(rest) = complete.get(pos..block_end)
+                            && let Some(nl) = memchr(b'\n', rest)
+                        {
+                            let line_end = pos.saturating_add(nl).saturating_add(1);
+                            let line_bytes = complete.get(pos..line_end).unwrap_or_default();
+                            if !line_bytes.iter().all(u8::is_ascii_whitespace)
+                                && let Some(text) = complete_str.get(pos..line_end)
+                                && !text.trim().is_empty()
+                            {
+                                let found = secret_scan::find(text);
+                                if !found.is_empty() {
+                                    if clean_start < pos
+                                        && let Some(clean_run) = available.get(clean_start..pos)
+                                    {
+                                        output.write_all(clean_run)?;
+                                    }
+                                    write_masked_found(text, &found, &mut out, &mut output)?;
+                                    clean_start = line_end;
+                                }
+                            }
+                            pos = line_end;
+                        }
+                    }
+                    block_start = block_end;
+                }
+            } else {
+                let mut pos = 0usize;
+                while let Some(rest) = complete.get(pos..)
+                    && let Some(nl) = memchr(b'\n', rest)
+                {
+                    let line_end = pos.saturating_add(nl).saturating_add(1);
+                    let line = complete.get(pos..line_end).unwrap_or_default();
+                    if !line.iter().all(u8::is_ascii_whitespace) {
+                        match std::str::from_utf8(line) {
+                            Ok(text) => {
+                                if !text.trim().is_empty() {
+                                    let found = secret_scan::find(text);
+                                    if !found.is_empty() {
+                                        if clean_start < pos
+                                            && let Some(clean_run) = available.get(clean_start..pos)
+                                        {
+                                            output.write_all(clean_run)?;
+                                        }
+                                        write_masked_found(text, &found, &mut out, &mut output)?;
+                                        clean_start = line_end;
+                                    }
+                                }
+                            }
+                            Err(_) => {
                                 if clean_start < pos
                                     && let Some(clean_run) = available.get(clean_start..pos)
                                 {
                                     output.write_all(clean_run)?;
                                 }
-                                write_masked_found(text, &found, &mut out, &mut output)?;
+                                write_redacted_line(line, &mut out, &mut output)?;
                                 clean_start = line_end;
                             }
                         }
                     }
-                    Err(_) => {
-                        if clean_start < pos
-                            && let Some(clean_run) = available.get(clean_start..pos)
-                        {
-                            output.write_all(clean_run)?;
-                        }
-                        write_redacted_line(line, &mut out, &mut output)?;
-                        clean_start = line_end;
-                    }
+                    pos = line_end;
                 }
             }
-            pos = line_end;
-            consumed = line_end;
         }
         if clean_start < consumed
             && let Some(clean_run) = available.get(clean_start..consumed)

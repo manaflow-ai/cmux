@@ -201,3 +201,62 @@ fn a_row_indicator_document_is_checked_and_a_reference_is_kept() {
     assert_eq!(ops[2]["props"]["indicator"]["choreography"], json!("glyph"));
     assert_eq!(ops[3]["props"]["indicator"], json!("glyph"));
 }
+
+#[test]
+fn compact_json_len_matches_serde_json_across_edge_values() {
+    use serde_json::json;
+    let cases = vec![
+        json!(null),
+        json!(true),
+        json!(false),
+        json!(0),
+        json!(9),
+        json!(10),
+        json!(-1),
+        json!(-42),
+        json!(u64::MAX),
+        json!(i64::MIN),
+        json!(0.0),
+        json!(-0.0),
+        json!(1.0),
+        json!(-6.0),
+        json!(0.5),
+        json!(0.2),
+        json!(0.8),
+        json!(0.35),
+        json!(0.85),
+        json!(1.25),
+        json!(1800.0),
+        json!(1e20),
+        json!(1e-7),
+        json!(std::f64::consts::PI),
+        json!("plain"),
+        json!("quote\"slash\\nl\ntab\tctrl\u{0001}\u{001f}"),
+        json!({"a": [1, 2.5, -0.35, {"nested": "x\"y"}]}),
+    ];
+    for case in &cases {
+        let exact = serde_json::to_string(case).unwrap().len();
+        assert_eq!(compact_json_len(case), exact, "mismatch on {case:?}");
+    }
+}
+
+#[test]
+fn f64_to_u64_sat_matches_rust_truncating_cast() {
+    for &x in &[
+        -100.0,
+        -0.5,
+        0.0,
+        0.99,
+        1.0,
+        42.9,
+        1_000_000.5,
+        (1u64 << 52) as f64,
+        (1u64 << 53) as f64,
+        1e25,
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    ] {
+        assert_eq!(f64_to_u64_sat(x), x as u64, "mismatch on {x:?}");
+    }
+}

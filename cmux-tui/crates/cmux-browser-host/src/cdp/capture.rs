@@ -72,16 +72,21 @@ impl Inner {
             // CDP clips are in document coordinates; the protocol's are viewport ones.
             let metrics =
                 self.send_until(&session, "Page.getLayoutMetrics", json!({}), deadline)?;
-            let page_x = metrics["cssVisualViewport"]["pageX"].as_f64().unwrap_or(0.0);
-            let page_y = metrics["cssVisualViewport"]["pageY"].as_f64().unwrap_or(0.0);
+            let viewport = metrics.get("cssVisualViewport");
+            let page_x =
+                viewport.and_then(|v| v.get("pageX")).and_then(Value::as_f64).unwrap_or(0.0);
+            let page_y =
+                viewport.and_then(|v| v.get("pageY")).and_then(Value::as_f64).unwrap_or(0.0);
             args.set("clip", json!({"x": read("x") + page_x, "y": read("y") + page_y, "width": width, "height": height, "scale": 1}));
             size = Some((width, height));
         } else if params.get("fullPage").and_then(Value::as_bool) == Some(true) {
             let metrics =
                 self.send_until(&session, "Page.getLayoutMetrics", json!({}), deadline)?;
-            let content = &metrics["cssContentSize"];
-            let width = content["width"].as_f64().unwrap_or(0.0).ceil();
-            let height = content["height"].as_f64().unwrap_or(0.0).ceil();
+            let content = metrics.get("cssContentSize");
+            let width =
+                content.and_then(|c| c.get("width")).and_then(Value::as_f64).unwrap_or(0.0).ceil();
+            let height =
+                content.and_then(|c| c.get("height")).and_then(Value::as_f64).unwrap_or(0.0).ceil();
             args.set("clip", json!({"x": 0, "y": 0, "width": width, "height": height, "scale": 1}));
             args.set("captureBeyondViewport", json!(true));
             size = Some((width, height));
@@ -109,25 +114,28 @@ impl Inner {
 /// decoding the whole image.
 pub(super) fn png_size(base64: &str) -> Option<(u32, u32)> {
     let prefix = base64.as_bytes().get(..32)?;
-    let mut bytes = Vec::with_capacity(24);
-    for chunk in prefix.chunks(4) {
+    let mut bytes = [0u8; 24];
+    for (chunk, dst) in prefix.chunks_exact(4).zip(bytes.chunks_exact_mut(3)) {
         let mut acc: u32 = 0;
         for &c in chunk {
             let v = match c {
-                b'A'..=b'Z' => c - b'A',
-                b'a'..=b'z' => c - b'a' + 26,
-                b'0'..=b'9' => c - b'0' + 52,
+                b'A'..=b'Z' => c.wrapping_sub(b'A'),
+                b'a'..=b'z' => c.wrapping_sub(b'a').wrapping_add(26),
+                b'0'..=b'9' => c.wrapping_sub(b'0').wrapping_add(52),
                 b'+' => 62,
                 b'/' => 63,
                 _ => return None,
             };
             acc = (acc << 6) | u32::from(v);
         }
-        bytes.extend_from_slice(&[(acc >> 16) as u8, (acc >> 8) as u8, acc as u8]);
+        dst.copy_from_slice(&[
+            u8::try_from((acc >> 16) & 0xFF).unwrap_or(0),
+            u8::try_from((acc >> 8) & 0xFF).unwrap_or(0),
+            u8::try_from(acc & 0xFF).unwrap_or(0),
+        ]);
     }
-    if bytes.len() < 24
-        || bytes[..8] != [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]
-        || &bytes[12..16] != b"IHDR"
+    if bytes.get(..8) != Some(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a][..])
+        || bytes.get(12..16) != Some(&b"IHDR"[..])
     {
         return None;
     }

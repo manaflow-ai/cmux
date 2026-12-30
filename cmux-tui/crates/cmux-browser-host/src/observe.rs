@@ -15,6 +15,7 @@
 //! [`FIELD_MARKER`] (browser-host.md, frame.observe).
 
 use crate::protocol::{DriverError, ErrorCode};
+use cmux_json::JsonSet;
 use serde_json::{Value, json};
 
 /// The page agent functions `frame.observe` may call. They read the DOM and
@@ -69,9 +70,9 @@ fn tests_a_value(selector: &str) -> bool {
     }
     text.match_indices("value").any(|(at, _)| {
         // `[value^=`, `[*|value^=`, `[ns|value=`: the name ends the word.
-        let before = text[..at].chars().next_back();
+        let before = text.get(..at).and_then(|prefix| prefix.chars().next_back());
         let name_start = matches!(before, Some('[' | '|' | ' ' | '\t'));
-        let rest = text[at + "value".len()..].trim_start();
+        let rest = text.get(at.saturating_add("value".len())..).unwrap_or("").trim_start();
         name_start && matches!(rest.chars().next(), Some('=' | '^' | '$' | '*' | '~' | '|'))
     })
 }
@@ -328,7 +329,7 @@ pub fn evaluate_params(params: &Value) -> Result<Value, DriverError> {
     });
     for key in ["targetId", "frameId", "timeoutMs"] {
         if let Some(value) = params.get(key) {
-            evaluate[key] = value.clone();
+            evaluate.set(key, value.clone());
         }
     }
     Ok(evaluate)
