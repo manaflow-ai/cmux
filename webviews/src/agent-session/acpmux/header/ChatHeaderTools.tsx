@@ -639,9 +639,18 @@ function ChatHeaderToolsView({
   );
   // In contextual styles an inbox with no open asks is dormant too.
   const inboxDormant = headerIcons !== "standard" && !inboxRelevant;
-  const dormantTools = peek ? relevance.dormant.filter((tool) => drawn.has(tool)).map(renderTool) : [];
+  let dormantTools: React.ReactNode[] | undefined;
+  if (peek) {
+    for (let i = 0; i < relevance.dormant.length; i += 1) {
+      const tool = relevance.dormant[i]!;
+      if (drawn.has(tool)) {
+        if (!dormantTools) dormantTools = [];
+        dormantTools.push(renderTool(tool));
+      }
+    }
+  }
   const dormant =
-    peek && (dormantTools.length > 0 || (inboxDormant && inbox)) ? (
+    peek && ((dormantTools !== undefined && dormantTools.length > 0) || (inboxDormant && inbox)) ? (
       // At the leading end, so resting icons never move when these fade in.
       <div className="acpmux-header-tool-group acpmux-header-dormant" data-header-dormant="">
         {inboxDormant && inbox}
