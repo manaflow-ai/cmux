@@ -114,3 +114,25 @@ async fn the_persons_prompt_answers_a_pending_question() {
     assert!(outcome.to_string().contains("go"), "{outcome}");
     assert!(!s.has_pending_permissions());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_persons_new_prompt_is_not_an_async_answer() -> Result<(), Box<dyn std::error::Error>> {
+    let (hub, s) = chat().await;
+    let ask = json!({
+        "toolCall": {"toolCallId": "season", "kind": "other", "status": "pending",
+            "rawInput": {"questions": [{"id": "q0", "question": "Which season?", "isOther": true,
+                                        "options": [{"label": "Summer"}]}]},
+            "_meta": {"codexAppServer": {"question": true, "delivery": "async", "itemId": "season"}}},
+        "options": [
+            {"optionId": "answer", "name": "Answer", "kind": "allow_once"},
+            {"optionId": "skip", "name": "Skip", "kind": "reject_once"},
+        ],
+    });
+    let (_id, mut rx) = pending(&s, ask);
+    let result = tokio::time::timeout(WAIT, send(&hub, &s, "Run the tests", true)).await???;
+    assert_eq!(result["stopReason"], "end_turn", "{result}");
+    assert_ne!(result["_meta"]["acpmux"]["state"], "answered", "{result}");
+    assert!(s.has_pending_permissions());
+    assert!(matches!(rx.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Empty)));
+    Ok(())
+}
