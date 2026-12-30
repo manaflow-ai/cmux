@@ -34,7 +34,7 @@ pub(crate) fn key(fd: RawFd) -> Option<String> {
 
     // SAFETY: ucred is plain data and all-zero is a valid value.
     let mut credentials = unsafe { zeroed::<libc::ucred>() };
-    let mut length = size_of::<libc::ucred>() as libc::socklen_t;
+    let mut length = libc::socklen_t::try_from(size_of::<libc::ucred>()).ok()?;
     // SAFETY: both out-pointers are valid for writes of the lengths passed.
     let result = unsafe {
         libc::getsockopt(
