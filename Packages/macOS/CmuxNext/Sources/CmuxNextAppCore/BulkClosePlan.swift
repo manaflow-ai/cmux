@@ -20,15 +20,28 @@ public struct BulkClosePlan<Object> {
     /// `layout.bulk` and state resources. A bulk request needs two objects or
     /// more; one alone keeps its own close.
     public init(_ objects: [Object], servesBulk: Bool, id: (Object) -> ResourceID?, hasTabs: (Object) -> Bool) {
-        let candidates = servesBulk ? objects.compactMap { object in hasTabs(object) ? id(object).map { (object, $0) } : nil } : []
+        guard servesBulk, objects.count > 1 else {
+            bulk = []
+            each = objects
+            return
+        }
+        var candidates: [(object: Object, id: ResourceID)] = []
+        candidates.reserveCapacity(objects.count)
+        var singles: [Object] = []
+        for object in objects {
+            if hasTabs(object), let resourceID = id(object) {
+                candidates.append((object, resourceID))
+            } else {
+                singles.append(object)
+            }
+        }
         guard candidates.count > 1 else {
             bulk = []
             each = objects
             return
         }
-        let ids = Set(candidates.map(\.1))
         bulk = candidates
-        each = objects.filter { object in id(object).map { !ids.contains($0) } ?? true }
+        each = singles
     }
 }
 
@@ -61,9 +74,19 @@ extension WorkspaceClose {
     public static func close(_ members: [(WorkspaceModel, DaemonService)],
                       send: (DaemonService, String, @escaping DaemonCommandBody) -> Void = { $0.send($1, $2) }) {
         var daemons: [DaemonService] = []
-        for (_, daemon) in members where !daemons.contains(where: { $0 === daemon }) { daemons.append(daemon) }
+        var workspacesByDaemon: [ObjectIdentifier: [WorkspaceModel]] = [:]
+        for (workspace, daemon) in members {
+            let daemonID = ObjectIdentifier(daemon)
+            if workspacesByDaemon[daemonID] == nil {
+                daemons.append(daemon)
+                workspacesByDaemon[daemonID] = []
+            }
+            if workspace.key != nil {
+                workspacesByDaemon[daemonID]?.append(workspace)
+            }
+        }
         for daemon in daemons {
-            let workspaces = members.filter { $0.1 === daemon && $0.0.key != nil }.map(\.0)
+            let workspaces = workspacesByDaemon[ObjectIdentifier(daemon)] ?? []
             let bare = daemon.servesBareBulkClose
             let plan = BulkClosePlan(workspaces, servesBulk: daemon.servesBulkClose, id: \.resourceID,
                                      hasTabs: { bare || $0.screens.contains { $0.panes.contains { !$0.tabs.isEmpty } } })
@@ -148,17 +171,62 @@ public struct ClosedItemMatch: Sendable {
     public var group: String?
 
     public init(names: [String], group id: String?, fresh: [ClosedItem]) {
-        missing = names
-        for item in fresh where item.kind == .workspace && item.group == nil {
-            let carried = item.memberNames.isEmpty ? [item.name] : item.memberNames
+        var remainingCounts: [String: Int] = [:]
+        remainingCounts.reserveCapacity(names.count)
+        for name in names {
+            remainingCounts[name, default: 0] += 1
+        }
+        var remainingTotal = names.count
+        var matchedGroup: String?
+        for item in fresh {
+            if matchedGroup == nil, let id, item.group?.id == id {
+                matchedGroup = item.id
+            }
+            guard remainingTotal > 0, item.kind == .workspace, item.group == nil else { continue }
             var took = false
-            for name in carried {
-                guard let index = missing.firstIndex(of: name ?? "") else { continue }
-                missing.remove(at: index)
-                took = true
+            if item.memberNames.isEmpty {
+                let candidate = item.name ?? ""
+                if let count = remainingCounts[candidate], count > 0 {
+                    remainingCounts[candidate] = count - 1
+                    remainingTotal -= 1
+                    took = true
+                }
+            } else {
+                for name in item.memberNames {
+                    let candidate = name ?? ""
+                    if let count = remainingCounts[candidate], count > 0 {
+                        remainingCounts[candidate] = count - 1
+                        remainingTotal -= 1
+                        took = true
+                    }
+                }
             }
             if took { workspaces.append(item.id) }
         }
-        group = id.flatMap { id in fresh.first { $0.group?.id == id }?.id }
+        group = matchedGroup
+        if remainingTotal == 0 {
+            missing = []
+        } else if remainingTotal == names.count {
+            missing = names
+        } else {
+            var consumedCounts: [String: Int] = [:]
+            consumedCounts.reserveCapacity(names.count)
+            for name in names {
+                consumedCounts[name, default: 0] += 1
+            }
+            for (name, left) in remainingCounts {
+                consumedCounts[name] = (consumedCounts[name] ?? 0) - left
+            }
+            var unmatched: [String] = []
+            unmatched.reserveCapacity(remainingTotal)
+            for name in names {
+                if let consumed = consumedCounts[name], consumed > 0 {
+                    consumedCounts[name] = consumed - 1
+                } else {
+                    unmatched.append(name)
+                }
+            }
+            missing = unmatched
+        }
     }
 }

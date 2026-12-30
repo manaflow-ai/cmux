@@ -48,7 +48,6 @@ struct SpeechAnalyzerResultAccumulator: Sendable {
 
     /// Flushes every remaining fragment when the module result stream ends.
     mutating func finish() -> [DictationTranscriptionEvent] {
-        pendingSegments.sort(by: Self.segmentPrecedes)
         let ready = pendingSegments
         pendingSegments.removeAll(keepingCapacity: false)
         var events: [DictationTranscriptionEvent] = []
@@ -70,15 +69,23 @@ struct SpeechAnalyzerResultAccumulator: Sendable {
         guard let finalizationTime else {
             return emitVolatileEvent()
         }
+        guard pendingSegments.contains(where: { CMTimeCompare($0.range.end, finalizationTime) <= 0 }) else {
+            return emitVolatileEvent(clearWhenEmpty: true)
+        }
 
-        let ready = pendingSegments.filter { segment in
-            CMTimeCompare(segment.range.end, finalizationTime) <= 0
+        var ready: [Segment] = []
+        var remaining: [Segment] = []
+        remaining.reserveCapacity(pendingSegments.count)
+        for segment in pendingSegments {
+            if CMTimeCompare(segment.range.end, finalizationTime) <= 0 {
+                ready.append(segment)
+            } else {
+                remaining.append(segment)
+            }
         }
-        pendingSegments.removeAll { segment in
-            CMTimeCompare(segment.range.end, finalizationTime) <= 0
-        }
+        pendingSegments = remaining
         var events: [DictationTranscriptionEvent] = []
-        for segment in ready.sorted(by: Self.segmentPrecedes) {
+        for segment in ready {
             if let event = finalEvent(for: segment) {
                 events.append(event)
             }
@@ -108,17 +115,16 @@ struct SpeechAnalyzerResultAccumulator: Sendable {
         pendingSegments.removeAll { existing in
             Self.rangesOverlap(existing.range, segment.range)
         }
-        pendingSegments.append(segment)
-        pendingSegments.sort(by: Self.segmentPrecedes)
+        Self.insertSorted(segment, into: &pendingSegments)
     }
 
     private mutating func emitVolatileEvent(
         clearWhenEmpty: Bool = true
     ) -> [DictationTranscriptionEvent] {
-        let text = pendingSegments
-            .sorted(by: Self.segmentPrecedes)
-            .map { uncommittedText(for: $0) }
-            .joined()
+        var text = ""
+        for segment in pendingSegments {
+            text += uncommittedText(for: segment)
+        }
         guard !text.isEmpty else {
             guard clearWhenEmpty, hasPublishedVolatileText else { return [] }
             hasPublishedVolatileText = false
@@ -140,28 +146,25 @@ struct SpeechAnalyzerResultAccumulator: Sendable {
     /// Removes only text whose audio range overlaps an already committed range.
     /// A repeated phrase in a later, disjoint range therefore remains intact.
     private func uncommittedText(for segment: Segment) -> String {
-        let overlaps = committedSegments
-            .filter { Self.rangesOverlap($0.range, segment.range) }
-            .sorted(by: Self.segmentPrecedes)
-        guard !overlaps.isEmpty else { return segment.text }
+        var hasOverlap = false
+        var joined = ""
+        var spaced = ""
+        for existing in committedSegments where Self.rangesOverlap(existing.range, segment.range) {
+            if hasOverlap { spaced += " " }
+            hasOverlap = true
+            joined += existing.text
+            spaced += existing.text
+        }
+        guard hasOverlap else { return segment.text }
 
-        let candidates = [
-            overlaps.map(\.text).joined(),
-            overlaps.map(\.text).joined(separator: " "),
-        ].filter { !$0.isEmpty }
-        for prefix in candidates where segment.text.hasPrefix(prefix) {
-            return String(segment.text.dropFirst(prefix.count))
+        if !joined.isEmpty, segment.text.hasPrefix(joined) {
+            return String(segment.text.dropFirst(joined.count))
         }
-        // An exact/contained range that cannot be revised after finalization
-        // is already represented; suppress it instead of duplicating text.
-        if committedSegments.contains(where: { existing in
-            Self.rangeContains(existing.range, segment.range)
-        }) {
-            return ""
+        if spaced != joined, !spaced.isEmpty, segment.text.hasPrefix(spaced) {
+            return String(segment.text.dropFirst(spaced.count))
         }
-        // If an overlapping revision does not expose a safe textual prefix,
-        // wait for a later non-overlapping result rather than duplicating an
-        // already committed audio range.
+        // An exact/contained range or an overlapping revision without a safe
+        // textual prefix is suppressed to avoid duplicating committed audio.
         return ""
     }
 
@@ -170,9 +173,21 @@ struct SpeechAnalyzerResultAccumulator: Sendable {
             Self.rangesOverlap(existing.range, segment.range)
                 || Self.rangeContains(segment.range, existing.range)
         }
-        committedSegments.append(segment)
+        Self.insertSorted(segment, into: &committedSegments)
         if committedSegments.count > Self.committedSegmentLimit {
             committedSegments.removeFirst(committedSegments.count - Self.committedSegmentLimit)
+        }
+    }
+
+    private static func insertSorted(_ segment: Segment, into segments: inout [Segment]) {
+        if let last = segments.last, !segmentPrecedes(segment, last) {
+            segments.append(segment)
+            return
+        }
+        if let index = segments.firstIndex(where: { segmentPrecedes(segment, $0) }) {
+            segments.insert(segment, at: index)
+        } else {
+            segments.append(segment)
         }
     }
 

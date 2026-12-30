@@ -15,8 +15,27 @@ public final class AgentSessionParents {
 
     /// Child session -> the session whose agent opened it (acpmux's `parent` field's meaning).
     public private(set) var parents: [Identity: Identity] = [:]
-    /// The children in the order they were recorded, oldest first, so the cap drops the oldest.
-    @ObservationIgnored private var order: [Identity] = []
+    private struct OrderNode {
+        var prev: Identity?
+        var next: Identity?
+    }
+
+    /// The children in the order they were recorded, oldest first, so the cap drops the oldest in O(1).
+    @ObservationIgnored private var orderNodes: [Identity: OrderNode] = [:]
+    @ObservationIgnored private var orderHead: Identity?
+    @ObservationIgnored private var orderTail: Identity?
+
+    /// Recorded children from oldest to newest (test visibility).
+    var orderedChildren: [Identity] {
+        var result: [Identity] = []
+        result.reserveCapacity(orderNodes.count)
+        var cursor = orderHead
+        while let child = cursor {
+            result.append(child)
+            cursor = orderNodes[child]?.next
+        }
+        return result
+    }
 
     /// The most parents remembered; past it the oldest record goes.
     static let limit = 4096
@@ -35,12 +54,14 @@ public final class AgentSessionParents {
     public init(defaults: UserDefaults?) {
         self.defaults = defaults
         let saved = defaults?.data(forKey: Self.key).flatMap { try? JSONCoders.decode([Saved].self, from: $0) } ?? []
-        for entry in saved.suffix(Self.limit) {
+        let capped = saved.suffix(Self.limit)
+        orderNodes.reserveCapacity(capped.count)
+        for entry in capped {
             let child = Self.identity(host: entry.childHost, session: entry.childSession)
             let parent = Self.identity(host: entry.parentHost, session: entry.parentSession)
             guard Self.valid(parent), Self.valid(child), Self.valid(parent, of: child), parents[child] == nil,
                   !Self.descends(parent, from: child, in: parents) else { continue }
-            order.append(child)
+            appendOrder(child)
             parents[child] = parent
         }
     }
@@ -51,16 +72,45 @@ public final class AgentSessionParents {
         guard let parent, Self.valid(parent), Self.valid(child), Self.valid(parent, of: child), parents[child] != parent,
               !Self.descends(parent, from: child, in: parents) else { return }
         var next = parents
-        var order = order.filter { $0 != child }
-        while order.count >= Self.limit, let oldest = order.first {
-            order.removeFirst()
+        unlinkOrder(child)
+        while orderNodes.count >= Self.limit, let oldest = popOldestOrder() {
             next[oldest] = nil
         }
-        order.append(child)
+        appendOrder(child)
         next[child] = parent
-        self.order = order
         parents = next
         save()
+    }
+
+    private func unlinkOrder(_ child: Identity) {
+        guard let node = orderNodes.removeValue(forKey: child) else { return }
+        if let prev = node.prev {
+            orderNodes[prev]?.next = node.next
+        } else {
+            orderHead = node.next
+        }
+        if let next = node.next {
+            orderNodes[next]?.prev = node.prev
+        } else {
+            orderTail = node.prev
+        }
+    }
+
+    private func appendOrder(_ child: Identity) {
+        let prev = orderTail
+        orderNodes[child] = OrderNode(prev: prev, next: nil)
+        if let prev {
+            orderNodes[prev]?.next = child
+        } else {
+            orderHead = child
+        }
+        orderTail = child
+    }
+
+    private func popOldestOrder() -> Identity? {
+        guard let oldest = orderHead else { return nil }
+        unlinkOrder(oldest)
+        return oldest
     }
 
     /// Canonicalizes an ``AgentSessionRef`` to host and session only for safe cross-host lookup.
@@ -73,9 +123,15 @@ public final class AgentSessionParents {
     /// host. Duplicate tabs on that host are the same lineage; the same id on two hosts is
     /// intentionally ambiguous.
     public static func callerIdentity(_ caller: String, in records: [AgentSessionRef]) -> Identity? {
-        let hosts = Set(records.filter { $0.session == caller }.map(\.host))
-        guard hosts.count == 1, let host = hosts.first else { return nil }
-        return identity(host: host, session: caller)
+        var host: String?
+        for record in records where record.session == caller {
+            if let existing = host {
+                if existing != record.host { return nil }
+            } else {
+                host = record.host
+            }
+        }
+        return host.map { identity(host: $0, session: caller) }
     }
 
     /// True when `session` is `root`'s child, a child's child, ... in `parents`.
@@ -96,11 +152,20 @@ public final class AgentSessionParents {
     /// The workspace one of whose tabs is `session`'s chat, nil when none of `workspaces` has one (or no `session`).
     public static func workspace(of session: Identity?, in workspaces: [WorkspaceModel]) -> String? {
         guard let session else { return nil }
-        return workspaces.first { workspace in
-            workspace.screens.flatMap(\.panes).flatMap(\.tabs).contains { tab in
-                tab.agentSession.map { $0.host == session.host && $0.session == session.session } == true
+        for workspace in workspaces {
+            for screen in workspace.screens {
+                for pane in screen.panes {
+                    for tab in pane.tabs {
+                        if let tabSession = tab.agentSession,
+                           tabSession.host == session.host,
+                           tabSession.session == session.session {
+                            return workspace.id
+                        }
+                    }
+                }
             }
-        }?.id
+        }
+        return nil
     }
 
     private static func valid(_ parent: Identity, of child: Identity) -> Bool {
@@ -109,9 +174,15 @@ public final class AgentSessionParents {
 
     private func save() {
         guard let defaults else { return }
-        let entries = order.compactMap { child -> Saved? in
-            guard let parent = parents[child], let childSession = child.session, let parentSession = parent.session else { return nil }
-            return Saved(childHost: child.host, childSession: childSession, parentHost: parent.host, parentSession: parentSession)
+        var entries: [Saved] = []
+        entries.reserveCapacity(orderNodes.count)
+        var cursor = orderHead
+        while let child = cursor {
+            if let parent = parents[child], let childSession = child.session, let parentSession = parent.session {
+                entries.append(Saved(childHost: child.host, childSession: childSession,
+                                     parentHost: parent.host, parentSession: parentSession))
+            }
+            cursor = orderNodes[child]?.next
         }
         if let data = try? JSONCoders.encode(entries) { defaults.set(data, forKey: Self.key) }
     }
