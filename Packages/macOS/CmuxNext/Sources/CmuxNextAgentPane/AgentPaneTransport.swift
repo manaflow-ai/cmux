@@ -191,6 +191,9 @@ import CmuxPagePushBound
     public var homeFolder: String? = NSHomeDirectory()
     /// Folders the user added or picked by a gesture: roots from then on.
     public internal(set) var addedRoots: [String] = []
+    /// One refusal logged per window while no workspace holds the pane and its page keeps starting
+    /// a chat with no folder (``AgentPaneUnheldStartBackoff``).
+    var unheldStarts = AgentPaneUnheldStartBackoff()
 
     /// Makes `folder` (canonical) a root: the user's answer to a folder question (`workspace.useFolder`).
     func grant(_ folder: String) {
