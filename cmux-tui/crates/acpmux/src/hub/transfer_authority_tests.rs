@@ -560,3 +560,44 @@ fn ownership_epoch_after_fails_closed_on_malformed_mux_epoch() {
     assert!(hub.ownership_epoch_after(&session.id, 0, 0).is_err());
     assert!(hub.restore_ownership_epoch(&session).is_err());
 }
+
+/// A mover that gives the chat back says why (`_acpmux/transfer_abort`'s `reason`): the chat's
+/// `transfer_aborted` record carries its words. Before, the record said nothing and the person
+/// saw a move that stopped after three seconds with no reason anywhere.
+#[tokio::test]
+async fn an_abort_the_mover_explains_is_recorded_with_its_words() {
+    let fake = crate::manifest_path("/tests/fake_agent.py");
+    let mut config: Config = serde_json::from_value(json!({
+        "harnesses": {"fake": {"argv": ["python3", fake]}},
+        "defaultHarness": "fake",
+    }))
+    .unwrap();
+    config.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&config.store, std::path::Path::new("/unused")).unwrap();
+    let hub = Arc::new(Hub::new(config, store));
+    let meta: SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA, "id": "abort-why", "name": "abort",
+        "harness": "fake", "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 1
+    }))
+    .unwrap();
+    hub.store.save(&meta).unwrap();
+    let session = hub.make_session(meta);
+    hub.sessions.lock().unwrap().insert(session.id.clone(), session.clone());
+    let begun = hub
+        .transfer_request("_acpmux/transfer_begin", &json!({"sessionId": session.id}))
+        .await
+        .unwrap();
+    let why = "/work/big is 67108865 bytes packed, over the 67108864 a move carries";
+    let params = json!({"sessionId": session.id, "transferId": begun["transferId"],
+                        "epoch": begun["epoch"], "reason": format!("  {why}  ")});
+    hub.transfer_request("_acpmux/transfer_abort", &params).await.unwrap();
+    assert!(session.moving().is_none());
+    let events = hub.store.events(&session.id, 0, 10).unwrap();
+    let aborted = events
+        .iter()
+        .find(|e| e.kind == "transfer_aborted")
+        .map(|e| serde_json::to_string(e).unwrap())
+        .expect("the abort is in the chat's log");
+    assert!(aborted.contains("\"mover_failed\""), "{aborted}");
+    assert!(aborted.contains(why), "{aborted}");
+}
