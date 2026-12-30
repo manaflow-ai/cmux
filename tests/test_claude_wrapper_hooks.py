@@ -409,6 +409,18 @@ if [[ "${1:-}" == "--socket" ]]; then
   shift 2
 fi
 if [[ "${1:-}" == "ping" ]]; then
+  if [[ -n "${FAKE_CMUX_PING_FAILURES_BEFORE_OK:-}" ]]; then
+    attempts=0
+    if [[ -f "$FAKE_CMUX_PING_ATTEMPTS" ]]; then
+      attempts="$(cat "$FAKE_CMUX_PING_ATTEMPTS")"
+    fi
+    attempts=$((attempts + 1))
+    printf '%s' "$attempts" > "$FAKE_CMUX_PING_ATTEMPTS"
+    if (( attempts > FAKE_CMUX_PING_FAILURES_BEFORE_OK )); then
+      exit 0
+    fi
+    exit 1
+  fi
   if [[ "${FAKE_CMUX_PING_OK:-0}" == "1" ]]; then
     exit 0
   fi
@@ -3874,6 +3886,45 @@ def test_stale_socket_skips_hook_injection(failures: list[str]) -> None:
     expect(hook_cmux_bin == "__UNSET__", f"stale socket: expected hook cmux unset, got {hook_cmux_bin!r}", failures)
 
 
+def _with_transient_ping_failures(count: int):
+    def setup(tmp: Path, env: dict) -> None:
+        env["FAKE_CMUX_PING_FAILURES_BEFORE_OK"] = str(count)
+        env["FAKE_CMUX_PING_ATTEMPTS"] = str(tmp / "ping-attempts")
+    return setup
+
+
+def test_busy_socket_ping_is_retried_before_passthrough(failures: list[str]) -> None:
+    # A cmux app that is busy (for example restoring many workspaces) can miss
+    # one bounded ping while its socket is still live. The wrapper must retry
+    # before it gives up on hooks for the whole session.
+    code, real_argv, cmux_log, stderr, _, _, _, _, _, _ = run_wrapper(
+        socket_state="stale",
+        argv=["hello"],
+        setup_sandbox=_with_transient_ping_failures(1),
+    )
+    pings = [line for line in cmux_log if " ping" in line]
+    expect(code == 0, f"busy socket: wrapper exited {code}: {stderr}", failures)
+    expect("--settings" in real_argv, f"busy socket: expected --settings after ping retry, got {real_argv}", failures)
+    expect(len(pings) == 2, f"busy socket: expected a second ping after one miss, got {cmux_log}", failures)
+    expect(
+        all("timeout=0.75" in line for line in pings),
+        f"busy socket: expected every ping attempt to stay bounded, got {cmux_log}",
+        failures,
+    )
+
+
+def test_dead_socket_ping_retries_are_bounded(failures: list[str]) -> None:
+    code, real_argv, cmux_log, stderr, _, _, _, _, _, _ = run_wrapper(
+        socket_state="stale",
+        argv=["hello"],
+        setup_sandbox=_with_transient_ping_failures(100),
+    )
+    pings = [line for line in cmux_log if " ping" in line]
+    expect(code == 0, f"dead socket: wrapper exited {code}: {stderr}", failures)
+    expect(real_argv == ["hello"], f"dead socket: expected passthrough args, got {real_argv}", failures)
+    expect(len(pings) == 3, f"dead socket: expected exactly three ping attempts, got {cmux_log}", failures)
+
+
 def test_app_owned_stale_socket_resume_injects_hooks_and_consumes_marker(failures: list[str]) -> None:
     session_id = "5b5d0816-ef91-4a8d-8933-68a114787c40"
     code, observed_env, real_argv, stderr, _ = run_wrapper_terminal_env_probe(
@@ -4015,6 +4066,8 @@ def main() -> int:
     test_headless_child_of_live_session_skips_hook_injection(failures)
     test_headless_without_live_parent_keeps_hook_injection(failures)
     test_stale_socket_skips_hook_injection(failures)
+    test_busy_socket_ping_is_retried_before_passthrough(failures)
+    test_dead_socket_ping_retries_are_bounded(failures)
     test_app_owned_stale_socket_resume_injects_hooks_and_consumes_marker(failures)
     test_restore_marker_without_valid_resume_id_still_requires_live_socket(failures)
     test_mismatched_restore_tokens_still_require_live_socket(failures)
