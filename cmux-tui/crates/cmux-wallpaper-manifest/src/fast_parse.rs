@@ -31,12 +31,12 @@ impl<'a> Scanner<'a> {
             let mut n = 0usize;
             for &b in tail {
                 if matches!(b, b' ' | b'\t' | b'\n' | b'\r') {
-                    n += 1;
+                    n = n.saturating_add(1);
                 } else {
                     break;
                 }
             }
-            self.pos += n;
+            self.pos = self.pos.saturating_add(n);
         }
     }
 
@@ -46,7 +46,7 @@ impl<'a> Scanner<'a> {
 
     fn consume(&mut self, expected: u8) -> bool {
         if self.peek() == Some(expected) {
-            self.pos += 1;
+            self.pos = self.pos.saturating_add(1);
             true
         } else {
             false
@@ -62,13 +62,13 @@ impl<'a> Scanner<'a> {
         let tail = self.bytes.get(start..)?;
         for (offset, &b) in tail.iter().enumerate() {
             if b == b'"' {
-                let end = start + offset;
+                let end = start.saturating_add(offset);
                 let slice = self.text.get(start..end)?;
-                self.pos = end + 1;
+                self.pos = end.saturating_add(1);
                 return Some(Cow::Borrowed(slice));
             }
             if b == b'\\' {
-                self.pos = start + offset;
+                self.pos = start.saturating_add(offset);
                 return self.read_escaped_str(start);
             }
             if b < 0x20 {
@@ -79,19 +79,21 @@ impl<'a> Scanner<'a> {
     }
 
     fn read_escaped_str(&mut self, start: usize) -> Option<Cow<'a, str>> {
-        let mut out = String::from(self.text.get(start..self.pos)?);
+        let prefix = self.text.get(start..self.pos)?;
+        let mut out = String::with_capacity(prefix.len().saturating_add(16));
+        out.push_str(prefix);
         let mut chunk_start = self.pos;
         while let Some(&b) = self.bytes.get(self.pos) {
             if b == b'"' {
                 out.push_str(self.text.get(chunk_start..self.pos)?);
-                self.pos += 1;
+                self.pos = self.pos.saturating_add(1);
                 return Some(Cow::Owned(out));
             }
             if b == b'\\' {
                 out.push_str(self.text.get(chunk_start..self.pos)?);
-                self.pos += 1;
+                self.pos = self.pos.saturating_add(1);
                 let esc = *self.bytes.get(self.pos)?;
-                self.pos += 1;
+                self.pos = self.pos.saturating_add(1);
                 match esc {
                     b'"' => out.push('"'),
                     b'\\' => out.push('\\'),
@@ -111,9 +113,9 @@ impl<'a> Scanner<'a> {
                             if !(0xDC00..=0xDFFF).contains(&low) {
                                 return None;
                             }
-                            let combined = 0x10000
-                                + ((u32::from(code) - 0xD800) << 10)
-                                + (u32::from(low) - 0xDC00);
+                            let combined = 0x10000u32
+                                .saturating_add(u32::from(code).saturating_sub(0xD800) << 10)
+                                .saturating_add(u32::from(low).saturating_sub(0xDC00));
                             out.push(char::from_u32(combined)?);
                         } else {
                             out.push(char::from_u32(u32::from(code))?);
@@ -127,7 +129,7 @@ impl<'a> Scanner<'a> {
             if b < 0x20 {
                 return None;
             }
-            self.pos += 1;
+            self.pos = self.pos.saturating_add(1);
         }
         None
     }
@@ -136,11 +138,11 @@ impl<'a> Scanner<'a> {
         let mut val: u16 = 0;
         for _ in 0..4 {
             let b = *self.bytes.get(self.pos)?;
-            self.pos += 1;
+            self.pos = self.pos.saturating_add(1);
             let digit = match b {
-                b'0'..=b'9' => b - b'0',
-                b'a'..=b'f' => b - b'a' + 10,
-                b'A'..=b'F' => b - b'A' + 10,
+                b'0'..=b'9' => b.saturating_sub(b'0'),
+                b'a'..=b'f' => b.saturating_sub(b'a').saturating_add(10),
+                b'A'..=b'F' => b.saturating_sub(b'A').saturating_add(10),
                 _ => return None,
             };
             val = (val << 4) | u16::from(digit);
@@ -149,11 +151,11 @@ impl<'a> Scanner<'a> {
     }
 
     fn read_bool(&mut self) -> Option<bool> {
-        if self.bytes.get(self.pos..self.pos + 4) == Some(b"true") {
-            self.pos += 4;
+        if self.bytes.get(self.pos..self.pos.saturating_add(4)) == Some(b"true") {
+            self.pos = self.pos.saturating_add(4);
             Some(true)
-        } else if self.bytes.get(self.pos..self.pos + 5) == Some(b"false") {
-            self.pos += 5;
+        } else if self.bytes.get(self.pos..self.pos.saturating_add(5)) == Some(b"false") {
+            self.pos = self.pos.saturating_add(5);
             Some(false)
         } else {
             None
@@ -166,7 +168,7 @@ impl<'a> Scanner<'a> {
         let start = self.pos;
         let first = *self.bytes.get(self.pos)?;
         if first == b'0' {
-            self.pos += 1;
+            self.pos = self.pos.saturating_add(1);
             if matches!(self.peek(), Some(b'0'..=b'9' | b'.' | b'e' | b'E')) {
                 return None;
             }
@@ -178,8 +180,8 @@ impl<'a> Scanner<'a> {
         let mut val: u64 = 0;
         while let Some(&b) = self.bytes.get(self.pos) {
             if b.is_ascii_digit() {
-                val = val.checked_mul(10)?.checked_add(u64::from(b - b'0'))?;
-                self.pos += 1;
+                val = val.checked_mul(10)?.checked_add(u64::from(b.saturating_sub(b'0')))?;
+                self.pos = self.pos.saturating_add(1);
             } else {
                 break;
             }
@@ -193,18 +195,18 @@ impl<'a> Scanner<'a> {
     fn read_f64(&mut self) -> Option<f64> {
         let start = self.pos;
         if self.peek() == Some(b'-') {
-            self.pos += 1;
+            self.pos = self.pos.saturating_add(1);
         }
         let int_first = *self.bytes.get(self.pos)?;
         if int_first == b'0' {
-            self.pos += 1;
+            self.pos = self.pos.saturating_add(1);
             if self.peek().is_some_and(|b| b.is_ascii_digit()) {
                 return None;
             }
         } else if matches!(int_first, b'1'..=b'9') {
-            self.pos += 1;
+            self.pos = self.pos.saturating_add(1);
             while self.peek().is_some_and(|b| b.is_ascii_digit()) {
-                self.pos += 1;
+                self.pos = self.pos.saturating_add(1);
             }
         } else {
             return None;
@@ -212,10 +214,10 @@ impl<'a> Scanner<'a> {
         let mut is_float = false;
         if self.peek() == Some(b'.') {
             is_float = true;
-            self.pos += 1;
+            self.pos = self.pos.saturating_add(1);
             let frac_start = self.pos;
             while self.peek().is_some_and(|b| b.is_ascii_digit()) {
-                self.pos += 1;
+                self.pos = self.pos.saturating_add(1);
             }
             if self.pos == frac_start {
                 return None;
@@ -223,13 +225,13 @@ impl<'a> Scanner<'a> {
         }
         if matches!(self.peek(), Some(b'e' | b'E')) {
             is_float = true;
-            self.pos += 1;
+            self.pos = self.pos.saturating_add(1);
             if matches!(self.peek(), Some(b'+' | b'-')) {
-                self.pos += 1;
+                self.pos = self.pos.saturating_add(1);
             }
             let exp_start = self.pos;
             while self.peek().is_some_and(|b| b.is_ascii_digit()) {
-                self.pos += 1;
+                self.pos = self.pos.saturating_add(1);
             }
             if self.pos == exp_start {
                 return None;
@@ -242,7 +244,7 @@ impl<'a> Scanner<'a> {
             let digits = if neg { slice.get(1..)? } else { slice };
             let mut acc: u64 = 0;
             for &b in digits.as_bytes() {
-                acc = acc * 10 + u64::from(b - b'0');
+                acc = acc.saturating_mul(10).saturating_add(u64::from(b.saturating_sub(b'0')));
             }
             #[allow(
                 clippy::cast_precision_loss,
@@ -790,8 +792,8 @@ pub(crate) fn try_parse(json: &[u8]) -> Option<Manifest> {
     }
 
     let source_count = usize::from(shader.is_some())
-        + usize::from(scene.is_some())
-        + usize::from(lottie.is_some());
+        .saturating_add(usize::from(scene.is_some()))
+        .saturating_add(usize::from(lottie.is_some()));
     if source_count != 1 {
         return None;
     }

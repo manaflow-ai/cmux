@@ -249,3 +249,13 @@ fn differential_parity_over_5000_ids_and_custom_manifests() {
     assert_eq!(empty_variants, Signer::fallback());
     assert!(Signer::from_manifest_json(b"not json").is_none());
 }
+
+#[test]
+fn utf8_and_empty_session_ids_match_reference_deterministically() {
+    let s = Signer::particles();
+    for id in ["", " ", "café-🚀", "日本語セッション", "a".repeat(512).as_str()] {
+        let got = s.glyph(id);
+        assert_eq!(got, ref_glyph_from_signer(&s, id), "mismatch for {id:?}");
+        assert!((MIN_DOTS..=MAX_DOTS).contains(&got.dots.len()));
+    }
+}

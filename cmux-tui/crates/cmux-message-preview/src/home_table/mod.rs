@@ -392,12 +392,45 @@ pub struct Cell {
 
 /// The first index at or after `from` of `target` in `chars`.
 fn find(chars: &[&str], from: usize, target: &str) -> Option<usize> {
-    chars.get(from..)?.iter().position(|c| *c == target).map(|p| p + from)
+    chars.get(from..)?.iter().position(|c| *c == target).map(|p| p.saturating_add(from))
 }
 
 #[inline]
 fn find_byte(bytes: &[u8], from: usize, target: u8) -> Option<usize> {
-    bytes.get(from..)?.iter().position(|&b| b == target).map(|p| p + from)
+    bytes.get(from..)?.iter().position(|&b| b == target).map(|p| p.saturating_add(from))
+}
+
+/// Concatenates `source` graphemes with leading/trailing `' '`, `'<'`, `'>'` stripped in a
+/// single allocation.
+fn concat_trimmed_source(source: &[&str]) -> String {
+    let mut start = 0usize;
+    let mut end = source.len();
+    while let Some(&g) = source.get(start) {
+        if matches!(g, " " | "<" | ">") {
+            start = start.saturating_add(1);
+        } else {
+            break;
+        }
+    }
+    while end > start {
+        let prev = end.saturating_sub(1);
+        if matches!(source.get(prev).copied(), Some(" " | "<" | ">")) {
+            end = prev;
+        } else {
+            break;
+        }
+    }
+    let slice = source.get(start..end).unwrap_or_default();
+    let cap: usize = slice.iter().fold(0usize, |acc, g| acc.saturating_add(g.len()));
+    let mut out = String::with_capacity(cap);
+    for &g in slice {
+        out.push_str(g);
+    }
+    // Edge case: a combining grapheme starting/ending with space/`<`/`>` (never happens for ASCII
+    // delimiters unless followed by a combining mark, in which case `trim_matches` is a no-op on
+    // the trailing mark). Match `trim_matches([' ', '<', '>'])` exactly if any outer char matches.
+    let trimmed = out.trim_matches([' ', '<', '>']);
+    if trimmed.len() == out.len() { out } else { trimmed.to_owned() }
 }
 
 /// Parses one cell's Markdown (Swift `HomeTableCell(markdown:)`).
@@ -416,38 +449,38 @@ pub fn cell(markdown: &str) -> Cell {
     let mut no_rparen = false;
     let push = |text: &mut String, len16: &mut usize, s: &str| {
         text.push_str(s);
-        *len16 += s.encode_utf16().count();
+        *len16 = len16.saturating_add(s.encode_utf16().count());
     };
     let mut i = 0;
     while let Some(&ch) = chars.get(i) {
-        if (ch == "*" || ch == "_") && chars.get(i + 1) == Some(&ch) {
+        if (ch == "*" || ch == "_") && chars.get(i.saturating_add(1)) == Some(&ch) {
             match bold_start.take() {
-                Some(start) => bold.push((start, len16 - start)),
+                Some(start) => bold.push((start, len16.saturating_sub(start))),
                 None => bold_start = Some(len16),
             }
-            i += 2;
+            i = i.saturating_add(2);
             continue;
         }
         if ch == "`" {
-            i += 1;
+            i = i.saturating_add(1);
             continue;
         }
         // ![alt](source): a picture; not text.
-        if ch == "!" && chars.get(i + 1) == Some(&"[") && !no_rbracket && !no_rparen {
-            match find(&chars, i + 2, "]") {
+        if ch == "!" && chars.get(i.saturating_add(1)) == Some(&"[") && !no_rbracket && !no_rparen {
+            match find(&chars, i.saturating_add(2), "]") {
                 None => no_rbracket = true,
-                Some(close) if chars.get(close + 1) == Some(&"(") => {
-                    match find(&chars, close + 2, ")") {
+                Some(close) if chars.get(close.saturating_add(1)) == Some(&"(") => {
+                    match find(&chars, close.saturating_add(2), ")") {
                         None => no_rparen = true,
                         Some(end) => {
-                            if let (Some(alt), Some(source)) =
-                                (chars.get(i + 2..close), chars.get(close + 2..end))
-                            {
+                            if let (Some(alt), Some(source)) = (
+                                chars.get(i.saturating_add(2)..close),
+                                chars.get(close.saturating_add(2)..end),
+                            ) {
                                 let alt = alt.concat();
-                                let source =
-                                    source.concat().trim_matches([' ', '<', '>']).to_owned();
+                                let source = concat_trimmed_source(source);
                                 images.push(Image { alt, source });
-                                i = end + 1;
+                                i = end.saturating_add(1);
                                 continue;
                             }
                         }
@@ -458,19 +491,22 @@ pub fn cell(markdown: &str) -> Cell {
         }
         // [title](url)
         if ch == "[" && !no_rbracket && !no_rparen {
-            match find(&chars, i + 1, "]") {
+            match find(&chars, i.saturating_add(1), "]") {
                 None => no_rbracket = true,
-                Some(close) if chars.get(close + 1) == Some(&"(") => {
-                    match find(&chars, close + 2, ")") {
+                Some(close) if chars.get(close.saturating_add(1)) == Some(&"(") => {
+                    match find(&chars, close.saturating_add(2), ")") {
                         None => no_rparen = true,
                         Some(end) => {
-                            if let (Some(title), Some(target)) =
-                                (chars.get(i + 1..close), chars.get(close + 2..end))
-                                && let Some(url) = url_with_scheme(&target.concat())
+                            if let (Some(title), Some(target)) = (
+                                chars.get(i.saturating_add(1)..close),
+                                chars.get(close.saturating_add(2)..end),
+                            ) && let Some(url) = url_with_scheme(&target.concat())
                             {
-                                push(&mut text, &mut len16, &title.concat());
+                                for &g in title {
+                                    push(&mut text, &mut len16, g);
+                                }
                                 links.push(url);
-                                i = end + 1;
+                                i = end.saturating_add(1);
                                 continue;
                             }
                         }
@@ -480,7 +516,7 @@ pub fn cell(markdown: &str) -> Cell {
             }
         }
         push(&mut text, &mut len16, ch);
-        i += 1;
+        i = i.saturating_add(1);
     }
     // A bare link (`https://…`) counts too.
     if text.contains("https://") {
@@ -753,16 +789,17 @@ pub(super) fn count_space_words(s: &str) -> usize {
             in_word = false;
         } else if !in_word {
             in_word = true;
-            count += 1;
+            count = count.saturating_add(1);
         }
     }
     count
 }
 
+const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
+
 #[inline]
-const fn hex_upper(nibble: u8) -> char {
-    let n = nibble & 0x0f;
-    if n < 10 { (b'0' + n) as char } else { (b'A' + (n - 10)) as char }
+fn hex_upper(nibble: u8) -> char {
+    char::from(HEX_UPPER.get(usize::from(nibble & 0x0f)).copied().unwrap_or(b'0'))
 }
 
 const URL_KEEP_LUT: [u8; 256] = [
@@ -798,7 +835,7 @@ fn url_with_scheme(target: &str) -> Option<String> {
     if raw.iter().enumerate().all(|(i, &b)| is_url_keep_byte(raw, i, b)) {
         return Some(target.to_owned());
     }
-    let mut out = String::with_capacity(target.len() + 6);
+    let mut out = String::with_capacity(target.len().saturating_add(6));
     for (i, &b) in raw.iter().enumerate() {
         if is_url_keep_byte(raw, i, b) {
             out.push(b as char);
