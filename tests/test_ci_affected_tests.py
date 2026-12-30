@@ -468,10 +468,13 @@ class RustCheckPruneScope(unittest.TestCase):
         start = text.index("prune_target() {")
         body = text[start:text.index("\n}\n", text.index("\nPY\n", start)) + len("\n}\n")]
         with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / "debug/deps").mkdir(parents=True)
-            log = Path(tmp) / "cargo-args"
+            root = Path(tmp).resolve()
+            target = root / ".build/cmux-tui-rust-target"
+            (target / "debug/deps").mkdir(parents=True)
+            log = root / "cargo-args"
             script = (f'cargo() {{ printf "%s\\n" "$*" >>"{log}"; }}\n{body}\n'
-                      f'mode=test; CARGO_TARGET_DIR="{tmp}"; test_scope=({" ".join(scope)}); prune_target\n')
+                      f'root="{root}"; fleet_target_helper=""; mode=test; CARGO_TARGET_DIR="{target}"; '
+                      f'test_scope=({" ".join(scope)}); prune_target\n')
             subprocess.run(["bash", "-c", script], check=True, capture_output=True, text=True, timeout=60)
             return log.read_text().splitlines()
 
