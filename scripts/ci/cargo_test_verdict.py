@@ -1230,6 +1230,15 @@ _PRISM_PARITY_INPUTS: dict[str, tuple[str, ...]] = {
         "scripts/ci/cmux-tui-base-red.tsv",
         "scripts/ci/cargo_test_verdict.py",
     ),
+    "focused-test": (
+        "cmux-tui",
+        "ghostty-next",
+        ".cargo/config.toml",
+        "scripts/ci/cmux-tui-focused-test.sh",
+        "scripts/ci/cmux-tui-test-packages.py",
+        "scripts/ci/hung_test_watchdog.py",
+        "scripts/ci/cargo_test_verdict.py",
+    ),
 }
 # Per-mode overlay script closures under `_PRISM_OVERLAY_ROOTS` so unrelated `cmux-infra`
 # overlay churn (bumps to `CI_INFRA_SHA` touching unrelated scripts/tests) does not
@@ -1274,6 +1283,11 @@ _PRISM_MODE_OVERLAY_EXTRA: dict[str, tuple[str, ...]] = {
         "scripts/ci/acpmux-test-shards.py",
         "scripts/ci/cmux-next-daemon-test-packages.sh",
         "scripts/ci/cmux-next-daemon-tests.sh",
+    ),
+    "focused-test": (
+        "scripts/ci/cmux-tui-focused-test.sh",
+        "scripts/ci/cmux-tui-test-packages.py",
+        "scripts/ci/hung_test_watchdog.py",
     ),
     "notices": ("scripts/ci/r2-cache.sh",),
     "web": ("scripts/ci/ensure-web-bundles.sh", "scripts/ci/r2-cache.sh"),
@@ -1708,6 +1722,7 @@ def _prism_parity_key(
         "cef-shim-cpp",
         "notices",
         "rust-check",
+        "focused-test",
     )
     extra_closure_paths: list[str] = []
     if mode == "host-identity":
@@ -1801,6 +1816,15 @@ def _prism_parity_key(
             except (OSError, subprocess.SubprocessError):
                 cxx_ver = "unknown"
             doc["cxx_version"] = cxx_ver
+        elif mode == "focused-test":
+            try:
+                cproc = run_bounded(["cargo", "--version"], capture_output=True, text=True, timeout=5, check=False)
+                cver = cproc.stdout.splitlines()[0].strip() if (cproc.returncode == 0 and cproc.stdout.strip()) else ""
+            except (OSError, subprocess.SubprocessError):
+                cver = ""
+            if not re.match(r"^cargo\s+\d+\.\d+\.\d+", cver):
+                return None
+            doc["cargo_version"] = cver
     return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
