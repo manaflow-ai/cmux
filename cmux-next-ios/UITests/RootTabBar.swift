@@ -13,7 +13,7 @@ extension XCUIApplication {
     @MainActor func shellTab(_ name: String) -> XCUIElement {
         guard UIDevice.current.userInterfaceIdiom == .pad else { return tabBars.buttons[name] }
         // Chief also has a button in the conversation header.
-        if name == "Chief", let tab = rootTabBar()?.button(name) { return tab }
+        if let tab = rootTabBar()?.button(name) { return tab }
         return buttons[name].firstMatch
     }
 

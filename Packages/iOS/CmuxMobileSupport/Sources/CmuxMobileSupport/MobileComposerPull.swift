@@ -82,6 +82,9 @@ public final class MobileComposerPull: NSObject {
         driver.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         paddingView.insertSubview(driver, at: 0)
         bar.addGestureRecognizer(driver.panGestureRecognizer)
+        driver.panGestureRecognizer.cancelsTouchesInView = false
+        driver.panGestureRecognizer.delaysTouchesBegan = false
+        driver.panGestureRecognizer.delaysTouchesEnded = false
         driver.panGestureRecognizer.addTarget(self, action: #selector(panned(_:)))
     }
 
