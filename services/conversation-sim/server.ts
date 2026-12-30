@@ -1092,6 +1092,7 @@ function wireLinkPreview(p: LinkPreview, base: string) {
   if (p.siteName) out.siteName = p.siteName;
   if (p.image) out.image = image(p.image);
   if (p.icon) out.icon = image(p.icon);
+  if (p.pullRequestState) out.pullRequestState = p.pullRequestState;
   return out;
 }
 

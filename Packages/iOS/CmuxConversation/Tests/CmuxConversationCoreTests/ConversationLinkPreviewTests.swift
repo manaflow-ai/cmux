@@ -100,6 +100,41 @@ import Testing
         #expect(tap.promptAreaFrame?.height == 80)
     }
 
+    @Test func pullRequestStateDecodesWithoutChangingLoadingState() throws {
+        let base = URL(string: "https://example.com")!
+        let states: [String: ConversationLinkPreview.PullRequestState] = [
+            "open": .open,
+            "merged": .merged,
+            "closed": .closed,
+            "draft": .draft,
+        ]
+        for (wireValue, expected) in states {
+            let preview = try #require(WireDecoding.linkPreview([
+                "url": "https://github.com/manaflow-ai/cmux/pull/64801",
+                "state": "loading",
+                "pullRequestState": wireValue,
+            ], base: base))
+            #expect(preview.pullRequestState == expected)
+            #expect(preview.state == .loading)
+        }
+    }
+
+    @Test func missingUnknownAndLegacyPullRequestStateStayNeutral() throws {
+        let base = URL(string: "https://example.com")!
+        let missing = try #require(WireDecoding.linkPreview(["url": "https://github.com/manaflow-ai/cmux/pull/64801"], base: base))
+        #expect(missing.pullRequestState == nil)
+        let unknown = try #require(WireDecoding.linkPreview([
+            "url": "https://github.com/manaflow-ai/cmux/pull/64801",
+            "pullRequestState": "reopened",
+        ], base: base))
+        #expect(unknown.pullRequestState == nil)
+        let legacy = try #require(WireDecoding.linkPreview([
+            "url": "https://github.com/manaflow-ai/cmux/pull/64801",
+            "prState": "merged",
+        ], base: base))
+        #expect(legacy.pullRequestState == .merged)
+    }
+
     // macOS 26 LinkPresentation (AppKit LPLinkView, same Messages settings).
     private func macLayout(_ preview: ConversationLinkPreview, titleWidth: CGFloat, domainWidth: CGFloat) -> ConversationLinkCardLayout {
         ConversationLinkCardLayout.compute(
