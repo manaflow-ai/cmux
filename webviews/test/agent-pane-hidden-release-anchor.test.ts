@@ -78,6 +78,7 @@ await requireBrowserLane("agent-pane-hidden-release-anchor.test.ts", async () =>
   /// and frame callbacks wait for the page to show. Installed before the page's scripts.
   const installHide = (page: Page) =>
     page.addInitScript(() => {
+      (window as unknown as { __cmuxHiddenReleaseDelayMs?: number }).__cmuxHiddenReleaseDelayMs = 0;
       let hidden = false;
       const raf = window.requestAnimationFrame.bind(window);
       const caf = window.cancelAnimationFrame.bind(window);

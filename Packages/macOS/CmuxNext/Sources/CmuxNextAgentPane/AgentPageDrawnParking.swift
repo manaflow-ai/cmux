@@ -24,11 +24,11 @@ import CmuxNextWakeups
 @MainActor
 public final class AgentPageDrawnParking: NSView {
     /// Chats kept drawn per window.
-    public static let limit = 4
+    public static let limit = 6
     /// Pictures of chats gone hidden kept per window.
-    public static let coverLimit = 6
+    public static let coverLimit = 16
     /// How long one stays drawn after its pane stopped showing it.
-    public static let keepFor: Duration = .seconds(30)
+    public static let keepFor: Duration = .seconds(60)
     /// How long the picture of a chat going hidden may take; past it, it goes hidden with none.
     static let pictureDeadline: Duration = .seconds(2)
 
@@ -47,6 +47,7 @@ public final class AgentPageDrawnParking: NSView {
         let timer = DemandTimer(owner: "AgentPageDrawnParking.keep")
         var hidden = false
         var cover: NSImage?
+        var coverAppearance: NSAppearance.Name?
         init(_ view: any DrawnParkable) { self.view = view }
     }
 
@@ -75,7 +76,7 @@ public final class AgentPageDrawnParking: NSView {
     override public func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
         guard newWindow == nil else { return }
-        for entry in entries { entry.timer.cancel(); entry.cover = nil }
+        for entry in entries { entry.timer.cancel(); entry.cover = nil; entry.coverAppearance = nil }
         entries.removeAll()
     }
 
@@ -91,6 +92,14 @@ public final class AgentPageDrawnParking: NSView {
 
     /// Whether `view` currently waits in a drawn-parking keeper (so a swap takes it back before parking the outgoing tab).
     public static func isHolding(_ view: NSView) -> Bool { holding(view) != nil }
+
+    /// The last-frame picture already captured before `view` went hidden here matching `appearance`, if any.
+    public static func hiddenCover(of view: NSView, appearance: NSAppearance.Name? = nil) -> NSImage? {
+        guard let entry = holding(view)?.entries.first(where: { $0.view === view && $0.hidden }),
+              let cover = entry.cover,
+              appearance == nil || entry.coverAppearance == appearance else { return nil }
+        return cover
+    }
 
     /// Whether taking `view` back from drawn parking at `frame` can wait for a move frame without a saved cover picture.
     public static func mayWaitForMove(_ view: NSView, at frame: NSRect) -> Bool {
@@ -201,7 +210,7 @@ public final class AgentPageDrawnParking: NSView {
         guard !entry.hidden, let view = entry.view, view.superview === parking else { return prune() }
         entry.hidden = true
         let covered = entries.filter { $0.hidden && $0.cover != nil }
-        if covered.count >= Self.coverLimit, let oldest = covered.first { oldest.cover = nil }
+        if covered.count >= Self.coverLimit, let oldest = covered.first { oldest.cover = nil; oldest.coverAppearance = nil }
         let snapshot = snapshotOverride
         // Bounded: a picture that never comes (a hung renderer) must not keep the chat drawn, and off the limit,
         // forever. Past the deadline it goes hidden with no picture; a later picture is dropped.
@@ -218,6 +227,7 @@ public final class AgentPageDrawnParking: NSView {
             guard let self, let entry, entry.hidden, entry.view === view, view.superview === parking, !view.isHidden else { return }
             entry.timer.cancel()
             entry.cover = image
+            entry.coverAppearance = view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
             // Still away to the document: hidden now, it reads as hidden until a pane takes it back.
             view.isHidden = true
         }
@@ -245,15 +255,19 @@ extension AgentPaneView: DrawnParkable {
     public func drawnPicture() async -> NSImage? { await pageImage(for: .parked) }
     public func standOverDrawnPicture() {
         standOverPicture()
-        guard pageDrawsOverCovers, page?.showsChromium == true else { return }
+        guard pageDrawsOverCovers, page?.showsChromium == true else { pageContent.alphaValue = 0; return }
         placeMovedChromiumPage(requiringFrame: true); holdsPageAway = true
         pageContent.frame = heldPageFrame(of: topBar.pageFrame(in: bounds)); page?.chromiumWindowMoved()
     }
     public func drawnPictureWent() {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
         pictureBelowWent()
-        guard holdsPageAway, !drawsUnseenForHold, !documentCover.heldPageAway, chromiumMoveWait == nil,
-              model.hasPainted || (model.newTab != nil && model.hasBootPainted) else { return }
-        pageContent.frame = topBar.pageFrame(in: bounds); holdsPageAway = false; chromiumMove = nil; applyNativeRects(); page?.chromiumWindowMoved(); movedPageShown()
+        if pageContent.alphaValue == 0, loadingView.superview == nil { pageContent.alphaValue = 1; PageWebView.syncChromiumVisibility(in: pageContent) }
+        if holdsPageAway, !drawsUnseenForHold, !documentCover.heldPageAway, chromiumMoveWait == nil,
+           model.hasPainted || (model.newTab != nil && model.hasBootPainted) {
+            pageContent.frame = topBar.pageFrame(in: bounds); holdsPageAway = false; chromiumMove = nil; applyNativeRects(); page?.chromiumWindowMoved(); movedPageShown()
+        }
+        CATransaction.commit()
     }
     public func afterDrawnFrame(_ run: @escaping @MainActor () -> Void) { if !whenMovedPageShows(run) { redraw.afterNextFrame(run) } }
     func wentAwayDrawn() {

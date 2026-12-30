@@ -59,15 +59,10 @@ extension PaneContentView {
 
     /// Removes the launch image (the page painted, or the pane shows another tab).
     func clearLaunchImage(invokeCallback: Bool = true) {
-        launchImageDeadline.cancel()
-        launchImageMayClear = nil
+        launchImageDeadline.cancel(); launchImageMayClear = nil
         if launchImageView != nil { DebugTimings.markLaunch("agent_pane.launch_image_cleared") }
-        if let launchImageView {
-            launchImageView.removeFromSuperview()
-            self.launchImageView = nil
-            launchImageSizes = []
-            LaunchImageHold.shared.ended()
-        }
+        CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
+        if let launchImageView { launchImageView.removeFromSuperview(); self.launchImageView = nil; launchImageSizes = []; LaunchImageHold.shared.ended() }
         guard invokeCallback else { onLaunchImageCleared = nil; return }
         let cleared = onLaunchImageCleared; onLaunchImageCleared = nil; cleared?()
     }

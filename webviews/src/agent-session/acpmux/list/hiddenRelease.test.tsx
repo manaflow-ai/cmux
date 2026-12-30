@@ -256,8 +256,10 @@ async function show() {
 beforeEach(() => {
   dom.window.localStorage.clear();
   delete doc.documentElement.dataset.agentMotion;
+  (dom.window as unknown as { __cmuxHiddenReleaseDelayMs?: number }).__cmuxHiddenReleaseDelayMs = 0;
 });
 afterEach(async () => {
+  delete (dom.window as unknown as { __cmuxHiddenReleaseDelayMs?: number }).__cmuxHiddenReleaseDelayMs;
   delete (dom.window as unknown as { __cmuxDrawnAway?: unknown }).__cmuxDrawnAway;
   delete (doc as unknown as Record<string, unknown>).visibilityState;
   releaseReaderScroll();
@@ -360,6 +362,35 @@ for (const list of LISTS) {
       expect(chat.ids()).toEqual(before);
       await act(task);
       expect(chat.read()).toMatchObject({ count: 0, released: true });
+    });
+
+    test("quick tab bounce within the default grace window keeps rows mounted and cancels release on return", async () => {
+      delete (dom.window as unknown as { __cmuxHiddenReleaseDelayMs?: number }).__cmuxHiddenReleaseDelayMs;
+      const chat = await mount(list);
+      const before = chat.ids();
+      expect(before.length).toBeGreaterThan(0);
+      await hide();
+      // Within the default 20 s grace window, rows stay mounted (zero blank flash on quick switch-back).
+      expect(chat.read().released).toBe(false);
+      expect(chat.ids()).toEqual(before);
+      await show();
+      expect(chat.read().released).toBe(false);
+      expect(chat.ids()).toEqual(before);
+    });
+
+    test("staying hidden past a non-zero grace window releases rows, and showing restores them", async () => {
+      (dom.window as unknown as { __cmuxHiddenReleaseDelayMs?: number }).__cmuxHiddenReleaseDelayMs = 25;
+      const chat = await mount(list);
+      const before = chat.ids();
+      await hide();
+      expect(chat.read().released).toBe(false);
+      expect(chat.ids()).toEqual(before);
+      // fixed-wait: exercises the real timer-based grace window (25 ms test override) elapsing before release.
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 40)));
+      expect(chat.read()).toMatchObject({ count: 0, released: true });
+      await show();
+      expect(chat.read().released).toBe(false);
+      expect(chat.read().count).toBeGreaterThan(0);
     });
 
     test("a focused row keeps the rows", async () => {
