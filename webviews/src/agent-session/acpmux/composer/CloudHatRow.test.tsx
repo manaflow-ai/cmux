@@ -96,6 +96,55 @@ class FakeAdapter implements CloudV3WebviewSnapshotSource {
   }
 }
 
+interface DeterministicTimers {
+  nowMs: number;
+  readonly timers: Map<number, { dueAt: number; fn: () => void }>;
+  setCount: number;
+  advanceTo: (targetMs: number) => Promise<void>;
+  restore: () => void;
+}
+
+function installDeterministicTimers(initialNowMs: number): DeterministicTimers {
+  let nextTimerId = 1;
+  const timers = new Map<number, { dueAt: number; fn: () => void }>();
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+
+  const harness: DeterministicTimers = {
+    nowMs: initialNowMs,
+    timers,
+    setCount: 0,
+    async advanceTo(targetMs: number) {
+      harness.nowMs = targetMs;
+      await act(async () => {
+        for (const [id, entry] of Array.from(timers.entries())) {
+          if (entry.dueAt <= harness.nowMs) {
+            timers.delete(id);
+            entry.fn();
+          }
+        }
+      });
+    },
+    restore() {
+      globalThis.setTimeout = origSetTimeout;
+      globalThis.clearTimeout = origClearTimeout;
+    },
+  };
+
+  globalThis.setTimeout = ((fn: () => void, ms = 0) => {
+    harness.setCount += 1;
+    const id = nextTimerId++;
+    timers.set(id, { dueAt: harness.nowMs + ms, fn });
+    return id as unknown as ReturnType<typeof setTimeout>;
+  }) as typeof setTimeout;
+
+  globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
+    timers.delete(id as unknown as number);
+  }) as typeof clearTimeout;
+
+  return harness;
+}
+
 describe("CloudHatRow React component", () => {
   test("renders nothing when healthy on WSS or transparent SSE fallback", async () => {
     const { container, rerender } = await renderNode(<CloudHatRow row={deriveCloudHatRow(makeSnapshot())} />);
@@ -192,6 +241,20 @@ describe("CloudHatRow React component", () => {
     });
     expect(reloads).toBe(1);
   });
+
+  test("offline and reconnecting render calm auto-retrying rows with no vacuous Retry button", async () => {
+    const offline = deriveCloudHatRow(
+      makeSnapshot({ transportMode: "offline", isOnline: false, pendingOutboxCount: 2 }),
+    );
+    const { container, rerender } = await renderNode(<CloudHatRow row={offline} onRetry={() => undefined} />);
+    expect(container.textContent).toContain("Offline");
+    expect(container.querySelector("button")).toBeNull();
+
+    const reconnecting = deriveCloudHatRow(makeSnapshot({ transportMode: "reconnecting" }));
+    await rerender(<CloudHatRow row={reconnecting} onRetry={() => undefined} />);
+    expect(container.textContent).toContain("Reconnecting to Cloud…");
+    expect(container.querySelector("button")).toBeNull();
+  });
 });
 
 describe("useCloudHatRow React hook", () => {
@@ -241,76 +304,156 @@ describe("useCloudHatRow React hook", () => {
 
   test("applies 500 ms slow-wake delay and 350 ms minimum dwell deterministically with zero timers at rest", async () => {
     const adapter = new FakeAdapter(makeSnapshot());
-    let nowMs = 1_000;
-    let nextTimerId = 1;
-    const timers = new Map<number, { dueAt: number; fn: () => void }>();
-
-    const origSetTimeout = globalThis.setTimeout;
-    const origClearTimeout = globalThis.clearTimeout;
-    globalThis.setTimeout = ((fn: () => void, ms = 0) => {
-      const id = nextTimerId++;
-      timers.set(id, { dueAt: nowMs + ms, fn });
-      return id as unknown as ReturnType<typeof setTimeout>;
-    }) as typeof setTimeout;
-    globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
-      timers.delete(id as unknown as number);
-    }) as typeof clearTimeout;
-
-    const advanceTo = async (targetMs: number) => {
-      nowMs = targetMs;
-      await act(async () => {
-        for (const [id, entry] of Array.from(timers.entries())) {
-          if (entry.dueAt <= nowMs) {
-            timers.delete(id);
-            entry.fn();
-          }
-        }
-      });
-    };
+    const clock = installDeterministicTimers(1_000);
 
     try {
       function Harness({ wakeStartedAtMs }: { readonly wakeStartedAtMs: number | null }) {
         const row = useCloudHatRow(adapter, {
           wakeStartedAtMs,
-          now: () => nowMs,
+          now: () => clock.nowMs,
         });
         return <CloudHatRow row={row} />;
       }
 
       const { container, rerender } = await renderNode(<Harness wakeStartedAtMs={null} />);
       expect(container.innerHTML).toBe("");
-      expect(timers.size).toBe(0);
+      expect(clock.timers.size).toBe(0);
 
       // Start wake at 1_000 ms: invisible before 500 ms threshold, exactly one timer armed.
       await rerender(<Harness wakeStartedAtMs={1_000} />);
       expect(container.innerHTML).toBe("");
-      expect(timers.size).toBe(1);
+      expect(clock.timers.size).toBe(1);
+
+      // Inline `now` closure re-render must NOT churn/re-arm the timer.
+      const countAfterStart = clock.setCount;
+      await rerender(<Harness wakeStartedAtMs={1_000} />);
+      expect(clock.setCount).toBe(countAfterStart);
 
       // At 1_200 ms (200 ms UFFD wake window): still invisible.
-      await advanceTo(1_200);
+      await clock.advanceTo(1_200);
       expect(container.innerHTML).toBe("");
 
       // At 1_500 ms (500 ms slow-wake threshold): visible.
-      await advanceTo(1_000 + CLOUD_WAKE_SHOW_DELAY_MS);
+      await clock.advanceTo(1_000 + CLOUD_WAKE_SHOW_DELAY_MS);
       expect(container.textContent).toContain("Waking Cloud…");
-      expect(timers.size).toBe(0);
+      expect(clock.timers.size).toBe(0);
 
       // Wake finishes 20 ms later at 1_520 ms: dwell holds row visible until 1_850 ms.
-      nowMs = 1_520;
+      clock.nowMs = 1_520;
       await rerender(<Harness wakeStartedAtMs={null} />);
       expect(container.textContent).toContain("Waking Cloud…");
-      expect(timers.size).toBe(1);
+      expect(clock.timers.size).toBe(1);
 
-      await advanceTo(1_000 + CLOUD_WAKE_SHOW_DELAY_MS + CLOUD_WAKE_MIN_DWELL_MS - 1);
+      await clock.advanceTo(1_000 + CLOUD_WAKE_SHOW_DELAY_MS + CLOUD_WAKE_MIN_DWELL_MS - 1);
       expect(container.textContent).toContain("Waking Cloud…");
 
       // At 1_850 ms (350 ms dwell complete): hides cleanly with zero timers left.
-      await advanceTo(1_000 + CLOUD_WAKE_SHOW_DELAY_MS + CLOUD_WAKE_MIN_DWELL_MS);
+      await clock.advanceTo(1_000 + CLOUD_WAKE_SHOW_DELAY_MS + CLOUD_WAKE_MIN_DWELL_MS);
       expect(container.innerHTML).toBe("");
-      expect(timers.size).toBe(0);
+      expect(clock.timers.size).toBe(0);
     } finally {
-      globalThis.setTimeout = origSetTimeout;
-      globalThis.clearTimeout = origClearTimeout;
+      clock.restore();
+    }
+  });
+
+  test("non-finite wakeStartedAtMs (NaN, +Infinity, -Infinity) never schedule a timer or show waking", async () => {
+    const adapter = new FakeAdapter(makeSnapshot());
+    const clock = installDeterministicTimers(1_000);
+
+    try {
+      function Harness({ wakeStartedAtMs }: { readonly wakeStartedAtMs: number | null }) {
+        const row = useCloudHatRow(adapter, {
+          wakeStartedAtMs,
+          now: () => clock.nowMs,
+        });
+        return <CloudHatRow row={row} />;
+      }
+
+      const { container, rerender } = await renderNode(<Harness wakeStartedAtMs={Number.NaN} />);
+      expect(container.innerHTML).toBe("");
+      expect(clock.timers.size).toBe(0);
+      expect(clock.setCount).toBe(0);
+
+      await rerender(<Harness wakeStartedAtMs={Number.POSITIVE_INFINITY} />);
+      expect(container.innerHTML).toBe("");
+      expect(clock.timers.size).toBe(0);
+      expect(clock.setCount).toBe(0);
+
+      await rerender(<Harness wakeStartedAtMs={Number.NEGATIVE_INFINITY} />);
+      expect(container.innerHTML).toBe("");
+      expect(clock.timers.size).toBe(0);
+      expect(clock.setCount).toBe(0);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  test("late mount past showAt still gets full 350 ms min dwell instead of a 1-frame flash", async () => {
+    const adapter = new FakeAdapter(makeSnapshot());
+    // Wake started at 1_000 (showAt = 1_500), component mounts late at 1_900.
+    const clock = installDeterministicTimers(1_900);
+
+    try {
+      function Harness({ wakeStartedAtMs }: { readonly wakeStartedAtMs: number | null }) {
+        const row = useCloudHatRow(adapter, {
+          wakeStartedAtMs,
+          now: () => clock.nowMs,
+        });
+        return <CloudHatRow row={row} />;
+      }
+
+      const { container, rerender } = await renderNode(<Harness wakeStartedAtMs={1_000} />);
+      expect(container.textContent).toContain("Waking Cloud…");
+
+      // Wake ends 20 ms after mount at 1_920 -> full 350 ms dwell from 1_900 holds until 2_250.
+      clock.nowMs = 1_920;
+      await rerender(<Harness wakeStartedAtMs={null} />);
+      expect(container.textContent).toContain("Waking Cloud…");
+      expect(clock.timers.size).toBe(1);
+
+      await clock.advanceTo(1_900 + CLOUD_WAKE_MIN_DWELL_MS - 1);
+      expect(container.textContent).toContain("Waking Cloud…");
+
+      await clock.advanceTo(1_900 + CLOUD_WAKE_MIN_DWELL_MS);
+      expect(container.innerHTML).toBe("");
+      expect(clock.timers.size).toBe(0);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  test("stale dwell after hidden-tab hibernation does not make a new fast <500 ms wake flash immediately", async () => {
+    const adapter = new FakeAdapter(makeSnapshot());
+    const clock = installDeterministicTimers(1_000);
+
+    try {
+      function Harness({ wakeStartedAtMs }: { readonly wakeStartedAtMs: number | null }) {
+        const row = useCloudHatRow(adapter, {
+          wakeStartedAtMs,
+          now: () => clock.nowMs,
+        });
+        return <CloudHatRow row={row} />;
+      }
+
+      // Wake #1 starts at 1_000 and becomes visible at 1_500 (dwell expires at 1_850).
+      const { container, rerender } = await renderNode(<Harness wakeStartedAtMs={1_000} />);
+      await clock.advanceTo(1_500);
+      expect(container.textContent).toContain("Waking Cloud…");
+
+      // Simulate hidden-tab hibernation: Wake #1 ended while hidden, time jumped past 1_850 to 2_500,
+      // and a brand-new Wake #2 starts at 2_500 (0 ms elapsed).
+      clock.nowMs = 2_500;
+      await rerender(<Harness wakeStartedAtMs={2_500} />);
+      expect(container.innerHTML).toBe("");
+      expect(clock.timers.size).toBe(1);
+
+      // Wake #2 completes quickly at 2_700 (200 ms < 500 ms) -> never shown!
+      clock.nowMs = 2_700;
+      await rerender(<Harness wakeStartedAtMs={null} />);
+      expect(container.innerHTML).toBe("");
+      expect(clock.timers.size).toBe(0);
+    } finally {
+      clock.restore();
     }
   });
 });

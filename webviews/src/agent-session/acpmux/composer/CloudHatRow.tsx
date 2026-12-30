@@ -11,7 +11,7 @@ import "./CloudHatRow.css";
 export interface CloudHatRowProps {
   /** Derived status row from `deriveCloudHatRow` / `useCloudHatRow`, or `null` when healthy. */
   readonly row: CloudHatRowModel | null;
-  /** Retries connection / captive-portal probe (`captive_portal`, `offline`, `reconnecting`). */
+  /** Triggers an immediate captive-portal probe after external Wi-Fi sign-in (`captive_portal`). */
   readonly onRetry?: () => void;
   /** Reloads or reattaches on fencing-epoch conflict (`session_superseded`). Falls back to `onRetry`. */
   readonly onReload?: () => void;
@@ -42,7 +42,7 @@ export function CloudHatRow({ row, onRetry, onReload, onOpenPortalUrl, className
   const safePortal = row.kind === "captive_portal" ? sanitizeCloudPortalUrl(row.portalUrl) : null;
   const actionHandler =
     row.actionKind === "reload" ? (onReload ?? onRetry) : row.actionKind === "retry" ? onRetry : undefined;
-  const actionLabel = row.actionLabel ?? (row.actionKind === "reload" ? "Reattach" : "Retry");
+  const actionLabel = row.actionLabel ?? (row.actionKind === "reload" ? "Reattach" : null);
 
   const handlePortalClick = (event: MouseEvent<HTMLAnchorElement>) => {
     if (!safePortal || !onOpenPortalUrl) return;
@@ -68,7 +68,7 @@ export function CloudHatRow({ row, onRetry, onReload, onOpenPortalUrl, className
         <span className="acpmux-cloud-hat__label">{row.label}</span>
         {row.detail && <span className="acpmux-cloud-hat__detail">{row.detail}</span>}
       </div>
-      {(safePortal || actionHandler) && (
+      {(safePortal || (actionHandler && actionLabel)) && (
         <div className="acpmux-cloud-hat__actions">
           {safePortal && (
             <a
@@ -81,7 +81,7 @@ export function CloudHatRow({ row, onRetry, onReload, onOpenPortalUrl, className
               {`Sign in (${safePortal.host})`}
             </a>
           )}
-          {actionHandler && (
+          {actionHandler && actionLabel && (
             <Button variant="subtle" size="sm" className="acpmux-cloud-hat__action" onClick={actionHandler}>
               {actionLabel}
             </Button>

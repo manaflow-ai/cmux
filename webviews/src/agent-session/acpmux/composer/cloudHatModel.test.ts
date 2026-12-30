@@ -122,7 +122,8 @@ describe("deriveCloudHatRow — zero extra chrome when connected & prioritized r
     expect(zero?.kind).toBe("offline");
     expect(zero?.label).toBe("Offline");
     expect(zero?.detail).toBe("Will reconnect automatically when back online");
-    expect(zero?.actionKind).toBe("retry");
+    expect(zero?.actionKind).toBeNull();
+    expect(zero?.actionLabel).toBeNull();
 
     const one = deriveCloudHatRow(makeSnapshot({ transportMode: "offline", isOnline: false, pendingOutboxCount: 1 }));
     expect(one?.detail).toBe("1 message queued — will send automatically when back online");
@@ -162,7 +163,8 @@ describe("deriveCloudHatRow — zero extra chrome when connected & prioritized r
     expect(bare?.kind).toBe("reconnecting");
     expect(bare?.label).toBe("Reconnecting to Cloud…");
     expect(bare?.detail).toBeNull();
-    expect(bare?.actionKind).toBe("retry");
+    expect(bare?.actionKind).toBeNull();
+    expect(bare?.actionLabel).toBeNull();
 
     const queued = deriveCloudHatRow(makeSnapshot({ transportMode: "reconnecting", pendingOutboxCount: 3 }));
     expect(queued?.detail).toBe("3 messages queued");

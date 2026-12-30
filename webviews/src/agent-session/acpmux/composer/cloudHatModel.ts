@@ -8,19 +8,20 @@
 // needed:
 //  1. `session_superseded` (fencing epoch conflict — actionable Reattach)
 //  2. `captive_portal` ("Waiting for Wi-Fi sign-in…" + sanitized link + Retry + non-logout cue)
-//  3. `offline` ("Offline" + pluralized queued prompt reassurance + Retry)
+//  3. `offline` ("Offline" + pluralized queued prompt reassurance; auto-reconnects when online)
 //  4. `waking` ("Waking Cloud…" — only rare >= 500 ms slow wakes, with 350 ms minimum dwell)
-//  5. `reconnecting` ("Reconnecting to Cloud…" + queued prompt count if any + Retry)
+//  5. `reconnecting` ("Reconnecting to Cloud…" + queued prompt count if any; auto-retries with backoff)
 //  6. `outbox_flushing` ("Sending N queued message(s)…" while flushing over WSS or SSE fallback)
 //  7. `null` when healthy (WSS or transparent SSE fallback, 0 queued prompts, no slow wake)
 //
 // Hysteresis discipline:
 // - Normal ~105-200 ms UFFD wakes stay completely invisible (`CLOUD_WAKE_SHOW_DELAY_MS = 500`).
 // - Once a slow wake crosses 500 ms and becomes visible, it holds for at least
-//   `CLOUD_WAKE_MIN_DWELL_MS = 350` ms so it never flashes for a single frame when the wake lands.
-// - At rest, zero timers are scheduled; while waiting on a threshold or dwell, one visibility-aware
-//   timer runs and hibernates when the page is hidden (`ui/visibleInterval.ts`).
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+//   `CLOUD_WAKE_MIN_DWELL_MS = 350` ms from when it actually became visible (`Math.max(showAt, nowMs)`)
+//   so it never flashes for a single frame when the wake lands.
+// - At rest, zero timers and zero visibility listeners are subscribed; while waiting on a threshold
+//   or dwell, one visibility-aware timer runs and hibernates when the page is hidden (`ui/visibleInterval.ts`).
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /** Normal ~105-200 ms UFFD wakes remain completely invisible; only wakes >= 500 ms surface. */
@@ -213,6 +214,11 @@ function normalizeDuration(value: number | undefined, fallback: number): number 
   return value;
 }
 
+function normalizeTimestamp(value: number | null | undefined): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  return value;
+}
+
 function formatMessageCount(count: number): string {
   return count === 1 ? "1 message" : `${count} messages`;
 }
@@ -232,14 +238,14 @@ export function isCloudWakeVisible(options?: DeriveCloudHatRowOptions): boolean 
   const nowMs = options.nowMs;
   if (typeof nowMs !== "number" || !Number.isFinite(nowMs)) return false;
 
-  const startedAt = options.wakeStartedAtMs;
-  if (typeof startedAt === "number" && Number.isFinite(startedAt)) {
-    if (nowMs - startedAt >= showDelayMs) return true;
+  const startedAt = normalizeTimestamp(options.wakeStartedAtMs);
+  if (startedAt !== null && nowMs - startedAt >= showDelayMs) {
+    return true;
   }
 
-  const shownSince = options.wakeShownSinceMs;
-  if (typeof shownSince === "number" && Number.isFinite(shownSince)) {
-    if (nowMs >= shownSince && nowMs - shownSince < minDwellMs) return true;
+  const shownSince = normalizeTimestamp(options.wakeShownSinceMs);
+  if (shownSince !== null && nowMs >= shownSince && nowMs - shownSince < minDwellMs) {
+    return true;
   }
 
   return false;
@@ -383,11 +389,12 @@ export function deriveCloudHatRow(
       portalHost: sanitized?.host ?? null,
       loggedOut: false,
       actionKind: "retry",
+      // retry-prompt-ok: user triggers immediate captive-portal probe after completing external Wi-Fi sign-in.
       actionLabel: "Retry",
     };
   }
 
-  // 3. Offline
+  // 3. Offline (controller auto-reconnects and flushes outbox on online — no vacuous retry button)
   if (snapshot.transportMode === "offline" || snapshot.isOnline === false) {
     const detail =
       pendingCount > 0
@@ -403,8 +410,8 @@ export function deriveCloudHatRow(
       portalUrl: null,
       portalHost: null,
       loggedOut: false,
-      actionKind: "retry",
-      actionLabel: "Retry",
+      actionKind: null,
+      actionLabel: null,
     };
   }
 
@@ -413,7 +420,7 @@ export function deriveCloudHatRow(
     return buildWakingRow(pendingCount);
   }
 
-  // 5. Reconnecting
+  // 5. Reconnecting (controller auto-retries with jittered backoff — no vacuous retry button)
   if (snapshot.transportMode === "reconnecting") {
     return {
       kind: "reconnecting",
@@ -425,8 +432,8 @@ export function deriveCloudHatRow(
       portalUrl: null,
       portalHost: null,
       loggedOut: false,
-      actionKind: "retry",
-      actionLabel: "Retry",
+      actionKind: null,
+      actionLabel: null,
     };
   }
 
@@ -517,10 +524,17 @@ function getCachedTransportRowSnapshot(source: CloudV3WebviewSnapshotSource): ()
 
 const HIGHER_THAN_WAKE: ReadonlySet<CloudHatRowKind> = new Set(["session_superseded", "captive_portal", "offline"]);
 
+interface WakeShownState {
+  /** Which wake epoch (`wakeStartedAtMs`) owns this visible state. */
+  readonly startedAtMs: number;
+  /** Timestamp (ms) when the waking row actually became visible (`>= startedAtMs + showDelayMs`). */
+  readonly shownSinceMs: number;
+}
+
 /**
  * React hook subscribing to a `CloudV3WebviewAdapter` (`useSyncExternalStore`) and applying
  * slow-wake hysteresis (`500 ms` show delay + `350 ms` minimum visible dwell) with zero timers
- * at rest and referential stability across unchanged snapshots.
+ * or visibility listeners at rest and referential stability across unchanged snapshots.
  */
 export function useCloudHatRow(
   source: CloudV3WebviewSnapshotSource | null | undefined,
@@ -533,19 +547,29 @@ export function useCloudHatRow(
     nullRowSnapshot,
   );
 
-  const wakeStartedAtMs = options?.wakeStartedAtMs ?? null;
+  const wakeStartedAtMs = normalizeTimestamp(options?.wakeStartedAtMs);
   const showDelayMs = normalizeDuration(options?.wakeShowDelayMs, CLOUD_WAKE_SHOW_DELAY_MS);
   const minDwellMs = normalizeDuration(options?.wakeMinDwellMs, CLOUD_WAKE_MIN_DWELL_MS);
   const clock = options?.now ?? Date.now;
 
-  // Holds the timestamp when the slow-wake row became visible (or `null` when hidden).
-  const [wakeShownSinceMs, setWakeShownSinceMs] = useState<number | null>(() => {
+  // Keep latest clock in a ref updated via effect so inline `() => nowMs` closures never churn
+  // timers or visibility subscriptions, and no ref is read/written during render.
+  const clockRef = useRef(clock);
+  useEffect(() => {
+    clockRef.current = clock;
+  }, [clock]);
+
+  const [wakeShown, setWakeShown] = useState<WakeShownState | null>(() => {
     if (wakeStartedAtMs === null) return null;
     const nowMs = clock();
-    return nowMs - wakeStartedAtMs >= showDelayMs ? wakeStartedAtMs + showDelayMs : null;
+    if (!Number.isFinite(nowMs)) return null;
+    const showAt = wakeStartedAtMs + showDelayMs;
+    return nowMs >= showAt ? { startedAtMs: wakeStartedAtMs, shownSinceMs: Math.max(showAt, nowMs) } : null;
   });
 
   useEffect(() => {
+    if (wakeStartedAtMs === null && wakeShown === null) return undefined;
+
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -559,12 +583,37 @@ export function useCloudHatRow(
     const evaluate = () => {
       if (!active) return;
       clearTimer();
-      const nowMs = clock();
+      const nowMs = clockRef.current();
+      if (!Number.isFinite(nowMs)) return;
 
       if (wakeStartedAtMs !== null) {
+        // If a prior wake left stale dwell state (e.g., while tab was hidden), decide whether
+        // that prior dwell is still live or already expired before evaluating the new wake.
+        if (wakeShown !== null && wakeShown.startedAtMs !== wakeStartedAtMs) {
+          if (nowMs < wakeShown.shownSinceMs + minDwellMs) {
+            // Prior dwell still active -> seamlessly adopt new wake without flicker.
+            setWakeShown({ startedAtMs: wakeStartedAtMs, shownSinceMs: wakeShown.shownSinceMs });
+            return;
+          }
+          // Prior dwell already expired -> clear before evaluating the new wake threshold.
+          const showAt = wakeStartedAtMs + showDelayMs;
+          if (nowMs >= showAt) {
+            setWakeShown({ startedAtMs: wakeStartedAtMs, shownSinceMs: Math.max(showAt, nowMs) });
+            return;
+          }
+          setWakeShown(null);
+          if (!isPageHidden()) {
+            // timeout: slow-wake threshold timer (500 ms); hibernates while page is hidden.
+            timer = setTimeout(evaluate, Math.max(0, showAt - nowMs));
+          }
+          return;
+        }
+
+        if (wakeShown !== null) return;
+
         const showAt = wakeStartedAtMs + showDelayMs;
         if (nowMs >= showAt) {
-          setWakeShownSinceMs((prev) => (prev === null ? showAt : prev));
+          setWakeShown({ startedAtMs: wakeStartedAtMs, shownSinceMs: Math.max(showAt, nowMs) });
           return;
         }
         if (!isPageHidden()) {
@@ -574,10 +623,10 @@ export function useCloudHatRow(
         return;
       }
 
-      if (wakeShownSinceMs !== null) {
-        const hideAt = wakeShownSinceMs + minDwellMs;
+      if (wakeShown !== null) {
+        const hideAt = wakeShown.shownSinceMs + minDwellMs;
         if (nowMs >= hideAt) {
-          setWakeShownSinceMs(null);
+          setWakeShown(null);
           return;
         }
         if (!isPageHidden()) {
@@ -599,9 +648,17 @@ export function useCloudHatRow(
       clearTimer();
       stopVisibility();
     };
-  }, [wakeStartedAtMs, wakeShownSinceMs, showDelayMs, minDwellMs, clock]);
+  }, [wakeStartedAtMs, wakeShown, showDelayMs, minDwellMs]);
 
-  const wakeVisible = wakeShownSinceMs !== null;
+  // Pure render-time guard: if a new wake starts strictly after an earlier wake's dwell already
+  // expired (e.g. after hidden-tab hibernation), do not flash the expired row on frame 0 before
+  // the effect clears `wakeShown`.
+  const stalePriorWake =
+    wakeShown !== null &&
+    wakeStartedAtMs !== null &&
+    wakeStartedAtMs !== wakeShown.startedAtMs &&
+    wakeStartedAtMs >= wakeShown.shownSinceMs + minDwellMs;
+  const wakeVisible = wakeShown !== null && !stalePriorWake;
   const wakingPendingCount = transportRow?.pendingOutboxCount ?? 0;
 
   // Referentially stable waking row when slow-wake is active and no higher-priority state wins.
