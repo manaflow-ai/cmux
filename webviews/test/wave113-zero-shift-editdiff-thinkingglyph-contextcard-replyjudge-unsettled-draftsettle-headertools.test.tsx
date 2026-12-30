@@ -126,36 +126,41 @@ describe("Wave 113 zero-shift transitions and hidden-tab timer hibernation", () 
   });
 
   test("useDraftWaitOver hibernates its cap timer while hidden and releases cleanly on wake", async () => {
-    const reasons: string[] = [];
-    const Probe = () => {
-      const over = useDraftWaitOver(
-        "sess-1",
-        undefined,
-        () => false,
-        () => container,
-        (by) => reasons.push(by),
-      );
-      return <div data-over={over ?? ""} />;
-    };
+    const origNow = Date.now;
+    let fakeNow = origNow();
+    Date.now = () => fakeNow;
+    try {
+      const reasons: string[] = [];
+      const Probe = () => {
+        const over = useDraftWaitOver(
+          "sess-1",
+          undefined,
+          () => false,
+          () => container,
+          (by) => reasons.push(by),
+        );
+        return <div data-over={over ?? ""} />;
+      };
 
-    setPageHidden(true);
-    await act(async () => {
-      root.render(<Probe />);
-    });
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, DRAFT_SETTLE_HOLD_MS + 40));
-    });
-    // Must not fire while page is hidden.
-    expect(reasons).toEqual([]);
+      setPageHidden(true);
+      await act(async () => {
+        root.render(<Probe />);
+      });
+      fakeNow += DRAFT_SETTLE_HOLD_MS + 40;
+      // Must not fire while page is hidden.
+      expect(reasons).toEqual([]);
 
-    // Waking after deadline elapsed fires cap immediately.
-    await act(async () => {
-      setPageHidden(false);
-    });
-    expect(reasons).toEqual(["cap"]);
-    await act(async () => {
-      root.unmount();
-    });
+      // Waking after deadline elapsed fires cap immediately.
+      await act(async () => {
+        setPageHidden(false);
+      });
+      expect(reasons).toEqual(["cap"]);
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      Date.now = origNow;
+    }
   });
 
   test("EditDiff, ThinkingGlyph, replyJudge, unsettledHeights, and ChatHeaderTools use pre-paint effects and visibility hibernation", () => {
