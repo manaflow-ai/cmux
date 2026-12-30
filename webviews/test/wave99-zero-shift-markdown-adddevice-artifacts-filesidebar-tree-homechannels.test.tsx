@@ -1,6 +1,6 @@
 // l10n-allow-file: test fixture labels, not shipped UI.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { act } from "react";
+import { act, useLayoutEffect } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
@@ -148,7 +148,6 @@ describe("Wave 99 zero-shift pre-paint focus and state sync", () => {
               label="Artifacts"
               lines={lines}
               selected="a"
-              autoFocus
               onSelect={() => {}}
               onExpand={() => {}}
               onActivate={() => {}}
@@ -165,6 +164,37 @@ describe("Wave 99 zero-shift pre-paint focus and state sync", () => {
       setHidden(false);
     });
     expect(dom.window.document.activeElement === treeEl).toBe(true);
+    act(() => {
+      root.unmount();
+    });
+
+    // Visible mount: parent useLayoutEffect observes Tree already focused before passive effects run.
+    let focusedDuringLayout = false;
+    const ParentProbe = () => {
+      useLayoutEffect(() => {
+        const el = dom.window.document.querySelector('[role="tree"]');
+        focusedDuringLayout = el !== null && dom.window.document.activeElement === el;
+      }, []);
+      return (
+        <UiProvider container={rootEl()}>
+          <Tree
+            label="Artifacts"
+            lines={lines}
+            selected="a"
+            onSelect={() => {}}
+            onExpand={() => {}}
+            onActivate={() => {}}
+          />
+        </UiProvider>
+      );
+    };
+    const root2 = mountRoot();
+    act(() => {
+      flushSync(() => {
+        root2.render(<ParentProbe />);
+      });
+    });
+    expect(focusedDuringLayout).toBe(true);
   });
 
   test("FileSidebar inline new-file input focuses pre-paint and replays on visible return", async () => {

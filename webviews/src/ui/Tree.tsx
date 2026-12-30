@@ -14,6 +14,7 @@
 // find the selection, its parent and a typed name by indexes built once per `lines`, not by a scan.
 import { flushSync } from "react-dom";
 import { observeElementsResize } from "./sharedResizeObserver";
+import { focusRoute } from "./focusRoute";
 import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import {
   memo,
@@ -178,7 +179,9 @@ export function Tree({
     const doc = node.ownerDocument;
     const focusTree = () => {
       if (isPageHidden(doc)) return false;
-      node.focus({ preventScroll: true });
+      focusRoute(node, "system", "Tree autoFocus focuses the tree pre-paint on mount and visible return", {
+        preventScroll: true,
+      });
       return true;
     };
     if (focusTree()) return;
