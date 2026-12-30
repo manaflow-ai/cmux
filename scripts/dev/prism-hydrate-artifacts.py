@@ -78,6 +78,16 @@ ARTIFACT_SPECS: dict[str, dict[str, str]] = {
         "schema": "cmux-cmux-tui-bin-cas/v1",
         "key_prefix": "cmux-tui-bin-",
     },
+    "screen-sharing-helper": {
+        "scope": "ci-screen-sharing-helper",
+        "schema": "cmux-screen-sharing-helper-cas/v1",
+        "key_prefix": "screen-helper-",
+    },
+    "optchat-chief": {
+        "scope": "ci-optchat-chief",
+        "schema": "cmux-optchat-chief-cas/v1",
+        "key_prefix": "optchat-chief-",
+    },
 }
 
 APP_FFI_STAGE_ENTRIES = (
@@ -616,6 +626,59 @@ def compute_source_key(artifact: str, repo: Path, env: Mapping[str, str] | None 
         h.update(f"{platform.system()}\0{platform.machine()}".encode("utf-8"))
         return h.hexdigest(), ""
 
+    if artifact == "screen-sharing-helper":
+        helper_sh = repo / "scripts" / "cmux-next" / "build-screen-sharing-helper.sh"
+        archs_opt = (e.get("CMUX_NEXT_SCREEN_HELPER_ARCHS") or platform.machine()).replace(",", " ").split()
+        arch_key = "-".join("arm64" if a in ("arm64", "aarch64") else a for a in archs_opt)
+        if helper_sh.is_file():
+            try:
+                p = subprocess.run(
+                    ["bash", str(helper_sh), "--print-key"],
+                    cwd=str(repo),
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                    check=False,
+                )
+                if p.returncode == 0 and p.stdout.strip():
+                    return f"{p.stdout.strip()}-{arch_key}", ""
+            except (OSError, subprocess.SubprocessError):
+                pass
+        tree_dig = _git_subtree_and_dirty_digest(
+            repo,
+            tree_path="cmux-tui/crates/cmux-rd-host",
+            status_paths=("cmux-tui/crates/cmux-rd-host", "scripts/cmux-next/build-screen-sharing-helper.sh"),
+        )
+        if tree_dig:
+            return f"{tree_dig}-{arch_key}", ""
+        return None, "missing_screen_sharing_helper_inputs"
+
+    if artifact == "optchat-chief":
+        h = hashlib.sha256()
+        found_any = False
+        for rel in (
+            "Native/OptChat/optchat-chief/Cargo.lock",
+            "Native/OptChat/optchat-chief/Cargo.toml",
+            "scripts/cmux-next/build-optchat-chief.sh",
+        ):
+            fp = repo / rel
+            if fp.is_file():
+                h.update(f"file:{rel}\0{_sha256_file(fp)}\0".encode("utf-8"))
+                found_any = True
+        tree_dig = _git_subtree_and_dirty_digest(
+            repo,
+            tree_path="Native/OptChat/optchat-chief",
+            status_paths=("Native/OptChat/optchat-chief", "scripts/cmux-next/build-optchat-chief.sh"),
+        )
+        if tree_dig:
+            h.update(f"tree:{tree_dig}\0".encode("utf-8"))
+            found_any = True
+        if not found_any:
+            return None, "missing_optchat_chief_inputs"
+        archs_opt = (e.get("CMUX_NEXT_OPTCHAT_CHIEF_ARCHS") or platform.machine()).strip()
+        h.update(f"{platform.system()}\0{archs_opt}".encode("utf-8"))
+        return h.hexdigest(), ""
+
     return None, f"unknown_artifact:{artifact}"
 
 
@@ -804,6 +867,10 @@ def publish_artifact(
                 target_dir = Path(out_env) if out_env else (repo / "cmux-tui" / "target" / "cmux-app-ffi")
             elif artifact == "cmux-tui":
                 target_dir = repo / ".build" / "hydrated" / "cmux-tui"
+            elif artifact == "screen-sharing-helper":
+                target_dir = repo / ".build" / "hydrated" / "screen-sharing-helper"
+            elif artifact == "optchat-chief":
+                target_dir = repo / ".build" / "hydrated" / "optchat-chief"
         if artifact == "app-ffi" and target_dir is not None:
             stage_parent = str(target_dir.parent) if target_dir.parent.is_dir() and os.access(target_dir.parent, os.W_OK) else None
             tmp_stage = Path(tempfile.mkdtemp(prefix=".cmux-prism-stage-app-ffi-", dir=stage_parent))
@@ -1027,6 +1094,10 @@ def hydrate_artifact(
             target_dest = Path(out_env) if out_env else (repo / "cmux-tui" / "target" / "cmux-app-ffi")
         elif artifact == "cmux-tui":
             target_dest = repo / ".build" / "hydrated" / "cmux-tui"
+        elif artifact == "screen-sharing-helper":
+            target_dest = repo / ".build" / "hydrated" / "screen-sharing-helper"
+        elif artifact == "optchat-chief":
+            target_dest = repo / ".build" / "hydrated" / "optchat-chief"
 
     # Buck2 zero-copy output-digest early cutoff: if target_dest already matches
     # the verified AC receipt's tree_sha256, preserve every inode & mtime!
@@ -1074,15 +1145,20 @@ def hydrate_artifact(
         if expected_tree_sha and _tree_sha256(tmp_dir) != expected_tree_sha:
             res["reason"] = "tree_sha256_mismatch"
             return res
-        if artifact == "acpmux":
-            acpmux_bin = tmp_dir / "acpmux"
-            if acpmux_bin.is_file() and not acpmux_bin.is_symlink():
-                try:
-                    st_mode = acpmux_bin.stat().st_mode
-                    if not (st_mode & stat.S_IXUSR):
-                        os.chmod(acpmux_bin, st_mode | 0o755)
-                except OSError:
-                    pass
+        for art_name, bin_name in (
+            ("acpmux", "acpmux"),
+            ("screen-sharing-helper", "cmux-screen-sharing"),
+            ("optchat-chief", "optchat-chief"),
+        ):
+            if artifact == art_name:
+                bin_fp = tmp_dir / bin_name
+                if bin_fp.is_file() and not bin_fp.is_symlink():
+                    try:
+                        st_mode = bin_fp.stat().st_mode
+                        if not (st_mode & stat.S_IXUSR):
+                            os.chmod(bin_fp, st_mode | 0o755)
+                    except OSError:
+                        pass
 
         if install_via_build_from:
             builder = repo / "scripts" / "cmux-next" / "build-web-bundles.sh"
